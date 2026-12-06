@@ -1408,11 +1408,7 @@ export function renderGeminiSvgContent(
     createElement(
       "defs",
       { key: "defs" },
-      createElement(
-        "clipPath",
-        { id: clipId },
-        createElement("path", { d: GEMINI_LOGO_PATH }),
-      ),
+      createElement("clipPath", { id: clipId }, createElement("path", { d: GEMINI_LOGO_PATH })),
       createElement(
         "linearGradient",
         {

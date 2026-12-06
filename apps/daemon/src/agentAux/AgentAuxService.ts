@@ -4,7 +4,7 @@ import {
   readdir as readdirAsync,
   readFile as readFileAsync,
   realpath as realpathAsync,
-  stat as statAsync
+  stat as statAsync,
 } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, normalize, resolve, sep } from "node:path";
@@ -31,7 +31,7 @@ import type {
   AgentAuxSwarmView,
   AgentAuxSystemAttentionItem,
   AgentAuxTaskItem,
-  AgentAuxWatcherOptions
+  AgentAuxWatcherOptions,
 } from "./AgentAuxTypes.js";
 
 export type {
@@ -57,7 +57,7 @@ export type {
   AgentAuxSystemAttentionItem,
   AgentAuxTaskItem,
   AgentAuxWatchListener,
-  AgentAuxWatcherOptions
+  AgentAuxWatcherOptions,
 } from "./AgentAuxTypes.js";
 
 const SAFE_SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -65,8 +65,7 @@ const AGY_CONV_ID_RE = /^[0-9a-f-]{8,}$/i;
 const SAFE_DIR_SEGMENT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const ROLE_WORKER_RE = /^(?:narrator|monitor)(?:-\d+)?$/;
 const NARRATOR_RE = /^narrator(?:-(\d+))?$/;
-const QUOTA_RE =
-  /RESOURCE_EXHAUSTED|quota|\b429\b|exhausted your capacity|rate.?limit/i;
+const QUOTA_RE = /RESOURCE_EXHAUSTED|quota|\b429\b|exhausted your capacity|rate.?limit/i;
 const NAME_RUNE_RE = /[\p{L}\p{Nd}_-]/u;
 
 const MAX_BOARD_MESSAGES = 400;
@@ -147,21 +146,18 @@ async function safeStatAsync(filePath: string): Promise<StatInfo | null> {
       mtime: st.mtimeMs,
       size: st.size,
       isFile: st.isFile(),
-      isDirectory: st.isDirectory()
+      isDirectory: st.isDirectory(),
     };
   } catch {
     return null;
   }
 }
 
-async function isContainedInRootAsync(
-  targetPath: string,
-  rootDir: string
-): Promise<boolean> {
+async function isContainedInRootAsync(targetPath: string, rootDir: string): Promise<boolean> {
   try {
     const [rootReal, targetReal] = await Promise.all([
       realpathAsync(rootDir),
-      realpathAsync(targetPath)
+      realpathAsync(targetPath),
     ]);
     const prefix = rootReal.endsWith(sep) ? rootReal : `${rootReal}${sep}`;
     if (process.platform === "win32") {
@@ -179,7 +175,7 @@ async function isContainedInRootAsync(
 async function readSmallTextFileAsync(
   filePath: string,
   rootDir: string,
-  maxBytes: number
+  maxBytes: number,
 ): Promise<string | null> {
   const st = await safeStatAsync(filePath);
   if (!st || !st.isFile || st.size < 0 || st.size > maxBytes) return null;
@@ -195,7 +191,7 @@ async function readTailTextFileAsync(
   filePath: string,
   rootDir: string,
   maxBytes: number,
-  precomputedStat?: StatInfo | null
+  precomputedStat?: StatInfo | null,
 ): Promise<{ text: string; mtime: number; size: number; truncated: boolean } | null> {
   const st = precomputedStat !== undefined ? precomputedStat : await safeStatAsync(filePath);
   if (!st || !st.isFile || st.size < 0) return null;
@@ -209,7 +205,7 @@ async function readTailTextFileAsync(
         text: await readFileAsync(filePath, "utf8"),
         mtime: st.mtime,
         size: st.size,
-        truncated: false
+        truncated: false,
       };
     } catch {
       return null;
@@ -225,9 +221,7 @@ async function readTailTextFileAsync(
     const slice = buf.subarray(0, bytesRead);
     const firstNewline = slice.indexOf(0x0a);
     const text =
-      firstNewline >= 0
-        ? slice.toString("utf8", firstNewline + 1)
-        : slice.toString("utf8");
+      firstNewline >= 0 ? slice.toString("utf8", firstNewline + 1) : slice.toString("utf8");
     return { text, mtime: st.mtime, size: st.size, truncated: true };
   } catch {
     return null;
@@ -304,10 +298,7 @@ function validateSessionId(raw: string | undefined): string | undefined {
     trimmed.includes("%") ||
     !SAFE_SESSION_ID_RE.test(trimmed)
   ) {
-    throw new AgentAuxValidationError(
-      "INVALID_SESSION_ID",
-      "Invalid sessionId parameter."
-    );
+    throw new AgentAuxValidationError("INVALID_SESSION_ID", "Invalid sessionId parameter.");
   }
   return trimmed;
 }
@@ -348,12 +339,12 @@ function named(lowerText: string, lowerName: string): boolean {
 
 export function extractBoardMentions(
   text: string,
-  names: readonly string[]
+  names: readonly string[],
 ): { mentions: string[]; all: boolean } {
   const lower = String(text || "").toLowerCase();
   return {
     mentions: names.filter((n) => named(lower, String(n).toLowerCase())),
-    all: named(lower, "all")
+    all: named(lower, "all"),
   };
 }
 
@@ -366,9 +357,7 @@ function roleOfMember(name: string, rawMember: Record<string, unknown>): string 
 
 function isRoleWorker(name: string, rawMember: Record<string, unknown>): boolean {
   const r = roleOfMember(name, rawMember);
-  return Boolean(
-    (r && r !== "worker" && r !== "coordinator") || ROLE_WORKER_RE.test(name)
-  );
+  return Boolean((r && r !== "worker" && r !== "coordinator") || ROLE_WORKER_RE.test(name));
 }
 
 function narratorRank(name: string, rawMember: Record<string, unknown>): number {
@@ -402,7 +391,7 @@ function oneLine(s: unknown, maxLen = 96): string {
 const BOARD_TOOL_ACTIVITY: Readonly<Record<string, string>> = {
   swarm_wait: "等待消息板新动态",
   read_board: "读取消息板",
-  post_message: "发送消息到消息板"
+  post_message: "发送消息到消息板",
 };
 
 function describeToolCall(tc: Record<string, unknown>): string {
@@ -413,14 +402,12 @@ function describeToolCall(tc: Record<string, unknown>): string {
   const args = isRecord(tc.args) ? tc.args : {};
   const summary = unquoteArg(args.toolSummary) || unquoteArg(args.toolAction);
   if (summary) return oneLine(summary);
-  const targetPath = unquoteArg(
-    args.Path ?? args.AbsolutePath ?? args.TargetFile
-  );
+  const targetPath = unquoteArg(args.Path ?? args.AbsolutePath ?? args.TargetFile);
   if (targetPath) {
     const verbMap: Record<string, string> = {
       read_file: "读取",
       write_file: "写入",
-      edit_file: "编辑"
+      edit_file: "编辑",
     };
     const verb = verbMap[name];
     if (verb) return `${verb} ${basename(targetPath)}`;
@@ -436,9 +423,7 @@ function describeToolCall(tc: Record<string, unknown>): string {
 
 function thinkingHeading(thinking: unknown): string {
   if (typeof thinking !== "string") return "";
-  const hs = [
-    ...thinking.matchAll(/(?:^|\n)\s*\*\*([^*\n]{3,96})\*\*\s*(?=\n|$)/g)
-  ];
+  const hs = [...thinking.matchAll(/(?:^|\n)\s*\*\*([^*\n]{3,96})\*\*\s*(?=\n|$)/g)];
   const last = hs.at(-1)?.[1];
   return last ? oneLine(last) : "";
 }
@@ -481,14 +466,8 @@ function parseTurnEnded(lines: readonly string[]): boolean {
     if (step.type !== "PLANNER_RESPONSE") return false;
     const calls = Array.isArray(step.tool_calls) ? step.tool_calls : [];
     if (calls.length === 0) return results.length === 0;
-    const waitIdx = calls.findIndex(
-      (c) => isRecord(c) && c.name === "swarm_wait"
-    );
-    return (
-      waitIdx >= 0 &&
-      results.length >= calls.length &&
-      results[waitIdx]?.status === "DONE"
-    );
+    const waitIdx = calls.findIndex((c) => isRecord(c) && c.name === "swarm_wait");
+    return waitIdx >= 0 && results.length >= calls.length && results[waitIdx]?.status === "DONE";
   }
   return false;
 }
@@ -535,7 +514,7 @@ async function summarizeTranscriptFileAsync(
   cache?: Map<
     string,
     { mtime: number; size: number; collectRecentSteps: boolean; summary: TranscriptSummary }
-  >
+  >,
 ): Promise<TranscriptSummary | null> {
   const st = await safeStatAsync(filePath);
   if (!st || !st.isFile || st.size < 0) return null;
@@ -551,12 +530,7 @@ async function summarizeTranscriptFileAsync(
       return cached.summary;
     }
   }
-  const tail = await readTailTextFileAsync(
-    filePath,
-    rootDir,
-    MAX_TRANSCRIPT_TAIL_BYTES,
-    st
-  );
+  const tail = await readTailTextFileAsync(filePath, rootDir, MAX_TRANSCRIPT_TAIL_BYTES, st);
   if (!tail) return null;
   const lines = tail.text.split("\n").filter((line) => line.trim().length > 0);
   let steps = lines.length;
@@ -586,7 +560,7 @@ async function summarizeTranscriptFileAsync(
       last = {
         type: String(step.type ?? ""),
         status: String(step.status ?? ""),
-        error: typeof step.error === "string" ? oneLine(step.error, 240) : ""
+        error: typeof step.error === "string" ? oneLine(step.error, 240) : "",
       };
     }
     if (!activity) {
@@ -599,8 +573,7 @@ async function summarizeTranscriptFileAsync(
           // wait boundary
         } else {
           const labeledCalls = calls.filter(
-            (tc): tc is Record<string, unknown> =>
-              isRecord(tc) && describeToolCall(tc).length > 0
+            (tc): tc is Record<string, unknown> => isRecord(tc) && describeToolCall(tc).length > 0,
           );
           const lastCall = labeledCalls.at(-1);
           const label = lastCall ? describeToolCall(lastCall) : "";
@@ -634,7 +607,7 @@ async function summarizeTranscriptFileAsync(
             .filter((tc): tc is Record<string, unknown> => isRecord(tc))
             .map((tc) => ({
               name: typeof tc.name === "string" ? tc.name : "tool",
-              summary: describeToolCall(tc)
+              summary: describeToolCall(tc),
             }))
         : [];
       const contentText =
@@ -651,7 +624,7 @@ async function summarizeTranscriptFileAsync(
         type: String(step.type ?? "STEP"),
         status: typeof step.status === "string" ? step.status : null,
         text: contentText,
-        toolCalls: calls
+        toolCalls: calls,
       });
     }
   }
@@ -670,23 +643,20 @@ async function summarizeTranscriptFileAsync(
     replied,
     replyAsk,
     mtime: tail.mtime,
-    recentSteps
+    recentSteps,
   };
   if (cache) {
     setBoundedCache(cache, cacheKey, {
       mtime: tail.mtime,
       size: tail.size,
       collectRecentSteps,
-      summary
+      summary,
     });
   }
   return summary;
 }
 
-function stepFailureOf(
-  tr: TranscriptSummary | null,
-  nowMs: number
-): AgentAuxSwarmFailure | null {
+function stepFailureOf(tr: TranscriptSummary | null, nowMs: number): AgentAuxSwarmFailure | null {
   const last = tr?.last;
   if (!last) return null;
   const modelError = last.type === "ERROR_MESSAGE";
@@ -699,7 +669,7 @@ function stepFailureOf(
 
 function memberStatusOf(
   rawMember: Record<string, unknown>,
-  tr: TranscriptSummary | null
+  tr: TranscriptSummary | null,
 ): "working" | "waiting" | "killed" {
   if (rawMember.killed === true) return "killed";
   if (tr !== null) return tr.idle ? "waiting" : "working";
@@ -755,10 +725,7 @@ export class AgentAuxService {
     { mtime: number; size: number; collectRecentSteps: boolean; summary: TranscriptSummary }
   >();
 
-  private readonly dirListingCache = new Map<
-    string,
-    { mtime: number; entries: string[] }
-  >();
+  private readonly dirListingCache = new Map<string, { mtime: number; entries: string[] }>();
 
   private readonly jsonObjectCache = new Map<
     string,
@@ -786,8 +753,7 @@ export class AgentAuxService {
     this.codexHomeDirOverride = options.codexHomeDir;
     this.nowFn = options.now ?? (() => Date.now());
     this.openCodexDbFn =
-      options.openCodexDb ??
-      ((dbPath) => new DatabaseSync(dbPath, { readOnly: true }));
+      options.openCodexDb ?? ((dbPath) => new DatabaseSync(dbPath, { readOnly: true }));
     this.watcherOptions = options.watcherOptions;
   }
 
@@ -810,7 +776,7 @@ export class AgentAuxService {
    * Strictly touches standard local swarm/team/codex directories only.
    */
   async resolveWatchTargets(
-    query: AgentAuxInspectQuery
+    query: AgentAuxInspectQuery,
   ): Promise<{ dirs: string[]; resolvedExact: boolean }> {
     const provider = normalizeProvider(query.provider);
     const sessionId = validateSessionId(query.sessionId);
@@ -837,25 +803,13 @@ export class AgentAuxService {
       const appDataDirs = await this.resolveAgyAppDataDirs(true);
       const loc = await this.locateAgySwarm(sessionId, appDataDirs);
       if (loc) {
-        const swarmDir = join(
-          loc.appData,
-          "brain",
-          loc.swarmId,
-          ".system_generated",
-          "swarm"
-        );
+        const swarmDir = join(loc.appData, "brain", loc.swarmId, ".system_generated", "swarm");
         if (await addExistingDir(swarmDir)) {
           resolvedExact = true;
         }
       } else {
         for (const appData of appDataDirs) {
-          const swarmDir = join(
-            appData,
-            "brain",
-            sessionId,
-            ".system_generated",
-            "swarm"
-          );
+          const swarmDir = join(appData, "brain", sessionId, ".system_generated", "swarm");
           if (await addExistingDir(swarmDir)) {
             resolvedExact = true;
             continue;
@@ -919,7 +873,7 @@ export class AgentAuxService {
   private async readCachedJsonObject(
     filePath: string,
     rootDir: string,
-    maxBytes: number
+    maxBytes: number,
   ): Promise<Record<string, unknown> | null> {
     const st = await safeStatAsync(filePath);
     if (!st || !st.isFile || st.size < 0 || st.size > maxBytes) {
@@ -935,7 +889,7 @@ export class AgentAuxService {
     setBoundedCache(this.jsonObjectCache, filePath, {
       mtime: st.mtime,
       size: st.size,
-      value: parsed
+      value: parsed,
     });
     return parsed;
   }
@@ -958,11 +912,7 @@ export class AgentAuxService {
     let swarmEtag: string | undefined;
     let agySubagents: AgentAuxNativeSubagent[] | undefined;
     if (tryAgy && sessionId && AGY_CONV_ID_RE.test(sessionId)) {
-      const agySwarmResult = await this.inspectAgySwarm(
-        sessionId,
-        updatedAt,
-        clientEtag
-      );
+      const agySwarmResult = await this.inspectAgySwarm(sessionId, updatedAt, clientEtag);
       if (agySwarmResult?.unchanged) {
         return {
           ok: true,
@@ -973,7 +923,7 @@ export class AgentAuxService {
           kind: "agy-swarm",
           title: agySwarmResult.title,
           activationKey: agySwarmResult.activationKey,
-          updatedAt
+          updatedAt,
         };
       }
       if (agySwarmResult?.snapshot) {
@@ -1028,10 +978,10 @@ export class AgentAuxService {
             ? {
                 progressLabel: `${Math.min(
                   100,
-                  Math.round((goal.tokensUsed / goal.tokenBudget) * 100)
-                )}%`
+                  Math.round((goal.tokensUsed / goal.tokenBudget) * 100),
+                )}%`,
               }
-            : {})
+            : {}),
         }));
       }
     }
@@ -1040,7 +990,7 @@ export class AgentAuxService {
 
     const finalizeResponse = (
       base: Omit<AgentAuxInspectResponse, "etag" | "unchanged" | "updatedAt">,
-      precomputedEtag?: string
+      precomputedEtag?: string,
     ): AgentAuxInspectResponse => {
       const etag = precomputedEtag ?? `aux:${hashShortHex(JSON.stringify(base))}`;
       if (clientEtag && clientEtag === etag) {
@@ -1053,20 +1003,20 @@ export class AgentAuxService {
           kind: base.kind,
           title: base.title,
           activationKey: base.activationKey,
-          updatedAt
+          updatedAt,
         };
       }
       return {
         ...base,
         etag,
-        updatedAt
+        updatedAt,
       };
     };
 
     if (swarm) {
       const hasLiveWork =
         swarm.members.some(
-          (m) => !m.killed && !m.roleWorker && !m.narrator && m.status === "working"
+          (m) => !m.killed && !m.roleWorker && !m.narrator && m.status === "working",
         ) || swarm.systemAttention.length > 0;
       const activationKey = `agy-swarm:${swarm.id}`;
       const title = swarm.title || "蜂群协作";
@@ -1075,15 +1025,15 @@ export class AgentAuxService {
         `sw:${hashShortHex(
           JSON.stringify({
             swarm,
-            tasks: allTasks
-          })
+            tasks: allTasks,
+          }),
         )}`;
       if (swarmEtag && allTasks.length === 0) {
         setBoundedCache(this.swarmEtagMetaCache, `${sessionId ?? swarm.id}|${etag}`, {
           etag,
           hasLiveWork,
           title,
-          activationKey
+          activationKey,
         });
       }
       return finalizeResponse(
@@ -1095,9 +1045,9 @@ export class AgentAuxService {
           title,
           activationKey,
           swarm,
-          ...(allTasks.length > 0 ? { tasks: allTasks } : {})
+          ...(allTasks.length > 0 ? { tasks: allTasks } : {}),
         },
-        allTasks.length === 0 ? etag : undefined
+        allTasks.length === 0 ? etag : undefined,
       );
     }
 
@@ -1113,7 +1063,7 @@ export class AgentAuxService {
         title: claudeTeam.teamName || "Claude 智能体团队",
         activationKey: `claude-team:${claudeTeam.teamName}`,
         claudeTeam,
-        ...(allTasks.length > 0 ? { tasks: allTasks } : {})
+        ...(allTasks.length > 0 ? { tasks: allTasks } : {}),
       });
     }
 
@@ -1127,7 +1077,7 @@ export class AgentAuxService {
         title: "Antigravity 子智能体",
         activationKey: `agy-subagents:${sessionId ?? "local"}`,
         agySubagents,
-        ...(allTasks.length > 0 ? { tasks: allTasks } : {})
+        ...(allTasks.length > 0 ? { tasks: allTasks } : {}),
       });
     }
 
@@ -1135,8 +1085,8 @@ export class AgentAuxService {
       const hasLiveWork =
         codex.spawnedThreads.some((t) =>
           ["running", "active", "pending", "in_progress", "starting"].includes(
-            t.status.toLowerCase()
-          )
+            t.status.toLowerCase(),
+          ),
         ) || codex.goals.some((g) => g.status === "active");
       return finalizeResponse({
         ok: true,
@@ -1146,7 +1096,7 @@ export class AgentAuxService {
         title: "Codex 协同子代理",
         activationKey: `codex-collab:${sessionId ?? codex.spawnedThreads[0]?.parentThreadId ?? codex.goals[0]?.goalId ?? "session"}`,
         codex,
-        ...(allTasks.length > 0 ? { tasks: allTasks } : {})
+        ...(allTasks.length > 0 ? { tasks: allTasks } : {}),
       });
     }
 
@@ -1157,7 +1107,7 @@ export class AgentAuxService {
       kind: null,
       title: "",
       activationKey: null,
-      ...(allTasks.length > 0 ? { tasks: allTasks } : {})
+      ...(allTasks.length > 0 ? { tasks: allTasks } : {}),
     });
   }
 
@@ -1178,7 +1128,7 @@ export class AgentAuxService {
     const canonicalCandidates = [
       join(geminiRoot, "antigravity"),
       join(geminiRoot, "antigravity-cli"),
-      join(geminiRoot, "antigravity-acp")
+      join(geminiRoot, "antigravity-acp"),
     ];
 
     const rootStat = await safeStatAsync(geminiRoot);
@@ -1226,7 +1176,7 @@ export class AgentAuxService {
     this.agyAppDataCache = {
       builtAt: nowMs,
       geminiRootMtime: rootStat.mtime,
-      dirs: out
+      dirs: out,
     };
     return out;
   }
@@ -1279,13 +1229,7 @@ export class AgentAuxService {
       const convIds = await this.readDirCached(brainDir);
       for (const convId of convIds) {
         if (!AGY_CONV_ID_RE.test(convId) || seen.has(convId)) continue;
-        const membersPath = join(
-          brainDir,
-          convId,
-          ".system_generated",
-          "swarm",
-          "members.json"
-        );
+        const membersPath = join(brainDir, convId, ".system_generated", "swarm", "members.json");
         const membersStat = await safeStatAsync(membersPath);
         if (membersStat?.isFile) {
           seen.add(convId);
@@ -1299,7 +1243,7 @@ export class AgentAuxService {
 
   private async readSwarmRoster(
     appData: string,
-    convId: string
+    convId: string,
   ): Promise<{ title: string; members: Record<string, Record<string, unknown>> } | null> {
     const membersPath = join(
       appData,
@@ -1307,13 +1251,9 @@ export class AgentAuxService {
       convId,
       ".system_generated",
       "swarm",
-      "members.json"
+      "members.json",
     );
-    const parsed = await this.readCachedJsonObject(
-      membersPath,
-      appData,
-      MAX_VIEW_BYTES * 4
-    );
+    const parsed = await this.readCachedJsonObject(membersPath, appData, MAX_VIEW_BYTES * 4);
     if (!parsed) return null;
     const rawMembers = isRecord(parsed.members) ? parsed.members : {};
     const members: Record<string, Record<string, unknown>> = {};
@@ -1324,13 +1264,13 @@ export class AgentAuxService {
     }
     return {
       title: typeof parsed.title === "string" ? parsed.title : "",
-      members
+      members,
     };
   }
 
   private async locateAgySwarm(
     sessionId: string,
-    appDataDirs: readonly string[]
+    appDataDirs: readonly string[],
   ): Promise<{
     appData: string;
     swarmId: string;
@@ -1342,9 +1282,8 @@ export class AgentAuxService {
       const roster = await this.readSwarmRoster(appData, sessionId);
       if (roster) {
         const selfMember =
-          Object.entries(roster.members).find(
-            ([, m]) => m.conversation_id === sessionId
-          )?.[0] ?? "coordinator";
+          Object.entries(roster.members).find(([, m]) => m.conversation_id === sessionId)?.[0] ??
+          "coordinator";
         return { appData, swarmId: sessionId, roster, selfMember };
       }
     }
@@ -1354,9 +1293,7 @@ export class AgentAuxService {
     for (const { appData, convId } of swarmDirs) {
       const roster = await this.readSwarmRoster(appData, convId);
       if (!roster) continue;
-      const found = Object.entries(roster.members).find(
-        ([, m]) => m.conversation_id === sessionId
-      );
+      const found = Object.entries(roster.members).find(([, m]) => m.conversation_id === sessionId);
       if (found) {
         return { appData, swarmId: convId, roster, selfMember: found[0] };
       }
@@ -1369,37 +1306,27 @@ export class AgentAuxService {
     appData: string,
     swarmDir: string,
     roster: { members: Record<string, Record<string, unknown>> },
-    chosenNarrator: string | null
+    chosenNarrator: string | null,
   ): Promise<string> {
     const statFiles = [
       join(swarmDir, "swarm.json"),
       join(swarmDir, "members.json"),
       join(swarmDir, "plan.json"),
       join(swarmDir, "board.jsonl"),
-      join(swarmDir, "view.json")
+      join(swarmDir, "view.json"),
     ];
     if (chosenNarrator) {
       const narratorConv = roster.members[chosenNarrator]?.conversation_id;
       if (typeof narratorConv === "string" && AGY_CONV_ID_RE.test(narratorConv)) {
-        statFiles.push(
-          join(appData, "brain", narratorConv, "swarm_view", "view.json")
-        );
+        statFiles.push(join(appData, "brain", narratorConv, "swarm_view", "view.json"));
       }
     }
     const transcriptFiles: string[] = [];
     for (const [, raw] of Object.entries(roster.members)) {
-      const convId =
-        typeof raw.conversation_id === "string" ? raw.conversation_id : "";
+      const convId = typeof raw.conversation_id === "string" ? raw.conversation_id : "";
       if (convId && AGY_CONV_ID_RE.test(convId) && raw.killed !== true) {
         transcriptFiles.push(
-          join(
-            appData,
-            "brain",
-            convId,
-            ".system_generated",
-            "logs",
-            "transcript.jsonl"
-          )
+          join(appData, "brain", convId, ".system_generated", "logs", "transcript.jsonl"),
         );
       }
     }
@@ -1414,7 +1341,7 @@ export class AgentAuxService {
   private async inspectAgySwarm(
     sessionId: string,
     nowMs: number,
-    clientEtag?: string
+    clientEtag?: string,
   ): Promise<
     | { snapshot: AgentAuxSwarmSnapshot; etag: string; unchanged?: false }
     | {
@@ -1427,10 +1354,7 @@ export class AgentAuxService {
     | null
   > {
     let appDataDirs = await this.resolveAgyAppDataDirs(false);
-    let located =
-      appDataDirs.length > 0
-        ? await this.locateAgySwarm(sessionId, appDataDirs)
-        : null;
+    let located = appDataDirs.length > 0 ? await this.locateAgySwarm(sessionId, appDataDirs) : null;
     if (!located) {
       appDataDirs = await this.resolveAgyAppDataDirs(true);
       if (appDataDirs.length > 0) {
@@ -1445,16 +1369,10 @@ export class AgentAuxService {
       appData: matchedAppData,
       swarmId: matchedSwarmId,
       roster: matchedRoster,
-      selfMember
+      selfMember,
     } = located;
 
-    const swarmDir = join(
-      matchedAppData,
-      "brain",
-      matchedSwarmId,
-      ".system_generated",
-      "swarm"
-    );
+    const swarmDir = join(matchedAppData, "brain", matchedSwarmId, ".system_generated", "swarm");
     const names = Object.keys(matchedRoster.members);
 
     // Determine narrator early so stat ETag covers narrator fallback view.json too
@@ -1483,7 +1401,7 @@ export class AgentAuxService {
       matchedAppData,
       swarmDir,
       matchedRoster,
-      chosenNarrator
+      chosenNarrator,
     );
     if (clientEtag && clientEtag === statEtag) {
       const cachedMeta = this.swarmEtagMetaCache.get(`${sessionId}|${statEtag}`);
@@ -1493,7 +1411,7 @@ export class AgentAuxService {
           etag: statEtag,
           hasLiveWork: cachedMeta.hasLiveWork,
           title: cachedMeta.title,
-          activationKey: cachedMeta.activationKey
+          activationKey: cachedMeta.activationKey,
         };
       }
     }
@@ -1502,20 +1420,20 @@ export class AgentAuxService {
     const swarmMetaRaw = await this.readCachedJsonObject(
       join(swarmDir, "swarm.json"),
       matchedAppData,
-      MAX_VIEW_BYTES
+      MAX_VIEW_BYTES,
     );
     const swarmChannels = Array.isArray(swarmMetaRaw?.channels)
-      ? swarmMetaRaw.channels.filter((c): c is string => typeof c === "string" && c.trim().length > 0)
+      ? swarmMetaRaw.channels.filter(
+          (c): c is string => typeof c === "string" && c.trim().length > 0,
+        )
       : undefined;
-    const swarmCreatedAt = boardTimeMs(
-      swarmMetaRaw?.created_at ?? swarmMetaRaw?.createdAt
-    );
+    const swarmCreatedAt = boardTimeMs(swarmMetaRaw?.created_at ?? swarmMetaRaw?.createdAt);
 
     // Parse board.jsonl (last 400 lines)
     const boardTail = await readTailTextFileAsync(
       join(swarmDir, "board.jsonl"),
       matchedAppData,
-      MAX_BOARD_TAIL_BYTES
+      MAX_BOARD_TAIL_BYTES,
     );
     const rawBoardLines = (boardTail?.text ?? "")
       .split("\n")
@@ -1540,19 +1458,14 @@ export class AgentAuxService {
     let head = 0;
 
     const messages: AgentAuxSwarmMessage[] = parsedBoard.map((raw, idx) => {
-      const seq =
-        typeof raw.seq === "number" && Number.isFinite(raw.seq)
-          ? raw.seq
-          : idx + 1;
+      const seq = typeof raw.seq === "number" && Number.isFinite(raw.seq) ? raw.seq : idx + 1;
       if (seq > head) head = seq;
       const agent = typeof raw.agent === "string" ? raw.agent : "";
       const text = typeof raw.text === "string" ? raw.text : "";
       const time = typeof raw.time === "string" ? raw.time : "";
       const ts = boardTimeMs(raw.ts ?? time);
       const kind =
-        typeof raw.kind === "string" && raw.kind.trim().length > 0
-          ? raw.kind.trim()
-          : undefined;
+        typeof raw.kind === "string" && raw.kind.trim().length > 0 ? raw.kind.trim() : undefined;
       const channel =
         typeof raw.channel === "string" && raw.channel && raw.channel !== "main"
           ? raw.channel
@@ -1576,7 +1489,7 @@ export class AgentAuxService {
           all: false,
           ...(kind ? { kind } : {}),
           ...(channel ? { channel } : {}),
-          control
+          control,
         };
       }
 
@@ -1585,13 +1498,13 @@ export class AgentAuxService {
         posts: 0,
         lastPostSeq: 0,
         lastPostTime: "",
-        lastPostTs: null
+        lastPostTs: null,
       };
       postsByMember.set(agent, {
         posts: prev.posts + 1,
         lastPostSeq: seq,
         lastPostTime: time,
-        lastPostTs: ts
+        lastPostTs: ts,
       });
 
       const senderRaw = matchedRoster.members[agent];
@@ -1608,7 +1521,7 @@ export class AgentAuxService {
             to,
             count: 0,
             direct: 0,
-            viaAll: 0
+            viaAll: 0,
           };
           edge.count += 1;
           if (directSet.has(to)) edge.direct += 1;
@@ -1628,15 +1541,14 @@ export class AgentAuxService {
         ...(kind ? { kind } : {}),
         ...(channel ? { channel } : {}),
         ...(viaChannel && viaChannel.length > 0 ? { viaChannel } : {}),
-        ...(channelMentions && channelMentions.length > 0 ? { channelMentions } : {})
+        ...(channelMentions && channelMentions.length > 0 ? { channelMentions } : {}),
       };
     });
 
     const members: AgentAuxSwarmMember[] = await Promise.all(
       names.map(async (name) => {
         const raw = matchedRoster.members[name] ?? {};
-        const convId =
-          typeof raw.conversation_id === "string" ? raw.conversation_id : "";
+        const convId = typeof raw.conversation_id === "string" ? raw.conversation_id : "";
         const tr =
           convId && AGY_CONV_ID_RE.test(convId) && raw.killed !== true
             ? await summarizeTranscriptFileAsync(
@@ -1646,11 +1558,11 @@ export class AgentAuxService {
                   convId,
                   ".system_generated",
                   "logs",
-                  "transcript.jsonl"
+                  "transcript.jsonl",
                 ),
                 matchedAppData,
                 false,
-                this.transcriptCache
+                this.transcriptCache,
               )
             : null;
         const lastReadSeq =
@@ -1661,7 +1573,7 @@ export class AgentAuxService {
           posts: 0,
           lastPostSeq: 0,
           lastPostTime: "",
-          lastPostTs: null
+          lastPostTs: null,
         };
         const channels = Array.isArray(raw.channels)
           ? raw.channels.filter((c): c is string => typeof c === "string")
@@ -1708,15 +1620,15 @@ export class AgentAuxService {
           ...(forkedFrom ? { forkedFrom } : {}),
           ...(spawnedAt !== null ? { spawnedAt } : {}),
           ...(killedAt !== null ? { killedAt } : {}),
-          ...(channels && channels.length > 0 ? { channels } : {})
+          ...(channels && channels.length > 0 ? { channels } : {}),
         };
-      })
+      }),
     );
 
     members.sort(
       (a, b) =>
         (a.role === "coordinator" ? 0 : 1) - (b.role === "coordinator" ? 0 : 1) ||
-        a.name.localeCompare(b.name)
+        a.name.localeCompare(b.name),
     );
 
     const systemAttention: AgentAuxSystemAttentionItem[] = [];
@@ -1728,11 +1640,8 @@ export class AgentAuxService {
           kind: m.failure.kind,
           member: m.name,
           conversationId: m.conversationId,
-          text:
-            m.failure.kind === "quota"
-              ? `@${m.name} 配额已耗尽`
-              : `@${m.name} 上一步执行失败`,
-          detail: m.failure.text
+          text: m.failure.kind === "quota" ? `@${m.name} 配额已耗尽` : `@${m.name} 上一步执行失败`,
+          detail: m.failure.text,
         });
       } else if (
         m.status === "working" &&
@@ -1746,7 +1655,7 @@ export class AgentAuxService {
           conversationId: m.conversationId,
           text: `@${m.name} 长时间无进展且未进入等待态`,
           detail: "",
-          since: m.transcriptMtime
+          since: m.transcriptMtime,
         });
       }
     }
@@ -1755,7 +1664,7 @@ export class AgentAuxService {
     const planRaw = await this.readCachedJsonObject(
       join(swarmDir, "plan.json"),
       matchedAppData,
-      MAX_VIEW_BYTES
+      MAX_VIEW_BYTES,
     );
     let plan: AgentAuxSwarmPlan | null = null;
     if (planRaw) {
@@ -1764,7 +1673,11 @@ export class AgentAuxService {
         for (const [taskKey, taskVal] of Object.entries(planRaw.tasks)) {
           if (typeof taskVal === "string" && taskVal.trim()) {
             normalizedTasks[taskKey] = taskVal.trim();
-          } else if (isRecord(taskVal) && typeof taskVal.title === "string" && taskVal.title.trim()) {
+          } else if (
+            isRecord(taskVal) &&
+            typeof taskVal.title === "string" &&
+            taskVal.title.trim()
+          ) {
             normalizedTasks[taskKey] = taskVal.title.trim();
           }
         }
@@ -1776,7 +1689,7 @@ export class AgentAuxService {
           : isRecord(rawGoal)
             ? {
                 ...(typeof rawGoal.title === "string" ? { title: rawGoal.title } : {}),
-                ...(typeof rawGoal.line === "string" ? { line: rawGoal.line } : {})
+                ...(typeof rawGoal.line === "string" ? { line: rawGoal.line } : {}),
               }
             : null;
       const threads = Array.isArray(planRaw.threads)
@@ -1788,13 +1701,13 @@ export class AgentAuxService {
               ...(typeof t.goal === "string" ? { goal: t.goal } : {}),
               tasks: Array.isArray(t.tasks)
                 ? t.tasks.filter((x): x is string => typeof x === "string")
-                : []
+                : [],
             }))
         : undefined;
       plan = {
         ...(goal ? { goal } : { goal: null }),
         tasks: normalizedTasks,
-        ...(threads ? { threads } : {})
+        ...(threads ? { threads } : {}),
       };
     }
 
@@ -1802,7 +1715,7 @@ export class AgentAuxService {
     let viewRaw = await this.readCachedJsonObject(
       join(swarmDir, "view.json"),
       matchedAppData,
-      MAX_VIEW_BYTES
+      MAX_VIEW_BYTES,
     );
     if (!viewRaw && chosenNarrator) {
       const narratorConv = matchedRoster.members[chosenNarrator]?.conversation_id;
@@ -1810,7 +1723,7 @@ export class AgentAuxService {
         viewRaw = await this.readCachedJsonObject(
           join(matchedAppData, "brain", narratorConv, "swarm_view", "view.json"),
           matchedAppData,
-          MAX_VIEW_BYTES
+          MAX_VIEW_BYTES,
         );
       }
     }
@@ -1835,24 +1748,16 @@ export class AgentAuxService {
         edges: [...edgeMap.values()],
         plan,
         view,
-        systemAttention
-      }
+        systemAttention,
+      },
     };
   }
 
-  private async inspectAgyDetachedSubagents(
-    sessionId: string
-  ): Promise<AgentAuxNativeSubagent[]> {
+  private async inspectAgyDetachedSubagents(sessionId: string): Promise<AgentAuxNativeSubagent[]> {
     const appDataDirs = await this.resolveAgyAppDataDirs();
     const result: AgentAuxNativeSubagent[] = [];
     for (const appData of appDataDirs) {
-      const subDir = join(
-        appData,
-        "brain",
-        sessionId,
-        ".system_generated",
-        "subagents"
-      );
+      const subDir = join(appData, "brain", sessionId, ".system_generated", "subagents");
       const subDirStat = await safeStatAsync(subDir);
       if (!subDirStat?.isDirectory || !(await isContainedInRootAsync(subDir, appData))) {
         continue;
@@ -1863,41 +1768,27 @@ export class AgentAuxService {
       for (const file of files) {
         const stem = file.slice(0, -5);
         if (!SAFE_DIR_SEGMENT_RE.test(stem)) continue;
-        const parsed = await this.readCachedJsonObject(
-          join(subDir, file),
-          appData,
-          MAX_VIEW_BYTES
-        );
+        const parsed = await this.readCachedJsonObject(join(subDir, file), appData, MAX_VIEW_BYTES);
         if (!parsed) continue;
         const convId =
           typeof parsed.conversationId === "string" &&
           SAFE_DIR_SEGMENT_RE.test(parsed.conversationId)
             ? parsed.conversationId
             : stem;
-        const descriptor = isRecord(parsed.subagentDescriptor)
-          ? parsed.subagentDescriptor
-          : null;
+        const descriptor = isRecord(parsed.subagentDescriptor) ? parsed.subagentDescriptor : null;
         const role =
           typeof descriptor?.role === "string" && descriptor.role.trim()
             ? descriptor.role.trim()
             : typeof parsed.role === "string" && parsed.role.trim()
               ? parsed.role.trim()
               : convId;
-        const state =
-          typeof parsed.state === "string" ? parsed.state : "RUNNING";
+        const state = typeof parsed.state === "string" ? parsed.state : "RUNNING";
         const tr = AGY_CONV_ID_RE.test(convId)
           ? await summarizeTranscriptFileAsync(
-              join(
-                appData,
-                "brain",
-                convId,
-                ".system_generated",
-                "logs",
-                "transcript.jsonl"
-              ),
+              join(appData, "brain", convId, ".system_generated", "logs", "transcript.jsonl"),
               appData,
               true,
-              this.transcriptCache
+              this.transcriptCache,
             )
           : null;
         const lowerState = state.toLowerCase();
@@ -1924,7 +1815,7 @@ export class AgentAuxService {
           activity: tr?.activity ?? "",
           activityKind: tr?.activityKind ?? "",
           steps: tr?.recentSteps ?? [],
-          transcriptMtime: tr?.mtime ?? 0
+          transcriptMtime: tr?.mtime ?? 0,
         });
       }
       if (result.length > 0) break;
@@ -1934,7 +1825,7 @@ export class AgentAuxService {
 
   private async inspectClaudeCode(
     sessionId: string | undefined,
-    cwd: string | undefined
+    cwd: string | undefined,
   ): Promise<{
     team: AgentAuxClaudeTeamSnapshot | null;
     tasks: AgentAuxTaskItem[];
@@ -1958,18 +1849,15 @@ export class AgentAuxService {
         const config = await this.readCachedJsonObject(
           join(teamDir, "config.json"),
           claudeRoot,
-          MAX_INBOX_BYTES
+          MAX_INBOX_BYTES,
         );
         if (!config) continue;
 
         const teamName =
-          typeof config.name === "string" && config.name.trim()
-            ? config.name.trim()
-            : teamFolder;
+          typeof config.name === "string" && config.name.trim() ? config.name.trim() : teamFolder;
         const leadSessionId =
           typeof config.leadSessionId === "string" ? config.leadSessionId.trim() : "";
-        const leadAgentId =
-          typeof config.leadAgentId === "string" ? config.leadAgentId.trim() : "";
+        const leadAgentId = typeof config.leadAgentId === "string" ? config.leadAgentId.trim() : "";
         const configCwd = typeof config.cwd === "string" ? config.cwd.trim() : "";
         const rawMembers = Array.isArray(config.members)
           ? config.members.filter((m): m is Record<string, unknown> => isRecord(m))
@@ -1977,37 +1865,32 @@ export class AgentAuxService {
 
         const matchesSession = Boolean(
           sessionId &&
-            (leadSessionId === sessionId ||
-              teamName === sessionId ||
-              teamFolder === sessionId ||
-              rawMembers.some(
-                (m) =>
-                  m.agentId === sessionId ||
-                  m.sessionId === sessionId ||
-                  m.conversationId === sessionId
-              ))
+          (leadSessionId === sessionId ||
+            teamName === sessionId ||
+            teamFolder === sessionId ||
+            rawMembers.some(
+              (m) =>
+                m.agentId === sessionId ||
+                m.sessionId === sessionId ||
+                m.conversationId === sessionId,
+            )),
         );
         const matchesCwd = Boolean(
           cwd &&
-            (pathsMatch(configCwd, cwd) ||
-              rawMembers.some(
-                (m) => typeof m.cwd === "string" && pathsMatch(m.cwd, cwd)
-              ))
+          (pathsMatch(configCwd, cwd) ||
+            rawMembers.some((m) => typeof m.cwd === "string" && pathsMatch(m.cwd, cwd))),
         );
 
         if (!matchesSession && !matchesCwd) continue;
 
         const members: AgentAuxClaudeTeamMember[] = rawMembers.map((m, idx) => {
           const name =
-            typeof m.name === "string" && m.name.trim()
-              ? m.name.trim()
-              : `teammate-${idx + 1}`;
+            typeof m.name === "string" && m.name.trim() ? m.name.trim() : `teammate-${idx + 1}`;
           const agentId =
             typeof m.agentId === "string" && m.agentId.trim()
               ? m.agentId.trim()
               : `${name}@${teamName}`;
-          const rawStatus =
-            typeof m.status === "string" ? m.status.toLowerCase() : "";
+          const rawStatus = typeof m.status === "string" ? m.status.toLowerCase() : "";
           const status: AgentAuxClaudeTeamMember["status"] =
             rawStatus === "done" ||
             rawStatus === "completed" ||
@@ -2020,20 +1903,17 @@ export class AgentAuxService {
           return {
             agentId,
             name,
-            agentType:
-              typeof m.agentType === "string" ? m.agentType : "teammate",
+            agentType: typeof m.agentType === "string" ? m.agentType : "teammate",
             model: typeof m.model === "string" ? m.model : "",
             color: typeof m.color === "string" ? m.color : "",
             cwd: typeof m.cwd === "string" ? m.cwd : configCwd,
-            backendType:
-              typeof m.backendType === "string" ? m.backendType : "",
+            backendType: typeof m.backendType === "string" ? m.backendType : "",
             status,
             isLead:
               agentId === leadAgentId ||
               name === "team-lead" ||
-              (typeof m.agentType === "string" &&
-                m.agentType.toLowerCase().includes("lead")),
-            ...(typeof m.joinedAt === "number" ? { joinedAt: m.joinedAt } : {})
+              (typeof m.agentType === "string" && m.agentType.toLowerCase().includes("lead")),
+            ...(typeof m.joinedAt === "number" ? { joinedAt: m.joinedAt } : {}),
           };
         });
 
@@ -2060,7 +1940,7 @@ export class AgentAuxService {
             const text = await readSmallTextFileAsync(
               join(inboxesDir, file),
               claudeRoot,
-              MAX_INBOX_BYTES
+              MAX_INBOX_BYTES,
             );
             if (!text) continue;
             let parsed: unknown;
@@ -2089,8 +1969,7 @@ export class AgentAuxService {
                     ? entry.content
                     : "";
               if (!msgText.trim()) continue;
-              const summary =
-                typeof entry.summary === "string" ? entry.summary : "";
+              const summary = typeof entry.summary === "string" ? entry.summary : "";
               const time =
                 typeof entry.timestamp === "string"
                   ? entry.timestamp
@@ -2105,9 +1984,7 @@ export class AgentAuxService {
                 time,
                 ts: boardTimeMs(time),
                 read: entry.read === true,
-                ...(typeof entry.color === "string" && entry.color
-                  ? { color: entry.color }
-                  : {})
+                ...(typeof entry.color === "string" && entry.color ? { color: entry.color } : {}),
               });
             }
           }
@@ -2121,7 +1998,7 @@ export class AgentAuxService {
           .map((entry, idx) => {
             const extracted = extractBoardMentions(entry.text, allNames);
             const mentions = [...new Set([entry.recipient, ...extracted.mentions])].filter(
-              (n) => n !== entry.from
+              (n) => n !== entry.from,
             );
             for (const to of mentions) {
               const key = `${entry.from}\0${to}`;
@@ -2130,7 +2007,7 @@ export class AgentAuxService {
                 to,
                 count: 0,
                 direct: 0,
-                viaAll: 0
+                viaAll: 0,
               };
               edge.count += 1;
               edge.direct += 1;
@@ -2147,18 +2024,17 @@ export class AgentAuxService {
               mentions,
               all: extracted.all,
               read: entry.read,
-              ...(entry.color ? { color: entry.color } : {})
+              ...(entry.color ? { color: entry.color } : {}),
             };
           });
 
         matchedTeam = {
           teamName,
-          description:
-            typeof config.description === "string" ? config.description : "",
+          description: typeof config.description === "string" ? config.description : "",
           leadSessionId,
           members,
           messages,
-          edges: [...edgeMap.values()]
+          edges: [...edgeMap.values()],
         };
         matchedTeamFolder = teamFolder;
         break;
@@ -2191,7 +2067,7 @@ export class AgentAuxService {
           const parsed = await this.readCachedJsonObject(
             join(bucketDir, file),
             claudeRoot,
-            MAX_TASK_BYTES
+            MAX_TASK_BYTES,
           );
           if (!parsed) continue;
           const id =
@@ -2217,23 +2093,19 @@ export class AgentAuxService {
           const blockedBy = Array.isArray(parsed.blockedBy)
             ? parsed.blockedBy.map((x) => String(x))
             : [];
-          const blocks = Array.isArray(parsed.blocks)
-            ? parsed.blocks.map((x) => String(x))
-            : [];
+          const blocks = Array.isArray(parsed.blocks) ? parsed.blocks.map((x) => String(x)) : [];
           tasksById.set(id, {
             id,
             subject,
-            description:
-              typeof parsed.description === "string" ? parsed.description : "",
+            description: typeof parsed.description === "string" ? parsed.description : "",
             ...(typeof parsed.activeForm === "string" && parsed.activeForm
               ? { activeForm: parsed.activeForm }
               : {}),
-            status:
-              status === "pending" && blockedBy.length > 0 ? "blocked" : status,
+            status: status === "pending" && blockedBy.length > 0 ? "blocked" : status,
             owner: typeof parsed.owner === "string" ? parsed.owner : "",
             blockedBy,
             blocks,
-            source: "claude-tasks"
+            source: "claude-tasks",
           });
         }
       }
@@ -2241,13 +2113,13 @@ export class AgentAuxService {
 
     return {
       team: matchedTeam,
-      tasks: [...tasksById.values()]
+      tasks: [...tasksById.values()],
     };
   }
 
   private async inspectCodex(
     sessionId: string | undefined,
-    cwd: string | undefined
+    cwd: string | undefined,
   ): Promise<AgentAuxCodexSnapshot | null> {
     const codexRoot = this.codexHomeDirOverride ?? join(homedir(), ".codex");
     const codexRootStat = await safeStatAsync(codexRoot);
@@ -2280,7 +2152,7 @@ export class AgentAuxService {
             let parentId = sessionId;
             const asChild = db
               .prepare(
-                "SELECT parent_thread_id FROM thread_spawn_edges WHERE child_thread_id = ? LIMIT 1"
+                "SELECT parent_thread_id FROM thread_spawn_edges WHERE child_thread_id = ? LIMIT 1",
               )
               .get(sessionId) as { parent_thread_id?: string } | undefined;
             if (typeof asChild?.parent_thread_id === "string" && asChild.parent_thread_id) {
@@ -2296,40 +2168,33 @@ export class AgentAuxService {
                    LEFT JOIN threads t ON t.id = e.child_thread_id
                   WHERE e.parent_thread_id = ?
                   ORDER BY COALESCE(t.updated_at_ms, 0) DESC
-                  LIMIT 64`
+                  LIMIT 64`,
               )
               .all(parentId) as Array<Record<string, unknown>>;
 
             for (const row of rows) {
-              const childId =
-                typeof row.child_thread_id === "string" ? row.child_thread_id : "";
+              const childId = typeof row.child_thread_id === "string" ? row.child_thread_id : "";
               if (!childId) continue;
               queriedIds.add(childId);
               queriedThreads.push({
                 threadId: childId,
                 parentThreadId:
-                  typeof row.parent_thread_id === "string"
-                    ? row.parent_thread_id
-                    : parentId,
+                  typeof row.parent_thread_id === "string" ? row.parent_thread_id : parentId,
                 status: typeof row.status === "string" ? row.status : "unknown",
                 title: typeof row.title === "string" ? row.title : childId,
-                nickname:
-                  typeof row.agent_nickname === "string" ? row.agent_nickname : "",
+                nickname: typeof row.agent_nickname === "string" ? row.agent_nickname : "",
                 role: typeof row.agent_role === "string" ? row.agent_role : "",
                 model: typeof row.model === "string" ? row.model : "",
                 reasoningEffort:
-                  typeof row.reasoning_effort === "string"
-                    ? row.reasoning_effort
-                    : "",
+                  typeof row.reasoning_effort === "string" ? row.reasoning_effort : "",
                 cwd: typeof row.cwd === "string" ? row.cwd : "",
-                updatedAtMs:
-                  typeof row.updated_at_ms === "number" ? row.updated_at_ms : 0
+                updatedAtMs: typeof row.updated_at_ms === "number" ? row.updated_at_ms : 0,
               });
             }
             setBoundedCache(this.codexStateCache, stateCacheKey, {
               fingerprint: stateFingerprint,
               spawnedThreads: queriedThreads,
-              relatedThreadIds: [...queriedIds]
+              relatedThreadIds: [...queriedIds],
             });
             spawnedThreads = queriedThreads;
             for (const tid of queriedIds) {
@@ -2371,7 +2236,7 @@ export class AgentAuxService {
                         time_used_seconds, created_at_ms, updated_at_ms
                    FROM thread_goals
                   WHERE thread_id IN (${placeholders})
-                  ORDER BY updated_at_ms DESC`
+                  ORDER BY updated_at_ms DESC`,
               )
               .all(...sortedIds) as Array<Record<string, unknown>>;
 
@@ -2395,22 +2260,17 @@ export class AgentAuxService {
                 goalId,
                 objective,
                 status,
-                tokenBudget:
-                  typeof row.token_budget === "number" ? row.token_budget : null,
+                tokenBudget: typeof row.token_budget === "number" ? row.token_budget : null,
                 tokensUsed: typeof row.tokens_used === "number" ? row.tokens_used : 0,
                 timeUsedSeconds:
-                  typeof row.time_used_seconds === "number"
-                    ? row.time_used_seconds
-                    : 0,
-                createdAtMs:
-                  typeof row.created_at_ms === "number" ? row.created_at_ms : 0,
-                updatedAtMs:
-                  typeof row.updated_at_ms === "number" ? row.updated_at_ms : 0
+                  typeof row.time_used_seconds === "number" ? row.time_used_seconds : 0,
+                createdAtMs: typeof row.created_at_ms === "number" ? row.created_at_ms : 0,
+                updatedAtMs: typeof row.updated_at_ms === "number" ? row.updated_at_ms : 0,
               });
             }
             setBoundedCache(this.codexGoalsCache, goalsCacheKey, {
               fingerprint: goalsFingerprint,
-              goals: queriedGoals
+              goals: queriedGoals,
             });
             goals = queriedGoals;
           } catch {

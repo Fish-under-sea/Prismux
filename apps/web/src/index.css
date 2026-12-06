@@ -1115,7 +1115,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(prismux-
 
   html[data-pmx-glass="1"] .pmx-work-steps-drawer,
   html [data-pmx-glass="1"] .pmx-work-steps-drawer {
-    border-left-color: color-mix(in srgb, var(--pmx-accent-text, var(--contrast-foreground)) 32%, transparent);
+    border-left-color: color-mix(
+      in srgb,
+      var(--pmx-accent-text, var(--contrast-foreground)) 32%,
+      transparent
+    );
   }
 
   .settings-slider {
@@ -3662,7 +3666,9 @@ html[data-pmx-glass="1"] [data-slot="popover-popup"]:has([data-turn-usage-popove
   will-change: opacity, transform;
 }
 
-.pmx-continuity-disclosure[data-open="true"] > .pmx-continuity-disclosure-inner > .pmx-continuity-disclosure-content {
+.pmx-continuity-disclosure[data-open="true"]
+  > .pmx-continuity-disclosure-inner
+  > .pmx-continuity-disclosure-content {
   opacity: 1;
   transform: translate3d(0, 0, 0);
 }

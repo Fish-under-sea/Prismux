@@ -1,4 +1,7 @@
-import { type EnvironmentContextRecord, resolveEnvironmentMachineKind } from "@prismux/core-contracts";
+import {
+  type EnvironmentContextRecord,
+  resolveEnvironmentMachineKind,
+} from "@prismux/core-contracts";
 
 import { useGT } from "gt-react";
 

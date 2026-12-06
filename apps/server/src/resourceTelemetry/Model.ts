@@ -151,7 +151,9 @@ function syntheticNativeSample(
         ? previous.process.cpuTimeMs +
           Math.max(
             0,
-            Math.round(((sampledAtMs - previous.sampledAtMs) * normalizedCpuPercent * logicalCpuCount) / 100),
+            Math.round(
+              ((sampledAtMs - previous.sampledAtMs) * normalizedCpuPercent * logicalCpuCount) / 100,
+            ),
           )
         : 0;
   return {

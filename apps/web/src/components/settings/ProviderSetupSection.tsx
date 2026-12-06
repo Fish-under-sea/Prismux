@@ -38,10 +38,7 @@ interface ProviderSetupSectionProps {
 export function ProviderSetupSection(props: ProviderSetupSectionProps) {
   const gt = useGT();
   return (
-    <section
-      aria-label={gt("Antigravity setup")}
-      className="divide-y divide-border/45 text-xs"
-    >
+    <section aria-label={gt("Antigravity setup")} className="divide-y divide-border/45 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3">
         <div className="min-w-0">
           <h3 className="text-sm font-medium text-foreground">{gt("Environment")}</h3>
@@ -293,8 +290,7 @@ function ProviderSetupActions({
                   }
                 >
                   {installation?.installedVersion
-                    ? installation.version &&
-                      installation.version !== installation.installedVersion
+                    ? installation.version && installation.version !== installation.installedVersion
                       ? gt("Update Antigravity")
                       : gt("Reinstall Antigravity")
                     : installation?.phase === "failed" || installation?.phase === "cancelled"

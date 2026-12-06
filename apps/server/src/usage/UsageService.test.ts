@@ -1375,7 +1375,9 @@ describe("UsageService", () => {
         [first, 7],
         [second, 11],
       ] as const) {
-        const root = yield* Effect.promise(() => NodeFSP.realpath(NodePath.join(dir, "conversations")));
+        const root = yield* Effect.promise(() =>
+          NodeFSP.realpath(NodePath.join(dir, "conversations")),
+        );
         assert.include(roots, root);
         assert.strictEqual(
           summary.buckets
@@ -2746,9 +2748,7 @@ describe("UsageService", () => {
                     probe === 1 ? firstScanStarted : secondScanStarted,
                     undefined,
                   ).pipe(
-                    Effect.andThen(
-                      probe === 1 ? Deferred.await(releaseFirstScan) : Effect.void,
-                    ),
+                    Effect.andThen(probe === 1 ? Deferred.await(releaseFirstScan) : Effect.void),
                   );
                 }),
               ),
@@ -2855,63 +2855,65 @@ describe("UsageService", () => {
       }),
   );
 
-  it.effect("stays offline on readSummary even for unlisted models until explicit refreshRates is invoked", () =>
-    Effect.gen(function* () {
-      yield* TestClock.setTime(Date.parse("2026-08-02T00:00:00Z"));
-      const { transcript, settings, home } = yield* setup;
-      yield* Effect.promise(() =>
-        NodeFSP.writeFile(
-          transcript,
-          claudeLine(1, 5, "claude-new-model") + claudeLine(2, 5, "claude-unknown-model"),
-        ),
-      );
-      const requests: string[] = [];
-      let ratesDocument: Record<string, unknown> = {
-        "claude-fable-5": { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 },
-      };
-      const serviceLayer = layerService({
-        prefix: "usage-service-unlisted-model-test",
-        home,
-        settings,
-        onRatesFetch: (request) => requests.push(request.url),
-        ratesResponse: () => Effect.succeed(Response.json(ratesDocument)),
-      });
-      const newModelCost = (summary: UsageSummary) =>
-        summary.buckets.find((bucket) => bucket.model === "claude-new-model")?.costUsd;
+  it.effect(
+    "stays offline on readSummary even for unlisted models until explicit refreshRates is invoked",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T00:00:00Z"));
+        const { transcript, settings, home } = yield* setup;
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(
+            transcript,
+            claudeLine(1, 5, "claude-new-model") + claudeLine(2, 5, "claude-unknown-model"),
+          ),
+        );
+        const requests: string[] = [];
+        let ratesDocument: Record<string, unknown> = {
+          "claude-fable-5": { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 },
+        };
+        const serviceLayer = layerService({
+          prefix: "usage-service-unlisted-model-test",
+          home,
+          settings,
+          onRatesFetch: (request) => requests.push(request.url),
+          ratesResponse: () => Effect.succeed(Response.json(ratesDocument)),
+        });
+        const newModelCost = (summary: UsageSummary) =>
+          summary.buckets.find((bucket) => bucket.model === "claude-new-model")?.costUsd;
 
-      // Default readSummary makes strictly 0 outbound requests even when models are unlisted.
-      const firstService = yield* UsageService.make.pipe(Effect.provide(serviceLayer));
-      const first = yield* firstService.readSummary(WINDOW);
-      assert.strictEqual(newModelCost(first), 0);
-      assert.strictEqual(requests.length, 0);
+        // Default readSummary makes strictly 0 outbound requests even when models are unlisted.
+        const firstService = yield* UsageService.make.pipe(Effect.provide(serviceLayer));
+        const first = yield* firstService.readSummary(WINDOW);
+        assert.strictEqual(newModelCost(first), 0);
+        assert.strictEqual(requests.length, 0);
 
-      // Explicit manual refresh fetches live rates once.
-      yield* firstService.refreshRates;
-      assert.strictEqual(requests.length, 1);
+        // Explicit manual refresh fetches live rates once.
+        yield* firstService.refreshRates;
+        assert.strictEqual(requests.length, 1);
 
-      // An hour later LiteLLM lists the new model; a restarted server STILL makes 0 silent requests on readSummary.
-      ratesDocument = {
-        ...ratesDocument,
-        "claude-new-model": { input_cost_per_token: 2e-5, output_cost_per_token: 1e-4 },
-      };
-      yield* TestClock.adjust(Duration.hours(1));
-      const service = yield* UsageService.make.pipe(Effect.provide(serviceLayer));
-      const beforeManualRefresh = yield* service.readSummary(WINDOW);
-      assert.strictEqual(newModelCost(beforeManualRefresh), 0);
-      assert.strictEqual(requests.length, 1);
+        // An hour later LiteLLM lists the new model; a restarted server STILL makes 0 silent requests on readSummary.
+        ratesDocument = {
+          ...ratesDocument,
+          "claude-new-model": { input_cost_per_token: 2e-5, output_cost_per_token: 1e-4 },
+        };
+        yield* TestClock.adjust(Duration.hours(1));
+        const service = yield* UsageService.make.pipe(Effect.provide(serviceLayer));
+        const beforeManualRefresh = yield* service.readSummary(WINDOW);
+        assert.strictEqual(newModelCost(beforeManualRefresh), 0);
+        assert.strictEqual(requests.length, 1);
 
-      // Explicit refreshRates picks up the newly listed model and persists it cleanly.
-      yield* service.refreshRates;
-      const refreshed = yield* service.readSummary(WINDOW);
-      assert.strictEqual(refreshed.pricing.status, "fresh");
-      assert.closeTo(newModelCost(refreshed) ?? -1, 10 * 2e-5 + 5 * 1e-4, 1e-12);
-      assert.strictEqual(requests.length, 2);
+        // Explicit refreshRates picks up the newly listed model and persists it cleanly.
+        yield* service.refreshRates;
+        const refreshed = yield* service.readSummary(WINDOW);
+        assert.strictEqual(refreshed.pricing.status, "fresh");
+        assert.closeTo(newModelCost(refreshed) ?? -1, 10 * 2e-5 + 5 * 1e-4, 1e-12);
+        assert.strictEqual(requests.length, 2);
 
-      // Subsequent readSummary remains offline with zero additional requests.
-      yield* TestClock.adjust(Duration.hours(1));
-      yield* service.readSummary(WINDOW);
-      assert.strictEqual(requests.length, 2);
-    }),
+        // Subsequent readSummary remains offline with zero additional requests.
+        yield* TestClock.adjust(Duration.hours(1));
+        yield* service.readSummary(WINDOW);
+        assert.strictEqual(requests.length, 2);
+      }),
   );
 
   it.effect("does not orphan an in-flight scan when its first caller is interrupted", () =>
@@ -2992,176 +2994,187 @@ describe("UsageService", () => {
     }),
   );
 
-  it.effect("returns schema-valid per-call callLogs from real local transcripts with null timings", () =>
-    Effect.gen(function* () {
-      const { transcript, settings, home } = yield* setup;
-      const earlier = `${JSON.stringify({
-        type: "assistant",
-        timestamp: "2026-08-01T10:00:00Z",
-        requestId: "req_1",
-        sessionId: "session-call-1",
-        message: {
-          id: "msg_1",
-          model: "claude-fable-5",
-          usage: { input_tokens: 10, output_tokens: 25 },
-        },
-      })}\n`;
-      const later = `${JSON.stringify({
-        type: "assistant",
-        timestamp: "2026-08-01T10:05:00Z",
-        requestId: "req_2",
-        sessionId: "session-call-2",
-        message: {
-          id: "msg_2",
-          model: "claude-fable-5",
-          usage: { input_tokens: 10, cache_read_input_tokens: 90, output_tokens: 40 },
-        },
-      })}\n`;
-      yield* Effect.promise(() => NodeFSP.writeFile(transcript, earlier + later));
-      const service = yield* UsageService.make.pipe(
-        Effect.provide(layerService({ prefix: "usage-service-call-logs-test", home, settings })),
-      );
-      const summary = yield* service.readSummary(WINDOW);
+  it.effect(
+    "returns schema-valid per-call callLogs from real local transcripts with null timings",
+    () =>
+      Effect.gen(function* () {
+        const { transcript, settings, home } = yield* setup;
+        const earlier = `${JSON.stringify({
+          type: "assistant",
+          timestamp: "2026-08-01T10:00:00Z",
+          requestId: "req_1",
+          sessionId: "session-call-1",
+          message: {
+            id: "msg_1",
+            model: "claude-fable-5",
+            usage: { input_tokens: 10, output_tokens: 25 },
+          },
+        })}\n`;
+        const later = `${JSON.stringify({
+          type: "assistant",
+          timestamp: "2026-08-01T10:05:00Z",
+          requestId: "req_2",
+          sessionId: "session-call-2",
+          message: {
+            id: "msg_2",
+            model: "claude-fable-5",
+            usage: { input_tokens: 10, cache_read_input_tokens: 90, output_tokens: 40 },
+          },
+        })}\n`;
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, earlier + later));
+        const service = yield* UsageService.make.pipe(
+          Effect.provide(layerService({ prefix: "usage-service-call-logs-test", home, settings })),
+        );
+        const summary = yield* service.readSummary(WINDOW);
 
-      const decoded = yield* decodeUsageSummary(summary);
-      assert.strictEqual(decoded.callLogs?.length, 2);
-      const newest = decoded.callLogs?.[0];
-      assert.isDefined(newest);
-      assert.strictEqual(newest?.timestamp, "2026-08-01T10:05:00.000Z");
-      assert.strictEqual(newest?.provider, "claude");
-      assert.strictEqual(newest?.model, "claude-fable-5");
-      assert.strictEqual(newest?.threadId, "session-call-2");
-      assert.strictEqual(newest?.inputTokens, 10);
-      assert.strictEqual(newest?.cachedInputTokens, 90);
-      assert.strictEqual(newest?.cacheCreationTokens, 0);
-      assert.strictEqual(newest?.outputTokens, 40);
-      assert.strictEqual(newest?.cacheHitRate, 0.9);
-      assert.strictEqual(newest?.ttftMs, null);
-      assert.strictEqual(newest?.durationMs, null);
-      assert.strictEqual(newest?.tps, null);
+        const decoded = yield* decodeUsageSummary(summary);
+        assert.strictEqual(decoded.callLogs?.length, 2);
+        const newest = decoded.callLogs?.[0];
+        assert.isDefined(newest);
+        assert.strictEqual(newest?.timestamp, "2026-08-01T10:05:00.000Z");
+        assert.strictEqual(newest?.provider, "claude");
+        assert.strictEqual(newest?.model, "claude-fable-5");
+        assert.strictEqual(newest?.threadId, "session-call-2");
+        assert.strictEqual(newest?.inputTokens, 10);
+        assert.strictEqual(newest?.cachedInputTokens, 90);
+        assert.strictEqual(newest?.cacheCreationTokens, 0);
+        assert.strictEqual(newest?.outputTokens, 40);
+        assert.strictEqual(newest?.cacheHitRate, 0.9);
+        assert.strictEqual(newest?.ttftMs, null);
+        assert.strictEqual(newest?.durationMs, null);
+        assert.strictEqual(newest?.tps, null);
 
-      // Backwards compatibility: older server payloads without `callLogs` still decode cleanly.
-      const { callLogs: _omit, ...legacySummary } = summary;
-      const decodedLegacy = yield* decodeUsageSummary(legacySummary);
-      assert.isUndefined(decodedLegacy.callLogs);
-    }),
+        // Backwards compatibility: older server payloads without `callLogs` still decode cleanly.
+        const { callLogs: _omit, ...legacySummary } = summary;
+        const decodedLegacy = yield* decodeUsageSummary(legacySummary);
+        assert.isUndefined(decodedLegacy.callLogs);
+      }),
   );
 
-  it.effect("scans DeepSeek Harness multi-frame zstd session logs into dsh buckets and callLogs", () =>
-    Effect.gen(function* () {
-      const { settings, home } = yield* setup;
-      const dshSessionDir = NodePath.join(home, ".dsh", "sessions", "--D-Proj--", "dsh-sess-1");
-      const startMs = Date.parse("2026-08-01T11:00:00.000Z");
-      const firstTokenMs = startMs + 1_200;
-      const endMs = startMs + 5_200;
-      const frame1 = NodeZlib.zstdCompressSync(
-        Buffer.from(
-          `${JSON.stringify({
-            type: "session",
-            version: 4,
-            id: "dsh-sess-1",
-            createdAt: startMs - 1_000,
-            isSeeded: false,
-            delegationDepth: 0,
-          })}\n`,
-          "utf8",
-        ),
-        { params: { [NodeZlib.constants.ZSTD_c_checksumFlag]: 1 } },
-      );
-      const frame2 = NodeZlib.zstdCompressSync(
-        Buffer.from(
-          [
-            JSON.stringify({ seq: 1, type: "step/start", time: startMs, data: { turn: 1, step: 1 } }),
-            JSON.stringify({
-              seq: 2,
-              type: "assistant/message",
-              time: endMs,
-              data: {
-                turn: 1,
-                step: 1,
-                usage: {
-                  inputTokens: 400,
-                  outputTokens: 200,
-                  totalTokens: 10_200,
-                  cacheReadTokens: 9_600,
-                },
-                message: {
-                  source: { provider: "magpie", model: "group/deepseek" },
-                  content: [{ type: "text", text: "Hello from DSH" }],
-                },
-                stream: [
-                  {
-                    type: "text-chunks",
-                    time0: firstTokenMs,
-                    index: 0,
-                    dt: [],
-                    texts: ["Hello"],
-                  },
-                ],
-              },
-            }),
-          ].join("\n") + "\n",
-          "utf8",
-        ),
-        { params: { [NodeZlib.constants.ZSTD_c_checksumFlag]: 1 } },
-      );
-      yield* Effect.promise(async () => {
-        await NodeFSP.mkdir(dshSessionDir, { recursive: true });
-        await NodeFSP.writeFile(
-          NodePath.join(dshSessionDir, "session.v4.jsonl.zstd"),
-          Buffer.concat([frame1, frame2]),
+  it.effect(
+    "scans DeepSeek Harness multi-frame zstd session logs into dsh buckets and callLogs",
+    () =>
+      Effect.gen(function* () {
+        const { settings, home } = yield* setup;
+        const dshSessionDir = NodePath.join(home, ".dsh", "sessions", "--D-Proj--", "dsh-sess-1");
+        const startMs = Date.parse("2026-08-01T11:00:00.000Z");
+        const firstTokenMs = startMs + 1_200;
+        const endMs = startMs + 5_200;
+        const frame1 = NodeZlib.zstdCompressSync(
+          Buffer.from(
+            `${JSON.stringify({
+              type: "session",
+              version: 4,
+              id: "dsh-sess-1",
+              createdAt: startMs - 1_000,
+              isSeeded: false,
+              delegationDepth: 0,
+            })}\n`,
+            "utf8",
+          ),
+          { params: { [NodeZlib.constants.ZSTD_c_checksumFlag]: 1 } },
         );
-      });
+        const frame2 = NodeZlib.zstdCompressSync(
+          Buffer.from(
+            [
+              JSON.stringify({
+                seq: 1,
+                type: "step/start",
+                time: startMs,
+                data: { turn: 1, step: 1 },
+              }),
+              JSON.stringify({
+                seq: 2,
+                type: "assistant/message",
+                time: endMs,
+                data: {
+                  turn: 1,
+                  step: 1,
+                  usage: {
+                    inputTokens: 400,
+                    outputTokens: 200,
+                    totalTokens: 10_200,
+                    cacheReadTokens: 9_600,
+                  },
+                  message: {
+                    source: { provider: "magpie", model: "group/deepseek" },
+                    content: [{ type: "text", text: "Hello from DSH" }],
+                  },
+                  stream: [
+                    {
+                      type: "text-chunks",
+                      time0: firstTokenMs,
+                      index: 0,
+                      dt: [],
+                      texts: ["Hello"],
+                    },
+                  ],
+                },
+              }),
+            ].join("\n") + "\n",
+            "utf8",
+          ),
+          { params: { [NodeZlib.constants.ZSTD_c_checksumFlag]: 1 } },
+        );
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(dshSessionDir, { recursive: true });
+          await NodeFSP.writeFile(
+            NodePath.join(dshSessionDir, "session.v4.jsonl.zstd"),
+            Buffer.concat([frame1, frame2]),
+          );
+        });
 
-      const dshSettings = {
-        ...settings,
-        providerInstances: {
-          ...settings.providerInstances,
-          [ProviderInstanceId.make("dsh")]: {
-            driver: ProviderDriverKind.make("acpRegistry"),
-            enabled: true,
-            config: {
-              source: "local",
-              commandPath: "dsh",
-              commandArgs: ["acp"],
+        const dshSettings = {
+          ...settings,
+          providerInstances: {
+            ...settings.providerInstances,
+            [ProviderInstanceId.make("dsh")]: {
+              driver: ProviderDriverKind.make("acpRegistry"),
+              enabled: true,
+              config: {
+                source: "local",
+                commandPath: "dsh",
+                commandArgs: ["acp"],
+              },
             },
           },
-        },
-      };
-      const service = yield* UsageService.make.pipe(
-        Effect.provide(layerService({ prefix: "usage-service-dsh-test", home, settings: dshSettings })),
-      );
-      const summary = yield* service.readSummary(WINDOW);
-      const decoded = yield* decodeUsageSummary(summary);
+        };
+        const service = yield* UsageService.make.pipe(
+          Effect.provide(
+            layerService({ prefix: "usage-service-dsh-test", home, settings: dshSettings }),
+          ),
+        );
+        const summary = yield* service.readSummary(WINDOW);
+        const decoded = yield* decodeUsageSummary(summary);
 
-      const dshSource = decoded.sources.find((source) => source.fingerprint.provider === "dsh");
-      assert.strictEqual(dshSource?.status, "ok");
-      assert.strictEqual(dshSource?.scannedFiles, 1);
-      assert.strictEqual(dshSource?.distinctSessions, 1);
+        const dshSource = decoded.sources.find((source) => source.fingerprint.provider === "dsh");
+        assert.strictEqual(dshSource?.status, "ok");
+        assert.strictEqual(dshSource?.scannedFiles, 1);
+        assert.strictEqual(dshSource?.distinctSessions, 1);
 
-      const dshBucket = decoded.buckets.find((bucket) => bucket.provider === "dsh");
-      assert.isDefined(dshBucket);
-      assert.strictEqual(dshBucket?.model, "group/deepseek");
-      assert.deepStrictEqual(dshBucket?.totals, {
-        uncachedInputTokens: 400,
-        cachedInputTokens: 9_600,
-        cacheCreationTokens: 0,
-        outputTokens: 200,
-        reasoningTokens: 0,
-      });
+        const dshBucket = decoded.buckets.find((bucket) => bucket.provider === "dsh");
+        assert.isDefined(dshBucket);
+        assert.strictEqual(dshBucket?.model, "group/deepseek");
+        assert.deepStrictEqual(dshBucket?.totals, {
+          uncachedInputTokens: 400,
+          cachedInputTokens: 9_600,
+          cacheCreationTokens: 0,
+          outputTokens: 200,
+          reasoningTokens: 0,
+        });
 
-      const dshLog = decoded.callLogs?.find((log) => log.provider === "dsh");
-      assert.isDefined(dshLog);
-      assert.strictEqual(dshLog?.model, "group/deepseek");
-      assert.strictEqual(dshLog?.threadId, "dsh-sess-1");
-      assert.strictEqual(dshLog?.inputTokens, 400);
-      assert.strictEqual(dshLog?.cachedInputTokens, 9_600);
-      assert.strictEqual(dshLog?.outputTokens, 200);
-      assert.strictEqual(dshLog?.cacheHitRate, 0.96);
-      assert.strictEqual(dshLog?.ttftMs, 1_200);
-      assert.strictEqual(dshLog?.durationMs, 5_200);
-      assert.strictEqual(dshLog?.tps, 50); // 200 tokens / ((5200 - 1200) / 1000)s
-    }),
+        const dshLog = decoded.callLogs?.find((log) => log.provider === "dsh");
+        assert.isDefined(dshLog);
+        assert.strictEqual(dshLog?.model, "group/deepseek");
+        assert.strictEqual(dshLog?.threadId, "dsh-sess-1");
+        assert.strictEqual(dshLog?.inputTokens, 400);
+        assert.strictEqual(dshLog?.cachedInputTokens, 9_600);
+        assert.strictEqual(dshLog?.outputTokens, 200);
+        assert.strictEqual(dshLog?.cacheHitRate, 0.96);
+        assert.strictEqual(dshLog?.ttftMs, 1_200);
+        assert.strictEqual(dshLog?.durationMs, 5_200);
+        assert.strictEqual(dshLog?.tps, 50); // 200 tokens / ((5200 - 1200) / 1000)s
+      }),
   );
 
   it.effect(

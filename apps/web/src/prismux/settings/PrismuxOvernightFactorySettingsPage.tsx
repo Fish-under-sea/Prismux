@@ -63,10 +63,7 @@ import { Switch } from "../../components/ui/switch";
 import { Textarea } from "../../components/ui/textarea";
 import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
-import {
-  CHIEF_SLOT_UPDATED_EVENT,
-  type ChiefSlotBroadcastDetail,
-} from "../PrismuxChiefStatusPill";
+import { CHIEF_SLOT_UPDATED_EVENT, type ChiefSlotBroadcastDetail } from "../PrismuxChiefStatusPill";
 import { getAnchorHighlightProps, useAnchorHighlight } from "./useAnchorHighlight";
 import {
   PrismuxStageFrame,
@@ -346,7 +343,10 @@ function PrismuxOvernightFactoryShell({
 }) {
   const navigate = useNavigate();
   const routeHash = useLocation({ select: (loc) => loc.hash });
-  const highlightedAnchor = useAnchorHighlight(routeHash, ["email-routing", "email-routing-policy"]);
+  const highlightedAnchor = useAnchorHighlight(routeHash, [
+    "email-routing",
+    "email-routing-policy",
+  ]);
   const primaryEnvironmentId = useAtomValue(localEnvironmentIdAtom);
   const [chiefEnabled, setChiefEnabled] = useState<boolean>(true);
 
@@ -1941,9 +1941,7 @@ function PrismuxOvernightFactoryShell({
           </div>
           <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
             <span className="truncate">
-              {draft.emailEnabled
-                ? "邮箱与工场独立运行"
-                : "可独立前往邮箱面板开启"}
+              {draft.emailEnabled ? "邮箱与工场独立运行" : "可独立前往邮箱面板开启"}
             </span>
             <button
               type="button"
@@ -1968,10 +1966,7 @@ function PrismuxOvernightFactoryShell({
         : draft.email.trim() || `${activePresetSpec.label} · 未填写地址`;
 
   const emailKpiStrip = (
-    <div
-      data-testid="email-kpi-strip"
-      className="grid w-full grid-cols-1 gap-3 md:grid-cols-3"
-    >
+    <div data-testid="email-kpi-strip" className="grid w-full grid-cols-1 gap-3 md:grid-cols-3">
       {/* Email KPI 1: 独立邮箱通道开关 */}
       <div
         data-pmx-work-panel-card="1"
@@ -2006,7 +2001,10 @@ function PrismuxOvernightFactoryShell({
       >
         <div className="flex items-center justify-between gap-2">
           <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-            <ShieldCheckIcon className="size-3.5 shrink-0 text-success-foreground" aria-hidden="true" />
+            <ShieldCheckIcon
+              className="size-3.5 shrink-0 text-success-foreground"
+              aria-hidden="true"
+            />
             入站受理与发件人白名单
           </span>
           <Badge variant={parsedWhitelistCount > 0 ? "success" : "warning"}>
@@ -2074,103 +2072,106 @@ function PrismuxOvernightFactoryShell({
       data-testid="overnight-anchor-email-routing"
       className="h-full rounded-xl transition-[border-color,box-shadow] duration-200"
     >
-    <OvernightSectionCard
-      standalone={standalone}
-      id="email-routing-policy"
-      title="邮箱入站受理与发件人白名单"
-      icon={<ShieldCheckIcon className="size-4" style={PMX_ACCENT_ICON_STYLE} />}
-      className="flex h-full flex-col"
-      headerAction={
-        <Button
-          type="button"
-          size="xs"
-          variant="default"
-          data-testid="email-save-policy-btn"
-          disabled={savingEmailPolicy || !daemonReady}
-          aria-busy={savingEmailPolicy}
-          onClick={() => void handleSaveEmailPolicy()}
-        >
-          <SaveIcon className="size-3.5" />
-          {savingEmailPolicy ? "保存中..." : "保存邮箱策略"}
-        </Button>
-      }
-    >
-      <div data-testid="email-routing-section" className="space-y-4 p-4">
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          此处的邮箱受理策略与发件人白名单完全独立于「夜间工场」：你可以只开邮箱通道让主秘书全天候收发你的私人邮件，而保持夜间代码工场关闭。
-        </p>
+      <OvernightSectionCard
+        standalone={standalone}
+        id="email-routing-policy"
+        title="邮箱入站受理与发件人白名单"
+        icon={<ShieldCheckIcon className="size-4" style={PMX_ACCENT_ICON_STYLE} />}
+        className="flex h-full flex-col"
+        headerAction={
+          <Button
+            type="button"
+            size="xs"
+            variant="default"
+            data-testid="email-save-policy-btn"
+            disabled={savingEmailPolicy || !daemonReady}
+            aria-busy={savingEmailPolicy}
+            onClick={() => void handleSaveEmailPolicy()}
+          >
+            <SaveIcon className="size-3.5" />
+            {savingEmailPolicy ? "保存中..." : "保存邮箱策略"}
+          </Button>
+        }
+      >
+        <div data-testid="email-routing-section" className="space-y-4 p-4">
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            此处的邮箱受理策略与发件人白名单完全独立于「夜间工场」：你可以只开邮箱通道让主秘书全天候收发你的私人邮件，而保持夜间代码工场关闭。
+          </p>
 
-        <div className="grid gap-3 md:grid-cols-2">
-          <div className="space-y-1.5">
-            <span className="block text-xs font-medium text-foreground">入站邮件受理模式</span>
-            <ToggleGroup
-              variant="segmented"
-              aria-label="入站邮件受理模式"
-              value={[draft.emailIntakeMode]}
-              onValueChange={(next) => {
-                const val = next[0];
-                if (val === "unified_chief" || val === "factory_tag_only") {
-                  setDraft((prev) => ({ ...prev, emailIntakeMode: val }));
+          <div className="grid gap-3 md:grid-cols-2">
+            <div className="space-y-1.5">
+              <span className="block text-xs font-medium text-foreground">入站邮件受理模式</span>
+              <ToggleGroup
+                variant="segmented"
+                aria-label="入站邮件受理模式"
+                value={[draft.emailIntakeMode]}
+                onValueChange={(next) => {
+                  const val = next[0];
+                  if (val === "unified_chief" || val === "factory_tag_only") {
+                    setDraft((prev) => ({ ...prev, emailIntakeMode: val }));
+                  }
+                }}
+              >
+                <Toggle value="unified_chief">统一接入主秘书</Toggle>
+                <Toggle value="factory_tag_only">仅 #factory 工场</Toggle>
+              </ToggleGroup>
+              <p className="text-[11px] text-muted-foreground">
+                {draft.emailIntakeMode === "unified_chief"
+                  ? "白名单发件人的普通邮件直入主秘书持久对话并自动回邮；开启夜间工场时 #factory 自动立项。"
+                  : "仅匹配触发标签的邮件才会受理（需在「夜间工场」面板开启工场才会执行）。"}
+              </p>
+            </div>
+
+            <label className="space-y-1.5">
+              <span className="block text-xs font-medium text-foreground">
+                后台收信轮询间隔（分钟）
+              </span>
+              <Input
+                size="sm"
+                type="number"
+                min={1}
+                max={1440}
+                data-testid="email-poll-interval-input"
+                data-pmx-work-panel-control="1"
+                value={draft.pollIntervalMinutes}
+                onChange={(e) =>
+                  setDraft((prev) => ({ ...prev, pollIntervalMinutes: e.target.value }))
                 }
-              }}
-            >
-              <Toggle value="unified_chief">统一接入主秘书</Toggle>
-              <Toggle value="factory_tag_only">仅 #factory 工场</Toggle>
-            </ToggleGroup>
-            <p className="text-[11px] text-muted-foreground">
-              {draft.emailIntakeMode === "unified_chief"
-                ? "白名单发件人的普通邮件直入主秘书持久对话并自动回邮；开启夜间工场时 #factory 自动立项。"
-                : "仅匹配触发标签的邮件才会受理（需在「夜间工场」面板开启工场才会执行）。"}
-            </p>
+              />
+              <p className="text-[11px] text-muted-foreground">
+                建议 3–10 分钟；开启邮箱通道后全天候独立轮询，不受夜间工场时间窗口限制。
+              </p>
+            </label>
           </div>
 
-          <label className="space-y-1.5">
-            <span className="block text-xs font-medium text-foreground">后台收信轮询间隔（分钟）</span>
-            <Input
+          <label className="block space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                <ShieldAlertIcon className="size-3.5 text-warning" />
+                精确发件人白名单（一行一个个人邮箱地址）
+              </span>
+              <Badge variant={parsedWhitelistCount > 0 ? "success" : "warning"} size="sm">
+                已配置 {parsedWhitelistCount} 个
+              </Badge>
+            </div>
+            <Textarea
               size="sm"
-              type="number"
-              min={1}
-              max={1440}
-              data-testid="email-poll-interval-input"
+              rows={4}
+              data-testid="email-whitelist-textarea"
               data-pmx-work-panel-control="1"
-              value={draft.pollIntervalMinutes}
+              value={draft.allowedSendersText}
               onChange={(e) =>
-                setDraft((prev) => ({ ...prev, pollIntervalMinutes: e.target.value }))
+                setDraft((prev) => ({ ...prev, allowedSendersText: e.target.value }))
               }
+              placeholder={"owner@example.com\nbackup@qq.com"}
             />
             <p className="text-[11px] text-muted-foreground">
-              建议 3–10 分钟；开启邮箱通道后全天候独立轮询，不受夜间工场时间窗口限制。
+              安全红线：默认留空时拦截所有外部邮件；使用个人版 Antigravity 主秘书时严禁填写 *@domain
+              域通配符。
             </p>
           </label>
         </div>
-
-        <label className="block space-y-1.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-              <ShieldAlertIcon className="size-3.5 text-warning" />
-              精确发件人白名单（一行一个个人邮箱地址）
-            </span>
-            <Badge variant={parsedWhitelistCount > 0 ? "success" : "warning"} size="sm">
-              已配置 {parsedWhitelistCount} 个
-            </Badge>
-          </div>
-          <Textarea
-            size="sm"
-            rows={4}
-            data-testid="email-whitelist-textarea"
-            data-pmx-work-panel-control="1"
-            value={draft.allowedSendersText}
-            onChange={(e) =>
-              setDraft((prev) => ({ ...prev, allowedSendersText: e.target.value }))
-            }
-            placeholder={"owner@example.com\nbackup@qq.com"}
-          />
-          <p className="text-[11px] text-muted-foreground">
-            安全红线：默认留空时拦截所有外部邮件；使用个人版 Antigravity 主秘书时严禁填写 *@domain 域通配符。
-          </p>
-        </label>
-      </div>
-    </OvernightSectionCard>
+      </OvernightSectionCard>
     </div>
   );
 
@@ -4951,7 +4952,9 @@ function PrismuxOvernightFactoryShell({
                 size="sm"
                 variant="default"
                 data-testid="overnight-save-strategy-btn"
-                disabled={savingStrategy || agyCompliance.blocked || agyCompliance.hasWildcardSenders}
+                disabled={
+                  savingStrategy || agyCompliance.blocked || agyCompliance.hasWildcardSenders
+                }
                 aria-busy={savingStrategy}
                 onClick={() => void handleSaveStrategy()}
               >
@@ -5387,7 +5390,9 @@ function PrismuxOvernightFactoryShell({
                     data-testid="overnight-workbench-grid"
                     className="grid w-full min-w-0 grid-cols-1 items-stretch gap-4 xl:grid-cols-12"
                   >
-                    <div className="flex min-w-0 flex-col xl:col-span-7">{taskWorkbenchSection}</div>
+                    <div className="flex min-w-0 flex-col xl:col-span-7">
+                      {taskWorkbenchSection}
+                    </div>
                     <div className="flex min-w-0 flex-col xl:col-span-5">{runsHistorySection}</div>
                   </div>
 

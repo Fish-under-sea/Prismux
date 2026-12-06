@@ -266,7 +266,10 @@ export const PrismuxWallpaperBackdrop = memo(function PrismuxWallpaperBackdrop()
 
   // Retain the live WallpaperStage across transient inventory refresh / daemon reconnects
   // whenever `selectedId` or `retainedWallpaper` is still active.
-  if ((!selectedId && !activeWallpaper) || isWallpaperGatedByEngine(activeWallpaper, snapshot.settings)) {
+  if (
+    (!selectedId && !activeWallpaper) ||
+    isWallpaperGatedByEngine(activeWallpaper, snapshot.settings)
+  ) {
     return null;
   }
 

@@ -7,11 +7,7 @@ import * as NodeZlib from "node:zlib";
 import { afterAll, describe, expect, it } from "vite-plus/test";
 
 import { claudeUsageFormat } from "../provider/Drivers/claudeUsage.ts";
-import {
-  decodeScanCache,
-  USAGE_SCAN_CACHE_VERSION,
-  type CachedFile,
-} from "./usageScanCache.ts";
+import { decodeScanCache, USAGE_SCAN_CACHE_VERSION, type CachedFile } from "./usageScanCache.ts";
 import {
   extractTranscriptWithWorker,
   serializeScanCacheWithWorker,
@@ -62,7 +58,11 @@ describe("usageScanWorker", () => {
       expect(workerFirst?.records[0]?.totals.outputTokens).toBe(25);
 
       // Append a new line plus an unterminated tail line and resume via guard hash.
-      await NodeFSP.appendFile(plainPath, `${claudeLine("2", 40)}\n${claudeLine("tail", 7)}`, "utf8");
+      await NodeFSP.appendFile(
+        plainPath,
+        `${claudeLine("2", 40)}\n${claudeLine("tail", 7)}`,
+        "utf8",
+      );
       const workerResumed = await readTranscriptRecords(
         plainPath,
         claudeUsageFormat,

@@ -171,7 +171,7 @@ function makeMessageRow(text: string): Extract<TimelineRow, { kind: "message" }>
 }
 
 describe("TimelineUserMessageRow", () => {
-  it("binds data-pmx-glass-zone=\"userBubble\" on user message bubbles and omits Copy prompt link", () => {
+  it('binds data-pmx-glass-zone="userBubble" on user message bubbles and omits Copy prompt link', () => {
     const html = renderToStaticMarkup(
       <TimelineRowCtx value={makeSharedState()}>
         <TimelineRowActivityCtx value={makeActivityState()}>
@@ -188,7 +188,7 @@ describe("TimelineUserMessageRow", () => {
     expect(html).not.toContain("app.t3.codes");
   });
 
-  it("binds data-pmx-glass-zone=\"userBubble\" on automation prompt bubbles and omits Copy prompt link", () => {
+  it('binds data-pmx-glass-zone="userBubble" on automation prompt bubbles and omits Copy prompt link', () => {
     const automationRow: Extract<TimelineRow, { kind: "message" }> = {
       ...makeMessageRow("每日定时巡检任务"),
       message: {

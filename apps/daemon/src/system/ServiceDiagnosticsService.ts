@@ -13,15 +13,12 @@ import {
   type DiagnosticCheckItem,
   type DiagnosticCheckStatus,
   type DiagnosticGroupSummary,
-  type ServiceDiagnosticsResponse
+  type ServiceDiagnosticsResponse,
 } from "@prismux/protocol";
 import type { SyncVaultEngine } from "@prismux/sync-vault";
 import type { LifecycleHookBus } from "../hooks/LifecycleHookBus.js";
 import type { PersistentPtyPool } from "../pty/PersistentPtyPool.js";
-import {
-  selectPlatformSandboxBackend,
-  type WorktreeSandbox
-} from "../sandbox/WorktreeSandbox.js";
+import { selectPlatformSandboxBackend, type WorktreeSandbox } from "../sandbox/WorktreeSandbox.js";
 import type { CoreRpcClient } from "../core/CoreRpcClient.js";
 import type { CoreServerSupervisor } from "../core/CoreServerSupervisor.js";
 import { resolve7zaBinary, type AppUpdater } from "../updater/AppUpdater.js";
@@ -55,19 +52,19 @@ import {
   setTtlCached,
   type CliProbeResult,
   type DaemonWindowsRegistryQueryRunner,
-  type TtlCacheEntry
+  type TtlCacheEntry,
 } from "./CliBinaryDiscovery.js";
 import {
   PRISMUX_PROBE_PROVIDER_SPECS,
   PrismuxProviderProbeService,
   canonicalizeProbeProviderId,
-  type ProviderProbeSpec
+  type ProviderProbeSpec,
 } from "./PrismuxProviderProbeService.js";
 import type { ResourceMonitorService } from "./ResourceMonitorService.js";
 import {
   findExecutableOnPath,
   refreshWindowsEnvironmentFromRegistry,
-  type WindowsEnvRefreshResult
+  type WindowsEnvRefreshResult,
 } from "./WindowsEnvRefresh.js";
 
 export {
@@ -88,7 +85,7 @@ export {
   readAsarTextEntrySync,
   resolveDshInstalledVersionFastSync,
   type CliProbeResult,
-  type DaemonWindowsRegistryQueryRunner
+  type DaemonWindowsRegistryQueryRunner,
 };
 
 const DEFAULT_CACHE_TTL_MS = 30_000;
@@ -152,17 +149,13 @@ export interface ServiceDiagnosticsOptions {
   singleCheckTimeoutMs?: number;
   globalBudgetMs?: number;
   /** Injectable CLI version probe for deterministic tests (never reads OAuth/keyring). */
-  cliProbe?: (
-    command: string,
-    args: string[],
-    timeoutMs: number
-  ) => Promise<CliProbeResult>;
+  cliProbe?: (command: string, args: string[], timeoutMs: number) => Promise<CliProbeResult>;
   /** Injectable network reachability probe for deterministic tests. */
   networkProbe?: (
     url: string,
     timeoutMs: number,
     headers?: Record<string, string>,
-    method?: "HEAD" | "GET"
+    method?: "HEAD" | "GET",
   ) => Promise<NetworkProbeResult>;
   /** Injectable Android SDK path detector for deterministic tests. */
   detectAndroidSdk?: () => { sdkRoot: string | null; adbPath: string | null };
@@ -174,9 +167,7 @@ export interface ServiceDiagnosticsOptions {
    */
   refreshEnv?: () => Promise<WindowsEnvRefreshResult | void> | void;
   /** Optional configured/enabled provider IDs to scope AI provider scans by default. */
-  configuredProviders?:
-    | readonly string[]
-    | (() => readonly string[] | null | undefined);
+  configuredProviders?: readonly string[] | (() => readonly string[] | null | undefined);
 }
 
 const CATEGORY_LABELS: Record<DiagnosticCategoryId, string> = {
@@ -185,7 +176,7 @@ const CATEGORY_LABELS: Record<DiagnosticCategoryId, string> = {
   ai_providers: "AI Provider CLI",
   simulators_media: "模拟器与媒体工具",
   network_mirrors: "网络与镜像源",
-  dormant_engines: "沉睡内核状态摘要"
+  dormant_engines: "沉睡内核状态摘要",
 };
 
 /**
@@ -227,7 +218,7 @@ async function defaultNetworkProbe(
   url: string,
   timeoutMs: number,
   headers: Record<string, string> = {},
-  method: "HEAD" | "GET" = "HEAD"
+  method: "HEAD" | "GET" = "HEAD",
 ): Promise<NetworkProbeResult> {
   const started = performance.now();
   return new Promise<NetworkProbeResult>((resolvePromise) => {
@@ -247,7 +238,7 @@ async function defaultNetworkProbe(
         reachable: false,
         statusCode: null,
         latencyMs: null,
-        error: `无效 URL: ${url}`
+        error: `无效 URL: ${url}`,
       });
       return;
     }
@@ -262,23 +253,22 @@ async function defaultNetworkProbe(
           "user-agent": "Mozilla/5.0 (compatible; Prismux-Diagnostics/0.1)",
           "accept-language": "zh-CN,zh;q=0.9,en;q=0.8",
           connection: "close",
-          ...headers
-        }
+          ...headers,
+        },
       },
       (res) => {
         res.resume();
         const statusCode = res.statusCode ?? 0;
         const latencyMs = Math.max(0, Math.round(performance.now() - started));
         // 2xx, 3xx, or 405 (method not allowed on HEAD) still confirms endpoint reachability.
-        const reachable =
-          (statusCode >= 200 && statusCode < 400) || statusCode === 405;
+        const reachable = (statusCode >= 200 && statusCode < 400) || statusCode === 405;
         done({
           reachable,
           statusCode,
           latencyMs,
-          ...(reachable ? {} : { error: `HTTP ${statusCode}` })
+          ...(reachable ? {} : { error: `HTTP ${statusCode}` }),
         });
-      }
+      },
     );
 
     const timer = setTimeout(() => {
@@ -292,7 +282,7 @@ async function defaultNetworkProbe(
         reachable: false,
         statusCode: null,
         latencyMs: Math.max(0, Math.round(performance.now() - started)),
-        error: err.message
+        error: err.message,
       });
     });
 
@@ -336,9 +326,7 @@ function scanWinGetPlatformToolsCandidates(localAppData: string): string[] {
   return candidates;
 }
 
-async function scanWinGetPlatformToolsCandidatesAsync(
-  localAppData: string
-): Promise<string[]> {
+async function scanWinGetPlatformToolsCandidatesAsync(localAppData: string): Promise<string[]> {
   const packagesDir = join(localAppData, "Microsoft", "WinGet", "Packages");
   const candidates: string[] = [];
   try {
@@ -364,7 +352,7 @@ function buildAndroidSdkCacheKey(
   platform: NodeJS.Platform,
   homeDir: string,
   scanWellKnownDirs: boolean,
-  deepScan: boolean
+  deepScan: boolean,
 ): string {
   const readEnv = (k: string) => readEnvCaseInsensitive(env, k, platform) ?? "";
   return [
@@ -376,7 +364,7 @@ function buildAndroidSdkCacheKey(
     readEnv("ANDROID_SDK_ROOT"),
     readEnv("PATH"),
     readEnv("USERPROFILE"),
-    readEnv("LOCALAPPDATA")
+    readEnv("LOCALAPPDATA"),
   ].join("|");
 }
 
@@ -388,7 +376,7 @@ export function defaultDetectAndroidSdk(
     scanWellKnownDirs?: boolean;
     deepScan?: boolean;
     bypassCache?: boolean;
-  } = {}
+  } = {},
 ): {
   sdkRoot: string | null;
   adbPath: string | null;
@@ -412,7 +400,7 @@ export function defaultDetectAndroidSdk(
         androidSdkCache,
         cacheKey,
         result,
-        result.adbPath !== null || result.sdkRoot !== null
+        result.adbPath !== null || result.sdkRoot !== null,
       );
     }
     return result;
@@ -434,8 +422,7 @@ export function defaultDetectAndroidSdk(
       continue;
     }
     if (sdkRoot === null) {
-      sdkRoot =
-        basename(dir).toLowerCase() === "platform-tools" ? dirname(dir) : dir;
+      sdkRoot = basename(dir).toLowerCase() === "platform-tools" ? dirname(dir) : dir;
     }
     const nestedAdb = join(dir, "platform-tools", adbBin);
     if (isExistingFile(nestedAdb)) {
@@ -445,7 +432,7 @@ export function defaultDetectAndroidSdk(
     if (isExistingFile(directAdb)) {
       return finish({
         sdkRoot: inferAndroidSdkRootFromAdb(directAdb) ?? sdkRoot,
-        adbPath: directAdb
+        adbPath: directAdb,
       });
     }
   }
@@ -455,7 +442,7 @@ export function defaultDetectAndroidSdk(
   if (pathAdb) {
     return finish({
       sdkRoot: sdkRoot ?? inferAndroidSdkRootFromAdb(pathAdb),
-      adbPath: pathAdb
+      adbPath: pathAdb,
     });
   }
 
@@ -469,36 +456,35 @@ export function defaultDetectAndroidSdk(
 
   if (platform === "win32") {
     const userProfile = env["USERPROFILE"]?.trim() || homeDir;
-    const localAppData =
-      env["LOCALAPPDATA"]?.trim() || join(userProfile, "AppData", "Local");
+    const localAppData = env["LOCALAPPDATA"]?.trim() || join(userProfile, "AppData", "Local");
     wellKnownRoots.push(
       join(localAppData, "Android", "Sdk"),
-      join(userProfile, "AppData", "Local", "Android", "Sdk")
+      join(userProfile, "AppData", "Local", "Android", "Sdk"),
     );
     directAdbCandidates.push(
       join(localAppData, "Microsoft", "WinGet", "Links", "adb.exe"),
       ...scanWinGetPlatformToolsCandidates(localAppData),
       join(userProfile, "scoop", "shims", "adb.exe"),
-      join(userProfile, "scoop", "apps", "adb", "current", "platform-tools", "adb.exe")
+      join(userProfile, "scoop", "apps", "adb", "current", "platform-tools", "adb.exe"),
     );
     if (deepScan) {
       wellKnownRoots.push("C:\\Android\\Sdk", "D:\\Android\\Sdk");
       directAdbCandidates.push(
         "C:\\ProgramData\\chocolatey\\bin\\adb.exe",
-        "C:\\platform-tools\\adb.exe"
+        "C:\\platform-tools\\adb.exe",
       );
     }
   } else if (platform === "darwin") {
     wellKnownRoots.push(
       join(homeDir, "Library", "Android", "sdk"),
       "/opt/homebrew/share/android-commandlinetools",
-      "/usr/local/share/android-commandlinetools"
+      "/usr/local/share/android-commandlinetools",
     );
   } else {
     wellKnownRoots.push(
       join(homeDir, "Android", "Sdk"),
       "/opt/android-sdk",
-      "/usr/lib/android-sdk"
+      "/usr/lib/android-sdk",
     );
   }
 
@@ -519,7 +505,7 @@ export function defaultDetectAndroidSdk(
     if (isExistingFile(directAdb)) {
       return finish({
         sdkRoot: sdkRoot ?? inferAndroidSdkRootFromAdb(directAdb),
-        adbPath: directAdb
+        adbPath: directAdb,
       });
     }
   }
@@ -535,7 +521,7 @@ export async function defaultDetectAndroidSdkAsync(
     scanWellKnownDirs?: boolean;
     deepScan?: boolean;
     bypassCache?: boolean;
-  } = {}
+  } = {},
 ): Promise<{
   sdkRoot: string | null;
   adbPath: string | null;
@@ -559,7 +545,7 @@ export async function defaultDetectAndroidSdkAsync(
         androidSdkCache,
         cacheKey,
         result,
-        result.adbPath !== null || result.sdkRoot !== null
+        result.adbPath !== null || result.sdkRoot !== null,
       );
     }
     return result;
@@ -580,8 +566,7 @@ export async function defaultDetectAndroidSdkAsync(
       continue;
     }
     if (sdkRoot === null) {
-      sdkRoot =
-        basename(dir).toLowerCase() === "platform-tools" ? dirname(dir) : dir;
+      sdkRoot = basename(dir).toLowerCase() === "platform-tools" ? dirname(dir) : dir;
     }
     const nestedAdb = join(dir, "platform-tools", adbBin);
     if (await isExistingFileAsync(nestedAdb)) {
@@ -591,7 +576,7 @@ export async function defaultDetectAndroidSdkAsync(
     if (await isExistingFileAsync(directAdb)) {
       return finish({
         sdkRoot: inferAndroidSdkRootFromAdb(directAdb) ?? sdkRoot,
-        adbPath: directAdb
+        adbPath: directAdb,
       });
     }
   }
@@ -600,7 +585,7 @@ export async function defaultDetectAndroidSdkAsync(
   if (pathAdb) {
     return finish({
       sdkRoot: sdkRoot ?? inferAndroidSdkRootFromAdb(pathAdb),
-      adbPath: pathAdb
+      adbPath: pathAdb,
     });
   }
 
@@ -613,36 +598,35 @@ export async function defaultDetectAndroidSdkAsync(
 
   if (platform === "win32") {
     const userProfile = env["USERPROFILE"]?.trim() || homeDir;
-    const localAppData =
-      env["LOCALAPPDATA"]?.trim() || join(userProfile, "AppData", "Local");
+    const localAppData = env["LOCALAPPDATA"]?.trim() || join(userProfile, "AppData", "Local");
     wellKnownRoots.push(
       join(localAppData, "Android", "Sdk"),
-      join(userProfile, "AppData", "Local", "Android", "Sdk")
+      join(userProfile, "AppData", "Local", "Android", "Sdk"),
     );
     directAdbCandidates.push(
       join(localAppData, "Microsoft", "WinGet", "Links", "adb.exe"),
       ...(await scanWinGetPlatformToolsCandidatesAsync(localAppData)),
       join(userProfile, "scoop", "shims", "adb.exe"),
-      join(userProfile, "scoop", "apps", "adb", "current", "platform-tools", "adb.exe")
+      join(userProfile, "scoop", "apps", "adb", "current", "platform-tools", "adb.exe"),
     );
     if (deepScan) {
       wellKnownRoots.push("C:\\Android\\Sdk", "D:\\Android\\Sdk");
       directAdbCandidates.push(
         "C:\\ProgramData\\chocolatey\\bin\\adb.exe",
-        "C:\\platform-tools\\adb.exe"
+        "C:\\platform-tools\\adb.exe",
       );
     }
   } else if (platform === "darwin") {
     wellKnownRoots.push(
       join(homeDir, "Library", "Android", "sdk"),
       "/opt/homebrew/share/android-commandlinetools",
-      "/usr/local/share/android-commandlinetools"
+      "/usr/local/share/android-commandlinetools",
     );
   } else {
     wellKnownRoots.push(
       join(homeDir, "Android", "Sdk"),
       "/opt/android-sdk",
-      "/usr/lib/android-sdk"
+      "/usr/lib/android-sdk",
     );
   }
 
@@ -663,7 +647,7 @@ export async function defaultDetectAndroidSdkAsync(
     if (await isExistingFileAsync(directAdb)) {
       return finish({
         sdkRoot: sdkRoot ?? inferAndroidSdkRootFromAdb(directAdb),
-        adbPath: directAdb
+        adbPath: directAdb,
       });
     }
   }
@@ -673,10 +657,10 @@ export async function defaultDetectAndroidSdkAsync(
 
 async function detectLocalToolchainPackageAsync(
   packageBinary: string,
-  dataDir: string
+  dataDir: string,
 ): Promise<string | null> {
   const onPath = findExecutableOnPath([packageBinary], {
-    extraDirs: getDefaultCliExtraDirs()
+    extraDirs: getDefaultCliExtraDirs(),
   });
   if (onPath) {
     return onPath;
@@ -687,13 +671,13 @@ async function detectLocalToolchainPackageAsync(
   const roots = [
     join(dataDir, "device-toolchain"),
     join(home, ".prismux", "device-toolchain"),
-    join(home, ".prismux", "device-toolchain")
+    join(home, ".prismux", "device-toolchain"),
   ];
 
   for (const root of roots) {
     const candidates = [
       join(root, "node_modules", ".bin", `${packageBinary}${binExt}`),
-      join(root, "node_modules", packageBinary, "package.json")
+      join(root, "node_modules", packageBinary, "package.json"),
     ];
     for (const candidate of candidates) {
       if (await pathExistsAsync(candidate)) {
@@ -708,7 +692,7 @@ async function detectLocalToolchainPackageAsync(
 function withTimeoutFallback<T>(
   promise: Promise<T>,
   timeoutMs: number,
-  fallback: () => T
+  fallback: () => T,
 ): Promise<T> {
   return new Promise<T>((resolvePromise) => {
     let settled = false;
@@ -738,9 +722,7 @@ function withTimeoutFallback<T>(
   });
 }
 
-function computeGroupStatus(
-  items: readonly DiagnosticCheckItem[]
-): DiagnosticCheckStatus {
+function computeGroupStatus(items: readonly DiagnosticCheckItem[]): DiagnosticCheckStatus {
   if (items.some((item) => item.status === "error")) {
     return "error";
   }
@@ -769,13 +751,13 @@ export class ServiceDiagnosticsService {
   private readonly cliProbeFn: (
     command: string,
     args: string[],
-    timeoutMs: number
+    timeoutMs: number,
   ) => Promise<CliProbeResult>;
   private readonly networkProbeFn: (
     url: string,
     timeoutMs: number,
     headers?: Record<string, string>,
-    method?: "HEAD" | "GET"
+    method?: "HEAD" | "GET",
   ) => Promise<NetworkProbeResult>;
   private readonly customDetectAndroidSdkFn:
     | (() => { sdkRoot: string | null; adbPath: string | null })
@@ -797,7 +779,7 @@ export class ServiceDiagnosticsService {
     this.cacheTtlMs = options.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
     this.singleCheckTimeoutMs = Math.min(
       options.singleCheckTimeoutMs ?? DEFAULT_SINGLE_CHECK_TIMEOUT_MS,
-      2_500
+      2_500,
     );
     // Installed CLI cold-start probes on Windows get a dedicated timeout decoupled from
     // slow network mirrors; explicit test overrides (`singleCheckTimeoutMs`) are still honored.
@@ -805,22 +787,18 @@ export class ServiceDiagnosticsService {
       options.singleCheckTimeoutMs !== undefined
         ? Math.min(options.singleCheckTimeoutMs, 5_000)
         : DEFAULT_DIAGNOSTICS_CLI_TIMEOUT_MS;
-    this.globalBudgetMs = Math.min(
-      options.globalBudgetMs ?? DEFAULT_GLOBAL_BUDGET_MS,
-      6_000
-    );
+    this.globalBudgetMs = Math.min(options.globalBudgetMs ?? DEFAULT_GLOBAL_BUDGET_MS, 6_000);
     this.customCliProbe = options.cliProbe !== undefined;
     this.cliProbeFn = options.cliProbe ?? defaultCliProbe;
     this.networkProbeFn = options.networkProbe ?? defaultNetworkProbe;
     this.customDetectAndroidSdkFn = options.detectAndroidSdk;
     this.resolve7zaFn =
-      options.resolve7za ??
-      (() => this.opts.appUpdater?.resolve7zaPath() ?? resolve7zaBinary());
+      options.resolve7za ?? (() => this.opts.appUpdater?.resolve7zaPath() ?? resolve7zaBinary());
     this.refreshEnvFn =
       options.refreshEnv ??
       (() =>
         refreshWindowsEnvironmentFromRegistry({
-          timeoutMs: Math.min(600, this.singleCheckTimeoutMs)
+          timeoutMs: Math.min(600, this.singleCheckTimeoutMs),
         }));
     this.configuredProvidersSource = options.configuredProviders;
     if (options.providerProbeService && !options.cliProbe) {
@@ -833,11 +811,10 @@ export class ServiceDiagnosticsService {
         refreshEnv: this.refreshEnvFn,
         ...(options.configuredProviders !== undefined
           ? { configuredProviders: options.configuredProviders }
-          : {})
+          : {}),
       });
     }
-    this.usesCustomCliProbe =
-      this.customCliProbe || this.providerProbeService.hasCustomCliProbe();
+    this.usesCustomCliProbe = this.customCliProbe || this.providerProbeService.hasCustomCliProbe();
   }
 
   setConfiguredProviders(providers: readonly string[] | null): void {
@@ -895,12 +872,10 @@ export class ServiceDiagnosticsService {
   }
 
   async runDiagnostics(
-    forceOrOptions: boolean | RunDiagnosticsOptions = false
+    forceOrOptions: boolean | RunDiagnosticsOptions = false,
   ): Promise<ServiceDiagnosticsResponse> {
     const opts: RunDiagnosticsOptions =
-      typeof forceOrOptions === "boolean"
-        ? { force: forceOrOptions }
-        : forceOrOptions;
+      typeof forceOrOptions === "boolean" ? { force: forceOrOptions } : forceOrOptions;
     const force = opts.force === true;
     const deepScan = opts.deepScan === true;
     const scopedProviders = this.resolveScopedProviderIds(opts);
@@ -911,7 +886,7 @@ export class ServiceDiagnosticsService {
     if (!force && cachedReport !== undefined && now - cachedReport.checkedAt < this.cacheTtlMs) {
       return {
         ...cachedReport,
-        cached: true
+        cached: true,
       };
     }
 
@@ -934,7 +909,7 @@ export class ServiceDiagnosticsService {
       force,
       deepScan,
       scopedProviders,
-      scopeKey
+      scopeKey,
     }).finally(() => {
       if (this.inflightRuns.get(scopeKey) === run) {
         this.inflightRuns.delete(scopeKey);
@@ -951,7 +926,7 @@ export class ServiceDiagnosticsService {
       deepScan: boolean;
       scopedProviders: string[] | null;
       scopeKey: string;
-    }
+    },
   ): Promise<ServiceDiagnosticsResponse> {
     const startedAt = performance.now();
     const budget = this.globalBudgetMs;
@@ -962,7 +937,7 @@ export class ServiceDiagnosticsService {
     await withTimeoutFallback(
       Promise.resolve().then(() => this.refreshEnvFn()),
       envRefreshTimeoutMs,
-      () => undefined
+      () => undefined,
     );
 
     const elapsedAfterEnvMs = Math.max(0, performance.now() - startedAt);
@@ -970,10 +945,9 @@ export class ServiceDiagnosticsService {
     const perCheckTimeout = Math.min(this.singleCheckTimeoutMs, remainingBudget);
     const cliPerCheckTimeout = Math.min(this.cliCheckTimeoutMs, remainingBudget);
 
-    const allowedProviderSet =
-      ctx.scopedProviders !== null ? new Set(ctx.scopedProviders) : null;
+    const allowedProviderSet = ctx.scopedProviders !== null ? new Set(ctx.scopedProviders) : null;
     const providerSpecsToProbe = PRISMUX_PROBE_PROVIDER_SPECS.filter(
-      (spec) => allowedProviderSet === null || allowedProviderSet.has(spec.providerId)
+      (spec) => allowedProviderSet === null || allowedProviderSet.has(spec.providerId),
     );
 
     const checkSpecs: Array<{
@@ -990,25 +964,25 @@ export class ServiceDiagnosticsService {
         id: "host.daemon",
         category: "host_core",
         name: "Prismux Daemon",
-        run: async () => this.checkDaemonCore()
+        run: async () => this.checkDaemonCore(),
       },
       {
         id: "host.core_server",
         category: "host_core",
         name: "Prismux Server",
-        run: () => this.checkCoreServer(perCheckTimeout)
+        run: () => this.checkCoreServer(perCheckTimeout),
       },
       {
         id: "host.electron_bridge",
         category: "host_core",
         name: "Electron Bridge",
-        run: async () => this.checkElectronBridge()
+        run: async () => this.checkElectronBridge(),
       },
       {
         id: "host.resource_monitor",
         category: "host_core",
         name: "Resource Monitor",
-        run: async () => this.checkResourceMonitor()
+        run: async () => this.checkResourceMonitor(),
       },
 
       // b. 记忆与同步 (3)
@@ -1017,21 +991,21 @@ export class ServiceDiagnosticsService {
         category: "memory_sync",
         name: "memory.db (SQLite WAL + FTS5)",
         settingsRoute: "/settings/memory",
-        run: () => this.checkMemoryDb()
+        run: () => this.checkMemoryDb(),
       },
       {
         id: "memory.sqlite_vec",
         category: "memory_sync",
         name: "sqlite-vec 混合向量引擎",
         settingsRoute: "/settings/memory",
-        run: async () => this.checkSqliteVec()
+        run: async () => this.checkSqliteVec(),
       },
       {
         id: "sync.vault",
         category: "memory_sync",
         name: "SyncVault 加密同步通道",
         settingsRoute: "/settings/sync",
-        run: async () => this.checkSyncVault()
+        run: async () => this.checkSyncVault(),
       },
 
       // c. AI Provider CLI — scoped to configured providers when specified; ZERO OAuth/keyring reads
@@ -1045,7 +1019,7 @@ export class ServiceDiagnosticsService {
           ? {
               // Rule A & B: NEVER emit a degraded timeout card for an uninstalled CLI, and
               // gracefully accept installed binaries whose auth mode resolved even if --version was slow.
-              onTimeout: () => this.buildFastProviderTimeoutFallback(spec)
+              onTimeout: () => this.buildFastProviderTimeoutFallback(spec),
             }
           : {}),
         run: () =>
@@ -1053,8 +1027,8 @@ export class ServiceDiagnosticsService {
             spec.providerId,
             cliPerCheckTimeout,
             ctx.force,
-            ctx.deepScan
-          )
+            ctx.deepScan,
+          ),
       })),
 
       // d. 模拟器与媒体工具 (7)
@@ -1064,21 +1038,21 @@ export class ServiceDiagnosticsService {
         name: "7za / 7z 解压工具",
         settingsRoute: "/settings/updates",
         timeoutMs: cliPerCheckTimeout,
-        run: () => this.check7Zip(cliPerCheckTimeout)
+        run: () => this.check7Zip(cliPerCheckTimeout),
       },
       {
         id: "tool.steam_431960",
         category: "simulators_media",
         name: "Steam Workshop 431960 (Wallpaper Engine)",
         settingsRoute: "/settings/wallpaper",
-        run: () => this.checkSteam431960()
+        run: () => this.checkSteam431960(),
       },
       {
         id: "tool.android_sdk",
         category: "simulators_media",
         name: "Android SDK / adb",
         timeoutMs: cliPerCheckTimeout,
-        run: () => this.checkAndroidSdk(cliPerCheckTimeout, ctx.force, ctx.deepScan)
+        run: () => this.checkAndroidSdk(cliPerCheckTimeout, ctx.force, ctx.deepScan),
       },
       {
         id: "tool.expo_device_hub",
@@ -1088,19 +1062,15 @@ export class ServiceDiagnosticsService {
           this.checkDeviceToolchainBinary(
             "tool.expo_device_hub",
             "expo-device-hub",
-            "expo-device-hub"
-          )
+            "expo-device-hub",
+          ),
       },
       {
         id: "tool.agent_device",
         category: "simulators_media",
         name: "agent-device",
         run: () =>
-          this.checkDeviceToolchainBinary(
-            "tool.agent_device",
-            "agent-device",
-            "agent-device"
-          )
+          this.checkDeviceToolchainBinary("tool.agent_device", "agent-device", "agent-device"),
       },
       {
         id: "tool.git",
@@ -1117,8 +1087,8 @@ export class ServiceDiagnosticsService {
             fixCommand: "winget install --id Git.Git -e",
             timeoutMs: cliPerCheckTimeout,
             force: ctx.force,
-            deepScan: ctx.deepScan
-          })
+            deepScan: ctx.deepScan,
+          }),
       },
       {
         id: "tool.gh",
@@ -1135,8 +1105,8 @@ export class ServiceDiagnosticsService {
             fixCommand: "winget install --id GitHub.cli -e",
             timeoutMs: cliPerCheckTimeout,
             force: ctx.force,
-            deepScan: ctx.deepScan
-          })
+            deepScan: ctx.deepScan,
+          }),
       },
 
       // e. 网络与镜像源 (5)
@@ -1151,12 +1121,12 @@ export class ServiceDiagnosticsService {
             name: "GitHub Releases",
             url: `${UPDATE_ENDPOINTS.githubWebBase}/${UPDATE_ENDPOINTS.githubOwner}/${UPDATE_ENDPOINTS.githubRepo}/releases/latest`,
             headers: {
-              accept: "text/html,application/xhtml+xml,*/*;q=0.8"
+              accept: "text/html,application/xhtml+xml,*/*;q=0.8",
             },
             fixAction: "可在「软件更新」切换国内镜像或配置自定义代理前缀",
             settingsRoute: "/settings/updates",
-            timeoutMs: perCheckTimeout
-          })
+            timeoutMs: perCheckTimeout,
+          }),
       },
       {
         id: "mirror.gitee_releases",
@@ -1169,12 +1139,12 @@ export class ServiceDiagnosticsService {
             name: "Gitee Releases（国内源）",
             url: `${UPDATE_ENDPOINTS.giteeWebBase}/${UPDATE_ENDPOINTS.giteeOwner}/${UPDATE_ENDPOINTS.giteeRepo}/releases/latest`,
             headers: {
-              accept: "text/html,application/xhtml+xml,*/*;q=0.8"
+              accept: "text/html,application/xhtml+xml,*/*;q=0.8",
             },
             fixAction: "可在「软件更新」切换为海外 GitHub 源",
             settingsRoute: "/settings/updates",
-            timeoutMs: perCheckTimeout
-          })
+            timeoutMs: perCheckTimeout,
+          }),
       },
       {
         id: "mirror.npmjs",
@@ -1188,8 +1158,8 @@ export class ServiceDiagnosticsService {
             url: `${UPDATE_ENDPOINTS.npmRegistry}/-/ping`,
             fixAction: "可在「软件更新」将插件源切换至 npmmirror 国内镜像",
             settingsRoute: "/settings/updates",
-            timeoutMs: perCheckTimeout
-          })
+            timeoutMs: perCheckTimeout,
+          }),
       },
       {
         id: "mirror.npmmirror",
@@ -1203,14 +1173,14 @@ export class ServiceDiagnosticsService {
             url: `${UPDATE_ENDPOINTS.npmMirrorRegistry}/-/ping`,
             fixAction: "检查网络连接或切换至 npmjs 官方源",
             settingsRoute: "/settings/updates",
-            timeoutMs: perCheckTimeout
-          })
+            timeoutMs: perCheckTimeout,
+          }),
       },
       {
         id: "mirror.huggingface",
         category: "network_mirrors",
         name: "HuggingFace / HF-Mirror",
-        run: () => this.checkHuggingFaceMirror(perCheckTimeout)
+        run: () => this.checkHuggingFaceMirror(perCheckTimeout),
       },
 
       // f. 沉睡内核状态摘要 (3) — read-only summaries
@@ -1218,20 +1188,20 @@ export class ServiceDiagnosticsService {
         id: "engine.overnight_factory",
         category: "dormant_engines",
         name: "OvernightFactory（夜间全自动工场）",
-        run: async () => this.checkOvernightFactory()
+        run: async () => this.checkOvernightFactory(),
       },
       {
         id: "engine.lifecycle_hook_bus",
         category: "dormant_engines",
         name: "LifecycleHookBus（生命周期钩子总线）",
-        run: async () => this.checkLifecycleHookBus()
+        run: async () => this.checkLifecycleHookBus(),
       },
       {
         id: "engine.worktree_sandbox",
         category: "dormant_engines",
         name: "WorktreeSandbox（工作树隔离沙箱）",
-        run: async () => this.checkWorktreeSandbox()
-      }
+        run: async () => this.checkWorktreeSandbox(),
+      },
     ];
 
     const settledRaw = await Promise.all(
@@ -1251,17 +1221,13 @@ export class ServiceDiagnosticsService {
               name: spec.name,
               status: "degraded",
               summary: `探测超时（>${effectiveTimeout}ms），已跳过以保护整体体检响应速度`,
-              ...(spec.settingsRoute !== undefined
-                ? { settingsRoute: spec.settingsRoute }
-                : {})
+              ...(spec.settingsRoute !== undefined ? { settingsRoute: spec.settingsRoute } : {}),
             };
-          }
+          },
         );
-      })
+      }),
     );
-    const settledItems = settledRaw.filter(
-      (item): item is DiagnosticCheckItem => item !== null
-    );
+    const settledItems = settledRaw.filter((item): item is DiagnosticCheckItem => item !== null);
 
     const groups: DiagnosticGroupSummary[] = DIAGNOSTIC_CATEGORIES.map((catId) => {
       const catItems = settledItems.filter((item) => item.category === catId);
@@ -1277,7 +1243,7 @@ export class ServiceDiagnosticsService {
         okCount,
         degradedCount,
         errorCount,
-        items: catItems
+        items: catItems,
       };
     });
 
@@ -1295,10 +1261,10 @@ export class ServiceDiagnosticsService {
         total: settledItems.length,
         ok: okTotal,
         degraded: degradedTotal,
-        error: errorTotal
+        error: errorTotal,
       },
       groups,
-      items: settledItems
+      items: settledItems,
     };
 
     if (runGeneration === this.generation) {
@@ -1322,7 +1288,7 @@ export class ServiceDiagnosticsService {
       status: "ok",
       version: this.opts.version,
       summary: `运行正常（v${this.opts.version}，已运行 ${uptimeSec}s）`,
-      detail: `PID ${process.pid} · 数据目录 ${this.opts.dataDir}`
+      detail: `PID ${process.pid} · 数据目录 ${this.opts.dataDir}`,
     };
   }
 
@@ -1337,7 +1303,7 @@ export class ServiceDiagnosticsService {
         name: "Prismux Server",
         status: "ok",
         summary: `已连接${sup?.pid ? `（PID ${sup.pid}）` : ""}`,
-        detail: rpc?.wsUrl ? `RPC: ${rpc.wsUrl}` : undefined
+        detail: rpc?.wsUrl ? `RPC: ${rpc.wsUrl}` : undefined,
       };
     }
 
@@ -1348,7 +1314,7 @@ export class ServiceDiagnosticsService {
       process.env["PRISMUX_CORE_SERVER_URL"],
       process.env["PRISMUX_CORE_SERVER_URL"],
       sup?.healthUrl,
-      rpc?.wsUrl
+      rpc?.wsUrl,
     ];
     const probeUrls: string[] = [];
     for (const raw of rawCandidates) {
@@ -1363,7 +1329,7 @@ export class ServiceDiagnosticsService {
 
     if (probeUrls.length > 0) {
       const probeHeaders: Record<string, string> = {
-        accept: "*/*"
+        accept: "*/*",
       };
       const serverToken = (this.opts.coreToken ?? this.opts.t3Token)?.trim();
       if (serverToken && serverToken.length > 0) {
@@ -1372,17 +1338,10 @@ export class ServiceDiagnosticsService {
 
       let lastProbeError: string | undefined;
       for (const probeUrl of probeUrls) {
-        const probed = await this.networkProbeFn(
-          probeUrl,
-          timeoutMs,
-          probeHeaders,
-          "GET"
-        );
+        const probed = await this.networkProbeFn(probeUrl, timeoutMs, probeHeaders, "GET");
         const httpAlive =
           probed.reachable ||
-          (probed.statusCode !== null &&
-            probed.statusCode >= 200 &&
-            probed.statusCode < 500);
+          (probed.statusCode !== null && probed.statusCode >= 200 && probed.statusCode < 500);
         if (httpAlive) {
           let hostLabel = probeUrl;
           try {
@@ -1390,10 +1349,8 @@ export class ServiceDiagnosticsService {
           } catch {
             // keep full URL label
           }
-          const codeLabel =
-            probed.statusCode !== null ? `HTTP ${probed.statusCode}` : "HTTP OK";
-          const latencySuffix =
-            probed.latencyMs !== null ? ` · ${probed.latencyMs}ms` : "";
+          const codeLabel = probed.statusCode !== null ? `HTTP ${probed.statusCode}` : "HTTP OK";
+          const latencySuffix = probed.latencyMs !== null ? ` · ${probed.latencyMs}ms` : "";
           return {
             id: "host.core_server",
             category: "host_core",
@@ -1403,7 +1360,7 @@ export class ServiceDiagnosticsService {
             summary: sup?.pid
               ? `运行中（PID ${sup.pid} · ${codeLabel}${latencySuffix}）`
               : `桌面托管运行中（${hostLabel} · ${codeLabel}${latencySuffix}）`,
-            detail: `HTTP 存活探测通过：${probeUrl}`
+            detail: `HTTP 存活探测通过：${probeUrl}`,
           };
         }
         lastProbeError = probed.error ?? lastProbeError;
@@ -1416,7 +1373,7 @@ export class ServiceDiagnosticsService {
           name: "Prismux Server",
           status: "degraded",
           summary: `进程已启动（PID ${sup.pid ?? "?"}），HTTP/RPC 就绪探测中`,
-          detail: lastProbeError ?? rpc?.lastError ?? sup.lastError
+          detail: lastProbeError ?? rpc?.lastError ?? sup.lastError,
         };
       }
 
@@ -1433,10 +1390,7 @@ export class ServiceDiagnosticsService {
         status: "degraded",
         summary: `Prismux Server 未响应（${firstHost}）`,
         detail:
-          lastProbeError ??
-          sup?.lastError ??
-          rpc?.lastError ??
-          `HTTP 探测未连通：${probeUrls[0]}`
+          lastProbeError ?? sup?.lastError ?? rpc?.lastError ?? `HTTP 探测未连通：${probeUrls[0]}`,
       };
     }
 
@@ -1447,7 +1401,7 @@ export class ServiceDiagnosticsService {
         name: "Prismux Server",
         status: "degraded",
         summary: `进程已启动（PID ${sup.pid ?? "?"}），RPC 重连中`,
-        detail: rpc?.lastError ?? sup.lastError
+        detail: rpc?.lastError ?? sup.lastError,
       };
     }
     return {
@@ -1456,14 +1410,14 @@ export class ServiceDiagnosticsService {
       name: "Prismux Server",
       status: "degraded",
       summary: "独立模式或未附加 Prismux Server 监督器",
-      detail: sup?.lastError ?? rpc?.lastError ?? "可由桌面宿主托管连接"
+      detail: sup?.lastError ?? rpc?.lastError ?? "可由桌面宿主托管连接",
     };
   }
 
   private checkElectronBridge(): DiagnosticCheckItem {
     const hasMainPid = Boolean(process.env["PRISMUX_MAIN_PID"]?.trim());
     const hasResourcesPath = Boolean(
-      (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
+      (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath,
     );
     if (!this.opts.headless || hasMainPid || hasResourcesPath) {
       return {
@@ -1474,7 +1428,7 @@ export class ServiceDiagnosticsService {
         summary: "桌面宿主桥接模式就绪",
         detail: hasMainPid
           ? `宿主主进程 PID ${process.env["PRISMUX_MAIN_PID"]}`
-          : "已启用桌面窗口桥接上下文"
+          : "已启用桌面窗口桥接上下文",
       };
     }
     return {
@@ -1483,7 +1437,7 @@ export class ServiceDiagnosticsService {
       name: "Electron Bridge",
       status: "degraded",
       summary: "当前为无头守护模式（--headless）",
-      detail: "从 Prismux 桌面客户端启动后自动接通原生 Electron Bridge"
+      detail: "从 Prismux 桌面客户端启动后自动接通原生 Electron Bridge",
     };
   }
 
@@ -1498,13 +1452,12 @@ export class ServiceDiagnosticsService {
       summary: this.opts.resourceMonitor
         ? `采样正常（Daemon ${rssMb} MB · ${ptyCount} 个 PTY）`
         : "资源监控服务未挂载",
-      detail: `平台 ${process.platform}`
+      detail: `平台 ${process.platform}`,
     };
   }
 
   private async checkMemoryDb(): Promise<DiagnosticCheckItem> {
-    const dbPath =
-      this.opts.memoryDbPath ?? join(this.opts.dataDir, "data", "memory.db");
+    const dbPath = this.opts.memoryDbPath ?? join(this.opts.dataDir, "data", "memory.db");
     if (!this.opts.memoryStore) {
       return {
         id: "memory.sqlite_wal",
@@ -1512,7 +1465,7 @@ export class ServiceDiagnosticsService {
         name: "memory.db (SQLite WAL + FTS5)",
         status: "error",
         summary: "记忆存储未初始化",
-        settingsRoute: "/settings/memory"
+        settingsRoute: "/settings/memory",
       };
     }
     let exists = dbPath === ":memory:";
@@ -1535,14 +1488,13 @@ export class ServiceDiagnosticsService {
         ? `SQLite WAL + FTS5 就绪${sizeKb !== null ? `（${sizeKb} KB）` : ""}`
         : "memory.db 尚未落盘",
       detail: dbPath,
-      settingsRoute: "/settings/memory"
+      settingsRoute: "/settings/memory",
     };
   }
 
   private checkSqliteVec(): DiagnosticCheckItem {
     const vecStatus = this.opts.memoryStore?.getVectorExtensionStatus();
-    const loaded =
-      vecStatus?.loaded ?? this.opts.memoryStore?.isVectorSearchEnabled() ?? false;
+    const loaded = vecStatus?.loaded ?? this.opts.memoryStore?.isVectorSearchEnabled() ?? false;
     if (loaded) {
       const version = vecStatus?.version ?? null;
       const extPath = vecStatus?.extensionPath ?? null;
@@ -1558,7 +1510,7 @@ export class ServiceDiagnosticsService {
         detail: extPath
           ? `已加载 vec0 原生向量扩展（${extPath}），支持 RRF 混合检索。`
           : "已加载 vec0 原生向量扩展，支持 RRF 混合检索。",
-        settingsRoute: "/settings/memory"
+        settingsRoute: "/settings/memory",
       };
     }
     const reason = vecStatus?.error?.trim();
@@ -1571,7 +1523,7 @@ export class ServiceDiagnosticsService {
       detail: reason
         ? `当前自动使用 SQLite FTS5 trigram 全文检索（${reason}），记忆读写与隔离完全正常。`
         : "当前自动使用 SQLite FTS5 trigram 全文检索，记忆读写与隔离完全正常。",
-      settingsRoute: "/settings/memory"
+      settingsRoute: "/settings/memory",
     };
   }
 
@@ -1583,7 +1535,7 @@ export class ServiceDiagnosticsService {
         name: "SyncVault 加密同步通道",
         status: "degraded",
         summary: "SyncVault 引擎未启用",
-        settingsRoute: "/settings/sync"
+        settingsRoute: "/settings/sync",
       };
     }
     const status = this.opts.syncVault.getStatus();
@@ -1598,7 +1550,7 @@ export class ServiceDiagnosticsService {
         detail: status.portable.isPortable
           ? `便携模式 (${status.portable.dataDir})`
           : `看门狗 ${Math.round(status.watchdog.stallTimeoutMs / 1000)}s`,
-        settingsRoute: "/settings/sync"
+        settingsRoute: "/settings/sync",
       };
     }
     return {
@@ -1608,16 +1560,12 @@ export class ServiceDiagnosticsService {
       status: "degraded",
       summary: "尚未启用远程加密同步通道（仅本地存储）",
       fixAction: "前往「云同步」配置 WebDAV / S3 / GitHub 加密同步",
-      settingsRoute: "/settings/sync"
+      settingsRoute: "/settings/sync",
     };
   }
 
-  private buildFastProviderTimeoutFallback(
-    spec: ProviderProbeSpec
-  ): DiagnosticCheckItem | null {
-    const fastSnap = this.providerProbeService.getFastFallbackSnapshotSync(
-      spec.providerId
-    );
+  private buildFastProviderTimeoutFallback(spec: ProviderProbeSpec): DiagnosticCheckItem | null {
+    const fastSnap = this.providerProbeService.getFastFallbackSnapshotSync(spec.providerId);
     if (!fastSnap.installed) {
       // Rule A: uninstalled CLIs MUST be omitted, never rendered as degraded timeout cards.
       return null;
@@ -1633,7 +1581,7 @@ export class ServiceDiagnosticsService {
         ? `已安装（${fastSnap.version}）· ${fastSnap.authLabel}`
         : `已安装（版本探测较慢，已快速放行）· ${fastSnap.authLabel}`,
       detail: fastSnap.binaryPath ?? undefined,
-      settingsRoute: "/settings/providers"
+      settingsRoute: "/settings/providers",
     };
   }
 
@@ -1641,7 +1589,7 @@ export class ServiceDiagnosticsService {
     providerId: string,
     timeoutMs: number,
     force = false,
-    deepScan = false
+    deepScan = false,
   ): Promise<DiagnosticCheckItem | null> {
     const spec: ProviderProbeSpec | undefined =
       this.providerProbeService.getProviderSpec(providerId);
@@ -1652,7 +1600,7 @@ export class ServiceDiagnosticsService {
       refresh: force,
       skipEnvRefresh: true,
       timeoutMs,
-      deepScan
+      deepScan,
     });
     if (!snapshot.installed) {
       // Optional AI Provider CLIs that are not installed on this machine are omitted
@@ -1666,14 +1614,12 @@ export class ServiceDiagnosticsService {
         name: spec.diagName,
         status: "ok",
         ...(snapshot.version ? { version: snapshot.version } : {}),
-        ...(snapshot.latencyMs !== undefined
-          ? { latencyMs: snapshot.latencyMs }
-          : {}),
+        ...(snapshot.latencyMs !== undefined ? { latencyMs: snapshot.latencyMs } : {}),
         summary: snapshot.version
           ? `已安装（${snapshot.version}）· ${snapshot.authLabel}`
           : `已安装（版本探测较慢，已快速放行）· ${snapshot.authLabel}`,
         detail: snapshot.binaryPath ?? undefined,
-        settingsRoute: "/settings/providers"
+        settingsRoute: "/settings/providers",
       };
     }
     return {
@@ -1681,16 +1627,14 @@ export class ServiceDiagnosticsService {
       category: "ai_providers",
       name: spec.diagName,
       status: "degraded",
-      ...(snapshot.latencyMs !== undefined
-        ? { latencyMs: snapshot.latencyMs }
-        : {}),
+      ...(snapshot.latencyMs !== undefined ? { latencyMs: snapshot.latencyMs } : {}),
       summary: snapshot.error
         ? "本机 CLI 启动或探测异常（需修复）"
         : "已发现可执行文件，但版本探测未返回",
       detail: snapshot.error ?? snapshot.binaryPath ?? undefined,
       fixAction: spec.fixAction,
       fixCommand: spec.fixCommand,
-      settingsRoute: "/settings/providers"
+      settingsRoute: "/settings/providers",
     };
   }
 
@@ -1705,14 +1649,14 @@ export class ServiceDiagnosticsService {
         summary: "未找到 7za.exe / 7z.exe（Gitee 分卷更新重组需要）",
         fixAction: "安装 7-Zip 或设置环境变量 PRISMUX_7ZA_PATH",
         fixCommand: "winget install --id 7zip.7zip -e",
-        settingsRoute: "/settings/updates"
+        settingsRoute: "/settings/updates",
       };
     }
     const started = performance.now();
     let version: string | null = null;
     try {
       const { stdout } = await execSafeCli(binPath, ["i"], timeoutMs, {
-        maxBuffer: 256 * 1024
+        maxBuffer: 256 * 1024,
       });
       version = extractFirstVersionLine(stdout);
     } catch {
@@ -1727,7 +1671,7 @@ export class ServiceDiagnosticsService {
       latencyMs: Math.max(0, Math.round(performance.now() - started)),
       summary: version ? `可用（${version}）` : "已就绪（可解压 Gitee 分卷安装包）",
       detail: binPath,
-      settingsRoute: "/settings/updates"
+      settingsRoute: "/settings/updates",
     };
   }
 
@@ -1745,7 +1689,7 @@ export class ServiceDiagnosticsService {
             status: "ok",
             summary: `已接入 ${workshopCount} 个创意工坊目录（共 ${steamItems} 个壁纸）`,
             detail: inv.workshopDirs.join("; "),
-            settingsRoute: "/settings/wallpaper"
+            settingsRoute: "/settings/wallpaper",
           };
         }
       }
@@ -1760,31 +1704,28 @@ export class ServiceDiagnosticsService {
       status: "degraded",
       summary: "未检测到 Steam 431960 创意工坊目录（可使用内置或本地壁纸）",
       fixAction: "前往「壁纸引擎」设置手动指定 Steam 根目录或自定义壁纸文件夹",
-      settingsRoute: "/settings/wallpaper"
+      settingsRoute: "/settings/wallpaper",
     };
   }
 
   private async checkAndroidSdk(
     timeoutMs: number,
     force = false,
-    deepScan = false
+    deepScan = false,
   ): Promise<DiagnosticCheckItem> {
     const detected = this.customDetectAndroidSdkFn
       ? this.customDetectAndroidSdkFn()
       : await defaultDetectAndroidSdkAsync({
           deepScan,
-          bypassCache: force
+          bypassCache: force,
         });
     if (detected.adbPath) {
       let version: string | null = null;
       const started = performance.now();
       try {
-        const { stdout } = await execSafeCli(
-          detected.adbPath,
-          ["version"],
-          timeoutMs,
-          { maxBuffer: 256 * 1024 }
-        );
+        const { stdout } = await execSafeCli(detected.adbPath, ["version"], timeoutMs, {
+          maxBuffer: 256 * 1024,
+        });
         version = extractFirstVersionLine(stdout);
       } catch {
         // adb exists even if version failed
@@ -1799,7 +1740,7 @@ export class ServiceDiagnosticsService {
         summary: version ? `adb 就绪（${version}）` : "已检测到 adb",
         detail: detected.sdkRoot
           ? `SDK: ${detected.sdkRoot} · adb: ${detected.adbPath}`
-          : detected.adbPath
+          : detected.adbPath,
       };
     }
 
@@ -1813,14 +1754,14 @@ export class ServiceDiagnosticsService {
         : "未检测到 Android SDK 或 adb（仅真机/安卓模拟器需要）",
       detail: detected.sdkRoot ?? undefined,
       fixAction: "安装 Android Platform Tools 并设置 ANDROID_HOME",
-      fixCommand: "winget install --id Google.PlatformTools -e"
+      fixCommand: "winget install --id Google.PlatformTools -e",
     };
   }
 
   private async checkDeviceToolchainBinary(
     id: string,
     name: string,
-    binName: string
+    binName: string,
   ): Promise<DiagnosticCheckItem> {
     const located = await detectLocalToolchainPackageAsync(binName, this.opts.dataDir);
     if (located) {
@@ -1830,7 +1771,7 @@ export class ServiceDiagnosticsService {
         name,
         status: "ok",
         summary: "已安装（移动设备联调工具就绪）",
-        detail: located
+        detail: located,
       };
     }
     return {
@@ -1840,7 +1781,7 @@ export class ServiceDiagnosticsService {
       status: "degraded",
       summary: "尚未安装（可在设备模拟器面板按需安装，支持国内 npmmirror 镜像）",
       fixAction: `使用 npmmirror 安装 ${binName}`,
-      fixCommand: `npm install -g ${binName} --registry=https://registry.npmmirror.com`
+      fixCommand: `npm install -g ${binName} --registry=https://registry.npmmirror.com`,
     };
   }
 
@@ -1859,7 +1800,7 @@ export class ServiceDiagnosticsService {
       ? await this.cliProbeFn(params.command, params.args, params.timeoutMs)
       : await defaultCliProbe(params.command, params.args, params.timeoutMs, {
           refresh: params.force === true,
-          deepScan: params.deepScan === true
+          deepScan: params.deepScan === true,
         });
     if (probed.found) {
       return {
@@ -1870,7 +1811,7 @@ export class ServiceDiagnosticsService {
         version: probed.version ?? null,
         latencyMs: probed.latencyMs,
         summary: probed.version ? `已安装（${probed.version}）` : "已安装",
-        detail: probed.path ?? undefined
+        detail: probed.path ?? undefined,
       };
     }
     return {
@@ -1881,7 +1822,7 @@ export class ServiceDiagnosticsService {
       latencyMs: probed.latencyMs,
       summary: `未在 PATH 中找到 ${params.command}`,
       fixAction: params.fixAction,
-      fixCommand: params.fixCommand
+      fixCommand: params.fixCommand,
     };
   }
 
@@ -1894,11 +1835,7 @@ export class ServiceDiagnosticsService {
     settingsRoute?: string;
     timeoutMs: number;
   }): Promise<DiagnosticCheckItem> {
-    const probed = await this.networkProbeFn(
-      params.url,
-      params.timeoutMs,
-      params.headers
-    );
+    const probed = await this.networkProbeFn(params.url, params.timeoutMs, params.headers);
     if (probed.reachable) {
       return {
         id: params.id,
@@ -1908,9 +1845,7 @@ export class ServiceDiagnosticsService {
         latencyMs: probed.latencyMs,
         summary: `可达（${probed.latencyMs ?? 0}ms · HTTP ${probed.statusCode ?? 200}）`,
         detail: params.url,
-        ...(params.settingsRoute !== undefined
-          ? { settingsRoute: params.settingsRoute }
-          : {})
+        ...(params.settingsRoute !== undefined ? { settingsRoute: params.settingsRoute } : {}),
       };
     }
     return {
@@ -1922,15 +1857,11 @@ export class ServiceDiagnosticsService {
       summary: `不可达或超时（${probed.error ?? "连接失败"}）`,
       detail: params.url,
       fixAction: params.fixAction,
-      ...(params.settingsRoute !== undefined
-        ? { settingsRoute: params.settingsRoute }
-        : {})
+      ...(params.settingsRoute !== undefined ? { settingsRoute: params.settingsRoute } : {}),
     };
   }
 
-  private async checkHuggingFaceMirror(
-    timeoutMs: number
-  ): Promise<DiagnosticCheckItem> {
+  private async checkHuggingFaceMirror(timeoutMs: number): Promise<DiagnosticCheckItem> {
     const configured = process.env["HF_ENDPOINT"]?.trim();
     const primaryUrl =
       configured && /^https?:\/\//i.test(configured)
@@ -1947,7 +1878,7 @@ export class ServiceDiagnosticsService {
         summary: `镜像可达（${primaryUrl} · ${probe.latencyMs ?? 0}ms）`,
         detail: configured
           ? `已配置 HF_ENDPOINT=${configured}`
-          : "国内网络建议设置 HF_ENDPOINT=https://hf-mirror.com 以加速语音/本地模型下载"
+          : "国内网络建议设置 HF_ENDPOINT=https://hf-mirror.com 以加速语音/本地模型下载",
       };
     }
     return {
@@ -1958,7 +1889,7 @@ export class ServiceDiagnosticsService {
       latencyMs: probe.latencyMs,
       summary: `镜像暂不可达（${primaryUrl}：${probe.error ?? "连接失败"}）`,
       fixAction: "国内环境建议配置 HF_ENDPOINT=https://hf-mirror.com",
-      fixCommand: "$env:HF_ENDPOINT = 'https://hf-mirror.com'"
+      fixCommand: "$env:HF_ENDPOINT = 'https://hf-mirror.com'",
     };
   }
 
@@ -1969,7 +1900,7 @@ export class ServiceDiagnosticsService {
         category: "dormant_engines",
         name: "OvernightFactory（夜间全自动工场）",
         status: "degraded",
-        summary: "未挂载夜间工场实例"
+        summary: "未挂载夜间工场实例",
       };
     }
     const cfg = this.opts.overnightFactory.getInboundConfig();
@@ -1982,7 +1913,7 @@ export class ServiceDiagnosticsService {
       status: "ok",
       summary: `待命就绪（模式 ${cfg.mode} · 标签 ${cfg.matchAliasOrTag} · ${stages.length} 阶段）`,
       detail: `已处理任务邮件 ${processedCount} 封（只读摘要）`,
-      settingsRoute: "/settings/overnight-factory"
+      settingsRoute: "/settings/overnight-factory",
     };
   }
 
@@ -1993,7 +1924,7 @@ export class ServiceDiagnosticsService {
         category: "dormant_engines",
         name: "LifecycleHookBus（生命周期钩子总线）",
         status: "degraded",
-        summary: "未挂载钩子总线实例"
+        summary: "未挂载钩子总线实例",
       };
     }
     const permMode = this.opts.hookBus.getPermissionMode();
@@ -2007,7 +1938,7 @@ export class ServiceDiagnosticsService {
       name: "LifecycleHookBus（生命周期钩子总线）",
       status: "ok",
       summary: `运行待命（权限档 ${permMode} · 已注册 ${hooksCount} 条钩子 · 待审批 ${pendingApprovals} 条）`,
-      detail: "安全钩子默认 onFailure=block（只读摘要）"
+      detail: "安全钩子默认 onFailure=block（只读摘要）",
     };
   }
 
@@ -2018,10 +1949,8 @@ export class ServiceDiagnosticsService {
       category: "dormant_engines",
       name: "WorktreeSandbox（工作树隔离沙箱）",
       status: this.opts.sandbox ? "ok" : "degraded",
-      summary: this.opts.sandbox
-        ? `隔离引擎待命（后端 ${backend}）`
-        : "未挂载工作树隔离沙箱",
-      detail: `平台 ${process.platform} · OS 级写隔离 + 域名白名单网关（只读摘要）`
+      summary: this.opts.sandbox ? `隔离引擎待命（后端 ${backend}）` : "未挂载工作树隔离沙箱",
+      detail: `平台 ${process.platform} · OS 级写隔离 + 域名白名单网关（只读摘要）`,
     };
   }
 }

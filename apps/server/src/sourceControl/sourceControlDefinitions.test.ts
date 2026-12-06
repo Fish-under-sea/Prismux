@@ -5,9 +5,7 @@ import { changeRequestsClosedBy, sourceControlDefinitions } from "./sourceContro
 
 it("runs a driver for every host the server and clients read, in their order", async () => {
   const drivers = await loadBuiltInSourceControlDrivers();
-  expect(drivers.map((driver) => driver.definition)).toEqual(
-    sourceControlDefinitions.definitions,
-  );
+  expect(drivers.map((driver) => driver.definition)).toEqual(sourceControlDefinitions.definitions);
 });
 
 it.each([

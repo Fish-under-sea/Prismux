@@ -1283,7 +1283,9 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
       initialViewModeOverride: "factory",
       initialSnapshotOverride: verifiedAgentSnap,
     });
-    const standaloneTaskPos = standaloneFactoryHtml.indexOf('data-testid="overnight-task-workbench"');
+    const standaloneTaskPos = standaloneFactoryHtml.indexOf(
+      'data-testid="overnight-task-workbench"',
+    );
     const standaloneRunsPos = standaloneFactoryHtml.indexOf('data-testid="overnight-runs-section"');
     const standaloneStrategyPos = standaloneFactoryHtml.indexOf(
       'data-testid="overnight-strategy-section"',
@@ -1317,7 +1319,9 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
     );
     expect(standaloneEmailVerifiedHtml).toContain("复制邮箱");
     expect(standaloneEmailVerifiedHtml).toContain("展开配置 / 切换邮箱");
-    expect(standaloneEmailVerifiedHtml).not.toContain('data-testid="overnight-mailbox-presets-grid"');
+    expect(standaloneEmailVerifiedHtml).not.toContain(
+      'data-testid="overnight-mailbox-presets-grid"',
+    );
     expect(standaloneEmailVerifiedHtml).not.toContain('data-testid="overnight-agent-mail-card"');
     expect(standaloneEmailVerifiedHtml).not.toContain('data-testid="overnight-save-mail-btn"');
     expect(standaloneEmailVerifiedHtml).toContain('data-testid="email-routing-section"');

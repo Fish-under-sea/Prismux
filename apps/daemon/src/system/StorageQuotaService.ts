@@ -113,7 +113,7 @@ const ELECTRON_DISPOSABLE_CACHE_NAMES = new Set<string>([
   "blob_storage",
   "crashpad",
   "logs",
-  "crash reports"
+  "crash reports",
 ]);
 
 const PROTECTED_DIR_NAMES = new Set<string>([
@@ -121,7 +121,7 @@ const PROTECTED_DIR_NAMES = new Set<string>([
   "secrets",
   "config",
   "chief-workspace",
-  "plugins"
+  "plugins",
 ]);
 
 const DATABASE_FILE_RE =
@@ -166,7 +166,7 @@ function stableShortHash(value: string): string {
 function isProtectedPathInsideAppData(
   candidatePath: string,
   baseDir: string,
-  electronUserDataDir: string
+  electronUserDataDir: string,
 ): boolean {
   const normalized = normalizePathKey(candidatePath);
   const nameLower = basename(candidatePath).toLowerCase();
@@ -203,21 +203,13 @@ function isProtectedPathInsideAppData(
   }
 
   // Check path segments inside electronUserDataDir: ONLY known cache subdirs are non-protected
-  const relElectron = relative(
-    resolve(electronUserDataDir),
-    resolve(candidatePath)
-  );
-  if (
-    relElectron !== "" &&
-    !relElectron.startsWith("..") &&
-    !isAbsolute(relElectron)
-  ) {
+  const relElectron = relative(resolve(electronUserDataDir), resolve(candidatePath));
+  if (relElectron !== "" && !relElectron.startsWith("..") && !isAbsolute(relElectron)) {
     const segments = relElectron.split(/[\\/]/).filter(Boolean);
     const first = segments[0]?.toLowerCase() ?? "";
     const second = segments[1]?.toLowerCase() ?? "";
     const isServiceWorkerCache =
-      first === "service worker" &&
-      (second === "cachestorage" || second === "scriptcache");
+      first === "service worker" && (second === "cachestorage" || second === "scriptcache");
     if (!ELECTRON_DISPOSABLE_CACHE_NAMES.has(first) && !isServiceWorkerCache) {
       return true;
     }
@@ -234,46 +226,29 @@ function isProtectedPathInsideAppData(
   return false;
 }
 
-async function isStrictlyInsideDirAsync(
-  targetPath: string,
-  allowedRoot: string
-): Promise<boolean> {
+async function isStrictlyInsideDirAsync(targetPath: string, allowedRoot: string): Promise<boolean> {
   try {
-    const [realRoot, realTarget] = await Promise.all([
-      realpath(allowedRoot),
-      realpath(targetPath)
-    ]);
+    const [realRoot, realTarget] = await Promise.all([realpath(allowedRoot), realpath(targetPath)]);
     const a = process.platform === "win32" ? realTarget.toLowerCase() : realTarget;
     const b = process.platform === "win32" ? realRoot.toLowerCase() : realRoot;
     const rel = relative(b, a);
     return (
-      rel !== "" &&
-      !rel.startsWith("..") &&
-      !isAbsolute(rel) &&
-      !rel.split(/[\\/]/).includes("..")
+      rel !== "" && !rel.startsWith("..") && !isAbsolute(rel) && !rel.split(/[\\/]/).includes("..")
     );
   } catch {
     return false;
   }
 }
 
-async function isEqualOrInsideDirAsync(
-  targetPath: string,
-  allowedRoot: string
-): Promise<boolean> {
+async function isEqualOrInsideDirAsync(targetPath: string, allowedRoot: string): Promise<boolean> {
   try {
-    const [realRoot, realTarget] = await Promise.all([
-      realpath(allowedRoot),
-      realpath(targetPath)
-    ]);
+    const [realRoot, realTarget] = await Promise.all([realpath(allowedRoot), realpath(targetPath)]);
     const a = process.platform === "win32" ? realTarget.toLowerCase() : realTarget;
     const b = process.platform === "win32" ? realRoot.toLowerCase() : realRoot;
     const rel = relative(b, a);
     return (
       rel === "" ||
-      (!rel.startsWith("..") &&
-        !isAbsolute(rel) &&
-        !rel.split(/[\\/]/).includes(".."))
+      (!rel.startsWith("..") && !isAbsolute(rel) && !rel.split(/[\\/]/).includes(".."))
     );
   } catch {
     return false;
@@ -300,8 +275,7 @@ function defaultElectronUserDataDir(): string {
 function defaultUpdaterLocalCacheDir(): string {
   const home = homedir();
   if (process.platform === "win32") {
-    const localAppData =
-      process.env["LOCALAPPDATA"]?.trim() || join(home, "AppData", "Local");
+    const localAppData = process.env["LOCALAPPDATA"]?.trim() || join(home, "AppData", "Local");
     return join(localAppData, `${BRAND.appSlug}-updater`);
   }
   if (process.platform === "darwin") {
@@ -313,10 +287,7 @@ function defaultUpdaterLocalCacheDir(): string {
 
 function defaultTempCacheDirs(): string[] {
   const tmp = tmpdir();
-  return [
-    join(tmp, BRAND.appSlug),
-    join(tmp, `${BRAND.appSlug}-factory-worktrees`)
-  ];
+  return [join(tmp, BRAND.appSlug), join(tmp, `${BRAND.appSlug}-factory-worktrees`)];
 }
 
 /**
@@ -326,7 +297,7 @@ function defaultTempCacheDirs(): string[] {
 async function measureTreeAsync(
   targetPath: string,
   visitedInodes: Set<string>,
-  depth = 0
+  depth = 0,
 ): Promise<ScannedStats> {
   if (depth > MAX_SCAN_DEPTH) {
     return { bytes: 0, fileCount: 0 };
@@ -371,9 +342,7 @@ async function measureTreeAsync(
   for (let i = 0; i < entries.length; i += CHUNK_SIZE) {
     const chunk = entries.slice(i, i + CHUNK_SIZE);
     const results = await Promise.all(
-      chunk.map((name) =>
-        measureTreeAsync(join(targetPath, name), visitedInodes, depth + 1)
-      )
+      chunk.map((name) => measureTreeAsync(join(targetPath, name), visitedInodes, depth + 1)),
     );
     for (const res of results) {
       bytes += res.bytes;
@@ -385,7 +354,7 @@ async function measureTreeAsync(
 
 async function listDirectChildrenStats(
   dirPath: string,
-  visitedInodes: Set<string>
+  visitedInodes: Set<string>,
 ): Promise<
   Array<{ name: string; path: string; bytes: number; fileCount: number; isDirectory: boolean }>
 > {
@@ -424,7 +393,7 @@ async function listDirectChildrenStats(
             path: fullPath,
             bytes: st.size,
             fileCount: 1,
-            isDirectory: false
+            isDirectory: false,
           };
         }
         if (st.isDirectory()) {
@@ -434,11 +403,11 @@ async function listDirectChildrenStats(
             path: fullPath,
             bytes: stats.bytes,
             fileCount: stats.fileCount,
-            isDirectory: true
+            isDirectory: true,
           };
         }
         return null;
-      })
+      }),
     );
     for (const item of chunkResults) {
       if (item !== null) items.push(item);
@@ -478,21 +447,15 @@ export class StorageQuotaService {
 
   constructor(options: StorageQuotaServiceOptions) {
     this.baseDir = resolve(options.dataDir);
-    this.electronUserDataDir = resolve(
-      options.electronUserDataDir ?? defaultElectronUserDataDir()
-    );
+    this.electronUserDataDir = resolve(options.electronUserDataDir ?? defaultElectronUserDataDir());
     this.updaterLocalCacheDir = resolve(
-      options.updaterLocalCacheDir ?? defaultUpdaterLocalCacheDir()
+      options.updaterLocalCacheDir ?? defaultUpdaterLocalCacheDir(),
     );
-    this.tempCacheDirs = (options.tempCacheDirs ?? defaultTempCacheDirs()).map((d) =>
-      resolve(d)
-    );
+    this.tempCacheDirs = (options.tempCacheDirs ?? defaultTempCacheDirs()).map((d) => resolve(d));
     if (options.legacyT3Dir === null) {
       this.legacyT3Dir = null;
     } else {
-      const candidateLegacy = resolve(
-        options.legacyT3Dir ?? join(homedir(), ".t3")
-      );
+      const candidateLegacy = resolve(options.legacyT3Dir ?? join(homedir(), ".t3"));
       this.legacyT3Dir =
         normalizePathKey(candidateLegacy) === normalizePathKey(this.baseDir)
           ? null
@@ -503,7 +466,7 @@ export class StorageQuotaService {
     this.cacheTtlMs = Math.max(0, options.cacheTtlMs ?? DEFAULT_STORAGE_CACHE_TTL_MS);
     this.warningThresholdBytes = Math.max(
       1,
-      options.warningThresholdBytes ?? STORAGE_WARNING_THRESHOLD_BYTES
+      options.warningThresholdBytes ?? STORAGE_WARNING_THRESHOLD_BYTES,
     );
     this.now = options.now ?? (() => Date.now());
   }
@@ -512,9 +475,7 @@ export class StorageQuotaService {
     this.cachedInventory = null;
   }
 
-  async getInventory(
-    options: { refresh?: boolean } = {}
-  ): Promise<StorageInventoryResponse> {
+  async getInventory(options: { refresh?: boolean } = {}): Promise<StorageInventoryResponse> {
     const refresh = options.refresh === true;
     const nowMs = this.now();
     if (
@@ -551,13 +512,11 @@ export class StorageQuotaService {
 
     const requestedTargetIds = Array.isArray(request.targetIds)
       ? request.targetIds.filter(
-          (id): id is string => typeof id === "string" && id.trim().length > 0
+          (id): id is string => typeof id === "string" && id.trim().length > 0,
         )
       : [];
     const requestedActions = Array.isArray(request.actions)
-      ? request.actions.filter(
-          (a): a is string => typeof a === "string" && a.trim().length > 0
-        )
+      ? request.actions.filter((a): a is string => typeof a === "string" && a.trim().length > 0)
       : [];
 
     let freedBytes = 0;
@@ -579,25 +538,17 @@ export class StorageQuotaService {
         freedBytes += result.freedBytes;
         removedCount += result.purgedTombstones + result.trimmedRecallSnapshots;
       } catch (err) {
-        errors.push(
-          `compact-db 失败: ${err instanceof Error ? err.message : String(err)}`
-        );
+        errors.push(`compact-db 失败: ${err instanceof Error ? err.message : String(err)}`);
       }
     };
 
     const removeEntrySafely = async (
       targetPath: string,
       allowedRoot: string,
-      allowLegacyRoot = false
+      allowLegacyRoot = false,
     ): Promise<void> => {
       if (!allowLegacyRoot) {
-        if (
-          isProtectedPathInsideAppData(
-            targetPath,
-            this.baseDir,
-            this.electronUserDataDir
-          )
-        ) {
+        if (isProtectedPathInsideAppData(targetPath, this.baseDir, this.electronUserDataDir)) {
           errors.push(`已拒绝删除受保护路径：${targetPath}`);
           return;
         }
@@ -636,9 +587,7 @@ export class StorageQuotaService {
         freedBytes += stats.bytes;
         removedCount += Math.max(1, stats.fileCount);
       } catch (err) {
-        errors.push(
-          `${basename(targetPath)}: ${err instanceof Error ? err.message : String(err)}`
-        );
+        errors.push(`${basename(targetPath)}: ${err instanceof Error ? err.message : String(err)}`);
       }
     };
 
@@ -659,15 +608,13 @@ export class StorageQuotaService {
         try {
           const cleanupRes = await this.appUpdater.cleanupUpdateCache({
             maxNewerInstallers: 0,
-            maxStaleTempAgeMs: 0
+            maxStaleTempAgeMs: 0,
           });
           freedBytes += cleanupRes.freedBytes;
           removedCount += cleanupRes.removedFiles.length;
           errors.push(...cleanupRes.errors);
         } catch (err) {
-          errors.push(
-            `updates 清理失败: ${err instanceof Error ? err.message : String(err)}`
-          );
+          errors.push(`updates 清理失败: ${err instanceof Error ? err.message : String(err)}`);
         }
         return;
       }
@@ -699,11 +646,7 @@ export class StorageQuotaService {
             continue;
           }
           for (const childName of children) {
-            await removeEntrySafely(
-              join(target.path, childName),
-              target.rootDir,
-              isLegacy
-            );
+            await removeEntrySafely(join(target.path, childName), target.rootDir, isLegacy);
           }
         }
       }
@@ -730,7 +673,7 @@ export class StorageQuotaService {
         await removeEntrySafely(
           childDesc.path,
           childDesc.rootDir,
-          childDesc.cleanAction === "clean-legacy"
+          childDesc.cleanAction === "clean-legacy",
         );
         continue;
       }
@@ -749,7 +692,7 @@ export class StorageQuotaService {
       }
 
       const matchingSpecs = [...this.lastCategorySpecs.values()].filter(
-        (spec) => spec.cleanAction === action && spec.tier !== "protected" && spec.cleanable
+        (spec) => spec.cleanAction === action && spec.tier !== "protected" && spec.cleanable,
       );
       if (matchingSpecs.length === 0) {
         if (
@@ -777,7 +720,7 @@ export class StorageQuotaService {
       freedBytes,
       removedCount,
       errors,
-      inventory
+      inventory,
     };
   }
 
@@ -818,7 +761,7 @@ export class StorageQuotaService {
         bytes: 0,
         fileCount: 0,
         children: [],
-        cleanTargets: []
+        cleanTargets: [],
       };
       buckets.set(init.id, created);
       return created;
@@ -834,7 +777,7 @@ export class StorageQuotaService {
         isDirectory: boolean;
         rootDir: string;
         preserveRootDir?: boolean;
-      }
+      },
     ): void => {
       bucket.bytes += entry.bytes;
       bucket.fileCount += entry.fileCount;
@@ -849,7 +792,7 @@ export class StorageQuotaService {
         tier: bucket.tier,
         categoryId: bucket.categoryId,
         cleanable: childCleanable,
-        ...(bucket.cleanAction !== undefined ? { cleanAction: bucket.cleanAction } : {})
+        ...(bucket.cleanAction !== undefined ? { cleanAction: bucket.cleanAction } : {}),
       };
       bucket.children.push(childNode);
       childTargets.set(childId, {
@@ -859,13 +802,13 @@ export class StorageQuotaService {
         tier: bucket.tier,
         cleanable: childCleanable,
         ...(bucket.cleanAction !== undefined ? { cleanAction: bucket.cleanAction } : {}),
-        isDirectory: entry.isDirectory
+        isDirectory: entry.isDirectory,
       });
       if (bucket.cleanable) {
         bucket.cleanTargets.push({
           path: entry.path,
           rootDir: entry.rootDir,
-          preserveRootDir: entry.preserveRootDir ?? entry.isDirectory
+          preserveRootDir: entry.preserveRootDir ?? entry.isDirectory,
         });
       }
     };
@@ -874,7 +817,7 @@ export class StorageQuotaService {
       bucket: BucketAccumulator,
       dirPath: string,
       rootDir: string,
-      preserveRootDir = true
+      preserveRootDir = true,
     ): Promise<ScannedStats> => {
       const directItems = await listDirectChildrenStats(dirPath, visitedInodes);
       let bytes = 0;
@@ -893,7 +836,7 @@ export class StorageQuotaService {
           tier: bucket.tier,
           categoryId: bucket.categoryId,
           cleanable: childCleanable,
-          ...(bucket.cleanAction !== undefined ? { cleanAction: bucket.cleanAction } : {})
+          ...(bucket.cleanAction !== undefined ? { cleanAction: bucket.cleanAction } : {}),
         });
         childTargets.set(childId, {
           id: childId,
@@ -902,7 +845,7 @@ export class StorageQuotaService {
           tier: bucket.tier,
           cleanable: childCleanable,
           ...(bucket.cleanAction !== undefined ? { cleanAction: bucket.cleanAction } : {}),
-          isDirectory: item.isDirectory
+          isDirectory: item.isDirectory,
         });
       }
       bucket.bytes += bytes;
@@ -933,7 +876,7 @@ export class StorageQuotaService {
       const classifyBaseDirChild = async (
         parentDir: string,
         name: string,
-        isInsideUserdata = false
+        isInsideUserdata = false,
       ): Promise<number> => {
         const fullPath = join(parentDir, name);
         let st;
@@ -965,7 +908,7 @@ export class StorageQuotaService {
             tier: "protected",
             categoryId: "databases",
             cleanable: true,
-            cleanAction: "compact-db"
+            cleanAction: "compact-db",
           });
           addEntryToBucket(b, {
             name,
@@ -974,7 +917,7 @@ export class StorageQuotaService {
             fileCount: 1,
             isDirectory: false,
             rootDir: this.baseDir,
-            preserveRootDir: true
+            preserveRootDir: true,
           });
           return st.size;
         }
@@ -991,7 +934,7 @@ export class StorageQuotaService {
             tier: "disposable",
             categoryId: "logs",
             cleanable: true,
-            cleanAction: "clean-logs"
+            cleanAction: "clean-logs",
           });
           if (st.isDirectory()) {
             const stats = await expandDirChildrenIntoBucket(b, fullPath, this.baseDir, true);
@@ -1004,7 +947,7 @@ export class StorageQuotaService {
             fileCount: 1,
             isDirectory: false,
             rootDir: this.baseDir,
-            preserveRootDir: false
+            preserveRootDir: false,
           });
           return st.size;
         }
@@ -1018,7 +961,7 @@ export class StorageQuotaService {
             tier: "disposable",
             categoryId: "updates",
             cleanable: true,
-            cleanAction: "clean-updates"
+            cleanAction: "clean-updates",
           });
           const stats = await expandDirChildrenIntoBucket(b, fullPath, this.baseDir, true);
           return stats.bytes;
@@ -1033,7 +976,7 @@ export class StorageQuotaService {
             tier: "disposable",
             categoryId: "cache",
             cleanable: true,
-            cleanAction: "clean-cache"
+            cleanAction: "clean-cache",
           });
           const stats = await expandDirChildrenIntoBucket(b, fullPath, this.baseDir, true);
           return stats.bytes;
@@ -1048,7 +991,7 @@ export class StorageQuotaService {
             tier: "managed",
             categoryId: "artifacts",
             cleanable: true,
-            cleanAction: "clean-artifacts"
+            cleanAction: "clean-artifacts",
           });
           const stats = await expandDirChildrenIntoBucket(b, fullPath, this.baseDir, true);
           return stats.bytes;
@@ -1063,7 +1006,7 @@ export class StorageQuotaService {
             tier: "managed",
             categoryId: "worktrees",
             cleanable: true,
-            cleanAction: "clean-worktrees"
+            cleanAction: "clean-worktrees",
           });
           const stats = await expandDirChildrenIntoBucket(b, fullPath, this.baseDir, true);
           return stats.bytes;
@@ -1078,7 +1021,7 @@ export class StorageQuotaService {
             tier: "managed",
             categoryId: "wallpapers",
             cleanable: true,
-            cleanAction: "clean-wallpapers"
+            cleanAction: "clean-wallpapers",
           });
           const stats = await expandDirChildrenIntoBucket(b, fullPath, this.baseDir, true);
           return stats.bytes;
@@ -1095,7 +1038,7 @@ export class StorageQuotaService {
             path: fullPath,
             tier: "managed",
             categoryId: "attachments",
-            cleanable: false
+            cleanable: false,
           });
           const stats = await expandDirChildrenIntoBucket(b, fullPath, this.baseDir, true);
           return stats.bytes;
@@ -1108,7 +1051,7 @@ export class StorageQuotaService {
           path: this.baseDir,
           tier: "protected",
           categoryId: "credentials",
-          cleanable: false
+          cleanable: false,
         });
         const stats = st.isDirectory()
           ? await measureTreeAsync(fullPath, visitedInodes, 1)
@@ -1120,7 +1063,7 @@ export class StorageQuotaService {
           fileCount: stats.fileCount,
           isDirectory: st.isDirectory(),
           rootDir: this.baseDir,
-          preserveRootDir: true
+          preserveRootDir: true,
         });
         return stats.bytes;
       };
@@ -1135,7 +1078,7 @@ export class StorageQuotaService {
       label: "Prismux 数据根目录",
       path: this.baseDir,
       bytes: baseBytes,
-      exists: baseExists
+      exists: baseExists,
     });
 
     // ── Root 2: electronUserData (%APPDATA%\prismux) ────────────────────────
@@ -1151,9 +1094,7 @@ export class StorageQuotaService {
         electronExists = false;
       }
       if (electronExists) {
-        const topNames = await readdir(this.electronUserDataDir).catch(
-          () => [] as string[]
-        );
+        const topNames = await readdir(this.electronUserDataDir).catch(() => [] as string[]);
         for (const name of topNames) {
           const fullPath = join(this.electronUserDataDir, name);
           let st;
@@ -1173,7 +1114,7 @@ export class StorageQuotaService {
               tier: "disposable",
               categoryId: "cache",
               cleanable: true,
-              cleanAction: "clean-cache"
+              cleanAction: "clean-cache",
             });
             const stats = await measureTreeAsync(fullPath, visitedInodes, 1);
             addEntryToBucket(b, {
@@ -1183,7 +1124,7 @@ export class StorageQuotaService {
               fileCount: stats.fileCount,
               isDirectory: true,
               rootDir: this.electronUserDataDir,
-              preserveRootDir: true
+              preserveRootDir: true,
             });
             electronBytes += stats.bytes;
           } else {
@@ -1193,7 +1134,7 @@ export class StorageQuotaService {
               path: this.electronUserDataDir,
               tier: "protected",
               categoryId: "userdata",
-              cleanable: false
+              cleanable: false,
             });
             const stats = st.isDirectory()
               ? await measureTreeAsync(fullPath, visitedInodes, 1)
@@ -1205,7 +1146,7 @@ export class StorageQuotaService {
               fileCount: stats.fileCount,
               isDirectory: st.isDirectory(),
               rootDir: this.electronUserDataDir,
-              preserveRootDir: true
+              preserveRootDir: true,
             });
             electronBytes += stats.bytes;
           }
@@ -1217,7 +1158,7 @@ export class StorageQuotaService {
       label: "桌面端浏览器缓存与配置",
       path: this.electronUserDataDir,
       bytes: electronBytes,
-      exists: electronExists
+      exists: electronExists,
     });
 
     // ── Root 3: updaterLocalCache (%LOCALAPPDATA%\prismux-updater) ──────────
@@ -1240,13 +1181,13 @@ export class StorageQuotaService {
           tier: "disposable",
           categoryId: "updates",
           cleanable: true,
-          cleanAction: "clean-updates"
+          cleanAction: "clean-updates",
         });
         const stats = await expandDirChildrenIntoBucket(
           b,
           this.updaterLocalCacheDir,
           this.updaterLocalCacheDir,
-          true
+          true,
         );
         updaterBytes = stats.bytes;
       }
@@ -1256,7 +1197,7 @@ export class StorageQuotaService {
       label: "更新器本地下载缓存",
       path: this.updaterLocalCacheDir,
       bytes: updaterBytes,
-      exists: updaterExists
+      exists: updaterExists,
     });
 
     // ── Root 4: tempCache (%TEMP%\prismux & %TEMP%\prismux-factory-worktrees)
@@ -1283,7 +1224,7 @@ export class StorageQuotaService {
         tier: "disposable",
         categoryId: "cache",
         cleanable: true,
-        cleanAction: "clean-cache"
+        cleanAction: "clean-cache",
       });
       const stats = await expandDirChildrenIntoBucket(b, dir, dir, true);
       tempBytes += stats.bytes;
@@ -1293,7 +1234,7 @@ export class StorageQuotaService {
       label: "临时缓存与工场残留目录",
       path: primaryTempPath,
       bytes: tempBytes,
-      exists: tempExists
+      exists: tempExists,
     });
 
     // ── Root 5: Optional legacy ~/.t3 existence check ───────────────────────
@@ -1318,13 +1259,13 @@ export class StorageQuotaService {
             tier: "managed",
             categoryId: "legacy",
             cleanable: true,
-            cleanAction: "clean-legacy"
+            cleanAction: "clean-legacy",
           });
           const stats = await expandDirChildrenIntoBucket(
             b,
             this.legacyT3Dir,
             this.legacyT3Dir,
-            false
+            false,
           );
           legacyBytes = stats.bytes;
         }
@@ -1335,7 +1276,7 @@ export class StorageQuotaService {
       label: "历史 ~/.t3 遗留目录",
       path: legacyPathDisplay,
       bytes: legacyBytes,
-      exists: legacyExists
+      exists: legacyExists,
     });
 
     // Finalize categories sorted descending by bytes, children capped at top 25
@@ -1346,9 +1287,7 @@ export class StorageQuotaService {
     let protectedBytes = 0;
 
     for (const bucket of buckets.values()) {
-      bucket.children.sort(
-        (a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name)
-      );
+      bucket.children.sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name));
       const topChildren = bucket.children.slice(0, MAX_CHILDREN_PER_CATEGORY);
 
       categories.push({
@@ -1360,20 +1299,16 @@ export class StorageQuotaService {
         tier: bucket.tier,
         categoryId: bucket.categoryId,
         cleanable: bucket.cleanable,
-        ...(bucket.cleanAction !== undefined
-          ? { cleanAction: bucket.cleanAction }
-          : {}),
-        ...(topChildren.length > 0 ? { children: topChildren } : {})
+        ...(bucket.cleanAction !== undefined ? { cleanAction: bucket.cleanAction } : {}),
+        ...(topChildren.length > 0 ? { children: topChildren } : {}),
       });
 
       categorySpecs.set(bucket.id, {
         id: bucket.id,
         tier: bucket.tier,
         cleanable: bucket.cleanable,
-        ...(bucket.cleanAction !== undefined
-          ? { cleanAction: bucket.cleanAction }
-          : {}),
-        cleanTargets: bucket.cleanTargets
+        ...(bucket.cleanAction !== undefined ? { cleanAction: bucket.cleanAction } : {}),
+        cleanTargets: bucket.cleanTargets,
       });
 
       totalBytes += bucket.bytes;
@@ -1396,32 +1331,32 @@ export class StorageQuotaService {
         id: "pty-dead-eviction",
         label: "僵死 PTY 会话环形缓冲回收",
         limitLabel: "30 分钟 / 最多保留 16 个",
-        active: true
+        active: true,
       },
       {
         id: "memory-db-wal-cap",
         label: "记忆库 SQLite WAL 限幅与增量压缩",
         limitLabel: "WAL ≤ 64 MiB · 每日自动维护",
-        active: true
+        active: true,
       },
       {
         id: "updater-cache-cap",
         label: "历史更新安装包与分卷自动清理",
         limitLabel: "≤ 512 MiB · 仅保留 1 份新版",
-        active: true
+        active: true,
       },
       {
         id: "factory-worktrees-sweep",
         label: "夜间工场临时工作树残留清扫",
         limitLabel: "崩溃残留 >24 小时自动清理",
-        active: true
+        active: true,
       },
       {
         id: "logs-artifacts-quota",
         label: "运行日志与浏览器录屏滚动配额",
         limitLabel: "14 天保留 · 录屏上限 512 MiB",
-        active: true
-      }
+        active: true,
+      },
     ];
 
     return {
@@ -1435,7 +1370,7 @@ export class StorageQuotaService {
       warningThresholdBytes: this.warningThresholdBytes,
       roots,
       categories,
-      policies
+      policies,
     };
   }
 }

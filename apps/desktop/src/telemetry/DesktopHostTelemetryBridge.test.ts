@@ -16,7 +16,9 @@ import type * as ElectronApp from "../electron/ElectronApp.ts";
 import type * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as DesktopHostTelemetryBridge from "./DesktopHostTelemetryBridge.ts";
 
-const decodeMessage = Schema.decodeUnknownEffect(Schema.fromJsonString(DesktopHostTelemetryMessage));
+const decodeMessage = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(DesktopHostTelemetryMessage),
+);
 
 interface FakePowerMonitorHarness {
   readonly service: ElectronPowerMonitor.ElectronPowerMonitor["Service"];
@@ -171,7 +173,10 @@ describe("DesktopHostTelemetryBridge", () => {
       peakWorkingSetBytes: 100 * 1024,
     });
 
-    assert.equal(DesktopHostTelemetryBridge.normalizeElectronProcessType("FutureWorker"), "Unknown");
+    assert.equal(
+      DesktopHostTelemetryBridge.normalizeElectronProcessType("FutureWorker"),
+      "Unknown",
+    );
   });
 
   it.effect(

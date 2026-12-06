@@ -9,7 +9,7 @@ import type {
   ListeningPortScope,
   PortAttributionConfidence,
   PortServiceProtocol,
-  SystemPortsResponse
+  SystemPortsResponse,
 } from "@prismux/protocol";
 import type { PersistentPtyPool } from "../pty/PersistentPtyPool.js";
 import type { CoreServerSupervisor } from "../core/CoreServerSupervisor.js";
@@ -23,9 +23,7 @@ const METADATA_REPROBE_INTERVAL_SCANS = 10;
 const METADATA_CACHE_TTL_MS = 15_000;
 const TIMEOUT_BACKOFF_STEPS_MS = [15_000, 30_000, 60_000] as const;
 
-const HTTP_PORTS = new Set<number>([
-  80, 3000, 3001, 4200, 5000, 5173, 5174, 8000, 8080, 8888
-]);
+const HTTP_PORTS = new Set<number>([80, 3000, 3001, 4200, 5000, 5173, 5174, 8000, 8080, 8888]);
 const HTTPS_PORTS = new Set<number>([443, 8443]);
 
 const CONTAINER_PROCESS_RE =
@@ -56,7 +54,7 @@ const CRITICAL_SYSTEM_PROCESS_NAMES = new Set<string>([
   "init",
   "systemd",
   "launchd",
-  "kernel_task"
+  "kernel_task",
 ]);
 
 const PRISMUX_PROCESS_NAME_PREFIXES = ["prismux"];
@@ -116,7 +114,9 @@ export interface PortScannerServiceOptions {
 }
 
 function normalizeProcessStem(name: string): string {
-  return basename(name.trim()).toLowerCase().replace(/\.exe$/i, "");
+  return basename(name.trim())
+    .toLowerCase()
+    .replace(/\.exe$/i, "");
 }
 
 function inferServiceProtocol(port: number): PortServiceProtocol {
@@ -139,7 +139,7 @@ function isContainerProcess(meta?: ProcessMetadata | null): boolean {
 
 function resolveConnectHost(
   rawAddress: string,
-  serviceProtocol: PortServiceProtocol
+  serviceProtocol: PortServiceProtocol,
 ): { bindHost: string; connectHost: string; url: (port: number) => string } {
   const bindHost = rawAddress.trim() || "127.0.0.1";
   const cleaned = bindHost.replace(/^\[|\]$/g, "");
@@ -158,20 +158,20 @@ function resolveConnectHost(
     return {
       bindHost,
       connectHost: "127.0.0.1",
-      url: (port) => `${scheme}://127.0.0.1:${port}`
+      url: (port) => `${scheme}://127.0.0.1:${port}`,
     };
   }
   if (cleaned.includes(":")) {
     return {
       bindHost,
       connectHost: cleaned,
-      url: (port) => `${scheme}://[${cleaned}]:${port}`
+      url: (port) => `${scheme}://[${cleaned}]:${port}`,
     };
   }
   return {
     bindHost,
     connectHost: cleaned,
-    url: (port) => `${scheme}://${cleaned}:${port}`
+    url: (port) => `${scheme}://${cleaned}:${port}`,
   };
 }
 
@@ -180,7 +180,10 @@ function resolveConnectHost(
  * same `(pid, port, connectHost)`. Lower rank wins (concrete IPv4 > wildcard IPv4 > IPv6).
  */
 function rankBindHostPreference(rawAddress: string): number {
-  const cleaned = rawAddress.trim().replace(/^\[|\]$/g, "").toLowerCase();
+  const cleaned = rawAddress
+    .trim()
+    .replace(/^\[|\]$/g, "")
+    .toLowerCase();
   if (cleaned === "127.0.0.1") {
     return 0;
   }
@@ -216,8 +219,7 @@ async function expandPathAliases(inputPath: string): Promise<string[]> {
 function isPathInsideOrEqual(candidate: string, root: string): boolean {
   const resolvedCandidate = resolve(candidate);
   const resolvedRoot = resolve(root);
-  const a =
-    process.platform === "win32" ? resolvedCandidate.toLowerCase() : resolvedCandidate;
+  const a = process.platform === "win32" ? resolvedCandidate.toLowerCase() : resolvedCandidate;
   const b = process.platform === "win32" ? resolvedRoot.toLowerCase() : resolvedRoot;
   const rel = relative(b, a);
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
@@ -225,7 +227,7 @@ function isPathInsideOrEqual(candidate: string, root: string): boolean {
 
 function doesCommandLineMentionWorkspace(
   commandLine: string | null | undefined,
-  workspacePath: string
+  workspacePath: string,
 ): boolean {
   if (!commandLine || commandLine.trim().length === 0) {
     return false;
@@ -233,9 +235,7 @@ function doesCommandLineMentionWorkspace(
   const normalizedWorkspace = resolve(workspacePath);
   const hay = process.platform === "win32" ? commandLine.toLowerCase() : commandLine;
   const needleNative =
-    process.platform === "win32"
-      ? normalizedWorkspace.toLowerCase()
-      : normalizedWorkspace;
+    process.platform === "win32" ? normalizedWorkspace.toLowerCase() : normalizedWorkspace;
   const needleSlash = needleNative.replaceAll("\\", "/");
   const haySlash = hay.replaceAll("\\", "/");
   const idx = haySlash.indexOf(needleSlash);
@@ -309,7 +309,7 @@ export function parseWindowsNetstatOutput(stdout: string): RawListeningSocket[] 
       pid,
       address,
       port,
-      protocol: "tcp"
+      protocol: "tcp",
     });
   }
 
@@ -336,7 +336,7 @@ export function parseUnixListeningOutput(stdout: string): RawListeningSocket[] {
           pid,
           address: lsofMatch[2]!,
           port,
-          protocol: "tcp"
+          protocol: "tcp",
         });
       }
       continue;
@@ -350,7 +350,7 @@ export function parseUnixListeningOutput(stdout: string): RawListeningSocket[] {
           pid,
           address: ssMatch[1]!,
           port,
-          protocol: "tcp"
+          protocol: "tcp",
         });
       }
     }
@@ -358,33 +358,27 @@ export function parseUnixListeningOutput(stdout: string): RawListeningSocket[] {
   return results;
 }
 
-async function defaultScanListeningSockets(
-  timeoutMs: number
-): Promise<RawListeningSocket[]> {
+async function defaultScanListeningSockets(timeoutMs: number): Promise<RawListeningSocket[]> {
   if (process.platform === "win32") {
     const { stdout } = await execFileAsync("netstat", ["-ano"], {
       timeout: timeoutMs,
       windowsHide: true,
-      maxBuffer: 8 * 1024 * 1024
+      maxBuffer: 8 * 1024 * 1024,
     });
     return parseWindowsNetstatOutput(stdout);
   }
 
   try {
-    const { stdout } = await execFileAsync(
-      "lsof",
-      ["-iTCP", "-sTCP:LISTEN", "-P", "-n"],
-      {
-        timeout: timeoutMs,
-        maxBuffer: 8 * 1024 * 1024
-      }
-    );
+    const { stdout } = await execFileAsync("lsof", ["-iTCP", "-sTCP:LISTEN", "-P", "-n"], {
+      timeout: timeoutMs,
+      maxBuffer: 8 * 1024 * 1024,
+    });
     return parseUnixListeningOutput(stdout);
   } catch {
     try {
       const { stdout } = await execFileAsync("ss", ["-tlnp"], {
         timeout: timeoutMs,
-        maxBuffer: 8 * 1024 * 1024
+        maxBuffer: 8 * 1024 * 1024,
       });
       return parseUnixListeningOutput(stdout);
     } catch {
@@ -395,7 +389,7 @@ async function defaultScanListeningSockets(
 
 async function defaultInspectProcesses(
   pids: number[],
-  timeoutMs: number
+  timeoutMs: number,
 ): Promise<Map<number, ProcessMetadata>> {
   const result = new Map<number, ProcessMetadata>();
   const uniquePids = [...new Set(pids.filter((p) => Number.isInteger(p) && p >= 0))];
@@ -426,8 +420,8 @@ async function defaultInspectProcesses(
         {
           timeout: timeoutMs,
           windowsHide: true,
-          maxBuffer: 8 * 1024 * 1024
-        }
+          maxBuffer: 8 * 1024 * 1024,
+        },
       );
       const trimmed = stdout.trim();
       if (trimmed.length > 0) {
@@ -445,15 +439,9 @@ async function defaultInspectProcesses(
                 ? rec["Name"]
                 : `pid-${pid}`,
             executablePath:
-              typeof rec["ExecutablePath"] === "string"
-                ? rec["ExecutablePath"]
-                : null,
-            commandLine:
-              typeof rec["CommandLine"] === "string" ? rec["CommandLine"] : null,
-            parentPid:
-              typeof rec["ParentProcessId"] === "number"
-                ? rec["ParentProcessId"]
-                : null
+              typeof rec["ExecutablePath"] === "string" ? rec["ExecutablePath"] : null,
+            commandLine: typeof rec["CommandLine"] === "string" ? rec["CommandLine"] : null,
+            parentPid: typeof rec["ParentProcessId"] === "number" ? rec["ParentProcessId"] : null,
           });
         }
         return result;
@@ -466,7 +454,7 @@ async function defaultInspectProcesses(
       const { stdout } = await execFileAsync("tasklist", ["/FO", "CSV", "/NH"], {
         timeout: timeoutMs,
         windowsHide: true,
-        maxBuffer: 8 * 1024 * 1024
+        maxBuffer: 8 * 1024 * 1024,
       });
       const wanted = new Set(queryPids);
       for (const line of stdout.split(/\r?\n/)) {
@@ -487,7 +475,7 @@ async function defaultInspectProcesses(
     const { stdout } = await execFileAsync(
       "ps",
       ["-o", "pid=,ppid=,comm=,args=", "-p", queryPids.join(",")],
-      { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }
+      { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 },
     );
     for (const rawLine of stdout.split(/\r?\n/)) {
       const match = /^\s*(\d+)\s+(\d+)\s+(\S+)\s*(.*)$/.exec(rawLine);
@@ -498,7 +486,7 @@ async function defaultInspectProcesses(
         pid,
         parentPid,
         processName: match[3]!,
-        commandLine: match[4]?.trim() || null
+        commandLine: match[4]?.trim() || null,
       });
     }
   } catch {
@@ -510,7 +498,7 @@ async function defaultInspectProcesses(
 
 async function defaultKillProcess(
   pid: number,
-  signal: NodeJS.Signals | number = "SIGTERM"
+  signal: NodeJS.Signals | number = "SIGTERM",
 ): Promise<void> {
   if (process.platform === "win32") {
     try {
@@ -524,12 +512,11 @@ async function defaultKillProcess(
       try {
         await execFileAsync("taskkill", ["/PID", String(pid), "/T", "/F"], {
           timeout: 3_000,
-          windowsHide: true
+          windowsHide: true,
         });
         return;
       } catch (taskkillErr) {
-        const msg =
-          taskkillErr instanceof Error ? taskkillErr.message : String(taskkillErr);
+        const msg = taskkillErr instanceof Error ? taskkillErr.message : String(taskkillErr);
         if (/not found|没有找到/i.test(msg)) {
           throw new PortKillError(404, "PROCESS_NOT_FOUND", `未找到进程 PID ${pid}。`);
         }
@@ -563,13 +550,8 @@ export class PortScannerService {
   private readonly coreSupervisor: CoreServerSupervisor | undefined;
   private readonly getProtectedPids: (() => number[]) | undefined;
   private readonly scanListeningSocketsFn: () => Promise<RawListeningSocket[]>;
-  private readonly inspectProcessesFn: (
-    pids: number[]
-  ) => Promise<Map<number, ProcessMetadata>>;
-  private readonly killProcessFn: (
-    pid: number,
-    signal?: NodeJS.Signals | number
-  ) => Promise<void>;
+  private readonly inspectProcessesFn: (pids: number[]) => Promise<Map<number, ProcessMetadata>>;
+  private readonly killProcessFn: (pid: number, signal?: NodeJS.Signals | number) => Promise<void>;
 
   private scanSequence = 0;
   private skippedMetadataOnLastScan = false;
@@ -583,11 +565,9 @@ export class PortScannerService {
     this.coreSupervisor = options.coreSupervisor ?? options.t3Supervisor;
     this.getProtectedPids = options.getProtectedPids;
     this.scanListeningSocketsFn =
-      options.scanListeningSockets ??
-      (() => defaultScanListeningSockets(timeoutMs));
+      options.scanListeningSockets ?? (() => defaultScanListeningSockets(timeoutMs));
     this.inspectProcessesFn =
-      options.inspectProcesses ??
-      ((pids) => defaultInspectProcesses(pids, timeoutMs));
+      options.inspectProcesses ?? ((pids) => defaultInspectProcesses(pids, timeoutMs));
     this.killProcessFn = options.killProcessFn ?? defaultKillProcess;
   }
 
@@ -606,10 +586,7 @@ export class PortScannerService {
         ? corePidRaw
         : null;
 
-    const envMainPidRaw = Number.parseInt(
-      process.env["PRISMUX_MAIN_PID"] ?? "",
-      10
-    );
+    const envMainPidRaw = Number.parseInt(process.env["PRISMUX_MAIN_PID"] ?? "", 10);
     const prismuxMainPid =
       Number.isInteger(envMainPidRaw) && envMainPidRaw > 0 ? envMainPidRaw : null;
 
@@ -627,21 +604,18 @@ export class PortScannerService {
       parentPid,
       coreServerPid,
       prismuxMainPid,
-      extraProtectedPids
+      extraProtectedPids,
     };
   }
 
   /**
    * Evaluates whether a target PID + optional process metadata is protected from termination.
    */
-  evaluateKillProtection(
-    pid: number,
-    meta?: ProcessMetadata | null
-  ): KillProtectionCheck {
+  evaluateKillProtection(pid: number, meta?: ProcessMetadata | null): KillProtectionCheck {
     if (!Number.isInteger(pid) || pid <= 4) {
       return {
         protected: true,
-        reason: `禁止终止系统核心进程（PID ${pid} <= 4）。`
+        reason: `禁止终止系统核心进程（PID ${pid} <= 4）。`,
       };
     }
 
@@ -649,31 +623,31 @@ export class PortScannerService {
     if (pid === hostPids.selfPid) {
       return {
         protected: true,
-        reason: `禁止终止 Prismux Daemon 自身进程（PID ${pid}）。`
+        reason: `禁止终止 Prismux Daemon 自身进程（PID ${pid}）。`,
       };
     }
     if (hostPids.parentPid > 0 && pid === hostPids.parentPid) {
       return {
         protected: true,
-        reason: `禁止终止 Prismux Daemon 父进程 / 桌面主进程（PID ${pid}）。`
+        reason: `禁止终止 Prismux Daemon 父进程 / 桌面主进程（PID ${pid}）。`,
       };
     }
     if (hostPids.coreServerPid !== null && pid === hostPids.coreServerPid) {
       return {
         protected: true,
-        reason: `禁止终止 Prismux 托管的核心服务进程（PID ${pid}）。`
+        reason: `禁止终止 Prismux 托管的核心服务进程（PID ${pid}）。`,
       };
     }
     if (hostPids.prismuxMainPid !== null && pid === hostPids.prismuxMainPid) {
       return {
         protected: true,
-        reason: `禁止终止 Prismux 桌面主进程（PID ${pid}）。`
+        reason: `禁止终止 Prismux 桌面主进程（PID ${pid}）。`,
       };
     }
     if (hostPids.extraProtectedPids.has(pid)) {
       return {
         protected: true,
-        reason: `禁止终止受保护的 Prismux 核心进程（PID ${pid}）。`
+        reason: `禁止终止受保护的 Prismux 核心进程（PID ${pid}）。`,
       };
     }
 
@@ -682,17 +656,17 @@ export class PortScannerService {
       if (CRITICAL_SYSTEM_PROCESS_NAMES.has(stem)) {
         return {
           protected: true,
-          reason: `禁止终止系统关键进程「${meta.processName}」（PID ${pid}）。`
+          reason: `禁止终止系统关键进程「${meta.processName}」（PID ${pid}）。`,
         };
       }
       if (
         PRISMUX_PROCESS_NAME_PREFIXES.some(
-          (prefix) => stem === prefix || stem.startsWith(`${prefix}-`)
+          (prefix) => stem === prefix || stem.startsWith(`${prefix}-`),
         )
       ) {
         return {
           protected: true,
-          reason: `禁止终止 Prismux 主进程「${meta.processName}」（PID ${pid}）。`
+          reason: `禁止终止 Prismux 主进程「${meta.processName}」（PID ${pid}）。`,
         };
       }
       const cmdLower = (meta.commandLine ?? "").toLowerCase();
@@ -705,7 +679,7 @@ export class PortScannerService {
       ) {
         return {
           protected: true,
-          reason: `禁止终止 Prismux 核心服务进程「${meta.processName}」（PID ${pid}）。`
+          reason: `禁止终止 Prismux 核心服务进程「${meta.processName}」（PID ${pid}）。`,
         };
       }
     }
@@ -715,19 +689,14 @@ export class PortScannerService {
 
   async scanPorts(
     workspace?: string,
-    options: { requireMetadata?: boolean } = {}
+    options: { requireMetadata?: boolean } = {},
   ): Promise<SystemPortsResponse> {
     const normalizedWorkspace =
-      workspace !== undefined && workspace.trim().length > 0
-        ? resolve(workspace.trim())
-        : null;
+      workspace !== undefined && workspace.trim().length > 0 ? resolve(workspace.trim()) : null;
     const now = Date.now();
 
     if (!options.requireMetadata && now < this.cooldownUntilMs) {
-      const remainingSec = Math.max(
-        1,
-        Math.ceil((this.cooldownUntilMs - now) / 1000)
-      );
+      const remainingSec = Math.max(1, Math.ceil((this.cooldownUntilMs - now) / 1000));
       return {
         ok: true,
         platform: process.platform,
@@ -738,7 +707,7 @@ export class PortScannerService {
         workspaceCount: 0,
         externalCount: 0,
         metadataAvailable: false,
-        unavailableReason: `端口扫描因命令超时短暂退避冷却，将在 ${remainingSec}s 后恢复。`
+        unavailableReason: `端口扫描因命令超时短暂退避冷却，将在 ${remainingSec}s 后恢复。`,
       };
     }
 
@@ -750,10 +719,7 @@ export class PortScannerService {
       this.cooldownUntilMs = 0;
     } catch (error) {
       if (isCommandTimeoutError(error)) {
-        const idx = Math.min(
-          this.consecutiveTimeouts,
-          TIMEOUT_BACKOFF_STEPS_MS.length - 1
-        );
+        const idx = Math.min(this.consecutiveTimeouts, TIMEOUT_BACKOFF_STEPS_MS.length - 1);
         const backoffMs = TIMEOUT_BACKOFF_STEPS_MS[idx] ?? 15_000;
         this.consecutiveTimeouts += 1;
         this.cooldownUntilMs = Date.now() + backoffMs;
@@ -767,7 +733,7 @@ export class PortScannerService {
           workspaceCount: 0,
           externalCount: 0,
           metadataAvailable: false,
-          unavailableReason: `端口扫描命令超时，已进入 ${Math.ceil(backoffMs / 1000)}s 退避冷却。`
+          unavailableReason: `端口扫描命令超时，已进入 ${Math.ceil(backoffMs / 1000)}s 退避冷却。`,
         };
       }
       throw error;
@@ -780,16 +746,12 @@ export class PortScannerService {
     // `127.0.0.1:53` + `[::1]:53`) that resolve to the same `(pid, port, connectHost)`.
     const dedupMap = new Map<string, RawListeningSocket>();
     for (const sock of rawSockets) {
-      const hostInfo = resolveConnectHost(
-        sock.address,
-        inferServiceProtocol(sock.port)
-      );
+      const hostInfo = resolveConnectHost(sock.address, inferServiceProtocol(sock.port));
       const key = `${sock.pid}:${sock.port}:${hostInfo.connectHost.toLowerCase()}`;
       const existing = dedupMap.get(key);
       if (
         existing === undefined ||
-        rankBindHostPreference(sock.address) <
-          rankBindHostPreference(existing.address)
+        rankBindHostPreference(sock.address) < rankBindHostPreference(existing.address)
       ) {
         dedupMap.set(key, sock);
       }
@@ -813,10 +775,7 @@ export class PortScannerService {
       metadataAvailable = false;
       for (const pid of pids) {
         const cached = this.rememberedMetadataByPid.get(pid);
-        if (
-          cached &&
-          this.scanSequence - cached.probedAtScan < METADATA_REPROBE_INTERVAL_SCANS
-        ) {
+        if (cached && this.scanSequence - cached.probedAtScan < METADATA_REPROBE_INTERVAL_SCANS) {
           metadataMap.set(pid, cached.meta);
         }
       }
@@ -847,7 +806,7 @@ export class PortScannerService {
         nextRemembered.set(pid, {
           meta,
           probedAtScan: wasFreshlyProbed ? this.scanSequence : prev.probedAtScan,
-          probedAtMs: wasFreshlyProbed ? inspectNowMs : prev.probedAtMs
+          probedAtMs: wasFreshlyProbed ? inspectNowMs : prev.probedAtMs,
         });
       }
       this.rememberedMetadataByPid = nextRemembered;
@@ -858,7 +817,7 @@ export class PortScannerService {
         nextRemembered.set(pid, {
           meta,
           probedAtScan: this.scanSequence,
-          probedAtMs: inspectNowMs
+          probedAtMs: inspectNowMs,
         });
       }
       this.rememberedMetadataByPid = nextRemembered;
@@ -885,16 +844,10 @@ export class PortScannerService {
       const meta = metadataMap.get(sock.pid);
       const processName =
         meta?.processName ??
-        (sock.pid === 0
-          ? "System Idle Process"
-          : sock.pid === 4
-            ? "System"
-            : `pid-${sock.pid}`);
+        (sock.pid === 0 ? "System Idle Process" : sock.pid === 4 ? "System" : `pid-${sock.pid}`);
 
       const resolvedCwd =
-        meta?.cwd ??
-        ptyCwdByPid.get(sock.pid) ??
-        (sock.pid === process.pid ? process.cwd() : null);
+        meta?.cwd ?? ptyCwdByPid.get(sock.pid) ?? (sock.pid === process.pid ? process.cwd() : null);
 
       let scope: ListeningPortScope = "external";
       let attributionConfidence: PortAttributionConfidence = "none";
@@ -906,11 +859,9 @@ export class PortScannerService {
           workspaceAliases.some((alias) => isPathInsideOrEqual(resolvedCwd, alias));
         const exeMatches =
           meta?.executablePath != null &&
-          workspaceAliases.some((alias) =>
-            isPathInsideOrEqual(meta.executablePath!, alias)
-          );
+          workspaceAliases.some((alias) => isPathInsideOrEqual(meta.executablePath!, alias));
         const cmdMatches = workspaceAliases.some((alias) =>
-          doesCommandLineMentionWorkspace(meta?.commandLine, alias)
+          doesCommandLineMentionWorkspace(meta?.commandLine, alias),
         );
         if (cwdMatches) {
           scope = "workspace";
@@ -922,9 +873,7 @@ export class PortScannerService {
           matchedWorkspace = normalizedWorkspace;
         }
       } else if (resolvedCwd !== null) {
-        const matchedPtyWs = knownPtyWorkspaces.find((ws) =>
-          isPathInsideOrEqual(resolvedCwd, ws)
-        );
+        const matchedPtyWs = knownPtyWorkspaces.find((ws) => isPathInsideOrEqual(resolvedCwd, ws));
         if (matchedPtyWs !== undefined) {
           scope = "workspace";
           attributionConfidence = "cwd";
@@ -935,7 +884,7 @@ export class PortScannerService {
       const containerFlag = scope === "external" && isContainerProcess(meta);
       const protection = this.evaluateKillProtection(
         sock.pid,
-        meta ?? { pid: sock.pid, processName }
+        meta ?? { pid: sock.pid, processName },
       );
       const serviceProtocol = inferServiceProtocol(sock.port);
       const hostInfo = resolveConnectHost(sock.address, serviceProtocol);
@@ -958,9 +907,7 @@ export class PortScannerService {
         isContainer: containerFlag,
         workspace: matchedWorkspace,
         protected: protection.protected,
-        ...(protection.reason !== undefined
-          ? { protectedReason: protection.reason }
-          : {})
+        ...(protection.reason !== undefined ? { protectedReason: protection.reason } : {}),
       };
     });
 
@@ -987,20 +934,13 @@ export class PortScannerService {
       totalCount: capped.length,
       workspaceCount,
       externalCount: capped.length - workspaceCount,
-      metadataAvailable
+      metadataAvailable,
     };
   }
 
-  async killPid(
-    rawPid: unknown,
-    signal?: string
-  ): Promise<KillSystemPortResponse> {
+  async killPid(rawPid: unknown, signal?: string): Promise<KillSystemPortResponse> {
     if (typeof rawPid !== "number" || !Number.isInteger(rawPid) || rawPid < 0) {
-      throw new PortKillError(
-        400,
-        "INVALID_PID",
-        "参数 pid 必须是非负整数。"
-      );
+      throw new PortKillError(400, "INVALID_PID", "参数 pid 必须是非负整数。");
     }
 
     const pid = rawPid;
@@ -1011,7 +951,7 @@ export class PortScannerService {
       throw new PortKillError(
         403,
         "PROTECTED_PROCESS",
-        fastCheck.reason ?? `禁止终止受保护进程（PID ${pid}）。`
+        fastCheck.reason ?? `禁止终止受保护进程（PID ${pid}）。`,
       );
     }
 
@@ -1023,20 +963,17 @@ export class PortScannerService {
       throw new PortKillError(
         403,
         "PROTECTED_PROCESS",
-        metaCheck.reason ?? `禁止终止受保护进程（PID ${pid}）。`
+        metaCheck.reason ?? `禁止终止受保护进程（PID ${pid}）。`,
       );
     }
 
-    await this.killProcessFn(
-      pid,
-      (signal as NodeJS.Signals | undefined) ?? "SIGTERM"
-    );
+    await this.killProcessFn(pid, (signal as NodeJS.Signals | undefined) ?? "SIGTERM");
 
     return {
       ok: true,
       pid,
       killed: true,
-      message: `已发送终止信号至进程 PID ${pid}${meta ? ` (${meta.processName})` : ""}。`
+      message: `已发送终止信号至进程 PID ${pid}${meta ? ` (${meta.processName})` : ""}。`,
     };
   }
 }

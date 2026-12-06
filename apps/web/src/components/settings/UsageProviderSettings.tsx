@@ -218,9 +218,7 @@ function RemoveUsageProviderButton({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogClose render={<Button variant="outline" />}>
-              {copy.cancel}
-            </AlertDialogClose>
+            <AlertDialogClose render={<Button variant="outline" />}>{copy.cancel}</AlertDialogClose>
             <Button
               variant="destructive"
               onClick={() => {

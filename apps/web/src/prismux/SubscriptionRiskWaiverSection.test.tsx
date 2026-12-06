@@ -458,7 +458,9 @@ describe("SubscriptionRiskWaiverSection", () => {
     expect(html).toContain("个人订阅跨代理编排与自动化风险免责");
     expect(html).toContain('data-pmx-agy-compliance-summary="true"');
     expect(html).not.toContain('data-pmx-agy-remote-confirm-switch="true"');
-    expect(html).toContain("允许 Antigravity 高风险扩展（内置第三方模型如 Claude + 辅助纯文本生成）");
+    expect(html).toContain(
+      "允许 Antigravity 高风险扩展（内置第三方模型如 Claude + 辅助纯文本生成）",
+    );
     expect(html).toContain(
       "允许将官方个人订阅态外部 Agent（Codex / Claude 等）拉入蜂群与跨代理指挥",
     );

@@ -1,4 +1,8 @@
-import { PRISMUX_PROJECT_FILE_NAME, type EnvironmentId, type PrismuxProjectFile } from "@prismux/core-contracts";
+import {
+  PRISMUX_PROJECT_FILE_NAME,
+  type EnvironmentId,
+  type PrismuxProjectFile,
+} from "@prismux/core-contracts";
 import { parsePrismuxProjectFile } from "@prismux/core-shared/prismuxProjectFile";
 import { executeAtomQuery } from "@prismux/client-runtime/state/runtime";
 

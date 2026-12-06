@@ -226,12 +226,7 @@ export function PrismuxPluginCenterView({
   const prevDaemonReadyRef = useRef(daemonReady);
 
   const appendPluginLog = useCallback(
-    (
-      pluginId: string,
-      level: PluginRuntimeLogEntry["level"],
-      source: string,
-      message: string,
-    ) => {
+    (pluginId: string, level: PluginRuntimeLogEntry["level"], source: string, message: string) => {
       logSeqRef.current += 1;
       const entry: PluginRuntimeLogEntry = {
         id: `local-${pluginId}-${logSeqRef.current}`,
@@ -411,7 +406,7 @@ export function PrismuxPluginCenterView({
   );
 
   const selectedPlugin = useMemo(
-    () => (selectedPluginId ? allPlugins.find((p) => p.id === selectedPluginId) ?? null : null),
+    () => (selectedPluginId ? (allPlugins.find((p) => p.id === selectedPluginId) ?? null) : null),
     [allPlugins, selectedPluginId],
   );
 
@@ -460,11 +455,7 @@ export function PrismuxPluginCenterView({
   );
 
   const executeOfficialInstallOrUpgrade = useCallback(
-    async (
-      plugin: PluginCenterItem,
-      operation: "install" | "upgrade",
-      confirmedAudit: boolean,
-    ) => {
+    async (plugin: PluginCenterItem, operation: "install" | "upgrade", confirmedAudit: boolean) => {
       const assessment = evaluatePluginTrustAudit(
         {
           source: "official",
@@ -507,9 +498,7 @@ export function PrismuxPluginCenterView({
         setPendingAudit(null);
         setAuditError(null);
         const verb = operation === "upgrade" ? "升级" : "安装";
-        setStatusMsg(
-          `已校验并${verb}官方插件 ${plugin.packageName}@${plugin.latestVersion}。`,
-        );
+        setStatusMsg(`已校验并${verb}官方插件 ${plugin.packageName}@${plugin.latestVersion}。`);
         appendPluginLog(
           plugin.id,
           "info",
@@ -538,8 +527,7 @@ export function PrismuxPluginCenterView({
                 modifiesSystemPrompt: plugin.modifiesSystemPrompt,
                 permissions:
                   auditErr.permissions.length > 0 ? auditErr.permissions : plugin.permissions,
-                extraReasons:
-                  auditErr.reasons.length > 0 ? auditErr.reasons : [auditErr.message],
+                extraReasons: auditErr.reasons.length > 0 ? auditErr.reasons : [auditErr.message],
                 forceRequired: true,
               },
               operation,
@@ -570,11 +558,7 @@ export function PrismuxPluginCenterView({
   );
 
   const executeNpmInstall = useCallback(
-    async (
-      pkgOrTarball: string,
-      pref: "auto" | "domestic" | "global",
-      confirmedAudit: boolean,
-    ) => {
+    async (pkgOrTarball: string, pref: "auto" | "domestic" | "global", confirmedAudit: boolean) => {
       const trimmed = pkgOrTarball.trim();
       if (!trimmed) {
         setErrorMsg("请输入社区插件的 npm 包名（例如 prismux-plugin-xxx）或 .tgz 地址。");
@@ -920,10 +904,7 @@ export function PrismuxPluginCenterView({
                 <PackageIcon className="size-4" />
               </span>
               <div className="min-w-0 flex-1 space-y-1">
-                <h4
-                  className="truncate text-sm font-semibold text-foreground"
-                  title={plugin.title}
-                >
+                <h4 className="truncate text-sm font-semibold text-foreground" title={plugin.title}>
                   <button
                     type="button"
                     data-plugin-row-name=""
@@ -1282,7 +1263,8 @@ export function PrismuxPluginCenterView({
               ) : (
                 <>
                   <ChevronDownIcon className="size-3.5" />
-                  展开全部 {params.visibility.totalCount} 个插件（剩余 {params.visibility.hiddenCount} 项）
+                  展开全部 {params.visibility.totalCount} 个插件（剩余{" "}
+                  {params.visibility.hiddenCount} 项）
                 </>
               )}
             </Button>
@@ -1303,9 +1285,7 @@ export function PrismuxPluginCenterView({
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <ShieldCheckIcon className="size-4 shrink-0 text-primary" aria-hidden="true" />
-              <h3 className="text-sm font-semibold text-foreground">
-                官方插件默认零预装声明
-              </h3>
+              <h3 className="text-sm font-semibold text-foreground">官方插件默认零预装声明</h3>
               <Badge variant="info" size="sm">
                 按需安装
               </Badge>
@@ -1422,7 +1402,11 @@ export function PrismuxPluginCenterView({
                   }
                 }}
               >
-                <SelectTrigger size="sm" aria-label="插件 npm 镜像源" data-testid="plugin-registry-select">
+                <SelectTrigger
+                  size="sm"
+                  aria-label="插件 npm 镜像源"
+                  data-testid="plugin-registry-select"
+                >
                   <SelectValue>{REGISTRY_OVERRIDE_LABELS[registryOverride]}</SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
@@ -1494,10 +1478,7 @@ export function PrismuxPluginCenterView({
       </p>
 
       {/* Plugin Creator Guide Modal (Official Docs + Coding Agent Prompt Generator) */}
-      <PluginCreatorGuideModal
-        open={creatorGuideOpen}
-        onClose={() => setCreatorGuideOpen(false)}
-      />
+      <PluginCreatorGuideModal open={creatorGuideOpen} onClose={() => setCreatorGuideOpen(false)} />
 
       {/* Plugin Detail Drawer */}
       <PluginDetailDrawer
@@ -1533,9 +1514,7 @@ export function PrismuxPluginCenterView({
       {/* Dedicated Rollback Confirmation Dialog (Cancel holds initial focus) */}
       <PluginRollbackDialog
         plugin={pendingRollbackPlugin}
-        busy={
-          pendingRollbackPlugin !== null && busyKey === `rollback:${pendingRollbackPlugin.id}`
-        }
+        busy={pendingRollbackPlugin !== null && busyKey === `rollback:${pendingRollbackPlugin.id}`}
         error={rollbackError}
         onCancel={() => {
           setRollbackError(null);

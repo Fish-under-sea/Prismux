@@ -52,11 +52,7 @@ export const RETIRED_PLUGIN_DIR_NAMES = [
   ...RETIRED_FISHDOCK_HOOK_PLUGIN_DIR_NAMES,
 ] as const;
 
-export const ACTIVE_OFFICIAL_PLUGIN_DIR_NAMES = [
-  "qq",
-  "plugin-qq",
-  "prismux-plugin-qq",
-] as const;
+export const ACTIVE_OFFICIAL_PLUGIN_DIR_NAMES = ["qq", "plugin-qq", "prismux-plugin-qq"] as const;
 
 export const OBSOLETE_APPDATA_CACHE_RELPATHS = [
   "Cache",
@@ -254,8 +250,7 @@ export function resolvePrismuxUpgradeMigrationPaths(
   const platform = options.platform ?? process.platform;
   const env = options.env ?? process.env;
   const homeDir = options.homeDir ?? NodeOS.homedir();
-  const isDevelopment =
-    options.isDevelopment ?? Boolean(env["VITE_DEV_SERVER_URL"]?.trim());
+  const isDevelopment = options.isDevelopment ?? Boolean(env["VITE_DEV_SERVER_URL"]?.trim());
 
   const t3Home = env["PRISMUX_HOME"]?.trim();
   const t3HomeOption = t3Home && t3Home.length > 0 ? Option.some(t3Home) : Option.none<string>();
@@ -280,18 +275,18 @@ export function resolvePrismuxUpgradeMigrationPaths(
   const appDataDir =
     options.appDataDir ??
     (platform === "win32"
-      ? (env["APPDATA"]?.trim() || NodePath.join(homeDir, "AppData", "Roaming"))
+      ? env["APPDATA"]?.trim() || NodePath.join(homeDir, "AppData", "Roaming")
       : platform === "darwin"
         ? NodePath.join(homeDir, "Library", "Application Support")
-        : (env["XDG_CONFIG_HOME"]?.trim() || NodePath.join(homeDir, ".config")));
+        : env["XDG_CONFIG_HOME"]?.trim() || NodePath.join(homeDir, ".config"));
 
   const localAppDataDir =
     options.localAppDataDir ??
     (platform === "win32"
-      ? (env["LOCALAPPDATA"]?.trim() || NodePath.join(homeDir, "AppData", "Local"))
+      ? env["LOCALAPPDATA"]?.trim() || NodePath.join(homeDir, "AppData", "Local")
       : platform === "darwin"
         ? NodePath.join(homeDir, "Library", "Caches")
-        : (env["XDG_CACHE_HOME"]?.trim() || NodePath.join(homeDir, ".cache")));
+        : env["XDG_CACHE_HOME"]?.trim() || NodePath.join(homeDir, ".cache"));
 
   return {
     platform,

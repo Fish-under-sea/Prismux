@@ -93,12 +93,7 @@ export const ThreadUndoToastCard = memo(function ThreadUndoToastCard({
         <div className="flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
           {shortcutLabel ? <Kbd>{shortcutLabel}</Kbd> : null}
         </div>
-        <Button
-          type="button"
-          size="xs"
-          data-testid="prismux-thread-undo-action"
-          onClick={onUndo}
-        >
+        <Button type="button" size="xs" data-testid="prismux-thread-undo-action" onClick={onUndo}>
           <Undo2Icon className="size-3" aria-hidden="true" />
           <span>{undoButtonLabel}</span>
         </Button>

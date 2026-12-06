@@ -1012,12 +1012,9 @@ describe("reset button override detection and refresh semantics", () => {
         ["antigravity", "codex", "claudeAgent"],
       ),
     ).toBe(false);
-    expect(
-      isScopedSettingOverridden(
-        { branch: true, diff: undefined },
-        { branch: true },
-      ),
-    ).toBe(false);
+    expect(isScopedSettingOverridden({ branch: true, diff: undefined }, { branch: true })).toBe(
+      false,
+    );
     expect(
       isScopedSettingOverridden(
         { ...DEFAULT_SERVER_SETTINGS.sourceControlWritingStyle },

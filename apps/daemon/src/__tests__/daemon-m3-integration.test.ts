@@ -30,7 +30,7 @@ function rawDataToString(data: WebSocket.RawData): string {
 async function connectWs(url: string, token: string): Promise<WebSocket> {
   return new Promise<WebSocket>((resolveWs, rejectWs) => {
     const ws = new WebSocket(url, {
-      headers: { Authorization: `Bearer ${token}` }
+      headers: { Authorization: `Bearer ${token}` },
     });
     ws.once("open", () => resolveWs(ws));
     ws.once("unexpected-response", (_req, res) => {
@@ -59,10 +59,9 @@ async function sendWsRpc<TResult>(
   ws: WebSocket,
   id: string,
   method: string,
-  params: Record<string, unknown>
+  params: Record<string, unknown>,
 ): Promise<
-  | { ok: true; result: TResult }
-  | { ok: false; error: { code: string; message: string } }
+  { ok: true; result: TResult } | { ok: false; error: { code: string; message: string } }
 > {
   return new Promise((resolveRpc, rejectRpc) => {
     const timer = setTimeout(() => {
@@ -80,7 +79,7 @@ async function sendWsRpc<TResult>(
       resolveRpc(
         parsed as
           | { ok: true; result: TResult }
-          | { ok: false; error: { code: string; message: string } }
+          | { ok: false; error: { code: string; message: string } },
       );
     };
 
@@ -115,7 +114,7 @@ test("daemon M3 integration: zero preinstalled plugins, reversible plugin toggle
     port: 0,
     dataDir,
     machineId: "m3-test-machine",
-    authToken
+    authToken,
   });
 
   const ready = await daemon.start();
@@ -134,9 +133,9 @@ test("daemon M3 integration: zero preinstalled plugins, reversible plugin toggle
     method: "POST",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${authToken}`
+      Authorization: `Bearer ${authToken}`,
     },
-    body: JSON.stringify({ id: "list-empty", method: "plugins.list", params: {} })
+    body: JSON.stringify({ id: "list-empty", method: "plugins.list", params: {} }),
   });
   assert.equal(listHttpRes.status, 200);
   const listHttpPayload = (await listHttpRes.json()) as {
@@ -156,7 +155,7 @@ test("daemon M3 integration: zero preinstalled plugins, reversible plugin toggle
       version: "0.1.0",
       realms: ["daemon"],
       permissions: ["hooks:subscribe"],
-      modelVisible: false
+      modelVisible: false,
     },
     async apply(ctx) {
       applyCount += 1;
@@ -167,7 +166,7 @@ test("daemon M3 integration: zero preinstalled plugins, reversible plugin toggle
       ctx.effect(() => {
         cleanupCalls += 1;
       });
-    }
+    },
   };
 
   await daemon.mountPluginModule(
@@ -177,9 +176,9 @@ test("daemon M3 integration: zero preinstalled plugins, reversible plugin toggle
       distribution: "managed",
       enabled: true,
       installPath: join(dataDir, "plugins", "smoke-plugin"),
-      installedAt: Date.now()
+      installedAt: Date.now(),
     },
-    sampleModule
+    sampleModule,
   );
 
   assert.equal(applyCount, 1);
@@ -189,7 +188,7 @@ test("daemon M3 integration: zero preinstalled plugins, reversible plugin toggle
     panels: 0,
     styles: 0,
     timers: 1,
-    effects: 1
+    effects: 1,
   });
 
   const ws = await connectWs(ready.wsUrl, authToken);
@@ -199,7 +198,7 @@ test("daemon M3 integration: zero preinstalled plugins, reversible plugin toggle
     ws,
     "ws-list-1",
     "plugins.list",
-    {}
+    {},
   );
   assert.equal(wsListActive.ok, true);
   if (wsListActive.ok) {
@@ -213,13 +212,13 @@ test("daemon M3 integration: zero preinstalled plugins, reversible plugin toggle
     ws,
     "toggle-off",
     "plugins.toggle",
-    { pluginId: "smoke-plugin", enabled: false }
+    { pluginId: "smoke-plugin", enabled: false },
   );
   assert.equal(toggleOff.ok, true);
   if (toggleOff.ok) {
     assert.deepEqual(toggleOff.result, {
       pluginId: "smoke-plugin",
-      enabled: false
+      enabled: false,
     });
   }
 
@@ -230,14 +229,14 @@ test("daemon M3 integration: zero preinstalled plugins, reversible plugin toggle
     panels: 0,
     styles: 0,
     timers: 0,
-    effects: 0
+    effects: 0,
   });
 
   const wsListDisabled = await sendWsRpc<{ plugins: InstalledPluginRecord[] }>(
     ws,
     "ws-list-2",
     "plugins.list",
-    {}
+    {},
   );
   assert.equal(wsListDisabled.ok, true);
   if (wsListDisabled.ok) {
@@ -249,13 +248,13 @@ test("daemon M3 integration: zero preinstalled plugins, reversible plugin toggle
     ws,
     "toggle-on",
     "plugins.toggle",
-    { pluginId: "smoke-plugin", enabled: true }
+    { pluginId: "smoke-plugin", enabled: true },
   );
   assert.equal(toggleOn.ok, true);
   if (toggleOn.ok) {
     assert.deepEqual(toggleOn.result, {
       pluginId: "smoke-plugin",
-      enabled: true
+      enabled: true,
     });
   }
 
@@ -266,7 +265,7 @@ test("daemon M3 integration: zero preinstalled plugins, reversible plugin toggle
     panels: 0,
     styles: 0,
     timers: 1,
-    effects: 1
+    effects: 1,
   });
 
   const storedSecret = await daemon.pluginCredentialStore
@@ -279,7 +278,7 @@ test("daemon M3 integration: zero preinstalled plugins, reversible plugin toggle
     ws,
     "toggle-unknown",
     "plugins.toggle",
-    { pluginId: "non-existent", enabled: true }
+    { pluginId: "non-existent", enabled: true },
   );
   assert.equal(unknownToggle.ok, false);
 
@@ -294,7 +293,7 @@ test("daemon M3 integration: zero preinstalled plugins, reversible plugin toggle
     panels: 0,
     styles: 0,
     timers: 0,
-    effects: 0
+    effects: 0,
   });
 });
 
@@ -308,7 +307,7 @@ test("cli.ts portable mode detection converges to sibling data/ directory or fal
   // 1. Sibling `data/` detected via --portable-root
   const portableParsed = parseDaemonCliArgs(
     ["start", "--headless", "--portable-root", portableExecDir],
-    {}
+    {},
   );
   assert.equal(portableParsed.isPortable, true);
   assert.equal(portableParsed.portableRoot, portableExecDir);
@@ -316,16 +315,13 @@ test("cli.ts portable mode detection converges to sibling data/ directory or fal
 
   // 2. Sibling `data/` detected via PRISMUX_PORTABLE_DIR environment variable
   const envPortableParsed = parseDaemonCliArgs(["start"], {
-    PRISMUX_PORTABLE_DIR: portableExecDir
+    PRISMUX_PORTABLE_DIR: portableExecDir,
   });
   assert.equal(envPortableParsed.isPortable, true);
   assert.equal(envPortableParsed.dataDir, join(portableExecDir, "data"));
 
   // 3. No sibling `data/` falls back to default ~/.prismux
-  const standardParsed = parseDaemonCliArgs(
-    ["start", "--portable-root", standardExecDir],
-    {}
-  );
+  const standardParsed = parseDaemonCliArgs(["start", "--portable-root", standardExecDir], {});
   assert.equal(standardParsed.isPortable, false);
   assert.equal(standardParsed.portableRoot, undefined);
   assert.equal(standardParsed.dataDir, resolveDefaultDataDir());
@@ -335,7 +331,7 @@ test("cli.ts portable mode detection converges to sibling data/ directory or fal
   const envHomeParsed = parseDaemonCliArgs(
     ["start"],
     { PRISMUX_HOME: isolatedHomeDir },
-    standardExecDir
+    standardExecDir,
   );
   assert.equal(envHomeParsed.isPortable, false);
   assert.equal(envHomeParsed.dataDir, isolatedHomeDir);

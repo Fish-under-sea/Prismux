@@ -11,10 +11,7 @@ import {
 } from "../chief/ChiefIngressDispatcher.js";
 import type { CoreChiefBridgeClient } from "../chief/CoreChiefBridgeClient.js";
 import type { GroupChatWorkerPool } from "../chief/GroupChatWorkerPool.js";
-import {
-  decodeRfc2047EncodedWords,
-  parseRawRfc822Email,
-} from "../workflows/OvernightFactory.js";
+import { decodeRfc2047EncodedWords, parseRawRfc822Email } from "../workflows/OvernightFactory.js";
 
 describe("Phase 3 M6/M7/M8 daemon primitives", () => {
   it("M6: persists Chief master enabled toggle and blocks ingress with CHIEF_DISABLED when off", async () => {
@@ -120,11 +117,7 @@ describe("Phase 3 M6/M7/M8 daemon primitives", () => {
             question: "开启哪些检查？",
             multiSelect: true,
             allowCustom: false,
-            options: [
-              { label: "单测" },
-              { label: "截图自审" },
-              { label: "包体积检查" },
-            ],
+            options: [{ label: "单测" }, { label: "截图自审" }, { label: "包体积检查" }],
           },
         ],
         createdAt: Date.now(),
@@ -218,12 +211,11 @@ describe("Phase 3 M6/M7/M8 daemon primitives", () => {
   });
 
   it("M8: decodes RFC 2047 Chinese headers & recursive multipart IMAP emails with inline cid PNG and PDF attachments", () => {
-    assert.equal(
-      decodeRfc2047EncodedWords("=?UTF-8?B?5rWL6K+V5Lit5paH5Li76aKY?="),
-      "测试中文主题",
-    );
+    assert.equal(decodeRfc2047EncodedWords("=?UTF-8?B?5rWL6K+V5Lit5paH5Li76aKY?="), "测试中文主题");
 
-    const pngBase64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString("base64");
+    const pngBase64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString(
+      "base64",
+    );
     const pdfBase64 = Buffer.from("%PDF-1.4\nhello", "utf8").toString("base64");
     const rawEmail = [
       "Message-ID: <m8-test@prismux.local>",
@@ -249,7 +241,7 @@ describe("Phase 3 M6/M7/M8 daemon primitives", () => {
       pngBase64,
       "--INNER--",
       "--OUTER",
-      'Content-Type: application/pdf',
+      "Content-Type: application/pdf",
       "Content-Transfer-Encoding: base64",
       "Content-Disposition: attachment; filename*=UTF-8''%E6%96%B9%E6%A1%88%E8%AF%B4%E6%98%8E.pdf",
       "",

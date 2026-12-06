@@ -108,10 +108,8 @@ async function resolveDesktopMobileAccessUrl(bridge: DesktopBridge): Promise<str
       : Promise.resolve([] as readonly AdvertisedEndpoint[]),
   ]);
 
-  const serverExposureState =
-    exposureResult.status === "fulfilled" ? exposureResult.value : null;
-  const advertisedEndpoints =
-    endpointsResult.status === "fulfilled" ? endpointsResult.value : [];
+  const serverExposureState = exposureResult.status === "fulfilled" ? exposureResult.value : null;
+  const advertisedEndpoints = endpointsResult.status === "fulfilled" ? endpointsResult.value : [];
 
   let fallbackHttpUrl: string | null = null;
   try {
@@ -245,8 +243,7 @@ export function usePrismuxTraySync(): void {
   const throttleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    const prismuxBridge =
-      typeof window !== "undefined" ? window.desktopBridge?.prismux : undefined;
+    const prismuxBridge = typeof window !== "undefined" ? window.desktopBridge?.prismux : undefined;
     const syncTray = prismuxBridge?.setTrayRunningAgentsCount;
     if (typeof syncTray !== "function") {
       return;

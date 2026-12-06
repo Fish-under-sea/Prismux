@@ -289,28 +289,30 @@ describe("startupTabRestore.logic", () => {
       .getState()
       .setStickyModelSelection(createModelSelection(dshInstance, "deepseek-v4.1"));
 
-    useComposerDraftStore.getState().setProviderModelOptions(
-      ephemeralDraftId,
-      ProviderDriverKind.make("antigravity"),
-      [{ id: "effort", value: "high" }],
-      {
-        instanceId: neonInstance,
-        model: "4-neon",
-        persistSticky: shouldPersistStickyModelForTarget(
-          ephemeralDraftId,
-          useComposerDraftStore.getState(),
-        ),
-      },
-    );
+    useComposerDraftStore
+      .getState()
+      .setProviderModelOptions(
+        ephemeralDraftId,
+        ProviderDriverKind.make("antigravity"),
+        [{ id: "effort", value: "high" }],
+        {
+          instanceId: neonInstance,
+          model: "4-neon",
+          persistSticky: shouldPersistStickyModelForTarget(
+            ephemeralDraftId,
+            useComposerDraftStore.getState(),
+          ),
+        },
+      );
 
     const afterState = useComposerDraftStore.getState();
     expect(afterState.stickyActiveProvider).toBe(dshInstance);
     expect(afterState.stickyModelSelectionByProvider[dshInstance]?.model).toBe("deepseek-v4.1");
     expect(afterState.stickyModelSelectionByProvider[neonInstance]).toBeUndefined();
     expect(afterState.stickyOptionsByModelByProvider[neonInstance]).toBeUndefined();
-    expect(afterState.getComposerDraft(ephemeralDraftId)?.modelSelectionByProvider[neonInstance]?.model).toBe(
-      "4-neon",
-    );
+    expect(
+      afterState.getComposerDraft(ephemeralDraftId)?.modelSelectionByProvider[neonInstance]?.model,
+    ).toBe("4-neon");
 
     // Once promoted to a real conversation, it is no longer awaiting conversation.
     expect(

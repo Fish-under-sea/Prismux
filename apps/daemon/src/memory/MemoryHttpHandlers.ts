@@ -228,8 +228,7 @@ export class MemoryHttpService {
       throw new MemoryRouteError(400, "INVALID_PARAMS", "Request body must be a JSON object.");
     }
 
-    const sessionId =
-      typeof rawBody["sessionId"] === "string" ? rawBody["sessionId"].trim() : "";
+    const sessionId = typeof rawBody["sessionId"] === "string" ? rawBody["sessionId"].trim() : "";
     if (sessionId.length === 0) {
       throw new MemoryRouteError(
         400,
@@ -278,10 +277,7 @@ export class MemoryHttpService {
         ? Math.max(1, Math.min(32, Math.floor(rawBody["limit"])))
         : 8;
 
-    const maxBlockChars = clampRecallChars(
-      rawBody["maxBlockChars"],
-      this.config.maxRecallChars,
-    );
+    const maxBlockChars = clampRecallChars(rawBody["maxBlockChars"], this.config.maxRecallChars);
 
     const mode: MemoryQueryRequest["mode"] =
       rawBody["mode"] === "hybrid" || rawBody["mode"] === "fts" || rawBody["mode"] === "vector"
@@ -314,7 +310,10 @@ export class MemoryHttpService {
               kind: delta.kind,
               title: delta.updatedTitle ?? delta.title,
             }));
-      if (deliveredEntries.length > 0 && (result.memoriesBlock.length > 0 || result.deltaBlock !== null)) {
+      if (
+        deliveredEntries.length > 0 &&
+        (result.memoriesBlock.length > 0 || result.deltaBlock !== null)
+      ) {
         this.ownerRecallStats.hitCount += 1;
         this.ownerRecallStats.lastRecallAt = Date.now();
         this.ownerRecallStats.lastSessionId = sessionId;
@@ -429,7 +428,13 @@ export class MemoryHttpService {
   forkRecall(
     rawBody: unknown,
     trustedCallerScope: CallerScope,
-  ): { ok: true; forked: boolean; sourceSessionId: string; targetSessionId: string; entryCount: number } {
+  ): {
+    ok: true;
+    forked: boolean;
+    sourceSessionId: string;
+    targetSessionId: string;
+    entryCount: number;
+  } {
     if (!isPlainRecord(rawBody)) {
       throw new MemoryRouteError(400, "INVALID_PARAMS", "Request body must be a JSON object.");
     }

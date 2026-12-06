@@ -1,6 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { parseScopedProjectKey, scopedProjectKey } from "@prismux/client-runtime/environment";
-import type { EnvironmentId, ProjectCloneSnapshot, ScopedProjectRef } from "@prismux/core-contracts";
+import type {
+  EnvironmentId,
+  ProjectCloneSnapshot,
+  ScopedProjectRef,
+} from "@prismux/core-contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { environmentServerConfigsAtom } from "./server";

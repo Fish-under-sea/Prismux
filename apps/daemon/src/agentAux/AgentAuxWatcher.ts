@@ -4,7 +4,7 @@ import type {
   AgentAuxInspectResponse,
   AgentAuxInspectable,
   AgentAuxWatchListener,
-  AgentAuxWatcherOptions
+  AgentAuxWatcherOptions,
 } from "./AgentAuxTypes.js";
 
 export type { AgentAuxWatchListener, AgentAuxWatcherOptions };
@@ -63,7 +63,7 @@ export class AgentAuxWatcher {
     this.maxWatchedDirs = Math.max(1, options.maxWatchedDirs ?? MAX_WATCHED_DIRS);
     this.maxSubscribersPerDir = Math.max(
       1,
-      options.maxSubscribersPerDir ?? MAX_SUBSCRIBERS_PER_DIR
+      options.maxSubscribersPerDir ?? MAX_SUBSCRIBERS_PER_DIR,
     );
   }
 
@@ -83,7 +83,7 @@ export class AgentAuxWatcher {
   subscribe(
     query: AgentAuxInspectQuery,
     listener: AgentAuxWatchListener,
-    initialEtag = ""
+    initialEtag = "",
   ): (immediate?: boolean) => void {
     if (this.disposed) {
       return () => {};
@@ -94,7 +94,7 @@ export class AgentAuxWatcher {
       query: {
         ...(query.provider !== undefined ? { provider: query.provider } : {}),
         ...(query.sessionId !== undefined ? { sessionId: query.sessionId } : {}),
-        ...(query.cwd !== undefined ? { cwd: query.cwd } : {})
+        ...(query.cwd !== undefined ? { cwd: query.cwd } : {}),
       },
       listener,
       lastEtag: initialEtag,
@@ -104,7 +104,7 @@ export class AgentAuxWatcher {
       inFlight: false,
       pendingInspect: false,
       debounceTimer: null,
-      promoteTimer: null
+      promoteTimer: null,
     };
 
     this.subscriptions.add(sub);
@@ -266,7 +266,7 @@ export class AgentAuxWatcher {
       dirPath,
       watcher,
       subscribers: new Set([sub]),
-      graceTimer: null
+      graceTimer: null,
     };
 
     watcher.on("error", () => {
@@ -283,11 +283,7 @@ export class AgentAuxWatcher {
     return true;
   }
 
-  private detachDir(
-    sub: SubscriptionEntry,
-    dirPath: string,
-    immediate: boolean
-  ): void {
+  private detachDir(sub: SubscriptionEntry, dirPath: string, immediate: boolean): void {
     const entry = this.dirPool.get(dirPath);
     if (!entry) return;
     entry.subscribers.delete(sub);
@@ -346,7 +342,7 @@ export class AgentAuxWatcher {
     try {
       const snapshot = await this.service.inspect({
         ...sub.query,
-        ...(sub.lastEtag ? { etag: sub.lastEtag } : {})
+        ...(sub.lastEtag ? { etag: sub.lastEtag } : {}),
       });
       if (sub.disposed || this.disposed) return;
 

@@ -12,9 +12,7 @@ export function normalizeAndSortSettingsProjectGroups(
 ): SidebarProjectSnapshot[] {
   return groups
     .map((group) =>
-      isChiefWorkspaceGroup(group)
-        ? { ...group, pinned: true, archived: false }
-        : group,
+      isChiefWorkspaceGroup(group) ? { ...group, pinned: true, archived: false } : group,
     )
     .sort((a, b) => {
       const aChief = isChiefWorkspaceGroup(a);

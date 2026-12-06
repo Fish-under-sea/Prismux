@@ -13,10 +13,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 
-import {
-  createdPullRequestKey,
-  type CreatedPullRequestKey,
-} from "./createdPullRequestKey.ts";
+import { createdPullRequestKey, type CreatedPullRequestKey } from "./createdPullRequestKey.ts";
 
 export { createdPullRequestKey, type CreatedPullRequestKey };
 

@@ -461,7 +461,11 @@ function MenuSubTrigger({
 }) {
   const submenuCtx = React.useContext(SubmenuInstanceContext);
   const mergedRef = React.useMemo(
-    () => composeRefs<HTMLDivElement>(ref as React.Ref<HTMLDivElement> | undefined, submenuCtx?.setTriggerElement),
+    () =>
+      composeRefs<HTMLDivElement>(
+        ref as React.Ref<HTMLDivElement> | undefined,
+        submenuCtx?.setTriggerElement,
+      ),
     [ref, submenuCtx],
   );
 
@@ -500,7 +504,11 @@ function MenuSubPopup({
   const defaultAlignOffset = align !== "center" ? -5 : undefined;
   const submenuCtx = React.useContext(SubmenuInstanceContext);
   const mergedRef = React.useMemo(
-    () => composeRefs<HTMLDivElement>(ref as React.Ref<HTMLDivElement> | undefined, submenuCtx?.setPopupElement),
+    () =>
+      composeRefs<HTMLDivElement>(
+        ref as React.Ref<HTMLDivElement> | undefined,
+        submenuCtx?.setPopupElement,
+      ),
     [ref, submenuCtx],
   );
 

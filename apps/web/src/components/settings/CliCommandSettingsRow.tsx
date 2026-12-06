@@ -62,12 +62,9 @@ export function CliCommandSettingsRow() {
   const installed = state.installedPath !== null;
   const description = state.shadowedBy
     ? resolve(
-        msg(
-          "Another prismux at {path} runs first in a new terminal. Remove it to use Prismux's.",
-          {
-            path: state.shadowedBy,
-          },
-        ),
+        msg("Another prismux at {path} runs first in a new terminal. Remove it to use Prismux's.", {
+          path: state.shadowedBy,
+        }),
       )
     : !installed
       ? resolve(msg("Run Prismux's CLI as `prismux` (with `t3` alias) from any terminal."))

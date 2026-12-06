@@ -99,7 +99,10 @@ const MOCK_DAEMON = {
   })),
   fetchOvernightRuns: vi.fn(async () => ({ ok: true, runs: [] })),
   fetchOvernightTasks: vi.fn(async () => ({ ok: true, tasks: [] })),
-  startOvernightGmailOAuth: vi.fn(async () => ({ ok: true, authUrl: "https://accounts.google.com" })),
+  startOvernightGmailOAuth: vi.fn(async () => ({
+    ok: true,
+    authUrl: "https://accounts.google.com",
+  })),
   disconnectOvernightGmail: vi.fn(async () => TEST_SNAPSHOT),
 };
 

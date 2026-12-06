@@ -147,8 +147,9 @@ describe("sidebarSkyBackdrop.logic 24-hour dynamic sky physics", () => {
     const fixedNow = new Date(2026, 10, 24, 12, 34, 0, 0);
     expect(resolveEffectiveSkyMinutes({ now: fixedNow })).toBe(750); // 12:30
 
-    (globalThis as typeof globalThis & { __PRISMUX_SKY_MINUTES__?: number })
-      .__PRISMUX_SKY_MINUTES__ = 350; // 05:50
+    (
+      globalThis as typeof globalThis & { __PRISMUX_SKY_MINUTES__?: number }
+    ).__PRISMUX_SKY_MINUTES__ = 350; // 05:50
     expect(resolveEffectiveSkyMinutes({ now: fixedNow })).toBe(350);
 
     // Explicit prop override wins over global override
@@ -321,8 +322,9 @@ describe("SidebarStageBackdrop default-on rendering & compact button art", () =>
       readonly children?: ReactNode;
     }>;
 
-    (globalThis as typeof globalThis & { __PRISMUX_SKY_MINUTES__?: number })
-      .__PRISMUX_SKY_MINUTES__ = 10 * 60 + 30;
+    (
+      globalThis as typeof globalThis & { __PRISMUX_SKY_MINUTES__?: number }
+    ).__PRISMUX_SKY_MINUTES__ = 10 * 60 + 30;
 
     for (const defaultOpen of [true, false]) {
       const html = renderToStaticMarkup(
@@ -397,8 +399,9 @@ describe("SidebarStageBackdrop default-on rendering & compact button art", () =>
     // ComposerPrimaryActions wires inline arrow color + data-sky-button-tone for both night and noon.
     initializeGT({ defaultLocale: "en", locales: ["en", "zh"] });
     const renderComposerSend = (minutes: number) => {
-      (globalThis as typeof globalThis & { __PRISMUX_SKY_MINUTES__?: number })
-        .__PRISMUX_SKY_MINUTES__ = minutes;
+      (
+        globalThis as typeof globalThis & { __PRISMUX_SKY_MINUTES__?: number }
+      ).__PRISMUX_SKY_MINUTES__ = minutes;
       return renderToStaticMarkup(
         createElement(
           GTProvider,

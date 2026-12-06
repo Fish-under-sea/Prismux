@@ -745,7 +745,11 @@ it.effect("a client caller targets any thread within its ceiling and cannot act 
           Effect.provideService(McpSchema.McpServerClient, client),
         );
 
-    const untargeted = yield* call("prismux_thread_organize", { action: "pin" }, clientScope("auto"));
+    const untargeted = yield* call(
+      "prismux_thread_organize",
+      { action: "pin" },
+      clientScope("auto"),
+    );
     expect(declaredFailure(untargeted)).toMatchObject({ code: "target_required" });
 
     const pinned = yield* call(
@@ -1257,67 +1261,68 @@ function scheduledTask(id: string, runtimeMode: "auto" | "full-access"): never {
 
 it.effect.each([
   { label: "prismux_thread_interrupt", extra: {} },
-  { label: "prismux_thread_interrupt (workflow stop)", extra: { subagentId: "workflow-coordinator" } },
-])(
-  "a caller cannot use $label on a thread that runs above its own modes",
-  ({ extra }) =>
-    Effect.gen(function* () {
-      const server = yield* McpServer.McpServer;
-      const result = yield* server
-        .callTool({
-          name: "prismux_thread_interrupt",
-          arguments: {
-            threadId: "full-access-thread",
-            ...extra,
-          },
-        })
-        .pipe(
-          Effect.provideService(McpInvocationContext.McpInvocationContext, clientScope("auto")),
-          Effect.provideService(McpSchema.McpServerClient, client),
-        );
-      expect(declaredFailure(result)).toMatchObject({ code: "runtime_mode_escalation_denied" });
-    }).pipe(
-      Effect.provide(
-        layerOrchestratorToolkit.pipe(
-          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-          Layer.provide(NodeCrypto.layer),
-          Layer.provide(
-            Layer.mock(ThreadManagement.ThreadManagementService)({
-              getThreadShell: () =>
-                Effect.succeed({
+  {
+    label: "prismux_thread_interrupt (workflow stop)",
+    extra: { subagentId: "workflow-coordinator" },
+  },
+])("a caller cannot use $label on a thread that runs above its own modes", ({ extra }) =>
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const result = yield* server
+      .callTool({
+        name: "prismux_thread_interrupt",
+        arguments: {
+          threadId: "full-access-thread",
+          ...extra,
+        },
+      })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, clientScope("auto")),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(declaredFailure(result)).toMatchObject({ code: "runtime_mode_escalation_denied" });
+  }).pipe(
+    Effect.provide(
+      layerOrchestratorToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: () =>
+              Effect.succeed({
+                projectId: "project-a",
+                deletedAt: null,
+                runtimeMode: "full-access",
+                interactionMode: "default",
+              } as never),
+            getProjectThreadRecords: () =>
+              Effect.succeed({
+                thread: {
+                  id: ThreadId.make("full-access-thread"),
                   projectId: "project-a",
-                  deletedAt: null,
                   runtimeMode: "full-access",
                   interactionMode: "default",
-                } as never),
-              getProjectThreadRecords: () =>
-                Effect.succeed({
-                  thread: {
-                    id: ThreadId.make("full-access-thread"),
-                    projectId: "project-a",
-                    runtimeMode: "full-access",
-                    interactionMode: "default",
-                    deletedAt: null,
-                  },
-                  runs: [],
-                } as never),
-              stopWorkflow: () => Effect.die("workflow stop must not dispatch above the ceiling"),
-              interruptThread: () => Effect.die("interrupt must not dispatch above the ceiling"),
-            }),
-          ),
-          Layer.provide(ServerSettings.layerTest()),
-          Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
-          Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
-          Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
-          Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
-          Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
-          Layer.provide(Layer.mock(RemoteDelegation.RemoteDelegation)({})),
-          Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
-          Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
-          Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
+                  deletedAt: null,
+                },
+                runs: [],
+              } as never),
+            stopWorkflow: () => Effect.die("workflow stop must not dispatch above the ceiling"),
+            interruptThread: () => Effect.die("interrupt must not dispatch above the ceiling"),
+          }),
         ),
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
+        Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
+        Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
+        Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
+        Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
+        Layer.provide(Layer.mock(RemoteDelegation.RemoteDelegation)({})),
+        Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
+        Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
+        Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
       ),
     ),
+  ),
 );
 
 it.effect(
@@ -1501,11 +1506,7 @@ it.effect("only the caller that prepared a pending upload can discard it", () =>
       clientOne,
     );
 
-    const discarded = yield* call(
-      "prismux_attachment_discard",
-      { attachmentId },
-      clientOne,
-    );
+    const discarded = yield* call("prismux_attachment_discard", { attachmentId }, clientOne);
     expect(discarded.isError).toBe(false);
   }).pipe(
     Effect.provide(
@@ -1821,9 +1822,7 @@ it.effect("prismux_thread_send_attachments enforces AGY third-party model Switch
     getThreadShell: (id) =>
       Effect.succeed(id === agyThreadId ? agyShell : id === threadId ? callerShell : null),
     getProjectThreadRecords: (req) =>
-      Effect.succeed(
-        (req.threadId === agyThreadId ? agyProjection : callerProjection) as never,
-      ),
+      Effect.succeed((req.threadId === agyThreadId ? agyProjection : callerProjection) as never),
     getThreadRecords: () => Effect.succeed({ runs: [], messages: [] } as never),
     sendToThread: () =>
       Effect.succeed({

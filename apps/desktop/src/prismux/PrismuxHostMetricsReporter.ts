@@ -32,9 +32,7 @@ export type HostMetricsCadence =
  * - Visible & focused -> active 2s cadence.
  * - Visible & unfocused -> relaxed 10s background cadence.
  */
-export function resolveHostMetricsCadence(
-  activity: HostMetricsActivityState,
-): HostMetricsCadence {
+export function resolveHostMetricsCadence(activity: HostMetricsActivityState): HostMetricsCadence {
   if (activity.systemSuspended || activity.systemLocked || !activity.windowVisible) {
     return { mode: "paused" };
   }
@@ -161,11 +159,7 @@ export function buildHostMetricsPayload(input: {
     const rawPid = Option.getOrNull(snap.activePid);
     const pid =
       typeof rawPid === "number" && Number.isInteger(rawPid) && rawPid > 0 ? rawPid : null;
-    const state = snap.ready
-      ? "running"
-      : snap.desiredRunning
-        ? "starting"
-        : "stopped";
+    const state = snap.ready ? "running" : snap.desiredRunning ? "starting" : "stopped";
     const hostedBy: PrismuxHostCoreServerPayload["hostedBy"] =
       pid !== null && pid === input.mainPid ? "electron-in-process" : "electron";
 

@@ -1,7 +1,4 @@
-import {
-  DEFAULT_BROWSER_PROFILE_ID,
-  INCOGNITO_BROWSER_PROFILE_ID,
-} from "@prismux/core-contracts";
+import { DEFAULT_BROWSER_PROFILE_ID, INCOGNITO_BROWSER_PROFILE_ID } from "@prismux/core-contracts";
 
 import { getActiveLocale } from "../i18n/messages";
 

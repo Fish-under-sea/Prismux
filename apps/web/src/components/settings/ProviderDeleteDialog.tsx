@@ -1,4 +1,8 @@
-import type { ProviderDriverKind, ProviderInstanceConfig, ProviderInstanceId } from "@prismux/core-contracts";
+import type {
+  ProviderDriverKind,
+  ProviderInstanceConfig,
+  ProviderInstanceId,
+} from "@prismux/core-contracts";
 import { useGT } from "gt-react";
 import { AlertTriangleIcon, Trash2Icon } from "lucide-react";
 

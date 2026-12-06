@@ -37,7 +37,9 @@ export function ThreadChipHoverCard(props: {
   const { shell } = props;
   const providers = useEnvironmentProviders();
   const settings = useAtomValue(
-    shell ? serverEnvironment.settingsValueAtom(shell.environmentId) : noThreadChipServerSettingsAtom,
+    shell
+      ? serverEnvironment.settingsValueAtom(shell.environmentId)
+      : noThreadChipServerSettingsAtom,
   );
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(
     shell?.environmentId ?? null,

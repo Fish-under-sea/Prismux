@@ -30,7 +30,13 @@ export interface SettingsNavIndicatorTarget {
   readonly path: SettingsPath;
 }
 
-export type SettingsNavTransitionMode = "idle" | "instant" | "slide" | "crossfade" | "enter" | "leave";
+export type SettingsNavTransitionMode =
+  | "idle"
+  | "instant"
+  | "slide"
+  | "crossfade"
+  | "enter"
+  | "leave";
 
 export interface SettingsNavGroupIndicatorState {
   readonly visible: boolean;
@@ -148,8 +154,7 @@ export function transitionIndicatorState(
   const { groups, reducedMotion, initialMode = "enter" } = options;
   const prevTarget = prev.current;
 
-  const isSameTarget =
-    prevTarget?.groupId === next?.groupId && prevTarget?.path === next?.path;
+  const isSameTarget = prevTarget?.groupId === next?.groupId && prevTarget?.path === next?.path;
 
   let mode: SettingsNavTransitionMode;
   if (isSameTarget) {

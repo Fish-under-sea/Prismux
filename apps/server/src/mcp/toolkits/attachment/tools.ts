@@ -40,7 +40,8 @@ const AttachmentUploadTool = Tool.make("prismux_attachment_prepare_upload", {
     ...AttachmentCreateUploadUrlResult.fields,
     uploadUrl: Schema.optionalKey(Schema.String),
   }),
-}).annotate(Tool.Destructive, true)
+})
+  .annotate(Tool.Destructive, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromThreadCallers);
 const AttachmentDiscardTool = Tool.make("prismux_attachment_discard", {
   ...shared,

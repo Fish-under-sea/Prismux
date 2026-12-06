@@ -90,7 +90,9 @@ export class ChiefSecretaryResponder {
   private readonly dispatchHub?: DesktopIpcDispatchHub;
   private readonly policyGuard?: AntigravityPolicyGuard;
   private readonly timeoutMs: number;
-  private readonly resolveInvocation: NonNullable<ChiefSecretaryResponderOptions["resolveInvocation"]>;
+  private readonly resolveInvocation: NonNullable<
+    ChiefSecretaryResponderOptions["resolveInvocation"]
+  >;
   private readonly runCli: NonNullable<ChiefSecretaryResponderOptions["runCli"]>;
   private readonly runAcp: NonNullable<ChiefSecretaryResponderOptions["runAcp"]>;
   private readonly historyByChannel = new Map<string, ChannelHistoryTurn[]>();
@@ -148,9 +150,7 @@ export class ChiefSecretaryResponder {
     }
 
     const channelKey =
-      rawScope === "owner_chief"
-        ? `owner:${request.channel}`
-        : `${rawScope}:${request.channel}`;
+      rawScope === "owner_chief" ? `owner:${request.channel}` : `${rawScope}:${request.channel}`;
 
     // Serialize turns per channel so multi-turn QQ replies stay strictly ordered.
     const previous = this.queueByChannel.get(channelKey) ?? Promise.resolve();
@@ -316,7 +316,10 @@ export class ChiefSecretaryResponder {
         if (filteredHits.length > 0) {
           memoryHitsText = filteredHits
             .map((h) => {
-              const snippet = h.entry.content.replace(/\s+/g, " ").trim().slice(0, MAX_MEMORY_SNIPPET_CHARS);
+              const snippet = h.entry.content
+                .replace(/\s+/g, " ")
+                .trim()
+                .slice(0, MAX_MEMORY_SNIPPET_CHARS);
               return `- [${h.entry.namespace}] ${h.entry.title}: ${snippet}`;
             })
             .join("\n");

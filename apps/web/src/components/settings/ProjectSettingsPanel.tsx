@@ -4,10 +4,7 @@ import { m as resolveMessage } from "../../i18n/messages";
 import { AuthOrchestrationOperateScope } from "@prismux/core-contracts";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { type EnvironmentId, type SidebarProjectGroupingMode } from "@prismux/core-contracts";
-import {
-  useProjectGroupUpdate,
-  type ProjectGroupUpdate,
-} from "../../hooks/useProjectGroupUpdate";
+import { useProjectGroupUpdate, type ProjectGroupUpdate } from "../../hooks/useProjectGroupUpdate";
 import { useProjectRemoval } from "../../hooks/useProjectRemoval";
 import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
 import { InfoIcon, LockIcon, PinIcon, Trash2Icon } from "lucide-react";
@@ -468,7 +465,8 @@ function ProjectDetail({
           <Alert variant="info" data-pmx-chief-workspace-lock-notice="">
             <LockIcon aria-hidden />
             <AlertDescription>
-              主秘书工作区已在项目归档管理中系统上锁并默认置顶，图标固定为 Prismux 软件图标，不可归档或移除；如需修改主秘书名称或开关状态，请前往「设置 → 秘书与记忆」。
+              主秘书工作区已在项目归档管理中系统上锁并默认置顶，图标固定为 Prismux
+              软件图标，不可归档或移除；如需修改主秘书名称或开关状态，请前往「设置 → 秘书与记忆」。
             </AlertDescription>
           </Alert>
         ) : (
@@ -610,11 +608,7 @@ function ProjectDetail({
                         <LockIcon className="size-3" />
                         默认置顶 · 已锁定
                       </Badge>
-                      <Switch
-                        checked
-                        disabled
-                        aria-label={gt("Pin project")}
-                      />
+                      <Switch checked disabled aria-label={gt("Pin project")} />
                     </div>
                   ) : (
                     <Switch
@@ -642,12 +636,7 @@ function ProjectDetail({
                 }
                 control={
                   isChiefWorkspace ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled
-                      data-pmx-chief-archive-locked=""
-                    >
+                    <Button size="sm" variant="outline" disabled data-pmx-chief-archive-locked="">
                       <LockIcon className="size-3.5" />
                       已锁定（不可归档）
                     </Button>
@@ -702,16 +691,13 @@ function ProjectDetail({
                         "{count, plural, other {Deletes all {count} checkout entries and their threads on every machine. Files on disk are not touched.}}",
                         { count: group.memberProjects.length },
                       )
-                    : gt("Deletes the project entry and its threads. Files on disk are not touched.")
+                    : gt(
+                        "Deletes the project entry and its threads. Files on disk are not touched.",
+                      )
             }
             control={
               isChiefWorkspace ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled
-                  data-pmx-chief-remove-locked=""
-                >
+                <Button size="sm" variant="outline" disabled data-pmx-chief-remove-locked="">
                   <LockIcon className="size-3.5" />
                   已锁定（不可移除）
                 </Button>

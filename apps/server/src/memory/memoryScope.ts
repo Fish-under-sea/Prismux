@@ -8,10 +8,7 @@ export const MEMORY_KINDS = [
 
 export type MemoryKind = (typeof MEMORY_KINDS)[number];
 
-export type MemoryNamespace =
-  | "private/chief"
-  | `workspace/${string}`
-  | `social/qq-group-${string}`;
+export type MemoryNamespace = "private/chief" | `workspace/${string}` | `social/qq-group-${string}`;
 
 export type MemoryCallerScope = "owner_chief" | `qq_group:${string}`;
 

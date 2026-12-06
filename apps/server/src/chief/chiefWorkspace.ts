@@ -20,7 +20,11 @@ export function resolveChiefWorkspaceRoot(explicitHome?: string | null): string 
 }
 
 export function resolveChiefAgentsMdPath(explicitHome?: string | null): string {
-  return NodePath.join(resolvePrismuxHome(explicitHome), CHIEF_AGENTS_SUBDIR, CHIEF_AGENTS_FILENAME);
+  return NodePath.join(
+    resolvePrismuxHome(explicitHome),
+    CHIEF_AGENTS_SUBDIR,
+    CHIEF_AGENTS_FILENAME,
+  );
 }
 
 export function normalizeComparablePath(rawPath: string | null | undefined): string {
@@ -154,14 +158,18 @@ export function buildChiefSupervisorContextBlock(input?: {
     "       `<<<NODE:主秘书>>>`（第一条节点正文，可写结论与操作说明）",
     "       `<<<NODE:测试结果>>>`（第二条节点正文，可放代码片段、要点或 `<<<ATTACH:截图绝对路径>>>`）",
     "       `<<<END_FORWARD>>>`",
-    "       （也可直接调用 `prismux_chief_reply_channel` 并传 `deliveryMode=\"forward\"` 与 `forwardTitle`；若产出 `.html` / `.zip` / `.pdf` 等文件附件，一并放进 `<<<ATTACH:绝对路径>>>` 或 `attachments` 自动上传到群文件/私聊文件！）",
+    '       （也可直接调用 `prismux_chief_reply_channel` 并传 `deliveryMode="forward"` 与 `forwardTitle`；若产出 `.html` / `.zip` / `.pdf` 等文件附件，一并放进 `<<<ATTACH:绝对路径>>>` 或 `attachments` 自动上传到群文件/私聊文件！）',
     "   - **QQ 原生互动指令**：开头加 `[REPLY]` 精准引用原消息；加 `[AT:<qq>]` 或 `[AT:all]` 艾特群成员；加 `[POKE]` 轻戳对方；加 `[REACT:<id>]`（如 `[REACT:76]` 点赞）进行小黄脸表情回应；句尾按可用表情包目录附 `[STICKER:<id>]`（最多 1 张，不编造 id）。",
     "   - **`<<<ATTACH:绝对路径>>>` 附文件能力（主人私聊 & 宿主已核验主人的授权群聊均可用）**：把本机真实照片、截图、HTML、文档、压缩包发给主人或主人所在授权群时，既可调用 `prismux_chief_reply_channel` 传 `attachments`，也可在回复末尾另起一行写 `<<<ATTACH:绝对路径>>>`（单次最多 8 个）。严禁外发私钥、`.env`、凭据库、浏览器 Cookie 等敏感文件。",
     "   - **克制现代排版美学（`<<<CARD>>>` / `<<<HTML_CARD>>>`）**：涉及硬件/系统配置、工作台状态、进度总览、数据对比或表格汇报，可用 `<<<CARD>>>...<<<END_CARD>>>` 或 `<<<HTML_CARD>>>...<<<END_HTML_CARD>>>` 渲染 2× 高清视觉卡片；定制 HTML 卡片须遵循充足留白、清晰字号层级、单一克制强调色与等宽对齐数字（`tabular-nums`），严禁暴露 `prismux-thread://` 内部链接、严禁包含 script 或外链资源。",
   ];
 
   if (agentsMd && agentsMd.length > 0) {
-    sections.push("", "### 主人自定义主秘书档案（~/.prismux/chief/AGENTS.md）", agentsMd.slice(0, 6_000));
+    sections.push(
+      "",
+      "### 主人自定义主秘书档案（~/.prismux/chief/AGENTS.md）",
+      agentsMd.slice(0, 6_000),
+    );
   }
 
   sections.push("</prismux-chief-supervisor>");

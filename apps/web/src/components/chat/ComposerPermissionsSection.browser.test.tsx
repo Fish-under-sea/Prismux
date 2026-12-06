@@ -53,9 +53,7 @@ it("reaches Permissions with arrow keys, previews, and picks with Enter", async 
     .toHaveAccessibleDescription("Asks before edits and commands your settings don't allow");
 
   await userEvent.keyboard("{ArrowRight}");
-  await expect
-    .element(page.getByRole("menuitemradio", { name: "Accept edits" }))
-    .toHaveFocus();
+  await expect.element(page.getByRole("menuitemradio", { name: "Accept edits" })).toHaveFocus();
   await userEvent.keyboard("{ArrowLeft}{ArrowLeft}");
   await expect.element(page.getByRole("menuitemradio", { name: "Ask for approval" })).toHaveFocus();
 

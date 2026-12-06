@@ -49,10 +49,7 @@ import type { RightPanelSurface } from "../../rightPanelStore";
 import { useProjects, useQuietThreadShell } from "../../state/entities";
 import { useDeviceSupportEnabled } from "../../state/device";
 import { usePrimaryEnvironmentId } from "../../state/environments";
-import {
-  environmentServerConfigsAtom,
-  primaryServerKeybindingsAtom,
-} from "../../state/server";
+import { environmentServerConfigsAtom, primaryServerKeybindingsAtom } from "../../state/server";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useEnvironmentShellStatus } from "../../state/shell";
 import { threadFamilies, useEnvironmentThread } from "../../state/threads";
@@ -171,7 +168,10 @@ export interface WorkspacePaneContentProps {
     readonly model: string | null;
     readonly prompt: string;
   }) => void;
-  readonly onOpenQuickTool: (tool: "terminal" | "diff" | "browser" | "simulator", paneId: string) => void;
+  readonly onOpenQuickTool: (
+    tool: "terminal" | "diff" | "browser" | "simulator",
+    paneId: string,
+  ) => void;
   readonly onOpenConversationInMainChat?: ((paneId: string, tab: WorkspaceTab) => void) | undefined;
 }
 
@@ -264,7 +264,9 @@ function EmbeddedDraftPaneView(props: {
     onOpenConversationInMainChat,
   } = props;
   const draftSession = useComposerDraftStore((store) => store.getDraftSession(draftId));
-  const promotedRedirect = useComposerDraftStore((store) => store.getPromotedDraftRedirect(draftId));
+  const promotedRedirect = useComposerDraftStore((store) =>
+    store.getPromotedDraftRedirect(draftId),
+  );
   const promotedRef = promotedRedirect ?? draftSession?.promotedTo ?? null;
 
   const splitPane = useMemo(
@@ -353,7 +355,11 @@ function EmbeddedTerminalTabView(props: {
           </p>
         </div>
         {fallbackEnvId ? (
-          <Button size="sm" variant="outline" onClick={() => void startScratchThread(fallbackEnvId)}>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => void startScratchThread(fallbackEnvId)}
+          >
             快速创建无项目工作区并开启终端
           </Button>
         ) : null}
@@ -489,9 +495,7 @@ function EmbeddedBrowserTabView(props: {
   const currentUrl = tab.url ?? "";
 
   const hostedPreviewTabId =
-    tab.resourceId &&
-    tab.resourceId !== "browser:new" &&
-    !tab.resourceId.startsWith("ws-browser-")
+    tab.resourceId && tab.resourceId !== "browser:new" && !tab.resourceId.startsWith("ws-browser-")
       ? tab.resourceId
       : null;
 

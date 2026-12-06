@@ -168,7 +168,8 @@ export const DEFAULT_RETIRED_OFFICIAL_PLUGINS: readonly RetiredPluginItem[] = [
     replacedByBuiltin: true,
     noticeZh: "已停用：已被 Prismux 内置功能取代",
     noticeEn: "Deprecated: Replaced by Prismux built-in capabilities",
-    detailZh: "原桌宠联动插件已从官方目录与构建链路移除，相关交互与状态反馈由 Prismux 内置工作台体验承接。",
+    detailZh:
+      "原桌宠联动插件已从官方目录与构建链路移除，相关交互与状态反馈由 Prismux 内置工作台体验承接。",
     detailEn: "Retired from the official catalog; superseded by built-in Prismux capabilities.",
   },
   {
@@ -180,8 +181,10 @@ export const DEFAULT_RETIRED_OFFICIAL_PLUGINS: readonly RetiredPluginItem[] = [
     replacedByBuiltin: true,
     noticeZh: "已停用：已被 Prismux 内置功能取代",
     noticeEn: "Deprecated: Replaced by Prismux built-in capabilities",
-    detailZh: "原 SSH 插件已从官方目录与构建链路移除，远程终端与主机连接由 Prismux 内置终端与工作区能力取代。",
-    detailEn: "Retired from the official catalog; superseded by built-in Prismux terminal capabilities.",
+    detailZh:
+      "原 SSH 插件已从官方目录与构建链路移除，远程终端与主机连接由 Prismux 内置终端与工作区能力取代。",
+    detailEn:
+      "Retired from the official catalog; superseded by built-in Prismux terminal capabilities.",
   },
   {
     id: "fishdock-hook",
@@ -192,7 +195,8 @@ export const DEFAULT_RETIRED_OFFICIAL_PLUGINS: readonly RetiredPluginItem[] = [
     replacedByBuiltin: false,
     noticeZh: "已停用：已从 Prismux 官方插件目录移除",
     noticeEn: "Deprecated: Removed from the Prismux official plugin catalog",
-    detailZh: "原 FISH-Dock 灵动岛桥接插件已从 Prismux 官方插件目录与构建链路彻底移除，不再提供独立安装包或官方维护。",
+    detailZh:
+      "原 FISH-Dock 灵动岛桥接插件已从 Prismux 官方插件目录与构建链路彻底移除，不再提供独立安装包或官方维护。",
     detailEn: "Removed from the Prismux official plugin catalog and release pipeline.",
   },
 ] as const;
@@ -275,7 +279,8 @@ const OFFICIAL_DECLARATIVE_UI_MAP: Readonly<Record<string, DeclarativeUiPanelSpe
     ui: "components",
     schemaVersion: 1,
     title: "QQ 桥接与群聊硬隔离配置",
-    description: "通过 Cordis 受限声明式液态玻璃组件配置 OneBot v11 连接，保持对模型 0 Token 开销。",
+    description:
+      "通过 Cordis 受限声明式液态玻璃组件配置 OneBot v11 连接，保持对模型 0 Token 开销。",
     atoms: [
       { key: "onebotWsUrl", type: "string", defaultValue: "ws://127.0.0.1:3001", persist: true },
       { key: "groupIsolationStrict", type: "boolean", defaultValue: true, persist: true },
@@ -320,7 +325,8 @@ const OFFICIAL_DECLARATIVE_UI_MAP: Readonly<Record<string, DeclarativeUiPanelSpe
             {
               type: "Switch",
               label: "强制群聊记忆硬隔离",
-              description: "锁定 WHERE namespace = 'social/qq-group-' || :gid，禁止访问 private/chief。",
+              description:
+                "锁定 WHERE namespace = 'social/qq-group-' || :gid，禁止访问 private/chief。",
               atomKey: "groupIsolationStrict",
             },
             {
@@ -564,7 +570,8 @@ export function resolvePluginCategory(input: {
   const known = OFFICIAL_CATEGORY_MAP[input.id];
   if (known) return known;
 
-  const haystack = `${input.id} ${input.packageName ?? ""} ${input.description ?? ""}`.toLowerCase();
+  const haystack =
+    `${input.id} ${input.packageName ?? ""} ${input.description ?? ""}`.toLowerCase();
   const perms = input.permissions ?? [];
 
   if (/(pet|mascot|avatar|live2d|vrm|桌宠)/.test(haystack)) {
@@ -659,7 +666,11 @@ export function classifyPermission(permission: string): EvaluatedPermissionItem 
     };
   }
   const lower = permission.toLowerCase();
-  if (lower.startsWith("prompt:") || lower.includes("system-prompt") || lower.startsWith("model:")) {
+  if (
+    lower.startsWith("prompt:") ||
+    lower.includes("system-prompt") ||
+    lower.startsWith("model:")
+  ) {
     return {
       permission,
       label: `模型/提示词能力 (${permission})`,
@@ -683,7 +694,12 @@ export function classifyPermission(permission: string): EvaluatedPermissionItem 
       elevated: true,
     };
   }
-  if (lower.startsWith("shell:") || lower.startsWith("pty:") || lower.startsWith("process:") || lower.startsWith("exec:")) {
+  if (
+    lower.startsWith("shell:") ||
+    lower.startsWith("pty:") ||
+    lower.startsWith("process:") ||
+    lower.startsWith("exec:")
+  ) {
     return {
       permission,
       label: `Shell / 进程执行权限 (${permission})`,
@@ -854,7 +870,9 @@ export function parseCatalogPluginsPayload(payload: unknown): OfficialCatalogPlu
       installed: asBoolean(rec.installed, false),
       enabled: asBoolean(rec.enabled, false),
       mounted: asBoolean(rec.mounted, false),
-      ...(typeof rec.installedVersion === "string" ? { installedVersion: rec.installedVersion } : {}),
+      ...(typeof rec.installedVersion === "string"
+        ? { installedVersion: rec.installedVersion }
+        : {}),
       ...(typeof rec.previousVersion === "string" ? { previousVersion: rec.previousVersion } : {}),
       ...(typeof rec.distribution === "string" ? { distribution: rec.distribution } : {}),
       ...(typeof rec.category === "string" ? { category: rec.category } : {}),
@@ -883,7 +901,10 @@ export function parseRetiredPluginsPayload(payload: unknown): RetiredPluginItem[
       status: "deprecated",
       replacedByBuiltin: rec.replacedByBuiltin === true,
       noticeZh: asString(rec.noticeZh, "已停用：已从 Prismux 官方插件目录移除"),
-      noticeEn: asString(rec.noticeEn, "Deprecated: Removed from the Prismux official plugin catalog"),
+      noticeEn: asString(
+        rec.noticeEn,
+        "Deprecated: Removed from the Prismux official plugin catalog",
+      ),
       ...(typeof rec.detailZh === "string" ? { detailZh: rec.detailZh } : {}),
       ...(typeof rec.detailEn === "string" ? { detailEn: rec.detailEn } : {}),
     });
@@ -953,7 +974,8 @@ export function mergePluginCenterItems(
     seen.add(cat.id);
     const inst = installedMap.get(cat.id);
     const isInstalled = cat.installed || inst !== undefined;
-    const installedVersion = inst?.version ?? cat.installedVersion ?? (isInstalled ? cat.version : undefined);
+    const installedVersion =
+      inst?.version ?? cat.installedVersion ?? (isInstalled ? cat.version : undefined);
     const hasUpdate =
       isInstalled &&
       installedVersion !== undefined &&

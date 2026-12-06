@@ -1460,12 +1460,7 @@ export function buildOvernightStrategySavePayload(
         taskTimeoutMinutes: parseClampedInt(draft.cbTaskTimeoutMinutes, 15, 1, 60),
         maxRetries: parseClampedInt(draft.cbMaxRetries, 3, 0, 5),
         cooldownSeconds: parseClampedInt(draft.cbCooldownSeconds, 120, 0, 3600),
-        consecutiveFailureThreshold: parseClampedInt(
-          draft.cbConsecutiveFailureThreshold,
-          3,
-          1,
-          10,
-        ),
+        consecutiveFailureThreshold: parseClampedInt(draft.cbConsecutiveFailureThreshold, 3, 1, 10),
         tripPauseMinutes: parseClampedInt(draft.cbTripPauseMinutes, 30, 5, 240),
         dailyTaskCap: parseClampedInt(draft.cbDailyTaskCap, 10, 1, 50),
       },

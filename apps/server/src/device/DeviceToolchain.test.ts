@@ -164,40 +164,42 @@ it.effect("tries npmmirror first and automatically falls back to npmjs.org on fa
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("reads pluginRegistryOverride and routePreference from ~/.prismux config and brands npm error as Prismux", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const prismuxHome = yield* fs.makeTempDirectoryScoped({ prefix: "prismux-home-" });
-    yield* fs.writeFileString(
-      path.join(prismuxHome, "config.json"),
-      JSON.stringify({
-        pluginRegistryOverride: "https://mirror.internal.example/npm/",
-        routePreference: "global",
-      }),
-    );
+it.effect(
+  "reads pluginRegistryOverride and routePreference from ~/.prismux config and brands npm error as Prismux",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const prismuxHome = yield* fs.makeTempDirectoryScoped({ prefix: "prismux-home-" });
+      yield* fs.writeFileString(
+        path.join(prismuxHome, "config.json"),
+        JSON.stringify({
+          pluginRegistryOverride: "https://mirror.internal.example/npm/",
+          routePreference: "global",
+        }),
+      );
 
-    const registries = yield* resolveDeviceNpmRegistries({
-      prismuxHomeDir: prismuxHome,
-      env: {},
-    });
-    expect(registries).toEqual([
-      "https://mirror.internal.example/npm",
-      PRISMUX_NPM_OFFICIAL_REGISTRY,
-      PRISMUX_NPM_MIRROR_REGISTRY,
-    ]);
-    expect(buildDeviceNpmRegistryOrder({})).toEqual([
-      PRISMUX_NPM_MIRROR_REGISTRY,
-      PRISMUX_NPM_OFFICIAL_REGISTRY,
-    ]);
+      const registries = yield* resolveDeviceNpmRegistries({
+        prismuxHomeDir: prismuxHome,
+        env: {},
+      });
+      expect(registries).toEqual([
+        "https://mirror.internal.example/npm",
+        PRISMUX_NPM_OFFICIAL_REGISTRY,
+        PRISMUX_NPM_MIRROR_REGISTRY,
+      ]);
+      expect(buildDeviceNpmRegistryOrder({})).toEqual([
+        PRISMUX_NPM_MIRROR_REGISTRY,
+        PRISMUX_NPM_OFFICIAL_REGISTRY,
+      ]);
 
-    const npmError = new DeviceToolchainInstallError({
-      tool: "expo-device-hub",
-      step: "running npm install",
-      reason: "npm_not_found",
-    });
-    expect(npmError.message).toContain("Prismux");
-    expect(npmError.message).not.toContain("Prismux");
-    expect(npmError.message).not.toContain("T3 server");
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+      const npmError = new DeviceToolchainInstallError({
+        tool: "expo-device-hub",
+        step: "running npm install",
+        reason: "npm_not_found",
+      });
+      expect(npmError.message).toContain("Prismux");
+      expect(npmError.message).not.toContain("Prismux");
+      expect(npmError.message).not.toContain("T3 server");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

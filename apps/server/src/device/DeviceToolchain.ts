@@ -32,7 +32,10 @@ const normalizeRegistryUrl = (value: unknown): string | undefined => {
   return /^https?:\/\/[^\s/]+/iu.test(trimmed) ? trimmed : undefined;
 };
 
-const extractStringProperty = (record: Record<string, unknown>, key: string): string | undefined => {
+const extractStringProperty = (
+  record: Record<string, unknown>,
+  key: string,
+): string | undefined => {
   const direct = record[key];
   if (typeof direct === "string" && direct.trim().length > 0) return direct.trim();
   for (const nestedKey of ["updater", "network", "plugins", "device"]) {
@@ -75,9 +78,7 @@ export const readPrismuxRegistryConfig = Effect.fn("DeviceToolchain.readPrismuxR
     const env = options?.env ?? process.env;
     const homeDir = env.HOME?.trim() || env.USERPROFILE?.trim() || NodeOs.homedir();
     const prismuxDir =
-      options?.prismuxHomeDir?.trim() ||
-      env.PRISMUX_HOME?.trim() ||
-      path.join(homeDir, ".prismux");
+      options?.prismuxHomeDir?.trim() || env.PRISMUX_HOME?.trim() || path.join(homeDir, ".prismux");
 
     let pluginRegistryOverride = normalizeRegistryUrl(env.PRISMUX_PLUGIN_REGISTRY);
     let routePreference = env.PRISMUX_ROUTE_PREFERENCE?.trim() || undefined;
@@ -300,10 +301,10 @@ const installTool = Effect.fn("DeviceToolchain.installTool")(function* (
       }
       return yield* (
         lastError ??
-        new DeviceToolchainInstallError({
-          tool: spec.name,
-          step: "running npm install",
-        })
+          new DeviceToolchainInstallError({
+            tool: spec.name,
+            step: "running npm install",
+          })
       );
     }
     const stagedEntry = path.join(stagingDir, "node_modules", spec.name, ...spec.entry);

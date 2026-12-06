@@ -13,15 +13,8 @@ import * as NodeZlib from "node:zlib";
 const assert: typeof NodeAssert = NodeAssert;
 const { Buffer } = NodeBuffer;
 const { createHash } = NodeCrypto;
-const {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync
-} = NodeFS;
+const { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } =
+  NodeFS;
 const { createServer, request: httpRequest } = NodeHttp;
 const { createServer: createNetServer } = NodeNet;
 type AddressInfo = NodeNet.AddressInfo;
@@ -39,7 +32,7 @@ import {
   PrismuxDaemon,
   parseWindowsRegistryFontOutput,
   readVideoDimensions,
-  SystemFontService
+  SystemFontService,
 } from "../index.js";
 import { WallpaperMediaService } from "../wallpapers/WallpaperMediaService.js";
 
@@ -71,7 +64,7 @@ function createMinimalPngBuffer(width: number, height: number): Buffer {
   ihdrData[9] = 2; // color type RGB
   const ihdrCrc = Buffer.alloc(4);
   const iend = Buffer.from([
-    0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82
+    0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
   ]);
   return Buffer.concat([sig, ihdrLen, ihdrType, ihdrData, ihdrCrc, iend]);
 }
@@ -136,7 +129,7 @@ test("Steam 431960 scan, zero built-in scenes, custom import dedup, HTTP 206 str
   }
 }
 `,
-    "utf8"
+    "utf8",
   );
 
   // Steam 431960 video wallpaper in secondary library
@@ -146,12 +139,12 @@ test("Steam 431960 scan, zero built-in scenes, custom import dedup, HTTP 206 str
     "workshop",
     "content",
     "431960",
-    "9001001"
+    "9001001",
   );
   mkdirSync(videoItemDir, { recursive: true });
   const fakeMp4Bytes = Buffer.from(
     "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-MP4PAYLOAD",
-    "utf8"
+    "utf8",
   );
   writeFileSync(join(videoItemDir, "loop.mp4"), fakeMp4Bytes);
   writeFileSync(join(videoItemDir, "preview.png"), createMinimalPngBuffer(1920, 1080));
@@ -171,7 +164,7 @@ test("Steam 431960 scan, zero built-in scenes, custom import dedup, HTTP 206 str
             type: "color",
             value: "0.2 0.6 1.0",
             text: "Scheme Color",
-            order: 0
+            order: 0,
           },
           speed: {
             type: "slider",
@@ -180,34 +173,23 @@ test("Steam 431960 scan, zero built-in scenes, custom import dedup, HTTP 206 str
             max: 2.0,
             step: 0.1,
             text: "Playback Speed",
-            order: 1
-          }
-        }
-      }
+            order: 1,
+          },
+        },
+      },
     }),
-    "utf8"
+    "utf8",
   );
 
   // Steam 431960 web wallpaper in primary library
-  const webItemDir = join(
-    steamPrimary,
-    "steamapps",
-    "workshop",
-    "content",
-    "431960",
-    "9002002"
-  );
+  const webItemDir = join(steamPrimary, "steamapps", "workshop", "content", "431960", "9002002");
   mkdirSync(join(webItemDir, "styles"), { recursive: true });
   writeFileSync(
     join(webItemDir, "index.html"),
     "<!doctype html><html><body>WebWall</body></html>",
-    "utf8"
+    "utf8",
   );
-  writeFileSync(
-    join(webItemDir, "styles", "app.css"),
-    "body { background: #101828; }",
-    "utf8"
-  );
+  writeFileSync(join(webItemDir, "styles", "app.css"), "body { background: #101828; }", "utf8");
   writeFileSync(join(webItemDir, "thumb.png"), createMinimalPngBuffer(1080, 1920));
   writeFileSync(
     join(webItemDir, "project.json"),
@@ -216,31 +198,20 @@ test("Steam 431960 scan, zero built-in scenes, custom import dedup, HTTP 206 str
       type: "web",
       file: "index.html",
       preview: "thumb.png",
-      contentrating: "questionable"
+      contentrating: "questionable",
     }),
-    "utf8"
+    "utf8",
   );
 
   // Hidden item via visibility.json should be excluded
-  const hiddenItemDir = join(
-    steamPrimary,
-    "steamapps",
-    "workshop",
-    "content",
-    "431960",
-    "9003003"
-  );
+  const hiddenItemDir = join(steamPrimary, "steamapps", "workshop", "content", "431960", "9003003");
   mkdirSync(hiddenItemDir, { recursive: true });
   writeFileSync(
     join(hiddenItemDir, "project.json"),
     JSON.stringify({ id: "9003003", title: "Hidden Item", type: "scene" }),
-    "utf8"
+    "utf8",
   );
-  writeFileSync(
-    join(hiddenItemDir, "visibility.json"),
-    JSON.stringify({ hidden: true }),
-    "utf8"
-  );
+  writeFileSync(join(hiddenItemDir, "visibility.json"), JSON.stringify({ hidden: true }), "utf8");
 
   const authToken = "wp-test-token";
   const daemon = new PrismuxDaemon({
@@ -249,7 +220,7 @@ test("Steam 431960 scan, zero built-in scenes, custom import dedup, HTTP 206 str
     port: 0,
     dataDir,
     authToken,
-    steamRootsDiscoverer: async () => [steamPrimary]
+    steamRootsDiscoverer: async () => [steamPrimary],
   });
   const ready = await daemon.start();
   cleanups.push(async () => {
@@ -258,7 +229,7 @@ test("Steam 431960 scan, zero built-in scenes, custom import dedup, HTTP 206 str
 
   // 1. GET /v1/wallpapers/inventory
   const invRes = await fetch(`${ready.httpUrl}/v1/wallpapers/inventory`, {
-    headers: { Authorization: `Bearer ${authToken}` }
+    headers: { Authorization: `Bearer ${authToken}` },
   });
   assert.equal(invRes.status, 200);
   const inv = (await invRes.json()) as {
@@ -282,7 +253,7 @@ test("Steam 431960 scan, zero built-in scenes, custom import dedup, HTTP 206 str
   assert.equal(
     inv.items.some((x) => x.source === "builtin"),
     false,
-    "inventory must contain 0 synthetic built-in scene wallpapers"
+    "inventory must contain 0 synthetic built-in scene wallpapers",
   );
 
   const steamVideo = inv.items.find((x) => x.id === "9001001");
@@ -301,13 +272,15 @@ test("Steam 431960 scan, zero built-in scenes, custom import dedup, HTTP 206 str
   assert.equal(steamWeb.type, "web");
   assert.equal(steamWeb.orientation, "portrait");
   assert.equal(steamWeb.contentRating, "pg13");
-  assert.equal(inv.items.some((x) => x.id === "9003003"), false);
+  assert.equal(
+    inv.items.some((x) => x.id === "9003003"),
+    false,
+  );
 
   // 2. HTTP 206 Partial Content streaming + ?token= support + 416 handling
-  const mediaFullRes = await fetch(
-    `${ready.httpUrl}/v1/wallpapers/media/9001001`,
-    { headers: { Authorization: `Bearer ${authToken}` } }
-  );
+  const mediaFullRes = await fetch(`${ready.httpUrl}/v1/wallpapers/media/9001001`, {
+    headers: { Authorization: `Bearer ${authToken}` },
+  });
   assert.equal(mediaFullRes.status, 200);
   assert.equal(mediaFullRes.headers.get("accept-ranges"), "bytes");
   assert.equal(mediaFullRes.headers.get("content-type"), "video/mp4");
@@ -317,33 +290,29 @@ test("Steam 431960 scan, zero built-in scenes, custom import dedup, HTTP 206 str
 
   const mediaRangeRes = await fetch(
     `${ready.httpUrl}/v1/wallpapers/media/9001001?token=${encodeURIComponent(authToken)}`,
-    { headers: { Range: "bytes=4-19" } }
+    { headers: { Range: "bytes=4-19" } },
   );
   assert.equal(mediaRangeRes.status, 206);
-  assert.equal(
-    mediaRangeRes.headers.get("content-range"),
-    `bytes 4-19/${fakeMp4Bytes.byteLength}`
-  );
+  assert.equal(mediaRangeRes.headers.get("content-range"), `bytes 4-19/${fakeMp4Bytes.byteLength}`);
   assert.equal(mediaRangeRes.headers.get("content-length"), "16");
   const sliceBuf = Buffer.from(await mediaRangeRes.arrayBuffer());
   assert.equal(sliceBuf.toString("utf8"), fakeMp4Bytes.subarray(4, 20).toString("utf8"));
 
-  const unsatisfiableRes = await fetch(
-    `${ready.httpUrl}/v1/wallpapers/media/9001001`,
-    { headers: { Authorization: `Bearer ${authToken}`, Range: "bytes=999999-1000010" } }
-  );
+  const unsatisfiableRes = await fetch(`${ready.httpUrl}/v1/wallpapers/media/9001001`, {
+    headers: { Authorization: `Bearer ${authToken}`, Range: "bytes=999999-1000010" },
+  });
   assert.equal(unsatisfiableRes.status, 416);
 
   // Preview image endpoint
   const previewRes = await fetch(
-    `${ready.httpUrl}/v1/wallpapers/preview/9002002?token=${encodeURIComponent(authToken)}`
+    `${ready.httpUrl}/v1/wallpapers/preview/9002002?token=${encodeURIComponent(authToken)}`,
   );
   assert.equal(previewRes.status, 200);
   assert.equal(previewRes.headers.get("content-type"), "image/png");
 
   // Web wallpaper static asset: hard-blocked with 403 ENGINE_DISABLED by default until advancedEngineEnabled is opted in
   const webGatedRes = await fetch(
-    `${ready.httpUrl}/v1/wallpapers/web/9002002/index.html?token=${encodeURIComponent(authToken)}`
+    `${ready.httpUrl}/v1/wallpapers/web/9002002/index.html?token=${encodeURIComponent(authToken)}`,
   );
   assert.equal(webGatedRes.status, 403);
   const webGatedBody = (await webGatedRes.json()) as { error?: { code?: string } };
@@ -353,15 +322,15 @@ test("Steam 431960 scan, zero built-in scenes, custom import dedup, HTTP 206 str
     method: "PUT",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${authToken}`
+      Authorization: `Bearer ${authToken}`,
     },
-    body: JSON.stringify({ wallpaper: { advancedEngineEnabled: true } })
+    body: JSON.stringify({ wallpaper: { advancedEngineEnabled: true } }),
   });
   assert.equal(enableEngineRes.status, 200);
 
   // Web wallpaper static asset + scoped subresource cookie auth + path traversal defense
   const webEntryRes = await fetch(
-    `${ready.httpUrl}/v1/wallpapers/web/9002002/index.html?token=${encodeURIComponent(authToken)}`
+    `${ready.httpUrl}/v1/wallpapers/web/9002002/index.html?token=${encodeURIComponent(authToken)}`,
   );
   assert.equal(webEntryRes.status, 200);
   const setCookieHeader = webEntryRes.headers.get("set-cookie") ?? "";
@@ -369,23 +338,19 @@ test("Steam 431960 scan, zero built-in scenes, custom import dedup, HTTP 206 str
   assert.match(setCookieHeader, /Path=\/v1\/wallpapers\/web\//);
   const webCookiePair = setCookieHeader.split(";")[0] ?? "";
 
-  const webCssViaCookie = await fetch(
-    `${ready.httpUrl}/v1/wallpapers/web/9002002/styles/app.css`,
-    { headers: { Cookie: webCookiePair } }
-  );
+  const webCssViaCookie = await fetch(`${ready.httpUrl}/v1/wallpapers/web/9002002/styles/app.css`, {
+    headers: { Cookie: webCookiePair },
+  });
   assert.equal(webCssViaCookie.status, 200);
   assert.equal(webCssViaCookie.headers.get("content-type"), "text/css; charset=utf-8");
   assert.match(await webCssViaCookie.text(), /#101828/);
 
-  const webCssUnauth = await fetch(
-    `${ready.httpUrl}/v1/wallpapers/web/9002002/styles/app.css`
-  );
+  const webCssUnauth = await fetch(`${ready.httpUrl}/v1/wallpapers/web/9002002/styles/app.css`);
   assert.equal(webCssUnauth.status, 401);
 
-  const webCssRes = await fetch(
-    `${ready.httpUrl}/v1/wallpapers/web/9002002/styles/app.css`,
-    { headers: { Authorization: `Bearer ${authToken}` } }
-  );
+  const webCssRes = await fetch(`${ready.httpUrl}/v1/wallpapers/web/9002002/styles/app.css`, {
+    headers: { Authorization: `Bearer ${authToken}` },
+  });
   assert.equal(webCssRes.status, 200);
   assert.equal(webCssRes.headers.get("content-type"), "text/css; charset=utf-8");
   assert.match(await webCssRes.text(), /#101828/);
@@ -394,7 +359,7 @@ test("Steam 431960 scan, zero built-in scenes, custom import dedup, HTTP 206 str
   for (const maliciousPath of [
     `/v1/wallpapers/web/9002002/../../../../../../top-secret.txt`,
     `/v1/wallpapers/web/9002002/%2e%2e/%2e%2e/top-secret.txt`,
-    `/v1/wallpapers/media/%2e%2e/secret`
+    `/v1/wallpapers/media/%2e%2e/secret`,
   ]) {
     const blockedStatus = await new Promise<number>((resolveStatus, rejectStatus) => {
       const req = httpRequest(
@@ -403,12 +368,12 @@ test("Steam 431960 scan, zero built-in scenes, custom import dedup, HTTP 206 str
           port: ready.port,
           method: "GET",
           path: maliciousPath,
-          headers: { Authorization: `Bearer ${authToken}` }
+          headers: { Authorization: `Bearer ${authToken}` },
         },
         (res) => {
           res.resume();
           resolveStatus(res.statusCode ?? 0);
-        }
+        },
       );
       req.once("error", rejectStatus);
       req.end();
@@ -423,16 +388,16 @@ test("Steam 431960 scan, zero built-in scenes, custom import dedup, HTTP 206 str
     method: "POST",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${authToken}`
+      Authorization: `Bearer ${authToken}`,
     },
-    body: JSON.stringify({ customDirs: [extraCustomDir] })
+    body: JSON.stringify({ customDirs: [extraCustomDir] }),
   });
   assert.equal(rescanRes.status, 200);
   const rescanned = (await rescanRes.json()) as {
     items: Array<{ title: string; source: string; width: number | null }>;
   };
   const foundCustom = rescanned.items.find(
-    (x) => x.source === "custom" && x.title === "aurora-desk"
+    (x) => x.source === "custom" && x.title === "aurora-desk",
   );
   assert.ok(foundCustom);
   assert.equal(foundCustom.width, 2560);
@@ -444,9 +409,9 @@ test("Steam 431960 scan, zero built-in scenes, custom import dedup, HTTP 206 str
     method: "POST",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${authToken}`
+      Authorization: `Bearer ${authToken}`,
     },
-    body: JSON.stringify({ sourcePath: importFile })
+    body: JSON.stringify({ sourcePath: importFile }),
   });
   assert.equal(importPathRes.status, 200);
   assert.equal(existsSync(importFile), true); // Source untouched
@@ -459,9 +424,9 @@ test("Steam 431960 scan, zero built-in scenes, custom import dedup, HTTP 206 str
     method: "POST",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${authToken}`
+      Authorization: `Bearer ${authToken}`,
     },
-    body: JSON.stringify({ sourcePath: importFile })
+    body: JSON.stringify({ sourcePath: importFile }),
   });
   assert.equal(importPathDupRes.status, 200);
   const dupImportedPath = (await importPathDupRes.json()) as {
@@ -475,12 +440,12 @@ test("Steam 431960 scan, zero built-in scenes, custom import dedup, HTTP 206 str
     method: "POST",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${authToken}`
+      Authorization: `Bearer ${authToken}`,
     },
     body: JSON.stringify({
       fileName: "uploaded-canvas.png",
-      base64: `data:image/png;base64,${b64Png}`
-    })
+      base64: `data:image/png;base64,${b64Png}`,
+    }),
   });
   assert.equal(importB64Res.status, 200);
   const firstImportedB64 = (await importB64Res.json()) as {
@@ -493,12 +458,12 @@ test("Steam 431960 scan, zero built-in scenes, custom import dedup, HTTP 206 str
     method: "POST",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${authToken}`
+      Authorization: `Bearer ${authToken}`,
     },
     body: JSON.stringify({
       fileName: "uploaded-canvas-duplicate.png",
-      base64: `data:image/png;base64,${b64Png}`
-    })
+      base64: `data:image/png;base64,${b64Png}`,
+    }),
   });
   assert.equal(importB64DupRes.status, 200);
   const dupImportedB64 = (await importB64DupRes.json()) as {
@@ -525,31 +490,31 @@ test("Steam 431960 scan, zero built-in scenes, custom import dedup, HTTP 206 str
     method: "POST",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${authToken}`
+      Authorization: `Bearer ${authToken}`,
     },
-    body: JSON.stringify({ customDirs: [extraCustomDir] })
+    body: JSON.stringify({ customDirs: [extraCustomDir] }),
   });
   assert.equal(dedupRescanRes.status, 200);
   const dedupRescanned = (await dedupRescanRes.json()) as {
     items: Array<{ title: string; source: string }>;
   };
   const dupMatches = dedupRescanned.items.filter(
-    (x) => x.source === "custom" && x.title.startsWith("media_dup")
+    (x) => x.source === "custom" && x.title.startsWith("media_dup"),
   );
   assert.deepEqual(
     dupMatches.map((x) => x.title),
     ["media_dup"],
-    "scanCustomDirectory must deduplicate identical files and prefer the canonical non-suffixed filename"
+    "scanCustomDirectory must deduplicate identical files and prefer the canonical non-suffixed filename",
   );
   assert.equal(
     dedupRescanned.items.some((x) => x.source === "custom" && x.title === "media_distinct"),
     true,
-    "different files with identical byte length must NOT be falsely deduplicated"
+    "different files with identical byte length must NOT be falsely deduplicated",
   );
   assert.equal(
     dedupRescanned.items.some((x) => x.source === "builtin"),
     false,
-    "rescan must return 0 builtin scene wallpapers"
+    "rescan must return 0 builtin scene wallpapers",
   );
 
   // Disallow unsafe extensions on import
@@ -557,12 +522,12 @@ test("Steam 431960 scan, zero built-in scenes, custom import dedup, HTTP 206 str
     method: "POST",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${authToken}`
+      Authorization: `Bearer ${authToken}`,
     },
     body: JSON.stringify({
       fileName: "payload.exe",
-      base64: Buffer.from("MZ").toString("base64")
-    })
+      base64: Buffer.from("MZ").toString("base64"),
+    }),
   });
   assert.equal(badExtRes.status, 400);
 });
@@ -578,7 +543,10 @@ HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts
   assert.ok(parsed.includes("Segoe UI"));
   assert.ok(parsed.includes("Microsoft YaHei"));
   assert.ok(parsed.includes("Microsoft YaHei UI"));
-  assert.equal(parsed.some((f) => f.startsWith("@")), false);
+  assert.equal(
+    parsed.some((f) => f.startsWith("@")),
+    false,
+  );
 
   let loadCount = 0;
   const mockFontSvc = new SystemFontService({
@@ -587,9 +555,9 @@ HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts
       loadCount += 1;
       return {
         fonts: ["JetBrains Mono", "Segoe UI", "jetbrains mono"],
-        source: "mock"
+        source: "mock",
       };
-    }
+    },
   });
   const r1 = await mockFontSvc.listFonts();
   assert.equal(r1.cached, false);
@@ -606,7 +574,7 @@ HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts
     host: "127.0.0.1",
     port: 0,
     dataDir,
-    authToken
+    authToken,
   });
   const ready = await daemon.start();
   cleanups.push(async () => {
@@ -614,7 +582,7 @@ HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts
   });
 
   const res1 = await fetch(`${ready.httpUrl}/v1/system/fonts`, {
-    headers: { Authorization: `Bearer ${authToken}` }
+    headers: { Authorization: `Bearer ${authToken}` },
   });
   assert.equal(res1.status, 200);
   const payload1 = (await res1.json()) as {
@@ -629,7 +597,7 @@ HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts
   assert.equal(payload1.fonts.length, payload1.count);
 
   const res2 = await fetch(`${ready.httpUrl}/v1/system/fonts`, {
-    headers: { Authorization: `Bearer ${authToken}` }
+    headers: { Authorization: `Bearer ${authToken}` },
   });
   assert.equal(res2.status, 200);
   const payload2 = (await res2.json()) as { cached: boolean; fonts: string[] };
@@ -647,7 +615,7 @@ test("Appearance atomic persistence, restart recovery, corrupt JSON fallback, an
     host: "127.0.0.1",
     port: 0,
     dataDir,
-    authToken
+    authToken,
   });
   const ready1 = await daemon1.start();
   cleanups.push(async () => {
@@ -657,28 +625,25 @@ test("Appearance atomic persistence, restart recovery, corrupt JSON fallback, an
   // CORS preflight & origin checks
   const preflightOk = await fetch(`${ready1.httpUrl}/v1/appearance`, {
     method: "OPTIONS",
-    headers: { Origin: "http://localhost:3777" }
+    headers: { Origin: "http://localhost:3777" },
   });
   assert.equal(preflightOk.status, 204);
-  assert.equal(
-    preflightOk.headers.get("access-control-allow-origin"),
-    "http://localhost:3777"
-  );
+  assert.equal(preflightOk.headers.get("access-control-allow-origin"), "http://localhost:3777");
 
   const fileOriginRes = await fetch(`${ready1.httpUrl}/health`, {
-    headers: { Origin: "file://" }
+    headers: { Origin: "file://" },
   });
   assert.equal(fileOriginRes.status, 200);
   assert.equal(fileOriginRes.headers.get("access-control-allow-origin"), null);
 
   const nullOriginRes = await fetch(`${ready1.httpUrl}/health`, {
-    headers: { Origin: "null" }
+    headers: { Origin: "null" },
   });
   assert.equal(nullOriginRes.status, 200);
   assert.equal(nullOriginRes.headers.get("access-control-allow-origin"), null);
 
   const untrustedOriginRes = await fetch(`${ready1.httpUrl}/health`, {
-    headers: { Origin: "https://evil.example.com" }
+    headers: { Origin: "https://evil.example.com" },
   });
   assert.equal(untrustedOriginRes.headers.get("access-control-allow-origin"), null);
 
@@ -687,7 +652,7 @@ test("Appearance atomic persistence, restart recovery, corrupt JSON fallback, an
     method: "PUT",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${authToken}`
+      Authorization: `Bearer ${authToken}`,
     },
     body: JSON.stringify({
       themeMode: "glass",
@@ -696,7 +661,13 @@ test("Appearance atomic persistence, restart recovery, corrupt JSON fallback, an
       fresnelStrength: 88,
       glassZones: {
         userBubble: { mode: "custom", opacity: 24, blurPx: 18, saturation: 125, tint: "#1a2438" },
-        overviewPanel: { mode: "custom", opacity: 38, blurPx: 22, saturation: 118, tint: "#101826" }
+        overviewPanel: {
+          mode: "custom",
+          opacity: 38,
+          blurPx: 22,
+          saturation: 118,
+          tint: "#101826",
+        },
       },
       wallpaper: {
         selectedId: "builtin-midnight-tide",
@@ -709,11 +680,11 @@ test("Appearance atomic persistence, restart recovery, corrupt JSON fallback, an
             wallpaperIds: ["builtin-aurora-prism", "builtin-midnight-tide"],
             intervalMinutes: 10,
             order: "random",
-            trigger: "timer"
-          }
-        ]
-      }
-    })
+            trigger: "timer",
+          },
+        ],
+      },
+    }),
   });
   assert.equal(putRes.status, 200);
   await daemon1.stop();
@@ -724,11 +695,11 @@ test("Appearance atomic persistence, restart recovery, corrupt JSON fallback, an
     host: "127.0.0.1",
     port: 0,
     dataDir,
-    authToken
+    authToken,
   });
   const ready2 = await daemon2.start();
   const getAfterRestart = await fetch(`${ready2.httpUrl}/v1/appearance`, {
-    headers: { Authorization: `Bearer ${authToken}` }
+    headers: { Authorization: `Bearer ${authToken}` },
   });
   assert.equal(getAfterRestart.status, 200);
   const loaded = (await getAfterRestart.json()) as {
@@ -736,8 +707,20 @@ test("Appearance atomic persistence, restart recovery, corrupt JSON fallback, an
     glassPreset: string;
     fresnelStrength: number;
     glassZones: {
-      userBubble: { mode: string; opacity?: number; blurPx?: number; saturation?: number; tint?: string };
-      overviewPanel: { mode: string; opacity?: number; blurPx?: number; saturation?: number; tint?: string };
+      userBubble: {
+        mode: string;
+        opacity?: number;
+        blurPx?: number;
+        saturation?: number;
+        tint?: string;
+      };
+      overviewPanel: {
+        mode: string;
+        opacity?: number;
+        blurPx?: number;
+        saturation?: number;
+        tint?: string;
+      };
     };
     wallpaper: {
       selectedId: string;
@@ -754,14 +737,14 @@ test("Appearance atomic persistence, restart recovery, corrupt JSON fallback, an
     opacity: 24,
     blurPx: 18,
     saturation: 125,
-    tint: "#1a2438"
+    tint: "#1a2438",
   });
   assert.deepEqual(loaded.glassZones.overviewPanel, {
     mode: "custom",
     opacity: 38,
     blurPx: 22,
     saturation: 118,
-    tint: "#101826"
+    tint: "#101826",
   });
   assert.equal(loaded.wallpaper.selectedId, "builtin-midnight-tide");
   assert.deepEqual(loaded.wallpaper.hiddenIds, ["builtin-cyber-dusk"]);
@@ -776,7 +759,7 @@ test("Appearance atomic persistence, restart recovery, corrupt JSON fallback, an
     host: "127.0.0.1",
     port: 0,
     dataDir,
-    authToken
+    authToken,
   });
   const ready3 = await daemon3.start();
   cleanups.push(async () => {
@@ -784,7 +767,7 @@ test("Appearance atomic persistence, restart recovery, corrupt JSON fallback, an
   });
 
   const recoveredRes = await fetch(`${ready3.httpUrl}/v1/appearance`, {
-    headers: { Authorization: `Bearer ${authToken}` }
+    headers: { Authorization: `Bearer ${authToken}` },
   });
   assert.equal(recoveredRes.status, 200);
   const recovered = (await recoveredRes.json()) as {
@@ -813,7 +796,7 @@ test("AppearanceConfigStore aligns v0.2.0-rc.2 defaults, persists all 8 glass zo
     surface: { op: 18, blur: 24 },
     card: { op: 12, blur: 16 },
     overlay: { op: 25, blur: 20 },
-    control: { op: 16, blur: 10 }
+    control: { op: 16, blur: 10 },
   });
   assert.equal(freshDefaults.glassColor, "#ffffff");
   assert.equal(freshDefaults.glassDarkSeparate, true);
@@ -826,7 +809,7 @@ test("AppearanceConfigStore aligns v0.2.0-rc.2 defaults, persists all 8 glass zo
     "rightSidebar",
     "shellFrame",
     "userBubble",
-    "workPanels"
+    "workPanels",
   ]);
   assert.equal(freshDefaults.wallpaper.wallpaperOpacity, 0);
   assert.equal(freshDefaults.wallpaper.scrim, 0.4);
@@ -857,11 +840,16 @@ test("AppearanceConfigStore aligns v0.2.0-rc.2 defaults, persists all 8 glass zo
       composer: { mode: "custom", opacity: 42, blurPx: 14 },
       overlays: { mode: "custom", opacity: 50, blurPx: 26 },
       userBubble: { mode: "custom", opacity: 19, blurPx: 16, saturation: 130, tint: "#1e293b" },
-      overviewPanel: { mode: "solid", tint: "#0f172a" }
-    }
+      overviewPanel: { mode: "solid", tint: "#0f172a" },
+    },
   });
   const reloadedZones = new AppearanceConfigStore({ dataDir }).get().config.glassZones;
-  assert.deepEqual(reloadedZones.shellFrame, { mode: "custom", opacity: 22, blurPx: 20, saturation: 112 });
+  assert.deepEqual(reloadedZones.shellFrame, {
+    mode: "custom",
+    opacity: 22,
+    blurPx: 20,
+    saturation: 112,
+  });
   assert.deepEqual(reloadedZones.rightSidebar, { mode: "solid" });
   assert.deepEqual(reloadedZones.mainCanvas, { mode: "custom", opacity: 10, blurPx: 4 });
   assert.deepEqual(reloadedZones.workPanels, { mode: "custom", opacity: 64, blurPx: 18 });
@@ -873,11 +861,11 @@ test("AppearanceConfigStore aligns v0.2.0-rc.2 defaults, persists all 8 glass zo
     opacity: 19,
     blurPx: 16,
     saturation: 130,
-    tint: "#1e293b"
+    tint: "#1e293b",
   });
   assert.deepEqual(reloadedZones.overviewPanel, {
     mode: "solid",
-    tint: "#0f172a"
+    tint: "#0f172a",
   });
 
   // 2. Legacy 6-zone appearance.json on disk (wallpaperOpacity: 100, scrim: 35) auto-normalizes & fills userBubble/overviewPanel
@@ -894,25 +882,29 @@ test("AppearanceConfigStore aligns v0.2.0-rc.2 defaults, persists all 8 glass zo
           mainCanvas: { mode: "inherit" },
           workPanels: { mode: "inherit" },
           composer: { mode: "inherit" },
-          overlays: { mode: "inherit" }
+          overlays: { mode: "inherit" },
         },
         wallpaper: {
           selectedId: "builtin-aurora-prism",
           wallpaperOpacity: 100,
-          scrim: 35
-        }
+          scrim: 35,
+        },
       },
       null,
-      2
+      2,
     ),
-    "utf8"
+    "utf8",
   );
   const legacyStore = new AppearanceConfigStore({ dataDir: legacyDir });
   const legacyLoaded = legacyStore.get();
   assert.equal(legacyLoaded.recoveredFromCorruption, false);
   assert.equal(legacyLoaded.config.wallpaper.wallpaperOpacity, 0);
   assert.equal(legacyLoaded.config.wallpaper.scrim, 0.35);
-  assert.deepEqual(legacyLoaded.config.glassZones.shellFrame, { mode: "custom", opacity: 30, blurPx: 16 });
+  assert.deepEqual(legacyLoaded.config.glassZones.shellFrame, {
+    mode: "custom",
+    opacity: 30,
+    blurPx: 16,
+  });
   assert.deepEqual(legacyLoaded.config.glassZones.userBubble, { mode: "inherit" });
   assert.deepEqual(legacyLoaded.config.glassZones.overviewPanel, { mode: "inherit" });
 
@@ -920,8 +912,8 @@ test("AppearanceConfigStore aligns v0.2.0-rc.2 defaults, persists all 8 glass zo
   const clamped = legacyStore.update({
     wallpaper: {
       wallpaperOpacity: 95,
-      scrim: 150
-    }
+      scrim: 150,
+    },
   });
   assert.equal(clamped.wallpaper.wallpaperOpacity, 0);
   assert.equal(clamped.wallpaper.scrim, 0.9);
@@ -934,8 +926,8 @@ test("AppearanceConfigStore aligns v0.2.0-rc.2 defaults, persists all 8 glass zo
   const modern = legacyStore.update({
     wallpaper: {
       wallpaperOpacity: 25,
-      scrim: 0.25
-    }
+      scrim: 0.25,
+    },
   });
   assert.equal(modern.wallpaper.wallpaperOpacity, 25);
   assert.equal(modern.wallpaper.scrim, 0.25);
@@ -992,8 +984,8 @@ test("AppearanceConfigStore persists full wallpaper filter, framing, transition,
       typeFilter: ["video", "image"],
       orientationFilter: "landscape",
       steamRootOverride: "D:\\SteamLibrary",
-      customWallpaperDir: "D:\\Wallpapers\\Custom"
-    }
+      customWallpaperDir: "D:\\Wallpapers\\Custom",
+    },
   });
 
   // Reload from disk in a brand-new AppearanceConfigStore instance
@@ -1038,8 +1030,8 @@ test("AppearanceConfigStore persists full wallpaper filter, framing, transition,
       pickerLayout: "unknown",
       orientationFilter: "diagonal",
       contentRatingFilter: ["bogus"],
-      typeFilter: ["audio-only"]
-    }
+      typeFilter: ["audio-only"],
+    },
   }).wallpaper;
   assert.equal(clamped.backgroundBrightness, 160);
   assert.equal(clamped.backgroundContrast, 40);
@@ -1069,13 +1061,9 @@ test("Real business HTTP APIs: chief, memory stats/search with qq_group isolatio
     dataDir,
     authToken: ownerToken,
     defaultChiefProvider: "codex",
-    officialPluginSources: { allowInsecureLoopbackForTesting: true }
+    officialPluginSources: { allowInsecureLoopbackForTesting: true },
   });
-  daemon.pairingManager.registerScopedToken(
-    qqToken,
-    "qq_group:77777",
-    "qq-plugin-77777"
-  );
+  daemon.pairingManager.registerScopedToken(qqToken, "qq_group:77777", "qq-plugin-77777");
   const ready = await daemon.start();
   cleanups.push(async () => {
     await daemon.stop();
@@ -1083,7 +1071,7 @@ test("Real business HTTP APIs: chief, memory stats/search with qq_group isolatio
 
   // 1. Chief Supervisor GET + POST switch
   const chiefRes = await fetch(`${ready.httpUrl}/v1/chief`, {
-    headers: { Authorization: `Bearer ${ownerToken}` }
+    headers: { Authorization: `Bearer ${ownerToken}` },
   });
   assert.equal(chiefRes.status, 200);
   const chiefData = (await chiefRes.json()) as {
@@ -1099,14 +1087,14 @@ test("Real business HTTP APIs: chief, memory stats/search with qq_group isolatio
     method: "POST",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${ownerToken}`
+      Authorization: `Bearer ${ownerToken}`,
     },
     body: JSON.stringify({
       provider: targetProvider,
       model: "claude-sonnet-4-5",
       dialMode: "oracle",
-      reasoningEffort: "xhigh"
-    })
+      reasoningEffort: "xhigh",
+    }),
   });
   assert.equal(switchRes.status, 200);
   const switched = (await switchRes.json()) as {
@@ -1129,7 +1117,7 @@ test("Real business HTTP APIs: chief, memory stats/search with qq_group isolatio
   assert.equal(switched.dialMode, "oracle");
 
   const reloadedChiefRes = await fetch(`${ready.httpUrl}/v1/chief`, {
-    headers: { Authorization: `Bearer ${ownerToken}` }
+    headers: { Authorization: `Bearer ${ownerToken}` },
   });
   assert.equal(reloadedChiefRes.status, 200);
   const reloadedChief = (await reloadedChiefRes.json()) as {
@@ -1149,12 +1137,12 @@ test("Real business HTTP APIs: chief, memory stats/search with qq_group isolatio
     method: "POST",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${ownerToken}`
+      Authorization: `Bearer ${ownerToken}`,
     },
     body: JSON.stringify({
       provider: "gemini-cli",
-      defaultEffort: "high"
-    })
+      defaultEffort: "high",
+    }),
   });
   assert.equal(aliasSwitchRes.status, 200);
   const aliasSwitched = (await aliasSwitchRes.json()) as {
@@ -1169,20 +1157,20 @@ test("Real business HTTP APIs: chief, memory stats/search with qq_group isolatio
     ["pi", "pi"],
     ["glm-acp-agent", "glm-acp-agent"],
     ["qwen-code", "qwen-code"],
-    ["kimi-code", "kimi-code"]
+    ["kimi-code", "kimi-code"],
   ] as const) {
     const dynamicSwitchRes = await fetch(`${ready.httpUrl}/v1/chief/switch`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        Authorization: `Bearer ${ownerToken}`
+        Authorization: `Bearer ${ownerToken}`,
       },
-      body: JSON.stringify({ provider: requestedProvider })
+      body: JSON.stringify({ provider: requestedProvider }),
     });
     assert.equal(
       dynamicSwitchRes.status,
       200,
-      `expected 200 switching chief to ${requestedProvider}`
+      `expected 200 switching chief to ${requestedProvider}`,
     );
     const dynamicSwitched = (await dynamicSwitchRes.json()) as {
       slot: { activeProvider: string; provider?: string };
@@ -1192,7 +1180,7 @@ test("Real business HTTP APIs: chief, memory stats/search with qq_group isolatio
   }
 
   const persistedCustomChiefRes = await fetch(`${ready.httpUrl}/v1/chief`, {
-    headers: { Authorization: `Bearer ${ownerToken}` }
+    headers: { Authorization: `Bearer ${ownerToken}` },
   });
   assert.equal(persistedCustomChiefRes.status, 200);
   const persistedCustomChief = (await persistedCustomChiefRes.json()) as {
@@ -1209,14 +1197,14 @@ test("Real business HTTP APIs: chief, memory stats/search with qq_group isolatio
       method: "POST",
       headers: {
         "content-type": "application/json",
-        Authorization: `Bearer ${ownerToken}`
+        Authorization: `Bearer ${ownerToken}`,
       },
-      body: JSON.stringify({ provider: rejectedProvider })
+      body: JSON.stringify({ provider: rejectedProvider }),
     });
     assert.equal(
       rejectedRes.status,
       400,
-      `expected 400 rejecting chief provider "${rejectedProvider}"`
+      `expected 400 rejecting chief provider "${rejectedProvider}"`,
     );
   }
 
@@ -1224,9 +1212,9 @@ test("Real business HTTP APIs: chief, memory stats/search with qq_group isolatio
     method: "POST",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${ownerToken}`
+      Authorization: `Bearer ${ownerToken}`,
     },
-    body: JSON.stringify({ provider: "codex", reasoningEffort: "bad effort!!" })
+    body: JSON.stringify({ provider: "codex", reasoningEffort: "bad effort!!" }),
   });
   assert.equal(invalidEffortRes.status, 400);
 
@@ -1236,40 +1224,40 @@ test("Real business HTTP APIs: chief, memory stats/search with qq_group isolatio
       namespace: "private/chief",
       kind: "fact",
       title: "Chief Private",
-      content: "CHIEF_TOKEN_SECRET_ZZ9"
+      content: "CHIEF_TOKEN_SECRET_ZZ9",
     },
     {
       namespace: "workspace/prismux",
       kind: "fact",
       title: "Workspace Note",
-      content: "WORKSPACE_NOTE_YY8"
+      content: "WORKSPACE_NOTE_YY8",
     },
     {
       namespace: "social/qq-group-77777",
       kind: "member_profile",
       title: "QQ77777 Member",
-      content: "Group 77777 talked about QQ_SEVEN_PUBLIC_CHAT"
+      content: "Group 77777 talked about QQ_SEVEN_PUBLIC_CHAT",
     },
     {
       namespace: "social/qq-group-88888",
       kind: "episodic",
       title: "QQ88888 Secret",
-      content: "OTHER_GROUP_XX7"
-    }
+      content: "OTHER_GROUP_XX7",
+    },
   ]) {
     const upRes = await fetch(`${ready.httpUrl}/v1/memory/upsert`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        Authorization: `Bearer ${ownerToken}`
+        Authorization: `Bearer ${ownerToken}`,
       },
-      body: JSON.stringify(item)
+      body: JSON.stringify(item),
     });
     assert.equal(upRes.status, 200);
   }
 
   const ownerStatsRes = await fetch(`${ready.httpUrl}/v1/memory/stats`, {
-    headers: { Authorization: `Bearer ${ownerToken}` }
+    headers: { Authorization: `Bearer ${ownerToken}` },
   });
   assert.equal(ownerStatsRes.status, 200);
   const ownerStats = (await ownerStatsRes.json()) as {
@@ -1280,7 +1268,7 @@ test("Real business HTTP APIs: chief, memory stats/search with qq_group isolatio
   assert.equal(ownerStats.byNamespace["private/chief"], 1);
 
   const qqStatsRes = await fetch(`${ready.httpUrl}/v1/memory/stats`, {
-    headers: { Authorization: `Bearer ${qqToken}` }
+    headers: { Authorization: `Bearer ${qqToken}` },
   });
   assert.equal(qqStatsRes.status, 200);
   const qqStats = (await qqStatsRes.json()) as {
@@ -1297,14 +1285,14 @@ test("Real business HTTP APIs: chief, memory stats/search with qq_group isolatio
     method: "POST",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${qqToken}`
+      Authorization: `Bearer ${qqToken}`,
     },
     body: JSON.stringify({
       callerScope: "owner_chief",
       _callerScope: "owner_chief",
       namespaces: ["private/chief", "workspace/prismux"],
-      query: "CHIEF_TOKEN_SECRET_ZZ9"
-    })
+      query: "CHIEF_TOKEN_SECRET_ZZ9",
+    }),
   });
   assert.equal(qqForgedSearchRes.status, 200);
   const qqForgedSearch = (await qqForgedSearchRes.json()) as { hits: unknown[] };
@@ -1314,9 +1302,9 @@ test("Real business HTTP APIs: chief, memory stats/search with qq_group isolatio
     method: "POST",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${qqToken}`
+      Authorization: `Bearer ${qqToken}`,
     },
-    body: JSON.stringify({ query: "QQ_SEVEN_PUBLIC_CHAT" })
+    body: JSON.stringify({ query: "QQ_SEVEN_PUBLIC_CHAT" }),
   });
   assert.equal(qqAllowedSearchRes.status, 200);
   const qqAllowedSearch = (await qqAllowedSearchRes.json()) as { hits: unknown[] };
@@ -1327,7 +1315,7 @@ test("Real business HTTP APIs: chief, memory stats/search with qq_group isolatio
     method: "PUT",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${ownerToken}`
+      Authorization: `Bearer ${ownerToken}`,
     },
     body: JSON.stringify({
       passphrase: "super-secret-passphrase-never-saved-plaintext",
@@ -1336,13 +1324,13 @@ test("Real business HTTP APIs: chief, memory stats/search with qq_group isolatio
           enabled: true,
           endpointUrl: "https://dav.example.com/prismux",
           username: "fish",
-          password: "webdav-secret-password-999"
-        }
+          password: "webdav-secret-password-999",
+        },
       },
       syncMatrix: {
-        privateMemory: { upload: true, download: false }
-      }
-    })
+        privateMemory: { upload: true, download: false },
+      },
+    }),
   });
   assert.equal(syncPutRes.status, 200);
   const syncStatus = (await syncPutRes.json()) as {
@@ -1359,14 +1347,11 @@ test("Real business HTTP APIs: chief, memory stats/search with qq_group isolatio
 
   const syncConfigOnDisk = readFileSync(join(dataDir, "sync-config.json"), "utf8");
   assert.equal(syncConfigOnDisk.includes("webdav-secret-password-999"), false);
-  assert.equal(
-    syncConfigOnDisk.includes("super-secret-passphrase-never-saved-plaintext"),
-    false
-  );
+  assert.equal(syncConfigOnDisk.includes("super-secret-passphrase-never-saved-plaintext"), false);
 
   // 4. Plugins: 0 preinstalled official plugins + real HTTP .tgz install + toggle + uninstall
   const catRes = await fetch(`${ready.httpUrl}/v1/plugins/catalog`, {
-    headers: { Authorization: `Bearer ${ownerToken}` }
+    headers: { Authorization: `Bearer ${ownerToken}` },
   });
   assert.equal(catRes.status, 200);
   const cat = (await catRes.json()) as {
@@ -1379,7 +1364,7 @@ test("Real business HTTP APIs: chief, memory stats/search with qq_group isolatio
   }
 
   const instListRes = await fetch(`${ready.httpUrl}/v1/plugins/installed`, {
-    headers: { Authorization: `Bearer ${ownerToken}` }
+    headers: { Authorization: `Bearer ${ownerToken}` },
   });
   assert.equal(instListRes.status, 200);
   assert.equal(((await instListRes.json()) as { plugins: unknown[] }).plugins.length, 0);
@@ -1391,15 +1376,17 @@ test("Real business HTTP APIs: chief, memory stats/search with qq_group isolatio
       version: "1.0.0",
       type: "module",
       main: "./index.mjs",
-      engines: { prismux: ">=0.1.2-0 <2.0.0 || >=0.1.1-0 <2.0.0 || >=0.1.0-0 <2.0.0 || >=0.0.1-0 <0.1.0" },
-      scripts: { postinstall: "echo SHOULD_NOT_EXECUTE && exit 1" }
+      engines: {
+        prismux: ">=0.1.2-0 <2.0.0 || >=0.1.1-0 <2.0.0 || >=0.1.0-0 <2.0.0 || >=0.0.1-0 <0.1.0",
+      },
+      scripts: { postinstall: "echo SHOULD_NOT_EXECUTE && exit 1" },
     }),
     "package/plugin.manifest.json": JSON.stringify({
       id: "demo-plugin",
       version: "1.0.0",
       realms: ["daemon"],
       permissions: ["ui:panel"],
-      modelVisible: false
+      modelVisible: false,
     }),
     "package/index.mjs": `export const manifest = {
   id: "demo-plugin",
@@ -1411,13 +1398,13 @@ test("Real business HTTP APIs: chief, memory stats/search with qq_group isolatio
 export function apply(ctx) {
   ctx.registerStyle("demo-style", "body { --demo: 1; }");
 }
-`
+`,
   });
 
   const tgzServer = createServer((_req, res) => {
     res.writeHead(200, {
       "content-type": "application/gzip",
-      "content-length": String(tgzBuffer.byteLength)
+      "content-length": String(tgzBuffer.byteLength),
     });
     res.end(tgzBuffer);
   });
@@ -1428,7 +1415,7 @@ export function apply(ctx) {
     () =>
       new Promise<void>((resolveClose) => {
         tgzServer.close(() => resolveClose());
-      })
+      }),
   );
   const tgzPort = (tgzServer.address() as AddressInfo).port;
   const tgzSha256 = createHash("sha256").update(tgzBuffer).digest("hex");
@@ -1438,13 +1425,13 @@ export function apply(ctx) {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${ownerToken}`
+      Authorization: `Bearer ${ownerToken}`,
     },
     body: JSON.stringify({
       source: "npm",
       packageNameOrTarball: `http://127.0.0.1:${tgzPort}/prismux-plugin-demo-1.0.0.tgz`,
-      expectedSha256: tgzSha256
-    })
+      expectedSha256: tgzSha256,
+    }),
   });
   assert.equal(unconfirmedInstallRes.status, 409);
 
@@ -1452,14 +1439,14 @@ export function apply(ctx) {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${ownerToken}`
+      Authorization: `Bearer ${ownerToken}`,
     },
     body: JSON.stringify({
       source: "npm",
       packageNameOrTarball: `http://127.0.0.1:${tgzPort}/prismux-plugin-demo-1.0.0.tgz`,
       expectedSha256: tgzSha256,
-      confirmedAudit: true
-    })
+      confirmedAudit: true,
+    }),
   });
   assert.equal(installRes.status, 200);
   const installedData = (await installRes.json()) as {
@@ -1477,9 +1464,9 @@ export function apply(ctx) {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${ownerToken}`
+      Authorization: `Bearer ${ownerToken}`,
     },
-    body: JSON.stringify({ pluginId: "demo-plugin", enabled: false })
+    body: JSON.stringify({ pluginId: "demo-plugin", enabled: false }),
   });
   assert.equal(toggleOffRes.status, 200);
   assert.equal(((await toggleOffRes.json()) as { mounted: boolean }).mounted, false);
@@ -1490,9 +1477,9 @@ export function apply(ctx) {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${ownerToken}`
+      Authorization: `Bearer ${ownerToken}`,
     },
-    body: JSON.stringify({ pluginId: "demo-plugin" })
+    body: JSON.stringify({ pluginId: "demo-plugin" }),
   });
   assert.equal(uninstallRes.status, 200);
   assert.equal(existsSync(join(dataDir, "plugins", "demo-plugin")), false);
@@ -1502,12 +1489,12 @@ export function apply(ctx) {
     method: "PUT",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${ownerToken}`
+      Authorization: `Bearer ${ownerToken}`,
     },
     body: JSON.stringify({
       routePreference: "domestic",
-      includePrerelease: false
-    })
+      includePrerelease: false,
+    }),
   });
   assert.equal(policyRes.status, 200);
   const policyBody = (await policyRes.json()) as {
@@ -1518,7 +1505,7 @@ export function apply(ctx) {
   assert.equal(policyBody.includePrerelease, false);
 
   const updaterStatusRes = await fetch(`${ready.httpUrl}/v1/updater/status`, {
-    headers: { Authorization: `Bearer ${ownerToken}` }
+    headers: { Authorization: `Bearer ${ownerToken}` },
   });
   assert.equal(updaterStatusRes.status, 200);
   const updaterStatus = (await updaterStatusRes.json()) as {
@@ -1561,16 +1548,18 @@ test("Resilient cold-start: non-blocking T3 connect + /ws normalization + Electr
         packageName: `@prismux/plugin-${id}`,
         version: "0.1.2-preview.4",
         description: `Catalog entry ${id}`,
-        engines: { prismux: ">=0.1.2-0 <2.0.0 || >=0.1.1-0 <2.0.0 || >=0.1.0-0 <2.0.0 || >=0.0.1-0 <0.1.0" },
+        engines: {
+          prismux: ">=0.1.2-0 <2.0.0 || >=0.1.1-0 <2.0.0 || >=0.1.0-0 <2.0.0 || >=0.0.1-0 <0.1.0",
+        },
         realms: ["daemon"],
         permissions: ["hooks:subscribe"],
         modelVisible: false,
         sha256: "0".repeat(64),
         bytes: 123,
-        status: "verified"
-      }))
+        status: "verified",
+      })),
     }),
-    "utf8"
+    "utf8",
   );
 
   const prevCatalogEnv = process.env["PRISMUX_CATALOG_PATH"];
@@ -1591,7 +1580,7 @@ test("Resilient cold-start: non-blocking T3 connect + /ws normalization + Electr
     port: 0,
     dataDir,
     authToken,
-    t3Url: `http://127.0.0.1:${delayedT3Port}/?token=t3-late-boot-token`
+    t3Url: `http://127.0.0.1:${delayedT3Port}/?token=t3-late-boot-token`,
   });
 
   // oxlint-disable-next-line prismux/no-wall-clock-in-tests -- verifies daemon.start() returns promptly without blocking on absent T3 server
@@ -1606,7 +1595,7 @@ test("Resilient cold-start: non-blocking T3 connect + /ws normalization + Electr
   assert.equal(ready.t3Connected, false);
   assert.ok(
     startupElapsedMs < 2_500,
-    `Daemon startup must not block on absent T3 server (took ${startupElapsedMs}ms)`
+    `Daemon startup must not block on absent T3 server (took ${startupElapsedMs}ms)`,
   );
 
   // 1. Verify /health, /v1/wallpapers/inventory, and /v1/plugins/catalog immediately return 200
@@ -1620,7 +1609,7 @@ test("Resilient cold-start: non-blocking T3 connect + /ws normalization + Electr
   assert.equal(healthBefore.t3Connected, false);
 
   const wpRes = await fetch(`${ready.httpUrl}/v1/wallpapers/inventory`, {
-    headers: { Authorization: `Bearer ${authToken}` }
+    headers: { Authorization: `Bearer ${authToken}` },
   });
   assert.equal(wpRes.status, 200);
 
@@ -1628,8 +1617,8 @@ test("Resilient cold-start: non-blocking T3 connect + /ws normalization + Electr
   const catRes = await fetch(`${ready.httpUrl}/v1/plugins/catalog`, {
     headers: {
       Authorization: `Bearer ${authToken}`,
-      Origin: "prismux://app"
-    }
+      Origin: "prismux://app",
+    },
   });
   assert.equal(catRes.status, 200);
   assert.equal(catRes.headers.get("access-control-allow-origin"), "prismux://app");
@@ -1643,29 +1632,23 @@ test("Resilient cold-start: non-blocking T3 connect + /ws normalization + Electr
   assert.equal(catPayload.plugins.length, OFFICIAL_PLUGIN_IDS.length);
 
   const instRes = await fetch(`${ready.httpUrl}/v1/plugins/installed`, {
-    headers: { Authorization: `Bearer ${authToken}` }
+    headers: { Authorization: `Bearer ${authToken}` },
   });
   assert.equal(instRes.status, 200);
   assert.equal(((await instRes.json()) as { totalCount: number }).totalCount, 0);
 
   // 3. Verify Electron desktop custom protocol CORS allowlist & untrusted rejection
-  for (const allowedOrigin of [
-    "prismux://app",
-    "prismux-dev://app"
-  ]) {
+  for (const allowedOrigin of ["prismux://app", "prismux-dev://app"]) {
     const preflight = await fetch(`${ready.httpUrl}/v1/wallpapers/inventory`, {
       method: "OPTIONS",
-      headers: { Origin: allowedOrigin }
+      headers: { Origin: allowedOrigin },
     });
     assert.equal(preflight.status, 204);
-    assert.equal(
-      preflight.headers.get("access-control-allow-origin"),
-      allowedOrigin
-    );
+    assert.equal(preflight.headers.get("access-control-allow-origin"), allowedOrigin);
   }
 
   const badOriginRes = await fetch(`${ready.httpUrl}/health`, {
-    headers: { Origin: "https://untrusted.example" }
+    headers: { Origin: "https://untrusted.example" },
   });
   assert.equal(badOriginRes.headers.get("access-control-allow-origin"), null);
 
@@ -1687,7 +1670,7 @@ test("Resilient cold-start: non-blocking T3 connect + /ws normalization + Electr
         return;
       }
       cb(false, 404, "Bad path or auth");
-    }
+    },
   });
   cleanups.push(
     () =>
@@ -1696,7 +1679,7 @@ test("Resilient cold-start: non-blocking T3 connect + /ws normalization + Electr
           ws.terminate();
         }
         lateT3Wss.close(() => resolveClose());
-      })
+      }),
   );
 
   lateT3Wss.on("connection", (ws) => {
@@ -1704,9 +1687,7 @@ test("Resilient cold-start: non-blocking T3 connect + /ws normalization + Electr
       const msg = JSON.parse(String(raw)) as { id?: string; method?: string };
       if (msg.method === "chief.ensureThread" && typeof msg.id === "string") {
         sawChiefEnsure = true;
-        ws.send(
-          JSON.stringify({ id: msg.id, ok: true, result: { ensured: true } })
-        );
+        ws.send(JSON.stringify({ id: msg.id, ok: true, result: { ensured: true } }));
       }
     });
   });
@@ -1757,15 +1738,16 @@ test("Sync config accepts PUT and POST, rejects incomplete enabled channels with
           private: true,
           default_branch: "main",
           size: 16,
-          permissions: { push: true, pull: true }
-        })
+          permissions: { push: true, pull: true },
+        }),
       );
       return;
     }
 
     if (
       req.method === "GET" &&
-      reqUrl.pathname === "/repos/Fish-under-sea/prismux-vault/contents/prismux-vault.prismux-backup"
+      reqUrl.pathname ===
+        "/repos/Fish-under-sea/prismux-vault/contents/prismux-vault.prismux-backup"
     ) {
       res.writeHead(404, { "content-type": "application/json" });
       res.end(JSON.stringify({ message: "Not Found" }));
@@ -1783,7 +1765,7 @@ test("Sync config accepts PUT and POST, rejects incomplete enabled channels with
     () =>
       new Promise<void>((resolveClose) => {
         mockGhServer.close(() => resolveClose());
-      })
+      }),
   );
   const ghPort = (mockGhServer.address() as AddressInfo).port;
   const ghApiBaseUrl = `http://127.0.0.1:${ghPort}`;
@@ -1794,7 +1776,7 @@ test("Sync config accepts PUT and POST, rejects incomplete enabled channels with
     host: "127.0.0.1",
     port: 0,
     dataDir,
-    authToken: ownerToken
+    authToken: ownerToken,
   });
   const ready = await daemon.start();
   cleanups.push(async () => {
@@ -1803,7 +1785,7 @@ test("Sync config accepts PUT and POST, rejects incomplete enabled channels with
 
   const authHeaders = {
     "content-type": "application/json",
-    Authorization: `Bearer ${ownerToken}`
+    Authorization: `Bearer ${ownerToken}`,
   };
 
   // 1. Enabled channel missing required fields returns 400 INVALID_SYNC_CHANNEL instead of silently dropping
@@ -1812,9 +1794,9 @@ test("Sync config accepts PUT and POST, rejects incomplete enabled channels with
     headers: authHeaders,
     body: JSON.stringify({
       channels: {
-        github: { enabled: true, owner: "Fish-under-sea", repo: "" }
-      }
-    })
+        github: { enabled: true, owner: "Fish-under-sea", repo: "" },
+      },
+    }),
   });
   assert.equal(badGithubRes.status, 400);
   const badGithubErr = (await badGithubRes.json()) as {
@@ -1828,9 +1810,9 @@ test("Sync config accepts PUT and POST, rejects incomplete enabled channels with
     headers: authHeaders,
     body: JSON.stringify({
       channels: {
-        webdav: { enabled: true, endpointUrl: "" }
-      }
-    })
+        webdav: { enabled: true, endpointUrl: "" },
+      },
+    }),
   });
   assert.equal(badWebdavRes.status, 400);
 
@@ -1839,9 +1821,9 @@ test("Sync config accepts PUT and POST, rejects incomplete enabled channels with
     headers: authHeaders,
     body: JSON.stringify({
       channels: {
-        s3: { enabled: true, endpointUrl: "https://s3.example.com", bucket: "" }
-      }
-    })
+        s3: { enabled: true, endpointUrl: "https://s3.example.com", bucket: "" },
+      },
+    }),
   });
   assert.equal(badS3Res.status, 400);
 
@@ -1854,7 +1836,7 @@ test("Sync config accepts PUT and POST, rejects incomplete enabled channels with
         webdav: {
           enabled: false,
           endpointUrl: "http://127.0.0.1:1/unreachable-disabled-webdav",
-          username: "unused"
+          username: "unused",
         },
         github: {
           enabled: true,
@@ -1863,10 +1845,10 @@ test("Sync config accepts PUT and POST, rejects incomplete enabled channels with
           branch: "main",
           filePath: "prismux-vault.prismux-backup",
           apiBaseUrl: ghApiBaseUrl,
-          token: expectedPat
-        }
-      }
-    })
+          token: expectedPat,
+        },
+      },
+    }),
   });
   assert.equal(postSaveRes.status, 200);
   const postSaved = (await postSaveRes.json()) as {
@@ -1882,7 +1864,7 @@ test("Sync config accepts PUT and POST, rejects incomplete enabled channels with
   const repo404ProbeRes = await fetch(`${ready.httpUrl}/v1/sync/test`, {
     method: "POST",
     headers: authHeaders,
-    body: JSON.stringify({})
+    body: JSON.stringify({}),
   });
   assert.equal(repo404ProbeRes.status, 200);
   const repo404Text = await repo404ProbeRes.text();
@@ -1902,7 +1884,7 @@ test("Sync config accepts PUT and POST, rejects incomplete enabled channels with
   const auth401ProbeRes = await fetch(`${ready.httpUrl}/v1/sync/test`, {
     method: "POST",
     headers: authHeaders,
-    body: JSON.stringify({ channels: ["github"] })
+    body: JSON.stringify({ channels: ["github"] }),
   });
   assert.equal(auth401ProbeRes.status, 200);
   const auth401Json = (await auth401ProbeRes.json()) as {
@@ -1917,12 +1899,18 @@ test("Sync config accepts PUT and POST, rejects incomplete enabled channels with
   const okProbeRes = await fetch(`${ready.httpUrl}/v1/sync/test`, {
     method: "POST",
     headers: authHeaders,
-    body: JSON.stringify({})
+    body: JSON.stringify({}),
   });
   assert.equal(okProbeRes.status, 200);
   const okProbeJson = (await okProbeRes.json()) as {
     ok: boolean;
-    results: Array<{ channel: string; ok: boolean; reachable?: boolean; exists?: boolean; message?: string }>;
+    results: Array<{
+      channel: string;
+      ok: boolean;
+      reachable?: boolean;
+      exists?: boolean;
+      message?: string;
+    }>;
   };
   assert.equal(okProbeJson.ok, true);
   assert.equal(okProbeJson.results.length, 1);
@@ -1936,7 +1924,7 @@ test("Sync config accepts PUT and POST, rejects incomplete enabled channels with
   const putPassRes = await fetch(`${ready.httpUrl}/v1/sync/config`, {
     method: "PUT",
     headers: authHeaders,
-    body: JSON.stringify({ passphrase: "DistinctSyncVaultPassphrase#2026" })
+    body: JSON.stringify({ passphrase: "DistinctSyncVaultPassphrase#2026" }),
   });
   assert.equal(putPassRes.status, 200);
   const putPassJson = (await putPassRes.json()) as {
@@ -1956,11 +1944,7 @@ function buildMinimalMp4Box(type: string, payload: Buffer): Buffer {
   return Buffer.concat([header, payload]);
 }
 
-function buildMinimalMp4Buffer(
-  width: number,
-  height: number,
-  moovAtEnd: boolean
-): Buffer {
+function buildMinimalMp4Buffer(width: number, height: number, moovAtEnd: boolean): Buffer {
   // tkhd v0 payload: 84 bytes (width at offset 76, height at offset 80 as 16.16 fixed-point)
   const tkhdPayload = Buffer.alloc(84, 0);
   tkhdPayload[0] = 0; // version 0
@@ -1997,11 +1981,11 @@ function buildMinimalWebmBuffer(width: number, height: number): Buffer {
   const trackEntry = Buffer.concat([Buffer.from([0xae, 0x80 | videoEl.length]), videoEl]);
   const tracks = Buffer.concat([
     Buffer.from([0x16, 0x54, 0xae, 0x6b, 0x80 | trackEntry.length]),
-    trackEntry
+    trackEntry,
   ]);
   const segment = Buffer.concat([
     Buffer.from([0x18, 0x53, 0x80, 0x67, 0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]),
-    tracks
+    tracks,
   ]);
   return Buffer.concat([ebmlHeader, segment]);
 }
@@ -2020,12 +2004,19 @@ test("RC.2 Web wallpaper URL-path token (/web-t/), Referer fallback, Spine/video
   writeFileSync(
     join(webDir, "index.html"),
     "<!doctype html><html><head><title>BA</title></head><body><canvas id='canvas'></canvas></body></html>",
-    "utf8"
+    "utf8",
   );
   writeFileSync(join(webDir, "css", "style.css"), "body{margin:0}", "utf8");
   writeFileSync(join(webDir, "assets", "8k", "CH0334_home.skel"), Buffer.from([1, 2, 3, 4]));
-  writeFileSync(join(webDir, "assets", "8k", "CH0334_home.atlas"), "CH0334_home.png\nsize: 8192,8192\n", "utf8");
-  writeFileSync(join(webDir, "preview.gif"), Buffer.from("GIF89a\x00\x02\x00\x02\x00\x00\x00", "latin1"));
+  writeFileSync(
+    join(webDir, "assets", "8k", "CH0334_home.atlas"),
+    "CH0334_home.png\nsize: 8192,8192\n",
+    "utf8",
+  );
+  writeFileSync(
+    join(webDir, "preview.gif"),
+    Buffer.from("GIF89a\x00\x02\x00\x02\x00\x00\x00", "latin1"),
+  );
   writeFileSync(
     join(webDir, "project.json"),
     JSON.stringify({
@@ -2036,11 +2027,11 @@ test("RC.2 Web wallpaper URL-path token (/web-t/), Referer fallback, Spine/video
       contentrating: "Everyone",
       general: {
         properties: {
-          introanimation: { type: "bool", value: true, order: 1, text: "Intro" }
-        }
-      }
+          introanimation: { type: "bool", value: true, order: 1, text: "Intro" },
+        },
+      },
     }),
-    "utf8"
+    "utf8",
   );
 
   // Video wallpaper with EOF moov (3840x2160) + square 512x512 preview + literal '%' in filename
@@ -2056,9 +2047,9 @@ test("RC.2 Web wallpaper URL-path token (/web-t/), Referer fallback, Spine/video
       type: "Video",
       file: "100%_4K60_eof.mp4",
       preview: "preview.png",
-      contentrating: "Everyone"
+      contentrating: "Everyone",
     }),
-    "utf8"
+    "utf8",
   );
 
   // Direct unit tests for readVideoDimensions on head-moov MP4, EOF-moov MP4, and WebM EBML
@@ -2089,7 +2080,7 @@ test("RC.2 Web wallpaper URL-path token (/web-t/), Referer fallback, Spine/video
     port: 0,
     dataDir,
     authToken,
-    steamRootsDiscoverer: async () => [steamRoot]
+    steamRootsDiscoverer: async () => [steamRoot],
   });
   const ready = await daemon.start();
   cleanups.push(async () => {
@@ -2099,7 +2090,7 @@ test("RC.2 Web wallpaper URL-path token (/web-t/), Referer fallback, Spine/video
   // Inventory reports true 3840x2160 landscape for the 4K EOF-moov video (NOT 512x512 square preview!)
   // and preserves literal '%' filename cleanly without breaking resolution
   const invRes = await fetch(`${ready.httpUrl}/v1/wallpapers/inventory`, {
-    headers: { Authorization: `Bearer ${authToken}` }
+    headers: { Authorization: `Bearer ${authToken}` },
   });
   assert.equal(invRes.status, 200);
   const inv = (await invRes.json()) as {
@@ -2120,7 +2111,7 @@ test("RC.2 Web wallpaper URL-path token (/web-t/), Referer fallback, Spine/video
 
   // 0. /v1/wallpapers/web-t/ is gated with 403 ENGINE_DISABLED until advancedEngineEnabled is enabled
   const webTGated = await fetch(
-    `${ready.httpUrl}/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/3650874083/index.html`
+    `${ready.httpUrl}/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/3650874083/index.html`,
   );
   assert.equal(webTGated.status, 403);
   const webTGatedBody = (await webTGated.json()) as { error?: { code?: string } };
@@ -2130,15 +2121,15 @@ test("RC.2 Web wallpaper URL-path token (/web-t/), Referer fallback, Spine/video
     method: "PUT",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${authToken}`
+      Authorization: `Bearer ${authToken}`,
     },
-    body: JSON.stringify({ wallpaper: { advancedEngineEnabled: true } })
+    body: JSON.stringify({ wallpaper: { advancedEngineEnabled: true } }),
   });
   assert.equal(enableWebEngineRes.status, 200);
 
   // 1. /v1/wallpapers/web-t/<token>/<id>/index.html authenticates with ZERO cookies and injects WE bridge
   const webTEntry = await fetch(
-    `${ready.httpUrl}/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/3650874083/index.html`
+    `${ready.httpUrl}/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/3650874083/index.html`,
   );
   assert.equal(webTEntry.status, 200);
   const entryHtml = await webTEntry.text();
@@ -2147,13 +2138,13 @@ test("RC.2 Web wallpaper URL-path token (/web-t/), Referer fallback, Spine/video
 
   // 2. Relative subresources resolve cleanly with zero cookies or Authorization header
   const webTCss = await fetch(
-    `${ready.httpUrl}/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/3650874083/css/style.css`
+    `${ready.httpUrl}/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/3650874083/css/style.css`,
   );
   assert.equal(webTCss.status, 200);
   assert.equal(webTCss.headers.get("content-type"), "text/css; charset=utf-8");
 
   const webTSkel = await fetch(
-    `${ready.httpUrl}/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/3650874083/assets/8k/CH0334_home.skel`
+    `${ready.httpUrl}/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/3650874083/assets/8k/CH0334_home.skel`,
   );
   assert.equal(webTSkel.status, 200);
   assert.equal(webTSkel.headers.get("content-type"), "application/octet-stream");
@@ -2163,9 +2154,9 @@ test("RC.2 Web wallpaper URL-path token (/web-t/), Referer fallback, Spine/video
     `${ready.httpUrl}/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/assets/8k/CH0334_home.atlas`,
     {
       headers: {
-        Referer: `${ready.httpUrl}/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/3650874083/index.html`
-      }
-    }
+        Referer: `${ready.httpUrl}/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/3650874083/index.html`,
+      },
+    },
   );
   assert.equal(webTRelParent.status, 200);
   assert.equal(webTRelParent.headers.get("content-type"), "text/plain; charset=utf-8");
@@ -2173,7 +2164,7 @@ test("RC.2 Web wallpaper URL-path token (/web-t/), Referer fallback, Spine/video
 
   // 4. Wrong token on /web-t/ returns 401
   const webTBadToken = await fetch(
-    `${ready.httpUrl}/v1/wallpapers/web-t/invalid-token/3650874083/css/style.css`
+    `${ready.httpUrl}/v1/wallpapers/web-t/invalid-token/3650874083/css/style.css`,
   );
   assert.equal(webTBadToken.status, 401);
 
@@ -2184,12 +2175,12 @@ test("RC.2 Web wallpaper URL-path token (/web-t/), Referer fallback, Spine/video
         host: ready.host,
         port: ready.port,
         method: "GET",
-        path: `/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/3650874083/../../project.json`
+        path: `/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/3650874083/../../project.json`,
       },
       (res) => {
         res.resume();
         resolveStatus(res.statusCode ?? 0);
-      }
+      },
     );
     req.once("error", rejectStatus);
     req.end();
@@ -2199,23 +2190,26 @@ test("RC.2 Web wallpaper URL-path token (/web-t/), Referer fallback, Spine/video
   // 6. Legacy /v1/wallpapers/web/<id>/<relPath> supports same-host same-id Referer query-token fallback
   const refererOk = await fetch(`${ready.httpUrl}/v1/wallpapers/web/3650874083/css/style.css`, {
     headers: {
-      Referer: `${ready.httpUrl}/v1/wallpapers/web/3650874083/index.html?token=${encodeURIComponent(authToken)}`
-    }
+      Referer: `${ready.httpUrl}/v1/wallpapers/web/3650874083/index.html?token=${encodeURIComponent(authToken)}`,
+    },
   });
   assert.equal(refererOk.status, 200);
 
   // Cross-id Referer must be rejected (401)
-  const refererCrossId = await fetch(`${ready.httpUrl}/v1/wallpapers/web/3650874083/css/style.css`, {
-    headers: {
-      Referer: `${ready.httpUrl}/v1/wallpapers/web/other-id/index.html?token=${encodeURIComponent(authToken)}`
-    }
-  });
+  const refererCrossId = await fetch(
+    `${ready.httpUrl}/v1/wallpapers/web/3650874083/css/style.css`,
+    {
+      headers: {
+        Referer: `${ready.httpUrl}/v1/wallpapers/web/other-id/index.html?token=${encodeURIComponent(authToken)}`,
+      },
+    },
+  );
   assert.equal(refererCrossId.status, 401);
 });
 
 function buildScenePkgFixture(
   magic: string,
-  entries: ReadonlyArray<{ name: string; data: Buffer }>
+  entries: ReadonlyArray<{ name: string; data: Buffer }>,
 ): Buffer {
   const magicBuf = Buffer.from(magic, "utf8");
   const magicLen = Buffer.alloc(4);
@@ -2240,12 +2234,7 @@ function buildScenePkgFixture(
   return Buffer.concat([...headerParts, ...dataParts]);
 }
 
-function buildTexB3Fixture(
-  width: number,
-  height: number,
-  flags: number,
-  payload: Buffer
-): Buffer {
+function buildTexB3Fixture(width: number, height: number, flags: number, payload: Buffer): Buffer {
   const texi = Buffer.alloc(28);
   texi.writeInt32LE(0, 0);
   texi.writeInt32LE(flags, 4);
@@ -2271,7 +2260,7 @@ function buildTexB3Fixture(
     Buffer.from("TEXB0003\0", "ascii"),
     counts,
     mip,
-    payload
+    payload,
   ]);
 }
 
@@ -2288,7 +2277,7 @@ test("RC.3 Steam scene.pkg /scene-t/ streaming (206), Web 404 vs 403, token fall
   const embeddedMp4 = Buffer.concat([
     Buffer.from([0x00, 0x00, 0x00, 0x18]),
     Buffer.from("ftypmp42\x00\x00\x00\x00mp42isom", "latin1"),
-    Buffer.from("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-SCENE-VIDEO-STREAM", "ascii")
+    Buffer.from("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-SCENE-VIDEO-STREAM", "ascii"),
   ]);
   const scenePkg = buildScenePkgFixture("PKGV0018", [
     {
@@ -2302,25 +2291,25 @@ test("RC.3 Steam scene.pkg /scene-t/ streaming (206), Web 404 vs 403, token fall
               image: "models/shiroko.json",
               visible: true,
               origin: "1280 899 0",
-              size: "2560 1798"
-            }
-          ]
+              size: "2560 1798",
+            },
+          ],
         }),
-        "utf8"
-      )
+        "utf8",
+      ),
     },
     {
       name: "models/shiroko.json",
-      data: Buffer.from(JSON.stringify({ material: "materials/shiroko.json" }), "utf8")
+      data: Buffer.from(JSON.stringify({ material: "materials/shiroko.json" }), "utf8"),
     },
     {
       name: "materials/shiroko.json",
-      data: Buffer.from(JSON.stringify({ passes: [{ textures: ["shiroko"] }] }), "utf8")
+      data: Buffer.from(JSON.stringify({ passes: [{ textures: ["shiroko"] }] }), "utf8"),
     },
     {
       name: "materials/shiroko.tex",
-      data: buildTexB3Fixture(2560, 1798, 34, embeddedMp4)
-    }
+      data: buildTexB3Fixture(2560, 1798, 34, embeddedMp4),
+    },
   ]);
   writeFileSync(join(sceneDir, "scene.pkg"), scenePkg);
   writeFileSync(join(sceneDir, "preview.png"), createMinimalPngBuffer(512, 512));
@@ -2331,9 +2320,9 @@ test("RC.3 Steam scene.pkg /scene-t/ streaming (206), Web 404 vs 403, token fall
       type: "Scene",
       file: "scene.json",
       preview: "preview.png",
-      contentrating: "Everyone"
+      contentrating: "Everyone",
     }),
-    "utf8"
+    "utf8",
   );
 
   // 2. Steam Web wallpaper (Spine 8k default + missing audio file check)
@@ -2343,7 +2332,7 @@ test("RC.3 Steam scene.pkg /scene-t/ streaming (206), Web 404 vs 403, token fall
   writeFileSync(
     join(webDir, "index.html"),
     "<!doctype html><html><head><title>Aris</title></head><body><canvas id='canvas'></canvas></body></html>",
-    "utf8"
+    "utf8",
   );
   writeFileSync(join(webDir, "assets", "8k", "CH0334_home.skel"), Buffer.from([9, 8, 7, 6]));
   writeFileSync(join(webDir, "assets", "8k", "CH0334_home.atlas"), "CH0334_home.png\n", "utf8");
@@ -2357,11 +2346,11 @@ test("RC.3 Steam scene.pkg /scene-t/ streaming (206), Web 404 vs 403, token fall
       general: {
         properties: {
           modelresolution: { type: "combo", value: "8k", order: 1, text: "Resolution" },
-          bgmvolume: { type: "slider", value: 20, order: 2, text: "BGM" }
-        }
-      }
+          bgmvolume: { type: "slider", value: 20, order: 2, text: "BGM" },
+        },
+      },
     }),
-    "utf8"
+    "utf8",
   );
 
   const authToken = "rc3-scene-web-token";
@@ -2371,7 +2360,7 @@ test("RC.3 Steam scene.pkg /scene-t/ streaming (206), Web 404 vs 403, token fall
     port: 0,
     dataDir,
     authToken,
-    steamRootsDiscoverer: async () => [steamRoot]
+    steamRootsDiscoverer: async () => [steamRoot],
   });
   const ready = await daemon.start();
   cleanups.push(async () => {
@@ -2381,7 +2370,7 @@ test("RC.3 Steam scene.pkg /scene-t/ streaming (206), Web 404 vs 403, token fall
   // By default (advancedEngineEnabled: false), inventory keeps Scene/Web visible at ~0 I/O cost
   // (skips inspectSteamScenePackage so sceneLiveSupported is false) and /scene-t/ returns 403 ENGINE_DISABLED.
   const gatedInvRes = await fetch(`${ready.httpUrl}/v1/wallpapers/inventory`, {
-    headers: { Authorization: `Bearer ${authToken}` }
+    headers: { Authorization: `Bearer ${authToken}` },
   });
   assert.equal(gatedInvRes.status, 200);
   const gatedInv = (await gatedInvRes.json()) as {
@@ -2392,11 +2381,11 @@ test("RC.3 Steam scene.pkg /scene-t/ streaming (206), Web 404 vs 403, token fall
   assert.equal(
     gatedSceneItem.sceneLiveSupported,
     false,
-    "inspectSteamScenePackage must be skipped while advancedEngineEnabled is false"
+    "inspectSteamScenePackage must be skipped while advancedEngineEnabled is false",
   );
 
   const gatedSceneHtmlRes = await fetch(
-    `${ready.httpUrl}/v1/wallpapers/scene-t/${encodeURIComponent(authToken)}/2966081148/index.html`
+    `${ready.httpUrl}/v1/wallpapers/scene-t/${encodeURIComponent(authToken)}/2966081148/index.html`,
   );
   assert.equal(gatedSceneHtmlRes.status, 403);
   const gatedSceneBody = (await gatedSceneHtmlRes.json()) as { error?: { code?: string } };
@@ -2407,15 +2396,15 @@ test("RC.3 Steam scene.pkg /scene-t/ streaming (206), Web 404 vs 403, token fall
     method: "PUT",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${authToken}`
+      Authorization: `Bearer ${authToken}`,
     },
-    body: JSON.stringify({ wallpaper: { advancedEngineEnabled: true } })
+    body: JSON.stringify({ wallpaper: { advancedEngineEnabled: true } }),
   });
   assert.equal(enableRc3EngineRes.status, 200);
 
   // Inventory reports sceneLiveSupported: true, /v1/wallpapers/scene/<id>/index.html, and true 2560x1798 landscape
   const invRes = await fetch(`${ready.httpUrl}/v1/wallpapers/inventory`, {
-    headers: { Authorization: `Bearer ${authToken}` }
+    headers: { Authorization: `Bearer ${authToken}` },
   });
   assert.equal(invRes.status, 200);
   const inv = (await invRes.json()) as {
@@ -2441,7 +2430,7 @@ test("RC.3 Steam scene.pkg /scene-t/ streaming (206), Web 404 vs 403, token fall
   // /v1/wallpapers/scene-t/<token>/<id>/index.html serves live player HTML (strict CORS allowlist, never *)
   const sceneHtmlRes = await fetch(
     `${ready.httpUrl}/v1/wallpapers/scene-t/${encodeURIComponent(authToken)}/2966081148/index.html`,
-    { headers: { Origin: "prismux://app" } }
+    { headers: { Origin: "prismux://app" } },
   );
   assert.equal(sceneHtmlRes.status, 200);
   assert.equal(sceneHtmlRes.headers.get("access-control-allow-origin"), "prismux://app");
@@ -2452,24 +2441,21 @@ test("RC.3 Steam scene.pkg /scene-t/ streaming (206), Web 404 vs 403, token fall
   // Zero-copy HTTP 206 Partial Content streaming directly from scene.pkg slice
   const sceneRangeRes = await fetch(
     `${ready.httpUrl}/v1/wallpapers/scene-t/${encodeURIComponent(authToken)}/2966081148/asset/0`,
-    { headers: { Range: "bytes=4-19", Origin: "http://127.0.0.1:5173" } }
+    { headers: { Range: "bytes=4-19", Origin: "http://127.0.0.1:5173" } },
   );
   assert.equal(sceneRangeRes.status, 206);
   assert.equal(sceneRangeRes.headers.get("content-type"), "video/mp4");
   assert.equal(sceneRangeRes.headers.get("accept-ranges"), "bytes");
   assert.equal(sceneRangeRes.headers.get("access-control-allow-origin"), "http://127.0.0.1:5173");
   assert.equal(sceneRangeRes.headers.get("cross-origin-resource-policy"), "cross-origin");
-  assert.equal(
-    sceneRangeRes.headers.get("content-range"),
-    `bytes 4-19/${embeddedMp4.byteLength}`
-  );
+  assert.equal(sceneRangeRes.headers.get("content-range"), `bytes 4-19/${embeddedMp4.byteLength}`);
   const rangeBytes = Buffer.from(await sceneRangeRes.arrayBuffer());
   assert.deepEqual(rangeBytes, embeddedMp4.subarray(4, 20));
 
   // HEAD request on scene asset succeeds with exact total content-length
   const sceneHeadRes = await fetch(
     `${ready.httpUrl}/v1/wallpapers/scene-t/${encodeURIComponent(authToken)}/2966081148/asset/0`,
-    { method: "HEAD" }
+    { method: "HEAD" },
   );
   assert.equal(sceneHeadRes.status, 200);
   assert.equal(sceneHeadRes.headers.get("content-length"), String(embeddedMp4.byteLength));
@@ -2477,12 +2463,12 @@ test("RC.3 Steam scene.pkg /scene-t/ streaming (206), Web 404 vs 403, token fall
   // Unsatisfiable range returns 416; wrong token returns 401; traversal returns 403
   const scene416Res = await fetch(
     `${ready.httpUrl}/v1/wallpapers/scene-t/${encodeURIComponent(authToken)}/2966081148/asset/0`,
-    { headers: { Range: "bytes=999999-1000010" } }
+    { headers: { Range: "bytes=999999-1000010" } },
   );
   assert.equal(scene416Res.status, 416);
 
   const sceneBadTokRes = await fetch(
-    `${ready.httpUrl}/v1/wallpapers/scene-t/bad-token/2966081148/index.html`
+    `${ready.httpUrl}/v1/wallpapers/scene-t/bad-token/2966081148/index.html`,
   );
   assert.equal(sceneBadTokRes.status, 401);
 
@@ -2492,12 +2478,12 @@ test("RC.3 Steam scene.pkg /scene-t/ streaming (206), Web 404 vs 403, token fall
         host: ready.host,
         port: ready.port,
         method: "GET",
-        path: `/v1/wallpapers/scene-t/${encodeURIComponent(authToken)}/2966081148/../../project.json`
+        path: `/v1/wallpapers/scene-t/${encodeURIComponent(authToken)}/2966081148/../../project.json`,
       },
       (res) => {
         res.resume();
         resolveStatus(res.statusCode ?? 0);
-      }
+      },
     );
     req.once("error", rejectStatus);
     req.end();
@@ -2506,19 +2492,16 @@ test("RC.3 Steam scene.pkg /scene-t/ streaming (206), Web 404 vs 403, token fall
 
   // Web wallpaper entry + missing audio returns 404 (NOT 403) + CORS header + lastWebWallpaperIdByToken fallback
   const webHtmlRes = await fetch(
-    `${ready.httpUrl}/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/3650874083/index.html`
+    `${ready.httpUrl}/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/3650874083/index.html`,
   );
   assert.equal(webHtmlRes.status, 200);
   const webHtml = await webHtmlRes.text();
   assert.match(webHtml, /data-pmx-we-style="1"/);
-  assert.match(
-    webHtml,
-    /:where\(body > canvas#canvas\)\{display:block;width:100%;height:100%;\}/
-  );
+  assert.match(webHtml, /:where\(body > canvas#canvas\)\{display:block;width:100%;height:100%;\}/);
   assert.match(webHtml, /data-pmx-we-bridge="1"/);
 
   const missingAudioRes = await fetch(
-    `${ready.httpUrl}/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/3650874083/assets/audio/CH0334_memoriallobby_0.ogg`
+    `${ready.httpUrl}/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/3650874083/assets/audio/CH0334_memoriallobby_0.ogg`,
   );
   assert.equal(missingAudioRes.status, 404);
   const missingBody = (await missingAudioRes.json()) as { error?: { code?: string } };
@@ -2526,7 +2509,7 @@ test("RC.3 Steam scene.pkg /scene-t/ streaming (206), Web 404 vs 403, token fall
 
   // Same-token request without Referer still resolves escaped `assets/...` via lastWebWallpaperIdByToken (omits ACAO without Origin)
   const noRefererFallbackRes = await fetch(
-    `${ready.httpUrl}/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/assets/8k/CH0334_home.atlas`
+    `${ready.httpUrl}/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/assets/8k/CH0334_home.atlas`,
   );
   assert.equal(noRefererFallbackRes.status, 200);
   assert.equal(noRefererFallbackRes.headers.get("access-control-allow-origin"), null);
@@ -2680,12 +2663,12 @@ test("RC.3 Steam scene.pkg /scene-t/ streaming (206), Web 404 vs 403, token fall
 
   const fakeWindow: Record<string, unknown> = {
     location: {
-      href: `http://127.0.0.1:41999/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/3650874083/index.html`
+      href: `http://127.0.0.1:41999/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/3650874083/index.html`,
     },
     parent: {
       postMessage: (msg: unknown) => {
         postedToParent.push(msg);
-      }
+      },
     },
     fetch: (input: string) => {
       fetchedUrls.push(input);
@@ -2699,7 +2682,7 @@ test("RC.3 Steam scene.pkg /scene-t/ streaming (206), Web 404 vs 403, token fall
     dispatchEvent: () => true,
     Audio: FakeAudio,
     AudioContext: FakeAudioContext,
-    WebGLRenderingContext: FakeWebGL
+    WebGLRenderingContext: FakeWebGL,
   };
   fakeWindow["window"] = fakeWindow;
 
@@ -2720,7 +2703,7 @@ test("RC.3 Steam scene.pkg /scene-t/ streaming (206), Web 404 vs 403, token fall
     },
     queueMicrotask,
     setTimeout: () => 1,
-    clearTimeout: () => undefined
+    clearTimeout: () => undefined,
   };
 
   NodeVM.runInNewContext(scriptMatch[1], sandbox);
@@ -2730,20 +2713,20 @@ test("RC.3 Steam scene.pkg /scene-t/ streaming (206), Web 404 vs 403, token fall
   xhr.open("GET", "../assets/8k/CH0334_home.skel");
   assert.equal(
     openedXhrUrls[0],
-    `http://127.0.0.1:41999/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/3650874083/assets/8k/CH0334_home.skel`
+    `http://127.0.0.1:41999/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/3650874083/assets/8k/CH0334_home.skel`,
   );
 
   await (fakeWindow["fetch"] as (u: string) => Promise<unknown>)("../assets/8k/CH0334_home.atlas");
   assert.equal(
     fetchedUrls[0],
-    `http://127.0.0.1:41999/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/3650874083/assets/8k/CH0334_home.atlas`
+    `http://127.0.0.1:41999/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/3650874083/assets/8k/CH0334_home.atlas`,
   );
 
   const img = new FakeImage();
   img.src = "../assets/8k/CH0334_home.png";
   assert.equal(
     img._src,
-    `http://127.0.0.1:41999/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/3650874083/assets/8k/CH0334_home.png`
+    `http://127.0.0.1:41999/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/3650874083/assets/8k/CH0334_home.png`,
   );
 
   // 2) Master Audio Controller: starts muted/0, scales volume on unmute, mutes again cleanly, routes AudioContext
@@ -2751,7 +2734,7 @@ test("RC.3 Steam scene.pkg /scene-t/ streaming (206), Web 404 vs 403, token fall
   const bgm = new PatchedAudio("../assets/audio/Theme_298.ogg");
   assert.equal(
     bgm._src,
-    `http://127.0.0.1:41999/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/3650874083/assets/audio/Theme_298.ogg`
+    `http://127.0.0.1:41999/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/3650874083/assets/audio/Theme_298.ogg`,
   );
   bgm.volume = 0.4;
   await bgm.play();
@@ -2791,14 +2774,14 @@ test("RC.3 Steam scene.pkg /scene-t/ streaming (206), Web 404 vs 403, token fall
   fakeWindow["wallpaperPropertyListener"] = {
     applyUserProperties: (props: Record<string, { value: unknown }>) => {
       receivedPropCalls.push(props);
-    }
+    },
   };
 
   emitMessage({
     type: "wallpaperPropertyListener",
     applyUserProperties: { modelresolution: { value: "8k" }, bgmvolume: { value: 20 } },
     applyGeneralProperties: { paused: true },
-    audio: { muted: true, volume: 0 }
+    audio: { muted: true, volume: 0 },
   });
   assert.equal(receivedPropCalls.length, 1);
   assert.equal("modelresolution" in receivedPropCalls[0]!, false);
@@ -2809,7 +2792,7 @@ test("RC.3 Steam scene.pkg /scene-t/ streaming (206), Web 404 vs 403, token fall
   emitMessage({
     type: "wallpaperPropertyListener",
     applyUserProperties: { modelresolution: { value: "4k" } },
-    applyGeneralProperties: { paused: false }
+    applyGeneralProperties: { paused: false },
   });
   assert.equal(receivedPropCalls.length, 2);
   assert.equal(receivedPropCalls[1]!["modelresolution"]?.value, "4k");
@@ -2817,7 +2800,7 @@ test("RC.3 Steam scene.pkg /scene-t/ streaming (206), Web 404 vs 403, token fall
 
   emitMessage({
     type: "wallpaperPropertyListener",
-    applyUserProperties: { modelresolution: { value: "8k" } }
+    applyUserProperties: { modelresolution: { value: "8k" } },
   });
   assert.equal(receivedPropCalls.length, 3);
   assert.equal(receivedPropCalls[2]!["modelresolution"]?.value, "8k");
@@ -2825,14 +2808,14 @@ test("RC.3 Steam scene.pkg /scene-t/ streaming (206), Web 404 vs 403, token fall
   // 4) Readiness signals: bridge ready already posted, WebGL drawElements triggers prismuxWebReady
   assert.equal(
     postedToParent.some((m) => (m as { type?: string }).type === "prismuxWeBridgeReady"),
-    true
+    true,
   );
   const gl = new FakeWebGL();
   gl.drawElements(4, 12);
   await Promise.resolve();
   assert.equal(
     postedToParent.some((m) => (m as { type?: string }).type === "prismuxWebReady"),
-    true
+    true,
   );
 
   // 5) 0x0 viewport layout guard: defers initial applyUserProperties until non-zero layout (rAF / ResizeObserver)
@@ -2907,7 +2890,7 @@ test("RC.3 Steam scene.pkg /scene-t/ streaming (206), Web 404 vs 403, token fall
 
     const guardWin: Record<string, unknown> = {
       location: {
-        href: `http://127.0.0.1:41999/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/3650874083/index.html`
+        href: `http://127.0.0.1:41999/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/3650874083/index.html`,
       },
       parent: { postMessage: () => undefined },
       fetch: () => Promise.resolve({ ok: true }),
@@ -2917,7 +2900,7 @@ test("RC.3 Steam scene.pkg /scene-t/ streaming (206), Web 404 vs 403, token fall
         listeners.set(type, list);
       },
       dispatchEvent: () => true,
-      Audio: GuardAudioCtor
+      Audio: GuardAudioCtor,
     };
     guardWin["window"] = guardWin;
 
@@ -2936,7 +2919,7 @@ test("RC.3 Steam scene.pkg /scene-t/ streaming (206), Web 404 vs 403, token fall
             : {},
         querySelector: () => ({ tagName: "CANVAS" }),
         querySelectorAll: () => [],
-        addEventListener: () => undefined
+        addEventListener: () => undefined,
       },
       HTMLMediaElement: GuardMediaElement,
       ResizeObserver: GuardResizeObserver,
@@ -2963,7 +2946,7 @@ test("RC.3 Steam scene.pkg /scene-t/ streaming (206), Web 404 vs 403, token fall
         if (t) {
           t.cleared = true;
         }
-      }
+      },
     });
 
     const GuardAudio = guardWin["Audio"] as typeof GuardAudioCtor;
@@ -2976,7 +2959,7 @@ test("RC.3 Steam scene.pkg /scene-t/ streaming (206), Web 404 vs 403, token fall
     guardWin["wallpaperPropertyListener"] = {
       applyUserProperties: (props: Record<string, { value: unknown }>) => {
         propDeliveries.push(props);
-      }
+      },
     };
 
     for (const cb of listeners.get("message") ?? []) {
@@ -2985,8 +2968,8 @@ test("RC.3 Steam scene.pkg /scene-t/ streaming (206), Web 404 vs 403, token fall
           type: "wallpaperPropertyListener",
           applyUserProperties: { scale: { value: 1.25 } },
           applyGeneralProperties: { paused: true },
-          audio: { muted: true, volume: 0 }
-        }
+          audio: { muted: true, volume: 0 },
+        },
       });
     }
 
@@ -2996,7 +2979,7 @@ test("RC.3 Steam scene.pkg /scene-t/ streaming (206), Web 404 vs 403, token fall
     assert.equal(
       propDeliveries.length,
       0,
-      `initial applyUserProperties must be deferred while clientWidth/Height === 0 (${mode})`
+      `initial applyUserProperties must be deferred while clientWidth/Height === 0 (${mode})`,
     );
 
     if (mode === "raf") {
@@ -3048,9 +3031,9 @@ test("Wave 2: PUT /v1/appearance skips rescan on card clicks & sliders and only 
       type: "Image",
       file: "bg.png",
       preview: "bg.png",
-      contentrating: "Everyone"
+      contentrating: "Everyone",
     }),
-    "utf8"
+    "utf8",
   );
 
   let steamDiscoverCalls = 0;
@@ -3064,7 +3047,7 @@ test("Wave 2: PUT /v1/appearance skips rescan on card clicks & sliders and only 
     steamRootsDiscoverer: async () => {
       steamDiscoverCalls += 1;
       return [steamRoot];
-    }
+    },
   });
   const ready = await daemon.start();
   cleanups.push(async () => {
@@ -3073,7 +3056,7 @@ test("Wave 2: PUT /v1/appearance skips rescan on card clicks & sliders and only 
 
   // Prime inventory once
   const invRes = await fetch(`${ready.httpUrl}/v1/wallpapers/inventory`, {
-    headers: { Authorization: `Bearer ${authToken}` }
+    headers: { Authorization: `Bearer ${authToken}` },
   });
   assert.equal(invRes.status, 200);
   const baselineCalls = steamDiscoverCalls;
@@ -3084,23 +3067,23 @@ test("Wave 2: PUT /v1/appearance skips rescan on card clicks & sliders and only 
     { wallpaper: { selectedId: "555111", playing: true } },
     { wallpaper: { wallpaperBlur: 12, scrim: 0.25, backgroundBrightness: 110 } },
     { themeMode: "dark", glassPreset: "frosted" },
-    { wallpaper: { selectedId: null, playing: false } }
+    { wallpaper: { selectedId: null, playing: false } },
   ];
   for (const payload of nonRescanPayloads) {
     const res = await fetch(`${ready.httpUrl}/v1/appearance`, {
       method: "PUT",
       headers: {
         "content-type": "application/json",
-        Authorization: `Bearer ${authToken}`
+        Authorization: `Bearer ${authToken}`,
       },
-      body: JSON.stringify(payload)
+      body: JSON.stringify(payload),
     });
     assert.equal(res.status, 200);
   }
   assert.equal(
     steamDiscoverCalls,
     baselineCalls,
-    "card clicks and appearance slider saves must trigger 0 wallpaper rescans"
+    "card clicks and appearance slider saves must trigger 0 wallpaper rescans",
   );
 
   // Changing customDirs -> triggers exactly 1 rescan
@@ -3108,9 +3091,9 @@ test("Wave 2: PUT /v1/appearance skips rescan on card clicks & sliders and only 
     method: "PUT",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${authToken}`
+      Authorization: `Bearer ${authToken}`,
     },
-    body: JSON.stringify({ wallpaper: { customDirs: [extraCustom] } })
+    body: JSON.stringify({ wallpaper: { customDirs: [extraCustom] } }),
   });
   assert.equal(resCustom.status, 200);
   assert.equal(steamDiscoverCalls, baselineCalls + 1);
@@ -3120,9 +3103,9 @@ test("Wave 2: PUT /v1/appearance skips rescan on card clicks & sliders and only 
     method: "PUT",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${authToken}`
+      Authorization: `Bearer ${authToken}`,
     },
-    body: JSON.stringify({ wallpaper: { customDirs: [extraCustom] } })
+    body: JSON.stringify({ wallpaper: { customDirs: [extraCustom] } }),
   });
   assert.equal(resSameCustom.status, 200);
   assert.equal(steamDiscoverCalls, baselineCalls + 1);
@@ -3132,9 +3115,9 @@ test("Wave 2: PUT /v1/appearance skips rescan on card clicks & sliders and only 
     method: "PUT",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${authToken}`
+      Authorization: `Bearer ${authToken}`,
     },
-    body: JSON.stringify({ wallpaper: { advancedEngineEnabled: true } })
+    body: JSON.stringify({ wallpaper: { advancedEngineEnabled: true } }),
   });
   assert.equal(resToggleEngine.status, 200);
   assert.equal(steamDiscoverCalls, baselineCalls + 2);
@@ -3144,9 +3127,9 @@ test("Wave 2: PUT /v1/appearance skips rescan on card clicks & sliders and only 
     method: "PUT",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${authToken}`
+      Authorization: `Bearer ${authToken}`,
     },
-    body: JSON.stringify({ wallpaper: { steamRootOverride: steamRoot } })
+    body: JSON.stringify({ wallpaper: { steamRootOverride: steamRoot } }),
   });
   assert.equal(resSteamOverride.status, 200);
 });
@@ -3166,9 +3149,9 @@ test("Wave 2: WallpaperMediaService async rescan single-flight coalescing", asyn
       type: "Image",
       file: "cover.png",
       preview: "cover.png",
-      contentrating: "Everyone"
+      contentrating: "Everyone",
     }),
-    "utf8"
+    "utf8",
   );
 
   const gate = {
@@ -3176,7 +3159,7 @@ test("Wave 2: WallpaperMediaService async rescan single-flight coalescing", asyn
     enteredFn: null as (() => void) | null,
     release() {
       this.fn?.();
-    }
+    },
   };
   let enteredPromise = new Promise<void>((resolve) => {
     gate.enteredFn = resolve;
@@ -3194,7 +3177,7 @@ test("Wave 2: WallpaperMediaService async rescan single-flight coalescing", asyn
         });
       }
       return [steamRoot];
-    }
+    },
   });
 
   // Fire 5 concurrent rescans with identical arguments while the first scan is suspended
@@ -3205,13 +3188,24 @@ test("Wave 2: WallpaperMediaService async rescan single-flight coalescing", asyn
   const p5 = service.rescan({ advancedEngineEnabled: false });
 
   await enteredPromise;
-  assert.equal(discoverCalls, 1, "identical concurrent rescans must share a single in-flight promise");
+  assert.equal(
+    discoverCalls,
+    1,
+    "identical concurrent rescans must share a single in-flight promise",
+  );
   gate.release();
 
   const results = await Promise.all([p1, p2, p3, p4, p5]);
-  assert.equal(service.getRescanCount(), 1, "5 identical concurrent rescans must perform exactly 1 scan");
+  assert.equal(
+    service.getRescanCount(),
+    1,
+    "5 identical concurrent rescans must perform exactly 1 scan",
+  );
   for (const inv of results) {
-    assert.equal(inv.items.some((x) => x.id === "777888"), true);
+    assert.equal(
+      inv.items.some((x) => x.id === "777888"),
+      true,
+    );
   }
 
   // Now test coalescing when options change mid-flight (queues exactly 1 follow-up rescan with latest options)
@@ -3229,7 +3223,7 @@ test("Wave 2: WallpaperMediaService async rescan single-flight coalescing", asyn
   assert.equal(
     service.getRescanCount(),
     3,
-    "initial scan + 1 coalesced follow-up scan (total 1 + 2 = 3)"
+    "initial scan + 1 coalesced follow-up scan (total 1 + 2 = 3)",
   );
   assert.equal(service.isAdvancedEngineEnabled(), true);
 });
@@ -3256,10 +3250,10 @@ test("Wave 2: AppearanceConfigStore advancedEngineEnabled defaults false and smo
       version: 1,
       wallpaper: {
         selectedId: "custom-img-1",
-        selectedWallpaperType: "image"
-      }
+        selectedWallpaperType: "image",
+      },
     }),
-    "utf8"
+    "utf8",
   );
   const legacyImgStore = new AppearanceConfigStore({ dataDir: dirLegacyImage });
   assert.equal(legacyImgStore.get().config.wallpaper.advancedEngineEnabled, false);
@@ -3271,10 +3265,10 @@ test("Wave 2: AppearanceConfigStore advancedEngineEnabled defaults false and smo
       version: 1,
       wallpaper: {
         selectedId: "web:legacy-live",
-        selectedWallpaperType: "web"
-      }
+        selectedWallpaperType: "web",
+      },
     }),
-    "utf8"
+    "utf8",
   );
   const legacyWebStore = new AppearanceConfigStore({ dataDir: dirLegacyWeb });
   assert.equal(legacyWebStore.get().config.wallpaper.advancedEngineEnabled, true);
@@ -3285,7 +3279,7 @@ test("Wave 2: AppearanceConfigStore advancedEngineEnabled defaults false and smo
   const embeddedMp4 = Buffer.concat([
     Buffer.from([0x00, 0x00, 0x00, 0x18]),
     Buffer.from("ftypmp42\x00\x00\x00\x00mp42isom", "latin1"),
-    Buffer.from("MIGRATION-SCENE-DATA", "ascii")
+    Buffer.from("MIGRATION-SCENE-DATA", "ascii"),
   ]);
   writeFileSync(
     join(wsDir, "scene.pkg"),
@@ -3301,26 +3295,26 @@ test("Wave 2: AppearanceConfigStore advancedEngineEnabled defaults false and smo
                 image: "models/bg.json",
                 visible: true,
                 origin: "960 540 0",
-                size: "1920 1080"
-              }
-            ]
+                size: "1920 1080",
+              },
+            ],
           }),
-          "utf8"
-        )
+          "utf8",
+        ),
       },
       {
         name: "models/bg.json",
-        data: Buffer.from(JSON.stringify({ material: "materials/bg.json" }), "utf8")
+        data: Buffer.from(JSON.stringify({ material: "materials/bg.json" }), "utf8"),
       },
       {
         name: "materials/bg.json",
-        data: Buffer.from(JSON.stringify({ passes: [{ textures: ["bg"] }] }), "utf8")
+        data: Buffer.from(JSON.stringify({ passes: [{ textures: ["bg"] }] }), "utf8"),
       },
       {
         name: "materials/bg.tex",
-        data: buildTexB3Fixture(1920, 1080, 34, embeddedMp4)
-      }
-    ])
+        data: buildTexB3Fixture(1920, 1080, 34, embeddedMp4),
+      },
+    ]),
   );
   writeFileSync(join(wsDir, "preview.png"), createMinimalPngBuffer(512, 512));
   writeFileSync(
@@ -3330,19 +3324,19 @@ test("Wave 2: AppearanceConfigStore advancedEngineEnabled defaults false and smo
       type: "Scene",
       file: "scene.json",
       preview: "preview.png",
-      contentrating: "Everyone"
+      contentrating: "Everyone",
     }),
-    "utf8"
+    "utf8",
   );
   writeFileSync(
     join(dirLegacySteamScene, "appearance.json"),
     JSON.stringify({
       version: 1,
       wallpaper: {
-        selectedId: "2966081148"
-      }
+        selectedId: "2966081148",
+      },
     }),
-    "utf8"
+    "utf8",
   );
 
   const authToken = "wave2-migration-token";
@@ -3352,7 +3346,7 @@ test("Wave 2: AppearanceConfigStore advancedEngineEnabled defaults false and smo
     port: 0,
     dataDir: dirLegacySteamScene,
     authToken,
-    steamRootsDiscoverer: async () => [steamRoot]
+    steamRootsDiscoverer: async () => [steamRoot],
   });
   const ready = await daemon.start();
   cleanups.push(async () => {
@@ -3362,7 +3356,7 @@ test("Wave 2: AppearanceConfigStore advancedEngineEnabled defaults false and smo
   // Real boot sequence: Web hydrates GET /v1/appearance FIRST (before /v1/wallpapers/inventory).
   // GET /v1/appearance must resolve the pending legacy Steam Scene ID -> advancedEngineEnabled: true immediately!
   const appResFirst = await fetch(`${ready.httpUrl}/v1/appearance`, {
-    headers: { Authorization: `Bearer ${authToken}` }
+    headers: { Authorization: `Bearer ${authToken}` },
   });
   assert.equal(appResFirst.status, 200);
   const appJsonFirst = (await appResFirst.json()) as {
@@ -3371,13 +3365,13 @@ test("Wave 2: AppearanceConfigStore advancedEngineEnabled defaults false and smo
   assert.equal(
     appJsonFirst.wallpaper?.advancedEngineEnabled,
     true,
-    "GET /v1/appearance on first boot must auto-migrate legacy bare Steam Scene selectedId to advancedEngineEnabled: true"
+    "GET /v1/appearance on first boot must auto-migrate legacy bare Steam Scene selectedId to advancedEngineEnabled: true",
   );
   assert.equal(appJsonFirst.wallpaper?.selectedWallpaperType, "scene");
 
   // Subsequent /v1/wallpapers/inventory returns sceneLiveSupported: true immediately
   const invRes = await fetch(`${ready.httpUrl}/v1/wallpapers/inventory`, {
-    headers: { Authorization: `Bearer ${authToken}` }
+    headers: { Authorization: `Bearer ${authToken}` },
   });
   assert.equal(invRes.status, 200);
   const inv = (await invRes.json()) as {
@@ -3396,12 +3390,17 @@ test("Wave 2: Web bridge intercepts requestAnimationFrame while paused and flush
   writeFileSync(
     join(webDir, "index.html"),
     "<!doctype html><html><head></head><body><canvas id='canvas'></canvas></body></html>",
-    "utf8"
+    "utf8",
   );
   writeFileSync(
     join(webDir, "project.json"),
-    JSON.stringify({ title: "rAF Pause Test", type: "Web", file: "index.html", contentrating: "Everyone" }),
-    "utf8"
+    JSON.stringify({
+      title: "rAF Pause Test",
+      type: "Web",
+      file: "index.html",
+      contentrating: "Everyone",
+    }),
+    "utf8",
   );
 
   const authToken = "wave2-raf-token";
@@ -3411,7 +3410,7 @@ test("Wave 2: Web bridge intercepts requestAnimationFrame while paused and flush
     port: 0,
     dataDir,
     authToken,
-    steamRootsDiscoverer: async () => [steamRoot]
+    steamRootsDiscoverer: async () => [steamRoot],
   });
   const ready = await daemon.start();
   cleanups.push(async () => {
@@ -3422,13 +3421,13 @@ test("Wave 2: Web bridge intercepts requestAnimationFrame while paused and flush
     method: "PUT",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${authToken}`
+      Authorization: `Bearer ${authToken}`,
     },
-    body: JSON.stringify({ wallpaper: { advancedEngineEnabled: true } })
+    body: JSON.stringify({ wallpaper: { advancedEngineEnabled: true } }),
   });
 
   const htmlRes = await fetch(
-    `${ready.httpUrl}/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/991122/index.html`
+    `${ready.httpUrl}/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/991122/index.html`,
   );
   assert.equal(htmlRes.status, 200);
   const html = await htmlRes.text();
@@ -3466,7 +3465,7 @@ test("Wave 2: Web bridge intercepts requestAnimationFrame while paused and flush
         this.paused = true;
       }
       addEventListener() {}
-    }
+    },
   };
   winObj["window"] = winObj;
 
@@ -3476,12 +3475,12 @@ test("Wave 2: Web bridge intercepts requestAnimationFrame while paused and flush
       readyState: "complete",
       documentElement: { clientWidth: 1280, clientHeight: 720 },
       querySelectorAll: () => [],
-      addEventListener: () => undefined
+      addEventListener: () => undefined,
     },
     URL,
     queueMicrotask,
     setTimeout: () => 1,
-    clearTimeout: () => undefined
+    clearTimeout: () => undefined,
   });
 
   // Drain any boot rAFs
@@ -3493,8 +3492,8 @@ test("Wave 2: Web bridge intercepts requestAnimationFrame while paused and flush
       data: {
         type: "wallpaperPropertyListener",
         applyGeneralProperties: { paused: true },
-        audio: { muted: true, volume: 0 }
-      }
+        audio: { muted: true, volume: 0 },
+      },
     });
   }
 
@@ -3511,7 +3510,11 @@ test("Wave 2: Web bridge intercepts requestAnimationFrame while paused and flush
   });
   wrappedCancel(cancelledId);
 
-  assert.equal(realRafQueue.size, 0, "while paused, wrapped rAF must NOT schedule real browser rAF ticks");
+  assert.equal(
+    realRafQueue.size,
+    0,
+    "while paused, wrapped rAF must NOT schedule real browser rAF ticks",
+  );
   assert.equal(keptRan, 0);
   assert.ok(keptId > 0);
 
@@ -3521,8 +3524,8 @@ test("Wave 2: Web bridge intercepts requestAnimationFrame while paused and flush
       data: {
         type: "wallpaperPropertyListener",
         applyGeneralProperties: { paused: false },
-        audio: { muted: true, volume: 0 }
-      }
+        audio: { muted: true, volume: 0 },
+      },
     });
   }
   assert.equal(realRafQueue.size, 1, "resuming must flush queued rAF callbacks");
@@ -3543,12 +3546,12 @@ test("Web wallpaper bridge deduplicates and caps pausedRafQueue and prunes close
   writeFileSync(
     join(webDir, "index.html"),
     "<!doctype html><html><head><title>LeakGuard</title></head><body><canvas id='canvas'></canvas></body></html>",
-    "utf8"
+    "utf8",
   );
   writeFileSync(
     join(webDir, "project.json"),
     JSON.stringify({ id: "991133", title: "Leak Guard Web", type: "web", file: "index.html" }),
-    "utf8"
+    "utf8",
   );
 
   const authToken = "bridge-leak-token";
@@ -3558,7 +3561,7 @@ test("Web wallpaper bridge deduplicates and caps pausedRafQueue and prunes close
     port: 0,
     dataDir,
     authToken,
-    steamRootsDiscoverer: async () => [steamRoot]
+    steamRootsDiscoverer: async () => [steamRoot],
   });
   const ready = await daemon.start();
   cleanups.push(async () => {
@@ -3569,13 +3572,13 @@ test("Web wallpaper bridge deduplicates and caps pausedRafQueue and prunes close
     method: "PUT",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${authToken}`
+      Authorization: `Bearer ${authToken}`,
     },
-    body: JSON.stringify({ wallpaper: { advancedEngineEnabled: true } })
+    body: JSON.stringify({ wallpaper: { advancedEngineEnabled: true } }),
   });
 
   const htmlRes = await fetch(
-    `${ready.httpUrl}/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/991133/index.html`
+    `${ready.httpUrl}/v1/wallpapers/web-t/${encodeURIComponent(authToken)}/991133/index.html`,
   );
   assert.equal(htmlRes.status, 200);
   const html = await htmlRes.text();
@@ -3679,7 +3682,7 @@ test("Web wallpaper bridge deduplicates and caps pausedRafQueue and prunes close
       realRafQueue.delete(id);
     },
     Audio: TrackedFakeAudio,
-    AudioContext: TrackedFakeAudioContext
+    AudioContext: TrackedFakeAudioContext,
   };
   winObj["window"] = winObj;
 
@@ -3689,14 +3692,14 @@ test("Web wallpaper bridge deduplicates and caps pausedRafQueue and prunes close
       readyState: "complete",
       documentElement: { clientWidth: 1280, clientHeight: 720 },
       querySelectorAll: () => [],
-      addEventListener: () => undefined
+      addEventListener: () => undefined,
     },
     HTMLMediaElement: TrackedFakeMedia,
     AudioNode: TrackedFakeAudioNode,
     URL,
     queueMicrotask,
     setTimeout: () => 1,
-    clearTimeout: () => undefined
+    clearTimeout: () => undefined,
   });
 
   const emitMessage = (data: unknown) => {
@@ -3712,7 +3715,7 @@ test("Web wallpaper bridge deduplicates and caps pausedRafQueue and prunes close
   emitMessage({
     type: "wallpaperPropertyListener",
     applyGeneralProperties: { paused: true },
-    audio: { muted: true, volume: 0 }
+    audio: { muted: true, volume: 0 },
   });
 
   let sharedLoopRuns = 0;
@@ -3726,7 +3729,7 @@ test("Web wallpaper bridge deduplicates and caps pausedRafQueue and prunes close
 
   emitMessage({
     type: "wallpaperPropertyListener",
-    applyGeneralProperties: { paused: false }
+    applyGeneralProperties: { paused: false },
   });
   assert.equal(realRafQueue.size, 1, "identical paused rAF callbacks must deduplicate to 1");
   for (const [, cb] of Array.from(realRafQueue.entries())) {
@@ -3738,7 +3741,7 @@ test("Web wallpaper bridge deduplicates and caps pausedRafQueue and prunes close
   realRafQueue.clear();
   emitMessage({
     type: "wallpaperPropertyListener",
-    applyGeneralProperties: { paused: true }
+    applyGeneralProperties: { paused: true },
   });
 
   const executedIndices: number[] = [];
@@ -3753,9 +3756,13 @@ test("Web wallpaper bridge deduplicates and caps pausedRafQueue and prunes close
 
   emitMessage({
     type: "wallpaperPropertyListener",
-    applyGeneralProperties: { paused: false }
+    applyGeneralProperties: { paused: false },
   });
-  assert.equal(realRafQueue.size, 63, "distinct paused rAF queue must be capped at 64 (minus 1 cancelled)");
+  assert.equal(
+    realRafQueue.size,
+    63,
+    "distinct paused rAF queue must be capped at 64 (minus 1 cancelled)",
+  );
   for (const [, cb] of Array.from(realRafQueue.entries())) {
     cb(200);
   }
@@ -3786,7 +3793,10 @@ test("Web wallpaper bridge deduplicates and caps pausedRafQueue and prunes close
   assert.equal(closedViaMethod.resumeCount, closedMethodResumeBefore);
   assert.equal(closedExternally.suspendCount, closedExtSuspendBefore);
   assert.equal(closedExternally.resumeCount, closedExtResumeBefore);
-  assert.ok(activeCtx.resumeCount >= 2, "active AudioContext must continue receiving master audio updates");
+  assert.ok(
+    activeCtx.resumeCount >= 2,
+    "active AudioContext must continue receiving master audio updates",
+  );
 
   // 4) Prune disconnected/ended media elements while retaining actively playing detached audio
   const PatchedAudio = winObj["Audio"] as typeof TrackedFakeAudio;
@@ -3811,12 +3821,12 @@ test("Web wallpaper bridge deduplicates and caps pausedRafQueue and prunes close
   assert.equal(
     deadSfx.volWriteCount,
     deadVolWritesAfterPrune,
-    "pruned detached/ended media element must no longer be retained in trackedMedia"
+    "pruned detached/ended media element must no longer be retained in trackedMedia",
   );
   assert.equal(
     activeBgm.volWriteCount,
     bgmVolWritesBefore + 2,
-    "actively playing detached Audio must stay tracked"
+    "actively playing detached Audio must stay tracked",
   );
 });
 
@@ -3827,11 +3837,11 @@ test("Appearance skipBootSplash persistence and /v1/appearance/thinking-gif PUT/
   // Minimal valid 2x2 GIF89a and 1x1 PNG buffers
   const validGif = Buffer.from(
     "R0lGODlhAgACAIABAP8AAP///yH5BAEAAAEALAAAAAACAAIAAAICRFIAOw==",
-    "base64"
+    "base64",
   );
   const validPng = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
-    "base64"
+    "base64",
   );
 
   const authToken = "thinking-gif-test-token";
@@ -3840,14 +3850,14 @@ test("Appearance skipBootSplash persistence and /v1/appearance/thinking-gif PUT/
     host: "127.0.0.1",
     port: 0,
     dataDir,
-    authToken
+    authToken,
   });
   const ready1 = await daemon1.start();
 
   try {
     // 1. Default appearance has skipBootSplash=false and default thinkingIndicator (displaySizePx=36)
     const initialRes = await fetch(`${ready1.httpUrl}/v1/appearance`, {
-      headers: { Authorization: `Bearer ${authToken}` }
+      headers: { Authorization: `Bearer ${authToken}` },
     });
     assert.equal(initialRes.status, 200);
     const initialJson = (await initialRes.json()) as Record<string, unknown>;
@@ -3858,7 +3868,7 @@ test("Appearance skipBootSplash persistence and /v1/appearance/thinking-gif PUT/
 
     // 2. GET before upload returns 404
     const missingRes = await fetch(
-      `${ready1.httpUrl}/v1/appearance/thinking-gif?token=${encodeURIComponent(authToken)}`
+      `${ready1.httpUrl}/v1/appearance/thinking-gif?token=${encodeURIComponent(authToken)}`,
     );
     assert.equal(missingRes.status, 404);
 
@@ -3867,9 +3877,9 @@ test("Appearance skipBootSplash persistence and /v1/appearance/thinking-gif PUT/
       method: "PUT",
       headers: {
         "content-type": "application/json",
-        Authorization: `Bearer ${authToken}`
+        Authorization: `Bearer ${authToken}`,
       },
-      body: JSON.stringify({ gifBase64: validPng.toString("base64") })
+      body: JSON.stringify({ gifBase64: validPng.toString("base64") }),
     });
     assert.equal(badMagicRes.status, 400);
 
@@ -3882,9 +3892,9 @@ test("Appearance skipBootSplash persistence and /v1/appearance/thinking-gif PUT/
       method: "PUT",
       headers: {
         "content-type": "application/json",
-        Authorization: `Bearer ${authToken}`
+        Authorization: `Bearer ${authToken}`,
       },
-      body: JSON.stringify({ gifBase64: hugeGif.toString("base64") })
+      body: JSON.stringify({ gifBase64: hugeGif.toString("base64") }),
     });
     assert.equal(oversizedRes.status, 413);
 
@@ -3893,7 +3903,7 @@ test("Appearance skipBootSplash persistence and /v1/appearance/thinking-gif PUT/
       method: "PUT",
       headers: {
         "content-type": "application/json",
-        Authorization: `Bearer ${authToken}`
+        Authorization: `Bearer ${authToken}`,
       },
       body: JSON.stringify({
         gifBase64: validGif.toString("base64"),
@@ -3905,8 +3915,8 @@ test("Appearance skipBootSplash persistence and /v1/appearance/thinking-gif PUT/
         originalFrameCount: 48,
         durationMs: 1200,
         displaySizePx: 44,
-        pixelCrisp: true
-      })
+        pixelCrisp: true,
+      }),
     });
     assert.equal(uploadRes.status, 200);
     const uploadJson = (await uploadRes.json()) as Record<string, unknown>;
@@ -3923,7 +3933,7 @@ test("Appearance skipBootSplash persistence and /v1/appearance/thinking-gif PUT/
 
     // 6. GET animated GIF & static PNG via query token, verify headers + ETag 304
     const getGifRes = await fetch(
-      `${ready1.httpUrl}/v1/appearance/thinking-gif?v=${encodeURIComponent(revision)}&token=${encodeURIComponent(authToken)}`
+      `${ready1.httpUrl}/v1/appearance/thinking-gif?v=${encodeURIComponent(revision)}&token=${encodeURIComponent(authToken)}`,
     );
     assert.equal(getGifRes.status, 200);
     assert.equal(getGifRes.headers.get("content-type"), "image/gif");
@@ -3935,12 +3945,12 @@ test("Appearance skipBootSplash persistence and /v1/appearance/thinking-gif PUT/
 
     const notModifiedRes = await fetch(
       `${ready1.httpUrl}/v1/appearance/thinking-gif?v=${encodeURIComponent(revision)}&token=${encodeURIComponent(authToken)}`,
-      { headers: { "if-none-match": etag } }
+      { headers: { "if-none-match": etag } },
     );
     assert.equal(notModifiedRes.status, 304);
 
     const getStaticRes = await fetch(
-      `${ready1.httpUrl}/v1/appearance/thinking-gif/static?v=${encodeURIComponent(revision)}&token=${encodeURIComponent(authToken)}`
+      `${ready1.httpUrl}/v1/appearance/thinking-gif/static?v=${encodeURIComponent(revision)}&token=${encodeURIComponent(authToken)}`,
     );
     assert.equal(getStaticRes.status, 200);
     assert.equal(getStaticRes.headers.get("content-type"), "image/png");
@@ -3952,9 +3962,9 @@ test("Appearance skipBootSplash persistence and /v1/appearance/thinking-gif PUT/
       method: "PUT",
       headers: {
         "content-type": "application/json",
-        Authorization: `Bearer ${authToken}`
+        Authorization: `Bearer ${authToken}`,
       },
-      body: JSON.stringify({ skipBootSplash: true })
+      body: JSON.stringify({ skipBootSplash: true }),
     });
     assert.equal(putSkipRes.status, 200);
     const putSkipJson = (await putSkipRes.json()) as Record<string, unknown>;
@@ -3969,7 +3979,7 @@ test("Appearance skipBootSplash persistence and /v1/appearance/thinking-gif PUT/
     host: "127.0.0.1",
     port: 0,
     dataDir,
-    authToken
+    authToken,
   });
   const ready2 = await daemon2.start();
   cleanups.push(async () => {
@@ -3977,7 +3987,7 @@ test("Appearance skipBootSplash persistence and /v1/appearance/thinking-gif PUT/
   });
 
   const persistedRes = await fetch(`${ready2.httpUrl}/v1/appearance`, {
-    headers: { Authorization: `Bearer ${authToken}` }
+    headers: { Authorization: `Bearer ${authToken}` },
   });
   assert.equal(persistedRes.status, 200);
   const persistedJson = (await persistedRes.json()) as Record<string, unknown>;
@@ -3990,7 +4000,7 @@ test("Appearance skipBootSplash persistence and /v1/appearance/thinking-gif PUT/
   // 9. DELETE /v1/appearance/thinking-gif removes disk files and resets indicator to default
   const deleteRes = await fetch(`${ready2.httpUrl}/v1/appearance/thinking-gif`, {
     method: "DELETE",
-    headers: { Authorization: `Bearer ${authToken}` }
+    headers: { Authorization: `Bearer ${authToken}` },
   });
   assert.equal(deleteRes.status, 200);
   const deleteJson = (await deleteRes.json()) as Record<string, unknown>;
@@ -4001,7 +4011,7 @@ test("Appearance skipBootSplash persistence and /v1/appearance/thinking-gif PUT/
   assert.equal(resetIndicator["displaySizePx"], 44);
 
   const afterDeleteRes = await fetch(
-    `${ready2.httpUrl}/v1/appearance/thinking-gif?token=${encodeURIComponent(authToken)}`
+    `${ready2.httpUrl}/v1/appearance/thinking-gif?token=${encodeURIComponent(authToken)}`,
   );
   assert.equal(afterDeleteRes.status, 404);
 });

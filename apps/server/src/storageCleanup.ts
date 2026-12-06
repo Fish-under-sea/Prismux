@@ -1848,9 +1848,7 @@ const make = Effect.gen(function* () {
   ) {
     const realRoot = yield* resolveSafeRoot(root);
     if (realRoot === null) return removed;
-    const realTerminalLogsDir = rotatedLogs
-      ? yield* resolveSafeRoot(config.terminalLogsDir)
-      : null;
+    const realTerminalLogsDir = rotatedLogs ? yield* resolveSafeRoot(config.terminalLogsDir) : null;
 
     type RetainedFile = {
       readonly target: string;
@@ -1890,10 +1888,7 @@ const make = Effect.gen(function* () {
               survivingBrowserArtifacts.push({ target, mtimeMs: mtimeMs ?? now, size });
             }
           } else if (name.endsWith(".heapsnapshot")) {
-            if (
-              mtimeMs !== null &&
-              mtimeMs < now - caps.heapSnapshotMaxAgeDays * DAY_MS
-            ) {
+            if (mtimeMs !== null && mtimeMs < now - caps.heapSnapshotMaxAgeDays * DAY_MS) {
               yield* fs.remove(target);
               removed.files++;
               removed.bytes += size;
@@ -2011,9 +2006,7 @@ const make = Effect.gen(function* () {
       const seg = toSafeThreadAttachmentSegment(row.threadId);
       if (seg !== null) retainedSegments.add(seg);
     }
-    const snapshot = yield* projections
-      .getShellSnapshot()
-      .pipe(Effect.orElseSucceed(() => null));
+    const snapshot = yield* projections.getShellSnapshot().pipe(Effect.orElseSucceed(() => null));
     if (snapshot !== null) {
       for (const thread of [...snapshot.threads, ...snapshot.archivedThreads]) {
         const seg = toSafeThreadAttachmentSegment(thread.id);
@@ -2047,7 +2040,10 @@ const make = Effect.gen(function* () {
 
     const inspectTree = Effect.fn("StorageCleanup.inspectTriageTree")(function* (
       target: string,
-    ): Effect.fn.Return<{ readonly newestMtimeMs: number; readonly bytes: number; readonly hasSymlink: boolean }, PlatformError> {
+    ): Effect.fn.Return<
+      { readonly newestMtimeMs: number; readonly bytes: number; readonly hasSymlink: boolean },
+      PlatformError
+    > {
       const stat = yield* fs.lstat(target);
       if (stat.type === "SymbolicLink") {
         return { newestMtimeMs: Infinity, bytes: 0, hasSymlink: true };

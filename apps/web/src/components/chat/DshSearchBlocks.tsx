@@ -295,8 +295,7 @@ function FlatPathsBody({
   }
 
   const head = slice.collapsed && !expandedAll ? paths.slice(0, slice.headCount) : paths;
-  const tail =
-    slice.collapsed && !expandedAll ? paths.slice(paths.length - slice.tailCount) : [];
+  const tail = slice.collapsed && !expandedAll ? paths.slice(paths.length - slice.tailCount) : [];
 
   const renderPathRow = (entry: { readonly path: string; readonly displayPath: string }) => (
     <div
@@ -399,10 +398,7 @@ export const DshSearchBlock = memo(function DshSearchBlock({
           {data.kind === "matches" ? (
             <SearchIcon aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
           ) : (
-            <FolderSearchIcon
-              aria-hidden="true"
-              className="size-3.5 shrink-0 text-primary"
-            />
+            <FolderSearchIcon aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
           )}
           {data.query ? (
             <code className="max-w-full truncate rounded border border-border/50 bg-background/75 px-1.5 py-0.5 font-mono text-2xs font-medium text-foreground [[data-pmx-glass='1']_&]:border-foreground/14 [[data-pmx-glass='1']_&]:bg-card/65">

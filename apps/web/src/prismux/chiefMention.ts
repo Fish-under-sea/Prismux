@@ -184,10 +184,7 @@ export function detectChiefMention(
  * Strips a leading Chief call prefix (`@<name>` or `<name>，`) if present,
  * leaving the actionable user prompt cleanly formatted.
  */
-export function stripChiefMentionPrefix(
-  message: string,
-  secretaryName?: string | null,
-): string {
+export function stripChiefMentionPrefix(message: string, secretaryName?: string | null): string {
   const result = detectChiefMention(message, secretaryName);
   return result.matched ? result.strippedText : message.trim();
 }

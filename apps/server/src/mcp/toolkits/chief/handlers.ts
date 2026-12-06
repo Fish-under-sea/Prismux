@@ -207,9 +207,7 @@ export const layer = McpToolAccess.toLayer(ChiefChannelToolkit, {
         groupId: cleanGroupId,
         mode: typeof data["mode"] === "string" ? data["mode"] : "local_only",
         detail:
-          typeof data["detail"] === "string"
-            ? data["detail"]
-            : "已向授权 QQ 群写入并播报公告。",
+          typeof data["detail"] === "string" ? data["detail"] : "已向授权 QQ 群写入并播报公告。",
       };
     }),
   ),
@@ -252,12 +250,19 @@ export const layer = McpToolAccess.toLayer(ChiefChannelToolkit, {
           ...(input.filePath !== undefined ? { filePath: input.filePath } : {}),
           ...(input.fileName !== undefined ? { fileName: input.fileName } : {}),
           ...(input.emojiId !== undefined ? { emojiId: input.emojiId } : {}),
-          ...(input.durationSeconds !== undefined ? { durationSeconds: input.durationSeconds } : {}),
+          ...(input.durationSeconds !== undefined
+            ? { durationSeconds: input.durationSeconds }
+            : {}),
           ...(input.enable !== undefined ? { enable: input.enable } : {}),
           ...(input.title !== undefined ? { title: input.title } : {}),
           ...(input.nodes !== undefined ? { nodes: input.nodes } : {}),
         },
-        { timeoutMs: input.action === "upload_group_file" || input.action === "send_forward_msg" ? 25_000 : 12_000 },
+        {
+          timeoutMs:
+            input.action === "upload_group_file" || input.action === "send_forward_msg"
+              ? 25_000
+              : 12_000,
+        },
       );
       const data = isRecord(res.data) ? res.data : {};
       const ok = res.ok && data["ok"] !== false;

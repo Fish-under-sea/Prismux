@@ -1,9 +1,4 @@
-import {
-  ChevronRightIcon,
-  MinusCircleIcon,
-  PauseCircleIcon,
-  XCircleIcon,
-} from "lucide-react";
+import { ChevronRightIcon, MinusCircleIcon, PauseCircleIcon, XCircleIcon } from "lucide-react";
 import { memo, useEffect, useId, useRef, useState } from "react";
 import type { OrchestrationV2PlanArtifact } from "@prismux/core-contracts";
 import { cn } from "~/lib/utils";
@@ -169,12 +164,7 @@ export function AgyRgbCheckBadge() {
       data-agy-rgb-check="1"
       className="pmx-todo-rgb-check"
     >
-      <svg
-        viewBox="0 0 16 16"
-        fill="none"
-        aria-hidden="true"
-        className="pmx-todo-rgb-check-svg"
-      >
+      <svg viewBox="0 0 16 16" fill="none" aria-hidden="true" className="pmx-todo-rgb-check-svg">
         <path
           d="M4.2 8.2L6.8 10.7L11.8 5.4"
           stroke="currentColor"
@@ -413,13 +403,7 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
           : AGY_TODO_AUTO_COLLAPSE_IDLE_MS,
       });
     }
-  }, [
-    expanded,
-    scopeKey,
-    snapshot,
-    statusSignature,
-    variant,
-  ]);
+  }, [expanded, scopeKey, snapshot, statusSignature, variant]);
 
   // Execute auto-collapse timer (paused cleanly whenever pointer hovers over the card).
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- schedules auto-collapse timer with hover pause

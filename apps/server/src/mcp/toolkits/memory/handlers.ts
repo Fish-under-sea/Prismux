@@ -34,9 +34,7 @@ const resolveCallerMemoryContext = Effect.fn("mcp.memory.resolveCallerContext")(
   const callerThread =
     scope.thread === undefined
       ? null
-      : yield* threads
-          .getThreadShell(scope.thread.threadId)
-          .pipe(Effect.orElseSucceed(() => null));
+      : yield* threads.getThreadShell(scope.thread.threadId).pipe(Effect.orElseSucceed(() => null));
 
   const identity = resolveMemoryCallerScope({
     requestNamespace: scope.requestNamespace,

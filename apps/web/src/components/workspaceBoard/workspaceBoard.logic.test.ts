@@ -39,7 +39,9 @@ function createMemoryStorage(): SidebarStorageLike & { readonly data: Map<string
   };
 }
 
-function makeCard(overrides: Partial<WorkspaceBoardCardInput> & { readonly key: string }): WorkspaceBoardCardInput {
+function makeCard(
+  overrides: Partial<WorkspaceBoardCardInput> & { readonly key: string },
+): WorkspaceBoardCardInput {
   return {
     environmentId: "env-1",
     threadId: overrides.key,
@@ -66,12 +68,7 @@ function makeCard(overrides: Partial<WorkspaceBoardCardInput> & { readonly key: 
 
 describe("Orca-aligned Workspace Board 4-column logic", () => {
   it("defines the exact 4 Orca lanes in order with Chinese primary + English secondary bilingual headers", () => {
-    expect([...WORKSPACE_BOARD_LANE_ORDER]).toEqual([
-      "todo",
-      "in-progress",
-      "in-review",
-      "done",
-    ]);
+    expect([...WORKSPACE_BOARD_LANE_ORDER]).toEqual(["todo", "in-progress", "in-review", "done"]);
     expect(WORKSPACE_BOARD_LANES.map((lane) => lane.label)).toEqual([
       "Todo",
       "In progress",
@@ -108,9 +105,7 @@ describe("Orca-aligned Workspace Board 4-column logic", () => {
     expect(pageSrc).toContain("text-[13px] font-semibold text-foreground");
     expect(pageSrc).toContain("text-[11px] font-normal text-muted-foreground/55");
 
-    expect(getWorkspaceBoardCopy("zh").pinnedDropHint).toBe(
-      "拖放到此处即可固定，无需更改状态。",
-    );
+    expect(getWorkspaceBoardCopy("zh").pinnedDropHint).toBe("拖放到此处即可固定，无需更改状态。");
     expect(getWorkspaceBoardCopy("en").pinnedDropHint).toBe(
       "Drop here to pin without changing status.",
     );
@@ -130,9 +125,9 @@ describe("Orca-aligned Workspace Board 4-column logic", () => {
     expect(
       inferWorkspaceBoardLane(makeCard({ key: "t-pr", pullRequestsCount: 1, isRunning: false })),
     ).toBe("in-review");
-    expect(
-      inferWorkspaceBoardLane(makeCard({ key: "t-done", settledOverride: "settled" })),
-    ).toBe("done");
+    expect(inferWorkspaceBoardLane(makeCard({ key: "t-done", settledOverride: "settled" }))).toBe(
+      "done",
+    );
     expect(
       inferWorkspaceBoardLane(
         makeCard({ key: "t-archived", archivedAt: "2026-11-24T09:00:00.000Z" }),
@@ -142,10 +137,30 @@ describe("Orca-aligned Workspace Board 4-column logic", () => {
 
   it("pins and unpins cards without changing their status lane, and moves cards across lanes cleanly", () => {
     const cards = [
-      makeCard({ key: "c1", title: "Glass polish", isRunning: true, updatedAt: "2026-11-24T11:00:00.000Z" }),
-      makeCard({ key: "c2", title: "Fix auth", branch: "feat/auth", updatedAt: "2026-11-24T10:30:00.000Z" }),
-      makeCard({ key: "c3", title: "Review PR", pullRequestsCount: 1, updatedAt: "2026-11-24T09:30:00.000Z" }),
-      makeCard({ key: "c4", title: "Shipped release", settledAt: "2026-11-24T08:00:00.000Z", updatedAt: "2026-11-24T08:00:00.000Z" }),
+      makeCard({
+        key: "c1",
+        title: "Glass polish",
+        isRunning: true,
+        updatedAt: "2026-11-24T11:00:00.000Z",
+      }),
+      makeCard({
+        key: "c2",
+        title: "Fix auth",
+        branch: "feat/auth",
+        updatedAt: "2026-11-24T10:30:00.000Z",
+      }),
+      makeCard({
+        key: "c3",
+        title: "Review PR",
+        pullRequestsCount: 1,
+        updatedAt: "2026-11-24T09:30:00.000Z",
+      }),
+      makeCard({
+        key: "c4",
+        title: "Shipped release",
+        settledAt: "2026-11-24T08:00:00.000Z",
+        updatedAt: "2026-11-24T08:00:00.000Z",
+      }),
     ];
 
     // Pin c1 without changing its lane (`in-progress`).
@@ -187,8 +202,20 @@ describe("Orca-aligned Workspace Board 4-column logic", () => {
 
   it("filters cards by keyword, project, pinnedOnly, and activeOnly while preserving unfiltered lane totals", () => {
     const cards = [
-      makeCard({ key: "a", title: "Wallpaper shader", projectKey: "p1", projectTitle: "Prismux", isRunning: true }),
-      makeCard({ key: "b", title: "Tray menu", projectKey: "p2", projectTitle: "Desktop", branch: "fix/tray" }),
+      makeCard({
+        key: "a",
+        title: "Wallpaper shader",
+        projectKey: "p1",
+        projectTitle: "Prismux",
+        isRunning: true,
+      }),
+      makeCard({
+        key: "b",
+        title: "Tray menu",
+        projectKey: "p2",
+        projectTitle: "Desktop",
+        branch: "fix/tray",
+      }),
     ];
     const state = pinWorkspaceCard(DEFAULT_WORKSPACE_BOARD_STATE, "b");
 

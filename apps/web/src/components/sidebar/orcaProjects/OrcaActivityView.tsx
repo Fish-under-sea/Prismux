@@ -82,7 +82,13 @@ export const OrcaActivityView = memo(function OrcaActivityView({
         noProjectLabel: copy.noProjectOption,
         recentLabel: copy.recentActivityHeading,
       }),
-    [copy.noProjectOption, copy.recentActivityHeading, copy.statusBucketLabels, filteredItems, prefs.groupBy],
+    [
+      copy.noProjectOption,
+      copy.recentActivityHeading,
+      copy.statusBucketLabels,
+      filteredItems,
+      prefs.groupBy,
+    ],
   );
 
   const hasActiveFilterOrQuery =
@@ -219,7 +225,9 @@ export const OrcaActivityView = memo(function OrcaActivityView({
                             <span
                               className={cn(
                                 "min-w-0 flex-1 truncate text-xs leading-tight",
-                                item.isUnread ? "font-semibold text-sidebar-foreground" : "font-medium",
+                                item.isUnread
+                                  ? "font-semibold text-sidebar-foreground"
+                                  : "font-medium",
                               )}
                             >
                               {item.thread.title}
@@ -237,7 +245,9 @@ export const OrcaActivityView = memo(function OrcaActivityView({
                                 online={item.bucket === "working" || item.bucket === "attention"}
                                 size={12}
                               />
-                              <span className="truncate">{item.projectName || copy.noProjectOption}</span>
+                              <span className="truncate">
+                                {item.projectName || copy.noProjectOption}
+                              </span>
                               <span aria-hidden className="opacity-50">
                                 ·
                               </span>

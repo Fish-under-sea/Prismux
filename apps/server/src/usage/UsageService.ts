@@ -220,10 +220,7 @@ const decodeCachedSources = Schema.decodeUnknownOption(
   }),
 );
 
-const driverConfigDecoders = new WeakMap<
-  Schema.Top,
-  (u: unknown) => Option.Option<unknown>
->();
+const driverConfigDecoders = new WeakMap<Schema.Top, (u: unknown) => Option.Option<unknown>>();
 function getDriverConfigDecoder<Config>(
   schema: Schema.Codec<Config, unknown, never, never>,
 ): (u: unknown) => Option.Option<Config> {
@@ -348,8 +345,10 @@ export const make = Effect.gen(function* () {
   const ratesLock = yield* Semaphore.make(1);
 
   const CATALOG_CACHE_TTL_MS = 5_000;
-  let cachedCatalogLookup: { readonly loadedAtMs: number; readonly lookup: CatalogDisplayNameLookup } =
-    { loadedAtMs: -Infinity, lookup: buildCatalogDisplayNameLookup([]) };
+  let cachedCatalogLookup: {
+    readonly loadedAtMs: number;
+    readonly lookup: CatalogDisplayNameLookup;
+  } = { loadedAtMs: -Infinity, lookup: buildCatalogDisplayNameLookup([]) };
   const readCatalogDisplayNames = Effect.fn("UsageService.readCatalogDisplayNames")(function* () {
     const now = yield* Clock.currentTimeMillis;
     if (now - cachedCatalogLookup.loadedAtMs < CATALOG_CACHE_TTL_MS) {
@@ -1028,9 +1027,7 @@ export const make = Effect.gen(function* () {
         const occ = new Map<string, number>();
         const sourceDir = path.dirname(filePath);
         const allRecords =
-          entry.tailRecords.length === 0
-            ? entry.records
-            : [...entry.records, ...entry.tailRecords];
+          entry.tailRecords.length === 0 ? entry.records : [...entry.records, ...entry.tailRecords];
         for (const raw of allRecords) {
           const record = correctedRecord(raw);
           const key = formatUsageRecordKey(record);

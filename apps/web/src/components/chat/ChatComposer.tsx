@@ -3915,9 +3915,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     },
   });
   const isTurnRunningForComposer = isThreadRunning && !draftRunsLocally;
-  const latestMascotThreadRun = activeThreadRuns.reduce<
-    (typeof activeThreadRuns)[number] | null
-  >((latest, run) => (latest === null || run.ordinal >= latest.ordinal ? run : latest), null);
+  const latestMascotThreadRun = activeThreadRuns.reduce<(typeof activeThreadRuns)[number] | null>(
+    (latest, run) => (latest === null || run.ordinal >= latest.ordinal ? run : latest),
+    null,
+  );
   const canSteerEmptyQueue = canSteerEmptyQueuedRuns({
     routeKind,
     isTurnRunning: isTurnRunningForComposer,
@@ -4068,9 +4069,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     answers={activePendingDraftAnswers}
                     questionIndex={activePendingQuestionIndex}
                     canAdvance={pendingPrimaryAction?.canAdvance ?? false}
-                    canSubmit={
-                      voiceInputActive || (pendingPrimaryAction?.isComplete ?? false)
-                    }
+                    canSubmit={voiceInputActive || (pendingPrimaryAction?.isComplete ?? false)}
                     onToggleOption={onSelectActivePendingUserInputOption}
                     onAdvance={onAdvanceActivePendingUserInput}
                     onPreviousQuestion={onPreviousActivePendingUserInputQuestion}

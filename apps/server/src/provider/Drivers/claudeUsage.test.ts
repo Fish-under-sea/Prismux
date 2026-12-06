@@ -79,11 +79,15 @@ describe("parseClaudeLine", () => {
         },
       }),
     ];
-    expect(claudeUsageFormat.parseLine(JSON.stringify(projected), initialClaudeScanState())).toEqual(expected);
+    expect(
+      claudeUsageFormat.parseLine(JSON.stringify(projected), initialClaudeScanState()),
+    ).toEqual(expected);
     expect(claudeUsageFormat.parseProjected(projected, initialClaudeScanState())).toEqual(expected);
 
     const synthetic = { ...projected, message: { ...projected.message, model: "<synthetic>" } };
-    expect(claudeUsageFormat.parseLine(JSON.stringify(synthetic), initialClaudeScanState())).toEqual([]);
+    expect(
+      claudeUsageFormat.parseLine(JSON.stringify(synthetic), initialClaudeScanState()),
+    ).toEqual([]);
     expect(claudeUsageFormat.parseProjected(synthetic, initialClaudeScanState())).toEqual([]);
   });
 });
@@ -173,7 +177,9 @@ describe("Claude advisor iterations", () => {
     ];
 
     expect(parse(advisorTurn)).toEqual(expected);
-    expect(claudeUsageFormat.parseProjected(advisorTurn, initialClaudeScanState())).toEqual(expected);
+    expect(claudeUsageFormat.parseProjected(advisorTurn, initialClaudeScanState())).toEqual(
+      expected,
+    );
   });
 
   it("keys the advisor record apart from the executor and the same across a message's content blocks", () => {
@@ -199,7 +205,9 @@ describe("Claude advisor iterations", () => {
     );
 
     expect(parse(withIterations(executorIterations))).toHaveLength(1);
-    expect(claudeUsageFormat.parseProjected(withIterations([]), initialClaudeScanState())).toHaveLength(1);
+    expect(
+      claudeUsageFormat.parseProjected(withIterations([]), initialClaudeScanState()),
+    ).toHaveLength(1);
     expect(
       claudeUsageFormat.parseLine(
         claudeLine({ messageId: "msg_3", contentType: "text" }),

@@ -67,9 +67,7 @@ export function normalizeKeepAwakeMode(raw: unknown): KeepAwakeMode {
   return DEFAULT_KEEP_AWAKE_MODE;
 }
 
-export function loadKeepAwakeMode(
-  storage: StorageLike | null = defaultStorage(),
-): KeepAwakeMode {
+export function loadKeepAwakeMode(storage: StorageLike | null = defaultStorage()): KeepAwakeMode {
   if (!storage) return DEFAULT_KEEP_AWAKE_MODE;
   try {
     const raw = storage.getItem(KEEP_AWAKE_MODE_STORAGE_KEY);
@@ -161,8 +159,7 @@ export function deriveKeepAwakeState(input: KeepAwakeDerivationInput): KeepAwake
   const activeTaskCount = activeThreadCount + activeAgentProcessCount + daemonBusyCount;
   const isAgentWorking = activeTaskCount > 0;
 
-  const shouldPreventSleep =
-    input.mode === "on" || (input.mode === "agent" && isAgentWorking);
+  const shouldPreventSleep = input.mode === "on" || (input.mode === "agent" && isAgentWorking);
 
   const effectiveActive = shouldPreventSleep
     ? input.desktopBridgeAvailable

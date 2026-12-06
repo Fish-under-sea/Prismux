@@ -725,9 +725,7 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
   const tabElementsRef = useRef(new Map<string, HTMLDivElement>());
   const groupBadgeElementsRef = useRef(new Map<string, HTMLButtonElement>());
   const localDragPayloadRef = useRef<SplitDragPayload | null>(null);
-  const lastGroupToggleRef = useRef<{ readonly groupId: string; readonly at: number } | null>(
-    null,
-  );
+  const lastGroupToggleRef = useRef<{ readonly groupId: string; readonly at: number } | null>(null);
   const lastRevealedRef = useRef<RevealTrackingState>({
     initialized: false,
     tabId: null,
@@ -798,10 +796,7 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
     });
   };
 
-  const handleGroupBadgeClick = (
-    event: ReactMouseEvent<HTMLButtonElement>,
-    groupId: string,
-  ) => {
+  const handleGroupBadgeClick = (event: ReactMouseEvent<HTMLButtonElement>, groupId: string) => {
     event.stopPropagation();
     // Ignore the second click of a native double-click so rapid double-clicks never bounce back.
     if (event.detail > 1) {
@@ -822,7 +817,11 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
     event.stopPropagation();
     const last = lastGroupToggleRef.current;
     const now = readMonotonicNowMs();
-    if (last && last.groupId === groupId && now - last.at <= GROUP_TOGGLE_DOUBLE_CLICK_COOLDOWN_MS) {
+    if (
+      last &&
+      last.groupId === groupId &&
+      now - last.at <= GROUP_TOGGLE_DOUBLE_CLICK_COOLDOWN_MS
+    ) {
       return;
     }
     setGroupPopover(null);
@@ -1941,10 +1940,7 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
               aria-label="工作区标签页"
               className="relative flex w-max items-center gap-1"
             >
-              <div
-                aria-hidden
-                className="pointer-events-none absolute inset-0 overflow-hidden"
-              >
+              <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
                 <span
                   aria-hidden
                   data-workspace-active-indicator={pane.id}
@@ -2381,9 +2377,7 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
                   groupTabs={activeGroupPopoverTabs}
                   activeTabId={pane.activeTabId}
                   surfaceMode={surfaceMode}
-                  onUpdateGroup={(patch) =>
-                    handleUpdateTabGroup(activeGroupPopoverGroup.id, patch)
-                  }
+                  onUpdateGroup={(patch) => handleUpdateTabGroup(activeGroupPopoverGroup.id, patch)}
                   onActivateMemberTab={(tabId) => onActivateTab(pane.id, tabId)}
                   onRemoveMemberFromGroup={(tabId) => handleRemoveTabFromGroup(tabId)}
                   onCloseMemberTab={(tabId) => onCloseTab(pane.id, tabId)}

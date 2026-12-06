@@ -30,10 +30,7 @@ import {
   writeSplitDragDataTransfer,
   type SplitDragPayload,
 } from "./splitAnything.logic";
-import {
-  PrismuxStageFrame,
-  WorkspaceSplitPaneContext,
-} from "./WorkspaceTopbarPortalContext";
+import { PrismuxStageFrame, WorkspaceSplitPaneContext } from "./WorkspaceTopbarPortalContext";
 import {
   countLeafPanes,
   DEFAULT_PRIMARY_PANE_ID,

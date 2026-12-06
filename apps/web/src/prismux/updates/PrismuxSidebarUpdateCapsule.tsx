@@ -52,7 +52,10 @@ export const PrismuxSidebarUpdateCapsule = memo(function PrismuxSidebarUpdateCap
 
   const isFlyingIn = state.flyTransition !== null;
   const versionBadge = formatVersionBadge(update?.latestVersion);
-  const barPercent = resolveProgressBarPercent(status?.progress ?? null, isReady && !isTransferring);
+  const barPercent = resolveProgressBarPercent(
+    status?.progress ?? null,
+    isReady && !isTransferring,
+  );
   const progressPercentText = formatProgressPercentDisplay(barPercent);
 
   const tone: "ready" | "transfer" | "error" | "available" = isReady
@@ -98,11 +101,7 @@ export const PrismuxSidebarUpdateCapsule = memo(function PrismuxSidebarUpdateCap
           : `发现新版本 ${versionBadge || ""} · 点击查看更新公告与软件内一键更新`;
 
   const dotClass =
-    tone === "ready"
-      ? "bg-success"
-      : tone === "error"
-        ? "bg-destructive"
-        : "bg-primary";
+    tone === "ready" ? "bg-success" : tone === "error" ? "bg-destructive" : "bg-primary";
 
   const capsuleToneClass =
     tone === "ready"
@@ -144,7 +143,10 @@ export const PrismuxSidebarUpdateCapsule = memo(function PrismuxSidebarUpdateCap
             {tone === "ready" ? (
               <ShieldCheckIcon className="size-3.5 text-success-foreground" aria-hidden="true" />
             ) : tone === "transfer" ? (
-              <RefreshCwIcon className="size-3.5 animate-spin text-primary motion-reduce:animate-none" aria-hidden="true" />
+              <RefreshCwIcon
+                className="size-3.5 animate-spin text-primary motion-reduce:animate-none"
+                aria-hidden="true"
+              />
             ) : tone === "error" ? (
               <AlertTriangleIcon className="size-3.5 text-destructive" aria-hidden="true" />
             ) : (
@@ -198,7 +200,10 @@ export const PrismuxSidebarUpdateCapsule = memo(function PrismuxSidebarUpdateCap
               style={{ width: `${barPercent}%` }}
             />
           ) : null}
-          <span className="relative flex size-2 shrink-0 items-center justify-center" aria-hidden="true">
+          <span
+            className="relative flex size-2 shrink-0 items-center justify-center"
+            aria-hidden="true"
+          >
             <span
               className={cn(
                 "absolute inline-flex size-full rounded-full opacity-55 animate-ping motion-reduce:animate-none",
@@ -209,13 +214,25 @@ export const PrismuxSidebarUpdateCapsule = memo(function PrismuxSidebarUpdateCap
           </span>
 
           {tone === "ready" ? (
-            <ShieldCheckIcon className="relative size-3 shrink-0 text-success-foreground" aria-hidden="true" />
+            <ShieldCheckIcon
+              className="relative size-3 shrink-0 text-success-foreground"
+              aria-hidden="true"
+            />
           ) : tone === "transfer" ? (
-            <RefreshCwIcon className="relative size-3 shrink-0 animate-spin text-primary motion-reduce:animate-none" aria-hidden="true" />
+            <RefreshCwIcon
+              className="relative size-3 shrink-0 animate-spin text-primary motion-reduce:animate-none"
+              aria-hidden="true"
+            />
           ) : tone === "error" ? (
-            <AlertTriangleIcon className="relative size-3 shrink-0 text-destructive" aria-hidden="true" />
+            <AlertTriangleIcon
+              className="relative size-3 shrink-0 text-destructive"
+              aria-hidden="true"
+            />
           ) : (
-            <ArrowUpIcon className="relative size-3 shrink-0 text-primary transition-transform duration-150 group-hover:-translate-y-px motion-reduce:transition-none" aria-hidden="true" />
+            <ArrowUpIcon
+              className="relative size-3 shrink-0 text-primary transition-transform duration-150 group-hover:-translate-y-px motion-reduce:transition-none"
+              aria-hidden="true"
+            />
           )}
 
           <span className="relative min-w-0 flex-1 truncate">{label}</span>

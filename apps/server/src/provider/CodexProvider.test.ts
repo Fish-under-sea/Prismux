@@ -469,7 +469,10 @@ it("strips ELECTRON_RUN_AS_NODE and PRISMUX_DAEMON_TOKEN from codexAppServerEnvi
     ELECTRON_RUN_AS_NODE: "1",
     PRISMUX_DAEMON_TOKEN: "secret-loopback-token",
   });
-  assert.strictEqual(withExplicitOriginator.CODEX_INTERNAL_ORIGINATOR_OVERRIDE, "custom_originator");
+  assert.strictEqual(
+    withExplicitOriginator.CODEX_INTERNAL_ORIGINATOR_OVERRIDE,
+    "custom_originator",
+  );
   assert.strictEqual(withExplicitOriginator.ELECTRON_RUN_AS_NODE, undefined);
   assert.strictEqual(withExplicitOriginator.PRISMUX_DAEMON_TOKEN, undefined);
 });

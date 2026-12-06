@@ -46,7 +46,10 @@ import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { PrismuxStageFrame, useWorkspaceTopbarPortal } from "../workspace/WorkspaceTopbarPortalContext";
+import {
+  PrismuxStageFrame,
+  useWorkspaceTopbarPortal,
+} from "../workspace/WorkspaceTopbarPortalContext";
 import {
   filterScheduledTasks,
   isScheduledTasksEscapeTarget,
@@ -216,13 +219,10 @@ function ScheduledTasksPanelContent(target: ScheduledTasksPageProps) {
     linkedState.error === null &&
     !linkedState.scopedTasks.some((task) => task.id === target.taskId);
 
-  const selectedMachineValue =
-    scope.kind === "environment" ? scope.environmentId : "all";
+  const selectedMachineValue = scope.kind === "environment" ? scope.environmentId : "all";
 
   const createDisabledTooltip =
-    connectedEnvironments.length === 0
-      ? copy.noEnvironmentsTitle
-      : copy.noCreatePermissionTooltip;
+    connectedEnvironments.length === 0 ? copy.noEnvironmentsTitle : copy.noCreatePermissionTooltip;
 
   const openNewTaskEditor = (preset?: ScheduledTaskQuickPreset | null) => {
     if (!creationEnvironment) return;
@@ -537,7 +537,10 @@ function ScheduledTasksPanelContent(target: ScheduledTasksPageProps) {
                       {/* Full-width Quick Templates Grid */}
                       <div className="space-y-2.5">
                         <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-foreground">
-                          <LayoutTemplateIcon className="size-3.5 text-primary" aria-hidden="true" />
+                          <LayoutTemplateIcon
+                            className="size-3.5 text-primary"
+                            aria-hidden="true"
+                          />
                           <span>{copy.quickTemplatesHeading}</span>
                         </div>
                         <div className="grid grid-cols-1 gap-3 md:grid-cols-3">

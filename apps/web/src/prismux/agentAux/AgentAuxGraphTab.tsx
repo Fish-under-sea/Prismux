@@ -25,7 +25,13 @@ import {
 } from "react";
 
 import { observeResize } from "~/lib/observeResize";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "~/components/ui/select";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "~/components/ui/select";
 import { AgentBrandLogo, renderBundledBrandSvg } from "../agentBrand";
 import {
   formatAuxBoardMemberHandle,

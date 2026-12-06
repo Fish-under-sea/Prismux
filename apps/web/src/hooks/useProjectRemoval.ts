@@ -24,10 +24,7 @@ import { readLocalApi } from "../localApi";
 import { usePreviewMiniPlayerStore } from "../previewMiniPlayerStore";
 import { clearThreadPreviewState } from "../previewStateStore";
 import { useRightPanelStore } from "../rightPanelStore";
-import type {
-  SidebarProjectGroupMember,
-  SidebarProjectSnapshot,
-} from "../sidebarProjectGrouping";
+import type { SidebarProjectGroupMember, SidebarProjectSnapshot } from "../sidebarProjectGrouping";
 import {
   readProjects,
   readThreadShell,
@@ -186,8 +183,7 @@ export function useProjectRemoval() {
     // Snapshot route context before deletions and draft cleanup clear entity stores.
     const requestingRouteHref = router.state.location.href;
     const currentPathname = router.state.location.pathname;
-    const currentRouteParams =
-      router.state.matches[router.state.matches.length - 1]?.params ?? {};
+    const currentRouteParams = router.state.matches[router.state.matches.length - 1]?.params ?? {};
     const currentRouteTarget = resolveThreadRouteTarget(currentRouteParams);
     let wasOnRemovedProjectRoute = false;
     if (currentRouteTarget?.kind === "server") {
@@ -312,7 +308,9 @@ export function useProjectRemoval() {
             continue;
           }
           removedDraftIds.add(draftKey);
-          draftStore.clearDraftThread(draftKey as Parameters<typeof draftStore.clearDraftThread>[0]);
+          draftStore.clearDraftThread(
+            draftKey as Parameters<typeof draftStore.clearDraftThread>[0],
+          );
           clearDraftSendState(draftKey);
           disarmFreshSession(draftKey);
         }
@@ -358,10 +356,13 @@ export function useProjectRemoval() {
             ),
         );
         if (survivingProject) {
-          void handleNewThread(scopeProjectRef(survivingProject.environmentId, survivingProject.id), {
-            replace: true,
-            ephemeral: true,
-          });
+          void handleNewThread(
+            scopeProjectRef(survivingProject.environmentId, survivingProject.id),
+            {
+              replace: true,
+              ephemeral: true,
+            },
+          );
         } else {
           void router.navigate({ to: "/", replace: true });
         }
@@ -384,9 +385,7 @@ export function useProjectRemoval() {
       group,
       allMembers: group.memberProjects,
       hasOtherMembers: false,
-      ...(options?.onWholeGroupRemoved
-        ? { onWholeGroupRemoved: options.onWholeGroupRemoved }
-        : {}),
+      ...(options?.onWholeGroupRemoved ? { onWholeGroupRemoved: options.onWholeGroupRemoved } : {}),
     });
 
   return {

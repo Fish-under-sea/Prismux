@@ -1,14 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -19,7 +12,7 @@ import { gzipSync } from "node:zlib";
 import { PrismuxDaemon } from "../index.js";
 import {
   compareOfficialPluginSemver,
-  mergeOfficialPluginCatalogs
+  mergeOfficialPluginCatalogs,
 } from "../server/OfficialPluginDownloader.js";
 
 const tempDirs: string[] = [];
@@ -59,20 +52,15 @@ function findRepoRoot(startDir: string): string {
 function buildDeterministicTgz(files: Record<string, string | Buffer>): Buffer {
   const blocks: Buffer[] = [];
   for (const [entryPath, rawContent] of Object.entries(files).sort(([a], [b]) =>
-    a.localeCompare(b)
+    a.localeCompare(b),
   )) {
-    const content = Buffer.isBuffer(rawContent)
-      ? rawContent
-      : Buffer.from(rawContent, "utf8");
+    const content = Buffer.isBuffer(rawContent) ? rawContent : Buffer.from(rawContent, "utf8");
     const header = Buffer.alloc(512, 0);
     Buffer.from(entryPath, "utf8").copy(header, 0, 0, 100);
     Buffer.from("0000644\0", "ascii").copy(header, 100);
     Buffer.from("0000000\0", "ascii").copy(header, 108);
     Buffer.from("0000000\0", "ascii").copy(header, 116);
-    Buffer.from(`${content.length.toString(8).padStart(11, "0")}\0`, "ascii").copy(
-      header,
-      124
-    );
+    Buffer.from(`${content.length.toString(8).padStart(11, "0")}\0`, "ascii").copy(header, 124);
     Buffer.from("00000000000\0", "ascii").copy(header, 136);
     header.fill(0x20, 148, 156);
     header[156] = "0".charCodeAt(0);
@@ -95,7 +83,7 @@ function buildDeterministicTgz(files: Record<string, string | Buffer>): Buffer {
 }
 
 async function startLocalServer(
-  handler: (req: IncomingMessage, res: ServerResponse) => void
+  handler: (req: IncomingMessage, res: ServerResponse) => void,
 ): Promise<{ server: Server; baseUrl: string }> {
   const server = createServer(handler);
   await new Promise<void>((resolveListen) => {
@@ -107,12 +95,16 @@ async function startLocalServer(
       new Promise<void>((resolveClose) => {
         server.closeAllConnections();
         server.close(() => resolveClose());
-      })
+      }),
   );
   return { server, baseUrl: `http://127.0.0.1:${port}` };
 }
 
-function packRealPlugin(repoRoot: string, pluginId: string, outDir: string): {
+function packRealPlugin(
+  repoRoot: string,
+  pluginId: string,
+  outDir: string,
+): {
   bytes: Buffer;
   sha256: string;
   filename: string;
@@ -125,7 +117,7 @@ function packRealPlugin(repoRoot: string, pluginId: string, outDir: string): {
   const stdout = execFileSync(
     process.execPath,
     [packScript, "--plugin", pluginDir, "--out", outDir, "--json"],
-    { cwd: repoRoot, env, encoding: "utf8" }
+    { cwd: repoRoot, env, encoding: "utf8" },
   );
   const meta = JSON.parse(stdout) as {
     archivePath: string;
@@ -137,7 +129,7 @@ function packRealPlugin(repoRoot: string, pluginId: string, outDir: string): {
     bytes,
     sha256: meta.sha256,
     filename: `prismux-plugin-${pluginId}-${meta.version}.wb-plugin`,
-    version: meta.version
+    version: meta.version,
   };
 }
 
@@ -160,7 +152,7 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
   // The catalog ships digests of the RELEASED artifacts, while this test serves the freshly packed
   // working-tree archive, so the qq entry is re-pointed at the packed digest.
   const repoCatalog = JSON.parse(
-    readFileSync(join(repoRoot, "plugins-official", "catalog", "official.json"), "utf8")
+    readFileSync(join(repoRoot, "plugins-official", "catalog", "official.json"), "utf8"),
   ) as {
     plugins: Array<{
       id: string;
@@ -175,16 +167,12 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
   qqCatalogEntry.sha256 = qqPack.sha256;
   qqCatalogEntry.bytes = qqPack.bytes.byteLength;
   const isolatedCatalogPath = join(isolatedCatalogDir, "official.json");
-  writeFileSync(
-    isolatedCatalogPath,
-    `${JSON.stringify(repoCatalog, null, 2)}\n`,
-    "utf8"
-  );
+  writeFileSync(isolatedCatalogPath, `${JSON.stringify(repoCatalog, null, 2)}\n`, "utf8");
 
   // Build an npm wrapper tarball for qq matching scripts/build-npm-plugin-packages.ts
   const qqManifestRaw = readFileSync(
     join(repoRoot, "plugins-official", "plugin-qq", "plugin.manifest.json"),
-    "utf8"
+    "utf8",
   );
   const qqNpmWrapper = buildDeterministicTgz({
     "package/package.json": JSON.stringify({
@@ -193,10 +181,10 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
       type: "module",
       bin: { "prismux-plugin-qq": "bin/install.mjs" },
       engines: { prismux: ">=0.1.0-0 <2.0.0" },
-      scripts: { postinstall: "exit 1" }
+      scripts: { postinstall: "exit 1" },
     }),
     "package/plugin.manifest.json": qqManifestRaw,
-    [`package/${qqPack.filename}`]: qqPack.bytes
+    [`package/${qqPack.filename}`]: qqPack.bytes,
   });
   const qqNpmSha512 = `sha512-${createHash("sha512").update(qqNpmWrapper).digest("base64")}`;
 
@@ -245,11 +233,11 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
               engines: { prismux: ">=0.1.0-0 <2.0.0" },
               dist: {
                 tarball: `${mockNpm.baseUrl}/tarballs/prismux-plugin-qq.tgz`,
-                integrity: qqNpmSha512
-              }
-            }
-          }
-        })
+                integrity: qqNpmSha512,
+              },
+            },
+          },
+        }),
       );
       return;
     }
@@ -278,8 +266,8 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
         npmRegistryUrl: mockNpm.baseUrl,
         npmMirrorRegistryUrl: mockNpm.baseUrl,
         timeoutMs: 5_000,
-        allowInsecureLoopbackForTesting: true
-      }
+        allowInsecureLoopbackForTesting: true,
+      },
     });
 
   const daemon = createDaemon();
@@ -287,12 +275,12 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
   const ready = await daemon.start();
   const authHeaders = {
     Authorization: `Bearer ${authToken}`,
-    "content-type": "application/json"
+    "content-type": "application/json",
   };
 
   // 1. Catalog exposes 2 active plugins (qq, composer-mascots) + retired pet/ssh/fishdock-hook notices, 0 preinstalled
   const catRes = await fetch(`${ready.httpUrl}/v1/plugins/catalog`, {
-    headers: { Authorization: `Bearer ${authToken}` }
+    headers: { Authorization: `Bearer ${authToken}` },
   });
   assert.equal(catRes.status, 200);
   const catalogBody = (await catRes.json()) as {
@@ -304,15 +292,16 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
       noticeZh: string;
     }>;
   };
-  assert.deepEqual(
-    catalogBody.plugins.map((p) => p.id).sort(),
-    ["composer-mascots", "qq"]
+  assert.deepEqual(catalogBody.plugins.map((p) => p.id).sort(), ["composer-mascots", "qq"]);
+  assert.equal(
+    catalogBody.plugins.every((p) => p.installed === false),
+    true,
   );
-  assert.equal(catalogBody.plugins.every((p) => p.installed === false), true);
-  assert.deepEqual(
-    catalogBody.retiredPlugins.map((r) => r.id).sort(),
-    ["fishdock-hook", "pet", "ssh"]
-  );
+  assert.deepEqual(catalogBody.retiredPlugins.map((r) => r.id).sort(), [
+    "fishdock-hook",
+    "pet",
+    "ssh",
+  ]);
   for (const retired of catalogBody.retiredPlugins) {
     assert.equal(retired.status, "deprecated");
     assert.equal(retired.replacedByBuiltin, retired.id !== "fishdock-hook");
@@ -324,7 +313,7 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
     const retiredRes = await fetch(`${ready.httpUrl}/v1/plugins/install-official`, {
       method: "POST",
       headers: authHeaders,
-      body: JSON.stringify({ pluginId: retiredId, confirmedAudit: true })
+      body: JSON.stringify({ pluginId: retiredId, confirmedAudit: true }),
     });
     assert.equal(retiredRes.status, 410);
     const retiredErr = (await retiredRes.json()) as {
@@ -343,8 +332,8 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
       source: "official",
       pluginId: "qq",
       confirmedAudit: true,
-      networkPreference: "global"
-    })
+      networkPreference: "global",
+    }),
   });
   assert.equal(tamperedRes.status, 422);
   const tamperedBody = (await tamperedRes.json()) as {
@@ -362,8 +351,8 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
       source: "official",
       pluginId: "qq",
       confirmedAudit: true,
-      networkPreference: "global"
-    })
+      networkPreference: "global",
+    }),
   });
   assert.equal(qqInstallRes.status, 200);
   const qqInstalled = (await qqInstallRes.json()) as {
@@ -381,7 +370,7 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
 
   // Verify mounted plugin exposes isolated /v1/plugins/runtime/qq/status route
   const qqStatusActiveRes = await fetch(`${ready.httpUrl}/v1/plugins/runtime/qq/status`, {
-    headers: authHeaders
+    headers: authHeaders,
   });
   assert.equal(qqStatusActiveRes.status, 200);
   const qqStatusBody = (await qqStatusActiveRes.json()) as {
@@ -392,39 +381,39 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
   const disableQqRes = await fetch(`${ready.httpUrl}/v1/plugins/disable`, {
     method: "POST",
     headers: authHeaders,
-    body: JSON.stringify({ pluginId: "qq" })
+    body: JSON.stringify({ pluginId: "qq" }),
   });
   assert.equal(disableQqRes.status, 200);
   assert.equal(((await disableQqRes.json()) as { mounted: boolean }).mounted, false);
 
   // Disabled plugin runtime route must immediately return 404 (zero residue)
   const qqStatusDisabledRes = await fetch(`${ready.httpUrl}/v1/plugins/runtime/qq/status`, {
-    headers: authHeaders
+    headers: authHeaders,
   });
   assert.equal(qqStatusDisabledRes.status, 404);
 
   const enableQqRes = await fetch(`${ready.httpUrl}/v1/plugins/enable`, {
     method: "POST",
     headers: authHeaders,
-    body: JSON.stringify({ pluginId: "qq" })
+    body: JSON.stringify({ pluginId: "qq" }),
   });
   assert.equal(enableQqRes.status, 200);
   assert.equal(((await enableQqRes.json()) as { mounted: boolean }).mounted, true);
 
   const qqStatusReenabledRes = await fetch(`${ready.httpUrl}/v1/plugins/runtime/qq/status`, {
-    headers: authHeaders
+    headers: authHeaders,
   });
   assert.equal(qqStatusReenabledRes.status, 200);
 
   const uninstallQqRes = await fetch(`${ready.httpUrl}/v1/plugins/uninstall`, {
     method: "POST",
     headers: authHeaders,
-    body: JSON.stringify({ pluginId: "qq" })
+    body: JSON.stringify({ pluginId: "qq" }),
   });
   assert.equal(uninstallQqRes.status, 200);
   assert.equal(existsSync(join(dataDir, "plugins", "qq")), false);
   const qqStatusUninstalledRes = await fetch(`${ready.httpUrl}/v1/plugins/runtime/qq/status`, {
-    headers: authHeaders
+    headers: authHeaders,
   });
   assert.equal(qqStatusUninstalledRes.status, 404);
   assert.deepEqual(daemon.pluginHost.getActiveResourceCounts(), {
@@ -433,7 +422,7 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
     panels: 0,
     styles: 0,
     timers: 0,
-    effects: 0
+    effects: 0,
   });
 
   // 5. Official install of qq via npm wrapper fallback: GitHub 404 & Gitee 404 -> npm wrapper fallback -> unwraps nested .wb-plugin -> mounts cleanly
@@ -444,8 +433,8 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
     body: JSON.stringify({
       source: "official",
       pluginId: "qq",
-      confirmedAudit: true
-    })
+      confirmedAudit: true,
+    }),
   });
   assert.equal(qqNpmInstallRes.status, 200);
   const qqNpmInstalled = (await qqNpmInstallRes.json()) as {
@@ -463,7 +452,7 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
   const uninstallQqNpmRes = await fetch(`${ready.httpUrl}/v1/plugins/uninstall`, {
     method: "POST",
     headers: authHeaders,
-    body: JSON.stringify({ pluginId: "qq" })
+    body: JSON.stringify({ pluginId: "qq" }),
   });
   assert.equal(uninstallQqNpmRes.status, 200);
   assert.equal(existsSync(join(dataDir, "plugins", "qq")), false);
@@ -477,16 +466,16 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
         version,
         type: "module",
         main: "./index.mjs",
-        engines: { prismux: ">=0.1.0 <2.0.0" }
+        engines: { prismux: ">=0.1.0 <2.0.0" },
       }),
       "plugin.manifest.json": JSON.stringify({
         id: "local-demo",
         version,
         realms: ["daemon"],
         permissions: ["hooks:subscribe"],
-        modelVisible: true
+        modelVisible: true,
       }),
-      "index.mjs": `export const manifest = { id: "local-demo", version: "${version}", realms: ["daemon"], permissions: ["hooks:subscribe"], modelVisible: true };\nexport function apply(ctx) { ctx.registerRoute("GET", "/plugins/local-demo/ver", () => "${version}"); }\n`
+      "index.mjs": `export const manifest = { id: "local-demo", version: "${version}", realms: ["daemon"], permissions: ["hooks:subscribe"], modelVisible: true };\nexport function apply(ctx) { ctx.registerRoute("GET", "/plugins/local-demo/ver", () => "${version}"); }\n`,
     });
 
   const localV1 = makeLocalWb("1.0.0");
@@ -497,8 +486,8 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
       source: "local-archive",
       fileName: "local-demo-1.0.0.wb-plugin",
       archiveBase64: localV1.toString("base64"),
-      confirmedAudit: false
-    })
+      confirmedAudit: false,
+    }),
   });
   assert.equal(auditGateRes.status, 409);
   const auditGateBody = (await auditGateRes.json()) as {
@@ -513,8 +502,8 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
       source: "local-archive",
       fileName: "local-demo-1.0.0.wb-plugin",
       archiveBase64: localV1.toString("base64"),
-      confirmedAudit: true
-    })
+      confirmedAudit: true,
+    }),
   });
   assert.equal(localV1Res.status, 200);
   const localV1Data = (await localV1Res.json()) as {
@@ -533,8 +522,8 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
       source: "local-archive",
       fileName: "local-demo-1.1.0.wb-plugin",
       archiveBase64: localV2.toString("base64"),
-      confirmedAudit: true
-    })
+      confirmedAudit: true,
+    }),
   });
   assert.equal(localV2Res.status, 200);
   const localV2Data = (await localV2Res.json()) as {
@@ -548,7 +537,7 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
   const rollbackRes = await fetch(`${ready.httpUrl}/v1/plugins/rollback`, {
     method: "POST",
     headers: authHeaders,
-    body: JSON.stringify({ pluginId: "local-demo", targetVersion: "1.0.0" })
+    body: JSON.stringify({ pluginId: "local-demo", targetVersion: "1.0.0" }),
   });
   assert.equal(rollbackRes.status, 200);
   const rollbackData = (await rollbackRes.json()) as {
@@ -569,7 +558,7 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
 
   const installedAfterRestart = (await (
     await fetch(`${ready2.httpUrl}/v1/plugins/installed`, {
-      headers: { Authorization: `Bearer ${authToken}` }
+      headers: { Authorization: `Bearer ${authToken}` },
     })
   ).json()) as { plugins: Array<{ manifest: { id: string; version: string }; mounted: boolean }> };
   assert.equal(installedAfterRestart.plugins.length, 1);
@@ -581,7 +570,7 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
   const finalUninstallRes = await fetch(`${ready2.httpUrl}/v1/plugins/uninstall`, {
     method: "POST",
     headers: authHeaders,
-    body: JSON.stringify({ pluginId: "local-demo" })
+    body: JSON.stringify({ pluginId: "local-demo" }),
   });
   assert.equal(finalUninstallRes.status, 200);
   assert.equal(existsSync(join(dataDir, "plugins", "local-demo")), false);
@@ -592,7 +581,7 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
     panels: 0,
     styles: 0,
     timers: 0,
-    effects: 0
+    effects: 0,
   });
   assert.ok(requestedPaths.some((p) => p.startsWith("github:")));
   assert.ok(requestedPaths.some((p) => p.startsWith("gitee:")));
@@ -622,9 +611,9 @@ test("mergeOfficialPluginCatalogs prefers newer remote SemVer plugin versions ov
         sha256: "a".repeat(64),
         sizeBytes: 1000,
         status: "verified" as const,
-        downloadUrl: "https://example.invalid/old.wb-plugin"
-      }
-    ]
+        downloadUrl: "https://example.invalid/old.wb-plugin",
+      },
+    ],
   };
 
   const remote = {
@@ -637,9 +626,9 @@ test("mergeOfficialPluginCatalogs prefers newer remote SemVer plugin versions ov
         description: "new",
         archiveName: "prismux-plugin-qq-0.2.8-rc.1.wb-plugin",
         sha256: "b".repeat(64),
-        downloadUrl: "https://example.invalid/new.wb-plugin"
-      }
-    ]
+        downloadUrl: "https://example.invalid/new.wb-plugin",
+      },
+    ],
   };
 
   const merged = mergeOfficialPluginCatalogs(local, remote);
@@ -658,7 +647,7 @@ test("hot-upgrading a multi-file ESM plugin invalidates transitive relative subm
   const authToken = "esm-hot-upgrade-secret";
   const authHeaders = {
     Authorization: `Bearer ${authToken}`,
-    "Content-Type": "application/json"
+    "Content-Type": "application/json",
   };
 
   const makeMultiFilePluginWb = (version: string, includeProvisionWsl: boolean): Buffer => {
@@ -696,17 +685,17 @@ export function apply(ctx) {
         version,
         type: "module",
         main: "./dist/index.js",
-        engines: { prismux: ">=0.2.0-0 <1.0.0" }
+        engines: { prismux: ">=0.2.0-0 <1.0.0" },
       }),
       "plugin.manifest.json": JSON.stringify({
         id: "multi-esm-demo",
         version,
         realms: ["daemon"],
         permissions: ["network:outbound"],
-        modelVisible: false
+        modelVisible: false,
       }),
       "dist/index.js": indexCode,
-      "dist/runtime/controller.js": controllerCode
+      "dist/runtime/controller.js": controllerCode,
     });
   };
 
@@ -719,7 +708,7 @@ export function apply(ctx) {
     authToken,
     host: "127.0.0.1",
     port: 0,
-    hostVersion: "0.2.8-rc.1"
+    hostVersion: "0.2.8-rc.1",
   });
   cleanups.push(() => daemon.stop());
   const ready = await daemon.start();
@@ -732,15 +721,15 @@ export function apply(ctx) {
       source: "local-archive",
       fileName: "multi-esm-demo-1.0.0.wb-plugin",
       archiveBase64: v1Wb.toString("base64"),
-      confirmedAudit: true
-    })
+      confirmedAudit: true,
+    }),
   });
   assert.equal(installV1.status, 200);
 
   const callV1 = await fetch(`${ready.httpUrl}/v1/plugins/runtime/multi-esm-demo/provision`, {
     method: "POST",
     headers: authHeaders,
-    body: JSON.stringify({ distro: "Ubuntu-24.04" })
+    body: JSON.stringify({ distro: "Ubuntu-24.04" }),
   });
   assert.equal(callV1.status, 500);
 
@@ -752,8 +741,8 @@ export function apply(ctx) {
       source: "local-archive",
       fileName: "multi-esm-demo-1.1.0.wb-plugin",
       archiveBase64: v2Wb.toString("base64"),
-      confirmedAudit: true
-    })
+      confirmedAudit: true,
+    }),
   });
   assert.equal(installV2.status, 200);
 
@@ -761,7 +750,7 @@ export function apply(ctx) {
   const callV2 = await fetch(`${ready.httpUrl}/v1/plugins/runtime/multi-esm-demo/provision`, {
     method: "POST",
     headers: authHeaders,
-    body: JSON.stringify({ distro: "Ubuntu-24.04" })
+    body: JSON.stringify({ distro: "Ubuntu-24.04" }),
   });
   assert.equal(callV2.status, 200);
   const v2Body = (await callV2.json()) as { ok: boolean; version: string; distro: string };

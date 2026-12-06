@@ -1,4 +1,8 @@
-import { groupIssues, holdIssuePages, type EnvironmentIssueEntry } from "@prismux/client-runtime/issue-list";
+import {
+  groupIssues,
+  holdIssuePages,
+  type EnvironmentIssueEntry,
+} from "@prismux/client-runtime/issue-list";
 import { isScratchProject } from "@prismux/client-runtime/state/projects";
 import type {
   EnvironmentId,
@@ -201,19 +205,16 @@ export const TasksPage = memo(function TasksPage() {
     readSelectedTaskProjectKeys(),
   );
 
-  const openInlineDetail = useCallback(
-    (next: TasksInlineDetailTarget, pushCurrent = false) => {
-      setSelectedDetail((current) => {
-        if (pushCurrent && current && current.rowKey !== next.rowKey) {
-          setDetailHistory((stack) => [...stack.slice(-15), current]);
-        } else if (!pushCurrent) {
-          setDetailHistory([]);
-        }
-        return next;
-      });
-    },
-    [],
-  );
+  const openInlineDetail = useCallback((next: TasksInlineDetailTarget, pushCurrent = false) => {
+    setSelectedDetail((current) => {
+      if (pushCurrent && current && current.rowKey !== next.rowKey) {
+        setDetailHistory((stack) => [...stack.slice(-15), current]);
+      } else if (!pushCurrent) {
+        setDetailHistory([]);
+      }
+      return next;
+    });
+  }, []);
 
   const closeInlineDetail = useCallback(() => {
     setSelectedDetail(null);
@@ -244,7 +245,9 @@ export const TasksPage = memo(function TasksPage() {
         (target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
           target.isContentEditable ||
-          target.closest("[data-slot='dialog-popup'], [data-slot='menu-popup'], [data-slot='popover-popup']"))
+          target.closest(
+            "[data-slot='dialog-popup'], [data-slot='menu-popup'], [data-slot='popover-popup']",
+          ))
       ) {
         return;
       }
@@ -285,16 +288,11 @@ export const TasksPage = memo(function TasksPage() {
     [availableProjectKeys, persistedProjectKeys],
   );
 
-  const selectedProjectKeySet = useMemo(
-    () => new Set(selectedProjectKeys),
-    [selectedProjectKeys],
-  );
+  const selectedProjectKeySet = useMemo(() => new Set(selectedProjectKeys), [selectedProjectKeys]);
 
   const selectedProjects = useMemo(
     () =>
-      activeProjects.filter((project) =>
-        selectedProjectKeySet.has(pullRequestProjectKey(project)),
-      ),
+      activeProjects.filter((project) => selectedProjectKeySet.has(pullRequestProjectKey(project))),
     [activeProjects, selectedProjectKeySet],
   );
 
@@ -327,10 +325,7 @@ export const TasksPage = memo(function TasksPage() {
 
   // Real Prismux Issue list query targets (only when tab is Issues and >=1 project selected).
   const issueCapableEnvs = useMemo(
-    () =>
-      environments.filter(
-        (env) => env.serverConfig?.environment.capabilities.issues === true,
-      ),
+    () => environments.filter((env) => env.serverConfig?.environment.capabilities.issues === true),
     [environments],
   );
 
@@ -349,11 +344,7 @@ export const TasksPage = memo(function TasksPage() {
       return [];
     }
     const issueState: IssueListState =
-      parsedQuery.state === "closed"
-        ? "closed"
-        : parsedQuery.state === "all"
-          ? "all"
-          : "open";
+      parsedQuery.state === "closed" ? "closed" : parsedQuery.state === "all" ? "all" : "open";
     const issueInvolvement: IssueInvolvement =
       parsedQuery.involvement === "assigned" ||
       parsedQuery.involvement === "authored" ||
@@ -412,7 +403,14 @@ export const TasksPage = memo(function TasksPage() {
           pullRequestProjectKey({ environmentId: row.environmentId, id: row.projectId }),
         ),
       );
-  }, [activeProjects, debouncedText, heldIssues, selectedProjectKeySet, selectedProjects.length, sortOrder]);
+  }, [
+    activeProjects,
+    debouncedText,
+    heldIssues,
+    selectedProjectKeySet,
+    selectedProjects.length,
+    sortOrder,
+  ]);
 
   // Real Prismux Pull Request host query targets (only when tab is PRs and >=1 project selected).
   const prCapableEnvs = useMemo(
@@ -585,8 +583,7 @@ export const TasksPage = memo(function TasksPage() {
     });
   };
 
-  const tableGridClass =
-    "grid-cols-[84px_minmax(220px,1fr)_128px_92px_104px_80px]";
+  const tableGridClass = "grid-cols-[84px_minmax(220px,1fr)_128px_92px_104px_80px]";
 
   const applyFilterPatch = (
     patch: Partial<{
@@ -723,12 +720,7 @@ export const TasksPage = memo(function TasksPage() {
                   <span className="truncate">{projectPickerLabel}</span>
                   <ChevronDownIcon className="ml-0.5 size-3.5 shrink-0 text-muted-foreground" />
                 </PopoverTrigger>
-                <PopoverPopup
-                  side="bottom"
-                  align="end"
-                  sideOffset={6}
-                  className="w-72 p-1.5"
-                >
+                <PopoverPopup side="bottom" align="end" sideOffset={6} className="w-72 p-1.5">
                   <div className="flex items-center justify-between border-b border-border/50 px-2 py-1.5">
                     <span className="text-[11px] font-semibold text-muted-foreground">
                       {copy.sourceSelectedProjects}
@@ -864,763 +856,791 @@ export const TasksPage = memo(function TasksPage() {
 
           {/* Main Content Area (4px grid padding) */}
           <div className="flex min-h-0 flex-1 gap-3 overflow-hidden p-4">
-          {/* Main Content: Projects Grid OR Joined Filter Chrome + Table Shell */}
-          {!(selectedDetail !== null && detailMaximized) ? (
-          tabMode === "projects" ? (
-            <div
-              data-pmx-work-panel-card="1"
-              className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/75 bg-card shadow-xs"
-            >
-              {activeProjects.length === 0 ? (
-                <div className="flex flex-1 flex-col items-center justify-center px-6 py-12 text-center">
-                  <span className="mb-3 grid size-11 place-items-center rounded-full bg-primary/14 text-primary">
-                    <FolderGit2Icon className="size-5" aria-hidden="true" />
-                  </span>
-                  <p className="text-sm font-semibold text-foreground">
-                    {copy.noProjectsConfiguredTitle}
-                  </p>
-                  <p className="mt-1.5 max-w-md text-[11.5px] font-normal leading-[1.5] text-muted-foreground">
-                    {copy.noProjectsConfiguredDescription}
-                  </p>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    data-pmx-work-panel-control="1"
-                    onClick={() => openCommandPalette({ open: "add-project" })}
-                    className="mt-4 gap-1.5"
-                  >
-                    <FolderPlusIcon className="size-3.5" />
-                    {copy.addProjectAction}
-                  </Button>
+            {/* Main Content: Projects Grid OR Joined Filter Chrome + Table Shell */}
+            {!(selectedDetail !== null && detailMaximized) ? (
+              tabMode === "projects" ? (
+                <div
+                  data-pmx-work-panel-card="1"
+                  className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/75 bg-card shadow-xs"
+                >
+                  {activeProjects.length === 0 ? (
+                    <div className="flex flex-1 flex-col items-center justify-center px-6 py-12 text-center">
+                      <span className="mb-3 grid size-11 place-items-center rounded-full bg-primary/14 text-primary">
+                        <FolderGit2Icon className="size-5" aria-hidden="true" />
+                      </span>
+                      <p className="text-sm font-semibold text-foreground">
+                        {copy.noProjectsConfiguredTitle}
+                      </p>
+                      <p className="mt-1.5 max-w-md text-[11.5px] font-normal leading-[1.5] text-muted-foreground">
+                        {copy.noProjectsConfiguredDescription}
+                      </p>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        data-pmx-work-panel-control="1"
+                        onClick={() => openCommandPalette({ open: "add-project" })}
+                        className="mt-4 gap-1.5"
+                      >
+                        <FolderPlusIcon className="size-3.5" />
+                        {copy.addProjectAction}
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 gap-3 overflow-y-auto p-4 md:grid-cols-2 xl:grid-cols-3">
+                      {activeProjects.map((project) => {
+                        const key = pullRequestProjectKey(project);
+                        const count = threadCountByProjectKey.get(key) ?? 0;
+                        const envName = environmentLabels.get(project.environmentId);
+                        return (
+                          <div
+                            key={key}
+                            data-pmx-work-panel-control="1"
+                            className="flex flex-col justify-between gap-3 rounded-xl border border-border/75 bg-card p-4 shadow-xs transition-colors hover:border-primary/45"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="flex min-w-0 items-center gap-2 text-[13.5px] font-semibold tracking-tight text-foreground">
+                                  <FolderGit2Icon className="size-4 shrink-0 text-primary/85" />
+                                  <span className="truncate">{project.title}</span>
+                                </span>
+                                {envName ? (
+                                  <span className="shrink-0 rounded-full border border-border/60 bg-muted/80 px-2 py-0.5 text-[10.5px] font-medium text-muted-foreground">
+                                    {envName}
+                                  </span>
+                                ) : null}
+                              </div>
+                              <p className="mt-1 truncate font-mono text-[11px] font-normal text-muted-foreground">
+                                {project.repositoryIdentity?.canonicalKey ?? project.workspaceRoot}
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/45 pt-2.5 text-[11.5px]">
+                              <span className="text-muted-foreground tabular-nums">
+                                {copy.projectsLinkedThreads(count)}
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="xs"
+                                  onClick={() => {
+                                    updateProjectSelection([key]);
+                                    setTabMode("issues");
+                                  }}
+                                >
+                                  {copy.projectsOpenIssues}
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="xs"
+                                  onClick={() => {
+                                    updateProjectSelection([key]);
+                                    setTabMode("prs");
+                                  }}
+                                >
+                                  {copy.projectsOpenPrs}
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="xs"
+                                  onClick={() => requestOpenCreateWorkspace()}
+                                >
+                                  <PlusIcon className="size-3" />
+                                  {copy.projectsCreateWorkspace}
+                                </Button>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               ) : (
-                <div className="grid grid-cols-1 gap-3 overflow-y-auto p-4 md:grid-cols-2 xl:grid-cols-3">
-                  {activeProjects.map((project) => {
-                    const key = pullRequestProjectKey(project);
-                    const count = threadCountByProjectKey.get(key) ?? 0;
-                    const envName = environmentLabels.get(project.environmentId);
-                    return (
-                      <div
-                        key={key}
-                        data-pmx-work-panel-control="1"
-                        className="flex flex-col justify-between gap-3 rounded-xl border border-border/75 bg-card p-4 shadow-xs transition-colors hover:border-primary/45"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="flex min-w-0 items-center gap-2 text-[13.5px] font-semibold tracking-tight text-foreground">
-                              <FolderGit2Icon className="size-4 shrink-0 text-primary/85" />
-                              <span className="truncate">{project.title}</span>
-                            </span>
-                            {envName ? (
-                              <span className="shrink-0 rounded-full border border-border/60 bg-muted/80 px-2 py-0.5 text-[10.5px] font-medium text-muted-foreground">
-                                {envName}
-                              </span>
-                            ) : null}
-                          </div>
-                          <p className="mt-1 truncate font-mono text-[11px] font-normal text-muted-foreground">
-                            {project.repositoryIdentity?.canonicalKey ?? project.workspaceRoot}
-                          </p>
+                <div
+                  className={cn(
+                    "flex min-h-0 flex-col overflow-hidden transition-[width,flex-basis] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
+                    selectedDetail !== null
+                      ? "hidden min-w-[340px] flex-[0.9] lg:flex"
+                      : "min-w-0 flex-1",
+                  )}
+                >
+                  {/* Filter Chrome (joined smoothly to table shell below, unified workPanels surface) */}
+                  <div
+                    data-testid="tasks-filter-chrome"
+                    data-pmx-work-panel-card="1"
+                    className="flex flex-none flex-col gap-2.5 rounded-t-xl border border-border/75 bg-card px-3.5 py-3"
+                  >
+                    {/* Preset Chips Row */}
+                    {tabMode === "prs" ? (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="flex flex-wrap gap-1.5">
+                          {(
+                            [
+                              { id: "open", label: copy.chipOpen },
+                              { id: "merged", label: copy.chipMerged },
+                              { id: "closed", label: copy.chipClosed },
+                            ] as const
+                          ).map((chip) => (
+                            <PresetChip
+                              key={chip.id}
+                              label={chip.label}
+                              active={parsedQuery.state === chip.id}
+                              onClick={() => applyFilterPatch({ state: chip.id })}
+                            />
+                          ))}
                         </div>
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/45 pt-2.5 text-[11.5px]">
-                          <span className="text-muted-foreground tabular-nums">
-                            {copy.projectsLinkedThreads(count)}
-                          </span>
-                          <div className="flex items-center gap-1.5">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="xs"
-                              onClick={() => {
-                                updateProjectSelection([key]);
-                                setTabMode("issues");
-                              }}
-                            >
-                              {copy.projectsOpenIssues}
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="xs"
-                              onClick={() => {
-                                updateProjectSelection([key]);
-                                setTabMode("prs");
-                              }}
-                            >
-                              {copy.projectsOpenPrs}
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="xs"
-                              onClick={() => requestOpenCreateWorkspace()}
-                            >
-                              <PlusIcon className="size-3" />
-                              {copy.projectsCreateWorkspace}
-                            </Button>
-                          </div>
+                        <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-border/60" />
+                        <div className="flex flex-wrap gap-1.5">
+                          {(
+                            [
+                              { id: "assigned", label: copy.chipAssignedToMe },
+                              { id: "review-requested", label: copy.chipReviewRequested },
+                              { id: "authored", label: copy.chipAuthoredByMe },
+                            ] as const
+                          ).map((chip) => (
+                            <PresetChip
+                              key={chip.id}
+                              label={chip.label}
+                              active={parsedQuery.involvement === chip.id}
+                              onClick={() =>
+                                applyFilterPatch({
+                                  involvement:
+                                    parsedQuery.involvement === chip.id ? "all" : chip.id,
+                                })
+                              }
+                            />
+                          ))}
                         </div>
                       </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          ) : (
-            <div
-              className={cn(
-                "flex min-h-0 flex-col overflow-hidden transition-[width,flex-basis] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
-                selectedDetail !== null
-                  ? "hidden min-w-[340px] flex-[0.9] lg:flex"
-                  : "min-w-0 flex-1",
-              )}
-            >
-              {/* Filter Chrome (joined smoothly to table shell below, unified workPanels surface) */}
-              <div
-                data-testid="tasks-filter-chrome"
-                data-pmx-work-panel-card="1"
-                className="flex flex-none flex-col gap-2.5 rounded-t-xl border border-border/75 bg-card px-3.5 py-3"
-              >
-                {/* Preset Chips Row */}
-                {tabMode === "prs" ? (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <div className="flex flex-wrap gap-1.5">
-                      {(
-                        [
-                          { id: "open", label: copy.chipOpen },
-                          { id: "merged", label: copy.chipMerged },
-                          { id: "closed", label: copy.chipClosed },
-                        ] as const
-                      ).map((chip) => (
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <PresetChip
-                          key={chip.id}
-                          label={chip.label}
-                          active={parsedQuery.state === chip.id}
-                          onClick={() => applyFilterPatch({ state: chip.id })}
+                          label={copy.chipOpen}
+                          active={parsedQuery.state === "open" && parsedQuery.involvement === "all"}
+                          onClick={() => applyFilterPatch({ state: "open", involvement: "all" })}
                         />
-                      ))}
-                    </div>
-                    <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-border/60" />
-                    <div className="flex flex-wrap gap-1.5">
-                      {(
-                        [
-                          { id: "assigned", label: copy.chipAssignedToMe },
-                          { id: "review-requested", label: copy.chipReviewRequested },
-                          { id: "authored", label: copy.chipAuthoredByMe },
-                        ] as const
-                      ).map((chip) => (
                         <PresetChip
-                          key={chip.id}
-                          label={chip.label}
-                          active={parsedQuery.involvement === chip.id}
+                          label={copy.chipAssignedToMe}
+                          active={parsedQuery.involvement === "assigned"}
                           onClick={() =>
                             applyFilterPatch({
+                              state: parsedQuery.state === "all" ? "open" : parsedQuery.state,
                               involvement:
-                                parsedQuery.involvement === chip.id ? "all" : chip.id,
+                                parsedQuery.involvement === "assigned" ? "all" : "assigned",
                             })
                           }
                         />
-                      ))}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <PresetChip
-                      label={copy.chipOpen}
-                      active={
-                        parsedQuery.state === "open" && parsedQuery.involvement === "all"
-                      }
-                      onClick={() =>
-                        applyFilterPatch({ state: "open", involvement: "all" })
-                      }
-                    />
-                    <PresetChip
-                      label={copy.chipAssignedToMe}
-                      active={parsedQuery.involvement === "assigned"}
-                      onClick={() =>
-                        applyFilterPatch({
-                          state: parsedQuery.state === "all" ? "open" : parsedQuery.state,
-                          involvement:
-                            parsedQuery.involvement === "assigned" ? "all" : "assigned",
-                        })
-                      }
-                    />
-                  </div>
-                )}
-
-                {/* Filter Dropdown + Live Query Input + Create (+) + Refresh (↻) */}
-                <div className="flex min-w-0 flex-wrap items-center gap-2">
-                  <Popover open={filterPopoverOpen} onOpenChange={setFilterPopoverOpen}>
-                    <PopoverTrigger
-                      render={
-                        <button
-                          type="button"
-                          data-testid="tasks-filters-dropdown"
-                          data-pmx-work-panel-control="1"
-                          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-border/75 bg-card px-2.5 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-                        />
-                      }
-                    >
-                      <SlidersHorizontalIcon className="size-3.5 text-muted-foreground" />
-                      <span>{copy.filterDropdownLabel}</span>
-                      <ChevronDownIcon className="size-3 text-muted-foreground" />
-                    </PopoverTrigger>
-                    <PopoverPopup side="bottom" align="start" sideOffset={6} className="w-60 p-2">
-                      <div className="space-y-2.5 text-xs">
-                        <div>
-                          <div className="px-1.5 pb-1 text-[11px] font-semibold text-muted-foreground">
-                            {copy.filterSectionState}
-                          </div>
-                          <div className="flex flex-wrap gap-1">
-                            {(
-                              [
-                                { id: "open", label: copy.chipOpen },
-                                ...(tabMode === "prs"
-                                  ? ([{ id: "merged", label: copy.chipMerged }] as const)
-                                  : []),
-                                { id: "closed", label: copy.chipClosed },
-                                { id: "all", label: copy.chipAll },
-                              ] as const
-                            ).map((opt) => (
-                              <button
-                                key={opt.id}
-                                type="button"
-                                onClick={() => applyFilterPatch({ state: opt.id })}
-                                className={cn(
-                                  "cursor-pointer rounded px-2 py-1 text-[11px] font-medium transition-colors",
-                                  parsedQuery.state === opt.id
-                                    ? "bg-primary text-primary-foreground shadow-xs"
-                                    : "bg-muted/70 text-foreground hover:bg-accent",
-                                )}
-                              >
-                                {opt.label}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="px-1.5 pb-1 text-[11px] font-semibold text-muted-foreground">
-                            {copy.filterSectionInvolvement}
-                          </div>
-                          <div className="flex flex-wrap gap-1">
-                            {(
-                              [
-                                { id: "all", label: copy.chipAll },
-                                { id: "assigned", label: copy.chipAssignedToMe },
-                                { id: "authored", label: copy.chipAuthoredByMe },
-                                ...(tabMode === "prs"
-                                  ? ([
-                                      {
-                                        id: "review-requested",
-                                        label: copy.chipReviewRequested,
-                                      },
-                                    ] as const)
-                                  : ([{ id: "mentioned", label: copy.chipMentioned }] as const)),
-                              ] as const
-                            ).map((opt) => (
-                              <button
-                                key={opt.id}
-                                type="button"
-                                onClick={() => applyFilterPatch({ involvement: opt.id })}
-                                className={cn(
-                                  "cursor-pointer rounded px-2 py-1 text-[11px] font-medium transition-colors",
-                                  parsedQuery.involvement === opt.id
-                                    ? "bg-primary text-primary-foreground shadow-xs"
-                                    : "bg-muted/70 text-foreground hover:bg-accent",
-                                )}
-                              >
-                                {opt.label}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                        <div>
-                          <div className="px-1.5 pb-1 text-[11px] font-semibold text-muted-foreground">
-                            {copy.filterSectionSort}
-                          </div>
-                          <div className="flex gap-1">
-                            {(
-                              [
-                                { id: "updated", label: copy.sortRecentlyUpdated },
-                                { id: "created", label: copy.sortNewest },
-                              ] as const
-                            ).map((opt) => (
-                              <button
-                                key={opt.id}
-                                type="button"
-                                onClick={() => setSortOrder(opt.id)}
-                                className={cn(
-                                  "cursor-pointer rounded px-2 py-1 text-[11px] font-medium transition-colors",
-                                  sortOrder === opt.id
-                                    ? "bg-primary text-primary-foreground shadow-xs"
-                                    : "bg-muted/70 text-foreground hover:bg-accent",
-                                )}
-                              >
-                                {opt.label}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
                       </div>
-                    </PopoverPopup>
-                  </Popover>
-
-                  <div className="relative min-w-0 flex-1 basis-56">
-                    <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                    <Input
-                      ref={searchInputRef}
-                      data-testid="tasks-query-input"
-                      data-pmx-work-panel-control="1"
-                      value={activeRawQuery}
-                      onChange={(event) => setActiveRawQuery(event.target.value)}
-                      placeholder={
-                        tabMode === "prs"
-                          ? copy.searchPrsPlaceholder
-                          : copy.searchIssuesPlaceholder
-                      }
-                      className="h-8 rounded-md border-border/75 bg-card pr-8 pl-8 font-mono text-xs text-foreground shadow-xs"
-                    />
-                    {activeRawQuery.length > 0 ? (
-                      <button
-                        type="button"
-                        aria-label={copy.clearSearchLabel}
-                        onClick={handleResetQuery}
-                        className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer text-muted-foreground transition-colors hover:text-foreground"
-                      >
-                        <XIcon className="size-3.5" />
-                      </button>
-                    ) : null}
-                  </div>
-
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="icon"
-                            data-testid="tasks-create-button"
-                            data-pmx-work-panel-control="1"
-                            onClick={() => requestOpenCreateWorkspace()}
-                            aria-label={copy.createTaskTooltip}
-                            className="size-8 border-border/75 bg-card text-foreground shadow-xs hover:bg-accent"
-                          />
-                        }
-                      >
-                        <PlusIcon className="size-4" />
-                      </TooltipTrigger>
-                      <TooltipPopup side="bottom" sideOffset={6}>
-                        {copy.createTaskTooltip}
-                      </TooltipPopup>
-                    </Tooltip>
-
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="icon"
-                            data-testid="tasks-refresh-button"
-                            data-pmx-work-panel-control="1"
-                            onClick={handleRefresh}
-                            disabled={isBusy}
-                            aria-busy={isBusy}
-                            aria-label={
-                              isBusy ? copy.refreshingTasksTooltip : copy.refreshTasksTooltip
-                            }
-                            className="size-8 border-border/75 bg-card text-foreground shadow-xs hover:bg-accent"
-                          />
-                        }
-                      >
-                        {isBusy ? (
-                          <LoaderCircleIcon className="size-4 animate-spin" />
-                        ) : (
-                          <RefreshCwIcon className="size-4" />
-                        )}
-                      </TooltipTrigger>
-                      <TooltipPopup side="bottom" sideOffset={6}>
-                        {isBusy ? copy.refreshingTasksTooltip : copy.refreshTasksTooltip}
-                      </TooltipPopup>
-                    </Tooltip>
-                  </div>
-                </div>
-              </div>
-
-              {/* Joined Table Shell (rounded-t-none border-t-0, zero doubled seam) */}
-              <div
-                data-pmx-work-panel-card="1"
-                className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-b-xl border border-t-0 border-border/75 bg-card shadow-xs"
-              >
-                <div className="min-h-0 flex-1 overflow-auto">
-                  {/* Sticky Table Header */}
-                  <div
-                    data-testid="tasks-table-header"
-                    data-pmx-work-panel-control="1"
-                    className={cn(
-                      "sticky top-0 z-10 grid h-8 min-w-[660px] items-center gap-3 border-b border-border/70 bg-muted/85 px-3.5 text-[11px] font-semibold tracking-wider text-muted-foreground",
-                      tableGridClass,
                     )}
-                  >
-                    <span>{copy.columnId}</span>
-                    <span>{copy.columnTitleContext}</span>
-                    <span>
-                      {tabMode === "prs" ? copy.columnReviewers : copy.columnAssignees}
-                    </span>
-                    <span>{copy.columnStatus}</span>
-                    <span>{copy.columnUpdated}</span>
-                    <span />
-                  </div>
 
-                  {/* Loading skeletons */}
-                  {isBusy && (tabMode === "issues" ? issueRows.length : prRows.length) === 0 ? (
-                    <div className="divide-y divide-border/40">
-                      {Array.from({ length: 6 }).map((_, index) => (
-                        <div
-                          key={index}
-                          className={cn("grid min-h-12 min-w-[660px] items-center gap-3 px-3 py-2.5", tableGridClass)}
+                    {/* Filter Dropdown + Live Query Input + Create (+) + Refresh (↻) */}
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      <Popover open={filterPopoverOpen} onOpenChange={setFilterPopoverOpen}>
+                        <PopoverTrigger
+                          render={
+                            <button
+                              type="button"
+                              data-testid="tasks-filters-dropdown"
+                              data-pmx-work-panel-control="1"
+                              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-border/75 bg-card px-2.5 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                            />
+                          }
                         >
-                          <div className="h-5 w-14 animate-pulse rounded bg-muted/70" />
-                          <div className="space-y-1.5">
-                            <div className="h-3.5 w-3/5 animate-pulse rounded bg-muted/70" />
-                            <div className="h-3 w-2/5 animate-pulse rounded bg-muted/55" />
-                          </div>
-                          <div className="h-4 w-20 animate-pulse rounded bg-muted/55" />
-                          <div className="h-5 w-14 animate-pulse rounded-full bg-muted/65" />
-                          <div className="h-3 w-16 animate-pulse rounded bg-muted/55" />
-                          <div className="h-6 w-12 animate-pulse rounded bg-muted/65" />
-                        </div>
-                      ))}
-                    </div>
-                  ) : null}
-
-                  {/* Empty State */}
-                  {!isBusy &&
-                  (tabMode === "issues" ? issueRows.length : prRows.length) === 0 ? (
-                    <div
-                      data-testid="tasks-empty-state"
-                      className="flex min-h-[260px] flex-col items-center justify-center px-6 py-12 text-center"
-                    >
-                      <span className="mb-3 grid size-11 place-items-center rounded-full bg-primary/14 text-primary">
-                        {tabMode === "prs" ? (
-                          <PullRequestGlyph.pullRequest className="size-5" aria-hidden="true" />
-                        ) : (
-                          <GitHubMark className="size-5" />
-                        )}
-                      </span>
-                      <p className="text-sm font-semibold text-foreground">
-                        {emptyState.title}
-                      </p>
-                      <p className="mt-1.5 max-w-md text-[11.5px] font-normal leading-[1.5] text-muted-foreground">
-                        {emptyState.description}
-                      </p>
-                      {emptyState.kind === "no-sources" ? (
-                        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                          {activeProjects.length > 0 ? (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              data-pmx-work-panel-control="1"
-                              onClick={() => updateProjectSelection(availableProjectKeys)}
-                            >
-                              {copy.selectAllProjects}
-                            </Button>
-                          ) : (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              data-pmx-work-panel-control="1"
-                              onClick={() => openCommandPalette({ open: "add-project" })}
-                              className="gap-1.5"
-                            >
-                              <FolderPlusIcon className="size-3.5" />
-                              {copy.addProjectAction}
-                            </Button>
-                          )}
-                        </div>
-                      ) : null}
-                    </div>
-                  ) : null}
-
-                  {/* Real GitHub Issues Rows */}
-                  {tabMode === "issues" && issueRows.length > 0 ? (
-                    <div className="divide-y divide-border/40">
-                      {issueRows.map((entry) => {
-                        const rowKey = `issue:${entry.environmentId}:${entry.projectId}:${entry.scope}:${entry.key}`;
-                        const isOpen = entry.state.category === "open";
-                        const isSelected = selectedDetail?.rowKey === rowKey;
-                        return (
-                          <div
-                            key={rowKey}
-                            data-selected={isSelected ? "true" : "false"}
-                            onClick={() => handleOpenIssueRow(entry)}
-                            role="button"
-                            tabIndex={0}
-                            onKeyDown={(event) => {
-                              if (event.key === "Enter" || event.key === " ") {
-                                event.preventDefault();
-                                handleOpenIssueRow(entry);
-                              }
-                            }}
-                            className={cn(
-                              "grid min-h-12 min-w-[660px] cursor-pointer items-center gap-3 px-3 py-2 text-xs transition-colors focus-visible:bg-accent/65 focus-visible:outline-none",
-                              isSelected
-                                ? "bg-primary/10 ring-1 ring-inset ring-primary/30"
-                                : "hover:bg-accent/55",
-                              tableGridClass,
-                            )}
-                          >
-                            <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium text-muted-foreground">
-                              <IssueStateGlyph state={entry.state} />
-                              <span className="truncate">{entry.displayKey}</span>
-                            </span>
-                            <div className="min-w-0">
-                              <div className="truncate text-[13px] font-semibold leading-snug text-foreground">
-                                {entry.title}
+                          <SlidersHorizontalIcon className="size-3.5 text-muted-foreground" />
+                          <span>{copy.filterDropdownLabel}</span>
+                          <ChevronDownIcon className="size-3 text-muted-foreground" />
+                        </PopoverTrigger>
+                        <PopoverPopup
+                          side="bottom"
+                          align="start"
+                          sideOffset={6}
+                          className="w-60 p-2"
+                        >
+                          <div className="space-y-2.5 text-xs">
+                            <div>
+                              <div className="px-1.5 pb-1 text-[11px] font-semibold text-muted-foreground">
+                                {copy.filterSectionState}
                               </div>
-                              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] font-normal text-muted-foreground">
-                                <span className="truncate font-mono">{entry.scope}</span>
-                                {entry.labels.slice(0, 3).map((label) => (
-                                  <PullRequestLabelChip key={label.name} label={label} />
+                              <div className="flex flex-wrap gap-1">
+                                {(
+                                  [
+                                    { id: "open", label: copy.chipOpen },
+                                    ...(tabMode === "prs"
+                                      ? ([{ id: "merged", label: copy.chipMerged }] as const)
+                                      : []),
+                                    { id: "closed", label: copy.chipClosed },
+                                    { id: "all", label: copy.chipAll },
+                                  ] as const
+                                ).map((opt) => (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    onClick={() => applyFilterPatch({ state: opt.id })}
+                                    className={cn(
+                                      "cursor-pointer rounded px-2 py-1 text-[11px] font-medium transition-colors",
+                                      parsedQuery.state === opt.id
+                                        ? "bg-primary text-primary-foreground shadow-xs"
+                                        : "bg-muted/70 text-foreground hover:bg-accent",
+                                    )}
+                                  >
+                                    {opt.label}
+                                  </button>
                                 ))}
                               </div>
                             </div>
-                            <div className="flex items-center gap-1.5 overflow-hidden">
-                              {entry.assignees.length > 0 ? (
-                                <span className="flex items-center -space-x-1">
-                                  {entry.assignees.slice(0, 3).map((assignee) => (
-                                    <PullRequestActorAvatar
-                                      key={assignee.login}
-                                      actor={assignee}
-                                      className="ring-1 ring-background"
-                                    />
-                                  ))}
-                                </span>
-                              ) : (
-                                <span className="text-[11px] text-placeholder">
-                                  {copy.unassignedLabel}
-                                </span>
-                              )}
-                            </div>
                             <div>
-                              <span
-                                className={cn(
-                                  "inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium",
-                                  isOpen
-                                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                                    : "bg-violet-500/15 text-violet-700 dark:text-violet-300",
-                                )}
-                              >
-                                {isOpen ? copy.statusOpen : copy.statusClosed}
-                              </span>
-                            </div>
-                            <span className="text-[11px] text-muted-foreground tabular-nums">
-                              {formatRelativeTaskTime(entry.updatedAt, copy.isZh)}
-                            </span>
-                            <div className="flex justify-end">
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="xs"
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  handleOpenIssueRow(entry);
-                                }}
-                              >
-                                {copy.openDetailAction}
-                              </Button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : null}
-
-                  {/* Real GitHub Pull Request Rows */}
-                  {tabMode === "prs" && prRows.length > 0 ? (
-                    <div className="divide-y divide-border/40">
-                      {prRows.map((entry) => {
-                        const rowKey = `pr:${entry.environmentId}:${entry.projectId}:${entry.repository}:${entry.number}`;
-                        const isMerged = entry.state === "merged";
-                        const isOpen = entry.state === "open";
-                        const isSelected = selectedDetail?.rowKey === rowKey;
-                        return (
-                          <div
-                            key={rowKey}
-                            data-selected={isSelected ? "true" : "false"}
-                            onClick={() => handleOpenPrRow(entry)}
-                            role="button"
-                            tabIndex={0}
-                            onKeyDown={(event) => {
-                              if (event.key === "Enter" || event.key === " ") {
-                                event.preventDefault();
-                                handleOpenPrRow(entry);
-                              }
-                            }}
-                            className={cn(
-                              "grid min-h-12 min-w-[660px] cursor-pointer items-center gap-3 px-3 py-2 text-xs transition-colors focus-visible:bg-accent/65 focus-visible:outline-none",
-                              isSelected
-                                ? "bg-primary/10 ring-1 ring-inset ring-primary/30"
-                                : "hover:bg-accent/55",
-                              tableGridClass,
-                            )}
-                          >
-                            <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium text-muted-foreground">
-                              {isMerged ? (
-                                <PullRequestGlyph.merged className="size-3.5 shrink-0 text-violet-500" />
-                              ) : (
-                                <PullRequestGlyph.pullRequest
-                                  className={cn(
-                                    "size-3.5 shrink-0",
-                                    isOpen ? "text-emerald-500" : "text-rose-500",
-                                  )}
-                                />
-                              )}
-                              <span>#{entry.number}</span>
-                            </span>
-                            <div className="min-w-0">
-                              <div className="truncate text-[13px] font-semibold leading-snug text-foreground">
-                                {entry.title}
+                              <div className="px-1.5 pb-1 text-[11px] font-semibold text-muted-foreground">
+                                {copy.filterSectionInvolvement}
                               </div>
-                              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] font-normal text-muted-foreground">
-                                <span className="truncate font-mono">{entry.repository}</span>
-                                <span className="inline-flex items-center gap-0.5 truncate font-mono opacity-80">
-                                  <GitBranchIcon className="size-3 shrink-0" />
-                                  {entry.headBranch}
-                                </span>
+                              <div className="flex flex-wrap gap-1">
+                                {(
+                                  [
+                                    { id: "all", label: copy.chipAll },
+                                    { id: "assigned", label: copy.chipAssignedToMe },
+                                    { id: "authored", label: copy.chipAuthoredByMe },
+                                    ...(tabMode === "prs"
+                                      ? ([
+                                          {
+                                            id: "review-requested",
+                                            label: copy.chipReviewRequested,
+                                          },
+                                        ] as const)
+                                      : ([
+                                          { id: "mentioned", label: copy.chipMentioned },
+                                        ] as const)),
+                                  ] as const
+                                ).map((opt) => (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    onClick={() => applyFilterPatch({ involvement: opt.id })}
+                                    className={cn(
+                                      "cursor-pointer rounded px-2 py-1 text-[11px] font-medium transition-colors",
+                                      parsedQuery.involvement === opt.id
+                                        ? "bg-primary text-primary-foreground shadow-xs"
+                                        : "bg-muted/70 text-foreground hover:bg-accent",
+                                    )}
+                                  >
+                                    {opt.label}
+                                  </button>
+                                ))}
                               </div>
                             </div>
-                            <div className="flex items-center gap-1.5 overflow-hidden">
-                              {entry.author ? (
-                                <>
-                                  <PullRequestActorAvatar actor={entry.author} />
-                                  <span className="truncate text-[11px] text-muted-foreground">
-                                    {entry.author.login}
-                                  </span>
-                                </>
-                              ) : (
-                                <span className="text-[11px] text-placeholder">—</span>
-                              )}
-                            </div>
                             <div>
-                              <span
-                                className={cn(
-                                  "inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium",
-                                  isMerged
-                                    ? "bg-violet-500/15 text-violet-700 dark:text-violet-300"
-                                    : entry.isDraft
-                                      ? "bg-muted text-muted-foreground"
-                                      : isOpen
-                                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                                        : "bg-rose-500/15 text-rose-700 dark:text-rose-300",
-                                )}
-                              >
-                                {isMerged
-                                  ? copy.statusMerged
-                                  : entry.isDraft
-                                    ? copy.statusDraft
-                                    : isOpen
-                                      ? copy.statusOpen
-                                      : copy.statusClosed}
-                              </span>
-                            </div>
-                            <span className="text-[11px] text-muted-foreground tabular-nums">
-                              {formatRelativeTaskTime(entry.updatedAt, copy.isZh)}
-                            </span>
-                            <div className="flex justify-end">
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="xs"
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  handleOpenPrRow(entry);
-                                }}
-                              >
-                                {copy.openDetailAction}
-                              </Button>
+                              <div className="px-1.5 pb-1 text-[11px] font-semibold text-muted-foreground">
+                                {copy.filterSectionSort}
+                              </div>
+                              <div className="flex gap-1">
+                                {(
+                                  [
+                                    { id: "updated", label: copy.sortRecentlyUpdated },
+                                    { id: "created", label: copy.sortNewest },
+                                  ] as const
+                                ).map((opt) => (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    onClick={() => setSortOrder(opt.id)}
+                                    className={cn(
+                                      "cursor-pointer rounded px-2 py-1 text-[11px] font-medium transition-colors",
+                                      sortOrder === opt.id
+                                        ? "bg-primary text-primary-foreground shadow-xs"
+                                        : "bg-muted/70 text-foreground hover:bg-accent",
+                                    )}
+                                  >
+                                    {opt.label}
+                                  </button>
+                                ))}
+                              </div>
                             </div>
                           </div>
-                        );
-                      })}
-                    </div>
-                  ) : null}
-                </div>
-              </div>
-            </div>
-          )
-          ) : null}
+                        </PopoverPopup>
+                      </Popover>
 
-          {/* Integrated Inline Issue / Pull Request Detail Pane (never drops into legacy page) */}
-          {selectedDetail !== null ? (
-            <section
-              aria-label={selectedDetail.title}
-              data-testid="tasks-inline-detail-panel"
-              data-pmx-work-panel-card="1"
-              className={cn(
-                "flex min-h-0 flex-col overflow-hidden rounded-xl border border-border/75 bg-card shadow-sm transition-all duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
-                detailMaximized ? "min-w-0 flex-1" : "min-w-0 flex-[1.15]",
-              )}
-            >
-              <header className="flex flex-none items-center justify-between gap-2 border-b border-border/65 px-3 py-2">
-                <div className="flex min-w-0 flex-1 items-center gap-2">
-                  {detailHistory.length > 0 ? (
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <Button
+                      <div className="relative min-w-0 flex-1 basis-56">
+                        <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                        <Input
+                          ref={searchInputRef}
+                          data-testid="tasks-query-input"
+                          data-pmx-work-panel-control="1"
+                          value={activeRawQuery}
+                          onChange={(event) => setActiveRawQuery(event.target.value)}
+                          placeholder={
+                            tabMode === "prs"
+                              ? copy.searchPrsPlaceholder
+                              : copy.searchIssuesPlaceholder
+                          }
+                          className="h-8 rounded-md border-border/75 bg-card pr-8 pl-8 font-mono text-xs text-foreground shadow-xs"
+                        />
+                        {activeRawQuery.length > 0 ? (
+                          <button
                             type="button"
-                            variant="ghost"
-                            size="icon-xs"
-                            data-testid="tasks-detail-back-button"
-                            onClick={stepBackInlineDetail}
-                            aria-label={copy.detailBackAction}
-                            className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
-                          />
-                        }
+                            aria-label={copy.clearSearchLabel}
+                            onClick={handleResetQuery}
+                            className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer text-muted-foreground transition-colors hover:text-foreground"
+                          >
+                            <XIcon className="size-3.5" />
+                          </button>
+                        ) : null}
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="icon"
+                                data-testid="tasks-create-button"
+                                data-pmx-work-panel-control="1"
+                                onClick={() => requestOpenCreateWorkspace()}
+                                aria-label={copy.createTaskTooltip}
+                                className="size-8 border-border/75 bg-card text-foreground shadow-xs hover:bg-accent"
+                              />
+                            }
+                          >
+                            <PlusIcon className="size-4" />
+                          </TooltipTrigger>
+                          <TooltipPopup side="bottom" sideOffset={6}>
+                            {copy.createTaskTooltip}
+                          </TooltipPopup>
+                        </Tooltip>
+
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="icon"
+                                data-testid="tasks-refresh-button"
+                                data-pmx-work-panel-control="1"
+                                onClick={handleRefresh}
+                                disabled={isBusy}
+                                aria-busy={isBusy}
+                                aria-label={
+                                  isBusy ? copy.refreshingTasksTooltip : copy.refreshTasksTooltip
+                                }
+                                className="size-8 border-border/75 bg-card text-foreground shadow-xs hover:bg-accent"
+                              />
+                            }
+                          >
+                            {isBusy ? (
+                              <LoaderCircleIcon className="size-4 animate-spin" />
+                            ) : (
+                              <RefreshCwIcon className="size-4" />
+                            )}
+                          </TooltipTrigger>
+                          <TooltipPopup side="bottom" sideOffset={6}>
+                            {isBusy ? copy.refreshingTasksTooltip : copy.refreshTasksTooltip}
+                          </TooltipPopup>
+                        </Tooltip>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Joined Table Shell (rounded-t-none border-t-0, zero doubled seam) */}
+                  <div
+                    data-pmx-work-panel-card="1"
+                    className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-b-xl border border-t-0 border-border/75 bg-card shadow-xs"
+                  >
+                    <div className="min-h-0 flex-1 overflow-auto">
+                      {/* Sticky Table Header */}
+                      <div
+                        data-testid="tasks-table-header"
+                        data-pmx-work-panel-control="1"
+                        className={cn(
+                          "sticky top-0 z-10 grid h-8 min-w-[660px] items-center gap-3 border-b border-border/70 bg-muted/85 px-3.5 text-[11px] font-semibold tracking-wider text-muted-foreground",
+                          tableGridClass,
+                        )}
+                      >
+                        <span>{copy.columnId}</span>
+                        <span>{copy.columnTitleContext}</span>
+                        <span>
+                          {tabMode === "prs" ? copy.columnReviewers : copy.columnAssignees}
+                        </span>
+                        <span>{copy.columnStatus}</span>
+                        <span>{copy.columnUpdated}</span>
+                        <span />
+                      </div>
+
+                      {/* Loading skeletons */}
+                      {isBusy && (tabMode === "issues" ? issueRows.length : prRows.length) === 0 ? (
+                        <div className="divide-y divide-border/40">
+                          {Array.from({ length: 6 }).map((_, index) => (
+                            <div
+                              key={index}
+                              className={cn(
+                                "grid min-h-12 min-w-[660px] items-center gap-3 px-3 py-2.5",
+                                tableGridClass,
+                              )}
+                            >
+                              <div className="h-5 w-14 animate-pulse rounded bg-muted/70" />
+                              <div className="space-y-1.5">
+                                <div className="h-3.5 w-3/5 animate-pulse rounded bg-muted/70" />
+                                <div className="h-3 w-2/5 animate-pulse rounded bg-muted/55" />
+                              </div>
+                              <div className="h-4 w-20 animate-pulse rounded bg-muted/55" />
+                              <div className="h-5 w-14 animate-pulse rounded-full bg-muted/65" />
+                              <div className="h-3 w-16 animate-pulse rounded bg-muted/55" />
+                              <div className="h-6 w-12 animate-pulse rounded bg-muted/65" />
+                            </div>
+                          ))}
+                        </div>
+                      ) : null}
+
+                      {/* Empty State */}
+                      {!isBusy &&
+                      (tabMode === "issues" ? issueRows.length : prRows.length) === 0 ? (
+                        <div
+                          data-testid="tasks-empty-state"
+                          className="flex min-h-[260px] flex-col items-center justify-center px-6 py-12 text-center"
+                        >
+                          <span className="mb-3 grid size-11 place-items-center rounded-full bg-primary/14 text-primary">
+                            {tabMode === "prs" ? (
+                              <PullRequestGlyph.pullRequest className="size-5" aria-hidden="true" />
+                            ) : (
+                              <GitHubMark className="size-5" />
+                            )}
+                          </span>
+                          <p className="text-sm font-semibold text-foreground">
+                            {emptyState.title}
+                          </p>
+                          <p className="mt-1.5 max-w-md text-[11.5px] font-normal leading-[1.5] text-muted-foreground">
+                            {emptyState.description}
+                          </p>
+                          {emptyState.kind === "no-sources" ? (
+                            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                              {activeProjects.length > 0 ? (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  data-pmx-work-panel-control="1"
+                                  onClick={() => updateProjectSelection(availableProjectKeys)}
+                                >
+                                  {copy.selectAllProjects}
+                                </Button>
+                              ) : (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  data-pmx-work-panel-control="1"
+                                  onClick={() => openCommandPalette({ open: "add-project" })}
+                                  className="gap-1.5"
+                                >
+                                  <FolderPlusIcon className="size-3.5" />
+                                  {copy.addProjectAction}
+                                </Button>
+                              )}
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : null}
+
+                      {/* Real GitHub Issues Rows */}
+                      {tabMode === "issues" && issueRows.length > 0 ? (
+                        <div className="divide-y divide-border/40">
+                          {issueRows.map((entry) => {
+                            const rowKey = `issue:${entry.environmentId}:${entry.projectId}:${entry.scope}:${entry.key}`;
+                            const isOpen = entry.state.category === "open";
+                            const isSelected = selectedDetail?.rowKey === rowKey;
+                            return (
+                              <div
+                                key={rowKey}
+                                data-selected={isSelected ? "true" : "false"}
+                                onClick={() => handleOpenIssueRow(entry)}
+                                role="button"
+                                tabIndex={0}
+                                onKeyDown={(event) => {
+                                  if (event.key === "Enter" || event.key === " ") {
+                                    event.preventDefault();
+                                    handleOpenIssueRow(entry);
+                                  }
+                                }}
+                                className={cn(
+                                  "grid min-h-12 min-w-[660px] cursor-pointer items-center gap-3 px-3 py-2 text-xs transition-colors focus-visible:bg-accent/65 focus-visible:outline-none",
+                                  isSelected
+                                    ? "bg-primary/10 ring-1 ring-inset ring-primary/30"
+                                    : "hover:bg-accent/55",
+                                  tableGridClass,
+                                )}
+                              >
+                                <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium text-muted-foreground">
+                                  <IssueStateGlyph state={entry.state} />
+                                  <span className="truncate">{entry.displayKey}</span>
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="truncate text-[13px] font-semibold leading-snug text-foreground">
+                                    {entry.title}
+                                  </div>
+                                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] font-normal text-muted-foreground">
+                                    <span className="truncate font-mono">{entry.scope}</span>
+                                    {entry.labels.slice(0, 3).map((label) => (
+                                      <PullRequestLabelChip key={label.name} label={label} />
+                                    ))}
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1.5 overflow-hidden">
+                                  {entry.assignees.length > 0 ? (
+                                    <span className="flex items-center -space-x-1">
+                                      {entry.assignees.slice(0, 3).map((assignee) => (
+                                        <PullRequestActorAvatar
+                                          key={assignee.login}
+                                          actor={assignee}
+                                          className="ring-1 ring-background"
+                                        />
+                                      ))}
+                                    </span>
+                                  ) : (
+                                    <span className="text-[11px] text-placeholder">
+                                      {copy.unassignedLabel}
+                                    </span>
+                                  )}
+                                </div>
+                                <div>
+                                  <span
+                                    className={cn(
+                                      "inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium",
+                                      isOpen
+                                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                        : "bg-violet-500/15 text-violet-700 dark:text-violet-300",
+                                    )}
+                                  >
+                                    {isOpen ? copy.statusOpen : copy.statusClosed}
+                                  </span>
+                                </div>
+                                <span className="text-[11px] text-muted-foreground tabular-nums">
+                                  {formatRelativeTaskTime(entry.updatedAt, copy.isZh)}
+                                </span>
+                                <div className="flex justify-end">
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="xs"
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      handleOpenIssueRow(entry);
+                                    }}
+                                  >
+                                    {copy.openDetailAction}
+                                  </Button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : null}
+
+                      {/* Real GitHub Pull Request Rows */}
+                      {tabMode === "prs" && prRows.length > 0 ? (
+                        <div className="divide-y divide-border/40">
+                          {prRows.map((entry) => {
+                            const rowKey = `pr:${entry.environmentId}:${entry.projectId}:${entry.repository}:${entry.number}`;
+                            const isMerged = entry.state === "merged";
+                            const isOpen = entry.state === "open";
+                            const isSelected = selectedDetail?.rowKey === rowKey;
+                            return (
+                              <div
+                                key={rowKey}
+                                data-selected={isSelected ? "true" : "false"}
+                                onClick={() => handleOpenPrRow(entry)}
+                                role="button"
+                                tabIndex={0}
+                                onKeyDown={(event) => {
+                                  if (event.key === "Enter" || event.key === " ") {
+                                    event.preventDefault();
+                                    handleOpenPrRow(entry);
+                                  }
+                                }}
+                                className={cn(
+                                  "grid min-h-12 min-w-[660px] cursor-pointer items-center gap-3 px-3 py-2 text-xs transition-colors focus-visible:bg-accent/65 focus-visible:outline-none",
+                                  isSelected
+                                    ? "bg-primary/10 ring-1 ring-inset ring-primary/30"
+                                    : "hover:bg-accent/55",
+                                  tableGridClass,
+                                )}
+                              >
+                                <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium text-muted-foreground">
+                                  {isMerged ? (
+                                    <PullRequestGlyph.merged className="size-3.5 shrink-0 text-violet-500" />
+                                  ) : (
+                                    <PullRequestGlyph.pullRequest
+                                      className={cn(
+                                        "size-3.5 shrink-0",
+                                        isOpen ? "text-emerald-500" : "text-rose-500",
+                                      )}
+                                    />
+                                  )}
+                                  <span>#{entry.number}</span>
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="truncate text-[13px] font-semibold leading-snug text-foreground">
+                                    {entry.title}
+                                  </div>
+                                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] font-normal text-muted-foreground">
+                                    <span className="truncate font-mono">{entry.repository}</span>
+                                    <span className="inline-flex items-center gap-0.5 truncate font-mono opacity-80">
+                                      <GitBranchIcon className="size-3 shrink-0" />
+                                      {entry.headBranch}
+                                    </span>
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1.5 overflow-hidden">
+                                  {entry.author ? (
+                                    <>
+                                      <PullRequestActorAvatar actor={entry.author} />
+                                      <span className="truncate text-[11px] text-muted-foreground">
+                                        {entry.author.login}
+                                      </span>
+                                    </>
+                                  ) : (
+                                    <span className="text-[11px] text-placeholder">—</span>
+                                  )}
+                                </div>
+                                <div>
+                                  <span
+                                    className={cn(
+                                      "inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium",
+                                      isMerged
+                                        ? "bg-violet-500/15 text-violet-700 dark:text-violet-300"
+                                        : entry.isDraft
+                                          ? "bg-muted text-muted-foreground"
+                                          : isOpen
+                                            ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                            : "bg-rose-500/15 text-rose-700 dark:text-rose-300",
+                                    )}
+                                  >
+                                    {isMerged
+                                      ? copy.statusMerged
+                                      : entry.isDraft
+                                        ? copy.statusDraft
+                                        : isOpen
+                                          ? copy.statusOpen
+                                          : copy.statusClosed}
+                                  </span>
+                                </div>
+                                <span className="text-[11px] text-muted-foreground tabular-nums">
+                                  {formatRelativeTaskTime(entry.updatedAt, copy.isZh)}
+                                </span>
+                                <div className="flex justify-end">
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="xs"
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      handleOpenPrRow(entry);
+                                    }}
+                                  >
+                                    {copy.openDetailAction}
+                                  </Button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+              )
+            ) : null}
+
+            {/* Integrated Inline Issue / Pull Request Detail Pane (never drops into legacy page) */}
+            {selectedDetail !== null ? (
+              <section
+                aria-label={selectedDetail.title}
+                data-testid="tasks-inline-detail-panel"
+                data-pmx-work-panel-card="1"
+                className={cn(
+                  "flex min-h-0 flex-col overflow-hidden rounded-xl border border-border/75 bg-card shadow-sm transition-all duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
+                  detailMaximized ? "min-w-0 flex-1" : "min-w-0 flex-[1.15]",
+                )}
+              >
+                <header className="flex flex-none items-center justify-between gap-2 border-b border-border/65 px-3 py-2">
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    {detailHistory.length > 0 ? (
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-xs"
+                              data-testid="tasks-detail-back-button"
+                              onClick={stepBackInlineDetail}
+                              aria-label={copy.detailBackAction}
+                              className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
+                            />
+                          }
+                        >
+                          <ArrowLeftIcon className="size-3.5" />
+                        </TooltipTrigger>
+                        <TooltipPopup side="bottom" sideOffset={6}>
+                          {copy.detailBackAction}
+                        </TooltipPopup>
+                      </Tooltip>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        onClick={closeInlineDetail}
+                        className="h-6 shrink-0 gap-1 px-1.5 text-xs text-muted-foreground hover:text-foreground lg:hidden"
                       >
                         <ArrowLeftIcon className="size-3.5" />
-                      </TooltipTrigger>
-                      <TooltipPopup side="bottom" sideOffset={6}>
-                        {copy.detailBackAction}
-                      </TooltipPopup>
-                    </Tooltip>
-                  ) : (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="xs"
-                      onClick={closeInlineDetail}
-                      className="h-6 shrink-0 gap-1 px-1.5 text-xs text-muted-foreground hover:text-foreground lg:hidden"
-                    >
-                      <ArrowLeftIcon className="size-3.5" />
-                      <span>{copy.detailBackToListAction}</span>
-                    </Button>
-                  )}
-
-                  <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/14 text-primary">
-                    {selectedDetail.kind === "pr" ? (
-                      <PullRequestGlyph.pullRequest className="size-3.5" aria-hidden="true" />
-                    ) : (
-                      <IssueGlyph.issue className="size-3.5" aria-hidden="true" />
+                        <span>{copy.detailBackToListAction}</span>
+                      </Button>
                     )}
-                  </span>
 
-                  <span className="shrink-0 font-mono text-xs font-semibold text-primary">
-                    {selectedDetail.kind === "pr"
-                      ? `#${selectedDetail.number}`
-                      : selectedDetail.displayKey}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
-                    {selectedDetail.title}
-                  </span>
-                </div>
+                    <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/14 text-primary">
+                      {selectedDetail.kind === "pr" ? (
+                        <PullRequestGlyph.pullRequest className="size-3.5" aria-hidden="true" />
+                      ) : (
+                        <IssueGlyph.issue className="size-3.5" aria-hidden="true" />
+                      )}
+                    </span>
 
-                <div className="flex shrink-0 items-center gap-1">
-                  {selectedDetail.url ? (
+                    <span className="shrink-0 font-mono text-xs font-semibold text-primary">
+                      {selectedDetail.kind === "pr"
+                        ? `#${selectedDetail.number}`
+                        : selectedDetail.displayKey}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
+                      {selectedDetail.title}
+                    </span>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-1">
+                    {selectedDetail.url ? (
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-xs"
+                              data-testid="tasks-detail-external-button"
+                              onClick={() => openExternalSafely(selectedDetail.url)}
+                              aria-label={copy.openInGitHubTooltip}
+                              className="size-6 text-muted-foreground hover:text-foreground"
+                            />
+                          }
+                        >
+                          <ExternalLinkIcon className="size-3.5" />
+                        </TooltipTrigger>
+                        <TooltipPopup side="bottom" sideOffset={6}>
+                          {copy.openInGitHubTooltip}
+                        </TooltipPopup>
+                      </Tooltip>
+                    ) : null}
+
                     <Tooltip>
                       <TooltipTrigger
                         render={
@@ -1628,163 +1648,141 @@ export const TasksPage = memo(function TasksPage() {
                             type="button"
                             variant="ghost"
                             size="icon-xs"
-                            data-testid="tasks-detail-external-button"
-                            onClick={() => openExternalSafely(selectedDetail.url)}
-                            aria-label={copy.openInGitHubTooltip}
+                            data-testid="tasks-detail-maximize-button"
+                            onClick={() => setDetailMaximized((prev) => !prev)}
+                            aria-label={
+                              detailMaximized
+                                ? copy.detailRestoreSplitTooltip
+                                : copy.detailExpandTooltip
+                            }
                             className="size-6 text-muted-foreground hover:text-foreground"
                           />
                         }
                       >
-                        <ExternalLinkIcon className="size-3.5" />
+                        {detailMaximized ? (
+                          <Minimize2Icon className="size-3.5" />
+                        ) : (
+                          <Maximize2Icon className="size-3.5" />
+                        )}
                       </TooltipTrigger>
                       <TooltipPopup side="bottom" sideOffset={6}>
-                        {copy.openInGitHubTooltip}
+                        {detailMaximized
+                          ? copy.detailRestoreSplitTooltip
+                          : copy.detailExpandTooltip}
                       </TooltipPopup>
                     </Tooltip>
-                  ) : null}
 
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-xs"
-                          data-testid="tasks-detail-maximize-button"
-                          onClick={() => setDetailMaximized((prev) => !prev)}
-                          aria-label={
-                            detailMaximized
-                              ? copy.detailRestoreSplitTooltip
-                              : copy.detailExpandTooltip
-                          }
-                          className="size-6 text-muted-foreground hover:text-foreground"
-                        />
-                      }
-                    >
-                      {detailMaximized ? (
-                        <Minimize2Icon className="size-3.5" />
-                      ) : (
-                        <Maximize2Icon className="size-3.5" />
-                      )}
-                    </TooltipTrigger>
-                    <TooltipPopup side="bottom" sideOffset={6}>
-                      {detailMaximized
-                        ? copy.detailRestoreSplitTooltip
-                        : copy.detailExpandTooltip}
-                    </TooltipPopup>
-                  </Tooltip>
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            data-testid="tasks-detail-close-button"
+                            onClick={closeInlineDetail}
+                            aria-label={copy.detailCloseAction}
+                            className="size-6 text-muted-foreground hover:text-foreground"
+                          />
+                        }
+                      >
+                        <XIcon className="size-3.5" />
+                      </TooltipTrigger>
+                      <TooltipPopup side="bottom" sideOffset={6}>
+                        {copy.detailCloseTooltip}
+                      </TooltipPopup>
+                    </Tooltip>
+                  </div>
+                </header>
 
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-xs"
-                          data-testid="tasks-detail-close-button"
-                          onClick={closeInlineDetail}
-                          aria-label={copy.detailCloseAction}
-                          className="size-6 text-muted-foreground hover:text-foreground"
-                        />
+                <div className="min-h-0 flex-1 overflow-hidden">
+                  {selectedDetail.kind === "issue" ? (
+                    <IssueDetailPanel
+                      key={selectedDetail.rowKey}
+                      environmentId={selectedDetail.environmentId}
+                      listEntry={selectedDetail.listEntry}
+                      reference={{
+                        projectId: selectedDetail.projectId,
+                        tracker: selectedDetail.tracker,
+                        ...(selectedDetail.host ? { host: selectedDetail.host } : {}),
+                        scope: selectedDetail.scope,
+                        key: selectedDetail.key,
+                      }}
+                      onSelectPullRequest={(ref) =>
+                        openInlineDetail(
+                          {
+                            kind: "pr",
+                            rowKey: `pr:${selectedDetail.environmentId}:${ref.projectId}:${ref.repository}:${ref.number}`,
+                            environmentId: selectedDetail.environmentId,
+                            projectId: ref.projectId,
+                            ...(ref.host ? { host: ref.host } : {}),
+                            repository: ref.repository,
+                            number: ref.number,
+                            title: `${ref.repository} #${ref.number}`,
+                            listEntry: null,
+                          },
+                          true,
+                        )
                       }
-                    >
-                      <XIcon className="size-3.5" />
-                    </TooltipTrigger>
-                    <TooltipPopup side="bottom" sideOffset={6}>
-                      {copy.detailCloseTooltip}
-                    </TooltipPopup>
-                  </Tooltip>
+                      onSelectIssue={(ref) =>
+                        openInlineDetail(
+                          {
+                            kind: "issue",
+                            rowKey: `issue:${selectedDetail.environmentId}:${ref.projectId}:${ref.scope}:${ref.key}`,
+                            environmentId: selectedDetail.environmentId,
+                            projectId: ref.projectId,
+                            tracker: ref.tracker as IssueTrackerKind,
+                            ...(ref.host ? { host: ref.host } : {}),
+                            scope: ref.scope,
+                            key: ref.key,
+                            displayKey: `#${ref.key}`,
+                            title: `${ref.scope} #${ref.key}`,
+                            url: ref.url,
+                            listEntry: null,
+                          },
+                          true,
+                        )
+                      }
+                    />
+                  ) : (
+                    <PullRequestDetailPanel
+                      key={selectedDetail.rowKey}
+                      getShortcutContext={getTasksDetailShortcutContext}
+                      shortcutsEnabled
+                      environmentId={selectedDetail.environmentId}
+                      listEntry={selectedDetail.listEntry}
+                      reference={{
+                        projectId: selectedDetail.projectId,
+                        repository: selectedDetail.repository,
+                        number: selectedDetail.number,
+                        ...(selectedDetail.host ? { host: selectedDetail.host } : {}),
+                      }}
+                      onSelectPullRequest={(ref) =>
+                        openInlineDetail(
+                          {
+                            kind: "pr",
+                            rowKey: `pr:${selectedDetail.environmentId}:${ref.projectId}:${ref.repository}:${ref.number}`,
+                            environmentId: selectedDetail.environmentId,
+                            projectId: ref.projectId,
+                            ...(ref.host ? { host: ref.host } : {}),
+                            repository: ref.repository,
+                            number: ref.number,
+                            title: `${ref.repository} #${ref.number}`,
+                            listEntry: null,
+                          },
+                          true,
+                        )
+                      }
+                      onActed={(_action, phase) => {
+                        if (phase === "done") {
+                          prList.refresh();
+                        }
+                      }}
+                    />
+                  )}
                 </div>
-              </header>
-
-              <div className="min-h-0 flex-1 overflow-hidden">
-                {selectedDetail.kind === "issue" ? (
-                  <IssueDetailPanel
-                    key={selectedDetail.rowKey}
-                    environmentId={selectedDetail.environmentId}
-                    listEntry={selectedDetail.listEntry}
-                    reference={{
-                      projectId: selectedDetail.projectId,
-                      tracker: selectedDetail.tracker,
-                      ...(selectedDetail.host ? { host: selectedDetail.host } : {}),
-                      scope: selectedDetail.scope,
-                      key: selectedDetail.key,
-                    }}
-                    onSelectPullRequest={(ref) =>
-                      openInlineDetail(
-                        {
-                          kind: "pr",
-                          rowKey: `pr:${selectedDetail.environmentId}:${ref.projectId}:${ref.repository}:${ref.number}`,
-                          environmentId: selectedDetail.environmentId,
-                          projectId: ref.projectId,
-                          ...(ref.host ? { host: ref.host } : {}),
-                          repository: ref.repository,
-                          number: ref.number,
-                          title: `${ref.repository} #${ref.number}`,
-                          listEntry: null,
-                        },
-                        true,
-                      )
-                    }
-                    onSelectIssue={(ref) =>
-                      openInlineDetail(
-                        {
-                          kind: "issue",
-                          rowKey: `issue:${selectedDetail.environmentId}:${ref.projectId}:${ref.scope}:${ref.key}`,
-                          environmentId: selectedDetail.environmentId,
-                          projectId: ref.projectId,
-                          tracker: ref.tracker as IssueTrackerKind,
-                          ...(ref.host ? { host: ref.host } : {}),
-                          scope: ref.scope,
-                          key: ref.key,
-                          displayKey: `#${ref.key}`,
-                          title: `${ref.scope} #${ref.key}`,
-                          url: ref.url,
-                          listEntry: null,
-                        },
-                        true,
-                      )
-                    }
-                  />
-                ) : (
-                  <PullRequestDetailPanel
-                    key={selectedDetail.rowKey}
-                    getShortcutContext={getTasksDetailShortcutContext}
-                    shortcutsEnabled
-                    environmentId={selectedDetail.environmentId}
-                    listEntry={selectedDetail.listEntry}
-                    reference={{
-                      projectId: selectedDetail.projectId,
-                      repository: selectedDetail.repository,
-                      number: selectedDetail.number,
-                      ...(selectedDetail.host ? { host: selectedDetail.host } : {}),
-                    }}
-                    onSelectPullRequest={(ref) =>
-                      openInlineDetail(
-                        {
-                          kind: "pr",
-                          rowKey: `pr:${selectedDetail.environmentId}:${ref.projectId}:${ref.repository}:${ref.number}`,
-                          environmentId: selectedDetail.environmentId,
-                          projectId: ref.projectId,
-                          ...(ref.host ? { host: ref.host } : {}),
-                          repository: ref.repository,
-                          number: ref.number,
-                          title: `${ref.repository} #${ref.number}`,
-                          listEntry: null,
-                        },
-                        true,
-                      )
-                    }
-                    onActed={(_action, phase) => {
-                      if (phase === "done") {
-                        prList.refresh();
-                      }
-                    }}
-                  />
-                )}
-              </div>
-            </section>
-          ) : null}
+              </section>
+            ) : null}
           </div>
         </div>
       </PrismuxStageFrame>

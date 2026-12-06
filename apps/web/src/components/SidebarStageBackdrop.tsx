@@ -235,7 +235,9 @@ export function SidebarSkyTopbarExtension({
     const measure = () => {
       rafId = null;
       if (disposed) return;
-      const sidebarContainer = wrapper.querySelector<HTMLElement>('[data-slot="sidebar-container"]');
+      const sidebarContainer = wrapper.querySelector<HTMLElement>(
+        '[data-slot="sidebar-container"]',
+      );
       const tabBar = wrapper.querySelector<HTMLElement>("[data-workspace-tabbar]");
       const firstTab =
         tabBar?.querySelector<HTMLElement>("[data-workspace-tab]") ??
@@ -293,9 +295,7 @@ export function SidebarSkyTopbarExtension({
     }
 
     const wrapperObserver =
-      typeof MutationObserver === "function"
-        ? new MutationObserver(scheduleMeasure)
-        : null;
+      typeof MutationObserver === "function" ? new MutationObserver(scheduleMeasure) : null;
     wrapperObserver?.observe(wrapper, {
       childList: true,
       attributes: true,
@@ -425,7 +425,14 @@ function DynamicSkyArt({ scene }: { readonly scene: SkyScene }) {
     >
       <defs>
         {/* 4-stop vertical atmospheric sky gradient */}
-        <linearGradient id={skyGradId} x1="0" y1="0" x2="0" y2={SKY_VIEWBOX_HEIGHT} gradientUnits="userSpaceOnUse">
+        <linearGradient
+          id={skyGradId}
+          x1="0"
+          y1="0"
+          x2="0"
+          y2={SKY_VIEWBOX_HEIGHT}
+          gradientUnits="userSpaceOnUse"
+        >
           <stop offset="0%" stopColor={palette.skyTop} />
           <stop offset="38%" stopColor={palette.skyUpper} />
           <stop offset="72%" stopColor={palette.skyMid} />
@@ -440,7 +447,11 @@ function DynamicSkyArt({ scene }: { readonly scene: SkyScene }) {
           r="116"
           gradientUnits="userSpaceOnUse"
         >
-          <stop offset="0%" stopColor={palette.atmosphereGlowColor} stopOpacity={palette.atmosphereGlowOpacity} />
+          <stop
+            offset="0%"
+            stopColor={palette.atmosphereGlowColor}
+            stopOpacity={palette.atmosphereGlowOpacity}
+          />
           <stop
             offset="48%"
             stopColor={palette.atmosphereGlowColor}
@@ -464,7 +475,11 @@ function DynamicSkyArt({ scene }: { readonly scene: SkyScene }) {
             stopColor={palette.horizonMistColor}
             stopOpacity={Math.round(palette.horizonMistOpacity * 0.65 * 100) / 100}
           />
-          <stop offset="100%" stopColor={palette.horizonMistColor} stopOpacity={palette.horizonMistOpacity} />
+          <stop
+            offset="100%"
+            stopColor={palette.horizonMistColor}
+            stopOpacity={palette.horizonMistOpacity}
+          />
         </linearGradient>
 
         {/* Sun concentric radiance gradients */}
@@ -496,7 +511,14 @@ function DynamicSkyArt({ scene }: { readonly scene: SkyScene }) {
               <stop offset="45%" stopColor={moon.haloColor} stopOpacity="0.16" />
               <stop offset="100%" stopColor={moon.haloColor} stopOpacity="0" />
             </radialGradient>
-            <mask id={moonMaskId} maskUnits="userSpaceOnUse" x={moon.x - 16} y={moon.y - 16} width="32" height="32">
+            <mask
+              id={moonMaskId}
+              maskUnits="userSpaceOnUse"
+              x={moon.x - 16}
+              y={moon.y - 16}
+              width="32"
+              height="32"
+            >
               <circle cx={moon.x} cy={moon.y} r={moon.radius} fill={SKY_MASK_INCLUDE} />
               <circle
                 cx={moon.x + moon.radius * 0.45}
@@ -509,19 +531,40 @@ function DynamicSkyArt({ scene }: { readonly scene: SkyScene }) {
         ) : null}
 
         {/* Sculpted cloud depth gradients (sunlit top -> cool underside) */}
-        <linearGradient id={cloudMidGradId} x1="0" y1="38" x2="0" y2="82" gradientUnits="userSpaceOnUse">
+        <linearGradient
+          id={cloudMidGradId}
+          x1="0"
+          y1="38"
+          x2="0"
+          y2="82"
+          gradientUnits="userSpaceOnUse"
+        >
           <stop offset="0%" stopColor={palette.cloudHighlight} stopOpacity="0.92" />
           <stop offset="48%" stopColor={palette.cloudBody} stopOpacity="0.86" />
           <stop offset="100%" stopColor={palette.cloudShadow} stopOpacity="0.72" />
         </linearGradient>
 
-        <linearGradient id={cloudNearGradId} x1="0" y1="42" x2="0" y2="84" gradientUnits="userSpaceOnUse">
+        <linearGradient
+          id={cloudNearGradId}
+          x1="0"
+          y1="42"
+          x2="0"
+          y2="84"
+          gradientUnits="userSpaceOnUse"
+        >
           <stop offset="0%" stopColor={palette.cloudHighlight} stopOpacity="0.98" />
           <stop offset="36%" stopColor={palette.cloudBody} stopOpacity="0.96" />
           <stop offset="100%" stopColor={palette.cloudShadow} stopOpacity="0.9" />
         </linearGradient>
 
-        <linearGradient id={cloudNearRimGradId} x1="0" y1="40" x2="0" y2="66" gradientUnits="userSpaceOnUse">
+        <linearGradient
+          id={cloudNearRimGradId}
+          x1="0"
+          y1="40"
+          x2="0"
+          y2="66"
+          gradientUnits="userSpaceOnUse"
+        >
           <stop offset="0%" stopColor={palette.cloudHighlight} stopOpacity="0.95" />
           <stop offset="65%" stopColor={palette.cloudHighlight} stopOpacity="0.32" />
           <stop offset="100%" stopColor={palette.cloudHighlight} stopOpacity="0" />
@@ -529,7 +572,11 @@ function DynamicSkyArt({ scene }: { readonly scene: SkyScene }) {
 
         {/* Subtle zenith depth scrim guaranteeing >= 4.5:1 white text contrast across 24h */}
         <linearGradient id={topScrimId} x1="0" y1="0" x2="0" y2="42" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor={palette.topScrimColor} stopOpacity={palette.topScrimOpacity} />
+          <stop
+            offset="0%"
+            stopColor={palette.topScrimColor}
+            stopOpacity={palette.topScrimOpacity}
+          />
           <stop
             offset="55%"
             stopColor={palette.topScrimColor}
@@ -662,7 +709,11 @@ function DynamicSkyArt({ scene }: { readonly scene: SkyScene }) {
         <g transform={`translate(${clouds.rimOffsetX} ${clouds.rimOffsetY})`}>
           <path d={NEAR_CLOUD_LEFT_BODY} fill={`url(#${cloudNearRimGradId})`} />
           <path d={NEAR_CLOUD_RIGHT_BODY} fill={`url(#${cloudNearRimGradId})`} />
-          <path d={NEAR_CLOUD_CENTER_PUFF} fill={`url(#${cloudNearRimGradId})`} fillOpacity="0.72" />
+          <path
+            d={NEAR_CLOUD_CENTER_PUFF}
+            fill={`url(#${cloudNearRimGradId})`}
+            fillOpacity="0.72"
+          />
         </g>
         {/* Sculpted cloud bodies with sky-tinted underside shading */}
         <path d={NEAR_CLOUD_LEFT_BODY} fill={`url(#${cloudNearGradId})`} />
@@ -758,7 +809,9 @@ function CompactSkyButtonArt({
       <path
         d="M-2 37 C2 31 8 29 13 31 C17 27 24 27 28 31 C32 30 36 32 38 37 Z"
         fill={palette.cloudHighlight}
-        fillOpacity={Math.round(palette.cloudOpacity * (buttonTheme.isBrightDaytime ? 0.52 : 0.34) * 100) / 100}
+        fillOpacity={
+          Math.round(palette.cloudOpacity * (buttonTheme.isBrightDaytime ? 0.52 : 0.34) * 100) / 100
+        }
       />
 
       {/* Luminance-calibrated readability veil guaranteeing >= 4.5:1 day/night send arrow contrast */}

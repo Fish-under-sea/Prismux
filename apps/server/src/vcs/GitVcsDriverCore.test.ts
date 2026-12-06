@@ -8055,7 +8055,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           "# test\n",
         );
         assert.equal(
-          yield* driver.readConfigValue(worktreePath, "branch.feature/locked-config.prismux-merge-base"),
+          yield* driver.readConfigValue(
+            worktreePath,
+            "branch.feature/locked-config.prismux-merge-base",
+          ),
           null,
         );
         assert.equal(yield* fileSystem.exists(pathService.join(cwd, ".git/config.lock")), true);
@@ -9681,7 +9684,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.strictEqual(status.branchChanges?.deletions, 0);
         // gh pr create consumes this setting verbatim as the hosted target branch.
         assert.equal(
-          yield* driver.readConfigValue(worktreePath, "branch.feature/from-upstream.prismux-merge-base"),
+          yield* driver.readConfigValue(
+            worktreePath,
+            "branch.feature/from-upstream.prismux-merge-base",
+          ),
           "release",
         );
         assert.equal(changes.baseRef, "upstream/release");
@@ -10295,7 +10301,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* git(cwd, ["config", "branch.feature/base-order.t3-merge-base", "t3-base"]);
           assert.equal(yield* driver.readBranchBase(cwd, "feature/base-order"), "t3-base");
 
-          yield* git(cwd, ["config", "branch.feature/base-order.prismux-merge-base", "prismux-base"]);
+          yield* git(cwd, [
+            "config",
+            "branch.feature/base-order.prismux-merge-base",
+            "prismux-base",
+          ]);
           assert.equal(yield* driver.readBranchBase(cwd, "feature/base-order"), "prismux-base");
         }),
     );

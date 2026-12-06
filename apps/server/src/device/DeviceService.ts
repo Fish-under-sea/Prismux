@@ -35,7 +35,10 @@ import {
 import { extractPng } from "@prismux/core-shared/png";
 import { SshCommandError } from "@prismux/ssh/errors";
 import * as FileSystem from "effect/FileSystem";
-import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@prismux/core-shared/nodeRuntime";
+import {
+  resolveNodeExecutable,
+  nodeRuntimeUnavailableMessage,
+} from "@prismux/core-shared/nodeRuntime";
 import * as Path from "effect/Path";
 import {
   DeviceToolchainInstallError,

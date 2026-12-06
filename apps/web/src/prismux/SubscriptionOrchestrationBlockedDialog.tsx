@@ -225,8 +225,7 @@ export function SubscriptionOrchestrationBlockedDialog({
   const liveServerProviders = useAtomValue(primaryServerProvidersAtom);
   const liveServerSettings = useAtomValue(primaryServerSettingsAtom);
   const effectiveProviders = serverProvidersOverride ?? liveServerProviders;
-  const effectiveSettings =
-    settingsOverride !== undefined ? settingsOverride : liveServerSettings;
+  const effectiveSettings = settingsOverride !== undefined ? settingsOverride : liveServerSettings;
   const derivedEntries = deriveProviderInstanceEntries(effectiveProviders);
   const brandedEntries = effectiveSettings
     ? brandProviderInstanceEntries(derivedEntries, effectiveSettings)
@@ -289,10 +288,7 @@ export function SubscriptionOrchestrationBlockedDialog({
                   {agentName}
                 </Badge>
               </div>
-              <h4
-                id={titleId}
-                className="text-base leading-snug font-semibold text-foreground"
-              >
+              <h4 id={titleId} className="text-base leading-snug font-semibold text-foreground">
                 已拦截官方个人订阅态跨代理自动化调用
               </h4>
             </div>

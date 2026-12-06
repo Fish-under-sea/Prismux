@@ -241,16 +241,12 @@ export function normalizeChiefSessionPolicy(
 }
 
 function isValidSessionSource(value: unknown): value is ChiefSessionSource {
-  return (
-    typeof value === "string" &&
-    (CHIEF_SESSION_SOURCES as readonly string[]).includes(value)
-  );
+  return typeof value === "string" && (CHIEF_SESSION_SOURCES as readonly string[]).includes(value);
 }
 
 function isValidRoutingMode(value: unknown): value is ChiefSessionRoutingMode {
   return (
-    typeof value === "string" &&
-    (CHIEF_SESSION_ROUTING_MODES as readonly string[]).includes(value)
+    typeof value === "string" && (CHIEF_SESSION_ROUTING_MODES as readonly string[]).includes(value)
   );
 }
 
@@ -559,7 +555,11 @@ export class ChiefSessionManager {
     if (existingSummary) {
       const existingDetail = this.getSessionDetail(existingSummary.id);
       if (existingDetail) {
-        const rotateReason = this.checkRotationReason(existingDetail, nowMs, input.forceNew === true);
+        const rotateReason = this.checkRotationReason(
+          existingDetail,
+          nowMs,
+          input.forceNew === true,
+        );
         if (rotateReason === null) {
           const providerChanged =
             existingDetail.provider !== input.provider ||
@@ -681,7 +681,7 @@ export class ChiefSessionManager {
     const nextProviderSessionId =
       input.providerSessionId !== undefined
         ? input.providerSessionId
-        : detail.providerSessionId ?? null;
+        : (detail.providerSessionId ?? null);
 
     const turnDeltaTokens = userTokens + assistantTokens;
     const updated: ChiefSessionDetail = {
@@ -733,9 +733,7 @@ export class ChiefSessionManager {
     );
     const existingDetail = existing ? this.getSessionDetail(existing.id) : null;
 
-    const toTurns = (
-      rawList: UpsertTraceSessionInput["turns"],
-    ): ChiefSessionTurn[] =>
+    const toTurns = (rawList: UpsertTraceSessionInput["turns"]): ChiefSessionTurn[] =>
       (rawList ?? []).map((item, idx) => {
         const content = truncateSafe(item.content, MAX_TURN_CONTENT_CHARS);
         return {
@@ -773,18 +771,15 @@ export class ChiefSessionManager {
       (t) => t.cacheReused === true,
     ).length;
 
-    const nextStatus: ChiefSessionStatus =
-      input.status ?? existingDetail?.status ?? "active";
-    const nextArchivedAt =
-      nextStatus === "archived" ? (existingDetail?.archivedAt ?? nowMs) : null;
+    const nextStatus: ChiefSessionStatus = input.status ?? existingDetail?.status ?? "active";
+    const nextArchivedAt = nextStatus === "archived" ? (existingDetail?.archivedAt ?? nowMs) : null;
 
     const detail: ChiefSessionDetail = {
       id: existingDetail?.id ?? `csess-${nowMs}-${randomUUID().slice(0, 8)}`,
       scopeKey: input.scopeKey.trim(),
       callerScope,
       source: input.source,
-      routingMode:
-        input.routingMode ?? existingDetail?.routingMode ?? "isolated_session",
+      routingMode: input.routingMode ?? existingDetail?.routingMode ?? "isolated_session",
       status: nextStatus,
       title: truncateSafe(input.title || existingDetail?.title || "主秘书任务会话", 80),
       summary:
@@ -813,8 +808,7 @@ export class ChiefSessionManager {
         input.externalRefId !== undefined
           ? input.externalRefId
           : (existingDetail?.externalRefId ?? null),
-      groupId:
-        input.groupId !== undefined ? input.groupId : (existingDetail?.groupId ?? null),
+      groupId: input.groupId !== undefined ? input.groupId : (existingDetail?.groupId ?? null),
       workspacePath:
         input.workspacePath !== undefined
           ? input.workspacePath
@@ -951,7 +945,12 @@ export class ChiefSessionManager {
     readonly ids?: readonly string[];
     readonly scope?: "archived" | "all" | "by_source";
     readonly source?: ChiefSessionSource;
-  }): Promise<{ deletedCount: number; freedTokens: number; freedBytes: number; deletedIds: string[] }> {
+  }): Promise<{
+    deletedCount: number;
+    freedTokens: number;
+    freedBytes: number;
+    deletedIds: string[];
+  }> {
     const targets = new Set<string>();
     if (Array.isArray(options.ids)) {
       for (const id of options.ids) {
@@ -1014,8 +1013,7 @@ export class ChiefSessionManager {
     });
 
     const filtered = all.filter((item) => {
-      const effectiveRouting: ChiefSessionRoutingMode =
-        item.routingMode ?? "isolated_session";
+      const effectiveRouting: ChiefSessionRoutingMode = item.routingMode ?? "isolated_session";
       if (routingModeFilter !== "all" && effectiveRouting !== routingModeFilter) return false;
       if (statusFilter !== "all" && item.status !== statusFilter) return false;
       if (sourceFilter !== "all" && item.source !== sourceFilter) return false;
@@ -1288,7 +1286,10 @@ export class ChiefSessionManager {
   }
 
   private checkRotationReason(
-    session: Pick<ChiefSessionSummary, "estimatedTokens" | "turnCount" | "sizeBytes" | "lastActiveAt">,
+    session: Pick<
+      ChiefSessionSummary,
+      "estimatedTokens" | "turnCount" | "sizeBytes" | "lastActiveAt"
+    >,
     nowMs: number,
     forceNew: boolean,
   ): ChiefSessionArchiveReason | null {
@@ -1532,7 +1533,10 @@ export class ChiefSessionManager {
       if (typeof parsed["lastSweepAt"] === "number" && Number.isFinite(parsed["lastSweepAt"])) {
         this.lastSweepAt = parsed["lastSweepAt"];
       }
-      if (typeof parsed["lastActivityAt"] === "number" && Number.isFinite(parsed["lastActivityAt"])) {
+      if (
+        typeof parsed["lastActivityAt"] === "number" &&
+        Number.isFinite(parsed["lastActivityAt"])
+      ) {
         this.lastActivityAt = parsed["lastActivityAt"];
       }
       if (isPlainRecord(parsed["lastSweepResult"])) {
@@ -1557,7 +1561,8 @@ export class ChiefSessionManager {
         const summary: ChiefSessionSummary = {
           id: item["id"],
           scopeKey: rawScopeKey,
-          callerScope: typeof item["callerScope"] === "string" ? item["callerScope"] : "owner_chief",
+          callerScope:
+            typeof item["callerScope"] === "string" ? item["callerScope"] : "owner_chief",
           source: classified.source,
           routingMode: classified.routingMode,
           status,

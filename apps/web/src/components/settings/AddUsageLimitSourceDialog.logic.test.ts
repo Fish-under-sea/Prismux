@@ -44,9 +44,7 @@ describe("adding usage limit sources", () => {
   });
 
   it("uses kind-specific prefixes (newapi-, relay-) and falls back to relay slug", () => {
-    expect(sourceIdFromUrl("https://api.example.com", {}, "newapi")).toBe(
-      "newapi-api.example.com",
-    );
+    expect(sourceIdFromUrl("https://api.example.com", {}, "newapi")).toBe("newapi-api.example.com");
     expect(sourceIdFromUrl("https://api.example.com", {})).toBe("newapi-api.example.com");
     expect(sourceIdFromUrl("https://api.example.com/v1", {}, "openaiBilling")).toBe(
       "relay-api.example.com",

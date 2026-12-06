@@ -352,34 +352,36 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       }),
   );
 
-  it.effect("does not treat its own launcher as another prismux when its folder is first on PATH", () =>
-    Effect.gen(function* () {
-      const env: NodeJS.ProcessEnv = { PATH: "", SHELL: "/bin/zsh" };
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped();
-      const launcher = path.join(home, ".t3", "bin", "prismux");
-      env.PATH = [path.dirname(launcher), path.join(home, ".local", "bin")].join(":");
+  it.effect(
+    "does not treat its own launcher as another prismux when its folder is first on PATH",
+    () =>
+      Effect.gen(function* () {
+        const env: NodeJS.ProcessEnv = { PATH: "", SHELL: "/bin/zsh" };
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped();
+        const launcher = path.join(home, ".t3", "bin", "prismux");
+        env.PATH = [path.dirname(launcher), path.join(home, ".local", "bin")].join(":");
 
-      const command = yield* commandIn({ home, env });
-      const installed = yield* command.install;
+        const command = yield* commandIn({ home, env });
+        const installed = yield* command.install;
 
-      expect(yield* fs.exists(launcher)).toBe(true);
-      expect(yield* fs.exists(path.join(home, ".t3", "bin", "t3"))).toBe(true);
-      expect(installed).toMatchObject({
-        onPath: true,
-        installedPath: path.join(home, ".local", "bin", "prismux"),
-      });
-      expect(installed.shadowedBy).toBeUndefined();
-      expect(yield* command.state).toEqual(installed);
+        expect(yield* fs.exists(launcher)).toBe(true);
+        expect(yield* fs.exists(path.join(home, ".t3", "bin", "t3"))).toBe(true);
+        expect(installed).toMatchObject({
+          onPath: true,
+          installedPath: path.join(home, ".local", "bin", "prismux"),
+        });
+        expect(installed.shadowedBy).toBeUndefined();
+        expect(yield* command.state).toEqual(installed);
 
-      const removed = yield* command.uninstall;
-      expect(removed.installedPath).toBeNull();
-      expect(removed.onPath).toBe(true);
-      expect(yield* command.state).toEqual(removed);
-      expect(yield* fs.exists(installed.installedPath!)).toBe(false);
-      expect(yield* fs.exists(launcher)).toBe(true);
-    }),
+        const removed = yield* command.uninstall;
+        expect(removed.installedPath).toBeNull();
+        expect(removed.onPath).toBe(true);
+        expect(yield* command.state).toEqual(removed);
+        expect(yield* fs.exists(installed.installedPath!)).toBe(false);
+        expect(yield* fs.exists(launcher)).toBe(true);
+      }),
   );
 
   it.effect("leaves the Windows PATH alone when it cannot be read", () =>
@@ -451,31 +453,35 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
     }),
   );
 
-  it.effect("writes primary prismux.cmd and compatibility t3.cmd on Windows without clobbering foreign t3.cmd", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped();
-      const baseDir = path.join(home, ".t3");
-      const env = environmentFor(path, { home, baseDir, platform: "win32" });
-      const { spawner } = fakePowerShell("C:\\Tools");
-      const command = yield* commandIn({ home, baseDir, platform: "win32" }, spawner);
+  it.effect(
+    "writes primary prismux.cmd and compatibility t3.cmd on Windows without clobbering foreign t3.cmd",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fs.makeTempDirectoryScoped();
+        const baseDir = path.join(home, ".t3");
+        const env = environmentFor(path, { home, baseDir, platform: "win32" });
+        const { spawner } = fakePowerShell("C:\\Tools");
+        const command = yield* commandIn({ home, baseDir, platform: "win32" }, spawner);
 
-      yield* command.install;
-      const primary = DesktopCliShim.launcherPath(env);
-      const alias = DesktopCliShim.legacyAliasLauncherPath(env);
-      expect(primary).toMatch(/[\\/]prismux\.cmd$/);
-      expect(alias).toMatch(/[\\/]t3\.cmd$/);
-      expect(yield* fs.exists(primary)).toBe(true);
-      expect(yield* fs.exists(alias)).toBe(true);
-      expect(DesktopCliShim.isManagedCliShimContent(yield* fs.readFileString(primary))).toBe(true);
-      expect(DesktopCliShim.isManagedCliShimContent(yield* fs.readFileString(alias))).toBe(true);
+        yield* command.install;
+        const primary = DesktopCliShim.launcherPath(env);
+        const alias = DesktopCliShim.legacyAliasLauncherPath(env);
+        expect(primary).toMatch(/[\\/]prismux\.cmd$/);
+        expect(alias).toMatch(/[\\/]t3\.cmd$/);
+        expect(yield* fs.exists(primary)).toBe(true);
+        expect(yield* fs.exists(alias)).toBe(true);
+        expect(DesktopCliShim.isManagedCliShimContent(yield* fs.readFileString(primary))).toBe(
+          true,
+        );
+        expect(DesktopCliShim.isManagedCliShimContent(yield* fs.readFileString(alias))).toBe(true);
 
-      // A user-authored t3.cmd in bin/ is left intact when reinstalling prismux.cmd.
-      const foreign = "@echo off\r\necho custom t3\r\n";
-      yield* fs.writeFileString(alias, foreign);
-      yield* command.install;
-      expect(yield* fs.readFileString(alias)).toBe(foreign);
-    }),
+        // A user-authored t3.cmd in bin/ is left intact when reinstalling prismux.cmd.
+        const foreign = "@echo off\r\necho custom t3\r\n";
+        yield* fs.writeFileString(alias, foreign);
+        yield* command.install;
+        expect(yield* fs.readFileString(alias)).toBe(foreign);
+      }),
   );
 });

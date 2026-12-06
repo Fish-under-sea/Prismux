@@ -35,10 +35,7 @@ export interface SidebarHostGroupCapsuleProps {
     environmentId: EnvironmentId,
     event: ReactDragEvent<HTMLElement>,
   ) => void;
-  readonly onDropHost?: (
-    environmentId: EnvironmentId,
-    event: ReactDragEvent<HTMLElement>,
-  ) => void;
+  readonly onDropHost?: (environmentId: EnvironmentId, event: ReactDragEvent<HTMLElement>) => void;
   readonly onDragEndHost?: () => void;
   readonly onContextMenuHost?:
     | ((
@@ -120,9 +117,11 @@ export const SidebarHostGroupCapsule = memo(function SidebarHostGroupCapsule({
   const dragHandlers = canReorder
     ? {
         draggable: true,
-        onDragStart: (event: ReactDragEvent<HTMLElement>) => onDragStartHost?.(environmentId, event),
+        onDragStart: (event: ReactDragEvent<HTMLElement>) =>
+          onDragStartHost?.(environmentId, event),
         onDragOver: (event: ReactDragEvent<HTMLElement>) => onDragOverHost?.(environmentId, event),
-        onDragLeave: (event: ReactDragEvent<HTMLElement>) => onDragLeaveHost?.(environmentId, event),
+        onDragLeave: (event: ReactDragEvent<HTMLElement>) =>
+          onDragLeaveHost?.(environmentId, event),
         onDrop: (event: ReactDragEvent<HTMLElement>) => onDropHost?.(environmentId, event),
         onDragEnd: () => onDragEndHost?.(),
       }

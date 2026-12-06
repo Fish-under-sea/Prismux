@@ -116,9 +116,9 @@ export function deriveProviderInstanceEntries(
       : "";
     const hasCustomDisplayName = Boolean(
       rawSnapshotName &&
-        !containsUuidNoise(rawSnapshotName) &&
-        formattedSnapshotName.toLowerCase() === rawSnapshotName.toLowerCase() &&
-        formattedSnapshotName.toLowerCase() !== canonicalDriverBrand.toLowerCase(),
+      !containsUuidNoise(rawSnapshotName) &&
+      formattedSnapshotName.toLowerCase() === rawSnapshotName.toLowerCase() &&
+      formattedSnapshotName.toLowerCase() !== canonicalDriverBrand.toLowerCase(),
     );
     return {
       instanceId,
@@ -151,9 +151,7 @@ export type ProviderInstanceOrderSettings = Pick<
  * Orders provider instance entries according to the user's persisted `providerOrder`,
  * preserving original relative order for any unlisted or newly discovered instances.
  */
-export function orderProviderInstanceEntries<
-  T extends { readonly instanceId: ProviderInstanceId },
->(
+export function orderProviderInstanceEntries<T extends { readonly instanceId: ProviderInstanceId }>(
   entries: ReadonlyArray<T>,
   providerOrder: ReadonlyArray<ProviderInstanceId> | null | undefined,
 ): ReadonlyArray<T> {
@@ -231,7 +229,9 @@ function resolveEntryCanonicalId(
   if (entry.driverKind === "acpRegistry") {
     return normalizeProviderLookupKey(entry.instanceId);
   }
-  return normalizeProviderLookupKey(toCanonicalChiefProviderId(entry.driverKind || entry.instanceId));
+  return normalizeProviderLookupKey(
+    toCanonicalChiefProviderId(entry.driverKind || entry.instanceId),
+  );
 }
 
 function pickPreferredConfiguredEntry(
@@ -393,11 +393,7 @@ export function orderItemsByConfiguredProviderOrder<T>(
 /** Instance ids repeat across environments; lookups must stay scoped. */
 export function deriveProviderEntriesByEnvironment(
   providersByEnvironment: Iterable<
-    readonly [
-      string,
-      ReadonlyArray<ServerProvider>,
-      ProviderInstanceOrderSettings?,
-    ]
+    readonly [string, ReadonlyArray<ServerProvider>, ProviderInstanceOrderSettings?]
   >,
 ): ReadonlyMap<string, ReadonlyMap<string, ProviderInstanceEntry>> {
   const byEnvironment = new Map<string, ReadonlyMap<string, ProviderInstanceEntry>>();

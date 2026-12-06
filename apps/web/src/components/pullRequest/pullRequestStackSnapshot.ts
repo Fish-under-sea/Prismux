@@ -1,4 +1,8 @@
-import type { PullRequestRef, PullRequestStack, ThreadPullRequestLink } from "@prismux/core-contracts";
+import type {
+  PullRequestRef,
+  PullRequestStack,
+  ThreadPullRequestLink,
+} from "@prismux/core-contracts";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";

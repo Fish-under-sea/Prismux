@@ -1,8 +1,5 @@
 import { InlineAppearanceStudio } from "@prismux/appearance";
-import {
-  WallpaperQuickPanel,
-  type InlineAppearanceRenderContext,
-} from "@prismux/wallpaper";
+import { WallpaperQuickPanel, type InlineAppearanceRenderContext } from "@prismux/wallpaper";
 import { memo, useMemo } from "react";
 
 import {

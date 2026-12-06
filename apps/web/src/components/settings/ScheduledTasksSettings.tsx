@@ -1135,8 +1135,7 @@ export function ScheduledTaskRow({
                 </span>
                 {task.lastRunAt ? (
                   <span className="truncate text-2xs text-muted-foreground">
-                    · {panelCopy.metaLastRunLabel}{" "}
-                    <ScheduledRelativeLabel value={task.lastRunAt} />
+                    · {panelCopy.metaLastRunLabel} <ScheduledRelativeLabel value={task.lastRunAt} />
                   </span>
                 ) : (
                   <span className="truncate text-2xs text-muted-foreground">
@@ -1153,7 +1152,10 @@ export function ScheduledTaskRow({
               {panelCopy.metaWorkspaceLabel}
             </div>
             <div className="flex min-w-0 items-center gap-1.5 text-foreground/90">
-              <FolderGit2Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <FolderGit2Icon
+                className="size-3.5 shrink-0 text-muted-foreground"
+                aria-hidden="true"
+              />
               <span className="truncate font-medium">{projectTitle ?? task.projectId}</span>
               <span className="shrink-0 truncate text-2xs text-muted-foreground">
                 · {workspaceStrategyText}

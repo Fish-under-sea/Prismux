@@ -763,7 +763,9 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
         ),
         { count: 25, hidden: 12 },
       ),
-    ).toBe("确认将当前已加载的 25 个已收尾会话一键归档？（另有 12 个更早的未加载会话暂不受影响。）");
+    ).toBe(
+      "确认将当前已加载的 25 个已收尾会话一键归档？（另有 12 个更早的未加载会话暂不受影响。）",
+    );
     expect(m(msg("You can restore them later in Settings → Projects & Archive."))).toBe(
       "归档后可在「设置 → 项目与归档」中恢复。",
     );

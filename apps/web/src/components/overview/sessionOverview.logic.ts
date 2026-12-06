@@ -1589,10 +1589,15 @@ export function extractOverviewUsedSkills(input: {
       const baseToolName = normalizedToolName.split(/[.:/]/u).at(-1) ?? normalizedToolName;
       const inputRec = asPlainObject(item.input);
 
-      if (NATIVE_SKILL_TOOL_NAMES.has(normalizedToolName) || NATIVE_SKILL_TOOL_NAMES.has(baseToolName)) {
+      if (
+        NATIVE_SKILL_TOOL_NAMES.has(normalizedToolName) ||
+        NATIVE_SKILL_TOOL_NAMES.has(baseToolName)
+      ) {
         const skillName =
           readRecordString(inputRec, ["skill", "name", "skillName", "skill_name"]) ??
-          (typeof item.title === "string" && item.title.trim().length > 0 ? item.title.trim() : null);
+          (typeof item.title === "string" && item.title.trim().length > 0
+            ? item.title.trim()
+            : null);
         if (skillName) {
           record(skillName, "skill");
           continue;
@@ -1838,8 +1843,10 @@ export function extractOverviewMcpUsage(input: {
 
     // 3. Generic lazy-loaded `call_mcp_tool`
     if (rawToolName.toLowerCase() === "call_mcp_tool") {
-      const serverName = readRecordString(inputRec, ["ServerName", "serverName", "server"]) ?? "MCP";
-      const toolName = readRecordString(inputRec, ["ToolName", "toolName", "tool"]) ?? "call_mcp_tool";
+      const serverName =
+        readRecordString(inputRec, ["ServerName", "serverName", "server"]) ?? "MCP";
+      const toolName =
+        readRecordString(inputRec, ["ToolName", "toolName", "tool"]) ?? "call_mcp_tool";
       recordToolCall({
         serverKey: serverName,
         serverName,
@@ -1855,7 +1862,8 @@ export function extractOverviewMcpUsage(input: {
       rawToolName.toLowerCase() === "prismux_invoke" ||
       canonicalPrismuxToolId === "prismux_invoke"
     ) {
-      const innerTool = readRecordString(inputRec, ["tool", "toolName", "name"]) ?? "prismux_invoke";
+      const innerTool =
+        readRecordString(inputRec, ["tool", "toolName", "name"]) ?? "prismux_invoke";
       recordToolCall({
         serverKey: "prismux",
         serverName: "Prismux",
@@ -1900,13 +1908,21 @@ export function extractOverviewMcpUsage(input: {
   };
 }
 
-function normalizeExternalHttpUrl(raw: string): { readonly url: string; readonly host: string } | null {
+function normalizeExternalHttpUrl(
+  raw: string,
+): { readonly url: string; readonly host: string } | null {
   const cleaned = raw.trim().replace(/[),.;:!?]+$/u, "");
   if (!/^https?:\/\//i.test(cleaned)) return null;
   try {
     const parsed = new URL(cleaned);
     const host = parsed.hostname.toLowerCase();
-    if (!host || host === "localhost" || host === "127.0.0.1" || host === "0.0.0.0" || host === "::1") {
+    if (
+      !host ||
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host === "0.0.0.0" ||
+      host === "::1"
+    ) {
       return null;
     }
     return { url: parsed.href, host: host.replace(/^www\./, "") };

@@ -240,11 +240,7 @@ describe("chatWidthController — symmetric drag width, nesting safety & rail al
 
   it("renders accessible left and right data-pmx-chat-width-handle rails", () => {
     const html = renderToStaticMarkup(
-      <ChatWidthDragHandles
-        stageRef={{ current: null }}
-        widthPx={0}
-        onCommitWidthPx={vi.fn()}
-      />,
+      <ChatWidthDragHandles stageRef={{ current: null }} widthPx={0} onCommitWidthPx={vi.fn()} />,
     );
     expect(html).toContain('data-pmx-chat-width-handle=""');
     expect(html).toContain('data-side="left"');

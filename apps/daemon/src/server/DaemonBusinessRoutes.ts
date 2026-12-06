@@ -248,10 +248,7 @@ export interface DaemonBusinessContext {
     pluginId: string,
     enabled: boolean,
   ) => Promise<{ pluginId: string; enabled: boolean }>;
-  onUninstallPlugin?: (
-    pluginId: string,
-    options?: { purgeData?: boolean },
-  ) => Promise<void>;
+  onUninstallPlugin?: (pluginId: string, options?: { purgeData?: boolean }) => Promise<void>;
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -1362,8 +1359,7 @@ export class DaemonBusinessService {
 
       // Ensure every Obsidian import job leaves a traceable, deletable record in ChiefSessionManager
       if (this.ctx.chiefSessionManager) {
-        const vaultLeaf =
-          parsed.vaultPath.split(/[\\/]/).filter(Boolean).pop() || parsed.vaultPath;
+        const vaultLeaf = parsed.vaultPath.split(/[\\/]/).filter(Boolean).pop() || parsed.vaultPath;
         const trace = this.ctx.chiefSessionManager.upsertTraceSession({
           scopeKey: `obsidian:job:${jobId}`,
           callerScope: "owner_chief",

@@ -6314,7 +6314,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           "keep me\n",
         );
         expect(
-          (yield* runGit(repoDir, ["config", "branch.feature/pr-safe.prismux-pull-request"])).stdout,
+          (yield* runGit(repoDir, ["config", "branch.feature/pr-safe.prismux-pull-request"]))
+            .stdout,
         ).toBe("https://github.com/pingdotgg/codething-mvp/pull/91\n");
       }),
   );
@@ -6339,11 +6340,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           }),
         ).toBe(true);
 
-        yield* runGit(repoDir, [
-          "config",
-          "branch.feature/legacy-pr.prismux-pull-request",
-          newUrl,
-        ]);
+        yield* runGit(repoDir, ["config", "branch.feature/legacy-pr.prismux-pull-request", newUrl]);
         expect(
           yield* manager.checkedOutPullRequest({
             cwd: repoDir,

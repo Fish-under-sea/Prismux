@@ -78,7 +78,9 @@ export function getRelayProtocolMeta(
         badgeLabel: "New API / One API",
         urlLabel: isZh ? "中转站地址" : "Relay URL",
         urlPlaceholder: "https://api.example.com",
-        keyLabel: isZh ? "API 密钥（sk-...）或系统访问令牌" : "API key (sk-...) or system access token",
+        keyLabel: isZh
+          ? "API 密钥（sk-...）或系统访问令牌"
+          : "API key (sk-...) or system access token",
         labelPlaceholder: isZh ? "默认使用中转站域名" : "Defaults to the relay host name",
         showUserId: true,
         userIdLabel: isZh ? "用户 ID（New-Api-User，选填）" : "User ID (New-Api-User, optional)",
@@ -119,16 +121,13 @@ export interface UsageProviderSettingsCopy {
   readonly toggleAria: (label: string) => string;
 }
 
-export function getUsageProviderSettingsCopy(
-  locale: RelayQuotaLocale,
-): UsageProviderSettingsCopy {
+export function getUsageProviderSettingsCopy(locale: RelayQuotaLocale): UsageProviderSettingsCopy {
   if (locale === "zh") {
     return {
       sectionTitle: "API 中转站配额",
       addRelay: "添加中转站",
       emptyTitle: "尚未配置 API 中转站",
-      emptyDescription:
-        "接入 New API、One API 或通用 OpenAI 兼容中转站，实时追踪余额与配额消耗。",
+      emptyDescription: "接入 New API、One API 或通用 OpenAI 兼容中转站，实时追踪余额与配额消耗。",
       configuredCount: (count) => `已配置 ${count} 个中转站`,
       disabledBadge: "已停用",
       edit: "编辑",

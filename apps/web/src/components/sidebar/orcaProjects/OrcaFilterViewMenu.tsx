@@ -162,11 +162,7 @@ export const OrcaFilterViewMenu = memo(function OrcaFilterViewMenu({
               <MenuRadioGroup
                 value={prefs.groupBy}
                 onValueChange={(value) => {
-                  if (
-                    value === "status" ||
-                    value === "project" ||
-                    value === "recent"
-                  ) {
+                  if (value === "status" || value === "project" || value === "recent") {
                     onUpdatePrefs({ groupBy: value satisfies OrcaActivityGroupBy });
                   }
                 }}

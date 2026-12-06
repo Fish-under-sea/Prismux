@@ -105,7 +105,8 @@ describe("prismuxUpdates.logic", () => {
       {
         name: "Prismux-Portable.zip",
         kind: "portable-zip",
-        effectiveUrl: "https://github.com/Fish-under-sea/Prismux/releases/download/v0.1.2/Prismux-Portable.zip",
+        effectiveUrl:
+          "https://github.com/Fish-under-sea/Prismux/releases/download/v0.1.2/Prismux-Portable.zip",
         sizeBytes: 120_000_000,
         sha256: "b".repeat(64),
         expectedExeName: null,
@@ -115,7 +116,8 @@ describe("prismuxUpdates.logic", () => {
       {
         name: "Prismux-Setup.7z",
         kind: "split-7z-exe",
-        effectiveUrl: "https://gitee.com/Fish-under-sea/Prismux/releases/download/v0.1.2/Prismux-Setup.7z.001",
+        effectiveUrl:
+          "https://gitee.com/Fish-under-sea/Prismux/releases/download/v0.1.2/Prismux-Setup.7z.001",
         sizeBytes: 110_000_000,
         sha256: "c".repeat(64),
         expectedExeName: "Prismux-Setup.exe",
@@ -156,7 +158,9 @@ describe("prismuxUpdates.logic", () => {
     expect(source).not.toContain("内测版");
     expect(source).toContain("Preview（Alpha / Beta / RC）");
     expect(source).toContain("Preview / RC");
-    expect(source).toContain("选择接收正式稳定版，或包含 Alpha / Beta / RC 抢先特性的 Preview 通道。");
+    expect(source).toContain(
+      "选择接收正式稳定版，或包含 Alpha / Beta / RC 抢先特性的 Preview 通道。",
+    );
     expect(source).toContain("prismux-auto-check-updates-switch");
     expect(source).toContain("自动检查更新");
     expect(source).toContain("installDownloadedUpdate");
@@ -364,10 +368,16 @@ describe("prismuxUpdates.logic", () => {
     const extracted013 = extractReleaseNotesHighlights(`\uFEFF${realV013GiteeNotes}`);
     expect(extracted013.startsWith("## ✨ 本次核心升级亮点（v0.1.3 Preview 1）")).toBe(true);
     expect(extracted013).toContain("### 1. 1:1 还原 AGY 蜂群侧边栏 & 多 Agent 原生只读协作视图");
-    expect(extracted013).toContain("### 2. `/` 斜杠命令前缀图标双语汉化 & `@对话 / @工作 Agent` 提及");
-    expect(extracted013).toContain("### 3. 侧栏液态玻璃卡片、RGB 呼吸态、AGY 胶囊气泡 & Orca 详细配额");
+    expect(extracted013).toContain(
+      "### 2. `/` 斜杠命令前缀图标双语汉化 & `@对话 / @工作 Agent` 提及",
+    );
+    expect(extracted013).toContain(
+      "### 3. 侧栏液态玻璃卡片、RGB 呼吸态、AGY 胶囊气泡 & Orca 详细配额",
+    );
     expect(extracted013).toContain("### 4. 空白新会话硬单例、概览面板解耦防遮挡 & 壁纸侧栏精简");
-    expect(extracted013).toContain("### 5. 宿主机时区自动语言识别、全宽无白框天体胶囊 & 升级/体检重设计");
+    expect(extracted013).toContain(
+      "### 5. 宿主机时区自动语言识别、全宽无白框天体胶囊 & 升级/体检重设计",
+    );
     expect(extracted013).toContain("3×30% + 5% 解压 + 5% 校验 = 100%");
     // Boilerplate strictly removed
     expect(extracted013).not.toContain("# Prismux v0.1.3 Preview 1");
@@ -426,7 +436,8 @@ describe("prismuxUpdates.logic", () => {
     expect(extracted0124).not.toContain("标准 SemVer / Tag");
 
     // Unknown heading / plain body -> preserved gracefully
-    const customNotes = "## Bug Fixes\n\n- Fixed **memory leak** in `ptyPool`.\n- Added retry logic.";
+    const customNotes =
+      "## Bug Fixes\n\n- Fixed **memory leak** in `ptyPool`.\n- Added retry logic.";
     expect(extractReleaseNotesHighlights(customNotes)).toBe(customNotes);
 
     const plainNotes = "- Improved startup speed\n- Fixed theme contrast";

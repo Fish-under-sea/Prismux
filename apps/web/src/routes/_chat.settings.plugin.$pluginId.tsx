@@ -110,7 +110,8 @@ function SettingsPluginDynamicRoute() {
             </span>
           </div>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            Prismux 严格遵守插件隔离原则：官方与第三方插件默认不预装，仅在「插件中心」显式安装并启用后才会加载其运行时与设置界面。
+            Prismux
+            严格遵守插件隔离原则：官方与第三方插件默认不预装，仅在「插件中心」显式安装并启用后才会加载其运行时与设置界面。
           </p>
           <Button
             size="sm"

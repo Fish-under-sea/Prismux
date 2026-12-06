@@ -16,7 +16,7 @@ import {
   buildIsolationSpec,
   isDomainAllowed,
   isWriteTargetAllowed,
-  selectPlatformSandboxBackend
+  selectPlatformSandboxBackend,
 } from "../sandbox/WorktreeSandbox.js";
 
 function sendHttpViaProxy(options: {
@@ -37,9 +37,9 @@ function sendHttpViaProxy(options: {
           options.body !== undefined
             ? {
                 "Content-Type": "application/json",
-                "Content-Length": Buffer.byteLength(options.body)
+                "Content-Length": Buffer.byteLength(options.body),
               }
-            : undefined
+            : undefined,
       },
       (res) => {
         const chunks: Buffer[] = [];
@@ -49,10 +49,10 @@ function sendHttpViaProxy(options: {
         res.on("end", () => {
           resolvePromise({
             statusCode: res.statusCode ?? 0,
-            body: Buffer.concat(chunks).toString("utf8")
+            body: Buffer.concat(chunks).toString("utf8"),
           });
         });
-      }
+      },
     );
 
     req.on("error", rejectPromise);
@@ -75,7 +75,7 @@ function sendConnectHandshake(options: {
   return new Promise((resolvePromise, rejectPromise) => {
     const socket = net.connect({
       host: options.proxyHost,
-      port: options.proxyPort
+      port: options.proxyPort,
     });
 
     let buffer = Buffer.alloc(0);
@@ -108,20 +108,17 @@ function sendConnectHandshake(options: {
     socket.on("error", onError);
     socket.on("data", onData);
     socket.once("connect", () => {
-      socket.write(
-        `CONNECT ${options.authority} HTTP/1.1\r\nHost: ${options.authority}\r\n\r\n`
-      );
+      socket.write(`CONNECT ${options.authority} HTTP/1.1\r\nHost: ${options.authority}\r\n\r\n`);
     });
   });
 }
 
 function readSocketUntilClose(
   socket: net.Socket,
-  initialBuffer: Buffer = Buffer.alloc(0)
+  initialBuffer: Buffer = Buffer.alloc(0),
 ): Promise<string> {
   return new Promise((resolvePromise, rejectPromise) => {
-    const chunks: Buffer[] =
-      initialBuffer.length > 0 ? [initialBuffer] : [];
+    const chunks: Buffer[] = initialBuffer.length > 0 ? [initialBuffer] : [];
     socket.on("data", (chunk: Buffer) => {
       chunks.push(chunk);
     });
@@ -135,25 +132,19 @@ function readSocketUntilClose(
 test("selectPlatformSandboxBackend and createPolicy defaults", () => {
   assert.equal(selectPlatformSandboxBackend("linux"), "bwrap");
   assert.equal(selectPlatformSandboxBackend("darwin"), "sandbox-exec");
-  assert.equal(
-    selectPlatformSandboxBackend("win32"),
-    "windows-restricted-token"
-  );
+  assert.equal(selectPlatformSandboxBackend("win32"), "windows-restricted-token");
 
   const sandbox = new WorktreeSandbox();
   const defaultPolicy = sandbox.createPolicy({
     worktreePath: "/repo/worktree-a",
-    platform: "linux"
+    platform: "linux",
   });
 
   assert.equal(defaultPolicy.backend, "bwrap");
   assert.equal(defaultPolicy.worktreePath, "/repo/worktree-a");
   assert.deepEqual(defaultPolicy.writableTempDirs, []);
   assert.equal(defaultPolicy.egress.enabled, false);
-  assert.deepEqual(
-    defaultPolicy.egress.allowedDomains,
-    [...DEFAULT_ALLOWED_EGRESS_DOMAINS]
-  );
+  assert.deepEqual(defaultPolicy.egress.allowedDomains, [...DEFAULT_ALLOWED_EGRESS_DOMAINS]);
 
   const customPolicy = sandbox.createPolicy({
     worktreePath: "C:\\work\\wt",
@@ -161,7 +152,7 @@ test("selectPlatformSandboxBackend and createPolicy defaults", () => {
     egressEnabled: true,
     allowedDomains: [],
     proxyPort: 18080,
-    platform: "win32"
+    platform: "win32",
   });
   assert.equal(customPolicy.backend, "windows-restricted-token");
   assert.deepEqual(customPolicy.egress.allowedDomains, []);
@@ -175,112 +166,57 @@ test("write target boundary blocks traversal, sibling prefixes, system paths, an
   const winPolicy = sandbox.createPolicy({
     worktreePath: "C:\\work\\wt",
     writableTempDirs: ["C:\\temp\\sandbox-cache"],
-    platform: "win32"
+    platform: "win32",
   });
 
   assert.equal(sandbox.isWriteTargetAllowed(winPolicy, "C:\\work\\wt"), true);
+  assert.equal(sandbox.isWriteTargetAllowed(winPolicy, "C:\\work\\wt\\src\\index.ts"), true);
+  assert.equal(sandbox.isWriteTargetAllowed(winPolicy, "c:\\WORK\\WT\\Src\\App.ts"), true);
+  assert.equal(sandbox.isWriteTargetAllowed(winPolicy, "C:/work/wt/nested/file.json"), true);
+  assert.equal(sandbox.isWriteTargetAllowed(winPolicy, "C:\\work\\wt\\..evil"), true);
   assert.equal(
-    sandbox.isWriteTargetAllowed(winPolicy, "C:\\work\\wt\\src\\index.ts"),
-    true
-  );
-  assert.equal(
-    sandbox.isWriteTargetAllowed(winPolicy, "c:\\WORK\\WT\\Src\\App.ts"),
-    true
-  );
-  assert.equal(
-    sandbox.isWriteTargetAllowed(winPolicy, "C:/work/wt/nested/file.json"),
-    true
-  );
-  assert.equal(
-    sandbox.isWriteTargetAllowed(winPolicy, "C:\\work\\wt\\..evil"),
-    true
-  );
-  assert.equal(
-    sandbox.isWriteTargetAllowed(
-      winPolicy,
-      "C:\\temp\\sandbox-cache\\npm\\pkg.tgz"
-    ),
-    true
+    sandbox.isWriteTargetAllowed(winPolicy, "C:\\temp\\sandbox-cache\\npm\\pkg.tgz"),
+    true,
   );
 
+  assert.equal(sandbox.isWriteTargetAllowed(winPolicy, "C:\\work\\wt-evil"), false);
+  assert.equal(sandbox.isWriteTargetAllowed(winPolicy, "C:\\work\\wt-evil\\payload.txt"), false);
+  assert.equal(sandbox.isWriteTargetAllowed(winPolicy, "C:\\work\\wt\\..\\secret.txt"), false);
   assert.equal(
-    sandbox.isWriteTargetAllowed(winPolicy, "C:\\work\\wt-evil"),
-    false
+    sandbox.isWriteTargetAllowed(winPolicy, "C:\\work\\wt\\a\\..\\..\\outside\\pwn.txt"),
+    false,
   );
   assert.equal(
-    sandbox.isWriteTargetAllowed(winPolicy, "C:\\work\\wt-evil\\payload.txt"),
-    false
+    sandbox.isWriteTargetAllowed(winPolicy, "C:\\Windows\\System32\\drivers\\etc\\hosts"),
+    false,
   );
-  assert.equal(
-    sandbox.isWriteTargetAllowed(winPolicy, "C:\\work\\wt\\..\\secret.txt"),
-    false
-  );
-  assert.equal(
-    sandbox.isWriteTargetAllowed(
-      winPolicy,
-      "C:\\work\\wt\\a\\..\\..\\outside\\pwn.txt"
-    ),
-    false
-  );
-  assert.equal(
-    sandbox.isWriteTargetAllowed(
-      winPolicy,
-      "C:\\Windows\\System32\\drivers\\etc\\hosts"
-    ),
-    false
-  );
-  assert.equal(
-    sandbox.isWriteTargetAllowed(winPolicy, "D:\\work\\wt\\file.ts"),
-    false
-  );
+  assert.equal(sandbox.isWriteTargetAllowed(winPolicy, "D:\\work\\wt\\file.ts"), false);
   assert.equal(sandbox.isWriteTargetAllowed(winPolicy, ""), false);
   assert.equal(sandbox.isWriteTargetAllowed(winPolicy, "   "), false);
-  assert.equal(
-    sandbox.isWriteTargetAllowed(winPolicy, "C:\\work\\wt\\evil\0.txt"),
-    false
-  );
+  assert.equal(sandbox.isWriteTargetAllowed(winPolicy, "C:\\work\\wt\\evil\0.txt"), false);
 
-  assert.doesNotThrow(() =>
-    sandbox.assertWriteTargetAllowed(winPolicy, "C:\\work\\wt\\ok.ts")
-  );
+  assert.doesNotThrow(() => sandbox.assertWriteTargetAllowed(winPolicy, "C:\\work\\wt\\ok.ts"));
   assert.throws(
     () => assertWriteTargetAllowed(winPolicy, "C:\\work\\wt-evil\\bad.ts"),
-    /Sandbox write blocked/
+    /Sandbox write blocked/,
   );
 
   // 2. POSIX case-sensitivity & traversal checks
   const linuxPolicy = sandbox.createPolicy({
     worktreePath: "/workspace/wt",
     writableTempDirs: ["/tmp/prismux-wt"],
-    platform: "linux"
+    platform: "linux",
   });
 
-  assert.equal(
-    isWriteTargetAllowed(linuxPolicy, "/workspace/wt/src/main.ts"),
-    true
-  );
-  assert.equal(
-    isWriteTargetAllowed(linuxPolicy, "/tmp/prismux-wt/build.log"),
-    true
-  );
-  assert.equal(
-    isWriteTargetAllowed(linuxPolicy, "/workspace/wt-evil/main.ts"),
-    false
-  );
-  assert.equal(
-    isWriteTargetAllowed(linuxPolicy, "/WORKSPACE/wt/src/main.ts"),
-    false
-  );
-  assert.equal(
-    isWriteTargetAllowed(linuxPolicy, "/workspace/wt/../etc/shadow"),
-    false
-  );
+  assert.equal(isWriteTargetAllowed(linuxPolicy, "/workspace/wt/src/main.ts"), true);
+  assert.equal(isWriteTargetAllowed(linuxPolicy, "/tmp/prismux-wt/build.log"), true);
+  assert.equal(isWriteTargetAllowed(linuxPolicy, "/workspace/wt-evil/main.ts"), false);
+  assert.equal(isWriteTargetAllowed(linuxPolicy, "/WORKSPACE/wt/src/main.ts"), false);
+  assert.equal(isWriteTargetAllowed(linuxPolicy, "/workspace/wt/../etc/shadow"), false);
   assert.equal(isWriteTargetAllowed(linuxPolicy, "/etc/passwd"), false);
 
   // 3. Real filesystem symlink / junction escape check
-  const sandboxTestRoot = await mkdtemp(
-    join(tmpdir(), "prismux-sandbox-fs-")
-  );
+  const sandboxTestRoot = await mkdtemp(join(tmpdir(), "prismux-sandbox-fs-"));
   t.after(async () => {
     await rm(sandboxTestRoot, { recursive: true, force: true });
   });
@@ -299,44 +235,25 @@ test("write target boundary blocks traversal, sibling prefixes, system paths, an
 
   const realPolicy = sandbox.createPolicy({
     worktreePath: realWorktree,
-    writableTempDirs: [realTempDir]
+    writableTempDirs: [realTempDir],
   });
 
   assert.equal(sandbox.isWriteTargetAllowed(realPolicy, realCodeFile), true);
-  assert.equal(
-    sandbox.isWriteTargetAllowed(realPolicy, join(realTempDir, "cache.bin")),
-    true
-  );
-  assert.equal(
-    sandbox.isWriteTargetAllowed(realPolicy, outsideSecretFile),
-    false
-  );
+  assert.equal(sandbox.isWriteTargetAllowed(realPolicy, join(realTempDir, "cache.bin")), true);
+  assert.equal(sandbox.isWriteTargetAllowed(realPolicy, outsideSecretFile), false);
 
   const escapeLinkPath = join(realWorktree, "escape-link");
   const linkType = process.platform === "win32" ? "junction" : "dir";
   await symlink(outsideDir, escapeLinkPath, linkType);
 
+  assert.equal(sandbox.isWriteTargetAllowed(realPolicy, join(escapeLinkPath, "token.txt")), false);
   assert.equal(
-    sandbox.isWriteTargetAllowed(
-      realPolicy,
-      join(escapeLinkPath, "token.txt")
-    ),
-    false
-  );
-  assert.equal(
-    sandbox.isWriteTargetAllowed(
-      realPolicy,
-      join(escapeLinkPath, "brand-new-file.txt")
-    ),
-    false
+    sandbox.isWriteTargetAllowed(realPolicy, join(escapeLinkPath, "brand-new-file.txt")),
+    false,
   );
   assert.throws(
-    () =>
-      sandbox.assertWriteTargetAllowed(
-        realPolicy,
-        join(escapeLinkPath, "token.txt")
-      ),
-    /Sandbox write blocked/
+    () => sandbox.assertWriteTargetAllowed(realPolicy, join(escapeLinkPath, "token.txt")),
+    /Sandbox write blocked/,
   );
 });
 
@@ -348,7 +265,7 @@ test("buildIsolationSpec generates valid specs for Linux bwrap, macOS sandbox-ex
     worktreePath: "/repo/wt-1",
     writableTempDirs: ["/tmp/wt-1-cache", "/var/tmp/wt-1-build"],
     egressEnabled: false,
-    platform: "linux"
+    platform: "linux",
   });
   const linuxOfflineSpec = sandbox.buildIsolationSpec(
     linuxOfflinePolicy,
@@ -359,9 +276,9 @@ test("buildIsolationSpec generates valid specs for Linux bwrap, macOS sandbox-ex
         PATH: "/usr/bin",
         ELECTRON_RUN_AS_NODE: "1",
         ELECTRON_NO_ATTACH_CONSOLE: "1",
-        HTTP_PROXY: "http://host-proxy:8888"
-      }
-    }
+        HTTP_PROXY: "http://host-proxy:8888",
+      },
+    },
   );
 
   assert.equal(linuxOfflineSpec.backend, "bwrap");
@@ -386,7 +303,7 @@ test("buildIsolationSpec generates valid specs for Linux bwrap, macOS sandbox-ex
     "--",
     "node",
     "dist/runner.js",
-    "--check"
+    "--check",
   ]);
   assert.equal("ELECTRON_RUN_AS_NODE" in linuxOfflineSpec.env, false);
   assert.equal("ELECTRON_NO_ATTACH_CONSOLE" in linuxOfflineSpec.env, false);
@@ -397,11 +314,9 @@ test("buildIsolationSpec generates valid specs for Linux bwrap, macOS sandbox-ex
     writableTempDirs: ["/tmp/wt-1-cache"],
     egressEnabled: true,
     proxyPort: 19090,
-    platform: "linux"
+    platform: "linux",
   });
-  const linuxOnlineSpec = buildIsolationSpec(linuxOnlinePolicy, "npm", [
-    "test"
-  ]);
+  const linuxOnlineSpec = buildIsolationSpec(linuxOnlinePolicy, "npm", ["test"]);
   assert.equal(linuxOnlineSpec.args.includes("--unshare-net"), false);
   assert.equal(linuxOnlineSpec.networkIsolated, false);
   assert.equal(linuxOnlineSpec.env.HTTP_PROXY, "http://127.0.0.1:19090");
@@ -412,19 +327,14 @@ test("buildIsolationSpec generates valid specs for Linux bwrap, macOS sandbox-ex
     worktreePath: "/Users/dev/wt-mac",
     writableTempDirs: ["/tmp/mac-wt-tmp"],
     egressEnabled: false,
-    platform: "darwin"
+    platform: "darwin",
   });
-  const darwinSpec = sandbox.buildIsolationSpec(
-    darwinOfflinePolicy,
-    "git",
-    ["status"],
-    {
-      baseEnv: {
-        PATH: "/usr/bin",
-        ELECTRON_RUN_AS_NODE: "1"
-      }
-    }
-  );
+  const darwinSpec = sandbox.buildIsolationSpec(darwinOfflinePolicy, "git", ["status"], {
+    baseEnv: {
+      PATH: "/usr/bin",
+      ELECTRON_RUN_AS_NODE: "1",
+    },
+  });
 
   assert.equal(darwinSpec.backend, "sandbox-exec");
   assert.equal(darwinSpec.command, "sandbox-exec");
@@ -435,10 +345,7 @@ test("buildIsolationSpec generates valid specs for Linux bwrap, macOS sandbox-ex
   assert.deepEqual(darwinSpec.args.slice(2), ["git", "status"]);
   assert.match(darwinSpec.sbplProfile, /\(version 1\)/);
   assert.match(darwinSpec.sbplProfile, /\(deny file-write\*\)/);
-  assert.match(
-    darwinSpec.sbplProfile,
-    /\(subpath "\/Users\/dev\/wt-mac"\)/
-  );
+  assert.match(darwinSpec.sbplProfile, /\(subpath "\/Users\/dev\/wt-mac"\)/);
   assert.match(darwinSpec.sbplProfile, /\(subpath "\/tmp\/mac-wt-tmp"\)/);
   assert.match(darwinSpec.sbplProfile, /\(deny network-outbound\)/);
   assert.equal("ELECTRON_RUN_AS_NODE" in darwinSpec.env, false);
@@ -448,16 +355,14 @@ test("buildIsolationSpec generates valid specs for Linux bwrap, macOS sandbox-ex
     writableTempDirs: [],
     egressEnabled: true,
     proxyPort: 28080,
-    platform: "darwin"
+    platform: "darwin",
   });
-  const darwinProxySpec = buildIsolationSpec(darwinProxyPolicy, "curl", [
-    "https://github.com"
-  ]);
+  const darwinProxySpec = buildIsolationSpec(darwinProxyPolicy, "curl", ["https://github.com"]);
   assert.ok(darwinProxySpec.sbplProfile !== undefined);
   assert.match(darwinProxySpec.sbplProfile, /\(deny network-outbound\)/);
   assert.match(
     darwinProxySpec.sbplProfile,
-    /\(allow network-outbound \(remote ip "127\.0\.0\.1:28080"\)\)/
+    /\(allow network-outbound \(remote ip "127\.0\.0\.1:28080"\)\)/,
   );
 
   // 3. Windows restricted token + env sanitization & isolation
@@ -465,25 +370,20 @@ test("buildIsolationSpec generates valid specs for Linux bwrap, macOS sandbox-ex
     worktreePath: "C:\\work\\wt-win",
     writableTempDirs: ["C:\\temp\\wt-win-tmp"],
     egressEnabled: false,
-    platform: "win32"
+    platform: "win32",
   });
-  const winSpecOffline = sandbox.buildIsolationSpec(
-    winPolicyOffline,
-    "node.exe",
-    ["build.mjs"],
-    {
-      baseEnv: {
-        SystemRoot: "C:\\Windows",
-        ELECTRON_RUN_AS_NODE: "1",
-        electron_run_as_node: "1",
-        ELECTRON_NO_ATTACH_CONSOLE: "1",
-        TMP: "C:\\Windows\\Temp",
-        temp: "C:\\Users\\Fish\\AppData\\Local\\Temp",
-        HTTP_PROXY: "http://127.0.0.1:7895",
-        HTTPS_PROXY: "http://127.0.0.1:7895"
-      }
-    }
-  );
+  const winSpecOffline = sandbox.buildIsolationSpec(winPolicyOffline, "node.exe", ["build.mjs"], {
+    baseEnv: {
+      SystemRoot: "C:\\Windows",
+      ELECTRON_RUN_AS_NODE: "1",
+      electron_run_as_node: "1",
+      ELECTRON_NO_ATTACH_CONSOLE: "1",
+      TMP: "C:\\Windows\\Temp",
+      temp: "C:\\Users\\Fish\\AppData\\Local\\Temp",
+      HTTP_PROXY: "http://127.0.0.1:7895",
+      HTTPS_PROXY: "http://127.0.0.1:7895",
+    },
+  });
 
   assert.equal(winSpecOffline.backend, "windows-restricted-token");
   assert.equal(winSpecOffline.command, "node.exe");
@@ -498,14 +398,8 @@ test("buildIsolationSpec generates valid specs for Linux bwrap, macOS sandbox-ex
   assert.equal("temp" in winSpecOffline.env, false);
   assert.equal(winSpecOffline.env.TMP, "C:\\temp\\wt-win-tmp");
   assert.equal(winSpecOffline.env.TEMP, "C:\\temp\\wt-win-tmp");
-  assert.equal(
-    winSpecOffline.env.PRISMUX_SANDBOX_WORKTREE,
-    "C:\\work\\wt-win"
-  );
-  assert.equal(
-    winSpecOffline.env.PRISMUX_SANDBOX_MODE,
-    "restricted-token"
-  );
+  assert.equal(winSpecOffline.env.PRISMUX_SANDBOX_WORKTREE, "C:\\work\\wt-win");
+  assert.equal(winSpecOffline.env.PRISMUX_SANDBOX_MODE, "restricted-token");
   assert.equal(winSpecOffline.windowsJobPolicy?.restrictedToken, true);
   assert.equal(winSpecOffline.windowsJobPolicy?.killOnJobClose, true);
 
@@ -513,17 +407,12 @@ test("buildIsolationSpec generates valid specs for Linux bwrap, macOS sandbox-ex
     worktreePath: "C:\\work\\wt-win",
     writableTempDirs: [],
     egressEnabled: true,
-    platform: "win32"
+    platform: "win32",
   });
-  const winSpecOnline = sandbox.buildIsolationSpec(
-    winPolicyOnline,
-    "pnpm.cmd",
-    ["install"],
-    {
-      baseEnv: { ELECTRON_RUN_AS_NODE: "1" },
-      proxyUrl: "http://127.0.0.1:39123"
-    }
-  );
+  const winSpecOnline = sandbox.buildIsolationSpec(winPolicyOnline, "pnpm.cmd", ["install"], {
+    baseEnv: { ELECTRON_RUN_AS_NODE: "1" },
+    proxyUrl: "http://127.0.0.1:39123",
+  });
   assert.equal(winSpecOnline.env.TMP, "C:\\work\\wt-win\\.prismux-tmp");
   assert.equal(winSpecOnline.env.TEMP, "C:\\work\\wt-win\\.prismux-tmp");
   assert.equal(winSpecOnline.env.HTTP_PROXY, "http://127.0.0.1:39123");
@@ -578,9 +467,7 @@ test("SandboxEgressProxy blocks all HTTP and CONNECT traffic when egress.enabled
   });
   t.after(async () => {
     upstreamServer.closeAllConnections?.();
-    await new Promise<void>((resolveClose) =>
-      upstreamServer.close(() => resolveClose())
-    );
+    await new Promise<void>((resolveClose) => upstreamServer.close(() => resolveClose()));
   });
 
   const upstreamPort = (upstreamServer.address() as AddressInfo).port;
@@ -588,7 +475,7 @@ test("SandboxEgressProxy blocks all HTTP and CONNECT traffic when egress.enabled
   const policy = sandbox.createPolicy({
     worktreePath: process.cwd(),
     egressEnabled: false,
-    allowedDomains: ["127.0.0.1"]
+    allowedDomains: ["127.0.0.1"],
   });
 
   const proxy = sandbox.createEgressProxy(policy);
@@ -604,7 +491,7 @@ test("SandboxEgressProxy blocks all HTTP and CONNECT traffic when egress.enabled
   const httpRes = await sendHttpViaProxy({
     proxyHost: "127.0.0.1",
     proxyPort,
-    targetUrl: `http://127.0.0.1:${upstreamPort}/hello`
+    targetUrl: `http://127.0.0.1:${upstreamPort}/hello`,
   });
   assert.equal(httpRes.statusCode, 403);
   const errorJson = JSON.parse(httpRes.body) as {
@@ -620,7 +507,7 @@ test("SandboxEgressProxy blocks all HTTP and CONNECT traffic when egress.enabled
   const connectRes = await sendConnectHandshake({
     proxyHost: "127.0.0.1",
     proxyPort,
-    authority: `127.0.0.1:${upstreamPort}`
+    authority: `127.0.0.1:${upstreamPort}`,
   });
   assert.match(connectRes.statusLine, /^HTTP\/1\.1 403 Forbidden/i);
   await readSocketUntilClose(connectRes.socket, connectRes.bufferedTail);
@@ -652,14 +539,14 @@ test("SandboxEgressProxy forwards allowlisted HTTP & CONNECT tunnels and blocks 
 
     res.writeHead(200, {
       "Content-Type": "application/json",
-      "X-Upstream-Seen": "prismux-test"
+      "X-Upstream-Seen": "prismux-test",
     });
     res.end(
       JSON.stringify({
         ok: true,
         method: req.method,
-        url: req.url
-      })
+        url: req.url,
+      }),
     );
   });
 
@@ -668,9 +555,7 @@ test("SandboxEgressProxy forwards allowlisted HTTP & CONNECT tunnels and blocks 
   });
   t.after(async () => {
     upstreamServer.closeAllConnections?.();
-    await new Promise<void>((resolveClose) =>
-      upstreamServer.close(() => resolveClose())
-    );
+    await new Promise<void>((resolveClose) => upstreamServer.close(() => resolveClose()));
   });
 
   const upstreamPort = (upstreamServer.address() as AddressInfo).port;
@@ -678,7 +563,7 @@ test("SandboxEgressProxy forwards allowlisted HTTP & CONNECT tunnels and blocks 
   const policy = sandbox.createPolicy({
     worktreePath: process.cwd(),
     egressEnabled: true,
-    allowedDomains: ["127.0.0.1"]
+    allowedDomains: ["127.0.0.1"],
   });
 
   const proxy = new SandboxEgressProxy(policy);
@@ -694,13 +579,13 @@ test("SandboxEgressProxy forwards allowlisted HTTP & CONNECT tunnels and blocks 
   const getRes = await sendHttpViaProxy({
     proxyHost: "127.0.0.1",
     proxyPort,
-    targetUrl: `http://127.0.0.1:${upstreamPort}/hello?x=1`
+    targetUrl: `http://127.0.0.1:${upstreamPort}/hello?x=1`,
   });
   assert.equal(getRes.statusCode, 200);
   assert.deepEqual(JSON.parse(getRes.body), {
     ok: true,
     method: "GET",
-    url: "/hello?x=1"
+    url: "/hello?x=1",
   });
 
   // 2. Allowlisted HTTP POST
@@ -709,31 +594,25 @@ test("SandboxEgressProxy forwards allowlisted HTTP & CONNECT tunnels and blocks 
     proxyPort,
     targetUrl: `http://127.0.0.1:${upstreamPort}/echo`,
     method: "POST",
-    body: JSON.stringify({ hello: "sandbox" })
+    body: JSON.stringify({ hello: "sandbox" }),
   });
   assert.equal(postRes.statusCode, 200);
   assert.deepEqual(JSON.parse(postRes.body), {
-    echoed: JSON.stringify({ hello: "sandbox" })
+    echoed: JSON.stringify({ hello: "sandbox" }),
   });
 
   // 3. Allowlisted CONNECT tunnel carries real bidirectional TCP traffic
   const tunnel = await sendConnectHandshake({
     proxyHost: "127.0.0.1",
     proxyPort,
-    authority: `127.0.0.1:${upstreamPort}`
+    authority: `127.0.0.1:${upstreamPort}`,
   });
-  assert.match(
-    tunnel.statusLine,
-    /^HTTP\/1\.1 200 Connection Established/i
-  );
+  assert.match(tunnel.statusLine, /^HTTP\/1\.1 200 Connection Established/i);
 
   tunnel.socket.write(
-    `GET /tunnel-check HTTP/1.1\r\nHost: 127.0.0.1:${upstreamPort}\r\nConnection: close\r\n\r\n`
+    `GET /tunnel-check HTTP/1.1\r\nHost: 127.0.0.1:${upstreamPort}\r\nConnection: close\r\n\r\n`,
   );
-  const tunnelRawResponse = await readSocketUntilClose(
-    tunnel.socket,
-    tunnel.bufferedTail
-  );
+  const tunnelRawResponse = await readSocketUntilClose(tunnel.socket, tunnel.bufferedTail);
   assert.match(tunnelRawResponse, /^HTTP\/1\.1 200 OK/);
   assert.match(tunnelRawResponse, /X-Upstream-Seen: prismux-test/i);
   assert.match(tunnelRawResponse, /"url":"\/tunnel-check"/);
@@ -742,7 +621,7 @@ test("SandboxEgressProxy forwards allowlisted HTTP & CONNECT tunnels and blocks 
   const blockedHttp = await sendHttpViaProxy({
     proxyHost: "127.0.0.1",
     proxyPort,
-    targetUrl: "http://blocked.example.com/secret"
+    targetUrl: "http://blocked.example.com/secret",
   });
   assert.equal(blockedHttp.statusCode, 403);
   const blockedBody = JSON.parse(blockedHttp.body) as {
@@ -757,13 +636,10 @@ test("SandboxEgressProxy forwards allowlisted HTTP & CONNECT tunnels and blocks 
   const blockedConnect = await sendConnectHandshake({
     proxyHost: "127.0.0.1",
     proxyPort,
-    authority: "blocked.example.com:443"
+    authority: "blocked.example.com:443",
   });
   assert.match(blockedConnect.statusLine, /^HTTP\/1\.1 403 Forbidden/i);
-  await readSocketUntilClose(
-    blockedConnect.socket,
-    blockedConnect.bufferedTail
-  );
+  await readSocketUntilClose(blockedConnect.socket, blockedConnect.bufferedTail);
 
   // 6. Verify full audit trail
   const audit = proxy.getAuditLog();
@@ -772,7 +648,7 @@ test("SandboxEgressProxy forwards allowlisted HTTP & CONNECT tunnels and blocks 
     audit.map((entry) => ({
       protocol: entry.protocol,
       targetHost: entry.targetHost,
-      decision: entry.decision
+      decision: entry.decision,
     })),
     [
       { protocol: "HTTP", targetHost: "127.0.0.1", decision: "allow" },
@@ -781,14 +657,14 @@ test("SandboxEgressProxy forwards allowlisted HTTP & CONNECT tunnels and blocks 
       {
         protocol: "HTTP",
         targetHost: "blocked.example.com",
-        decision: "deny"
+        decision: "deny",
       },
       {
         protocol: "CONNECT",
         targetHost: "blocked.example.com",
-        decision: "deny"
-      }
-    ]
+        decision: "deny",
+      },
+    ],
   );
   for (const entry of audit) {
     assert.equal(typeof entry.timestamp, "number");

@@ -12624,7 +12624,10 @@ describe("AcpAdapterV2", () => {
         const blocks = capturedPrompts[0]!;
         assert.isFalse(blocks.some((block) => block.type === "image"));
         const combinedText = blocks
-          .filter((block): block is Extract<EffectAcpSchema.ContentBlock, { type: "text" }> => block.type === "text")
+          .filter(
+            (block): block is Extract<EffectAcpSchema.ContentBlock, { type: "text" }> =>
+              block.type === "text",
+          )
           .map((block) => block.text)
           .join("\n");
         assert.include(combinedText, "Inspect this screenshot.");

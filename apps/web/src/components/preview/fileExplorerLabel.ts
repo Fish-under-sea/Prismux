@@ -1,4 +1,7 @@
-import type { ExecutionEnvironmentPlatformOs, FileManagerRevealKind } from "@prismux/core-contracts";
+import type {
+  ExecutionEnvironmentPlatformOs,
+  FileManagerRevealKind,
+} from "@prismux/core-contracts";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";

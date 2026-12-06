@@ -78,7 +78,9 @@ function tabKindIcon(tab: WorkspaceTab): ReactNode {
     case "terminal":
       return <TerminalIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />;
     case "diff":
-      return <GitCompareArrowsIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />;
+      return (
+        <GitCompareArrowsIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+      );
     case "browser":
       return <GlobeIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />;
     case "simulator":
@@ -88,9 +90,13 @@ function tabKindIcon(tab: WorkspaceTab): ReactNode {
     case "related":
       return <Link2Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />;
     case "device":
-      return <TabletSmartphoneIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />;
+      return (
+        <TabletSmartphoneIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+      );
     case "side-chat":
-      return <MessageSquarePlusIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />;
+      return (
+        <MessageSquarePlusIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+      );
     case "thread":
     case "draft":
     case "agent":
@@ -115,7 +121,14 @@ function containsTarget(container: SubmenuContainerLike, candidate: unknown): bo
 }
 
 function isEventInsideElement(
-  event: Event | { readonly target?: unknown; readonly relatedTarget?: unknown; readonly composedPath?: () => unknown[] } | undefined,
+  event:
+    | Event
+    | {
+        readonly target?: unknown;
+        readonly relatedTarget?: unknown;
+        readonly composedPath?: () => unknown[];
+      }
+    | undefined,
   container: SubmenuContainerLike | null,
 ): boolean {
   if (!container || !event) return false;
@@ -143,7 +156,14 @@ function isEventInsideElement(
 export function shouldPreservePopoverOnSubmenuDismiss(input: {
   readonly nextOpen: boolean;
   readonly reason: string | undefined;
-  readonly event: Event | { readonly target?: unknown; readonly relatedTarget?: unknown; readonly composedPath?: () => unknown[] } | undefined;
+  readonly event:
+    | Event
+    | {
+        readonly target?: unknown;
+        readonly relatedTarget?: unknown;
+        readonly composedPath?: () => unknown[];
+      }
+    | undefined;
   readonly submenuEl: SubmenuContainerLike | null;
   readonly activeElement?: unknown;
 }): boolean {
@@ -295,10 +315,8 @@ export const WorkspaceNewTabPopover = memo(function WorkspaceNewTabPopover(
       return;
     }
     if (activeSubmenuAgentId !== null) {
-      const deferred = aimCone.shouldDeferSubmenuClose(
-        activeSubmenuAgentId,
-        pointer,
-        () => openAgentSubmenu(agentId, rowEl),
+      const deferred = aimCone.shouldDeferSubmenuClose(activeSubmenuAgentId, pointer, () =>
+        openAgentSubmenu(agentId, rowEl),
       );
       if (deferred) return;
     }
@@ -716,7 +734,10 @@ export const WorkspaceNewTabPopover = memo(function WorkspaceNewTabPopover(
           )}
 
           {/* Safe-Triangle Protected Hover Submenu portaled to body so glass overflow-hidden never clips it */}
-          {open && !searchResult.isSearching && activeSubmenuAgent && typeof document !== "undefined"
+          {open &&
+          !searchResult.isSearching &&
+          activeSubmenuAgent &&
+          typeof document !== "undefined"
             ? createPortal(
                 <div
                   ref={submenuPopupRef}
@@ -757,7 +778,10 @@ export const WorkspaceNewTabPopover = memo(function WorkspaceNewTabPopover(
                       }}
                       className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-foreground outline-none transition-colors hover:bg-foreground/[0.08] focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-white/[0.1]"
                     >
-                      <Columns2Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                      <Columns2Icon
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                        aria-hidden
+                      />
                       <span className="truncate">
                         在右侧边栏打开 {activeSubmenuAgent.displayName}
                       </span>

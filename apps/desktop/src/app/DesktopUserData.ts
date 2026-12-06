@@ -428,59 +428,57 @@ export const cleanupCompileCache = Effect.fn("desktop.userData.cleanupCompileCac
  * Lightweight post-startup maintenance capping Chromium userData & compile-cache growth
  * without blocking window launch. All failures are swallowed so locked active files never disrupt UX.
  */
-export const runUserDataMaintenance = Effect.fn("desktop.userData.runMaintenance")(function* (input: {
-  readonly userDataPath: string;
-  readonly compileCacheDir?: string | undefined;
-  readonly nowMs?: number;
-  readonly crashpadMaxFiles?: number;
-  readonly crashpadMaxAgeMs?: number;
-  readonly crashpadMaxTotalBytes?: number;
-  readonly codeCacheMaxBytes?: number;
-  readonly previewPartitionMaxAgeMs?: number;
-  readonly compileCacheMaxAgeMs?: number;
-  readonly compileCacheMaxBytes?: number;
-}): Effect.fn.Return<
-  DesktopUserDataMaintenanceResult,
-  never,
-  FileSystem.FileSystem | Path.Path
-> {
-  const nowMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
-  const crashpadRemoved = yield* cleanupCrashpadReports({
-    userDataPath: input.userDataPath,
-    nowMs,
-    ...(input.crashpadMaxFiles === undefined ? {} : { maxFiles: input.crashpadMaxFiles }),
-    ...(input.crashpadMaxAgeMs === undefined ? {} : { maxAgeMs: input.crashpadMaxAgeMs }),
-    ...(input.crashpadMaxTotalBytes === undefined
-      ? {}
-      : { maxTotalBytes: input.crashpadMaxTotalBytes }),
-  }).pipe(Effect.orElseSucceed(() => 0));
-  const codeCacheRemoved = yield* trimCodeCache({
-    userDataPath: input.userDataPath,
-    ...(input.codeCacheMaxBytes === undefined ? {} : { maxBytes: input.codeCacheMaxBytes }),
-  }).pipe(Effect.orElseSucceed(() => 0));
-  const previewPartitionsRemoved = yield* pruneOrphanedPreviewPartitions({
-    userDataPath: input.userDataPath,
-    nowMs,
-    ...(input.previewPartitionMaxAgeMs === undefined
-      ? {}
-      : { maxAgeMs: input.previewPartitionMaxAgeMs }),
-  }).pipe(Effect.orElseSucceed(() => 0));
-  const compileCacheRemoved = input.compileCacheDir
-    ? yield* cleanupCompileCache({
-        compileCacheDir: input.compileCacheDir,
-        nowMs,
-        ...(input.compileCacheMaxAgeMs === undefined
-          ? {}
-          : { maxAgeMs: input.compileCacheMaxAgeMs }),
-        ...(input.compileCacheMaxBytes === undefined
-          ? {}
-          : { maxBytes: input.compileCacheMaxBytes }),
-      }).pipe(Effect.orElseSucceed(() => 0))
-    : 0;
-  return {
-    crashpadRemoved,
-    codeCacheRemoved,
-    previewPartitionsRemoved,
-    compileCacheRemoved,
-  };
-});
+export const runUserDataMaintenance = Effect.fn("desktop.userData.runMaintenance")(
+  function* (input: {
+    readonly userDataPath: string;
+    readonly compileCacheDir?: string | undefined;
+    readonly nowMs?: number;
+    readonly crashpadMaxFiles?: number;
+    readonly crashpadMaxAgeMs?: number;
+    readonly crashpadMaxTotalBytes?: number;
+    readonly codeCacheMaxBytes?: number;
+    readonly previewPartitionMaxAgeMs?: number;
+    readonly compileCacheMaxAgeMs?: number;
+    readonly compileCacheMaxBytes?: number;
+  }): Effect.fn.Return<DesktopUserDataMaintenanceResult, never, FileSystem.FileSystem | Path.Path> {
+    const nowMs = input.nowMs ?? (yield* Clock.currentTimeMillis);
+    const crashpadRemoved = yield* cleanupCrashpadReports({
+      userDataPath: input.userDataPath,
+      nowMs,
+      ...(input.crashpadMaxFiles === undefined ? {} : { maxFiles: input.crashpadMaxFiles }),
+      ...(input.crashpadMaxAgeMs === undefined ? {} : { maxAgeMs: input.crashpadMaxAgeMs }),
+      ...(input.crashpadMaxTotalBytes === undefined
+        ? {}
+        : { maxTotalBytes: input.crashpadMaxTotalBytes }),
+    }).pipe(Effect.orElseSucceed(() => 0));
+    const codeCacheRemoved = yield* trimCodeCache({
+      userDataPath: input.userDataPath,
+      ...(input.codeCacheMaxBytes === undefined ? {} : { maxBytes: input.codeCacheMaxBytes }),
+    }).pipe(Effect.orElseSucceed(() => 0));
+    const previewPartitionsRemoved = yield* pruneOrphanedPreviewPartitions({
+      userDataPath: input.userDataPath,
+      nowMs,
+      ...(input.previewPartitionMaxAgeMs === undefined
+        ? {}
+        : { maxAgeMs: input.previewPartitionMaxAgeMs }),
+    }).pipe(Effect.orElseSucceed(() => 0));
+    const compileCacheRemoved = input.compileCacheDir
+      ? yield* cleanupCompileCache({
+          compileCacheDir: input.compileCacheDir,
+          nowMs,
+          ...(input.compileCacheMaxAgeMs === undefined
+            ? {}
+            : { maxAgeMs: input.compileCacheMaxAgeMs }),
+          ...(input.compileCacheMaxBytes === undefined
+            ? {}
+            : { maxBytes: input.compileCacheMaxBytes }),
+        }).pipe(Effect.orElseSucceed(() => 0))
+      : 0;
+    return {
+      crashpadRemoved,
+      codeCacheRemoved,
+      previewPartitionsRemoved,
+      compileCacheRemoved,
+    };
+  },
+);

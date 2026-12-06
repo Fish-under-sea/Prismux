@@ -74,10 +74,7 @@ function makeRightPanelProps(overrides: Partial<RightPanelTabsProps> = {}): Righ
   };
 }
 
-function renderRightPanel(
-  props: Partial<RightPanelTabsProps>,
-  managedTopbar: boolean,
-): string {
+function renderRightPanel(props: Partial<RightPanelTabsProps>, managedTopbar: boolean): string {
   const portalValue: WorkspaceTopbarPortalContextValue = {
     managed: managedTopbar,
     slotElement: null,

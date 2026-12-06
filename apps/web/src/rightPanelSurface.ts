@@ -1,8 +1,4 @@
-import {
-  ThreadId,
-  type EnvironmentId,
-  type ProviderInstanceId,
-} from "@prismux/core-contracts";
+import { ThreadId, type EnvironmentId, type ProviderInstanceId } from "@prismux/core-contracts";
 
 import type { LinkedThreadSurface } from "./linkedThreadSurface";
 import type { AgentBrandId } from "./prismux/agentBrand";

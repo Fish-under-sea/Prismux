@@ -149,11 +149,7 @@ export function useProviderLaunchModePreferences(): {
   readonly setGlobalDefaultMode: (mode: ProviderLaunchMode) => void;
   readonly setInstanceMode: (instanceId: string, mode: ProviderLaunchMode | null) => void;
 } {
-  const state = useSyncExternalStore(
-    subscribe,
-    readProviderLaunchModeState,
-    () => DEFAULT_STATE,
-  );
+  const state = useSyncExternalStore(subscribe, readProviderLaunchModeState, () => DEFAULT_STATE);
   return {
     state,
     setGlobalDefaultMode: setGlobalDefaultLaunchMode,

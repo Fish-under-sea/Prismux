@@ -252,26 +252,27 @@ describe("UsageLedgerStore", () => {
           const sessionDir = NodePath.join(dshHome, "sessions", "proj-x", "sess-doomed");
           NodeFS.mkdirSync(sessionDir, { recursive: true });
           const ts = Date.parse("2026-11-28T12:00:00Z");
-          const payload = [
-            { type: "session", version: 4, id: "sess-doomed", createdAt: ts - 100 },
-            { seq: 1, type: "step/start", time: ts, data: { turn: 1, step: 1 } },
-            {
-              seq: 2,
-              type: "assistant/message",
-              time: ts + 500,
-              data: {
-                turn: 1,
-                step: 1,
-                usage: { inputTokens: 2_500, cacheReadTokens: 2_000, outputTokens: 300 },
-                message: {
-                  source: { provider: "magpie", model: "deepseek-chat" },
-                  content: [],
+          const payload =
+            [
+              { type: "session", version: 4, id: "sess-doomed", createdAt: ts - 100 },
+              { seq: 1, type: "step/start", time: ts, data: { turn: 1, step: 1 } },
+              {
+                seq: 2,
+                type: "assistant/message",
+                time: ts + 500,
+                data: {
+                  turn: 1,
+                  step: 1,
+                  usage: { inputTokens: 2_500, cacheReadTokens: 2_000, outputTokens: 300 },
+                  message: {
+                    source: { provider: "magpie", model: "deepseek-chat" },
+                    content: [],
+                  },
                 },
               },
-            },
-          ]
-            .map((line) => JSON.stringify(line))
-            .join("\n") + "\n";
+            ]
+              .map((line) => JSON.stringify(line))
+              .join("\n") + "\n";
           NodeFS.writeFileSync(
             NodePath.join(sessionDir, "session.jsonl.zstd"),
             NodeZlib.zstdCompressSync(Buffer.from(payload, "utf8")),
@@ -301,7 +302,9 @@ describe("UsageLedgerStore", () => {
             Layer.succeed(
               HttpClient.HttpClient,
               HttpClient.make((request) =>
-                Effect.succeed(HttpClientResponse.fromWeb(request, new Response("{}", { status: 404 }))),
+                Effect.succeed(
+                  HttpClientResponse.fromWeb(request, new Response("{}", { status: 404 })),
+                ),
               ),
             ),
             Layer.mock(AntigravityUsage.AntigravityUsage)({
@@ -363,23 +366,24 @@ describe("UsageLedgerStore", () => {
           const sessionDir = NodePath.join(dshHome, "sessions", "proj-del", "sess-pre-flush");
           NodeFS.mkdirSync(sessionDir, { recursive: true });
           const ts = Date.parse("2026-11-28T13:00:00Z");
-          const payload = [
-            { type: "session", version: 4, id: "sess-pre-flush", createdAt: ts - 100 },
-            { seq: 1, type: "step/start", time: ts, data: { turn: 1, step: 1 } },
-            {
-              seq: 2,
-              type: "assistant/message",
-              time: ts + 400,
-              data: {
-                turn: 1,
-                step: 1,
-                usage: { inputTokens: 4_000, cacheReadTokens: 3_500, outputTokens: 250 },
-                message: { source: { provider: "magpie", model: "group/glm" }, content: [] },
+          const payload =
+            [
+              { type: "session", version: 4, id: "sess-pre-flush", createdAt: ts - 100 },
+              { seq: 1, type: "step/start", time: ts, data: { turn: 1, step: 1 } },
+              {
+                seq: 2,
+                type: "assistant/message",
+                time: ts + 400,
+                data: {
+                  turn: 1,
+                  step: 1,
+                  usage: { inputTokens: 4_000, cacheReadTokens: 3_500, outputTokens: 250 },
+                  message: { source: { provider: "magpie", model: "group/glm" }, content: [] },
+                },
               },
-            },
-          ]
-            .map((line) => JSON.stringify(line))
-            .join("\n") + "\n";
+            ]
+              .map((line) => JSON.stringify(line))
+              .join("\n") + "\n";
           NodeFS.writeFileSync(
             NodePath.join(sessionDir, "session.jsonl.zstd"),
             NodeZlib.zstdCompressSync(Buffer.from(payload, "utf8")),

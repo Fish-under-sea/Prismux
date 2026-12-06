@@ -1,6 +1,9 @@
 import { canCreateProjectInEnvironment } from "@prismux/client-runtime/operations/projects";
 import type { EnvironmentProject } from "@prismux/client-runtime/state/shell";
-import { AuthSourceControlWriteScope, resolveEnvironmentMachineKind } from "@prismux/core-contracts";
+import {
+  AuthSourceControlWriteScope,
+  resolveEnvironmentMachineKind,
+} from "@prismux/core-contracts";
 
 import type { EnvironmentOption } from "../components/BranchToolbar.logic";
 import { useEnvironments } from "../state/environments";

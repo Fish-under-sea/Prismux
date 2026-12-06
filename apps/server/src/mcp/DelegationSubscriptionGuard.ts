@@ -229,9 +229,9 @@ const UNATTENDED_NAMESPACE_RE =
   /(?:^|[:/_\-\s])(cron|overnight[-_]?factory|scheduled[-_]?task)(?:$|[:/_\-\s])/iu;
 const MULTI_USER_OR_WEBHOOK_TAG_RE =
   /^(?:webhook|public[-_]?webhook|qq[-_]?group|multi[-_]?user)$/iu;
-const MULTI_USER_OR_WEBHOOK_NAMESPACE_RE =
-  /(?:^|[:/_\-\s])(webhook|qq[-_]?group)(?:$|[:/_\-\s])/iu;
-const ANTIGRAVITY_FIRST_PARTY_MODEL_RE = /^(?:gemini|gemma|orchestrator|antigravity)(?:$|[.\-_:\s/])/iu;
+const MULTI_USER_OR_WEBHOOK_NAMESPACE_RE = /(?:^|[:/_\-\s])(webhook|qq[-_]?group)(?:$|[:/_\-\s])/iu;
+const ANTIGRAVITY_FIRST_PARTY_MODEL_RE =
+  /^(?:gemini|gemma|orchestrator|antigravity)(?:$|[.\-_:\s/])/iu;
 
 /**
  * Classifies whether a model slug under Google Antigravity (`agy`) is a bundled

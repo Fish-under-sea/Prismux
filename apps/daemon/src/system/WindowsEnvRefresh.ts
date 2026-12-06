@@ -41,7 +41,7 @@ export const REFRESHABLE_WINDOWS_ENV_KEYS = new Set<string>([
   "PRISMUX_7ZA_PATH",
   "PRISMUX_SQLITE_VEC_PATH",
   "PATHEXT",
-  "STEAM_PATH"
+  "STEAM_PATH",
 ]);
 
 export interface ParsedRegistryEnvEntry {
@@ -145,10 +145,7 @@ function buildCaseInsensitiveLookup(
  * Expands Windows `%VAR%` references up to 3 passes using a case-insensitive
  * lookup map. Unresolved variables are preserved verbatim.
  */
-export function expandWindowsEnvVars(
-  input: string,
-  lookup: ReadonlyMap<string, string>
-): string {
+export function expandWindowsEnvVars(input: string, lookup: ReadonlyMap<string, string>): string {
   if (!input.includes("%")) {
     return input;
   }
@@ -174,8 +171,7 @@ export function expandWindowsEnvVars(
 function normalizeWinPathEntryKey(entry: string): string {
   const cleaned = entry.trim().replace(/^"|"$/g, "").replace(/\//g, "\\");
   // Keep drive roots like `C:\` intact; strip redundant trailing backslashes elsewhere.
-  const withoutTrailing =
-    cleaned.length > 3 ? cleaned.replace(/\\+$/, "") : cleaned;
+  const withoutTrailing = cleaned.length > 3 ? cleaned.replace(/\\+$/, "") : cleaned;
   return withoutTrailing.toLowerCase();
 }
 
@@ -203,7 +199,7 @@ function splitPathList(raw: string | undefined): string[] {
 export function mergeWindowsPathLists(
   processPath: string | undefined,
   hklmPath: string | undefined,
-  hkcuPath: string | undefined
+  hkcuPath: string | undefined,
 ): string {
   const hklmEntries = splitPathList(hklmPath);
   const hkcuEntries = splitPathList(hkcuPath);
@@ -215,7 +211,7 @@ export function mergeWindowsPathLists(
   }
 
   const processOnly = processEntries.filter(
-    (item) => !registryKeys.has(normalizeWinPathEntryKey(item))
+    (item) => !registryKeys.has(normalizeWinPathEntryKey(item)),
   );
 
   const seen = new Set<string>();
@@ -233,7 +229,7 @@ export function mergeWindowsPathLists(
 
 function findEnvKeyCaseInsensitive(
   env: Record<string, string | undefined>,
-  targetName: string
+  targetName: string,
 ): string | undefined {
   const upper = targetName.toUpperCase();
   for (const key of Object.keys(env)) {
@@ -246,7 +242,7 @@ function findEnvKeyCaseInsensitive(
 
 function getEnvValueCaseInsensitive(
   env: Record<string, string | undefined>,
-  targetName: string
+  targetName: string,
 ): string | undefined {
   const key = findEnvKeyCaseInsensitive(env, targetName);
   return key !== undefined ? env[key] : undefined;
@@ -255,22 +251,19 @@ function getEnvValueCaseInsensitive(
 function setEnvValuePreservingKeyCase(
   env: Record<string, string | undefined>,
   canonicalKey: string,
-  value: string
+  value: string,
 ): void {
   const existingKey = findEnvKeyCaseInsensitive(env, canonicalKey);
   env[existingKey ?? canonicalKey] = value;
 }
 
-async function defaultQueryRegistryHive(
-  hiveKey: string,
-  timeoutMs: number
-): Promise<string> {
+async function defaultQueryRegistryHive(hiveKey: string, timeoutMs: number): Promise<string> {
   const { stdout } = await execFileAsync("reg.exe", ["query", hiveKey], {
     timeout: timeoutMs,
     windowsHide: true,
     maxBuffer: 2 * 1024 * 1024,
     encoding: "buffer",
-    env: sanitizeChildEnv(process.env)
+    env: sanitizeChildEnv(process.env),
   });
   return decodeWindowsProcessOutput(stdout);
 }
@@ -285,7 +278,7 @@ async function defaultQueryRegistryHive(
  * timeouts degrade gracefully without throwing.
  */
 export async function refreshWindowsEnvironmentFromRegistry(
-  options: WindowsEnvRefreshOptions = {}
+  options: WindowsEnvRefreshOptions = {},
 ): Promise<WindowsEnvRefreshResult> {
   const platform = options.platform ?? process.platform;
   const targetEnv = options.targetEnv ?? process.env;
@@ -293,15 +286,12 @@ export async function refreshWindowsEnvironmentFromRegistry(
     return { refreshed: false, updatedKeys: [], pathEntryCount: 0 };
   }
 
-  const timeoutMs = Math.max(
-    100,
-    options.timeoutMs ?? DEFAULT_REG_QUERY_TIMEOUT_MS
-  );
+  const timeoutMs = Math.max(100, options.timeoutMs ?? DEFAULT_REG_QUERY_TIMEOUT_MS);
   const queryHive = options.queryRegistryHive ?? defaultQueryRegistryHive;
 
   const [hklmResult, hkcuResult] = await Promise.allSettled([
     queryHive(WINDOWS_HKLM_ENV_KEY, timeoutMs),
-    queryHive(WINDOWS_HKCU_ENV_KEY, timeoutMs)
+    queryHive(WINDOWS_HKCU_ENV_KEY, timeoutMs),
   ]);
 
   const errors: string[] = [];
@@ -309,14 +299,14 @@ export async function refreshWindowsEnvironmentFromRegistry(
     hklmResult.status === "fulfilled"
       ? parseRegQueryOutput(hklmResult.value)
       : (errors.push(
-          `HKLM: ${hklmResult.reason instanceof Error ? hklmResult.reason.message : String(hklmResult.reason)}`
+          `HKLM: ${hklmResult.reason instanceof Error ? hklmResult.reason.message : String(hklmResult.reason)}`,
         ),
         []);
   const hkcuEntries =
     hkcuResult.status === "fulfilled"
       ? parseRegQueryOutput(hkcuResult.value)
       : (errors.push(
-          `HKCU: ${hkcuResult.reason instanceof Error ? hkcuResult.reason.message : String(hkcuResult.reason)}`
+          `HKCU: ${hkcuResult.reason instanceof Error ? hkcuResult.reason.message : String(hkcuResult.reason)}`,
         ),
         []);
 
@@ -325,7 +315,7 @@ export async function refreshWindowsEnvironmentFromRegistry(
       refreshed: false,
       updatedKeys: [],
       pathEntryCount: splitPathList(getEnvValueCaseInsensitive(targetEnv, "PATH")).length,
-      ...(errors.length > 0 ? { error: errors.join("; ") } : {})
+      ...(errors.length > 0 ? { error: errors.join("; ") } : {}),
     };
   }
 
@@ -384,11 +374,7 @@ export async function refreshWindowsEnvironmentFromRegistry(
   const expandedHkcuPath =
     rawHkcuPath !== undefined ? expandWindowsEnvVars(rawHkcuPath, lookup) : undefined;
   const prevPath = getEnvValueCaseInsensitive(targetEnv, "PATH");
-  const mergedPath = mergeWindowsPathLists(
-    prevPath,
-    expandedHklmPath,
-    expandedHkcuPath
-  );
+  const mergedPath = mergeWindowsPathLists(prevPath, expandedHklmPath, expandedHkcuPath);
 
   if (mergedPath.length > 0 && mergedPath !== prevPath) {
     setEnvValuePreservingKeyCase(targetEnv, "PATH", mergedPath);
@@ -399,7 +385,7 @@ export async function refreshWindowsEnvironmentFromRegistry(
     refreshed: true,
     updatedKeys,
     pathEntryCount: splitPathList(mergedPath).length,
-    ...(errors.length > 0 ? { error: errors.join("; ") } : {})
+    ...(errors.length > 0 ? { error: errors.join("; ") } : {}),
   };
 }
 
@@ -413,7 +399,7 @@ export async function refreshWindowsEnvironmentFromRegistry(
  */
 export function resolveExecutableExtensions(
   platform: NodeJS.Platform = process.platform,
-  pathext?: string
+  pathext?: string,
 ): readonly string[] {
   if (platform !== "win32") {
     return [""];
@@ -430,7 +416,7 @@ export function resolveExecutableExtensions(
     pathext
       .split(";")
       .map((ext) => ext.trim().toLowerCase())
-      .filter((ext) => ext.startsWith("."))
+      .filter((ext) => ext.startsWith(".")),
   );
 
   const ordered: string[] = [];
@@ -461,7 +447,7 @@ export function findExecutableOnPath(
     env?: Record<string, string | undefined>;
     platform?: NodeJS.Platform;
     extraDirs?: readonly string[];
-  } = {}
+  } = {},
 ): string | null {
   const platform = options.platform ?? process.platform;
   const env = options.env ?? process.env;
@@ -473,12 +459,9 @@ export function findExecutableOnPath(
   // If a command already contains path separators, resolve it directly first.
   for (const cmd of commandNames) {
     if (cmd.includes("/") || cmd.includes("\\")) {
-      const hasWinExeExt =
-        platform === "win32" && WIN32_EXPLICIT_EXECUTABLE_EXT_RE.test(cmd);
+      const hasWinExeExt = platform === "win32" && WIN32_EXPLICIT_EXECUTABLE_EXT_RE.test(cmd);
       const variants =
-        platform !== "win32" || hasWinExeExt
-          ? [cmd]
-          : exts.map((ext) => `${cmd}${ext}`);
+        platform !== "win32" || hasWinExeExt ? [cmd] : exts.map((ext) => `${cmd}${ext}`);
       for (const candidate of variants) {
         if (isFileSafe(candidate)) {
           return candidate;
@@ -506,12 +489,8 @@ export function findExecutableOnPath(
         continue;
       }
       const hasExplicitExt =
-        platform === "win32"
-          ? WIN32_EXPLICIT_EXECUTABLE_EXT_RE.test(cmd)
-          : false;
-      const variants = hasExplicitExt
-        ? [cmd]
-        : exts.map((ext) => `${cmd}${ext}`);
+        platform === "win32" ? WIN32_EXPLICIT_EXECUTABLE_EXT_RE.test(cmd) : false;
+      const variants = hasExplicitExt ? [cmd] : exts.map((ext) => `${cmd}${ext}`);
 
       for (const variant of variants) {
         const candidate = join(dir, variant);
@@ -553,24 +532,22 @@ export function buildSafeCliSpawnSpec(
   options: {
     platform?: NodeJS.Platform;
     env?: Record<string, string | undefined>;
-  } = {}
+  } = {},
 ): SafeCliSpawnSpec {
   const platform = options.platform ?? process.platform;
   const cleanEnv = sanitizeChildEnv(options.env ?? process.env);
 
   if (platform === "win32" && WIN32_CMD_SCRIPT_EXT_RE.test(executablePath)) {
-    const comspec =
-      getEnvValueCaseInsensitive(cleanEnv, "COMSPEC")?.trim() || "cmd.exe";
+    const comspec = getEnvValueCaseInsensitive(cleanEnv, "COMSPEC")?.trim() || "cmd.exe";
     const quotedExe = quoteWindowsCmdToken(executablePath, true);
     const quotedArgs = args.map((arg) => quoteWindowsCmdToken(arg, false));
-    const innerCommand =
-      quotedArgs.length > 0 ? `${quotedExe} ${quotedArgs.join(" ")}` : quotedExe;
+    const innerCommand = quotedArgs.length > 0 ? `${quotedExe} ${quotedArgs.join(" ")}` : quotedExe;
     return {
       file: comspec,
       args: ["/d", "/s", "/c", `"${innerCommand}"`],
       windowsVerbatimArguments: true,
       env: cleanEnv,
-      usesCmdWrapper: true
+      usesCmdWrapper: true,
     };
   }
 
@@ -579,6 +556,6 @@ export function buildSafeCliSpawnSpec(
     args: [...args],
     windowsVerbatimArguments: false,
     env: cleanEnv,
-    usesCmdWrapper: false
+    usesCmdWrapper: false,
   };
 }

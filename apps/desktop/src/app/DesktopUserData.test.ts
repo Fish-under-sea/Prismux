@@ -6,7 +6,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 
-import { cleanupOrphanedSnapShots, ORPHAN_SNAPSHOT_MAX_AGE_MS } from "../snapShot/DesktopSnapShot.ts";
+import {
+  cleanupOrphanedSnapShots,
+  ORPHAN_SNAPSHOT_MAX_AGE_MS,
+} from "../snapShot/DesktopSnapShot.ts";
 import {
   cleanupCompileCache,
   cleanupCrashpadReports,
@@ -221,34 +224,36 @@ it.effect("trims oldest Code Cache files when exceeding quota", () =>
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("prunes orphaned preview partitions unused >30 days while keeping active and unrelated ones", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const userDataPath = yield* fs.makeTempDirectoryScoped({ prefix: "prismux-partitions-" });
-    const partitionsDir = path.join(userDataPath, "Partitions");
-    const nowMs = Date.UTC(2026, 10, 26, 12, 0, 0);
+it.effect(
+  "prunes orphaned preview partitions unused >30 days while keeping active and unrelated ones",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const userDataPath = yield* fs.makeTempDirectoryScoped({ prefix: "prismux-partitions-" });
+      const partitionsDir = path.join(userDataPath, "Partitions");
+      const nowMs = Date.UTC(2026, 10, 26, 12, 0, 0);
 
-    const stalePreview = path.join(partitionsDir, "prismux-preview-stale");
-    const freshPreview = path.join(partitionsDir, "prismux-preview-fresh");
-    const unrelated = path.join(partitionsDir, "other-partition");
-    for (const dir of [stalePreview, freshPreview, unrelated]) {
-      yield* fs.makeDirectory(dir, { recursive: true });
-      yield* fs.writeFileString(path.join(dir, "Cache"), "data");
-    }
-    yield* setMtimeMs(fs, path.join(stalePreview, "Cache"), nowMs - 35 * DAY_MS);
-    yield* setMtimeMs(fs, stalePreview, nowMs - 35 * DAY_MS);
-    yield* setMtimeMs(fs, path.join(freshPreview, "Cache"), nowMs - 5 * DAY_MS);
-    yield* setMtimeMs(fs, freshPreview, nowMs - 5 * DAY_MS);
-    yield* setMtimeMs(fs, path.join(unrelated, "Cache"), nowMs - 90 * DAY_MS);
-    yield* setMtimeMs(fs, unrelated, nowMs - 90 * DAY_MS);
+      const stalePreview = path.join(partitionsDir, "prismux-preview-stale");
+      const freshPreview = path.join(partitionsDir, "prismux-preview-fresh");
+      const unrelated = path.join(partitionsDir, "other-partition");
+      for (const dir of [stalePreview, freshPreview, unrelated]) {
+        yield* fs.makeDirectory(dir, { recursive: true });
+        yield* fs.writeFileString(path.join(dir, "Cache"), "data");
+      }
+      yield* setMtimeMs(fs, path.join(stalePreview, "Cache"), nowMs - 35 * DAY_MS);
+      yield* setMtimeMs(fs, stalePreview, nowMs - 35 * DAY_MS);
+      yield* setMtimeMs(fs, path.join(freshPreview, "Cache"), nowMs - 5 * DAY_MS);
+      yield* setMtimeMs(fs, freshPreview, nowMs - 5 * DAY_MS);
+      yield* setMtimeMs(fs, path.join(unrelated, "Cache"), nowMs - 90 * DAY_MS);
+      yield* setMtimeMs(fs, unrelated, nowMs - 90 * DAY_MS);
 
-    const removed = yield* pruneOrphanedPreviewPartitions({ userDataPath, nowMs });
-    assert.equal(removed, 1);
-    assert.isFalse(yield* fs.exists(stalePreview));
-    assert.isTrue(yield* fs.exists(freshPreview));
-    assert.isTrue(yield* fs.exists(unrelated));
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+      const removed = yield* pruneOrphanedPreviewPartitions({ userDataPath, nowMs });
+      assert.equal(removed, 1);
+      assert.isFalse(yield* fs.exists(stalePreview));
+      assert.isTrue(yield* fs.exists(freshPreview));
+      assert.isTrue(yield* fs.exists(unrelated));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("cleans expired and oversized compile-cache entries and runs full maintenance", () =>
@@ -287,10 +292,7 @@ it.effect("cleans expired and oversized compile-cache entries and runs full main
     assert.isTrue(yield* fs.exists(keepNewer));
 
     // Also verify standalone cleanupCompileCache returns 0 when already under limits.
-    assert.equal(
-      yield* cleanupCompileCache({ compileCacheDir, nowMs, maxBytes: 1_500 }),
-      0,
-    );
+    assert.equal(yield* cleanupCompileCache({ compileCacheDir, nowMs, maxBytes: 1_500 }), 0);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

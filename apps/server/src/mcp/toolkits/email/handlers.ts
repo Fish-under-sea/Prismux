@@ -11,7 +11,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 const assertEmailMcpScope = Effect.fn("mcp.email.assertScope")(function* () {
   const scope = yield* McpInvocationContext.McpInvocationContext;
-  if (scope.emailMcpEnabled !== true || scope.thread === undefined || scope.thread.subagent === true) {
+  if (
+    scope.emailMcpEnabled !== true ||
+    scope.thread === undefined ||
+    scope.thread.subagent === true
+  ) {
     return yield* new OrchestratorMcpFailure({
       code: "capability_denied",
       message:

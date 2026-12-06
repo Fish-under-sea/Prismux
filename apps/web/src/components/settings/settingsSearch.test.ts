@@ -103,9 +103,9 @@ describe("searchSettings", () => {
   it("omits Scheduled tasks from Settings sidebar and search after promotion to standalone /scheduled-tasks panel", () => {
     const navPaths = settingsNavGroups(true, true).flatMap((group) => group.paths);
     expect(navPaths).not.toContain("/settings/scheduled-tasks");
-    expect(
-      SETTINGS_SEARCH_ITEMS.some((item) => item.to === "/settings/scheduled-tasks"),
-    ).toBe(false);
+    expect(SETTINGS_SEARCH_ITEMS.some((item) => item.to === "/settings/scheduled-tasks")).toBe(
+      false,
+    );
     expect(
       searchSettings("scheduled tasks").some((item) => item.to === "/settings/scheduled-tasks"),
     ).toBe(false);
@@ -391,7 +391,8 @@ describe("searchSettings", () => {
       "Chief Thread Slot": "主秘书槽位",
       "Prismux Updates": "软件更新",
     };
-    const translate = (message: string) => zhLabels[message] ?? zhLabels[decodeMsg(message)] ?? message;
+    const translate = (message: string) =>
+      zhLabels[message] ?? zhLabels[decodeMsg(message)] ?? message;
     expect(searchSettings("壁纸", SETTINGS_SEARCH_ITEMS, translate)[0]?.id).toBe(
       "prismux-wallpaper",
     );
@@ -572,9 +573,9 @@ describe("source control host search items", () => {
   it("omits Overnight Factory from Settings sidebar and search after promotion to standalone /overnight-factory panel", () => {
     const navPaths = settingsNavGroups(true, true).flatMap((group) => group.paths);
     expect(navPaths).not.toContain("/settings/overnight-factory");
-    expect(
-      SETTINGS_SEARCH_ITEMS.some((item) => item.to === "/settings/overnight-factory"),
-    ).toBe(false);
+    expect(SETTINGS_SEARCH_ITEMS.some((item) => item.to === "/settings/overnight-factory")).toBe(
+      false,
+    );
     expect(
       searchSettings("Overnight Factory").some((item) => item.to === "/settings/overnight-factory"),
     ).toBe(false);
@@ -601,7 +602,9 @@ describe("movedSettingsPath", () => {
     );
     expect(movedSettingsPath("/settings/chat", "default-model")).toBe("/settings/providers");
     expect(movedSettingsPath("/settings/chat", "fallback-model")).toBe("/settings/providers");
-    expect(movedSettingsPath("/settings/chat", "text-generation-model")).toBe("/settings/providers");
+    expect(movedSettingsPath("/settings/chat", "text-generation-model")).toBe(
+      "/settings/providers",
+    );
     expect(movedSettingsPath("/settings/chat", "thread-title-instructions")).toBe(
       "/settings/providers",
     );
@@ -625,7 +628,9 @@ describe("movedSettingsPath", () => {
     expect(movedSettingsPath("/settings/memory-sync", "prismux-e2ee-sync")).toBe("/settings/sync");
     expect(movedSettingsPath("/settings/appearance", "work-steps-display")).toBe("/settings/chat");
     expect(movedSettingsPath("/settings/appearance", "composer-context")).toBe("/settings/chat");
-    expect(movedSettingsPath("/settings/source-control", "proactive-panels")).toBe("/settings/chat");
+    expect(movedSettingsPath("/settings/source-control", "proactive-panels")).toBe(
+      "/settings/chat",
+    );
     expect(movedSettingsPath("/settings/general", "working-shelf")).toBe("/settings/chat");
     expect(movedSettingsPath("/settings/general", "reopen-onboarding")).toBe("/settings/about");
     expect(movedSettingsPath("/settings/chat", "add-project-starts-in")).toBe("/settings/projects");

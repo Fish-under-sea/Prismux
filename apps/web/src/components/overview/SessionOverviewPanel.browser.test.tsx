@@ -77,8 +77,16 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
       hasWorkingTreeChanges: true,
       workingTree: {
         files: [
-          { path: "src/components/overview/SessionOverviewPanel.tsx", insertions: 50, deletions: 8 },
-          { path: "src/components/overview/sessionOverview.logic.ts", insertions: 20, deletions: 4 },
+          {
+            path: "src/components/overview/SessionOverviewPanel.tsx",
+            insertions: 50,
+            deletions: 8,
+          },
+          {
+            path: "src/components/overview/sessionOverview.logic.ts",
+            insertions: 20,
+            deletions: 4,
+          },
           { path: "src/styles/glass.css", insertions: 8, deletions: 2 },
           { path: "package.json", insertions: 4, deletions: 1 },
           { path: "docs/overview.md", insertions: 4, deletions: 2 },
@@ -401,14 +409,18 @@ describe("SessionOverviewPanel", () => {
 
   it("opens glass preview dialogs for artifacts, uploaded images, and the ⋮ workspace more menu", async () => {
     await using screen = await render(
-      <SessionOverviewPanel {...makeBaseProps({ displayPrefsOverride: { showCompleted: true } })} />,
+      <SessionOverviewPanel
+        {...makeBaseProps({ displayPrefsOverride: { showCompleted: true } })}
+      />,
     );
 
     // Open artifact markdown preview dialog
     await userEvent.click(screen.getByRole("button", { name: /概览面板实施方案/ }));
     await expect.element(page.getByText(/保留原有能力到更多菜单/)).toBeVisible();
     expect(
-      document.querySelector('[data-overview-artifact-dialog="1"]')?.getAttribute("data-pmx-glass-zone"),
+      document
+        .querySelector('[data-overview-artifact-dialog="1"]')
+        ?.getAttribute("data-pmx-glass-zone"),
     ).toBe("overlays");
     await userEvent.keyboard("{Escape}");
 
@@ -416,7 +428,9 @@ describe("SessionOverviewPanel", () => {
     await userEvent.click(screen.getByRole("button", { name: /overview-fig5\.png/ }));
     await expect.element(page.getByText(/image\/png/)).toBeVisible();
     expect(
-      document.querySelector('[data-overview-upload-dialog="1"]')?.getAttribute("data-pmx-glass-zone"),
+      document
+        .querySelector('[data-overview-upload-dialog="1"]')
+        ?.getAttribute("data-pmx-glass-zone"),
     ).toBe("overlays");
     await userEvent.keyboard("{Escape}");
 
@@ -424,7 +438,9 @@ describe("SessionOverviewPanel", () => {
     await userEvent.click(screen.getByRole("button", { name: "更多操作" }));
     await expect.element(page.getByText("工作区与环境")).toBeVisible();
     expect(
-      document.querySelector('[data-overview-more-popover="1"]')?.getAttribute("data-pmx-glass-zone"),
+      document
+        .querySelector('[data-overview-more-popover="1"]')
+        ?.getAttribute("data-pmx-glass-zone"),
     ).toBe("overlays");
   });
 
@@ -439,10 +455,7 @@ describe("SessionOverviewPanel", () => {
           ["--pmx-composer-height" as string]: "180px",
         }}
       >
-        <div
-          data-test-chat-timeline
-          style={{ width: "100%", height: "100%", padding: "16px" }}
-        >
+        <div data-test-chat-timeline style={{ width: "100%", height: "100%", padding: "16px" }}>
           Symmetric Chat Timeline Content
         </div>
         <div
@@ -470,7 +483,9 @@ describe("SessionOverviewPanel", () => {
     const pane = screen.container.querySelector<HTMLElement>("[data-test-chat-pane]")!;
     const timeline = screen.container.querySelector<HTMLElement>("[data-test-chat-timeline]")!;
     const composer = screen.container.querySelector<HTMLElement>("[data-test-bottom-composer]")!;
-    const shell = screen.container.querySelector<HTMLElement>('[data-overview-floating-shell="true"]')!;
+    const shell = screen.container.querySelector<HTMLElement>(
+      '[data-overview-floating-shell="true"]',
+    )!;
     const card = screen.container.querySelector<HTMLElement>('[data-overview-floating="true"]')!;
 
     const paneRect = pane.getBoundingClientRect();

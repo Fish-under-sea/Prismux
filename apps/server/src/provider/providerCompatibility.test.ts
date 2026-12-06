@@ -1,5 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@prismux/core-contracts";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+} from "@prismux/core-contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@prismux/core-shared/HostProcess";
 import * as Deferred from "effect/Deferred";

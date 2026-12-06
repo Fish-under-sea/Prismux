@@ -1,9 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  ProviderInstanceId,
-  ThreadId,
-} from "@prismux/core-contracts";
+import { EnvironmentId, ProviderInstanceId, ThreadId } from "@prismux/core-contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { McpSchema, McpServer } from "effect/ai";
@@ -54,15 +50,15 @@ describe("ChiefChannelToolkit visibility & execution", () => {
       const chiefVisible = yield* Effect.sync(() => McpInvocationContext.chiefWorkspaceOnly()).pipe(
         Effect.provideService(McpInvocationContext.McpInvocationContext, chiefScope),
       );
-      const normalVisible = yield* Effect.sync(() => McpInvocationContext.chiefWorkspaceOnly()).pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, normalScope),
-      );
-      const subagentVisible = yield* Effect.sync(() => McpInvocationContext.chiefWorkspaceOnly()).pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, subagentScope),
-      );
-      const outsideVisible = yield* Effect.sync(() => McpInvocationContext.chiefWorkspaceOnly()).pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, outsideScope),
-      );
+      const normalVisible = yield* Effect.sync(() =>
+        McpInvocationContext.chiefWorkspaceOnly(),
+      ).pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, normalScope));
+      const subagentVisible = yield* Effect.sync(() =>
+        McpInvocationContext.chiefWorkspaceOnly(),
+      ).pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, subagentScope));
+      const outsideVisible = yield* Effect.sync(() =>
+        McpInvocationContext.chiefWorkspaceOnly(),
+      ).pipe(Effect.provideService(McpInvocationContext.McpInvocationContext, outsideScope));
 
       expect(chiefVisible).toBe(true);
       expect(normalVisible).toBe(false);
@@ -71,105 +67,89 @@ describe("ChiefChannelToolkit visibility & execution", () => {
     }),
   );
 
-  it.effect("executes prismux_chief_publish_public_status, forwards attachments in prismux_chief_reply_channel, and blocks non-chief callers", () => {
-    const published: Array<ChiefCompletionBridge.ChiefPublicTaskStatus> = [];
-    const postedDaemonCalls: Array<{ path: string; body: unknown }> = [];
-    const testLayer = McpHttpServer.layerChiefChannelToolkit.pipe(
-      Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-      Layer.provide(
-        Layer.mergeAll(
-          Layer.mock(MemoryDaemonClient.MemoryDaemonClient)({
-            isConfigured: () => true,
-            postOwnerDaemonJson: (path, body) =>
-              Effect.sync(() => {
-                postedDaemonCalls.push({ path, body });
-                return { ok: true, status: 200, data: { delivered: true } };
-              }),
-            getOwnerDaemonJson: () => Effect.succeed({ ok: true, status: 200, data: {} }),
-          }),
-          Layer.mock(ChiefCompletionBridge.ChiefCompletionBridge)({
-            publishPublicStatus: (input) =>
-              Effect.sync(() => {
-                const entry: ChiefCompletionBridge.ChiefPublicTaskStatus = {
-                  id: input.id,
-                  title: input.title,
-                  stage: input.stage,
-                  status: input.status,
-                  updatedAt: 123456,
-                  publishedByOwner: true,
-                };
-                published.push(entry);
-                return entry;
-              }),
-            listPublicStatuses: () => Effect.succeed(published),
-          }),
-          Layer.mock(ThreadManagementService.ThreadManagementService)({
-            getThreadShell: () =>
-              Effect.succeed({
-                id: ThreadId.make("chief-main"),
-                projectId: "proj-chief" as never,
-                title: "主秘书",
-                runtimeMode: "auto",
-                interactionMode: "default",
-                providerInstanceId: ProviderInstanceId.make("antigravity"),
-                activeRunId: "run-live-1" as never,
-                pendingBackgroundTasks: [],
-                archivedAt: null,
-                deletedAt: null,
-                lineage: { parentThreadId: null, rootThreadId: ThreadId.make("chief-main"), depth: 0 },
-              } as never),
-          }),
-          Layer.mock(ProjectService.ProjectService)({}),
-          Layer.mock(Orchestrator.OrchestratorV2)({}),
-          Layer.mock(PeerForwarding.PeerForwarding)({}),
-          Layer.mock(ServerSettings.ServerSettingsService)({}),
-        ),
-      ),
-    );
-
-    return Effect.gen(function* () {
-      const mcp = yield* McpServer.McpServer;
-      const testClient = McpSchema.McpServerClient.of({
-        clientId: 1,
-        clientCapabilities: {},
-        clientInfo: { name: "test", version: "1.0.0" },
-        protocolVersion: "2025-06-18",
-        initializePayload: {
-          protocolVersion: "2025-06-18",
-          capabilities: {},
-          clientInfo: { name: "test", version: "1.0.0" },
-        },
-        getClient: Effect.die("unused"),
-      });
-      const okRes = yield* mcp
-        .callTool({
-          name: "prismux_chief_publish_public_status",
-          arguments: {
-            id: "release-v5",
-            title: "Prismux 主秘书完全体开发",
-            stage: "服务端编排验证中",
-            status: "running",
-          },
-        })
-        .pipe(
-          Effect.provideService(McpSchema.McpServerClient, testClient),
-          Effect.provideService(
-            McpInvocationContext.McpInvocationContext,
-            makeScope({ isChiefWorkspace: true }),
+  it.effect(
+    "executes prismux_chief_publish_public_status, forwards attachments in prismux_chief_reply_channel, and blocks non-chief callers",
+    () => {
+      const published: Array<ChiefCompletionBridge.ChiefPublicTaskStatus> = [];
+      const postedDaemonCalls: Array<{ path: string; body: unknown }> = [];
+      const testLayer = McpHttpServer.layerChiefChannelToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(MemoryDaemonClient.MemoryDaemonClient)({
+              isConfigured: () => true,
+              postOwnerDaemonJson: (path, body) =>
+                Effect.sync(() => {
+                  postedDaemonCalls.push({ path, body });
+                  return { ok: true, status: 200, data: { delivered: true } };
+                }),
+              getOwnerDaemonJson: () => Effect.succeed({ ok: true, status: 200, data: {} }),
+            }),
+            Layer.mock(ChiefCompletionBridge.ChiefCompletionBridge)({
+              publishPublicStatus: (input) =>
+                Effect.sync(() => {
+                  const entry: ChiefCompletionBridge.ChiefPublicTaskStatus = {
+                    id: input.id,
+                    title: input.title,
+                    stage: input.stage,
+                    status: input.status,
+                    updatedAt: 123456,
+                    publishedByOwner: true,
+                  };
+                  published.push(entry);
+                  return entry;
+                }),
+              listPublicStatuses: () => Effect.succeed(published),
+            }),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              getThreadShell: () =>
+                Effect.succeed({
+                  id: ThreadId.make("chief-main"),
+                  projectId: "proj-chief" as never,
+                  title: "主秘书",
+                  runtimeMode: "auto",
+                  interactionMode: "default",
+                  providerInstanceId: ProviderInstanceId.make("antigravity"),
+                  activeRunId: "run-live-1" as never,
+                  pendingBackgroundTasks: [],
+                  archivedAt: null,
+                  deletedAt: null,
+                  lineage: {
+                    parentThreadId: null,
+                    rootThreadId: ThreadId.make("chief-main"),
+                    depth: 0,
+                  },
+                } as never),
+            }),
+            Layer.mock(ProjectService.ProjectService)({}),
+            Layer.mock(Orchestrator.OrchestratorV2)({}),
+            Layer.mock(PeerForwarding.PeerForwarding)({}),
+            Layer.mock(ServerSettings.ServerSettingsService)({}),
           ),
-        );
-      expect(okRes.isError).not.toBe(true);
-      expect(published).toHaveLength(1);
-      expect(published[0]?.title).toBe("Prismux 主秘书完全体开发");
+        ),
+      );
 
-      const deniedExit = yield* Effect.exit(
-        mcp
+      return Effect.gen(function* () {
+        const mcp = yield* McpServer.McpServer;
+        const testClient = McpSchema.McpServerClient.of({
+          clientId: 1,
+          clientCapabilities: {},
+          clientInfo: { name: "test", version: "1.0.0" },
+          protocolVersion: "2025-06-18",
+          initializePayload: {
+            protocolVersion: "2025-06-18",
+            capabilities: {},
+            clientInfo: { name: "test", version: "1.0.0" },
+          },
+          getClient: Effect.die("unused"),
+        });
+        const okRes = yield* mcp
           .callTool({
             name: "prismux_chief_publish_public_status",
             arguments: {
-              id: "hack-1",
-              title: "Injected",
-              stage: "bad",
+              id: "release-v5",
+              title: "Prismux 主秘书完全体开发",
+              stage: "服务端编排验证中",
               status: "running",
             },
           })
@@ -177,100 +157,129 @@ describe("ChiefChannelToolkit visibility & execution", () => {
             Effect.provideService(McpSchema.McpServerClient, testClient),
             Effect.provideService(
               McpInvocationContext.McpInvocationContext,
-              makeScope({ isChiefWorkspace: false }),
+              makeScope({ isChiefWorkspace: true }),
             ),
-          ),
-      );
-      expect(deniedExit._tag).toBe("Failure");
-      expect(published).toHaveLength(1);
+          );
+        expect(okRes.isError).not.toBe(true);
+        expect(published).toHaveLength(1);
+        expect(published[0]?.title).toBe("Prismux 主秘书完全体开发");
 
-      const outboundRes = yield* mcp
-        .callTool({
-          name: "prismux_chief_reply_channel",
-          arguments: {
-            channel: "qq_private",
-            message: "附上测试报告",
-            attachments: [{ path: "C:/tmp/report.pdf", name: "report.pdf" }],
-          },
-        })
-        .pipe(
-          Effect.provideService(McpSchema.McpServerClient, testClient),
-          Effect.provideService(
-            McpInvocationContext.McpInvocationContext,
-            makeScope({ isChiefWorkspace: true }),
-          ),
+        const deniedExit = yield* Effect.exit(
+          mcp
+            .callTool({
+              name: "prismux_chief_publish_public_status",
+              arguments: {
+                id: "hack-1",
+                title: "Injected",
+                stage: "bad",
+                status: "running",
+              },
+            })
+            .pipe(
+              Effect.provideService(McpSchema.McpServerClient, testClient),
+              Effect.provideService(
+                McpInvocationContext.McpInvocationContext,
+                makeScope({ isChiefWorkspace: false }),
+              ),
+            ),
         );
-      expect(outboundRes.isError).not.toBe(true);
-      expect(postedDaemonCalls).toHaveLength(1);
-      expect(postedDaemonCalls[0]?.path).toBe("/v1/chief/outbound");
-      expect(
-        (postedDaemonCalls[0]?.body as { attachments?: Array<{ path: string }> })?.attachments?.[0]
-          ?.path,
-      ).toBe("C:/tmp/report.pdf");
+        expect(deniedExit._tag).toBe("Failure");
+        expect(published).toHaveLength(1);
 
-      // Owner qq_group reply with forward deliveryMode + attachments
-      const groupOutboundRes = yield* mcp
-        .callTool({
-          name: "prismux_chief_reply_channel",
-          arguments: {
-            channel: "qq_group",
-            groupId: "945310176",
-            message: "鹈鹕骑车动态 HTML 测试完成",
-            deliveryMode: "forward",
-            forwardTitle: "鹈鹕骑车动态 HTML 测试报告",
-            attachments: [{ path: "C:/tmp/pelican.html", name: "pelican.html" }],
-          },
-        })
-        .pipe(
-          Effect.provideService(McpSchema.McpServerClient, testClient),
-          Effect.provideService(
-            McpInvocationContext.McpInvocationContext,
-            makeScope({ isChiefWorkspace: true }),
-          ),
-        );
-      expect(groupOutboundRes.isError).not.toBe(true);
-      expect(postedDaemonCalls[1]?.path).toBe("/v1/chief/outbound");
-      expect((postedDaemonCalls[1]?.body as { channel?: string; groupId?: string; deliveryMode?: string })).toMatchObject({
-        channel: "qq_group",
-        groupId: "945310176",
-        deliveryMode: "forward",
-      });
-
-      // Native QQ action tool succeeds for Chief and is denied for non-chief workspace
-      const qqActRes = yield* mcp
-        .callTool({
-          name: "prismux_chief_qq_action",
-          arguments: {
-            action: "get_group_msg_history",
-            groupId: "945310176",
-            count: 15,
-          },
-        })
-        .pipe(
-          Effect.provideService(McpSchema.McpServerClient, testClient),
-          Effect.provideService(
-            McpInvocationContext.McpInvocationContext,
-            makeScope({ isChiefWorkspace: true }),
-          ),
-        );
-      expect(qqActRes.isError).not.toBe(true);
-      expect(postedDaemonCalls[2]?.path).toBe("/v1/chief/qq-action");
-
-      const qqActDenied = yield* Effect.exit(
-        mcp
+        const outboundRes = yield* mcp
           .callTool({
-            name: "prismux_chief_qq_action",
-            arguments: { action: "get_group_msg_history", groupId: "945310176" },
+            name: "prismux_chief_reply_channel",
+            arguments: {
+              channel: "qq_private",
+              message: "附上测试报告",
+              attachments: [{ path: "C:/tmp/report.pdf", name: "report.pdf" }],
+            },
           })
           .pipe(
             Effect.provideService(McpSchema.McpServerClient, testClient),
             Effect.provideService(
               McpInvocationContext.McpInvocationContext,
-              makeScope({ isChiefWorkspace: false }),
+              makeScope({ isChiefWorkspace: true }),
             ),
-          ),
-      );
-      expect(qqActDenied._tag).toBe("Failure");
-    }).pipe(Effect.provide(testLayer));
-  });
+          );
+        expect(outboundRes.isError).not.toBe(true);
+        expect(postedDaemonCalls).toHaveLength(1);
+        expect(postedDaemonCalls[0]?.path).toBe("/v1/chief/outbound");
+        expect(
+          (postedDaemonCalls[0]?.body as { attachments?: Array<{ path: string }> })
+            ?.attachments?.[0]?.path,
+        ).toBe("C:/tmp/report.pdf");
+
+        // Owner qq_group reply with forward deliveryMode + attachments
+        const groupOutboundRes = yield* mcp
+          .callTool({
+            name: "prismux_chief_reply_channel",
+            arguments: {
+              channel: "qq_group",
+              groupId: "945310176",
+              message: "鹈鹕骑车动态 HTML 测试完成",
+              deliveryMode: "forward",
+              forwardTitle: "鹈鹕骑车动态 HTML 测试报告",
+              attachments: [{ path: "C:/tmp/pelican.html", name: "pelican.html" }],
+            },
+          })
+          .pipe(
+            Effect.provideService(McpSchema.McpServerClient, testClient),
+            Effect.provideService(
+              McpInvocationContext.McpInvocationContext,
+              makeScope({ isChiefWorkspace: true }),
+            ),
+          );
+        expect(groupOutboundRes.isError).not.toBe(true);
+        expect(postedDaemonCalls[1]?.path).toBe("/v1/chief/outbound");
+        expect(
+          postedDaemonCalls[1]?.body as {
+            channel?: string;
+            groupId?: string;
+            deliveryMode?: string;
+          },
+        ).toMatchObject({
+          channel: "qq_group",
+          groupId: "945310176",
+          deliveryMode: "forward",
+        });
+
+        // Native QQ action tool succeeds for Chief and is denied for non-chief workspace
+        const qqActRes = yield* mcp
+          .callTool({
+            name: "prismux_chief_qq_action",
+            arguments: {
+              action: "get_group_msg_history",
+              groupId: "945310176",
+              count: 15,
+            },
+          })
+          .pipe(
+            Effect.provideService(McpSchema.McpServerClient, testClient),
+            Effect.provideService(
+              McpInvocationContext.McpInvocationContext,
+              makeScope({ isChiefWorkspace: true }),
+            ),
+          );
+        expect(qqActRes.isError).not.toBe(true);
+        expect(postedDaemonCalls[2]?.path).toBe("/v1/chief/qq-action");
+
+        const qqActDenied = yield* Effect.exit(
+          mcp
+            .callTool({
+              name: "prismux_chief_qq_action",
+              arguments: { action: "get_group_msg_history", groupId: "945310176" },
+            })
+            .pipe(
+              Effect.provideService(McpSchema.McpServerClient, testClient),
+              Effect.provideService(
+                McpInvocationContext.McpInvocationContext,
+                makeScope({ isChiefWorkspace: false }),
+              ),
+            ),
+        );
+        expect(qqActDenied._tag).toBe("Failure");
+      }).pipe(Effect.provide(testLayer));
+    },
+  );
 });

@@ -62,11 +62,8 @@ export const ModelListRow = memo(function ModelListRow(props: {
       data-model-row-scoped={props.agentScoped ? "true" : undefined}
       className={cn(
         "group relative w-full !min-w-0 max-w-full cursor-pointer",
-        props.agentScoped &&
-          "rounded-lg px-2.5 py-2 transition-colors",
-        props.agentScoped &&
-          props.isSelected &&
-          "bg-foreground/[0.085] dark:bg-white/[0.1]",
+        props.agentScoped && "rounded-lg px-2.5 py-2 transition-colors",
+        props.agentScoped && props.isSelected && "bg-foreground/[0.085] dark:bg-white/[0.1]",
         props.disabledReason &&
           "data-disabled:pointer-events-auto data-disabled:cursor-not-allowed",
       )}

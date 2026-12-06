@@ -1,14 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import {
-  existsSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync
-} from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -16,10 +9,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { promisify } from "node:util";
 import { gzipSync } from "node:zlib";
-import {
-  DEFAULT_UPDATE_POLICY,
-  type OfficialPluginCatalogEntry
-} from "@prismux/protocol";
+import { DEFAULT_UPDATE_POLICY, type OfficialPluginCatalogEntry } from "@prismux/protocol";
 import { WebSocket } from "ws";
 import { PrismuxDaemon } from "../index.js";
 import { isAllowedCorsOrigin } from "../server/CorsOrigin.js";
@@ -31,7 +21,7 @@ import {
   parseAndValidate7zSltListing,
   resolve7zaBinary,
   validateUpdaterHttpUrl,
-  type AppUpdaterTimerApi
+  type AppUpdaterTimerApi,
 } from "../updater/AppUpdater.js";
 
 const execFileAsync = promisify(execFile);
@@ -88,7 +78,7 @@ function findTestHostSevenZip(): string | null {
           "C:\\Program Files\\7-Zip\\7za.exe",
           "C:\\Program Files\\7-Zip\\7z.exe",
           "C:\\Program Files (x86)\\7-Zip\\7za.exe",
-          "C:\\Program Files (x86)\\7-Zip\\7z.exe"
+          "C:\\Program Files (x86)\\7-Zip\\7z.exe",
         ]
       : ["/usr/bin/7za", "/usr/bin/7z", "/usr/local/bin/7za", "/usr/local/bin/7z"];
   for (const candidate of candidates) {
@@ -102,12 +92,10 @@ function findTestHostSevenZip(): string | null {
 
 const TEST_HOST_SEVEN_ZIP = findTestHostSevenZip();
 const SKIP_WITHOUT_SEVEN_ZIP =
-  TEST_HOST_SEVEN_ZIP === null
-    ? "No real 7-Zip binary available on this test host"
-    : false;
+  TEST_HOST_SEVEN_ZIP === null ? "No real 7-Zip binary available on this test host" : false;
 
 async function startMockHttpServer(
-  handler: http.RequestListener
+  handler: http.RequestListener,
 ): Promise<{ server: http.Server; baseUrl: string }> {
   const server = http.createServer(handler);
   await new Promise<void>((resolveListen) => {
@@ -119,7 +107,7 @@ async function startMockHttpServer(
       new Promise<void>((resolveClose) => {
         server.closeAllConnections();
         server.close(() => resolveClose());
-      })
+      }),
   );
   return { server, baseUrl: `http://127.0.0.1:${addr.port}` };
 }
@@ -127,20 +115,15 @@ async function startMockHttpServer(
 function buildDeterministicTgz(files: Record<string, string | Buffer>): Buffer {
   const blocks: Buffer[] = [];
   for (const [entryPath, rawContent] of Object.entries(files).sort(([a], [b]) =>
-    a.localeCompare(b)
+    a.localeCompare(b),
   )) {
-    const content = Buffer.isBuffer(rawContent)
-      ? rawContent
-      : Buffer.from(rawContent, "utf8");
+    const content = Buffer.isBuffer(rawContent) ? rawContent : Buffer.from(rawContent, "utf8");
     const header = Buffer.alloc(512, 0);
     Buffer.from(entryPath, "utf8").copy(header, 0, 0, 100);
     Buffer.from("0000644\0", "ascii").copy(header, 100);
     Buffer.from("0000000\0", "ascii").copy(header, 108);
     Buffer.from("0000000\0", "ascii").copy(header, 116);
-    Buffer.from(`${content.length.toString(8).padStart(11, "0")}\0`, "ascii").copy(
-      header,
-      124
-    );
+    Buffer.from(`${content.length.toString(8).padStart(11, "0")}\0`, "ascii").copy(header, 124);
     Buffer.from("00000000000\0", "ascii").copy(header, 136);
     header.fill(0x20, 148, 156);
     header[156] = "0".charCodeAt(0);
@@ -162,14 +145,10 @@ function buildDeterministicTgz(files: Record<string, string | Buffer>): Buffer {
   return gzipSync(Buffer.concat(blocks));
 }
 
-function connectWsWithOrigin(
-  url: string,
-  token: string,
-  origin?: string
-): Promise<WebSocket> {
+function connectWsWithOrigin(url: string, token: string, origin?: string): Promise<WebSocket> {
   return new Promise<WebSocket>((resolveWs, rejectWs) => {
     const headers: Record<string, string> = {
-      Authorization: `Bearer ${token}`
+      Authorization: `Bearer ${token}`,
     };
     if (origin !== undefined) {
       headers["Origin"] = origin;
@@ -222,7 +201,7 @@ test("P1-5 DEFAULT_UPDATE_POLICY.autoCheckEnabled defaults to false and AppUpdat
       scheduledIntervals.push(delay ?? 0);
       return {} as ReturnType<typeof setInterval>;
     }) as typeof setInterval,
-    clearInterval: (() => undefined) as typeof clearInterval
+    clearInterval: (() => undefined) as typeof clearInterval,
   };
 
   const updater = new AppUpdater({
@@ -231,7 +210,7 @@ test("P1-5 DEFAULT_UPDATE_POLICY.autoCheckEnabled defaults to false and AppUpdat
     githubApiBase: mockServer.baseUrl,
     giteeApiBase: mockServer.baseUrl,
     timers: fakeTimers,
-    allowInsecureLoopbackForTesting: true
+    allowInsecureLoopbackForTesting: true,
   });
 
   assert.equal(updater.getPolicy().autoCheckEnabled, false);
@@ -261,7 +240,7 @@ test("P1-2 isAllowedCorsOrigin strictly allows only prismux://, prismux-dev://, 
     "prismux-dev://app",
     "http://127.0.0.1:3777",
     "http://localhost:5173",
-    "http://[::1]:5173"
+    "http://[::1]:5173",
   ]) {
     assert.equal(isAllowedCorsOrigin(allowed), true, `Expected allowed: ${allowed}`);
   }
@@ -281,7 +260,7 @@ test("P1-2 isAllowedCorsOrigin strictly allows only prismux://, prismux-dev://, 
     "http://127.0.0.1:0",
     "http://127.0.0.1:70000",
     "http://localhost:5173/extra",
-    "prismux://app/extra"
+    "prismux://app/extra",
   ]) {
     assert.equal(isAllowedCorsOrigin(rejected), false, `Expected rejected: ${rejected}`);
   }
@@ -295,7 +274,7 @@ test("P1-2 DaemonRpcServer rejects Origin: null, enforces WS Origin allowlist (4
     host: "127.0.0.1",
     port: 0,
     dataDir,
-    authToken
+    authToken,
   });
   cleanups.push(() => daemon.stop());
   const ready = await daemon.start();
@@ -303,7 +282,7 @@ test("P1-2 DaemonRpcServer rejects Origin: null, enforces WS Origin allowlist (4
   // 1. HTTP CORS never echoes null or *
   for (const untrusted of ["null", "*", "file://", "https://attacker.example"]) {
     const res = await fetch(`${ready.httpUrl}/health`, {
-      headers: { Origin: untrusted }
+      headers: { Origin: untrusted },
     });
     assert.equal(res.status, 200);
     assert.equal(res.headers.get("access-control-allow-origin"), null);
@@ -313,10 +292,10 @@ test("P1-2 DaemonRpcServer rejects Origin: null, enforces WS Origin allowlist (4
     "prismux-dev://app",
     "http://127.0.0.1:5173",
     "http://localhost:3777",
-    "http://[::1]:5173"
+    "http://[::1]:5173",
   ]) {
     const res = await fetch(`${ready.httpUrl}/health`, {
-      headers: { Origin: trusted }
+      headers: { Origin: trusted },
     });
     assert.equal(res.headers.get("access-control-allow-origin"), trusted);
     assert.equal(res.headers.get("vary"), "Origin");
@@ -329,17 +308,13 @@ test("P1-2 DaemonRpcServer rejects Origin: null, enforces WS Origin allowlist (4
   const wsAllowed = await connectWsWithOrigin(ready.wsUrl, authToken, "prismux://app");
   await closeWs(wsAllowed);
 
-  const wsLoopback = await connectWsWithOrigin(
-    ready.wsUrl,
-    authToken,
-    "http://[::1]:5173"
-  );
+  const wsLoopback = await connectWsWithOrigin(ready.wsUrl, authToken, "http://[::1]:5173");
   await closeWs(wsLoopback);
 
   for (const badOrigin of ["null", "file://", "https://evil.example.com"]) {
     await assert.rejects(
       () => connectWsWithOrigin(ready.wsUrl, authToken, badOrigin),
-      /WS_REJECTED_403/
+      /WS_REJECTED_403/,
     );
   }
 
@@ -349,7 +324,7 @@ test("P1-2 DaemonRpcServer rejects Origin: null, enforces WS Origin allowlist (4
     const badRes = await fetch(`${ready.httpUrl}/v1/pair/exchange`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ pairingCode: `BAD-ATTEMPT-${i}` })
+      body: JSON.stringify({ pairingCode: `BAD-ATTEMPT-${i}` }),
     });
     assert.equal(badRes.status, 401);
   }
@@ -358,7 +333,7 @@ test("P1-2 DaemonRpcServer rejects Origin: null, enforces WS Origin allowlist (4
   const revokedRes = await fetch(`${ready.httpUrl}/v1/pair/exchange`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ pairingCode: validCode })
+    body: JSON.stringify({ pairingCode: validCode }),
   });
   assert.equal(revokedRes.status, 401);
 
@@ -367,7 +342,7 @@ test("P1-2 DaemonRpcServer rejects Origin: null, enforces WS Origin allowlist (4
     const res = await fetch(`${ready.httpUrl}/v1/pair/exchange`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ pairingCode: `MORE-${i}` })
+      body: JSON.stringify({ pairingCode: `MORE-${i}` }),
     });
     assert.equal(res.status, 401);
   }
@@ -375,7 +350,7 @@ test("P1-2 DaemonRpcServer rejects Origin: null, enforces WS Origin allowlist (4
   const rateLimitedRes = await fetch(`${ready.httpUrl}/v1/pair/exchange`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ pairingCode: "ELEVENTH" })
+    body: JSON.stringify({ pairingCode: "ELEVENTH" }),
   });
   assert.equal(rateLimitedRes.status, 429);
   assert.ok(Number(rateLimitedRes.headers.get("retry-after") ?? "0") >= 1);
@@ -391,7 +366,7 @@ test("P1-2 WallpaperMediaService enforces validated CORS allowlist (never *) acr
     host: "127.0.0.1",
     port: 0,
     dataDir,
-    authToken
+    authToken,
   });
   cleanups.push(() => daemon.stop());
   const ready = await daemon.start();
@@ -399,18 +374,18 @@ test("P1-2 WallpaperMediaService enforces validated CORS allowlist (never *) acr
   // Import a local image file to get a served media URL
   const samplePng = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=",
-    "base64"
+    "base64",
   );
   const importRes = await fetch(`${ready.httpUrl}/v1/wallpapers/import`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${authToken}`
+      Authorization: `Bearer ${authToken}`,
     },
     body: JSON.stringify({
       fileName: "cors-check.png",
-      contentBase64: samplePng.toString("base64")
-    })
+      contentBase64: samplePng.toString("base64"),
+    }),
   });
   assert.equal(importRes.status, 200);
   const imported = (await importRes.json()) as { item: { id: string; mediaUrl: string } };
@@ -435,20 +410,20 @@ test("P1-2 WallpaperMediaService enforces validated CORS allowlist (never *) acr
   assert.equal(ok200.headers.get("vary"), "Origin");
 
   const ok206 = await fetch(mediaUrl, {
-    headers: { Origin: "http://127.0.0.1:5173", Range: "bytes=0-15" }
+    headers: { Origin: "http://127.0.0.1:5173", Range: "bytes=0-15" },
   });
   assert.equal(ok206.status, 206);
   assert.equal(ok206.headers.get("access-control-allow-origin"), "http://127.0.0.1:5173");
   assert.equal(ok206.headers.get("vary"), "Origin");
 
   const err416Trusted = await fetch(mediaUrl, {
-    headers: { Origin: "http://localhost:5173", Range: "bytes=99999-100000" }
+    headers: { Origin: "http://localhost:5173", Range: "bytes=99999-100000" },
   });
   assert.equal(err416Trusted.status, 416);
   assert.equal(err416Trusted.headers.get("access-control-allow-origin"), "http://localhost:5173");
 
   const err416Untrusted = await fetch(mediaUrl, {
-    headers: { Origin: "https://evil.example.com", Range: "bytes=99999-100000" }
+    headers: { Origin: "https://evil.example.com", Range: "bytes=99999-100000" },
   });
   assert.equal(err416Untrusted.status, 416);
   assert.equal(err416Untrusted.headers.get("access-control-allow-origin"), null);
@@ -462,67 +437,64 @@ test("P1-6 AppUpdater enforces HTTPS-only, customGhProxyPrefix HTTPS validation,
   const dataDir = makeTempDir("prismux-p1-6-net-");
   const prodUpdater = new AppUpdater({
     currentVersion: "0.2.3-rc.2",
-    dataDir
+    dataDir,
   });
 
   // customGhProxyPrefix rejects http:// (both remote and loopback) in production
   assert.throws(
     () => prodUpdater.setPolicy({ customGhProxyPrefix: "http://proxy.example.com/" }),
-    /https:\/\//i
+    /https:\/\//i,
   );
   assert.throws(
     () => prodUpdater.setPolicy({ customGhProxyPrefix: "http://127.0.0.1:8080/" }),
-    /https:\/\//i
+    /https:\/\//i,
   );
   // Accepts https:// customGhProxyPrefix
   const updatedPolicy = prodUpdater.setPolicy({
-    customGhProxyPrefix: "https://ghproxy.example.com/"
+    customGhProxyPrefix: "https://ghproxy.example.com/",
   });
   assert.equal(updatedPolicy.customGhProxyPrefix, "https://ghproxy.example.com/");
 
   // Direct URL validation checks
   assert.throws(
     () => validateUpdaterHttpUrl("http://github.com/Fish-under-sea/Prismux"),
-    /HTTPS required/i
+    /HTTPS required/i,
   );
-  assert.throws(
-    () => validateUpdaterHttpUrl("http://127.0.0.1:8080/releases"),
-    /HTTPS required/i
-  );
+  assert.throws(() => validateUpdaterHttpUrl("http://127.0.0.1:8080/releases"), /HTTPS required/i);
   assert.throws(
     () => validateUpdaterHttpUrl("https://evil.example.com/setup.exe"),
-    /disallowed updater host/i
+    /disallowed updater host/i,
   );
   assert.throws(
     () =>
       validateUpdaterHttpUrl(
         "http://127.0.0.1:8080/setup.exe",
         { allowInsecureLoopbackForTesting: true },
-        "https:"
+        "https:",
       ),
-    /downgrade is forbidden/i
+    /downgrade is forbidden/i,
   );
   assert.equal(
     validateUpdaterHttpUrl("https://objects.githubusercontent.com/file.exe").hostname,
-    "objects.githubusercontent.com"
+    "objects.githubusercontent.com",
   );
   assert.equal(
     validateUpdaterHttpUrl("https://release-assets.githubusercontent.com/file.exe").hostname,
-    "release-assets.githubusercontent.com"
+    "release-assets.githubusercontent.com",
   );
   assert.equal(
     validateUpdaterHttpUrl("https://github-releases.githubusercontent.com/file.exe").hostname,
-    "github-releases.githubusercontent.com"
+    "github-releases.githubusercontent.com",
   );
   assert.equal(
     validateUpdaterHttpUrl("https://foruda.gitee.com/file.exe").hostname,
-    "foruda.gitee.com"
+    "foruda.gitee.com",
   );
   assert.equal(
     validateUpdaterHttpUrl("https://ghproxy.example.com/file.exe", {
-      extraAllowedHosts: new Set(["ghproxy.example.com"])
+      extraAllowedHosts: new Set(["ghproxy.example.com"]),
     }).hostname,
-    "ghproxy.example.com"
+    "ghproxy.example.com",
   );
 
   // Real cross-origin redirect strips Authorization, Cookie, Proxy-Authorization
@@ -552,13 +524,13 @@ test("P1-6 AppUpdater enforces HTTPS-only, customGhProxyPrefix HTTPS validation,
       Authorization: "Bearer top-secret",
       Cookie: "sid=secret",
       "Proxy-Authorization": "Basic abc",
-      "X-Trace": "keep"
+      "X-Trace": "keep",
     },
     5_000,
     5,
     "GET",
     true,
-    { allowInsecureLoopbackForTesting: true }
+    { allowInsecureLoopbackForTesting: true },
   );
   resp.stream.resume();
   assert.equal(resp.statusCode, 200);
@@ -573,16 +545,10 @@ test("P1-6 AppUpdater enforces HTTPS-only, customGhProxyPrefix HTTPS validation,
   mode = "disallowed-host";
   await assert.rejects(
     () =>
-      openHttpWithRedirects(
-        `${sourceServer.baseUrl}/start`,
-        {},
-        5_000,
-        5,
-        "GET",
-        true,
-        { allowInsecureLoopbackForTesting: true }
-      ),
-    /disallowed updater host/i
+      openHttpWithRedirects(`${sourceServer.baseUrl}/start`, {}, 5_000, 5, "GET", true, {
+        allowInsecureLoopbackForTesting: true,
+      }),
+    /disallowed updater host/i,
   );
 });
 
@@ -638,10 +604,10 @@ test("P1-6 parseAndValidate7zSltListing rejects unsafe split-7z listings before 
     "Packed Size = 69632",
     "Attributes = A",
     "Encrypted = -",
-    ""
+    "",
   ].join("\r\n");
   assert.deepEqual(parseAndValidate7zSltListing(validSlt), {
-    entryPath: "Prismux-Setup-0.2.4-rc.1.exe"
+    entryPath: "Prismux-Setup-0.2.4-rc.1.exe",
   });
 
   const invalidListings: Array<[string, string]> = [
@@ -658,189 +624,197 @@ test("P1-6 parseAndValidate7zSltListing rejects unsafe split-7z listings before 
     ["reserved-name", "----------\nPath = con.exe\nAttributes = A\n"],
     [
       "multiple-files",
-      "----------\nPath = setup.exe\nAttributes = A\n\nPath = extra.dll\nAttributes = A\n"
+      "----------\nPath = setup.exe\nAttributes = A\n\nPath = extra.dll\nAttributes = A\n",
     ],
-    ["empty", "----------\n"]
+    ["empty", "----------\n"],
   ];
   for (const [label, slt] of invalidListings) {
     assert.throws(
       () => parseAndValidate7zSltListing(slt),
-      `Expected listing "${label}" to be rejected`
+      `Expected listing "${label}" to be rejected`,
     );
   }
 });
 
-test("P1-6 split-7z pre-extract gates reject missing/mismatched volume hashes and unsafe archives before extraction", { skip: SKIP_WITHOUT_SEVEN_ZIP }, async () => {
-  // 2. Real 7-Zip integration tests:
-  //    (a) Missing volume SHA-256 in SHA256SUMS fails closed before downloading/extracting
-  //    (b) Tampered .7z.002 volume fails with UpdateIntegrityError before invoking 7za
-  //    (c) Multi-file / subdirectory 7z archive is blocked by `7za l -slt` precheck BEFORE extraction
-  const sevenZip = TEST_HOST_SEVEN_ZIP!;
+test(
+  "P1-6 split-7z pre-extract gates reject missing/mismatched volume hashes and unsafe archives before extraction",
+  { skip: SKIP_WITHOUT_SEVEN_ZIP },
+  async () => {
+    // 2. Real 7-Zip integration tests:
+    //    (a) Missing volume SHA-256 in SHA256SUMS fails closed before downloading/extracting
+    //    (b) Tampered .7z.002 volume fails with UpdateIntegrityError before invoking 7za
+    //    (c) Multi-file / subdirectory 7z archive is blocked by `7za l -slt` precheck BEFORE extraction
+    const sevenZip = TEST_HOST_SEVEN_ZIP!;
 
-  const exeName = "Prismux-Setup-0.2.4-rc.1.exe";
-  const exePayload = randomBytes(60 * 1024);
-  const exeSha = sha256Hex(exePayload);
+    const exeName = "Prismux-Setup-0.2.4-rc.1.exe";
+    const exePayload = randomBytes(60 * 1024);
+    const exeSha = sha256Hex(exePayload);
 
-  // Build valid 2+ part split archive
-  const goodFixtureDir = makeTempDir("prismux-p1-6-good7z-");
-  writeFileSync(join(goodFixtureDir, exeName), exePayload);
-  await execFileAsync(
-    sevenZip,
-    ["a", "-t7z", "-mx=0", "-v24k", join(goodFixtureDir, `${exeName}.7z`), join(goodFixtureDir, exeName)],
-    { windowsHide: true, timeout: 15_000 }
-  );
-  const goodParts = readdirSync(goodFixtureDir)
-    .filter((n) => n.startsWith(`${exeName}.7z.`))
-    .sort()
-    .map((name) => ({ name, bytes: readFileSync(join(goodFixtureDir, name)) }));
-
-  // Build unsafe split archive containing 2 files (setup.exe + extra.txt)
-  const multiFixtureDir = makeTempDir("prismux-p1-6-multi7z-");
-  writeFileSync(join(multiFixtureDir, exeName), exePayload);
-  writeFileSync(join(multiFixtureDir, "sneaky.txt"), "extra file");
-  await execFileAsync(
-    sevenZip,
-    [
-      "a",
-      "-t7z",
-      "-mx=0",
-      "-v24k",
-      join(multiFixtureDir, `${exeName}.7z`),
-      join(multiFixtureDir, exeName),
-      join(multiFixtureDir, "sneaky.txt")
-    ],
-    { windowsHide: true, timeout: 15_000 }
-  );
-  const multiParts = readdirSync(multiFixtureDir)
-    .filter((n) => n.startsWith(`${exeName}.7z.`))
-    .sort()
-    .map((name) => ({ name, bytes: readFileSync(join(multiFixtureDir, name)) }));
-
-  let testCase: "missing-vol-sha" | "tampered-vol-2" | "multi-file-archive" =
-    "missing-vol-sha";
-  const mock = await startMockHttpServer((req, res) => {
-    const urlPath = req.url ?? "/";
-    const activeParts = testCase === "multi-file-archive" ? multiParts : goodParts;
-
-    if (urlPath.startsWith("/gitee/repos/")) {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(
-        JSON.stringify([
-          {
-            tag_name: "v0.2.4-rc.1",
-            prerelease: true,
-            draft: false,
-            assets: [
-              ...activeParts.map((p) => ({
-                name: p.name,
-                browser_download_url: `${mock.baseUrl}/dl/${encodeURIComponent(p.name)}`,
-                size: p.bytes.length
-              })),
-              {
-                name: "SHA256SUMS.txt",
-                browser_download_url: `${mock.baseUrl}/dl/SHA256SUMS.txt`
-              }
-            ]
-          }
-        ])
-      );
-      return;
-    }
-
-    if (urlPath === "/dl/SHA256SUMS.txt") {
-      res.writeHead(200, { "content-type": "text/plain" });
-      if (testCase === "missing-vol-sha") {
-        // Only exe hash, deliberately omitting .7z.001..N volume hashes!
-        res.end(`${exeSha}  ${exeName}\n`);
-      } else {
-        res.end(
-          [
-            `${exeSha}  ${exeName}`,
-            ...activeParts.map((p) => `${sha256Hex(p.bytes)}  ${p.name}`)
-          ].join("\n") + "\n"
-        );
-      }
-      return;
-    }
-
-    const partIdx = activeParts.findIndex(
-      (p) => urlPath === `/dl/${encodeURIComponent(p.name)}`
+    // Build valid 2+ part split archive
+    const goodFixtureDir = makeTempDir("prismux-p1-6-good7z-");
+    writeFileSync(join(goodFixtureDir, exeName), exePayload);
+    await execFileAsync(
+      sevenZip,
+      [
+        "a",
+        "-t7z",
+        "-mx=0",
+        "-v24k",
+        join(goodFixtureDir, `${exeName}.7z`),
+        join(goodFixtureDir, exeName),
+      ],
+      { windowsHide: true, timeout: 15_000 },
     );
-    if (partIdx >= 0) {
-      let body = activeParts[partIdx]!.bytes;
-      if (testCase === "tampered-vol-2" && partIdx === 1) {
-        body = Buffer.from(body);
-        body[body.length - 1] = (body[body.length - 1]! ^ 0xff) & 0xff;
+    const goodParts = readdirSync(goodFixtureDir)
+      .filter((n) => n.startsWith(`${exeName}.7z.`))
+      .sort()
+      .map((name) => ({ name, bytes: readFileSync(join(goodFixtureDir, name)) }));
+
+    // Build unsafe split archive containing 2 files (setup.exe + extra.txt)
+    const multiFixtureDir = makeTempDir("prismux-p1-6-multi7z-");
+    writeFileSync(join(multiFixtureDir, exeName), exePayload);
+    writeFileSync(join(multiFixtureDir, "sneaky.txt"), "extra file");
+    await execFileAsync(
+      sevenZip,
+      [
+        "a",
+        "-t7z",
+        "-mx=0",
+        "-v24k",
+        join(multiFixtureDir, `${exeName}.7z`),
+        join(multiFixtureDir, exeName),
+        join(multiFixtureDir, "sneaky.txt"),
+      ],
+      { windowsHide: true, timeout: 15_000 },
+    );
+    const multiParts = readdirSync(multiFixtureDir)
+      .filter((n) => n.startsWith(`${exeName}.7z.`))
+      .sort()
+      .map((name) => ({ name, bytes: readFileSync(join(multiFixtureDir, name)) }));
+
+    let testCase: "missing-vol-sha" | "tampered-vol-2" | "multi-file-archive" = "missing-vol-sha";
+    const mock = await startMockHttpServer((req, res) => {
+      const urlPath = req.url ?? "/";
+      const activeParts = testCase === "multi-file-archive" ? multiParts : goodParts;
+
+      if (urlPath.startsWith("/gitee/repos/")) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify([
+            {
+              tag_name: "v0.2.4-rc.1",
+              prerelease: true,
+              draft: false,
+              assets: [
+                ...activeParts.map((p) => ({
+                  name: p.name,
+                  browser_download_url: `${mock.baseUrl}/dl/${encodeURIComponent(p.name)}`,
+                  size: p.bytes.length,
+                })),
+                {
+                  name: "SHA256SUMS.txt",
+                  browser_download_url: `${mock.baseUrl}/dl/SHA256SUMS.txt`,
+                },
+              ],
+            },
+          ]),
+        );
+        return;
       }
-      res.writeHead(200, {
-        "content-type": "application/octet-stream",
-        "content-length": String(body.length)
-      });
-      res.end(body);
-      return;
-    }
 
-    res.writeHead(404);
-    res.end();
-  });
+      if (urlPath === "/dl/SHA256SUMS.txt") {
+        res.writeHead(200, { "content-type": "text/plain" });
+        if (testCase === "missing-vol-sha") {
+          // Only exe hash, deliberately omitting .7z.001..N volume hashes!
+          res.end(`${exeSha}  ${exeName}\n`);
+        } else {
+          res.end(
+            [
+              `${exeSha}  ${exeName}`,
+              ...activeParts.map((p) => `${sha256Hex(p.bytes)}  ${p.name}`),
+            ].join("\n") + "\n",
+          );
+        }
+        return;
+      }
 
-  // (a) Missing volume hash fails closed BEFORE any 7za invocation (even with bogus 7za path!)
-  const updaterMissing = new AppUpdater({
-    currentVersion: "0.2.3-rc.2",
-    dataDir: makeTempDir("prismux-p1-6-missingvol-"),
-    sevenZipPath: sevenZip,
-    giteeApiBase: `${mock.baseUrl}/gitee`,
-    githubApiBase: `${mock.baseUrl}/gh-offline`,
-    initialPolicy: { routePreference: "domestic", includePrerelease: true },
-    allowInsecureLoopbackForTesting: true
-  });
-  testCase = "missing-vol-sha";
-  const checkMissing = await updaterMissing.checkForUpdates({ sourceOverride: "gitee" });
-  await assert.rejects(
-    () => updaterMissing.downloadUpdate({ checkResult: checkMissing }),
-    /missing valid 64-char SHA-256/i
-  );
+      const partIdx = activeParts.findIndex((p) => urlPath === `/dl/${encodeURIComponent(p.name)}`);
+      if (partIdx >= 0) {
+        let body = activeParts[partIdx]!.bytes;
+        if (testCase === "tampered-vol-2" && partIdx === 1) {
+          body = Buffer.from(body);
+          body[body.length - 1] = (body[body.length - 1]! ^ 0xff) & 0xff;
+        }
+        res.writeHead(200, {
+          "content-type": "application/octet-stream",
+          "content-length": String(body.length),
+        });
+        res.end(body);
+        return;
+      }
 
-  // (b) Tampered .7z.002 volume fails with UpdateIntegrityError BEFORE 7za runs & wipes workDir
-  const updaterTamper = new AppUpdater({
-    currentVersion: "0.2.3-rc.2",
-    dataDir: makeTempDir("prismux-p1-6-tampervol-"),
-    sevenZipPath: sevenZip,
-    giteeApiBase: `${mock.baseUrl}/gitee`,
-    githubApiBase: `${mock.baseUrl}/gh-offline`,
-    initialPolicy: { routePreference: "domestic", includePrerelease: true },
-    allowInsecureLoopbackForTesting: true
-  });
-  testCase = "tampered-vol-2";
-  const checkTamper = await updaterTamper.checkForUpdates({ sourceOverride: "gitee" });
-  await assert.rejects(
-    () => updaterTamper.downloadUpdate({ checkResult: checkTamper }),
-    (err: unknown) => {
-      assert.ok(err instanceof UpdateIntegrityError);
-      assert.match(err.assetName, /\.7z\.002$/);
-      return true;
-    }
-  );
-  assert.deepEqual(readdirSync(updaterTamper.getDownloadsDir()), []);
+      res.writeHead(404);
+      res.end();
+    });
 
-  // (c) Multi-file 7z archive is rejected by `7za l -slt` precheck BEFORE extraction & wipes workDir
-  const updaterMulti = new AppUpdater({
-    currentVersion: "0.2.3-rc.2",
-    dataDir: makeTempDir("prismux-p1-6-multifile-"),
-    sevenZipPath: sevenZip,
-    giteeApiBase: `${mock.baseUrl}/gitee`,
-    githubApiBase: `${mock.baseUrl}/gh-offline`,
-    initialPolicy: { routePreference: "domestic", includePrerelease: true },
-    allowInsecureLoopbackForTesting: true
-  });
-  testCase = "multi-file-archive";
-  const checkMulti = await updaterMulti.checkForUpdates({ sourceOverride: "gitee" });
-  await assert.rejects(
-    () => updaterMulti.downloadUpdate({ checkResult: checkMulti }),
-    /安全预检失败|exactly 1 flat \.exe/i
-  );
-  assert.deepEqual(readdirSync(updaterMulti.getDownloadsDir()), []);
-});
+    // (a) Missing volume hash fails closed BEFORE any 7za invocation (even with bogus 7za path!)
+    const updaterMissing = new AppUpdater({
+      currentVersion: "0.2.3-rc.2",
+      dataDir: makeTempDir("prismux-p1-6-missingvol-"),
+      sevenZipPath: sevenZip,
+      giteeApiBase: `${mock.baseUrl}/gitee`,
+      githubApiBase: `${mock.baseUrl}/gh-offline`,
+      initialPolicy: { routePreference: "domestic", includePrerelease: true },
+      allowInsecureLoopbackForTesting: true,
+    });
+    testCase = "missing-vol-sha";
+    const checkMissing = await updaterMissing.checkForUpdates({ sourceOverride: "gitee" });
+    await assert.rejects(
+      () => updaterMissing.downloadUpdate({ checkResult: checkMissing }),
+      /missing valid 64-char SHA-256/i,
+    );
+
+    // (b) Tampered .7z.002 volume fails with UpdateIntegrityError BEFORE 7za runs & wipes workDir
+    const updaterTamper = new AppUpdater({
+      currentVersion: "0.2.3-rc.2",
+      dataDir: makeTempDir("prismux-p1-6-tampervol-"),
+      sevenZipPath: sevenZip,
+      giteeApiBase: `${mock.baseUrl}/gitee`,
+      githubApiBase: `${mock.baseUrl}/gh-offline`,
+      initialPolicy: { routePreference: "domestic", includePrerelease: true },
+      allowInsecureLoopbackForTesting: true,
+    });
+    testCase = "tampered-vol-2";
+    const checkTamper = await updaterTamper.checkForUpdates({ sourceOverride: "gitee" });
+    await assert.rejects(
+      () => updaterTamper.downloadUpdate({ checkResult: checkTamper }),
+      (err: unknown) => {
+        assert.ok(err instanceof UpdateIntegrityError);
+        assert.match(err.assetName, /\.7z\.002$/);
+        return true;
+      },
+    );
+    assert.deepEqual(readdirSync(updaterTamper.getDownloadsDir()), []);
+
+    // (c) Multi-file 7z archive is rejected by `7za l -slt` precheck BEFORE extraction & wipes workDir
+    const updaterMulti = new AppUpdater({
+      currentVersion: "0.2.3-rc.2",
+      dataDir: makeTempDir("prismux-p1-6-multifile-"),
+      sevenZipPath: sevenZip,
+      giteeApiBase: `${mock.baseUrl}/gitee`,
+      githubApiBase: `${mock.baseUrl}/gh-offline`,
+      initialPolicy: { routePreference: "domestic", includePrerelease: true },
+      allowInsecureLoopbackForTesting: true,
+    });
+    testCase = "multi-file-archive";
+    const checkMulti = await updaterMulti.checkForUpdates({ sourceOverride: "gitee" });
+    await assert.rejects(
+      () => updaterMulti.downloadUpdate({ checkResult: checkMulti }),
+      /安全预检失败|exactly 1 flat \.exe/i,
+    );
+    assert.deepEqual(readdirSync(updaterMulti.getDownloadsDir()), []);
+  },
+);
 
 // ---------------------------------------------------------------------------
 // P1-6: OfficialPluginDownloader fail-closed sha256 + HTTPS/redirect/header hardening
@@ -880,14 +854,14 @@ test("P1-6 OfficialPluginDownloader fails closed on missing/invalid sha256, enfo
     permissions: [],
     modelVisible: false,
     sha256: validSha,
-    status: "verified"
+    status: "verified",
   };
 
   // 1. Fail-closed on missing, empty, or malformed entry.sha256
   for (const badSha of [null, undefined as unknown as null, "", "not-a-sha256", "a".repeat(63)]) {
     const badEntry: OfficialPluginCatalogEntry = {
       ...baseEntry,
-      sha256: badSha
+      sha256: badSha,
     };
     await assert.rejects(
       () =>
@@ -895,10 +869,10 @@ test("P1-6 OfficialPluginDownloader fails closed on missing/invalid sha256, enfo
           config: {
             githubWebBase: sourceSrv.baseUrl,
             giteeWebBase: sourceSrv.baseUrl,
-            allowInsecureLoopbackForTesting: true
-          }
+            allowInsecureLoopbackForTesting: true,
+          },
         }),
-      /missing valid 64-char SHA-256/i
+      /missing valid 64-char SHA-256/i,
     );
   }
 
@@ -908,9 +882,9 @@ test("P1-6 OfficialPluginDownloader fails closed on missing/invalid sha256, enfo
     {
       config: {
         githubWebBase: sourceSrv.baseUrl,
-        giteeWebBase: sourceSrv.baseUrl
-      }
-    }
+        giteeWebBase: sourceSrv.baseUrl,
+      },
+    },
   );
   assert.equal(blockedHttp.ok, false);
   assert.ok(blockedHttp.attempts.every((a) => /HTTPS required/i.test(a.reason ?? "")));
@@ -923,14 +897,14 @@ test("P1-6 OfficialPluginDownloader fails closed on missing/invalid sha256, enfo
       config: {
         githubWebBase: sourceSrv.baseUrl,
         giteeWebBase: sourceSrv.baseUrl,
-        allowInsecureLoopbackForTesting: true
+        allowInsecureLoopbackForTesting: true,
       },
       headers: {
         Authorization: "Bearer secret-official",
         Cookie: "c=1",
-        "Proxy-Authorization": "Basic xyz"
-      }
-    }
+        "Proxy-Authorization": "Basic xyz",
+      },
+    },
   );
   assert.equal(okRes.ok, true);
   assert.equal(hop1Headers?.authorization, "Bearer secret-official");
@@ -946,13 +920,15 @@ test("P1-6 OfficialPluginDownloader fails closed on missing/invalid sha256, enfo
       config: {
         githubWebBase: sourceSrv.baseUrl,
         giteeWebBase: sourceSrv.baseUrl,
-        allowInsecureLoopbackForTesting: true
-      }
-    }
+        allowInsecureLoopbackForTesting: true,
+      },
+    },
   );
   assert.equal(blockedRedirect.ok, false);
   assert.ok(
-    blockedRedirect.attempts.some((a) => /disallowed download\/redirect host/i.test(a.reason ?? ""))
+    blockedRedirect.attempts.some((a) =>
+      /disallowed download\/redirect host/i.test(a.reason ?? ""),
+    ),
   );
 });
 
@@ -968,14 +944,14 @@ test("P1-7 DaemonBusinessRoutes rejects archivePath, rejects untrusted/HTTP regi
     host: "127.0.0.1",
     port: 0,
     dataDir,
-    authToken
+    authToken,
   });
   cleanups.push(() => daemon.stop());
   const ready = await daemon.start();
 
   const headers = {
     "content-type": "application/json",
-    Authorization: `Bearer ${authToken}`
+    Authorization: `Bearer ${authToken}`,
   };
 
   // 1. archivePath is strictly rejected on local-archive and official install endpoints
@@ -987,8 +963,8 @@ test("P1-7 DaemonBusinessRoutes rejects archivePath, rejects untrusted/HTTP regi
     headers,
     body: JSON.stringify({
       source: "local-archive",
-      archivePath: dummyArchive
-    })
+      archivePath: dummyArchive,
+    }),
   });
   assert.equal(localPathRes.status, 400);
   const localPathBody = (await localPathRes.json()) as { error?: { code?: string } };
@@ -999,8 +975,8 @@ test("P1-7 DaemonBusinessRoutes rejects archivePath, rejects untrusted/HTTP regi
     headers,
     body: JSON.stringify({
       pluginId: "qq",
-      archivePath: dummyArchive
-    })
+      archivePath: dummyArchive,
+    }),
   });
   assert.equal(officialPathRes.status, 400);
   const officialPathBody = (await officialPathRes.json()) as { error?: { code?: string } };
@@ -1011,28 +987,28 @@ test("P1-7 DaemonBusinessRoutes rejects archivePath, rejects untrusted/HTTP regi
     {
       source: "npm",
       packageNameOrTarball: "prismux-plugin-demo",
-      registryUrl: "http://registry.npmjs.org"
+      registryUrl: "http://registry.npmjs.org",
     },
     {
       source: "npm",
       packageNameOrTarball: "prismux-plugin-demo",
-      registryUrl: "https://evil.example.com"
+      registryUrl: "https://evil.example.com",
     },
     {
       source: "npm",
       packageNameOrTarball: "prismux-plugin-demo",
-      fallbackRegistryUrl: "http://registry.npmmirror.com"
+      fallbackRegistryUrl: "http://registry.npmmirror.com",
     },
     {
       source: "npm",
       packageNameOrTarball: "prismux-plugin-demo",
-      fallbackRegistryUrl: "https://attacker.org/npm"
-    }
+      fallbackRegistryUrl: "https://attacker.org/npm",
+    },
   ]) {
     const regRes = await fetch(`${ready.httpUrl}/v1/plugins/install`, {
       method: "POST",
       headers,
-      body: JSON.stringify(body)
+      body: JSON.stringify(body),
     });
     assert.equal(regRes.status, 400);
     const regErr = (await regRes.json()) as { error?: { code?: string } };
@@ -1046,17 +1022,17 @@ test("P1-7 DaemonBusinessRoutes rejects archivePath, rejects untrusted/HTTP regi
       version: "1.0.0",
       type: "module",
       main: "./index.mjs",
-      engines: { prismux: ">=0.1.0-0 <2.0.0" }
+      engines: { prismux: ">=0.1.0-0 <2.0.0" },
     }),
     "plugin.manifest.json": JSON.stringify({
       id: "intercept-biz",
       version: "1.0.0",
       realms: ["daemon"],
       permissions: ["hooks:intercept"],
-      modelVisible: false
+      modelVisible: false,
     }),
     "index.mjs":
-      'export const manifest = { id: "intercept-biz", version: "1.0.0", realms: ["daemon"], permissions: ["hooks:intercept"], modelVisible: false }; export function apply() {}\n'
+      'export const manifest = { id: "intercept-biz", version: "1.0.0", realms: ["daemon"], permissions: ["hooks:intercept"], modelVisible: false }; export function apply() {}\n',
   });
 
   const unconfirmedRes = await fetch(`${ready.httpUrl}/v1/plugins/install`, {
@@ -1065,8 +1041,8 @@ test("P1-7 DaemonBusinessRoutes rejects archivePath, rejects untrusted/HTTP regi
     body: JSON.stringify({
       source: "local-archive",
       fileName: "intercept-biz-1.0.0.wb-plugin",
-      archiveBase64: interceptArchive.toString("base64")
-    })
+      archiveBase64: interceptArchive.toString("base64"),
+    }),
   });
   assert.equal(unconfirmedRes.status, 409);
   const unconfirmedBody = (await unconfirmedRes.json()) as { error?: { code?: string } };
@@ -1080,8 +1056,8 @@ test("P1-7 DaemonBusinessRoutes rejects archivePath, rejects untrusted/HTTP regi
       source: "local-archive",
       fileName: "intercept-biz-1.0.0.wb-plugin",
       archiveBase64: interceptArchive.toString("base64"),
-      confirmedAudit: true
-    })
+      confirmedAudit: true,
+    }),
   });
   assert.equal(confirmedRes.status, 200);
   assert.equal(existsSync(join(dataDir, "plugins", "intercept-biz")), true);

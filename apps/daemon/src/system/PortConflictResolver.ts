@@ -97,11 +97,16 @@ const CRITICAL_OS_STEMS = new Set<string>([
 ]);
 
 function normalizeStem(name: string): string {
-  return basename(name.trim()).toLowerCase().replace(/\.exe$/i, "");
+  return basename(name.trim())
+    .toLowerCase()
+    .replace(/\.exe$/i, "");
 }
 
 function normalizeHostForMatching(rawHost: string): string {
-  const cleaned = rawHost.trim().replace(/^\[|\]$/g, "").toLowerCase();
+  const cleaned = rawHost
+    .trim()
+    .replace(/^\[|\]$/g, "")
+    .toLowerCase();
   if (
     cleaned === "" ||
     cleaned === "0.0.0.0" ||
@@ -119,14 +124,12 @@ function normalizeHostForMatching(rawHost: string): string {
 
 function doesListeningAddressConflictWithHost(
   listeningAddress: string,
-  targetHost: string
+  targetHost: string,
 ): boolean {
   const normalizedListen = normalizeHostForMatching(listeningAddress);
   const normalizedTarget = normalizeHostForMatching(targetHost);
   return (
-    normalizedListen === "*" ||
-    normalizedTarget === "*" ||
-    normalizedListen === normalizedTarget
+    normalizedListen === "*" || normalizedTarget === "*" || normalizedListen === normalizedTarget
   );
 }
 
@@ -176,7 +179,7 @@ export function defaultProbePortBindable(host: string, port: number): Promise<bo
 
 async function defaultInspectSpecificProcesses(
   pids: number[],
-  timeoutMs: number
+  timeoutMs: number,
 ): Promise<Map<number, ProcessMetadata>> {
   const result = new Map<number, ProcessMetadata>();
   const uniquePids = [...new Set(pids.filter((pid) => Number.isInteger(pid) && pid >= 0))];
@@ -208,7 +211,7 @@ async function defaultInspectSpecificProcesses(
           timeout: timeoutMs,
           windowsHide: true,
           maxBuffer: 4 * 1024 * 1024,
-        }
+        },
       );
       const trimmed = stdout.trim();
       if (trimmed.length > 0) {
@@ -227,10 +230,8 @@ async function defaultInspectSpecificProcesses(
                 : `pid-${pid}`,
             executablePath:
               typeof rec["ExecutablePath"] === "string" ? rec["ExecutablePath"] : null,
-            commandLine:
-              typeof rec["CommandLine"] === "string" ? rec["CommandLine"] : null,
-            parentPid:
-              typeof rec["ParentProcessId"] === "number" ? rec["ParentProcessId"] : null,
+            commandLine: typeof rec["CommandLine"] === "string" ? rec["CommandLine"] : null,
+            parentPid: typeof rec["ParentProcessId"] === "number" ? rec["ParentProcessId"] : null,
           });
         }
       }
@@ -244,7 +245,7 @@ async function defaultInspectSpecificProcesses(
     const { stdout } = await execFileAsync(
       "ps",
       ["-o", "pid=,ppid=,comm=,args=", "-p", queryPids.join(",")],
-      { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }
+      { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 },
     );
     for (const rawLine of stdout.split(/\r?\n/)) {
       const match = /^\s*(\d+)\s+(\d+)\s+(\S+)\s*(.*)$/.exec(rawLine);
@@ -266,7 +267,7 @@ async function defaultInspectSpecificProcesses(
 
 async function defaultGracefulTerminateProcess(
   pid: number,
-  signal: NodeJS.Signals | number = "SIGTERM"
+  signal: NodeJS.Signals | number = "SIGTERM",
 ): Promise<void> {
   try {
     process.kill(pid, signal);
@@ -342,13 +343,12 @@ export function classifyPortOccupant(input: {
 }): PortOccupantInfo {
   const { role, pid, meta, portScannerService, activeTreePids } = input;
   const processName =
-    meta?.processName ??
-    (pid === 0 ? "System Idle Process" : pid === 4 ? "System" : `pid-${pid}`);
+    meta?.processName ?? (pid === 0 ? "System Idle Process" : pid === 4 ? "System" : `pid-${pid}`);
 
   // 1. 复用 PortScannerService.evaluateKillProtection 静态防线（PID<=4 / self / parent / coreServerPid / PRISMUX_MAIN_PID）
   const staticProtection: KillProtectionCheck = portScannerService.evaluateKillProtection(
     pid,
-    null
+    null,
   );
   if (staticProtection.protected) {
     return {
@@ -398,8 +398,7 @@ export function classifyPortOccupant(input: {
       ...(meta?.commandLine !== undefined ? { commandLine: meta.commandLine } : {}),
       ...(meta?.parentPid !== undefined ? { parentPid: meta.parentPid } : {}),
       classification: "system-protected",
-      protectedReason:
-        osCheck.reason ?? `禁止终止系统关键进程「${processName}」（PID ${pid}）。`,
+      protectedReason: osCheck.reason ?? `禁止终止系统关键进程「${processName}」（PID ${pid}）。`,
     };
   }
 
@@ -413,9 +412,7 @@ export function classifyPortOccupant(input: {
   }
 
   const matchesSameRole =
-    role === "daemon"
-      ? isPrismuxDaemonProcess(meta)
-      : isPrismuxCoreServerProcess(meta);
+    role === "daemon" ? isPrismuxDaemonProcess(meta) : isPrismuxCoreServerProcess(meta);
 
   if (matchesSameRole) {
     return {
@@ -464,12 +461,10 @@ export class PortConflictResolver {
   private readonly inspectTimeoutMs: number;
   private readonly probePortBindableFn: (host: string, port: number) => Promise<boolean>;
   private readonly scanListeningSocketsFn: (() => Promise<RawListeningSocket[]>) | undefined;
-  private readonly inspectProcessesFn: (
-    pids: number[]
-  ) => Promise<Map<number, ProcessMetadata>>;
+  private readonly inspectProcessesFn: (pids: number[]) => Promise<Map<number, ProcessMetadata>>;
   private readonly terminateProcessFn: (
     pid: number,
-    signal?: NodeJS.Signals | number
+    signal?: NodeJS.Signals | number,
   ) => Promise<void>;
   private readonly getActiveTreePidsFn: (() => readonly number[]) | undefined;
 
@@ -477,19 +472,19 @@ export class PortConflictResolver {
     this.portScannerService = options.portScannerService ?? new PortScannerService();
     this.maxProbeAttempts = Math.max(
       1,
-      Math.floor(options.maxProbeAttempts ?? DEFAULT_MAX_PROBE_ATTEMPTS)
+      Math.floor(options.maxProbeAttempts ?? DEFAULT_MAX_PROBE_ATTEMPTS),
     );
     this.gracefulStopWaitMs = Math.max(
       50,
-      Math.floor(options.gracefulStopWaitMs ?? DEFAULT_GRACEFUL_STOP_WAIT_MS)
+      Math.floor(options.gracefulStopWaitMs ?? DEFAULT_GRACEFUL_STOP_WAIT_MS),
     );
     this.pollIntervalMs = Math.max(
       10,
-      Math.floor(options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS)
+      Math.floor(options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS),
     );
     this.inspectTimeoutMs = Math.max(
       200,
-      Math.floor(options.inspectTimeoutMs ?? DEFAULT_INSPECT_TIMEOUT_MS)
+      Math.floor(options.inspectTimeoutMs ?? DEFAULT_INSPECT_TIMEOUT_MS),
     );
     this.probePortBindableFn = options.probePortBindable ?? defaultProbePortBindable;
     this.scanListeningSocketsFn = options.scanListeningSockets;
@@ -521,10 +516,7 @@ export class PortConflictResolver {
     return set;
   }
 
-  private async scanSocketsOnPort(
-    host: string,
-    port: number
-  ): Promise<RawListeningSocket[]> {
+  private async scanSocketsOnPort(host: string, port: number): Promise<RawListeningSocket[]> {
     let rawSockets: RawListeningSocket[];
     if (this.scanListeningSocketsFn !== undefined) {
       rawSockets = await this.scanListeningSocketsFn();
@@ -540,8 +532,7 @@ export class PortConflictResolver {
       }));
     }
     return rawSockets.filter(
-      (sock) =>
-        sock.port === port && doesListeningAddressConflictWithHost(sock.address, host)
+      (sock) => sock.port === port && doesListeningAddressConflictWithHost(sock.address, host),
     );
   }
 
@@ -560,10 +551,7 @@ export class PortConflictResolver {
     return this.probePortBindableFn(host, port);
   }
 
-  private async findFirstAvailablePortUpward(
-    host: string,
-    startPort: number
-  ): Promise<number> {
+  private async findFirstAvailablePortUpward(host: string, startPort: number): Promise<number> {
     const upperBound = Math.min(65535, startPort + this.maxProbeAttempts);
     for (let candidate = startPort + 1; candidate <= upperBound; candidate += 1) {
       if (await this.probePortBindableFn(host, candidate)) {
@@ -571,13 +559,11 @@ export class PortConflictResolver {
       }
     }
     throw new Error(
-      `无法为端口 ${startPort} 找到可用空闲端口（已向上探测 ${this.maxProbeAttempts} 个端口至 ${upperBound}）。`
+      `无法为端口 ${startPort} 找到可用空闲端口（已向上探测 ${this.maxProbeAttempts} 个端口至 ${upperBound}）。`,
     );
   }
 
-  async resolvePort(
-    request: ResolvePortConflictRequest
-  ): Promise<PortConflictResolutionResult> {
+  async resolvePort(request: ResolvePortConflictRequest): Promise<PortConflictResolutionResult> {
     const host = request.host ?? "127.0.0.1";
     const requestedPort = request.requestedPort;
 
@@ -625,7 +611,7 @@ export class PortConflictResolver {
           meta: metaMap.get(pid) ?? null,
           portScannerService: this.portScannerService,
           activeTreePids,
-        })
+        }),
       );
     } catch {
       occupants = [];
@@ -633,8 +619,7 @@ export class PortConflictResolver {
 
     const primaryOccupant = occupants[0] ?? null;
     const allStaleSameRole =
-      occupants.length > 0 &&
-      occupants.every((occ) => occ.classification === "stale-same-role");
+      occupants.length > 0 && occupants.every((occ) => occ.classification === "stale-same-role");
 
     if (allStaleSameRole) {
       for (const stale of occupants) {
@@ -646,8 +631,7 @@ export class PortConflictResolver {
       }
       const released = await this.waitForPortFree(host, requestedPort);
       if (released) {
-        const serviceLabel =
-          request.role === "daemon" ? "Prismux Daemon" : "Prismux Core Server";
+        const serviceLabel = request.role === "daemon" ? "Prismux Daemon" : "Prismux Core Server";
         return {
           role: request.role,
           host,
@@ -664,8 +648,7 @@ export class PortConflictResolver {
 
     // 第三方异类进程、受保护系统/活跃进程或残留进程未能在限时内释放：绝不误杀，向上探测首个空闲端口
     const resolvedPort = await this.findFirstAvailablePortUpward(host, requestedPort);
-    const roleLabel =
-      request.role === "daemon" ? "Daemon 监听端口" : "Core Server 监听端口";
+    const roleLabel = request.role === "daemon" ? "Daemon 监听端口" : "Core Server 监听端口";
     let message: string;
     if (primaryOccupant === null) {
       message = `${roleLabel} ${requestedPort} 已被其他进程占用，已自动规避并切换至空闲端口 ${resolvedPort}。`;

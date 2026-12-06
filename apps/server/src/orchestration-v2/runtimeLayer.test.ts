@@ -4114,7 +4114,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       );
       // A branch that moved on to a new pull request does not drag the old one along.
       assert.deepEqual(
-        yield* linkedNumbers("repository-pr-same", { repository: "Fish-under-sea/Prismux", number: 2 }),
+        yield* linkedNumbers("repository-pr-same", {
+          repository: "Fish-under-sea/Prismux",
+          number: 2,
+        }),
         ["Fish-under-sea/Prismux#2"],
       );
     }),
@@ -4154,7 +4157,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const linked = yield* orchestrator.getThreadShell(threadId);
       assert.deepEqual(
         linked?.pullRequests?.map(({ host, repository, number }) => ({ host, repository, number })),
-        [1, 2].map((number) => ({ host: "github.com", repository: "Fish-under-sea/Prismux", number })),
+        [1, 2].map((number) => ({
+          host: "github.com",
+          repository: "Fish-under-sea/Prismux",
+          number,
+        })),
       );
       yield* orchestrator.dispatch({
         type: "thread.pull-request.unlink",
@@ -4508,7 +4515,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           ...key,
           number,
           watching: true,
-          link: { url: `https://github.com/Fish-under-sea/Prismux/pull/${number}`, source: "agent" },
+          link: {
+            url: `https://github.com/Fish-under-sea/Prismux/pull/${number}`,
+            source: "agent",
+          },
         });
       }
       const before = yield* orchestrator.getThreadShell(threadId);
@@ -4956,7 +4966,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             repository: "Fish-under-sea/Prismux",
             number,
             watching: true,
-            link: { url: `https://github.com/Fish-under-sea/Prismux/pull/${number}`, source: "agent" },
+            link: {
+              url: `https://github.com/Fish-under-sea/Prismux/pull/${number}`,
+              source: "agent",
+            },
           });
         }
 
@@ -5678,7 +5691,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             repository: "Fish-under-sea/Prismux",
             number,
             watching: true,
-            link: { url: `https://github.com/Fish-under-sea/Prismux/pull/${number}`, source: "agent" },
+            link: {
+              url: `https://github.com/Fish-under-sea/Prismux/pull/${number}`,
+              source: "agent",
+            },
           });
         }
         if (busy) {
@@ -5805,7 +5821,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             repository: "Fish-under-sea/Prismux",
             number,
             watching: true,
-            link: { url: `https://github.com/Fish-under-sea/Prismux/pull/${number}`, source: "agent" },
+            link: {
+              url: `https://github.com/Fish-under-sea/Prismux/pull/${number}`,
+              source: "agent",
+            },
           });
         }
 
@@ -7596,7 +7615,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           repository: "Fish-under-sea/Prismux",
           number,
           watching: true,
-          link: { url: `https://github.com/Fish-under-sea/Prismux/pull/${number}`, source: "agent" },
+          link: {
+            url: `https://github.com/Fish-under-sea/Prismux/pull/${number}`,
+            source: "agent",
+          },
         });
       }
       const at = "2026-10-02T12:00:00.000Z";

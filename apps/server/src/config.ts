@@ -18,7 +18,10 @@ import {
   type SignalExport,
 } from "@prismux/core-shared/observability";
 import * as OtelEnvironment from "@prismux/core-shared/otelEnvironment";
-import { type ReleaseChannel, releaseResourceAttributes } from "@prismux/core-shared/releaseResource";
+import {
+  type ReleaseChannel,
+  releaseResourceAttributes,
+} from "@prismux/core-shared/releaseResource";
 import packageJson from "../package.json" with { type: "json" };
 
 // Official release workflows set this telemetry channel; other builds report dev.

@@ -341,9 +341,12 @@ function extractTurnTokenUsage(value: unknown): TurnTokenUsage | null {
   if (typeof value !== "object" || value === null) return null;
   const rec = value as Record<string, unknown>;
   if (rec.localCommand === true) return null;
-  const inputTokens = typeof rec.inputTokens === "number" && Number.isFinite(rec.inputTokens) ? rec.inputTokens : 0;
+  const inputTokens =
+    typeof rec.inputTokens === "number" && Number.isFinite(rec.inputTokens) ? rec.inputTokens : 0;
   const outputTokens =
-    typeof rec.outputTokens === "number" && Number.isFinite(rec.outputTokens) ? rec.outputTokens : 0;
+    typeof rec.outputTokens === "number" && Number.isFinite(rec.outputTokens)
+      ? rec.outputTokens
+      : 0;
   const cachedInputTokens =
     typeof rec.cachedInputTokens === "number" && Number.isFinite(rec.cachedInputTokens)
       ? rec.cachedInputTokens
@@ -402,8 +405,7 @@ export function buildLiveTurnLedgerRecord(input: {
   const startedMs = input.providerTurn.startedAt
     ? DateTime.toEpochMillis(input.providerTurn.startedAt)
     : undefined;
-  const timestampMs =
-    completedMs ?? startedMs ?? input.fallbackTimestampMs ?? 0;
+  const timestampMs = completedMs ?? startedMs ?? input.fallbackTimestampMs ?? 0;
 
   const durationMs =
     toFiniteNullableNumber(usage.modelDurationMs) ??
@@ -415,8 +417,7 @@ export function buildLiveTurnLedgerRecord(input: {
   const sessionId = (input.providerSessionId ?? "").trim() || (input.threadId ?? "").trim();
   const instanceId = input.providerInstanceId.trim() || provider;
   const sourceDir = (input.sourceDir ?? "").trim() || `ledger://${instanceId}`;
-  const catalogDisplayName =
-    input.catalogDisplayName?.trim() || null;
+  const catalogDisplayName = input.catalogDisplayName?.trim() || null;
 
   return {
     provider,
@@ -463,9 +464,7 @@ export function ledgerRowToUsageRecord(
       outputTokens: row.outputTokens,
       reasoningTokens: row.reasoningTokens,
     },
-    ...(row.cacheCreation1hTokens > 0
-      ? { cacheCreation1hTokens: row.cacheCreation1hTokens }
-      : {}),
+    ...(row.cacheCreation1hTokens > 0 ? { cacheCreation1hTokens: row.cacheCreation1hTokens } : {}),
     reportedCostUsd: row.reportedCostUsd ?? null,
     speed: row.speed ?? "standard",
     dedupeKey: row.recordKey,
@@ -876,7 +875,9 @@ export const make = Effect.gen(function* () {
     yield* ensureTables;
     const rows = yield* sql<{ readonly value: string }>`
       SELECT value FROM usage_ledger_meta WHERE key = ${key}
-    `.pipe(Effect.catchCause(() => Effect.succeed([] as ReadonlyArray<{ readonly value: string }>)));
+    `.pipe(
+      Effect.catchCause(() => Effect.succeed([] as ReadonlyArray<{ readonly value: string }>)),
+    );
     return rows[0]?.value ?? null;
   });
 
@@ -901,8 +902,10 @@ export const make = Effect.gen(function* () {
         WHERE provider = 'antigravity'
           AND model LIKE 'antigravity-model-%'
       `.pipe(
-        Effect.catchCause(
-          () => Effect.succeed([] as ReadonlyArray<{ readonly record_key: string; readonly model: string }>),
+        Effect.catchCause(() =>
+          Effect.succeed(
+            [] as ReadonlyArray<{ readonly record_key: string; readonly model: string }>,
+          ),
         ),
       );
       if (rows.length === 0) {
@@ -978,7 +981,9 @@ export const make = Effect.gen(function* () {
           ON th.thread_id = pt.thread_id
         WHERE pt.status IN ('completed', 'failed', 'interrupted', 'cancelled')
           AND pt.payload_json LIKE '%turnTokenUsage%'
-      `.pipe(Effect.catchCause(() => Effect.succeed([] as ReadonlyArray<SqlProviderTurnBackfillRow>)));
+      `.pipe(
+        Effect.catchCause(() => Effect.succeed([] as ReadonlyArray<SqlProviderTurnBackfillRow>)),
+      );
 
       const fallbackTimestampMs = yield* Clock.currentTimeMillis;
       const batch: Array<UsageLedgerWriteRecord> = [];
@@ -1012,7 +1017,9 @@ export const make = Effect.gen(function* () {
           ON th.thread_id = pt.thread_id
         WHERE pt.thread_id = ${threadId}
           AND pt.payload_json LIKE '%turnTokenUsage%'
-      `.pipe(Effect.catchCause(() => Effect.succeed([] as ReadonlyArray<SqlProviderTurnBackfillRow>)));
+      `.pipe(
+        Effect.catchCause(() => Effect.succeed([] as ReadonlyArray<SqlProviderTurnBackfillRow>)),
+      );
 
       const fallbackTimestampMs = yield* Clock.currentTimeMillis;
       const batch: Array<UsageLedgerWriteRecord> = [];

@@ -1637,11 +1637,7 @@ export function hoistExpandedTurnFoldWorkAboveTerminalAssistant(
 
   while (i < rows.length) {
     const row = rows[i]!;
-    if (
-      row.kind === "message" &&
-      row.message.role === "assistant" &&
-      row.showAssistantMeta
-    ) {
+    if (row.kind === "message" && row.message.role === "assistant" && row.showAssistantMeta) {
       // Look ahead for trailing inTurnFold work rows (or trailing handoff work groups) belonging to this turn
       const hoisted: MessagesTimelineRow[] = [];
       let j = i + 1;
@@ -3103,8 +3099,7 @@ function isTimelineThinkingOrStepsRow(row: MessagesTimelineRow | undefined): boo
 function isTimelineAssistantProseRow(row: MessagesTimelineRow | undefined): boolean {
   if (row === undefined) return false;
   return (
-    (row.kind === "message" && row.message.role === "assistant") ||
-    row.kind === "sent-message"
+    (row.kind === "message" && row.message.role === "assistant") || row.kind === "sent-message"
   );
 }
 

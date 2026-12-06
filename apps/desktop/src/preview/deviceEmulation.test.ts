@@ -99,9 +99,9 @@ describe("preview mobile viewport presets & CDP emulation", () => {
 
     await applyPreviewDeviceEmulation(fakeDebugger, emulation, "light");
 
-    expect(
-      commands.some((entry) => entry.method === "Emulation.setEmitTouchEventsForMouse"),
-    ).toBe(false);
+    expect(commands.some((entry) => entry.method === "Emulation.setEmitTouchEventsForMouse")).toBe(
+      false,
+    );
     expect(commands.slice(0, 4)).toEqual([
       {
         method: "Emulation.setDeviceMetricsOverride",

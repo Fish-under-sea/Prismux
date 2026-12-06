@@ -103,7 +103,10 @@ function kibToBytes(kib: unknown): number {
 }
 
 export function normalizeElectronProcessType(value: unknown): DesktopElectronProcessType {
-  if (typeof value === "string" && ALLOWED_ELECTRON_PROCESS_TYPES.has(value as DesktopElectronProcessType)) {
+  if (
+    typeof value === "string" &&
+    ALLOWED_ELECTRON_PROCESS_TYPES.has(value as DesktopElectronProcessType)
+  ) {
     return value as DesktopElectronProcessType;
   }
   return "Unknown";
@@ -124,7 +127,10 @@ export function normalizeElectronProcessMetric(
   }
   const creationTimeMs = Math.round(safeNonNegativeNumber(metric.creationTime) ?? 0);
   const workingSetBytes = kibToBytes(metric.memory?.workingSetSize);
-  const peakWorkingSetBytes = Math.max(workingSetBytes, kibToBytes(metric.memory?.peakWorkingSetSize));
+  const peakWorkingSetBytes = Math.max(
+    workingSetBytes,
+    kibToBytes(metric.memory?.peakWorkingSetSize),
+  );
   const cpuPercent = safeNonNegativeNumber(metric.cpu?.percentCPUUsage) ?? 0;
   const cumulativeCpuSeconds = safeNonNegativeNumber(metric.cpu?.cumulativeCPUUsage);
   const idleWakeupsPerSecond = safeNonNegativeNumber(metric.cpu?.idleWakeupsPerSecond) ?? 0;
@@ -155,7 +161,10 @@ export function resolveTelemetryPollIntervalMs(input: {
   readonly diagnosticsMaxIntervalMs: number;
 }): number {
   if (input.diagnosticsDemand) {
-    return Math.max(MIN_POLL_INTERVAL_MS, Math.min(input.activeIntervalMs, input.diagnosticsMaxIntervalMs));
+    return Math.max(
+      MIN_POLL_INTERVAL_MS,
+      Math.min(input.activeIntervalMs, input.diagnosticsMaxIntervalMs),
+    );
   }
   return Math.max(MIN_POLL_INTERVAL_MS, input.idleIntervalMs);
 }
@@ -187,7 +196,9 @@ export const make = Effect.fn("desktop.telemetry.hostBridge.make")(function* (
   options: MakeDesktopHostTelemetryBridgeOptions = {},
 ): Effect.fn.Return<DesktopHostTelemetryBridge, never, Scope.Scope> {
   const electronPid =
-    options.electronPid !== undefined && Number.isInteger(options.electronPid) && options.electronPid > 0
+    options.electronPid !== undefined &&
+    Number.isInteger(options.electronPid) &&
+    options.electronPid > 0
       ? options.electronPid
       : process.pid;
   const electronAppOption = options.electronApp ?? Option.none();
@@ -437,9 +448,7 @@ export const make = Effect.fn("desktop.telemetry.hostBridge.make")(function* (
         diagnosticsMaxIntervalMs,
       });
       const wake = yield* Effect.raceFirst(
-        Effect.sleep(Duration.millis(intervalMs)).pipe(
-          Effect.as<WakeSignal>({ kind: "sample" }),
-        ),
+        Effect.sleep(Duration.millis(intervalMs)).pipe(Effect.as<WakeSignal>({ kind: "sample" })),
         Queue.take(wakeQueue),
       );
       if (wake.kind === "reschedule") {
@@ -447,10 +456,7 @@ export const make = Effect.fn("desktop.telemetry.hostBridge.make")(function* (
       }
       yield* collectAndOfferSnapshot(wake.overrides);
     }),
-  ).pipe(
-    Effect.ignoreCause,
-    Effect.forkScoped,
-  );
+  ).pipe(Effect.ignoreCause, Effect.forkScoped);
 
   const handleControlMessage: DesktopHostTelemetryBridge["handleControlMessage"] = (message) => {
     switch (message.type) {

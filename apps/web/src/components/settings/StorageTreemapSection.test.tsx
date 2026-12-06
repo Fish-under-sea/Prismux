@@ -127,10 +127,8 @@ describe("computeSquarifiedTreemap", () => {
       expect(a.yPercent + a.heightPercent).toBeLessThanOrEqual(100 + 1e-6);
       for (let j = i + 1; j < rects.length; j += 1) {
         const b = rects[j]!;
-        const overlapX =
-          Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
-        const overlapY =
-          Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+        const overlapX = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+        const overlapY = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
         expect(Math.max(0, overlapX) * Math.max(0, overlapY)).toBeLessThan(1e-3);
       }
     }

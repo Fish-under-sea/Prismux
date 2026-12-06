@@ -349,7 +349,9 @@ function isIconLinkRel(rawRel: string): boolean {
   const normalized = rawRel.trim().toLowerCase().replace(/\s+/g, " ");
   if (ICON_REL_TOKENS.has(normalized)) return true;
   const tokens = normalized.split(" ");
-  return tokens.includes("icon") || tokens.includes("apple-touch-icon") || tokens.includes("mask-icon");
+  return (
+    tokens.includes("icon") || tokens.includes("apple-touch-icon") || tokens.includes("mask-icon")
+  );
 }
 
 /** Cleans HTML/manifest/README hrefs by stripping template tokens, query/hash, and leading slashes. */
@@ -434,7 +436,8 @@ function extractManifestIconHrefs(rawJson: string): ReadonlyArray<string> {
   const icons = (parsed as { icons?: unknown }).icons;
   if (!Array.isArray(icons)) return [];
 
-  const scored: Array<{ readonly href: string; readonly score: number; readonly index: number }> = [];
+  const scored: Array<{ readonly href: string; readonly score: number; readonly index: number }> =
+    [];
   for (let index = 0; index < icons.length; index += 1) {
     const item = icons[index];
     if (typeof item !== "object" || item === null || Array.isArray(item)) continue;
@@ -494,7 +497,11 @@ function extractPackageJsonIconHrefs(rawJson: string): ReadonlyArray<string> {
     pushStr(build.icon);
     for (const target of ["mac", "win", "linux"] as const) {
       const targetConfig = build[target];
-      if (typeof targetConfig === "object" && targetConfig !== null && !Array.isArray(targetConfig)) {
+      if (
+        typeof targetConfig === "object" &&
+        targetConfig !== null &&
+        !Array.isArray(targetConfig)
+      ) {
         pushStr((targetConfig as Record<string, unknown>).icon);
       }
     }
@@ -644,7 +651,10 @@ export const make = Effect.gen(function* () {
       .filter((seg) => seg.length > 0)
       .join("/");
 
-  const resolveIconHrefCandidates = (sourceFile: string, cleanHref: string): ReadonlyArray<string> => {
+  const resolveIconHrefCandidates = (
+    sourceFile: string,
+    cleanHref: string,
+  ): ReadonlyArray<string> => {
     const sourceDir = posixDirname(sourceFile);
     const candidates: Array<string> = [];
     const seen = new Set<string>();
@@ -982,56 +992,56 @@ export const make = Effect.gen(function* () {
     const walk: (relDir: string, depth: number) => Effect.Effect<void> = Effect.fn(
       "ProjectFaviconResolver.walkShallowDir",
     )(function* (relDir: string, depth: number) {
-        if (depth > MAX_SHALLOW_SCAN_DEPTH || budget.fsOpsRemaining <= 0) return;
-        const resolved = yield* workspacePaths
-          .resolveRelativePathWithinRoot({
-            workspaceRoot: projectCwd,
-            relativePath: relDir,
-          })
-          .pipe(Effect.option);
-        if (Option.isNone(resolved)) return;
+      if (depth > MAX_SHALLOW_SCAN_DEPTH || budget.fsOpsRemaining <= 0) return;
+      const resolved = yield* workspacePaths
+        .resolveRelativePathWithinRoot({
+          workspaceRoot: projectCwd,
+          relativePath: relDir,
+        })
+        .pipe(Effect.option);
+      if (Option.isNone(resolved)) return;
 
-        const entries = yield* readDirectorySafe(resolved.value.absolutePath, budget);
-        if (entries === null) return;
+      const entries = yield* readDirectorySafe(resolved.value.absolutePath, budget);
+      if (entries === null) return;
 
-        const childDirs: Array<string> = [];
-        const limitedEntries = entries.slice(0, MAX_DIR_ENTRIES_PER_SCAN);
+      const childDirs: Array<string> = [];
+      const limitedEntries = entries.slice(0, MAX_DIR_ENTRIES_PER_SCAN);
 
-        for (const entry of limitedEntries) {
-          const lowerName = entry.toLowerCase();
-          if (EXCLUDED_SCAN_DIRS.has(lowerName)) continue;
+      for (const entry of limitedEntries) {
+        const lowerName = entry.toLowerCase();
+        if (EXCLUDED_SCAN_DIRS.has(lowerName)) continue;
 
-          const ext = lowerExtension(entry);
-          const extRank = ICON_EXTENSION_RANK[ext];
-          const childRel = `${relDir}/${entry}`;
+        const ext = lowerExtension(entry);
+        const extRank = ICON_EXTENSION_RANK[ext];
+        const childRel = `${relDir}/${entry}`;
 
-          if (extRank !== undefined) {
-            const base = baseNameWithoutExtension(entry);
-            if (SHALLOW_ICON_BASENAME_RE.test(base) && !SHALLOW_EXCLUDED_BASENAME_RE.test(base)) {
-              matches.push({
-                extRank,
-                depth,
-                relativePath: toPosixPath(childRel),
-              });
-            }
-            continue;
+        if (extRank !== undefined) {
+          const base = baseNameWithoutExtension(entry);
+          if (SHALLOW_ICON_BASENAME_RE.test(base) && !SHALLOW_EXCLUDED_BASENAME_RE.test(base)) {
+            matches.push({
+              extRank,
+              depth,
+              relativePath: toPosixPath(childRel),
+            });
           }
-
-          if (depth < MAX_SHALLOW_SCAN_DEPTH && !LIKELY_FILE_EXTENSION_RE.test(entry)) {
-            if (!consumeFsOp(budget)) break;
-            const childAbs = path.join(resolved.value.absolutePath, entry);
-            const stat = yield* fileSystem.stat(childAbs).pipe(Effect.option);
-            if (Option.isSome(stat) && stat.value.type === "Directory") {
-              childDirs.push(childRel);
-            }
-          }
+          continue;
         }
 
-        for (const childDir of childDirs) {
-          if (budget.fsOpsRemaining <= 0 || budget.readdirsRemaining <= 0) break;
-          yield* walk(childDir, depth + 1);
+        if (depth < MAX_SHALLOW_SCAN_DEPTH && !LIKELY_FILE_EXTENSION_RE.test(entry)) {
+          if (!consumeFsOp(budget)) break;
+          const childAbs = path.join(resolved.value.absolutePath, entry);
+          const stat = yield* fileSystem.stat(childAbs).pipe(Effect.option);
+          if (Option.isSome(stat) && stat.value.type === "Directory") {
+            childDirs.push(childRel);
+          }
         }
-      });
+      }
+
+      for (const childDir of childDirs) {
+        if (budget.fsOpsRemaining <= 0 || budget.readdirsRemaining <= 0) break;
+        yield* walk(childDir, depth + 1);
+      }
+    });
 
     for (const rootDir of scanRoots) {
       if (budget.fsOpsRemaining <= 0 || budget.readdirsRemaining <= 0) break;
@@ -1045,9 +1055,7 @@ export const make = Effect.gen(function* () {
 
     matches.sort(
       (a, b) =>
-        a.extRank - b.extRank ||
-        a.depth - b.depth ||
-        a.relativePath.localeCompare(b.relativePath),
+        a.extRank - b.extRank || a.depth - b.depth || a.relativePath.localeCompare(b.relativePath),
     );
 
     for (const match of matches) {
@@ -1173,12 +1181,7 @@ export const make = Effect.gen(function* () {
     const monorepoSubdirs = [...appsSubdirs, ...packagesSubdirs, ...fixedSubdirs];
     for (const subDir of monorepoSubdirs) {
       if (budget.fsOpsRemaining <= 0) break;
-      const found = yield* probeMonorepoSubdirSources(
-        projectCwd,
-        subDir,
-        budget,
-        rootEntriesLower,
-      );
+      const found = yield* probeMonorepoSubdirSources(projectCwd, subDir, budget, rootEntriesLower);
       if (found) return found;
     }
 

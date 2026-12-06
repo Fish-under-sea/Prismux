@@ -145,31 +145,33 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
     loadAntigravityProtocol(),
   ]);
   const context = yield* Layer.build(
-    acpSessionRuntime.layer({
-      ...input,
-      // Strictly reuse the user's official local `agy` CLI session without invoking in-app OAuth.
-      authenticateEagerly: false,
-      authenticateOnAuthRequired: false,
-      resumeMethod: "resume",
-      cancelBehavior: "wait-for-prompt",
-      clientInfo: antigravityClientInfo(input.runtimeVersion),
-      sessionMeta: (initializeResult) =>
-        antigravitySessionMeta(initializeResult, input.sessionSystemPromptAppend),
-      clientCapabilities: {
-        ...input.clientCapabilities,
-        // Advertising writes swaps the agent's diff edits for whole-file client_edit_file.
-        fs: {
-          readTextFile: input.clientFileReads === true,
-          writeTextFile: false,
+    acpSessionRuntime
+      .layer({
+        ...input,
+        // Strictly reuse the user's official local `agy` CLI session without invoking in-app OAuth.
+        authenticateEagerly: false,
+        authenticateOnAuthRequired: false,
+        resumeMethod: "resume",
+        cancelBehavior: "wait-for-prompt",
+        clientInfo: antigravityClientInfo(input.runtimeVersion),
+        sessionMeta: (initializeResult) =>
+          antigravitySessionMeta(initializeResult, input.sessionSystemPromptAppend),
+        clientCapabilities: {
+          ...input.clientCapabilities,
+          // Advertising writes swaps the agent's diff edits for whole-file client_edit_file.
+          fs: {
+            readTextFile: input.clientFileReads === true,
+            writeTextFile: false,
+          },
+          terminal: false,
         },
-        terminal: false,
-      },
-      transformSessionUpdate: antigravityProtocol.normalizeAntigravitySessionUpdate,
-    }).pipe(
-      Layer.provide(
-        Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, input.childProcessSpawner),
+        transformSessionUpdate: antigravityProtocol.normalizeAntigravitySessionUpdate,
+      })
+      .pipe(
+        Layer.provide(
+          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, input.childProcessSpawner),
+        ),
       ),
-    ),
   );
   return yield* Effect.service(acpSessionRuntime.AcpSessionRuntime).pipe(Effect.provide(context));
 });
@@ -208,7 +210,9 @@ export function antigravitySessionMode(
 // MCP server's tool of the same name would pass.
 const ANTIGRAVITY_PRISMUX_MCP_TITLE = /^Run mcp_prismux_(?<tool>[A-Za-z0-9_]+)\??$/;
 
-function isAntigravityPrismuxMcpRequest(request: EffectAcpSchema.RequestPermissionRequest): boolean {
+function isAntigravityPrismuxMcpRequest(
+  request: EffectAcpSchema.RequestPermissionRequest,
+): boolean {
   const rawInput = unknownRecord(request.toolCall.rawInput);
   if (rawInput?.ServerName !== undefined) {
     return (
@@ -218,7 +222,8 @@ function isAntigravityPrismuxMcpRequest(request: EffectAcpSchema.RequestPermissi
     );
   }
   if (typeof rawInput?.CommandLine === "string") return false;
-  const tool = ANTIGRAVITY_PRISMUX_MCP_TITLE.exec(request.toolCall.title?.trim() ?? "")?.groups?.tool;
+  const tool = ANTIGRAVITY_PRISMUX_MCP_TITLE.exec(request.toolCall.title?.trim() ?? "")?.groups
+    ?.tool;
   return tool !== undefined && PRISMUX_MCP_TOOL_NAMES.has(tool);
 }
 

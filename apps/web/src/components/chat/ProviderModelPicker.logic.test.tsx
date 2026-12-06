@@ -11,10 +11,7 @@ import { beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 import { Combobox } from "../ui/combobox";
 import { TooltipProvider } from "../ui/tooltip";
-import {
-  ComposerUnifiedOptionsFooter,
-  describeComposerEffort,
-} from "./ComposerModelEffort";
+import { ComposerUnifiedOptionsFooter, describeComposerEffort } from "./ComposerModelEffort";
 import { ModelListRow } from "./ModelListRow";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
 import {
@@ -405,14 +402,18 @@ describe("ProviderModelPicker.logic (Orca agent-scoped picker)", () => {
       { slug: "gpt-6-astra" },
       { slug: "o3" },
     ];
-    expect(
-      orderModelOptionsByPreference(models, ["gpt-6-astra", "o3"]).map((m) => m.slug),
-    ).toEqual(["gpt-6-astra", "o3", "gpt-5.4", "gpt-6.2-astra"]);
+    expect(orderModelOptionsByPreference(models, ["gpt-6-astra", "o3"]).map((m) => m.slug)).toEqual(
+      ["gpt-6-astra", "o3", "gpt-5.4", "gpt-6.2-astra"],
+    );
   });
 
   it("filters phantom Provider default reasoning effort sentinels on DeepSeek/ACP while preserving real levels and Claude/Codex/AGY accuracy", () => {
-    expect(isPhantomReasoningEffortChoice({ id: "_t3/empty", label: "Provider default" })).toBe(true);
-    expect(isPhantomReasoningEffortChoice({ id: "provider_default", label: "Provider default" })).toBe(true);
+    expect(isPhantomReasoningEffortChoice({ id: "_t3/empty", label: "Provider default" })).toBe(
+      true,
+    );
+    expect(
+      isPhantomReasoningEffortChoice({ id: "provider_default", label: "Provider default" }),
+    ).toBe(true);
     expect(isPhantomReasoningEffortChoice({ id: "default", label: "Default" })).toBe(true);
     expect(isPhantomReasoningEffortChoice({ id: "low", label: "Low" })).toBe(false);
     expect(isPhantomReasoningEffortChoice({ id: "off", label: "Off" })).toBe(false);
@@ -514,7 +515,9 @@ describe("ProviderModelPicker.logic (Orca agent-scoped picker)", () => {
       "sm",
     );
     const describedHtml = renderToStaticMarkup(
-      <GTProvider locale="zh" translations={{}}>{describedDsh.suffix}</GTProvider>,
+      <GTProvider locale="zh" translations={{}}>
+        {describedDsh.suffix}
+      </GTProvider>,
     );
     expect(describedHtml).toContain("High");
     expect(describedHtml).not.toContain("Provider");
@@ -548,7 +551,11 @@ describe("ProviderModelPicker.logic (Orca agent-scoped picker)", () => {
   it("renders grayed-out red-ringed blocked Antigravity indicator in ModelPickerSidebar when getProviderComplianceBlock blocks it", () => {
     const codexId = ProviderInstanceId.make("codex");
     const agyId = ProviderInstanceId.make("antigravity");
-    const makeEntry = (instanceId: ProviderInstanceId, driver: string, displayName: string): ProviderInstanceEntry => ({
+    const makeEntry = (
+      instanceId: ProviderInstanceId,
+      driver: string,
+      displayName: string,
+    ): ProviderInstanceEntry => ({
       instanceId,
       driverKind: ProviderDriverKind.make(driver),
       displayName,

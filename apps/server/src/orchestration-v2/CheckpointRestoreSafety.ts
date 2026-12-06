@@ -99,13 +99,9 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
           otherThread.activeRunId === null &&
           otherThread.worktreePath === worktreePath
         ) {
-          const { turnItems } = yield* projections.getThreadRecords(
-            otherThread.id,
-            ["turnItems"],
-            {
-              turnItemTypes: ["command_execution", "file_change", "dynamic_tool"],
-            },
-          );
+          const { turnItems } = yield* projections.getThreadRecords(otherThread.id, ["turnItems"], {
+            turnItemTypes: ["command_execution", "file_change", "dynamic_tool"],
+          });
           if (turnItems.length === 0) continue;
         }
         const other = yield* projections.getCheckpointContext(otherThread.id);

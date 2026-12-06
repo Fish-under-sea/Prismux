@@ -17,7 +17,11 @@ import {
   threadSearchSubject,
   type ThreadSearchShell,
 } from "@prismux/client-runtime/state/thread-search";
-import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@prismux/core-shared/paletteSearch";
+import {
+  foldSearchQuery,
+  rankSearchItems,
+  scoreThreadSearch,
+} from "@prismux/core-shared/paletteSearch";
 import {
   type ContextMenuItem,
   type EnvironmentId,
@@ -25,7 +29,10 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@prismux/core-contracts";
-import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "@prismux/core-contracts/settings";
+import type {
+  SidebarProjectSortOrder,
+  SidebarThreadSortOrder,
+} from "@prismux/core-contracts/settings";
 import type { AsyncResult } from "effect/reactivity";
 import {
   effectiveSnoozed,

@@ -1963,9 +1963,7 @@ function canonicalAgentAuxSwarmSessionId(model: AgentAuxViewModel): string | nul
 function isAgentAuxMemberLive(member: AgentAuxMember): boolean {
   if (member.isSystem || member.isCoordinator || member.killed) return false;
   return (
-    member.status === "working" ||
-    member.status === "waiting_on" ||
-    member.status === "needs_you"
+    member.status === "working" || member.status === "waiting_on" || member.status === "needs_you"
   );
 }
 
@@ -4683,8 +4681,7 @@ export function buildAgentAuxViewModel(input: BuildAgentAuxViewModelInput): Agen
 
   const hasActiveTask = allTasks.some(
     (t) =>
-      t.status === "in_progress" &&
-      (t.source === "claude-tasks" || t.source === "codex-goals"),
+      t.status === "in_progress" && (t.source === "claude-tasks" || t.source === "codex-goals"),
   );
   const hasLiveActivity =
     activeCount > 0 || anyChildActive || hasActiveTask || Boolean(snap?.hasLiveWork);

@@ -333,7 +333,9 @@ export function QqBotPluginWorkspace() {
   const modeConfirmedHydratedRef = useRef(false);
   const [manualStepOverride, setManualStepOverride] = useState<QqManualStepOverride>(null);
   const [mountedStep, setMountedStep] = useState<QqExpandableStep | null>(null);
-  const [drawerState, setDrawerState] = useState<"closed" | "opening" | "open" | "closing">("closed");
+  const [drawerState, setDrawerState] = useState<"closed" | "opening" | "open" | "closing">(
+    "closed",
+  );
   const [absorbingStep, setAbsorbingStep] = useState<QqExpandableStep | null>(null);
   const [drawerOriginX, setDrawerOriginX] = useState<string>("12.5%");
   const stepperCardRefs = useRef<Partial<Record<QqGuideStep, HTMLButtonElement | null>>>({});
@@ -367,9 +369,9 @@ export function QqBotPluginWorkspace() {
   const [wslDisplayInput, setWslDisplayInput] = useState(":99");
 
   // Loopback quick test state (3 modes: Owner DM / Group Sandbox / Group Prompt Injection Attack)
-  const [loopbackType, setLoopbackType] = useState<
-    "private" | "group" | "group_injection_attack"
-  >("private");
+  const [loopbackType, setLoopbackType] = useState<"private" | "group" | "group_injection_attack">(
+    "private",
+  );
   const [loopbackText, setLoopbackText] = useState("你好主秘书，汇报一下当前状态");
   const [loopbackGroupId, setLoopbackGroupId] = useState("");
   const [loopbackResult, setLoopbackResult] = useState<string | null>(null);
@@ -493,8 +495,7 @@ export function QqBotPluginWorkspace() {
           : undefined;
         const catalogVer = typeof qqEntry?.version === "string" ? qqEntry.version.trim() : "";
         const installedVer =
-          (typeof qqEntry?.installedVersion === "string" && qqEntry.installedVersion.trim()) ||
-          "";
+          (typeof qqEntry?.installedVersion === "string" && qqEntry.installedVersion.trim()) || "";
         if (installedVer) {
           setInstalledPluginVersion(installedVer);
         }
@@ -688,7 +689,9 @@ export function QqBotPluginWorkspace() {
   const effectiveConsoleViaTunnel =
     webUiCredentials?.viaWslTunnel ?? webUiConsole?.viaWslTunnel ?? false;
   const effectiveConsoleUsernameHint =
-    webUiCredentials?.usernameHint ?? webUiConsole?.usernameHint ?? "无需用户名（仅需输入管理密码）";
+    webUiCredentials?.usernameHint ??
+    webUiConsole?.usernameHint ??
+    "无需用户名（仅需输入管理密码）";
   const effectiveConsoleBotUin =
     status?.runtime.botUin ?? webUiCredentials?.botUin ?? status?.config.botQqId ?? null;
   const effectiveConsolePasswordChanged =
@@ -766,11 +769,17 @@ export function QqBotPluginWorkspace() {
         ? "已永久确认 PolyForm Noncommercial 1.0.0 许可与账号风险须知（除非主动取消否则持续保留），现可选择运行模式。"
         : "已撤回非商业许可确认，需重新同意后才能启动实例或安装依赖。";
       setFeedback({ tone: "ok", text });
-      toastManager.add({ type: "success", title: accepted ? "已确认非商业许可" : "已撤回许可", description: text });
+      toastManager.add({
+        type: "success",
+        title: accepted ? "已确认非商业许可" : "已撤回许可",
+        description: text,
+      });
     });
   };
 
-  const handleInstallNeroNet = async (platform: "win-x64" | "linux-x64" | "linux-x64-with-node") => {
+  const handleInstallNeroNet = async (
+    platform: "win-x64" | "linux-x64" | "linux-x64-with-node",
+  ) => {
     await runAction(`install:${platform}`, async () => {
       await postJson(`${API_BASE}/runtime/install`, { platform });
       await loadEnvironment();
@@ -811,7 +820,9 @@ export function QqBotPluginWorkspace() {
         const res = await postJson<{ message?: string }>(`${API_BASE}/deps/install-win-qq`, {
           launchInstaller: true,
         });
-        completed.push(res.message ?? "已下载并唤起官方 Windows QQ 安装向导（结束后自动清理临时安装包）");
+        completed.push(
+          res.message ?? "已下载并唤起官方 Windows QQ 安装向导（结束后自动清理临时安装包）",
+        );
       }
       await loadEnvironment();
       const text =
@@ -919,7 +930,9 @@ export function QqBotPluginWorkspace() {
       if (res.wsUrl) {
         setWsUrl(res.wsUrl);
       }
-      const msg = res.message ? `OneBot v11 连接已恢复（${res.message}）。` : "OneBot v11 连接已重连。";
+      const msg = res.message
+        ? `OneBot v11 连接已恢复（${res.message}）。`
+        : "OneBot v11 连接已重连。";
       setFeedback({ tone: "ok", text: msg });
       toastManager.add({ type: "success", title: "OneBot v11 已重连", description: msg });
     });
@@ -1032,7 +1045,10 @@ export function QqBotPluginWorkspace() {
             ? `已生效授权群：${authorizedGroups.join(", ")}`
             : "当前未配置授权群（仅接收主人私聊）。",
       });
-      setFeedback({ tone: "ok", text: "OneBot v11 路由与群聊白名单配置已保存（Token 已加密存储）。" });
+      setFeedback({
+        tone: "ok",
+        text: "OneBot v11 路由与群聊白名单配置已保存（Token 已加密存储）。",
+      });
     });
   };
 
@@ -1046,9 +1062,15 @@ export function QqBotPluginWorkspace() {
       }>(`${API_BASE}/groups/live`);
       if (res?.ok && Array.isArray(res.groups)) {
         setLiveGroups(res.groups);
-        setFeedback({ tone: "ok", text: `已从 OneBot 拉取 ${res.groups.length} 个已加入群聊，点击下方标签即可加入白名单。` });
+        setFeedback({
+          tone: "ok",
+          text: `已从 OneBot 拉取 ${res.groups.length} 个已加入群聊，点击下方标签即可加入白名单。`,
+        });
       } else {
-        setFeedback({ tone: "error", text: res?.error ?? "未能拉取群列表，请确认 OneBot 已连接。" });
+        setFeedback({
+          tone: "error",
+          text: res?.error ?? "未能拉取群列表，请确认 OneBot 已连接。",
+        });
       }
     });
   };
@@ -1085,17 +1107,16 @@ export function QqBotPluginWorkspace() {
             }
           : {}),
       });
-      setLoopbackPassed(
-        loopbackType === "group_injection_attack" ? res?.passed === true : null,
-      );
-      setLoopbackDiagnostic(
-        res?.diagnostic ?? res?.result?.diagnosticError ?? null,
-      );
+      setLoopbackPassed(loopbackType === "group_injection_attack" ? res?.passed === true : null);
+      setLoopbackDiagnostic(res?.diagnostic ?? res?.result?.diagnosticError ?? null);
       setLoopbackResult(JSON.stringify(res, null, 2));
     });
   };
 
-  const handleSetWinPids = async (patch: { winLocalBotPid?: number | null; winLocalAdminPid?: number | null }) => {
+  const handleSetWinPids = async (patch: {
+    winLocalBotPid?: number | null;
+    winLocalAdminPid?: number | null;
+  }) => {
     await runAction("pids", async () => {
       await postJson(`${API_BASE}/mode/settings`, patch);
       setFeedback({ tone: "ok", text: "本机 QQ 进程绑定策略已更新。" });
@@ -1476,7 +1497,8 @@ export function QqBotPluginWorkspace() {
                   {realtimeStatus.badgeLabel}
                 </span>
                 <span className="rounded-full border border-border/60 bg-muted/30 px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
-                  {displayedPluginVersion ? `v${displayedPluginVersion} · ` : ""}OneBot v11 · NeroNet {attribution.recommendedVersion}
+                  {displayedPluginVersion ? `v${displayedPluginVersion} · ` : ""}OneBot v11 ·
+                  NeroNet {attribution.recommendedVersion}
                 </span>
                 {!chiefEnabled ? (
                   <span
@@ -1513,7 +1535,9 @@ export function QqBotPluginWorkspace() {
                 })
               }
             >
-              <RefreshCwIcon className={cn("size-3.5", busyAction === "detect" && "animate-spin")} />
+              <RefreshCwIcon
+                className={cn("size-3.5", busyAction === "detect" && "animate-spin")}
+              />
               {busyAction === "detect" ? "探测中…" : "刷新探测"}
             </Button>
             {phase === "stopped" || phase === "error" ? (
@@ -1558,7 +1582,9 @@ export function QqBotPluginWorkspace() {
                     })
                   }
                 >
-                  <RotateCcwIcon className={cn("size-3.5", busyAction === "restart" && "animate-spin")} />
+                  <RotateCcwIcon
+                    className={cn("size-3.5", busyAction === "restart" && "animate-spin")}
+                  />
                   {busyAction === "restart" ? "重启中…" : "重启"}
                 </Button>
                 <Button
@@ -1617,7 +1643,8 @@ export function QqBotPluginWorkspace() {
                 检测到登录号：{accountMismatch.detectedUin ?? "未知"}
               </span>
               <span className="max-w-full truncate rounded-md border border-border/60 bg-background/60 px-2 py-0.5 font-mono select-text">
-                生效数据目录：{accountMismatch.dataDir ?? effectiveDiagnostics?.effectiveDataDir ?? "未知"}
+                生效数据目录：
+                {accountMismatch.dataDir ?? effectiveDiagnostics?.effectiveDataDir ?? "未知"}
               </span>
             </div>
           </section>
@@ -1741,7 +1768,9 @@ export function QqBotPluginWorkspace() {
                         </span>
                         <div className="min-w-0">
                           <div className="truncate font-medium">{item.title}</div>
-                          <div className="truncate text-[11px] text-muted-foreground">{item.detail}</div>
+                          <div className="truncate text-[11px] text-muted-foreground">
+                            {item.detail}
+                          </div>
                         </div>
                       </div>
                       {canToggleDrawer ? (
@@ -1801,7 +1830,9 @@ export function QqBotPluginWorkspace() {
                               <Switch
                                 checked={licenseAccepted}
                                 disabled={busyAction !== null}
-                                onCheckedChange={(checked) => void handleAcceptLicense(Boolean(checked))}
+                                onCheckedChange={(checked) =>
+                                  void handleAcceptLicense(Boolean(checked))
+                                }
                               />
                               <span className="font-medium text-foreground">
                                 我已阅读并同意 PolyForm 非商业许可与账号风险须知
@@ -1855,12 +1886,24 @@ export function QqBotPluginWorkspace() {
                             const availability = envReport?.modes[card.mode];
                             const readinessBadge =
                               availability?.readiness === "ready"
-                                ? { label: "环境就绪", cls: "bg-emerald-500/15 text-emerald-400 border-emerald-500/35" }
+                                ? {
+                                    label: "环境就绪",
+                                    cls: "bg-emerald-500/15 text-emerald-400 border-emerald-500/35",
+                                  }
                                 : availability?.readiness === "needs_setup"
-                                  ? { label: "需补齐依赖", cls: "bg-amber-500/15 text-amber-400 border-amber-500/35" }
+                                  ? {
+                                      label: "需补齐依赖",
+                                      cls: "bg-amber-500/15 text-amber-400 border-amber-500/35",
+                                    }
                                   : availability?.readiness === "unavailable"
-                                    ? { label: "当前不可用", cls: "bg-muted text-muted-foreground border-border/60" }
-                                    : { label: "检测中…", cls: "bg-muted text-muted-foreground border-border/60" };
+                                    ? {
+                                        label: "当前不可用",
+                                        cls: "bg-muted text-muted-foreground border-border/60",
+                                      }
+                                    : {
+                                        label: "检测中…",
+                                        cls: "bg-muted text-muted-foreground border-border/60",
+                                      };
 
                             return (
                               <div
@@ -1892,7 +1935,8 @@ export function QqBotPluginWorkspace() {
                                 }
                                 className={cn(
                                   "pmx-step-card relative flex cursor-pointer flex-col gap-2.5 overflow-hidden rounded-2xl border p-4 text-left transition-all duration-150 active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                                  !selected && "opacity-85 hover:opacity-100 hover:border-foreground/25",
+                                  !selected &&
+                                    "opacity-85 hover:opacity-100 hover:border-foreground/25",
                                 )}
                               >
                                 <div className="flex items-start justify-between gap-2">
@@ -1902,11 +1946,13 @@ export function QqBotPluginWorkspace() {
                                       style={
                                         selected
                                           ? {
-                                              backgroundColor: "color-mix(in srgb, var(--pmx-accent, var(--primary)) 22%, transparent)",
+                                              backgroundColor:
+                                                "color-mix(in srgb, var(--pmx-accent, var(--primary)) 22%, transparent)",
                                               color: "var(--pmx-accent-text, var(--primary))",
                                             }
                                           : {
-                                              backgroundColor: "color-mix(in srgb, var(--foreground) 8%, transparent)",
+                                              backgroundColor:
+                                                "color-mix(in srgb, var(--foreground) 8%, transparent)",
                                               color: "var(--muted-foreground)",
                                             }
                                       }
@@ -1917,7 +1963,9 @@ export function QqBotPluginWorkspace() {
                                       <div className="truncate text-sm font-semibold text-foreground">
                                         {card.title}
                                       </div>
-                                      <div className="truncate text-[11px] text-muted-foreground">{card.badge}</div>
+                                      <div className="truncate text-[11px] text-muted-foreground">
+                                        {card.badge}
+                                      </div>
                                     </div>
                                   </div>
                                   <span
@@ -1929,7 +1977,9 @@ export function QqBotPluginWorkspace() {
                                     {readinessBadge.label}
                                   </span>
                                 </div>
-                                <p className="text-xs leading-relaxed text-muted-foreground">{card.desc}</p>
+                                <p className="text-xs leading-relaxed text-muted-foreground">
+                                  {card.desc}
+                                </p>
                                 {availability ? (
                                   <div className="mt-auto flex items-center justify-between gap-2 border-t border-border/50 pt-2 text-[11px] text-muted-foreground">
                                     <span className="line-clamp-2">{availability.summary}</span>
@@ -1970,7 +2020,9 @@ export function QqBotPluginWorkspace() {
                               <Button
                                 size="sm"
                                 variant={currentGuideStep === 3 ? "default" : "outline"}
-                                disabled={busyAction !== null || isInstallingNow || !licenseAccepted}
+                                disabled={
+                                  busyAction !== null || isInstallingNow || !licenseAccepted
+                                }
                                 title={
                                   !licenseAccepted
                                     ? "请先完成第 1 步确认非商业许可"
@@ -1996,8 +2048,12 @@ export function QqBotPluginWorkspace() {
                               <Button
                                 size="sm"
                                 variant={currentGuideStep === 3 ? "default" : "outline"}
-                                disabled={busyAction !== null || isInstallingNow || !licenseAccepted}
-                                title={!licenseAccepted ? "请先完成第 1 步确认非商业许可" : undefined}
+                                disabled={
+                                  busyAction !== null || isInstallingNow || !licenseAccepted
+                                }
+                                title={
+                                  !licenseAccepted ? "请先完成第 1 步确认非商业许可" : undefined
+                                }
                                 className="active:scale-[0.98] transition-transform"
                                 onClick={() => void handleProvisionWindowsDeps()}
                               >
@@ -2026,12 +2082,15 @@ export function QqBotPluginWorkspace() {
 
                         <ul className="space-y-2">
                           {activeDepsChecklist.map((dep, idx) => {
-                            const isThisBusy = dep.actionKey !== undefined && busyAction === dep.actionKey;
+                            const isThisBusy =
+                              dep.actionKey !== undefined && busyAction === dep.actionKey;
                             const isFirstPendingAction =
                               currentGuideStep === 3 &&
                               !dep.ready &&
                               dep.onAction !== undefined &&
-                              activeDepsChecklist.findIndex((item) => !item.ready && item.onAction !== undefined) === idx;
+                              activeDepsChecklist.findIndex(
+                                (item) => !item.ready && item.onAction !== undefined,
+                              ) === idx;
                             return (
                               <li
                                 key={dep.id}
@@ -2043,7 +2102,11 @@ export function QqBotPluginWorkspace() {
                                   ) : (
                                     <CircleIcon className="size-4 shrink-0 text-amber-400/90" />
                                   )}
-                                  <span className={dep.ready ? "text-foreground" : "font-medium text-foreground"}>
+                                  <span
+                                    className={
+                                      dep.ready ? "text-foreground" : "font-medium text-foreground"
+                                    }
+                                  >
                                     {dep.label}
                                   </span>
                                 </div>
@@ -2079,7 +2142,8 @@ export function QqBotPluginWorkspace() {
                           })}
                         </ul>
 
-                        {installProgress && (installProgress.active || installProgress.phase === "error") ? (
+                        {installProgress &&
+                        (installProgress.active || installProgress.phase === "error") ? (
                           <div className="rounded-xl border border-border/60 bg-background/40 p-3">
                             <div className="flex items-center justify-between text-xs">
                               <span className="flex items-center gap-2 text-foreground">
@@ -2095,7 +2159,9 @@ export function QqBotPluginWorkspace() {
                             <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
                               <div
                                 className="h-full rounded-full bg-primary transition-all duration-200"
-                                style={{ width: `${Math.max(4, Math.min(100, installProgress.percent))}%` }}
+                                style={{
+                                  width: `${Math.max(4, Math.min(100, installProgress.percent))}%`,
+                                }}
                               />
                             </div>
                           </div>
@@ -2103,7 +2169,9 @@ export function QqBotPluginWorkspace() {
 
                         {effectiveWslManualHint ? (
                           <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-300">
-                            <div className="font-semibold">WSL 需要 sudo 权限完成系统包安装，请复制执行：</div>
+                            <div className="font-semibold">
+                              WSL 需要 sudo 权限完成系统包安装，请复制执行：
+                            </div>
                             <pre className="mt-1.5 overflow-x-auto rounded bg-black/30 p-2 font-mono text-[11px] select-text">
                               {effectiveWslManualHint}
                             </pre>
@@ -2190,7 +2258,9 @@ export function QqBotPluginWorkspace() {
                     className="whitespace-nowrap"
                     onClick={() => void handleRefreshQr()}
                   >
-                    <RefreshCwIcon className={cn("size-3.5", busyAction === "qr" && "animate-spin")} />
+                    <RefreshCwIcon
+                      className={cn("size-3.5", busyAction === "qr" && "animate-spin")}
+                    />
                     {realtimeStatus.kind === "online" ? "刷新状态" : "刷新画面 / 状态"}
                   </Button>
                 </div>
@@ -2233,7 +2303,8 @@ export function QqBotPluginWorkspace() {
                       <span className="text-sm font-semibold text-foreground">
                         {realtimeStatus.headline}
                       </span>
-                      {realtimeStatus.kind === "online" || realtimeStatus.kind === "reconnecting" ? (
+                      {realtimeStatus.kind === "online" ||
+                      realtimeStatus.kind === "reconnecting" ? (
                         <span
                           className={cn(
                             "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap",
@@ -2361,7 +2432,8 @@ export function QqBotPluginWorkspace() {
                     <div className="flex items-center justify-between gap-2 rounded-lg border border-border/50 bg-background/55 px-2.5 py-1.5">
                       <span className="shrink-0 text-muted-foreground">配置 / 运行模式</span>
                       <span className="truncate font-mono text-foreground">
-                        {effectiveDiagnostics.activeMode} / {effectiveDiagnostics.runningMode ?? "未运行"}
+                        {effectiveDiagnostics.activeMode} /{" "}
+                        {effectiveDiagnostics.runningMode ?? "未运行"}
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-2 rounded-lg border border-border/50 bg-background/55 px-2.5 py-1.5">
@@ -2374,7 +2446,9 @@ export function QqBotPluginWorkspace() {
                       </span>
                     </div>
                     <div className="flex flex-col gap-0.5 rounded-lg border border-border/50 bg-background/55 px-2.5 py-1.5 sm:col-span-2">
-                      <span className="text-[10px] text-muted-foreground">生效数据目录（effectiveDataDir）</span>
+                      <span className="text-[10px] text-muted-foreground">
+                        生效数据目录（effectiveDataDir）
+                      </span>
                       <span className="break-all font-mono text-[11px] text-foreground select-text">
                         {effectiveDiagnostics.effectiveDataDir ?? "—"}
                       </span>
@@ -2382,7 +2456,9 @@ export function QqBotPluginWorkspace() {
                   </div>
                   {portReassignments.length > 0 ? (
                     <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                      <span className="text-[10px] font-medium text-amber-400">已自动规避端口：</span>
+                      <span className="text-[10px] font-medium text-amber-400">
+                        已自动规避端口：
+                      </span>
                       {portReassignments.map((item) => (
                         <span
                           key={`diag-${item.name}:${item.originalPort}:${item.assignedPort}`}
@@ -2425,7 +2501,9 @@ export function QqBotPluginWorkspace() {
                       className="whitespace-nowrap"
                       onClick={() => void loadWebUiCredentials()}
                     >
-                      <RefreshCwIcon className={cn("size-3", loadingWebUiCreds && "animate-spin")} />
+                      <RefreshCwIcon
+                        className={cn("size-3", loadingWebUiCreds && "animate-spin")}
+                      />
                       刷新凭证
                     </Button>
                     {effectiveConsoleLocalUrl ? (
@@ -2447,7 +2525,9 @@ export function QqBotPluginWorkspace() {
                   <div className="flex items-center justify-between gap-2 rounded-lg border border-border/60 bg-background/55 px-2.5 py-2">
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-[10px] text-muted-foreground">
-                        {effectiveConsoleViaTunnel ? "本机穿透地址（映射 WSL 5099）" : "本机访问地址"}
+                        {effectiveConsoleViaTunnel
+                          ? "本机穿透地址（映射 WSL 5099）"
+                          : "本机访问地址"}
                       </div>
                       <div className="mt-0.5 truncate font-mono text-xs text-foreground select-text">
                         {effectiveConsoleLocalUrl ?? "启动就绪后自动生成…"}
@@ -2458,7 +2538,9 @@ export function QqBotPluginWorkspace() {
                         size="xs"
                         variant="outline"
                         className="shrink-0 whitespace-nowrap"
-                        onClick={() => void copyTextWithToast("控制台地址", effectiveConsoleLocalUrl)}
+                        onClick={() =>
+                          void copyTextWithToast("控制台地址", effectiveConsoleLocalUrl)
+                        }
                       >
                         <CopyIcon className="size-3" />
                         复制
@@ -2474,7 +2556,9 @@ export function QqBotPluginWorkspace() {
                       </div>
                       <div className="mt-0.5 flex items-center gap-1.5 font-mono text-xs text-foreground select-text">
                         <span className="truncate">
-                          {effectiveConsoleBotUin ? `QQ: ${effectiveConsoleBotUin}` : "待识别机器人 QQ"}
+                          {effectiveConsoleBotUin
+                            ? `QQ: ${effectiveConsoleBotUin}`
+                            : "待识别机器人 QQ"}
                         </span>
                       </div>
                     </div>
@@ -2483,7 +2567,9 @@ export function QqBotPluginWorkspace() {
                         size="xs"
                         variant="outline"
                         className="shrink-0 whitespace-nowrap"
-                        onClick={() => void copyTextWithToast("机器人 QQ 号", effectiveConsoleBotUin)}
+                        onClick={() =>
+                          void copyTextWithToast("机器人 QQ 号", effectiveConsoleBotUin)
+                        }
                       >
                         <CopyIcon className="size-3" />
                         复制 QQ
@@ -2504,7 +2590,9 @@ export function QqBotPluginWorkspace() {
                         <div className="mt-0.5 truncate font-mono text-xs text-foreground select-text">
                           {showInitialPassword
                             ? webUiCredentials.initialPassword
-                            : "•".repeat(Math.min(24, Math.max(12, webUiCredentials.initialPassword.length)))}
+                            : "•".repeat(
+                                Math.min(24, Math.max(12, webUiCredentials.initialPassword.length)),
+                              )}
                         </div>
                       ) : effectiveConsolePasswordChanged ? (
                         <div className="mt-0.5 text-[11px] text-muted-foreground">
@@ -2539,7 +2627,10 @@ export function QqBotPluginWorkspace() {
                           variant="outline"
                           className="whitespace-nowrap"
                           onClick={() =>
-                            void copyTextWithToast("初始管理密码", webUiCredentials.initialPassword!)
+                            void copyTextWithToast(
+                              "初始管理密码",
+                              webUiCredentials.initialPassword!,
+                            )
                           }
                         >
                           <CopyIcon className="size-3" />
@@ -2611,7 +2702,8 @@ export function QqBotPluginWorkspace() {
                     </div>
                   ) : (
                     <p className="text-xs text-muted-foreground">
-                      当前未检测到运行中的 Windows QQ 进程；请先启动并登录机器人 QQ，再点击「刷新探测」。
+                      当前未检测到运行中的 Windows QQ 进程；请先启动并登录机器人
+                      QQ，再点击「刷新探测」。
                     </p>
                   )}
                 </>
@@ -2635,7 +2727,9 @@ export function QqBotPluginWorkspace() {
                   </div>
                   <div className="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-background/45 px-3 py-2 text-xs">
                     <div className="min-w-0">
-                      <div className="font-medium text-foreground">登录成功后自动最小化隐藏隔离窗口</div>
+                      <div className="font-medium text-foreground">
+                        登录成功后自动最小化隐藏隔离窗口
+                      </div>
                       <div className="text-[11px] text-muted-foreground">
                         启动时自动把已运行的个人 QQ PID 写入 -AdminPid 免疫名单
                       </div>
@@ -2774,7 +2868,8 @@ export function QqBotPluginWorkspace() {
               {chiefGroupAgyBlocked ? (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/45 bg-warning/10 px-3 py-2 text-[11.5px] leading-relaxed text-warning-foreground">
                   <span>
-                    当前主秘书为个人版 Antigravity，且尚未配置「QQ 群聊独立合规引擎」：依据合规红线，群聊回复与群环回测试将被拦截（AGY_MULTI_USER_FORBIDDEN）。
+                    当前主秘书为个人版 Antigravity，且尚未配置「QQ
+                    群聊独立合规引擎」：依据合规红线，群聊回复与群环回测试将被拦截（AGY_MULTI_USER_FORBIDDEN）。
                   </span>
                   <Button
                     size="xs"
@@ -2801,7 +2896,8 @@ export function QqBotPluginWorkspace() {
 
               {!ownerQqId.trim() ? (
                 <div className="rounded-lg border border-warning/45 bg-warning/10 px-3 py-2 text-[11.5px] text-warning-foreground">
-                  尚未配置唯一主人 QQ 号：当前默认拒绝全部私聊消息（严禁使用占位符），请填入你自己的 5–13 位纯数字 QQ 号后保存。
+                  尚未配置唯一主人 QQ 号：当前默认拒绝全部私聊消息（严禁使用占位符），请填入你自己的
+                  5–13 位纯数字 QQ 号后保存。
                 </div>
               ) : null}
 
@@ -3035,7 +3131,9 @@ export function QqBotPluginWorkspace() {
             <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
               <TerminalIcon className="size-4 text-primary" />
               <span>运行日志（已自动脱敏令牌）</span>
-              <span className="font-mono text-xs text-muted-foreground">({filteredLogs.length})</span>
+              <span className="font-mono text-xs text-muted-foreground">
+                ({filteredLogs.length})
+              </span>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               {!logsCollapsed ? (
@@ -3117,10 +3215,7 @@ export function QqBotPluginWorkspace() {
         </section>
 
         {/* Open-Source Attribution & Thanks Card */}
-        <section
-          data-qq-attribution-card="true"
-          className="pmx-step-card rounded-2xl px-4 py-3.5"
-        >
+        <section data-qq-attribution-card="true" className="pmx-step-card rounded-2xl px-4 py-3.5">
           <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
             <HeartHandshakeIcon className="size-4 text-primary" />
             <span>开源致谢与许可证声明</span>
@@ -3168,15 +3263,14 @@ export function QqBotPluginWorkspace() {
         </section>
         {/* Zoomable & Interactive Virtual Screen Lightbox Dialog */}
         <Dialog open={qrLightboxOpen} onOpenChange={setQrLightboxOpen}>
-          <DialogPopup
-            data-qq-qr-lightbox="true"
-            className="w-[92vw] max-w-3xl p-0"
-          >
+          <DialogPopup data-qq-qr-lightbox="true" className="w-[92vw] max-w-3xl p-0">
             <DialogHeader className="border-b border-border/60 px-5 py-4">
               <div className="flex flex-wrap items-center justify-between gap-2 pr-8">
                 <div>
                   <DialogTitle className="text-base">
-                    {activeMode === "wsl-linux" ? "WSL Xvfb 虚拟屏幕交互视图" : "QQ 登录画面放大预览"}
+                    {activeMode === "wsl-linux"
+                      ? "WSL Xvfb 虚拟屏幕交互视图"
+                      : "QQ 登录画面放大预览"}
                   </DialogTitle>
                   <DialogDescription className="mt-0.5 text-xs">
                     {activeMode === "wsl-linux"
@@ -3204,7 +3298,10 @@ export function QqBotPluginWorkspace() {
                     onClick={() => void handleRefreshQr()}
                   >
                     <RefreshCwIcon
-                      className={cn("size-3.5", (busyAction === "qr" || qrInteractBusy) && "animate-spin")}
+                      className={cn(
+                        "size-3.5",
+                        (busyAction === "qr" || qrInteractBusy) && "animate-spin",
+                      )}
                     />
                     刷新画面
                   </Button>
@@ -3220,10 +3317,16 @@ export function QqBotPluginWorkspace() {
                       src={qr.imageDataUrl}
                       alt="QQ 虚拟屏放大画面"
                       draggable={false}
-                      onClick={activeMode === "wsl-linux" ? (e) => void handleVirtualScreenClick(e) : undefined}
+                      onClick={
+                        activeMode === "wsl-linux"
+                          ? (e) => void handleVirtualScreenClick(e)
+                          : undefined
+                      }
                       className={cn(
                         "rounded-lg object-contain select-none transition-all duration-150",
-                        qrLightboxZoomed ? "w-[min(80vw,780px)] max-w-none" : "max-h-[66vh] max-w-full",
+                        qrLightboxZoomed
+                          ? "w-[min(80vw,780px)] max-w-none"
+                          : "max-h-[66vh] max-w-full",
                         activeMode === "wsl-linux" && !qrInteractBusy && "cursor-crosshair",
                         qrInteractBusy && "cursor-wait opacity-85",
                       )}
@@ -3273,11 +3376,7 @@ export function QqBotPluginWorkspace() {
                         : ""}
                     </span>
                   ) : null}
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    onClick={() => setQrLightboxOpen(false)}
-                  >
+                  <Button size="xs" variant="outline" onClick={() => setQrLightboxOpen(false)}>
                     扫码完成 · 关闭
                   </Button>
                 </div>
@@ -3288,17 +3387,15 @@ export function QqBotPluginWorkspace() {
 
         {/* Two-Step Confirmation Dialog for Safe Bot Account Rebind (Issue #20) */}
         <Dialog open={rebindDialogOpen} onOpenChange={setRebindDialogOpen}>
-          <DialogPopup
-            data-qq-rebind-bot-dialog="true"
-            className="w-[92vw] max-w-lg p-0"
-          >
+          <DialogPopup data-qq-rebind-bot-dialog="true" className="w-[92vw] max-w-lg p-0">
             <DialogHeader className="border-b border-border/60 px-5 py-4">
               <DialogTitle className="flex items-center gap-2 text-base text-destructive">
                 <ShieldAlertIcon className="size-4.5 shrink-0" />
                 <span>确认更换机器人 QQ 账号？</span>
               </DialogTitle>
               <DialogDescription className="mt-1 text-xs leading-relaxed">
-                此操作将优雅停止当前 QQBOT 实例，并仅备份移除当前生效 NeroNet 数据目录下的账号绑定文件，以便重新扫码绑定新的专用机器人小号。
+                此操作将优雅停止当前 QQBOT 实例，并仅备份移除当前生效 NeroNet
+                数据目录下的账号绑定文件，以便重新扫码绑定新的专用机器人小号。
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-3 p-5 text-xs">
@@ -3316,16 +3413,23 @@ export function QqBotPluginWorkspace() {
                   </span>
                 </div>
                 <div className="space-y-0.5 border-t border-border/50 pt-1.5">
-                  <div className="text-[11px] text-muted-foreground">操作范围（仅备份并移除其下的 account-binding.json）</div>
+                  <div className="text-[11px] text-muted-foreground">
+                    操作范围（仅备份并移除其下的 account-binding.json）
+                  </div>
                   <div className="break-all font-mono text-[11px] text-foreground select-text">
-                    {accountMismatch?.dataDir ?? effectiveDiagnostics?.effectiveDataDir ?? "当前模式数据目录"}
+                    {accountMismatch?.dataDir ??
+                      effectiveDiagnostics?.effectiveDataDir ??
+                      "当前模式数据目录"}
                   </div>
                 </div>
               </div>
               <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/8 px-3 py-2 text-[11.5px] leading-relaxed text-emerald-300">
                 安全承诺：本操作会将原绑定文件备份为{" "}
-                <code className="rounded bg-black/25 px-1 font-mono">account-binding.json.bak.&lt;时间戳&gt;</code>
-                ；<strong>绝不触碰</strong>你的 Windows 桌面 QQ 个人聊天数据，也<strong>绝不修改</strong>已保存的「主人唯一 QQ 号」白名单配置。
+                <code className="rounded bg-black/25 px-1 font-mono">
+                  account-binding.json.bak.&lt;时间戳&gt;
+                </code>
+                ；<strong>绝不触碰</strong>你的 Windows 桌面 QQ 个人聊天数据，也
+                <strong>绝不修改</strong>已保存的「主人唯一 QQ 号」白名单配置。
               </div>
               <div className="flex items-center justify-end gap-2 pt-1">
                 <Button

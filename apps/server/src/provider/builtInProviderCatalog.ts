@@ -1,4 +1,8 @@
-import type { ProviderDriverKind, ProviderInstanceId, ServerProvider } from "@prismux/core-contracts";
+import type {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ServerProvider,
+} from "@prismux/core-contracts";
 import type * as Stream from "effect/Stream";
 import type { ManagedServerProvider } from "@prismux/provider-core/server/snapshot";
 

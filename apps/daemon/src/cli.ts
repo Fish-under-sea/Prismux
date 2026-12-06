@@ -67,7 +67,7 @@ function readNextArg(argv: string[], index: number, flag: string): string {
 export function parseDaemonCliArgs(
   argv: string[],
   env: Record<string, string | undefined> = process.env,
-  defaultExecutableDir: string = dirname(process.execPath)
+  defaultExecutableDir: string = dirname(process.execPath),
 ): DaemonCliParsedArgs {
   let command: "start" | "help" | "version" = "start";
   let headless = false;
@@ -124,10 +124,7 @@ export function parseDaemonCliArgs(
     } else if (arg === "--core-args" || arg === "--prismux-args") {
       const rawJson = readNextArg(argv, i, arg);
       const parsed: unknown = JSON.parse(rawJson);
-      if (
-        !Array.isArray(parsed) ||
-        parsed.some((entry) => typeof entry !== "string")
-      ) {
+      if (!Array.isArray(parsed) || parsed.some((entry) => typeof entry !== "string")) {
         throw new Error(`${arg} must be a JSON array of strings.`);
       }
       coreArgs = parsed;
@@ -158,7 +155,7 @@ export function parseDaemonCliArgs(
     const envDataDir = env.PRISMUX_DATA_DIR?.trim() || env.PRISMUX_HOME?.trim();
     const portable = resolvePortableDataDir({
       executableDir: probeExecutableDir,
-      defaultDataDir: resolveDefaultDataDir()
+      defaultDataDir: resolveDefaultDataDir(),
     });
     if (portable.isPortable && (hasExplicitPortableRoot || !envDataDir)) {
       dataDir = portable.dataDir;
@@ -185,7 +182,7 @@ export function parseDaemonCliArgs(
     ...(coreToken !== undefined ? { coreToken } : {}),
     ...(coreCommand !== undefined ? { coreCommand } : {}),
     ...(coreArgs !== undefined ? { coreArgs } : {}),
-    ...(authToken !== undefined ? { authToken } : {})
+    ...(authToken !== undefined ? { authToken } : {}),
   };
 }
 
@@ -193,7 +190,7 @@ const TRANSIENT_PIPE_ERROR_CODES = new Set([
   "EPIPE",
   "ECONNRESET",
   "ERR_STREAM_DESTROYED",
-  "ERR_STREAM_WRITE_AFTER_END"
+  "ERR_STREAM_WRITE_AFTER_END",
 ]);
 
 export function isTransientPipeError(error: unknown): boolean {
@@ -211,9 +208,7 @@ export function isTransientPipeError(error: unknown): boolean {
   return false;
 }
 
-export async function runDaemonCli(
-  argv: string[] = process.argv.slice(2)
-): Promise<number> {
+export async function runDaemonCli(argv: string[] = process.argv.slice(2)): Promise<number> {
   const parsed = parseDaemonCliArgs(argv);
 
   if (parsed.command === "help") {
@@ -227,8 +222,8 @@ export async function runDaemonCli(
         "                 [--core-command <cmd>] [--core-args <json>] [--auth-token <tok>]",
         `  ${BRAND.appSlug} --help`,
         `  ${BRAND.appSlug} --version`,
-        ""
-      ].join("\n")
+        "",
+      ].join("\n"),
     );
     return 0;
   }
@@ -265,7 +260,7 @@ export async function runDaemonCli(
     authToken: parsed.authToken,
     onShutdownRequested: () => {
       triggerShutdown();
-    }
+    },
   });
 
   const handleUncaughtException = (error: unknown) => {

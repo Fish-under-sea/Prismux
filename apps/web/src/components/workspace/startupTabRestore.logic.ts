@@ -223,7 +223,9 @@ export function resolveStartupWorkspaceRestorePlan(
       }
       if (tab.kind === "thread" && tab.environmentId && tab.threadId) {
         const ref = scopeThreadRef(tab.environmentId, tab.threadId);
-        if (isThreadConfirmedDead(ref, liveThreadKeys, liveEnvironmentIds, input.hasLiveThreadShell)) {
+        if (
+          isThreadConfirmedDead(ref, liveThreadKeys, liveEnvironmentIds, input.hasLiveThreadShell)
+        ) {
           deadThreadTabIds.push(tabId);
         }
       } else if (tab.kind === "draft" && tab.draftId) {
@@ -233,7 +235,12 @@ export function resolveStartupWorkspaceRestorePlan(
           null;
         if (
           promoted &&
-          isThreadConfirmedDead(promoted, liveThreadKeys, liveEnvironmentIds, input.hasLiveThreadShell)
+          isThreadConfirmedDead(
+            promoted,
+            liveThreadKeys,
+            liveEnvironmentIds,
+            input.hasLiveThreadShell,
+          )
         ) {
           deadThreadTabIds.push(tabId);
         }
@@ -253,7 +260,11 @@ export function resolveStartupWorkspaceRestorePlan(
 
   const primaryCandidate = candidates[0]!;
 
-  if (primaryCandidate.kind === "thread" && primaryCandidate.environmentId && primaryCandidate.threadId) {
+  if (
+    primaryCandidate.kind === "thread" &&
+    primaryCandidate.environmentId &&
+    primaryCandidate.threadId
+  ) {
     const ref = scopeThreadRef(primaryCandidate.environmentId, primaryCandidate.threadId);
     const knownLive = isThreadKnownLive(ref, liveThreadKeys, input.hasLiveThreadShell);
     if (!knownLive && !allBootstrapped) {

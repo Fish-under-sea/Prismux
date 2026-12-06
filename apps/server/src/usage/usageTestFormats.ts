@@ -5,10 +5,7 @@ import { piUsageFormat } from "@prismux/provider-pi/server/usage";
 import { claudeUsageFormat } from "../provider/Drivers/claudeUsage.ts";
 import { codexUsageFormat } from "../provider/Drivers/codexUsage.ts";
 
-export const TEST_FORMATS: Record<
-  "claude" | "codex" | "pi",
-  TranscriptUsageFormat<unknown>
-> = {
+export const TEST_FORMATS: Record<"claude" | "codex" | "pi", TranscriptUsageFormat<unknown>> = {
   claude: claudeUsageFormat,
   codex: codexUsageFormat,
   pi: piUsageFormat,

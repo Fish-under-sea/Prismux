@@ -1,4 +1,8 @@
-import { threadIssueKeyOf, type ScopedThreadRef, type ThreadIssueLink } from "@prismux/core-contracts";
+import {
+  threadIssueKeyOf,
+  type ScopedThreadRef,
+  type ThreadIssueLink,
+} from "@prismux/core-contracts";
 import { scopedThreadKey } from "@prismux/client-runtime/environment";
 import { useGT } from "gt-react";
 import { MessageSquareIcon } from "lucide-react";

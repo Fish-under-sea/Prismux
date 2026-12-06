@@ -17,26 +17,32 @@ import {
   readImageDimensionsSync,
   readVideoDimensionsAsync,
   readVideoDimensionsSync,
-  resolveWebAssetPathAsync
+  resolveWebAssetPathAsync,
 } from "@prismux/wallpaper/node";
 import {
   inspectSteamScenePackage,
-  inspectSteamScenePackageAsync
+  inspectSteamScenePackageAsync,
 } from "../wallpapers/SteamScenePackage.js";
 import {
   mapWithConcurrency,
-  WALLPAPER_INDEX_CACHE_SCHEMA_VERSION
+  WALLPAPER_INDEX_CACHE_SCHEMA_VERSION,
 } from "../wallpapers/WallpaperCatalogIndex.js";
-import {
-  getMimeTypeForFile,
-  WallpaperMediaService
-} from "../wallpapers/WallpaperMediaService.js";
+import { getMimeTypeForFile, WallpaperMediaService } from "../wallpapers/WallpaperMediaService.js";
 import { injectWebBridgeIntoHtml } from "../wallpapers/WallpaperWebBridge.js";
 
 const assert: typeof NodeAssert = NodeAssert;
 const { Buffer } = NodeBuffer;
-const { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } =
-  NodeFS;
+const {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} = NodeFS;
 const { createServer, request: httpRequest } = NodeHttp;
 type AddressInfo = NodeNet.AddressInfo;
 const { tmpdir } = NodeOS;
@@ -65,14 +71,14 @@ function createMinimalPngBuffer(width: number, height: number, salt = 0): Buffer
   const ihdrCrc = Buffer.alloc(4);
   ihdrCrc.writeUInt32BE(salt >>> 0, 0);
   const iend = Buffer.from([
-    0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82
+    0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
   ]);
   return Buffer.concat([sig, ihdrLen, ihdrType, ihdrData, ihdrCrc, iend]);
 }
 
 function buildSyntheticScenePkg(
   magic: string,
-  entries: ReadonlyArray<{ name: string; data: Buffer }>
+  entries: ReadonlyArray<{ name: string; data: Buffer }>,
 ): Buffer {
   const magicBuf = Buffer.from(magic, "utf8");
   const magicLen = Buffer.alloc(4);
@@ -120,7 +126,7 @@ function buildSyntheticTex(options: {
     Buffer.from("TEXV0005\0", "ascii"),
     Buffer.from("TEXI0001\0", "ascii"),
     texi,
-    Buffer.from(`${ver}\0`, "ascii")
+    Buffer.from(`${ver}\0`, "ascii"),
   ];
   const imgCount = Buffer.alloc(4);
   imgCount.writeInt32LE(1, 0);
@@ -180,7 +186,7 @@ test("P2-B: bounded concurrency pool preserves deterministic order and caps acti
   assert.ok(maxActive >= 2, `Expected real parallelism, got maxActive=${maxActive}`);
   assert.deepEqual(
     outputs,
-    inputs.map((i) => i * 10)
+    inputs.map((i) => i * 10),
   );
 });
 
@@ -212,11 +218,11 @@ test("P2-B: Steam 431960 concurrent scan deterministic order, persistent increme
         general: {
           properties: {
             schemecolor: { type: "color", value: "0.2 0.5 0.8", order: 0 },
-            speed: { type: "slider", value: 1.5, min: 0.5, max: 3, order: 1 }
-          }
-        }
+            speed: { type: "slider", value: 1.5, min: 0.5, max: 3, order: 1 },
+          },
+        },
       }),
-      "utf8"
+      "utf8",
     );
   }
 
@@ -238,20 +244,20 @@ test("P2-B: Steam 431960 concurrent scan deterministic order, persistent increme
                 name: "hero",
                 image: "models/hero.json",
                 origin: "1280 720 0",
-                size: "2560 1440"
-              }
-            ]
+                size: "2560 1440",
+              },
+            ],
           }),
-          "utf8"
-        )
+          "utf8",
+        ),
       },
       {
         name: "models/hero.json",
-        data: Buffer.from(JSON.stringify({ material: "materials/hero.json" }), "utf8")
+        data: Buffer.from(JSON.stringify({ material: "materials/hero.json" }), "utf8"),
       },
       {
         name: "materials/hero.json",
-        data: Buffer.from(JSON.stringify({ passes: [{ textures: ["hero"] }] }), "utf8")
+        data: Buffer.from(JSON.stringify({ passes: [{ textures: ["hero"] }] }), "utf8"),
       },
       {
         name: "materials/hero.tex",
@@ -260,10 +266,10 @@ test("P2-B: Steam 431960 concurrent scan deterministic order, persistent increme
           height: 1440,
           flags: 34,
           isVideoMp4: 1,
-          payload: makeFakeMp4Payload()
-        })
-      }
-    ])
+          payload: makeFakeMp4Payload(),
+        }),
+      },
+    ]),
   );
   writeFileSync(
     join(sceneDir, "project.json"),
@@ -273,9 +279,9 @@ test("P2-B: Steam 431960 concurrent scan deterministic order, persistent increme
       type: "scene",
       file: "scene.json",
       preview: "preview.png",
-      contentrating: "everyone"
+      contentrating: "everyone",
     }),
-    "utf8"
+    "utf8",
   );
 
   // Add custom wallpapers + byte-identical duplicate to verify deterministic dedup + cache
@@ -289,7 +295,7 @@ test("P2-B: Steam 431960 concurrent scan deterministic order, persistent increme
     dataDir,
     customDirs: [extraCustom],
     advancedEngineEnabled: true,
-    steamRootsDiscoverer: async () => [steamRoot]
+    steamRootsDiscoverer: async () => [steamRoot],
   });
   const inv1 = await svc1.rescan();
   const stats1 = svc1.getLastScanStats();
@@ -310,7 +316,7 @@ test("P2-B: Steam 431960 concurrent scan deterministic order, persistent increme
     dataDir,
     customDirs: [extraCustom],
     advancedEngineEnabled: true,
-    steamRootsDiscoverer: async () => [steamRoot]
+    steamRootsDiscoverer: async () => [steamRoot],
   });
   const inv2 = await svc2.rescan();
   const stats2 = svc2.getLastScanStats();
@@ -318,7 +324,7 @@ test("P2-B: Steam 431960 concurrent scan deterministic order, persistent increme
   assert.deepEqual(
     inv2.items.map((x) => x.id),
     expectedOrder,
-    "concurrent scan ordering must be 100% deterministic across restarts"
+    "concurrent scan ordering must be 100% deterministic across restarts",
   );
   assert.equal(stats2.cacheHits, 23);
   assert.equal(stats2.cacheMisses, 0);
@@ -341,9 +347,9 @@ test("P2-B: Steam 431960 concurrent scan deterministic order, persistent increme
       file: "bg.png",
       preview: "bg.png",
       contentrating: "everyone",
-      tags: ["updated-tag"]
+      tags: ["updated-tag"],
     }),
-    "utf8"
+    "utf8",
   );
   const betaPath = join(extraCustom, "beta.png");
   const betaMtimeMs = statSync(betaPath).mtimeMs;
@@ -352,16 +358,27 @@ test("P2-B: Steam 431960 concurrent scan deterministic order, persistent increme
 
   const inv3 = await svc2.rescan();
   const stats3 = svc2.getLastScanStats();
-  assert.equal(stats3.cacheMisses, 2, "only modified Steam item and touched custom file should miss");
+  assert.equal(
+    stats3.cacheMisses,
+    2,
+    "only modified Steam item and touched custom file should miss",
+  );
   assert.equal(stats3.cacheHits, 21, "all 21 untouched items must remain cache hits");
   const updatedItem = inv3.items.find((x) => x.id === "100005")!;
   assert.equal(updatedItem.title, "Wallpaper 100005 Updated");
   assert.deepEqual(updatedItem.tags, ["updated-tag"]);
 
   // 4. Adding visibility.json { hidden: true } invalidates cache and hides item
-  writeFileSync(join(wsRoot, "100002", "visibility.json"), JSON.stringify({ hidden: true }), "utf8");
+  writeFileSync(
+    join(wsRoot, "100002", "visibility.json"),
+    JSON.stringify({ hidden: true }),
+    "utf8",
+  );
   const inv4 = await svc2.rescan();
-  assert.equal(inv4.items.some((x) => x.id === "100002"), false);
+  assert.equal(
+    inv4.items.some((x) => x.id === "100002"),
+    false,
+  );
 
   // 5. Corrupt cache JSON + bad schemaVersion -> graceful fallback to full scan without throwing
   writeFileSync(svc2.getCacheFilePath(), "{corrupted-json-truncated", "utf8");
@@ -369,7 +386,7 @@ test("P2-B: Steam 431960 concurrent scan deterministic order, persistent increme
     dataDir,
     customDirs: [extraCustom],
     advancedEngineEnabled: true,
-    steamRootsDiscoverer: async () => [steamRoot]
+    steamRootsDiscoverer: async () => [steamRoot],
   });
   const inv5 = await svc3.rescan();
   assert.equal(inv5.totalCount, 22); // 100002 hidden
@@ -382,13 +399,13 @@ test("P2-B: Steam 431960 concurrent scan deterministic order, persistent increme
   writeFileSync(
     svc3.getCacheFilePath(),
     JSON.stringify({ schemaVersion: 999, updatedAt: 1, steam: {}, custom: {} }),
-    "utf8"
+    "utf8",
   );
   const svc4 = new WallpaperMediaService({
     dataDir,
     customDirs: [extraCustom],
     advancedEngineEnabled: true,
-    steamRootsDiscoverer: async () => [steamRoot]
+    steamRootsDiscoverer: async () => [steamRoot],
   });
   const inv6 = await svc4.rescan();
   assert.equal(inv6.totalCount, 22);
@@ -412,20 +429,20 @@ test("P2-B: SteamScenePackage 64KB chunked multi-chunk header (>140KB) & async p
               name: "hero_4k",
               image: "models/hero.json",
               origin: "1920 1080 0",
-              size: "3840 2160"
-            }
-          ]
+              size: "3840 2160",
+            },
+          ],
         }),
-        "utf8"
-      )
+        "utf8",
+      ),
     },
     {
       name: "models/hero.json",
-      data: Buffer.from(JSON.stringify({ material: "materials/hero.json" }), "utf8")
+      data: Buffer.from(JSON.stringify({ material: "materials/hero.json" }), "utf8"),
     },
     {
       name: "materials/hero.json",
-      data: Buffer.from(JSON.stringify({ passes: [{ textures: ["hero"] }] }), "utf8")
+      data: Buffer.from(JSON.stringify({ passes: [{ textures: ["hero"] }] }), "utf8"),
     },
     {
       name: "materials/hero.tex",
@@ -434,14 +451,14 @@ test("P2-B: SteamScenePackage 64KB chunked multi-chunk header (>140KB) & async p
         height: 2160,
         flags: 34,
         isVideoMp4: 1,
-        payload: mp4Bytes
-      })
-    }
+        payload: mp4Bytes,
+      }),
+    },
   ];
   for (let i = 0; i < 2500; i += 1) {
     bigEntries.push({
       name: `shaders/effects/generated_chunk_boundary_entry_${String(i).padStart(5, "0")}.frag`,
-      data: Buffer.from("x")
+      data: Buffer.from("x"),
     });
   }
   const bigPkgBuf = buildSyntheticScenePkg("PKGV0023", bigEntries);
@@ -460,7 +477,7 @@ test("P2-B: SteamScenePackage 64KB chunked multi-chunk header (>140KB) & async p
   const slice = asyncManifest.assets[asyncManifest.layers[0]!.assetIndex]!;
   assert.deepEqual(
     bigPkgBuf.subarray(slice.byteStart, slice.byteStart + slice.byteLength),
-    mp4Bytes
+    mp4Bytes,
   );
 
   // 2. Puppet bone-mesh scene (no video layer) -> BOTH sync and async MUST return null
@@ -474,32 +491,32 @@ test("P2-B: SteamScenePackage 64KB chunked multi-chunk header (>140KB) & async p
           JSON.stringify({
             general: { orthogonalprojection: { width: 1920, height: 1080 } },
             objects: [
-              { name: "char", image: "models/char.json", origin: "960 540 0", size: "1920 1080" }
-            ]
+              { name: "char", image: "models/char.json", origin: "960 540 0", size: "1920 1080" },
+            ],
           }),
-          "utf8"
-        )
+          "utf8",
+        ),
       },
       {
         name: "models/char.json",
         data: Buffer.from(
           JSON.stringify({ material: "materials/char.json", puppet: "models/char.mdl" }),
-          "utf8"
-        )
+          "utf8",
+        ),
       },
       {
         name: "materials/char.json",
-        data: Buffer.from(JSON.stringify({ passes: [{ textures: ["char"] }] }), "utf8")
+        data: Buffer.from(JSON.stringify({ passes: [{ textures: ["char"] }] }), "utf8"),
       },
       {
         name: "materials/char.tex",
         data: buildSyntheticTex({
           width: 1920,
           height: 1080,
-          payload: createMinimalPngBuffer(1920, 1080)
-        })
-      }
-    ])
+          payload: createMinimalPngBuffer(1920, 1080),
+        }),
+      },
+    ]),
   );
   assert.equal(inspectSteamScenePackage(puppetPkgPath), null);
   assert.equal(await inspectSteamScenePackageAsync(puppetPkgPath), null);
@@ -516,19 +533,19 @@ test("P2-B: SteamScenePackage 64KB chunked multi-chunk header (>140KB) & async p
             general: { orthogonalprojection: { width: 3840, height: 2160 } },
             objects: [
               { name: "bg", image: "models/bg.json", origin: "1920 1080 0", size: "3840 2160" },
-              { name: "leaf", image: "models/leaf.json", origin: "1920 400 0", size: "600 400" }
-            ]
+              { name: "leaf", image: "models/leaf.json", origin: "1920 400 0", size: "600 400" },
+            ],
           }),
-          "utf8"
-        )
+          "utf8",
+        ),
       },
       {
         name: "models/bg.json",
-        data: Buffer.from(JSON.stringify({ material: "materials/bg.json" }), "utf8")
+        data: Buffer.from(JSON.stringify({ material: "materials/bg.json" }), "utf8"),
       },
       {
         name: "materials/bg.json",
-        data: Buffer.from(JSON.stringify({ passes: [{ textures: ["bg"] }] }), "utf8")
+        data: Buffer.from(JSON.stringify({ passes: [{ textures: ["bg"] }] }), "utf8"),
       },
       {
         name: "materials/bg.tex",
@@ -536,26 +553,26 @@ test("P2-B: SteamScenePackage 64KB chunked multi-chunk header (>140KB) & async p
           format: 4,
           width: 3840,
           height: 2160,
-          payload: Buffer.alloc(64, 0xaa)
-        })
+          payload: Buffer.alloc(64, 0xaa),
+        }),
       },
       {
         name: "models/leaf.json",
-        data: Buffer.from(JSON.stringify({ material: "materials/leaf.json" }), "utf8")
+        data: Buffer.from(JSON.stringify({ material: "materials/leaf.json" }), "utf8"),
       },
       {
         name: "materials/leaf.json",
-        data: Buffer.from(JSON.stringify({ passes: [{ textures: ["leaf"] }] }), "utf8")
+        data: Buffer.from(JSON.stringify({ passes: [{ textures: ["leaf"] }] }), "utf8"),
       },
       {
         name: "materials/leaf.tex",
         data: buildSyntheticTex({
           width: 600,
           height: 400,
-          payload: createMinimalPngBuffer(600, 400)
-        })
-      }
-    ])
+          payload: createMinimalPngBuffer(600, 400),
+        }),
+      },
+    ]),
   );
   assert.equal(inspectSteamScenePackage(dxtPkgPath), null);
   assert.equal(await inspectSteamScenePackageAsync(dxtPkgPath), null);
@@ -578,9 +595,9 @@ test("P2-C & P2-A: batch importWallpaper uses async SHA-256 + O(1) incremental i
       type: "image",
       file: "cover.png",
       preview: "cover.png",
-      contentrating: "everyone"
+      contentrating: "everyone",
     }),
-    "utf8"
+    "utf8",
   );
 
   let discoverCalls = 0;
@@ -589,7 +606,7 @@ test("P2-C & P2-A: batch importWallpaper uses async SHA-256 + O(1) incremental i
     steamRootsDiscoverer: async () => {
       discoverCalls += 1;
       return [steamRoot];
-    }
+    },
   });
 
   // Initial hydration -> exactly 1 scan
@@ -602,7 +619,7 @@ test("P2-C & P2-A: batch importWallpaper uses async SHA-256 + O(1) incremental i
   await service.getInventory({
     advancedEngineEnabled: false,
     steamRootOverride: "",
-    customDirs: []
+    customDirs: [],
   });
   assert.equal(service.getRescanCount(), 1);
   assert.equal(discoverCalls, 1);
@@ -624,7 +641,7 @@ test("P2-C & P2-A: batch importWallpaper uses async SHA-256 + O(1) incremental i
   const b64Res = await service.importWallpaper({
     fileName: "from-base64.png",
     base64: `data:image/png;base64,${b64Bytes.toString("base64")}`,
-    title: "Custom Named"
+    title: "Custom Named",
   });
   assert.equal(b64Res.item.title, "Custom Named");
   assert.equal(b64Res.inventory.totalCount, 7);
@@ -632,7 +649,7 @@ test("P2-C & P2-A: batch importWallpaper uses async SHA-256 + O(1) incremental i
   // Duplicate re-import must reuse existing item & write zero extra files
   const dupRes = await service.importWallpaper({
     fileName: "from-base64-copy.png",
-    base64: b64Bytes.toString("base64")
+    base64: b64Bytes.toString("base64"),
   });
   assert.equal(dupRes.item.id, b64Res.item.id);
   assert.equal(dupRes.inventory.totalCount, 7);
@@ -653,11 +670,11 @@ test("P2-C & P2-A: batch importWallpaper uses async SHA-256 + O(1) incremental i
     steamRootsDiscoverer: async () => {
       coldDiscoverCalls += 1;
       return [steamRoot];
-    }
+    },
   });
   const coldImported = await coldService.importWallpaper({
     fileName: "cold.png",
-    base64: createMinimalPngBuffer(640, 480, 5).toString("base64")
+    base64: createMinimalPngBuffer(640, 480, 5).toString("base64"),
   });
   assert.equal(coldService.getRescanCount(), 0);
   assert.equal(coldDiscoverCalls, 0);
@@ -665,7 +682,11 @@ test("P2-C & P2-A: batch importWallpaper uses async SHA-256 + O(1) incremental i
 
   const afterColdInv = await coldService.getInventory();
   assert.equal(coldService.getRescanCount(), 1);
-  assert.equal(afterColdInv.totalCount, 2, "subsequent getInventory must merge Steam + imported file");
+  assert.equal(
+    afterColdInv.totalCount,
+    2,
+    "subsequent getInventory must merge Steam + imported file",
+  );
 });
 
 test("P2-D & G1/G3: HTTP media/web/scene serving enforces fail-closed async path fence with zero hot-path sync FS", async () => {
@@ -682,7 +703,7 @@ test("P2-D & G1/G3: HTTP media/web/scene serving enforces fail-closed async path
   writeFileSync(
     join(webDir, "index.html"),
     "<!doctype html><html><head><title>TestWeb</title></head><body>Hi</body></html>",
-    "utf8"
+    "utf8",
   );
   writeFileSync(join(webDir, "assets", "data.txt"), "0123456789ABCDEF", "utf8");
   writeFileSync(
@@ -692,9 +713,9 @@ test("P2-D & G1/G3: HTTP media/web/scene serving enforces fail-closed async path
       title: "Async Web Test",
       type: "web",
       file: "index.html",
-      contentrating: "everyone"
+      contentrating: "everyone",
     }),
-    "utf8"
+    "utf8",
   );
 
   // Attempt to create a symlink escaping webDir (best-effort on Windows if developer mode is off)
@@ -710,7 +731,7 @@ test("P2-D & G1/G3: HTTP media/web/scene serving enforces fail-closed async path
   const service = new WallpaperMediaService({
     dataDir,
     advancedEngineEnabled: true,
-    steamRootsDiscoverer: async () => [steamRoot]
+    steamRootsDiscoverer: async () => [steamRoot],
   });
   await service.getInventory();
 
@@ -740,14 +761,14 @@ test("P2-D & G1/G3: HTTP media/web/scene serving enforces fail-closed async path
 
     // 2. Subresource Range 206 + 416
     const rangeRes = await fetch(`http://127.0.0.1:${port}/web/88001/assets/data.txt`, {
-      headers: { Range: "bytes=2-7" }
+      headers: { Range: "bytes=2-7" },
     });
     assert.equal(rangeRes.status, 206);
     assert.equal(rangeRes.headers.get("content-range"), "bytes 2-7/16");
     assert.equal(await rangeRes.text(), "234567");
 
     const badRangeRes = await fetch(`http://127.0.0.1:${port}/web/88001/assets/data.txt`, {
-      headers: { Range: "bytes=100-200" }
+      headers: { Range: "bytes=100-200" },
     });
     assert.equal(badRangeRes.status, 416);
 
@@ -758,7 +779,7 @@ test("P2-D & G1/G3: HTTP media/web/scene serving enforces fail-closed async path
     // 4. Raw traversal & encoded traversal return 403
     for (const rawPath of [
       "/web/88001/../../../../../../secret.txt",
-      "/web/88001/%2e%2e/%2e%2e/secret.txt"
+      "/web/88001/%2e%2e/%2e%2e/secret.txt",
     ]) {
       const status = await new Promise<number>((resolveStatus, rejectStatus) => {
         const req = httpRequest(
@@ -766,7 +787,7 @@ test("P2-D & G1/G3: HTTP media/web/scene serving enforces fail-closed async path
           (res) => {
             res.resume();
             resolveStatus(res.statusCode ?? 0);
-          }
+          },
         );
         req.once("error", rejectStatus);
         req.end();
@@ -793,12 +814,9 @@ test("P2-D & G1/G3: HTTP media/web/scene serving enforces fail-closed async path
     start: 0,
     end: 9,
     totalSize: 100,
-    isPartial: true
+    isPartial: true,
   });
-  assert.deepEqual(
-    parseLibraryFoldersVdf(`"0" { "path" "D:\\\\Steam" }`),
-    ["D:\\Steam"]
-  );
+  assert.deepEqual(parseLibraryFoldersVdf(`"0" { "path" "D:\\\\Steam" }`), ["D:\\Steam"]);
   const samplePng = join(dataDir, "sample-ssot.png");
   writeFileSync(samplePng, createMinimalPngBuffer(1366, 768));
   assert.deepEqual(readImageDimensionsSync(samplePng), { width: 1366, height: 768 });
@@ -810,7 +828,7 @@ test("P2-D & G1/G3: HTTP media/web/scene serving enforces fail-closed async path
 
   // 7. Bridge extraction sanity check
   const injected = injectWebBridgeIntoHtml("<html><head></head><body></body></html>", {
-    speed: { value: 1.25 }
+    speed: { value: 1.25 },
   });
   assert.match(injected, /data-pmx-we-bridge="1"/);
   assert.match(injected, /"speed":\{"value":1\.25\}/);
@@ -827,12 +845,12 @@ test("P2-D & G1/G3: HTTP media/web/scene serving enforces fail-closed async path
     "existsSync",
     "copyFileSync",
     "writeFileSync",
-    "renameSync"
+    "renameSync",
   ]) {
     assert.equal(
       serviceSrc.includes(forbidden),
       false,
-      `WallpaperMediaService.ts must not contain hot-path sync FS call "${forbidden}"`
+      `WallpaperMediaService.ts must not contain hot-path sync FS call "${forbidden}"`,
     );
   }
 });

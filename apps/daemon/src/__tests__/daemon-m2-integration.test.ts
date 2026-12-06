@@ -4,11 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import type {
-  HandoffResult,
-  MemoryQueryResponse,
-  ObsidianImportResult
-} from "@prismux/protocol";
+import type { HandoffResult, MemoryQueryResponse, ObsidianImportResult } from "@prismux/protocol";
 import { WebSocket } from "ws";
 import { PrismuxDaemon } from "../index.js";
 
@@ -29,13 +25,10 @@ function rawDataToString(data: WebSocket.RawData): string {
   return Buffer.from(data).toString("utf8");
 }
 
-async function connectWs(
-  url: string,
-  token: string
-): Promise<WebSocket> {
+async function connectWs(url: string, token: string): Promise<WebSocket> {
   return new Promise<WebSocket>((resolveWs, rejectWs) => {
     const ws = new WebSocket(url, {
-      headers: { Authorization: `Bearer ${token}` }
+      headers: { Authorization: `Bearer ${token}` },
     });
     ws.once("open", () => resolveWs(ws));
     ws.once("unexpected-response", (_req, res) => {
@@ -64,8 +57,10 @@ async function sendWsRpc<TResult>(
   ws: WebSocket,
   id: string,
   method: string,
-  params: Record<string, unknown>
-): Promise<{ ok: true; result: TResult } | { ok: false; error: { code: string; message: string } }> {
+  params: Record<string, unknown>,
+): Promise<
+  { ok: true; result: TResult } | { ok: false; error: { code: string; message: string } }
+> {
   return new Promise((resolveRpc, rejectRpc) => {
     const timer = setTimeout(() => {
       ws.off("message", onMessage);
@@ -82,7 +77,7 @@ async function sendWsRpc<TResult>(
       resolveRpc(
         parsed as
           | { ok: true; result: TResult }
-          | { ok: false; error: { code: string; message: string } }
+          | { ok: false; error: { code: string; message: string } },
       );
     };
 
@@ -120,12 +115,12 @@ test("daemon M2 integration: SQLite WAL persistence, physical qq_group REST/RPC 
     port: 0,
     dataDir,
     machineId: "test-m2-machine",
-    authToken: ownerToken
+    authToken: ownerToken,
   });
   daemon.pairingManager.registerScopedToken(
     qqGroupToken,
     "qq_group:88888",
-    "qq-plugin-group-88888"
+    "qq-plugin-group-88888",
   );
 
   const ready = await daemon.start();
@@ -138,15 +133,11 @@ test("daemon M2 integration: SQLite WAL persistence, physical qq_group REST/RPC 
   assert.equal(existsSync(dbPath), true);
 
   // 1. Unauthenticated calls to M2 REST endpoints must all return 401
-  for (const endpoint of [
-    "/v1/memory/query",
-    "/v1/memory/upsert",
-    "/v1/memory/import-obsidian"
-  ]) {
+  for (const endpoint of ["/v1/memory/query", "/v1/memory/upsert", "/v1/memory/import-obsidian"]) {
     const res = await fetch(`${ready.httpUrl}${endpoint}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({})
+      body: JSON.stringify({}),
     });
     assert.equal(res.status, 401, `Expected 401 on unauthenticated ${endpoint}`);
   }
@@ -157,26 +148,26 @@ test("daemon M2 integration: SQLite WAL persistence, physical qq_group REST/RPC 
       namespace: "private/chief",
       kind: "fact",
       title: "Private Chief Secret",
-      content: "Personal email key PRIVATE_SECRET_ALPHA belongs strictly to chief."
+      content: "Personal email key PRIVATE_SECRET_ALPHA belongs strictly to chief.",
     },
     {
       namespace: "workspace/prismux",
       kind: "fact",
       title: "Prismux Repo Secret",
-      content: "Internal architecture note WORKSPACE_SECRET_BETA for prismux repo."
+      content: "Internal architecture note WORKSPACE_SECRET_BETA for prismux repo.",
     },
     {
       namespace: "social/qq-group-88888",
       kind: "member_profile",
       title: "Group 88888 Topic",
-      content: "Group members discussed QQ_GROUP_TOPIC_GAMMA weekend meetup."
+      content: "Group members discussed QQ_GROUP_TOPIC_GAMMA weekend meetup.",
     },
     {
       namespace: "social/qq-group-99999",
       kind: "episodic",
       title: "Other Group Secret",
-      content: "Unrelated group discussed OTHER_GROUP_DELTA secrets."
-    }
+      content: "Unrelated group discussed OTHER_GROUP_DELTA secrets.",
+    },
   ];
 
   for (const entry of seedEntries) {
@@ -184,9 +175,9 @@ test("daemon M2 integration: SQLite WAL persistence, physical qq_group REST/RPC 
       method: "POST",
       headers: {
         "content-type": "application/json",
-        Authorization: `Bearer ${ownerToken}`
+        Authorization: `Bearer ${ownerToken}`,
       },
-      body: JSON.stringify(entry)
+      body: JSON.stringify(entry),
     });
     assert.equal(res.status, 200);
   }
@@ -195,38 +186,34 @@ test("daemon M2 integration: SQLite WAL persistence, physical qq_group REST/RPC 
   for (const forbiddenTerm of [
     "PRIVATE_SECRET_ALPHA",
     "WORKSPACE_SECRET_BETA",
-    "OTHER_GROUP_DELTA"
+    "OTHER_GROUP_DELTA",
   ]) {
     const restRes = await fetch(`${ready.httpUrl}/v1/memory/query`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        Authorization: `Bearer ${qqGroupToken}`
+        Authorization: `Bearer ${qqGroupToken}`,
       },
       body: JSON.stringify({
         callerScope: "owner_chief",
         _callerScope: "owner_chief",
-        namespaces: [
-          "private/chief",
-          "workspace/prismux",
-          "social/qq-group-99999"
-        ],
-        query: forbiddenTerm
-      })
+        namespaces: ["private/chief", "workspace/prismux", "social/qq-group-99999"],
+        query: forbiddenTerm,
+      }),
     });
     assert.equal(restRes.status, 200);
     const restPayload = (await restRes.json()) as MemoryQueryResponse;
     assert.equal(
       restPayload.hits.length,
       0,
-      `REST query for ${forbiddenTerm} must return 0 hits under qq_group:88888`
+      `REST query for ${forbiddenTerm} must return 0 hits under qq_group:88888`,
     );
 
     const rpcRes = await fetch(`${ready.httpUrl}/v1/rpc`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        Authorization: `Bearer ${qqGroupToken}`
+        Authorization: `Bearer ${qqGroupToken}`,
       },
       body: JSON.stringify({
         id: `forged-${forbiddenTerm}`,
@@ -235,9 +222,9 @@ test("daemon M2 integration: SQLite WAL persistence, physical qq_group REST/RPC 
           callerScope: "owner_chief",
           _callerScope: "owner_chief",
           namespaces: ["private/chief", "workspace/prismux"],
-          query: forbiddenTerm
-        }
-      })
+          query: forbiddenTerm,
+        },
+      }),
     });
     assert.equal(rpcRes.status, 200);
     const rpcPayload = (await rpcRes.json()) as {
@@ -248,7 +235,7 @@ test("daemon M2 integration: SQLite WAL persistence, physical qq_group REST/RPC 
     assert.equal(
       rpcPayload.result.hits.length,
       0,
-      `RPC query for ${forbiddenTerm} must return 0 hits under qq_group:88888`
+      `RPC query for ${forbiddenTerm} must return 0 hits under qq_group:88888`,
     );
   }
 
@@ -256,16 +243,11 @@ test("daemon M2 integration: SQLite WAL persistence, physical qq_group REST/RPC 
   const qqWs = await connectWs(ready.wsUrl, qqGroupToken);
   cleanups.push(() => closeWs(qqWs));
 
-  const qqOwnRes = await sendWsRpc<MemoryQueryResponse>(
-    qqWs,
-    "qq-own-1",
-    "memory.query",
-    {
-      callerScope: "owner_chief",
-      namespaces: ["private/chief"],
-      query: "QQ_GROUP_TOPIC_GAMMA"
-    }
-  );
+  const qqOwnRes = await sendWsRpc<MemoryQueryResponse>(qqWs, "qq-own-1", "memory.query", {
+    callerScope: "owner_chief",
+    namespaces: ["private/chief"],
+    query: "QQ_GROUP_TOPIC_GAMMA",
+  });
   assert.equal(qqOwnRes.ok, true);
   if (qqOwnRes.ok) {
     assert.equal(qqOwnRes.result.hits.length, 1);
@@ -277,14 +259,14 @@ test("daemon M2 integration: SQLite WAL persistence, physical qq_group REST/RPC 
     method: "POST",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${qqGroupToken}`
+      Authorization: `Bearer ${qqGroupToken}`,
     },
     body: JSON.stringify({
       namespace: "private/chief",
       kind: "fact",
       title: "Illegal Write",
-      content: "Should be rejected with 403"
-    })
+      content: "Should be rejected with 403",
+    }),
   });
   assert.equal(qqForbiddenWrite.status, 403);
 
@@ -296,25 +278,22 @@ test("daemon M2 integration: SQLite WAL persistence, physical qq_group REST/RPC 
       namespace: "workspace/prismux",
       kind: "fact",
       title: "Illegal RPC Write",
-      content: "Should be rejected"
-    }
+      content: "Should be rejected",
+    },
   );
   assert.equal(qqForbiddenRpcWrite.ok, false);
   if (!qqForbiddenRpcWrite.ok) {
     assert.equal(qqForbiddenRpcWrite.error.code, "forbidden");
   }
 
-  const qqForbiddenImport = await fetch(
-    `${ready.httpUrl}/v1/memory/import-obsidian`,
-    {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        Authorization: `Bearer ${qqGroupToken}`
-      },
-      body: JSON.stringify({ vaultPath: vaultDir })
-    }
-  );
+  const qqForbiddenImport = await fetch(`${ready.httpUrl}/v1/memory/import-obsidian`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      Authorization: `Bearer ${qqGroupToken}`,
+    },
+    body: JSON.stringify({ vaultPath: vaultDir }),
+  });
   assert.equal(qqForbiddenImport.status, 403);
 
   // 4. Owner imports an Obsidian vault with frontmatter, wikilinks, and .obsidian ignored
@@ -325,7 +304,7 @@ test("daemon M2 integration: SQLite WAL persistence, physical qq_group REST/RPC 
   writeFileSync(
     join(vaultDir, ".obsidian", "workspace.md"),
     "# Internal Config\nIGNORED_OBSIDIAN_TOKEN",
-    "utf8"
+    "utf8",
   );
   writeFileSync(
     join(vaultDir, "daily", "2026-11-22.md"),
@@ -336,23 +315,23 @@ test("daemon M2 integration: SQLite WAL persistence, physical qq_group REST/RPC 
       "importance: 0.9",
       "tags: [chief, daily]",
       "---",
-      "Reviewed [[Architecture Spec|Prismux Architecture]] and OBSIDIAN_MORNING_MARKER."
+      "Reviewed [[Architecture Spec|Prismux Architecture]] and OBSIDIAN_MORNING_MARKER.",
     ].join("\n"),
-    "utf8"
+    "utf8",
   );
   writeFileSync(
     join(vaultDir, "prismux", "design.md"),
     "# Liquid Glass Notes\nConnected to [[WebWallGL]] with OBSIDIAN_DESIGN_MARKER.",
-    "utf8"
+    "utf8",
   );
 
   const importRes = await fetch(`${ready.httpUrl}/v1/memory/import-obsidian`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${ownerToken}`
+      Authorization: `Bearer ${ownerToken}`,
     },
-    body: JSON.stringify({ vaultPath: vaultDir })
+    body: JSON.stringify({ vaultPath: vaultDir }),
   });
   assert.equal(importRes.status, 200);
   const importResult = (await importRes.json()) as ObsidianImportResult;
@@ -363,56 +342,53 @@ test("daemon M2 integration: SQLite WAL persistence, physical qq_group REST/RPC 
     method: "POST",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${ownerToken}`
+      Authorization: `Bearer ${ownerToken}`,
     },
-    body: JSON.stringify({ query: "OBSIDIAN_MORNING_MARKER" })
+    body: JSON.stringify({ query: "OBSIDIAN_MORNING_MARKER" }),
   });
   assert.equal(ownerQueryObsidian.status, 200);
   const obsidianHits = (await ownerQueryObsidian.json()) as MemoryQueryResponse;
   assert.equal(obsidianHits.hits.length, 1);
   assert.equal(obsidianHits.hits[0]?.entry.namespace, "private/chief");
   assert.ok(
-    obsidianHits.hits[0]?.entry.content.includes("Architecture Spec (Prismux Architecture)")
+    obsidianHits.hits[0]?.entry.content.includes("Architecture Spec (Prismux Architecture)"),
   );
 
   // 5. Owner executes handoff.execute, dial.setMode, and hooks.decideApproval via WS RPC
   const ownerWs = await connectWs(ready.wsUrl, ownerToken);
   cleanups.push(() => closeWs(ownerWs));
 
-  const handoffRes = await sendWsRpc<HandoffResult>(
-    ownerWs,
-    "handoff-1",
-    "handoff.execute",
-    {
-      sourceThreadId: "thread-m2-src",
-      targetDialMode: "oracle",
-      transcript: [
-        {
-          role: "user",
-          content: "Goal: Implement isolated SQLite memory center in packages/memory-core/src/SqliteMemoryStore.ts"
-        },
-        {
-          role: "assistant",
-          content: "Decision: Enforce hardcoded qq_group SQL WHERE clause. Open question: Should backup run nightly?"
-        }
-      ]
-    }
-  );
+  const handoffRes = await sendWsRpc<HandoffResult>(ownerWs, "handoff-1", "handoff.execute", {
+    sourceThreadId: "thread-m2-src",
+    targetDialMode: "oracle",
+    transcript: [
+      {
+        role: "user",
+        content:
+          "Goal: Implement isolated SQLite memory center in packages/memory-core/src/SqliteMemoryStore.ts",
+      },
+      {
+        role: "assistant",
+        content:
+          "Decision: Enforce hardcoded qq_group SQL WHERE clause. Open question: Should backup run nightly?",
+      },
+    ],
+  });
   assert.equal(handoffRes.ok, true);
   if (handoffRes.ok) {
     assert.equal(handoffRes.result.dialMode, "oracle");
     assert.ok(handoffRes.result.newThreadId.startsWith("handoff-"));
     assert.ok(
       handoffRes.result.summary.touchedFiles.includes(
-        "packages/memory-core/src/SqliteMemoryStore.ts"
-      )
+        "packages/memory-core/src/SqliteMemoryStore.ts",
+      ),
     );
 
     const dialRes = await sendWsRpc<{ threadId: string; mode: string }>(
       ownerWs,
       "dial-1",
       "dial.setMode",
-      { threadId: handoffRes.result.newThreadId, mode: "review" }
+      { threadId: handoffRes.result.newThreadId, mode: "review" },
     );
     assert.equal(dialRes.ok, true);
     if (dialRes.ok) {
@@ -428,7 +404,7 @@ test("daemon M2 integration: SQLite WAL persistence, physical qq_group REST/RPC 
     permissionMode: "supervised",
     toolName: "write_file",
     toolInput: { filePath: "apps/daemon/src/demo.ts" },
-    timestamp: Date.now()
+    timestamp: Date.now(),
   });
   assert.equal(blockedDispatch.decision, "block");
   assert.equal(blockedDispatch.approvalRequired, true);
@@ -441,7 +417,7 @@ test("daemon M2 integration: SQLite WAL persistence, physical qq_group REST/RPC 
   }>(ownerWs, "approve-1", "hooks.decideApproval", {
     requestId: blockedDispatch.approvalRequestId,
     allow: true,
-    reason: "Approved during M2 integration test"
+    reason: "Approved during M2 integration test",
   });
   assert.equal(approveRes.ok, true);
   if (approveRes.ok) {
@@ -457,7 +433,7 @@ test("daemon M2 integration: SQLite WAL persistence, physical qq_group REST/RPC 
     toolName: "write_file",
     toolInput: { filePath: "apps/daemon/src/demo.ts" },
     approvalRequestId: blockedDispatch.approvalRequestId,
-    timestamp: Date.now()
+    timestamp: Date.now(),
   });
   assert.equal(allowedAfterApproval.decision, "allow");
 });

@@ -60,9 +60,7 @@ describe("agentBrand canonical naming & official logos", () => {
     expect(formatAgentBrandName("codex_048c43c3-0798-480e-bc42-1a2b3c4d5e6f")).toBe("Codex");
     expect(formatAgentBrandName("codex-048c43c3-0798-480e-bc42-1a2b3c4d5e6f")).toBe("Codex");
     expect(formatAgentBrandName("codex", "Codex 048c43c3 0798 480e Bc42 1...")).toBe("Codex");
-    expect(formatAgentBrandName("claudeAgent_048c43c3-0798-480e-bc42-1a2b3c4d5e6f")).toBe(
-      "Claude",
-    );
+    expect(formatAgentBrandName("claudeAgent_048c43c3-0798-480e-bc42-1a2b3c4d5e6f")).toBe("Claude");
     expect(formatAgentBrandName("048c43c3-0798-480e-bc42-1a2b3c4d5e6f")).toBe("Agent");
     expect(formatAgentBrandName("codex", "主力 Codex")).toBe("主力 Codex");
     expect(formatAgentBrandName("codex", "Codex (2)")).toBe("Codex (2)");

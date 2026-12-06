@@ -350,7 +350,9 @@ describe("ComposerCommandMenu rendering & grouping", () => {
       new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"),
     );
     const source = NodeFS.readFileSync(NodePath.join(chatDir, "ChatComposer.tsx"), "utf8");
-    expect(source).toContain("const [slashSkillsExpanded, setSlashSkillsExpanded] = useState(false)");
+    expect(source).toContain(
+      "const [slashSkillsExpanded, setSlashSkillsExpanded] = useState(false)",
+    );
     expect(source).toContain('composerTriggerKind !== "slash-command" && slashSkillsExpanded');
     expect(source).toContain("slashSkillsExpanded,");
     expect(source).toContain('if (item.type === "skill-group-toggle")');

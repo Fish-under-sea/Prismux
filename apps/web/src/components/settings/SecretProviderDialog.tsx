@@ -1,4 +1,8 @@
-import type { EnvironmentId, SecretProviderConfig, SecretProviderId } from "@prismux/core-contracts";
+import type {
+  EnvironmentId,
+  SecretProviderConfig,
+  SecretProviderId,
+} from "@prismux/core-contracts";
 import * as Result from "effect/Result";
 import { useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";

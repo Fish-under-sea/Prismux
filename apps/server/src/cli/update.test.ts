@@ -655,7 +655,8 @@ it.layer(NodeServices.layer)("prismux update checks the database before switchin
     stdoutInvalidUtf8: false,
     stderrInvalidUtf8: false,
   });
-  const blockedReason = "This database has migrations that prismux@0.1.8 does not know: 79_example.";
+  const blockedReason =
+    "This database has migrations that prismux@0.1.8 does not know: 79_example.";
 
   it.effect.each([
     {

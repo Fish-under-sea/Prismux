@@ -275,7 +275,7 @@ const VALID_GLASS_THEME_BASES = new Set<GlassThemeBase>([
   "emerald-stars",
   "sakura-drift",
   "ocean-caustics",
-  "gilded-lunar"
+  "gilded-lunar",
 ]);
 
 function normalizeGlassThemeBase(value: unknown, fallback: GlassThemeBase): GlassThemeBase {
@@ -302,13 +302,13 @@ export function createDefaultThinkingIndicatorConfig(): PersistedThinkingIndicat
     originalHeight: 0,
     originalBytes: 0,
     optimizedBytes: 0,
-    frameCount: 0
+    frameCount: 0,
   };
 }
 
 function normalizeThinkingIndicator(
   raw: unknown,
-  fallback: PersistedThinkingIndicatorConfig
+  fallback: PersistedThinkingIndicatorConfig,
 ): PersistedThinkingIndicatorConfig {
   if (!isPlainRecord(raw)) {
     return { ...fallback };
@@ -316,7 +316,7 @@ function normalizeThinkingIndicator(
   const mode: ThinkingIndicatorMode =
     raw["mode"] === "custom" || raw["mode"] === "default" ? raw["mode"] : fallback.mode;
   const displaySizePx = Math.round(
-    clampNumber(raw["displaySizePx"], 28, 48, fallback.displaySizePx)
+    clampNumber(raw["displaySizePx"], 28, 48, fallback.displaySizePx),
   );
   const pixelCrisp = readBoolean(raw["pixelCrisp"], fallback.pixelCrisp);
   const revisionRaw = raw["revision"];
@@ -329,21 +329,23 @@ function normalizeThinkingIndicator(
   const width = Math.round(clampNumber(raw["width"], 0, 4096, fallback.width));
   const height = Math.round(clampNumber(raw["height"], 0, 4096, fallback.height));
   const originalWidth = Math.round(
-    clampNumber(raw["originalWidth"], 0, 16384, fallback.originalWidth)
+    clampNumber(raw["originalWidth"], 0, 16384, fallback.originalWidth),
   );
   const originalHeight = Math.round(
-    clampNumber(raw["originalHeight"], 0, 16384, fallback.originalHeight)
+    clampNumber(raw["originalHeight"], 0, 16384, fallback.originalHeight),
   );
   const originalBytes = Math.round(
-    clampNumber(raw["originalBytes"], 0, 30 * 1024 * 1024, fallback.originalBytes)
+    clampNumber(raw["originalBytes"], 0, 30 * 1024 * 1024, fallback.originalBytes),
   );
   const optimizedBytes = Math.round(
-    clampNumber(raw["optimizedBytes"], 0, 1024 * 1024, fallback.optimizedBytes)
+    clampNumber(raw["optimizedBytes"], 0, 1024 * 1024, fallback.optimizedBytes),
   );
   const frameCount = Math.round(clampNumber(raw["frameCount"], 0, 2000, fallback.frameCount));
   const originalFrameCount =
     raw["originalFrameCount"] !== undefined
-      ? Math.round(clampNumber(raw["originalFrameCount"], 0, 10000, fallback.originalFrameCount ?? 0))
+      ? Math.round(
+          clampNumber(raw["originalFrameCount"], 0, 10000, fallback.originalFrameCount ?? 0),
+        )
       : fallback.originalFrameCount;
   const durationMs =
     raw["durationMs"] !== undefined
@@ -363,17 +365,12 @@ function normalizeThinkingIndicator(
     optimizedBytes,
     frameCount,
     ...(originalFrameCount !== undefined && originalFrameCount > 0 ? { originalFrameCount } : {}),
-    ...(durationMs !== undefined && durationMs > 0 ? { durationMs } : {})
+    ...(durationMs !== undefined && durationMs > 0 ? { durationMs } : {}),
   };
 }
 
-function normalizeCornerRadius(
-  value: unknown,
-  fallback: SidebarCornerRadius
-): SidebarCornerRadius {
-  return value === "native" || value === 6 || value === 12 || value === 20
-    ? value
-    : fallback;
+function normalizeCornerRadius(value: unknown, fallback: SidebarCornerRadius): SidebarCornerRadius {
+  return value === "native" || value === 6 || value === 12 || value === 20 ? value : fallback;
 }
 
 function normalizeFpsCap(value: unknown, fallback: 0 | 30 | 60): 0 | 30 | 60 {
@@ -386,7 +383,7 @@ function normalizeSceneLiveFps(value: unknown, fallback: 15 | 30 | 60): 15 | 30 
 
 function normalizeObjectFit(
   value: unknown,
-  fallback: "cover" | "contain" | "center" | "fill"
+  fallback: "cover" | "contain" | "center" | "fill",
 ): "cover" | "contain" | "center" | "fill" {
   return value === "cover" || value === "contain" || value === "center" || value === "fill"
     ? value
@@ -395,28 +392,28 @@ function normalizeObjectFit(
 
 function normalizeSwitchTransition(
   value: unknown,
-  fallback: WallpaperSwitchTransition
+  fallback: WallpaperSwitchTransition,
 ): WallpaperSwitchTransition {
   return value === "fade" || value === "cut" ? value : fallback;
 }
 
 function normalizeLiveBootDelay(
   value: unknown,
-  fallback: WallpaperLiveBootDelay
+  fallback: WallpaperLiveBootDelay,
 ): WallpaperLiveBootDelay {
   return value === 0 || value === 3 || value === 5 || value === 10 ? value : fallback;
 }
 
 function normalizePickerLayout(
   value: unknown,
-  fallback: WallpaperPickerLayout
+  fallback: WallpaperPickerLayout,
 ): WallpaperPickerLayout {
   return value === "fixed" || value === "classic" ? value : fallback;
 }
 
 function normalizeOrientationFilter(
   value: unknown,
-  fallback: WallpaperOrientationFilter
+  fallback: WallpaperOrientationFilter,
 ): WallpaperOrientationFilter {
   return value === "all" || value === "landscape" || value === "portrait" ? value : fallback;
 }
@@ -425,19 +422,14 @@ const VALID_CONTENT_RATINGS = new Set<PersistedWallpaperContentRating>([
   "everyone",
   "pg13",
   "mature",
-  "unrated"
+  "unrated",
 ]);
 
-const VALID_WALLPAPER_TYPES = new Set<PersistedWallpaperType>([
-  "scene",
-  "web",
-  "video",
-  "image"
-]);
+const VALID_WALLPAPER_TYPES = new Set<PersistedWallpaperType>(["scene", "web", "video", "image"]);
 
 function normalizeSelectedWallpaperType(
   value: unknown,
-  fallback: PersistedWallpaperType | null | undefined
+  fallback: PersistedWallpaperType | null | undefined,
 ): PersistedWallpaperType | null | undefined {
   if (value === null) {
     return null;
@@ -467,16 +459,14 @@ function isCustomLocalWallpaperId(id: string | null | undefined): boolean {
   return lower.startsWith("custom-") || lower.startsWith("custom:");
 }
 
-function isAdvancedWallpaperType(
-  type: PersistedWallpaperType | null | undefined
-): boolean {
+function isAdvancedWallpaperType(type: PersistedWallpaperType | null | undefined): boolean {
   return type === "web" || type === "scene";
 }
 
 function normalizeEnumArray<T extends string>(
   value: unknown,
   allowed: ReadonlySet<T>,
-  fallback: T[]
+  fallback: T[],
 ): T[] {
   if (!Array.isArray(value)) {
     return [...fallback];
@@ -537,7 +527,7 @@ export function createDefaultAppearanceConfig(): PersistedAppearanceConfig {
       surface: { op: 18, blur: 24 },
       card: { op: 12, blur: 16 },
       overlay: { op: 25, blur: 20 },
-      control: { op: 16, blur: 10 }
+      control: { op: 16, blur: 10 },
     },
     glassColor: "#ffffff",
     glassDarkSeparate: true,
@@ -559,14 +549,14 @@ export function createDefaultAppearanceConfig(): PersistedAppearanceConfig {
       composer: { mode: "inherit" },
       overlays: { mode: "inherit" },
       userBubble: { mode: "inherit" },
-      overviewPanel: { mode: "inherit" }
+      overviewPanel: { mode: "inherit" },
     },
     sidebarCornerRadius: "native",
     sidebarSquareCorners: {
       tl: false,
       tr: false,
       br: false,
-      bl: false
+      bl: false,
     },
     uiColorCustom: {
       enabled: false,
@@ -574,22 +564,22 @@ export function createDefaultAppearanceConfig(): PersistedAppearanceConfig {
       link: "",
       fileIcon: "",
       tab: "",
-      deepDiving: ""
+      deepDiving: "",
     },
     caretColor: "",
     typography: {
       light: {
         headingColor: "",
         textColor: "",
-        mutedColor: ""
+        mutedColor: "",
       },
       dark: {
         headingColor: "",
         textColor: "",
-        mutedColor: ""
+        mutedColor: "",
       },
       fontFamily: "",
-      codeFontFamily: ""
+      codeFontFamily: "",
     },
     skipBootSplash: false,
     thinkingIndicator: createDefaultThinkingIndicatorConfig(),
@@ -637,21 +627,21 @@ export function createDefaultAppearanceConfig(): PersistedAppearanceConfig {
           wallpaperIds: [],
           intervalMinutes: 15,
           order: "sequence",
-          trigger: "timer"
-        }
+          trigger: "timer",
+        },
       ],
       pickerLayout: "fixed",
       customDirs: [],
       steamRootOverride: "",
       customWallpaperDir: "",
-      userPropOverrides: {}
-    }
+      userPropOverrides: {},
+    },
   };
 }
 
 function normalizeRotationGroups(
   raw: unknown,
-  fallback: WallpaperRotationGroup[]
+  fallback: WallpaperRotationGroup[],
 ): WallpaperRotationGroup[] {
   if (!Array.isArray(raw)) {
     return fallback.map((g) => ({ ...g, wallpaperIds: [...g.wallpaperIds] }));
@@ -671,30 +661,25 @@ function normalizeRotationGroups(
       wallpaperIds: readStringArray(item["wallpaperIds"], []),
       intervalMinutes: clampNumber(item["intervalMinutes"], 1, 1440, 15),
       order: item["order"] === "random" ? "random" : "sequence",
-      trigger: item["trigger"] === "videoEnd" ? "videoEnd" : "timer"
+      trigger: item["trigger"] === "videoEnd" ? "videoEnd" : "timer",
     });
   }
-  return out.length > 0
-    ? out
-    : fallback.map((g) => ({ ...g, wallpaperIds: [...g.wallpaperIds] }));
+  return out.length > 0 ? out : fallback.map((g) => ({ ...g, wallpaperIds: [...g.wallpaperIds] }));
 }
 
-function normalizeGlassRegion(
-  raw: unknown,
-  fallback: GlassRegionConfig
-): GlassRegionConfig {
+function normalizeGlassRegion(raw: unknown, fallback: GlassRegionConfig): GlassRegionConfig {
   if (!isPlainRecord(raw)) {
     return { ...fallback };
   }
   return {
     op: clampNumber(raw["op"], 0, 100, fallback.op),
-    blur: clampNumber(raw["blur"], 0, 40, fallback.blur)
+    blur: clampNumber(raw["blur"], 0, 40, fallback.blur),
   };
 }
 
 function normalizePerSurfaceOverrides(
   raw: unknown,
-  fallback: Record<string, GlassSurfaceOverride>
+  fallback: Record<string, GlassSurfaceOverride>,
 ): Record<string, GlassSurfaceOverride> {
   if (!isPlainRecord(raw)) {
     return { ...fallback };
@@ -706,16 +691,12 @@ function normalizePerSurfaceOverrides(
     }
     out[surfaceId] = {
       mode: val["mode"] === "custom" ? "custom" : "inherit",
-      ...(typeof val["op"] === "number"
-        ? { op: clampNumber(val["op"], 0, 100, 38) }
-        : {}),
-      ...(typeof val["blur"] === "number"
-        ? { blur: clampNumber(val["blur"], 0, 60, 16) }
-        : {}),
+      ...(typeof val["op"] === "number" ? { op: clampNumber(val["op"], 0, 100, 38) } : {}),
+      ...(typeof val["blur"] === "number" ? { blur: clampNumber(val["blur"], 0, 60, 16) } : {}),
       ...(typeof val["color"] === "string" ? { color: val["color"] } : {}),
       ...(typeof val["fidelity"] === "number"
         ? { fidelity: clampNumber(val["fidelity"], 0, 100, 100) }
-        : {})
+        : {}),
     };
   }
   return out;
@@ -724,7 +705,7 @@ function normalizePerSurfaceOverrides(
 function normalizeGlassZoneEntry(
   raw: unknown,
   fallback: PersistedGlassZoneConfig,
-  minOpacity = 0
+  minOpacity = 0,
 ): PersistedGlassZoneConfig {
   if (!isPlainRecord(raw)) {
     return { ...fallback };
@@ -748,13 +729,13 @@ function normalizeGlassZoneEntry(
     ...(typeof satRaw === "number" && Number.isFinite(satRaw)
       ? { saturation: Math.round(clampNumber(satRaw, 80, 240, fallback.saturation ?? 110)) }
       : {}),
-    ...(typeof tintRaw === "string" && tintRaw.trim().length > 0 ? { tint: tintRaw.trim() } : {})
+    ...(typeof tintRaw === "string" && tintRaw.trim().length > 0 ? { tint: tintRaw.trim() } : {}),
   };
 }
 
 function normalizeGlassZones(
   raw: unknown,
-  fallback: PersistedGlassZonesConfig
+  fallback: PersistedGlassZonesConfig,
 ): PersistedGlassZonesConfig {
   if (!isPlainRecord(raw)) {
     return {
@@ -765,7 +746,7 @@ function normalizeGlassZones(
       composer: { ...fallback.composer },
       overlays: { ...fallback.overlays },
       userBubble: { ...fallback.userBubble },
-      overviewPanel: { ...fallback.overviewPanel }
+      overviewPanel: { ...fallback.overviewPanel },
     };
   }
   const legacyShell = isPlainRecord(raw["leftSidebar"])
@@ -781,13 +762,13 @@ function normalizeGlassZones(
     composer: normalizeGlassZoneEntry(raw["composer"], fallback.composer, 0),
     overlays: normalizeGlassZoneEntry(raw["overlays"], fallback.overlays, 68),
     userBubble: normalizeGlassZoneEntry(raw["userBubble"], fallback.userBubble, 0),
-    overviewPanel: normalizeGlassZoneEntry(raw["overviewPanel"], fallback.overviewPanel, 0)
+    overviewPanel: normalizeGlassZoneEntry(raw["overviewPanel"], fallback.overviewPanel, 0),
   };
 }
 
 function normalizeUserPropOverrides(
   raw: unknown,
-  fallback: Record<string, Record<string, string | number | boolean>>
+  fallback: Record<string, Record<string, string | number | boolean>>,
 ): Record<string, Record<string, string | number | boolean>> {
   if (!isPlainRecord(raw)) {
     return { ...fallback };
@@ -814,20 +795,14 @@ function normalizeUserPropOverrides(
 
 export function mergeAppearanceConfig(
   base: PersistedAppearanceConfig,
-  rawPatch: Record<string, unknown>
+  rawPatch: Record<string, unknown>,
 ): PersistedAppearanceConfig {
-  const glassRegionsRaw = isPlainRecord(rawPatch["glassRegions"])
-    ? rawPatch["glassRegions"]
-    : {};
+  const glassRegionsRaw = isPlainRecord(rawPatch["glassRegions"]) ? rawPatch["glassRegions"] : {};
   const squareRaw = isPlainRecord(rawPatch["sidebarSquareCorners"])
     ? rawPatch["sidebarSquareCorners"]
     : {};
-  const uiColorRaw = isPlainRecord(rawPatch["uiColorCustom"])
-    ? rawPatch["uiColorCustom"]
-    : {};
-  const typoRaw = isPlainRecord(rawPatch["typography"])
-    ? rawPatch["typography"]
-    : {};
+  const uiColorRaw = isPlainRecord(rawPatch["uiColorCustom"]) ? rawPatch["uiColorCustom"] : {};
+  const typoRaw = isPlainRecord(rawPatch["typography"]) ? rawPatch["typography"] : {};
   const typoLightRaw = isPlainRecord(typoRaw["light"]) ? typoRaw["light"] : {};
   const typoDarkRaw = isPlainRecord(typoRaw["dark"]) ? typoRaw["dark"] : {};
 
@@ -880,7 +855,7 @@ export function mergeAppearanceConfig(
     "selectedWallpaperType" in wallpaperPatch
       ? normalizeSelectedWallpaperType(
           wallpaperPatch["selectedWallpaperType"],
-          base.wallpaper.selectedWallpaperType
+          base.wallpaper.selectedWallpaperType,
         )
       : nextSelectedId === null
         ? null
@@ -897,7 +872,7 @@ export function mergeAppearanceConfig(
     rightCornerRaw !== undefined
       ? normalizeCornerRadius(
           rightCornerRaw,
-          base.rightSidebarCornerRadius ?? base.sidebarCornerRadius
+          base.rightSidebarCornerRadius ?? base.sidebarCornerRadius,
         )
       : base.rightSidebarCornerRadius;
 
@@ -905,10 +880,7 @@ export function mergeAppearanceConfig(
     schemaVersion: 1,
     updatedAt: Date.now(),
     themeMode: normalizeThemeMode(rawPatch["themeMode"], base.themeMode),
-    glassBasePolarity: normalizeBasePolarity(
-      rawPatch["glassBasePolarity"],
-      base.glassBasePolarity
-    ),
+    glassBasePolarity: normalizeBasePolarity(rawPatch["glassBasePolarity"], base.glassBasePolarity),
     accentMode: normalizeAccentMode(rawPatch["accentMode"], base.accentMode),
     accent: readString(rawPatch["accent"], base.accent),
     glassPreset: normalizeGlassPreset(rawPatch["glassPreset"], base.glassPreset),
@@ -917,64 +889,28 @@ export function mergeAppearanceConfig(
         ? normalizeGlassThemeBase(rawPatch["glassThemeBase"], "pure")
         : normalizeGlassThemeBase(base.glassThemeBase, "pure"),
     glassRegions: {
-      surface: normalizeGlassRegion(
-        glassRegionsRaw["surface"],
-        base.glassRegions.surface
-      ),
+      surface: normalizeGlassRegion(glassRegionsRaw["surface"], base.glassRegions.surface),
       card: normalizeGlassRegion(glassRegionsRaw["card"], base.glassRegions.card),
-      overlay: normalizeGlassRegion(
-        glassRegionsRaw["overlay"],
-        base.glassRegions.overlay
-      ),
-      control: normalizeGlassRegion(
-        glassRegionsRaw["control"],
-        base.glassRegions.control
-      )
+      overlay: normalizeGlassRegion(glassRegionsRaw["overlay"], base.glassRegions.overlay),
+      control: normalizeGlassRegion(glassRegionsRaw["control"], base.glassRegions.control),
     },
     glassColor: readString(rawPatch["glassColor"], base.glassColor),
-    glassDarkSeparate: readBoolean(
-      rawPatch["glassDarkSeparate"],
-      base.glassDarkSeparate
-    ),
+    glassDarkSeparate: readBoolean(rawPatch["glassDarkSeparate"], base.glassDarkSeparate),
     glassDarkColor: readString(rawPatch["glassDarkColor"], base.glassDarkColor),
-    glassFidelity: clampNumber(
-      rawPatch["glassFidelity"],
-      0,
-      100,
-      base.glassFidelity
-    ),
-    fresnelStrength: clampNumber(
-      rawPatch["fresnelStrength"],
-      0,
-      100,
-      base.fresnelStrength
-    ),
-    wallpaperDim: clampNumber(
-      rawPatch["wallpaperDim"],
-      0,
-      100,
-      base.wallpaperDim
-    ),
+    glassFidelity: clampNumber(rawPatch["glassFidelity"], 0, 100, base.glassFidelity),
+    fresnelStrength: clampNumber(rawPatch["fresnelStrength"], 0, 100, base.fresnelStrength),
+    wallpaperDim: clampNumber(rawPatch["wallpaperDim"], 0, 100, base.wallpaperDim),
     thinkingMode: normalizeThinkingMode(rawPatch["thinkingMode"], base.thinkingMode),
-    leftSidebarGlass: readBoolean(
-      rawPatch["leftSidebarGlass"],
-      base.leftSidebarGlass
-    ),
+    leftSidebarGlass: readBoolean(rawPatch["leftSidebarGlass"], base.leftSidebarGlass),
     titlebarGlass: readBoolean(rawPatch["titlebarGlass"], base.titlebarGlass),
-    rightSidebarGlass: readBoolean(
-      rawPatch["rightSidebarGlass"],
-      base.rightSidebarGlass
-    ),
+    rightSidebarGlass: readBoolean(rawPatch["rightSidebarGlass"], base.rightSidebarGlass),
     rightSidebarFullClear: readBoolean(
       rawPatch["rightSidebarFullClear"],
-      base.rightSidebarFullClear
+      base.rightSidebarFullClear,
     ),
     perSurfaceOverrides:
       "perSurfaceOverrides" in rawPatch
-        ? normalizePerSurfaceOverrides(
-            rawPatch["perSurfaceOverrides"],
-            base.perSurfaceOverrides
-          )
+        ? normalizePerSurfaceOverrides(rawPatch["perSurfaceOverrides"], base.perSurfaceOverrides)
         : base.perSurfaceOverrides,
     glassZones:
       "glassZones" in rawPatch
@@ -982,13 +918,13 @@ export function mergeAppearanceConfig(
         : base.glassZones,
     sidebarCornerRadius: normalizeCornerRadius(
       rawPatch["sidebarCornerRadius"],
-      base.sidebarCornerRadius
+      base.sidebarCornerRadius,
     ),
     sidebarSquareCorners: {
       tl: readBoolean(squareRaw["tl"], base.sidebarSquareCorners.tl),
       tr: readBoolean(squareRaw["tr"], base.sidebarSquareCorners.tr),
       br: readBoolean(squareRaw["br"], base.sidebarSquareCorners.br),
-      bl: readBoolean(squareRaw["bl"], base.sidebarSquareCorners.bl)
+      bl: readBoolean(squareRaw["bl"], base.sidebarSquareCorners.bl),
     },
     ...(nextRightCornerRadius !== undefined
       ? { rightSidebarCornerRadius: nextRightCornerRadius }
@@ -998,21 +934,21 @@ export function mergeAppearanceConfig(
           rightSidebarSquareCorners: {
             tl: readBoolean(
               rawPatch["rightSidebarSquareCorners"]["tl"],
-              base.rightSidebarSquareCorners?.tl ?? false
+              base.rightSidebarSquareCorners?.tl ?? false,
             ),
             tr: readBoolean(
               rawPatch["rightSidebarSquareCorners"]["tr"],
-              base.rightSidebarSquareCorners?.tr ?? false
+              base.rightSidebarSquareCorners?.tr ?? false,
             ),
             br: readBoolean(
               rawPatch["rightSidebarSquareCorners"]["br"],
-              base.rightSidebarSquareCorners?.br ?? false
+              base.rightSidebarSquareCorners?.br ?? false,
             ),
             bl: readBoolean(
               rawPatch["rightSidebarSquareCorners"]["bl"],
-              base.rightSidebarSquareCorners?.bl ?? false
-            )
-          }
+              base.rightSidebarSquareCorners?.bl ?? false,
+            ),
+          },
         }
       : base.rightSidebarSquareCorners !== undefined
         ? { rightSidebarSquareCorners: base.rightSidebarSquareCorners }
@@ -1023,47 +959,23 @@ export function mergeAppearanceConfig(
       link: readString(uiColorRaw["link"], base.uiColorCustom.link),
       fileIcon: readString(uiColorRaw["fileIcon"], base.uiColorCustom.fileIcon),
       tab: readString(uiColorRaw["tab"], base.uiColorCustom.tab),
-      deepDiving: readString(
-        uiColorRaw["deepDiving"],
-        base.uiColorCustom.deepDiving
-      )
+      deepDiving: readString(uiColorRaw["deepDiving"], base.uiColorCustom.deepDiving),
     },
     caretColor: readString(rawPatch["caretColor"], base.caretColor),
     typography: {
       light: {
-        headingColor: readString(
-          typoLightRaw["headingColor"],
-          base.typography.light.headingColor
-        ),
-        textColor: readString(
-          typoLightRaw["textColor"],
-          base.typography.light.textColor
-        ),
-        mutedColor: readString(
-          typoLightRaw["mutedColor"],
-          base.typography.light.mutedColor
-        )
+        headingColor: readString(typoLightRaw["headingColor"], base.typography.light.headingColor),
+        textColor: readString(typoLightRaw["textColor"], base.typography.light.textColor),
+        mutedColor: readString(typoLightRaw["mutedColor"], base.typography.light.mutedColor),
       },
       dark: {
-        headingColor: readString(
-          typoDarkRaw["headingColor"],
-          base.typography.dark.headingColor
-        ),
-        textColor: readString(
-          typoDarkRaw["textColor"],
-          base.typography.dark.textColor
-        ),
-        mutedColor: readString(
-          typoDarkRaw["mutedColor"],
-          base.typography.dark.mutedColor
-        )
+        headingColor: readString(typoDarkRaw["headingColor"], base.typography.dark.headingColor),
+        textColor: readString(typoDarkRaw["textColor"], base.typography.dark.textColor),
+        mutedColor: readString(typoDarkRaw["mutedColor"], base.typography.dark.mutedColor),
       },
       fontFamily: readString(typoRaw["fontFamily"], base.typography.fontFamily),
-      codeFontFamily: readString(
-        typoRaw["codeFontFamily"],
-        base.typography.codeFontFamily
-      ),
-      ...(nextFontWeight !== undefined ? { fontWeight: nextFontWeight } : {})
+      codeFontFamily: readString(typoRaw["codeFontFamily"], base.typography.codeFontFamily),
+      ...(nextFontWeight !== undefined ? { fontWeight: nextFontWeight } : {}),
     },
     skipBootSplash: readBoolean(rawPatch["skipBootSplash"], base.skipBootSplash),
     thinkingIndicator:
@@ -1078,128 +990,97 @@ export function mergeAppearanceConfig(
       playing: readBoolean(wallpaperPatch["playing"], base.wallpaper.playing),
       videoAudioEnabled: readBoolean(
         wallpaperPatch["videoAudioEnabled"],
-        base.wallpaper.videoAudioEnabled
+        base.wallpaper.videoAudioEnabled,
       ),
-      videoVolume: clampNumber(
-        wallpaperPatch["videoVolume"],
-        0,
-        1,
-        base.wallpaper.videoVolume
-      ),
+      videoVolume: clampNumber(wallpaperPatch["videoVolume"], 0, 1, base.wallpaper.videoVolume),
       playbackRate: clampNumber(
         wallpaperPatch["playbackRate"],
         0.25,
         4,
-        base.wallpaper.playbackRate
+        base.wallpaper.playbackRate,
       ),
       fpsCap: normalizeFpsCap(wallpaperPatch["fpsCap"], base.wallpaper.fpsCap),
-      objectFit: normalizeObjectFit(
-        wallpaperPatch["objectFit"],
-        base.wallpaper.objectFit
-      ),
+      objectFit: normalizeObjectFit(wallpaperPatch["objectFit"], base.wallpaper.objectFit),
       flipX: readBoolean(wallpaperPatch["flipX"], base.wallpaper.flipX),
       flipY: readBoolean(wallpaperPatch["flipY"], base.wallpaper.flipY),
       layerPositionX: clampNumber(
         wallpaperPatch["layerPositionX"],
         0,
         100,
-        base.wallpaper.layerPositionX
+        base.wallpaper.layerPositionX,
       ),
       layerPositionY: clampNumber(
         wallpaperPatch["layerPositionY"],
         0,
         100,
-        base.wallpaper.layerPositionY
+        base.wallpaper.layerPositionY,
       ),
-      layerScale: clampNumber(
-        wallpaperPatch["layerScale"],
-        50,
-        150,
-        base.wallpaper.layerScale
-      ),
+      layerScale: clampNumber(wallpaperPatch["layerScale"], 50, 150, base.wallpaper.layerScale),
       wallpaperBlur: clampNumber(
         wallpaperPatch["wallpaperBlur"],
         0,
         64,
-        base.wallpaper.wallpaperBlur
+        base.wallpaper.wallpaperBlur,
       ),
       wallpaperOpacity: normalizeWallpaperOpacity(
         wallpaperPatch["wallpaperOpacity"],
-        base.wallpaper.wallpaperOpacity
+        base.wallpaper.wallpaperOpacity,
       ),
       scrim: normalizeWallpaperScrim(wallpaperPatch["scrim"], base.wallpaper.scrim),
       backgroundBrightness: clampNumber(
         wallpaperPatch["backgroundBrightness"],
         40,
         160,
-        base.wallpaper.backgroundBrightness
+        base.wallpaper.backgroundBrightness,
       ),
       backgroundContrast: clampNumber(
         wallpaperPatch["backgroundContrast"],
         40,
         200,
-        base.wallpaper.backgroundContrast
+        base.wallpaper.backgroundContrast,
       ),
       backgroundSaturate: clampNumber(
         wallpaperPatch["backgroundSaturate"],
         0,
         200,
-        base.wallpaper.backgroundSaturate
+        base.wallpaper.backgroundSaturate,
       ),
       switchTransition: normalizeSwitchTransition(
         wallpaperPatch["switchTransition"],
-        base.wallpaper.switchTransition
+        base.wallpaper.switchTransition,
       ),
       advancedEngineEnabled: readBoolean(
         wallpaperPatch["advancedEngineEnabled"],
-        base.wallpaper.advancedEngineEnabled
+        base.wallpaper.advancedEngineEnabled,
       ),
-      sceneLive: readBoolean(
-        wallpaperPatch["sceneLive"],
-        base.wallpaper.sceneLive
-      ),
+      sceneLive: readBoolean(wallpaperPatch["sceneLive"], base.wallpaper.sceneLive),
       liveBootDelay: normalizeLiveBootDelay(
         wallpaperPatch["liveBootDelay"],
-        base.wallpaper.liveBootDelay
+        base.wallpaper.liveBootDelay,
       ),
       sceneLiveFps: normalizeSceneLiveFps(
         wallpaperPatch["sceneLiveFps"],
-        base.wallpaper.sceneLiveFps
+        base.wallpaper.sceneLiveFps,
       ),
       sceneAutoQuality: readBoolean(
         wallpaperPatch["sceneAutoQuality"],
-        base.wallpaper.sceneAutoQuality
+        base.wallpaper.sceneAutoQuality,
       ),
       sceneSoftRenderPause: readBoolean(
         wallpaperPatch["sceneSoftRenderPause"],
-        base.wallpaper.sceneSoftRenderPause
+        base.wallpaper.sceneSoftRenderPause,
       ),
-      pauseOnHidden: readBoolean(
-        wallpaperPatch["pauseOnHidden"],
-        base.wallpaper.pauseOnHidden
-      ),
-      pauseOnBlur: readBoolean(
-        wallpaperPatch["pauseOnBlur"],
-        base.wallpaper.pauseOnBlur
-      ),
-      pauseOnBattery: readBoolean(
-        wallpaperPatch["pauseOnBattery"],
-        base.wallpaper.pauseOnBattery
-      ),
-      startPaused: readBoolean(
-        wallpaperPatch["startPaused"],
-        base.wallpaper.startPaused
-      ),
-      audioReactive: readBoolean(
-        wallpaperPatch["audioReactive"],
-        base.wallpaper.audioReactive
-      ),
+      pauseOnHidden: readBoolean(wallpaperPatch["pauseOnHidden"], base.wallpaper.pauseOnHidden),
+      pauseOnBlur: readBoolean(wallpaperPatch["pauseOnBlur"], base.wallpaper.pauseOnBlur),
+      pauseOnBattery: readBoolean(wallpaperPatch["pauseOnBattery"], base.wallpaper.pauseOnBattery),
+      startPaused: readBoolean(wallpaperPatch["startPaused"], base.wallpaper.startPaused),
+      audioReactive: readBoolean(wallpaperPatch["audioReactive"], base.wallpaper.audioReactive),
       contentRatingFilter:
         "contentRatingFilter" in wallpaperPatch
           ? normalizeEnumArray(
               wallpaperPatch["contentRatingFilter"],
               VALID_CONTENT_RATINGS,
-              base.wallpaper.contentRatingFilter
+              base.wallpaper.contentRatingFilter,
             )
           : base.wallpaper.contentRatingFilter,
       typeFilter:
@@ -1207,12 +1088,12 @@ export function mergeAppearanceConfig(
           ? normalizeEnumArray(
               wallpaperPatch["typeFilter"],
               VALID_WALLPAPER_TYPES,
-              base.wallpaper.typeFilter
+              base.wallpaper.typeFilter,
             )
           : base.wallpaper.typeFilter,
       orientationFilter: normalizeOrientationFilter(
         wallpaperPatch["orientationFilter"],
-        base.wallpaper.orientationFilter
+        base.wallpaper.orientationFilter,
       ),
       hiddenIds:
         "hiddenIds" in wallpaperPatch
@@ -1220,46 +1101,40 @@ export function mergeAppearanceConfig(
           : base.wallpaper.hiddenIds,
       rotationEnabled: readBoolean(
         wallpaperPatch["rotationEnabled"],
-        base.wallpaper.rotationEnabled
+        base.wallpaper.rotationEnabled,
       ),
       rotationGroupId: readString(
         wallpaperPatch["rotationGroupId"],
-        base.wallpaper.rotationGroupId
+        base.wallpaper.rotationGroupId,
       ),
       rotationGroups:
         "rotationGroups" in wallpaperPatch
-          ? normalizeRotationGroups(
-              wallpaperPatch["rotationGroups"],
-              base.wallpaper.rotationGroups
-            )
+          ? normalizeRotationGroups(wallpaperPatch["rotationGroups"], base.wallpaper.rotationGroups)
           : base.wallpaper.rotationGroups,
       pickerLayout: normalizePickerLayout(
         wallpaperPatch["pickerLayout"],
-        base.wallpaper.pickerLayout
+        base.wallpaper.pickerLayout,
       ),
       customDirs:
         "customDirs" in wallpaperPatch
-          ? readStringArray(
-              wallpaperPatch["customDirs"],
-              base.wallpaper.customDirs
-            )
+          ? readStringArray(wallpaperPatch["customDirs"], base.wallpaper.customDirs)
           : base.wallpaper.customDirs,
       steamRootOverride: readString(
         wallpaperPatch["steamRootOverride"],
-        base.wallpaper.steamRootOverride
+        base.wallpaper.steamRootOverride,
       ),
       customWallpaperDir: readString(
         wallpaperPatch["customWallpaperDir"],
-        base.wallpaper.customWallpaperDir
+        base.wallpaper.customWallpaperDir,
       ),
       userPropOverrides:
         "userPropOverrides" in wallpaperPatch
           ? normalizeUserPropOverrides(
               wallpaperPatch["userPropOverrides"],
-              base.wallpaper.userPropOverrides
+              base.wallpaper.userPropOverrides,
             )
-          : base.wallpaper.userPropOverrides
-    }
+          : base.wallpaper.userPropOverrides,
+    },
   };
 }
 
@@ -1268,7 +1143,7 @@ function writeJsonAtomic(filePath: string, payload: unknown): void {
   NodeFS.mkdirSync(dir, { recursive: true });
   const tmpPath = NodePath.join(
     dir,
-    `.tmp-${NodePath.basename(filePath)}-${process.pid}-${NodeCrypto.randomUUID()}`
+    `.tmp-${NodePath.basename(filePath)}-${process.pid}-${NodeCrypto.randomUUID()}`,
   );
   try {
     NodeFS.writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
@@ -1310,9 +1185,7 @@ export class AppearanceConfigStore {
    * is resolved from the wallpaper catalog. Returns `true` if `advancedEngineEnabled`
    * was auto-migrated from `false` to `true`.
    */
-  resolveLegacyAdvancedEngineMigration(
-    selectedType: PersistedWallpaperType | null
-  ): boolean {
+  resolveLegacyAdvancedEngineMigration(selectedType: PersistedWallpaperType | null): boolean {
     if (this.cached === null) {
       this.get();
     }
@@ -1327,8 +1200,8 @@ export class AppearanceConfigStore {
         wallpaper: {
           ...this.cached.wallpaper,
           advancedEngineEnabled: true,
-          selectedWallpaperType: selectedType
-        }
+          selectedWallpaperType: selectedType,
+        },
       };
       writeJsonAtomic(this.filePath, migrated);
       this.cached = migrated;
@@ -1339,8 +1212,8 @@ export class AppearanceConfigStore {
         ...this.cached,
         wallpaper: {
           ...this.cached.wallpaper,
-          selectedWallpaperType: selectedType
-        }
+          selectedWallpaperType: selectedType,
+        },
       };
     }
     return false;
@@ -1350,7 +1223,7 @@ export class AppearanceConfigStore {
     if (this.cached !== null) {
       return {
         config: this.cached,
-        recoveredFromCorruption: this.recoveredAtLoad
+        recoveredFromCorruption: this.recoveredAtLoad,
       };
     }
     if (!NodeFS.existsSync(this.filePath)) {
@@ -1367,10 +1240,7 @@ export class AppearanceConfigStore {
       if (!isPlainRecord(parsed)) {
         throw new Error("Appearance config JSON must be an object.");
       }
-      const normalized = mergeAppearanceConfig(
-        createDefaultAppearanceConfig(),
-        parsed
-      );
+      const normalized = mergeAppearanceConfig(createDefaultAppearanceConfig(), parsed);
 
       // Smooth upgrade migration: if legacy config has NO explicit `advancedEngineEnabled` field
       // yet AND has an active `web`/`scene` wallpaper, auto-migrate `advancedEngineEnabled = true`
@@ -1384,15 +1254,8 @@ export class AppearanceConfigStore {
       if (!hasExplicitAdvancedEngine) {
         const selectedId = normalized.wallpaper.selectedId;
         const selectedType = normalized.wallpaper.selectedWallpaperType ?? null;
-        if (
-          selectedId &&
-          !isLegacyBuiltinId(selectedId) &&
-          !isCustomLocalWallpaperId(selectedId)
-        ) {
-          if (
-            isAdvancedWallpaperType(selectedType) ||
-            /^(?:web|scene):/i.test(selectedId)
-          ) {
+        if (selectedId && !isLegacyBuiltinId(selectedId) && !isCustomLocalWallpaperId(selectedId)) {
+          if (isAdvancedWallpaperType(selectedType) || /^(?:web|scene):/i.test(selectedId)) {
             normalized.wallpaper.advancedEngineEnabled = true;
             writeJsonAtomic(this.filePath, normalized);
           } else if (selectedType === null) {
@@ -1408,10 +1271,7 @@ export class AppearanceConfigStore {
     } catch {
       // Preserve corrupt file for diagnostics before recovering cleanly
       try {
-        NodeFS.copyFileSync(
-          this.filePath,
-          `${this.filePath}.corrupt-${Date.now()}`
-        );
+        NodeFS.copyFileSync(this.filePath, `${this.filePath}.corrupt-${Date.now()}`);
       } catch {
         // ignore backup error
       }

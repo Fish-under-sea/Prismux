@@ -6,7 +6,7 @@ import process from "node:process";
 import {
   buildObsidianCurationPrompt,
   parseAgentCurationJson,
-  type ObsidianAgentCurator
+  type ObsidianAgentCurator,
 } from "@prismux/memory-core";
 import {
   BRAND,
@@ -15,19 +15,19 @@ import {
   DEFAULT_CHIEF_SECRETARY_NAME,
   isAntigravityProvider,
   normalizeChiefProviderKind,
-  type ChiefProviderKind
+  type ChiefProviderKind,
 } from "@prismux/protocol";
 import { sanitizeChildEnv } from "../core/CoreServerSupervisor.js";
 import type { AntigravityPolicyGuard } from "../security/AntigravityPolicyGuard.js";
 import {
   findPackagedAntigravityCli,
   findPackagedDshDesktopCliAsync,
-  getDefaultCliExtraDirs
+  getDefaultCliExtraDirs,
 } from "../system/CliBinaryDiscovery.js";
 import {
   buildSafeCliSpawnSpec,
   decodeWindowsProcessOutput,
-  findExecutableOnPath
+  findExecutableOnPath,
 } from "../system/WindowsEnvRefresh.js";
 import type { ChiefSessionManager } from "./ChiefSessionManager.js";
 import type { ChiefThreadManager } from "./ChiefThreadManager.js";
@@ -73,11 +73,11 @@ export interface CreateChiefObsidianAgentCuratorOptions {
   }) => Promise<ObsidianCuratorInvocation | { readonly unsupportedReason: string }>;
   readonly runCli?: (
     invocation: ObsidianCuratorInvocation,
-    signal: AbortSignal
+    signal: AbortSignal,
   ) => Promise<CuratorRunOutcome>;
   readonly runAcp?: (
     invocation: ObsidianCuratorInvocation,
-    signal: AbortSignal
+    signal: AbortSignal,
   ) => Promise<CuratorRunOutcome>;
 }
 
@@ -142,7 +142,7 @@ function readJsonStringFieldSafe(filePath: string, field: string): string | unde
 export function resolveDshHomeDirForCurator(
   env: Record<string, string | undefined>,
   homeDirOverride?: string,
-  platform: NodeJS.Platform = process.platform
+  platform: NodeJS.Platform = process.platform,
 ): string | undefined {
   const explicit = env["DSH_HOME"]?.trim();
   if (explicit && existsSync(explicit)) {
@@ -161,19 +161,19 @@ export function resolveDshHomeDirForCurator(
   for (const folder of nextFolders) {
     const loc1 = readJsonStringFieldSafe(
       join(configBaseDir, folder, "home", "desktop-next-location.json"),
-      "home"
+      "home",
     );
     if (loc1) return loc1;
     const loc2 = readJsonStringFieldSafe(
       join(configBaseDir, folder, "home", "desktop-next-last-home.json"),
-      "home"
+      "home",
     );
     if (loc2) return loc2;
   }
   for (const folder of ["DSH Desktop", "dsh-desktop"]) {
     const stable = readJsonStringFieldSafe(
       join(configBaseDir, folder, "data-directory", "state.json"),
-      "activeHome"
+      "activeHome",
     );
     if (stable) return stable;
   }
@@ -227,7 +227,7 @@ function attachSafePipeErrorGuards(child: ChildProcess): void {
 
 export function applyExplicitEnvOverrides(
   baseEnv: Record<string, string>,
-  envOverrides?: Record<string, string | undefined>
+  envOverrides?: Record<string, string | undefined>,
 ): Record<string, string> {
   const merged = { ...baseEnv };
   if (envOverrides) {
@@ -245,7 +245,7 @@ export function applyExplicitEnvOverrides(
 }
 
 function buildCuratorChildEnv(
-  envOverrides?: Record<string, string | undefined>
+  envOverrides?: Record<string, string | undefined>,
 ): Record<string, string> {
   return applyExplicitEnvOverrides(sanitizeChildEnv(process.env), envOverrides);
 }
@@ -269,7 +269,7 @@ export async function resolveObsidianCuratorInvocation(input: {
       const exe = findExecutableOnPath(["claude"], { extraDirs });
       if (!exe) {
         return {
-          unsupportedReason: `未在本机检测到 ${display} CLI（claude），已自动降级为本地结构化语义提炼。`
+          unsupportedReason: `未在本机检测到 ${display} CLI（claude），已自动降级为本地结构化语义提炼。`,
         };
       }
       return {
@@ -280,11 +280,11 @@ export async function resolveObsidianCuratorInvocation(input: {
           "--output-format",
           "text",
           "--no-session-persistence",
-          ...(model ? ["--model", model] : [])
+          ...(model ? ["--model", model] : []),
         ],
         stdinPrompt: input.prompt,
         cwd: input.cwd,
-        label: display
+        label: display,
       };
     }
 
@@ -292,21 +292,16 @@ export async function resolveObsidianCuratorInvocation(input: {
       const exe = findExecutableOnPath(["codex"], { extraDirs });
       if (!exe) {
         return {
-          unsupportedReason: `未在本机检测到 ${display} CLI（codex），已自动降级为本地结构化语义提炼。`
+          unsupportedReason: `未在本机检测到 ${display} CLI（codex），已自动降级为本地结构化语义提炼。`,
         };
       }
       return {
         mode: "cli-stdin",
         executablePath: exe,
-        args: [
-          "exec",
-          "--skip-git-repo-check",
-          ...(model ? ["-m", model] : []),
-          "-"
-        ],
+        args: ["exec", "--skip-git-repo-check", ...(model ? ["-m", model] : []), "-"],
         stdinPrompt: input.prompt,
         cwd: input.cwd,
-        label: display
+        label: display,
       };
     }
 
@@ -314,7 +309,7 @@ export async function resolveObsidianCuratorInvocation(input: {
       const exe = findExecutableOnPath(["gemini"], { extraDirs });
       if (!exe) {
         return {
-          unsupportedReason: `未在本机检测到 ${display} CLI（gemini），已自动降级为本地结构化语义提炼。`
+          unsupportedReason: `未在本机检测到 ${display} CLI（gemini），已自动降级为本地结构化语义提炼。`,
         };
       }
       // Pass large vault prompt via stdin to avoid Windows 8191-character CLI argv limits.
@@ -324,11 +319,11 @@ export async function resolveObsidianCuratorInvocation(input: {
         args: [
           ...(model ? ["-m", model] : []),
           "-p",
-          "请严格按标准输入中的 Obsidian 笔记摘要完成整理，并仅输出符合要求的 JSON 数组。"
+          "请严格按标准输入中的 Obsidian 笔记摘要完成整理，并仅输出符合要求的 JSON 数组。",
         ],
         stdinPrompt: input.prompt,
         cwd: input.cwd,
-        label: display
+        label: display,
       };
     }
 
@@ -336,7 +331,7 @@ export async function resolveObsidianCuratorInvocation(input: {
       const exe = findExecutableOnPath(["opencode"], { extraDirs });
       if (!exe) {
         return {
-          unsupportedReason: `未在本机检测到 ${display} CLI（opencode），已自动降级为本地结构化语义提炼。`
+          unsupportedReason: `未在本机检测到 ${display} CLI（opencode），已自动降级为本地结构化语义提炼。`,
         };
       }
       return {
@@ -345,11 +340,11 @@ export async function resolveObsidianCuratorInvocation(input: {
         args: [
           "run",
           ...(model ? ["--model", model] : []),
-          "请严格按标准输入中的 Obsidian 笔记摘要完成整理，并仅输出符合要求的 JSON 数组。"
+          "请严格按标准输入中的 Obsidian 笔记摘要完成整理，并仅输出符合要求的 JSON 数组。",
         ],
         stdinPrompt: input.prompt,
         cwd: input.cwd,
-        label: display
+        label: display,
       };
     }
 
@@ -357,7 +352,7 @@ export async function resolveObsidianCuratorInvocation(input: {
       const exe = findExecutableOnPath(["pi"], { extraDirs });
       if (!exe) {
         return {
-          unsupportedReason: `未在本机检测到 ${display} CLI（pi），已自动降级为本地结构化语义提炼。`
+          unsupportedReason: `未在本机检测到 ${display} CLI（pi），已自动降级为本地结构化语义提炼。`,
         };
       }
       return {
@@ -366,7 +361,7 @@ export async function resolveObsidianCuratorInvocation(input: {
         args: ["-p", ...(model ? ["--model", model] : [])],
         stdinPrompt: input.prompt,
         cwd: input.cwd,
-        label: display
+        label: display,
       };
     }
 
@@ -382,10 +377,10 @@ export async function resolveObsidianCuratorInvocation(input: {
           ...(model ? { model } : {}),
           envOverrides: {
             DSH_DESKTOP_DEFAULT_PROFILE: undefined,
-            ...(dshHome ? { DSH_HOME: dshHome } : {})
+            ...(dshHome ? { DSH_HOME: dshHome } : {}),
           },
           cwd: input.cwd,
-          label: display
+          label: display,
         };
       }
       const packaged = await findPackagedDshDesktopCliAsync();
@@ -399,24 +394,23 @@ export async function resolveObsidianCuratorInvocation(input: {
           envOverrides: {
             ELECTRON_RUN_AS_NODE: "1",
             DSH_DESKTOP_DEFAULT_PROFILE: undefined,
-            ...(dshHome ? { DSH_HOME: dshHome } : {})
+            ...(dshHome ? { DSH_HOME: dshHome } : {}),
           },
           cwd: input.cwd,
-          label: display
+          label: display,
         };
       }
       return {
-        unsupportedReason: `未在本机检测到 ${display}（DeepSeek Harness）客户端或 CLI，已自动降级为本地结构化语义提炼。`
+        unsupportedReason: `未在本机检测到 ${display}（DeepSeek Harness）客户端或 CLI，已自动降级为本地结构化语义提炼。`,
       };
     }
 
     case "antigravity": {
       // Strictly official `agy acp` binary; Obsidian curation is user-triggered only (never cron/unattended).
-      const exe =
-        findExecutableOnPath(["agy"], { extraDirs }) ?? findPackagedAntigravityCli();
+      const exe = findExecutableOnPath(["agy"], { extraDirs }) ?? findPackagedAntigravityCli();
       if (!exe) {
         return {
-          unsupportedReason: `未在本机检测到官方 ${display} CLI（agy），已自动降级为本地结构化语义提炼。`
+          unsupportedReason: `未在本机检测到官方 ${display} CLI（agy），已自动降级为本地结构化语义提炼。`,
         };
       }
       return {
@@ -427,13 +421,13 @@ export async function resolveObsidianCuratorInvocation(input: {
         acpPrompt: input.prompt,
         ...(model ? { model } : {}),
         cwd: input.cwd,
-        label: display
+        label: display,
       };
     }
 
     case "cursor":
       return {
-        unsupportedReason: `当前主秘书引擎 ${display} 暂不支持无头离线策展通道，已自动降级为本地结构化语义提炼。`
+        unsupportedReason: `当前主秘书引擎 ${display} 暂不支持无头离线策展通道，已自动降级为本地结构化语义提炼。`,
       };
 
     default: {
@@ -448,12 +442,12 @@ export async function resolveObsidianCuratorInvocation(input: {
             acpPrompt: input.prompt,
             ...(model ? { model } : {}),
             cwd: input.cwd,
-            label: display
+            label: display,
           };
         }
       }
       return {
-        unsupportedReason: `当前主秘书引擎 ${display} 暂未检测到可用的离线 CLI/ACP 策展通道，已自动降级为本地结构化语义提炼。`
+        unsupportedReason: `当前主秘书引擎 ${display} 暂未检测到可用的离线 CLI/ACP 策展通道，已自动降级为本地结构化语义提炼。`,
       };
     }
   }
@@ -465,7 +459,7 @@ export async function resolveObsidianCuratorInvocation(input: {
  */
 export function runSafeCliCapture(
   invocation: ObsidianCuratorInvocation,
-  signal: AbortSignal
+  signal: AbortSignal,
 ): Promise<CuratorRunOutcome> {
   return new Promise((resolveOutcome) => {
     if (signal.aborted) {
@@ -483,7 +477,7 @@ export function runSafeCliCapture(
 
     const childEnv = buildCuratorChildEnv(invocation.envOverrides);
     const spec = buildSafeCliSpawnSpec(invocation.executablePath, invocation.args, {
-      env: childEnv
+      env: childEnv,
     });
     // Re-apply explicit overrides (e.g. ELECTRON_RUN_AS_NODE=1 for packaged DSH Electron-as-Node CLI)
     // because buildSafeCliSpawnSpec sanitizes host Electron vars by default.
@@ -496,12 +490,12 @@ export function runSafeCliCapture(
         env: spawnEnv,
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
-        windowsVerbatimArguments: spec.windowsVerbatimArguments
+        windowsVerbatimArguments: spec.windowsVerbatimArguments,
       });
     } catch (error: unknown) {
       finish({
         ok: false,
-        error: error instanceof Error ? error.message : String(error)
+        error: error instanceof Error ? error.message : String(error),
       });
       return;
     }
@@ -538,7 +532,7 @@ export function runSafeCliCapture(
         finish({
           ok: false,
           exitCode: code,
-          error: detail ? `退出码 ${code ?? "null"}：${detail}` : `退出码 ${code ?? "null"}`
+          error: detail ? `退出码 ${code ?? "null"}：${detail}` : `退出码 ${code ?? "null"}`,
         });
         return;
       }
@@ -547,7 +541,7 @@ export function runSafeCliCapture(
         finish({
           ok: false,
           exitCode: 0,
-          error: detail ? `返回空输出：${detail}` : "返回空输出"
+          error: detail ? `返回空输出：${detail}` : "返回空输出",
         });
         return;
       }
@@ -604,7 +598,7 @@ function extractAcpUpdateText(params: unknown): string {
  */
 export function runHeadlessAcpSingleTurn(
   invocation: ObsidianCuratorInvocation,
-  signal: AbortSignal
+  signal: AbortSignal,
 ): Promise<CuratorRunOutcome> {
   return new Promise((resolveOutcome) => {
     if (signal.aborted) {
@@ -622,7 +616,7 @@ export function runHeadlessAcpSingleTurn(
       resolveOutcome({
         ok: false,
         error:
-          "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED: 无头启动 Antigravity（agy acp）必须先通过订阅编排策略守卫放行。"
+          "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED: 无头启动 Antigravity（agy acp）必须先通过订阅编排策略守卫放行。",
       });
       return;
     }
@@ -641,7 +635,7 @@ export function runHeadlessAcpSingleTurn(
 
     const childEnv = buildCuratorChildEnv(invocation.envOverrides);
     const spec = buildSafeCliSpawnSpec(invocation.executablePath, invocation.args, {
-      env: childEnv
+      env: childEnv,
     });
     // Re-apply explicit overrides (e.g. ELECTRON_RUN_AS_NODE=1 for packaged DSH Desktop CLI)
     // after buildSafeCliSpawnSpec strips inherited host Electron variables.
@@ -653,12 +647,12 @@ export function runHeadlessAcpSingleTurn(
         env: spawnEnv,
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
-        windowsVerbatimArguments: spec.windowsVerbatimArguments
+        windowsVerbatimArguments: spec.windowsVerbatimArguments,
       });
     } catch (error: unknown) {
       finish({
         ok: false,
-        error: error instanceof Error ? error.message : String(error)
+        error: error instanceof Error ? error.message : String(error),
       });
       return;
     }
@@ -704,8 +698,8 @@ export function runHeadlessAcpSingleTurn(
         method: "session/new",
         params: {
           cwd: invocation.cwd ?? process.cwd(),
-          mcpServers: []
-        }
+          mcpServers: [],
+        },
       });
       if (!sent) {
         finish({ ok: false, error: "ACP session/new 写入失败" });
@@ -719,7 +713,9 @@ export function runHeadlessAcpSingleTurn(
       }
       ignoringLoadReplay = false;
       const promptText =
-        usedResume && typeof invocation.resumePrompt === "string" && invocation.resumePrompt.length > 0
+        usedResume &&
+        typeof invocation.resumePrompt === "string" &&
+        invocation.resumePrompt.length > 0
           ? invocation.resumePrompt
           : (invocation.acpPrompt ?? "");
       const sent = sendRpc({
@@ -728,8 +724,8 @@ export function runHeadlessAcpSingleTurn(
         method: "session/prompt",
         params: {
           sessionId,
-          prompt: [{ type: "text", text: promptText }]
-        }
+          prompt: [{ type: "text", text: promptText }],
+        },
       });
       if (!sent) {
         finish({ ok: false, error: "ACP 写入 prompt 失败（进程已提前退出）" });
@@ -743,7 +739,7 @@ export function runHeadlessAcpSingleTurn(
           jsonrpc: "2.0",
           id: SET_MODEL_ID,
           method: "session/set_model",
-          params: { sessionId: sid, modelId: invocation.model }
+          params: { sessionId: sid, modelId: invocation.model },
         });
         if (!sent) {
           dispatchPrompt();
@@ -771,13 +767,13 @@ export function runHeadlessAcpSingleTurn(
           sendRpc({
             jsonrpc: "2.0",
             id: msg["id"],
-            result: { outcome: { outcome: "cancelled" } }
+            result: { outcome: { outcome: "cancelled" } },
           });
         } else {
           sendRpc({
             jsonrpc: "2.0",
             id: msg["id"],
-            error: { code: -32601, message: "Method not supported in headless curation mode" }
+            error: { code: -32601, message: "Method not supported in headless curation mode" },
           });
         }
         return;
@@ -791,21 +787,26 @@ export function runHeadlessAcpSingleTurn(
         if (rpcError) {
           finish({
             ok: false,
-            error: `ACP initialize 失败：${typeof rpcError.message === "string" ? rpcError.message : "未知错误"}`
+            error: `ACP initialize 失败：${typeof rpcError.message === "string" ? rpcError.message : "未知错误"}`,
           });
           return;
         }
         const wantedResumeId = invocation.resumeSessionId?.trim();
         if (wantedResumeId) {
           const caps =
-            result && typeof result["agentCapabilities"] === "object" && result["agentCapabilities"] !== null
+            result &&
+            typeof result["agentCapabilities"] === "object" &&
+            result["agentCapabilities"] !== null
               ? (result["agentCapabilities"] as Record<string, unknown>)
               : null;
           const sessionCaps =
-            caps && typeof caps["sessionCapabilities"] === "object" && caps["sessionCapabilities"] !== null
+            caps &&
+            typeof caps["sessionCapabilities"] === "object" &&
+            caps["sessionCapabilities"] !== null
               ? (caps["sessionCapabilities"] as Record<string, unknown>)
               : null;
-          const supportsResume = sessionCaps?.["resume"] !== undefined && sessionCaps?.["resume"] !== null;
+          const supportsResume =
+            sessionCaps?.["resume"] !== undefined && sessionCaps?.["resume"] !== null;
           const supportsLoad = caps?.["loadSession"] === true;
 
           if (supportsResume || supportsLoad) {
@@ -819,8 +820,8 @@ export function runHeadlessAcpSingleTurn(
               params: {
                 sessionId: wantedResumeId,
                 cwd: invocation.cwd ?? process.cwd(),
-                mcpServers: []
-              }
+                mcpServers: [],
+              },
             });
             if (sent) {
               return;
@@ -841,7 +842,7 @@ export function runHeadlessAcpSingleTurn(
         const resumedSid =
           typeof result?.["sessionId"] === "string" && result["sessionId"].trim().length > 0
             ? result["sessionId"].trim()
-            : invocation.resumeSessionId?.trim() ?? null;
+            : (invocation.resumeSessionId?.trim() ?? null);
         if (!resumedSid) {
           requestNewSession();
           return;
@@ -854,7 +855,7 @@ export function runHeadlessAcpSingleTurn(
         if (rpcError) {
           finish({
             ok: false,
-            error: `ACP session/new 失败：${typeof rpcError.message === "string" ? rpcError.message : "未知错误"}`
+            error: `ACP session/new 失败：${typeof rpcError.message === "string" ? rpcError.message : "未知错误"}`,
           });
           return;
         }
@@ -877,7 +878,7 @@ export function runHeadlessAcpSingleTurn(
         if (rpcError) {
           finish({
             ok: false,
-            error: `ACP 推理失败：${typeof rpcError.message === "string" ? rpcError.message : "未知错误"}`
+            error: `ACP 推理失败：${typeof rpcError.message === "string" ? rpcError.message : "未知错误"}`,
           });
           return;
         }
@@ -887,7 +888,7 @@ export function runHeadlessAcpSingleTurn(
             exitCode: 0,
             output: collectedText,
             providerSessionId: sessionId,
-            resumed: usedResume
+            resumed: usedResume,
           });
         } else {
           finish({ ok: false, exitCode: 0, error: "ACP 返回空内容" });
@@ -931,7 +932,7 @@ export function runHeadlessAcpSingleTurn(
           exitCode: 0,
           output: collectedText,
           providerSessionId: sessionId,
-          resumed: usedResume
+          resumed: usedResume,
         });
         return;
       }
@@ -941,7 +942,7 @@ export function runHeadlessAcpSingleTurn(
         exitCode: code,
         error: detail
           ? `ACP 进程提前退出（代码 ${code ?? "null"}）：${detail}`
-          : `ACP 进程提前退出（代码 ${code ?? "null"}）`
+          : `ACP 进程提前退出（代码 ${code ?? "null"}）`,
       });
     });
 
@@ -954,10 +955,10 @@ export function runHeadlessAcpSingleTurn(
         clientInfo: {
           name: BRAND.appSlug,
           title: BRAND.appName,
-          version: DEFAULT_APP_VERSION
+          version: DEFAULT_APP_VERSION,
         },
-        clientCapabilities: {}
-      }
+        clientCapabilities: {},
+      },
     });
     if (!sentInit) {
       finish({ ok: false, error: "无法向 ACP 进程写入初始化握手消息" });
@@ -973,7 +974,7 @@ export function runHeadlessAcpSingleTurn(
  * without ever crashing the daemon.
  */
 export function createChiefObsidianAgentCurator(
-  options: CreateChiefObsidianAgentCuratorOptions = {}
+  options: CreateChiefObsidianAgentCuratorOptions = {},
 ): ObsidianAgentCurator {
   const resolveInv = options.resolveInvocation ?? resolveObsidianCuratorInvocation;
   const runCli = options.runCli ?? runSafeCliCapture;
@@ -988,7 +989,7 @@ export function createChiefObsidianAgentCurator(
     jobId,
     batchIndex,
     totalBatches,
-    signal
+    signal,
   }) => {
     const slot = options.chiefManager ? safeGetSlot(options.chiefManager) : null;
     const secretaryName = slot?.secretaryName ?? DEFAULT_CHIEF_SECRETARY_NAME;
@@ -1012,8 +1013,8 @@ export function createChiefObsidianAgentCurator(
           items: [],
           curatorLabel,
           warnings: [
-            `ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED: 使用 ${display} 执行无头 Obsidian 策展前需通过订阅编排策略守卫并签署免责协议（/settings/providers#subscription-risk-waiver），已自动降级为本地结构化语义提炼。`
-          ]
+            `ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED: 使用 ${display} 执行无头 Obsidian 策展前需通过订阅编排策略守卫并签署免责协议（/settings/providers#subscription-risk-waiver），已自动降级为本地结构化语义提炼。`,
+          ],
         };
       }
       const guardDecision = options.policyGuard.evaluateDispatch({
@@ -1021,15 +1022,15 @@ export function createChiefObsidianAgentCurator(
         targetProvider: resolvedProvider,
         ...(resolvedModel ? { targetModelId: resolvedModel } : {}),
         callerScope: "owner_chief",
-        ownerVerified: true
+        ownerVerified: true,
       });
       if (!guardDecision.allowed || guardDecision.mode !== "send") {
         return {
           items: [],
           curatorLabel,
           warnings: [
-            `${guardDecision.code ?? "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED"}: ${guardDecision.reason}，已自动降级为本地结构化语义提炼。`
-          ]
+            `${guardDecision.code ?? "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED"}: ${guardDecision.reason}，已自动降级为本地结构化语义提炼。`,
+          ],
         };
       }
       policyApproved = true;
@@ -1038,21 +1039,21 @@ export function createChiefObsidianAgentCurator(
     const prompt = buildObsidianCurationPrompt({
       secretaryName,
       defaultNamespace,
-      notes
+      notes,
     });
 
     const invocationOrUnsupported = await resolveInv({
       provider: resolvedProvider,
       prompt,
       ...(resolvedModel ? { model: resolvedModel } : {}),
-      cwd: existsSync(vaultPath) ? vaultPath : process.cwd()
+      cwd: existsSync(vaultPath) ? vaultPath : process.cwd(),
     });
 
     if ("unsupportedReason" in invocationOrUnsupported) {
       return {
         items: [],
         curatorLabel,
-        warnings: [invocationOrUnsupported.unsupportedReason]
+        warnings: [invocationOrUnsupported.unsupportedReason],
       };
     }
 
@@ -1073,7 +1074,7 @@ export function createChiefObsidianAgentCurator(
         ...(resolvedModel ? { model: resolvedModel } : {}),
         titleHint: `Obsidian 迁移 · ${vaultPath.split(/[\\/]/).filter(Boolean).pop() || vaultPath}`,
         workspacePath: vaultPath,
-        externalRefId: jobId ?? null
+        externalRefId: jobId ?? null,
       });
       trackedSessionId = resolvedSession.session.id;
       if (resolvedSession.reused && resolvedSession.session.providerSessionId) {
@@ -1094,9 +1095,9 @@ export function createChiefObsidianAgentCurator(
       ...(resumeProviderSessionId && invocationOrUnsupported.mode === "acp-single-turn"
         ? {
             resumeSessionId: resumeProviderSessionId,
-            resumePrompt: `继续按同一输出 JSON 规则整理下一批笔记（${batchTag}），仅输出合法 JSON：\n${prompt.slice(Math.max(0, prompt.indexOf("待整理笔记摘要：")))}`
+            resumePrompt: `继续按同一输出 JSON 规则整理下一批笔记（${batchTag}），仅输出合法 JSON：\n${prompt.slice(Math.max(0, prompt.indexOf("待整理笔记摘要：")))}`,
           }
-        : {})
+        : {}),
     };
 
     const outcome =
@@ -1113,7 +1114,7 @@ export function createChiefObsidianAgentCurator(
           provider: resolvedProvider,
           ...(resolvedModel ? { model: resolvedModel } : {}),
           providerSessionId: outcome.providerSessionId ?? null,
-          cacheReused: outcome.resumed === true
+          cacheReused: outcome.resumed === true,
         });
       }
       const reason = outcome.error
@@ -1123,7 +1124,7 @@ export function createChiefObsidianAgentCurator(
         items: [],
         curatorLabel,
         warnings: [reason],
-        ...(trackedSessionId ? { sessionId: trackedSessionId } : {})
+        ...(trackedSessionId ? { sessionId: trackedSessionId } : {}),
       };
     }
 
@@ -1131,14 +1132,20 @@ export function createChiefObsidianAgentCurator(
     if (options.sessionManager && trackedSessionId) {
       await options.sessionManager.recordTurnPair({
         sessionId: trackedSessionId,
-        userContent: `[Obsidian 整理 · ${batchTag}] 目录：${vaultPath}，样本：${notes.slice(0, 5).map((n) => n.sourceFile).join(", ")}`,
+        userContent: `[Obsidian 整理 · ${batchTag}] 目录：${vaultPath}，样本：${notes
+          .slice(0, 5)
+          .map((n) => n.sourceFile)
+          .join(", ")}`,
         assistantContent: proposals
-          ? `提炼完成：产出 ${proposals.length} 条候选记忆（${proposals.slice(0, 4).map((p) => p.title).join("；")}）`
+          ? `提炼完成：产出 ${proposals.length} 条候选记忆（${proposals
+              .slice(0, 4)
+              .map((p) => p.title)
+              .join("；")}）`
           : `返回内容未能解析为结构化 JSON，已触发本地回退。`,
         provider: resolvedProvider,
         ...(resolvedModel ? { model: resolvedModel } : {}),
         providerSessionId: outcome.providerSessionId ?? null,
-        cacheReused: outcome.resumed === true
+        cacheReused: outcome.resumed === true,
       });
     }
 
@@ -1147,16 +1154,16 @@ export function createChiefObsidianAgentCurator(
         items: [],
         curatorLabel,
         warnings: [
-          `主秘书引擎 ${display} 返回内容未包含可解析的结构化 JSON 记忆条目，已自动降级为本地结构化语义提炼。`
+          `主秘书引擎 ${display} 返回内容未包含可解析的结构化 JSON 记忆条目，已自动降级为本地结构化语义提炼。`,
         ],
-        ...(trackedSessionId ? { sessionId: trackedSessionId } : {})
+        ...(trackedSessionId ? { sessionId: trackedSessionId } : {}),
       };
     }
 
     return {
       items: proposals,
       curatorLabel,
-      ...(trackedSessionId ? { sessionId: trackedSessionId } : {})
+      ...(trackedSessionId ? { sessionId: trackedSessionId } : {}),
     };
   };
 }

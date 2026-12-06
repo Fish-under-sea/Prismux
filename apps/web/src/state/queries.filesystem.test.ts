@@ -1,4 +1,8 @@
-import { AuthFilesystemReadScope, EnvironmentId, type AuthSessionState } from "@prismux/core-contracts";
+import {
+  AuthFilesystemReadScope,
+  EnvironmentId,
+  type AuthSessionState,
+} from "@prismux/core-contracts";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({

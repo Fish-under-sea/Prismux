@@ -1613,10 +1613,13 @@ describe("AcpRegistryAdapterV2", () => {
         new: stdio("Bearer opened-token"),
         load: stdio("Bearer rotated-token"),
       });
-      assert.deepEqual(yield* sessionMcpServers({ agentId: "gemini" }, { PRISMUX_ACP_MCP_HTTP: "1" }), {
-        new: stdio("Bearer opened-token"),
-        load: stdio("Bearer rotated-token"),
-      });
+      assert.deepEqual(
+        yield* sessionMcpServers({ agentId: "gemini" }, { PRISMUX_ACP_MCP_HTTP: "1" }),
+        {
+          new: stdio("Bearer opened-token"),
+          load: stdio("Bearer rotated-token"),
+        },
+      );
       // Command Code cannot start the stdio bridge on Windows: it spawns MCP commands through
       // cmd.exe, which splits the unquoted T3 executable path at the space.
       const commandCode = {
@@ -1742,7 +1745,11 @@ describe("AcpRegistryAdapterV2", () => {
               ordinal === 1
                 ? prismuxAcpPromptWithInstructions({
                     prompt: "test prompt",
-                    state: { interactionMode: "default", hasPrismuxMcp: false, hasDeviceTools: false },
+                    state: {
+                      interactionMode: "default",
+                      hasPrismuxMcp: false,
+                      hasDeviceTools: false,
+                    },
                   })
                 : "test prompt",
           },

@@ -1088,8 +1088,7 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
           )
         : [];
       const nextAvailableProviders = providers;
-      const chiefEnabled =
-        asBoolean(root?.enabled, true) && asBoolean(slot?.enabled, true);
+      const chiefEnabled = asBoolean(root?.enabled, true) && asBoolean(slot?.enabled, true);
       const nextChief: ChiefStateView = {
         enabled: chiefEnabled,
         threadId: asString(slot?.threadId),
@@ -1323,10 +1322,7 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
           )
         : chief.availableProviders;
 
-      const finalEnabled = asBoolean(
-        switchRoot?.enabled ?? switchSlot?.enabled,
-        chief.enabled,
-      );
+      const finalEnabled = asBoolean(switchRoot?.enabled ?? switchSlot?.enabled, chief.enabled);
       const nextChief: ChiefStateView = {
         enabled: finalEnabled,
         threadId: asString(switchSlot?.threadId) || chief.threadId,
@@ -1491,7 +1487,15 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
         setTogglingChiefEnabled(false);
       }
     },
-    [chief, committedProviderLabel, daemon, onChiefSummaryChange, onError, onStatus, togglingChiefEnabled],
+    [
+      chief,
+      committedProviderLabel,
+      daemon,
+      onChiefSummaryChange,
+      onError,
+      onStatus,
+      togglingChiefEnabled,
+    ],
   );
 
   return (
@@ -1525,7 +1529,9 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
           >
             <BanIcon className="size-3.5 shrink-0" aria-hidden />
             <span>
-              主秘书当前已关闭：已隐藏侧栏工作区、停用 QQ 路由与夜间工场且不再向模型注入主秘书 MCP；你仍可在「邮箱管理」开启邮箱通道并在普通对话中调用独立邮箱 MCP（prismux_email_check / prismux_email_send）。
+              主秘书当前已关闭：已隐藏侧栏工作区、停用 QQ 路由与夜间工场且不再向模型注入主秘书
+              MCP；你仍可在「邮箱管理」开启邮箱通道并在普通对话中调用独立邮箱
+              MCP（prismux_email_check / prismux_email_send）。
             </span>
           </div>
         ) : null}

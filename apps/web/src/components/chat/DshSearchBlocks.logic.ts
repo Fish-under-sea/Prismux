@@ -21,8 +21,14 @@ export const DSH_SEARCH_COPY_ZH = {
 export interface GroupedMatchVisibleSection {
   readonly kind: "group";
   readonly group: DshSearchFileGroup;
-  readonly headMatches: ReadonlyArray<{ readonly match: DshSearchMatchLine; readonly globalIndex: number }>;
-  readonly tailMatches: ReadonlyArray<{ readonly match: DshSearchMatchLine; readonly globalIndex: number }>;
+  readonly headMatches: ReadonlyArray<{
+    readonly match: DshSearchMatchLine;
+    readonly globalIndex: number;
+  }>;
+  readonly tailMatches: ReadonlyArray<{
+    readonly match: DshSearchMatchLine;
+    readonly globalIndex: number;
+  }>;
   readonly needsGapBeforeGroup: boolean;
   readonly needsGapInsideGroup: boolean;
 }
@@ -90,8 +96,7 @@ export function buildGroupedMatchRenderSections(
     }
 
     const needsGapInsideGroup = headMatches.length > 0 && tailMatches.length > 0;
-    const needsGapBeforeGroup =
-      !gapInserted && headMatches.length === 0 && tailMatches.length > 0;
+    const needsGapBeforeGroup = !gapInserted && headMatches.length === 0 && tailMatches.length > 0;
     if (needsGapInsideGroup || needsGapBeforeGroup) {
       gapInserted = true;
     }
@@ -349,7 +354,15 @@ function extractOutputText(value: unknown): string | undefined {
     return joined.length > 0 ? joined : undefined;
   }
   if (isRecord(value)) {
-    for (const key of ["output", "stdout", "text", "content", "body", "markdown", "result"] as const) {
+    for (const key of [
+      "output",
+      "stdout",
+      "text",
+      "content",
+      "body",
+      "markdown",
+      "result",
+    ] as const) {
       const candidate = extractOutputText(value[key]);
       if (candidate) return candidate;
     }
@@ -470,7 +483,10 @@ function parsePlainSearchText(
     }
   }
 
-  if (matchedLineCount > 0 && (!options.preferPaths || matchedLineCount >= Math.ceil(contentLines.length / 2))) {
+  if (
+    matchedLineCount > 0 &&
+    (!options.preferPaths || matchedLineCount >= Math.ceil(contentLines.length / 2))
+  ) {
     const groups: DshSearchFileGroup[] = [];
     for (const [path, matches] of groupsByPath.entries()) {
       groups.push({
@@ -545,7 +561,8 @@ function finalizeMatchesSearch(input: {
   const shownMatches = input.groups.reduce((sum, group) => sum + group.matches.length, 0);
   const totalMatches = Math.max(shownMatches, input.totalMatches ?? shownMatches);
   const totalFiles = Math.max(shownFiles, input.totalFiles ?? shownFiles);
-  const truncated = input.truncated === true || totalMatches > shownMatches || totalFiles > shownFiles;
+  const truncated =
+    input.truncated === true || totalMatches > shownMatches || totalFiles > shownFiles;
   const copyLines: string[] = [];
   for (const group of input.groups) {
     for (const match of group.matches) {
@@ -676,7 +693,9 @@ function parseStructuredSearchObject(
   const truncated = value.truncated === true || value.isTruncated === true || value.capped === true;
   const totalMatches = asFiniteInt(value.totalMatches ?? value.total_matches ?? value.total);
   const totalFiles = asFiniteInt(value.totalFiles ?? value.total_files ?? value.fileCount);
-  const totalPaths = asFiniteInt(value.totalPaths ?? value.total_paths ?? value.totalFiles ?? value.total);
+  const totalPaths = asFiniteInt(
+    value.totalPaths ?? value.total_paths ?? value.totalFiles ?? value.total,
+  );
 
   // Grouped matches: `{ groups: [{ path, matches: [...] }] }` or `{ files: [{ path, matches: [...] }] }`
   const groupedField = Array.isArray(value.groups)
@@ -699,7 +718,9 @@ function parseStructuredSearchObject(
         if (typeof rawMatch === "string") {
           matches.push({ text: rawMatch });
         } else if (isRecord(rawMatch)) {
-          const lineNumber = asFiniteInt(rawMatch.lineNumber ?? rawMatch.line ?? rawMatch.line_number);
+          const lineNumber = asFiniteInt(
+            rawMatch.lineNumber ?? rawMatch.line ?? rawMatch.line_number,
+          );
           const column = asFiniteInt(rawMatch.column ?? rawMatch.col);
           const text =
             typeof rawMatch.text === "string"
@@ -1161,12 +1182,10 @@ function extractSourcesFromUnknown(value: unknown): {
       answerMarkdown = value.trim();
     } else if (value.trim().length > 0 && value.includes("\n")) {
       // Preserve prose answer if the output isn't purely bare URLs
-      const nonUrlLines = value
-        .split(/\r?\n/u)
-        .filter((line) => {
-          const t = line.trim();
-          return t.length > 0 && !/^https?:\/\/\S+$/u.test(t);
-        });
+      const nonUrlLines = value.split(/\r?\n/u).filter((line) => {
+        const t = line.trim();
+        return t.length > 0 && !/^https?:\/\/\S+$/u.test(t);
+      });
       if (nonUrlLines.length > 0 && nonUrlLines.join("\n").length > 24) {
         answerMarkdown = value.trim();
       }
@@ -1271,9 +1290,10 @@ function finalizeWebFetch(input: {
 
 function extractHttpStatusFromText(text: string | undefined): number | undefined {
   if (!text) return undefined;
-  const match = /\bHTTP(?:\/\d(?:\.\d)?)?\s+([1-5]\d{2})\b|\bstatus(?:\s*code)?\s*[:=]\s*([1-5]\d{2})\b/iu.exec(
-    text,
-  );
+  const match =
+    /\bHTTP(?:\/\d(?:\.\d)?)?\s+([1-5]\d{2})\b|\bstatus(?:\s*code)?\s*[:=]\s*([1-5]\d{2})\b/iu.exec(
+      text,
+    );
   const raw = match?.[1] ?? match?.[2];
   return raw ? Number.parseInt(raw, 10) : undefined;
 }
@@ -1297,7 +1317,8 @@ export function normalizeWebTurnItem(
       const httpStatus =
         asFiniteInt(rec?.httpStatus ?? rec?.statusCode ?? rec?.status_code ?? rec?.status) ??
         extractHttpStatusFromText(snippet);
-      const truncated = rec?.truncated === true || (snippet ? TRUNCATION_FOOTER_RE.test(snippet) : false);
+      const truncated =
+        rec?.truncated === true || (snippet ? TRUNCATION_FOOTER_RE.test(snippet) : false);
       const excerpt =
         asNonEmptyString(rec?.excerpt) ??
         asNonEmptyString(rec?.content) ??

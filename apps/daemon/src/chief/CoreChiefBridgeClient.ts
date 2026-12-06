@@ -37,7 +37,13 @@ export interface CoreChiefEnsureResponse {
 export interface CoreChiefDispatchTurnRequest {
   readonly text: string;
   readonly attachments?: ReadonlyArray<InboundMediaAttachment> | undefined;
-  readonly source: "qq_private" | "qq_group_owner" | "email" | "overnight_factory" | "desktop" | "generic";
+  readonly source:
+    | "qq_private"
+    | "qq_group_owner"
+    | "email"
+    | "overnight_factory"
+    | "desktop"
+    | "generic";
   readonly correlationId: string;
   readonly senderLabel?: string | undefined;
   readonly waitTimeoutMs?: number | undefined;
@@ -331,12 +337,7 @@ export class CoreChiefBridgeClient {
   async interruptChief(
     request: CoreChiefInterruptRequest = {},
   ): Promise<CoreChiefInterruptResponse> {
-    const res = await this.requestJson(
-      "POST",
-      "/api/internal/chief/interrupt",
-      request,
-      10_000,
-    );
+    const res = await this.requestJson("POST", "/api/internal/chief/interrupt", request, 10_000);
     if (!res.ok) {
       return {
         ok: false,

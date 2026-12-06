@@ -61,11 +61,15 @@ function decodeHtmlEntities(input: string): string {
     .replaceAll("&apos;", "'")
     .replace(/&#(\d+);/g, (_m, dec: string) => {
       const code = Number.parseInt(dec, 10);
-      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : "";
     })
     .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex: string) => {
       const code = Number.parseInt(hex, 16);
-      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : "";
     });
 }
 
@@ -82,7 +86,10 @@ function escapeHtmlBasic(value: string): string {
  * Strips known HTML quote containers (Gmail `.gmail_quote`, Outlook `#divRplyFwdMsg`,
  * Apple/standard `<blockquote>`, QQ Mail `<includetail>` / `原始邮件` blocks) before converting to text.
  */
-function stripHtmlQuotedContainers(rawHtml: string): { readonly html: string; readonly stripped: boolean } {
+function stripHtmlQuotedContainers(rawHtml: string): {
+  readonly html: string;
+  readonly stripped: boolean;
+} {
   let html = rawHtml;
   let stripped = false;
 
@@ -124,7 +131,10 @@ function stripHtmlQuotedContainers(rawHtml: string): { readonly html: string; re
   while (prev !== html && guard < 8) {
     prev = html;
     guard += 1;
-    const next = html.replace(/<blockquote\b[^>]*>(?:(?!<blockquote\b)[\s\S])*?<\/blockquote>/gi, "");
+    const next = html.replace(
+      /<blockquote\b[^>]*>(?:(?!<blockquote\b)[\s\S])*?<\/blockquote>/gi,
+      "",
+    );
     mark(next);
   }
 
@@ -145,7 +155,8 @@ function htmlFragmentToCleanText(html: string): string {
     .trim();
 }
 
-const INLINE_QUOTE_DIVIDER_RE = /[-_—–]{2,}\s*(?:原始邮件|Original Message|Forwarded message)\s*[-_—–]{2,}/i;
+const INLINE_QUOTE_DIVIDER_RE =
+  /[-_—–]{2,}\s*(?:原始邮件|Original Message|Forwarded message)\s*[-_—–]{2,}/i;
 const LINE_QUOTE_START_PATTERNS: ReadonlyArray<RegExp> = [
   /^\s*[-_—–]{2,}\s*(?:原始邮件|Original Message|Forwarded message|原邮件)\s*[-_—–]{2,}\s*$/i,
   /^\s*On\s+.+?\bwrote\s*:\s*$/i,
@@ -157,7 +168,10 @@ const LINE_QUOTE_START_PATTERNS: ReadonlyArray<RegExp> = [
 const HEADER_QUOTE_FIRST_LINE_RE = /^\s*(?:发件人|寄件人|From)\s*[:：]\s*\S+/i;
 const HEADER_QUOTE_SECOND_LINE_RE = /^\s*(?:发送时间|日期|时间|Sent|Date)\s*[:：]\s*\S+/i;
 
-function stripPlainTextQuotes(rawText: string): { readonly text: string; readonly stripped: boolean } {
+function stripPlainTextQuotes(rawText: string): {
+  readonly text: string;
+  readonly stripped: boolean;
+} {
   const normalized = rawText.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   const lines = normalized.split("\n");
   let cutIndex = lines.length;
@@ -311,9 +325,7 @@ export interface DetectedRasterImageType {
  * Necessary because QQ Mail inline download endpoints return `application/octet-stream`
  * with extensionless filenames such as `inline_image_-998390677`.
  */
-export function detectRasterImageFromMagicBytes(
-  bytes: Uint8Array,
-): DetectedRasterImageType | null {
+export function detectRasterImageFromMagicBytes(bytes: Uint8Array): DetectedRasterImageType | null {
   if (bytes.byteLength < 12) return null;
   // PNG: 89 50 4E 47 0D 0A 1A 0A
   if (
@@ -438,7 +450,9 @@ export function extractFreshHtmlInlineImages(
     const alt = extractHtmlAttribute(tag, "alt");
 
     // 1. Inline data URI (`data:image/png;base64,...`)
-    const dataMatch = /^data:(image\/(?:png|jpeg|jpg|gif|webp));base64,([A-Za-z0-9+/=\s]+)$/i.exec(src);
+    const dataMatch = /^data:(image\/(?:png|jpeg|jpg|gif|webp));base64,([A-Za-z0-9+/=\s]+)$/i.exec(
+      src,
+    );
     if (dataMatch) {
       const rawMime = dataMatch[1]!.toLowerCase();
       const mimeType = rawMime === "image/jpg" ? "image/jpeg" : rawMime;
@@ -497,7 +511,9 @@ function cleanQqExclusiveTokensForEmail(raw: string): string {
 
   // Unwrap <<<HTML_CARD>>>...<<<END_HTML_CARD>>> into clean text lines
   text = text.replace(/<<<HTML_CARD>>>([\s\S]*?)<<<END_HTML_CARD>>>/gi, (_m, inner: string) => {
-    const plain = htmlFragmentToCleanText(inner.replace(/<(?:script|style)[\s\S]*?<\/(?:script|style)>/gi, ""));
+    const plain = htmlFragmentToCleanText(
+      inner.replace(/<(?:script|style)[\s\S]*?<\/(?:script|style)>/gi, ""),
+    );
     return plain ? `\n\n---\n\n${plain}\n\n---\n\n` : "";
   });
 
@@ -525,11 +541,20 @@ function renderInlineMarkdownToEmailHtml(rawLine: string): string {
     '<a href="$2" style="color:#1E4D3B;text-decoration:underline;text-underline-offset:2px;">$1</a>',
   );
   // Bold `**text**`
-  out = out.replace(/\*\*([^*\n]+)\*\*/g, '<strong style="color:#18181B;font-weight:600;">$1</strong>');
+  out = out.replace(
+    /\*\*([^*\n]+)\*\*/g,
+    '<strong style="color:#18181B;font-weight:600;">$1</strong>',
+  );
   // Italic `*text*`
-  out = out.replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g, '<em style="color:#3F3F46;font-style:italic;">$1</em>');
+  out = out.replace(
+    /(?<!\*)\*([^*\n]+)\*(?!\*)/g,
+    '<em style="color:#3F3F46;font-style:italic;">$1</em>',
+  );
   // Strikethrough `~~text~~`
-  out = out.replace(/~~([^~\n]+)~~/g, '<span style="text-decoration:line-through;color:#71717A;">$1</span>');
+  out = out.replace(
+    /~~([^~\n]+)~~/g,
+    '<span style="text-decoration:line-through;color:#71717A;">$1</span>',
+  );
 
   out = out.replace(/__PMX_CODE_(\d+)__/g, (_m, idxStr: string) => codeSpans[Number(idxStr)] ?? "");
   return out;
@@ -755,7 +780,7 @@ export function renderOutboundEmailBody(
     "<!doctype html>",
     '<html lang="zh-CN">',
     '<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1.0" /></head>',
-    '<body style="margin:0;padding:0;background-color:#F5F4F0;color:#18181B;font-family:\'PingFang SC\',\'Microsoft YaHei UI\',\'Hiragino Sans GB\',-apple-system,BlinkMacSystemFont,\'Segoe UI\',sans-serif;-webkit-font-smoothing:antialiased;">',
+    "<body style=\"margin:0;padding:0;background-color:#F5F4F0;color:#18181B;font-family:'PingFang SC','Microsoft YaHei UI','Hiragino Sans GB',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;-webkit-font-smoothing:antialiased;\">",
     '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#F5F4F0;padding:28px 16px;">',
     '<tr><td align="center">',
     '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:640px;background-color:#FFFFFF;border:1px solid #E7E5DF;border-radius:12px;overflow:hidden;">',

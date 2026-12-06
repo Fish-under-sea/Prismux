@@ -1,7 +1,12 @@
 import { useRef, type CSSProperties } from "react";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { T, useGT } from "gt-react";
-import { FolderPlusIcon, MessageSquareDashedIcon, PlusIcon, SendHorizontalIcon } from "lucide-react";
+import {
+  FolderPlusIcon,
+  MessageSquareDashedIcon,
+  PlusIcon,
+  SendHorizontalIcon,
+} from "lucide-react";
 
 import { openCommandPalette } from "../commandPaletteBus";
 import { isElectron } from "../env";
@@ -32,7 +37,9 @@ export function NoProjectsHero() {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { environments } = useEnvironments();
   const primaryEnvironment =
-    environments.find((env) => env.environmentId === primaryEnvironmentId) ?? environments[0] ?? null;
+    environments.find((env) => env.environmentId === primaryEnvironmentId) ??
+    environments[0] ??
+    null;
   const serverConfig = primaryEnvironment?.serverConfig ?? null;
   const userName = resolveCurrentUserDisplayName({
     osUsername: serverConfig?.osUsername,
@@ -137,11 +144,7 @@ export function NoProjectsHero() {
             >
               <AgyWelcomeSuggestions suggestions={suggestions} />
 
-              <div
-                data-pmx-glass-zone="composer"
-                data-pmx-composer-layout="agy"
-                className="w-full"
-              >
+              <div data-pmx-glass-zone="composer" data-pmx-composer-layout="agy" className="w-full">
                 <div data-pmx-composer-top-tray="1" className="justify-between">
                   <div className="flex items-center gap-1.5">
                     <Button

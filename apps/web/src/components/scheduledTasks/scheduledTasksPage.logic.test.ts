@@ -135,14 +135,14 @@ describe("ScheduledTasksPage standalone panel logic & 3-panel workPanels glass /
     expect(formatScheduledTaskExpression({ type: "webhook", signature: null }, true)).toBe(
       "POST · Webhook 回调",
     );
-    expect(formatScheduledTaskExpression({ type: "once", runAt: "2026-12-01T09:00:00Z" }, true)).toBe(
-      "单次计划",
-    );
+    expect(
+      formatScheduledTaskExpression({ type: "once", runAt: "2026-12-01T09:00:00Z" }, true),
+    ).toBe("单次计划");
 
     expect(formatScheduledTaskWorkspaceStrategy({ type: "root" }, true)).toBe("项目主目录");
-    expect(
-      formatScheduledTaskWorkspaceStrategy({ type: "worktree", baseRef: "main" }, true),
-    ).toBe("独立 Worktree (main)");
+    expect(formatScheduledTaskWorkspaceStrategy({ type: "worktree", baseRef: "main" }, true)).toBe(
+      "独立 Worktree (main)",
+    );
     expect(
       formatScheduledTaskWorkspaceStrategy(
         { type: "existing_worktree", worktreePath: "/tmp/wt" },
@@ -165,13 +165,17 @@ describe("ScheduledTasksPage standalone panel logic & 3-panel workPanels glass /
       filterScheduledTasks(SAMPLE_TASKS, { query: "", statusFilter: "all" }).map((t) => t.title),
     ).toHaveLength(4);
     expect(
-      filterScheduledTasks(SAMPLE_TASKS, { query: "", statusFilter: "enabled" }).map((t) => t.title),
+      filterScheduledTasks(SAMPLE_TASKS, { query: "", statusFilter: "enabled" }).map(
+        (t) => t.title,
+      ),
     ).toEqual(["Daily Sentry triage", "GitHub release webhook"]);
     expect(
       filterScheduledTasks(SAMPLE_TASKS, { query: "", statusFilter: "paused" }).map((t) => t.title),
     ).toEqual(["Nightly dependency audit"]);
     expect(
-      filterScheduledTasks(SAMPLE_TASKS, { query: "", statusFilter: "webhook" }).map((t) => t.title),
+      filterScheduledTasks(SAMPLE_TASKS, { query: "", statusFilter: "webhook" }).map(
+        (t) => t.title,
+      ),
     ).toEqual(["GitHub release webhook", "Policy blocked webhook"]);
     expect(
       filterScheduledTasks(SAMPLE_TASKS, { query: "sentry", statusFilter: "all" }).map(
@@ -238,7 +242,9 @@ describe("ScheduledTasksPage standalone panel logic & 3-panel workPanels glass /
 
     // 2. TasksPage & ScheduledTasksPage active chips use crisp theme-accent bg-primary + font-semibold + text-primary-foreground
     expect(tasksSrc).toContain("border-primary bg-primary font-semibold text-primary-foreground");
-    expect(scheduledSrc).toContain("border-primary bg-primary font-semibold text-primary-foreground");
+    expect(scheduledSrc).toContain(
+      "border-primary bg-primary font-semibold text-primary-foreground",
+    );
 
     // 2b. Shared ToggleGroup & Toggle segmented controls enforce crisp 3-state (Light/Dark/Glass) active highlighting
     const toggleSrc = NodeFS.readFileSync(
@@ -249,7 +255,9 @@ describe("ScheduledTasksPage standalone panel logic & 3-panel workPanels glass /
       NodePath.join(srcRoot, "components/ui/toggle-group.tsx"),
       "utf8",
     );
-    expect(toggleGroupSrc).toContain("border-border/75 bg-muted/80 p-0.5 dark:border-white/12 dark:bg-black/30");
+    expect(toggleGroupSrc).toContain(
+      "border-border/75 bg-muted/80 p-0.5 dark:border-white/12 dark:bg-black/30",
+    );
     expect(toggleSrc).toContain("data-pressed:border-primary/50");
     expect(toggleSrc).toContain("data-pressed:bg-primary/14");
     expect(toggleSrc).toContain("data-pressed:font-semibold");

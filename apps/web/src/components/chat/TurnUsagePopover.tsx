@@ -149,7 +149,11 @@ function compareAccumulatorsChronologically(
   left: MutableTurnUsageAccumulator,
   right: MutableTurnUsageAccumulator,
 ): number {
-  if (left.runOrdinal !== null && right.runOrdinal !== null && left.runOrdinal !== right.runOrdinal) {
+  if (
+    left.runOrdinal !== null &&
+    right.runOrdinal !== null &&
+    left.runOrdinal !== right.runOrdinal
+  ) {
     return left.runOrdinal - right.runOrdinal;
   }
   if (
@@ -534,7 +538,9 @@ function TurnUsageDiagnosisRow({
         data-turn-usage-cache-tone={tone}
         className={cn(
           "min-w-0 text-right leading-4",
-          tone === "warning" ? "font-medium text-amber-600 dark:text-amber-400" : "text-muted-foreground",
+          tone === "warning"
+            ? "font-medium text-amber-600 dark:text-amber-400"
+            : "text-muted-foreground",
         )}
       >
         {value}

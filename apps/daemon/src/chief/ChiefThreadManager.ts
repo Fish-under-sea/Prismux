@@ -96,9 +96,7 @@ function assertValidProvider(provider: unknown): ChiefProviderKind {
   return normalized;
 }
 
-function assertValidQqGroupFallbackProvider(
-  provider: unknown,
-): ChiefProviderKind | undefined {
+function assertValidQqGroupFallbackProvider(provider: unknown): ChiefProviderKind | undefined {
   if (provider === undefined || provider === null) {
     return undefined;
   }
@@ -245,7 +243,8 @@ function normalizeDelegationPolicy(raw: unknown): ChiefDelegationPolicy {
     typeof raw.fastAckTimeoutMs === "number" && Number.isFinite(raw.fastAckTimeoutMs)
       ? Math.max(3_000, Math.min(30_000, Math.floor(raw.fastAckTimeoutMs)))
       : DEFAULT_CHIEF_DELEGATION_POLICY.fastAckTimeoutMs;
-  const defaultSubagentProvider = normalizeChiefProviderKind(raw.defaultSubagentProvider) ?? undefined;
+  const defaultSubagentProvider =
+    normalizeChiefProviderKind(raw.defaultSubagentProvider) ?? undefined;
   const defaultSubagentModel =
     typeof raw.defaultSubagentModel === "string" && raw.defaultSubagentModel.trim().length > 0
       ? raw.defaultSubagentModel.trim()
@@ -265,7 +264,8 @@ function normalizeChannelPolicy(raw: unknown): ChiefChannelPolicy {
   }
   return {
     shareMainThreadAcrossDesktopAndQq: raw.shareMainThreadAcrossDesktopAndQq !== false,
-    emailIntakeMode: raw.emailIntakeMode === "factory_tag_only" ? "factory_tag_only" : "unified_chief",
+    emailIntakeMode:
+      raw.emailIntakeMode === "factory_tag_only" ? "factory_tag_only" : "unified_chief",
     qqGroupReadOnlyStatusEnabled: raw.qqGroupReadOnlyStatusEnabled === true,
   };
 }
@@ -286,7 +286,9 @@ function cloneSlotState(state: ChiefThreadSlotState): ChiefThreadSlotState {
     ...(state.qqGroupFallbackModel !== undefined
       ? { qqGroupFallbackModel: state.qqGroupFallbackModel }
       : {}),
-    ...(state.serverEnvironmentId !== undefined ? { serverEnvironmentId: state.serverEnvironmentId } : {}),
+    ...(state.serverEnvironmentId !== undefined
+      ? { serverEnvironmentId: state.serverEnvironmentId }
+      : {}),
     ...(state.serverProjectId !== undefined ? { serverProjectId: state.serverProjectId } : {}),
     ...(state.serverThreadId !== undefined ? { serverThreadId: state.serverThreadId } : {}),
     delegationPolicy: normalizeDelegationPolicy(state.delegationPolicy),
@@ -811,7 +813,9 @@ export class ChiefThreadManager {
       ...(this.slot.serverProjectId !== undefined
         ? { serverProjectId: this.slot.serverProjectId }
         : {}),
-      ...(this.slot.serverThreadId !== undefined ? { serverThreadId: this.slot.serverThreadId } : {}),
+      ...(this.slot.serverThreadId !== undefined
+        ? { serverThreadId: this.slot.serverThreadId }
+        : {}),
       delegationPolicy: normalizeDelegationPolicy(this.slot.delegationPolicy),
       channelPolicy: normalizeChannelPolicy(this.slot.channelPolicy),
       injectedMcpServers: normalizeMcpServers(this.slot.injectedMcpServers),

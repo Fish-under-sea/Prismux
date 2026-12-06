@@ -157,9 +157,10 @@ export function SettingsSegmentedTabs({
     }
   }
 
-  const pendingScrollRef = useRef<{ readonly targetId: string; readonly highlight: boolean } | null>(
-    null,
-  );
+  const pendingScrollRef = useRef<{
+    readonly targetId: string;
+    readonly highlight: boolean;
+  } | null>(null);
   const lastSyncedSearchTargetRef = useRef<string | null>(searchTargetId);
   const tabListRef = useRef<HTMLDivElement | null>(null);
   const tabButtonRefs = useRef<Map<string, HTMLElement>>(new Map());
@@ -171,8 +172,11 @@ export function SettingsSegmentedTabs({
     return tabs[0]?.id ?? "";
   })();
 
-  const { geometry: capsuleGeometry, moving: capsuleMoving, direction: slideDirection } =
-    useContinuityIndicator(resolvedTabId, tabListRef, tabButtonRefs);
+  const {
+    geometry: capsuleGeometry,
+    moving: capsuleMoving,
+    direction: slideDirection,
+  } = useContinuityIndicator(resolvedTabId, tabListRef, tabButtonRefs);
 
   const selectTab = useCallback(
     (nextTabId: string) => {
@@ -292,10 +296,7 @@ export function SettingsSegmentedTabs({
         : "pmx-continuity-panel-enter-fade";
 
   return (
-    <div
-      data-slot="settings-segmented-tabs"
-      className={cn("flex flex-col gap-6", className)}
-    >
+    <div data-slot="settings-segmented-tabs" className={cn("flex flex-col gap-6", className)}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div
           ref={tabListRef}

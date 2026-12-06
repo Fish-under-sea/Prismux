@@ -17,12 +17,7 @@ import * as ThreadUndo from "@prismux/client-runtime/state/thread-undo";
 
 export const THREAD_UNDO_NOTICE_TTL_MS = 5_000;
 
-export type ThreadUndoNoticeAction =
-  | "Settled"
-  | "Snoozed"
-  | "Unpinned"
-  | "Archived"
-  | "Discarded";
+export type ThreadUndoNoticeAction = "Settled" | "Snoozed" | "Unpinned" | "Archived" | "Discarded";
 
 type UndoOptions = {
   action: ThreadUndoNoticeAction;

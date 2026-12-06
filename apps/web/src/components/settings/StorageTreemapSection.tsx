@@ -241,9 +241,7 @@ export function StorageTreemapSection({
       toastManager.add({
         type: result.errors.length > 0 ? "warning" : "success",
         title:
-          mode === "compact"
-            ? gt("Database compaction complete")
-            : gt("Storage cleanup complete"),
+          mode === "compact" ? gt("Database compaction complete") : gt("Storage cleanup complete"),
         description: gt("Freed {bytes} across {count} items.", {
           bytes: formatBytes(result.freedBytes),
           count: result.removedCount,
@@ -743,9 +741,7 @@ export function StorageTreemapSection({
                         }
                       >
                         <DatabaseIcon className="size-3.5" />
-                        {cleaningMode === "compact"
-                          ? gt("Compacting…")
-                          : gt("Compact database")}
+                        {cleaningMode === "compact" ? gt("Compacting…") : gt("Compact database")}
                       </Button>
                     </span>
                   }

@@ -15,11 +15,7 @@ import * as DesktopIpc from "../DesktopIpc.ts";
 const makeDaemonManagedUpdateState = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   return {
-    ...createInitialDesktopUpdateState(
-      environment.appVersion,
-      environment.runtimeInfo,
-      "latest",
-    ),
+    ...createInitialDesktopUpdateState(environment.appVersion, environment.runtimeInfo, "latest"),
     message: "Application updates are managed by Prismux Daemon.",
   };
 });

@@ -3,8 +3,7 @@ import type * as NodeHttp from "node:http";
 type IncomingMessage = NodeHttp.IncomingMessage;
 
 const ALLOWED_DESKTOP_ORIGIN_RE = /^prismux(?:-dev)?:\/\/[a-z0-9][a-z0-9._-]*$/i;
-const ALLOWED_LOOPBACK_ORIGIN_RE =
-  /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):(\d{1,5})$/i;
+const ALLOWED_LOOPBACK_ORIGIN_RE = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):(\d{1,5})$/i;
 
 /**
  * Strict CORS and WebSocket `Origin` allowlist for Prismux Daemon:
@@ -36,9 +35,7 @@ export function isAllowedCorsOrigin(origin: string): boolean {
  * `Origin` values (never `"*"` or `"null"`). Omits CORS headers when `Origin` is
  * absent or untrusted.
  */
-export function buildValidatedCorsHeaders(
-  req: IncomingMessage
-): Record<string, string> {
+export function buildValidatedCorsHeaders(req: IncomingMessage): Record<string, string> {
   const rawOrigin = req.headers.origin;
   if (typeof rawOrigin !== "string") {
     return {};
@@ -49,6 +46,6 @@ export function buildValidatedCorsHeaders(
   }
   return {
     "access-control-allow-origin": trimmed,
-    vary: "Origin"
+    vary: "Origin",
   };
 }

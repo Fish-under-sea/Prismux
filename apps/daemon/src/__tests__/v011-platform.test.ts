@@ -106,9 +106,7 @@ function findTestHostSevenZip(): string | null {
 
 const TEST_HOST_SEVEN_ZIP = findTestHostSevenZip();
 const SKIP_WITHOUT_SEVEN_ZIP =
-  TEST_HOST_SEVEN_ZIP === null
-    ? "No real 7-Zip binary available on this test host"
-    : false;
+  TEST_HOST_SEVEN_ZIP === null ? "No real 7-Zip binary available on this test host" : false;
 
 async function startMockServer(
   handler: http.RequestListener,
@@ -169,269 +167,277 @@ async function createRealSplit7zFixture(
 // 1. Gitee split-7z-exe detection, Range resume, 7z extract, SHA-256 & 1-byte tamper
 // ---------------------------------------------------------------------------
 
-test("AppUpdater recognizes Gitee split-7z-exe, resumes mid-part, extracts via 7z, verifies SHA-256, and streams SSE events", { skip: SKIP_WITHOUT_SEVEN_ZIP }, async () => {
-  const sevenZip = TEST_HOST_SEVEN_ZIP!;
+test(
+  "AppUpdater recognizes Gitee split-7z-exe, resumes mid-part, extracts via 7z, verifies SHA-256, and streams SSE events",
+  { skip: SKIP_WITHOUT_SEVEN_ZIP },
+  async () => {
+    const sevenZip = TEST_HOST_SEVEN_ZIP!;
 
-  const exeName = "Prismux-Setup-0.2.0-win-x64.exe";
-  // Incompressible random bytes ensure predictable multi-volume splitting.
-  const exePayload = randomBytes(68 * 1024);
-  const expectedSha = sha256Hex(exePayload);
-  const fixture = await createRealSplit7zFixture(sevenZip, exeName, exePayload, "24k");
-  const sumsText =
-    [
-      `${expectedSha}  ${exeName}`,
-      ...fixture.parts.map((part) => `${sha256Hex(part.bytes)}  ${part.name}`),
-    ].join("\n") + "\n";
+    const exeName = "Prismux-Setup-0.2.0-win-x64.exe";
+    // Incompressible random bytes ensure predictable multi-volume splitting.
+    const exePayload = randomBytes(68 * 1024);
+    const expectedSha = sha256Hex(exePayload);
+    const fixture = await createRealSplit7zFixture(sevenZip, exeName, exePayload, "24k");
+    const sumsText =
+      [
+        `${expectedSha}  ${exeName}`,
+        ...fixture.parts.map((part) => `${sha256Hex(part.bytes)}  ${part.name}`),
+      ].join("\n") + "\n";
 
-  let part2RequestCount = 0;
-  let mockRef!: { server: http.Server; baseUrl: string };
-  mockRef = await startMockServer((req, res) => {
-    const urlPath = req.url ?? "/";
-    if (urlPath.startsWith("/gitee/repos/")) {
-      res.statusCode = 200;
-      res.setHeader("content-type", "application/json");
-      res.end(
-        JSON.stringify([
-          {
-            tag_name: "v0.2.0",
-            name: "Prismux v0.2.0",
-            prerelease: false,
-            draft: false,
-            assets: [
-              ...fixture.parts.map((part) => ({
-                name: part.name,
-                browser_download_url: `${mockRef.baseUrl}/dl/${encodeURIComponent(part.name)}`,
-                size: part.bytes.length,
-              })),
-              {
-                name: "SHA256SUMS.txt",
-                browser_download_url: `${mockRef.baseUrl}/dl/SHA256SUMS.txt`,
-              },
-            ],
-          },
-        ]),
+    let part2RequestCount = 0;
+    let mockRef!: { server: http.Server; baseUrl: string };
+    mockRef = await startMockServer((req, res) => {
+      const urlPath = req.url ?? "/";
+      if (urlPath.startsWith("/gitee/repos/")) {
+        res.statusCode = 200;
+        res.setHeader("content-type", "application/json");
+        res.end(
+          JSON.stringify([
+            {
+              tag_name: "v0.2.0",
+              name: "Prismux v0.2.0",
+              prerelease: false,
+              draft: false,
+              assets: [
+                ...fixture.parts.map((part) => ({
+                  name: part.name,
+                  browser_download_url: `${mockRef.baseUrl}/dl/${encodeURIComponent(part.name)}`,
+                  size: part.bytes.length,
+                })),
+                {
+                  name: "SHA256SUMS.txt",
+                  browser_download_url: `${mockRef.baseUrl}/dl/SHA256SUMS.txt`,
+                },
+              ],
+            },
+          ]),
+        );
+        return;
+      }
+
+      if (urlPath === "/dl/SHA256SUMS.txt") {
+        res.statusCode = 200;
+        res.end(sumsText);
+        return;
+      }
+
+      const matchedPart = fixture.parts.find(
+        (part) => urlPath === `/dl/${encodeURIComponent(part.name)}`,
       );
-      return;
-    }
+      if (matchedPart) {
+        const rangeHeader = req.headers.range;
+        // Inject a clean mid-stream interruption on the first request for volume 2 to test resume.
+        if (matchedPart.name.endsWith(".002") && !rangeHeader && part2RequestCount === 0) {
+          part2RequestCount += 1;
+          res.writeHead(200, {
+            "content-type": "application/octet-stream",
+            "content-length": String(matchedPart.bytes.length),
+          });
+          const firstHalf = matchedPart.bytes.subarray(0, Math.floor(matchedPart.bytes.length / 2));
+          res.write(firstHalf);
+          setTimeout(() => {
+            res.destroy();
+          }, 15);
+          return;
+        }
 
-    if (urlPath === "/dl/SHA256SUMS.txt") {
-      res.statusCode = 200;
-      res.end(sumsText);
-      return;
-    }
+        if (typeof rangeHeader === "string" && rangeHeader.startsWith("bytes=")) {
+          const start = Number.parseInt(rangeHeader.slice("bytes=".length).split("-")[0]!, 10);
+          const slice = matchedPart.bytes.subarray(start);
+          res.writeHead(206, {
+            "content-type": "application/octet-stream",
+            "content-range": `bytes ${start}-${matchedPart.bytes.length - 1}/${matchedPart.bytes.length}`,
+            "content-length": String(slice.length),
+          });
+          res.end(slice);
+          return;
+        }
 
-    const matchedPart = fixture.parts.find(
-      (part) => urlPath === `/dl/${encodeURIComponent(part.name)}`,
-    );
-    if (matchedPart) {
-      const rangeHeader = req.headers.range;
-      // Inject a clean mid-stream interruption on the first request for volume 2 to test resume.
-      if (matchedPart.name.endsWith(".002") && !rangeHeader && part2RequestCount === 0) {
-        part2RequestCount += 1;
         res.writeHead(200, {
           "content-type": "application/octet-stream",
           "content-length": String(matchedPart.bytes.length),
         });
-        const firstHalf = matchedPart.bytes.subarray(0, Math.floor(matchedPart.bytes.length / 2));
-        res.write(firstHalf);
-        setTimeout(() => {
-          res.destroy();
-        }, 15);
+        res.end(matchedPart.bytes);
         return;
       }
 
-      if (typeof rangeHeader === "string" && rangeHeader.startsWith("bytes=")) {
-        const start = Number.parseInt(rangeHeader.slice("bytes=".length).split("-")[0]!, 10);
-        const slice = matchedPart.bytes.subarray(start);
-        res.writeHead(206, {
-          "content-type": "application/octet-stream",
-          "content-range": `bytes ${start}-${matchedPart.bytes.length - 1}/${matchedPart.bytes.length}`,
-          "content-length": String(slice.length),
-        });
-        res.end(slice);
-        return;
-      }
+      res.statusCode = 404;
+      res.end();
+    });
 
-      res.writeHead(200, {
-        "content-type": "application/octet-stream",
-        "content-length": String(matchedPart.bytes.length),
+    try {
+      const dataDir = makeTempDir("prismux-split7z-ok-");
+      const updater = new AppUpdater({
+        currentVersion: "0.1.0",
+        dataDir,
+        sevenZipPath: sevenZip,
+        giteeApiBase: `${mockRef.baseUrl}/gitee`,
+        githubApiBase: `${mockRef.baseUrl}/github-offline`,
+        initialPolicy: { routePreference: "domestic", includePrerelease: true },
+        retryDelaysMs: [10, 20],
+        allowInsecureLoopbackForTesting: true,
       });
-      res.end(matchedPart.bytes);
-      return;
+
+      const events: string[] = [];
+      const unsubscribe = updater.subscribeEvents((evt) => {
+        events.push(evt.type);
+      });
+
+      const check = await updater.checkForUpdates({ sourceOverride: "gitee" });
+      assert.equal(check.hasUpdate, true);
+      assert.equal(check.latestVersion, "0.2.0");
+      assert.ok(check.recommendedAsset !== null);
+      assert.equal(check.recommendedAsset.kind, "split-7z-exe");
+      assert.equal(check.recommendedAsset.expectedExeName, exeName);
+      assert.equal(check.recommendedAsset.expectedSha256, expectedSha);
+      assert.ok(check.recommendedAsset.sha256Url?.includes("SHA256SUMS.txt"));
+      assert.equal(check.recommendedAsset.parts?.length, fixture.parts.length);
+
+      const progressStages = new Set<string>();
+      const dlResult = await updater.downloadUpdate({
+        checkResult: check,
+        onProgress: (p) => {
+          progressStages.add(p.stage);
+        },
+      });
+
+      unsubscribe();
+
+      assert.equal(dlResult.verified, true);
+      assert.equal(dlResult.sha256, expectedSha);
+      assert.equal(dlResult.assetName, exeName);
+      assert.equal(dlResult.packageKind, "split-7z-exe");
+      assert.ok(dlResult.resumedFromBytes > 0, "Expected Range resume on part 2");
+      assert.deepEqual(readFileSync(dlResult.filePath), exePayload);
+
+      assert.ok(progressStages.has("downloading"));
+      assert.ok(progressStages.has("extracting"));
+      assert.ok(progressStages.has("verifying"));
+      assert.ok(events.includes("extracting"));
+      assert.ok(events.includes("verifying"));
+      assert.ok(events.includes("ready"));
+
+      const status = updater.getStatus();
+      assert.equal(status.installState, "ready");
+      assert.equal(status.downloadedFilePath, dlResult.filePath);
+      assert.equal(status.downloadedSha256, expectedSha);
+      assert.equal(status.portableMode, false);
+
+      // Ensure isolated work directory fragments were cleaned up cleanly.
+      const updatesEntries = readdirSync(updater.getDownloadsDir());
+      assert.deepEqual(updatesEntries, [exeName]);
+    } finally {
+      await closeMockServer(mockRef.server);
     }
+  },
+);
 
-    res.statusCode = 404;
-    res.end();
-  });
+test(
+  "AppUpdater rejects 1-byte tampered split-7z extracted exe and wipes all temporary fragments immediately",
+  { skip: SKIP_WITHOUT_SEVEN_ZIP },
+  async () => {
+    const sevenZip = TEST_HOST_SEVEN_ZIP!;
 
-  try {
-    const dataDir = makeTempDir("prismux-split7z-ok-");
-    const updater = new AppUpdater({
-      currentVersion: "0.1.0",
-      dataDir,
-      sevenZipPath: sevenZip,
-      giteeApiBase: `${mockRef.baseUrl}/gitee`,
-      githubApiBase: `${mockRef.baseUrl}/github-offline`,
-      initialPolicy: { routePreference: "domestic", includePrerelease: true },
-      retryDelaysMs: [10, 20],
-      allowInsecureLoopbackForTesting: true,
-    });
+    const exeName = "Prismux-Setup-0.2.1-win-x64.exe";
+    const legitPayload = randomBytes(60 * 1024);
+    const legitSha = sha256Hex(legitPayload);
 
-    const events: string[] = [];
-    const unsubscribe = updater.subscribeEvents((evt) => {
-      events.push(evt.type);
-    });
+    // Flip 1 single byte in the payload packed into the split 7z archive!
+    const tamperedPayload = Buffer.from(legitPayload);
+    tamperedPayload[1024] = tamperedPayload[1024]! ^ 0x01;
+    assert.notEqual(sha256Hex(tamperedPayload), legitSha);
 
-    const check = await updater.checkForUpdates({ sourceOverride: "gitee" });
-    assert.equal(check.hasUpdate, true);
-    assert.equal(check.latestVersion, "0.2.0");
-    assert.ok(check.recommendedAsset !== null);
-    assert.equal(check.recommendedAsset.kind, "split-7z-exe");
-    assert.equal(check.recommendedAsset.expectedExeName, exeName);
-    assert.equal(check.recommendedAsset.expectedSha256, expectedSha);
-    assert.ok(check.recommendedAsset.sha256Url?.includes("SHA256SUMS.txt"));
-    assert.equal(check.recommendedAsset.parts?.length, fixture.parts.length);
+    const fixture = await createRealSplit7zFixture(sevenZip, exeName, tamperedPayload, "24k");
+    // Provide matching volume SHA-256s so pre-extract volume checks pass,
+    // proving post-extract .exe SHA-256 verification catches the tampered inner exe.
+    const sumsText =
+      [
+        `${legitSha}  ${exeName}`,
+        ...fixture.parts.map((part) => `${sha256Hex(part.bytes)}  ${part.name}`),
+      ].join("\n") + "\n";
 
-    const progressStages = new Set<string>();
-    const dlResult = await updater.downloadUpdate({
-      checkResult: check,
-      onProgress: (p) => {
-        progressStages.add(p.stage);
-      },
-    });
+    let mockRef!: { server: http.Server; baseUrl: string };
+    mockRef = await startMockServer((req, res) => {
+      const urlPath = req.url ?? "/";
+      if (urlPath.startsWith("/gitee/repos/")) {
+        res.statusCode = 200;
+        res.setHeader("content-type", "application/json");
+        res.end(
+          JSON.stringify([
+            {
+              tag_name: "v0.2.1",
+              prerelease: false,
+              draft: false,
+              assets: [
+                ...fixture.parts.map((part) => ({
+                  name: part.name,
+                  browser_download_url: `${mockRef.baseUrl}/dl/${encodeURIComponent(part.name)}`,
+                  size: part.bytes.length,
+                })),
+                {
+                  name: "SHA256SUMS.txt",
+                  browser_download_url: `${mockRef.baseUrl}/dl/SHA256SUMS.txt`,
+                },
+              ],
+            },
+          ]),
+        );
+        return;
+      }
 
-    unsubscribe();
+      if (urlPath === "/dl/SHA256SUMS.txt") {
+        res.statusCode = 200;
+        res.end(sumsText);
+        return;
+      }
 
-    assert.equal(dlResult.verified, true);
-    assert.equal(dlResult.sha256, expectedSha);
-    assert.equal(dlResult.assetName, exeName);
-    assert.equal(dlResult.packageKind, "split-7z-exe");
-    assert.ok(dlResult.resumedFromBytes > 0, "Expected Range resume on part 2");
-    assert.deepEqual(readFileSync(dlResult.filePath), exePayload);
-
-    assert.ok(progressStages.has("downloading"));
-    assert.ok(progressStages.has("extracting"));
-    assert.ok(progressStages.has("verifying"));
-    assert.ok(events.includes("extracting"));
-    assert.ok(events.includes("verifying"));
-    assert.ok(events.includes("ready"));
-
-    const status = updater.getStatus();
-    assert.equal(status.installState, "ready");
-    assert.equal(status.downloadedFilePath, dlResult.filePath);
-    assert.equal(status.downloadedSha256, expectedSha);
-    assert.equal(status.portableMode, false);
-
-    // Ensure isolated work directory fragments were cleaned up cleanly.
-    const updatesEntries = readdirSync(updater.getDownloadsDir());
-    assert.deepEqual(updatesEntries, [exeName]);
-  } finally {
-    await closeMockServer(mockRef.server);
-  }
-});
-
-test("AppUpdater rejects 1-byte tampered split-7z extracted exe and wipes all temporary fragments immediately", { skip: SKIP_WITHOUT_SEVEN_ZIP }, async () => {
-  const sevenZip = TEST_HOST_SEVEN_ZIP!;
-
-  const exeName = "Prismux-Setup-0.2.1-win-x64.exe";
-  const legitPayload = randomBytes(60 * 1024);
-  const legitSha = sha256Hex(legitPayload);
-
-  // Flip 1 single byte in the payload packed into the split 7z archive!
-  const tamperedPayload = Buffer.from(legitPayload);
-  tamperedPayload[1024] = tamperedPayload[1024]! ^ 0x01;
-  assert.notEqual(sha256Hex(tamperedPayload), legitSha);
-
-  const fixture = await createRealSplit7zFixture(sevenZip, exeName, tamperedPayload, "24k");
-  // Provide matching volume SHA-256s so pre-extract volume checks pass,
-  // proving post-extract .exe SHA-256 verification catches the tampered inner exe.
-  const sumsText =
-    [
-      `${legitSha}  ${exeName}`,
-      ...fixture.parts.map((part) => `${sha256Hex(part.bytes)}  ${part.name}`),
-    ].join("\n") + "\n";
-
-  let mockRef!: { server: http.Server; baseUrl: string };
-  mockRef = await startMockServer((req, res) => {
-    const urlPath = req.url ?? "/";
-    if (urlPath.startsWith("/gitee/repos/")) {
-      res.statusCode = 200;
-      res.setHeader("content-type", "application/json");
-      res.end(
-        JSON.stringify([
-          {
-            tag_name: "v0.2.1",
-            prerelease: false,
-            draft: false,
-            assets: [
-              ...fixture.parts.map((part) => ({
-                name: part.name,
-                browser_download_url: `${mockRef.baseUrl}/dl/${encodeURIComponent(part.name)}`,
-                size: part.bytes.length,
-              })),
-              {
-                name: "SHA256SUMS.txt",
-                browser_download_url: `${mockRef.baseUrl}/dl/SHA256SUMS.txt`,
-              },
-            ],
-          },
-        ]),
+      const matchedPart = fixture.parts.find(
+        (part) => urlPath === `/dl/${encodeURIComponent(part.name)}`,
       );
-      return;
-    }
+      if (matchedPart) {
+        res.writeHead(200, {
+          "content-type": "application/octet-stream",
+          "content-length": String(matchedPart.bytes.length),
+        });
+        res.end(matchedPart.bytes);
+        return;
+      }
 
-    if (urlPath === "/dl/SHA256SUMS.txt") {
-      res.statusCode = 200;
-      res.end(sumsText);
-      return;
-    }
-
-    const matchedPart = fixture.parts.find(
-      (part) => urlPath === `/dl/${encodeURIComponent(part.name)}`,
-    );
-    if (matchedPart) {
-      res.writeHead(200, {
-        "content-type": "application/octet-stream",
-        "content-length": String(matchedPart.bytes.length),
-      });
-      res.end(matchedPart.bytes);
-      return;
-    }
-
-    res.statusCode = 404;
-    res.end();
-  });
-
-  try {
-    const dataDir = makeTempDir("prismux-split7z-tamper-");
-    const updater = new AppUpdater({
-      currentVersion: "0.1.0",
-      dataDir,
-      sevenZipPath: sevenZip,
-      giteeApiBase: `${mockRef.baseUrl}/gitee`,
-      githubApiBase: `${mockRef.baseUrl}/github-offline`,
-      initialPolicy: { routePreference: "domestic", includePrerelease: true },
-      allowInsecureLoopbackForTesting: true,
+      res.statusCode = 404;
+      res.end();
     });
 
-    const check = await updater.checkForUpdates({ sourceOverride: "gitee" });
-    await assert.rejects(
-      () => updater.downloadUpdate({ checkResult: check }),
-      (err: unknown) => err instanceof UpdateIntegrityError,
-    );
+    try {
+      const dataDir = makeTempDir("prismux-split7z-tamper-");
+      const updater = new AppUpdater({
+        currentVersion: "0.1.0",
+        dataDir,
+        sevenZipPath: sevenZip,
+        giteeApiBase: `${mockRef.baseUrl}/gitee`,
+        githubApiBase: `${mockRef.baseUrl}/github-offline`,
+        initialPolicy: { routePreference: "domestic", includePrerelease: true },
+        allowInsecureLoopbackForTesting: true,
+      });
 
-    const status = updater.getStatus();
-    assert.equal(status.installState, "error");
-    assert.equal(status.downloadedFilePath, null);
+      const check = await updater.checkForUpdates({ sourceOverride: "gitee" });
+      await assert.rejects(
+        () => updater.downloadUpdate({ checkResult: check }),
+        (err: unknown) => err instanceof UpdateIntegrityError,
+      );
 
-    // Zero leftover fragments or extracted tampered binaries!
-    const updatesDir = updater.getDownloadsDir();
-    const leftovers = existsSync(updatesDir) ? readdirSync(updatesDir) : [];
-    assert.deepEqual(leftovers, []);
-  } finally {
-    await closeMockServer(mockRef.server);
-  }
-});
+      const status = updater.getStatus();
+      assert.equal(status.installState, "error");
+      assert.equal(status.downloadedFilePath, null);
+
+      // Zero leftover fragments or extracted tampered binaries!
+      const updatesDir = updater.getDownloadsDir();
+      const leftovers = existsSync(updatesDir) ? readdirSync(updatesDir) : [];
+      assert.deepEqual(leftovers, []);
+    } finally {
+      await closeMockServer(mockRef.server);
+    }
+  },
+);
 
 test("AppUpdater schedules silent background auto-check (15s initial + 4h interval) and stops when disabled", async () => {
   let checkHits = 0;
@@ -1216,204 +1222,211 @@ test("ResourceMonitorService aligns with Orca: computes Windows CPU% deltas, tra
   }
 });
 
-test("AppUpdater prefers Prismux-<ver>-SHA256SUMS.txt over prismux-plugins-*-SHA256SUMS.txt for both single-exe and Gitee split-7z-exe without per-asset .sha256", { skip: SKIP_WITHOUT_SEVEN_ZIP }, async () => {
-  const sevenZip = TEST_HOST_SEVEN_ZIP!;
+test(
+  "AppUpdater prefers Prismux-<ver>-SHA256SUMS.txt over prismux-plugins-*-SHA256SUMS.txt for both single-exe and Gitee split-7z-exe without per-asset .sha256",
+  { skip: SKIP_WITHOUT_SEVEN_ZIP },
+  async () => {
+    const sevenZip = TEST_HOST_SEVEN_ZIP!;
 
-  // Direct selector priority & negative-match verification
-  assert.equal(
-    selectSoftwareChecksumAsset(
+    // Direct selector priority & negative-match verification
+    assert.equal(
+      selectSoftwareChecksumAsset(
+        [
+          { name: "prismux-plugins-0.1.1-alpha.1-SHA256SUMS.txt" },
+          { name: "prismux-plugin-0.1.1-alpha.1-SHA256SUMS.txt" },
+          { name: "Prismux-0.1.1-alpha.1-SHA256SUMS.txt" },
+          { name: "SHA256SUMS.txt" },
+        ],
+        "0.1.1-alpha.1",
+      )?.name,
+      "Prismux-0.1.1-alpha.1-SHA256SUMS.txt",
+    );
+    assert.equal(
+      selectSoftwareChecksumAsset(
+        [
+          { name: "prismux-plugins-0.1.1-alpha.1-SHA256SUMS.txt" },
+          { name: "Prismux-SHA256SUMS.txt" },
+        ],
+        "0.1.1-alpha.1",
+      )?.name,
+      "Prismux-SHA256SUMS.txt",
+    );
+    assert.equal(
+      selectSoftwareChecksumAsset(
+        [{ name: "prismux-plugins-0.1.1-alpha.1-SHA256SUMS.txt" }],
+        "0.1.1-alpha.1",
+      ),
+      undefined,
+    );
+
+    // Plugin archive filename helper avoids duplicate prefix and preserves legacy fallback
+    assert.deepEqual(getOfficialPluginArchiveCandidateFilenames("qq", "0.1.1-alpha.1"), [
+      "prismux-plugin-qq-0.1.1-alpha.1.wb-plugin",
+      "qq-0.1.1-alpha.1.wb-plugin",
+    ]);
+    assert.deepEqual(
+      getOfficialPluginArchiveCandidateFilenames("prismux-plugin-qq", "0.1.1-alpha.1"),
+      ["prismux-plugin-qq-0.1.1-alpha.1.wb-plugin"],
+    );
+
+    const ver = "0.1.1-alpha.1";
+    const exeName = `Prismux-Setup-${ver}-win-x64.exe`;
+    const exePayload = randomBytes(68 * 1024);
+    const exeSha = sha256Hex(exePayload);
+    const fixture = await createRealSplit7zFixture(sevenZip, exeName, exePayload, "24k");
+
+    const softwareSumsText =
       [
-        { name: "prismux-plugins-0.1.1-alpha.1-SHA256SUMS.txt" },
-        { name: "prismux-plugin-0.1.1-alpha.1-SHA256SUMS.txt" },
-        { name: "Prismux-0.1.1-alpha.1-SHA256SUMS.txt" },
-        { name: "SHA256SUMS.txt" },
-      ],
-      "0.1.1-alpha.1",
-    )?.name,
-    "Prismux-0.1.1-alpha.1-SHA256SUMS.txt",
-  );
-  assert.equal(
-    selectSoftwareChecksumAsset(
-      [
-        { name: "prismux-plugins-0.1.1-alpha.1-SHA256SUMS.txt" },
-        { name: "Prismux-SHA256SUMS.txt" },
-      ],
-      "0.1.1-alpha.1",
-    )?.name,
-    "Prismux-SHA256SUMS.txt",
-  );
-  assert.equal(
-    selectSoftwareChecksumAsset(
-      [{ name: "prismux-plugins-0.1.1-alpha.1-SHA256SUMS.txt" }],
-      "0.1.1-alpha.1",
-    ),
-    undefined,
-  );
+        `${exeSha}  ${exeName}`,
+        ...fixture.parts.map((p) => `${sha256Hex(p.bytes)}  ${p.name}`),
+      ].join("\n") + "\n";
+    // Deliberately bogus plugin sums placed FIRST in release assets list!
+    const pluginSumsText = `${"0".repeat(64)}  prismux-plugin-qq-${ver}.wb-plugin\n${"f".repeat(64)}  ${exeName}\n`;
 
-  // Plugin archive filename helper avoids duplicate prefix and preserves legacy fallback
-  assert.deepEqual(getOfficialPluginArchiveCandidateFilenames("qq", "0.1.1-alpha.1"), [
-    "prismux-plugin-qq-0.1.1-alpha.1.wb-plugin",
-    "qq-0.1.1-alpha.1.wb-plugin",
-  ]);
-  assert.deepEqual(
-    getOfficialPluginArchiveCandidateFilenames("prismux-plugin-qq", "0.1.1-alpha.1"),
-    ["prismux-plugin-qq-0.1.1-alpha.1.wb-plugin"],
-  );
+    let mockRef!: { server: http.Server; baseUrl: string };
+    mockRef = await startMockServer((req, res) => {
+      const urlPath = req.url ?? "/";
+      if (urlPath.startsWith("/github/repos/")) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify([
+            {
+              tag_name: `v${ver}`,
+              name: `Prismux v${ver}（公测版）`,
+              // GitHub --latest non-prerelease flag, while SemVer `-alpha.1` still marks prerelease channel
+              prerelease: false,
+              draft: false,
+              assets: [
+                {
+                  name: `prismux-plugins-${ver}-SHA256SUMS.txt`,
+                  browser_download_url: `${mockRef.baseUrl}/dl/plugin-sums.txt`,
+                },
+                {
+                  name: `Prismux-${ver}-SHA256SUMS.txt`,
+                  browser_download_url: `${mockRef.baseUrl}/dl/software-sums.txt`,
+                },
+                {
+                  name: exeName,
+                  browser_download_url: `${mockRef.baseUrl}/dl/${encodeURIComponent(exeName)}`,
+                  size: exePayload.length,
+                },
+              ],
+            },
+          ]),
+        );
+        return;
+      }
 
-  const ver = "0.1.1-alpha.1";
-  const exeName = `Prismux-Setup-${ver}-win-x64.exe`;
-  const exePayload = randomBytes(68 * 1024);
-  const exeSha = sha256Hex(exePayload);
-  const fixture = await createRealSplit7zFixture(sevenZip, exeName, exePayload, "24k");
+      if (urlPath.startsWith("/gitee/repos/")) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify([
+            {
+              tag_name: `v${ver}`,
+              name: `Prismux v${ver}（公测版）`,
+              prerelease: false,
+              draft: false,
+              assets: [
+                {
+                  name: `prismux-plugins-${ver}-SHA256SUMS.txt`,
+                  browser_download_url: `${mockRef.baseUrl}/dl/plugin-sums.txt`,
+                },
+                {
+                  name: `Prismux-${ver}-SHA256SUMS.txt`,
+                  browser_download_url: `${mockRef.baseUrl}/dl/software-sums.txt`,
+                },
+                ...fixture.parts.map((part) => ({
+                  name: part.name,
+                  browser_download_url: `${mockRef.baseUrl}/dl/${encodeURIComponent(part.name)}`,
+                  size: part.bytes.length,
+                })),
+              ],
+            },
+          ]),
+        );
+        return;
+      }
 
-  const softwareSumsText =
-    [`${exeSha}  ${exeName}`, ...fixture.parts.map((p) => `${sha256Hex(p.bytes)}  ${p.name}`)].join(
-      "\n",
-    ) + "\n";
-  // Deliberately bogus plugin sums placed FIRST in release assets list!
-  const pluginSumsText = `${"0".repeat(64)}  prismux-plugin-qq-${ver}.wb-plugin\n${"f".repeat(64)}  ${exeName}\n`;
-
-  let mockRef!: { server: http.Server; baseUrl: string };
-  mockRef = await startMockServer((req, res) => {
-    const urlPath = req.url ?? "/";
-    if (urlPath.startsWith("/github/repos/")) {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(
-        JSON.stringify([
-          {
-            tag_name: `v${ver}`,
-            name: `Prismux v${ver}（公测版）`,
-            // GitHub --latest non-prerelease flag, while SemVer `-alpha.1` still marks prerelease channel
-            prerelease: false,
-            draft: false,
-            assets: [
-              {
-                name: `prismux-plugins-${ver}-SHA256SUMS.txt`,
-                browser_download_url: `${mockRef.baseUrl}/dl/plugin-sums.txt`,
-              },
-              {
-                name: `Prismux-${ver}-SHA256SUMS.txt`,
-                browser_download_url: `${mockRef.baseUrl}/dl/software-sums.txt`,
-              },
-              {
-                name: exeName,
-                browser_download_url: `${mockRef.baseUrl}/dl/${encodeURIComponent(exeName)}`,
-                size: exePayload.length,
-              },
-            ],
-          },
-        ]),
+      if (urlPath === "/dl/plugin-sums.txt") {
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end(pluginSumsText);
+        return;
+      }
+      if (urlPath === "/dl/software-sums.txt") {
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end(softwareSumsText);
+        return;
+      }
+      if (urlPath === `/dl/${encodeURIComponent(exeName)}`) {
+        res.writeHead(200, {
+          "content-type": "application/octet-stream",
+          "content-length": String(exePayload.length),
+        });
+        res.end(exePayload);
+        return;
+      }
+      const matchedPart = fixture.parts.find(
+        (p) => urlPath === `/dl/${encodeURIComponent(p.name)}`,
       );
-      return;
-    }
+      if (matchedPart) {
+        res.writeHead(200, {
+          "content-type": "application/octet-stream",
+          "content-length": String(matchedPart.bytes.length),
+        });
+        res.end(matchedPart.bytes);
+        return;
+      }
 
-    if (urlPath.startsWith("/gitee/repos/")) {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(
-        JSON.stringify([
-          {
-            tag_name: `v${ver}`,
-            name: `Prismux v${ver}（公测版）`,
-            prerelease: false,
-            draft: false,
-            assets: [
-              {
-                name: `prismux-plugins-${ver}-SHA256SUMS.txt`,
-                browser_download_url: `${mockRef.baseUrl}/dl/plugin-sums.txt`,
-              },
-              {
-                name: `Prismux-${ver}-SHA256SUMS.txt`,
-                browser_download_url: `${mockRef.baseUrl}/dl/software-sums.txt`,
-              },
-              ...fixture.parts.map((part) => ({
-                name: part.name,
-                browser_download_url: `${mockRef.baseUrl}/dl/${encodeURIComponent(part.name)}`,
-                size: part.bytes.length,
-              })),
-            ],
-          },
-        ]),
-      );
-      return;
-    }
-
-    if (urlPath === "/dl/plugin-sums.txt") {
-      res.writeHead(200, { "content-type": "text/plain" });
-      res.end(pluginSumsText);
-      return;
-    }
-    if (urlPath === "/dl/software-sums.txt") {
-      res.writeHead(200, { "content-type": "text/plain" });
-      res.end(softwareSumsText);
-      return;
-    }
-    if (urlPath === `/dl/${encodeURIComponent(exeName)}`) {
-      res.writeHead(200, {
-        "content-type": "application/octet-stream",
-        "content-length": String(exePayload.length),
-      });
-      res.end(exePayload);
-      return;
-    }
-    const matchedPart = fixture.parts.find((p) => urlPath === `/dl/${encodeURIComponent(p.name)}`);
-    if (matchedPart) {
-      res.writeHead(200, {
-        "content-type": "application/octet-stream",
-        "content-length": String(matchedPart.bytes.length),
-      });
-      res.end(matchedPart.bytes);
-      return;
-    }
-
-    res.statusCode = 404;
-    res.end();
-  });
-
-  try {
-    const ghUpdater = new AppUpdater({
-      currentVersion: "0.1.0-alpha.2",
-      dataDir: makeTempDir("prismux-sums-gh-"),
-      sevenZipPath: sevenZip,
-      githubApiBase: `${mockRef.baseUrl}/github`,
-      giteeApiBase: `${mockRef.baseUrl}/gitee`,
-      initialPolicy: { routePreference: "global", includePrerelease: true },
-      allowInsecureLoopbackForTesting: true,
+      res.statusCode = 404;
+      res.end();
     });
 
-    const ghCheck = await ghUpdater.checkForUpdates({ sourceOverride: "github" });
-    assert.equal(ghCheck.hasUpdate, true);
-    assert.equal(ghCheck.channel, "prerelease");
-    assert.equal(ghCheck.recommendedAsset?.kind, "setup-exe");
-    assert.equal(ghCheck.recommendedAsset?.sha256, exeSha);
-    assert.ok(ghCheck.recommendedAsset?.sha256Url?.endsWith("/dl/software-sums.txt"));
-    const ghDl = await ghUpdater.downloadUpdate({ checkResult: ghCheck });
-    assert.equal(ghDl.verified, true);
-    assert.equal(ghDl.sha256, exeSha);
+    try {
+      const ghUpdater = new AppUpdater({
+        currentVersion: "0.1.0-alpha.2",
+        dataDir: makeTempDir("prismux-sums-gh-"),
+        sevenZipPath: sevenZip,
+        githubApiBase: `${mockRef.baseUrl}/github`,
+        giteeApiBase: `${mockRef.baseUrl}/gitee`,
+        initialPolicy: { routePreference: "global", includePrerelease: true },
+        allowInsecureLoopbackForTesting: true,
+      });
 
-    const giteeUpdater = new AppUpdater({
-      currentVersion: "0.1.0-alpha.2",
-      dataDir: makeTempDir("prismux-sums-gitee-"),
-      sevenZipPath: sevenZip,
-      githubApiBase: `${mockRef.baseUrl}/github`,
-      giteeApiBase: `${mockRef.baseUrl}/gitee`,
-      initialPolicy: { routePreference: "domestic", includePrerelease: true },
-      allowInsecureLoopbackForTesting: true,
-    });
+      const ghCheck = await ghUpdater.checkForUpdates({ sourceOverride: "github" });
+      assert.equal(ghCheck.hasUpdate, true);
+      assert.equal(ghCheck.channel, "prerelease");
+      assert.equal(ghCheck.recommendedAsset?.kind, "setup-exe");
+      assert.equal(ghCheck.recommendedAsset?.sha256, exeSha);
+      assert.ok(ghCheck.recommendedAsset?.sha256Url?.endsWith("/dl/software-sums.txt"));
+      const ghDl = await ghUpdater.downloadUpdate({ checkResult: ghCheck });
+      assert.equal(ghDl.verified, true);
+      assert.equal(ghDl.sha256, exeSha);
 
-    const giteeCheck = await giteeUpdater.checkForUpdates({ sourceOverride: "gitee" });
-    assert.equal(giteeCheck.hasUpdate, true);
-    assert.equal(giteeCheck.channel, "prerelease");
-    assert.equal(giteeCheck.recommendedAsset?.kind, "split-7z-exe");
-    assert.equal(giteeCheck.recommendedAsset?.expectedSha256, exeSha);
-    assert.ok(giteeCheck.recommendedAsset?.sha256Url?.endsWith("/dl/software-sums.txt"));
-    const giteeDl = await giteeUpdater.downloadUpdate({ checkResult: giteeCheck });
-    assert.equal(giteeDl.verified, true);
-    assert.equal(giteeDl.sha256, exeSha);
-    assert.deepEqual(readFileSync(giteeDl.filePath), exePayload);
-  } finally {
-    await closeMockServer(mockRef.server);
-  }
-});
+      const giteeUpdater = new AppUpdater({
+        currentVersion: "0.1.0-alpha.2",
+        dataDir: makeTempDir("prismux-sums-gitee-"),
+        sevenZipPath: sevenZip,
+        githubApiBase: `${mockRef.baseUrl}/github`,
+        giteeApiBase: `${mockRef.baseUrl}/gitee`,
+        initialPolicy: { routePreference: "domestic", includePrerelease: true },
+        allowInsecureLoopbackForTesting: true,
+      });
+
+      const giteeCheck = await giteeUpdater.checkForUpdates({ sourceOverride: "gitee" });
+      assert.equal(giteeCheck.hasUpdate, true);
+      assert.equal(giteeCheck.channel, "prerelease");
+      assert.equal(giteeCheck.recommendedAsset?.kind, "split-7z-exe");
+      assert.equal(giteeCheck.recommendedAsset?.expectedSha256, exeSha);
+      assert.ok(giteeCheck.recommendedAsset?.sha256Url?.endsWith("/dl/software-sums.txt"));
+      const giteeDl = await giteeUpdater.downloadUpdate({ checkResult: giteeCheck });
+      assert.equal(giteeDl.verified, true);
+      assert.equal(giteeDl.sha256, exeSha);
+      assert.deepEqual(readFileSync(giteeDl.filePath), exePayload);
+    } finally {
+      await closeMockServer(mockRef.server);
+    }
+  },
+);
 
 test("Daemon CORS preflight allows Cache-Control and Last-Event-ID on /v1/updater/events for desktop origins", async () => {
   const dataDir = makeTempDir("prismux-cors-sse-");

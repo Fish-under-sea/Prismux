@@ -1,4 +1,7 @@
-import { isListedThreadLineage, type OrchestrationV2ThreadProjection } from "@prismux/core-contracts";
+import {
+  isListedThreadLineage,
+  type OrchestrationV2ThreadProjection,
+} from "@prismux/core-contracts";
 import { COMPACTION_SUGGESTION_MIN_TOKENS } from "@prismux/core-shared/claudeCompaction";
 import { derivePendingBackgroundWork } from "@prismux/core-shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";

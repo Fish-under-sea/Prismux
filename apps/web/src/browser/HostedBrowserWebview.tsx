@@ -174,17 +174,17 @@ export function resolvePhoneBezelChassisLayout(
 
   const frameWidth = screenWidth + leftChromeWidth + borderWidth * 2;
   const frameHeight = screenHeight + topChromeHeight + bottomChromeHeight + borderWidth * 2;
-  const frameX = Math.max(
-    PHONE_BEZEL_STAGE_MARGIN_X,
-    Math.round((containerW - frameWidth) / 2),
-  );
+  const frameX = Math.max(PHONE_BEZEL_STAGE_MARGIN_X, Math.round((containerW - frameWidth) / 2));
   const frameY =
     toolbarHeight +
     PHONE_BEZEL_STAGE_MARGIN_TOP +
     Math.max(0, Math.floor((availFrameH - frameHeight) / 2));
 
   const baseRadius = isClassic ? 26 : isTablet ? 20 : 32;
-  const borderRadius = Math.max(12, Math.round(baseRadius * Math.min(1, Math.max(0.65, viewportScale))));
+  const borderRadius = Math.max(
+    12,
+    Math.round(baseRadius * Math.min(1, Math.max(0.65, viewportScale))),
+  );
   const innerRadius = Math.max(4, borderRadius - borderWidth);
 
   return {
@@ -727,11 +727,11 @@ export function HostedBrowserWebview(props: {
       : null;
   const showPhoneBezel = Boolean(
     active &&
-      bezelEnabled &&
-      activePreset &&
-      activePreset.bezelStyle !== "none" &&
-      effectiveViewport._tag !== "fill" &&
-      !fittedSourceViewport,
+    bezelEnabled &&
+    activePreset &&
+    activePreset.bezelStyle !== "none" &&
+    effectiveViewport._tag !== "fill" &&
+    !fittedSourceViewport,
   );
   const bezelLayout =
     showPhoneBezel && activePreset && effectiveViewport._tag !== "fill"
@@ -918,7 +918,10 @@ export function HostedBrowserWebview(props: {
       data-preview-rendering={renderingActive ? "active" : "suspended"}
       data-preview-viewport={runtimeTabId}
     >
-      <div className="relative overflow-hidden" style={{ width: layout.canvasWidth, height: layout.canvasHeight }}>
+      <div
+        className="relative overflow-hidden"
+        style={{ width: layout.canvasWidth, height: layout.canvasHeight }}
+      >
         {deviceToolbarVisible && effectiveViewport._tag !== "fill" ? (
           <BrowserDeviceToolbar
             setting={effectiveViewport}

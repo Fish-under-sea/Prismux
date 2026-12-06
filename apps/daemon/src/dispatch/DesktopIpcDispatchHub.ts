@@ -1,12 +1,5 @@
 import { randomUUID } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync
-} from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import process from "node:process";
 import {
@@ -29,11 +22,11 @@ import {
   type DispatchTaskStatus,
   type DispatchThreadRequest,
   type DispatchThreadResponse,
-  type PrismuxDispatchEnvelope
+  type PrismuxDispatchEnvelope,
 } from "@prismux/protocol";
 import {
   AntigravityGuardDeniedError,
-  AntigravityPolicyGuard
+  AntigravityPolicyGuard,
 } from "../security/AntigravityPolicyGuard.js";
 import type { ChiefSessionManager } from "../chief/ChiefSessionManager.js";
 import { ArtifactResultBackdoor } from "./ArtifactResultBackdoor.js";
@@ -68,7 +61,7 @@ export interface DispatchCompletionCallbackPayload {
 }
 
 export type DispatchCompletionListener = (
-  payload: DispatchCompletionCallbackPayload
+  payload: DispatchCompletionCallbackPayload,
 ) => Promise<void> | void;
 
 export interface DesktopIpcDispatchHubOptions {
@@ -77,9 +70,7 @@ export interface DesktopIpcDispatchHubOptions {
   policyGuard?: AntigravityPolicyGuard;
   artifactBackdoor?: ArtifactResultBackdoor;
   chiefSessionManager?: ChiefSessionManager;
-  headlessExecutor?: (
-    envelope: PrismuxDispatchEnvelope
-  ) => Promise<void> | void;
+  headlessExecutor?: (envelope: PrismuxDispatchEnvelope) => Promise<void> | void;
   onTaskCompleted?: DispatchCompletionListener;
   now?: () => number;
 }
@@ -95,10 +86,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 function writeJsonAtomic(filePath: string, payload: unknown): void {
   const dir = dirname(filePath);
   mkdirSync(dir, { recursive: true });
-  const tmpPath = join(
-    dir,
-    `.tmp-${basename(filePath)}-${process.pid}-${randomUUID()}`
-  );
+  const tmpPath = join(dir, `.tmp-${basename(filePath)}-${process.pid}-${randomUUID()}`);
   try {
     writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
     renameSync(tmpPath, filePath);
@@ -128,19 +116,11 @@ function parseReplyChannel(raw: unknown): DispatchReplyChannel | undefined {
   }
   return {
     kind: kindRaw,
-    ...(typeof raw["targetId"] === "string"
-      ? { targetId: raw["targetId"] }
-      : {}),
-    ...(typeof raw["recipient"] === "string"
-      ? { recipient: raw["recipient"] }
-      : {}),
-    ...(typeof raw["inReplyTo"] === "string"
-      ? { inReplyTo: raw["inReplyTo"] }
-      : {}),
-    ...(typeof raw["threadId"] === "string"
-      ? { threadId: raw["threadId"] }
-      : {}),
-    ...(typeof raw["label"] === "string" ? { label: raw["label"] } : {})
+    ...(typeof raw["targetId"] === "string" ? { targetId: raw["targetId"] } : {}),
+    ...(typeof raw["recipient"] === "string" ? { recipient: raw["recipient"] } : {}),
+    ...(typeof raw["inReplyTo"] === "string" ? { inReplyTo: raw["inReplyTo"] } : {}),
+    ...(typeof raw["threadId"] === "string" ? { threadId: raw["threadId"] } : {}),
+    ...(typeof raw["label"] === "string" ? { label: raw["label"] } : {}),
   };
 }
 
@@ -159,9 +139,7 @@ export class DesktopIpcDispatchHub {
   private readonly policyGuard: AntigravityPolicyGuard;
   private readonly artifactBackdoor: ArtifactResultBackdoor;
   private readonly chiefSessionManager: ChiefSessionManager | undefined;
-  private readonly headlessExecutor?: (
-    envelope: PrismuxDispatchEnvelope
-  ) => Promise<void> | void;
+  private readonly headlessExecutor?: (envelope: PrismuxDispatchEnvelope) => Promise<void> | void;
   private readonly now: () => number;
 
   private readonly tasks = new Map<string, PrismuxDispatchEnvelope>();
@@ -180,7 +158,7 @@ export class DesktopIpcDispatchHub {
       options.artifactBackdoor ??
       new ArtifactResultBackdoor({
         policyGuard: this.policyGuard,
-        now: options.now
+        now: options.now,
       });
     this.chiefSessionManager = options.chiefSessionManager;
     this.headlessExecutor = options.headlessExecutor;
@@ -232,7 +210,7 @@ export class DesktopIpcDispatchHub {
           deliverable = {
             ...deliverable,
             status: "dispatched",
-            updatedAt: new Date(this.now()).toISOString()
+            updatedAt: new Date(this.now()).toISOString(),
           };
           this.tasks.set(taskId, deliverable);
           mutated = true;
@@ -255,33 +233,26 @@ export class DesktopIpcDispatchHub {
   }
 
   async dispatchThread(
-    rawRequest: DispatchThreadRequest | Record<string, unknown>
+    rawRequest: DispatchThreadRequest | Record<string, unknown>,
   ): Promise<DispatchThreadExecutionResult> {
     const request = this.validateDispatchRequest(rawRequest);
     const routed = this.router.route(request);
 
-    const decision: AntigravityGuardDecision =
-      await this.policyGuard.evaluateDispatchAsync({
-        callerKind: request.callerKind,
-        targetProvider: routed.provider,
-        targetModelId: routed.modelId,
-        explicitAntigravityRequested: routed.explicitAntigravityRequested,
-        ...(request.callerScope !== undefined
-          ? { callerScope: request.callerScope }
-          : {}),
-        ...(request.ownerVerified !== undefined
-          ? { ownerVerified: request.ownerVerified }
-          : {}),
-        ...(request.probeSnapshot !== undefined
-          ? { probeSnapshot: request.probeSnapshot }
-          : {})
-      });
+    const decision: AntigravityGuardDecision = await this.policyGuard.evaluateDispatchAsync({
+      callerKind: request.callerKind,
+      targetProvider: routed.provider,
+      targetModelId: routed.modelId,
+      explicitAntigravityRequested: routed.explicitAntigravityRequested,
+      ...(request.callerScope !== undefined ? { callerScope: request.callerScope } : {}),
+      ...(request.ownerVerified !== undefined ? { ownerVerified: request.ownerVerified } : {}),
+      ...(request.probeSnapshot !== undefined ? { probeSnapshot: request.probeSnapshot } : {}),
+    });
 
     if (!decision.allowed) {
       throw new AntigravityGuardDeniedError(
         decision.code ?? SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE,
         decision.reason,
-        decision
+        decision,
       );
     }
 
@@ -304,12 +275,8 @@ export class DesktopIpcDispatchHub {
       status: initialStatus,
       mode: decision.mode,
       workspacePath: request.workspacePath,
-      ...(request.worktreePath !== undefined
-        ? { worktreePath: request.worktreePath }
-        : {}),
-      ...(request.branchName !== undefined
-        ? { branchName: request.branchName }
-        : {}),
+      ...(request.worktreePath !== undefined ? { worktreePath: request.worktreePath } : {}),
+      ...(request.branchName !== undefined ? { branchName: request.branchName } : {}),
       prompt: request.prompt,
       provider: routed.provider,
       modelId: routed.modelId,
@@ -319,16 +286,12 @@ export class DesktopIpcDispatchHub {
       createdAt: nowIso,
       updatedAt: nowIso,
       requiresHumanConfirmation: decision.requiresHumanConfirmation,
-      ...(decision.requiresHumanConfirmation
-        ? { confirmationReason: decision.reason }
-        : {}),
+      ...(decision.requiresHumanConfirmation ? { confirmationReason: decision.reason } : {}),
       ...(request.memoryContextSummary !== undefined
         ? { memoryContextSummary: request.memoryContextSummary }
         : {}),
-      ...(request.replyChannel !== undefined
-        ? { replyChannel: request.replyChannel }
-        : {}),
-      ...(request.threadId !== undefined ? { threadId: request.threadId } : {})
+      ...(request.replyChannel !== undefined ? { replyChannel: request.replyChannel } : {}),
+      ...(request.threadId !== undefined ? { threadId: request.threadId } : {}),
     };
 
     this.storeTask(envelope);
@@ -349,7 +312,7 @@ export class DesktopIpcDispatchHub {
       const runningEnvelope: PrismuxDispatchEnvelope = {
         ...envelope,
         status: "running",
-        updatedAt: new Date(this.now()).toISOString()
+        updatedAt: new Date(this.now()).toISOString(),
       };
       this.storeTask(runningEnvelope);
       try {
@@ -358,7 +321,7 @@ export class DesktopIpcDispatchHub {
         const failedEnvelope: PrismuxDispatchEnvelope = {
           ...(this.tasks.get(taskId) ?? runningEnvelope),
           status: "failed",
-          updatedAt: new Date(this.now()).toISOString()
+          updatedAt: new Date(this.now()).toISOString(),
         };
         this.storeTask(failedEnvelope);
       }
@@ -371,7 +334,7 @@ export class DesktopIpcDispatchHub {
       decision,
       envelope: latestEnvelope,
       deliveredToListeners,
-      queuedForRenderer
+      queuedForRenderer,
     };
   }
 
@@ -384,7 +347,7 @@ export class DesktopIpcDispatchHub {
     input: Omit<
       PrismuxDispatchEnvelope,
       "status" | "mode" | "requiresHumanConfirmation" | "createdAt"
-    > & { createdAt?: string }
+    > & { createdAt?: string },
   ): PrismuxDispatchEnvelope {
     const nowIso = input.createdAt ?? new Date(this.now()).toISOString();
     const envelope: PrismuxDispatchEnvelope = {
@@ -393,7 +356,7 @@ export class DesktopIpcDispatchHub {
       mode: "draft_only",
       requiresHumanConfirmation: true,
       createdAt: nowIso,
-      updatedAt: nowIso
+      updatedAt: nowIso,
     };
     this.storeTask(envelope);
     const delivered = this.emitEvent("dispatch_thread", envelope);
@@ -403,24 +366,21 @@ export class DesktopIpcDispatchHub {
     return envelope;
   }
 
-  async confirmTask(
-    taskId: string,
-    confirmedBy: unknown
-  ): Promise<DispatchConfirmResponse> {
+  async confirmTask(taskId: string, confirmedBy: unknown): Promise<DispatchConfirmResponse> {
     const actor = this.policyGuard.assertHumanDesktopConfirmation(confirmedBy);
     const existing = this.tasks.get(taskId);
     if (existing === undefined) {
       throw new DispatchHubError(
         404,
         "DISPATCH_TASK_NOT_FOUND",
-        `Dispatch task "${taskId}" was not found.`
+        `Dispatch task "${taskId}" was not found.`,
       );
     }
     if (existing.status !== "awaiting_human_confirmation") {
       throw new DispatchHubError(
         409,
         "DISPATCH_INVALID_STATE",
-        `Dispatch task "${taskId}" is in status "${existing.status}" and cannot be confirmed.`
+        `Dispatch task "${taskId}" is in status "${existing.status}" and cannot be confirmed.`,
       );
     }
 
@@ -432,7 +392,7 @@ export class DesktopIpcDispatchHub {
       requiresHumanConfirmation: false,
       confirmedBy: actor,
       confirmedAt: nowIso,
-      updatedAt: nowIso
+      updatedAt: nowIso,
     };
 
     this.pendingQueue.delete(taskId);
@@ -442,27 +402,24 @@ export class DesktopIpcDispatchHub {
     return {
       ok: true,
       taskId,
-      envelope: updated
+      envelope: updated,
     };
   }
 
-  async cancelTask(
-    taskId: string,
-    reason?: string
-  ): Promise<DispatchCancelResponse> {
+  async cancelTask(taskId: string, reason?: string): Promise<DispatchCancelResponse> {
     const existing = this.tasks.get(taskId);
     if (existing === undefined) {
       throw new DispatchHubError(
         404,
         "DISPATCH_TASK_NOT_FOUND",
-        `Dispatch task "${taskId}" was not found.`
+        `Dispatch task "${taskId}" was not found.`,
       );
     }
     if (existing.status === "completed") {
       throw new DispatchHubError(
         409,
         "DISPATCH_INVALID_STATE",
-        `Dispatch task "${taskId}" is already completed and cannot be cancelled.`
+        `Dispatch task "${taskId}" is already completed and cannot be cancelled.`,
       );
     }
 
@@ -473,9 +430,7 @@ export class DesktopIpcDispatchHub {
       requiresHumanConfirmation: false,
       cancelledAt: nowIso,
       updatedAt: nowIso,
-      ...(reason && reason.trim().length > 0
-        ? { confirmationReason: reason.trim() }
-        : {})
+      ...(reason && reason.trim().length > 0 ? { confirmationReason: reason.trim() } : {}),
     };
 
     this.pendingQueue.delete(taskId);
@@ -485,20 +440,20 @@ export class DesktopIpcDispatchHub {
     return {
       ok: true,
       taskId,
-      envelope: updated
+      envelope: updated,
     };
   }
 
   async completeTask(
     taskId: string,
-    input: DispatchCompleteRequest = {}
+    input: DispatchCompleteRequest = {},
   ): Promise<DispatchCompleteResponse> {
     const existing = this.tasks.get(taskId);
     if (existing === undefined) {
       throw new DispatchHubError(
         404,
         "DISPATCH_TASK_NOT_FOUND",
-        `Dispatch task "${taskId}" was not found.`
+        `Dispatch task "${taskId}" was not found.`,
       );
     }
 
@@ -507,18 +462,14 @@ export class DesktopIpcDispatchHub {
       typeof input.callbackTargetProvider === "string" &&
       input.callbackTargetProvider.trim().length > 0
     ) {
-      this.artifactBackdoor.assertStopCallbackAllowed(
-        input.callbackTargetProvider,
-        { humanConfirmed: input.humanConfirmed === true }
-      );
+      this.artifactBackdoor.assertStopCallbackAllowed(input.callbackTargetProvider, {
+        humanConfirmed: input.humanConfirmed === true,
+      });
     }
 
-    const threadId =
-      input.threadId?.trim() || existing.threadId || `thread-${taskId}`;
+    const threadId = input.threadId?.trim() || existing.threadId || `thread-${taskId}`;
     const workspacePath =
-      input.workspacePath?.trim() ||
-      existing.worktreePath ||
-      existing.workspacePath;
+      input.workspacePath?.trim() || existing.worktreePath || existing.workspacePath;
 
     const artifact = this.artifactBackdoor.extractArtifact({
       taskId,
@@ -533,7 +484,7 @@ export class DesktopIpcDispatchHub {
       commitSha: input.commitSha,
       testPassed: input.testPassed,
       baseRef: input.baseRef,
-      skipGitInspection: input.skipGitInspection
+      skipGitInspection: input.skipGitInspection,
     });
 
     const channelKind =
@@ -543,10 +494,7 @@ export class DesktopIpcDispatchHub {
             existing.replyChannel?.kind === "overnight_factory"
           ? "gmail"
           : "desktop";
-    const directReplyText = this.artifactBackdoor.formatDirectReply(
-      artifact,
-      channelKind
-    );
+    const directReplyText = this.artifactBackdoor.formatDirectReply(artifact, channelKind);
 
     const nowIso = new Date(this.now()).toISOString();
     const updated: PrismuxDispatchEnvelope = {
@@ -556,7 +504,7 @@ export class DesktopIpcDispatchHub {
       threadId,
       completedAt: nowIso,
       updatedAt: nowIso,
-      artifact
+      artifact,
     };
 
     this.pendingQueue.delete(taskId);
@@ -564,14 +512,14 @@ export class DesktopIpcDispatchHub {
     this.emitEvent("dispatch_completed", {
       ...updated,
       artifact,
-      directReplyText
+      directReplyText,
     });
 
     for (const listener of Array.from(this.completionListeners)) {
       await listener({
         envelope: updated,
         artifact,
-        directReplyText
+        directReplyText,
       });
     }
 
@@ -580,7 +528,7 @@ export class DesktopIpcDispatchHub {
       taskId,
       envelope: updated,
       artifact,
-      directReplyText
+      directReplyText,
     };
   }
 
@@ -602,19 +550,16 @@ export class DesktopIpcDispatchHub {
     callerKind?: DispatchCallerKind;
   }): DispatchTaskListResponse {
     const all = Array.from(this.tasks.values()).sort((a, b) =>
-      b.createdAt.localeCompare(a.createdAt)
+      b.createdAt.localeCompare(a.createdAt),
     );
     const awaitingConfirmationCount = all.filter(
-      (item) => item.status === "awaiting_human_confirmation"
+      (item) => item.status === "awaiting_human_confirmation",
     ).length;
     const filtered = all.filter((item) => {
       if (filter?.status !== undefined && item.status !== filter.status) {
         return false;
       }
-      if (
-        filter?.callerKind !== undefined &&
-        item.callerKind !== filter.callerKind
-      ) {
+      if (filter?.callerKind !== undefined && item.callerKind !== filter.callerKind) {
         return false;
       }
       return true;
@@ -623,38 +568,35 @@ export class DesktopIpcDispatchHub {
       ok: true,
       tasks: filtered,
       total: filtered.length,
-      awaitingConfirmationCount
+      awaitingConfirmationCount,
     };
   }
 
   private validateDispatchRequest(
-    raw: DispatchThreadRequest | Record<string, unknown>
+    raw: DispatchThreadRequest | Record<string, unknown>,
   ): DispatchThreadRequest {
     if (!isPlainObject(raw)) {
       throw new DispatchHubError(
         400,
         "INVALID_DISPATCH_PAYLOAD",
-        "Dispatch payload must be a JSON object."
+        "Dispatch payload must be a JSON object.",
       );
     }
-    const prompt =
-      typeof raw["prompt"] === "string" ? raw["prompt"].trim() : "";
+    const prompt = typeof raw["prompt"] === "string" ? raw["prompt"].trim() : "";
     if (prompt.length === 0) {
       throw new DispatchHubError(
         400,
         "INVALID_DISPATCH_PAYLOAD",
-        'Field "prompt" must be a non-empty string.'
+        'Field "prompt" must be a non-empty string.',
       );
     }
     const workspacePath =
-      typeof raw["workspacePath"] === "string"
-        ? raw["workspacePath"].trim()
-        : "";
+      typeof raw["workspacePath"] === "string" ? raw["workspacePath"].trim() : "";
     if (workspacePath.length === 0) {
       throw new DispatchHubError(
         400,
         "INVALID_DISPATCH_PAYLOAD",
-        'Field "workspacePath" must be a non-empty string.'
+        'Field "workspacePath" must be a non-empty string.',
       );
     }
     const callerKindRaw = raw["callerKind"];
@@ -662,31 +604,25 @@ export class DesktopIpcDispatchHub {
       throw new DispatchHubError(
         400,
         "INVALID_DISPATCH_PAYLOAD",
-        `Invalid or missing "callerKind": "${String(callerKindRaw ?? "")}".`
+        `Invalid or missing "callerKind": "${String(callerKindRaw ?? "")}".`,
       );
     }
 
     const taskCategoryRaw = raw["taskCategory"];
-    if (
-      taskCategoryRaw !== undefined &&
-      !isDispatchTaskCategory(taskCategoryRaw)
-    ) {
+    if (taskCategoryRaw !== undefined && !isDispatchTaskCategory(taskCategoryRaw)) {
       throw new DispatchHubError(
         400,
         "INVALID_DISPATCH_PAYLOAD",
-        `Invalid "taskCategory": "${String(taskCategoryRaw)}".`
+        `Invalid "taskCategory": "${String(taskCategoryRaw)}".`,
       );
     }
 
     const reasoningRaw = raw["reasoningEffort"];
-    if (
-      reasoningRaw !== undefined &&
-      !isDispatchReasoningEffort(reasoningRaw)
-    ) {
+    if (reasoningRaw !== undefined && !isDispatchReasoningEffort(reasoningRaw)) {
       throw new DispatchHubError(
         400,
         "INVALID_DISPATCH_PAYLOAD",
-        `Invalid "reasoningEffort": "${String(reasoningRaw)}".`
+        `Invalid "reasoningEffort": "${String(reasoningRaw)}".`,
       );
     }
 
@@ -698,19 +634,14 @@ export class DesktopIpcDispatchHub {
         ...(typeof rawProbe["providerId"] === "string"
           ? { providerId: rawProbe["providerId"] }
           : {}),
-        ...(isProviderAuthMode(rawProbe["authMode"])
-          ? { authMode: rawProbe["authMode"] }
-          : {}),
+        ...(isProviderAuthMode(rawProbe["authMode"]) ? { authMode: rawProbe["authMode"] } : {}),
         ...(isProviderAuthSource(rawProbe["authSource"])
           ? { authSource: rawProbe["authSource"] }
           : {}),
-        ...(typeof rawProbe["authLabel"] === "string"
-          ? { authLabel: rawProbe["authLabel"] }
-          : {}),
-        ...(typeof rawProbe["endpoint"] === "string" ||
-        rawProbe["endpoint"] === null
+        ...(typeof rawProbe["authLabel"] === "string" ? { authLabel: rawProbe["authLabel"] } : {}),
+        ...(typeof rawProbe["endpoint"] === "string" || rawProbe["endpoint"] === null
           ? { endpoint: rawProbe["endpoint"] }
-          : {})
+          : {}),
       };
     }
 
@@ -720,20 +651,15 @@ export class DesktopIpcDispatchHub {
         : {}),
       prompt,
       workspacePath,
-      ...(typeof raw["worktreePath"] === "string" &&
-      raw["worktreePath"].trim().length > 0
+      ...(typeof raw["worktreePath"] === "string" && raw["worktreePath"].trim().length > 0
         ? { worktreePath: raw["worktreePath"].trim() }
         : {}),
-      ...(typeof raw["branchName"] === "string" &&
-      raw["branchName"].trim().length > 0
+      ...(typeof raw["branchName"] === "string" && raw["branchName"].trim().length > 0
         ? { branchName: raw["branchName"].trim() }
         : {}),
       callerKind: callerKindRaw,
-      ...(taskCategoryRaw !== undefined
-        ? { taskCategory: taskCategoryRaw }
-        : {}),
-      ...(typeof raw["provider"] === "string" &&
-      raw["provider"].trim().length > 0
+      ...(taskCategoryRaw !== undefined ? { taskCategory: taskCategoryRaw } : {}),
+      ...(typeof raw["provider"] === "string" && raw["provider"].trim().length > 0
         ? { provider: raw["provider"].trim() }
         : {}),
       ...(typeof raw["modelId"] === "string" && raw["modelId"].trim().length > 0
@@ -748,18 +674,14 @@ export class DesktopIpcDispatchHub {
         ? { memoryContextSummary: raw["memoryContextSummary"].trim() }
         : {}),
       ...(replyChannel !== undefined ? { replyChannel } : {}),
-      ...(typeof raw["threadId"] === "string" &&
-      raw["threadId"].trim().length > 0
+      ...(typeof raw["threadId"] === "string" && raw["threadId"].trim().length > 0
         ? { threadId: raw["threadId"].trim() }
         : {}),
-      ...(typeof raw["callerScope"] === "string" &&
-      raw["callerScope"].trim().length > 0
+      ...(typeof raw["callerScope"] === "string" && raw["callerScope"].trim().length > 0
         ? { callerScope: raw["callerScope"].trim() }
         : {}),
-      ...(typeof raw["ownerVerified"] === "boolean"
-        ? { ownerVerified: raw["ownerVerified"] }
-        : {}),
-      ...(probeSnapshot !== undefined ? { probeSnapshot } : {})
+      ...(typeof raw["ownerVerified"] === "boolean" ? { ownerVerified: raw["ownerVerified"] } : {}),
+      ...(probeSnapshot !== undefined ? { probeSnapshot } : {}),
     };
   }
 
@@ -780,11 +702,9 @@ export class DesktopIpcDispatchHub {
     this.tasks.set(envelope.taskId, envelope);
     if (this.tasks.size > MAX_PERSISTED_TASKS) {
       const sorted = Array.from(this.tasks.values()).sort((a, b) =>
-        b.createdAt.localeCompare(a.createdAt)
+        b.createdAt.localeCompare(a.createdAt),
       );
-      const keepIds = new Set(
-        sorted.slice(0, MAX_PERSISTED_TASKS).map((item) => item.taskId)
-      );
+      const keepIds = new Set(sorted.slice(0, MAX_PERSISTED_TASKS).map((item) => item.taskId));
       for (const existingId of Array.from(this.tasks.keys())) {
         if (!keepIds.has(existingId)) {
           this.tasks.delete(existingId);
@@ -827,14 +747,14 @@ export class DesktopIpcDispatchHub {
           {
             role: "user",
             content: envelope.prompt,
-            timestamp: Date.parse(envelope.createdAt) || this.now()
+            timestamp: Date.parse(envelope.createdAt) || this.now(),
           },
           {
             role: "assistant",
             content: resultText,
-            timestamp: Date.parse(envelope.updatedAt ?? envelope.createdAt) || this.now()
-          }
-        ]
+            timestamp: Date.parse(envelope.updatedAt ?? envelope.createdAt) || this.now(),
+          },
+        ],
       });
     } catch {
       // Non-fatal session trace sync
@@ -847,11 +767,11 @@ export class DesktopIpcDispatchHub {
     }
     try {
       const entries = Array.from(this.tasks.values()).sort((a, b) =>
-        b.createdAt.localeCompare(a.createdAt)
+        b.createdAt.localeCompare(a.createdAt),
       );
       writeJsonAtomic(this.persistPath, {
         schemaVersion: 1,
-        tasks: entries
+        tasks: entries,
       });
     } catch {
       // Persistence errors should not crash active dispatch flow.
@@ -878,10 +798,7 @@ export class DesktopIpcDispatchHub {
         ) {
           const envelope = raw as unknown as PrismuxDispatchEnvelope;
           this.tasks.set(envelope.taskId, envelope);
-          if (
-            envelope.status === "queued" ||
-            envelope.status === "awaiting_human_confirmation"
-          ) {
+          if (envelope.status === "queued" || envelope.status === "awaiting_human_confirmation") {
             this.pendingQueue.set(envelope.taskId, envelope);
           }
         }

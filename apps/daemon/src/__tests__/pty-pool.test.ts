@@ -10,13 +10,13 @@ import {
   DEFAULT_PTY_RING_BUFFER_BYTES,
   PersistentPtyPool,
   resolveDefaultShell,
-  sanitizePtyEnv
+  sanitizePtyEnv,
 } from "../pty/PersistentPtyPool.js";
 
 async function waitForCondition(
   predicate: () => boolean,
   timeoutMs = 5000,
-  description = "condition"
+  description = "condition",
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (!predicate()) {
@@ -44,7 +44,7 @@ test("spawns real Node child process, strips ELECTRON_RUN_AS_NODE, handles write
     ELECTRON_RUN_AS_NODE: "1",
     ELECTRON_NO_ATTACH_CONSOLE: "1",
     electron_run_as_node: "1",
-    UNSET_VAR: undefined
+    UNSET_VAR: undefined,
   });
   assert.deepEqual(directCleaned, { KEEP_ME: "yes" });
 
@@ -67,7 +67,7 @@ test("spawns real Node child process, strips ELECTRON_RUN_AS_NODE, handles write
     "    if (line === 'QUIT') { process.stdout.write('BYE\\n'); process.exit(0); }",
     "    process.stdout.write('ECHO:' + line + '\\n');",
     "  }",
-    "});"
+    "});",
   ].join("\n");
 
   const session = pool.spawnSession({
@@ -80,17 +80,17 @@ test("spawns real Node child process, strips ELECTRON_RUN_AS_NODE, handles write
       ELECTRON_RUN_AS_NODE: "1",
       ELECTRON_NO_ATTACH_CONSOLE: "1",
       PRISMUX_TEST_MARKER: "clean-ok",
-      DROPPED_UNDEFINED: undefined
+      DROPPED_UNDEFINED: undefined,
     },
     cols: 100,
-    rows: 40
+    rows: 40,
   });
 
   assert.equal(session.ptyId, "node-env-echo");
   assert.equal(session.alive, true);
   assert.deepEqual(pool.getSessionDimensions("node-env-echo"), {
     cols: 100,
-    rows: 40
+    rows: 40,
   });
 
   await waitForCondition(
@@ -99,13 +99,11 @@ test("spawns real Node child process, strips ELECTRON_RUN_AS_NODE, handles write
       return text.includes("ENV:") && text.includes("STDERR_READY");
     },
     5000,
-    "initial child ENV and stderr output"
+    "initial child ENV and stderr output",
   );
 
   const initialOutput = concatFrames(pool.replay("node-env-echo").frames);
-  const envLine = initialOutput
-    .split(/\r?\n/)
-    .find((line) => line.startsWith("ENV:"));
+  const envLine = initialOutput.split(/\r?\n/).find((line) => line.startsWith("ENV:"));
   assert.ok(envLine !== undefined, "expected ENV line from child");
   const envReport = JSON.parse(envLine.slice("ENV:".length)) as {
     hasRunAsNode: boolean;
@@ -119,19 +117,16 @@ test("spawns real Node child process, strips ELECTRON_RUN_AS_NODE, handles write
   assert.equal(pool.resize("node-env-echo", 140, 50), true);
   assert.deepEqual(pool.getSessionDimensions("node-env-echo"), {
     cols: 140,
-    rows: 50
+    rows: 50,
   });
   assert.equal(pool.resize("node-env-echo", 0, 20), false);
   assert.equal(pool.resize("missing-pty", 80, 24), false);
 
   assert.equal(pool.write("node-env-echo", "hello-prismux\n"), true);
   await waitForCondition(
-    () =>
-      concatFrames(pool.replay("node-env-echo").frames).includes(
-        "ECHO:hello-prismux"
-      ),
+    () => concatFrames(pool.replay("node-env-echo").frames).includes("ECHO:hello-prismux"),
     5000,
-    "child stdin echo"
+    "child stdin echo",
   );
 
   const killed = await pool.kill("node-env-echo");
@@ -145,14 +140,14 @@ test("spawns real Node child process, strips ELECTRON_RUN_AS_NODE, handles write
   pool.spawnSession({
     ptyId: "missing-cmd",
     cwd: process.cwd(),
-    command: "prismux-nonexistent-binary-test-xyz"
+    command: "prismux-nonexistent-binary-test-xyz",
   });
   await waitForCondition(
     () =>
       pool.getSession("missing-cmd")?.alive === false &&
       concatFrames(pool.replay("missing-cmd").frames).includes("[pty error]"),
     5000,
-    "ENOENT child error handling"
+    "ENOENT child error handling",
   );
 });
 
@@ -168,14 +163,14 @@ test("enforces 2MB default limit and evicts bounded UTF-8 frames without U+FFFD 
 
   pool.registerSession({
     ptyId: "utf8-ring",
-    cwd: process.cwd()
+    cwd: process.cwd(),
   });
 
   const chunks = [
     "你好世界，第一段输出。",
     "🔥🚀✨表情与中文混排测试",
     "第二段增量数据ABC123",
-    "超长多字节单帧覆盖边界：甲乙丙丁戊己庚辛壬癸🚀🎉🔥🌟💡"
+    "超长多字节单帧覆盖边界：甲乙丙丁戊己庚辛壬癸🚀🎉🔥🌟💡",
   ];
 
   let totalWrittenBytes = 0;
@@ -186,18 +181,18 @@ test("enforces 2MB default limit and evicts bounded UTF-8 frames without U+FFFD 
     const replay = pool.replay("utf8-ring");
     assert.ok(
       replay.bufferBytes <= smallLimit,
-      `bufferBytes ${replay.bufferBytes} exceeded ${smallLimit}`
+      `bufferBytes ${replay.bufferBytes} exceeded ${smallLimit}`,
     );
     assert.equal(
       replay.droppedBytes + replay.bufferBytes,
       totalWrittenBytes,
-      "droppedBytes + bufferBytes must equal total bytes written"
+      "droppedBytes + bufferBytes must equal total bytes written",
     );
     for (const retained of replay.frames) {
       assert.equal(
         retained.data.includes("\uFFFD"),
         false,
-        `unexpected replacement character in frame: ${retained.data}`
+        `unexpected replacement character in frame: ${retained.data}`,
       );
     }
   }
@@ -229,28 +224,23 @@ test("enforces 2MB default limit and evicts bounded UTF-8 frames without U+FFFD 
   const splitScript = [
     "const bytes = Buffer.from('跨块中文🚀完成\\n', 'utf8');",
     "process.stdout.write(bytes.subarray(0, 5));",
-    "setTimeout(() => { process.stdout.write(bytes.subarray(5)); }, 25);"
+    "setTimeout(() => { process.stdout.write(bytes.subarray(5)); }, 25);",
   ].join("\n");
 
   splitChildPool.spawnSession({
     ptyId: "utf8-split-stream",
     cwd: process.cwd(),
     command: process.execPath,
-    args: ["-e", splitScript]
+    args: ["-e", splitScript],
   });
 
   await waitForCondition(
-    () =>
-      concatFrames(splitChildPool.replay("utf8-split-stream").frames).includes(
-        "完成"
-      ),
+    () => concatFrames(splitChildPool.replay("utf8-split-stream").frames).includes("完成"),
     5000,
-    "split UTF-8 stdout completion"
+    "split UTF-8 stdout completion",
   );
 
-  const combinedSplit = concatFrames(
-    splitChildPool.replay("utf8-split-stream").frames
-  );
+  const combinedSplit = concatFrames(splitChildPool.replay("utf8-split-stream").frames);
   assert.equal(combinedSplit.includes("\uFFFD"), false);
   assert.equal(combinedSplit.trim(), "跨块中文🚀完成");
 });
@@ -272,14 +262,14 @@ test("loses zero output across client disconnect/unsubscribe and replays missed 
     "  for (const line of lines) {",
     "    if (line.length > 0) process.stdout.write('ACK:' + line + '\\n');",
     "  }",
-    "});"
+    "});",
   ].join("\n");
 
   pool.spawnSession({
     ptyId: "reconnect-pty",
     cwd: process.cwd(),
     command: process.execPath,
-    args: ["-e", script]
+    args: ["-e", script],
   });
 
   const clientAFrames: PtyReplayFrame[] = [];
@@ -290,13 +280,13 @@ test("loses zero output across client disconnect/unsubscribe and replays missed 
   await waitForCondition(
     () => concatFrames(clientAFrames).includes("BOOT_READY"),
     5000,
-    "client A initial frame"
+    "client A initial frame",
   );
   assert.equal(pool.write("reconnect-pty", "BEFORE_DISCONNECT\n"), true);
   await waitForCondition(
     () => concatFrames(clientAFrames).includes("ACK:BEFORE_DISCONNECT"),
     5000,
-    "client A pre-disconnect ack"
+    "client A pre-disconnect ack",
   );
 
   const lastSeenSeqByA = clientAFrames[clientAFrames.length - 1]?.seq ?? 0;
@@ -309,15 +299,16 @@ test("loses zero output across client disconnect/unsubscribe and replays missed 
   assert.equal(pool.write("reconnect-pty", "WHILE_OFFLINE_1\n"), true);
   assert.equal(pool.write("reconnect-pty", "WHILE_OFFLINE_2\n"), true);
 
-  await waitForCondition(() => {
-    const missedText = concatFrames(
-      pool.replay("reconnect-pty", lastSeenSeqByA).frames
-    );
-    return (
-      missedText.includes("ACK:WHILE_OFFLINE_1") &&
-      missedText.includes("ACK:WHILE_OFFLINE_2")
-    );
-  }, 5000, "child output buffered while disconnected");
+  await waitForCondition(
+    () => {
+      const missedText = concatFrames(pool.replay("reconnect-pty", lastSeenSeqByA).frames);
+      return (
+        missedText.includes("ACK:WHILE_OFFLINE_1") && missedText.includes("ACK:WHILE_OFFLINE_2")
+      );
+    },
+    5000,
+    "child output buffered while disconnected",
+  );
 
   // Client A definitely did not receive offline frames after unsubscribing.
   assert.equal(concatFrames(clientAFrames).includes("WHILE_OFFLINE"), false);
@@ -327,7 +318,7 @@ test("loses zero output across client disconnect/unsubscribe and replays missed 
   assert.ok(missedReplay.latestSeq > lastSeenSeqByA);
   assert.ok(
     concatFrames(missedReplay.frames).includes("ACK:WHILE_OFFLINE_1") &&
-      concatFrames(missedReplay.frames).includes("ACK:WHILE_OFFLINE_2")
+      concatFrames(missedReplay.frames).includes("ACK:WHILE_OFFLINE_2"),
   );
 
   // Client B reconnects with replayFromSeq = lastSeenSeqByA and then continues receiving live frames.
@@ -337,14 +328,14 @@ test("loses zero output across client disconnect/unsubscribe and replays missed 
     (frame) => {
       clientBFrames.push(frame);
     },
-    { replayFromSeq: lastSeenSeqByA }
+    { replayFromSeq: lastSeenSeqByA },
   );
 
   assert.equal(pool.write("reconnect-pty", "AFTER_RECONNECT\n"), true);
   await waitForCondition(
     () => concatFrames(clientBFrames).includes("ACK:AFTER_RECONNECT"),
     5000,
-    "client B live output after reconnect"
+    "client B live output after reconnect",
   );
 
   const clientBText = concatFrames(clientBFrames);
@@ -380,23 +371,11 @@ test("scans .claude/worktrees/* into agent-scratch and adopts into default threa
 
   await mkdir(alphaDir, { recursive: true });
   await mkdir(alphaGitDir, { recursive: true });
-  await writeFile(
-    join(alphaDir, ".git"),
-    "gitdir: ../../../.git/worktrees/feat-alpha\n",
-    "utf8"
-  );
-  await writeFile(
-    join(alphaGitDir, "HEAD"),
-    "ref: refs/heads/feat-alpha\n",
-    "utf8"
-  );
+  await writeFile(join(alphaDir, ".git"), "gitdir: ../../../.git/worktrees/feat-alpha\n", "utf8");
+  await writeFile(join(alphaGitDir, "HEAD"), "ref: refs/heads/feat-alpha\n", "utf8");
 
   await mkdir(join(betaDir, ".git"), { recursive: true });
-  await writeFile(
-    join(betaDir, ".git", "HEAD"),
-    "ref: refs/heads/feat-beta\n",
-    "utf8"
-  );
+  await writeFile(join(betaDir, ".git", "HEAD"), "ref: refs/heads/feat-beta\n", "utf8");
 
   // Regular file inside .claude/worktrees should be ignored.
   await writeFile(join(worktreesDir, "README.txt"), "not a worktree\n", "utf8");
@@ -419,16 +398,15 @@ test("scans .claude/worktrees/* into agent-scratch and adopts into default threa
   const spawnedBeta = pool.spawnSession({
     ptyId: betaSession.ptyId,
     command: process.execPath,
-    args: ["-e", "process.stdout.write(process.cwd() + '\\n');"]
+    args: ["-e", "process.stdout.write(process.cwd() + '\\n');"],
   });
   assert.equal(spawnedBeta.group, "agent-scratch");
   assert.equal(spawnedBeta.cwd, betaDir);
   assert.equal(spawnedBeta.worktreeBranch, "feat-beta");
   await waitForCondition(
-    () =>
-      concatFrames(pool.replay(betaSession.ptyId).frames).includes("feat-beta"),
+    () => concatFrames(pool.replay(betaSession.ptyId).frames).includes("feat-beta"),
     5000,
-    "scratch session spawned in worktree cwd"
+    "scratch session spawned in worktree cwd",
   );
 
   const adopted = pool.adoptScratchWorktree(alphaSession.ptyId, "Prismux");
@@ -463,7 +441,7 @@ test("O(1) head-pointer ring buffer handles 60k x 128B frames cleanly with binar
   const elapsedMs = performance.now() - startedAt;
   assert.ok(
     elapsedMs < 2_000,
-    `Expected O(1) 60k x 128B appends to complete fast, took ${elapsedMs.toFixed(1)} ms`
+    `Expected O(1) 60k x 128B appends to complete fast, took ${elapsedMs.toFixed(1)} ms`,
   );
 
   const fullReplay = pool.replay("perf-ring", 0);
@@ -489,7 +467,7 @@ test("immediate-exit child EPIPE immunity and Windows grandchild process tree ki
     ptyId: "immediate-exit-epipe",
     cwd: process.cwd(),
     command: process.execPath,
-    args: ["-e", "process.exit(0);"]
+    args: ["-e", "process.exit(0);"],
   });
   for (let i = 0; i < 8; i += 1) {
     pool.write("immediate-exit-epipe", "X".repeat(32 * 1024));
@@ -497,7 +475,7 @@ test("immediate-exit child EPIPE immunity and Windows grandchild process tree ki
   await waitForCondition(
     () => pool.getSession("immediate-exit-epipe")?.alive === false,
     5000,
-    "immediate-exit child closes cleanly"
+    "immediate-exit child closes cleanly",
   );
 
   // 2. Spawning a parent child that spawns a long-lived grandchild: killing parent on win32 kills tree.
@@ -506,24 +484,22 @@ test("immediate-exit child EPIPE immunity and Windows grandchild process tree ki
       "const { spawn } = require('node:child_process');",
       "const gc = spawn(process.execPath, ['-e', 'setInterval(() => {}, 10000);'], { stdio: 'ignore', windowsHide: true });",
       "process.stdout.write('GRANDCHILD_PID=' + gc.pid + '\\n');",
-      "setInterval(() => {}, 10000);"
+      "setInterval(() => {}, 10000);",
     ].join("\n");
 
     pool.spawnSession({
       ptyId: "win-tree-kill",
       cwd: process.cwd(),
       command: process.execPath,
-      args: ["-e", parentScript]
+      args: ["-e", parentScript],
     });
 
     await waitForCondition(
       () => concatFrames(pool.replay("win-tree-kill").frames).includes("GRANDCHILD_PID="),
       5000,
-      "grandchild pid emitted"
+      "grandchild pid emitted",
     );
-    const match = /GRANDCHILD_PID=(\d+)/.exec(
-      concatFrames(pool.replay("win-tree-kill").frames)
-    );
+    const match = /GRANDCHILD_PID=(\d+)/.exec(concatFrames(pool.replay("win-tree-kill").frames));
     assert.ok(match !== null);
     const grandchildPid = Number.parseInt(match[1]!, 10);
     assert.ok(Number.isInteger(grandchildPid) && grandchildPid > 0);
@@ -541,7 +517,7 @@ test("immediate-exit child EPIPE immunity and Windows grandchild process tree ki
         }
       },
       5000,
-      "grandchild process terminated via taskkill /T /F"
+      "grandchild process terminated via taskkill /T /F",
     );
   }
 });
@@ -575,7 +551,7 @@ test("scanAgentScratchWorktrees rejects symlinks escaping repository root", asyn
   assert.deepEqual(scan.discoveredWorktrees, [legitDir]);
   assert.equal(
     scan.discoveredWorktrees.some((p) => p.includes("escaped-link")),
-    false
+    false,
   );
 });
 

@@ -65,10 +65,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
 
           assert.deepEqual(identity, { distinctId: null, installId: null });
           yield* analytics.record("server.boot.heartbeat", { threadCount: 5, projectCount: 2 });
-          yield* analytics.recordOwners(
-            [{ source: "openai", ownerId: "a".repeat(64) }],
-            "server",
-          );
+          yield* analytics.recordOwners([{ source: "openai", ownerId: "a".repeat(64) }], "server");
           yield* analytics.flush;
           yield* TestClock.adjust("2 minutes");
 

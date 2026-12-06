@@ -8,7 +8,7 @@ import {
   AppearanceConfigStore,
   createDefaultAppearanceConfig,
   mergeAppearanceConfig,
-  type GlassThemeBase
+  type GlassThemeBase,
 } from "../appearance/AppearanceConfigStore.js";
 
 const ALL_GLASS_THEME_BASES: readonly GlassThemeBase[] = [
@@ -17,7 +17,7 @@ const ALL_GLASS_THEME_BASES: readonly GlassThemeBase[] = [
   "emerald-stars",
   "sakura-drift",
   "ocean-caustics",
-  "gilded-lunar"
+  "gilded-lunar",
 ];
 
 const tempDirs: string[] = [];
@@ -29,47 +29,55 @@ NodeTest.after(() => {
 });
 
 NodeTest.describe("AppearanceConfigStore · glassThemeBase persistence & validation", () => {
-  NodeTest.it("defaults glassThemeBase to 'pure' on fresh factory config and missing disk file", () => {
-    const defaults = createDefaultAppearanceConfig();
-    NodeAssert.equal(defaults.glassThemeBase, "pure");
+  NodeTest.it(
+    "defaults glassThemeBase to 'pure' on fresh factory config and missing disk file",
+    () => {
+      const defaults = createDefaultAppearanceConfig();
+      NodeAssert.equal(defaults.glassThemeBase, "pure");
 
-    const dataDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "prismux-theme-base-default-"));
-    tempDirs.push(dataDir);
+      const dataDir = NodeFS.mkdtempSync(
+        NodePath.join(NodeOS.tmpdir(), "prismux-theme-base-default-"),
+      );
+      tempDirs.push(dataDir);
 
-    const store = new AppearanceConfigStore({ dataDir });
-    const loaded = store.get();
-    NodeAssert.equal(loaded.recoveredFromCorruption, false);
-    NodeAssert.equal(loaded.config.glassThemeBase, "pure");
-  });
+      const store = new AppearanceConfigStore({ dataDir });
+      const loaded = store.get();
+      NodeAssert.equal(loaded.recoveredFromCorruption, false);
+      NodeAssert.equal(loaded.config.glassThemeBase, "pure");
+    },
+  );
 
-  NodeTest.it("persists and reloads all 6 valid GlassThemeBase values atomically across store restarts", () => {
-    const dataDir = NodeFS.mkdtempSync(
-      NodePath.join(NodeOS.tmpdir(), "prismux-theme-base-roundtrip-")
-    );
-    tempDirs.push(dataDir);
+  NodeTest.it(
+    "persists and reloads all 6 valid GlassThemeBase values atomically across store restarts",
+    () => {
+      const dataDir = NodeFS.mkdtempSync(
+        NodePath.join(NodeOS.tmpdir(), "prismux-theme-base-roundtrip-"),
+      );
+      tempDirs.push(dataDir);
 
-    const writer = new AppearanceConfigStore({ dataDir });
-    for (const base of ALL_GLASS_THEME_BASES) {
-      const updated = writer.update({ glassThemeBase: base });
-      NodeAssert.equal(updated.glassThemeBase, base);
+      const writer = new AppearanceConfigStore({ dataDir });
+      for (const base of ALL_GLASS_THEME_BASES) {
+        const updated = writer.update({ glassThemeBase: base });
+        NodeAssert.equal(updated.glassThemeBase, base);
 
-      const reader = new AppearanceConfigStore({ dataDir });
-      const reloaded = reader.get();
-      NodeAssert.equal(reloaded.recoveredFromCorruption, false);
-      NodeAssert.equal(reloaded.config.glassThemeBase, base);
+        const reader = new AppearanceConfigStore({ dataDir });
+        const reloaded = reader.get();
+        NodeAssert.equal(reloaded.recoveredFromCorruption, false);
+        NodeAssert.equal(reloaded.config.glassThemeBase, base);
 
-      const rawDisk = JSON.parse(NodeFS.readFileSync(writer.filePath, "utf8")) as {
-        glassThemeBase?: string;
-      };
-      NodeAssert.equal(rawDisk.glassThemeBase, base);
-    }
-  });
+        const rawDisk = JSON.parse(NodeFS.readFileSync(writer.filePath, "utf8")) as {
+          glassThemeBase?: string;
+        };
+        NodeAssert.equal(rawDisk.glassThemeBase, base);
+      }
+    },
+  );
 
   NodeTest.it(
     "falls back invalid or unknown glassThemeBase values safely to 'pure' while preserving valid values on unrelated patches",
     () => {
       const dataDir = NodeFS.mkdtempSync(
-        NodePath.join(NodeOS.tmpdir(), "prismux-theme-base-invalid-")
+        NodePath.join(NodeOS.tmpdir(), "prismux-theme-base-invalid-"),
       );
       tempDirs.push(dataDir);
 
@@ -86,7 +94,7 @@ NodeTest.describe("AppearanceConfigStore · glassThemeBase persistence & validat
         "STARRY-VIOLET",
         123,
         null,
-        { id: "starry-violet" }
+        { id: "starry-violet" },
       ];
       for (const bad of invalidInputs) {
         store.update({ glassThemeBase: "emerald-stars" });
@@ -94,19 +102,19 @@ NodeTest.describe("AppearanceConfigStore · glassThemeBase persistence & validat
         NodeAssert.equal(
           merged.glassThemeBase,
           "pure",
-          `mergeAppearanceConfig should fall back invalid value ${JSON.stringify(bad)} to 'pure'`
+          `mergeAppearanceConfig should fall back invalid value ${JSON.stringify(bad)} to 'pure'`,
         );
         const saved = store.update({ glassThemeBase: bad });
         NodeAssert.equal(saved.glassThemeBase, "pure");
       }
-    }
+    },
   );
 
   NodeTest.it(
     "loads legacy appearance.json lacking glassThemeBase and sanitizes invalid on-disk values cleanly to 'pure'",
     () => {
       const dataDir = NodeFS.mkdtempSync(
-        NodePath.join(NodeOS.tmpdir(), "prismux-theme-base-legacy-")
+        NodePath.join(NodeOS.tmpdir(), "prismux-theme-base-legacy-"),
       );
       tempDirs.push(dataDir);
 
@@ -117,9 +125,9 @@ NodeTest.describe("AppearanceConfigStore · glassThemeBase persistence & validat
           schemaVersion: 1,
           themeMode: "glass",
           glassPreset: "balanced",
-          fresnelStrength: 75
+          fresnelStrength: 75,
         }),
-        "utf8"
+        "utf8",
       );
 
       const legacyStore = new AppearanceConfigStore({ dataDir });
@@ -136,15 +144,15 @@ NodeTest.describe("AppearanceConfigStore · glassThemeBase persistence & validat
           themeMode: "glass",
           glassPreset: "clear",
           glassThemeBase: "nonexistent-substrate",
-          wallpaperDim: 44
+          wallpaperDim: 44,
         }),
-        "utf8"
+        "utf8",
       );
       const sanitizedStore = new AppearanceConfigStore({ dataDir });
       const sanitizedLoaded = sanitizedStore.get();
       NodeAssert.equal(sanitizedLoaded.recoveredFromCorruption, false);
       NodeAssert.equal(sanitizedLoaded.config.glassThemeBase, "pure");
       NodeAssert.equal(sanitizedLoaded.config.wallpaperDim, 44);
-    }
+    },
   );
 });

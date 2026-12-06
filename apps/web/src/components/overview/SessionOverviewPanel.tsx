@@ -379,7 +379,8 @@ export function OverviewDisplayPrefsMenuSection(props: {
 function parseDaemonPtySessionsPayload(raw: unknown): DaemonPtySessionItem[] {
   if (!raw || typeof raw !== "object") return [];
   const rec = raw as Record<string, unknown>;
-  const result = rec.result && typeof rec.result === "object" ? (rec.result as Record<string, unknown>) : rec;
+  const result =
+    rec.result && typeof rec.result === "object" ? (rec.result as Record<string, unknown>) : rec;
   const list = Array.isArray(result.sessions)
     ? result.sessions
     : Array.isArray(result.ptys)
@@ -399,7 +400,7 @@ function parseDaemonPtySessionsPayload(raw: unknown): DaemonPtySessionItem[] {
             : null;
     if (!id) continue;
     const command = typeof item.command === "string" ? item.command : null;
-    const title = typeof item.title === "string" ? item.title : command ?? id;
+    const title = typeof item.title === "string" ? item.title : (command ?? id);
     const cwd =
       typeof item.cwd === "string"
         ? item.cwd
@@ -459,9 +460,7 @@ export function useDaemonPtySessions(
           }
         }
         if (!disposed) {
-          setSessions((previous) =>
-            areDaemonPtySessionsEqual(previous, next) ? previous : next,
-          );
+          setSessions((previous) => (areDaemonPtySessionsEqual(previous, next) ? previous : next));
         }
       } catch {
         // Daemon unavailable in standalone/browser test mode.
@@ -1108,213 +1107,216 @@ function SessionOverviewPanelContent(
         </h2>
 
         <div className="flex shrink-0 items-center gap-0.5">
-        <Popover open={moreMenuOpen} onOpenChange={setMoreMenuOpen}>
-          <PopoverTrigger
-            render={
-              <Button
-                type="button"
-                size="icon-xs"
-                variant="ghost"
-                aria-label="更多操作"
-                title="更多工作区操作（环境/主机、资源管理器、项目脚本、Git 与用量）"
-                data-overview-more-trigger="1"
-                className="size-6.5 rounded-md text-muted-foreground hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.1]"
-              >
-                <MoreVerticalIcon className="size-3.5" aria-hidden />
-              </Button>
-            }
-          />
-          <PopoverPopup
-            align="end"
-            side="bottom"
-            sideOffset={6}
-            padding="none"
-            keepMounted={props.showOpenInPicker && props.openInShortcutEnabled}
-            data-pmx-glass-zone="overlays"
-            data-overview-more-popover="1"
-            className="w-[292px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl bg-clip-padding"
-          >
-            <div className="max-h-[min(72dvh,540px)] overflow-y-auto p-1.5">
-              {/* Always-available Side Question trigger even while zero-count sections stay hidden */}
-              <div className="mb-1 border-b border-border/50 pb-1">
-                <button
+          <Popover open={moreMenuOpen} onOpenChange={setMoreMenuOpen}>
+            <PopoverTrigger
+              render={
+                <Button
                   type="button"
-                  data-overview-more-action="add-side-question"
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    setSideComposerOpen(true);
-                  }}
-                  className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 text-left text-xs font-medium text-foreground/90 transition-colors hover:bg-black/[0.045] hover:text-foreground dark:hover:bg-white/[0.075]"
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label="更多操作"
+                  title="更多工作区操作（环境/主机、资源管理器、项目脚本、Git 与用量）"
+                  data-overview-more-trigger="1"
+                  className="size-6.5 rounded-md text-muted-foreground hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.1]"
                 >
-                  <MessageSquarePlusIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                  <span className="flex-1 truncate">发起旁路提问</span>
-                </button>
-              </div>
-
-              {/* AGY-style overview display preferences (show completed items + per-section max visible count + customize visible sections) */}
-              <OverviewDisplayPrefsMenuSection
-                prefs={effectiveDisplayPrefs}
-                effectiveLimit={dynamicSectionLimit}
-                autoLimit={dynamicAutoLimit}
-                onToggleShowCompleted={() =>
-                  updateDisplayPrefs((prev) => ({ ...prev, showCompleted: !prev.showCompleted }))
-                }
-                onSelectLimitMode={(limitMode) =>
-                  updateDisplayPrefs((prev) => ({ ...prev, limitMode }))
-                }
-                onToggleSection={(sectionKey) =>
-                  updateDisplayPrefs((prev) => {
-                    const currentVisible = isOverviewSectionVisible(prev, sectionKey);
-                    return {
-                      ...prev,
-                      visibleSections: {
-                        ...DEFAULT_OVERVIEW_SECTION_VISIBILITY,
-                        ...prev.visibleSections,
-                        [sectionKey]: !currentVisible,
-                      },
-                    };
-                  })
-                }
-              />
-
-              {/* Lossless original workspace controls: Environment/Host, Open In Explorer/Editor, Project Scripts */}
-              <section
-                aria-label={gt("Workspace")}
-                className="space-y-0.5 pb-1.5"
-                data-overview-more-section="workspace"
-              >
-                <div className="px-2 py-1 text-[10.5px] font-semibold tracking-wide text-muted-foreground">
-                  工作区与环境
+                  <MoreVerticalIcon className="size-3.5" aria-hidden />
+                </Button>
+              }
+            />
+            <PopoverPopup
+              align="end"
+              side="bottom"
+              sideOffset={6}
+              padding="none"
+              keepMounted={props.showOpenInPicker && props.openInShortcutEnabled}
+              data-pmx-glass-zone="overlays"
+              data-overview-more-popover="1"
+              className="w-[292px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl bg-clip-padding"
+            >
+              <div className="max-h-[min(72dvh,540px)] overflow-y-auto p-1.5">
+                {/* Always-available Side Question trigger even while zero-count sections stay hidden */}
+                <div className="mb-1 border-b border-border/50 pb-1">
+                  <button
+                    type="button"
+                    data-overview-more-action="add-side-question"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setSideComposerOpen(true);
+                    }}
+                    className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 text-left text-xs font-medium text-foreground/90 transition-colors hover:bg-black/[0.045] hover:text-foreground dark:hover:bg-white/[0.075]"
+                  >
+                    <MessageSquarePlusIcon
+                      className="size-3.5 shrink-0 text-muted-foreground"
+                      aria-hidden
+                    />
+                    <span className="flex-1 truncate">发起旁路提问</span>
+                  </button>
                 </div>
-                <BranchToolbar
-                  layout="panel"
-                  panelSection="workspace"
-                  availableEnvironments={props.availableEnvironments}
-                  {...(props.onEnvironmentChange
-                    ? { onEnvironmentChange: props.onEnvironmentChange }
-                    : {})}
-                  autoEnvironmentLabel={props.autoEnvironmentLabel}
-                  onAutoEnvironment={props.onAutoEnvironment}
-                  {...branchToolbarProps}
+
+                {/* AGY-style overview display preferences (show completed items + per-section max visible count + customize visible sections) */}
+                <OverviewDisplayPrefsMenuSection
+                  prefs={effectiveDisplayPrefs}
+                  effectiveLimit={dynamicSectionLimit}
+                  autoLimit={dynamicAutoLimit}
+                  onToggleShowCompleted={() =>
+                    updateDisplayPrefs((prev) => ({ ...prev, showCompleted: !prev.showCompleted }))
+                  }
+                  onSelectLimitMode={(limitMode) =>
+                    updateDisplayPrefs((prev) => ({ ...prev, limitMode }))
+                  }
+                  onToggleSection={(sectionKey) =>
+                    updateDisplayPrefs((prev) => {
+                      const currentVisible = isOverviewSectionVisible(prev, sectionKey);
+                      return {
+                        ...prev,
+                        visibleSections: {
+                          ...DEFAULT_OVERVIEW_SECTION_VISIBILITY,
+                          ...prev.visibleSections,
+                          [sectionKey]: !currentVisible,
+                        },
+                      };
+                    })
+                  }
                 />
 
-                {props.showOpenInPicker ? (
-                  <OpenInPicker
-                    keybindings={props.keybindings}
-                    environmentId={props.environmentId}
-                    availableEditors={props.availableEditors}
-                    openInCwd={props.gitCwd}
-                    enableShortcut={props.openInShortcutEnabled}
-                    displayMode="panel"
-                  />
-                ) : null}
-
-                {props.activeProjectScripts !== undefined ? (
-                  <ProjectScriptsControl
-                    environmentId={props.environmentId}
-                    displayMode="panel"
-                    scripts={props.activeProjectScripts}
-                    fileScripts={fileScripts}
-                    preferredScriptId={props.preferredScriptId}
-                    onRunScript={props.onRunProjectScript}
-                    onAddScript={props.onAddProjectScript}
-                    onUpdateScript={props.onUpdateProjectScript}
-                    onDeleteScript={props.onDeleteProjectScript}
-                  />
-                ) : null}
-              </section>
-
-              {/* Version Control & Git Actions */}
-              {moreMenuOpen && offersGit ? (
+                {/* Lossless original workspace controls: Environment/Host, Open In Explorer/Editor, Project Scripts */}
                 <section
-                  aria-label={gt("Version Control")}
-                  className="space-y-0.5 border-t border-border/50 py-1.5"
-                  data-overview-more-section="version-control"
+                  aria-label={gt("Workspace")}
+                  className="space-y-0.5 pb-1.5"
+                  data-overview-more-section="workspace"
                 >
                   <div className="px-2 py-1 text-[10.5px] font-semibold tracking-wide text-muted-foreground">
-                    版本控制与分支
+                    工作区与环境
                   </div>
-                  {folderIsRepo ? (
-                    <BranchToolbar layout="panel" panelSection="branch" {...branchToolbarProps} />
-                  ) : null}
-                  {showGitActionsInMenu && props.gitCwd ? (
-                    <GitActionsControl
-                      compact={false}
-                      showActions
-                      showChanges={folderIsRepo}
-                      gitCwd={props.gitCwd}
-                      name={props.activeProjectName ?? ""}
-                      workspaceMutationId={props.workspaceMutationId}
-                      activeThreadRef={props.isServerThread ? activeThreadRef : null}
-                      {...(props.draftId ? { draftId: props.draftId } : {})}
-                      onOpenChanges={() => {
-                        setMoreMenuOpen(false);
-                        handleOpenDiffReview();
-                      }}
+                  <BranchToolbar
+                    layout="panel"
+                    panelSection="workspace"
+                    availableEnvironments={props.availableEnvironments}
+                    {...(props.onEnvironmentChange
+                      ? { onEnvironmentChange: props.onEnvironmentChange }
+                      : {})}
+                    autoEnvironmentLabel={props.autoEnvironmentLabel}
+                    onAutoEnvironment={props.onAutoEnvironment}
+                    {...branchToolbarProps}
+                  />
+
+                  {props.showOpenInPicker ? (
+                    <OpenInPicker
+                      keybindings={props.keybindings}
+                      environmentId={props.environmentId}
+                      availableEditors={props.availableEditors}
+                      openInCwd={props.gitCwd}
+                      enableShortcut={props.openInShortcutEnabled}
+                      displayMode="panel"
                     />
                   ) : null}
-                  <ThreadRepositorySections
-                    environmentId={props.environmentId}
-                    threadId={props.threadId}
-                    projectId={props.projectId}
-                    isServerThread={props.isServerThread}
-                    threadCwd={props.gitCwd}
-                    taskFolder={taskFolder}
-                    reachesTracked={
-                      props.worktreePath === null ? tracksFolders : taskFolder !== null
-                    }
-                    onTaskFolderChange={onTaskFolderChange ?? (() => {})}
-                    explainsEmpty={!folderIsRepo}
-                    showActions
-                  />
+
+                  {props.activeProjectScripts !== undefined ? (
+                    <ProjectScriptsControl
+                      environmentId={props.environmentId}
+                      displayMode="panel"
+                      scripts={props.activeProjectScripts}
+                      fileScripts={fileScripts}
+                      preferredScriptId={props.preferredScriptId}
+                      onRunScript={props.onRunProjectScript}
+                      onAddScript={props.onAddProjectScript}
+                      onUpdateScript={props.onUpdateProjectScript}
+                      onDeleteScript={props.onDeleteProjectScript}
+                    />
+                  ) : null}
                 </section>
-              ) : null}
 
-              {/* Usage & Context Window */}
-              <div className="border-t border-border/50 pt-1">
-                <ThreadDetailsUsage {...props.usage} />
-                {props.usage.contextWindow ? (
-                  <ThreadDetailsContext usage={props.usage.contextWindow} />
+                {/* Version Control & Git Actions */}
+                {moreMenuOpen && offersGit ? (
+                  <section
+                    aria-label={gt("Version Control")}
+                    className="space-y-0.5 border-t border-border/50 py-1.5"
+                    data-overview-more-section="version-control"
+                  >
+                    <div className="px-2 py-1 text-[10.5px] font-semibold tracking-wide text-muted-foreground">
+                      版本控制与分支
+                    </div>
+                    {folderIsRepo ? (
+                      <BranchToolbar layout="panel" panelSection="branch" {...branchToolbarProps} />
+                    ) : null}
+                    {showGitActionsInMenu && props.gitCwd ? (
+                      <GitActionsControl
+                        compact={false}
+                        showActions
+                        showChanges={folderIsRepo}
+                        gitCwd={props.gitCwd}
+                        name={props.activeProjectName ?? ""}
+                        workspaceMutationId={props.workspaceMutationId}
+                        activeThreadRef={props.isServerThread ? activeThreadRef : null}
+                        {...(props.draftId ? { draftId: props.draftId } : {})}
+                        onOpenChanges={() => {
+                          setMoreMenuOpen(false);
+                          handleOpenDiffReview();
+                        }}
+                      />
+                    ) : null}
+                    <ThreadRepositorySections
+                      environmentId={props.environmentId}
+                      threadId={props.threadId}
+                      projectId={props.projectId}
+                      isServerThread={props.isServerThread}
+                      threadCwd={props.gitCwd}
+                      taskFolder={taskFolder}
+                      reachesTracked={
+                        props.worktreePath === null ? tracksFolders : taskFolder !== null
+                      }
+                      onTaskFolderChange={onTaskFolderChange ?? (() => {})}
+                      explainsEmpty={!folderIsRepo}
+                      showActions
+                    />
+                  </section>
                 ) : null}
-              </div>
 
-              {/* Visibility Preferences Sub-menu */}
-              <div className="border-t border-border/50 pt-1">
-                <Menu>
-                  <MenuTrigger
-                    render={
-                      <button
-                        type="button"
-                        className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 text-left text-xs font-medium text-muted-foreground hover:bg-black/[0.045] hover:text-foreground dark:hover:bg-white/[0.075]"
-                      >
-                        <SlidersHorizontalIcon className="size-3.5 shrink-0" aria-hidden />
-                        <span className="flex-1 truncate">自定义菜单显示项</span>
-                        <ChevronRightIcon className="size-3.5 shrink-0 opacity-60" aria-hidden />
-                      </button>
-                    }
-                  />
-                  <MenuPopup side="left" align="end">
-                    <ThreadDetailsItemsMenuItems />
-                  </MenuPopup>
-                </Menu>
+                {/* Usage & Context Window */}
+                <div className="border-t border-border/50 pt-1">
+                  <ThreadDetailsUsage {...props.usage} />
+                  {props.usage.contextWindow ? (
+                    <ThreadDetailsContext usage={props.usage.contextWindow} />
+                  ) : null}
+                </div>
+
+                {/* Visibility Preferences Sub-menu */}
+                <div className="border-t border-border/50 pt-1">
+                  <Menu>
+                    <MenuTrigger
+                      render={
+                        <button
+                          type="button"
+                          className="flex h-8 w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 text-left text-xs font-medium text-muted-foreground hover:bg-black/[0.045] hover:text-foreground dark:hover:bg-white/[0.075]"
+                        >
+                          <SlidersHorizontalIcon className="size-3.5 shrink-0" aria-hidden />
+                          <span className="flex-1 truncate">自定义菜单显示项</span>
+                          <ChevronRightIcon className="size-3.5 shrink-0 opacity-60" aria-hidden />
+                        </button>
+                      }
+                    />
+                    <MenuPopup side="left" align="end">
+                      <ThreadDetailsItemsMenuItems />
+                    </MenuPopup>
+                  </Menu>
+                </div>
               </div>
-            </div>
-          </PopoverPopup>
-        </Popover>
-        {props.onCollapse ? (
-          <Button
-            type="button"
-            size="icon-xs"
-            variant="ghost"
-            aria-label="收起概览"
-            title="收起当前分屏概览"
-            data-overview-collapse-trigger="1"
-            onClick={props.onCollapse}
-            className="size-6.5 rounded-md text-muted-foreground hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.1]"
-          >
-            <XIcon className="size-3.5" aria-hidden />
-          </Button>
-        ) : null}
+            </PopoverPopup>
+          </Popover>
+          {props.onCollapse ? (
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="ghost"
+              aria-label="收起概览"
+              title="收起当前分屏概览"
+              data-overview-collapse-trigger="1"
+              onClick={props.onCollapse}
+              className="size-6.5 rounded-md text-muted-foreground hover:bg-black/[0.06] hover:text-foreground dark:hover:bg-white/[0.1]"
+            >
+              <XIcon className="size-3.5" aria-hidden />
+            </Button>
+          ) : null}
         </div>
       </header>
 
@@ -1329,204 +1331,195 @@ function SessionOverviewPanelContent(
           data-overview-quick-actions="1"
           className="flex flex-col gap-0.5 px-1.5 py-1.5"
         >
-        <button
-          type="button"
-          data-overview-action="review"
-          onClick={() => handleOpenDiffReview()}
-          className="group flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left text-[13px] font-medium text-foreground/90 transition-colors hover:bg-black/[0.045] dark:hover:bg-white/[0.08]"
-        >
-          <GitCompareArrowsIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-          <span className="min-w-0 flex-1 truncate">审查</span>
-          {hasDiffChanges ? (
-            <span
-              data-overview-diff-stats="1"
-              className="flex shrink-0 items-center gap-1.5 font-mono text-[11.5px] font-medium tabular-nums"
-            >
+          <button
+            type="button"
+            data-overview-action="review"
+            onClick={() => handleOpenDiffReview()}
+            className="group flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left text-[13px] font-medium text-foreground/90 transition-colors hover:bg-black/[0.045] dark:hover:bg-white/[0.08]"
+          >
+            <GitCompareArrowsIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <span className="min-w-0 flex-1 truncate">审查</span>
+            {hasDiffChanges ? (
               <span
-                data-overview-diff-insertions="1"
-                className="text-emerald-600 dark:text-emerald-400"
+                data-overview-diff-stats="1"
+                className="flex shrink-0 items-center gap-1.5 font-mono text-[11.5px] font-medium tabular-nums"
               >
-                +{diffTotals.insertions}
+                <span
+                  data-overview-diff-insertions="1"
+                  className="text-emerald-600 dark:text-emerald-400"
+                >
+                  +{diffTotals.insertions}
+                </span>
+                <span data-overview-diff-deletions="1" className="text-rose-600 dark:text-rose-400">
+                  -{diffTotals.deletions}
+                </span>
               </span>
-              <span
-                data-overview-diff-deletions="1"
-                className="text-rose-600 dark:text-rose-400"
-              >
-                -{diffTotals.deletions}
-              </span>
-            </span>
-          ) : null}
-        </button>
+            ) : null}
+          </button>
 
-        <button
-          type="button"
-          data-overview-action="files"
-          onClick={handleOpenFiles}
-          className="group flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left text-[13px] font-medium text-foreground/90 transition-colors hover:bg-black/[0.045] dark:hover:bg-white/[0.08]"
-        >
-          <FolderOpenIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-          <span className="min-w-0 flex-1 truncate">文件列表</span>
-          <ChevronRightIcon
-            className="size-3.5 shrink-0 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5"
-            aria-hidden
+          <button
+            type="button"
+            data-overview-action="files"
+            onClick={handleOpenFiles}
+            className="group flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left text-[13px] font-medium text-foreground/90 transition-colors hover:bg-black/[0.045] dark:hover:bg-white/[0.08]"
+          >
+            <FolderOpenIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <span className="min-w-0 flex-1 truncate">文件列表</span>
+            <ChevronRightIcon
+              className="size-3.5 shrink-0 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5"
+              aria-hidden
+            />
+          </button>
+
+          <button
+            type="button"
+            data-overview-action="continue-in-terminal"
+            disabled={props.continueInTerminalDisabled}
+            onClick={handleContinueInTerminal}
+            title={
+              props.continueInTerminalLabel
+                ? `在终端继续（${props.continueInTerminalLabel}）`
+                : "打开会话交接对话框或在持久终端中继续当前会话"
+            }
+            className={cn(
+              "group flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left text-[13px] font-medium text-foreground/90 transition-colors hover:bg-black/[0.045] dark:hover:bg-white/[0.08]",
+              props.continueInTerminalDisabled && "cursor-not-allowed opacity-50",
+            )}
+          >
+            <TerminalIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <span className="min-w-0 flex-1 truncate">在终端继续</span>
+            <ChevronRightIcon
+              className="size-3.5 shrink-0 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5"
+              aria-hidden
+            />
+          </button>
+
+          <AgentAuxOverviewEntryButton
+            entry={props.agentAuxEntry}
+            onOpen={
+              props.onOpenAgentAux
+                ? () => {
+                    notifyBeforePanelAction();
+                    props.onOpenAgentAux?.();
+                  }
+                : undefined
+            }
           />
-        </button>
+        </nav>
 
-        <button
-          type="button"
-          data-overview-action="continue-in-terminal"
-          disabled={props.continueInTerminalDisabled}
-          onClick={handleContinueInTerminal}
-          title={
-            props.continueInTerminalLabel
-              ? `在终端继续（${props.continueInTerminalLabel}）`
-              : "打开会话交接对话框或在持久终端中继续当前会话"
-          }
-          className={cn(
-            "group flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left text-[13px] font-medium text-foreground/90 transition-colors hover:bg-black/[0.045] dark:hover:bg-white/[0.08]",
-            props.continueInTerminalDisabled && "cursor-not-allowed opacity-50",
-          )}
-        >
-          <TerminalIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-          <span className="min-w-0 flex-1 truncate">在终端继续</span>
-          <ChevronRightIcon
-            className="size-3.5 shrink-0 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5"
-            aria-hidden
-          />
-        </button>
+        {/* Compact linked pull request strip when the thread is attached to PR(s) */}
+        {hasLinkedPullRequests ? (
+          <div data-thread-details-pr-list className="border-t border-border/50 px-1.5 py-1">
+            <ThreadDetailsThreadPrRows
+              threadRef={activeThreadRef}
+              project={project}
+              composerTarget={props.composerDraftTarget}
+            />
+          </div>
+        ) : null}
 
-        <AgentAuxOverviewEntryButton
-          entry={props.agentAuxEntry}
-          onOpen={
-            props.onOpenAgentAux
-              ? () => {
-                  notifyBeforePanelAction();
-                  props.onOpenAgentAux?.();
+        {/* 8 Structured AGY-style Overview Sections: hidden when count === 0, dynamically appear on real data */}
+        {hasAnyOverviewSection ? (
+          <div data-thread-relationships-panel className="flex flex-col pb-1.5">
+            {showSubagents ? (
+              <SubagentsOverviewSection
+                items={subagents}
+                maxVisibleItems={dynamicSectionLimit}
+                onOpenSubagent={handleOpenSubagent}
+              />
+            ) : null}
+
+            {showSideQuestions ? (
+              <SideQuestionsOverviewSection
+                items={sideQuestions}
+                maxVisibleItems={dynamicSectionLimit}
+                composerOpen={sideComposerOpen}
+                onToggleComposer={() => setSideComposerOpen((prev) => !prev)}
+                onSelectItem={(item) => {
+                  // Native / live BTW items open directly in the right-panel multi-turn SideThreadPane tab.
+                  if (item.linkedSideThreadId) {
+                    notifyBeforePanelAction();
+                    useRightPanelStore
+                      .getState()
+                      .openThread(activeThreadRef, item.linkedSideThreadId);
+                    return;
+                  }
+                  setActiveSideQuestionId(item.id);
+                }}
+                composerSlot={
+                  <SideQuestionComposer
+                    open={sideComposerOpen}
+                    submitting={sideQuestionController.submitting}
+                    online={effectiveSideChatAvailable || Boolean(props.onAskSideQuestion)}
+                    contextMessageCount={contextMessageCount}
+                    onClose={() => setSideComposerOpen(false)}
+                    onSubmit={async (question) => {
+                      const created = await sideQuestionController.ask(question);
+                      setSideComposerOpen(false);
+                      if (created?.linkedSideThreadId) {
+                        notifyBeforePanelAction();
+                        useRightPanelStore
+                          .getState()
+                          .openThread(activeThreadRef, ThreadId.make(created.linkedSideThreadId));
+                      } else if (created) {
+                        setActiveSideQuestionId(created.id);
+                      }
+                    }}
+                  />
                 }
-              : undefined
-          }
-        />
-      </nav>
+              />
+            ) : null}
 
-      {/* Compact linked pull request strip when the thread is attached to PR(s) */}
-      {hasLinkedPullRequests ? (
-        <div
-          data-thread-details-pr-list
-          className="border-t border-border/50 px-1.5 py-1"
-        >
-          <ThreadDetailsThreadPrRows
-            threadRef={activeThreadRef}
-            project={project}
-            composerTarget={props.composerDraftTarget}
-          />
-        </div>
-      ) : null}
+            {showBackgroundTasks ? (
+              <BackgroundTasksOverviewSection
+                items={backgroundTasks}
+                maxVisibleItems={dynamicSectionLimit}
+                onOpenTask={handleOpenBackgroundTask}
+              />
+            ) : null}
 
-      {/* 8 Structured AGY-style Overview Sections: hidden when count === 0, dynamically appear on real data */}
-      {hasAnyOverviewSection ? (
-        <div data-thread-relationships-panel className="flex flex-col pb-1.5">
-          {showSubagents ? (
-            <SubagentsOverviewSection
-              items={subagents}
-              maxVisibleItems={dynamicSectionLimit}
-              onOpenSubagent={handleOpenSubagent}
-            />
-          ) : null}
+            {showGoals ? (
+              <GoalsOverviewSection summary={goalsSummary} maxVisibleItems={dynamicSectionLimit} />
+            ) : null}
 
-          {showSideQuestions ? (
-            <SideQuestionsOverviewSection
-              items={sideQuestions}
-              maxVisibleItems={dynamicSectionLimit}
-              composerOpen={sideComposerOpen}
-              onToggleComposer={() => setSideComposerOpen((prev) => !prev)}
-              onSelectItem={(item) => {
-                // Native / live BTW items open directly in the right-panel multi-turn SideThreadPane tab.
-                if (item.linkedSideThreadId) {
-                  notifyBeforePanelAction();
-                  useRightPanelStore
-                    .getState()
-                    .openThread(activeThreadRef, item.linkedSideThreadId);
-                  return;
-                }
-                setActiveSideQuestionId(item.id);
-              }}
-              composerSlot={
-                <SideQuestionComposer
-                  open={sideComposerOpen}
-                  submitting={sideQuestionController.submitting}
-                  online={effectiveSideChatAvailable || Boolean(props.onAskSideQuestion)}
-                  contextMessageCount={contextMessageCount}
-                  onClose={() => setSideComposerOpen(false)}
-                  onSubmit={async (question) => {
-                    const created = await sideQuestionController.ask(question);
-                    setSideComposerOpen(false);
-                    if (created?.linkedSideThreadId) {
-                      notifyBeforePanelAction();
-                      useRightPanelStore
-                        .getState()
-                        .openThread(activeThreadRef, ThreadId.make(created.linkedSideThreadId));
-                    } else if (created) {
-                      setActiveSideQuestionId(created.id);
-                    }
-                  }}
-                />
-              }
-            />
-          ) : null}
+            {showArtifacts ? (
+              <ArtifactsOverviewSection
+                items={artifacts}
+                maxVisibleItems={dynamicSectionLimit}
+                onOpenArtifact={handleOpenArtifact}
+              />
+            ) : null}
 
-          {showBackgroundTasks ? (
-            <BackgroundTasksOverviewSection
-              items={backgroundTasks}
-              maxVisibleItems={dynamicSectionLimit}
-              onOpenTask={handleOpenBackgroundTask}
-            />
-          ) : null}
+            {showLinks ? (
+              <LinksOverviewSection items={links} maxVisibleItems={dynamicSectionLimit} />
+            ) : null}
 
-          {showGoals ? (
-            <GoalsOverviewSection summary={goalsSummary} maxVisibleItems={dynamicSectionLimit} />
-          ) : null}
+            {showModifiedFiles ? (
+              <ModifiedFilesOverviewSection
+                items={modifiedFiles}
+                maxVisibleItems={dynamicSectionLimit}
+                onOpenFileDiff={handleOpenFileDiff}
+              />
+            ) : null}
 
-          {showArtifacts ? (
-            <ArtifactsOverviewSection
-              items={artifacts}
-              maxVisibleItems={dynamicSectionLimit}
-              onOpenArtifact={handleOpenArtifact}
-            />
-          ) : null}
+            {showUploads ? (
+              <UploadsOverviewSection
+                items={uploads}
+                maxVisibleItems={dynamicSectionLimit}
+                imageUrlById={imageUrlById}
+                onOpenUpload={handleOpenUpload}
+              />
+            ) : null}
 
-          {showLinks ? (
-            <LinksOverviewSection items={links} maxVisibleItems={dynamicSectionLimit} />
-          ) : null}
+            {showUsedSkills ? (
+              <UsedSkillsOverviewSection items={usedSkills} maxVisibleItems={dynamicSectionLimit} />
+            ) : null}
 
-          {showModifiedFiles ? (
-            <ModifiedFilesOverviewSection
-              items={modifiedFiles}
-              maxVisibleItems={dynamicSectionLimit}
-              onOpenFileDiff={handleOpenFileDiff}
-            />
-          ) : null}
-
-          {showUploads ? (
-            <UploadsOverviewSection
-              items={uploads}
-              maxVisibleItems={dynamicSectionLimit}
-              imageUrlById={imageUrlById}
-              onOpenUpload={handleOpenUpload}
-            />
-          ) : null}
-
-          {showUsedSkills ? (
-            <UsedSkillsOverviewSection
-              items={usedSkills}
-              maxVisibleItems={dynamicSectionLimit}
-            />
-          ) : null}
-
-          {showMcp ? (
-            <McpOverviewSection summary={mcpSummary} maxVisibleItems={dynamicSectionLimit} />
-          ) : null}
-        </div>
-      ) : null}
+            {showMcp ? (
+              <McpOverviewSection summary={mcpSummary} maxVisibleItems={dynamicSectionLimit} />
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       {/* Inner Overlay Dialogs (all strictly tagged with data-pmx-glass-zone="overlays") */}

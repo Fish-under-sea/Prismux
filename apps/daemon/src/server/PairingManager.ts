@@ -54,40 +54,27 @@ export class PairingManager {
   constructor(options: PairingManagerOptions = {}) {
     this.defaultPairingTtlMs = Math.max(
       1_000,
-      options.defaultPairingTtlMs ?? DEFAULT_PAIRING_CODE_TTL_MS
+      options.defaultPairingTtlMs ?? DEFAULT_PAIRING_CODE_TTL_MS,
     );
     this.maxConsecutiveFailures = Math.max(
       1,
-      Math.floor(
-        options.maxConsecutiveFailures ?? DEFAULT_MAX_CONSECUTIVE_PAIRING_FAILURES
-      )
+      Math.floor(options.maxConsecutiveFailures ?? DEFAULT_MAX_CONSECUTIVE_PAIRING_FAILURES),
     );
 
-    if (
-      options.initialAuthToken !== undefined &&
-      options.initialAuthToken.trim().length > 0
-    ) {
-      this.registerStaticToken(
-        options.initialAuthToken.trim(),
-        "cli-static",
-        "owner_chief"
-      );
+    if (options.initialAuthToken !== undefined && options.initialAuthToken.trim().length > 0) {
+      this.registerStaticToken(options.initialAuthToken.trim(), "cli-static", "owner_chief");
     }
   }
 
   registerStaticToken(
     token: string,
     deviceLabel = "static",
-    callerScope: CallerScope = "owner_chief"
+    callerScope: CallerScope = "owner_chief",
   ): void {
     this.registerScopedToken(token, callerScope, deviceLabel);
   }
 
-  registerScopedToken(
-    token: string,
-    callerScope: CallerScope,
-    deviceLabel?: string
-  ): void {
+  registerScopedToken(token: string, callerScope: CallerScope, deviceLabel?: string): void {
     const trimmed = token.trim();
     if (trimmed.length === 0) {
       throw new Error("Auth token must not be empty.");
@@ -102,7 +89,7 @@ export class PairingManager {
           : `scoped:${verifiedScope}`;
 
     const existing = this.tokens.find((entry) =>
-      constantTimeHashEquals(entry.tokenHash, tokenHash)
+      constantTimeHashEquals(entry.tokenHash, tokenHash),
     );
     if (existing !== undefined) {
       existing.callerScope = verifiedScope;
@@ -114,14 +101,14 @@ export class PairingManager {
       tokenHash,
       deviceLabel: label,
       callerScope: verifiedScope,
-      issuedAt: Date.now()
+      issuedAt: Date.now(),
     });
   }
 
   createPairingCode(
     ttlMs: number = this.defaultPairingTtlMs,
     daemonUrl = "",
-    callerScope: CallerScope = "owner_chief"
+    callerScope: CallerScope = "owner_chief",
   ): DaemonPairingInfo {
     this.pruneExpiredPairingCodes();
 
@@ -134,14 +121,14 @@ export class PairingManager {
       codeHash: sha256Digest(pairingCode),
       expiresAt,
       used: false,
-      callerScope: verifiedScope
+      callerScope: verifiedScope,
     });
     this.consecutiveFailures = 0;
 
     return {
       pairingCode,
       expiresAt,
-      daemonUrl
+      daemonUrl,
     };
   }
 
@@ -174,19 +161,16 @@ export class PairingManager {
       this.consecutiveFailures = 0;
       return {
         invalidatedActiveCodes: revokedCount > 0,
-        consecutiveFailures: this.maxConsecutiveFailures
+        consecutiveFailures: this.maxConsecutiveFailures,
       };
     }
     return {
       invalidatedActiveCodes: false,
-      consecutiveFailures: this.consecutiveFailures
+      consecutiveFailures: this.consecutiveFailures,
     };
   }
 
-  exchangePairingCode(
-    code: string,
-    deviceLabel = "paired-device"
-  ): ExchangePairingResult | null {
+  exchangePairingCode(code: string, deviceLabel = "paired-device"): ExchangePairingResult | null {
     const trimmed = code.trim();
     if (trimmed.length === 0) {
       this.recordFailedPairingAttempt();
@@ -213,21 +197,20 @@ export class PairingManager {
     this.consecutiveFailures = 0;
     const token = `pmx_${randomBytes(32).toString("base64url")}`;
     const issuedAt = Date.now();
-    const normalizedLabel =
-      deviceLabel.trim().length > 0 ? deviceLabel.trim() : "paired-device";
+    const normalizedLabel = deviceLabel.trim().length > 0 ? deviceLabel.trim() : "paired-device";
 
     this.tokens.push({
       tokenHash: sha256Digest(token),
       deviceLabel: normalizedLabel,
       callerScope: matched.callerScope,
-      issuedAt
+      issuedAt,
     });
 
     return {
       token,
       deviceLabel: normalizedLabel,
       callerScope: matched.callerScope,
-      issuedAt
+      issuedAt,
     };
   }
 
@@ -264,10 +247,7 @@ export class PairingManager {
 
     for (let i = 0; i < this.tokens.length; i += 1) {
       const record = this.tokens[i];
-      if (
-        record !== undefined &&
-        constantTimeHashEquals(candidateHash, record.tokenHash)
-      ) {
+      if (record !== undefined && constantTimeHashEquals(candidateHash, record.tokenHash)) {
         removedIndex = i;
       }
     }

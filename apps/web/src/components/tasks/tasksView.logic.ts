@@ -165,12 +165,12 @@ const ZH_COPY: TasksViewCopy = {
   openDetailAction: "查看",
   startThreadAction: "新建工作区",
   noProjectSourcesTitle: "未选择项目来源",
-  noProjectSourcesDescription:
-    "请至少选择一个项目来源，让 Prismux 知道要从哪个主机/账户获取任务。",
+  noProjectSourcesDescription: "请至少选择一个项目来源，让 Prismux 知道要从哪个主机/账户获取任务。",
   noMatchingWorkTitle: "没有匹配的 GitHub 工作项",
   noMatchingWorkDescription: "更改查询条件或清空筛选器以查看其它任务。",
   noProjectsConfiguredTitle: "尚未添加任何项目",
-  noProjectsConfiguredDescription: "添加一个本地或远程 Git 项目后，即可在此聚合 Issue、PR 与工作区。",
+  noProjectsConfiguredDescription:
+    "添加一个本地或远程 Git 项目后，即可在此聚合 Issue、PR 与工作区。",
   projectsLinkedThreads: (count) => `${count} 个会话`,
   projectsOpenIssues: "查看 Issue",
   projectsOpenPrs: "查看 PR",
@@ -195,7 +195,8 @@ const EN_COPY: TasksViewCopy = {
   sourcePrefixGitHub: "GitHub",
   sourceSelectedProjects: "Selected projects",
   sourceNoProjectsSelected: "No projects selected",
-  sourceProjectCount: (count) => (count === 1 ? "1 project selected" : `${count} projects selected`),
+  sourceProjectCount: (count) =>
+    count === 1 ? "1 project selected" : `${count} projects selected`,
   tabIssues: "Issue",
   tabPrs: "PR",
   tabProjects: "Projects",

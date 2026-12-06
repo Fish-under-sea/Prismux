@@ -8,7 +8,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
-  unlinkSync
+  unlinkSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -21,7 +21,7 @@ import {
   CordisStreamingInstaller,
   EncryptedPluginCredentialStore,
   ManagedPluginSelfUpdateError,
-  type CordisPluginModule
+  type CordisPluginModule,
 } from "@prismux/cordis-kernel";
 import type { OfficialPluginCatalogEntry } from "@prismux/protocol";
 
@@ -99,9 +99,9 @@ function createTempMarketRoot(): {
 }
 
 function readRootPackageVersion(repoRoot: string): string {
-  const pkgRaw = JSON.parse(
-    readFileSync(join(repoRoot, "package.json"), "utf8")
-  ) as { version?: unknown };
+  const pkgRaw = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")) as {
+    version?: unknown;
+  };
   if (typeof pkgRaw.version !== "string" || pkgRaw.version.trim().length === 0) {
     throw new Error("Root package.json is missing a valid version string.");
   }
@@ -112,19 +112,15 @@ function packOfficialPluginArchive(
   repoRoot: string,
   pluginId: string,
   outDir: string,
-  version: string
+  version: string,
 ): Buffer {
   const packScript = join(repoRoot, "scripts", "pack-plugin.ts");
   const pluginDir = join(repoRoot, "plugins-official", `plugin-${pluginId}`);
-  execFileSync(
-    process.execPath,
-    [packScript, "--plugin", pluginDir, "--out", outDir],
-    {
-      cwd: repoRoot,
-      env: getSanitizedNodeEnv(),
-      encoding: "utf8"
-    }
-  );
+  execFileSync(process.execPath, [packScript, "--plugin", pluginDir, "--out", outDir], {
+    cwd: repoRoot,
+    env: getSanitizedNodeEnv(),
+    encoding: "utf8",
+  });
   const canonicalName = pluginId.startsWith("prismux-plugin-")
     ? `${pluginId}-${version}.wb-plugin`
     : `prismux-plugin-${pluginId}-${version}.wb-plugin`;
@@ -141,7 +137,7 @@ test("official catalog metadata verifies active qq & composer-mascots plugins, d
   const rootVersion = readRootPackageVersion(repoRoot);
   const installer = new CordisStreamingInstaller({
     pluginsDir,
-    hostVersion: rootVersion
+    hostVersion: rootVersion,
   });
 
   const catalogPath = join(repoRoot, "plugins-official", "catalog", "official.json");
@@ -176,19 +172,14 @@ test("official catalog metadata verifies active qq & composer-mascots plugins, d
   const host = new CordisPluginHost("daemon");
   const credStore = new EncryptedPluginCredentialStore({
     dataDir,
-    masterKey: "official-plugins-market-test-master-key"
+    masterKey: "official-plugins-market-test-master-key",
   });
 
   for (const targetId of ["qq", "composer-mascots"] as const) {
     const entry = entryById.get(targetId);
     assert.ok(entry !== undefined);
 
-    const archiveBytes = packOfficialPluginArchive(
-      repoRoot,
-      targetId,
-      archiveOutDir,
-      rootVersion
-    );
+    const archiveBytes = packOfficialPluginArchive(repoRoot, targetId, archiveOutDir, rootVersion);
     const actualSha256 = createHash("sha256").update(archiveBytes).digest("hex");
 
     // The catalog ships hashes of the RELEASED artifacts, while this test packs the
@@ -198,17 +189,14 @@ test("official catalog metadata verifies active qq & composer-mascots plugins, d
     const installEntry: OfficialPluginCatalogEntry = {
       ...entry,
       sha256: actualSha256,
-      bytes: archiveBytes.byteLength
+      bytes: archiveBytes.byteLength,
     };
 
     const installed = await installer.installOfficialEntry(installEntry, archiveBytes);
     assert.equal(installed.distribution, "managed");
     assert.equal(installed.manifest.id, targetId);
     assert.equal(installed.sha256, actualSha256);
-    assert.throws(
-      () => assertPluginSelfUpdateAllowed(installed),
-      ManagedPluginSelfUpdateError
-    );
+    assert.throws(() => assertPluginSelfUpdateAllowed(installed), ManagedPluginSelfUpdateError);
 
     const entryUrl = pathToFileURL(join(installed.installPath, "dist", "index.js")).href;
     const loadedRaw = (await import(entryUrl)) as Record<string, unknown>;
@@ -216,11 +204,7 @@ test("official catalog metadata verifies active qq & composer-mascots plugins, d
     assert.equal(typeof loadedRaw["apply"], "function");
 
     const pluginModule = loadedRaw as unknown as CordisPluginModule;
-    await host.mountPlugin(
-      installed,
-      pluginModule,
-      credStore.openForPlugin(installed.manifest.id)
-    );
+    await host.mountPlugin(installed, pluginModule, credStore.openForPlugin(installed.manifest.id));
     assert.equal(host.isMounted(targetId), true);
   }
 
@@ -240,7 +224,7 @@ test("official catalog metadata verifies active qq & composer-mascots plugins, d
     panels: 0,
     styles: 0,
     timers: 0,
-    effects: 0
+    effects: 0,
   });
 });
 
@@ -249,21 +233,16 @@ test("installOfficialEntry rejects 1-byte tampered .wb-plugin archive with Check
   const rootVersion = readRootPackageVersion(repoRoot);
   const installer = new CordisStreamingInstaller({
     pluginsDir,
-    hostVersion: rootVersion
+    hostVersion: rootVersion,
   });
 
   const catalog = await installer.loadOfficialCatalog(
-    join(repoRoot, "plugins-official", "catalog", "official.json")
+    join(repoRoot, "plugins-official", "catalog", "official.json"),
   );
   const qqEntry = catalog.plugins.find((entry) => entry.id === "qq");
   assert.ok(qqEntry !== undefined);
 
-  const original = packOfficialPluginArchive(
-    repoRoot,
-    "qq",
-    archiveOutDir,
-    rootVersion
-  );
+  const original = packOfficialPluginArchive(repoRoot, "qq", archiveOutDir, rootVersion);
   const tampered = Buffer.from(original);
   const tamperIndex = Math.floor(tampered.length / 2);
   const originalByte = tampered[tamperIndex];
@@ -273,7 +252,7 @@ test("installOfficialEntry rejects 1-byte tampered .wb-plugin archive with Check
   const packedEntry: OfficialPluginCatalogEntry = {
     ...qqEntry,
     sha256: createHash("sha256").update(original).digest("hex"),
-    bytes: original.byteLength
+    bytes: original.byteLength,
   };
 
   await assert.rejects(
@@ -283,6 +262,6 @@ test("installOfficialEntry rejects 1-byte tampered .wb-plugin archive with Check
       assert.equal(err.expected, packedEntry.sha256);
       assert.notEqual(err.actual, packedEntry.sha256);
       return true;
-    }
+    },
   );
 });

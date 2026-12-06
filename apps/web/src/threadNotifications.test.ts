@@ -145,7 +145,11 @@ describe("shouldPlayThreadNotificationSound", () => {
 
     // Individual toggles work cleanly
     expect(
-      shouldPlayThreadNotificationSound({ ...defaults, approvalSoundEnabled: false }, "input", false),
+      shouldPlayThreadNotificationSound(
+        { ...defaults, approvalSoundEnabled: false },
+        "input",
+        false,
+      ),
     ).toBe(false);
     expect(
       shouldPlayThreadNotificationSound(

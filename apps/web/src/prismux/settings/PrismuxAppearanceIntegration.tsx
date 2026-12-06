@@ -128,13 +128,8 @@ export function PrismuxAppearanceIntegration({
   readonly themeAdvancedSlot?: ReactNode;
 } = {}) {
   const gt = useGT();
-  const {
-    appearance,
-    setAppearance,
-    thinkingGifUrls,
-    uploadThinkingGif,
-    resetThinkingGif,
-  } = usePrismuxRuntime();
+  const { appearance, setAppearance, thinkingGifUrls, uploadThinkingGif, resetThinkingGif } =
+    usePrismuxRuntime();
   const [pickerReq, setPickerReq] = useState<ColorPickerOpenRequest | null>(null);
 
   const handleAppearanceChange = useCallback(

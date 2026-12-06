@@ -272,12 +272,14 @@ describe("renderWslBackendStatus", () => {
         desktopWslError: null,
         state: {
           preflightError: null,
-          startupError: "Process exited with code 1: Error: Cannot find module '@ff-labs/fff-bin-linux-x64-gnu'",
+          startupError:
+            "Process exited with code 1: Error: Cannot find module '@ff-labs/fff-bin-linux-x64-gnu'",
         },
       }),
     ).toEqual({
       kind: "startup-error",
-      message: "Process exited with code 1: Error: Cannot find module '@ff-labs/fff-bin-linux-x64-gnu'",
+      message:
+        "Process exited with code 1: Error: Cannot find module '@ff-labs/fff-bin-linux-x64-gnu'",
     });
   });
 

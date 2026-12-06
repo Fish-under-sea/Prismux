@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 import type { CallerScope } from "@prismux/protocol";
 import type {
   AppearanceConfigStore,
-  PersistedThinkingIndicatorConfig
+  PersistedThinkingIndicatorConfig,
 } from "./AppearanceConfigStore.js";
 
 const { Buffer } = NodeBuffer;
@@ -91,7 +91,7 @@ function writeFileAtomic(filePath: string, data: Buffer | string): void {
   NodeFS.mkdirSync(dir, { recursive: true });
   const tmpPath = NodePath.join(
     dir,
-    `.tmp-${NodePath.basename(filePath)}-${process.pid}-${NodeCrypto.randomUUID()}`
+    `.tmp-${NodePath.basename(filePath)}-${process.pid}-${NodeCrypto.randomUUID()}`,
   );
   try {
     if (typeof data === "string") {
@@ -114,7 +114,7 @@ function writeJsonResponse(res: ServerResponse, statusCode: number, payload: unk
   const body = `${JSON.stringify(payload)}\n`;
   res.writeHead(statusCode, {
     "content-type": "application/json; charset=utf-8",
-    "content-length": String(Buffer.byteLength(body, "utf8"))
+    "content-length": String(Buffer.byteLength(body, "utf8")),
   });
   res.end(body);
 }
@@ -130,7 +130,7 @@ async function readBoundedJsonBody(req: IncomingMessage, maxBytes: number): Prom
       throw new ThinkingGifAssetError(
         413,
         "PAYLOAD_TOO_LARGE",
-        `Thinking GIF request exceeded ${maxBytes} bytes.`
+        `Thinking GIF request exceeded ${maxBytes} bytes.`,
       );
     }
     chunks.push(buf);
@@ -173,14 +173,14 @@ export class ThinkingGifAssetStore {
       throw new ThinkingGifAssetError(
         400,
         "INVALID_GIF_HEADER",
-        "Uploaded thinking indicator must be a valid GIF87a or GIF89a file."
+        "Uploaded thinking indicator must be a valid GIF87a or GIF89a file.",
       );
     }
     if (gifBytes.length > MAX_THINKING_GIF_STORED_BYTES) {
       throw new ThinkingGifAssetError(
         413,
         "THINKING_GIF_TOO_LARGE",
-        `Compressed thinking GIF (${gifBytes.length} bytes) exceeds maximum stored limit (${MAX_THINKING_GIF_STORED_BYTES} bytes).`
+        `Compressed thinking GIF (${gifBytes.length} bytes) exceeds maximum stored limit (${MAX_THINKING_GIF_STORED_BYTES} bytes).`,
       );
     }
 
@@ -190,7 +190,7 @@ export class ThinkingGifAssetStore {
       throw new ThinkingGifAssetError(
         400,
         "INVALID_GIF_DIMENSIONS",
-        `Invalid GIF dimensions (${width}x${height}).`
+        `Invalid GIF dimensions (${width}x${height}).`,
       );
     }
 
@@ -202,7 +202,7 @@ export class ThinkingGifAssetStore {
         throw new ThinkingGifAssetError(
           413,
           "THINKING_STATIC_TOO_LARGE",
-          `Static preview asset exceeds maximum stored limit (${MAX_THINKING_GIF_STORED_BYTES} bytes).`
+          `Static preview asset exceeds maximum stored limit (${MAX_THINKING_GIF_STORED_BYTES} bytes).`,
         );
       }
       if (isValidPngMagic(staticPngBytes)) {
@@ -213,7 +213,7 @@ export class ThinkingGifAssetStore {
         throw new ThinkingGifAssetError(
           400,
           "INVALID_STATIC_ASSET",
-          "Static preview asset must be a valid PNG or GIF image."
+          "Static preview asset must be a valid PNG or GIF image.",
         );
       }
       writeFileAtomic(this.staticPngPath, staticPngBytes);
@@ -239,7 +239,7 @@ export class ThinkingGifAssetStore {
       staticContentType,
       width,
       height,
-      updatedAt: Date.now()
+      updatedAt: Date.now(),
     };
     writeFileAtomic(this.metaPath, `${JSON.stringify(meta, null, 2)}\n`);
     return meta;
@@ -259,11 +259,10 @@ export class ThinkingGifAssetStore {
         sha256: typeof parsed["sha256"] === "string" ? parsed["sha256"] : "",
         gifBytes: typeof parsed["gifBytes"] === "number" ? parsed["gifBytes"] : 0,
         staticBytes: typeof parsed["staticBytes"] === "number" ? parsed["staticBytes"] : 0,
-        staticContentType:
-          parsed["staticContentType"] === "image/png" ? "image/png" : "image/gif",
+        staticContentType: parsed["staticContentType"] === "image/png" ? "image/png" : "image/gif",
         width: typeof parsed["width"] === "number" ? parsed["width"] : 0,
         height: typeof parsed["height"] === "number" ? parsed["height"] : 0,
-        updatedAt: typeof parsed["updatedAt"] === "number" ? parsed["updatedAt"] : 0
+        updatedAt: typeof parsed["updatedAt"] === "number" ? parsed["updatedAt"] : 0,
       };
     } catch {
       return null;
@@ -285,7 +284,7 @@ export class ThinkingGifAssetStore {
       bytes,
       contentType: "image/gif",
       etag: `"${revision}"`,
-      revision
+      revision,
     };
   }
 
@@ -297,12 +296,13 @@ export class ThinkingGifAssetStore {
       if (isPng || isGif) {
         const meta = this.readMeta();
         const revision =
-          meta?.revision || NodeCrypto.createHash("sha256").update(bytes).digest("hex").slice(0, 16);
+          meta?.revision ||
+          NodeCrypto.createHash("sha256").update(bytes).digest("hex").slice(0, 16);
         return {
           bytes,
           contentType: isPng ? "image/png" : "image/gif",
           etag: `"${revision}-static"`,
-          revision
+          revision,
         };
       }
     }
@@ -314,7 +314,7 @@ export class ThinkingGifAssetStore {
       bytes: animated.bytes,
       contentType: "image/gif",
       etag: `"${animated.revision}-static"`,
-      revision: animated.revision
+      revision: animated.revision,
     };
   }
 
@@ -333,7 +333,7 @@ export class ThinkingGifAssetStore {
 const storeCache = new WeakMap<AppearanceConfigStore, ThinkingGifAssetStore>();
 
 export function getThinkingGifAssetStore(
-  appearanceStore: AppearanceConfigStore
+  appearanceStore: AppearanceConfigStore,
 ): ThinkingGifAssetStore {
   let cached = storeCache.get(appearanceStore);
   if (!cached) {
@@ -360,14 +360,14 @@ function sendBinaryAssetResponse(
   req: IncomingMessage,
   res: ServerResponse,
   method: string,
-  asset: StoredThinkingGifAsset
+  asset: StoredThinkingGifAsset,
 ): void {
   const ifNoneMatch = req.headers["if-none-match"];
   if (typeof ifNoneMatch === "string" && ifNoneMatch.trim() === asset.etag) {
     res.writeHead(304, {
       etag: asset.etag,
       "cache-control": "public, max-age=31536000, immutable",
-      "cross-origin-resource-policy": "cross-origin"
+      "cross-origin-resource-policy": "cross-origin",
     });
     res.end();
     return;
@@ -379,7 +379,7 @@ function sendBinaryAssetResponse(
     "cache-control": "public, max-age=31536000, immutable",
     etag: asset.etag,
     "x-content-type-options": "nosniff",
-    "cross-origin-resource-policy": "cross-origin"
+    "cross-origin-resource-policy": "cross-origin",
   });
   if (method === "HEAD") {
     res.end();
@@ -393,7 +393,7 @@ function sendBinaryAssetResponse(
  * Kept decoupled from DaemonRpcServer to preserve modularity and avoid God-File growth.
  */
 export async function handleThinkingGifHttpRoute(
-  ctx: HandleThinkingGifRouteContext
+  ctx: HandleThinkingGifRouteContext,
 ): Promise<boolean> {
   const { req, res, method, pathname, appearanceStore, authenticate } = ctx;
   if (!isThinkingGifRoute(pathname)) {
@@ -405,8 +405,8 @@ export async function handleThinkingGifHttpRoute(
       ok: false,
       error: {
         code: "APPEARANCE_UNAVAILABLE",
-        message: "AppearanceConfigStore is not configured."
-      }
+        message: "AppearanceConfigStore is not configured.",
+      },
     });
     return true;
   }
@@ -422,8 +422,8 @@ export async function handleThinkingGifHttpRoute(
           ok: false,
           error: {
             code: "THINKING_GIF_NOT_FOUND",
-            message: "No custom thinking GIF is currently stored."
-          }
+            message: "No custom thinking GIF is currently stored.",
+          },
         });
         return true;
       }
@@ -439,8 +439,8 @@ export async function handleThinkingGifHttpRoute(
           ok: false,
           error: {
             code: "THINKING_GIF_NOT_FOUND",
-            message: "No custom thinking GIF static frame is currently stored."
-          }
+            message: "No custom thinking GIF static frame is currently stored.",
+          },
         });
         return true;
       }
@@ -456,8 +456,8 @@ export async function handleThinkingGifHttpRoute(
           ok: false,
           error: {
             code: "FORBIDDEN_SCOPE",
-            message: `Scope "${scope}" cannot modify thinking indicator assets.`
-          }
+            message: `Scope "${scope}" cannot modify thinking indicator assets.`,
+          },
         });
         return true;
       }
@@ -467,7 +467,7 @@ export async function handleThinkingGifHttpRoute(
         throw new ThinkingGifAssetError(
           400,
           "INVALID_PARAMS",
-          "Thinking GIF payload must be a JSON object."
+          "Thinking GIF payload must be a JSON object.",
         );
       }
 
@@ -483,7 +483,7 @@ export async function handleThinkingGifHttpRoute(
         throw new ThinkingGifAssetError(
           400,
           "MISSING_GIF_PAYLOAD",
-          'Parameter "gifBase64" is required.'
+          'Parameter "gifBase64" is required.',
         );
       }
 
@@ -537,11 +537,11 @@ export async function handleThinkingGifHttpRoute(
         pixelCrisp:
           typeof rawBody["pixelCrisp"] === "boolean"
             ? rawBody["pixelCrisp"]
-            : meta.width <= 64 && meta.height <= 64
+            : meta.width <= 64 && meta.height <= 64,
       };
 
       const updated = appearanceStore.update({
-        thinkingIndicator: nextIndicatorPatch
+        thinkingIndicator: nextIndicatorPatch,
       });
 
       const animatedUrl = `${THINKING_GIF_PATH}?v=${encodeURIComponent(meta.revision)}`;
@@ -553,7 +553,7 @@ export async function handleThinkingGifHttpRoute(
         gifUrl: animatedUrl,
         staticUrl,
         thinkingIndicator: updated.thinkingIndicator,
-        meta
+        meta,
       });
       return true;
     }
@@ -566,8 +566,8 @@ export async function handleThinkingGifHttpRoute(
           ok: false,
           error: {
             code: "FORBIDDEN_SCOPE",
-            message: `Scope "${scope}" cannot delete thinking indicator assets.`
-          }
+            message: `Scope "${scope}" cannot delete thinking indicator assets.`,
+          },
         });
         return true;
       }
@@ -588,15 +588,15 @@ export async function handleThinkingGifHttpRoute(
           optimizedBytes: 0,
           frameCount: 0,
           originalFrameCount: 0,
-          durationMs: 0
-        }
+          durationMs: 0,
+        },
       });
 
       writeJsonResponse(res, 200, {
         ok: true,
         deleted: removed,
         removed,
-        thinkingIndicator: updated.thinkingIndicator
+        thinkingIndicator: updated.thinkingIndicator,
       });
       return true;
     }
@@ -605,8 +605,8 @@ export async function handleThinkingGifHttpRoute(
       ok: false,
       error: {
         code: "METHOD_NOT_ALLOWED",
-        message: `Method ${method} is not allowed for ${pathname}.`
-      }
+        message: `Method ${method} is not allowed for ${pathname}.`,
+      },
     });
     return true;
   } catch (err) {
@@ -615,8 +615,8 @@ export async function handleThinkingGifHttpRoute(
         ok: false,
         error: {
           code: err.code,
-          message: err.message
-        }
+          message: err.message,
+        },
       });
       return true;
     }

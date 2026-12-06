@@ -6,12 +6,12 @@ import {
   readdirSync,
   readFileSync,
   readSync,
-  statSync
+  statSync,
 } from "node:fs";
 import {
   open as openFileAsync,
   readdir as readdirAsync,
-  stat as statAsync
+  stat as statAsync,
 } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve, win32 } from "node:path";
@@ -20,7 +20,7 @@ import { promisify } from "node:util";
 import {
   buildSafeCliSpawnSpec,
   decodeWindowsProcessOutput,
-  findExecutableOnPath
+  findExecutableOnPath,
 } from "./WindowsEnvRefresh.js";
 
 /**
@@ -33,8 +33,7 @@ import {
 
 const execFileAsync = promisify(execFile);
 
-export const DEFAULT_DIAGNOSTICS_CLI_TIMEOUT_MS =
-  process.platform === "win32" ? 3_500 : 2_500;
+export const DEFAULT_DIAGNOSTICS_CLI_TIMEOUT_MS = process.platform === "win32" ? 3_500 : 2_500;
 const CLI_SPAWN_CONCURRENCY_LIMIT = 3;
 const WINDOWS_UNINSTALL_REG_TIMEOUT_MS = 600;
 export const CLI_DISCOVERY_POSITIVE_TTL_MS = 10 * 60 * 1000;
@@ -50,7 +49,7 @@ const MAX_DISCOVERY_CACHE_ENTRIES = 128;
 export function getTtlCached<T>(
   cache: Map<string, TtlCacheEntry<T>>,
   key: string,
-  nowMs = Date.now()
+  nowMs = Date.now(),
 ): { hit: true; value: T } | { hit: false } {
   const entry = cache.get(key);
   if (!entry) return { hit: false };
@@ -66,7 +65,7 @@ export function setTtlCached<T>(
   key: string,
   value: T,
   isPositive: boolean,
-  nowMs = Date.now()
+  nowMs = Date.now(),
 ): void {
   if (cache.size >= MAX_DISCOVERY_CACHE_ENTRIES && !cache.has(key)) {
     const oldestKey = cache.keys().next().value;
@@ -74,9 +73,7 @@ export function setTtlCached<T>(
       cache.delete(oldestKey);
     }
   }
-  const ttlMs = isPositive
-    ? CLI_DISCOVERY_POSITIVE_TTL_MS
-    : CLI_DISCOVERY_NEGATIVE_TTL_MS;
+  const ttlMs = isPositive ? CLI_DISCOVERY_POSITIVE_TTL_MS : CLI_DISCOVERY_NEGATIVE_TTL_MS;
   cache.set(key, { value, expiresAt: nowMs + ttlMs });
 }
 
@@ -138,7 +135,7 @@ export function clearCliDiscoveryCaches(): void {
 export function readEnvCaseInsensitive(
   env: Record<string, string | undefined>,
   key: string,
-  platform: NodeJS.Platform
+  platform: NodeJS.Platform,
 ): string | undefined {
   if (platform !== "win32") {
     const val = env[key]?.trim();
@@ -182,7 +179,7 @@ export async function pathExistsAsync(targetPath: string): Promise<boolean> {
 export function getDefaultCliExtraDirs(
   env: Record<string, string | undefined> = process.env,
   platform: NodeJS.Platform = process.platform,
-  homeDir: string = homedir()
+  homeDir: string = homedir(),
 ): string[] {
   const dirs: string[] = [];
   if (platform === "win32") {
@@ -206,7 +203,7 @@ export function getDefaultCliExtraDirs(
       join(localAppData, "Volta", "bin"),
       join(localAppData, "Programs", "DeepSeek Harness", "resources", "runtime", "cli", "bin"),
       join(localAppData, "DSH NEXT", "bin"),
-      join(localAppData, "Programs", "nodejs")
+      join(localAppData, "Programs", "nodejs"),
     );
     if (programFiles) dirs.push(join(programFiles, "nodejs"));
     if (voltaHome) dirs.push(join(voltaHome, "bin"));
@@ -218,7 +215,7 @@ export function getDefaultCliExtraDirs(
       join(userProfile, ".bun", "bin"),
       join(userProfile, "scoop", "shims"),
       join(userProfile, ".opencode", "bin"),
-      join(userProfile, ".dsh", "bin")
+      join(userProfile, ".dsh", "bin"),
     );
   } else {
     const home = readEnvCaseInsensitive(env, "HOME", platform) || homeDir;
@@ -237,7 +234,7 @@ export function getDefaultCliExtraDirs(
       join(home, ".npm-global", "bin"),
       join(home, ".pnpm-global", "bin"),
       "/opt/homebrew/bin",
-      "/usr/local/bin"
+      "/usr/local/bin",
     );
   }
   const seen = new Set<string>();
@@ -287,11 +284,7 @@ function createConcurrencyLimiter(maxConcurrent: number) {
 
 const runWithCliSpawnLimit = createConcurrencyLimiter(CLI_SPAWN_CONCURRENCY_LIMIT);
 
-function isProcessTimeoutError(
-  err: unknown,
-  elapsedMs: number,
-  timeoutMs: number
-): boolean {
+function isProcessTimeoutError(err: unknown, elapsedMs: number, timeoutMs: number): boolean {
   if (err && typeof err === "object") {
     const rec = err as {
       prismuxTimedOut?: unknown;
@@ -325,11 +318,11 @@ export async function execSafeCli(
     env?: Record<string, string | undefined>;
     platform?: NodeJS.Platform;
     maxBuffer?: number;
-  } = {}
+  } = {},
 ): Promise<{ stdout: string; stderr: string }> {
   const spec = buildSafeCliSpawnSpec(executablePath, args, {
     env: options.env ?? process.env,
-    platform: options.platform ?? process.platform
+    platform: options.platform ?? process.platform,
   });
   return runWithCliSpawnLimit(
     () =>
@@ -343,7 +336,7 @@ export async function execSafeCli(
             windowsHide: true,
             maxBuffer: options.maxBuffer ?? 512 * 1024,
             env: spec.env,
-            windowsVerbatimArguments: spec.windowsVerbatimArguments
+            windowsVerbatimArguments: spec.windowsVerbatimArguments,
           },
           (err, stdout, stderr) => {
             if (err) {
@@ -356,9 +349,9 @@ export async function execSafeCli(
             }
             resolveExec({
               stdout: String(stdout ?? ""),
-              stderr: String(stderr ?? "")
+              stderr: String(stderr ?? ""),
             });
-          }
+          },
         );
         // Immediately close stdin so Windows .cmd shims / interactive CLIs never block waiting for EOF.
         child.stdin?.on("error", () => {
@@ -369,7 +362,7 @@ export async function execSafeCli(
         } catch {
           // ignore stdin close failure
         }
-      })
+      }),
   );
 }
 
@@ -377,7 +370,7 @@ const DSH_ASAR_BOOTSTRAP_ENTRIES = [
   "lib/desktop-cli.js",
   "dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js",
   "dsh/node_modules/@deepseek-ai/dsh/lib/bin.js",
-  "node_modules/@deepseek-ai/dsh/lib/bin.js"
+  "node_modules/@deepseek-ai/dsh/lib/bin.js",
 ] as const;
 
 const WINDOWS_DSH_DESKTOP_CANDIDATES = [
@@ -385,7 +378,7 @@ const WINDOWS_DSH_DESKTOP_CANDIDATES = [
   { folder: "DSH NEXT", executable: "DSH NEXT.exe" },
   { folder: "DSH Desktop Beta", executable: "DSH Desktop Beta.exe" },
   { folder: "DSH Desktop", executable: "DSH Desktop.exe" },
-  { folder: "DSH", executable: "DSH.exe" }
+  { folder: "DSH", executable: "DSH.exe" },
 ] as const;
 
 const MACOS_DSH_DESKTOP_CANDIDATES = [
@@ -393,7 +386,7 @@ const MACOS_DSH_DESKTOP_CANDIDATES = [
   { bundle: "DSH NEXT.app", executable: "DSH NEXT" },
   { bundle: "DSH Desktop Beta.app", executable: "DSH Desktop Beta" },
   { bundle: "DSH Desktop.app", executable: "DSH Desktop" },
-  { bundle: "DSH.app", executable: "DSH" }
+  { bundle: "DSH.app", executable: "DSH" },
 ] as const;
 
 const LINUX_DSH_DESKTOP_CANDIDATES = [
@@ -402,7 +395,7 @@ const LINUX_DSH_DESKTOP_CANDIDATES = [
   { folder: "DSH NEXT", executable: "dsh-desktop-next" },
   { folder: "DSH Desktop Beta", executable: "dsh-desktop-beta" },
   { folder: "DSH Desktop", executable: "dsh-desktop" },
-  { folder: "DSH", executable: "dsh-desktop" }
+  { folder: "DSH", executable: "dsh-desktop" },
 ] as const;
 
 const DSH_ASAR_PACKAGE_JSON_CANDIDATES = [
@@ -412,7 +405,7 @@ const DSH_ASAR_PACKAGE_JSON_CANDIDATES = [
   "dsh/package.json",
   "node_modules/@deepseek-ai/dsh/package.json",
   "node_modules/@deepseek-ai/dsh-acp/package.json",
-  "package.json"
+  "package.json",
 ] as const;
 
 const MAX_ASAR_PACKAGE_JSON_BYTES = 4 * 1024 * 1024;
@@ -445,7 +438,7 @@ interface AsarFileLeaf {
 
 function lookupAsarEntryInHeader(
   header: { readonly files?: Record<string, unknown> },
-  relativeEntry: string
+  relativeEntry: string,
 ): AsarFileLeaf | null {
   let cursor: unknown = header;
   for (const segment of relativeEntry.split("/")) {
@@ -470,7 +463,7 @@ function lookupAsarEntryInHeader(
     ...(typeof leaf.offset === "string" || typeof leaf.offset === "number"
       ? { offset: leaf.offset }
       : {}),
-    ...(leaf.unpacked === true ? { unpacked: true } : {})
+    ...(leaf.unpacked === true ? { unpacked: true } : {}),
   };
 }
 
@@ -527,7 +520,7 @@ function readAsarHeaderCachedSync(asarPath: string): CachedAsarHeader | null {
       mtimeMs: st.mtimeMs,
       size: st.size,
       headerSize,
-      header
+      header,
     };
     storeCachedAsarHeader(cacheKey, entry);
     return entry;
@@ -587,7 +580,7 @@ async function readAsarHeaderCachedAsync(asarPath: string): Promise<CachedAsarHe
       mtimeMs: st.mtimeMs,
       size: st.size,
       headerSize,
-      header
+      header,
     };
     storeCachedAsarHeader(cacheKey, entry);
     return entry;
@@ -604,10 +597,7 @@ async function readAsarHeaderCachedAsync(asarPath: string): Promise<CachedAsarHe
   }
 }
 
-export function readAsarTextEntrySync(
-  asarPath: string,
-  relativeEntry: string
-): string | null {
+export function readAsarTextEntrySync(asarPath: string, relativeEntry: string): string | null {
   const directPath = join(asarPath, ...relativeEntry.split("/"));
   if (isExistingFile(directPath)) {
     try {
@@ -653,7 +643,7 @@ export function readAsarTextEntrySync(
 
 function readPackageVersionFromText(
   rawJson: string | null | undefined,
-  options: { requireDshName?: boolean } = {}
+  options: { requireDshName?: boolean } = {},
 ): string | null {
   if (!rawJson) return null;
   try {
@@ -690,13 +680,15 @@ function readDshVersionFromAsarOrAppDirSync(asarPath: string): string | null {
   return null;
 }
 
-export function resolveDshInstalledVersionFastSync(options: {
-  binaryPath?: string | null;
-  bootstrapPath?: string | null;
-  env?: Record<string, string | undefined>;
-  platform?: NodeJS.Platform;
-  homeDir?: string;
-} = {}): string | null {
+export function resolveDshInstalledVersionFastSync(
+  options: {
+    binaryPath?: string | null;
+    bootstrapPath?: string | null;
+    env?: Record<string, string | undefined>;
+    platform?: NodeJS.Platform;
+    homeDir?: string;
+  } = {},
+): string | null {
   const platform = options.platform ?? process.platform;
   const env = options.env ?? process.env;
   const homeDir = options.homeDir ?? homedir();
@@ -712,7 +704,7 @@ export function resolveDshInstalledVersionFastSync(options: {
     const unpackedAppMatch = /^(.*?[\\/]resources[\\/]app)(?:[\\/]|$)/i.exec(trimmedBootstrap);
     if (unpackedAppMatch?.[1]) {
       const version = readDshVersionFromAsarOrAppDirSync(
-        join(dirname(unpackedAppMatch[1]), "app.asar")
+        join(dirname(unpackedAppMatch[1]), "app.asar"),
       );
       if (version) return version;
     }
@@ -737,13 +729,13 @@ export function resolveDshInstalledVersionFastSync(options: {
       for (const relPkg of [
         "package.json",
         join("node_modules", "@deepseek-ai", "dsh", "package.json"),
-        join("node_modules", "@deepseek-ai", "dsh-acp", "package.json")
+        join("node_modules", "@deepseek-ai", "dsh-acp", "package.json"),
       ]) {
         const pkgPath = join(cursor, relPkg);
         if (isExistingFile(pkgPath)) {
           try {
             const version = readPackageVersionFromText(readFileSync(pkgPath, "utf8"), {
-              requireDshName: relPkg === "package.json"
+              requireDshName: relPkg === "package.json",
             });
             if (version) return version;
           } catch {
@@ -766,11 +758,11 @@ export function resolveDshInstalledVersionFastSync(options: {
       if (version) return version;
     }
     const unpackedAppMatch = /^(.*?[\\/]resources[\\/]app)(?:[\\/]|$)/i.exec(
-      packaged.bootstrapPath
+      packaged.bootstrapPath,
     );
     if (unpackedAppMatch?.[1]) {
       const version = readDshVersionFromAsarOrAppDirSync(
-        join(dirname(unpackedAppMatch[1]), "app.asar")
+        join(dirname(unpackedAppMatch[1]), "app.asar"),
       );
       if (version) return version;
     }
@@ -791,10 +783,7 @@ function hasAsarEntrySync(asarPath: string, relativeEntry: string): boolean {
   return lookupAsarEntryInHeader(cachedHeader.header, relativeEntry) !== null;
 }
 
-async function hasAsarEntryAsync(
-  asarPath: string,
-  relativeEntry: string
-): Promise<boolean> {
+async function hasAsarEntryAsync(asarPath: string, relativeEntry: string): Promise<boolean> {
   const directPath = join(asarPath, ...relativeEntry.split("/"));
   if (await isExistingFileAsync(directPath)) {
     return true;
@@ -809,7 +798,7 @@ async function hasAsarEntryAsync(
 const WINDOWS_UNINSTALL_REGISTRY_KEYS = [
   "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
   "HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
-  "HKLM\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
+  "HKLM\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
 ] as const;
 
 const WINDOWS_COMMON_DRIVES = ["C:", "D:", "E:", "F:"] as const;
@@ -826,7 +815,7 @@ const WINDOWS_DSH_DRIVE_SUBDIRS = [
   "DSH Desktop",
   "Program Files\\DSH Desktop",
   "Programs\\DSH Desktop",
-  "DSH"
+  "DSH",
 ] as const;
 const WINDOWS_UNINSTALLER_EXE_RE = /(?:uninstall|uninst|setup|update|squirrel)/i;
 const DSH_UNINSTALL_MATCH_RE =
@@ -843,19 +832,17 @@ interface DaemonWindowsUninstallEntry {
   readonly comments?: string;
 }
 
-export type DaemonWindowsRegistryQueryRunner = (
-  args: readonly string[]
-) => string | undefined;
+export type DaemonWindowsRegistryQueryRunner = (args: readonly string[]) => string | undefined;
 
 async function runWindowsUninstallRegQueryAsync(
-  args: readonly string[]
+  args: readonly string[],
 ): Promise<string | undefined> {
   try {
     const { stdout } = await execFileAsync("reg.exe", [...args], {
       timeout: WINDOWS_UNINSTALL_REG_TIMEOUT_MS,
       windowsHide: true,
       maxBuffer: 4 * 1024 * 1024,
-      encoding: "buffer"
+      encoding: "buffer",
     });
     return decodeWindowsProcessOutput(stdout);
   } catch {
@@ -865,7 +852,10 @@ async function runWindowsUninstallRegQueryAsync(
 
 export function normalizeWinInstallDir(raw: string | undefined): string | null {
   if (!raw) return null;
-  const cleaned = raw.trim().replace(/^"+|"+$/g, "").replace(/\//g, "\\");
+  const cleaned = raw
+    .trim()
+    .replace(/^"+|"+$/g, "")
+    .replace(/\//g, "\\");
   if (!/^[A-Za-z]:\\/.test(cleaned)) return null;
   const trimmed = cleaned.length > 3 ? cleaned.replace(/\\+$/, "") : cleaned;
   if (/^[A-Za-z]:\\Windows\\(?:System32|SysWOW64)$/i.test(trimmed)) {
@@ -887,12 +877,15 @@ export function extractDirFromWinCommandOrIcon(raw: string | undefined): string 
   }
   if (!candidatePath) {
     const exeMatch = /^([A-Za-z]:[\\/][^"<>|*?\r\n]+?\.(?:exe|cmd|bat|ico))(?:,|\s|$)/i.exec(
-      trimmed
+      trimmed,
     );
     candidatePath = exeMatch?.[1]?.trim() ?? null;
   }
   if (!candidatePath) {
-    const cleaned = trimmed.replace(/,-?\d+$/, "").replace(/^"+|"+$/g, "").trim();
+    const cleaned = trimmed
+      .replace(/,-?\d+$/, "")
+      .replace(/^"+|"+$/g, "")
+      .trim();
     if (/^[A-Za-z]:[\\/]/.test(cleaned)) {
       candidatePath = cleaned;
     }
@@ -941,34 +934,34 @@ function parseDaemonUninstallRegOutput(stdout: string): DaemonWindowsUninstallEn
       ? { quietUninstallString: values["quietuninstallstring"] }
       : {}),
     ...(values["displayicon"] ? { displayIcon: values["displayicon"] } : {}),
-    ...(values["comments"] ? { comments: values["comments"] } : {})
+    ...(values["comments"] ? { comments: values["comments"] } : {}),
   }));
 }
 
 function mergeDaemonUninstallEntry(
   base: DaemonWindowsUninstallEntry,
-  incoming: DaemonWindowsUninstallEntry
+  incoming: DaemonWindowsUninstallEntry,
 ): DaemonWindowsUninstallEntry {
   return {
     subkey: base.subkey,
-    ...(incoming.displayName ?? base.displayName
+    ...((incoming.displayName ?? base.displayName)
       ? { displayName: incoming.displayName ?? base.displayName }
       : {}),
-    ...(incoming.installLocation ?? base.installLocation
+    ...((incoming.installLocation ?? base.installLocation)
       ? { installLocation: incoming.installLocation ?? base.installLocation }
       : {}),
-    ...(incoming.uninstallString ?? base.uninstallString
+    ...((incoming.uninstallString ?? base.uninstallString)
       ? { uninstallString: incoming.uninstallString ?? base.uninstallString }
       : {}),
-    ...(incoming.quietUninstallString ?? base.quietUninstallString
+    ...((incoming.quietUninstallString ?? base.quietUninstallString)
       ? { quietUninstallString: incoming.quietUninstallString ?? base.quietUninstallString }
       : {}),
-    ...(incoming.displayIcon ?? base.displayIcon
+    ...((incoming.displayIcon ?? base.displayIcon)
       ? { displayIcon: incoming.displayIcon ?? base.displayIcon }
       : {}),
-    ...(incoming.comments ?? base.comments
+    ...((incoming.comments ?? base.comments)
       ? { comments: incoming.comments ?? base.comments }
-      : {})
+      : {}),
   };
 }
 
@@ -984,8 +977,7 @@ function discoverWindowsUninstallInstallDirsSync(options: {
   queryRegistry?: DaemonWindowsRegistryQueryRunner;
   bypassCache?: boolean;
 }): readonly string[] {
-  const useCache =
-    options.queryRegistry === undefined && options.bypassCache !== true;
+  const useCache = options.queryRegistry === undefined && options.bypassCache !== true;
   if (useCache) {
     const cached = getTtlCached(daemonUninstallDirsCache, options.cacheKey);
     if (cached.hit) return cached.value;
@@ -999,7 +991,7 @@ function discoverWindowsUninstallInstallDirsSync(options: {
         cacheKey: options.cacheKey,
         searchTerms: options.searchTerms,
         matchEntry: options.matchEntry,
-        ...(options.bypassCache ? { bypassCache: true } : {})
+        ...(options.bypassCache ? { bypassCache: true } : {}),
       })
         .catch(() => {})
         .finally(() => {
@@ -1037,7 +1029,7 @@ function discoverWindowsUninstallInstallDirsSync(options: {
       const fullOut = runQuery(["query", complete.subkey]);
       if (fullOut) {
         const exact = parseDaemonUninstallRegOutput(fullOut).find(
-          (entry) => entry.subkey.toLowerCase() === key
+          (entry) => entry.subkey.toLowerCase() === key,
         );
         if (exact) complete = mergeDaemonUninstallEntry(complete, exact);
       }
@@ -1047,7 +1039,7 @@ function discoverWindowsUninstallInstallDirsSync(options: {
       normalizeWinInstallDir(complete.installLocation),
       extractDirFromWinCommandOrIcon(complete.uninstallString),
       extractDirFromWinCommandOrIcon(complete.quietUninstallString),
-      extractDirFromWinCommandOrIcon(complete.displayIcon)
+      extractDirFromWinCommandOrIcon(complete.displayIcon),
     ]) {
       if (!candidate) continue;
       const lower = candidate.toLowerCase();
@@ -1067,8 +1059,7 @@ async function discoverWindowsUninstallInstallDirsAsync(options: {
   queryRegistry?: DaemonWindowsRegistryQueryRunner;
   bypassCache?: boolean;
 }): Promise<readonly string[]> {
-  const useCache =
-    options.queryRegistry === undefined && options.bypassCache !== true;
+  const useCache = options.queryRegistry === undefined && options.bypassCache !== true;
   if (useCache) {
     const cached = getTtlCached(daemonUninstallDirsCache, options.cacheKey);
     if (cached.hit) return cached.value;
@@ -1108,7 +1099,7 @@ async function discoverWindowsUninstallInstallDirsAsync(options: {
       const fullOut = await runQuery(["query", complete.subkey]);
       if (fullOut) {
         const exact = parseDaemonUninstallRegOutput(fullOut).find(
-          (entry) => entry.subkey.toLowerCase() === key
+          (entry) => entry.subkey.toLowerCase() === key,
         );
         if (exact) complete = mergeDaemonUninstallEntry(complete, exact);
       }
@@ -1118,7 +1109,7 @@ async function discoverWindowsUninstallInstallDirsAsync(options: {
       normalizeWinInstallDir(complete.installLocation),
       extractDirFromWinCommandOrIcon(complete.uninstallString),
       extractDirFromWinCommandOrIcon(complete.quietUninstallString),
-      extractDirFromWinCommandOrIcon(complete.displayIcon)
+      extractDirFromWinCommandOrIcon(complete.displayIcon),
     ]) {
       if (!candidate) continue;
       const lower = candidate.toLowerCase();
@@ -1152,9 +1143,7 @@ function collectDshDirExecutableCandidatesSync(installDir: string): string[] {
   return candidates;
 }
 
-async function collectDshDirExecutableCandidatesAsync(
-  installDir: string
-): Promise<string[]> {
+async function collectDshDirExecutableCandidatesAsync(installDir: string): Promise<string[]> {
   const candidates: string[] = [];
   for (const candidate of WINDOWS_DSH_DESKTOP_CANDIDATES) {
     candidates.push(join(installDir, candidate.executable));
@@ -1176,7 +1165,7 @@ function buildDshDiscoveryCacheKey(
   platform: NodeJS.Platform,
   homeDir: string,
   scanRegistry: boolean,
-  shouldScanDriveRoots: boolean
+  shouldScanDriveRoots: boolean,
 ): string {
   const readEnv = (k: string) => readEnvCaseInsensitive(env, k, platform) ?? "";
   return [
@@ -1190,7 +1179,7 @@ function buildDshDiscoveryCacheKey(
     readEnv("LOCALAPPDATA"),
     readEnv("ProgramFiles"),
     readEnv("ProgramFiles(x86)"),
-    readEnv("HOME")
+    readEnv("HOME"),
   ].join("|");
 }
 
@@ -1199,7 +1188,7 @@ function buildAgyDiscoveryCacheKey(
   platform: NodeJS.Platform,
   homeDir: string,
   scanRegistry: boolean,
-  shouldScanDriveRoots: boolean
+  shouldScanDriveRoots: boolean,
 ): string {
   const readEnv = (k: string) => readEnvCaseInsensitive(env, k, platform) ?? "";
   return [
@@ -1211,7 +1200,7 @@ function buildAgyDiscoveryCacheKey(
     readEnv("LOCALAPPDATA"),
     readEnv("ProgramFiles"),
     readEnv("ProgramFiles(x86)"),
-    readEnv("HOME")
+    readEnv("HOME"),
   ].join("|");
 }
 
@@ -1242,7 +1231,7 @@ async function isValidDshBootstrapPathAsync(bootstrapPath: string): Promise<bool
 
 function resolveDshDesktopBootstrapSync(
   executablePath: string,
-  platform: NodeJS.Platform
+  platform: NodeJS.Platform,
 ): string | null {
   const appDir = dirname(executablePath);
   const resourcesDir =
@@ -1265,7 +1254,7 @@ function resolveDshDesktopBootstrapSync(
 
 async function resolveDshDesktopBootstrapAsync(
   executablePath: string,
-  platform: NodeJS.Platform
+  platform: NodeJS.Platform,
 ): Promise<string | null> {
   const appDir = dirname(executablePath);
   const resourcesDir =
@@ -1296,13 +1285,11 @@ export function findPackagedDshDesktopCli(
     scanDriveRoots?: boolean;
     deepScan?: boolean;
     bypassCache?: boolean;
-  } = {}
+  } = {},
 ): { executablePath: string; bootstrapPath: string } | null {
   const scanRegistry = options.scanRegistry !== false;
-  const shouldScanDriveRoots =
-    options.deepScan === true || options.scanDriveRoots === true;
-  const useCache =
-    options.queryRegistry === undefined && options.bypassCache !== true;
+  const shouldScanDriveRoots = options.deepScan === true || options.scanDriveRoots === true;
+  const useCache = options.queryRegistry === undefined && options.bypassCache !== true;
   const cacheKey = useCache
     ? buildDshDiscoveryCacheKey(env, platform, homeDir, scanRegistry, shouldScanDriveRoots)
     : "";
@@ -1311,8 +1298,7 @@ export function findPackagedDshDesktopCli(
     if (cached.hit) return cached.value;
   }
 
-  const readEnv = (key: string): string | undefined =>
-    readEnvCaseInsensitive(env, key, platform);
+  const readEnv = (key: string): string | undefined => readEnvCaseInsensitive(env, key, platform);
 
   const explicitApp = readEnv("DSH_DESKTOP_APP_EXECUTABLE");
   const explicitBootstrap = readEnv("DSH_DESKTOP_DSH_BOOTSTRAP");
@@ -1340,7 +1326,7 @@ export function findPackagedDshDesktopCli(
 
   const probeCandidatesSync = (
     candidates: readonly string[],
-    seen: Set<string>
+    seen: Set<string>,
   ): { executablePath: string; bootstrapPath: string } | null => {
     for (const executablePath of candidates) {
       const dedupeKey = platform === "win32" ? executablePath.toLowerCase() : executablePath;
@@ -1366,7 +1352,7 @@ export function findPackagedDshDesktopCli(
       join(localAppData, "Programs"),
       localAppData,
       ...(programFiles ? [programFiles] : []),
-      ...(programFilesX86 ? [programFilesX86] : [])
+      ...(programFilesX86 ? [programFilesX86] : []),
     ];
     for (const root of roots) {
       for (const candidate of WINDOWS_DSH_DESKTOP_CANDIDATES) {
@@ -1378,7 +1364,7 @@ export function findPackagedDshDesktopCli(
     for (const root of ["/Applications", join(home, "Applications")]) {
       for (const candidate of MACOS_DSH_DESKTOP_CANDIDATES) {
         fastCandidates.push(
-          join(root, candidate.bundle, "Contents", "MacOS", candidate.executable)
+          join(root, candidate.bundle, "Contents", "MacOS", candidate.executable),
         );
       }
     }
@@ -1410,7 +1396,7 @@ export function findPackagedDshDesktopCli(
           DSH_UNINSTALL_MATCH_RE.test(entry.uninstallString ?? "") ||
           DSH_UNINSTALL_MATCH_RE.test(entry.displayIcon ?? ""),
         ...(options.queryRegistry ? { queryRegistry: options.queryRegistry } : {}),
-        ...(options.bypassCache ? { bypassCache: true } : {})
+        ...(options.bypassCache ? { bypassCache: true } : {}),
       });
       for (const dir of registryDirs) {
         fallbackCandidates.push(...collectDshDirExecutableCandidatesSync(dir));
@@ -1449,13 +1435,11 @@ export async function findPackagedDshDesktopCliAsync(
     scanDriveRoots?: boolean;
     deepScan?: boolean;
     bypassCache?: boolean;
-  } = {}
+  } = {},
 ): Promise<{ executablePath: string; bootstrapPath: string } | null> {
   const scanRegistry = options.scanRegistry !== false;
-  const shouldScanDriveRoots =
-    options.deepScan === true || options.scanDriveRoots === true;
-  const useCache =
-    options.queryRegistry === undefined && options.bypassCache !== true;
+  const shouldScanDriveRoots = options.deepScan === true || options.scanDriveRoots === true;
+  const useCache = options.queryRegistry === undefined && options.bypassCache !== true;
   const cacheKey = useCache
     ? buildDshDiscoveryCacheKey(env, platform, homeDir, scanRegistry, shouldScanDriveRoots)
     : "";
@@ -1464,8 +1448,7 @@ export async function findPackagedDshDesktopCliAsync(
     if (cached.hit) return cached.value;
   }
 
-  const readEnv = (key: string): string | undefined =>
-    readEnvCaseInsensitive(env, key, platform);
+  const readEnv = (key: string): string | undefined => readEnvCaseInsensitive(env, key, platform);
 
   const explicitApp = readEnv("DSH_DESKTOP_APP_EXECUTABLE");
   const explicitBootstrap = readEnv("DSH_DESKTOP_DSH_BOOTSTRAP");
@@ -1493,7 +1476,7 @@ export async function findPackagedDshDesktopCliAsync(
 
   const probeCandidatesAsync = async (
     candidates: readonly string[],
-    seen: Set<string>
+    seen: Set<string>,
   ): Promise<{ executablePath: string; bootstrapPath: string } | null> => {
     for (const executablePath of candidates) {
       const dedupeKey = platform === "win32" ? executablePath.toLowerCase() : executablePath;
@@ -1519,7 +1502,7 @@ export async function findPackagedDshDesktopCliAsync(
       join(localAppData, "Programs"),
       localAppData,
       ...(programFiles ? [programFiles] : []),
-      ...(programFilesX86 ? [programFilesX86] : [])
+      ...(programFilesX86 ? [programFilesX86] : []),
     ];
     for (const root of roots) {
       for (const candidate of WINDOWS_DSH_DESKTOP_CANDIDATES) {
@@ -1531,7 +1514,7 @@ export async function findPackagedDshDesktopCliAsync(
     for (const root of ["/Applications", join(home, "Applications")]) {
       for (const candidate of MACOS_DSH_DESKTOP_CANDIDATES) {
         fastCandidates.push(
-          join(root, candidate.bundle, "Contents", "MacOS", candidate.executable)
+          join(root, candidate.bundle, "Contents", "MacOS", candidate.executable),
         );
       }
     }
@@ -1563,7 +1546,7 @@ export async function findPackagedDshDesktopCliAsync(
           DSH_UNINSTALL_MATCH_RE.test(entry.uninstallString ?? "") ||
           DSH_UNINSTALL_MATCH_RE.test(entry.displayIcon ?? ""),
         ...(options.queryRegistry ? { queryRegistry: options.queryRegistry } : {}),
-        ...(options.bypassCache ? { bypassCache: true } : {})
+        ...(options.bypassCache ? { bypassCache: true } : {}),
       });
       for (const dir of registryDirs) {
         fallbackCandidates.push(...(await collectDshDirExecutableCandidatesAsync(dir)));
@@ -1602,13 +1585,11 @@ export function findPackagedAntigravityCli(
     scanDriveRoots?: boolean;
     deepScan?: boolean;
     bypassCache?: boolean;
-  } = {}
+  } = {},
 ): string | null {
   const scanRegistry = options.scanRegistry !== false;
-  const shouldScanDriveRoots =
-    options.deepScan === true || options.scanDriveRoots === true;
-  const useCache =
-    options.queryRegistry === undefined && options.bypassCache !== true;
+  const shouldScanDriveRoots = options.deepScan === true || options.scanDriveRoots === true;
+  const useCache = options.queryRegistry === undefined && options.bypassCache !== true;
   const cacheKey = useCache
     ? buildAgyDiscoveryCacheKey(env, platform, homeDir, scanRegistry, shouldScanDriveRoots)
     : "";
@@ -1623,7 +1604,7 @@ export function findPackagedAntigravityCli(
       join(home, ".antigravity", "bin", "agy"),
       join(home, ".local", "bin", "agy"),
       "/opt/homebrew/bin/agy",
-      "/usr/local/bin/agy"
+      "/usr/local/bin/agy",
     ]) {
       if (isExistingFile(candidate)) {
         if (useCache) setTtlCached(packagedAgyCache, cacheKey, candidate, true);
@@ -1666,7 +1647,7 @@ export function findPackagedAntigravityCli(
       : []),
     ...(programFilesX86
       ? [join(programFilesX86, "Antigravity", "bin"), join(programFilesX86, "Antigravity")]
-      : [])
+      : []),
   ];
 
   // Fast pure-FS check FIRST (ZERO reg.exe spawns when installed in standard paths).
@@ -1685,7 +1666,7 @@ export function findPackagedAntigravityCli(
         entry.displayName !== undefined &&
         ANTIGRAVITY_UNINSTALL_MATCH_RE.test(entry.displayName.trim()),
       ...(options.queryRegistry ? { queryRegistry: options.queryRegistry } : {}),
-      ...(options.bypassCache ? { bypassCache: true } : {})
+      ...(options.bypassCache ? { bypassCache: true } : {}),
     });
     for (const dir of registryDirs) {
       fallbackDirs.push(join(dir, "bin"), dir, join(dir, "resources", "app", "bin"));
@@ -1697,7 +1678,7 @@ export function findPackagedAntigravityCli(
       fallbackDirs.push(
         `${drive}\\Antigravity\\bin`,
         `${drive}\\Program Files\\Antigravity\\bin`,
-        `${drive}\\Programs\\Antigravity\\bin`
+        `${drive}\\Programs\\Antigravity\\bin`,
       );
     }
   }
@@ -1721,13 +1702,11 @@ export async function findPackagedAntigravityCliAsync(
     scanDriveRoots?: boolean;
     deepScan?: boolean;
     bypassCache?: boolean;
-  } = {}
+  } = {},
 ): Promise<string | null> {
   const scanRegistry = options.scanRegistry !== false;
-  const shouldScanDriveRoots =
-    options.deepScan === true || options.scanDriveRoots === true;
-  const useCache =
-    options.queryRegistry === undefined && options.bypassCache !== true;
+  const shouldScanDriveRoots = options.deepScan === true || options.scanDriveRoots === true;
+  const useCache = options.queryRegistry === undefined && options.bypassCache !== true;
   const cacheKey = useCache
     ? buildAgyDiscoveryCacheKey(env, platform, homeDir, scanRegistry, shouldScanDriveRoots)
     : "";
@@ -1742,7 +1721,7 @@ export async function findPackagedAntigravityCliAsync(
       join(home, ".antigravity", "bin", "agy"),
       join(home, ".local", "bin", "agy"),
       "/opt/homebrew/bin/agy",
-      "/usr/local/bin/agy"
+      "/usr/local/bin/agy",
     ]) {
       if (await isExistingFileAsync(candidate)) {
         if (useCache) setTtlCached(packagedAgyCache, cacheKey, candidate, true);
@@ -1755,7 +1734,7 @@ export async function findPackagedAntigravityCliAsync(
 
   const probeDirsAsync = async (
     dirs: readonly string[],
-    seen: Set<string>
+    seen: Set<string>,
   ): Promise<string | null> => {
     for (const dir of dirs) {
       const key = dir.toLowerCase();
@@ -1788,7 +1767,7 @@ export async function findPackagedAntigravityCliAsync(
       : []),
     ...(programFilesX86
       ? [join(programFilesX86, "Antigravity", "bin"), join(programFilesX86, "Antigravity")]
-      : [])
+      : []),
   ];
 
   // Fast pure-FS check FIRST (ZERO reg.exe spawns when installed in standard paths).
@@ -1807,7 +1786,7 @@ export async function findPackagedAntigravityCliAsync(
         entry.displayName !== undefined &&
         ANTIGRAVITY_UNINSTALL_MATCH_RE.test(entry.displayName.trim()),
       ...(options.queryRegistry ? { queryRegistry: options.queryRegistry } : {}),
-      ...(options.bypassCache ? { bypassCache: true } : {})
+      ...(options.bypassCache ? { bypassCache: true } : {}),
     });
     for (const dir of registryDirs) {
       fallbackDirs.push(join(dir, "bin"), dir, join(dir, "resources", "app", "bin"));
@@ -1819,7 +1798,7 @@ export async function findPackagedAntigravityCliAsync(
       fallbackDirs.push(
         `${drive}\\Antigravity\\bin`,
         `${drive}\\Program Files\\Antigravity\\bin`,
-        `${drive}\\Programs\\Antigravity\\bin`
+        `${drive}\\Programs\\Antigravity\\bin`,
       );
     }
   }
@@ -1845,7 +1824,7 @@ export function locateCliBinaryFastSync(
     platform?: NodeJS.Platform;
     homeDir?: string;
     includeFallbackDirs?: boolean;
-  } = {}
+  } = {},
 ): string | null {
   const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
@@ -1865,7 +1844,7 @@ export function locateCliBinaryFastSync(
     return findPackagedAntigravityCli(env, platform, homeDir, {
       scanRegistry: false,
       scanDriveRoots: false,
-      bypassCache: true
+      bypassCache: true,
     });
   }
   if (normalized === "dsh") {
@@ -1873,7 +1852,7 @@ export function locateCliBinaryFastSync(
       findPackagedDshDesktopCli(env, platform, homeDir, {
         scanRegistry: false,
         scanDriveRoots: false,
-        bypassCache: true
+        bypassCache: true,
       })?.executablePath ?? null
     );
   }
@@ -1891,7 +1870,7 @@ export async function defaultCliProbe(
     deepScan?: boolean;
     refresh?: boolean;
     bypassCache?: boolean;
-  } = {}
+  } = {},
 ): Promise<CliProbeResult> {
   const started = performance.now();
   const env = options.env ?? process.env;
@@ -1909,7 +1888,7 @@ export async function defaultCliProbe(
         deepScan ? "deep1" : "deep0",
         pathEnv,
         readEnvCaseInsensitive(env, "LOCALAPPDATA", platform) ?? "",
-        readEnvCaseInsensitive(env, "USERPROFILE", platform) ?? ""
+        readEnvCaseInsensitive(env, "USERPROFILE", platform) ?? "",
       ].join("|")
     : "";
 
@@ -1922,12 +1901,7 @@ export async function defaultCliProbe(
 
   const storeAndReturn = (result: CliProbeResult): CliProbeResult => {
     if (useCache && result.timedOut !== true) {
-      setTtlCached(
-        cliProbeCache,
-        probeCacheKey,
-        result,
-        result.found && !result.error
-      );
+      setTtlCached(cliProbeCache, probeCacheKey, result, result.found && !result.error);
     }
     return result;
   };
@@ -1936,33 +1910,33 @@ export async function defaultCliProbe(
   let located = findExecutableOnPath([command], {
     env,
     platform,
-    extraDirs
+    extraDirs,
   });
   if (!located && command.trim().toLowerCase() === "agy" && includeFallback) {
     located = await findPackagedAntigravityCliAsync(env, platform, homedir(), {
       deepScan,
-      bypassCache: options.refresh === true || options.bypassCache === true
+      bypassCache: options.refresh === true || options.bypassCache === true,
     });
   }
   if (!located) {
     if (command.trim().toLowerCase() === "dsh" && includeFallback) {
       const packagedDsh = await findPackagedDshDesktopCliAsync(env, platform, homedir(), {
         deepScan,
-        bypassCache: options.refresh === true || options.bypassCache === true
+        bypassCache: options.refresh === true || options.bypassCache === true,
       });
       if (packagedDsh) {
         const fastVersion = resolveDshInstalledVersionFastSync({
           binaryPath: packagedDsh.executablePath,
           bootstrapPath: packagedDsh.bootstrapPath,
           env,
-          platform
+          platform,
         });
         if (fastVersion) {
           return storeAndReturn({
             found: true,
             path: packagedDsh.executablePath,
             version: fastVersion,
-            latencyMs: Math.max(0, Math.round(performance.now() - started))
+            latencyMs: Math.max(0, Math.round(performance.now() - started)),
           });
         }
         const dshEnv: Record<string, string | undefined> = {};
@@ -1987,7 +1961,7 @@ export async function defaultCliProbe(
                     timeout: timeoutMs,
                     windowsHide: true,
                     maxBuffer: 512 * 1024,
-                    env: dshEnv
+                    env: dshEnv,
                   },
                   (err, stdout, stderr) => {
                     if (err) {
@@ -2000,9 +1974,9 @@ export async function defaultCliProbe(
                     }
                     resolveExec({
                       stdout: String(stdout ?? ""),
-                      stderr: String(stderr ?? "")
+                      stderr: String(stderr ?? ""),
                     });
-                  }
+                  },
                 );
                 child.stdin?.on("error", () => {
                   // Ignore EPIPE when child exits before stdin closes.
@@ -2012,14 +1986,14 @@ export async function defaultCliProbe(
                 } catch {
                   // ignore stdin close failure
                 }
-              })
+              }),
           );
           const combined = `${result.stdout}\n${result.stderr}`;
           return storeAndReturn({
             found: true,
             path: packagedDsh.executablePath,
             version: extractFirstVersionLine(combined),
-            latencyMs: Math.max(0, Math.round(performance.now() - dshExecStarted))
+            latencyMs: Math.max(0, Math.round(performance.now() - dshExecStarted)),
           });
         } catch (err) {
           const timedOut = isProcessTimeoutError(err, performance.now() - started, timeoutMs);
@@ -2029,7 +2003,7 @@ export async function defaultCliProbe(
             version: null,
             latencyMs: Math.max(0, Math.round(performance.now() - started)),
             ...(timedOut ? { timedOut: true } : {}),
-            error: err instanceof Error ? err.message : String(err)
+            error: err instanceof Error ? err.message : String(err),
           });
         }
       }
@@ -2039,14 +2013,14 @@ export async function defaultCliProbe(
       path: null,
       version: null,
       latencyMs: Math.max(0, Math.round(performance.now() - started)),
-      error: `PATH 中未找到 ${command}`
+      error: `PATH 中未找到 ${command}`,
     });
   }
 
   try {
     const { stdout, stderr } = await execSafeCli(located, args, timeoutMs, {
       env,
-      platform
+      platform,
     });
     const combined = `${stdout}\n${stderr}`;
     let version = extractFirstVersionLine(combined);
@@ -2054,7 +2028,7 @@ export async function defaultCliProbe(
       const fastVersion = resolveDshInstalledVersionFastSync({
         binaryPath: located,
         env,
-        platform
+        platform,
       });
       if (fastVersion) {
         version = fastVersion;
@@ -2064,21 +2038,21 @@ export async function defaultCliProbe(
       found: true,
       path: located,
       version,
-      latencyMs: Math.max(0, Math.round(performance.now() - started))
+      latencyMs: Math.max(0, Math.round(performance.now() - started)),
     });
   } catch (err) {
     if (command.trim().toLowerCase() === "dsh") {
       const fastVersion = resolveDshInstalledVersionFastSync({
         binaryPath: located,
         env,
-        platform
+        platform,
       });
       if (fastVersion) {
         return storeAndReturn({
           found: true,
           path: located,
           version: fastVersion,
-          latencyMs: Math.max(0, Math.round(performance.now() - started))
+          latencyMs: Math.max(0, Math.round(performance.now() - started)),
         });
       }
     }
@@ -2089,7 +2063,7 @@ export async function defaultCliProbe(
       version: null,
       latencyMs: Math.max(0, Math.round(performance.now() - started)),
       ...(timedOut ? { timedOut: true } : {}),
-      error: err instanceof Error ? err.message : String(err)
+      error: err instanceof Error ? err.message : String(err),
     });
   }
 }

@@ -37,7 +37,13 @@ import { Button } from "../ui/button";
 import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./usageLimitsShared";
+import {
+  PaceIcon,
+  ResetCreditDialog,
+  barColor,
+  usePaceMark,
+  useResetCredit,
+} from "./usageLimitsShared";
 import { useConfiguredUsageProviders } from "./usageProviders";
 import {
   collectExternalUsageLinks,
@@ -654,12 +660,7 @@ function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: nu
         {label}
       </h2>
       {windows.map((window) => (
-        <PoolWindowCard
-          key={`${window.kind}:${window.id}`}
-          pool={window}
-          color={color}
-          now={now}
-        />
+        <PoolWindowCard key={`${window.kind}:${window.id}`} pool={window} color={color} now={now} />
       ))}
     </section>
   );

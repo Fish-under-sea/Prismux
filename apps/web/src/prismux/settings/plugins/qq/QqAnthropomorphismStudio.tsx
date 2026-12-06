@@ -58,10 +58,7 @@ const API_BASE = "/v1/plugins/runtime/qq";
 
 type AnthropomorphismPresetId = "restrained_secretary" | "group_buddy" | "immersive_companion";
 type GroupTriggerMode = "at_only" | "at_and_keywords" | "at_keywords_and_chime";
-type DeployPromptScenario =
-  | "tts_deploy"
-  | "community_plugins"
-  | "sticker_tagging";
+type DeployPromptScenario = "tts_deploy" | "community_plugins" | "sticker_tagging";
 type NeroNetPanelPosition = "top" | "sidebar" | "bottom";
 
 const STICKER_EMOTION_LABELS: Readonly<Record<string, string>> = {
@@ -369,8 +366,9 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
         const res = await daemonRequestJson<{
           policy?: { allowReadOnlyProgressQuery?: boolean };
         }>(`/v1/chief/qq-groups`);
-        const list = (res as { groups?: Array<{ groupId: string; allowReadOnlyProgressQuery?: boolean }> })
-          ?.groups;
+        const list = (
+          res as { groups?: Array<{ groupId: string; allowReadOnlyProgressQuery?: boolean }> }
+        )?.groups;
         const found = list?.find((g) => g.groupId === gid);
         setGroupAllowProgress(found?.allowReadOnlyProgressQuery === true);
       } catch {
@@ -435,10 +433,7 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
   }, [daemonRequestJson]);
 
   const persistGovernancePatch = useCallback(
-    async (
-      updater: (prev: GovernancePayload) => GovernancePayload,
-      successHint?: string,
-    ) => {
+    async (updater: (prev: GovernancePayload) => GovernancePayload, successHint?: string) => {
       if (!governance) return;
       const previous = governance;
       const next = updater(previous);
@@ -522,13 +517,12 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
   const handleToggleNeroNetCategory = async (category: string, enabled: boolean) => {
     setBusyKey(`nn-${category}`);
     try {
-      const res = await daemonRequestJson<{ neronetActions: CapabilitiesResponse["neronetActions"] }>(
-        `${API_BASE}/neronet/actions`,
-        {
-          method: "POST",
-          body: JSON.stringify({ categories: { [category]: enabled } }),
-        },
-      );
+      const res = await daemonRequestJson<{
+        neronetActions: CapabilitiesResponse["neronetActions"];
+      }>(`${API_BASE}/neronet/actions`, {
+        method: "POST",
+        body: JSON.stringify({ categories: { [category]: enabled } }),
+      });
       if (res?.neronetActions) {
         setCaps((prev) => (prev ? { ...prev, neronetActions: res.neronetActions } : prev));
         toastManager.add({
@@ -746,9 +740,7 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
       });
       toastManager.add({
         type: "success",
-        title: checked
-          ? `群 ${gid} 已开启脱敏只读进度查询`
-          : `群 ${gid} 已关闭只读进度查询`,
+        title: checked ? `群 ${gid} 已开启脱敏只读进度查询` : `群 ${gid} 已关闭只读进度查询`,
       });
     } catch {
       setGroupAllowProgress(!checked);
@@ -764,20 +756,21 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
       for (const file of Array.from(files)) {
         if (!file.type.startsWith("image/")) continue;
         const b64 = await fileToBase64(file);
-        const res = await daemonRequestJson<{ ok?: boolean; deduplicated?: boolean; error?: string }>(
-          `${API_BASE}/stickers/upload`,
-          {
-            method: "POST",
-            body: JSON.stringify({
-              base64Data: b64,
-              fileName: file.name,
-              mimeType: file.type,
-              emotion: stickerUploadEmotion,
-              scope: stickerUploadScope,
-              source,
-            }),
-          },
-        );
+        const res = await daemonRequestJson<{
+          ok?: boolean;
+          deduplicated?: boolean;
+          error?: string;
+        }>(`${API_BASE}/stickers/upload`, {
+          method: "POST",
+          body: JSON.stringify({
+            base64Data: b64,
+            fileName: file.name,
+            mimeType: file.type,
+            emotion: stickerUploadEmotion,
+            scope: stickerUploadScope,
+            source,
+          }),
+        });
         if (res?.ok) {
           if (res.deduplicated) dedup += 1;
           else imported += 1;
@@ -1028,7 +1021,12 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
     {
       id: "governance",
       label: "群聊治理与拟人化",
-      badge: governance?.preset === "restrained_secretary" ? "克制" : governance?.preset === "group_buddy" ? "搭子" : "沉浸",
+      badge:
+        governance?.preset === "restrained_secretary"
+          ? "克制"
+          : governance?.preset === "group_buddy"
+            ? "搭子"
+            : "沉浸",
       content: (
         <div className="space-y-4">
           {/* 3-Tier Anthropomorphism Preset Strip */}
@@ -1062,7 +1060,9 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               <div className="space-y-3 rounded-xl border border-border/60 bg-background/45 p-3.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-foreground">触发节奏与群氛围保护</span>
+                  <span className="text-xs font-semibold text-foreground">
+                    触发节奏与群氛围保护
+                  </span>
                   <Button
                     type="button"
                     size="xs"
@@ -1161,7 +1161,8 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/50 bg-background/50 px-3 py-2">
                   <div>
                     <div className="text-xs font-medium text-foreground">
-                      群聊夜间静音（{governance.atmosphere.quietStart}–{governance.atmosphere.quietEnd}）
+                      群聊夜间静音（{governance.atmosphere.quietStart}–
+                      {governance.atmosphere.quietEnd}）
                     </div>
                     <div className="text-[10.5px] text-muted-foreground">
                       仅抑制群聊打扰，永不阻塞主人私聊
@@ -1274,7 +1275,10 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                     <div className="space-y-1.5 border-t border-border/50 pt-2">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-2xs text-muted-foreground">
                         <span>
-                          原生策略：<code className="font-mono text-foreground">{(caps.neronetActions.profiles ?? []).join(", ") || "默认基础动作"}</code>
+                          原生策略：
+                          <code className="font-mono text-foreground">
+                            {(caps.neronetActions.profiles ?? []).join(", ") || "默认基础动作"}
+                          </code>
                           {(caps.neronetActions.extraActions?.length ?? 0) > 0
                             ? ` + ${caps.neronetActions.extraActions!.length} 项扩展动作`
                             : ""}
@@ -1307,7 +1311,10 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                           ["group-admin", "group-admin", "仅主人授权群管 (group-admin)"],
                         ] as const
                       ).map(([key, codeLabel, desc]) => (
-                        <div key={key} className="flex flex-wrap items-center justify-between gap-2">
+                        <div
+                          key={key}
+                          className="flex flex-wrap items-center justify-between gap-2"
+                        >
                           <span className="text-2xs text-muted-foreground">
                             NeroNet <code className="font-mono">{codeLabel}</code>（{desc}）
                           </span>
@@ -1435,11 +1442,15 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                 </Badge>
               </div>
               <p className="text-[11px] leading-relaxed text-muted-foreground">
-                单群上限：消息 4 次/分 · 表情回应 2 次/分 · 戳一戳 1 次/2分 · 表情包 1 次/3分；连续发信失败 3 次自动熔断 30 分钟保护账号。
+                单群上限：消息 4 次/分 · 表情回应 2 次/分 · 戳一戳 1 次/2分 · 表情包 1
+                次/3分；连续发信失败 3 次自动熔断 30 分钟保护账号。
               </p>
               <div className="flex items-center justify-between border-t border-border/50 pt-2 text-[11px] text-muted-foreground">
                 <span>
-                  连续错误计数：<strong className="font-mono text-foreground">{breaker?.consecutiveErrors ?? 0}</strong>
+                  连续错误计数：
+                  <strong className="font-mono text-foreground">
+                    {breaker?.consecutiveErrors ?? 0}
+                  </strong>
                   {breaker?.lastError ? ` · 最近：${breaker.lastError}` : ""}
                 </span>
                 <Button
@@ -1482,7 +1493,8 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                 ) : null}
               </div>
               <p className="text-2xs text-muted-foreground">
-                统一内置整合 NapCat / SnowLuma / Lagrange 与社区精华能力插件，以及整站重构版 NeroNet WebUI 面板，零外网拉取外部插件依赖。
+                统一内置整合 NapCat / SnowLuma / Lagrange 与社区精华能力插件，以及整站重构版 NeroNet
+                WebUI 面板，零外网拉取外部插件依赖。
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -1530,7 +1542,8 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                     <span>NeroNet 面板中 Prismux 扩展条显示位置</span>
                   </div>
                   <p className="text-2xs text-muted-foreground">
-                    切换后立即写入 <code className="font-mono">prismux-pack-state.json</code>，刷新 NeroNet 控制台即刻生效。
+                    切换后立即写入 <code className="font-mono">prismux-pack-state.json</code>，刷新
+                    NeroNet 控制台即刻生效。
                   </p>
                 </div>
                 <ContinuityPillGroup
@@ -1704,7 +1717,8 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
             </span>
             {neronetPack?.lastDeployedAt ? (
               <span className="font-mono text-2xs">
-                最近装配：{new Date(neronetPack.lastDeployedAt).toLocaleString("zh-CN", { hour12: false })}
+                最近装配：
+                {new Date(neronetPack.lastDeployedAt).toLocaleString("zh-CN", { hour12: false })}
               </span>
             ) : null}
           </div>
@@ -1763,7 +1777,11 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                     if (typeof next === "string") setStickerUploadEmotion(next);
                   }}
                 >
-                  <SelectTrigger size="compact" aria-label="导入默认情绪" className="w-auto min-w-28">
+                  <SelectTrigger
+                    size="compact"
+                    aria-label="导入默认情绪"
+                    className="w-auto min-w-28"
+                  >
                     <SelectValue>
                       {STICKER_EMOTION_LABELS[stickerUploadEmotion]
                         ? `${STICKER_EMOTION_LABELS[stickerUploadEmotion]} (${stickerUploadEmotion})`
@@ -2193,7 +2211,8 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                   </Badge>
                 </div>
                 <p className="text-[11px] text-muted-foreground">
-                  实测本机 GPU 显存、ffmpeg 与 Python 环境，自动推荐最合适的本地开源模型并生成一键 Agent 部署提示词。
+                  实测本机 GPU 显存、ffmpeg 与 Python 环境，自动推荐最合适的本地开源模型并生成一键
+                  Agent 部署提示词。
                 </p>
               </div>
               <Button
@@ -2202,7 +2221,9 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                 disabled={busyKey !== null}
                 onClick={() => void handleProbeHardware()}
               >
-                <RefreshCwIcon className={busyKey === "hw-probe" ? "size-3 animate-spin" : "size-3"} />
+                <RefreshCwIcon
+                  className={busyKey === "hw-probe" ? "size-3 animate-spin" : "size-3"}
+                />
                 检测本机显存与环境
               </Button>
             </div>
@@ -2255,7 +2276,8 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                       </p>
                       <div className="flex items-center justify-between pt-1">
                         <span className="font-mono text-[10.5px] text-muted-foreground">
-                          127.0.0.1:{rec.defaultPort} · {rec.supportsVoiceClone ? "支持音色克隆" : "免克隆轻量"}
+                          127.0.0.1:{rec.defaultPort} ·{" "}
+                          {rec.supportsVoiceClone ? "支持音色克隆" : "免克隆轻量"}
                         </span>
                         <Button
                           type="button"
@@ -2323,10 +2345,14 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
               <div className="space-y-0.5">
                 <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
                   <WandSparklesIcon className="size-3.5 text-primary" />
-                  <span>一键复制 Agent 辅助部署提示词（固定落盘至 ~/.prismux/plugin-data/qq/）</span>
+                  <span>
+                    一键复制 Agent 辅助部署提示词（固定落盘至 ~/.prismux/plugin-data/qq/）
+                  </span>
                 </div>
                 <p className="text-2xs text-muted-foreground">
-                  已全面统一使用「Prismux 二改内置版 NeroNet（含改造插件集与重构面板）」，此处提供可选 TTS、社区人设审计与表情包批量打标提示词。
+                  已全面统一使用「Prismux 二改内置版
+                  NeroNet（含改造插件集与重构面板）」，此处提供可选
+                  TTS、社区人设审计与表情包批量打标提示词。
                 </p>
               </div>
             </div>
@@ -2371,7 +2397,9 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                         void copyToClipboard(activePrompt.prompt).then((ok) => {
                           toastManager.add({
                             type: ok ? "success" : "warning",
-                            title: ok ? "已复制提示词，可直接发给 Agent 执行" : "请手动选中下方文本复制",
+                            title: ok
+                              ? "已复制提示词，可直接发给 Agent 执行"
+                              : "请手动选中下方文本复制",
                           });
                         });
                       }}
@@ -2407,10 +2435,7 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
   ];
 
   return (
-    <section
-      data-testid="qq-anthropomorphism-studio"
-      className="pmx-step-card rounded-2xl p-4"
-    >
+    <section data-testid="qq-anthropomorphism-studio" className="pmx-step-card rounded-2xl p-4">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="space-y-0.5">
           <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
@@ -2418,7 +2443,8 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
             <span>QQBOT 拟人化治理、表情包工坊与可选扩展中心</span>
           </div>
           <p className="text-xs text-muted-foreground">
-            统一管理群聊防注入沙箱与拟人节奏、二改内置版 NeroNet 装配插件与重构面板同步、4 通道表情包打标以及按本机显存定制的可选语音扩展。
+            统一管理群聊防注入沙箱与拟人节奏、二改内置版 NeroNet 装配插件与重构面板同步、4
+            通道表情包打标以及按本机显存定制的可选语音扩展。
           </p>
         </div>
       </div>

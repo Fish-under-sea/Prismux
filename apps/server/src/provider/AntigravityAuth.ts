@@ -292,10 +292,7 @@ export const makeAntigravityAuth = Effect.fn("makeAntigravityAuth")(function* <
           duration: AUTH_TIMEOUT_MS,
           orElse: () =>
             Effect.fail(
-              setupError(
-                "start",
-                flow.initialized ? UNREACHABLE_MESSAGE : NOT_RESPONDING_MESSAGE,
-              ),
+              setupError("start", flow.initialized ? UNREACHABLE_MESSAGE : NOT_RESPONDING_MESSAGE),
             ),
         }),
         Effect.exit,

@@ -61,8 +61,10 @@ describe("DshSearchBlocks", () => {
   });
 
   it("normalizes native file_search and dynamic_tool grep outputs into grouped matches with 16-line cap", () => {
-    const lines = Array.from({ length: 24 }, (_, idx) =>
-      `D:\\Prismux\\src\\file${(idx % 3) + 1}.ts:${idx + 1}:const hit_${idx + 1} = true;`,
+    const lines = Array.from(
+      { length: 24 },
+      (_, idx) =>
+        `D:\\Prismux\\src\\file${(idx % 3) + 1}.ts:${idx + 1}:const hit_${idx + 1} = true;`,
     ).join("\n");
 
     const acpSearchItem: OrchestrationV2TurnItem = {

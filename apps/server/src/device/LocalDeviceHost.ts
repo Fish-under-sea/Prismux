@@ -314,8 +314,7 @@ export const inspectAndroidEnvironment: Effect.Effect<
       timeoutBehavior: "timedOutResult",
     })
     .pipe(Effect.orElseSucceed(() => null));
-  const usbDevices =
-    adbResult && adbResult.code === 0 ? parseAdbUsbDevices(adbResult.stdout) : [];
+  const usbDevices = adbResult && adbResult.code === 0 ? parseAdbUsbDevices(adbResult.stdout) : [];
 
   const emulatorResult =
     sdk.emulator && sdk.emulatorPath
@@ -330,9 +329,7 @@ export const inspectAndroidEnvironment: Effect.Effect<
           .pipe(Effect.orElseSucceed(() => null))
       : null;
   const avds =
-    emulatorResult && emulatorResult.code === 0
-      ? parseEmulatorAvdList(emulatorResult.stdout)
-      : [];
+    emulatorResult && emulatorResult.code === 0 ? parseEmulatorAvdList(emulatorResult.stdout) : [];
 
   if (usbDevices.length > 0) {
     return {

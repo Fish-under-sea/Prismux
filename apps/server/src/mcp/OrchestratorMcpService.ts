@@ -3313,9 +3313,7 @@ const make = Effect.gen(function* () {
           "answers" in rawAnswer &&
           Array.isArray((rawAnswer as { answers: unknown }).answers)
         ) {
-          normalized = [
-            ...(rawAnswer as { answers: ReadonlyArray<string> }).answers,
-          ];
+          normalized = [...(rawAnswer as { answers: ReadonlyArray<string> }).answers];
         }
         answers[question.id] = normalized;
         const formatted = Array.isArray(normalized) ? normalized.join(" / ") : normalized;

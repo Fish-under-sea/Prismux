@@ -1639,9 +1639,9 @@ describe("pull request panel context beside a thread", () => {
 
   it("recognizes an unsynced manual link, and matches host and repository case-insensitively", () => {
     const thread = { projectId: "proj-a", pullRequests: [link(7, { host: "GitHub.com" })] };
-    expect(pullRequestPanelContext(thread, surface(7, { repository: "Fish-under-sea/Prismux" }))).toBe(
-      "thread",
-    );
+    expect(
+      pullRequestPanelContext(thread, surface(7, { repository: "Fish-under-sea/Prismux" })),
+    ).toBe("thread");
     expect(pullRequestPanelContext(thread, surface(7, { host: undefined }))).toBe("thread");
     expect(pullRequestPanelContext(thread, surface(7, { host: "gitlab.com" }))).toBe("page");
   });
@@ -1697,7 +1697,9 @@ describe("pull request panel context beside a thread", () => {
       const onHost = (host: string) =>
         threadPullRequestPanelTarget({
           projectId: "proj-a",
-          pullRequests: [link(15046, { host, url: `https://${host}/Fish-under-sea/Prismux/pull/15046` })],
+          pullRequests: [
+            link(15046, { host, url: `https://${host}/Fish-under-sea/Prismux/pull/15046` }),
+          ],
           linkedPullRequest,
         });
       expect(onHost("github.com")).toBe(linkedPullRequest);

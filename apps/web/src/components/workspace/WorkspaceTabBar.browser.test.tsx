@@ -799,9 +799,7 @@ describe("WorkspaceTabBar browser-grade tab groups & drag-drop (browser)", () =>
     expect(
       document.querySelector(`[data-workspace-tab-group-title-input="${groupId}"]`),
     ).not.toBeNull();
-    expect(
-      document.querySelectorAll("[data-workspace-tab-group-color-option]").length,
-    ).toBe(8);
+    expect(document.querySelectorAll("[data-workspace-tab-group-color-option]").length).toBe(8);
     expect(
       document.querySelector('[data-workspace-tab-group-action="toggle-collapse"]')?.textContent,
     ).toContain("展开分组");
@@ -853,9 +851,7 @@ describe("WorkspaceTabBar browser-grade tab groups & drag-drop (browser)", () =>
     const addedTabId = useWorkspaceTabsStore
       .getState()
       .panes[DEFAULT_PRIMARY_PANE_ID]!.tabIds.find((id) => id !== t1 && id !== t2 && id !== t3)!;
-    collapsedBtn.dispatchEvent(
-      new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
-    );
+    collapsedBtn.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     await vi.waitFor(() => {
       expect(
         document.querySelector(`[data-workspace-tab-group-popover-close-tab="${addedTabId}"]`),

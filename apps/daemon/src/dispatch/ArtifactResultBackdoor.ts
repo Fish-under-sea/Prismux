@@ -5,11 +5,11 @@ import * as NodeProcess from "node:process";
 import type {
   AntigravityGuardDecision,
   DispatchArtifactDiffStats,
-  DispatchTaskArtifact
+  DispatchTaskArtifact,
 } from "@prismux/protocol";
 import {
   AntigravityGuardDeniedError,
-  AntigravityPolicyGuard
+  AntigravityPolicyGuard,
 } from "../security/AntigravityPolicyGuard.js";
 import { sanitizeChildEnv } from "../core/CoreServerSupervisor.js";
 
@@ -51,7 +51,7 @@ function runGitSafe(cwd: string, args: string[]): string | null {
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
       timeout: GIT_INSPECTION_TIMEOUT_MS,
-      maxBuffer: GIT_INSPECTION_MAX_BUFFER_BYTES
+      maxBuffer: GIT_INSPECTION_MAX_BUFFER_BYTES,
     });
   } catch {
     return null;
@@ -69,7 +69,7 @@ function runGitSafeAsync(cwd: string, args: string[]): Promise<string | null> {
         encoding: "utf8",
         windowsHide: true,
         timeout: GIT_INSPECTION_TIMEOUT_MS,
-        maxBuffer: GIT_INSPECTION_MAX_BUFFER_BYTES
+        maxBuffer: GIT_INSPECTION_MAX_BUFFER_BYTES,
       },
       (error, stdout) => {
         if (error) {
@@ -77,7 +77,7 @@ function runGitSafeAsync(cwd: string, args: string[]): Promise<string | null> {
           return;
         }
         resolve(typeof stdout === "string" ? stdout : String(stdout));
-      }
+      },
     );
   });
 }
@@ -124,17 +124,11 @@ function parsePorcelainUntracked(raw: string): string[] {
   return files;
 }
 
-function inspectWorkspaceGitDiff(
-  workspacePath: string,
-  baseRef?: string
-): GitDiffSnapshot | null {
+function inspectWorkspaceGitDiff(workspacePath: string, baseRef?: string): GitDiffSnapshot | null {
   if (!workspacePath || !NodeFS.existsSync(workspacePath)) {
     return null;
   }
-  const inside = runGitSafe(workspacePath, [
-    "rev-parse",
-    "--is-inside-work-tree"
-  ]);
+  const inside = runGitSafe(workspacePath, ["rev-parse", "--is-inside-work-tree"]);
   if (inside?.trim() !== "true") {
     return null;
   }
@@ -152,36 +146,25 @@ function inspectWorkspaceGitDiff(
       "core.quotePath=false",
       "status",
       "--porcelain=v1",
-      "-uall"
+      "-uall",
     ]) ?? "";
   const untracked = parsePorcelainUntracked(porcelain);
 
-  const combinedFiles = Array.from(
-    new Set([...parsedWorking.files, ...untracked])
-  );
-  if (
-    combinedFiles.length > 0 ||
-    parsedWorking.insertions > 0 ||
-    parsedWorking.deletions > 0
-  ) {
+  const combinedFiles = Array.from(new Set([...parsedWorking.files, ...untracked]));
+  if (combinedFiles.length > 0 || parsedWorking.insertions > 0 || parsedWorking.deletions > 0) {
     return {
       modifiedFiles: combinedFiles,
       diffStats: {
         filesChanged: combinedFiles.length,
         insertions: parsedWorking.insertions,
-        deletions: parsedWorking.deletions
-      }
+        deletions: parsedWorking.deletions,
+      },
     };
   }
 
   // 2. If working tree is clean, inspect committed changes against baseRef (or HEAD~1).
   const refToDiff = baseRef?.trim() || "HEAD~1";
-  const commitNumstat = runGitSafe(workspacePath, [
-    "diff",
-    "--numstat",
-    refToDiff,
-    "HEAD"
-  ]);
+  const commitNumstat = runGitSafe(workspacePath, ["diff", "--numstat", refToDiff, "HEAD"]);
   if (commitNumstat !== null && commitNumstat.trim().length > 0) {
     const parsedCommit = parseNumstatOutput(commitNumstat);
     const commitFiles = Array.from(new Set(parsedCommit.files));
@@ -190,20 +173,20 @@ function inspectWorkspaceGitDiff(
       diffStats: {
         filesChanged: commitFiles.length,
         insertions: parsedCommit.insertions,
-        deletions: parsedCommit.deletions
-      }
+        deletions: parsedCommit.deletions,
+      },
     };
   }
 
   return {
     modifiedFiles: [],
-    diffStats: { filesChanged: 0, insertions: 0, deletions: 0 }
+    diffStats: { filesChanged: 0, insertions: 0, deletions: 0 },
   };
 }
 
 async function inspectWorkspaceGitDiffAsync(
   workspacePath: string,
-  baseRef?: string
+  baseRef?: string,
 ): Promise<GitDiffSnapshot | null> {
   if (!workspacePath) {
     return null;
@@ -214,10 +197,7 @@ async function inspectWorkspaceGitDiffAsync(
     return null;
   }
 
-  const inside = await runGitSafeAsync(workspacePath, [
-    "rev-parse",
-    "--is-inside-work-tree"
-  ]);
+  const inside = await runGitSafeAsync(workspacePath, ["rev-parse", "--is-inside-work-tree"]);
   if (inside?.trim() !== "true") {
     return null;
   }
@@ -231,31 +211,23 @@ async function inspectWorkspaceGitDiffAsync(
       "core.quotePath=false",
       "status",
       "--porcelain=v1",
-      "-uall"
-    ])
+      "-uall",
+    ]),
   ]);
   const workingNumstat =
-    headNumstat ??
-    (await runGitSafeAsync(workspacePath, ["diff", "--numstat"])) ??
-    "";
+    headNumstat ?? (await runGitSafeAsync(workspacePath, ["diff", "--numstat"])) ?? "";
   const parsedWorking = parseNumstatOutput(workingNumstat);
   const untracked = parsePorcelainUntracked(porcelainRaw ?? "");
 
-  const combinedFiles = Array.from(
-    new Set([...parsedWorking.files, ...untracked])
-  );
-  if (
-    combinedFiles.length > 0 ||
-    parsedWorking.insertions > 0 ||
-    parsedWorking.deletions > 0
-  ) {
+  const combinedFiles = Array.from(new Set([...parsedWorking.files, ...untracked]));
+  if (combinedFiles.length > 0 || parsedWorking.insertions > 0 || parsedWorking.deletions > 0) {
     return {
       modifiedFiles: combinedFiles,
       diffStats: {
         filesChanged: combinedFiles.length,
         insertions: parsedWorking.insertions,
-        deletions: parsedWorking.deletions
-      }
+        deletions: parsedWorking.deletions,
+      },
     };
   }
 
@@ -265,7 +237,7 @@ async function inspectWorkspaceGitDiffAsync(
     "diff",
     "--numstat",
     refToDiff,
-    "HEAD"
+    "HEAD",
   ]);
   if (commitNumstat !== null && commitNumstat.trim().length > 0) {
     const parsedCommit = parseNumstatOutput(commitNumstat);
@@ -275,44 +247,36 @@ async function inspectWorkspaceGitDiffAsync(
       diffStats: {
         filesChanged: commitFiles.length,
         insertions: parsedCommit.insertions,
-        deletions: parsedCommit.deletions
-      }
+        deletions: parsedCommit.deletions,
+      },
     };
   }
 
   return {
     modifiedFiles: [],
-    diffStats: { filesChanged: 0, insertions: 0, deletions: 0 }
+    diffStats: { filesChanged: 0, insertions: 0, deletions: 0 },
   };
 }
 
-function resolveExplicitFiles(
-  modifiedFiles: readonly string[] | undefined
-): string[] | undefined {
+function resolveExplicitFiles(modifiedFiles: readonly string[] | undefined): string[] | undefined {
   if (modifiedFiles === undefined) {
     return undefined;
   }
   return Array.from(
-    new Set(
-      modifiedFiles.map((file) => file.trim()).filter((file) => file.length > 0)
-    )
+    new Set(modifiedFiles.map((file) => file.trim()).filter((file) => file.length > 0)),
   );
 }
 
 function shouldInspectGit(
   input: ArtifactExtractionInput,
-  explicitFiles: string[] | undefined
+  explicitFiles: string[] | undefined,
 ): boolean {
   if (input.skipGitInspection === true) {
     return false;
   }
   // Short-circuit: when caller supplies both non-empty modifiedFiles and diffStats,
   // git snapshot values would be discarded completely — skip spawning 3-4 git processes.
-  if (
-    explicitFiles !== undefined &&
-    explicitFiles.length > 0 &&
-    input.diffStats !== undefined
-  ) {
+  if (explicitFiles !== undefined && explicitFiles.length > 0 && input.diffStats !== undefined) {
     return false;
   }
   return true;
@@ -363,9 +327,7 @@ export class ArtifactResultBackdoor {
    * Non-blocking async variant of `extractArtifact()` that runs Git diff/status inspection
    * via async `execFile` + `Promise.all`, keeping the daemon event loop responsive.
    */
-  async extractArtifactAsync(
-    input: ArtifactExtractionInput
-  ): Promise<DispatchTaskArtifact> {
+  async extractArtifactAsync(input: ArtifactExtractionInput): Promise<DispatchTaskArtifact> {
     const explicitFiles = resolveExplicitFiles(input.modifiedFiles);
     const gitSnapshot = shouldInspectGit(input, explicitFiles)
       ? await inspectWorkspaceGitDiffAsync(input.workspacePath, input.baseRef)
@@ -377,7 +339,7 @@ export class ArtifactResultBackdoor {
   private buildArtifactFromSnapshot(
     input: ArtifactExtractionInput,
     explicitFiles: string[] | undefined,
-    gitSnapshot: GitDiffSnapshot | null
+    gitSnapshot: GitDiffSnapshot | null,
   ): DispatchTaskArtifact {
     const modifiedFiles =
       explicitFiles !== undefined && explicitFiles.length > 0
@@ -387,26 +349,20 @@ export class ArtifactResultBackdoor {
     const diffStats: DispatchArtifactDiffStats =
       input.diffStats !== undefined
         ? {
-            filesChanged: Math.max(
-              0,
-              Math.trunc(input.diffStats.filesChanged)
-            ),
+            filesChanged: Math.max(0, Math.trunc(input.diffStats.filesChanged)),
             insertions: Math.max(0, Math.trunc(input.diffStats.insertions)),
-            deletions: Math.max(0, Math.trunc(input.diffStats.deletions))
+            deletions: Math.max(0, Math.trunc(input.diffStats.deletions)),
           }
         : gitSnapshot !== null
           ? {
-              filesChanged: Math.max(
-                modifiedFiles.length,
-                gitSnapshot.diffStats.filesChanged
-              ),
+              filesChanged: Math.max(modifiedFiles.length, gitSnapshot.diffStats.filesChanged),
               insertions: gitSnapshot.diffStats.insertions,
-              deletions: gitSnapshot.diffStats.deletions
+              deletions: gitSnapshot.diffStats.deletions,
             }
           : {
               filesChanged: modifiedFiles.length,
               insertions: 0,
-              deletions: 0
+              deletions: 0,
             };
 
     const finalAssistantText = (input.finalAssistantText ?? "").trim();
@@ -439,11 +395,9 @@ export class ArtifactResultBackdoor {
       extractedAt: new Date(this.now()).toISOString(),
       ...(input.provider !== undefined ? { provider: input.provider } : {}),
       ...(input.modelId !== undefined ? { modelId: input.modelId } : {}),
-      ...(input.branchName !== undefined
-        ? { branchName: input.branchName }
-        : {}),
+      ...(input.branchName !== undefined ? { branchName: input.branchName } : {}),
       ...(input.commitSha !== undefined ? { commitSha: input.commitSha } : {}),
-      ...(input.testPassed !== undefined ? { testPassed: input.testPassed } : {})
+      ...(input.testPassed !== undefined ? { testPassed: input.testPassed } : {}),
     };
   }
 
@@ -453,28 +407,24 @@ export class ArtifactResultBackdoor {
    */
   formatDirectReply(
     artifact: DispatchTaskArtifact,
-    channel: "qq" | "gmail" | "desktop" = "qq"
+    channel: "qq" | "gmail" | "desktop" = "qq",
   ): string {
     const filePreview =
       artifact.modifiedFiles.length > 0
         ? artifact.modifiedFiles.slice(0, 6).join("、") +
-          (artifact.modifiedFiles.length > 6
-            ? ` 等共 ${artifact.modifiedFiles.length} 个文件`
-            : "")
+          (artifact.modifiedFiles.length > 6 ? ` 等共 ${artifact.modifiedFiles.length} 个文件` : "")
         : "无文件变更";
 
     const statsLine = `变更统计：${artifact.diffStats.filesChanged} 个文件（+${artifact.diffStats.insertions} / -${artifact.diffStats.deletions}）`;
     const fileLine = `涉及文件：${filePreview}`;
-    const branchLine = artifact.branchName
-      ? `交付分支：${artifact.branchName}`
-      : undefined;
+    const branchLine = artifact.branchName ? `交付分支：${artifact.branchName}` : undefined;
 
     if (channel === "qq") {
       return [
         `【任务完工直达回执】${artifact.plainLanguageSummary}`,
         statsLine,
         fileLine,
-        ...(branchLine ? [branchLine] : [])
+        ...(branchLine ? [branchLine] : []),
       ].join("\n");
     }
 
@@ -482,7 +432,7 @@ export class ArtifactResultBackdoor {
       artifact.plainLanguageSummary,
       statsLine,
       fileLine,
-      ...(branchLine ? [branchLine] : [])
+      ...(branchLine ? [branchLine] : []),
     ].join("\n");
   }
 
@@ -493,21 +443,21 @@ export class ArtifactResultBackdoor {
    */
   evaluateStopCallback(
     targetProvider: string,
-    options?: { humanConfirmed?: boolean }
+    options?: { humanConfirmed?: boolean },
   ): AntigravityGuardDecision {
     return this.policyGuard.evaluateStopHookCallback(targetProvider, options);
   }
 
   assertStopCallbackAllowed(
     targetProvider: string,
-    options?: { humanConfirmed?: boolean }
+    options?: { humanConfirmed?: boolean },
   ): AntigravityGuardDecision {
     const decision = this.evaluateStopCallback(targetProvider, options);
     if (!decision.allowed) {
       throw new AntigravityGuardDeniedError(
         decision.code ?? "AGY_CONTROLLED_AGENT_LOCKED",
         decision.reason,
-        decision
+        decision,
       );
     }
     return decision;

@@ -90,19 +90,16 @@ export function resolveCliVersionBadgeViewModel(input: {
 }): CliVersionBadgeViewModel | null {
   const { providerLabel, currentVersionProp, readOnly = false, state } = input;
   const effectiveCurrentRaw =
-    state.overrideCurrentVersion ??
-    state.checkItem?.currentVersion ??
-    currentVersionProp ??
-    null;
+    state.overrideCurrentVersion ?? state.checkItem?.currentVersion ?? currentVersionProp ?? null;
   const currentVersionLabel = formatCliVersionDisplay(effectiveCurrentRaw);
   const latestVersionLabel = formatCliVersionDisplay(state.checkItem?.latestVersion);
   const updateSupported = state.checkItem ? state.checkItem.updateSupported : true;
   const hasUpdate = Boolean(
     !readOnly &&
-      updateSupported &&
-      state.checkItem?.hasUpdate &&
-      latestVersionLabel &&
-      latestVersionLabel !== currentVersionLabel,
+    updateSupported &&
+    state.checkItem?.hasUpdate &&
+    latestVersionLabel &&
+    latestVersionLabel !== currentVersionLabel,
   );
 
   if (state.updating) {
@@ -356,7 +353,15 @@ export const ProviderCliVersionBadge = memo(function ProviderCliVersionBadge(
     } finally {
       updatingRef.current = false;
     }
-  }, [cliUpdateApi, environmentId, onUpdated, provider, providerLabel, readOnly, refreshServerProviders]);
+  }, [
+    cliUpdateApi,
+    environmentId,
+    onUpdated,
+    provider,
+    providerLabel,
+    readOnly,
+    refreshServerProviders,
+  ]);
 
   const viewModel = resolveCliVersionBadgeViewModel({
     providerLabel,

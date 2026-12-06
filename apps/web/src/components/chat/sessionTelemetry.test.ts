@@ -1292,7 +1292,9 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     // reporting tiny 2-token dialogue / 14-token tool counts.
     const omittedWireBreakdown = deriveSessionContextBreakdown({
       serverProjection: {
-        runs: [{ id: "run-1", status: "completed" }] as unknown as ReadonlyArray<OrchestrationV2Run>,
+        runs: [
+          { id: "run-1", status: "completed" },
+        ] as unknown as ReadonlyArray<OrchestrationV2Run>,
         turnItems: [
           {
             id: "u-1",
@@ -1329,9 +1331,13 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
           {
             id: "msg-a1",
             role: "assistant",
-            text: "已经定位到 wire 投影中 textOmitted 导致跳过真实消息文本的根因，并同步补齐了工具输出估算。".repeat(12),
+            text: "已经定位到 wire 投影中 textOmitted 导致跳过真实消息文本的根因，并同步补齐了工具输出估算。".repeat(
+              12,
+            ),
           },
-        ] as unknown as Parameters<typeof deriveSessionContextBreakdown>[0]["serverProjection"] extends infer P
+        ] as unknown as Parameters<
+          typeof deriveSessionContextBreakdown
+        >[0]["serverProjection"] extends infer P
           ? P extends { readonly messages?: infer M }
             ? M
             : never

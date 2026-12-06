@@ -94,10 +94,15 @@ export function SettingsScopeNotice({
             return {
               label: group.displayName,
               secondary: [
-                ...(isChief ? [] : group.archived ? [gt("Archived", { $context: "project state" })] : []),
+                ...(isChief
+                  ? []
+                  : group.archived
+                    ? [gt("Archived", { $context: "project state" })]
+                    : []),
                 ...(projectGroups.some(
                   (other) =>
-                    other.projectKey !== group.projectKey && other.displayName === group.displayName,
+                    other.projectKey !== group.projectKey &&
+                    other.displayName === group.displayName,
                 )
                   ? settingsScopeProjectMachines(group, environments)
                   : []),

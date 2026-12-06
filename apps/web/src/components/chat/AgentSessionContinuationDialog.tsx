@@ -13,21 +13,12 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
-import {
-  Select,
-  SelectItem,
-  SelectPopup,
-  SelectTrigger,
-  SelectValue,
-} from "../ui/select";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { AgentBrandLogo } from "../../prismux/agentBrand";
 import { AgentInstallPrompt } from "../settings/AgentInstallPrompt";
-import {
-  resolveAgentCliMeta,
-  resolveSafeAgentHomepageUrl,
-} from "../settings/prismuxProviderMeta";
+import { resolveAgentCliMeta, resolveSafeAgentHomepageUrl } from "../settings/prismuxProviderMeta";
 import {
   buildAgentSessionContinuationPrompt,
   buildContinueInTerminalPlan,
@@ -49,7 +40,10 @@ export interface AgentSessionContinuationDialogProps {
   readonly sourceInstanceId?: string | null;
   readonly cwd: string | null;
   readonly candidates: ReadonlyArray<ContinuationAgentCandidate>;
-  readonly onLaunchInTerminal: (plan: ContinueInTerminalPlan, prompt: string) => Promise<void> | void;
+  readonly onLaunchInTerminal: (
+    plan: ContinueInTerminalPlan,
+    prompt: string,
+  ) => Promise<void> | void;
 }
 
 /**
@@ -76,7 +70,9 @@ export function AgentSessionContinuationDialog({
   const [avoidSourceFamily, setAvoidSourceFamily] = useState(false);
   const [selectedInstanceId, setSelectedInstanceId] = useState<string | null>(null);
   const [contextMode, setContextMode] = useState<AgentSessionContinuationContextMode>("focused");
-  const [startingToken, setStartingToken] = useState<{ readonly source: AgentSessionContinuationSource } | null>(null);
+  const [startingToken, setStartingToken] = useState<{
+    readonly source: AgentSessionContinuationSource;
+  } | null>(null);
   const [showStartingSpinner, setShowStartingSpinner] = useState(false);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
 
@@ -174,7 +170,9 @@ export function AgentSessionContinuationDialog({
       toastManager.add({
         type: "success",
         title: gt("Hand-off prompt copied"),
-        description: gt("Paste it into any agent session. Your original Chat thread stays unchanged."),
+        description: gt(
+          "Paste it into any agent session. Your original Chat thread stays unchanged.",
+        ),
       });
       window.setTimeout(() => setCopiedPrompt(false), 1600);
     } catch {
@@ -369,9 +367,7 @@ export function AgentSessionContinuationDialog({
               ) : (
                 <TerminalIcon className="size-3.5" />
               )}
-              <span>
-                {starting ? gt("Starting…") : gt("Copy prompt & start in terminal")}
-              </span>
+              <span>{starting ? gt("Starting…") : gt("Copy prompt & start in terminal")}</span>
             </Button>
           </div>
         </DialogFooter>

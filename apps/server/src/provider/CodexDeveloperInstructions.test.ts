@@ -70,10 +70,8 @@ describe("Codex orchestration context", () => {
 describe("Codex device and on-demand context", () => {
   it("adds device/browser/PR blocks strictly on demand and keeps delegated children minimal", () => {
     const tools = (device: boolean, prompt?: string) =>
-      buildCodexAdditionalContext(
-        { model: "gpt-6.1-sol" },
-        { browser: true, device, prompt },
-      ).prismux_tools?.value ?? "";
+      buildCodexAdditionalContext({ model: "gpt-6.1-sol" }, { browser: true, device, prompt })
+        .prismux_tools?.value ?? "";
 
     // Plain prompt without device/browser intent gets zero device/browser dump
     NodeAssert.equal(tools(true, "Explain this helper function."), "");

@@ -71,10 +71,7 @@ export const ComposerPendingApprovalCard = memo(function ComposerPendingApproval
             <ShieldQuestionIcon className="size-4 shrink-0 text-warning" aria-hidden="true" />
           )}
           <span className="font-semibold text-foreground">{guide.titleZh}</span>
-          <Badge
-            variant={isDanger ? "error" : isInfo ? "info" : "warning"}
-            size="sm"
-          >
+          <Badge variant={isDanger ? "error" : isInfo ? "info" : "warning"} size="sm">
             {guide.levelLabelZh}
           </Badge>
           {pendingCount > 1 ? (
@@ -176,7 +173,9 @@ export const ComposerPendingApprovalCard = memo(function ComposerPendingApproval
               <ul className="mt-0.5 flex flex-wrap gap-x-4 gap-y-1 border-t border-border/45 pt-1.5 text-[11px]">
                 {guide.facts.map((fact, idx) => (
                   <li key={`${fact.label}-${idx}`} className="flex min-w-0 items-baseline gap-1">
-                    <span className="shrink-0 font-medium text-muted-foreground">{fact.label}：</span>
+                    <span className="shrink-0 font-medium text-muted-foreground">
+                      {fact.label}：
+                    </span>
                     <span className="break-words text-foreground/90">{fact.value}</span>
                   </li>
                 ))}

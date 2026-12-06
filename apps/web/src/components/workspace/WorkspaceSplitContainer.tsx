@@ -1379,7 +1379,9 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
     const storeSnapshot = useWorkspaceTabsStore.getState();
     const reuseUnusedDraftTabId =
       shownTarget.kind === "draft"
-        ? (pendingBinding?.tabId ?? findPrimaryUnusedDraftTab(storeSnapshot, draftLookup)?.id ?? null)
+        ? (pendingBinding?.tabId ??
+          findPrimaryUnusedDraftTab(storeSnapshot, draftLookup)?.id ??
+          null)
         : null;
     const hasLiveServerSnapshot = Boolean(
       activeChatProvider && activeChatProvider.routeKey === routeKey,
@@ -1393,8 +1395,11 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
       ? (pendingBinding?.instanceId ?? routeActiveInstanceId)
       : null;
     const resolvedModel = serverMetadataReady ? (pendingBinding?.model ?? routeActiveModel) : null;
-    const resolvedTitle = serverMetadataReady ? (pendingBinding?.title ?? routeDisplayTitle) : undefined;
-    const primaryActiveTabId = storeSnapshot.panes[storeSnapshot.primaryPaneId]?.activeTabId ?? null;
+    const resolvedTitle = serverMetadataReady
+      ? (pendingBinding?.title ?? routeDisplayTitle)
+      : undefined;
+    const primaryActiveTabId =
+      storeSnapshot.panes[storeSnapshot.primaryPaneId]?.activeTabId ?? null;
     const preserveRestoredToolTab =
       isRouteChanged && consumeStartupPreservedToolTabId(primaryActiveTabId);
 

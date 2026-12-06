@@ -990,11 +990,7 @@ function LocalModelHardwareSettings({
                 );
             }}
           >
-            <SelectTrigger
-              size="sm"
-              aria-label={gt("Unload model")}
-              className="w-full sm:w-48"
-            >
+            <SelectTrigger size="sm" aria-label={gt("Unload model")} className="w-full sm:w-48">
               <SelectValue>{messages(UNLOAD_LABELS[supported.modelUnloadTimeout])}</SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -1474,7 +1470,9 @@ function PrismuxVoiceMirrorGuideRow() {
                   {isWindows ? gt("PowerShell (current session):") : gt("Shell export:")}
                 </span>
                 <code className="min-w-0 flex-1 truncate font-mono text-2xs text-foreground">
-                  {isWindows ? HF_MIRROR_POWERSHELL_SESSION_CMD : `export HF_ENDPOINT=${HF_MIRROR_URL}`}
+                  {isWindows
+                    ? HF_MIRROR_POWERSHELL_SESSION_CMD
+                    : `export HF_ENDPOINT=${HF_MIRROR_URL}`}
                 </code>
                 <Button
                   type="button"
@@ -1488,7 +1486,11 @@ function PrismuxVoiceMirrorGuideRow() {
                     )
                   }
                 >
-                  {copiedSession ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
+                  {copiedSession ? (
+                    <CheckIcon className="size-3" />
+                  ) : (
+                    <CopyIcon className="size-3" />
+                  )}
                   {copiedSession ? gt("Copied") : gt("Copy")}
                 </Button>
               </div>
@@ -1506,7 +1508,11 @@ function PrismuxVoiceMirrorGuideRow() {
                     variant="outline"
                     onClick={() => copyUserCmd(HF_MIRROR_POWERSHELL_USER_CMD)}
                   >
-                    {copiedUser ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
+                    {copiedUser ? (
+                      <CheckIcon className="size-3" />
+                    ) : (
+                      <CopyIcon className="size-3" />
+                    )}
                     {copiedUser ? gt("Copied") : gt("Copy")}
                   </Button>
                 </div>

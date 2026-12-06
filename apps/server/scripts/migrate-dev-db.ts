@@ -635,7 +635,9 @@ export const migrateDevDbCommand = Command.make(
     ),
     baseDir: Flag.String("base-dir").pipe(
       Flag.optional,
-      Flag.withDescription("Isolated .prismux directory. Defaults to the current worktree's .prismux."),
+      Flag.withDescription(
+        "Isolated .prismux directory. Defaults to the current worktree's .prismux.",
+      ),
     ),
     source: Flag.String("source").pipe(
       Flag.optional,

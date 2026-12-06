@@ -12,7 +12,10 @@ import {
   PRISMUX_PROJECT_FILE_NAME,
 } from "@prismux/core-contracts";
 import { resolveProjectSettings } from "@prismux/core-shared/projectSettings";
-import { flattenTemporaryWorktreeBranchName, isTemporaryWorktreeBranch } from "@prismux/core-shared/git";
+import {
+  flattenTemporaryWorktreeBranchName,
+  isTemporaryWorktreeBranch,
+} from "@prismux/core-shared/git";
 import * as HostProcess from "@prismux/core-shared/HostProcess";
 import * as KeyedLock from "@prismux/core-shared/KeyedLock";
 import { parsePrismuxProjectFile } from "@prismux/core-shared/prismuxProjectFile";

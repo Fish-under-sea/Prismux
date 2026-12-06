@@ -11,11 +11,11 @@ import {
   pathExistsAsync,
   readImageDimensionsAsync,
   readVideoDimensionsAsync,
-  safeResolveLocalPathAsync
+  safeResolveLocalPathAsync,
 } from "@prismux/wallpaper/node";
 import {
   inspectSteamScenePackageAsync,
-  type SteamScenePackageManifest
+  type SteamScenePackageManifest,
 } from "./SteamScenePackage.js";
 import {
   ALLOWED_IMAGE_EXTENSIONS,
@@ -28,7 +28,7 @@ import {
   type WallpaperInventoryItem,
   type WallpaperMediaType,
   type WallpaperUserProperty,
-  type WallpaperUserPropertyOption
+  type WallpaperUserPropertyOption,
 } from "./WallpaperTypes.js";
 
 const { createHash, randomUUID } = NodeCrypto;
@@ -134,10 +134,7 @@ function normalizeContentRating(raw: unknown): WallpaperContentRating {
   return "unrated";
 }
 
-function normalizeWallpaperType(
-  rawType: unknown,
-  fileName: string | null
-): WallpaperMediaType {
+function normalizeWallpaperType(rawType: unknown, fileName: string | null): WallpaperMediaType {
   const lowerType = typeof rawType === "string" ? rawType.trim().toLowerCase() : "";
   if (lowerType === "web") return "web";
   if (lowerType === "video") return "video";
@@ -177,9 +174,10 @@ function parseSteamColorValue(raw: unknown): string | null {
   return `#${hex}`;
 }
 
-function parseSteamUserProperties(
-  general: unknown
-): { props: WallpaperUserProperty[]; schemeColor: string | null } {
+function parseSteamUserProperties(general: unknown): {
+  props: WallpaperUserProperty[];
+  schemeColor: string | null;
+} {
   if (!isPlainRecord(general) || !isPlainRecord(general["properties"])) {
     return { props: [], schemeColor: null };
   }
@@ -196,9 +194,7 @@ function parseSteamUserProperties(
       schemeColor = parseSteamColorValue(rawDef["value"]);
     }
     const ptype =
-      typeof rawDef["type"] === "string"
-        ? rawDef["type"].trim().toLowerCase()
-        : "other";
+      typeof rawDef["type"] === "string" ? rawDef["type"].trim().toLowerCase() : "other";
     const text =
       typeof rawDef["text"] === "string" && rawDef["text"].trim().length > 0
         ? rawDef["text"].trim()
@@ -210,9 +206,7 @@ function parseSteamUserProperties(
 
     const rawVal = rawDef["value"];
     const normalizedVal: string | number | boolean | null =
-      typeof rawVal === "string" ||
-      typeof rawVal === "number" ||
-      typeof rawVal === "boolean"
+      typeof rawVal === "string" || typeof rawVal === "number" || typeof rawVal === "boolean"
         ? rawVal
         : null;
 
@@ -228,9 +222,7 @@ function parseSteamUserProperties(
             typeof opt["value"] === "boolean"
               ? opt["value"]
               : String(opt["value"] ?? ""),
-          ...(typeof opt["condition"] === "string"
-            ? { condition: opt["condition"] }
-            : {})
+          ...(typeof opt["condition"] === "string" ? { condition: opt["condition"] } : {}),
         }));
     }
 
@@ -242,16 +234,12 @@ function parseSteamUserProperties(
       value: normalizedVal,
       defaultValue: normalizedVal,
       overridden: false,
-      ...(typeof rawDef["condition"] === "string"
-        ? { condition: rawDef["condition"] }
-        : {}),
+      ...(typeof rawDef["condition"] === "string" ? { condition: rawDef["condition"] } : {}),
       ...(typeof rawDef["min"] === "number" ? { min: rawDef["min"] } : {}),
       ...(typeof rawDef["max"] === "number" ? { max: rawDef["max"] } : {}),
       ...(typeof rawDef["step"] === "number" ? { step: rawDef["step"] } : {}),
       ...(options !== undefined ? { options } : {}),
-      ...(typeof rawDef["fileType"] === "string"
-        ? { fileType: rawDef["fileType"] }
-        : {})
+      ...(typeof rawDef["fileType"] === "string" ? { fileType: rawDef["fileType"] } : {}),
     });
   }
 
@@ -264,7 +252,7 @@ function parseSteamUserProperties(
 export async function mapWithConcurrency<T, R>(
   items: readonly T[],
   concurrency: number,
-  worker: (item: T, index: number) => Promise<R>
+  worker: (item: T, index: number) => Promise<R>,
 ): Promise<R[]> {
   if (items.length === 0) {
     return [];
@@ -372,7 +360,7 @@ export function compareCanonicalFilePath(aPath: string, bPath: string): number {
 export function findExistingDuplicateByHash(
   dir: string,
   sizeBytes: number,
-  sha256: string
+  sha256: string,
 ): string | null {
   if (!existsSync(dir)) {
     return null;
@@ -466,8 +454,8 @@ function cloneIndexedEntry(entry: IndexedWallpaperEntry): IndexedWallpaperEntry 
       ...(entry.item.tags ? { tags: [...entry.item.tags] } : {}),
       ...(entry.item.userProperties
         ? { userProperties: entry.item.userProperties.map((p) => ({ ...p })) }
-        : {})
-    }
+        : {}),
+    },
   };
 }
 
@@ -488,7 +476,7 @@ export class WallpaperCatalogIndex {
     cacheMisses: 0,
     steamScanned: 0,
     customScanned: 0,
-    durationMs: 0
+    durationMs: 0,
   };
 
   constructor(dataDir: string, concurrency = WALLPAPER_SCAN_CONCURRENCY) {
@@ -596,13 +584,10 @@ export class WallpaperCatalogIndex {
       schemaVersion: WALLPAPER_INDEX_CACHE_SCHEMA_VERSION,
       updatedAt: Date.now(),
       steam: Object.fromEntries(this.steamCache.entries()),
-      custom: Object.fromEntries(this.customCache.entries())
+      custom: Object.fromEntries(this.customCache.entries()),
     };
     const cacheDir = dirname(this.cacheFilePath);
-    const tmpPath = join(
-      cacheDir,
-      `.tmp-wallpaper-index-${process.pid}-${randomUUID()}.json`
-    );
+    const tmpPath = join(cacheDir, `.tmp-wallpaper-index-${process.pid}-${randomUUID()}.json`);
     try {
       await NodeFSP.mkdir(cacheDir, { recursive: true });
       await NodeFSP.writeFile(tmpPath, JSON.stringify(payload), "utf8");
@@ -635,32 +620,45 @@ export class WallpaperCatalogIndex {
     }
   }
 
-  beginScanCycle(): { startedAt: number; counters: { cacheHits: number; cacheMisses: number; steamScanned: number; customScanned: number } } {
+  beginScanCycle(): {
+    startedAt: number;
+    counters: {
+      cacheHits: number;
+      cacheMisses: number;
+      steamScanned: number;
+      customScanned: number;
+    };
+  } {
     return {
       startedAt: performance.now(),
       counters: {
         cacheHits: 0,
         cacheMisses: 0,
         steamScanned: 0,
-        customScanned: 0
-      }
+        customScanned: 0,
+      },
     };
   }
 
   finishScanCycle(cycle: {
     startedAt: number;
-    counters: { cacheHits: number; cacheMisses: number; steamScanned: number; customScanned: number };
+    counters: {
+      cacheHits: number;
+      cacheMisses: number;
+      steamScanned: number;
+      customScanned: number;
+    };
   }): void {
     this.lastScanStats = {
       ...cycle.counters,
-      durationMs: Math.max(0, performance.now() - cycle.startedAt)
+      durationMs: Math.max(0, performance.now() - cycle.startedAt),
     };
   }
 
   private async verifySteamCacheHit(
     itemDir: string,
     projectStat: FileStatSignature,
-    advancedEngineEnabled: boolean
+    advancedEngineEnabled: boolean,
   ): Promise<PersistedSteamCacheRecord | null> {
     const mapKey = buildSteamCacheMapKey(itemDir, advancedEngineEnabled);
     const cached = this.steamCache.get(mapKey);
@@ -690,7 +688,7 @@ export class WallpaperCatalogIndex {
       statFileSignature(visibilityPath),
       statFileSignature(mediaPath),
       statFileSignature(previewPath),
-      statFileSignature(checkScenePkgPath)
+      statFileSignature(checkScenePkgPath),
     ]);
 
     if (
@@ -715,7 +713,7 @@ export class WallpaperCatalogIndex {
     dirName: string,
     isSymbolicLink: boolean,
     advancedEngineEnabled: boolean,
-    counters: { cacheHits: number; cacheMisses: number; steamScanned: number }
+    counters: { cacheHits: number; cacheMisses: number; steamScanned: number },
   ): Promise<IndexedWallpaperEntry | null> {
     const itemDir = join(workshopDir, dirName);
     const projectJsonPath = join(itemDir, "project.json");
@@ -726,16 +724,10 @@ export class WallpaperCatalogIndex {
     counters.steamScanned += 1;
 
     // 1. Try incremental disk cache hit (0 project.json / header / scene.pkg reads!)
-    const cachedHit = await this.verifySteamCacheHit(
-      itemDir,
-      projectStat,
-      advancedEngineEnabled
-    );
+    const cachedHit = await this.verifySteamCacheHit(itemDir, projectStat, advancedEngineEnabled);
     if (cachedHit) {
       counters.cacheHits += 1;
-      return cachedHit.hidden || !cachedHit.entry
-        ? null
-        : cloneIndexedEntry(cachedHit.entry);
+      return cachedHit.hidden || !cachedHit.entry ? null : cloneIndexedEntry(cachedHit.entry);
     }
 
     counters.cacheMisses += 1;
@@ -769,10 +761,10 @@ export class WallpaperCatalogIndex {
               pkgMtimeMs: null,
               pkgSize: null,
               advancedEngineEnabled,
-              schemaVersion: WALLPAPER_INDEX_CACHE_SCHEMA_VERSION
+              schemaVersion: WALLPAPER_INDEX_CACHE_SCHEMA_VERSION,
             },
             hidden: true,
-            entry: null
+            entry: null,
           });
           this.dirty = true;
           return null;
@@ -826,12 +818,12 @@ export class WallpaperCatalogIndex {
       rawFile ? safeResolveLocalPathAsync(itemDir, rawFile, realItemDir) : Promise.resolve(null),
       rawPreview
         ? safeResolveLocalPathAsync(itemDir, rawPreview, realItemDir)
-        : Promise.resolve(null)
+        : Promise.resolve(null),
     ]);
 
     const [mediaSig, previewSig] = await Promise.all([
       statFileSignature(mediaFile),
-      statFileSignature(previewFile)
+      statFileSignature(previewFile),
     ]);
 
     const resolvedMedia = mediaFile && mediaSig ? mediaFile : null;
@@ -857,11 +849,7 @@ export class WallpaperCatalogIndex {
       // When advancedEngineEnabled is false, SKIP inspectSteamScenePackageAsync completely
       // so catalog scans incur ~0 I/O while keeping Scene items visible.
       if (advancedEngineEnabled) {
-        const candidatePkg = await safeResolveLocalPathAsync(
-          itemDir,
-          "scene.pkg",
-          realItemDir
-        );
+        const candidatePkg = await safeResolveLocalPathAsync(itemDir, "scene.pkg", realItemDir);
         const candidatePkgSig = await statFileSignature(candidatePkg);
         if (candidatePkg && candidatePkgSig) {
           scenePkgPath = candidatePkg;
@@ -870,7 +858,7 @@ export class WallpaperCatalogIndex {
           if (sceneManifest && sceneManifest.layers.length > 0) {
             dimensions = {
               width: sceneManifest.width,
-              height: sceneManifest.height
+              height: sceneManifest.height,
             };
           }
         }
@@ -926,10 +914,7 @@ export class WallpaperCatalogIndex {
       dirPath: itemDir,
       width: dimensions?.width ?? null,
       height: dimensions?.height ?? null,
-      orientation: orientationFromDimensions(
-        dimensions?.width ?? null,
-        dimensions?.height ?? null
-      ),
+      orientation: orientationFromDimensions(dimensions?.width ?? null, dimensions?.height ?? null),
       contentRating,
       ...(props.length > 0 ? { userProperties: props } : {}),
       ...(tags.length > 0 ? { tags } : {}),
@@ -937,7 +922,7 @@ export class WallpaperCatalogIndex {
       sceneLiveSupported,
       webLiveSupported: type === "web" && resolvedMedia !== null,
       ...(fileSize !== undefined ? { fileSize } : {}),
-      ...(mtimeMs !== undefined ? { mtimeMs } : {})
+      ...(mtimeMs !== undefined ? { mtimeMs } : {}),
     };
 
     const indexed: IndexedWallpaperEntry = {
@@ -948,7 +933,7 @@ export class WallpaperCatalogIndex {
       webRootDir: type === "web" ? itemDir : null,
       webEntryRelPath,
       scenePkgPath,
-      sceneManifest
+      sceneManifest,
     };
 
     this.steamCache.set(mapKey, {
@@ -965,10 +950,10 @@ export class WallpaperCatalogIndex {
         pkgMtimeMs: pkgSig?.mtimeMs ?? null,
         pkgSize: pkgSig?.size ?? null,
         advancedEngineEnabled,
-        schemaVersion: WALLPAPER_INDEX_CACHE_SCHEMA_VERSION
+        schemaVersion: WALLPAPER_INDEX_CACHE_SCHEMA_VERSION,
       },
       hidden: false,
-      entry: cloneIndexedEntry(indexed)
+      entry: cloneIndexedEntry(indexed),
     });
     this.dirty = true;
 
@@ -980,7 +965,7 @@ export class WallpaperCatalogIndex {
     out: WallpaperInventoryItem[],
     itemsById: Map<string, IndexedWallpaperEntry>,
     advancedEngineEnabled: boolean,
-    counters: { cacheHits: number; cacheMisses: number; steamScanned: number }
+    counters: { cacheHits: number; cacheMisses: number; steamScanned: number },
   ): Promise<void> {
     let entries;
     try {
@@ -1004,18 +989,15 @@ export class WallpaperCatalogIndex {
       realWorkshopDir = undefined;
     }
 
-    const scanned = await mapWithConcurrency(
-      dirEntries,
-      this.concurrency,
-      (dirent) =>
-        this.scanSingleWorkshopItem(
-          workshopDir,
-          realWorkshopDir,
-          dirent.name,
-          dirent.isSymbolicLink(),
-          advancedEngineEnabled,
-          counters
-        )
+    const scanned = await mapWithConcurrency(dirEntries, this.concurrency, (dirent) =>
+      this.scanSingleWorkshopItem(
+        workshopDir,
+        realWorkshopDir,
+        dirent.name,
+        dirent.isSymbolicLink(),
+        advancedEngineEnabled,
+        counters,
+      ),
     );
 
     // Deterministic insertion order guaranteed by sorted `dirEntries` + index-preserving pool
@@ -1031,7 +1013,7 @@ export class WallpaperCatalogIndex {
   private getCustomCacheHit(
     fullPath: string,
     mtimeMs: number | undefined,
-    fileSize: number | undefined
+    fileSize: number | undefined,
   ): PersistedCustomCacheRecord | null {
     if (mtimeMs === undefined || fileSize === undefined) {
       return null;
@@ -1055,7 +1037,7 @@ export class WallpaperCatalogIndex {
     fileSize: number | undefined,
     width: number | null,
     height: number | null,
-    sha256: string | null
+    sha256: string | null,
   ): void {
     if (mtimeMs === undefined || fileSize === undefined) {
       return;
@@ -1064,9 +1046,7 @@ export class WallpaperCatalogIndex {
     const prev = this.customCache.get(mapKey);
     const mergedSha =
       sha256 ??
-      (prev &&
-      prev.key.mediaMtimeMs === mtimeMs &&
-      prev.key.mediaSize === fileSize
+      (prev && prev.key.mediaMtimeMs === mtimeMs && prev.key.mediaSize === fileSize
         ? prev.sha256
         : null);
     this.customCache.set(mapKey, {
@@ -1074,11 +1054,11 @@ export class WallpaperCatalogIndex {
         dirPath: resolve(fullPath),
         mediaMtimeMs: mtimeMs,
         mediaSize: fileSize,
-        schemaVersion: WALLPAPER_INDEX_CACHE_SCHEMA_VERSION
+        schemaVersion: WALLPAPER_INDEX_CACHE_SCHEMA_VERSION,
       },
       width,
       height,
-      sha256: mergedSha
+      sha256: mergedSha,
     });
     this.dirty = true;
   }
@@ -1086,7 +1066,7 @@ export class WallpaperCatalogIndex {
   async getOrComputeFileSha256Async(
     fullPath: string,
     mtimeMs?: number,
-    fileSize?: number
+    fileSize?: number,
   ): Promise<string> {
     let resolvedMtime = mtimeMs;
     let resolvedSize = fileSize;
@@ -1121,7 +1101,7 @@ export class WallpaperCatalogIndex {
   async findExistingDuplicateByHashAsync(
     dir: string,
     sizeBytes: number,
-    sha256: string
+    sha256: string,
   ): Promise<string | null> {
     await this.ensureLoaded();
     if (!(await pathExistsAsync(dir))) {
@@ -1177,7 +1157,7 @@ export class WallpaperCatalogIndex {
           return null;
         }
         return { fullPath, mtimeMs: sig.mtimeMs, size: sig.size };
-      }
+      },
     );
 
     const sizeMatches = checked
@@ -1189,7 +1169,7 @@ export class WallpaperCatalogIndex {
         const candidateSha = await this.getOrComputeFileSha256Async(
           candidate.fullPath,
           candidate.mtimeMs,
-          candidate.size
+          candidate.size,
         );
         if (candidateSha === sha256) {
           return candidate.fullPath;
@@ -1205,8 +1185,11 @@ export class WallpaperCatalogIndex {
     rootDir: string,
     out: WallpaperInventoryItem[],
     itemsById: Map<string, IndexedWallpaperEntry>,
-    seenBySize: Map<number, Array<{ filePath: string; mtimeMs: number | undefined; sha256: string | null }>>,
-    counters: { cacheHits: number; cacheMisses: number; customScanned: number }
+    seenBySize: Map<
+      number,
+      Array<{ filePath: string; mtimeMs: number | undefined; sha256: string | null }>
+    >,
+    counters: { cacheHits: number; cacheMisses: number; customScanned: number },
   ): Promise<void> {
     interface RawFileEntry {
       fullPath: string;
@@ -1268,9 +1251,9 @@ export class WallpaperCatalogIndex {
         return {
           ...entry,
           fileSize: sig?.size,
-          mtimeMs: sig?.mtimeMs
+          mtimeMs: sig?.mtimeMs,
         };
-      }
+      },
     );
 
     const candidates = statChecked
@@ -1302,7 +1285,7 @@ export class WallpaperCatalogIndex {
                   existing.sha256 = await this.getOrComputeFileSha256Async(
                     existing.filePath,
                     existing.mtimeMs,
-                    fileSize
+                    fileSize,
                   );
                 } catch {
                   existing.sha256 = "";
@@ -1339,9 +1322,9 @@ export class WallpaperCatalogIndex {
           candidate.fileSize,
           candidate.mtimeMs,
           sha256,
-          counters
+          counters,
         );
-      }
+      },
     );
 
     for (const indexed of indexedEntries) {
@@ -1360,7 +1343,7 @@ export class WallpaperCatalogIndex {
   async indexSingleCustomFile(
     filePath: string,
     allowedRoot: string,
-    hints?: { sha256?: string | null; fileSize?: number; mtimeMs?: number; title?: string }
+    hints?: { sha256?: string | null; fileSize?: number; mtimeMs?: number; title?: string },
   ): Promise<IndexedWallpaperEntry> {
     await this.ensureLoaded();
     const resolvedPath = resolve(filePath);
@@ -1383,7 +1366,7 @@ export class WallpaperCatalogIndex {
       fileSize,
       mtimeMs,
       hints?.sha256 ?? null,
-      counters
+      counters,
     );
     if (typeof hints?.title === "string" && hints.title.trim().length > 0) {
       indexed.item.title = hints.title.trim();
@@ -1400,7 +1383,7 @@ export class WallpaperCatalogIndex {
     fileSize: number | undefined,
     mtimeMs: number | undefined,
     sha256: string | null,
-    counters: { cacheHits: number; cacheMisses: number }
+    counters: { cacheHits: number; cacheMisses: number },
   ): Promise<IndexedWallpaperEntry> {
     const isVideo = ALLOWED_VIDEO_EXTENSIONS.has(ext);
     const type: WallpaperMediaType = isVideo ? "video" : "image";
@@ -1448,7 +1431,7 @@ export class WallpaperCatalogIndex {
       sceneLiveSupported: false,
       webLiveSupported: false,
       ...(fileSize !== undefined ? { fileSize } : {}),
-      ...(mtimeMs !== undefined ? { mtimeMs } : {})
+      ...(mtimeMs !== undefined ? { mtimeMs } : {}),
     };
 
     return {
@@ -1459,7 +1442,7 @@ export class WallpaperCatalogIndex {
       webRootDir: null,
       webEntryRelPath: null,
       scenePkgPath: null,
-      sceneManifest: null
+      sceneManifest: null,
     };
   }
 }

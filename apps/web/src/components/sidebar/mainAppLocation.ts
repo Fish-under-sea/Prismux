@@ -221,7 +221,9 @@ export function normalizeSafeMainAppHref(
   fallbackHref = "/",
 ): string {
   const safeFallback =
-    typeof fallbackHref === "string" && fallbackHref.startsWith("/") && !fallbackHref.startsWith("//")
+    typeof fallbackHref === "string" &&
+    fallbackHref.startsWith("/") &&
+    !fallbackHref.startsWith("//")
       ? fallbackHref
       : "/";
   if (typeof candidate !== "string") return safeFallback;
@@ -270,7 +272,11 @@ export function useCloseAppModal() {
     const isBounceHref =
       isAppModalPage(candidateHref.split(/[?#]/)[0] ?? "") ||
       candidateHref.startsWith("/projects/");
-    const href = isBounceHref ? (mainAppHref && !mainAppHref.startsWith("/projects/") ? mainAppHref : "/") : candidateHref;
+    const href = isBounceHref
+      ? mainAppHref && !mainAppHref.startsWith("/projects/")
+        ? mainAppHref
+        : "/"
+      : candidateHref;
     const returnIndex = appModalReturnHistoryIndex ?? 0;
     const steps = router.state.location.state.__TSR_index - returnIndex;
     // Stepping back past this document's first entry reloads the page. Written as a negated

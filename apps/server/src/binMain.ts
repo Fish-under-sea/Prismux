@@ -11,7 +11,10 @@ export async function runCliCommand() {
     process.stdout.write(`${packageJson.version}\n`);
     return;
   }
-  if (process.argv.length === 3 && (command === "--help" || command === "-h" || command === "help")) {
+  if (
+    process.argv.length === 3 &&
+    (command === "--help" || command === "-h" || command === "help")
+  ) {
     process.stdout.write(
       `prismux v${packageJson.version}\n\n` +
         `Run Prismux in this terminal and open it in your browser. To use it from your other devices, run \`prismux up\`.\n\n` +

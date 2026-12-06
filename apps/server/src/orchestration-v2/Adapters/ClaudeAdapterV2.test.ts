@@ -445,13 +445,17 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.isUndefined(ttl(env, null));
     assert.isUndefined(ttl(env, "fork"));
     assert.equal(ttl({ ...env, CLAUDE_CODE_PROMPT_CACHE_TTL: "1h" }, "subagent"), "1h");
-    assert.deepEqual(
-      ClaudeAdapterV2.claudeQueryEnvironment(env, lineage("subagent"), undefined),
-      { ...env, MCP_CONNECTION_NONBLOCKING: "0" },
-    );
+    assert.deepEqual(ClaudeAdapterV2.claudeQueryEnvironment(env, lineage("subagent"), undefined), {
+      ...env,
+      MCP_CONNECTION_NONBLOCKING: "0",
+    });
     const explicitNonblockingEnv = { ...env, MCP_CONNECTION_NONBLOCKING: "1" };
     assert.strictEqual(
-      ClaudeAdapterV2.claudeQueryEnvironment(explicitNonblockingEnv, lineage("subagent"), undefined),
+      ClaudeAdapterV2.claudeQueryEnvironment(
+        explicitNonblockingEnv,
+        lineage("subagent"),
+        undefined,
+      ),
       explicitNonblockingEnv,
     );
   });
@@ -697,7 +701,7 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
 
 describe("ClaudeAdapterV2 MCP query overrides", () => {
   const T3_MCP_SERVERS = {
-    "prismux": {
+    prismux: {
       type: "http",
       url: "http://127.0.0.1:43123/mcp",
       headers: {
@@ -736,7 +740,9 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
       ],
       mcpServers: T3_MCP_SERVERS,
     });
-    assert.isFalse(overrides.allowedTools?.includes(ClaudeAdapterV2.CLAUDE_PRISMUX_MCP_TOOL_WILDCARD));
+    assert.isFalse(
+      overrides.allowedTools?.includes(ClaudeAdapterV2.CLAUDE_PRISMUX_MCP_TOOL_WILDCARD),
+    );
   });
 
   it("invalidates live-query reuse when MCP credentials rotate or tracked folders change", () => {
@@ -810,7 +816,10 @@ describe("ClaudeAdapterV2 SDK warnings", () => {
   it("drops only the SDK's canUseTool shadowing warning while opening a query", async () => {
     using emitWarning = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
     for (const options of [
-      { permissionMode: "default", allowedTools: [ClaudeAdapterV2.CLAUDE_PRISMUX_MCP_TOOL_WILDCARD] },
+      {
+        permissionMode: "default",
+        allowedTools: [ClaudeAdapterV2.CLAUDE_PRISMUX_MCP_TOOL_WILDCARD],
+      },
       { permissionMode: "bypassPermissions", allowDangerouslySkipPermissions: true },
     ] satisfies ReadonlyArray<ClaudeSdk.Options>) {
       const query = ClaudeAdapterV2.withoutClaudeCanUseToolShadowedWarning(() =>
@@ -860,7 +869,7 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
     assert.deepEqual(overrides, {
       allowedTools: ["Read", "mcp__prismux__*"],
       mcpServers: {
-        "prismux": {
+        prismux: {
           type: "http",
           url: "http://127.0.0.1:43123/mcp",
           headers: {
@@ -929,7 +938,7 @@ describe("ClaudeAdapterV2 device instructions", () => {
       resume: false,
       cwd: "/workspace",
       ...(input.mcp
-        ? { mcpServers: { "prismux": { type: "http" as const, url: "http://127.0.0.1/mcp" } } }
+        ? { mcpServers: { prismux: { type: "http" as const, url: "http://127.0.0.1/mcp" } } }
         : {}),
       deviceToolsAvailable: input.deviceToolsAvailable,
       ...(input.prompt !== undefined ? { prompt: input.prompt } : {}),
@@ -3395,7 +3404,7 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
             resume: false,
             cwd: null,
             environment: { PATH: "/usr/bin" },
-            mcpServers: { "prismux": t3McpServer },
+            mcpServers: { prismux: t3McpServer },
           }),
           pathToClaudeCodeExecutable: "/opt/claude/cli.js",
           spawnClaudeCodeProcess: cli.spawn,
@@ -3444,7 +3453,7 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
 
       assert.deepInclude(cli.controlRequests, {
         subtype: "mcp_set_servers",
-        servers: { "prismux": t3McpServer },
+        servers: { prismux: t3McpServer },
       });
       assert.deepInclude(
         cli.controlRequests.find((request) => Reflect.get(request, "subtype") === "initialize"),

@@ -136,9 +136,7 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
       const target = event.target as HTMLElement | null;
       if (
         target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.isContentEditable)
+        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
       ) {
         return;
       }
@@ -908,10 +906,11 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
                                             <div className="grid grid-cols-2 gap-1">
                                               {WORKSPACE_BOARD_LANES.map((targetLane) => {
                                                 const active = card.lane === targetLane.id;
-                                                const targetDisplay = resolveWorkspaceBoardLaneDisplay(
-                                                  targetLane,
-                                                  copy.isZh,
-                                                );
+                                                const targetDisplay =
+                                                  resolveWorkspaceBoardLaneDisplay(
+                                                    targetLane,
+                                                    copy.isZh,
+                                                  );
                                                 return (
                                                   <button
                                                     key={targetLane.id}

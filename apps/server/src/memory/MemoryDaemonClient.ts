@@ -451,7 +451,12 @@ export function make(options: MemoryDaemonClientOptions): MemoryDaemonClientServ
         body: { callerScope },
         timeoutMs: Math.min(timeoutMs, writeTimeoutMs),
       });
-      if (res.ok && isRecord(res.data) && typeof res.data.token === "string" && res.data.token.length > 0) {
+      if (
+        res.ok &&
+        isRecord(res.data) &&
+        typeof res.data.token === "string" &&
+        res.data.token.length > 0
+      ) {
         scopedTokenCache.set(callerScope, res.data.token);
         return res.data.token;
       }

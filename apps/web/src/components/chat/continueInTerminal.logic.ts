@@ -86,7 +86,8 @@ export function buildSessionContinuationSourceFromMessages(input: {
   for (const message of input.messages) {
     const text = typeof message.text === "string" ? message.text.trim() : "";
     if (!text) continue;
-    const roleTag = message.role === "user" ? "User" : message.role === "assistant" ? "Assistant" : message.role;
+    const roleTag =
+      message.role === "user" ? "User" : message.role === "assistant" ? "Assistant" : message.role;
     formattedLines.push(`[${roleTag}]\n${text}`);
     if (message.role === "user") {
       lastPrompt = text.length > 400 ? `${text.slice(0, 397)}…` : text;
@@ -118,9 +119,7 @@ export function buildAgentSessionContinuationPrompt(
 ): string | null {
   const rawFull = (source.fullTranscriptText ?? source.capturedText).trim();
   const transcriptBody =
-    mode === "full"
-      ? rawFull || null
-      : buildBoundedSessionTranscript(source.capturedText);
+    mode === "full" ? rawFull || null : buildBoundedSessionTranscript(source.capturedText);
 
   if (!transcriptBody && !source.lastPrompt?.trim() && !source.lastAssistantMessage?.trim()) {
     return null;
@@ -307,9 +306,7 @@ export function isContinuationAgentAllowed(
   avoidSourceAgent = false,
 ): boolean {
   if (!avoidSourceAgent || !source) return true;
-  return (
-    resolveAgentCliProcessFamily(candidate) !== resolveAgentCliProcessFamily(source)
-  );
+  return resolveAgentCliProcessFamily(candidate) !== resolveAgentCliProcessFamily(source);
 }
 
 /**

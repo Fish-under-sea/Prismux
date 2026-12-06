@@ -165,7 +165,9 @@ export function useCommandPaletteThreadItems(input: {
               providerEntry?.hasCustomDisplayName
                 ? resolveProviderEntryDisplayName(providerEntry)
                 : (thread.runtime?.providerName ??
-                  (providerEntry ? resolveProviderEntryDisplayName(providerEntry) : modelInstanceId))
+                  (providerEntry
+                    ? resolveProviderEntryDisplayName(providerEntry)
+                    : modelInstanceId))
             }
             instanceId={providerEntry?.instanceId ?? modelInstanceId}
             acpRegistryAgentId={providerEntry?.acpRegistryAgentId}

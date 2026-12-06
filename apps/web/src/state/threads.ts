@@ -69,10 +69,7 @@ export function useEnvironmentThread(
  * Keeps a server thread's live state atom mounted in `appAtomRegistry` so switching to that tab
  * reads its projection synchronously on Frame 0 (zero cold load, zero empty-frame flash).
  */
-export function mountThreadStateAtom(
-  environmentId: EnvironmentId,
-  threadId: ThreadId,
-): () => void {
+export function mountThreadStateAtom(environmentId: EnvironmentId, threadId: ThreadId): () => void {
   return appAtomRegistry.mount(environmentThreads.stateAtom(environmentId, threadId));
 }
 

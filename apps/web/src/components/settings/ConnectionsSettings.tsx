@@ -271,11 +271,7 @@ export function ConnectionsSettings({
   );
 }
 
-function AccessWrappedConnectionsSettings({
-  view,
-}: {
-  readonly view: "access" | "combined";
-}) {
+function AccessWrappedConnectionsSettings({ view }: { readonly view: "access" | "combined" }) {
   const gt = useGT();
   // A link that names an environment, such as the MCP wizard's, opens the page on it. The
   // settings layout remounts this page when the link changes.

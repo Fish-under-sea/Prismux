@@ -24,7 +24,13 @@ export type ChiefIngressPriority = 0 | 1 | 2;
 
 export interface ChiefOwnerIngressItem {
   readonly priority: ChiefIngressPriority;
-  readonly source: "desktop" | "qq_private" | "qq_group_owner" | "email" | "overnight_factory" | "generic";
+  readonly source:
+    | "desktop"
+    | "qq_private"
+    | "qq_group_owner"
+    | "email"
+    | "overnight_factory"
+    | "generic";
   readonly text: string;
   readonly attachments?: ReadonlyArray<InboundMediaAttachment> | undefined;
   readonly senderId?: string | undefined;
@@ -33,7 +39,9 @@ export interface ChiefOwnerIngressItem {
   readonly messageId?: string | undefined;
   readonly correlationId: string;
   /** Optional compliant non-AGY provider override (mandatory for `qq_group_owner` when Chief primary is AGY). */
-  readonly providerOverride?: ReturnType<ChiefThreadManager["getSlot"]>["activeProvider"] | undefined;
+  readonly providerOverride?:
+    | ReturnType<ChiefThreadManager["getSlot"]>["activeProvider"]
+    | undefined;
   readonly modelOverride?: string | undefined;
   readonly replyTarget?: CoreChiefDispatchTurnRequest["replyTarget"];
 }
@@ -123,7 +131,8 @@ export type ParsedQqUserInputAction =
   | { readonly kind: "invalid"; readonly shortCode?: string | undefined; readonly reason: string };
 
 const QQ_USER_INPUT_TARGET_RE = /^#?(Q\d{2,4})(?:\s+([\s\S]+))?$/i;
-const QQ_USER_INPUT_DISMISS_RE = /^(?:\/)?(?:取消|跳过|忽略|不用了|放弃|cancel|skip|dismiss)[！!。.？?]*$/i;
+const QQ_USER_INPUT_DISMISS_RE =
+  /^(?:\/)?(?:取消|跳过|忽略|不用了|放弃|cancel|skip|dismiss)[！!。.？?]*$/i;
 
 export function extractQqUserInputShortCode(text: string): {
   readonly shortCode?: string | undefined;
@@ -411,7 +420,9 @@ export interface ChiefIngressDispatcherOptions {
     readonly recipient?: string | undefined;
     readonly correlationId?: string | undefined;
   }) => boolean;
-  readonly fallbackOwnerReply?: (request: PluginChiefReplyRequest) => Promise<PluginChiefReplyResult>;
+  readonly fallbackOwnerReply?: (
+    request: PluginChiefReplyRequest,
+  ) => Promise<PluginChiefReplyResult>;
   readonly onPushOwnerOutbound?: (payload: {
     readonly channel: "qq_private" | "qq_group" | "email";
     readonly message: string;
@@ -470,7 +481,10 @@ export class ChiefIngressDispatcher {
 
   private readonly ownerQueue: QueuedOwnerTask[] = [];
   private readonly ownerPendingTail: QueuedOwnerTask[] = [];
-  private readonly dedupCache = new Map<string, { readonly seenAt: number; readonly result?: PluginChiefReplyResult }>();
+  private readonly dedupCache = new Map<
+    string,
+    { readonly seenAt: number; readonly result?: PluginChiefReplyResult }
+  >();
   private readonly repliedEmailIds = new Map<string, number>();
   private readonly pendingApprovals = new Map<string, ChiefPendingApprovalItem>();
   private readonly pendingUserInputs = new Map<string, ChiefPendingUserInputItem>();
@@ -661,13 +675,17 @@ export class ChiefIngressDispatcher {
           `<quoted_message>\n${request.groupContext.quotedMessageSummary.trim()}\n</quoted_message>`,
         );
       }
-      const groupStickers = request.groupContext?.availableStickers ?? request.availableStickers ?? [];
+      const groupStickers =
+        request.groupContext?.availableStickers ?? request.availableStickers ?? [];
       if (groupStickers.length > 0) {
         contextBlocks.push(
           "[可用表情包目录（按需在句尾附 [STICKER:id]，最多 1 张）]\n" +
             groupStickers
               .slice(0, 12)
-              .map((s) => `- id=${s.id} | 情绪=${s.emotion} | 语境=${s.scenes.join("/")} | 画面=${s.caption}`)
+              .map(
+                (s) =>
+                  `- id=${s.id} | 情绪=${s.emotion} | 语境=${s.scenes.join("/")} | 画面=${s.caption}`,
+              )
               .join("\n"),
         );
       }
@@ -722,14 +740,22 @@ export class ChiefIngressDispatcher {
     if (message.length > 0 && !attachments) {
       // Intercept explicit owner QQ DM remote approval replies (`批准` / `批准 A101` / `拒绝`)
       // immediately BEFORE debounce/queue so an awaiting Chief thread never deadlocks.
-      const approvalResult = await this.tryHandleOwnerApprovalCommand(message, source, correlationId);
+      const approvalResult = await this.tryHandleOwnerApprovalCommand(
+        message,
+        source,
+        correlationId,
+      );
       if (approvalResult !== null) {
         return approvalResult;
       }
 
       // Intercept owner QQ DM replies to pending Ask-User prompts (`#Q101..#Q999`)
       // so replying via QQ is 100% equivalent to clicking the in-app Ask-User panel.
-      const userInputResult = await this.tryHandleOwnerUserInputReply(message, source, correlationId);
+      const userInputResult = await this.tryHandleOwnerUserInputReply(
+        message,
+        source,
+        correlationId,
+      );
       if (userInputResult !== null) {
         return userInputResult;
       }
@@ -1088,7 +1114,9 @@ export class ChiefIngressDispatcher {
    * Called by Daemon HTTP `POST /v1/chief/turn-settled` when `apps/server` finishes a Chief turn
    * that previously returned a 12s Fast-Ack receipt.
    */
-  async handleTurnSettled(payload: ChiefTurnSettledPayload): Promise<{ readonly pushed: boolean; readonly detail: string }> {
+  async handleTurnSettled(
+    payload: ChiefTurnSettledPayload,
+  ): Promise<{ readonly pushed: boolean; readonly detail: string }> {
     // Clear matching active run tracker and resume any tail-folded queued tasks!
     if (
       this.activeRun !== null &&
@@ -1122,7 +1150,9 @@ export class ChiefIngressDispatcher {
       });
       return {
         pushed: res.ok,
-        detail: res.ok ? "Pushed async completion reply to owner QQ DM." : (res.error ?? "QQ push failed."),
+        detail: res.ok
+          ? "Pushed async completion reply to owner QQ DM."
+          : (res.error ?? "QQ push failed."),
       };
     }
 
@@ -1187,9 +1217,7 @@ export class ChiefIngressDispatcher {
    * Pushes an unsegmented approval card to the owner's whitelisted QQ private chat so the owner
    * can approve or deny directly via QQ DM (`批准` / `拒绝`).
    */
-  async handleApprovalRequested(
-    payload: ChiefApprovalRequestedPayload,
-  ): Promise<{
+  async handleApprovalRequested(payload: ChiefApprovalRequestedPayload): Promise<{
     readonly accepted: boolean;
     readonly pushed: boolean;
     readonly shortCode?: string;
@@ -1243,8 +1271,7 @@ export class ChiefIngressDispatcher {
     const slot = this.chiefManager.getSlot();
     const secretaryName = slot.secretaryName?.trim() || DEFAULT_CHIEF_SECRETARY_NAME;
     const rawDetail = (item.detail || item.title || item.reason || "待确认的高危操作").trim();
-    const compactDetail =
-      rawDetail.length > 400 ? `${rawDetail.slice(0, 397)}...` : rawDetail;
+    const compactDetail = rawDetail.length > 400 ? `${rawDetail.slice(0, 397)}...` : rawDetail;
     const headline = item.isExtremeHighRisk
       ? `【${secretaryName} · 极度高危操作审批 #${shortCode}】`
       : `【${secretaryName} · 权限审批请求 #${shortCode}】`;
@@ -1309,7 +1336,11 @@ export class ChiefIngressDispatcher {
     const threadId = typeof payload.threadId === "string" ? payload.threadId.trim() : "";
     const questions = Array.isArray(payload.questions) ? payload.questions : [];
     if (!requestId || !threadId || questions.length === 0) {
-      return { accepted: false, pushed: false, detail: "Missing threadId, requestId, or questions." };
+      return {
+        accepted: false,
+        pushed: false,
+        detail: "Missing threadId, requestId, or questions.",
+      };
     }
     const existing = this.pendingUserInputs.get(requestId);
     if (existing) {
@@ -1322,7 +1353,8 @@ export class ChiefIngressDispatcher {
     }
 
     const shortCode = `Q${this.nextUserInputCodeSeq}`;
-    this.nextUserInputCodeSeq = this.nextUserInputCodeSeq >= 999 ? 101 : this.nextUserInputCodeSeq + 1;
+    this.nextUserInputCodeSeq =
+      this.nextUserInputCodeSeq >= 999 ? 101 : this.nextUserInputCodeSeq + 1;
 
     const item: ChiefPendingUserInputItem = {
       shortCode,
@@ -1377,7 +1409,9 @@ export class ChiefIngressDispatcher {
 
   listPendingUserInputs(): ChiefPendingUserInputItem[] {
     this.pruneExpiredUserInputs();
-    return Array.from(this.pendingUserInputs.values()).toSorted((a, b) => b.createdAt - a.createdAt);
+    return Array.from(this.pendingUserInputs.values()).toSorted(
+      (a, b) => b.createdAt - a.createdAt,
+    );
   }
 
   private async tryHandleOwnerUserInputReply(
@@ -1643,8 +1677,7 @@ export class ChiefIngressDispatcher {
 
     this.pendingApprovals.delete(target.requestId);
     const remainingCount = this.pendingApprovals.size;
-    const suffix =
-      remainingCount > 0 ? `（还有 ${remainingCount} 条待审批操作）` : "";
+    const suffix = remainingCount > 0 ? `（还有 ${remainingCount} 条待审批操作）` : "";
     return {
       ok: true,
       accepted: true,
@@ -1710,7 +1743,9 @@ export class ChiefIngressDispatcher {
   }
 
   private insertByPriority(task: QueuedOwnerTask): void {
-    const idx = this.ownerQueue.findIndex((existing) => existing.item.priority > task.item.priority);
+    const idx = this.ownerQueue.findIndex(
+      (existing) => existing.item.priority > task.item.priority,
+    );
     if (idx === -1) {
       this.ownerQueue.push(task);
     } else {
@@ -1761,7 +1796,11 @@ export class ChiefIngressDispatcher {
     this.ownerProcessing = true;
     try {
       while (true) {
-        if (this.ownerQueue.length === 0 && this.activeRun === null && this.ownerPendingTail.length > 0) {
+        if (
+          this.ownerQueue.length === 0 &&
+          this.activeRun === null &&
+          this.ownerPendingTail.length > 0
+        ) {
           this.foldPendingTailIntoOwnerQueue();
         }
         const next = this.ownerQueue.shift();
@@ -1782,7 +1821,10 @@ export class ChiefIngressDispatcher {
       }
     } finally {
       this.ownerProcessing = false;
-      if (this.activeRun === null && (this.ownerQueue.length > 0 || this.ownerPendingTail.length > 0)) {
+      if (
+        this.activeRun === null &&
+        (this.ownerQueue.length > 0 || this.ownerPendingTail.length > 0)
+      ) {
         void this.drainOwnerQueue();
       }
     }
@@ -1869,7 +1911,9 @@ export class ChiefIngressDispatcher {
       try {
         response = await this.coreBridge.dispatchTurn({
           text: item.text,
-          ...(item.attachments && item.attachments.length > 0 ? { attachments: item.attachments } : {}),
+          ...(item.attachments && item.attachments.length > 0
+            ? { attachments: item.attachments }
+            : {}),
           source: item.source,
           correlationId: item.correlationId,
           senderLabel: item.senderLabel,
@@ -1909,7 +1953,9 @@ export class ChiefIngressDispatcher {
             fastAck: false,
             reply:
               response.replyText?.trim() ||
-              (item.source === "qq_private" || item.source === "qq_group_owner" ? "" : "已处理完成。"),
+              (item.source === "qq_private" || item.source === "qq_group_owner"
+                ? ""
+                : "已处理完成。"),
             correlationId: item.correlationId,
             threadId: response.threadId,
             runId: response.runId,
@@ -1969,7 +2015,9 @@ export class ChiefIngressDispatcher {
       return this.fallbackOwnerReply({
         callerScope: "owner_chief",
         message: item.text,
-        ...(item.attachments && item.attachments.length > 0 ? { attachments: item.attachments } : {}),
+        ...(item.attachments && item.attachments.length > 0
+          ? { attachments: item.attachments }
+          : {}),
         channel: item.source === "qq_private" ? "qq_private" : "generic",
         senderId: item.senderId,
         senderName: item.senderLabel,

@@ -98,7 +98,9 @@ function Dialog<Payload>(props: DialogPrimitive.Root.Props<Payload>) {
     [externalActionsRef],
   );
 
-  const handleOpenChange = useCallback<NonNullable<DialogPrimitive.Root.Props<Payload>["onOpenChange"]>>(
+  const handleOpenChange = useCallback<
+    NonNullable<DialogPrimitive.Root.Props<Payload>["onOpenChange"]>
+  >(
     (nextOpen, eventDetails) => {
       if (!nextOpen) {
         lastCloseHandledAtRef.current = performance.now();
@@ -112,7 +114,10 @@ function Dialog<Payload>(props: DialogPrimitive.Root.Props<Payload>) {
     const requestedAt = performance.now();
     queueMicrotask(() => {
       if (controlledOpenRef.current === false) return;
-      if (requestedAt - lastCloseHandledAtRef.current < 80 || lastCloseHandledAtRef.current >= requestedAt) {
+      if (
+        requestedAt - lastCloseHandledAtRef.current < 80 ||
+        lastCloseHandledAtRef.current >= requestedAt
+      ) {
         return;
       }
       internalActionsRef.current?.close();

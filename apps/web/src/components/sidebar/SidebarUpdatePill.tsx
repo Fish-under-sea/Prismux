@@ -279,11 +279,11 @@ export function SidebarUpdatePill() {
   const badge = runtime?.updaterBadge;
   const showPrismuxBadge = Boolean(
     badge &&
-      (badge.hasUpdate ||
-        badge.installState === "downloading" ||
-        badge.installState === "extracting" ||
-        badge.installState === "verifying" ||
-        badge.installState === "ready"),
+    (badge.hasUpdate ||
+      badge.installState === "downloading" ||
+      badge.installState === "extracting" ||
+      badge.installState === "verifying" ||
+      badge.installState === "ready"),
   );
   if (showPrismuxBadge) {
     return <PrismuxDaemonUpdateBadge />;

@@ -968,9 +968,7 @@ export const PrismuxMemoryEngineSection = memo(function PrismuxMemoryEngineSecti
                 <HistoryIcon
                   className={cn(
                     "size-3.5 shrink-0",
-                    runtimeConfig.autoRecallEnabled
-                      ? "text-primary"
-                      : "text-muted-foreground",
+                    runtimeConfig.autoRecallEnabled ? "text-primary" : "text-muted-foreground",
                   )}
                 />
                 <span

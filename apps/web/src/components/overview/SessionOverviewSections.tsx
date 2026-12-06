@@ -140,7 +140,13 @@ export function OverviewSectionBlock(props: {
   );
 }
 
-function StatusDot({ tone, pulse }: { readonly tone: "emerald" | "sky" | "rose" | "amber" | "muted"; readonly pulse?: boolean }) {
+function StatusDot({
+  tone,
+  pulse,
+}: {
+  readonly tone: "emerald" | "sky" | "rose" | "amber" | "muted";
+  readonly pulse?: boolean;
+}) {
   const toneClass =
     tone === "emerald"
       ? "bg-emerald-500"
@@ -154,7 +160,11 @@ function StatusDot({ tone, pulse }: { readonly tone: "emerald" | "sky" | "rose" 
   return (
     <span
       aria-hidden
-      className={cn("inline-block size-1.5 shrink-0 rounded-full", toneClass, pulse && "animate-pulse")}
+      className={cn(
+        "inline-block size-1.5 shrink-0 rounded-full",
+        toneClass,
+        pulse && "animate-pulse",
+      )}
     />
   );
 }
@@ -213,7 +223,10 @@ export function SubagentsOverviewSection(props: {
                 type="button"
                 onClick={() => props.onOpenSubagent(item)}
                 disabled={!item.childThreadId}
-                className={cn(OVERVIEW_ROW_CLASS, !item.childThreadId && "cursor-default opacity-80")}
+                className={cn(
+                  OVERVIEW_ROW_CLASS,
+                  !item.childThreadId && "cursor-default opacity-80",
+                )}
                 title={item.promptPreview ?? item.title}
               >
                 <BotIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
@@ -282,7 +295,10 @@ export function SideQuestionsOverviewSection(props: {
                 title={item.question}
               >
                 {item.status === "pending" ? (
-                  <Loader2Icon className="size-3.5 shrink-0 animate-spin text-primary motion-reduce:animate-none" aria-hidden />
+                  <Loader2Icon
+                    className="size-3.5 shrink-0 animate-spin text-primary motion-reduce:animate-none"
+                    aria-hidden
+                  />
                 ) : item.status === "offline" ? (
                   <WifiOffIcon className="size-3.5 shrink-0 text-amber-500" aria-hidden />
                 ) : item.status === "answered" ? (
@@ -332,7 +348,9 @@ export function BackgroundTasksOverviewSection(props: {
       case "server":
         return <GlobeIcon className="size-3.5 shrink-0 text-emerald-500" aria-hidden />;
       case "automation":
-        return <CalendarClockIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />;
+        return (
+          <CalendarClockIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+        );
       default:
         return <TerminalIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />;
     }
@@ -399,7 +417,12 @@ export function GoalsOverviewSection(props: {
       return <CheckCircle2Icon className="size-3.5 shrink-0 text-emerald-500" aria-hidden />;
     }
     if (status === "running") {
-      return <Loader2Icon className="size-3.5 shrink-0 animate-spin text-primary motion-reduce:animate-none" aria-hidden />;
+      return (
+        <Loader2Icon
+          className="size-3.5 shrink-0 animate-spin text-primary motion-reduce:animate-none"
+          aria-hidden
+        />
+      );
     }
     return <CircleIcon className="size-3.5 shrink-0 text-muted-foreground/60" aria-hidden />;
   };
@@ -698,13 +721,12 @@ export function McpOverviewSection(props: {
               data-overview-mcp-server={server.key}
               className="inline-flex max-w-full items-center gap-1 rounded-full bg-foreground/[0.06] px-2 py-0.5 text-[10.5px] font-medium text-foreground/85 ring-1 ring-border/45 dark:bg-white/[0.08]"
               title={
-                server.statusLabel ? `${server.name}（${server.statusLabel}）` : `${server.name} · 已注入`
+                server.statusLabel
+                  ? `${server.name}（${server.statusLabel}）`
+                  : `${server.name} · 已注入`
               }
             >
-              <StatusDot
-                tone={server.source === "notice" ? "amber" : "emerald"}
-                pulse={false}
-              />
+              <StatusDot tone={server.source === "notice" ? "amber" : "emerald"} pulse={false} />
               <span className="truncate">{server.name}</span>
               {server.statusLabel ? (
                 <span className="shrink-0 text-[9.5px] text-muted-foreground">
@@ -737,11 +759,7 @@ export function McpOverviewSection(props: {
               ) : null}
               <StatusDot
                 tone={
-                  call.status === "running"
-                    ? "sky"
-                    : call.status === "failed"
-                      ? "rose"
-                      : "emerald"
+                  call.status === "running" ? "sky" : call.status === "failed" ? "rose" : "emerald"
                 }
                 pulse={call.status === "running"}
               />
@@ -782,10 +800,7 @@ export function UsedSkillsOverviewSection(props: {
             data-overview-skill={skill.name}
             className="flex min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-[12px] text-foreground/85"
           >
-            <FileCode2Icon
-              className="size-3.5 shrink-0 text-muted-foreground"
-              aria-hidden
-            />
+            <FileCode2Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
             <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] font-medium">
               {skill.name}
             </span>

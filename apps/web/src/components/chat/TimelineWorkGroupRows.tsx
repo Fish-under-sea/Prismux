@@ -526,13 +526,11 @@ export function PrtsNeuronWorkingIcon({
   const ti = thinkingSlice?.thinkingIndicator;
   const customAnimatedUrl =
     !hasExplicitSrc && ti?.mode === "custom"
-      ? (thinkingSlice?.thinkingGifUrls?.animatedUrl || ti.inlineGifDataUrl || "")
+      ? thinkingSlice?.thinkingGifUrls?.animatedUrl || ti.inlineGifDataUrl || ""
       : "";
   const customStaticUrl =
     !hasExplicitSrc && ti?.mode === "custom"
-      ? (thinkingSlice?.thinkingGifUrls?.staticUrl ||
-        ti.inlineStaticDataUrl ||
-        customAnimatedUrl)
+      ? thinkingSlice?.thinkingGifUrls?.staticUrl || ti.inlineStaticDataUrl || customAnimatedUrl
       : "";
   const useCustomGif = Boolean(customAnimatedUrl) && customFailedUrl !== customAnimatedUrl;
 

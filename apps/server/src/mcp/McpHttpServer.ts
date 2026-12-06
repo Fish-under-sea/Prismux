@@ -360,12 +360,10 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
                       ? Effect.succeed(true)
                       : Option.isNone(issueService)
                         ? Effect.succeed(forge)
-                        : issueService.value
-                            .projectScope(thread.projectId)
-                            .pipe(
-                              Effect.as(true),
-                              Effect.orElseSucceed(() => (forge === false ? false : undefined)),
-                            );
+                        : issueService.value.projectScope(thread.projectId).pipe(
+                            Effect.as(true),
+                            Effect.orElseSucceed(() => (forge === false ? false : undefined)),
+                          );
                   return hasIssueTrackerEffect.pipe(
                     Effect.map((hasIssueTracker) => ({
                       ...(forge === undefined ? {} : { forge }),
@@ -766,7 +764,9 @@ const previewInspectFailure = (operation: string) =>
         },
       },
       // Some clients show only the text content and others only structuredContent, so both carry it.
-      content: [{ type: "text", text: `Preview ${operation} failed: ${message ?? `${errorTag}.`}` }],
+      content: [
+        { type: "text", text: `Preview ${operation} failed: ${message ?? `${errorTag}.`}` },
+      ],
     });
     return Effect.logWarning(`preview ${operation} failed`, {
       operation,

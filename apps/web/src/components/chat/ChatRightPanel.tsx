@@ -39,12 +39,7 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
   if (!sheet) {
     return (
       <Suspense fallback={null}>
-        <LazyRightPanelTabs
-          {...tabs}
-          mode="inline"
-          maximized={maximized}
-          inlineSize={inlineSize}
-        />
+        <LazyRightPanelTabs {...tabs} mode="inline" maximized={maximized} inlineSize={inlineSize} />
       </Suspense>
     );
   }

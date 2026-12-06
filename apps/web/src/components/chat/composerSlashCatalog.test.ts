@@ -10,7 +10,15 @@ import {
   type ServerProvider,
   type ServerProviderSkill,
 } from "@prismux/core-contracts";
-import { ClockIcon, TerminalIcon, UserRoundIcon, UsersIcon, FolderIcon, BlocksIcon, SettingsIcon } from "lucide-react";
+import {
+  ClockIcon,
+  TerminalIcon,
+  UserRoundIcon,
+  UsersIcon,
+  FolderIcon,
+  BlocksIcon,
+  SettingsIcon,
+} from "lucide-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { ProviderInstanceEntry } from "../../providerInstances";
@@ -277,9 +285,7 @@ describe("composerSlashCatalog — native slash commands", () => {
       ),
     ).toBe("builtin");
     // Personal skills leaked into slashCommands stay untranslated under 个人技能
-    expect(
-      classifyProviderSlashCommandAsSkill("brainstorming", "My note (user)"),
-    ).toBe("personal");
+    expect(classifyProviderSlashCommandAsSkill("brainstorming", "My note (user)")).toBe("personal");
     expect(
       classifyProviderSlashCommandAsSkill("brainstorming", "My note", new Set(["brainstorming"])),
     ).toBe("personal");
@@ -574,9 +580,7 @@ describe("composerSlashCommandSearch — ordering, collapsible skills folder & b
         (item) => item.id,
       ),
     ).toEqual(["skill:codex:pdf"]);
-    expect(
-      searchSlashCommandItems(sampleItems, "技能").map((item) => item.id),
-    ).toEqual([
+    expect(searchSlashCommandItems(sampleItems, "技能").map((item) => item.id)).toEqual([
       "skill:codex:brainstorming",
       "skill:codex:ego-browser",
       "skill:codex:agy-customizations",
@@ -701,7 +705,9 @@ describe("@ mention enhancements — @对话 and @工作Agent", () => {
       query: "",
       includeReadyAgentsOnEmptyQuery: true,
     });
-    expect(bareAgents.map((item) => ({ label: item.label, model: item.model, desc: item.description }))).toEqual([
+    expect(
+      bareAgents.map((item) => ({ label: item.label, model: item.model, desc: item.description })),
+    ).toEqual([
       { label: "Codex", model: "gpt-5.4-codex", desc: "工作 Agent · GPT-5.4 Codex" },
       { label: "Claude Code", model: "claude-opus-4-6", desc: "工作 Agent · Claude Opus 4.6" },
       { label: "Antigravity", model: "gemini-3-pro", desc: "工作 Agent · Gemini 3 Pro" },
@@ -877,7 +883,9 @@ describe("useComposerMenuItems — universal /btw, /compact, cross-provider /bro
     );
     expect(foldedBuiltins).toHaveLength(18);
     expect(
-      foldedBuiltins.every((item) => item.type === "provider-slash-command" && item.label.startsWith("/")),
+      foldedBuiltins.every(
+        (item) => item.type === "provider-slash-command" && item.label.startsWith("/"),
+      ),
     ).toBe(true);
 
     // On Codex where ego-browser IS equipped directly, it is promoted to /browser and NEVER appears in 技能 or $

@@ -58,8 +58,7 @@ const ZH_COPY: PrismuxRemoteConnectCopy = {
   dialogDescription:
     "在同一局域网或 Tailscale 网络下，使用手机浏览器或 Prismux 手机端 App 扫描二维码直连本机工作台，无需登录云端账号。",
   mobileWebTitle: "局域网 / Tailscale 二维码直连",
-  mobileWebDesc:
-    "扫描下方二维码打开工作台，或生成带一次性配对令牌的安全二维码供手机端直接配对。",
+  mobileWebDesc: "扫描下方二维码打开工作台，或生成带一次性配对令牌的安全二维码供手机端直接配对。",
   mobileWebOfflineDesc:
     "当前未开启局域网访问或 Tailscale HTTPS。请前往「环境与扫码远控」开启局域网访问或配置 Tailscale HTTPS 后重试。",
   mobileWebCreatePairing: "生成一次性配对二维码",

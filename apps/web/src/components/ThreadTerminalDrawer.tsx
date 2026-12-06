@@ -1748,8 +1748,7 @@ export default function ThreadTerminalDrawer({
                   data-terminal-drag-handle={resolvedActiveTerminalId}
                   aria-label={gt("Drag terminal to split workspace")}
                   onDragStart={(event) => {
-                    const label =
-                      terminalLabelById.get(resolvedActiveTerminalId) ?? gt("Terminal");
+                    const label = terminalLabelById.get(resolvedActiveTerminalId) ?? gt("Terminal");
                     const payload: SplitDragPayload = {
                       kind: "bottom-panel-tab",
                       terminalId: resolvedActiveTerminalId,

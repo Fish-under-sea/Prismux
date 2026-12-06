@@ -630,10 +630,9 @@ describe("EnvironmentProviderSettings instance removal", () => {
     // After the custom instance leaves settings, the detail view falls back cleanly instead of crashing.
     state.settings = DEFAULT_UNIFIED_SETTINGS;
     await screen.rerender(panel({ targetInstanceId: customId }));
-    await expect.element(page.getByRole("button", { name: "Select Codex" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    await expect
+      .element(page.getByRole("button", { name: "Select Codex" }))
+      .toHaveAttribute("aria-pressed", "true");
   });
 
   it("removes a built-in core provider with hideDefault and renders the empty guidance state when none remain", async () => {

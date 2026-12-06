@@ -4,7 +4,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@prismux/client-runtime/environment";
 import { visibleLinkedThreads } from "@prismux/client-runtime/state/threads";
 import { settlePromise, squashAtomCommandFailure } from "@prismux/client-runtime/state/runtime";
-import type { EnvironmentId, PullRequestRef, ScopedThreadRef, ThreadId } from "@prismux/core-contracts";
+import type {
+  EnvironmentId,
+  PullRequestRef,
+  ScopedThreadRef,
+  ThreadId,
+} from "@prismux/core-contracts";
 import { MessageSquareIcon } from "lucide-react";
 import { Branch, msg, T, useGT } from "gt-react";
 import { useState } from "react";

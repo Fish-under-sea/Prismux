@@ -7,13 +7,13 @@ import { fileURLToPath } from "node:url";
 import type { CoreSupervisorState } from "@prismux/protocol";
 import {
   PortConflictResolver,
-  type PortConflictResolutionResult
+  type PortConflictResolutionResult,
 } from "../system/PortConflictResolver.js";
 import type { PortScannerService } from "../system/PortScannerService.js";
 
 const BLOCKED_CHILD_ENV_KEYS = new Set<string>([
   "ELECTRON_RUN_AS_NODE",
-  "ELECTRON_NO_ATTACH_CONSOLE"
+  "ELECTRON_NO_ATTACH_CONSOLE",
 ]);
 
 export const DEFAULT_SUPERVISOR_LOG_CAPACITY = 200;
@@ -38,17 +38,14 @@ export function resolveDefaultCoreServerEntry(): string {
  * before spawning the core server or provider sub-processes.
  */
 export function sanitizeChildEnv(
-  env: Record<string, string | undefined> = process.env
+  env: Record<string, string | undefined> = process.env,
 ): Record<string, string> {
   const cleaned: Record<string, string> = {};
   for (const [key, value] of Object.entries(env)) {
     if (value === undefined) {
       continue;
     }
-    if (
-      BLOCKED_CHILD_ENV_KEYS.has(key) ||
-      BLOCKED_CHILD_ENV_KEYS.has(key.toUpperCase())
-    ) {
+    if (BLOCKED_CHILD_ENV_KEYS.has(key) || BLOCKED_CHILD_ENV_KEYS.has(key.toUpperCase())) {
       continue;
     }
     cleaned[key] = value;
@@ -97,13 +94,9 @@ export interface CoreSupervisorStatus {
 
 function extractConfiguredPort(
   explicitPort: number | undefined,
-  args: readonly string[]
+  args: readonly string[],
 ): number | undefined {
-  if (
-    typeof explicitPort === "number" &&
-    Number.isInteger(explicitPort) &&
-    explicitPort > 0
-  ) {
+  if (typeof explicitPort === "number" && Number.isInteger(explicitPort) && explicitPort > 0) {
     return explicitPort;
   }
   for (let i = 0; i < args.length; i += 1) {
@@ -123,11 +116,7 @@ function extractConfiguredPort(
   return undefined;
 }
 
-function rewritePortInArgs(
-  args: readonly string[],
-  oldPort: number,
-  newPort: number
-): string[] {
+function rewritePortInArgs(args: readonly string[], oldPort: number, newPort: number): string[] {
   const next = [...args];
   let replaced = false;
   for (let i = 0; i < next.length; i += 1) {
@@ -155,7 +144,7 @@ function rewritePortInArgs(
 function rewritePortInHealthUrl(
   healthUrl: string | undefined,
   oldPort: number,
-  newPort: number
+  newPort: number,
 ): string | undefined {
   if (healthUrl === undefined) {
     return undefined;
@@ -224,15 +213,12 @@ export class CoreServerSupervisor extends EventEmitter {
   private stopFallbackTimer: NodeJS.Timeout | undefined;
   private healthAbortController: AbortController | undefined;
 
-  private settlePendingStartup:
-    | { resolve: () => void; reject: (error: Error) => void }
-    | undefined;
+  private settlePendingStartup: { resolve: () => void; reject: (error: Error) => void } | undefined;
 
   constructor(options: CoreServerSupervisorOptions = {}) {
     super();
 
-    const useDefaultServer =
-      options.command === undefined && options.args === undefined;
+    const useDefaultServer = options.command === undefined && options.args === undefined;
     this.command = options.command ?? process.execPath;
 
     if (options.args !== undefined) {
@@ -255,37 +241,25 @@ export class CoreServerSupervisor extends EventEmitter {
     this.healthUrl = options.healthUrl;
     this.host = options.host;
     this.port = options.port;
-    this.maxRestarts = Math.max(
-      0,
-      options.maxRestarts ?? DEFAULT_SUPERVISOR_MAX_RESTARTS
-    );
-    this.baseBackoffMs = Math.max(
-      1,
-      options.baseBackoffMs ?? DEFAULT_SUPERVISOR_BASE_BACKOFF_MS
-    );
+    this.maxRestarts = Math.max(0, options.maxRestarts ?? DEFAULT_SUPERVISOR_MAX_RESTARTS);
+    this.baseBackoffMs = Math.max(1, options.baseBackoffMs ?? DEFAULT_SUPERVISOR_BASE_BACKOFF_MS);
     this.maxBackoffMs = Math.max(
       this.baseBackoffMs,
-      options.maxBackoffMs ?? DEFAULT_SUPERVISOR_MAX_BACKOFF_MS
+      options.maxBackoffMs ?? DEFAULT_SUPERVISOR_MAX_BACKOFF_MS,
     );
-    this.stopTimeoutMs = Math.max(
-      50,
-      options.stopTimeoutMs ?? DEFAULT_SUPERVISOR_STOP_TIMEOUT_MS
-    );
-    this.logCapacity = Math.max(
-      1,
-      options.logCapacity ?? DEFAULT_SUPERVISOR_LOG_CAPACITY
-    );
+    this.stopTimeoutMs = Math.max(50, options.stopTimeoutMs ?? DEFAULT_SUPERVISOR_STOP_TIMEOUT_MS);
+    this.logCapacity = Math.max(1, options.logCapacity ?? DEFAULT_SUPERVISOR_LOG_CAPACITY);
     this.healthCheckIntervalMs = Math.max(
       10,
-      options.healthCheckIntervalMs ?? DEFAULT_SUPERVISOR_HEALTH_INTERVAL_MS
+      options.healthCheckIntervalMs ?? DEFAULT_SUPERVISOR_HEALTH_INTERVAL_MS,
     );
     this.healthTimeoutMs = Math.max(
       50,
-      options.healthTimeoutMs ?? DEFAULT_SUPERVISOR_HEALTH_TIMEOUT_MS
+      options.healthTimeoutMs ?? DEFAULT_SUPERVISOR_HEALTH_TIMEOUT_MS,
     );
     this.startTimeoutMs = Math.max(
       100,
-      options.startTimeoutMs ?? DEFAULT_SUPERVISOR_START_TIMEOUT_MS
+      options.startTimeoutMs ?? DEFAULT_SUPERVISOR_START_TIMEOUT_MS,
     );
     this.readyDelayMs = Math.max(0, options.readyDelayMs ?? 0);
     this.portScannerService = options.portScannerService;
@@ -307,12 +281,8 @@ export class CoreServerSupervisor extends EventEmitter {
       ...(this.child?.pid !== undefined ? { pid: this.child.pid } : {}),
       restartCount: this.restartCount,
       ...(this.lastError !== undefined ? { lastError: this.lastError } : {}),
-      ...(this.lastExitCode !== undefined
-        ? { lastExitCode: this.lastExitCode }
-        : {}),
-      ...(this.lastExitSignal !== undefined
-        ? { lastExitSignal: this.lastExitSignal }
-        : {}),
+      ...(this.lastExitCode !== undefined ? { lastExitCode: this.lastExitCode } : {}),
+      ...(this.lastExitSignal !== undefined ? { lastExitSignal: this.lastExitSignal } : {}),
       ...(this.startedAt !== undefined ? { startedAt: this.startedAt } : {}),
       command: this.command,
       args: [...this.activeArgs],
@@ -320,12 +290,8 @@ export class CoreServerSupervisor extends EventEmitter {
       ...(effectivePort !== undefined ? { port: effectivePort } : {}),
       ...(this.activePort !== undefined ? { resolvedPort: this.activePort } : {}),
       ...(effectiveHealthUrl !== undefined ? { healthUrl: effectiveHealthUrl } : {}),
-      ...(this.portResolution !== undefined
-        ? { portResolution: this.portResolution }
-        : {}),
-      ...(this.portResolution?.message
-        ? { portConflictNotice: this.portResolution.message }
-        : {})
+      ...(this.portResolution !== undefined ? { portResolution: this.portResolution } : {}),
+      ...(this.portResolution?.message ? { portConflictNotice: this.portResolution.message } : {}),
     };
   }
 
@@ -462,12 +428,12 @@ export class CoreServerSupervisor extends EventEmitter {
         new PortConflictResolver({
           ...(this.portScannerService !== undefined
             ? { portScannerService: this.portScannerService }
-            : {})
+            : {}),
         });
       const resolution = await resolver.resolvePort({
         role: "core-server",
         host: this.host ?? "127.0.0.1",
-        requestedPort: configuredPort
+        requestedPort: configuredPort,
       });
       if (this.manualStop || currentGeneration !== this.generation) {
         throw new Error("CoreServerSupervisor is stopped.");
@@ -475,15 +441,11 @@ export class CoreServerSupervisor extends EventEmitter {
       this.portResolution = resolution;
       this.activePort = resolution.resolvedPort;
       if (resolution.reassigned) {
-        this.activeArgs = rewritePortInArgs(
-          this.args,
-          configuredPort,
-          resolution.resolvedPort
-        );
+        this.activeArgs = rewritePortInArgs(this.args, configuredPort, resolution.resolvedPort);
         this.activeHealthUrl = rewritePortInHealthUrl(
           this.healthUrl,
           configuredPort,
-          resolution.resolvedPort
+          resolution.resolvedPort,
         );
         if (resolution.message) {
           this.pushLogLine("stderr", `[port-governance] ${resolution.message}`);
@@ -497,17 +459,16 @@ export class CoreServerSupervisor extends EventEmitter {
     const childEnv = sanitizeChildEnv({
       ...process.env,
       ...this.envOverrides,
-      ...(this.activePort !== undefined &&
-      this.portResolution?.reassigned === true
+      ...(this.activePort !== undefined && this.portResolution?.reassigned === true
         ? { PORT: String(this.activePort), PRISMUX_PORT: String(this.activePort) }
-        : {})
+        : {}),
     });
 
     const child = spawn(this.command, this.activeArgs, {
       cwd: this.cwd,
       env: childEnv,
       stdio: ["pipe", "pipe", "pipe"],
-      windowsHide: true
+      windowsHide: true,
     });
 
     this.child = child;
@@ -539,7 +500,7 @@ export class CoreServerSupervisor extends EventEmitter {
 
       this.settlePendingStartup = {
         resolve: resolveOnce,
-        reject: rejectOnce
+        reject: rejectOnce,
       };
 
       const onSpawn = () => {
@@ -629,7 +590,7 @@ export class CoreServerSupervisor extends EventEmitter {
   private awaitHealthReady(
     expectedGeneration: number,
     resolveOnce: () => void,
-    rejectOnce: (error: Error) => void
+    rejectOnce: (error: Error) => void,
   ): void {
     const healthUrl = this.activeHealthUrl;
     if (healthUrl === undefined) {
@@ -642,7 +603,7 @@ export class CoreServerSupervisor extends EventEmitter {
     this.startTimeoutTimer = setTimeout(() => {
       this.clearStartupTimers();
       const timeoutError = new Error(
-        `Timed out waiting for Core server health check at ${healthUrl} after ${this.startTimeoutMs}ms.`
+        `Timed out waiting for Core server health check at ${healthUrl} after ${this.startTimeoutMs}ms.`,
       );
       this.lastError = timeoutError.message;
       this.setState("failed");
@@ -681,11 +642,7 @@ export class CoreServerSupervisor extends EventEmitter {
         }
       }
 
-      if (
-        this.manualStop ||
-        expectedGeneration !== this.generation ||
-        Date.now() >= deadline
-      ) {
+      if (this.manualStop || expectedGeneration !== this.generation || Date.now() >= deadline) {
         return;
       }
 
@@ -702,7 +659,7 @@ export class CoreServerSupervisor extends EventEmitter {
     expectedGeneration: number,
     _code: number | null,
     _signal: NodeJS.Signals | null,
-    reason: string
+    reason: string,
   ): void {
     if (this.manualStop || expectedGeneration !== this.generation) {
       return;
@@ -717,7 +674,7 @@ export class CoreServerSupervisor extends EventEmitter {
     this.restartCount += 1;
     const backoffMs = Math.min(
       this.maxBackoffMs,
-      this.baseBackoffMs * 2 ** (this.restartCount - 1)
+      this.baseBackoffMs * 2 ** (this.restartCount - 1),
     );
     this.setState("restarting");
 
@@ -735,10 +692,7 @@ export class CoreServerSupervisor extends EventEmitter {
   }
 
   private attachOutputCollectors(child: ChildProcess): void {
-    const bindStream = (
-      stream: NodeJS.ReadableStream | null,
-      streamName: "stdout" | "stderr"
-    ) => {
+    const bindStream = (stream: NodeJS.ReadableStream | null, streamName: "stdout" | "stderr") => {
       if (stream === null) {
         return;
       }
@@ -755,8 +709,7 @@ export class CoreServerSupervisor extends EventEmitter {
       };
 
       stream.on("data", (chunk: Buffer | string) => {
-        const text =
-          typeof chunk === "string" ? chunk : decoder.write(chunk);
+        const text = typeof chunk === "string" ? chunk : decoder.write(chunk);
         if (text.length > 0) {
           flushLines(text);
         }
@@ -791,7 +744,7 @@ export class CoreServerSupervisor extends EventEmitter {
     const eventPayload: CoreSupervisorLogLine = {
       stream,
       line,
-      timestamp: Date.now()
+      timestamp: Date.now(),
     };
     this.emit("log", eventPayload);
   }

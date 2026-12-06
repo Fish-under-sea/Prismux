@@ -15,7 +15,10 @@ import {
 } from "@prismux/core-shared/orchestrationV2ThreadError";
 import * as Option from "effect/Option";
 import type { SetStateAction } from "react";
-import { applyClaudePromptEffortPrefix, resolvePromptInjectedEffort } from "@prismux/core-shared/model";
+import {
+  applyClaudePromptEffortPrefix,
+  resolvePromptInjectedEffort,
+} from "@prismux/core-shared/model";
 import { getProviderModelCapabilities } from "../providerModels";
 import { sanitizeThreadErrorMessage, thrownErrorMessage } from "@prismux/client-runtime/errors";
 import type { EnvironmentThread, ThreadStructure } from "@prismux/client-runtime/state/shell";
@@ -565,7 +568,9 @@ export function getAntigravitySendBlockReason(
   }
   if (provider.auth.status === "unauthenticated") {
     return resolve(
-      msg("Sign in with local 'agy' CLI in a terminal, then reconnect Antigravity in provider settings before sending."),
+      msg(
+        "Sign in with local 'agy' CLI in a terminal, then reconnect Antigravity in provider settings before sending.",
+      ),
     );
   }
   const slug = model.trim();

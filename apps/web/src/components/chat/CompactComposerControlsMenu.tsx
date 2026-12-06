@@ -51,9 +51,7 @@ export const CompactComposerControlsMenu = memo(function CompactComposerControls
       <MenuPopup align="start" {...composerFloatingLayerProps}>
         {props.showPermissions ? (
           props.chiefWorkspaceMode ? (
-            <ChiefExclusivePermissionsCard
-              secretaryName={props.chiefWorkspaceMode.secretaryName}
-            />
+            <ChiefExclusivePermissionsCard secretaryName={props.chiefWorkspaceMode.secretaryName} />
           ) : (
             <ComposerPermissionsSection
               runtimeMode={props.runtimeMode}

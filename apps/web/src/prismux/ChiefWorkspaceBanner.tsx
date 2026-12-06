@@ -26,10 +26,7 @@ import { cn } from "../lib/utils";
 import { AgentBrandLogo } from "./agentBrand";
 import { prismuxDaemonClient } from "./daemonClient";
 import { ContinuityDisclosure } from "./motion/ContinuityMotion";
-import {
-  CHIEF_SLOT_UPDATED_EVENT,
-  type ChiefSlotBroadcastDetail,
-} from "./PrismuxChiefStatusPill";
+import { CHIEF_SLOT_UPDATED_EVENT, type ChiefSlotBroadcastDetail } from "./PrismuxChiefStatusPill";
 import { useOptionalPrismuxRuntime } from "./PrismuxRuntimeProvider";
 
 export const PRISMUX_QQ_CONFIG_UPDATED_EVENT = "prismux:qq-config-updated";
@@ -95,108 +92,104 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
   const [dashboardOpen, setDashboardOpen] = useState(false);
   const [rotating, setRotating] = useState(false);
 
-  const loadStatus = useCallback(
-    async () => {
-      if (runtime && !runtime.daemonInfo.ready) return;
-      try {
-        const res = await prismuxDaemonClient.requestJson<{
-          enabled?: boolean;
+  const loadStatus = useCallback(async () => {
+    if (runtime && !runtime.daemonInfo.ready) return;
+    try {
+      const res = await prismuxDaemonClient.requestJson<{
+        enabled?: boolean;
+        secretaryName?: string;
+        activeProvider?: string;
+        model?: string;
+        reasoningEffort?: string;
+        dialMode?: string;
+        qqPrivateConnected?: boolean;
+        qqOwnerBound?: boolean;
+        qqAuthorizedGroupCount?: number;
+        qqAuthorizedGroups?: string[];
+        qqGroupFallbackProvider?: string;
+        emailEnabled?: boolean;
+        emailConfigured?: boolean;
+        emailAddress?: string;
+        emailIntakeMode?: string;
+        maxConcurrentSubagents?: number;
+        pendingApprovalCount?: number;
+        updatedAt?: number;
+        channelPolicy?: { emailIntakeMode?: string };
+        slot?: {
           secretaryName?: string;
           activeProvider?: string;
+          provider?: string;
           model?: string;
           reasoningEffort?: string;
-          dialMode?: string;
+          channelPolicy?: { emailIntakeMode?: string };
+        };
+        activeSubagents?: ChiefSubagentItem[];
+        channels?: {
           qqPrivateConnected?: boolean;
-          qqOwnerBound?: boolean;
-          qqAuthorizedGroupCount?: number;
-          qqAuthorizedGroups?: string[];
-          qqGroupFallbackProvider?: string;
+          qqDmBound?: boolean;
+          qqGroupCount?: number;
           emailEnabled?: boolean;
           emailConfigured?: boolean;
-          emailAddress?: string;
           emailIntakeMode?: string;
-          maxConcurrentSubagents?: number;
-          pendingApprovalCount?: number;
-          updatedAt?: number;
-          channelPolicy?: { emailIntakeMode?: string };
-          slot?: {
-            secretaryName?: string;
-            activeProvider?: string;
-            provider?: string;
-            model?: string;
-            reasoningEffort?: string;
-            channelPolicy?: { emailIntakeMode?: string };
-          };
-          activeSubagents?: ChiefSubagentItem[];
-          channels?: {
-            qqPrivateConnected?: boolean;
-            qqDmBound?: boolean;
-            qqGroupCount?: number;
-            emailEnabled?: boolean;
-            emailConfigured?: boolean;
-            emailIntakeMode?: string;
-          };
-        }>("/v1/chief/status");
-        const slot = res?.slot;
-        const groups = Array.isArray(res?.qqAuthorizedGroups) ? res.qqAuthorizedGroups : [];
-        const groupCount = Math.max(
-          groups.length,
-          typeof res?.qqAuthorizedGroupCount === "number"
-            ? res.qqAuthorizedGroupCount
-            : (res?.channels?.qqGroupCount ?? 0),
-        );
-        const qqConnected =
-          res?.qqPrivateConnected === true || res?.channels?.qqPrivateConnected === true;
-        const qqOwnerBound =
-          qqConnected || res?.qqOwnerBound === true || res?.channels?.qqDmBound === true;
-        const nextSnapshot: ChiefBannerState = {
-          enabled: res?.enabled !== false,
-          secretaryName: (res?.secretaryName ?? slot?.secretaryName)?.trim() || "主秘书",
-          provider: res?.activeProvider || slot?.activeProvider || slot?.provider || "codex",
-          model: res?.model || slot?.model || "",
-          reasoningEffort:
-            (res?.reasoningEffort ?? slot?.reasoningEffort)?.trim() || null,
-          dialMode: res?.dialMode || "agent",
-          activeSubagents: Array.isArray(res?.activeSubagents) ? res.activeSubagents : [],
-          maxConcurrentSubagents:
-            typeof res?.maxConcurrentSubagents === "number" ? res.maxConcurrentSubagents : 4,
-          qqPrivateConnected: qqConnected,
-          qqOwnerBound,
-          qqGroupCount: groupCount,
-          qqAuthorizedGroups: groups,
-          qqGroupFallbackProvider: res?.qqGroupFallbackProvider?.trim() || null,
-          emailEnabled: res?.emailEnabled === true || res?.channels?.emailEnabled === true,
-          emailConfigured:
-            res?.emailConfigured === true ||
-            res?.channels?.emailConfigured === true ||
-            Boolean(res?.emailAddress && res.emailAddress.trim().length > 0),
-          emailAddress: res?.emailAddress?.trim() || null,
-          emailIntakeMode:
-            res?.emailIntakeMode ??
-            res?.channels?.emailIntakeMode ??
-            res?.channelPolicy?.emailIntakeMode ??
-            slot?.channelPolicy?.emailIntakeMode ??
-            "unified_chief",
-          pendingApprovalCount:
-            typeof res?.pendingApprovalCount === "number" ? res.pendingApprovalCount : 0,
-          updatedAt: typeof res?.updatedAt === "number" ? res.updatedAt : Date.now(),
         };
-        setState((prev) => {
-          if (prev) {
-            const { updatedAt: _prevTs, ...prevCore } = prev;
-            const { updatedAt: _nextTs, ...nextCore } = nextSnapshot;
-            if (JSON.stringify(prevCore) === JSON.stringify(nextCore)) {
-              return prev;
-            }
+      }>("/v1/chief/status");
+      const slot = res?.slot;
+      const groups = Array.isArray(res?.qqAuthorizedGroups) ? res.qqAuthorizedGroups : [];
+      const groupCount = Math.max(
+        groups.length,
+        typeof res?.qqAuthorizedGroupCount === "number"
+          ? res.qqAuthorizedGroupCount
+          : (res?.channels?.qqGroupCount ?? 0),
+      );
+      const qqConnected =
+        res?.qqPrivateConnected === true || res?.channels?.qqPrivateConnected === true;
+      const qqOwnerBound =
+        qqConnected || res?.qqOwnerBound === true || res?.channels?.qqDmBound === true;
+      const nextSnapshot: ChiefBannerState = {
+        enabled: res?.enabled !== false,
+        secretaryName: (res?.secretaryName ?? slot?.secretaryName)?.trim() || "主秘书",
+        provider: res?.activeProvider || slot?.activeProvider || slot?.provider || "codex",
+        model: res?.model || slot?.model || "",
+        reasoningEffort: (res?.reasoningEffort ?? slot?.reasoningEffort)?.trim() || null,
+        dialMode: res?.dialMode || "agent",
+        activeSubagents: Array.isArray(res?.activeSubagents) ? res.activeSubagents : [],
+        maxConcurrentSubagents:
+          typeof res?.maxConcurrentSubagents === "number" ? res.maxConcurrentSubagents : 4,
+        qqPrivateConnected: qqConnected,
+        qqOwnerBound,
+        qqGroupCount: groupCount,
+        qqAuthorizedGroups: groups,
+        qqGroupFallbackProvider: res?.qqGroupFallbackProvider?.trim() || null,
+        emailEnabled: res?.emailEnabled === true || res?.channels?.emailEnabled === true,
+        emailConfigured:
+          res?.emailConfigured === true ||
+          res?.channels?.emailConfigured === true ||
+          Boolean(res?.emailAddress && res.emailAddress.trim().length > 0),
+        emailAddress: res?.emailAddress?.trim() || null,
+        emailIntakeMode:
+          res?.emailIntakeMode ??
+          res?.channels?.emailIntakeMode ??
+          res?.channelPolicy?.emailIntakeMode ??
+          slot?.channelPolicy?.emailIntakeMode ??
+          "unified_chief",
+        pendingApprovalCount:
+          typeof res?.pendingApprovalCount === "number" ? res.pendingApprovalCount : 0,
+        updatedAt: typeof res?.updatedAt === "number" ? res.updatedAt : Date.now(),
+      };
+      setState((prev) => {
+        if (prev) {
+          const { updatedAt: _prevTs, ...prevCore } = prev;
+          const { updatedAt: _nextTs, ...nextCore } = nextSnapshot;
+          if (JSON.stringify(prevCore) === JSON.stringify(nextCore)) {
+            return prev;
           }
-          return nextSnapshot;
-        });
-      } catch {
-        // Non-fatal while daemon warms up.
-      }
-    },
-    [runtime],
-  );
+        }
+        return nextSnapshot;
+      });
+    } catch {
+      // Non-fatal while daemon warms up.
+    }
+  }, [runtime]);
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- subscribes to live Chief/QQ updates, window focus, and 8s refresh interval
   useEffect(() => {
@@ -403,7 +396,9 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
                 <ShieldCheckIcon
                   className={cn(
                     "size-3",
-                    state && state.qqGroupCount > 0 ? "text-emerald-400" : "text-muted-foreground/70",
+                    state && state.qqGroupCount > 0
+                      ? "text-emerald-400"
+                      : "text-muted-foreground/70",
                   )}
                 />
               )}
@@ -515,7 +510,9 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-muted-foreground">思考强度</span>
                     <span className="font-medium text-foreground">
-                      {state?.reasoningEffort ? formatEffortLabel(state.reasoningEffort) : "跟随默认"}
+                      {state?.reasoningEffort
+                        ? formatEffortLabel(state.reasoningEffort)
+                        : "跟随默认"}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2">

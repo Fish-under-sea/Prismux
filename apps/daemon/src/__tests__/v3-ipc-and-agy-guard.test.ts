@@ -1,12 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-  writeFileSync
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,7 +19,7 @@ import {
   PrismuxDaemon,
   TaskDispatchRouter,
   type OutboundMailPayload,
-  type OutboundMailReceipt
+  type OutboundMailReceipt,
 } from "../index.js";
 
 const tempDirs: string[] = [];
@@ -53,7 +47,7 @@ function runGit(cwd: string, args: string[]): string {
   return execFileSync("git", args, {
     cwd,
     encoding: "utf8",
-    windowsHide: true
+    windowsHide: true,
   });
 }
 
@@ -66,7 +60,7 @@ function initTempGitRepo(rootDir: string, name = "demo-repo"): string {
   writeFileSync(
     join(repoDir, "app.mjs"),
     "export function greet(name) {\n  return `hi ${name}`;\n}\n",
-    "utf8"
+    "utf8",
   );
   runGit(repoDir, ["add", "app.mjs"]);
   runGit(repoDir, ["commit", "-m", "chore: initial commit"]);
@@ -81,12 +75,12 @@ interface ParsedSseEvent {
 
 async function openSseClient(
   url: string,
-  headers: Record<string, string>
+  headers: Record<string, string>,
 ): Promise<{
   events: ParsedSseEvent[];
   waitForEvent: (
     predicate: (evt: ParsedSseEvent) => boolean,
-    timeoutMs?: number
+    timeoutMs?: number,
   ) => Promise<ParsedSseEvent>;
   close: () => void;
 }> {
@@ -165,7 +159,7 @@ async function openSseClient(
 
   const waitForEvent = async (
     predicate: (evt: ParsedSseEvent) => boolean,
-    timeoutMs = 3_000
+    timeoutMs = 3_000,
   ): Promise<ParsedSseEvent> => {
     const existing = events.find(predicate);
     if (existing) return existing;
@@ -182,7 +176,7 @@ async function openSseClient(
       if (match) return match;
     }
     throw new Error(
-      `Timed out waiting for SSE event. Seen events: ${events.map((e) => e.event).join(", ")}`
+      `Timed out waiting for SSE event. Seen events: ${events.map((e) => e.event).join(", ")}`,
     );
   };
 
@@ -199,7 +193,7 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
       allowAntigravityAsControlledAgent: false,
       disclaimerAcceptedAt: null,
       disclaimerVersion: null,
-      defaultLocked: true
+      defaultLocked: true,
     });
 
     // Attempting to unlock without disclaimerAccepted === true MUST fail with 400 AGY_DISCLAIMER_REQUIRED
@@ -208,25 +202,25 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
       (err: unknown) =>
         err instanceof AntigravityPolicyError &&
         err.statusCode === 400 &&
-        err.code === "AGY_DISCLAIMER_REQUIRED"
+        err.code === "AGY_DISCLAIMER_REQUIRED",
     );
     assert.throws(
       () =>
         store.updatePolicy({
           allowAntigravityAsControlledAgent: true,
-          disclaimerAccepted: false
+          disclaimerAccepted: false,
         }),
       (err: unknown) =>
         err instanceof AntigravityPolicyError &&
         err.statusCode === 400 &&
-        err.code === "AGY_DISCLAIMER_REQUIRED"
+        err.code === "AGY_DISCLAIMER_REQUIRED",
     );
 
     // Explicit disclaimer unlocks & persists to <dataDir>/config/antigravity-policy.json
     const unlocked = store.updatePolicy({
       allowAntigravityAsControlledAgent: true,
       disclaimerAccepted: true,
-      disclaimerVersion: "v3-2026"
+      disclaimerVersion: "v3-2026",
     });
     assert.equal(unlocked.allowAntigravityAsControlledAgent, true);
     assert.equal(unlocked.disclaimerVersion, "v3-2026");
@@ -238,33 +232,27 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     assert.equal(existsSync(expectedPath), true);
 
     const reloadedStore = new AntigravityPolicyStore({ dataDir });
-    assert.equal(
-      reloadedStore.getPolicy().allowAntigravityAsControlledAgent,
-      true
-    );
+    assert.equal(reloadedStore.getPolicy().allowAntigravityAsControlledAgent, true);
     assert.equal(reloadedStore.getPolicy().disclaimerVersion, "v3-2026");
 
     // Re-locking immediately clears unlocked state
     const relocked = reloadedStore.updatePolicy({
-      allowAntigravityAsControlledAgent: false
+      allowAntigravityAsControlledAgent: false,
     });
     assert.deepEqual(relocked, {
       allowAntigravityAsControlledAgent: false,
       disclaimerAcceptedAt: null,
       disclaimerVersion: null,
-      defaultLocked: true
+      defaultLocked: true,
     });
 
     // Fail-closed on tampered JSON (`true` without disclaimer metadata)
     writeFileSync(
       expectedPath,
       JSON.stringify({ allowAntigravityAsControlledAgent: true }),
-      "utf8"
+      "utf8",
     );
-    assert.equal(
-      reloadedStore.reload().allowAntigravityAsControlledAgent,
-      false
-    );
+    assert.equal(reloadedStore.reload().allowAntigravityAsControlledAgent, false);
   });
 
   test("AntigravityPolicyGuard enforces complete 2026-12-01 Section 6 role & hard-lock matrix", () => {
@@ -280,12 +268,12 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
       "cron",
       "overnight_factory",
       "secretary_qq",
-      "secretary_gmail"
+      "secretary_gmail",
     ] as const) {
       const res = guard.evaluateDispatch({
         callerKind: singleUserCaller,
         targetProvider: "antigravity",
-        targetModelId: "gemini-4-neon"
+        targetModelId: "gemini-4-neon",
       });
       assert.equal(res.allowed, true, `single-user ${singleUserCaller} Gemini allowed`);
       assert.equal(res.decision, "allow");
@@ -297,7 +285,7 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     for (const worker of ["codex", "claudeAgent", "claude-code", "opencode", "dsh"]) {
       const outward = guard.evaluateDispatch({
         callerKind: "antigravity_commander",
-        targetProvider: worker
+        targetProvider: worker,
       });
       assert.equal(outward.allowed, true, `outward to ${worker}`);
       assert.equal(outward.mode, "send");
@@ -306,9 +294,17 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
 
     // 3. Multi-user QQ group, unverified sender, and external webhook targeting AGY -> PERMANENT 403 AGY_MULTI_USER_FORBIDDEN
     for (const multiUserInput of [
-      { callerKind: "secretary_qq" as const, callerScope: "qq_group:9999", targetProvider: "antigravity" },
+      {
+        callerKind: "secretary_qq" as const,
+        callerScope: "qq_group:9999",
+        targetProvider: "antigravity",
+      },
       { callerKind: "cron" as const, isWebhook: true, targetProvider: "antigravity" },
-      { callerKind: "secretary_gmail" as const, ownerVerified: false, targetProvider: "antigravity" }
+      {
+        callerKind: "secretary_gmail" as const,
+        ownerVerified: false,
+        targetProvider: "antigravity",
+      },
     ]) {
       const denied = guard.evaluateDispatch(multiUserInput);
       assert.equal(denied.allowed, false);
@@ -323,7 +319,7 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
       const denied = guard.evaluateDispatch({
         callerKind: caller,
         targetProvider: "agy",
-        targetModelId: "claude-opus-5-5-thinking"
+        targetModelId: "claude-opus-5-5-thinking",
       });
       assert.equal(denied.allowed, false);
       assert.equal(denied.httpStatus, 403);
@@ -334,7 +330,7 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     // 5. Unconfirmed post_stop_loop auto-callback -> blocked (403 AGY_HUMAN_CONFIRMATION_REQUIRED)
     const stopDenied = guard.evaluateDispatch({
       callerKind: "post_stop_loop",
-      targetProvider: "antigravity"
+      targetProvider: "antigravity",
     });
     assert.equal(stopDenied.allowed, false);
     assert.equal(stopDenied.httpStatus, 403);
@@ -346,7 +342,7 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
       const allowed = guard.evaluateDispatch({
         callerKind: remote,
         targetProvider: "antigravity",
-        explicitAntigravityRequested: true
+        explicitAntigravityRequested: true,
       });
       assert.equal(allowed.allowed, true);
       assert.equal(allowed.decision, "allow");
@@ -360,13 +356,13 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     store.updatePolicy({
       allowAntigravityAsControlledAgent: true,
       disclaimerAccepted: true,
-      disclaimerVersion: "v3-2026"
+      disclaimerVersion: "v3-2026",
     });
 
     const thirdPartyUnlocked = guard.evaluateDispatch({
       callerKind: "agent_subtask",
       targetProvider: "antigravity",
-      targetModelId: "claude-opus-5-5-thinking"
+      targetModelId: "claude-opus-5-5-thinking",
     });
     assert.equal(thirdPartyUnlocked.allowed, true);
     assert.equal(thirdPartyUnlocked.mode, "send");
@@ -374,7 +370,7 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     const qqGroupStillDenied = guard.evaluateDispatch({
       callerKind: "secretary_qq",
       callerScope: "qq_group:9999",
-      targetProvider: "antigravity"
+      targetProvider: "antigravity",
     });
     assert.equal(qqGroupStillDenied.allowed, false);
     assert.equal(qqGroupStillDenied.reasonCode, "AGY_MULTI_USER_FORBIDDEN");
@@ -383,13 +379,13 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     const webhookStillDenied = guard.evaluateDispatch({
       callerKind: "cron",
       isWebhook: true,
-      targetProvider: "antigravity"
+      targetProvider: "antigravity",
     });
     assert.equal(webhookStillDenied.allowed, false);
     assert.equal(webhookStillDenied.reasonCode, "AGY_MULTI_USER_FORBIDDEN");
 
     const stopHookStillDenied = guard.evaluateStopHookCallback("antigravity", {
-      humanConfirmed: false
+      humanConfirmed: false,
     });
     assert.equal(stopHookStillDenied.allowed, false);
     assert.equal(stopHookStillDenied.httpStatus, 403);
@@ -397,16 +393,13 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     assert.equal(stopHookStillDenied.reasonCode, "AGY_HUMAN_CONFIRMATION_REQUIRED");
 
     // 8. Confirmation guard ONLY accepts "human_desktop"
-    assert.equal(
-      guard.assertHumanDesktopConfirmation("human_desktop"),
-      "human_desktop"
-    );
+    assert.equal(guard.assertHumanDesktopConfirmation("human_desktop"), "human_desktop");
     assert.throws(
       () => guard.assertHumanDesktopConfirmation("secretary_qq"),
       (err: unknown) =>
         err instanceof AntigravityGuardDeniedError &&
         err.statusCode === 403 &&
-        err.code === "AGY_HUMAN_CONFIRMATION_REQUIRED"
+        err.code === "AGY_HUMAN_CONFIRMATION_REQUIRED",
     );
   });
 
@@ -416,14 +409,14 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     const emptyRouter = new TaskDispatchRouter({
       dataDir: isolatedData,
       homeDir: isolatedHome,
-      env: {}
+      env: {},
     });
 
     // Zero user/registered models -> clean `"default"` / `"antigravity-default"` fallback (no hardcoded version-pinned IDs)
     const std = emptyRouter.route({
       prompt: "Add health endpoint validation",
       callerKind: "human_desktop",
-      taskCategory: "backend_standard"
+      taskCategory: "backend_standard",
     });
     assert.equal(std.provider, "codex");
     assert.equal(std.modelId, "default");
@@ -432,7 +425,7 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     const hard = emptyRouter.route({
       prompt: "Resolve distributed deadlock in worker queue",
       callerKind: "antigravity_commander",
-      taskCategory: "backend_hard"
+      taskCategory: "backend_hard",
     });
     assert.equal(hard.provider, "codex");
     assert.equal(hard.modelId, "default");
@@ -442,7 +435,7 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     const desktopFrontend = emptyRouter.route({
       prompt: "Polish liquid glass sidebar styling",
       callerKind: "human_desktop",
-      taskCategory: "frontend"
+      taskCategory: "frontend",
     });
     assert.equal(desktopFrontend.provider, "antigravity");
     assert.equal(desktopFrontend.modelId, "antigravity-default");
@@ -450,7 +443,7 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     const desktopPlanning = emptyRouter.route({
       prompt: "Plan v0.2.0 architecture",
       callerKind: "human_desktop",
-      taskCategory: "planning"
+      taskCategory: "planning",
     });
     assert.equal(desktopPlanning.provider, "antigravity");
     assert.equal(desktopPlanning.modelId, "antigravity-default");
@@ -459,7 +452,7 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     const remoteFrontend = emptyRouter.route({
       prompt: "帮我优化按钮样式和弹窗布局",
       callerKind: "secretary_qq",
-      taskCategory: "frontend"
+      taskCategory: "frontend",
     });
     assert.equal(remoteFrontend.provider, "codex");
     assert.equal(remoteFrontend.modelId, "default");
@@ -475,16 +468,22 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
         enabled: true,
         status: "ready",
         models: [
-          { slug: "custom-mini", name: "Custom Mini", isCustom: false, isDefault: true, capabilities: null },
-          { slug: "custom-pro-max", name: "Custom Pro Max", isCustom: false, capabilities: null }
-        ]
+          {
+            slug: "custom-mini",
+            name: "Custom Mini",
+            isCustom: false,
+            isDefault: true,
+            capabilities: null,
+          },
+          { slug: "custom-pro-max", name: "Custom Pro Max", isCustom: false, capabilities: null },
+        ],
       }),
-      "utf8"
+      "utf8",
     );
     const catalogStd = emptyRouter.route({
       prompt: "Add health endpoint validation",
       callerKind: "human_desktop",
-      taskCategory: "backend_standard"
+      taskCategory: "backend_standard",
     });
     assert.equal(catalogStd.provider, "codex");
     assert.equal(catalogStd.modelId, "custom-mini");
@@ -492,7 +491,7 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     const catalogHard = emptyRouter.route({
       prompt: "Resolve distributed deadlock in worker queue",
       callerKind: "antigravity_commander",
-      taskCategory: "backend_hard"
+      taskCategory: "backend_hard",
     });
     assert.equal(catalogHard.provider, "codex");
     assert.equal(catalogHard.modelId, "custom-pro-max");
@@ -503,7 +502,7 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
       callerKind: "secretary_gmail",
       provider: "claudeAgent",
       modelId: "claude-explicit-custom",
-      reasoningEffort: "xhigh"
+      reasoningEffort: "xhigh",
     });
     assert.equal(override.provider, "claudeAgent");
     assert.equal(override.modelId, "claude-explicit-custom");
@@ -518,7 +517,7 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     writeFileSync(
       join(repoDir, "app.mjs"),
       "export function greet(name) {\n  const clean = String(name).trim();\n  return `hello ${clean}`;\n}\n",
-      "utf8"
+      "utf8",
     );
     writeFileSync(join(repoDir, "notes.txt"), "release note\n", "utf8");
 
@@ -532,7 +531,7 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
       workspacePath: repoDir,
       finalAssistantText: "已修复 greet() 的空白裁剪逻辑并补充 notes.txt 说明。",
       branchName: "factory/demo",
-      testPassed: true
+      testPassed: true,
     });
 
     assert.equal(artifact.taskId, "task-art-1");
@@ -556,7 +555,7 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
         err instanceof AntigravityGuardDeniedError &&
         err.statusCode === 403 &&
         err.code === "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED" &&
-        err.reasonCode === "AGY_HUMAN_CONFIRMATION_REQUIRED"
+        err.reasonCode === "AGY_HUMAN_CONFIRMATION_REQUIRED",
     );
     // Allowed for automated worker callback
     assert.equal(backdoor.assertStopCallbackAllowed("codex").allowed, true);
@@ -573,40 +572,32 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
       host: "127.0.0.1",
       port: 0,
       authToken: token,
-      disableAutoUpdateCheck: true
+      disableAutoUpdateCheck: true,
     });
     const ready = await daemon.start();
     cleanups.push(() => daemon.stop());
 
     // Register a non-owner scoped token to verify scope isolation on /v1/security & /v1/dispatch
     const groupToken = "qq-group-scoped-token";
-    daemon.pairingManager.registerScopedToken(
-      groupToken,
-      "qq_group:777",
-      "qq-group-777"
-    );
+    daemon.pairingManager.registerScopedToken(groupToken, "qq_group:777", "qq-group-777");
 
     const authHeaders = {
       Authorization: `Bearer ${token}`,
-      "content-type": "application/json"
+      "content-type": "application/json",
     };
 
     // 1. Policy GET/PUT validation & scope check
-    const unauthPolicy = await fetch(
-      `${ready.httpUrl}/v1/security/antigravity-policy`
-    );
+    const unauthPolicy = await fetch(`${ready.httpUrl}/v1/security/antigravity-policy`);
     assert.equal(unauthPolicy.status, 401);
 
-    const groupPolicy = await fetch(
-      `${ready.httpUrl}/v1/security/antigravity-policy`,
-      { headers: { Authorization: `Bearer ${groupToken}` } }
-    );
+    const groupPolicy = await fetch(`${ready.httpUrl}/v1/security/antigravity-policy`, {
+      headers: { Authorization: `Bearer ${groupToken}` },
+    });
     assert.equal(groupPolicy.status, 403);
 
-    const getPolicyRes = await fetch(
-      `${ready.httpUrl}/v1/security/antigravity-policy`,
-      { headers: authHeaders }
-    );
+    const getPolicyRes = await fetch(`${ready.httpUrl}/v1/security/antigravity-policy`, {
+      headers: authHeaders,
+    });
     assert.equal(getPolicyRes.status, 200);
     const policyJson = (await getPolicyRes.json()) as {
       allowAntigravityAsControlledAgent: boolean;
@@ -619,14 +610,11 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     assert.equal(policyJson.disclaimerVersion, null);
     assert.equal(policyJson.defaultLocked, true);
 
-    const badUnlockRes = await fetch(
-      `${ready.httpUrl}/v1/security/antigravity-policy`,
-      {
-        method: "PUT",
-        headers: authHeaders,
-        body: JSON.stringify({ allowAntigravityAsControlledAgent: true })
-      }
-    );
+    const badUnlockRes = await fetch(`${ready.httpUrl}/v1/security/antigravity-policy`, {
+      method: "PUT",
+      headers: authHeaders,
+      body: JSON.stringify({ allowAntigravityAsControlledAgent: true }),
+    });
     assert.equal(badUnlockRes.status, 400);
     const badUnlockJson = (await badUnlockRes.json()) as {
       ok: boolean;
@@ -643,8 +631,8 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
         workspacePath: repoDir,
         callerKind: "secretary_qq",
         callerScope: "qq_group:999",
-        provider: "antigravity"
-      })
+        provider: "antigravity",
+      }),
     });
     assert.equal(qqGroupDenyRes.status, 403);
     const qqGroupDenyJson = (await qqGroupDenyRes.json()) as {
@@ -662,8 +650,8 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
         workspacePath: repoDir,
         callerKind: "agent_subtask",
         provider: "antigravity",
-        modelId: "claude-opus-5-5-thinking"
-      })
+        modelId: "claude-opus-5-5-thinking",
+      }),
     });
     assert.equal(thirdPartyDenyRes.status, 403);
     const thirdPartyDenyJson = (await thirdPartyDenyRes.json()) as {
@@ -685,8 +673,8 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
         provider: "antigravity",
         explicitAntigravityRequested: true,
         memoryContextSummary: "[workspace/prismux] 液态玻璃四区透明度规范",
-        replyChannel: { kind: "qq", targetId: "10001" }
-      })
+        replyChannel: { kind: "qq", targetId: "10001" },
+      }),
     });
     assert.equal(qqDirectRes.status, 200);
     const qqDirectJson = (await qqDirectRes.json()) as {
@@ -702,7 +690,7 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     // 5. Connect SSE client -> immediately receives `connected` + flushed queued `dispatch_thread`!
     const sse = await openSseClient(
       `${ready.httpUrl}/v1/dispatch/events?token=${encodeURIComponent(token)}`,
-      {}
+      {},
     );
     cleanups.push(() => sse.close());
 
@@ -710,17 +698,14 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     const flushedEvt = await sse.waitForEvent(
       (e) =>
         e.event === "dispatch_thread" &&
-        (e.data as PrismuxDispatchEnvelope).taskId === "qq-agy-draft-001"
+        (e.data as PrismuxDispatchEnvelope).taskId === "qq-agy-draft-001",
     );
     const flushedEnvelope = flushedEvt.data as PrismuxDispatchEnvelope;
     assert.equal(flushedEnvelope.mode, "send");
     assert.equal(flushedEnvelope.status, "dispatched");
 
     // 6. GET /v1/dispatch/tasks lists the dispatched task
-    const tasksRes = await fetch(
-      `${ready.httpUrl}/v1/dispatch/tasks`,
-      { headers: authHeaders }
-    );
+    const tasksRes = await fetch(`${ready.httpUrl}/v1/dispatch/tasks`, { headers: authHeaders });
     assert.equal(tasksRes.status, 200);
     const tasksJson = (await tasksRes.json()) as {
       ok: boolean;
@@ -742,28 +727,22 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
       confirmationReason: "test",
     });
     assert.equal(stagedManually.status, "awaiting_human_confirmation");
-    const badConfirmRes = await fetch(
-      `${ready.httpUrl}/v1/dispatch/manual-stage-001/confirm`,
-      {
-        method: "POST",
-        headers: authHeaders,
-        body: JSON.stringify({ confirmedBy: "secretary_qq" })
-      }
-    );
+    const badConfirmRes = await fetch(`${ready.httpUrl}/v1/dispatch/manual-stage-001/confirm`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ confirmedBy: "secretary_qq" }),
+    });
     assert.equal(badConfirmRes.status, 403);
     const badConfirmJson = (await badConfirmRes.json()) as {
       error: { code: string };
     };
     assert.equal(badConfirmJson.error.code, "AGY_HUMAN_CONFIRMATION_REQUIRED");
 
-    const okConfirmRes = await fetch(
-      `${ready.httpUrl}/v1/dispatch/manual-stage-001/confirm`,
-      {
-        method: "POST",
-        headers: authHeaders,
-        body: JSON.stringify({ confirmedBy: "human_desktop" })
-      }
-    );
+    const okConfirmRes = await fetch(`${ready.httpUrl}/v1/dispatch/manual-stage-001/confirm`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ confirmedBy: "human_desktop" }),
+    });
     assert.equal(okConfirmRes.status, 200);
     const okConfirmJson = (await okConfirmRes.json()) as {
       ok: boolean;
@@ -776,12 +755,9 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     const confirmedEvt = await sse.waitForEvent(
       (e) =>
         e.event === "dispatch_confirmed" &&
-        (e.data as PrismuxDispatchEnvelope).taskId === "manual-stage-001"
+        (e.data as PrismuxDispatchEnvelope).taskId === "manual-stage-001",
     );
-    assert.equal(
-      (confirmedEvt.data as PrismuxDispatchEnvelope).status,
-      "confirmed_sent"
-    );
+    assert.equal((confirmedEvt.data as PrismuxDispatchEnvelope).status, "confirmed_sent");
 
     // 9. Stage another draft and cancel it via POST /v1/dispatch/:taskId/cancel
     await fetch(`${ready.httpUrl}/v1/dispatch/thread`, {
@@ -792,27 +768,21 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
         prompt: "用 AGY 试试看",
         workspacePath: repoDir,
         callerKind: "secretary_gmail",
-        provider: "antigravity"
-      })
+        provider: "antigravity",
+      }),
     });
-    const cancelRes = await fetch(
-      `${ready.httpUrl}/v1/dispatch/qq-agy-draft-cancel/cancel`,
-      {
-        method: "POST",
-        headers: authHeaders,
-        body: JSON.stringify({ reason: "主人已取消" })
-      }
-    );
+    const cancelRes = await fetch(`${ready.httpUrl}/v1/dispatch/qq-agy-draft-cancel/cancel`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ reason: "主人已取消" }),
+    });
     assert.equal(cancelRes.status, 200);
     const cancelledEvt = await sse.waitForEvent(
       (e) =>
         e.event === "dispatch_cancelled" &&
-        (e.data as PrismuxDispatchEnvelope).taskId === "qq-agy-draft-cancel"
+        (e.data as PrismuxDispatchEnvelope).taskId === "qq-agy-draft-cancel",
     );
-    assert.equal(
-      (cancelledEvt.data as PrismuxDispatchEnvelope).status,
-      "cancelled"
-    );
+    assert.equal((cancelledEvt.data as PrismuxDispatchEnvelope).status, "cancelled");
 
     // 10. Automated coding task (non-AGY) -> immediate send without hardcoded gpt-6.2-* + complete via ArtifactResultBackdoor
     const completedPayloads: string[] = [];
@@ -824,9 +794,9 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     writeFileSync(
       join(dataDir, "userdata", "settings.json"),
       JSON.stringify({
-        defaultModelSelection: { instanceId: "codex", model: "configured-codex-model" }
+        defaultModelSelection: { instanceId: "codex", model: "configured-codex-model" },
       }),
-      "utf8"
+      "utf8",
     );
 
     const autoRes = await fetch(`${ready.httpUrl}/v1/dispatch/thread`, {
@@ -838,8 +808,8 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
         workspacePath: repoDir,
         callerKind: "secretary_qq",
         taskCategory: "backend_hard",
-        replyChannel: { kind: "qq", targetId: "10001" }
-      })
+        replyChannel: { kind: "qq", targetId: "10001" },
+      }),
     });
     assert.equal(autoRes.status, 200);
     const autoJson = (await autoRes.json()) as {
@@ -851,37 +821,31 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     assert.equal(autoJson.envelope.mode, "send");
 
     // Trying to complete with auto-callback targeting personal AGY MUST fail with HTTP 403!
-    const badCompleteRes = await fetch(
-      `${ready.httpUrl}/v1/dispatch/auto-codex-hard-1/complete`,
-      {
-        method: "POST",
-        headers: authHeaders,
-        body: JSON.stringify({
-          finalAssistantText: "Fixed deadlock",
-          callbackTargetProvider: "antigravity"
-        })
-      }
-    );
+    const badCompleteRes = await fetch(`${ready.httpUrl}/v1/dispatch/auto-codex-hard-1/complete`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({
+        finalAssistantText: "Fixed deadlock",
+        callbackTargetProvider: "antigravity",
+      }),
+    });
     assert.equal(badCompleteRes.status, 403);
 
     // Normal completion extracts real git diff & fires direct reply callback
     writeFileSync(
       join(repoDir, "app.mjs"),
       "export function greet(name) {\n  return `safe ${name}`;\n}\n",
-      "utf8"
+      "utf8",
     );
-    const completeRes = await fetch(
-      `${ready.httpUrl}/v1/dispatch/auto-codex-hard-1/complete`,
-      {
-        method: "POST",
-        headers: authHeaders,
-        body: JSON.stringify({
-          threadId: "thread-codex-1",
-          finalAssistantText: "已修复并发死锁问题，并通过回归验证。",
-          testPassed: true
-        })
-      }
-    );
+    const completeRes = await fetch(`${ready.httpUrl}/v1/dispatch/auto-codex-hard-1/complete`, {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({
+        threadId: "thread-codex-1",
+        finalAssistantText: "已修复并发死锁问题，并通过回归验证。",
+        testPassed: true,
+      }),
+    });
     assert.equal(completeRes.status, 200);
     const completeJson = (await completeRes.json()) as {
       ok: boolean;
@@ -901,7 +865,7 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     await sse.waitForEvent(
       (e) =>
         e.event === "dispatch_completed" &&
-        (e.data as PrismuxDispatchEnvelope).taskId === "auto-codex-hard-1"
+        (e.data as PrismuxDispatchEnvelope).taskId === "auto-codex-hard-1",
     );
   });
 
@@ -918,7 +882,7 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
       policyGuard,
       headlessExecutor: (env) => {
         executedHeadless.push(`${env.taskId}:${env.provider}:${env.modelId}`);
-      }
+      },
     });
 
     // Non-AGY auto task runs headless fallback with clean "default" sentinel when zero models registered
@@ -927,7 +891,7 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
       prompt: "Implement unit tests for parser",
       workspacePath: dataDir,
       callerKind: "secretary_qq",
-      taskCategory: "backend_standard"
+      taskCategory: "backend_standard",
     });
     assert.equal(r1.envelope.status, "running");
     assert.deepEqual(executedHeadless, ["headless-codex-1:codex:default"]);
@@ -939,7 +903,7 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
       prompt: "请用 AGY 帮我设计页面",
       workspacePath: dataDir,
       callerKind: "secretary_qq",
-      provider: "antigravity"
+      provider: "antigravity",
     });
     assert.equal(r2.envelope.status, "running");
     assert.equal(r2.envelope.mode, "send");
@@ -955,19 +919,19 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     const isolatedRouter = new TaskDispatchRouter({
       dataDir: rootDir,
       homeDir: emptyHome,
-      env: {}
+      env: {},
     });
     const dispatchHub = new DesktopIpcDispatchHub({
       dataDir: rootDir,
       router: isolatedRouter,
-      policyGuard
+      policyGuard,
     });
 
     const memoryStore = new SqliteMemoryStore({
       dbPath: join(rootDir, "data", "memory.db"),
       machineId: "test-pc",
       embeddingDimensions: 768,
-      enableWal: true
+      enableWal: true,
     });
     await memoryStore.initialize();
     cleanups.push(() => memoryStore.close());
@@ -976,7 +940,7 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
       kind: "fact",
       title: "Frontend Liquid Glass Tokens",
       content: "Keep contrast >= 4.5:1 across all frosted glass banners.",
-      machineId: "test-pc"
+      machineId: "test-pc",
     });
 
     const sentEmails: OutboundMailPayload[] = [];
@@ -986,9 +950,9 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
         return {
           messageId: `<v3-mail-${sentEmails.length}@prismux.local>`,
           acceptedAt: Date.now(),
-          provider: "mock-gmail"
+          provider: "mock-gmail",
         };
-      }
+      },
     };
 
     let codingRunCount = 0;
@@ -1005,16 +969,16 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
         repoPath: repoDir,
         repoSlug: "v3-factory-repo",
         workspaceNamespace: "workspace/v3-factory-repo",
-        testCommand: `"${process.execPath}" -e "process.exit(0)"`
+        testCommand: `"${process.execPath}" -e "process.exit(0)"`,
       },
       codingExecutor: async (ctx) => {
         codingRunCount += 1;
         await ctx.tools.writeFile(
           "app.mjs",
-          "export function greet(name) {\n  return `welcome ${name}`;\n}\n"
+          "export function greet(name) {\n  return `welcome ${name}`;\n}\n",
         );
         return { summary: "更新 greet() 问候文案为 welcome" };
-      }
+      },
     });
 
     // 1. Default non-AGY run: skips heavy Oracle second review, populates ArtifactResultBackdoor straight to HTML mail
@@ -1023,7 +987,7 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
       from: "Owner <owner@gmail.com>",
       to: ["owner+factory@gmail.com"],
       subject: "#factory Update greet message",
-      textBody: "Please update greet() to return welcome."
+      textBody: "Please update greet() to return welcome.",
     });
     assert.equal(autoResult.status, "completed");
     assert.equal(autoResult.oracleReviewSkipped, true);
@@ -1046,19 +1010,19 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
             from: "Owner <owner@gmail.com>",
             to: ["owner+factory@gmail.com"],
             subject: "#factory Run overnight refactor with Claude via AGY",
-            textBody: "Refactor everything automatically."
+            textBody: "Refactor everything automatically.",
           },
           {
             callerKind: "overnight_factory",
             agentProvider: "antigravity",
-            agentModel: "claude-opus-5-5-thinking"
-          }
+            agentModel: "claude-opus-5-5-thinking",
+          },
         ),
       (err: unknown) =>
         err instanceof AntigravityGuardDeniedError &&
         err.statusCode === 403 &&
         err.code === "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED" &&
-        err.reasonCode === "AGY_THIRD_PARTY_MODEL_LOCKED"
+        err.reasonCode === "AGY_THIRD_PARTY_MODEL_LOCKED",
     );
     assert.equal(codingRunCount, 1);
 
@@ -1071,9 +1035,9 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
         from: "Owner <owner@gmail.com>",
         to: ["owner+factory@gmail.com"],
         subject: "#factory 请用个人版 Antigravity 优化 Liquid Glass 横幅",
-        textBody: "帮我用个人版 Antigravity 调整 Liquid Glass 对比度。"
+        textBody: "帮我用个人版 Antigravity 调整 Liquid Glass 对比度。",
       },
-      { callerKind: "secretary_gmail" }
+      { callerKind: "secretary_gmail" },
     );
     assert.equal(directGmailResult.status, "completed");
     assert.equal(Boolean(directGmailResult.requiresHumanConfirmation), false);
@@ -1085,32 +1049,30 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     const routeService = new OvernightRouteService({
       dataDir: rootDir,
       policyGuard,
-      dispatchHub
+      dispatchHub,
     });
     assert.equal(routeService.getConfig().strategy.oracleReviewEnabled, false);
     await assert.rejects(
       () =>
         routeService.updateConfig(
           { strategy: { agentProvider: "antigravity", agentModel: "claude-opus-5-5-thinking" } },
-          "owner_chief"
+          "owner_chief",
         ),
       (err: unknown) =>
         err instanceof Error &&
-        (err as { code?: string; statusCode?: number }).code ===
-          "AGY_THIRD_PARTY_MODEL_LOCKED" &&
-        (err as { statusCode?: number }).statusCode === 403
+        (err as { code?: string; statusCode?: number }).code === "AGY_THIRD_PARTY_MODEL_LOCKED" &&
+        (err as { statusCode?: number }).statusCode === 403,
     );
     await assert.rejects(
       () =>
         routeService.updateConfig(
           { strategy: { agentProvider: "antigravity", allowedSenders: ["*@team.dev"] } },
-          "owner_chief"
+          "owner_chief",
         ),
       (err: unknown) =>
         err instanceof Error &&
-        (err as { code?: string; statusCode?: number }).code ===
-          "AGY_MULTI_USER_FORBIDDEN" &&
-        (err as { statusCode?: number }).statusCode === 403
+        (err as { code?: string; statusCode?: number }).code === "AGY_MULTI_USER_FORBIDDEN" &&
+        (err as { statusCode?: number }).statusCode === 403,
     );
     routeService.stop();
   });

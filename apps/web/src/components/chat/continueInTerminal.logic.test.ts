@@ -105,7 +105,9 @@ describe("continueInTerminal.logic", () => {
     const drawerPath = NodePath.resolve(import.meta.dirname, "../ThreadTerminalDrawer.tsx");
     const drawerSource = NodeFS.readFileSync(drawerPath, "utf8");
     const sendInputIdx = drawerSource.indexOf("const sendTerminalInput =");
-    const initialReplayIdx = drawerSource.indexOf("writeTerminalOutputUpdate(terminal, initialOutput)");
+    const initialReplayIdx = drawerSource.indexOf(
+      "writeTerminalOutputUpdate(terminal, initialOutput)",
+    );
     const initialFocusIdx = drawerSource.indexOf("terminal.focus();\n      }");
     expect(sendInputIdx).toBeGreaterThan(-1);
     expect(initialReplayIdx).toBeGreaterThan(sendInputIdx);
@@ -144,9 +146,20 @@ describe("continueInTerminal.logic", () => {
   it("filters quota-sharing CLI process families when avoidSourceAgent is enabled", () => {
     const candidates = [
       { instanceId: "claude-work", driver: "claudeAgent", label: "Claude Work", installed: true },
-      { instanceId: "claude-personal", driver: "claude", label: "Claude Personal", installed: true },
+      {
+        instanceId: "claude-personal",
+        driver: "claude",
+        label: "Claude Personal",
+        installed: true,
+      },
       { instanceId: "codex-main", driver: "codex", label: "Codex", installed: true },
-      { instanceId: "dsh-local", driver: "acpRegistry", label: "DeepSeek Harness", installed: false, config: { source: "local", commandPath: "dsh" } },
+      {
+        instanceId: "dsh-local",
+        driver: "acpRegistry",
+        label: "DeepSeek Harness",
+        installed: false,
+        config: { source: "local", commandPath: "dsh" },
+      },
     ];
     const source = candidates[0]!;
 
@@ -163,14 +176,30 @@ describe("continueInTerminal.logic", () => {
 
   it("orders continuation candidates to match the Add Provider 2-column grid (Antigravity, Codex, Claude, DSH, OpenCode, Pi, then others)", () => {
     const shuffled = [
-      { instanceId: "custom-zeta", driver: "acpRegistry", label: "Zeta Custom", installed: true, config: { source: "local", commandPath: "zeta" } },
+      {
+        instanceId: "custom-zeta",
+        driver: "acpRegistry",
+        label: "Zeta Custom",
+        installed: true,
+        config: { source: "local", commandPath: "zeta" },
+      },
       { instanceId: "codex-main", driver: "codex", label: "Codex", installed: true },
       { instanceId: "claude-work", driver: "claudeAgent", label: "Claude Work", installed: true },
       { instanceId: "opencode-main", driver: "opencode", label: "OpenCode", installed: true },
       { instanceId: "gemini-cli", driver: "gemini", label: "Gemini CLI", installed: false },
-      { instanceId: "antigravity-main", driver: "antigravity", label: "Antigravity", installed: true },
+      {
+        instanceId: "antigravity-main",
+        driver: "antigravity",
+        label: "Antigravity",
+        installed: true,
+      },
       { instanceId: "pi-main", driver: "pi", label: "Pi", installed: false },
-      { instanceId: "claude-personal", driver: "claude", label: "Claude Personal", installed: true },
+      {
+        instanceId: "claude-personal",
+        driver: "claude",
+        label: "Claude Personal",
+        installed: true,
+      },
       {
         instanceId: "dsh-local",
         driver: "acpRegistry",

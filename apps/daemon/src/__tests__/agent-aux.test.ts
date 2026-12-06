@@ -7,7 +7,7 @@ import test from "node:test";
 import {
   AgentAuxService,
   AgentAuxValidationError,
-  extractBoardMentions
+  extractBoardMentions,
 } from "../agentAux/AgentAuxService.js";
 import { ChiefThreadManager } from "../chief/ChiefThreadManager.js";
 import { PersistentPtyPool } from "../pty/PersistentPtyPool.js";
@@ -27,7 +27,7 @@ test("extractBoardMentions mirrors AGY word-start, prefix, and @all rules", () =
   const names = ["coordinator", "worker-1", "worker-2", "ui-dev"];
   const direct = extractBoardMentions(
     "@coordinator @worker done with email@worker-1.com and @ui-dev!",
-    names
+    names,
   );
   assert.deepEqual(direct.mentions, ["coordinator", "worker-1", "worker-2", "ui-dev"]);
   assert.equal(direct.all, false);
@@ -47,10 +47,10 @@ test("AgentAuxService reads AGY native swarm from coordinator and worker session
     const swarmDir = join(appData, "brain", coordId, ".system_generated", "swarm");
     mkdirSync(swarmDir, { recursive: true });
     mkdirSync(join(appData, "brain", coordId, ".system_generated", "logs"), {
-      recursive: true
+      recursive: true,
     });
     mkdirSync(join(appData, "brain", workerId, ".system_generated", "logs"), {
-      recursive: true
+      recursive: true,
     });
 
     writeFileSync(
@@ -64,7 +64,7 @@ test("AgentAuxService reads AGY native swarm from coordinator and worker session
             role: "coordinator",
             wake_mode: "mentions",
             last_read_seq: 3,
-            killed: false
+            killed: false,
           },
           "agent-ui": {
             conversation_id: workerId,
@@ -73,7 +73,7 @@ test("AgentAuxService reads AGY native swarm from coordinator and worker session
             wake_mode: "working",
             last_read_seq: 1,
             killed: false,
-            workspace_mode: "share"
+            workspace_mode: "share",
           },
           "old-helper": {
             conversation_id: retiredId,
@@ -81,11 +81,11 @@ test("AgentAuxService reads AGY native swarm from coordinator and worker session
             role: "worker",
             wake_mode: "mentions",
             last_read_seq: 1,
-            killed: true
-          }
-        }
+            killed: true,
+          },
+        },
       }),
-      "utf8"
+      "utf8",
     );
 
     const boardLines = [
@@ -93,20 +93,20 @@ test("AgentAuxService reads AGY native swarm from coordinator and worker session
         seq: 1,
         agent: "coordinator",
         text: "@agent-ui 请构建像素蜜蜂侧边栏组件。",
-        time: "2026-11-24 10:00:00"
+        time: "2026-11-24 10:00:00",
       }),
       JSON.stringify({
         seq: 2,
         agent: "agent-ui",
         text: "@coordinator 已完成画布绘制，参见 #1。",
-        time: "2026-11-24 10:02:00"
+        time: "2026-11-24 10:02:00",
       }),
       JSON.stringify({
         seq: 3,
         agent: "coordinator",
         text: "@all 准备联调测试。",
-        time: "2026-11-24 10:05:00"
-      })
+        time: "2026-11-24 10:05:00",
+      }),
     ];
     writeFileSync(join(swarmDir, "board.jsonl"), `${boardLines.join("\n")}\n`, "utf8");
 
@@ -115,9 +115,9 @@ test("AgentAuxService reads AGY native swarm from coordinator and worker session
       JSON.stringify({
         goal: { title: "交付原生蜂群侧边栏", line: "实现一比一视觉还原与多 Agent 适配" },
         tasks: { "agent-ui": "像素蜜蜂与图谱视图" },
-        threads: [{ id: "t-ui", title: "前端侧边栏", tasks: ["agent-ui"] }]
+        threads: [{ id: "t-ui", title: "前端侧边栏", tasks: ["agent-ui"] }],
       }),
-      "utf8"
+      "utf8",
     );
 
     writeFileSync(
@@ -132,11 +132,11 @@ test("AgentAuxService reads AGY native swarm from coordinator and worker session
             title: "蜂群视图组件",
             owners: ["agent-ui"],
             state: "active",
-            note: "正在编写单测"
-          }
-        ]
+            note: "正在编写单测",
+          },
+        ],
       }),
-      "utf8"
+      "utf8",
     );
 
     // Coordinator ended turn on swarm_wait -> waiting
@@ -146,11 +146,11 @@ test("AgentAuxService reads AGY native swarm from coordinator and worker session
         JSON.stringify({
           step_index: 0,
           type: "PLANNER_RESPONSE",
-          tool_calls: [{ name: "swarm_wait", args: { since: 3 } }]
+          tool_calls: [{ name: "swarm_wait", args: { since: 3 } }],
         }),
-        JSON.stringify({ step_index: 1, type: "GENERIC", status: "DONE" })
+        JSON.stringify({ step_index: 1, type: "GENERIC", status: "DONE" }),
       ].join("\n") + "\n",
-      "utf8"
+      "utf8",
     );
 
     // Worker mid-turn with active toolSummary -> working
@@ -165,20 +165,20 @@ test("AgentAuxService reads AGY native swarm from coordinator and worker session
             {
               name: "edit_file",
               args: {
-                Path: "\"SwarmBeeSprite.tsx\"",
-                toolSummary: "\"Implement 22x18 pixel bee canvas\""
-              }
-            }
-          ]
-        })
+                Path: '"SwarmBeeSprite.tsx"',
+                toolSummary: '"Implement 22x18 pixel bee canvas"',
+              },
+            },
+          ],
+        }),
       ].join("\n") + "\n",
-      "utf8"
+      "utf8",
     );
 
     const service = new AgentAuxService({
       agyAppDataDirs: [appData],
       claudeHomeDir: join(root, "no-claude"),
-      codexHomeDir: join(root, "no-codex")
+      codexHomeDir: join(root, "no-codex"),
     });
 
     // Direct lookup by coordinator sessionId
@@ -205,8 +205,8 @@ test("AgentAuxService reads AGY native swarm from coordinator and worker session
     assert.equal(retiredMember?.status, "killed");
     assert.ok(
       coordSnap.swarm.edges.some(
-        (e) => e.from === "coordinator" && e.to === "agent-ui" && e.direct === 1
-      )
+        (e) => e.from === "coordinator" && e.to === "agent-ui" && e.direct === 1,
+      ),
     );
 
     // Reverse lookup by worker conversation_id
@@ -227,7 +227,7 @@ test("AgentAuxService detects AGY detached subagents with transcript steps", asy
     const subDir = join(appData, "brain", parentId, ".system_generated", "subagents");
     mkdirSync(subDir, { recursive: true });
     mkdirSync(join(appData, "brain", childId, ".system_generated", "logs"), {
-      recursive: true
+      recursive: true,
     });
 
     writeFileSync(
@@ -235,9 +235,9 @@ test("AgentAuxService detects AGY detached subagents with transcript steps", asy
       JSON.stringify({
         conversationId: childId,
         state: "RUNNING",
-        subagentDescriptor: { role: "code-auditor" }
+        subagentDescriptor: { role: "code-auditor" },
       }),
-      "utf8"
+      "utf8",
     );
 
     writeFileSync(
@@ -246,15 +246,15 @@ test("AgentAuxService detects AGY detached subagents with transcript steps", asy
         step_index: 0,
         type: "PLANNER_RESPONSE",
         content: "Auditing files...",
-        tool_calls: [{ name: "read_file", args: { Path: "\"src/index.ts\"" } }]
+        tool_calls: [{ name: "read_file", args: { Path: '"src/index.ts"' } }],
       }) + "\n",
-      "utf8"
+      "utf8",
     );
 
     const service = new AgentAuxService({
       agyAppDataDirs: [appData],
       claudeHomeDir: join(root, "no-claude"),
-      codexHomeDir: join(root, "no-codex")
+      codexHomeDir: join(root, "no-codex"),
     });
 
     const snap = await service.inspect({ provider: "antigravity", sessionId: parentId });
@@ -297,7 +297,7 @@ test("AgentAuxService reads Claude Code teams, inboxes, and shared tasks with st
             color: "amber",
             cwd: projectA,
             backendType: "in-process",
-            status: "working"
+            status: "working",
           },
           {
             agentId: "reviewer@alpha-squad",
@@ -307,11 +307,11 @@ test("AgentAuxService reads Claude Code teams, inboxes, and shared tasks with st
             color: "cyan",
             cwd: projectA,
             backendType: "tmux",
-            status: "idle"
-          }
-        ]
+            status: "idle",
+          },
+        ],
       }),
-      "utf8"
+      "utf8",
     );
 
     writeFileSync(
@@ -322,10 +322,10 @@ test("AgentAuxService reads Claude Code teams, inboxes, and shared tasks with st
           text: "请审计 OAuth 回调校验逻辑。",
           summary: "请求安全审计",
           timestamp: "2026-11-24T09:00:00Z",
-          read: false
-        }
+          read: false,
+        },
       ]),
-      "utf8"
+      "utf8",
     );
 
     writeFileSync(
@@ -336,10 +336,10 @@ test("AgentAuxService reads Claude Code teams, inboxes, and shared tasks with st
           text: "@team-lead 已完成检查，发现 1 处 state 参数校验缺失。",
           summary: "安全检查反馈",
           timestamp: "2026-11-24T09:05:00Z",
-          read: true
-        }
+          read: true,
+        },
       ]),
-      "utf8"
+      "utf8",
     );
 
     writeFileSync(
@@ -350,9 +350,9 @@ test("AgentAuxService reads Claude Code teams, inboxes, and shared tasks with st
         description: "补齐 CSRF state 校验并新增单测",
         status: "in_progress",
         owner: "team-lead",
-        blockedBy: []
+        blockedBy: [],
       }),
-      "utf8"
+      "utf8",
     );
 
     writeFileSync(
@@ -363,15 +363,15 @@ test("AgentAuxService reads Claude Code teams, inboxes, and shared tasks with st
         description: "等待任务 #1 完成后回归",
         status: "pending",
         owner: "security-reviewer",
-        blockedBy: ["1"]
+        blockedBy: ["1"],
       }),
-      "utf8"
+      "utf8",
     );
 
     const service = new AgentAuxService({
       agyAppDataDirs: [],
       claudeHomeDir: claudeHome,
-      codexHomeDir: join(root, "no-codex")
+      codexHomeDir: join(root, "no-codex"),
     });
 
     // Matched by cwd
@@ -393,7 +393,7 @@ test("AgentAuxService reads Claude Code teams, inboxes, and shared tasks with st
     const unrelated = await service.inspect({
       provider: "claudeAgent",
       sessionId: "cc-session-other",
-      cwd: projectB
+      cwd: projectB,
     });
     assert.equal(unrelated.active, false);
     assert.equal(unrelated.kind, null);
@@ -424,9 +424,7 @@ test("AgentAuxService reads Codex read-only goals_1.sqlite and state_5.sqlite sp
       );
     `);
     goalsDb
-      .prepare(
-        "INSERT INTO thread_goals VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
-      )
+      .prepare("INSERT INTO thread_goals VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
       .run(
         parentThread,
         "goal-101",
@@ -436,7 +434,7 @@ test("AgentAuxService reads Codex read-only goals_1.sqlite and state_5.sqlite sp
         25000,
         120,
         1700000000000,
-        1700000120000
+        1700000120000,
       );
     goalsDb.close();
 
@@ -468,7 +466,7 @@ test("AgentAuxService reads Codex read-only goals_1.sqlite and state_5.sqlite sp
         "gpt-5.3-codex",
         "high",
         root,
-        1700000120000
+        1700000120000,
       );
     stateDb
       .prepare("INSERT INTO thread_spawn_edges VALUES (?, ?, ?)")
@@ -478,7 +476,7 @@ test("AgentAuxService reads Codex read-only goals_1.sqlite and state_5.sqlite sp
     const service = new AgentAuxService({
       agyAppDataDirs: [],
       claudeHomeDir: join(root, "no-claude"),
-      codexHomeDir: codexHome
+      codexHomeDir: codexHome,
     });
 
     const snap = await service.inspect({ provider: "codex", sessionId: parentThread });
@@ -509,30 +507,29 @@ test("AgentAuxService rejects path traversal and serves HTTP GET /v1/agent-aux/i
             role: "coordinator",
             model: "gemini-2.5-pro",
             wake_mode: "working",
-            killed: false
-          }
-        }
+            killed: false,
+          },
+        },
       }),
-      "utf8"
+      "utf8",
     );
 
     const service = new AgentAuxService({
       agyAppDataDirs: [appData],
       claudeHomeDir: join(root, "no-claude"),
-      codexHomeDir: join(root, "no-codex")
+      codexHomeDir: join(root, "no-codex"),
     });
 
     for (const badId of ["../etc/passwd", "..\\windows", "foo/bar", "bad%20id", ".hidden"]) {
       await assert.rejects(
         () => service.inspect({ provider: "antigravity", sessionId: badId }),
-        (err: unknown) =>
-          err instanceof AgentAuxValidationError && err.statusCode === 400
+        (err: unknown) => err instanceof AgentAuxValidationError && err.statusCode === 400,
       );
     }
 
     const inactive = await service.inspect({
       provider: "antigravity",
-      sessionId: "00000000-0000-0000-0000-000000000000"
+      sessionId: "00000000-0000-0000-0000-000000000000",
     });
     assert.equal(inactive.active, false);
     assert.equal(inactive.kind, null);
@@ -540,7 +537,7 @@ test("AgentAuxService rejects path traversal and serves HTTP GET /v1/agent-aux/i
     const ptyPool = new PersistentPtyPool();
     const chiefManager = new ChiefThreadManager({
       dataDir: join(root, "daemon-data"),
-      defaultProvider: "codex"
+      defaultProvider: "codex",
     });
     const pairingManager = new PairingManager({ initialAuthToken: "test-aux-token" });
     const server = new DaemonRpcServer({
@@ -550,7 +547,7 @@ test("AgentAuxService rejects path traversal and serves HTTP GET /v1/agent-aux/i
       ptyPool,
       chiefManager,
       pairingManager,
-      agentAuxService: service
+      agentAuxService: service,
     });
 
     await server.start();
@@ -564,14 +561,14 @@ test("AgentAuxService rejects path traversal and serves HTTP GET /v1/agent-aux/i
       // Path traversal rejected with HTTP 400
       const badRes = await fetch(
         `${base}/v1/agent-aux/inspect?provider=antigravity&sessionId=${encodeURIComponent("../secret")}`,
-        { headers: { Authorization: "Bearer test-aux-token" } }
+        { headers: { Authorization: "Bearer test-aux-token" } },
       );
       assert.equal(badRes.status, 400);
 
       // Valid swarm inspection returns HTTP 200 with ETag
       const okRes = await fetch(
         `${base}/v1/agent-aux/inspect?provider=antigravity&sessionId=${coordId}`,
-        { headers: { Authorization: "Bearer test-aux-token" } }
+        { headers: { Authorization: "Bearer test-aux-token" } },
       );
       assert.equal(okRes.status, 200);
       const payload = (await okRes.json()) as {
@@ -591,7 +588,7 @@ test("AgentAuxService rejects path traversal and serves HTTP GET /v1/agent-aux/i
       // ETag unchanged fast path returns lightweight unchanged: true
       const unchangedRes = await fetch(
         `${base}/v1/agent-aux/inspect?provider=antigravity&sessionId=${coordId}&etag=${encodeURIComponent(payload.etag)}`,
-        { headers: { Authorization: "Bearer test-aux-token" } }
+        { headers: { Authorization: "Bearer test-aux-token" } },
       );
       assert.equal(unchangedRes.status, 200);
       const unchangedPayload = (await unchangedRes.json()) as {
@@ -621,14 +618,14 @@ test("AgentAuxService discovers antigravity-cli brain under acpRegistry provider
     const service = new AgentAuxService({
       agyGeminiRootDir: geminiRoot,
       claudeHomeDir: join(root, "no-claude"),
-      codexHomeDir: join(root, "no-codex")
+      codexHomeDir: join(root, "no-codex"),
     });
 
     const coordId = "c2baabf6-9331-40a5-a1ef-f84252a2918c";
     // Prime cache BEFORE brain/ exists inside pre-existing antigravity-cli/
     const before = await service.inspect({
       provider: "acpRegistry",
-      sessionId: coordId
+      sessionId: coordId,
     });
     assert.equal(before.active, false);
 
@@ -641,9 +638,9 @@ test("AgentAuxService discovers antigravity-cli brain under acpRegistry provider
       JSON.stringify({
         title: "Swarm UI test with cat helpers",
         channels: ["main", "review"],
-        created_at: "2026-11-26T16:00:00Z"
+        created_at: "2026-11-26T16:00:00Z",
       }),
-      "utf8"
+      "utf8",
     );
     writeFileSync(
       join(swarmDir, "members.json"),
@@ -657,7 +654,7 @@ test("AgentAuxService discovers antigravity-cli brain under acpRegistry provider
             wake_mode: "mentions",
             last_read_seq: 1,
             killed: false,
-            created_at: "2026-11-26T16:00:00Z"
+            created_at: "2026-11-26T16:00:00Z",
           },
           scout: {
             conversation_id: "ac24eee4-e604-4472-9778-9410ece6017a",
@@ -667,29 +664,29 @@ test("AgentAuxService discovers antigravity-cli brain under acpRegistry provider
             workspace_mode: "share",
             workspace: "C:/worktrees/swarm-scout",
             forked_from: "coordinator",
-            killed: false
-          }
-        }
+            killed: false,
+          },
+        },
       }),
-      "utf8"
+      "utf8",
     );
     writeFileSync(
       join(swarmDir, "plan.json"),
       JSON.stringify({
         goal: "Inspect workspace repo cleanly",
         tasks: {
-          scout: { title: "List top-level files in workspace", owner: "scout" }
+          scout: { title: "List top-level files in workspace", owner: "scout" },
         },
         threads: [
           {
             id: "t-scan",
             title: "Repository snapshot checks",
             goal: "Collect top-level layout",
-            tasks: ["scout"]
-          }
-        ]
+            tasks: ["scout"],
+          },
+        ],
       }),
-      "utf8"
+      "utf8",
     );
     writeFileSync(
       join(swarmDir, "board.jsonl"),
@@ -700,14 +697,14 @@ test("AgentAuxService discovers antigravity-cli brain under acpRegistry provider
         channel: "review",
         via_channel: ["scout"],
         text: "@scout List top-level files and post [done].",
-        time: "2026-11-26 16:01:00"
+        time: "2026-11-26 16:01:00",
       })}\n`,
-      "utf8"
+      "utf8",
     );
 
     const after = await service.inspect({
       provider: "acp-antigravity-custom",
-      sessionId: coordId
+      sessionId: coordId,
     });
     assert.equal(after.active, true);
     assert.equal(after.kind, "agy-swarm");
@@ -742,11 +739,11 @@ test("AgentAuxWatcher debounces rapid writes, streams SSE /v1/agent-aux/events, 
             role: "coordinator",
             model: "gemini-4-neon-xhigh",
             wake_mode: "working",
-            killed: false
-          }
-        }
+            killed: false,
+          },
+        },
       }),
-      "utf8"
+      "utf8",
     );
     writeFileSync(
       join(swarmDir, "board.jsonl"),
@@ -754,9 +751,9 @@ test("AgentAuxWatcher debounces rapid writes, streams SSE /v1/agent-aux/events, 
         seq: 1,
         agent: "coordinator",
         text: "Initial post",
-        time: "2026-11-26 17:00:00"
+        time: "2026-11-26 17:00:00",
       })}\n`,
-      "utf8"
+      "utf8",
     );
 
     const service = new AgentAuxService({
@@ -766,8 +763,8 @@ test("AgentAuxWatcher debounces rapid writes, streams SSE /v1/agent-aux/events, 
       watcherOptions: {
         debounceMs: 60,
         idleGraceMs: 0,
-        promotePollMs: 300
-      }
+        promotePollMs: 300,
+      },
     });
 
     // 1. Direct watcher unit test: coalesces burst writes and releases watcher cleanly
@@ -779,7 +776,7 @@ test("AgentAuxWatcher debounces rapid writes, streams SSE /v1/agent-aux/events, 
       (snap) => {
         received.push({ head: snap.swarm?.head ?? 0 });
       },
-      initial.etag ?? ""
+      initial.etag ?? "",
     );
 
     // Wait briefly for async attachTargets to mount fs.watch
@@ -791,23 +788,51 @@ test("AgentAuxWatcher debounces rapid writes, streams SSE /v1/agent-aux/events, 
     writeFileSync(
       join(swarmDir, "board.jsonl"),
       [
-        JSON.stringify({ seq: 1, agent: "coordinator", text: "Initial post", time: "2026-11-26 17:00:00" }),
-        JSON.stringify({ seq: 2, agent: "coordinator", text: "Second post", time: "2026-11-26 17:00:01" })
+        JSON.stringify({
+          seq: 1,
+          agent: "coordinator",
+          text: "Initial post",
+          time: "2026-11-26 17:00:00",
+        }),
+        JSON.stringify({
+          seq: 2,
+          agent: "coordinator",
+          text: "Second post",
+          time: "2026-11-26 17:00:01",
+        }),
       ].join("\n") + "\n",
-      "utf8"
+      "utf8",
     );
     writeFileSync(
       join(swarmDir, "board.jsonl"),
       [
-        JSON.stringify({ seq: 1, agent: "coordinator", text: "Initial post", time: "2026-11-26 17:00:00" }),
-        JSON.stringify({ seq: 2, agent: "coordinator", text: "Second post", time: "2026-11-26 17:00:01" }),
-        JSON.stringify({ seq: 3, agent: "coordinator", text: "Third post", time: "2026-11-26 17:00:02" })
+        JSON.stringify({
+          seq: 1,
+          agent: "coordinator",
+          text: "Initial post",
+          time: "2026-11-26 17:00:00",
+        }),
+        JSON.stringify({
+          seq: 2,
+          agent: "coordinator",
+          text: "Second post",
+          time: "2026-11-26 17:00:01",
+        }),
+        JSON.stringify({
+          seq: 3,
+          agent: "coordinator",
+          text: "Third post",
+          time: "2026-11-26 17:00:02",
+        }),
       ].join("\n") + "\n",
-      "utf8"
+      "utf8",
     );
 
     await new Promise((r) => setTimeout(r, 350));
-    assert.ok(received.length >= 1 && received.length <= 2, `expected coalesced events, got ${received.length}`);
+    assert.ok(
+      received.length >= 1 && received.length <= 2,
+      `expected coalesced events, got ${received.length}`,
+    );
     assert.equal(received.at(-1)?.head, 3);
 
     unsubscribe(true);
@@ -818,7 +843,7 @@ test("AgentAuxWatcher debounces rapid writes, streams SSE /v1/agent-aux/events, 
     const ptyPool = new PersistentPtyPool();
     const chiefManager = new ChiefThreadManager({
       dataDir: join(root, "daemon-data"),
-      defaultProvider: "codex"
+      defaultProvider: "codex",
     });
     const pairingManager = new PairingManager({ initialAuthToken: "test-sse-token" });
     const server = new DaemonRpcServer({
@@ -828,7 +853,7 @@ test("AgentAuxWatcher debounces rapid writes, streams SSE /v1/agent-aux/events, 
       ptyPool,
       chiefManager,
       pairingManager,
-      agentAuxService: service
+      agentAuxService: service,
     });
     await server.start();
     try {
@@ -839,7 +864,7 @@ test("AgentAuxWatcher debounces rapid writes, streams SSE /v1/agent-aux/events, 
       const abort = new AbortController();
       const sseRes = await fetch(
         `${base}/v1/agent-aux/events?provider=acpRegistry&sessionId=${coordId}&token=test-sse-token`,
-        { signal: abort.signal }
+        { signal: abort.signal },
       );
       assert.equal(sseRes.status, 200);
       assert.ok((sseRes.headers.get("content-type") ?? "").includes("text/event-stream"));
@@ -859,9 +884,7 @@ test("AgentAuxWatcher debounces rapid writes, streams SSE /v1/agent-aux/events, 
             if (sepIdx < 0) break;
             const block = buffer.slice(0, sepIdx);
             buffer = buffer.slice(sepIdx + 2);
-            const dataLine = block
-              .split(/\r?\n/)
-              .find((l) => l.startsWith("data:"));
+            const dataLine = block.split(/\r?\n/).find((l) => l.startsWith("data:"));
             if (dataLine) {
               events.push(JSON.parse(dataLine.slice(5).trim()) as { swarm?: { head?: number } });
             }
@@ -876,12 +899,32 @@ test("AgentAuxWatcher debounces rapid writes, streams SSE /v1/agent-aux/events, 
       writeFileSync(
         join(swarmDir, "board.jsonl"),
         [
-          JSON.stringify({ seq: 1, agent: "coordinator", text: "Initial post", time: "2026-11-26 17:00:00" }),
-          JSON.stringify({ seq: 2, agent: "coordinator", text: "Second post", time: "2026-11-26 17:00:01" }),
-          JSON.stringify({ seq: 3, agent: "coordinator", text: "Third post", time: "2026-11-26 17:00:02" }),
-          JSON.stringify({ seq: 4, agent: "coordinator", text: "Live SSE post", time: "2026-11-26 17:00:03" })
+          JSON.stringify({
+            seq: 1,
+            agent: "coordinator",
+            text: "Initial post",
+            time: "2026-11-26 17:00:00",
+          }),
+          JSON.stringify({
+            seq: 2,
+            agent: "coordinator",
+            text: "Second post",
+            time: "2026-11-26 17:00:01",
+          }),
+          JSON.stringify({
+            seq: 3,
+            agent: "coordinator",
+            text: "Third post",
+            time: "2026-11-26 17:00:02",
+          }),
+          JSON.stringify({
+            seq: 4,
+            agent: "coordinator",
+            text: "Live SSE post",
+            time: "2026-11-26 17:00:03",
+          }),
         ].join("\n") + "\n",
-        "utf8"
+        "utf8",
       );
 
       await readUntilCount(2);

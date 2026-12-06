@@ -218,12 +218,7 @@ function ReleaseCode({
   );
 }
 
-function ReleaseTable({
-  node: _node,
-  className,
-  children,
-  ...props
-}: HastComponentProps<"table">) {
+function ReleaseTable({ node: _node, className, children, ...props }: HastComponentProps<"table">) {
   return (
     <div
       data-pmx-release-notes-table-wrap="1"
@@ -294,10 +289,7 @@ function ReleaseTableHeaderCell({
   return (
     <th
       {...props}
-      className={cn(
-        "whitespace-nowrap px-2.5 py-1.5 font-semibold text-foreground",
-        className,
-      )}
+      className={cn("whitespace-nowrap px-2.5 py-1.5 font-semibold text-foreground", className)}
     >
       {children}
     </th>
@@ -362,7 +354,10 @@ function ReleaseImage({ node: _node, src, alt, className, ...props }: HastCompon
       alt={alt ?? ""}
       loading="lazy"
       decoding="async"
-      className={cn("my-2 max-h-56 max-w-full rounded-lg border border-border/60 object-contain", className)}
+      className={cn(
+        "my-2 max-h-56 max-w-full rounded-lg border border-border/60 object-contain",
+        className,
+      )}
     />
   );
 }

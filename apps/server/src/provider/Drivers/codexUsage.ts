@@ -287,7 +287,11 @@ function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly Usag
     if (timestampMs === null || usage === null || state.model.length === 0) return [];
     // Copied history is already billed in the parent.
     if (isForkCopy(state, timestampMs)) return [];
-    const ttftMs = readCodexTimingMs(payloadRecord, ["ttftMs", "ttft_ms", "time_to_first_token_ms"], true);
+    const ttftMs = readCodexTimingMs(
+      payloadRecord,
+      ["ttftMs", "ttft_ms", "time_to_first_token_ms"],
+      true,
+    );
     const explicitDurationMs = readCodexTimingMs(
       payloadRecord,
       ["durationMs", "duration_ms", "elapsed_ms", "latency_ms"],
@@ -456,8 +460,16 @@ function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly Usag
     readCodexTimingMs(infoRecord, ["ttftMs", "ttft_ms", "time_to_first_token_ms"], true) ??
     readCodexTimingMs(payloadRecord, ["ttftMs", "ttft_ms", "time_to_first_token_ms"], true);
   const explicitDurationMs =
-    readCodexTimingMs(infoRecord, ["durationMs", "duration_ms", "elapsed_ms", "latency_ms"], false) ??
-    readCodexTimingMs(payloadRecord, ["durationMs", "duration_ms", "elapsed_ms", "latency_ms"], false);
+    readCodexTimingMs(
+      infoRecord,
+      ["durationMs", "duration_ms", "elapsed_ms", "latency_ms"],
+      false,
+    ) ??
+    readCodexTimingMs(
+      payloadRecord,
+      ["durationMs", "duration_ms", "elapsed_ms", "latency_ms"],
+      false,
+    );
 
   return [
     ...unreported.map((request) => codexRequestRecord(state, request.usage, request)),
@@ -497,7 +509,15 @@ function codexAttribution(
 function codexRequestRecord(
   state: CodexScanState,
   usage: CodexTokenUsage,
-  { timestampMs, model, turnId, speed, sawThreadSettings, ttftMs, durationMs }: CodexRequestAttribution,
+  {
+    timestampMs,
+    model,
+    turnId,
+    speed,
+    sawThreadSettings,
+    ttftMs,
+    durationMs,
+  }: CodexRequestAttribution,
 ): UsageRecord {
   const inputTokens = usage.input_tokens;
   const cachedInputTokens = usage.cached_input_tokens;

@@ -448,7 +448,9 @@ function createStatefulMockDaemon(options?: { failConfigPutWith?: string }) {
     requestJson: vi.fn(async (path: string, init?: RequestInit) => {
       const method = init?.method ?? "GET";
       const parsedBody =
-        typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
+        typeof init?.body === "string"
+          ? (JSON.parse(init.body) as Record<string, unknown>)
+          : undefined;
       callLog.push({ op: "requestJson", method, path, payload: parsedBody });
 
       if (path === "/v1/sync/status") {

@@ -275,10 +275,11 @@ export const layer: Layer.Layer<
     const serverConfigOption = yield* Effect.serviceOption(ServerConfig.ServerConfig);
     const scope = yield* Effect.scope;
     const completedTurnAnalytics = new Set<string>();
-    let cachedCatalog: { readonly loadedAtMs: number; readonly lookup: CatalogDisplayNameLookup } = {
-      loadedAtMs: -Infinity,
-      lookup: buildCatalogDisplayNameLookup([]),
-    };
+    let cachedCatalog: { readonly loadedAtMs: number; readonly lookup: CatalogDisplayNameLookup } =
+      {
+        loadedAtMs: -Infinity,
+        lookup: buildCatalogDisplayNameLookup([]),
+      };
     const readCatalogLookup = Effect.gen(function* () {
       if (Option.isNone(serverConfigOption)) return cachedCatalog.lookup;
       const now = yield* Clock.currentTimeMillis;

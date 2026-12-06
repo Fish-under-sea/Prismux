@@ -575,11 +575,22 @@ describe("Chief custom identity, independent AGENTS.md & Obsidian Agent curation
     assert.equal(curated.items[0]?.title, "DSH 策展测试条目");
 
     // 4. Verify supported provider coverage & transient pipe error classifier.
-    for (const p of ["claude-code", "codex", "gemini", "opencode", "dsh", "antigravity", "pi"] as const) {
+    for (const p of [
+      "claude-code",
+      "codex",
+      "gemini",
+      "opencode",
+      "dsh",
+      "antigravity",
+      "pi",
+    ] as const) {
       assert.equal(isSupportedObsidianCurationProvider(p), true, `${p} should be supported`);
     }
     assert.equal(isSupportedObsidianCurationProvider("cursor"), false);
-    assert.equal(isTransientPipeError(Object.assign(new Error("write EPIPE"), { code: "EPIPE" })), true);
+    assert.equal(
+      isTransientPipeError(Object.assign(new Error("write EPIPE"), { code: "EPIPE" })),
+      true,
+    );
     assert.equal(isTransientPipeError(new Error("fatal syntax error")), false);
   });
 
@@ -727,7 +738,8 @@ describe("Chief custom identity, independent AGENTS.md & Obsidian Agent curation
       });
     }
     const origPath = process.env["PATH"];
-    process.env["PATH"] = `${fakeBinDir}${process.platform === "win32" ? ";" : ":"}${origPath ?? ""}`;
+    process.env["PATH"] =
+      `${fakeBinDir}${process.platform === "win32" ? ";" : ":"}${origPath ?? ""}`;
     try {
       const hugePrompt = "ObsidianNoteContent ".repeat(1_700); // > 32 KiB
       assert.ok(hugePrompt.length > 32_768);

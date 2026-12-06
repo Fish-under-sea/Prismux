@@ -13,7 +13,7 @@ import type {
   DaemonHealthResponse,
   PtyReplayFrame,
   PtyReplayResult,
-  PtySessionDescriptor
+  PtySessionDescriptor,
 } from "@prismux/protocol";
 import { WebSocket, WebSocketServer } from "ws";
 import { isTransientPipeError } from "../cli.js";
@@ -52,7 +52,7 @@ function rawDataToString(data: WebSocket.RawData): string {
 async function waitForCondition(
   predicate: () => Promise<boolean>,
   timeoutMs = 8_000,
-  intervalMs = 40
+  intervalMs = 40,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -64,10 +64,7 @@ async function waitForCondition(
   throw new Error(`Condition not met within ${timeoutMs}ms.`);
 }
 
-async function connectWs(
-  url: string,
-  headers?: Record<string, string>
-): Promise<WebSocket> {
+async function connectWs(url: string, headers?: Record<string, string>): Promise<WebSocket> {
   return new Promise<WebSocket>((resolveWs, rejectWs) => {
     const ws = new WebSocket(url, { headers });
     ws.once("open", () => resolveWs(ws));
@@ -97,7 +94,7 @@ async function sendWsRpc<TResult>(
   ws: WebSocket,
   id: string,
   method: string,
-  params: Record<string, unknown> = {}
+  params: Record<string, unknown> = {},
 ): Promise<TResult> {
   return new Promise<TResult>((resolveRpc, rejectRpc) => {
     const timer = setTimeout(() => {
@@ -170,7 +167,7 @@ test("daemon CLI end-to-end: auth/pairing, T3 bridge, PTY reconnect lossless rep
         return;
       }
       callback(true);
-    }
+    },
   });
 
   await new Promise<void>((resolveReady) => {
@@ -183,7 +180,7 @@ test("daemon CLI end-to-end: auth/pairing, T3 bridge, PTY reconnect lossless rep
           client.terminate();
         }
         mockT3Wss.close(() => resolveClose());
-      })
+      }),
   );
 
   mockT3Wss.on("connection", (ws) => {
@@ -202,15 +199,15 @@ test("daemon CLI end-to-end: auth/pairing, T3 bridge, PTY reconnect lossless rep
         const record = {
           workspacePath: String(params.workspacePath ?? ""),
           provider: String(params.provider ?? ""),
-          ...(typeof params.model === "string" ? { model: params.model } : {})
+          ...(typeof params.model === "string" ? { model: params.model } : {}),
         };
         ensureThreadCalls.push(record);
         ws.send(
           JSON.stringify({
             id: parsed.id,
             ok: true,
-            result: { ensured: true, ...record }
-          })
+            result: { ensured: true, ...record },
+          }),
         );
         return;
       }
@@ -218,8 +215,8 @@ test("daemon CLI end-to-end: auth/pairing, T3 bridge, PTY reconnect lossless rep
         JSON.stringify({
           id: parsed.id,
           ok: false,
-          error: { code: "unknown_method", message: String(method) }
-        })
+          error: { code: "unknown_method", message: String(method) },
+        }),
       );
     });
   });
@@ -254,16 +251,16 @@ test("daemon CLI end-to-end: auth/pairing, T3 bridge, PTY reconnect lossless rep
         "--auth-token",
         staticAuthToken,
         "--data-dir",
-        tempDataDir
+        tempDataDir,
       ],
       {
         env: {
           ...process.env,
-          ELECTRON_RUN_AS_NODE: "1"
+          ELECTRON_RUN_AS_NODE: "1",
         },
         stdio: ["ignore", "pipe", "pipe"],
-        windowsHide: true
-      }
+        windowsHide: true,
+      },
     );
 
     daemonChild.once("exit", (code, signal) => {
@@ -291,8 +288,8 @@ test("daemon CLI end-to-end: auth/pairing, T3 bridge, PTY reconnect lossless rep
     const timer = setTimeout(() => {
       rejectReady(
         new Error(
-          `Timed out waiting for PRISMUX_DAEMON_READY. stdout=${stdoutBuffer} stderr=${stderrBuffer}`
-        )
+          `Timed out waiting for PRISMUX_DAEMON_READY. stdout=${stdoutBuffer} stderr=${stderrBuffer}`,
+        ),
       );
     }, 10_000);
 
@@ -317,7 +314,7 @@ test("daemon CLI end-to-end: auth/pairing, T3 bridge, PTY reconnect lossless rep
     child.once("exit", (code) => {
       clearTimeout(timer);
       rejectReady(
-        new Error(`Daemon exited prematurely with code=${String(code)} stderr=${stderrBuffer}`)
+        new Error(`Daemon exited prematurely with code=${String(code)} stderr=${stderrBuffer}`),
       );
     });
   });
@@ -340,19 +337,16 @@ test("daemon CLI end-to-end: auth/pairing, T3 bridge, PTY reconnect lossless rep
   const unauthHttp = await fetch(`${readyInfo.httpUrl}/v1/rpc`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ id: "unauth-1", method: "pty.list", params: {} })
+    body: JSON.stringify({ id: "unauth-1", method: "pty.list", params: {} }),
   });
   assert.equal(unauthHttp.status, 401);
 
-  await assert.rejects(
-    () => connectWs(readyInfo.wsUrl),
-    /WS_REJECTED_401/
-  );
+  await assert.rejects(() => connectWs(readyInfo.wsUrl), /WS_REJECTED_401/);
 
   const badPairRes = await fetch(`${readyInfo.httpUrl}/v1/pair/exchange`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ pairingCode: "WRONG-CODE" })
+    body: JSON.stringify({ pairingCode: "WRONG-CODE" }),
   });
   assert.equal(badPairRes.status, 401);
 
@@ -361,8 +355,8 @@ test("daemon CLI end-to-end: auth/pairing, T3 bridge, PTY reconnect lossless rep
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       pairingCode: readyInfo.pairingCode,
-      deviceLabel: "e2e-desktop"
-    })
+      deviceLabel: "e2e-desktop",
+    }),
   });
   assert.equal(pairRes.status, 200);
   const pairPayload = (await pairRes.json()) as { token: string };
@@ -373,13 +367,13 @@ test("daemon CLI end-to-end: auth/pairing, T3 bridge, PTY reconnect lossless rep
   const reusePairRes = await fetch(`${readyInfo.httpUrl}/v1/pair/exchange`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ pairingCode: readyInfo.pairingCode })
+    body: JSON.stringify({ pairingCode: readyInfo.pairingCode }),
   });
   assert.equal(reusePairRes.status, 401);
 
   // 5. WS Client A spawns an interactive Node PTY child, receives batch 1, then disconnects
   const wsClientA = await connectWs(readyInfo.wsUrl, {
-    Authorization: `Bearer ${deviceToken}`
+    Authorization: `Bearer ${deviceToken}`,
   });
   activeCleanups.push(() => closeWs(wsClientA));
 
@@ -397,7 +391,7 @@ test("daemon CLI end-to-end: auth/pairing, T3 bridge, PTY reconnect lossless rep
     "rl.on('line', (line) => {",
     "  console.log('ECHO:' + line);",
     "  if (line === 'QUIT') process.exit(0);",
-    "});"
+    "});",
   ].join(" ");
 
   const spawnResult = await sendWsRpc<{ session: PtySessionDescriptor }>(
@@ -407,27 +401,24 @@ test("daemon CLI end-to-end: auth/pairing, T3 bridge, PTY reconnect lossless rep
     {
       ptyId: "e2e-pty-1",
       command: process.execPath,
-      args: ["-e", ptyScript]
-    }
+      args: ["-e", ptyScript],
+    },
   );
   assert.equal(spawnResult.session.ptyId, "e2e-pty-1");
 
   await sendWsRpc(wsClientA, "sub-1", "pty.subscribe", {
     ptyId: "e2e-pty-1",
-    fromSeq: 0
+    fromSeq: 0,
   });
 
   await sendWsRpc(wsClientA, "write-1", "pty.write", {
     ptyId: "e2e-pty-1",
-    data: "BATCH_ONE\n"
+    data: "BATCH_ONE\n",
   });
 
   await waitForCondition(async () => {
     const combined = ptyFramesA.map((f) => f.data).join("");
-    return (
-      combined.includes("PTY_BOOT_ENV_CLEAN=true") &&
-      combined.includes("ECHO:BATCH_ONE")
-    );
+    return combined.includes("PTY_BOOT_ENV_CLEAN=true") && combined.includes("ECHO:BATCH_ONE");
   });
 
   // Disconnect WS Client A while PTY stays alive
@@ -438,13 +429,13 @@ test("daemon CLI end-to-end: auth/pairing, T3 bridge, PTY reconnect lossless rep
     method: "POST",
     headers: {
       "content-type": "application/json",
-      Authorization: `Bearer ${deviceToken}`
+      Authorization: `Bearer ${deviceToken}`,
     },
     body: JSON.stringify({
       id: "http-write-2",
       method: "pty.write",
-      params: { ptyId: "e2e-pty-1", data: "BATCH_TWO\n" }
-    })
+      params: { ptyId: "e2e-pty-1", data: "BATCH_TWO\n" },
+    }),
   });
   assert.equal(writeHttpRes.status, 200);
   const writeHttpPayload = (await writeHttpRes.json()) as {
@@ -455,9 +446,7 @@ test("daemon CLI end-to-end: auth/pairing, T3 bridge, PTY reconnect lossless rep
   assert.equal(writeHttpPayload.result.accepted, true);
 
   // 7. Reconnect WS Client B with paired token and verify 100% lossless replay of pre + during disconnect frames
-  const wsClientB = await connectWs(
-    `${readyInfo.wsUrl}?token=${encodeURIComponent(deviceToken)}`
-  );
+  const wsClientB = await connectWs(`${readyInfo.wsUrl}?token=${encodeURIComponent(deviceToken)}`);
   activeCleanups.push(() => closeWs(wsClientB));
 
   let replayedText = "";
@@ -466,7 +455,7 @@ test("daemon CLI end-to-end: auth/pairing, T3 bridge, PTY reconnect lossless rep
       wsClientB,
       `replay-${Date.now()}`,
       "pty.replay",
-      { ptyId: "e2e-pty-1", fromSeq: 0 }
+      { ptyId: "e2e-pty-1", fromSeq: 0 },
     );
     replayedText = replay.frames.map((f) => f.data).join("");
     return replayedText.includes("ECHO:BATCH_TWO");
@@ -481,16 +470,15 @@ test("daemon CLI end-to-end: auth/pairing, T3 bridge, PTY reconnect lossless rep
     wsClientB,
     "switch-1",
     "chief.switchProvider",
-    { provider: "antigravity", model: "gemini-4-neon" }
+    { provider: "antigravity", model: "gemini-4-neon" },
   );
   assert.equal(switchResult.slot.activeProvider, "antigravity");
   assert.equal(switchResult.slot.model, "gemini-4-neon");
   assert.equal(switchResult.slot.threadId, readyInfo.chiefThreadId);
   assert.ok(
     ensureThreadCalls.some(
-      (call) =>
-        call.provider === "antigravity" && call.model === "gemini-4-neon"
-    )
+      (call) => call.provider === "antigravity" && call.model === "gemini-4-neon",
+    ),
   );
 
   // 8b. Verify canonical "core.status" RPC and backward-compatible "t3.status" alias match
@@ -498,13 +486,13 @@ test("daemon CLI end-to-end: auth/pairing, T3 bridge, PTY reconnect lossless rep
     wsClientB,
     "core-status-1",
     "core.status",
-    {}
+    {},
   );
   const legacyStatusResult = await sendWsRpc<{ status: { rpcConnected: boolean; wsUrl: string } }>(
     wsClientB,
     "legacy-status-1",
     "t3.status",
-    {}
+    {},
   );
   assert.equal(coreStatusResult.status.rpcConnected, true);
   assert.deepEqual(legacyStatusResult.status, coreStatusResult.status);
@@ -514,15 +502,15 @@ test("daemon CLI end-to-end: auth/pairing, T3 bridge, PTY reconnect lossless rep
     wsClientB,
     "shutdown-1",
     "daemon.shutdown",
-    { reason: "e2e-complete" }
+    { reason: "e2e-complete" },
   );
   assert.equal(shutdownResult.shuttingDown, true);
 
   const exitOutcome = await Promise.race([
     daemonExitPromise,
     new Promise<never>((_, rejectTimeout) =>
-      setTimeout(() => rejectTimeout(new Error("Daemon shutdown timed out")), 6_000)
-    )
+      setTimeout(() => rejectTimeout(new Error("Daemon shutdown timed out")), 6_000),
+    ),
   ]);
   assert.equal(exitOutcome.code, 0);
 });
@@ -533,12 +521,12 @@ test("cli.ts isTransientPipeError matrix, --help/--version fast-path, WS 4 MiB m
     "EPIPE",
     "ECONNRESET",
     "ERR_STREAM_DESTROYED",
-    "ERR_STREAM_WRITE_AFTER_END"
+    "ERR_STREAM_WRITE_AFTER_END",
   ]) {
     assert.equal(
       isTransientPipeError(Object.assign(new Error(`boom ${code}`), { code })),
       true,
-      `${code} must be classified as transient pipe error`
+      `${code} must be classified as transient pipe error`,
     );
   }
   assert.equal(isTransientPipeError(new TypeError("cannot read properties of undefined")), false);
@@ -552,7 +540,7 @@ test("cli.ts isTransientPipeError matrix, --help/--version fast-path, WS 4 MiB m
     const out = await new Promise<{ code: number | null; stdout: string }>((res, rej) => {
       const child = spawn(process.execPath, [cliPath, flag], {
         stdio: ["ignore", "pipe", "pipe"],
-        windowsHide: true
+        windowsHide: true,
       });
       let stdout = "";
       child.stdout.on("data", (c: Buffer) => {
@@ -575,7 +563,7 @@ test("cli.ts isTransientPipeError matrix, --help/--version fast-path, WS 4 MiB m
     headless: true,
     dataDir,
     authToken: "hardening-owner-token",
-    disableAutoUpdateCheck: true
+    disableAutoUpdateCheck: true,
   });
   const ready = await daemon.start();
   try {
@@ -587,12 +575,18 @@ test("cli.ts isTransientPipeError matrix, --help/--version fast-path, WS 4 MiB m
     assert.equal(leftovers.length, 0, "Atomic key persistence must leave zero .tmp-* files");
 
     // Send a 5 MiB WS message (> 4 MiB maxPayload) -> server closes socket with 1009 while daemon stays alive.
-    const ws = await connectWs(`${ready.wsUrl}?token=${encodeURIComponent("hardening-owner-token")}`);
+    const ws = await connectWs(
+      `${ready.wsUrl}?token=${encodeURIComponent("hardening-owner-token")}`,
+    );
     const closeCode = await new Promise<number>((resolveClose) => {
       ws.once("close", (code) => resolveClose(code));
       ws.send("x".repeat(5 * 1024 * 1024));
     });
-    assert.equal(closeCode, 1009, `Expected WS close code 1009 for oversized frame, got ${closeCode}`);
+    assert.equal(
+      closeCode,
+      1009,
+      `Expected WS close code 1009 for oversized frame, got ${closeCode}`,
+    );
 
     // Daemon HTTP health must remain 200 OK after oversized WS frame rejection.
     const healthRes = await fetch(`${ready.httpUrl}/health`);
@@ -607,7 +601,7 @@ test("cli.ts isTransientPipeError matrix, --help/--version fast-path, WS 4 MiB m
     headless: true,
     dataDir,
     authToken: "hardening-owner-token",
-    disableAutoUpdateCheck: true
+    disableAutoUpdateCheck: true,
   });
   await daemon2.start();
   try {

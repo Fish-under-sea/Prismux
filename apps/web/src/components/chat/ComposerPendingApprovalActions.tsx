@@ -84,7 +84,11 @@ function localizeProviderApprovalLabelZh(
   if (normalized === "reject once" || normalized === "deny once") {
     return "本次拒绝";
   }
-  if (normalized === "reject always" || normalized === "deny always" || normalized === "never allow") {
+  if (
+    normalized === "reject always" ||
+    normalized === "deny always" ||
+    normalized === "never allow"
+  ) {
     return "始终拒绝";
   }
   if (decision === "accept" && /^allow\b/i.test(normalized)) {

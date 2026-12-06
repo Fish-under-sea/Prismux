@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-import { isAntigravityDispatchProvider, PrismuxIpcDispatchBridge } from "./PrismuxIpcDispatchBridge";
+import {
+  isAntigravityDispatchProvider,
+  PrismuxIpcDispatchBridge,
+} from "./PrismuxIpcDispatchBridge";
 
 describe("PrismuxIpcDispatchBridge (Chief v5 subscription guard listener)", () => {
   it("recognizes Antigravity provider aliases accurately without false positives", () => {

@@ -382,7 +382,10 @@ async function scanAndCaptureWorkspace(input: {
   return manifest;
 }
 
-async function readManifest(wsDir: string, ref: string): Promise<NonGitSnapshotManifest | undefined> {
+async function readManifest(
+  wsDir: string,
+  ref: string,
+): Promise<NonGitSnapshotManifest | undefined> {
   const parsed = await readJsonSafe<NonGitSnapshotManifest>(manifestPathForRef(wsDir, ref));
   if (parsed?.version !== 1 || typeof parsed.files !== "object" || parsed.files === null) {
     return undefined;
@@ -393,8 +396,13 @@ async function readManifest(wsDir: string, ref: string): Promise<NonGitSnapshotM
 async function collectCurrentManagedPaths(
   cwd: string,
   excludes: ReadonlyArray<string>,
-): Promise<Map<string, { readonly absPath: string; readonly size: number; readonly mtimeMs: number }>> {
-  const found = new Map<string, { readonly absPath: string; readonly size: number; readonly mtimeMs: number }>();
+): Promise<
+  Map<string, { readonly absPath: string; readonly size: number; readonly mtimeMs: number }>
+> {
+  const found = new Map<
+    string,
+    { readonly absPath: string; readonly size: number; readonly mtimeMs: number }
+  >();
 
   const visit = async (absDir: string, relDir: string): Promise<void> => {
     let entries: ReadonlyArray<NodeFS.Dirent>;
@@ -503,7 +511,11 @@ async function runWorkspaceGarbageCollection(input: {
 
   // 2. Measure all blobs on disk.
   const blobsDir = NodePath.join(wsDir, "blobs");
-  const diskBlobs: Array<{ readonly sha256: string; readonly path: string; readonly size: number }> = [];
+  const diskBlobs: Array<{
+    readonly sha256: string;
+    readonly path: string;
+    readonly size: number;
+  }> = [];
   let totalBlobBytes = 0;
   try {
     const buckets = await NodeFSP.readdir(blobsDir, { withFileTypes: true });
@@ -725,7 +737,9 @@ export async function isEligibleNonGitDirectory(cwd: string): Promise<boolean> {
  * Local History): deduplicated SHA-256 blobs, mtime+size stat cache, automatic pre-rewind
  * safety snapshots, minimal atomic file restoration, unified diff generation, and quota GC.
  */
-export function makeNonGitCheckpointOps(options: NonGitCheckpointOpsOptions = {}): VcsCheckpointOps {
+export function makeNonGitCheckpointOps(
+  options: NonGitCheckpointOpsOptions = {},
+): VcsCheckpointOps {
   const storageRoot = options.storageRoot ?? defaultStorageRoot();
   const quotaBytes = options.quotaBytes ?? NON_GIT_WORKSPACE_QUOTA_BYTES;
   const retentionMs = options.retentionMs ?? NON_GIT_RETENTION_MS;

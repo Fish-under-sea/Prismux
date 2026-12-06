@@ -1,4 +1,8 @@
-import type { PullRequestListEntry, PullRequestSummary, ScopedThreadRef } from "@prismux/core-contracts";
+import type {
+  PullRequestListEntry,
+  PullRequestSummary,
+  ScopedThreadRef,
+} from "@prismux/core-contracts";
 import {
   ArrowLeftIcon,
   ChevronRightIcon,

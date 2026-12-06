@@ -553,10 +553,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                   onPointerLeave={() => updateHoverTarget(null)}
                   onBlur={(event) => {
                     const nextFocus = event.relatedTarget;
-                    if (
-                      !(nextFocus instanceof Node) ||
-                      !event.currentTarget.contains(nextFocus)
-                    ) {
+                    if (!(nextFocus instanceof Node) || !event.currentTarget.contains(nextFocus)) {
                       updateHoverTarget(null);
                     }
                   }}

@@ -1,4 +1,8 @@
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@prismux/core-contracts";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+} from "@prismux/core-contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -206,22 +210,22 @@ it("shows compatibility in the version popover even when the installed version i
     emphasis: "strong",
     targetVersion: "1.9.0",
   });
-    expect(
-      getProviderVersionAdvisoryPresentation(undefined, {
-        ...compatibility,
-        status: "graceful",
-        recommendedVersion: null,
-        recommendedRange: ">=2.1.0",
-        message: null,
-      }),
-    ).toEqual({
-      title: "Limited support",
-      detail: "Use >=2.1.0 for full support.",
-      updateCommand: null,
-      emphasis: "normal",
-      targetVersion: null,
-    });
+  expect(
+    getProviderVersionAdvisoryPresentation(undefined, {
+      ...compatibility,
+      status: "graceful",
+      recommendedVersion: null,
+      recommendedRange: ">=2.1.0",
+      message: null,
+    }),
+  ).toEqual({
+    title: "Limited support",
+    detail: "Use >=2.1.0 for full support.",
+    updateCommand: null,
+    emphasis: "normal",
+    targetVersion: null,
   });
+});
 
 describe("isProviderConfirmedNotInstalled", () => {
   const drivers = ["claudeAgent", "codex", "antigravity", "opencode", "pi", "acpRegistry"] as const;

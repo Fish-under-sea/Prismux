@@ -31,8 +31,7 @@ const normalizeAvailability = (
 /** Instructions for unavailable or irrelevant tools would waste context and steer the model wrong. */
 const toolInstructions = (availability: boolean | PrismuxToolAvailability): string => {
   const tools = normalizeAvailability(availability);
-  const intent =
-    tools.prompt === undefined ? undefined : detectPrismuxPromptIntent(tools.prompt);
+  const intent = tools.prompt === undefined ? undefined : detectPrismuxPromptIntent(tools.prompt);
   const includeBrowser =
     tools.browser && (tools.hasOpenPreview === true || intent?.needsBrowser === true);
   const includeDevice =
@@ -79,9 +78,7 @@ export function buildCodexAdditionalContext(
         ...runtime,
         ...(normalized.prompt !== undefined ? { prompt: normalized.prompt } : {}),
         ...(normalized.isSubagent !== undefined ? { isSubagent: normalized.isSubagent } : {}),
-        ...(normalized.isGitProject !== undefined
-          ? { isGitProject: normalized.isGitProject }
-          : {}),
+        ...(normalized.isGitProject !== undefined ? { isGitProject: normalized.isGitProject } : {}),
         ...(normalized.pullRequestLinking !== undefined
           ? { pullRequestLinking: normalized.pullRequestLinking }
           : normalized.prompt === undefined

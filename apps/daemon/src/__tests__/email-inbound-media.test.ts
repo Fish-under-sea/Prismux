@@ -48,16 +48,30 @@ describe("Email inbound media extraction & magic-byte detection", () => {
   });
 
   it("detects PNG, JPEG, GIF, WebP magic bytes and rejects HTML/text payloads", () => {
-    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
-    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
-    const gif = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00]);
-    const webp = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50]);
+    const jpeg = new Uint8Array([
+      0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01,
+    ]);
+    const png = new Uint8Array([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+    ]);
+    const gif = new Uint8Array([
+      0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
+    ]);
+    const webp = new Uint8Array([
+      0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50,
+    ]);
     const html = new TextEncoder().encode("<!DOCTYPE html><html><body>Login</body></html>");
 
-    assert.deepEqual(detectRasterImageFromMagicBytes(jpeg), { mimeType: "image/jpeg", ext: ".jpg" });
+    assert.deepEqual(detectRasterImageFromMagicBytes(jpeg), {
+      mimeType: "image/jpeg",
+      ext: ".jpg",
+    });
     assert.deepEqual(detectRasterImageFromMagicBytes(png), { mimeType: "image/png", ext: ".png" });
     assert.deepEqual(detectRasterImageFromMagicBytes(gif), { mimeType: "image/gif", ext: ".gif" });
-    assert.deepEqual(detectRasterImageFromMagicBytes(webp), { mimeType: "image/webp", ext: ".webp" });
+    assert.deepEqual(detectRasterImageFromMagicBytes(webp), {
+      mimeType: "image/webp",
+      ext: ".webp",
+    });
     assert.equal(detectRasterImageFromMagicBytes(html), null);
   });
 });

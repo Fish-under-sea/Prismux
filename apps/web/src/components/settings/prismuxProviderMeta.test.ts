@@ -16,9 +16,9 @@ import {
 describe("validateSafeHttpsUrl", () => {
   it("accepts valid https URLs and preserves canonical form", () => {
     expect(validateSafeHttpsUrl("https://opencode.ai")).toBe("https://opencode.ai/");
-    expect(validateSafeHttpsUrl("  https://docs.anthropic.com/en/docs/claude-code/overview  ")).toBe(
-      "https://docs.anthropic.com/en/docs/claude-code/overview",
-    );
+    expect(
+      validateSafeHttpsUrl("  https://docs.anthropic.com/en/docs/claude-code/overview  "),
+    ).toBe("https://docs.anthropic.com/en/docs/claude-code/overview");
     expect(validateSafeHttpsUrl("https://github.com/openai/codex?tab=readme#install")).toBe(
       "https://github.com/openai/codex?tab=readme#install",
     );

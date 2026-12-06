@@ -136,7 +136,10 @@ import {
   isChiefWorkspacePath,
 } from "../../components/sidebar/sidebarWorkspaceGrouping";
 import { SidebarChiefWorkspaceCapsule } from "../../components/sidebar/SidebarChiefWorkspaceCapsule";
-import { isAntigravityDispatchProvider, PrismuxIpcDispatchBridge } from "../PrismuxIpcDispatchBridge";
+import {
+  isAntigravityDispatchProvider,
+  PrismuxIpcDispatchBridge,
+} from "../PrismuxIpcDispatchBridge";
 import {
   PrismuxRuntimeProvider,
   usePrismuxRuntime,

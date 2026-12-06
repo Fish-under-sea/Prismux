@@ -1,5 +1,8 @@
 import type { FileDiffMetadata, SelectedLineRange, SelectionSide } from "@pierre/diffs";
-import { PullRequestContextMetadata, type PullRequestReviewPosition } from "@prismux/core-contracts";
+import {
+  PullRequestContextMetadata,
+  type PullRequestReviewPosition,
+} from "@prismux/core-contracts";
 import * as Schema from "effect/Schema";
 
 import { isLineInFileDiff } from "./components/pullRequest/pullRequestDiff.logic";

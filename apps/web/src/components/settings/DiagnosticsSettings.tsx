@@ -11,11 +11,7 @@ import { useState } from "react";
 import { useOpenInPreferredEditor } from "../../editorPreferences";
 import { m as resolveMessage } from "~/i18n/messages";
 import { useEnvironmentQuery } from "../../state/query";
-import {
-  environmentSession,
-  readEnvironmentScope,
-  useEnvironmentScope,
-} from "../../state/session";
+import { environmentSession, readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { ResourceTelemetryDiagnostics } from "./ResourceTelemetryDiagnostics";
 import { SettingsPageContainer } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -97,9 +93,7 @@ function DiagnosticsSettingsBody({ embedded }: { readonly embedded: boolean }) {
     return embedded ? (
       <div className="space-y-8">{content}</div>
     ) : (
-      <SettingsPageContainer className="gap-8">
-        {content}
-      </SettingsPageContainer>
+      <SettingsPageContainer className="gap-8">{content}</SettingsPageContainer>
     );
   }
 
@@ -118,8 +112,6 @@ function DiagnosticsSettingsBody({ embedded }: { readonly embedded: boolean }) {
   return embedded ? (
     <div className="space-y-8">{fullContent}</div>
   ) : (
-    <SettingsPageContainer className="gap-8">
-      {fullContent}
-    </SettingsPageContainer>
+    <SettingsPageContainer className="gap-8">{fullContent}</SettingsPageContainer>
   );
 }

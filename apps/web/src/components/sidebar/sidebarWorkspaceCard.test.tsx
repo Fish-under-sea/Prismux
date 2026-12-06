@@ -234,9 +234,9 @@ describe("Orca Compact Sidebar workspace & host grouping", () => {
   it("normalizes model short names cleanly and never leaks raw lowercase slugs", () => {
     expect(resolveSidebarModelShortName({ modelSlug: "gpt-6.2-astra" })).toBe("6.2 Astra");
     expect(resolveSidebarModelShortName({ modelSlug: "gpt-6-astra" })).toBe("6 Astra");
-    expect(
-      resolveSidebarModelShortName({ modelSlug: "dragonapi/gpt-promax/gpt-6.2-astra" }),
-    ).toBe("6.2 Astra");
+    expect(resolveSidebarModelShortName({ modelSlug: "dragonapi/gpt-promax/gpt-6.2-astra" })).toBe(
+      "6.2 Astra",
+    );
     expect(resolveSidebarModelShortName({ modelSlug: "claude-fable-5-2" })).toBe("Fable 5.2");
     expect(resolveSidebarModelShortName({ modelSlug: "fable-5.2" })).toBe("Fable 5.2");
     expect(resolveSidebarModelShortName({ modelSlug: "claude-opus-5-5" })).toBe("Opus 5.5");

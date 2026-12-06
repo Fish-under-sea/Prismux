@@ -219,9 +219,9 @@ describe("assignTimelineSemanticGaps (two-tier semantic rhythm)", () => {
     expect(assistantIdx).toBeGreaterThan(0);
     // No work or work-toggle row may dangle below the terminal assistant reply
     const rowsAfterAssistant = rows.slice(assistantIdx + 1);
-    expect(
-      rowsAfterAssistant.some((r) => r.kind === "work" || r.kind === "work-toggle"),
-    ).toBe(false);
+    expect(rowsAfterAssistant.some((r) => r.kind === "work" || r.kind === "work-toggle")).toBe(
+      false,
+    );
 
     // Direct helper check
     const rawOrder: MessagesTimelineRow[] = [

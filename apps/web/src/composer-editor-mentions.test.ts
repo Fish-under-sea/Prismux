@@ -1,4 +1,9 @@
-import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@prismux/core-contracts";
+import {
+  EnvironmentId,
+  MessageId,
+  ThreadId,
+  type AssistantCitation,
+} from "@prismux/core-contracts";
 import { serializeAssistantCitation } from "@prismux/core-shared/assistantCitations";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -154,7 +159,8 @@ describe("splitPromptIntoComposerSegments", () => {
   });
 
   it("keeps malformed citation links as editable text", () => {
-    const prompt = "[Assistant quote](prismux-citation://v1/env/thread/message?text=missing+metadata)";
+    const prompt =
+      "[Assistant quote](prismux-citation://v1/env/thread/message?text=missing+metadata)";
 
     expect(splitPromptIntoComposerSegments(prompt)).toEqual([{ type: "text", text: prompt }]);
   });

@@ -216,10 +216,7 @@ describe("ChiefSessionManager, Explicit Memory Intent, Dream Engine & Background
     assert.ok(!denoised.cleanedContent.includes("不要乱用默认旧终端"));
     assert.ok(denoised.cleanedContent.includes("PowerShell 7"));
 
-    const pureNoise = denoiseMemoryText(
-      "旧日志",
-      "该工具已废弃并已彻底移除。\n严禁使用旧路径。",
-    );
+    const pureNoise = denoiseMemoryText("旧日志", "该工具已废弃并已彻底移除。\n严禁使用旧路径。");
     assert.equal(pureNoise.shouldRemove, true);
 
     // End-to-end DreamEngine test with real SqliteMemoryStore & mutually exclusive schedules
@@ -258,7 +255,8 @@ describe("ChiefSessionManager, Explicit Memory Intent, Dream Engine & Background
         namespace: "private/chief",
         kind: "fact",
         title: "复盘记录：构建环境",
-        content: "现象：旧路径 C:\\old 已删除。\n不要随便改系统配置。\n结局：发布包构建统一使用 Rust 1.99.1 与 Node 24。",
+        content:
+          "现象：旧路径 C:\\old 已删除。\n不要随便改系统配置。\n结局：发布包构建统一使用 Rust 1.99.1 与 Node 24。",
         importance: 0.7,
         machineId: "test-host",
       });
@@ -424,7 +422,10 @@ describe("ChiefSessionManager, Explicit Memory Intent, Dream Engine & Background
         headers: { authorization: `Bearer ${ownerToken}` },
       });
       assert.equal(dreamRunRes.status, 200);
-      const dreamRunBody = (await dreamRunRes.json()) as { ok: boolean; report?: { trigger?: string } };
+      const dreamRunBody = (await dreamRunRes.json()) as {
+        ok: boolean;
+        report?: { trigger?: string };
+      };
       assert.equal(dreamRunBody.ok, true);
       assert.equal(dreamRunBody.report?.trigger, "manual");
 

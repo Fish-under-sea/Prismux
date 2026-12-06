@@ -614,7 +614,10 @@ describe("t3 pair", () => {
             if (String(input) === "http://127.0.0.2:3773/.well-known/prismux/environment") {
               return Response.json(testDescriptor);
             }
-            assert.equal(String(input), "https://pair-test.tail.ts.net/.well-known/prismux/environment");
+            assert.equal(
+              String(input),
+              "https://pair-test.tail.ts.net/.well-known/prismux/environment",
+            );
             return new Response(null, { status: 503 });
           }),
           Effect.flip,
@@ -680,7 +683,10 @@ describe("t3 pair", () => {
             if (String(input) === "http://127.0.0.1:3773/.well-known/prismux/environment") {
               return Response.json(testDescriptor);
             }
-            assert.equal(String(input), "https://pair-test.tail.ts.net/.well-known/prismux/environment");
+            assert.equal(
+              String(input),
+              "https://pair-test.tail.ts.net/.well-known/prismux/environment",
+            );
             return new Response(null, { status: 503 });
           }),
           Effect.flip,
@@ -741,7 +747,9 @@ describe("auth session revoke", () => {
   ] as const)("$label", ({ recorded, lockHeld, server, outcome }) =>
     provideCliTestLayers(
       Effect.gen(function* () {
-        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "prismux-cli-revoke-test-"));
+        const baseDir = NodeFS.mkdtempSync(
+          NodePath.join(NodeOS.tmpdir(), "prismux-cli-revoke-test-"),
+        );
         const statePath = NodePath.join(baseDir, "userdata", "server-runtime.json");
         const issued = JSON.parse(
           yield* captureStdout(
@@ -910,7 +918,9 @@ describe("auth pairing create --base-url", () => {
     "rejects %s before issuing a token",
     (baseUrl) =>
       Effect.gen(function* () {
-        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "prismux-cli-base-url-test-"));
+        const baseDir = NodeFS.mkdtempSync(
+          NodePath.join(NodeOS.tmpdir(), "prismux-cli-base-url-test-"),
+        );
         const error = yield* runCli([
           "auth",
           "pairing",
@@ -942,7 +952,9 @@ describe("auth pairing create --base-url", () => {
     "prints a pair URL for %s",
     (baseUrl) =>
       Effect.gen(function* () {
-        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "prismux-cli-base-url-test-"));
+        const baseDir = NodeFS.mkdtempSync(
+          NodePath.join(NodeOS.tmpdir(), "prismux-cli-base-url-test-"),
+        );
         const output = yield* captureStdout(
           runCli([
             "auth",

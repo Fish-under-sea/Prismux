@@ -187,7 +187,10 @@ export function useSideQuestionController(input: UseSideQuestionControllerInput)
   const dispatchQuestion = useCallback(
     async (record: SideQuestionRecord): Promise<SideQuestionRecord> => {
       const prompt = buildSideQuestionPrompt(record.question, record.contextSummary);
-      const titleSeed = deriveBtwThreadTitle(record.question, deriveSideQuestionTitle(record.question));
+      const titleSeed = deriveBtwThreadTitle(
+        record.question,
+        deriveSideQuestionTitle(record.question),
+      );
       const btwRuntimeMode = resolveBtwRuntimeMode();
       const guardedContext = attachBtwReadOnlyGuardrailContext(undefined, {
         contextSummary: record.contextSummary,
@@ -487,7 +490,8 @@ export function SideQuestionComposer(props: {
         <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-muted-foreground">
           <SparklesIcon className="size-3 shrink-0 text-primary" aria-hidden />
           <span>
-            只读支线 · 附带上下文{props.contextMessageCount > 0 ? ` (${props.contextMessageCount} 条)` : ""}
+            只读支线 · 附带上下文
+            {props.contextMessageCount > 0 ? ` (${props.contextMessageCount} 条)` : ""}
           </span>
         </span>
         <button
@@ -589,7 +593,10 @@ function LiveSideThreadReply(props: {
   if (!effectiveText) {
     return (
       <div className="flex items-center gap-2 rounded-lg border border-border/60 bg-foreground/[0.03] px-3 py-2.5 text-xs text-muted-foreground">
-        <Loader2Icon className="size-3.5 animate-spin text-primary motion-reduce:animate-none" aria-hidden />
+        <Loader2Icon
+          className="size-3.5 animate-spin text-primary motion-reduce:animate-none"
+          aria-hidden
+        />
         <span>支线模型正在结合主会话上下文生成只读回复…</span>
       </div>
     );

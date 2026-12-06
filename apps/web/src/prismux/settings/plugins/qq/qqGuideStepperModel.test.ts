@@ -13,7 +13,9 @@ import {
 describe("qqGuideStepperModel", () => {
   it("guides first-time users progressively from Step 1 (License) -> Step 2 (Mode) -> Step 3 (Deps) -> Step 4 (Collapsed)", () => {
     // First-time user who has not accepted license or configured mode
-    expect(computeInitialModeConfirmed({ licenseAccepted: false, isInstanceRunning: false })).toBe(false);
+    expect(computeInitialModeConfirmed({ licenseAccepted: false, isInstanceRunning: false })).toBe(
+      false,
+    );
     // User who just accepted license on default mode still proceeds to Step 2 (Mode selection)
     expect(
       computeInitialModeConfirmed({
@@ -32,7 +34,9 @@ describe("qqGuideStepperModel", () => {
         wslDistro: "Ubuntu-24.04",
       }),
     ).toBe(true);
-    expect(computeInitialModeConfirmed({ licenseAccepted: true, isInstanceRunning: true })).toBe(true);
+    expect(computeInitialModeConfirmed({ licenseAccepted: true, isInstanceRunning: true })).toBe(
+      true,
+    );
 
     // Step 1 active before license acceptance (persisted until explicitly revoked)
     const step1 = computeActiveGuideStep({
@@ -81,23 +85,23 @@ describe("qqGuideStepperModel", () => {
   });
 
   it("allows toggling any Step 1-3 card open/closed on demand and collapses all when clicking Step 4", () => {
-    expect(
-      computeNextManualOverrideOnCardClick({ clickedStep: 1, currentlyOpenStep: null }),
-    ).toBe(1);
+    expect(computeNextManualOverrideOnCardClick({ clickedStep: 1, currentlyOpenStep: null })).toBe(
+      1,
+    );
     expect(resolveStepDrawerTarget({ currentGuideStep: 4, manualOverride: 1 })).toBe(1);
 
+    expect(computeNextManualOverrideOnCardClick({ clickedStep: 1, currentlyOpenStep: 1 })).toBe(
+      "collapsed",
+    );
     expect(
-      computeNextManualOverrideOnCardClick({ clickedStep: 1, currentlyOpenStep: 1 }),
-    ).toBe("collapsed");
-    expect(resolveStepDrawerTarget({ currentGuideStep: 2, manualOverride: "collapsed" })).toBeNull();
+      resolveStepDrawerTarget({ currentGuideStep: 2, manualOverride: "collapsed" }),
+    ).toBeNull();
 
-    expect(
-      computeNextManualOverrideOnCardClick({ clickedStep: 3, currentlyOpenStep: 1 }),
-    ).toBe(3);
+    expect(computeNextManualOverrideOnCardClick({ clickedStep: 3, currentlyOpenStep: 1 })).toBe(3);
 
-    expect(
-      computeNextManualOverrideOnCardClick({ clickedStep: 4, currentlyOpenStep: 2 }),
-    ).toBe("collapsed");
+    expect(computeNextManualOverrideOnCardClick({ clickedStep: 4, currentlyOpenStep: 2 })).toBe(
+      "collapsed",
+    );
 
     expect(getDefaultCardOriginPercent(1)).toBe("12.5%");
     expect(getDefaultCardOriginPercent(2)).toBe("37.5%");

@@ -10,7 +10,9 @@ export const layer = McpToolAccess.toLayer(ToolSearchToolkit, {
   tool_search: McpToolAccess.readsAsCaller(({ query }) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext.pipe(
-        Effect.flatMap((current) => McpInvocationContext.requireThreadScope(current, "tool_search")),
+        Effect.flatMap((current) =>
+          McpInvocationContext.requireThreadScope(current, "tool_search"),
+        ),
       );
       const exposure = yield* McpToolExposure.McpToolExposure;
       const mode = scope.toolExposureMode === "gateway" ? "gateway" : "deferred";

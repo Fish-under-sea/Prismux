@@ -1,10 +1,7 @@
 import { BUILT_IN_BROWSER_PROFILES } from "@prismux/core-contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  formatBrowserProfileLabel,
-  resolveBrowserProfileBadgeLabel,
-} from "./browserProfileLabel";
+import { formatBrowserProfileLabel, resolveBrowserProfileBadgeLabel } from "./browserProfileLabel";
 
 describe("browserProfileLabel", () => {
   it("localizes built-in default and incognito profiles for Chinese and English locales", () => {

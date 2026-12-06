@@ -64,9 +64,7 @@ export function classifyContextGauge(
       ? usedTokens
       : null;
   const validMax =
-    typeof maxTokens === "number" && Number.isFinite(maxTokens) && maxTokens > 0
-      ? maxTokens
-      : null;
+    typeof maxTokens === "number" && Number.isFinite(maxTokens) && maxTokens > 0 ? maxTokens : null;
   const validThreshold =
     typeof autoCompactThreshold === "number" &&
     Number.isFinite(autoCompactThreshold) &&
@@ -77,9 +75,7 @@ export function classifyContextGauge(
   if (validUsed === null || validMax === null) {
     // OMP `formatContextUsage`: unknown window with known tokens renders `<tokens>/?` rather than `0%`.
     const unknownLabel =
-      validUsed !== null && validUsed > 0
-        ? `Ctx ${formatCompactTokenCount(validUsed)}/?`
-        : "Ctx —";
+      validUsed !== null && validUsed > 0 ? `Ctx ${formatCompactTokenCount(validUsed)}/?` : "Ctx —";
     return {
       level: "unknown",
       rawPercent: null,
@@ -133,10 +129,10 @@ export function classifyContextGauge(
 }
 
 export function deriveContextGaugeFromSnapshot(
-  snapshot: Pick<
-    ContextWindowSnapshot,
-    "usedTokens" | "maxTokens" | "autoCompactThreshold"
-  > | null | undefined,
+  snapshot:
+    | Pick<ContextWindowSnapshot, "usedTokens" | "maxTokens" | "autoCompactThreshold">
+    | null
+    | undefined,
 ): ContextGaugeSummary {
   if (!snapshot) {
     return classifyContextGauge(null, null, null);
@@ -160,7 +156,11 @@ export function derivePromptCacheSummary(
   snapshot:
     | (Pick<
         ContextWindowSnapshot,
-        "usedTokens" | "inputTokens" | "cachedInputTokens" | "lastInputTokens" | "lastCachedInputTokens"
+        | "usedTokens"
+        | "inputTokens"
+        | "cachedInputTokens"
+        | "lastInputTokens"
+        | "lastCachedInputTokens"
       > &
         Partial<Pick<ContextWindowSnapshot, "cacheCreationTokens" | "lastCacheCreationTokens">>)
     | null

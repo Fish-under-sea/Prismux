@@ -14,8 +14,7 @@ export interface SidebarStorageLike {
 export const PRISMUX_MOBILE_SIDEBAR_ONBOARDING_KEY =
   "prismux.mobile.sidebar-onboarding-dismissed" as const;
 
-export const PRISMUX_SIDEBAR_PROJECTS_OPEN_KEY =
-  "prismux.sidebar.projects-section-open" as const;
+export const PRISMUX_SIDEBAR_PROJECTS_OPEN_KEY = "prismux.sidebar.projects-section-open" as const;
 
 /**
  * Canonical Prismux top sidebar quick-nav entries.

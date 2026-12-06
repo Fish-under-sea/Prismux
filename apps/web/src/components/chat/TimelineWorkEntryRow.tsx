@@ -958,7 +958,9 @@ const CommandExecutionDetailCard = memo(function CommandExecutionDetailCard({
       totalLines: lines.length,
       isLong,
       visibleText:
-        isLong && !showAllOutput ? lines.slice(0, COMMAND_OUTPUT_PREVIEW_LINES).join("\n") : outputText,
+        isLong && !showAllOutput
+          ? lines.slice(0, COMMAND_OUTPUT_PREVIEW_LINES).join("\n")
+          : outputText,
     };
   }, [outputText, showAllOutput]);
   const workspaceBasename = resolveWorkspaceBasename(cwd, workspaceRoot);

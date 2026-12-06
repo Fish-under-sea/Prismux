@@ -167,7 +167,10 @@ describe("PrismuxHostMetricsReporter", () => {
     });
     assert.equal(active.mode, "active");
     if (active.mode === "active") {
-      assert.equal(Duration.toMillis(active.interval), Duration.toMillis(HOST_METRICS_ACTIVE_POLL_INTERVAL));
+      assert.equal(
+        Duration.toMillis(active.interval),
+        Duration.toMillis(HOST_METRICS_ACTIVE_POLL_INTERVAL),
+      );
       assert.equal(Duration.toMillis(active.interval), 2_000);
     }
 

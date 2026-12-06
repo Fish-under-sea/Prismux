@@ -119,7 +119,7 @@ export function createElectronKeepAwakeController(options?: {
   const appTarget: KeepAwakeQuitHookTarget | null =
     options?.app !== undefined
       ? options.app
-      : (Electron.app as unknown as KeepAwakeQuitHookTarget | undefined) ?? null;
+      : ((Electron.app as unknown as KeepAwakeQuitHookTarget | undefined) ?? null);
 
   if (appTarget && typeof appTarget.once === "function") {
     const releaseOnQuit = () => {

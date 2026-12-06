@@ -135,6 +135,8 @@ describe("composerMascotFsm", () => {
     const earlyReturnIdx = src.replace(/\r\n/g, "\n").indexOf(earlyReturnMarker);
     expect(earlyReturnIdx).toBeGreaterThan(0);
     const afterEarlyReturn = src.replace(/\r\n/g, "\n").slice(earlyReturnIdx);
-    expect(afterEarlyReturn).not.toMatch(/\buse(?:Effect|State|Ref|Memo|Callback|SyncExternalStore|LayoutEffect)\s*\(/);
+    expect(afterEarlyReturn).not.toMatch(
+      /\buse(?:Effect|State|Ref|Memo|Callback|SyncExternalStore|LayoutEffect)\s*\(/,
+    );
   });
 });

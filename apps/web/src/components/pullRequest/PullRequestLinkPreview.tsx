@@ -1,7 +1,10 @@
 import type { PreviewCard as PreviewCardPrimitive } from "@base-ui/react/preview-card";
 import { isAtomCommandInterrupted } from "@prismux/client-runtime/state/runtime";
 import { useMessages } from "gt-react";
-import { parsePullRequestAnchor, pullRequestLinkCommit } from "@prismux/core-shared/pullRequestAnchor";
+import {
+  parsePullRequestAnchor,
+  pullRequestLinkCommit,
+} from "@prismux/core-shared/pullRequestAnchor";
 import type { EnvironmentId, PullRequestRef } from "@prismux/core-contracts";
 import {
   cloneElement,

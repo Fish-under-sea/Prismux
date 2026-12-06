@@ -188,7 +188,8 @@ export function resolveAntigravityComplianceBlock(input: {
   }
   return {
     badgeText: AGY_WAIVER_REQUIRED_BADGE_TEXT,
-    tooltip: "需签署免责：辅助纯文本生成与 AGY 内置第三方模型默认锁定，点击前往签署个人订阅风险免责协议",
+    tooltip:
+      "需签署免责：辅助纯文本生成与 AGY 内置第三方模型默认锁定，点击前往签署个人订阅风险免责协议",
     onOpenWaiver: input.onOpenWaiver,
   };
 }
@@ -909,9 +910,10 @@ export function SubscriptionRiskWaiverSection({
               通过本机未修改的官方 <code className="font-mono">agy acp</code> /{" "}
               <code className="font-mono">agy -p</code> 使用 Google 第一方{" "}
               <strong className="font-medium text-foreground">Gemini 模型</strong>
-              时，桌面主秘书工作区、原生子代理/蜂群协作、本人唯一 QQ 私聊、精确个人邮箱白名单、四层熔断夜间工场与本机定时任务（间隔
-              ≥ 15 分钟）均默认免签直连执行（已彻底移除旧式模拟输入/草稿劫持）。QQ 群聊与外部
-              Webhook 永久硬锁禁止个人版 AGY。
+              时，桌面主秘书工作区、原生子代理/蜂群协作、本人唯一 QQ
+              私聊、精确个人邮箱白名单、四层熔断夜间工场与本机定时任务（间隔 ≥ 15
+              分钟）均默认免签直连执行（已彻底移除旧式模拟输入/草稿劫持）。QQ 群聊与外部 Webhook
+              永久硬锁禁止个人版 AGY。
             </p>
           </div>
         </div>
@@ -962,8 +964,8 @@ export function SubscriptionRiskWaiverSection({
             <p className="text-2xs leading-relaxed text-muted-foreground">
               依据 2026-12-01 条款，Antigravity 内附带的第三方模型（如 Claude）仅限合作编辑器调用，
               纯文本 JSON 生成也偏向无代理循环调用。开启后将在全部界面解锁 AGY
-              内置第三方模型及辅助纯文本生成（Commit/PR、思考翻译、语音整理）；QQ 群聊与外部
-              Webhook 仍永久硬锁禁止。
+              内置第三方模型及辅助纯文本生成（Commit/PR、思考翻译、语音整理）；QQ 群聊与外部 Webhook
+              仍永久硬锁禁止。
             </p>
           </div>
           <div className="shrink-0 pt-0.5">
@@ -1086,8 +1088,9 @@ export function SubscriptionRiskWaiverSection({
                     <strong className="font-medium text-foreground">
                       Google Antigravity (AGY) 高风险扩展
                     </strong>
-                    ：第一方 Gemini 单人官方 <code className="font-mono">agy</code>{" "}
-                    调用已按 2026-12-01 条款免签放行；但内置第三方模型（如 Claude）仅限合作编辑器，辅助纯文本生成亦存在条款争议，强行开启可能导致
+                    ：第一方 Gemini 单人官方 <code className="font-mono">agy</code> 调用已按
+                    2026-12-01 条款免签放行；但内置第三方模型（如
+                    Claude）仅限合作编辑器，辅助纯文本生成亦存在条款争议，强行开启可能导致
                     Antigravity 访问暂停或 403 拦截；QQ 群聊与外部 Webhook 永久硬锁禁止。
                   </li>
                   <li>

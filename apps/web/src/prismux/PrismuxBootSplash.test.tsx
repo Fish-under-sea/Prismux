@@ -313,8 +313,7 @@ function createMockDomEnvironment(options?: {
     localStorage: localStorageMock,
     matchMedia: (query?: string) => ({
       matches:
-        Boolean(options?.reducedMotion) &&
-        (!query || query.includes("prefers-reduced-motion")),
+        Boolean(options?.reducedMotion) && (!query || query.includes("prefers-reduced-motion")),
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
     }),
@@ -1100,7 +1099,8 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     // 3. Stalled decode() MUST hit the 350ms fallback cap and still start playback
     const stallEnv = createMockDomEnvironment({ webgl2Supported: false });
     for (const img of stallEnv.imgEls) {
-      (img as unknown as { decode?: () => Promise<void> }).decode = () => new Promise<void>(() => {});
+      (img as unknown as { decode?: () => Promise<void> }).decode = () =>
+        new Promise<void>(() => {});
     }
     const stallRoot = new stallEnv.MockElement();
     stallRoot.id = PRISMUX_BOOT_SPLASH_ID;

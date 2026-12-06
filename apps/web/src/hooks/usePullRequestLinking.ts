@@ -1,4 +1,8 @@
-import type { EnvironmentId, ScopedThreadRef, ThreadPullRequestLink } from "@prismux/core-contracts";
+import type {
+  EnvironmentId,
+  ScopedThreadRef,
+  ThreadPullRequestLink,
+} from "@prismux/core-contracts";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,

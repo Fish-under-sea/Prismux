@@ -69,11 +69,7 @@ import { Switch } from "../ui/switch";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup, WizardSteps } from "../ui/wizard";
 import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
 import { useSearchableSetting } from "./settingsSearch";
-import {
-  SETTINGS_PICKER_TRIGGER_CLASSNAME,
-  SettingsRow,
-  SettingsSection,
-} from "./settingsLayout";
+import { SETTINGS_PICKER_TRIGGER_CLASSNAME, SettingsRow, SettingsSection } from "./settingsLayout";
 
 const decodeTextGenerator = Schema.decodeUnknownOption(TextGeneratorConfig);
 const LIGHTWEIGHT_TEXT_GENERATOR_MODEL_PATTERN =

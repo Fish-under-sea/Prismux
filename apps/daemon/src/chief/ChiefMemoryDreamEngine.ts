@@ -121,7 +121,9 @@ function truncateTitle(text: string, maxLen = 48): string {
  * Filters out questions ("你还记得吗") and negations ("不要记住"), strips wrapper cues,
  * and cleans 3-class noise before persisting directly to SQLite long-term memory.
  */
-export function detectExplicitMemoryIntent(userMessage: string): DetectedExplicitMemoryIntent | null {
+export function detectExplicitMemoryIntent(
+  userMessage: string,
+): DetectedExplicitMemoryIntent | null {
   const raw = userMessage.trim();
   if (raw.length < 4 || raw.length > 4_000) {
     return null;
@@ -130,7 +132,10 @@ export function detectExplicitMemoryIntent(userMessage: string): DetectedExplici
     return null;
   }
   // Ignore pure recall questions ending in ? without an explicit imperative remember cue
-  if (/[？?]$/.test(raw) && !/(?:请记住|帮我记住|记住[：:，,]|记下来|写入记忆|remember\s+that)/i.test(raw)) {
+  if (
+    /[？?]$/.test(raw) &&
+    !/(?:请记住|帮我记住|记住[：:，,]|记下来|写入记忆|remember\s+that)/i.test(raw)
+  ) {
     return null;
   }
   if (!EXPLICIT_REMEMBER_TRIGGER_RE.test(raw)) {
@@ -149,10 +154,7 @@ export function detectExplicitMemoryIntent(userMessage: string): DetectedExplici
   }
 
   const kind: MemoryKind = PREFERENCE_HINT_RE.test(raw) ? "preference" : "fact";
-  const firstClause =
-    finalContent
-      .split(/[。！？\n!?;；]/)[0]
-      ?.trim() || finalContent;
+  const firstClause = finalContent.split(/[。！？\n!?;；]/)[0]?.trim() || finalContent;
 
   return {
     shouldRemember: true,
@@ -199,11 +201,9 @@ const MECHANICAL_SCAFFOLD_LINE_HEADING_RE =
 const MECHANICAL_SCAFFOLD_INLINE_PREFIX_RE =
   /^\s*(?:[-*•]\s*)?(?:【\s*)?(?:现象|病根|结局|问题现象|根因分析|解决方案|最终结局|最终结果|处置结果|背景|原因|过程|结论|总结|会话摘要|关键对话摘录|摘要)(?:\s*】)?\s*[:：]\s*/;
 
-const MECHANICAL_ARCHIVE_HEADER_RE =
-  /^\s*\[会话自动归档沉淀[^\]]*\]\s*$/;
+const MECHANICAL_ARCHIVE_HEADER_RE = /^\s*\[会话自动归档沉淀[^\]]*\]\s*$/;
 
-const MECHANICAL_TITLE_PREFIX_RE =
-  /^(?:会话归档|自动沉淀|复盘记录|问题复盘)\s*[：:]\s*/;
+const MECHANICAL_TITLE_PREFIX_RE = /^(?:会话归档|自动沉淀|复盘记录|问题复盘)\s*[：:]\s*/;
 
 export interface DenoiseMemoryResult {
   readonly cleanedTitle: string;

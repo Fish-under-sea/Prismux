@@ -621,7 +621,9 @@ export function DeviceSourcesSettings(props: {
             <span className="text-xs text-muted-foreground">{experimentalEmptyNote}</span>
             <Menu>
               <MenuTrigger
-                render={<Button size="sm" variant="outline" disabled={disabled || editing !== null} />}
+                render={
+                  <Button size="sm" variant="outline" disabled={disabled || editing !== null} />
+                }
               >
                 <PlusIcon className="size-3.5" /> <T>Add source</T>
                 <ChevronDownIcon className="size-3.5" />

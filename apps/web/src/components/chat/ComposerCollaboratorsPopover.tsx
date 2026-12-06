@@ -607,7 +607,10 @@ export function ComposerCollaboratorsPopoverView({
                           const rowChoices =
                             effectiveRawModel &&
                             !baseModelChoices.some((item) => item.slug === effectiveRawModel)
-                              ? [{ slug: effectiveRawModel, label: effectiveRawModel }, ...baseModelChoices]
+                              ? [
+                                  { slug: effectiveRawModel, label: effectiveRawModel },
+                                  ...baseModelChoices,
+                                ]
                               : baseModelChoices;
                           const effectiveModel = effectiveRawModel || rowChoices[0]?.slug || "";
                           const decTestId =

@@ -61,22 +61,10 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   canReorder?: boolean;
   isDragging?: boolean;
   dropIndicator?: SidebarDropPlacement | null;
-  onDragStartProject?: (
-    group: SidebarProjectSnapshot,
-    event: ReactDragEvent<HTMLElement>,
-  ) => void;
-  onDragOverProject?: (
-    group: SidebarProjectSnapshot,
-    event: ReactDragEvent<HTMLElement>,
-  ) => void;
-  onDragLeaveProject?: (
-    group: SidebarProjectSnapshot,
-    event: ReactDragEvent<HTMLElement>,
-  ) => void;
-  onDropProject?: (
-    group: SidebarProjectSnapshot,
-    event: ReactDragEvent<HTMLElement>,
-  ) => void;
+  onDragStartProject?: (group: SidebarProjectSnapshot, event: ReactDragEvent<HTMLElement>) => void;
+  onDragOverProject?: (group: SidebarProjectSnapshot, event: ReactDragEvent<HTMLElement>) => void;
+  onDragLeaveProject?: (group: SidebarProjectSnapshot, event: ReactDragEvent<HTMLElement>) => void;
+  onDropProject?: (group: SidebarProjectSnapshot, event: ReactDragEvent<HTMLElement>) => void;
   onDragEndProject?: () => void;
 }) {
   const gt = useGT();
@@ -96,9 +84,11 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
     event.stopPropagation();
     if (folderPorts.length === 1 && folderPrimaryUrl && !event.shiftKey) {
       try {
-        void ensureLocalApi().shell.openExternal(folderPrimaryUrl).catch(() => {
-          window.open(folderPrimaryUrl, "_blank", "noopener,noreferrer");
-        });
+        void ensureLocalApi()
+          .shell.openExternal(folderPrimaryUrl)
+          .catch(() => {
+            window.open(folderPrimaryUrl, "_blank", "noopener,noreferrer");
+          });
       } catch {
         window.open(folderPrimaryUrl, "_blank", "noopener,noreferrer");
       }
@@ -125,9 +115,11 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   const dragHandlers = canReorder
     ? {
         draggable: true,
-        onDragStart: (event: ReactDragEvent<HTMLElement>) => props.onDragStartProject?.(group, event),
+        onDragStart: (event: ReactDragEvent<HTMLElement>) =>
+          props.onDragStartProject?.(group, event),
         onDragOver: (event: ReactDragEvent<HTMLElement>) => props.onDragOverProject?.(group, event),
-        onDragLeave: (event: ReactDragEvent<HTMLElement>) => props.onDragLeaveProject?.(group, event),
+        onDragLeave: (event: ReactDragEvent<HTMLElement>) =>
+          props.onDragLeaveProject?.(group, event),
         onDrop: (event: ReactDragEvent<HTMLElement>) => props.onDropProject?.(group, event),
         onDragEnd: () => props.onDragEndProject?.(),
       }

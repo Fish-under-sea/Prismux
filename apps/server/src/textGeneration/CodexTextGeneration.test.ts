@@ -531,43 +531,41 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
     ),
   );
 
-  it.effect(
-    "keeps codex exec on native Codex CLI originator unless caller sets an override",
-    () =>
-      Effect.gen(function* () {
-        yield* withFakeCodexEnv(
-          {
-            output: JSON.stringify({ title: "Live title" }),
-            environment: { CODEX_INTERNAL_ORIGINATOR_OVERRIDE: undefined },
-            forbidOriginator: true,
-          },
-          (textGeneration) =>
-            Effect.gen(function* () {
-              const result = yield* textGeneration.generateThreadTitle({
-                cwd: process.cwd(),
-                message: "Name this thread",
-                modelSelection: DEFAULT_TEST_MODEL_SELECTION,
-              });
-              expect(result.title).toBe("Live title");
-            }),
-        );
-        yield* withFakeCodexEnv(
-          {
-            output: JSON.stringify({ title: "Custom title" }),
-            environment: { CODEX_INTERNAL_ORIGINATOR_OVERRIDE: "custom_originator" },
-            requireOriginator: "custom_originator",
-          },
-          (textGeneration) =>
-            Effect.gen(function* () {
-              const result = yield* textGeneration.generateThreadTitle({
-                cwd: process.cwd(),
-                message: "Name this thread",
-                modelSelection: DEFAULT_TEST_MODEL_SELECTION,
-              });
-              expect(result.title).toBe("Custom title");
-            }),
-        );
-      }),
+  it.effect("keeps codex exec on native Codex CLI originator unless caller sets an override", () =>
+    Effect.gen(function* () {
+      yield* withFakeCodexEnv(
+        {
+          output: JSON.stringify({ title: "Live title" }),
+          environment: { CODEX_INTERNAL_ORIGINATOR_OVERRIDE: undefined },
+          forbidOriginator: true,
+        },
+        (textGeneration) =>
+          Effect.gen(function* () {
+            const result = yield* textGeneration.generateThreadTitle({
+              cwd: process.cwd(),
+              message: "Name this thread",
+              modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+            });
+            expect(result.title).toBe("Live title");
+          }),
+      );
+      yield* withFakeCodexEnv(
+        {
+          output: JSON.stringify({ title: "Custom title" }),
+          environment: { CODEX_INTERNAL_ORIGINATOR_OVERRIDE: "custom_originator" },
+          requireOriginator: "custom_originator",
+        },
+        (textGeneration) =>
+          Effect.gen(function* () {
+            const result = yield* textGeneration.generateThreadTitle({
+              cwd: process.cwd(),
+              message: "Name this thread",
+              modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+            });
+            expect(result.title).toBe("Custom title");
+          }),
+      );
+    }),
   );
 
   it.effect("passes exec-safe launch args into codex exec", () =>

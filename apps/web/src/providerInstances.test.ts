@@ -763,7 +763,10 @@ describe("global provider SSOT ordering & custom naming helpers", () => {
     const entries = providerInstanceEntriesFor(
       [
         provider({ provider: ProviderDriverKind.make("codex"), instanceId: codexId }),
-        provider({ provider: ProviderDriverKind.make("claudeAgent"), instanceId: claudeDisabledId }),
+        provider({
+          provider: ProviderDriverKind.make("claudeAgent"),
+          instanceId: claudeDisabledId,
+        }),
         provider({ provider: ProviderDriverKind.make("claudeAgent"), instanceId: claudeId }),
         provider({ provider: ProviderDriverKind.make("acpRegistry"), instanceId: dshId }),
       ],
@@ -838,12 +841,11 @@ describe("global provider SSOT ordering & custom naming helpers", () => {
       { id: "claude-code", label: "Claude" },
       { id: "dsh", label: "DSH" },
     ];
-    const ordered = orderItemsByConfiguredProviderOrder(
-      items,
-      (item) => item.id,
-      entries,
-      [dshId, claudeId, codexId],
-    );
+    const ordered = orderItemsByConfiguredProviderOrder(items, (item) => item.id, entries, [
+      dshId,
+      claudeId,
+      codexId,
+    ]);
     expect(ordered.map((item) => item.id)).toEqual([
       "dsh",
       "claude-code",

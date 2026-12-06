@@ -474,14 +474,15 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 : project?.workspaceRoot;
             let userMessageId: MessageId | undefined;
             let scheduledTaskId: string | undefined;
-            if (caller !== undefined && isAntigravityTargetProvider(targetProvider, instanceConfig)) {
+            if (
+              caller !== undefined &&
+              isAntigravityTargetProvider(targetProvider, instanceConfig)
+            ) {
               const callerRuns = yield* context.threads
                 .getThreadRecords(caller.id, ["runs"])
                 .pipe(Effect.orElseSucceed(() => undefined));
               const activeRun =
-                callerRuns === undefined
-                  ? undefined
-                  : ThreadManagement.latestActiveRun(callerRuns);
+                callerRuns === undefined ? undefined : ThreadManagement.latestActiveRun(callerRuns);
               userMessageId = activeRun?.userMessageId;
               if (
                 userMessageId !== undefined &&
@@ -677,26 +678,21 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                     }),
                 ),
               );
-              const project = yield* projects
-                .getById(created.projectId)
-                .pipe(
-                  Effect.mapError(unavailable),
-                  Effect.flatMap(
-                    Option.match({
-                      onNone: () => Effect.fail(unavailable()),
-                      onSome: Effect.succeed,
-                    }),
-                  ),
-                );
+              const project = yield* projects.getById(created.projectId).pipe(
+                Effect.mapError(unavailable),
+                Effect.flatMap(
+                  Option.match({
+                    onNone: () => Effect.fail(unavailable()),
+                    onSome: Effect.succeed,
+                  }),
+                ),
+              );
               return {
                 ...(yield* withSavedProjectSettingsAfterCreate)(project),
                 ...(created.commitError === undefined ? {} : { commitError: created.commitError }),
               };
             }
-            if (
-              input.defaultModelSelection !== undefined &&
-              input.defaultModelSelection !== null
-            ) {
+            if (input.defaultModelSelection !== undefined && input.defaultModelSelection !== null) {
               return yield* new OrchestratorMcpFailure({
                 code: "invalid_request",
                 message:

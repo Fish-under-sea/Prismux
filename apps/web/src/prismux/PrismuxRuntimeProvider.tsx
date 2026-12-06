@@ -240,8 +240,11 @@ function sanitizeAppearanceForStorage(
   if (!stripInlineBinary) {
     return cfg;
   }
-  const { inlineGifDataUrl: _gif, inlineStaticDataUrl: _png, ...cleanIndicator } =
-    cfg.thinkingIndicator;
+  const {
+    inlineGifDataUrl: _gif,
+    inlineStaticDataUrl: _png,
+    ...cleanIndicator
+  } = cfg.thinkingIndicator;
   return {
     ...cfg,
     thinkingIndicator: cleanIndicator,
@@ -1856,7 +1859,8 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
     let cancelled = false;
 
     const hydrate = async () => {
-      const prismuxBridge = typeof window !== "undefined" ? window.desktopBridge?.prismux : undefined;
+      const prismuxBridge =
+        typeof window !== "undefined" ? window.desktopBridge?.prismux : undefined;
       const hasDesktopBridge = typeof prismuxBridge?.getDaemonInfo === "function";
 
       let info = await prismuxDaemonClient.getConnectionInfo(true);
@@ -1983,8 +1987,7 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
       const snap = wallpaperStore.getSnapshot();
       const activeSelectedId = snap.settings.selectedId;
       const needsImmediateWallpaperInventory =
-        Boolean(activeSelectedId) &&
-        !snap.wallpapers.some((item) => item.id === activeSelectedId);
+        Boolean(activeSelectedId) && !snap.wallpapers.some((item) => item.id === activeSelectedId);
       if (needsImmediateWallpaperInventory) {
         if (!startedParallelInventoryRefresh || !snap.loading) {
           void wallpaperStore.refreshLibrary(wallpaperHost, false);

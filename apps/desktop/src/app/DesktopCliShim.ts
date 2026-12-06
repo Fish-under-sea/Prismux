@@ -36,8 +36,8 @@ export const renderCliShim = (input: {
 }) => {
   const { target } = input;
   if (target.kind === "windows") {
-    const utf8 = [target.executable, target.entry, input.shimPath, input.prismuxHome].some((value) =>
-      [...value].some((character) => character.codePointAt(0)! > 0x7f),
+    const utf8 = [target.executable, target.entry, input.shimPath, input.prismuxHome].some(
+      (value) => [...value].some((character) => character.codePointAt(0)! > 0x7f),
     );
     const restore = utf8 ? ["chcp %prismux_codepage% >nul"] : [];
     return [
@@ -182,7 +182,11 @@ export const install = Effect.gen(function* () {
     destination: string,
     label: string,
   ) {
-    const content = renderCliShim({ target, shimPath: destination, prismuxHome: environment.baseDir });
+    const content = renderCliShim({
+      target,
+      shimPath: destination,
+      prismuxHome: environment.baseDir,
+    });
     const existing = yield* fs.readFileString(destination).pipe(Effect.option);
     if (Option.isSome(existing) && !isManagedCliShimContent(existing.value)) {
       yield* logWarning(`leaving a ${label} launcher the app did not write`, {

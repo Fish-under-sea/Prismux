@@ -1,14 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import {
-  existsSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync
-} from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -21,7 +14,7 @@ import {
   DEFAULT_UPDATE_POLICY,
   type UpdateDownloadProgress,
   type UpdaterSseEventPayload,
-  type UpdaterStatusSnapshot
+  type UpdaterStatusSnapshot,
 } from "@prismux/protocol";
 import { PrismuxDaemon } from "../index.js";
 import {
@@ -32,13 +25,13 @@ import {
   extractGiteeReleaseBodyFromHtml,
   normalizeReleaseNotesBody,
   parseGiteeWebReleasesHtml,
-  resolve7zaBinary
+  resolve7zaBinary,
 } from "../updater/AppUpdater.js";
 
 const execFileAsync = promisify(execFile);
 
 async function startMockServer(
-  handler: http.RequestListener
+  handler: http.RequestListener,
 ): Promise<{ server: http.Server; baseUrl: string }> {
   const server = http.createServer(handler);
   await new Promise<void>((resolvePromise) => {
@@ -94,7 +87,7 @@ function findTestHostSevenZip(): string | null {
           "C:\\Program Files\\7-Zip\\7za.exe",
           "C:\\Program Files\\7-Zip\\7z.exe",
           "C:\\Program Files (x86)\\7-Zip\\7za.exe",
-          "C:\\Program Files (x86)\\7-Zip\\7z.exe"
+          "C:\\Program Files (x86)\\7-Zip\\7z.exe",
         ]
       : ["/usr/bin/7za", "/usr/bin/7z", "/usr/local/bin/7za", "/usr/local/bin/7z"];
   for (const candidate of candidates) {
@@ -108,9 +101,7 @@ function findTestHostSevenZip(): string | null {
 
 const TEST_HOST_SEVEN_ZIP = findTestHostSevenZip();
 const SKIP_WITHOUT_SEVEN_ZIP =
-  TEST_HOST_SEVEN_ZIP === null
-    ? "No real 7-Zip binary available on this test host"
-    : false;
+  TEST_HOST_SEVEN_ZIP === null ? "No real 7-Zip binary available on this test host" : false;
 
 test("compareSemver and channel filtering recognize 0.0.1-alpha.1 < 0.0.1-alpha.2 < 0.1.0", async () => {
   assert.equal(compareSemver("0.0.1-alpha.1", "0.0.1-alpha.2"), -1);
@@ -139,28 +130,28 @@ test("compareSemver and channel filtering recognize 0.0.1-alpha.1 < 0.0.1-alpha.
                 {
                   name: "Prismux-Setup-0.0.1-alpha.2.exe",
                   browser_download_url: `${mockRef.baseUrl}/dl/setup-alpha2.exe`,
-                  size: setupAlpha2.length
+                  size: setupAlpha2.length,
                 },
                 {
                   name: "Prismux-Setup-0.0.1-alpha.2.exe.sha256",
-                  browser_download_url: `${mockRef.baseUrl}/dl/setup-alpha2.exe.sha256`
-                }
-              ]
+                  browser_download_url: `${mockRef.baseUrl}/dl/setup-alpha2.exe.sha256`,
+                },
+              ],
             },
             {
               tag_name: "v0.0.1-alpha.1",
               name: "v0.0.1-alpha.1",
               prerelease: true,
               draft: false,
-              assets: []
+              assets: [],
             },
             {
               tag_name: "v0.0.0-draft",
               draft: true,
               prerelease: false,
-              assets: []
-            }
-          ])
+              assets: [],
+            },
+          ]),
         );
       } else {
         res.end(
@@ -169,7 +160,7 @@ test("compareSemver and channel filtering recognize 0.0.1-alpha.1 < 0.0.1-alpha.
               tag_name: "v0.0.1-alpha.2",
               prerelease: true,
               draft: false,
-              assets: []
+              assets: [],
             },
             {
               tag_name: "v0.1.0",
@@ -179,15 +170,15 @@ test("compareSemver and channel filtering recognize 0.0.1-alpha.1 < 0.0.1-alpha.
                 {
                   name: "Prismux-Setup-0.1.0.exe",
                   browser_download_url: `${mockRef.baseUrl}/dl/setup-010.exe`,
-                  size: setupStable.length
+                  size: setupStable.length,
                 },
                 {
                   name: "SHA256SUMS.txt",
-                  browser_download_url: `${mockRef.baseUrl}/dl/SHA256SUMS.txt`
-                }
-              ]
-            }
-          ])
+                  browser_download_url: `${mockRef.baseUrl}/dl/SHA256SUMS.txt`,
+                },
+              ],
+            },
+          ]),
         );
       }
       return;
@@ -214,7 +205,7 @@ test("compareSemver and channel filtering recognize 0.0.1-alpha.1 < 0.0.1-alpha.
       initialPolicy: { routePreference: "global", includePrerelease: true },
       githubApiBase: mockRef.baseUrl,
       giteeApiBase: mockRef.baseUrl,
-      allowInsecureLoopbackForTesting: true
+      allowInsecureLoopbackForTesting: true,
     });
 
     // With includePrerelease: true, picks 0.0.1-alpha.2 over 0.0.1-alpha.1
@@ -260,19 +251,19 @@ test("AppUpdater route switching: domestic (Gitee->GitHub fallback), global (Git
           {
             name: "Prismux-Setup-0.0.1-alpha.2.exe",
             browser_download_url: `${baseUrl}/assets/Prismux-Setup-0.0.1-alpha.2.exe`,
-            size: payload.length
+            size: payload.length,
           },
           {
             name: "Prismux-Portable-0.0.1-alpha.2-win-x64.zip",
             browser_download_url: `${baseUrl}/assets/Prismux-Portable-0.0.1-alpha.2-win-x64.zip`,
-            size: payload.length
+            size: payload.length,
           },
           {
             name: "SHA256SUMS.txt",
-            browser_download_url: `${baseUrl}/assets/SHA256SUMS.txt`
-          }
-        ]
-      }
+            browser_download_url: `${baseUrl}/assets/SHA256SUMS.txt`,
+          },
+        ],
+      },
     ]);
 
   let githubBase = "";
@@ -298,8 +289,8 @@ test("AppUpdater route switching: domestic (Gitee->GitHub fallback), global (Git
         res.end(
           [
             `${expectedDigest}  Prismux-Setup-0.0.1-alpha.2.exe`,
-            `${expectedDigest}  Prismux-Portable-0.0.1-alpha.2-win-x64.zip`
-          ].join("\n")
+            `${expectedDigest}  Prismux-Portable-0.0.1-alpha.2-win-x64.zip`,
+          ].join("\n"),
         );
         return;
       }
@@ -341,8 +332,8 @@ test("AppUpdater route switching: domestic (Gitee->GitHub fallback), global (Git
         res.end(
           [
             `${expectedDigest}  Prismux-Setup-0.0.1-alpha.2.exe`,
-            `${expectedDigest}  Prismux-Portable-0.0.1-alpha.2-win-x64.zip`
-          ].join("\n")
+            `${expectedDigest}  Prismux-Portable-0.0.1-alpha.2-win-x64.zip`,
+          ].join("\n"),
         );
         return;
       }
@@ -373,11 +364,14 @@ test("AppUpdater route switching: domestic (Gitee->GitHub fallback), global (Git
       githubApiBase: githubBase,
       giteeApiBase: giteeBase,
       retryDelaysMs: [10, 20],
-      allowInsecureLoopbackForTesting: true
+      allowInsecureLoopbackForTesting: true,
     });
 
     // Default policy uses empty ghProxyPrefix and auto routePreference
-    assert.equal(updater.getPolicy().customGhProxyPrefix, DEFAULT_UPDATE_POLICY.customGhProxyPrefix);
+    assert.equal(
+      updater.getPolicy().customGhProxyPrefix,
+      DEFAULT_UPDATE_POLICY.customGhProxyPrefix,
+    );
     assert.equal(updater.getPolicy().routePreference, "auto");
 
     // 1. domestic: Gitee first (succeeds without hitting GitHub); portableMode selects Portable ZIP
@@ -453,13 +447,13 @@ test("AppUpdater security gates: rejects missing .sha256 and deletes .part on 1-
         {
           name: "Prismux-Setup-0.0.1-alpha.2.exe",
           browser_download_url: `${mockRef.baseUrl}/dl/setup.exe`,
-          size: realPayload.length
-        }
+          size: realPayload.length,
+        },
       ];
       if (mode === "tampered-bytes") {
         assets.push({
           name: "Prismux-Setup-0.0.1-alpha.2.exe.sha256",
-          browser_download_url: `${mockRef.baseUrl}/dl/setup.exe.sha256`
+          browser_download_url: `${mockRef.baseUrl}/dl/setup.exe.sha256`,
         });
       }
       res.end(
@@ -468,9 +462,9 @@ test("AppUpdater security gates: rejects missing .sha256 and deletes .part on 1-
             tag_name: "v0.0.1-alpha.2",
             prerelease: true,
             draft: false,
-            assets
-          }
-        ])
+            assets,
+          },
+        ]),
       );
       return;
     }
@@ -501,7 +495,7 @@ test("AppUpdater security gates: rejects missing .sha256 and deletes .part on 1-
       githubApiBase: mockRef.baseUrl,
       giteeApiBase: mockRef.baseUrl,
       retryDelaysMs: [5],
-      allowInsecureLoopbackForTesting: true
+      allowInsecureLoopbackForTesting: true,
     });
 
     // ④ Missing .sha256 MUST refuse download before hitting /dl/setup.exe
@@ -510,7 +504,7 @@ test("AppUpdater security gates: rejects missing .sha256 and deletes .part on 1-
     assert.equal(missingCheck.recommendedAsset?.sha256, null);
     await assert.rejects(
       () => updater.downloadUpdate({ checkResult: missingCheck }),
-      /missing valid 64-char SHA-256/i
+      /missing valid 64-char SHA-256/i,
     );
     assert.equal(downloadHits, 0);
 
@@ -520,17 +514,11 @@ test("AppUpdater security gates: rejects missing .sha256 and deletes .part on 1-
     assert.equal(tamperCheck.recommendedAsset?.sha256, expectedSha);
     await assert.rejects(
       () => updater.downloadUpdate({ checkResult: tamperCheck }),
-      UpdateIntegrityError
+      UpdateIntegrityError,
     );
     assert.equal(downloadHits, 1);
-    assert.equal(
-      existsSync(join(destDir, "Prismux-Setup-0.0.1-alpha.2.exe")),
-      false
-    );
-    assert.equal(
-      existsSync(join(destDir, "Prismux-Setup-0.0.1-alpha.2.exe.part")),
-      false
-    );
+    assert.equal(existsSync(join(destDir, "Prismux-Setup-0.0.1-alpha.2.exe")), false);
+    assert.equal(existsSync(join(destDir, "Prismux-Setup-0.0.1-alpha.2.exe.part")), false);
     assert.deepEqual(existsSync(destDir) ? readdirSync(destDir) : [], []);
   } finally {
     await closeMockServer(mockRef.server);
@@ -568,15 +556,15 @@ test("AppUpdater supports Range resume, 302 redirects (max 6 hops), and customGh
               {
                 name: "Prismux-Setup-0.0.1-alpha.2.exe",
                 browser_download_url: `${originRef.baseUrl}/redirect/0`,
-                size: fullPayload.length
+                size: fullPayload.length,
               },
               {
                 name: "Prismux-Setup-0.0.1-alpha.2.exe.sha256",
-                browser_download_url: `${originRef.baseUrl}/dl/setup.sha256`
-              }
-            ]
-          }
-        ])
+                browser_download_url: `${originRef.baseUrl}/dl/setup.sha256`,
+              },
+            ],
+          },
+        ]),
       );
       return;
     }
@@ -609,7 +597,7 @@ test("AppUpdater supports Range resume, 302 redirects (max 6 hops), and customGh
       if (attemptCount === 1) {
         // First response: advertise full length, write only prefix, then terminate stream
         res.writeHead(200, {
-          "content-length": String(fullPayload.length)
+          "content-length": String(fullPayload.length),
         });
         res.write(fullPayload.subarray(0, splitOffset));
         res.end();
@@ -617,14 +605,11 @@ test("AppUpdater supports Range resume, 302 redirects (max 6 hops), and customGh
       }
 
       if (typeof rangeHeader === "string" && rangeHeader.startsWith("bytes=")) {
-        const start = Number.parseInt(
-          rangeHeader.slice("bytes=".length).replace(/-.*$/, ""),
-          10
-        );
+        const start = Number.parseInt(rangeHeader.slice("bytes=".length).replace(/-.*$/, ""), 10);
         const slice = fullPayload.subarray(start);
         res.writeHead(206, {
           "content-range": `bytes ${start}-${fullPayload.length - 1}/${fullPayload.length}`,
-          "content-length": String(slice.length)
+          "content-length": String(slice.length),
         });
         res.end(slice);
         return;
@@ -649,13 +634,13 @@ test("AppUpdater supports Range resume, 302 redirects (max 6 hops), and customGh
         {
           method: req.method,
           headers: {
-            ...(req.headers.range ? { range: req.headers.range } : {})
-          }
+            ...(req.headers.range ? { range: req.headers.range } : {}),
+          },
         },
         (upstreamRes) => {
           res.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.headers);
           upstreamRes.pipe(res);
-        }
+        },
       );
       upstreamReq.on("error", () => {
         res.statusCode = 502;
@@ -669,13 +654,10 @@ test("AppUpdater supports Range resume, 302 redirects (max 6 hops), and customGh
   });
 
   try {
-    assert.equal(
-      applyGhProxyPrefix("https://github.com/a/b", ""),
-      "https://github.com/a/b"
-    );
+    assert.equal(applyGhProxyPrefix("https://github.com/a/b", ""), "https://github.com/a/b");
     assert.equal(
       applyGhProxyPrefix("https://github.com/a/b", "https://gh.example.com"),
-      "https://gh.example.com/https://github.com/a/b"
+      "https://gh.example.com/https://github.com/a/b",
     );
 
     const dataDir = makeTempDir("prismux-updater-resume-");
@@ -684,22 +666,20 @@ test("AppUpdater supports Range resume, 302 redirects (max 6 hops), and customGh
       dataDir,
       initialPolicy: {
         routePreference: "global",
-        customGhProxyPrefix: `${proxyRef.baseUrl}/`
+        customGhProxyPrefix: `${proxyRef.baseUrl}/`,
       },
       githubApiBase: originRef.baseUrl,
       giteeApiBase: originRef.baseUrl,
       maxRedirects: 6,
       retryDelaysMs: [10, 20],
-      allowInsecureLoopbackForTesting: true
+      allowInsecureLoopbackForTesting: true,
     });
 
     // ⑥ 6 redirect hops (wait: /redirect/0 -> ... -> /redirect/5 -> /dl/setup.exe is 6 hops;
     // set redirectServerHops=5 so 0->1->2->3->4->5->/dl/setup.exe = 6 redirects!)
     redirectServerHops = 5;
     const check = await updater.checkForUpdates();
-    assert.ok(
-      check.recommendedAsset?.effectiveUrl.startsWith(`${proxyRef.baseUrl}/`)
-    );
+    assert.ok(check.recommendedAsset?.effectiveUrl.startsWith(`${proxyRef.baseUrl}/`));
     assert.ok(proxySeenUrl.startsWith(originRef.baseUrl));
 
     const result = await updater.downloadUpdate({ checkResult: check });
@@ -708,17 +688,14 @@ test("AppUpdater supports Range resume, 302 redirects (max 6 hops), and customGh
     assert.equal(result.bytesDownloaded, fullPayload.length);
     assert.equal(result.resumedFromBytes, splitOffset);
     assert.deepEqual(seenRanges, [undefined, `bytes=${splitOffset}-`]);
-    assert.equal(
-      Buffer.compare(readFileSync(result.filePath), fullPayload),
-      0
-    );
+    assert.equal(Buffer.compare(readFileSync(result.filePath), fullPayload), 0);
     assert.equal(existsSync(`${result.filePath}.part`), false);
 
     // 7 redirects (> 6 maxRedirects) MUST fail cleanly
     redirectServerHops = 7;
     await assert.rejects(
       () => updater.downloadUpdate({ checkResult: check }),
-      /Too many redirects/i
+      /Too many redirects/i,
     );
   } finally {
     await closeMockServer(originRef.server);
@@ -733,13 +710,13 @@ test(`PrismuxDaemon integrates AppUpdater with ${DEFAULT_APP_VERSION} default an
     host: "127.0.0.1",
     port: 0,
     dataDir,
-    authToken: "updater-rpc-token"
+    authToken: "updater-rpc-token",
   });
 
   const ready = await daemon.start();
   try {
     const statusRes = await fetch(`${ready.httpUrl}/v1/updater/status`, {
-      headers: { Authorization: "Bearer updater-rpc-token" }
+      headers: { Authorization: "Bearer updater-rpc-token" },
     });
     assert.equal(statusRes.status, 200);
     const statusJson = (await statusRes.json()) as UpdaterStatusSnapshot;
@@ -755,12 +732,12 @@ test(`PrismuxDaemon integrates AppUpdater with ${DEFAULT_APP_VERSION} default an
       method: "POST",
       headers: {
         "content-type": "application/json",
-        Authorization: "Bearer updater-rpc-token"
+        Authorization: "Bearer updater-rpc-token",
       },
       body: JSON.stringify({
         routePreference: "domestic",
-        pluginRegistryOverride: "npmmirror"
-      })
+        pluginRegistryOverride: "npmmirror",
+      }),
     });
     assert.equal(policyRes.status, 200);
 
@@ -768,13 +745,13 @@ test(`PrismuxDaemon integrates AppUpdater with ${DEFAULT_APP_VERSION} default an
       method: "POST",
       headers: {
         "content-type": "application/json",
-        Authorization: "Bearer updater-rpc-token"
+        Authorization: "Bearer updater-rpc-token",
       },
       body: JSON.stringify({
         id: "u-1",
         method: "updater.status",
-        params: {}
-      })
+        params: {},
+      }),
     });
     assert.equal(rpcStatusRes.status, 200);
     const rpcJson = (await rpcStatusRes.json()) as {
@@ -813,15 +790,15 @@ test("AppUpdater downloadUpdate switches to fallback source when primary asset C
               {
                 name: "Prismux-Setup-0.0.1-alpha.2.exe",
                 browser_download_url: `${giteeRef.baseUrl}/dl/setup.exe`,
-                size: realAsset.length
+                size: realAsset.length,
               },
               {
                 name: "Prismux-Setup-0.0.1-alpha.2.exe.sha256",
-                browser_download_url: `${giteeRef.baseUrl}/dl/setup.exe.sha256`
-              }
-            ]
-          }
-        ])
+                browser_download_url: `${giteeRef.baseUrl}/dl/setup.exe.sha256`,
+              },
+            ],
+          },
+        ]),
       );
       return;
     }
@@ -855,15 +832,15 @@ test("AppUpdater downloadUpdate switches to fallback source when primary asset C
               {
                 name: "Prismux-Setup-0.0.1-alpha.2.exe",
                 browser_download_url: `${githubRef.baseUrl}/dl/setup.exe`,
-                size: realAsset.length
+                size: realAsset.length,
               },
               {
                 name: "Prismux-Setup-0.0.1-alpha.2.exe.sha256",
-                browser_download_url: `${githubRef.baseUrl}/dl/setup.exe.sha256`
-              }
-            ]
-          }
-        ])
+                browser_download_url: `${githubRef.baseUrl}/dl/setup.exe.sha256`,
+              },
+            ],
+          },
+        ]),
       );
       return;
     }
@@ -893,7 +870,7 @@ test("AppUpdater downloadUpdate switches to fallback source when primary asset C
       githubApiBase: githubRef.baseUrl,
       maxRetries: 1,
       retryDelaysMs: [5],
-      allowInsecureLoopbackForTesting: true
+      allowInsecureLoopbackForTesting: true,
     });
 
     const check = await updater.checkForUpdates();
@@ -917,7 +894,7 @@ async function createSplit7zThreePartFixture(
   sevenZipExe: string,
   exeName: string,
   payload: Buffer,
-  volumeSizeArg = "28k"
+  volumeSizeArg = "28k",
 ): Promise<{
   fixtureDir: string;
   parts: Array<{ name: string; bytes: Buffer }>;
@@ -930,7 +907,7 @@ async function createSplit7zThreePartFixture(
   await execFileAsync(
     sevenZipExe,
     ["a", "-t7z", "-mx=0", `-v${volumeSizeArg}`, archiveBase, sourceExe],
-    { windowsHide: true, timeout: 15_000 }
+    { windowsHide: true, timeout: 15_000 },
   );
 
   const partNames = readdirSync(fixtureDir)
@@ -939,15 +916,15 @@ async function createSplit7zThreePartFixture(
   assert.equal(
     partNames.length,
     3,
-    `Expected exactly 3 split 7z volumes, got ${partNames.join(", ")}`
+    `Expected exactly 3 split 7z volumes, got ${partNames.join(", ")}`,
   );
 
   return {
     fixtureDir,
     parts: partNames.map((name) => ({
       name,
-      bytes: readFileSync(join(fixtureDir, name))
-    }))
+      bytes: readFileSync(join(fixtureDir, name)),
+    })),
   };
 }
 
@@ -955,7 +932,7 @@ function writeChunkedBuffer(
   res: http.ServerResponse,
   buf: Buffer,
   chunkSize: number,
-  delayMs = 2
+  delayMs = 2,
 ): void {
   // Disable Nagle so each `write()` leaves as its own segment instead of being
   // coalesced into large chunks that would make raw chunk-callback counts flaky.
@@ -979,293 +956,322 @@ function writeChunkedBuffer(
   pushNext();
 }
 
-test("AppUpdater probes Gitee 3-part split-7z sizes via HEAD when JSON omits size and emits monotonic 0->30->60->90->95->99.9->100% progress", { skip: SKIP_WITHOUT_SEVEN_ZIP }, async () => {
-  const sevenZip = TEST_HOST_SEVEN_ZIP!;
+test(
+  "AppUpdater probes Gitee 3-part split-7z sizes via HEAD when JSON omits size and emits monotonic 0->30->60->90->95->99.9->100% progress",
+  { skip: SKIP_WITHOUT_SEVEN_ZIP },
+  async () => {
+    const sevenZip = TEST_HOST_SEVEN_ZIP!;
 
-  const exeName = "Prismux-Setup-0.1.2-preview.5.exe";
-  const exePayload = randomBytes(72 * 1024);
-  const expectedSha = sha256Hex(exePayload);
-  const fixture = await createSplit7zThreePartFixture(sevenZip, exeName, exePayload, "28k");
-  const totalArchiveBytes = fixture.parts.reduce((sum, part) => sum + part.bytes.length, 0);
-  const sumsText =
-    [
-      `${expectedSha}  ${exeName}`,
-      ...fixture.parts.map((part) => `${sha256Hex(part.bytes)}  ${part.name}`)
-    ].join("\n") + "\n";
+    const exeName = "Prismux-Setup-0.1.2-preview.5.exe";
+    const exePayload = randomBytes(72 * 1024);
+    const expectedSha = sha256Hex(exePayload);
+    const fixture = await createSplit7zThreePartFixture(sevenZip, exeName, exePayload, "28k");
+    const totalArchiveBytes = fixture.parts.reduce((sum, part) => sum + part.bytes.length, 0);
+    const sumsText =
+      [
+        `${expectedSha}  ${exeName}`,
+        ...fixture.parts.map((part) => `${sha256Hex(part.bytes)}  ${part.name}`),
+      ].join("\n") + "\n";
 
-  let headCount = 0;
-  let mockRef!: { server: http.Server; baseUrl: string };
-  mockRef = await startMockServer((req, res) => {
-    const urlPath = req.url ?? "/";
-    if (urlPath.startsWith("/gitee/repos/")) {
-      res.statusCode = 200;
-      res.setHeader("content-type", "application/json");
-      // Intentionally omit `size` on every asset to reproduce Gitee OpenAPI v5 / Web HTML payload.
-      res.end(
-        JSON.stringify([
-          {
-            tag_name: "v0.1.2-preview.5",
-            name: "Prismux v0.1.2-preview.5",
-            prerelease: true,
-            draft: false,
-            assets: [
-              ...fixture.parts.map((part) => ({
-                name: part.name,
-                browser_download_url: `${mockRef.baseUrl}/dl/${encodeURIComponent(part.name)}`
-              })),
-              {
-                name: "SHA256SUMS.txt",
-                browser_download_url: `${mockRef.baseUrl}/dl/SHA256SUMS.txt`
-              }
-            ]
-          }
-        ])
-      );
-      return;
-    }
-
-    if (urlPath === "/dl/SHA256SUMS.txt") {
-      res.statusCode = 200;
-      res.end(sumsText);
-      return;
-    }
-
-    const matchedPart = fixture.parts.find(
-      (part) => urlPath === `/dl/${encodeURIComponent(part.name)}`
-    );
-    if (matchedPart) {
-      if (req.method === "HEAD") {
-        headCount += 1;
-        res.writeHead(200, {
-          "content-type": "application/octet-stream",
-          "content-length": String(matchedPart.bytes.length)
-        });
-        res.end();
-        return;
-      }
-      res.writeHead(200, {
-        "content-type": "application/octet-stream",
-        "content-length": String(matchedPart.bytes.length)
-      });
-      writeChunkedBuffer(res, matchedPart.bytes, 4 * 1024, 1);
-      return;
-    }
-
-    res.statusCode = 404;
-    res.end();
-  });
-
-  try {
-    const dataDir = makeTempDir("prismux-updater-head-3part-");
-    const updater = new AppUpdater({
-      currentVersion: "0.1.2-preview.4",
-      dataDir,
-      sevenZipPath: sevenZip,
-      giteeApiBase: `${mockRef.baseUrl}/gitee`,
-      githubApiBase: `${mockRef.baseUrl}/github-offline`,
-      initialPolicy: { routePreference: "domestic", includePrerelease: true },
-      retryDelaysMs: [10],
-      allowInsecureLoopbackForTesting: true
-    });
-
-    const check = await updater.checkForUpdates({ sourceOverride: "gitee" });
-    assert.equal(check.recommendedAsset?.kind, "split-7z-exe");
-    assert.equal(check.recommendedAsset?.totalBytes, null);
-
-    const progressLog: UpdateDownloadProgress[] = [];
-    const sseLog: UpdaterSseEventPayload[] = [];
-    const unsub = updater.subscribeEvents((evt) => {
-      sseLog.push(evt);
-    });
-
-    const result = await updater.downloadUpdate({
-      checkResult: check,
-      onProgress: (p) => {
-        progressLog.push({ ...p });
-      }
-    });
-    unsub();
-
-    assert.equal(result.verified, true);
-    assert.equal(result.sha256, expectedSha);
-    assert.equal(result.totalBytes, totalArchiveBytes);
-    assert.equal(headCount, 3, "Expected parallel HEAD probes for all 3 parts lacking size");
-
-    // Verify zero null percents and strict monotonicity across the entire 0 -> 100% pipeline.
-    assert.ok(progressLog.length >= 10, `Expected granular progress updates, got ${progressLog.length}`);
-    for (let i = 0; i < progressLog.length; i += 1) {
-      const p = progressLog[i]!;
-      assert.notEqual(p.percent, null, `Progress entry #${i} (${p.stage}) must never have null percent`);
-      if (i > 0) {
-        const prev = progressLog[i - 1]!;
-        assert.ok(
-          (p.percent ?? 0) >= (prev.percent ?? 0),
-          `Progress percent must be monotonic: #${i - 1}=${prev.percent} -> #${i}=${p.percent}`
+    let headCount = 0;
+    let mockRef!: { server: http.Server; baseUrl: string };
+    mockRef = await startMockServer((req, res) => {
+      const urlPath = req.url ?? "/";
+      if (urlPath.startsWith("/gitee/repos/")) {
+        res.statusCode = 200;
+        res.setHeader("content-type", "application/json");
+        // Intentionally omit `size` on every asset to reproduce Gitee OpenAPI v5 / Web HTML payload.
+        res.end(
+          JSON.stringify([
+            {
+              tag_name: "v0.1.2-preview.5",
+              name: "Prismux v0.1.2-preview.5",
+              prerelease: true,
+              draft: false,
+              assets: [
+                ...fixture.parts.map((part) => ({
+                  name: part.name,
+                  browser_download_url: `${mockRef.baseUrl}/dl/${encodeURIComponent(part.name)}`,
+                })),
+                {
+                  name: "SHA256SUMS.txt",
+                  browser_download_url: `${mockRef.baseUrl}/dl/SHA256SUMS.txt`,
+                },
+              ],
+            },
+          ]),
         );
-      }
-    }
-
-    const downloadingProgress = progressLog.filter((p) => p.stage === "downloading" && p.bytesDownloaded > 0);
-    const extractingProgress = progressLog.filter((p) => p.stage === "extracting");
-    const verifyingProgress = progressLog.filter((p) => p.stage === "verifying");
-    const readyProgress = progressLog.filter((p) => p.stage === "ready");
-
-    // HEAD probe resolved exact totalArchiveBytes before parallel split-part chunks even started.
-    assert.ok(downloadingProgress.length > 0 && downloadingProgress.every((p) => p.totalBytes === totalArchiveBytes));
-    assert.ok(downloadingProgress.some((p) => (p.percent ?? 0) > 0 && (p.percent ?? 0) < 45));
-    assert.ok(downloadingProgress.some((p) => (p.percent ?? 0) >= 45 && (p.percent ?? 0) < 90));
-    assert.equal(Math.max(...downloadingProgress.map((p) => p.percent ?? 0)), 90);
-    assert.equal(Math.max(...downloadingProgress.map((p) => p.bytesDownloaded)), totalArchiveBytes);
-
-    assert.ok(extractingProgress.some((p) => p.percent === 90));
-    assert.ok(extractingProgress.some((p) => p.percent === 95));
-
-    assert.ok(verifyingProgress.length > 0);
-    assert.ok(verifyingProgress[0]!.percent === 95);
-    assert.ok(verifyingProgress.every((p) => (p.percent ?? 0) >= 95 && (p.percent ?? 0) <= 99.9));
-    assert.equal(verifyingProgress[verifyingProgress.length - 1]!.percent, 99.9);
-
-    assert.equal(readyProgress.length, 1);
-    assert.equal(readyProgress[0]!.percent, 100);
-
-    const readySse = sseLog.find((evt) => evt.type === "ready");
-    assert.ok(readySse !== undefined);
-    assert.equal(readySse.progress?.percent, 100);
-    assert.equal(readySse.status.downloading, false);
-  } finally {
-    await closeMockServer(mockRef.server);
-  }
-});
-
-test("AppUpdater keeps smooth monotonic 0->30->60->90->95->99.9->100% progress even when HEAD returns 405 and part 3 uses Content-Range", { skip: SKIP_WITHOUT_SEVEN_ZIP }, async () => {
-  const sevenZip = TEST_HOST_SEVEN_ZIP!;
-
-  const exeName = "Prismux-Setup-0.1.2-preview.5.exe";
-  const exePayload = randomBytes(72 * 1024);
-  const expectedSha = sha256Hex(exePayload);
-  const fixture = await createSplit7zThreePartFixture(sevenZip, exeName, exePayload, "28k");
-  const totalArchiveBytes = fixture.parts.reduce((sum, part) => sum + part.bytes.length, 0);
-  const sumsText =
-    [
-      `${expectedSha}  ${exeName}`,
-      ...fixture.parts.map((part) => `${sha256Hex(part.bytes)}  ${part.name}`)
-    ].join("\n") + "\n";
-
-  let head405Count = 0;
-  let mockRef!: { server: http.Server; baseUrl: string };
-  mockRef = await startMockServer((req, res) => {
-    const urlPath = req.url ?? "/";
-    if (urlPath.startsWith("/gitee/repos/")) {
-      res.statusCode = 200;
-      res.setHeader("content-type", "application/json");
-      res.end(
-        JSON.stringify([
-          {
-            tag_name: "v0.1.2-preview.5",
-            prerelease: true,
-            draft: false,
-            assets: [
-              ...fixture.parts.map((part) => ({
-                name: part.name,
-                browser_download_url: `${mockRef.baseUrl}/dl/${encodeURIComponent(part.name)}`
-              })),
-              {
-                name: "SHA256SUMS.txt",
-                browser_download_url: `${mockRef.baseUrl}/dl/SHA256SUMS.txt`
-              }
-            ]
-          }
-        ])
-      );
-      return;
-    }
-
-    if (urlPath === "/dl/SHA256SUMS.txt") {
-      res.statusCode = 200;
-      res.end(sumsText);
-      return;
-    }
-
-    const partIdx = fixture.parts.findIndex(
-      (part) => urlPath === `/dl/${encodeURIComponent(part.name)}`
-    );
-    if (partIdx >= 0) {
-      const matchedPart = fixture.parts[partIdx]!;
-      if (req.method === "HEAD") {
-        head405Count += 1;
-        res.statusCode = 405;
-        res.end("Method Not Allowed");
         return;
       }
-      if (partIdx === 2) {
-        // Part 3 omits Content-Length and provides Content-Range total fallback.
+
+      if (urlPath === "/dl/SHA256SUMS.txt") {
+        res.statusCode = 200;
+        res.end(sumsText);
+        return;
+      }
+
+      const matchedPart = fixture.parts.find(
+        (part) => urlPath === `/dl/${encodeURIComponent(part.name)}`,
+      );
+      if (matchedPart) {
+        if (req.method === "HEAD") {
+          headCount += 1;
+          res.writeHead(200, {
+            "content-type": "application/octet-stream",
+            "content-length": String(matchedPart.bytes.length),
+          });
+          res.end();
+          return;
+        }
         res.writeHead(200, {
           "content-type": "application/octet-stream",
-          "content-range": `bytes 0-${matchedPart.bytes.length - 1}/${matchedPart.bytes.length}`
+          "content-length": String(matchedPart.bytes.length),
         });
-      } else {
-        res.writeHead(200, {
-          "content-type": "application/octet-stream",
-          "content-length": String(matchedPart.bytes.length)
-        });
+        writeChunkedBuffer(res, matchedPart.bytes, 4 * 1024, 1);
+        return;
       }
-      writeChunkedBuffer(res, matchedPart.bytes, 4 * 1024, 1);
-      return;
-    }
 
-    res.statusCode = 404;
-    res.end();
-  });
-
-  try {
-    const dataDir = makeTempDir("prismux-updater-head405-3part-");
-    const updater = new AppUpdater({
-      currentVersion: "0.1.2-preview.4",
-      dataDir,
-      sevenZipPath: sevenZip,
-      giteeApiBase: `${mockRef.baseUrl}/gitee`,
-      githubApiBase: `${mockRef.baseUrl}/github-offline`,
-      initialPolicy: { routePreference: "domestic", includePrerelease: true },
-      retryDelaysMs: [10],
-      allowInsecureLoopbackForTesting: true
+      res.statusCode = 404;
+      res.end();
     });
 
-    const check = await updater.checkForUpdates({ sourceOverride: "gitee" });
-    const progressLog: UpdateDownloadProgress[] = [];
+    try {
+      const dataDir = makeTempDir("prismux-updater-head-3part-");
+      const updater = new AppUpdater({
+        currentVersion: "0.1.2-preview.4",
+        dataDir,
+        sevenZipPath: sevenZip,
+        giteeApiBase: `${mockRef.baseUrl}/gitee`,
+        githubApiBase: `${mockRef.baseUrl}/github-offline`,
+        initialPolicy: { routePreference: "domestic", includePrerelease: true },
+        retryDelaysMs: [10],
+        allowInsecureLoopbackForTesting: true,
+      });
 
-    const result = await updater.downloadUpdate({
-      checkResult: check,
-      onProgress: (p) => {
-        progressLog.push({ ...p });
+      const check = await updater.checkForUpdates({ sourceOverride: "gitee" });
+      assert.equal(check.recommendedAsset?.kind, "split-7z-exe");
+      assert.equal(check.recommendedAsset?.totalBytes, null);
+
+      const progressLog: UpdateDownloadProgress[] = [];
+      const sseLog: UpdaterSseEventPayload[] = [];
+      const unsub = updater.subscribeEvents((evt) => {
+        sseLog.push(evt);
+      });
+
+      const result = await updater.downloadUpdate({
+        checkResult: check,
+        onProgress: (p) => {
+          progressLog.push({ ...p });
+        },
+      });
+      unsub();
+
+      assert.equal(result.verified, true);
+      assert.equal(result.sha256, expectedSha);
+      assert.equal(result.totalBytes, totalArchiveBytes);
+      assert.equal(headCount, 3, "Expected parallel HEAD probes for all 3 parts lacking size");
+
+      // Verify zero null percents and strict monotonicity across the entire 0 -> 100% pipeline.
+      assert.ok(
+        progressLog.length >= 10,
+        `Expected granular progress updates, got ${progressLog.length}`,
+      );
+      for (let i = 0; i < progressLog.length; i += 1) {
+        const p = progressLog[i]!;
+        assert.notEqual(
+          p.percent,
+          null,
+          `Progress entry #${i} (${p.stage}) must never have null percent`,
+        );
+        if (i > 0) {
+          const prev = progressLog[i - 1]!;
+          assert.ok(
+            (p.percent ?? 0) >= (prev.percent ?? 0),
+            `Progress percent must be monotonic: #${i - 1}=${prev.percent} -> #${i}=${p.percent}`,
+          );
+        }
       }
+
+      const downloadingProgress = progressLog.filter(
+        (p) => p.stage === "downloading" && p.bytesDownloaded > 0,
+      );
+      const extractingProgress = progressLog.filter((p) => p.stage === "extracting");
+      const verifyingProgress = progressLog.filter((p) => p.stage === "verifying");
+      const readyProgress = progressLog.filter((p) => p.stage === "ready");
+
+      // HEAD probe resolved exact totalArchiveBytes before parallel split-part chunks even started.
+      assert.ok(
+        downloadingProgress.length > 0 &&
+          downloadingProgress.every((p) => p.totalBytes === totalArchiveBytes),
+      );
+      assert.ok(downloadingProgress.some((p) => (p.percent ?? 0) > 0 && (p.percent ?? 0) < 45));
+      assert.ok(downloadingProgress.some((p) => (p.percent ?? 0) >= 45 && (p.percent ?? 0) < 90));
+      assert.equal(Math.max(...downloadingProgress.map((p) => p.percent ?? 0)), 90);
+      assert.equal(
+        Math.max(...downloadingProgress.map((p) => p.bytesDownloaded)),
+        totalArchiveBytes,
+      );
+
+      assert.ok(extractingProgress.some((p) => p.percent === 90));
+      assert.ok(extractingProgress.some((p) => p.percent === 95));
+
+      assert.ok(verifyingProgress.length > 0);
+      assert.ok(verifyingProgress[0]!.percent === 95);
+      assert.ok(verifyingProgress.every((p) => (p.percent ?? 0) >= 95 && (p.percent ?? 0) <= 99.9));
+      assert.equal(verifyingProgress[verifyingProgress.length - 1]!.percent, 99.9);
+
+      assert.equal(readyProgress.length, 1);
+      assert.equal(readyProgress[0]!.percent, 100);
+
+      const readySse = sseLog.find((evt) => evt.type === "ready");
+      assert.ok(readySse !== undefined);
+      assert.equal(readySse.progress?.percent, 100);
+      assert.equal(readySse.status.downloading, false);
+    } finally {
+      await closeMockServer(mockRef.server);
+    }
+  },
+);
+
+test(
+  "AppUpdater keeps smooth monotonic 0->30->60->90->95->99.9->100% progress even when HEAD returns 405 and part 3 uses Content-Range",
+  { skip: SKIP_WITHOUT_SEVEN_ZIP },
+  async () => {
+    const sevenZip = TEST_HOST_SEVEN_ZIP!;
+
+    const exeName = "Prismux-Setup-0.1.2-preview.5.exe";
+    const exePayload = randomBytes(72 * 1024);
+    const expectedSha = sha256Hex(exePayload);
+    const fixture = await createSplit7zThreePartFixture(sevenZip, exeName, exePayload, "28k");
+    const totalArchiveBytes = fixture.parts.reduce((sum, part) => sum + part.bytes.length, 0);
+    const sumsText =
+      [
+        `${expectedSha}  ${exeName}`,
+        ...fixture.parts.map((part) => `${sha256Hex(part.bytes)}  ${part.name}`),
+      ].join("\n") + "\n";
+
+    let head405Count = 0;
+    let mockRef!: { server: http.Server; baseUrl: string };
+    mockRef = await startMockServer((req, res) => {
+      const urlPath = req.url ?? "/";
+      if (urlPath.startsWith("/gitee/repos/")) {
+        res.statusCode = 200;
+        res.setHeader("content-type", "application/json");
+        res.end(
+          JSON.stringify([
+            {
+              tag_name: "v0.1.2-preview.5",
+              prerelease: true,
+              draft: false,
+              assets: [
+                ...fixture.parts.map((part) => ({
+                  name: part.name,
+                  browser_download_url: `${mockRef.baseUrl}/dl/${encodeURIComponent(part.name)}`,
+                })),
+                {
+                  name: "SHA256SUMS.txt",
+                  browser_download_url: `${mockRef.baseUrl}/dl/SHA256SUMS.txt`,
+                },
+              ],
+            },
+          ]),
+        );
+        return;
+      }
+
+      if (urlPath === "/dl/SHA256SUMS.txt") {
+        res.statusCode = 200;
+        res.end(sumsText);
+        return;
+      }
+
+      const partIdx = fixture.parts.findIndex(
+        (part) => urlPath === `/dl/${encodeURIComponent(part.name)}`,
+      );
+      if (partIdx >= 0) {
+        const matchedPart = fixture.parts[partIdx]!;
+        if (req.method === "HEAD") {
+          head405Count += 1;
+          res.statusCode = 405;
+          res.end("Method Not Allowed");
+          return;
+        }
+        if (partIdx === 2) {
+          // Part 3 omits Content-Length and provides Content-Range total fallback.
+          res.writeHead(200, {
+            "content-type": "application/octet-stream",
+            "content-range": `bytes 0-${matchedPart.bytes.length - 1}/${matchedPart.bytes.length}`,
+          });
+        } else {
+          res.writeHead(200, {
+            "content-type": "application/octet-stream",
+            "content-length": String(matchedPart.bytes.length),
+          });
+        }
+        writeChunkedBuffer(res, matchedPart.bytes, 4 * 1024, 1);
+        return;
+      }
+
+      res.statusCode = 404;
+      res.end();
     });
 
-    assert.equal(result.verified, true);
-    assert.equal(result.sha256, expectedSha);
-    assert.equal(head405Count, 3, "HEAD 405 must be gracefully ignored without failing download");
+    try {
+      const dataDir = makeTempDir("prismux-updater-head405-3part-");
+      const updater = new AppUpdater({
+        currentVersion: "0.1.2-preview.4",
+        dataDir,
+        sevenZipPath: sevenZip,
+        giteeApiBase: `${mockRef.baseUrl}/gitee`,
+        githubApiBase: `${mockRef.baseUrl}/github-offline`,
+        initialPolicy: { routePreference: "domestic", includePrerelease: true },
+        retryDelaysMs: [10],
+        allowInsecureLoopbackForTesting: true,
+      });
 
-    for (let i = 0; i < progressLog.length; i += 1) {
-      const p = progressLog[i]!;
-      assert.notEqual(p.percent, null, `Progress #${i} must never fall back to null when HEAD returns 405`);
-      if (i > 0) {
-        assert.ok((p.percent ?? 0) >= (progressLog[i - 1]!.percent ?? 0));
+      const check = await updater.checkForUpdates({ sourceOverride: "gitee" });
+      const progressLog: UpdateDownloadProgress[] = [];
+
+      const result = await updater.downloadUpdate({
+        checkResult: check,
+        onProgress: (p) => {
+          progressLog.push({ ...p });
+        },
+      });
+
+      assert.equal(result.verified, true);
+      assert.equal(result.sha256, expectedSha);
+      assert.equal(head405Count, 3, "HEAD 405 must be gracefully ignored without failing download");
+
+      for (let i = 0; i < progressLog.length; i += 1) {
+        const p = progressLog[i]!;
+        assert.notEqual(
+          p.percent,
+          null,
+          `Progress #${i} must never fall back to null when HEAD returns 405`,
+        );
+        if (i > 0) {
+          assert.ok((p.percent ?? 0) >= (progressLog[i - 1]!.percent ?? 0));
+        }
       }
+
+      const downloading = progressLog.filter(
+        (p) => p.stage === "downloading" && p.bytesDownloaded > 0,
+      );
+      assert.ok(downloading.length > 0);
+      assert.ok(downloading.some((p) => (p.percent ?? 0) > 0 && (p.percent ?? 0) < 45));
+      assert.ok(downloading.some((p) => (p.percent ?? 0) >= 45 && (p.percent ?? 0) < 90));
+      assert.equal(Math.max(...downloading.map((p) => p.percent ?? 0)), 90);
+      // Once all 3 parallel GETs report Content-Length / Content-Range -> exact totalBytes!
+      assert.ok(downloading.some((p) => p.totalBytes === totalArchiveBytes));
+
+      assert.equal(progressLog[progressLog.length - 1]?.stage, "ready");
+      assert.equal(progressLog[progressLog.length - 1]?.percent, 100);
+    } finally {
+      await closeMockServer(mockRef.server);
     }
-
-    const downloading = progressLog.filter((p) => p.stage === "downloading" && p.bytesDownloaded > 0);
-    assert.ok(downloading.length > 0);
-    assert.ok(downloading.some((p) => (p.percent ?? 0) > 0 && (p.percent ?? 0) < 45));
-    assert.ok(downloading.some((p) => (p.percent ?? 0) >= 45 && (p.percent ?? 0) < 90));
-    assert.equal(Math.max(...downloading.map((p) => p.percent ?? 0)), 90);
-    // Once all 3 parallel GETs report Content-Length / Content-Range -> exact totalBytes!
-    assert.ok(downloading.some((p) => p.totalBytes === totalArchiveBytes));
-
-    assert.equal(progressLog[progressLog.length - 1]?.stage, "ready");
-    assert.equal(progressLog[progressLog.length - 1]?.percent, 100);
-  } finally {
-    await closeMockServer(mockRef.server);
-  }
-});
+  },
+);
 
 test("AppUpdater throttles high-frequency chunk SSE broadcasts while preserving real-time status and 0->90->99.9->100% single-file progression", async () => {
   // 512 KB delivered in 512 rapid 1 KB chunks -> ~512 raw chunk callbacks, throttled SSE.
@@ -1287,15 +1293,15 @@ test("AppUpdater throttles high-frequency chunk SSE broadcasts while preserving 
             assets: [
               {
                 name: "Prismux-Setup-0.1.2-preview.5.exe",
-                browser_download_url: `${mockRef.baseUrl}/dl/setup.exe`
+                browser_download_url: `${mockRef.baseUrl}/dl/setup.exe`,
               },
               {
                 name: "Prismux-Setup-0.1.2-preview.5.exe.sha256",
-                browser_download_url: `${mockRef.baseUrl}/dl/setup.exe.sha256`
-              }
-            ]
-          }
-        ])
+                browser_download_url: `${mockRef.baseUrl}/dl/setup.exe.sha256`,
+              },
+            ],
+          },
+        ]),
       );
       return;
     }
@@ -1308,7 +1314,7 @@ test("AppUpdater throttles high-frequency chunk SSE broadcasts while preserving 
       // Omit Content-Length to also verify Content-Range total parsing on single-file download.
       res.writeHead(200, {
         "content-type": "application/octet-stream",
-        "content-range": `bytes 0-${fullPayload.length - 1}/${fullPayload.length}`
+        "content-range": `bytes 0-${fullPayload.length - 1}/${fullPayload.length}`,
       });
       // delayMs=1 keeps every 1 KB chunk in its own event-loop turn: with
       // setImmediate the socket coalesces them and the raw chunk count becomes
@@ -1329,7 +1335,7 @@ test("AppUpdater throttles high-frequency chunk SSE broadcasts while preserving 
       githubApiBase: mockRef.baseUrl,
       giteeApiBase: mockRef.baseUrl,
       retryDelaysMs: [10],
-      allowInsecureLoopbackForTesting: true
+      allowInsecureLoopbackForTesting: true,
     });
 
     const check = await updater.checkForUpdates();
@@ -1347,7 +1353,7 @@ test("AppUpdater throttles high-frequency chunk SSE broadcasts while preserving 
           // Ensure updater.getStatus().progress is updated synchronously on every chunk.
           assert.equal(updater.getStatus().progress?.bytesDownloaded, p.bytesDownloaded);
         }
-      }
+      },
     });
     unsub();
 
@@ -1360,25 +1366,28 @@ test("AppUpdater throttles high-frequency chunk SSE broadcasts while preserving 
 
     assert.ok(
       rawChunkProgressCount >= 200,
-      `Expected >=200 raw chunk progress callbacks, got ${rawChunkProgressCount}`
+      `Expected >=200 raw chunk progress callbacks, got ${rawChunkProgressCount}`,
     );
     assert.ok(
       sseDownloadEvents.length > 10 && sseDownloadEvents.length <= 120,
-      `Expected throttled SSE progress events (11..120), got ${sseDownloadEvents.length} for ${rawChunkProgressCount} raw chunks`
+      `Expected throttled SSE progress events (11..120), got ${sseDownloadEvents.length} for ${rawChunkProgressCount} raw chunks`,
     );
     assert.ok(
       sseDownloadEvents.length < rawChunkProgressCount / 2,
-      `Expected SSE throttling to cut event volume by >50% (${sseDownloadEvents.length} vs ${rawChunkProgressCount})`
+      `Expected SSE throttling to cut event volume by >50% (${sseDownloadEvents.length} vs ${rawChunkProgressCount})`,
     );
     assert.equal(sseDownloadEvents[0]!.progress?.percent, 0);
     assert.equal(sseDownloadEvents[sseDownloadEvents.length - 1]!.progress?.percent, 90);
     assert.equal(
       sseDownloadEvents[sseDownloadEvents.length - 1]!.progress?.totalBytes,
-      fullPayload.length
+      fullPayload.length,
     );
 
     assert.ok(sseVerifyEvents.length >= 1);
-    assert.ok(sseVerifyEvents[0]!.progress?.percent !== null && sseVerifyEvents[0]!.progress!.percent! >= 90);
+    assert.ok(
+      sseVerifyEvents[0]!.progress?.percent !== null &&
+        sseVerifyEvents[0]!.progress!.percent! >= 90,
+    );
     assert.equal(sseVerifyEvents[sseVerifyEvents.length - 1]!.progress?.percent, 99.9);
 
     assert.equal(sseReadyEvents.length, 1);
@@ -1427,7 +1436,7 @@ const REAL_V013_PREVIEW_1_GITHUB_BODY = [
   "| :--- | :--- | :--- |",
   "| **`Prismux-Setup-0.1.3-preview.1-win-x64.exe`**（208.39 MB） | Electron 44 Windows x64 安装包（**官方插件零预装**） | `9498ae63f670e28acef5143ea3533b53d07c2bfdbfe584f5910a75475c71f8c0` |",
   "",
-  "> 中国大陆用户亦可前往 **[Gitee Releases (`v0.1.3-preview.1`)](https://gitee.com/Fish-under-sea/Prismux/releases/tag/v0.1.3-preview.1)** 获取高速 80 MB 无损分卷（`.7z.001..003`）及软件内置直连自动更新。"
+  "> 中国大陆用户亦可前往 **[Gitee Releases (`v0.1.3-preview.1`)](https://gitee.com/Fish-under-sea/Prismux/releases/tag/v0.1.3-preview.1)** 获取高速 80 MB 无损分卷（`.7z.001..003`）及软件内置直连自动更新。",
 ].join("\r\n");
 
 const REAL_V013_PREVIEW_1_GITEE_BODY = [
@@ -1446,7 +1455,7 @@ const REAL_V013_PREVIEW_1_GITEE_BODY = [
   "7z x Prismux-Setup-0.1.3-preview.1-win-x64.exe.7z.001",
   "(Get-FileHash .\\Prismux-Setup-0.1.3-preview.1-win-x64.exe -Algorithm SHA256).Hash.ToLower()",
   "# 期望值: 9498ae63f670e28acef5143ea3533b53d07c2bfdbfe584f5910a75475c71f8c0",
-  "```"
+  "```",
 ].join("\n");
 
 function escapeForGiteeTextarea(markdown: string): string {
@@ -1462,7 +1471,10 @@ test("AppUpdater preserves full v0.1.3-preview.1 releaseNotes across GitHub API,
   // 1. normalizeReleaseNotesBody strips BOM/CRLF and preserves up to 24 KB without short truncation
   const largeNotes = `${"✨ 更新条目\n".repeat(2500)}结尾验证`;
   assert.ok(largeNotes.length > 16_000 && largeNotes.length < MAX_RELEASE_NOTES_CHARS);
-  assert.equal(normalizeReleaseNotesBody(`\uFEFF${largeNotes.replaceAll("\n", "\r\n")}`), largeNotes);
+  assert.equal(
+    normalizeReleaseNotesBody(`\uFEFF${largeNotes.replaceAll("\n", "\r\n")}`),
+    largeNotes,
+  );
 
   const oversized = "a".repeat(MAX_RELEASE_NOTES_CHARS + 500);
   assert.equal(normalizeReleaseNotesBody(oversized)?.length, MAX_RELEASE_NOTES_CHARS);
@@ -1504,7 +1516,7 @@ test("AppUpdater preserves full v0.1.3-preview.1 releaseNotes across GitHub API,
     giteeReleasesHtml,
     "https://gitee.com",
     "Fish-under-sea",
-    "Prismux"
+    "Prismux",
   );
   assert.equal(parsedWeb.length, 1);
   assert.equal(parsedWeb[0]!.tag_name, "v0.1.3-preview.1");
@@ -1513,9 +1525,9 @@ test("AppUpdater preserves full v0.1.3-preview.1 releaseNotes across GitHub API,
   assert.equal(parsedWeb[0]!.body, REAL_V013_PREVIEW_1_GITEE_BODY);
   assert.equal(
     extractGiteeReleaseBodyFromHtml(
-      "<rich-markdown-renderer><textarea class='content'>&amp;lt;safe&amp;gt;</textarea></rich-markdown-renderer>"
+      "<rich-markdown-renderer><textarea class='content'>&amp;lt;safe&amp;gt;</textarea></rich-markdown-renderer>",
     ),
-    "&lt;safe&gt;"
+    "&lt;safe&gt;",
   );
 
   // 3. End-to-end checkForUpdates across GitHub API, Gitee API 200, Gitee 403 -> Web index HTML,
@@ -1543,15 +1555,15 @@ test("AppUpdater preserves full v0.1.3-preview.1 releaseNotes across GitHub API,
               {
                 name: "Prismux-Setup-0.1.3-preview.1-win-x64.exe",
                 browser_download_url: `${mockRef.baseUrl}/dl/setup.exe`,
-                size: 218_510_000
+                size: 218_510_000,
               },
               {
                 name: "Prismux-0.1.3-preview.1-SHA256SUMS.txt",
-                browser_download_url: `${mockRef.baseUrl}/dl/SHA256SUMS.txt`
-              }
-            ]
-          }
-        ])
+                browser_download_url: `${mockRef.baseUrl}/dl/SHA256SUMS.txt`,
+              },
+            ],
+          },
+        ]),
       );
       return;
     }
@@ -1571,15 +1583,15 @@ test("AppUpdater preserves full v0.1.3-preview.1 releaseNotes across GitHub API,
               assets: [
                 {
                   name: "Prismux-Setup-0.1.3-preview.1-win-x64.exe.7z.001",
-                  browser_download_url: `${mockRef.baseUrl}/dl/part1`
+                  browser_download_url: `${mockRef.baseUrl}/dl/part1`,
                 },
                 {
                   name: "Prismux-0.1.3-preview.1-SHA256SUMS.txt",
-                  browser_download_url: `${mockRef.baseUrl}/dl/SHA256SUMS.txt`
-                }
-              ]
-            }
-          ])
+                  browser_download_url: `${mockRef.baseUrl}/dl/SHA256SUMS.txt`,
+                },
+              ],
+            },
+          ]),
         );
         return;
       }
@@ -1621,7 +1633,8 @@ test("AppUpdater preserves full v0.1.3-preview.1 releaseNotes across GitHub API,
 
     if (
       urlPath === "/dl/SHA256SUMS.txt" ||
-      urlPath === "/gitee-web/Fish-under-sea/Prismux/releases/download/v0.1.3-preview.1/Prismux-0.1.3-preview.1-SHA256SUMS.txt"
+      urlPath ===
+        "/gitee-web/Fish-under-sea/Prismux/releases/download/v0.1.3-preview.1/Prismux-0.1.3-preview.1-SHA256SUMS.txt"
     ) {
       res.statusCode = 200;
       res.end(`${exeSha}  Prismux-Setup-0.1.3-preview.1-win-x64.exe\n`);
@@ -1640,7 +1653,7 @@ test("AppUpdater preserves full v0.1.3-preview.1 releaseNotes across GitHub API,
       giteeApiBase: `${mockRef.baseUrl}/gitee-api`,
       giteeWebBase: `${mockRef.baseUrl}/gitee-web`,
       initialPolicy: { routePreference: "global", includePrerelease: true },
-      allowInsecureLoopbackForTesting: true
+      allowInsecureLoopbackForTesting: true,
     });
 
     const assertAllFiveHighlightsPresent = (notes: string | null, label: string) => {
@@ -1648,11 +1661,26 @@ test("AppUpdater preserves full v0.1.3-preview.1 releaseNotes across GitHub API,
       assert.ok(!notes.includes("\r"), `${label}: CRLF must be normalized to LF`);
       assert.ok(!notes.startsWith("\uFEFF"), `${label}: BOM must be stripped`);
       assert.ok(notes.includes("## ✨ 本次核心升级亮点（v0.1.3 Preview 1）"), label);
-      assert.ok(notes.includes("### 1. 1:1 还原 AGY 蜂群侧边栏 & 多 Agent 原生只读协作视图"), label);
-      assert.ok(notes.includes("### 2. `/` 斜杠命令前缀图标双语汉化 & `@对话 / @工作 Agent` 提及"), label);
-      assert.ok(notes.includes("### 3. 侧栏液态玻璃卡片、RGB 呼吸态、AGY 胶囊气泡 & Orca 详细配额"), label);
-      assert.ok(notes.includes("### 4. 空白新会话硬单例、概览面板解耦防遮挡 & 壁纸侧栏精简"), label);
-      assert.ok(notes.includes("### 5. 宿主机时区自动语言识别、全宽无白框天体胶囊 & 升级/体检重设计"), label);
+      assert.ok(
+        notes.includes("### 1. 1:1 还原 AGY 蜂群侧边栏 & 多 Agent 原生只读协作视图"),
+        label,
+      );
+      assert.ok(
+        notes.includes("### 2. `/` 斜杠命令前缀图标双语汉化 & `@对话 / @工作 Agent` 提及"),
+        label,
+      );
+      assert.ok(
+        notes.includes("### 3. 侧栏液态玻璃卡片、RGB 呼吸态、AGY 胶囊气泡 & Orca 详细配额"),
+        label,
+      );
+      assert.ok(
+        notes.includes("### 4. 空白新会话硬单例、概览面板解耦防遮挡 & 壁纸侧栏精简"),
+        label,
+      );
+      assert.ok(
+        notes.includes("### 5. 宿主机时区自动语言识别、全宽无白框天体胶囊 & 升级/体检重设计"),
+        label,
+      );
     };
 
     // GitHub API
@@ -1708,15 +1736,15 @@ test("AppUpdater falls back to alternate source during check and download when p
             assets: [
               {
                 name: "Prismux-Setup-0.2.4-rc.5-win-x64.7z.001",
-                browser_download_url: `${mockRef.baseUrl}/dl/bad-part1`
+                browser_download_url: `${mockRef.baseUrl}/dl/bad-part1`,
               },
               {
                 name: "Prismux-0.2.4-rc.5-SHA256SUMS.txt",
-                browser_download_url: `${mockRef.baseUrl}/dl/SHA256SUMS.txt`
-              }
-            ]
-          }
-        ])
+                browser_download_url: `${mockRef.baseUrl}/dl/SHA256SUMS.txt`,
+              },
+            ],
+          },
+        ]),
       );
       return;
     }
@@ -1738,16 +1766,16 @@ test("AppUpdater falls back to alternate source during check and download when p
               {
                 name: exeName,
                 size: installerPayload.length,
-                browser_download_url: `${mockRef.baseUrl}/dl/${exeName}`
+                browser_download_url: `${mockRef.baseUrl}/dl/${exeName}`,
               },
               {
                 name: "Prismux-0.2.4-rc.5-SHA256SUMS.txt",
                 size: 103,
-                browser_download_url: `${mockRef.baseUrl}/dl/SHA256SUMS.txt`
-              }
-            ]
-          }
-        ])
+                browser_download_url: `${mockRef.baseUrl}/dl/SHA256SUMS.txt`,
+              },
+            ],
+          },
+        ]),
       );
       return;
     }
@@ -1777,7 +1805,7 @@ test("AppUpdater falls back to alternate source during check and download when p
       giteeApiBase: `${mockRef.baseUrl}/gitee-api`,
       giteeWebBase: `${mockRef.baseUrl}/gitee-web`,
       initialPolicy: { routePreference: "domestic", includePrerelease: true },
-      allowInsecureLoopbackForTesting: true
+      allowInsecureLoopbackForTesting: true,
     });
 
     // 1. checkForUpdates in domestic mode automatically falls back to GitHub when Gitee lacks a valid Windows asset
@@ -1830,16 +1858,16 @@ test("AppUpdater downloadUpdate singleflight deduplicates concurrent downloads a
               {
                 name: exeName,
                 size: payload.length,
-                browser_download_url: `${mockRef.baseUrl}/dl/${exeName}`
+                browser_download_url: `${mockRef.baseUrl}/dl/${exeName}`,
               },
               {
                 name: "Prismux-0.2.9-SHA256SUMS.txt",
                 size: 96,
-                browser_download_url: `${mockRef.baseUrl}/dl/SHA256SUMS.txt`
-              }
-            ]
-          }
-        ])
+                browser_download_url: `${mockRef.baseUrl}/dl/SHA256SUMS.txt`,
+              },
+            ],
+          },
+        ]),
       );
       return;
     }
@@ -1870,7 +1898,7 @@ test("AppUpdater downloadUpdate singleflight deduplicates concurrent downloads a
       githubApiBase: `${mockRef.baseUrl}/gh-api`,
       giteeApiBase: `${mockRef.baseUrl}/gitee-api`,
       initialPolicy: { routePreference: "global", includePrerelease: false },
-      allowInsecureLoopbackForTesting: true
+      allowInsecureLoopbackForTesting: true,
     });
     const check = await updater.checkForUpdates({ sourceOverride: "github" });
     assert.equal(check.hasUpdate, true);
@@ -1881,12 +1909,12 @@ test("AppUpdater downloadUpdate singleflight deduplicates concurrent downloads a
     const [resA, resB] = await Promise.all([
       updater.downloadUpdate({
         checkResult: check,
-        onProgress: (p) => progressA.push(p)
+        onProgress: (p) => progressA.push(p),
       }),
       updater.downloadUpdate({
         checkResult: check,
-        onProgress: (p) => progressB.push(p)
-      })
+        onProgress: (p) => progressB.push(p),
+      }),
     ]);
 
     assert.equal(downloadHits, 1, "Concurrent downloadUpdate() calls must share one HTTP download");
@@ -1932,16 +1960,16 @@ test("AppUpdater segmented Range download recovers transiently failed chunk whil
               {
                 name: exeName,
                 size: totalSize,
-                browser_download_url: `${mockRef.baseUrl}/dl/${exeName}`
+                browser_download_url: `${mockRef.baseUrl}/dl/${exeName}`,
               },
               {
                 name: "Prismux-0.2.9-SHA256SUMS.txt",
                 size: 112,
-                browser_download_url: `${mockRef.baseUrl}/dl/SHA256SUMS.txt`
-              }
-            ]
-          }
-        ])
+                browser_download_url: `${mockRef.baseUrl}/dl/SHA256SUMS.txt`,
+              },
+            ],
+          },
+        ]),
       );
       return;
     }
@@ -2002,14 +2030,14 @@ test("AppUpdater segmented Range download recovers transiently failed chunk whil
       giteeApiBase: `${mockRef.baseUrl}/gitee-api`,
       initialPolicy: { routePreference: "global", includePrerelease: false },
       retryDelaysMs: [10, 20, 30],
-      allowInsecureLoopbackForTesting: true
+      allowInsecureLoopbackForTesting: true,
     });
     const check = await updater.checkForUpdates({ sourceOverride: "github" });
     const progressLog: UpdateDownloadProgress[] = [];
     const result = await updater.downloadUpdate({
       checkResult: check,
       retryDelaysMs: [10, 20],
-      onProgress: (p) => progressLog.push(p)
+      onProgress: (p) => progressLog.push(p),
     });
 
     assert.equal(result.sha256, sha);
@@ -2025,7 +2053,7 @@ test("AppUpdater segmented Range download recovers transiently failed chunk whil
       if (evt.stage === "downloading") {
         assert.ok(
           evt.bytesDownloaded >= prevBytes,
-          `bytesDownloaded regressed: ${evt.bytesDownloaded} < ${prevBytes}`
+          `bytesDownloaded regressed: ${evt.bytesDownloaded} < ${prevBytes}`,
         );
         prevBytes = evt.bytesDownloaded;
       }

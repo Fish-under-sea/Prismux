@@ -20,12 +20,12 @@ import {
   parseSemver,
   sanitizeUpdateErrorMessage,
   type CliCommandExecResult,
-  type CliProbeResult
+  type CliProbeResult,
 } from "../index.js";
 
 async function startMockNpmRegistry(
   versions: Record<string, string>,
-  options: { failPrimary?: boolean } = {}
+  options: { failPrimary?: boolean } = {},
 ): Promise<{
   server: Server;
   baseUrl: string;
@@ -78,7 +78,7 @@ async function startMockNpmRegistry(
     close: () =>
       new Promise<void>((resolve) => {
         server.close(() => resolve());
-      })
+      }),
   };
 }
 
@@ -90,7 +90,7 @@ describe("CliUpdateService — SemVer extraction, strict comparison & provider d
     assert.equal(extractSemverFromOutput("2.1.331 (Claude Code)"), "2.1.331");
     assert.equal(
       extractSemverFromOutput("@openai/codex/0.172.0 win32-x64 node-v24.14.0"),
-      "0.172.0"
+      "0.172.0",
     );
     assert.equal(extractSemverFromOutput("v1.2.3-beta.4+build.77"), "1.2.3-beta.4");
     assert.equal(extractSemverFromOutput("not a version"), null);
@@ -123,10 +123,7 @@ describe("CliUpdateService — SemVer extraction, strict comparison & provider d
 
   it("normalizes all provider aliases and UUID instance IDs cleanly", () => {
     assert.equal(normalizeCliProviderId("codex"), "codex");
-    assert.equal(
-      normalizeCliProviderId("codex_048c43c3-0798-480e-bc42-1a2b3c4d5e6f"),
-      "codex"
-    );
+    assert.equal(normalizeCliProviderId("codex_048c43c3-0798-480e-bc42-1a2b3c4d5e6f"), "codex");
     assert.equal(normalizeCliProviderId("claudeAgent"), "claude");
     assert.equal(normalizeCliProviderId("claude-code"), "claude");
     assert.equal(normalizeCliProviderId("gemini-cli"), "gemini");
@@ -142,27 +139,27 @@ describe("CliUpdateService — SemVer extraction, strict comparison & provider d
   it("intelligently detects Claude native vs npm/pnpm global installs", () => {
     assert.equal(
       detectClaudeInstallMethod("C:\\Users\\Fish\\.local\\bin\\claude.exe", {
-        platform: "win32"
+        platform: "win32",
       }),
-      "native-self-update"
+      "native-self-update",
     );
     assert.equal(
       detectClaudeInstallMethod("/home/user/.local/bin/claude", {
-        platform: "linux"
+        platform: "linux",
       }),
-      "native-self-update"
+      "native-self-update",
     );
     assert.equal(
       detectClaudeInstallMethod("C:\\Users\\Fish\\AppData\\Roaming\\npm\\claude.cmd", {
-        platform: "win32"
+        platform: "win32",
       }),
-      "npm-global"
+      "npm-global",
     );
     assert.equal(
       detectClaudeInstallMethod("C:\\Users\\Fish\\AppData\\Local\\pnpm\\claude.cmd", {
-        platform: "win32"
+        platform: "win32",
       }),
-      "npm-global"
+      "npm-global",
     );
   });
 
@@ -170,7 +167,7 @@ describe("CliUpdateService — SemVer extraction, strict comparison & provider d
     const cleaned = sanitizeUpdateErrorMessage(
       "npm notice New minor version of npm available!\n" +
         "npm error Authorization: Bearer super-secret-token-12345\n" +
-        "npm error request to https://user:topsecret@registry.npmjs.org/@openai/codex failed, reason: ETIMEDOUT"
+        "npm error request to https://user:topsecret@registry.npmjs.org/@openai/codex failed, reason: ETIMEDOUT",
     );
     assert.ok(!cleaned.includes("super-secret-token-12345"));
     assert.ok(!cleaned.includes("topsecret"));
@@ -185,11 +182,11 @@ describe("CliUpdateService & DaemonRpcServer — Mock npm Registry E2E check & a
       "@openai/codex": "0.173.0",
       "@anthropic-ai/claude-code": "2.1.335",
       "@google/gemini-cli": "0.5.0",
-      "opencode-ai": "0.2.0"
+      "opencode-ai": "0.2.0",
     });
     const mirrorMock = await startMockNpmRegistry({
       "@openai/codex": "0.173.0",
-      "@anthropic-ai/claude-code": "2.1.335"
+      "@anthropic-ai/claude-code": "2.1.335",
     });
 
     const dataDir = mkdtempSync(join(tmpdir(), "prismux-cli-update-e2e-"));
@@ -208,7 +205,7 @@ describe("CliUpdateService & DaemonRpcServer — Mock npm Registry E2E check & a
             found: true,
             path: "C:\\Users\\Fish\\AppData\\Roaming\\npm\\codex.cmd",
             version: codexVersion,
-            latencyMs: 5
+            latencyMs: 5,
           };
         }
         if (command === "claude") {
@@ -216,7 +213,7 @@ describe("CliUpdateService & DaemonRpcServer — Mock npm Registry E2E check & a
             found: true,
             path: "C:\\Users\\Fish\\.local\\bin\\claude.exe",
             version: claudeVersion,
-            latencyMs: 5
+            latencyMs: 5,
           };
         }
         if (command === "agy") {
@@ -224,7 +221,7 @@ describe("CliUpdateService & DaemonRpcServer — Mock npm Registry E2E check & a
             found: true,
             path: "C:\\Users\\Fish\\AppData\\Local\\agy\\bin\\agy.exe",
             version: "1.4.2",
-            latencyMs: 5
+            latencyMs: 5,
           };
         }
         return { found: false, path: null, version: null, latencyMs: 2 };
@@ -232,7 +229,7 @@ describe("CliUpdateService & DaemonRpcServer — Mock npm Registry E2E check & a
 
       const execCommand = async (
         exe: string,
-        args: readonly string[]
+        args: readonly string[],
       ): Promise<CliCommandExecResult> => {
         executedCommands.push({ exe, args });
         if (exe.toLowerCase().includes("npm") && args.includes("@openai/codex@latest")) {
@@ -254,8 +251,8 @@ describe("CliUpdateService & DaemonRpcServer — Mock npm Registry E2E check & a
             customGhProxyPrefix: "",
             pluginRegistryOverride: "npmmirror",
             timeoutMs: 10_000,
-            autoCheckEnabled: true
-          })
+            autoCheckEnabled: true,
+          }),
         },
         npmRegistryUrl: primaryMock.baseUrl,
         npmMirrorRegistryUrl: mirrorMock.baseUrl,
@@ -270,7 +267,7 @@ describe("CliUpdateService & DaemonRpcServer — Mock npm Registry E2E check & a
         },
         onAfterUpdate: () => {
           diagnosticsClearedCount += 1;
-        }
+        },
       });
 
       const pairing = new PairingManager({ initialAuthToken: "test-token-cli-update" });
@@ -283,7 +280,7 @@ describe("CliUpdateService & DaemonRpcServer — Mock npm Registry E2E check & a
         ptyPool,
         chiefManager,
         pairingManager: pairing,
-        cliUpdateService: service
+        cliUpdateService: service,
       });
       await rpcServer.start();
       const baseUrl = rpcServer.getHttpUrl();
@@ -291,7 +288,7 @@ describe("CliUpdateService & DaemonRpcServer — Mock npm Registry E2E check & a
 
       // 1. Check codex via HTTP route — should hit mirror first (per pluginRegistryOverride="npmmirror")
       const check1 = await fetch(`${baseUrl}/v1/cli-updates/check?provider=codex`, {
-        headers: authHeaders
+        headers: authHeaders,
       });
       assert.equal(check1.status, 200);
       const body1 = (await check1.json()) as {
@@ -317,17 +314,16 @@ describe("CliUpdateService & DaemonRpcServer — Mock npm Registry E2E check & a
       // 2. Second check within 15 minutes hits cache without another HTTP request
       clockNow += 60_000;
       const check2 = await fetch(`${baseUrl}/v1/cli-updates/check?provider=codex`, {
-        headers: authHeaders
+        headers: authHeaders,
       });
       const body2 = (await check2.json()) as { cached: boolean };
       assert.equal(body2.cached, true);
       assert.equal(mirrorMock.requests.length, 1);
 
       // 3. ?force=1 bypasses cache and refreshes env
-      const checkForce = await fetch(
-        `${baseUrl}/v1/cli-updates/check?provider=codex&force=1`,
-        { headers: authHeaders }
-      );
+      const checkForce = await fetch(`${baseUrl}/v1/cli-updates/check?provider=codex&force=1`, {
+        headers: authHeaders,
+      });
       const bodyForce = (await checkForce.json()) as { cached: boolean };
       assert.equal(bodyForce.cached, false);
       assert.equal(mirrorMock.requests.length, 2);
@@ -335,7 +331,7 @@ describe("CliUpdateService & DaemonRpcServer — Mock npm Registry E2E check & a
 
       // 4. Antigravity (agy) gracefully reports updateSupported: false with zero errors
       const checkAgy = await fetch(`${baseUrl}/v1/cli-updates/check?provider=antigravity`, {
-        headers: authHeaders
+        headers: authHeaders,
       });
       const bodyAgy = (await checkAgy.json()) as {
         item: {
@@ -354,7 +350,7 @@ describe("CliUpdateService & DaemonRpcServer — Mock npm Registry E2E check & a
       const installCodex = await fetch(`${baseUrl}/v1/cli-updates/install`, {
         method: "POST",
         headers: { ...authHeaders, "content-type": "application/json" },
-        body: JSON.stringify({ provider: "codex" })
+        body: JSON.stringify({ provider: "codex" }),
       });
       assert.equal(installCodex.status, 200);
       const codexRes = (await installCodex.json()) as {
@@ -376,15 +372,15 @@ describe("CliUpdateService & DaemonRpcServer — Mock npm Registry E2E check & a
           (c) =>
             c.exe.endsWith("npm.cmd") &&
             c.args.includes("@openai/codex@latest") &&
-            c.args.includes(`--registry=${mirrorMock.baseUrl}`)
-        )
+            c.args.includes(`--registry=${mirrorMock.baseUrl}`),
+        ),
       );
 
       // 6. POST /v1/cli-updates/install for native Claude (~/.local/bin/claude.exe) -> runs `claude update`
       const installClaude = await fetch(`${baseUrl}/v1/cli-updates/install`, {
         method: "POST",
         headers: { ...authHeaders, "content-type": "application/json" },
-        body: JSON.stringify({ provider: "claudeAgent" })
+        body: JSON.stringify({ provider: "claudeAgent" }),
       });
       assert.equal(installClaude.status, 200);
       const claudeRes = (await installClaude.json()) as {
@@ -399,16 +395,14 @@ describe("CliUpdateService & DaemonRpcServer — Mock npm Registry E2E check & a
       assert.equal(claudeRes.newVersion, "2.1.335");
       assert.equal(diagnosticsClearedCount, 2);
       assert.ok(
-        executedCommands.some(
-          (c) => c.exe.endsWith("claude.exe") && c.args[0] === "update"
-        )
+        executedCommands.some((c) => c.exe.endsWith("claude.exe") && c.args[0] === "update"),
       );
 
       // 7. POST /v1/cli-updates/install for unsupported provider (antigravity) -> 400
       const installAgy = await fetch(`${baseUrl}/v1/cli-updates/install`, {
         method: "POST",
         headers: { ...authHeaders, "content-type": "application/json" },
-        body: JSON.stringify({ provider: "antigravity" })
+        body: JSON.stringify({ provider: "antigravity" }),
       });
       assert.equal(installAgy.status, 400);
       const agyErr = (await installAgy.json()) as {
@@ -428,7 +422,7 @@ describe("CliUpdateService & DaemonRpcServer — Mock npm Registry E2E check & a
   it("falls back to secondary npm registry when primary fails and surfaces sanitized timeout errors", async () => {
     const failingPrimary = await startMockNpmRegistry({}, { failPrimary: true });
     const healthyBackup = await startMockNpmRegistry({
-      "@openai/codex": "0.175.0"
+      "@openai/codex": "0.175.0",
     });
     try {
       const service = new CliUpdateService({
@@ -439,16 +433,16 @@ describe("CliUpdateService & DaemonRpcServer — Mock npm Registry E2E check & a
           found: true,
           path: "/usr/local/bin/codex",
           version: "0.172.0",
-          latencyMs: 3
+          latencyMs: 3,
         }),
         findExecutable: () => "/usr/local/bin/npm",
         execCommand: async () => ({
           exitCode: 1,
           stdout: "",
           stderr: "Command timed out",
-          timedOut: true
+          timedOut: true,
         }),
-        refreshEnv: () => undefined
+        refreshEnv: () => undefined,
       });
 
       const checked = await service.checkUpdates({ provider: "codex" });
@@ -461,7 +455,7 @@ describe("CliUpdateService & DaemonRpcServer — Mock npm Registry E2E check & a
         (err: unknown) =>
           err instanceof CliUpdateError &&
           err.statusCode === 504 &&
-          err.code === "CLI_UPDATE_TIMEOUT"
+          err.code === "CLI_UPDATE_TIMEOUT",
       );
     } finally {
       await failingPrimary.close();

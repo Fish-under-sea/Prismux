@@ -540,16 +540,14 @@ export function computeMsUntilNextSkyTick(now: Date): number {
   const seconds = now.getSeconds();
   const milliseconds = now.getMilliseconds();
   const minutesPastStep = minutes % SKY_STEP_MINUTES;
-  const remainingMs =
-    (SKY_STEP_MINUTES - minutesPastStep) * 60_000 - seconds * 1000 - milliseconds;
+  const remainingMs = (SKY_STEP_MINUTES - minutesPastStep) * 60_000 - seconds * 1000 - milliseconds;
   return clamp(remainingMs, 250, SKY_UPDATE_INTERVAL_MS);
 }
 
 export function readGlobalSkyMinutesOverride(): number | null {
   if (typeof globalThis === "undefined") return null;
-  const candidate = (
-    globalThis as typeof globalThis & { __PRISMUX_SKY_MINUTES__?: unknown }
-  ).__PRISMUX_SKY_MINUTES__;
+  const candidate = (globalThis as typeof globalThis & { __PRISMUX_SKY_MINUTES__?: unknown })
+    .__PRISMUX_SKY_MINUTES__;
   if (typeof candidate !== "number" || !Number.isFinite(candidate)) {
     return null;
   }
@@ -695,22 +693,14 @@ function computeMoonState(minutes: number): SkyMoonState {
   };
 }
 
-function computeCloudMotion(
-  minutes: number,
-  sun: SkySunState,
-  moon: SkyMoonState,
-): SkyCloudMotion {
+function computeCloudMotion(minutes: number, sun: SkySunState, moon: SkyMoonState): SkyCloudMotion {
   // Periodic harmonic drift across 24h guarantees zero wrap-around pop at 24:00 -> 00:00.
   const theta = (minutes / MINUTES_PER_DAY) * Math.PI * 2;
   const highDriftX = round2(Math.sin(theta) * 14);
   const midDriftX = round2(Math.sin(theta + 0.9) * 10.5);
   const nearDriftX = round2(Math.sin(theta + 1.85) * 7.5);
 
-  const activeSourceX = sun.visible
-    ? sun.x
-    : moon.visible
-      ? moon.x
-      : SKY_VIEWBOX_WIDTH / 2;
+  const activeSourceX = sun.visible ? sun.x : moon.visible ? moon.x : SKY_VIEWBOX_WIDTH / 2;
   const activeSourceY = sun.visible ? sun.y : moon.visible ? moon.y : 24;
   const horizontalRatio = clamp((activeSourceX - SKY_VIEWBOX_WIDTH / 2) / 120, -1, 1);
   const rimOffsetX = round2(horizontalRatio * 1.4);

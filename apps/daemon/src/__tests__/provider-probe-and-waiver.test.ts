@@ -9,7 +9,7 @@ import {
   SUBSCRIPTION_WAIVER_VERSION,
   type PrismuxProviderProbeResponse,
   type SubscriptionOrchestrationBlockedPayload,
-  type SubscriptionWaiverResponse
+  type SubscriptionWaiverResponse,
 } from "@prismux/protocol";
 import {
   AUTH_LABEL_API_CUSTOM,
@@ -31,7 +31,7 @@ import {
   getDefaultCliExtraDirs,
   normalizeWinInstallDir,
   parseCodexRoutingConfigToml,
-  resolveDshInstalledVersionFastSync
+  resolveDshInstalledVersionFastSync,
 } from "../index.js";
 
 const tempDirs: string[] = [];
@@ -66,7 +66,7 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
         installed: true,
         env: {},
         homeDir: emptyHome,
-        serverAuth: { type: authType, status: "authenticated" }
+        serverAuth: { type: authType, status: "authenticated" },
       });
       assert.equal(res.authMode, "api_or_custom", `serverAuth.type=${authType}`);
     }
@@ -79,10 +79,10 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       JSON.stringify({
         env: {
           ANTHROPIC_BASE_URL: "https://ccs.internal.example/v1?secret=do-not-leak",
-          ANTHROPIC_AUTH_TOKEN: "sk-ccs-super-secret-value"
-        }
+          ANTHROPIC_AUTH_TOKEN: "sk-ccs-super-secret-value",
+        },
       }),
-      "utf8"
+      "utf8",
     );
     const ccsRes = classifyProviderAuth({
       providerId: "cc",
@@ -90,7 +90,7 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       env: {},
       homeDir: ccsHome,
       // Even if a stale subscriptionType is reported, API/CCS override MUST win!
-      serverAuth: { subscriptionType: "ClaudeMax20xSubscription" }
+      serverAuth: { subscriptionType: "ClaudeMax20xSubscription" },
     });
     assert.equal(ccsRes.authMode, "api_or_custom");
     assert.equal(ccsRes.authSource, "ccs_or_magpie");
@@ -106,14 +106,14 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
     writeFileSync(
       join(workspaceDir, ".claude", "settings.local.json"),
       JSON.stringify({ apiKeyHelper: "/usr/local/bin/magpie-token-helper" }),
-      "utf8"
+      "utf8",
     );
     const helperRes = classifyProviderAuth({
       providerId: "claudeAgent",
       installed: true,
       env: {},
       homeDir: emptyHome,
-      workspacePath: workspaceDir
+      workspacePath: workspaceDir,
     });
     assert.equal(helperRes.authMode, "api_or_custom");
     assert.equal(helperRes.authSource, "ccs_or_magpie");
@@ -124,7 +124,7 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       installed: true,
       launchCommand: "ccs claude --profile relay",
       env: {},
-      homeDir: emptyHome
+      homeDir: emptyHome,
     });
     assert.equal(wrapperRes.authMode, "api_or_custom");
     assert.equal(wrapperRes.authSource, "ccs_or_magpie");
@@ -134,7 +134,7 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       providerId: "claudeAgent",
       installed: true,
       env: { ANTHROPIC_API_KEY: "sk-ant-never-log-me" },
-      homeDir: emptyHome
+      homeDir: emptyHome,
     });
     assert.equal(envKeyRes.authMode, "api_or_custom");
     assert.equal(envKeyRes.authSource, "env");
@@ -148,7 +148,7 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
         installed: true,
         env: {},
         homeDir: emptyHome,
-        serverAuth: { subscriptionType: sub, status: "authenticated" }
+        serverAuth: { subscriptionType: sub, status: "authenticated" },
       });
       assert.equal(subRes.authMode, "subscription_oauth", `sub=${sub}`);
       assert.equal(subRes.authSource, "official_oauth");
@@ -161,7 +161,7 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       installed: true,
       env: {},
       homeDir: emptyHome,
-      serverAuth: { status: "unknown" }
+      serverAuth: { status: "unknown" },
     });
     assert.notEqual(unknownRes.authMode, "subscription_oauth");
   });
@@ -177,7 +177,7 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       "",
       "[model_providers.magpie_relay]",
       'base_url = "https://user:pass@relay.magpie.example/v1/codex"',
-      "requires_openai_auth = false"
+      "requires_openai_auth = false",
     ].join("\n");
     writeFileSync(join(tomlHome, ".codex", "config.toml"), tomlText, "utf8");
 
@@ -193,7 +193,7 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       env: {},
       homeDir: tomlHome,
       // Even if a stale chatgpt account exists, custom provider injection MUST win!
-      serverAuth: { accountType: "chatgpt", status: "authenticated" }
+      serverAuth: { accountType: "chatgpt", status: "authenticated" },
     });
     assert.equal(codexTomlRes.authMode, "api_or_custom");
     assert.equal(codexTomlRes.authSource, "ccs_or_magpie");
@@ -206,7 +206,7 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       providerId: "codex",
       installed: true,
       env: { OPENAI_BASE_URL: "http://127.0.0.1:3426/v1" },
-      homeDir: emptyHome
+      homeDir: emptyHome,
     });
     assert.equal(codexLocalhostRes.authMode, "api_or_custom");
     assert.equal(codexLocalhostRes.authSource, "ccs_or_magpie");
@@ -221,8 +221,8 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       homeDir: emptyHome,
       serverAuth: {
         status: "unknown",
-        requiresOpenaiAuth: false
-      }
+        requiresOpenaiAuth: false,
+      },
     });
     assert.equal(reqFalseUnknown.authMode, "api_or_custom");
     assert.equal(reqFalseUnknown.authLabel, AUTH_LABEL_API_CUSTOM);
@@ -233,7 +233,7 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       installed: true,
       env: {},
       homeDir: emptyHome,
-      serverAuth: { type: "apiKey", status: "authenticated" }
+      serverAuth: { type: "apiKey", status: "authenticated" },
     });
     assert.equal(apiKeyServer.authMode, "api_or_custom");
 
@@ -242,7 +242,7 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       providerId: "codex",
       installed: true,
       env: { OPENAI_API_KEY: "sk-proj-secret" },
-      homeDir: emptyHome
+      homeDir: emptyHome,
     });
     assert.equal(envOpenAiKey.authMode, "api_or_custom");
     assert.equal(envOpenAiKey.authSource, "env");
@@ -252,7 +252,7 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       providerId: "codex",
       installed: true,
       env: { OPENAI_BASE_URL: "https://gateway.company.example/v1" },
-      homeDir: emptyHome
+      homeDir: emptyHome,
     });
     assert.equal(envOpenAiBase.authMode, "api_or_custom");
     assert.equal(envOpenAiBase.authSource, "custom_endpoint");
@@ -261,14 +261,14 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
     // 5. Official ChatGPT personal subscription -> subscription_oauth
     for (const meta of [
       { accountType: "chatgpt", status: "authenticated" },
-      { type: "codex-chatgpt", status: "authenticated" }
+      { type: "codex-chatgpt", status: "authenticated" },
     ]) {
       const chatgptRes = classifyProviderAuth({
         providerId: "codex",
         installed: true,
         env: {},
         homeDir: emptyHome,
-        serverAuth: meta
+        serverAuth: meta,
       });
       assert.equal(chatgptRes.authMode, "subscription_oauth");
       assert.equal(chatgptRes.authSource, "official_oauth");
@@ -281,7 +281,7 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       installed: true,
       env: {},
       homeDir: emptyHome,
-      serverAuth: { status: "unknown" }
+      serverAuth: { status: "unknown" },
     });
     assert.notEqual(unknownCodex.authMode, "subscription_oauth");
   });
@@ -294,7 +294,7 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       providerId: "antigravity",
       installed: true,
       env: {},
-      homeDir: emptyHome
+      homeDir: emptyHome,
     });
     assert.equal(agyLocal.authMode, "subscription_oauth");
     assert.equal(agyLocal.authSource, "official_oauth");
@@ -303,7 +303,7 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       providerId: "agy",
       installed: true,
       env: { GEMINI_API_KEY: "AIza-fake-key" },
-      homeDir: emptyHome
+      homeDir: emptyHome,
     });
     assert.equal(agyApiKey.authMode, "api_or_custom");
     assert.equal(agyApiKey.authSource, "env");
@@ -312,7 +312,7 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       providerId: "antigravity",
       installed: true,
       env: { GOOGLE_GENAI_USE_VERTEXAI: "true" },
-      homeDir: emptyHome
+      homeDir: emptyHome,
     });
     assert.equal(agyVertex.authMode, "api_or_custom");
     assert.equal(agyVertex.authSource, "cloud_iam");
@@ -322,7 +322,7 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       providerId: "dsh",
       installed: true,
       env: {},
-      homeDir: emptyHome
+      homeDir: emptyHome,
     });
     assert.equal(dshRes.authMode, "api_or_custom");
 
@@ -330,7 +330,7 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       providerId: "opencode",
       installed: true,
       env: {},
-      homeDir: emptyHome
+      homeDir: emptyHome,
     });
     assert.equal(opencodeRes.authMode, "api_or_custom");
 
@@ -338,7 +338,7 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       providerId: "ollama",
       installed: true,
       env: {},
-      homeDir: emptyHome
+      homeDir: emptyHome,
     });
     assert.equal(localRes.authMode, "local");
     assert.equal(localRes.authSource, "local_runtime");
@@ -354,9 +354,9 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       JSON.stringify({
         allowAntigravityAsControlledAgent: true,
         disclaimerAcceptedAt: "2026-11-20T00:00:00.000Z",
-        disclaimerVersion: "v3-2026"
+        disclaimerVersion: "v3-2026",
       }),
-      "utf8"
+      "utf8",
     );
     const migratedStore = new SubscriptionWaiverStore({ dataDir: legacyDir });
     const migrated = migratedStore.getWaiver();
@@ -378,7 +378,7 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       allowAntigravityAsControlledAgent: false,
       allowExternalSubscriptionAgentsInSwarm: false,
       requireDesktopConfirmationForRemoteAgy: false,
-      defaultLocked: true
+      defaultLocked: true,
     });
 
     // Deprecated remote draft confirmation toggle converges cleanly to false in Chief v5
@@ -393,20 +393,20 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       (err: unknown) =>
         err instanceof SubscriptionWaiverError &&
         err.statusCode === 400 &&
-        err.code === "WAIVER_SIGNATURE_REQUIRED"
+        err.code === "WAIVER_SIGNATURE_REQUIRED",
     );
     assert.throws(
       () => store.updateWaiver({ allowExternalSubscriptionAgentsInSwarm: true }),
       (err: unknown) =>
         err instanceof SubscriptionWaiverError &&
         err.statusCode === 400 &&
-        err.code === "WAIVER_SIGNATURE_REQUIRED"
+        err.code === "WAIVER_SIGNATURE_REQUIRED",
     );
 
     // 3. Sign waiver -> toggles still stay false until explicitly enabled
     const signedOnly = store.updateWaiver({
       signed: true,
-      waiverVersion: SUBSCRIPTION_WAIVER_VERSION
+      waiverVersion: SUBSCRIPTION_WAIVER_VERSION,
     });
     assert.equal(signedOnly.signed, true);
     assert.equal(signedOnly.waiverVersion, SUBSCRIPTION_WAIVER_VERSION);
@@ -417,7 +417,7 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
     // 4. Enable both toggles, then revoke via signed: false -> BOTH toggles reset immediately!
     const bothEnabled = store.updateWaiver({
       allowAntigravityAsControlledAgent: true,
-      allowExternalSubscriptionAgentsInSwarm: true
+      allowExternalSubscriptionAgentsInSwarm: true,
     });
     assert.equal(bothEnabled.allowAntigravityAsControlledAgent, true);
     assert.equal(bothEnabled.allowExternalSubscriptionAgentsInSwarm, true);
@@ -430,14 +430,14 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       allowAntigravityAsControlledAgent: false,
       allowExternalSubscriptionAgentsInSwarm: false,
       requireDesktopConfirmationForRemoteAgy: false,
-      defaultLocked: true
+      defaultLocked: true,
     });
 
     // 5. Re-sign + enable, then revokeWaiver() -> persisted & locked across reload
     store.updateWaiver({
       signed: true,
       allowAntigravityAsControlledAgent: true,
-      allowExternalSubscriptionAgentsInSwarm: true
+      allowExternalSubscriptionAgentsInSwarm: true,
     });
     const revokedViaDelete = store.revokeWaiver();
     assert.equal(revokedViaDelete.signed, false);
@@ -461,7 +461,7 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       "internal_script",
       "secretary_qq",
       "cron",
-      "overnight_factory"
+      "overnight_factory",
     ] as const) {
       const claudeCcs = guard.evaluateDispatch({
         callerKind: caller,
@@ -471,8 +471,8 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
           authMode: "api_or_custom",
           authSource: "ccs_or_magpie",
           authLabel: AUTH_LABEL_CCS_MAGPIE,
-          endpoint: "https://ccs.local/v1"
-        }
+          endpoint: "https://ccs.local/v1",
+        },
       });
       assert.equal(claudeCcs.allowed, true, `claude CCS caller=${caller}`);
 
@@ -484,8 +484,8 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
           authMode: "api_or_custom",
           authSource: "custom_endpoint",
           authLabel: AUTH_LABEL_API_CUSTOM,
-          endpoint: "https://relay.example/v1"
-        }
+          endpoint: "https://relay.example/v1",
+        },
       });
       assert.equal(codexCustom.allowed, true, `codex custom caller=${caller}`);
     }
@@ -499,7 +499,7 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
         "secretary_qq",
         "secretary_gmail",
         "cron",
-        "overnight_factory"
+        "overnight_factory",
       ] as const) {
         const denied = guard.evaluateDispatch({
           callerKind: caller,
@@ -509,8 +509,8 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
             authMode: "subscription_oauth",
             authSource: "official_oauth",
             authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
-            endpoint: null
-          }
+            endpoint: null,
+          },
         });
         assert.equal(denied.allowed, false, `${provider} blocked for ${caller}`);
         assert.equal(denied.httpStatus, 403);
@@ -530,8 +530,8 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
           authMode: "subscription_oauth",
           authSource: "official_oauth",
           authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
-          endpoint: null
-        }
+          endpoint: null,
+        },
       });
       assert.equal(humanOk.allowed, true, `${provider} human_desktop allowed`);
     }
@@ -543,14 +543,14 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       guard.evaluateDispatch({
         callerKind: "swarm",
         targetProvider: "antigravity",
-        targetModelId: "gemini-4-neon"
+        targetModelId: "gemini-4-neon",
       }).allowed,
-      true
+      true,
     );
     const thirdPartyBlocked = guard.evaluateDispatch({
       callerKind: "swarm",
       targetProvider: "antigravity",
-      targetModelId: "claude-opus-5-5-thinking"
+      targetModelId: "claude-opus-5-5-thinking",
     });
     assert.equal(thirdPartyBlocked.allowed, false);
     assert.equal(thirdPartyBlocked.reasonCode, "AGY_THIRD_PARTY_MODEL_LOCKED");
@@ -559,15 +559,15 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
     store.updateWaiver({
       signed: true,
       allowAntigravityAsControlledAgent: true,
-      allowExternalSubscriptionAgentsInSwarm: false
+      allowExternalSubscriptionAgentsInSwarm: false,
     });
     assert.equal(
       guard.evaluateDispatch({
         callerKind: "swarm",
         targetProvider: "antigravity",
-        targetModelId: "claude-opus-5-5-thinking"
+        targetModelId: "claude-opus-5-5-thinking",
       }).allowed,
-      true
+      true,
     );
     assert.equal(
       guard.evaluateDispatch({
@@ -576,10 +576,10 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
         probeSnapshot: {
           providerId: "codex",
           authMode: "subscription_oauth",
-          authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH
-        }
+          authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
+        },
       }).allowed,
-      false
+      false,
     );
 
     // 4. Enable Switch B -> external subscription OAuth allowed in swarm/cross-agent!
@@ -591,10 +591,10 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
         probeSnapshot: {
           providerId: "codex",
           authMode: "subscription_oauth",
-          authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH
-        }
+          authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
+        },
       }).allowed,
-      true
+      true,
     );
     assert.equal(
       guard.evaluateDispatch({
@@ -603,17 +603,17 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
         probeSnapshot: {
           providerId: "claudeAgent",
           authMode: "subscription_oauth",
-          authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH
-        }
+          authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
+        },
       }).allowed,
-      true
+      true,
     );
 
     // Multi-user QQ group & external webhook targeting personal AGY STILL permanently hard-blocked!
     const qqGroupAgy = guard.evaluateDispatch({
       callerKind: "secretary_qq",
       callerScope: "qq_group:8888",
-      targetProvider: "antigravity"
+      targetProvider: "antigravity",
     });
     assert.equal(qqGroupAgy.allowed, false);
     assert.equal(qqGroupAgy.code, SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE);
@@ -622,7 +622,7 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
     const webhookAgy = guard.evaluateDispatch({
       callerKind: "cron",
       isWebhook: true,
-      targetProvider: "antigravity"
+      targetProvider: "antigravity",
     });
     assert.equal(webhookAgy.allowed, false);
     assert.equal(webhookAgy.reasonCode, "AGY_MULTI_USER_FORBIDDEN");
@@ -633,9 +633,9 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       guard.evaluateDispatch({
         callerKind: "swarm",
         targetProvider: "antigravity",
-        targetModelId: "claude-opus-5-5-thinking"
+        targetModelId: "claude-opus-5-5-thinking",
       }).allowed,
-      false
+      false,
     );
     assert.equal(
       guard.evaluateDispatch({
@@ -644,10 +644,10 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
         probeSnapshot: {
           providerId: "codex",
           authMode: "subscription_oauth",
-          authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH
-        }
+          authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
+        },
       }).allowed,
-      false
+      false,
     );
   });
 
@@ -666,7 +666,7 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
             found: true,
             path: "/usr/bin/codex",
             version: "codex-cli 0.171.0",
-            latencyMs: 5
+            latencyMs: 5,
           };
         }
         if (command === "agy") {
@@ -674,12 +674,12 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
             found: true,
             path: "/usr/bin/agy",
             version: "agy 2.1.0",
-            latencyMs: 4
+            latencyMs: 4,
           };
         }
         return { found: false, path: null, version: null, latencyMs: 1 };
       },
-      locateExecutable: (command) => (command === "agy" ? "/usr/bin/agy" : null)
+      locateExecutable: (command) => (command === "agy" ? "/usr/bin/agy" : null),
     });
 
     // Diagnostics uses PrismuxProviderProbeService: installed CLIs ok + authLabel, uninstalled omitted!
@@ -692,7 +692,7 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       detectAndroidSdk: () => ({ sdkRoot: null, adbPath: null }),
       resolve7za: () => "7za.exe",
       networkProbe: async () => ({ reachable: true, statusCode: 200, latencyMs: 10 }),
-      refreshEnv: () => undefined
+      refreshEnv: () => undefined,
     });
     const report = await diag.runDiagnostics(true);
     const aiGroup = report.groups.find((g) => g.id === "ai_providers");
@@ -703,7 +703,10 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
     assert.equal(codexDiag?.status, "ok");
     assert.ok(codexDiag?.summary.includes(AUTH_LABEL_API_CUSTOM));
     // Uninstalled optional CLIs (claude, dsh, gemini, opencode) MUST be omitted, never degraded!
-    assert.equal(aiGroup.items.find((i) => i.id === "provider.claude"), undefined);
+    assert.equal(
+      aiGroup.items.find((i) => i.id === "provider.claude"),
+      undefined,
+    );
     assert.equal(aiGroup.degradedCount, 0);
 
     // OfficialQuotaService locates `agy` via PrismuxProviderProbeService!
@@ -716,9 +719,9 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
         return {
           stdout: "Gemini Models\tWeekly Limit Remaining\t95%\t2026-12-01T00:00:00Z\n",
           stderr: "",
-          exitCode: 0
+          exitCode: 0,
         };
-      }
+      },
     });
     const summary = await quota.getSummary(true);
     assert.equal(invokedPath, "/usr/bin/agy");
@@ -735,14 +738,14 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       host: "127.0.0.1",
       port: 0,
       authToken: token,
-      disableAutoUpdateCheck: true
+      disableAutoUpdateCheck: true,
     });
     const ready = await daemon.start();
     cleanups.push(() => daemon.stop());
 
     const headers = {
       Authorization: `Bearer ${token}`,
-      "content-type": "application/json"
+      "content-type": "application/json",
     };
 
     // 1. Auth checks on /v1/providers/probe & /v1/security/subscription-waiver
@@ -752,15 +755,14 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
     const groupToken = "qq-group-non-owner";
     daemon.pairingManager.registerScopedToken(groupToken, "qq_group:888", "qq-888");
     const forbiddenProbe = await fetch(`${ready.httpUrl}/v1/providers/probe`, {
-      headers: { Authorization: `Bearer ${groupToken}` }
+      headers: { Authorization: `Bearer ${groupToken}` },
     });
     assert.equal(forbiddenProbe.status, 403);
 
     // 2. GET /v1/providers/probe?provider=cc&refresh=1
-    const probeRes = await fetch(
-      `${ready.httpUrl}/v1/providers/probe?provider=cc&refresh=1`,
-      { headers }
-    );
+    const probeRes = await fetch(`${ready.httpUrl}/v1/providers/probe?provider=cc&refresh=1`, {
+      headers,
+    });
     assert.equal(probeRes.status, 200);
     const probeJson = (await probeRes.json()) as PrismuxProviderProbeResponse;
     assert.equal(probeJson.ok, true);
@@ -769,10 +771,9 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
     assert.equal(probeJson.providers[0]?.providerId, "claudeAgent");
 
     // 3. GET /v1/security/subscription-waiver defaults all locked
-    const getWaiverRes = await fetch(
-      `${ready.httpUrl}/v1/security/subscription-waiver`,
-      { headers }
-    );
+    const getWaiverRes = await fetch(`${ready.httpUrl}/v1/security/subscription-waiver`, {
+      headers,
+    });
     assert.equal(getWaiverRes.status, 200);
     const initialWaiver = (await getWaiverRes.json()) as SubscriptionWaiverResponse;
     assert.equal(initialWaiver.signed, false);
@@ -781,14 +782,11 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
     assert.equal(initialWaiver.defaultLocked, true);
 
     // 4. PUT toggle without signing -> HTTP 400 WAIVER_SIGNATURE_REQUIRED
-    const unsignedPut = await fetch(
-      `${ready.httpUrl}/v1/security/subscription-waiver`,
-      {
-        method: "PUT",
-        headers,
-        body: JSON.stringify({ allowExternalSubscriptionAgentsInSwarm: true })
-      }
-    );
+    const unsignedPut = await fetch(`${ready.httpUrl}/v1/security/subscription-waiver`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ allowExternalSubscriptionAgentsInSwarm: true }),
+    });
     assert.equal(unsignedPut.status, 400);
     const unsignedPutJson = (await unsignedPut.json()) as { code: string };
     assert.equal(unsignedPutJson.code, "WAIVER_SIGNATURE_REQUIRED");
@@ -807,13 +805,12 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
           authMode: "subscription_oauth",
           authSource: "official_oauth",
           authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
-          endpoint: null
-        }
-      })
+          endpoint: null,
+        },
+      }),
     });
     assert.equal(blockedRes.status, 403);
-    const blockedJson =
-      (await blockedRes.json()) as SubscriptionOrchestrationBlockedPayload;
+    const blockedJson = (await blockedRes.json()) as SubscriptionOrchestrationBlockedPayload;
     assert.equal(blockedJson.ok, false);
     assert.equal(blockedJson.code, SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE);
     assert.equal(blockedJson.reasonCode, "EXTERNAL_SUBSCRIPTION_SWARM_LOCKED");
@@ -824,18 +821,15 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
     assert.ok(blockedJson.message.length > 0);
 
     // 6. Sign waiver + enable Switch B -> swarm Codex NOW ALLOWED (HTTP 200)!
-    const signPut = await fetch(
-      `${ready.httpUrl}/v1/security/subscription-waiver`,
-      {
-        method: "PUT",
-        headers,
-        body: JSON.stringify({
-          signed: true,
-          waiverVersion: SUBSCRIPTION_WAIVER_VERSION,
-          allowExternalSubscriptionAgentsInSwarm: true
-        })
-      }
-    );
+    const signPut = await fetch(`${ready.httpUrl}/v1/security/subscription-waiver`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({
+        signed: true,
+        waiverVersion: SUBSCRIPTION_WAIVER_VERSION,
+        allowExternalSubscriptionAgentsInSwarm: true,
+      }),
+    });
     assert.equal(signPut.status, 200);
     const signedJson = (await signPut.json()) as SubscriptionWaiverResponse;
     assert.equal(signedJson.signed, true);
@@ -854,17 +848,17 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
           authMode: "subscription_oauth",
           authSource: "official_oauth",
           authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
-          endpoint: null
-        }
-      })
+          endpoint: null,
+        },
+      }),
     });
     assert.equal(allowedRes.status, 200);
 
     // 7. DELETE /v1/security/subscription-waiver -> revokes & immediately hard-locks again!
-    const deleteRes = await fetch(
-      `${ready.httpUrl}/v1/security/subscription-waiver`,
-      { method: "DELETE", headers }
-    );
+    const deleteRes = await fetch(`${ready.httpUrl}/v1/security/subscription-waiver`, {
+      method: "DELETE",
+      headers,
+    });
     assert.equal(deleteRes.status, 200);
     const revokedJson = (await deleteRes.json()) as SubscriptionWaiverResponse;
     assert.equal(revokedJson.signed, false);
@@ -884,13 +878,12 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
           authMode: "subscription_oauth",
           authSource: "official_oauth",
           authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
-          endpoint: null
-        }
-      })
+          endpoint: null,
+        },
+      }),
     });
     assert.equal(relockedRes.status, 403);
-    const relockedJson =
-      (await relockedRes.json()) as SubscriptionOrchestrationBlockedPayload;
+    const relockedJson = (await relockedRes.json()) as SubscriptionOrchestrationBlockedPayload;
     assert.equal(relockedJson.code, SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE);
   });
 
@@ -907,9 +900,9 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       "package.json": JSON.stringify({ name: "dsh-desktop-next", version: "2.0.24-next" }),
       "node_modules/@deepseek-ai/dsh/package.json": JSON.stringify({
         name: "@deepseek-ai/dsh",
-        version: "0.2.2-rc.4"
+        version: "0.2.2-rc.4",
       }),
-      "lib/desktop-cli.js": "export {};"
+      "lib/desktop-cli.js": "export {};",
     };
     const headerTree: { files: Record<string, unknown> } = { files: {} };
     const chunks: Buffer[] = [];
@@ -944,7 +937,7 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       binaryPath: exePath,
       platform: "win32",
       env: { LOCALAPPDATA: join(root, "AppData", "Local") },
-      homeDir: root
+      homeDir: root,
     });
     assert.equal(fastVer, "0.2.2-rc.4");
 
@@ -956,7 +949,7 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       cliProbe: async (command) =>
         command === "dsh"
           ? { found: true, path: exePath, version: "0.0.1", latencyMs: 5 }
-          : { found: false, path: null, version: null, latencyMs: 1 }
+          : { found: false, path: null, version: null, latencyMs: 1 },
     });
     const snap = await probeService.probeProvider("dsh", { refresh: true });
     assert.equal(snap.installed, true);
@@ -969,8 +962,8 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
     // `normalizeWinInstallDir` / `extractDirFromWinCommandOrIcon` parse raw Windows
     // registry strings, so they must use win32 path semantics regardless of host OS.
     assert.equal(
-      normalizeWinInstallDir("  \"C:\\Users\\Test\\CustomApps\\DSH NEXT\"  "),
-      "C:\\Users\\Test\\CustomApps\\DSH NEXT"
+      normalizeWinInstallDir('  "C:\\Users\\Test\\CustomApps\\DSH NEXT"  '),
+      "C:\\Users\\Test\\CustomApps\\DSH NEXT",
     );
     assert.equal(normalizeWinInstallDir("C:\\Program Files\\App\\"), "C:\\Program Files\\App");
     assert.equal(normalizeWinInstallDir("C:\\Windows\\System32"), null);
@@ -979,109 +972,115 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
 
     assert.equal(
       extractDirFromWinCommandOrIcon(
-        "\"C:\\Users\\Test\\CustomApps\\DSH NEXT\\Uninstall DSH NEXT.exe\" /currentuser"
+        '"C:\\Users\\Test\\CustomApps\\DSH NEXT\\Uninstall DSH NEXT.exe" /currentuser',
       ),
-      "C:\\Users\\Test\\CustomApps\\DSH NEXT"
+      "C:\\Users\\Test\\CustomApps\\DSH NEXT",
     );
     assert.equal(
       extractDirFromWinCommandOrIcon("C:\\Apps\\Antigravity\\agy.exe,0"),
-      "C:\\Apps\\Antigravity"
+      "C:\\Apps\\Antigravity",
     );
     assert.equal(
       extractDirFromWinCommandOrIcon("C:/Apps/Antigravity/unins000.exe"),
-      "C:\\Apps\\Antigravity"
+      "C:\\Apps\\Antigravity",
     );
-    assert.equal(
-      extractDirFromWinCommandOrIcon("C:\\Windows\\System32\\msiexec.exe /i"),
-      null
-    );
+    assert.equal(extractDirFromWinCommandOrIcon("C:\\Windows\\System32\\msiexec.exe /i"), null);
   });
 
-  test("Daemon mirrors Windows Uninstall Registry + modern CLI bin dir discovery for DSH NEXT and Antigravity", { skip: process.platform !== "win32" ? "Requires a real Windows filesystem for drive-letter registry paths" : false }, () => {
-    const root = makeTempDir("pmx-daemon-reg-discover-");
-    const customDshDir = join(root, "CustomApps", "DSH NEXT");
-    const customDshRes = join(customDshDir, "resources");
-    mkdirSync(customDshRes, { recursive: true });
-    const dshExe = join(customDshDir, "DSH NEXT.exe");
-    writeFileSync(dshExe, "");
+  test(
+    "Daemon mirrors Windows Uninstall Registry + modern CLI bin dir discovery for DSH NEXT and Antigravity",
+    {
+      skip:
+        process.platform !== "win32"
+          ? "Requires a real Windows filesystem for drive-letter registry paths"
+          : false,
+    },
+    () => {
+      const root = makeTempDir("pmx-daemon-reg-discover-");
+      const customDshDir = join(root, "CustomApps", "DSH NEXT");
+      const customDshRes = join(customDshDir, "resources");
+      mkdirSync(customDshRes, { recursive: true });
+      const dshExe = join(customDshDir, "DSH NEXT.exe");
+      writeFileSync(dshExe, "");
 
-    const headerJson = Buffer.from(
-      JSON.stringify({
-        files: {
-          lib: {
-            files: {
-              "desktop-cli.js": { size: 9, offset: "0" }
-            }
-          }
-        }
-      }),
-      "utf8"
-    );
-    const alignedJsonSize = Math.ceil(headerJson.length / 4) * 4;
-    const headerSize = alignedJsonSize + 8;
-    const header = Buffer.alloc(16 + alignedJsonSize);
-    header.writeUInt32LE(4, 0);
-    header.writeUInt32LE(headerSize, 4);
-    header.writeUInt32LE(headerSize - 4, 8);
-    header.writeUInt32LE(headerJson.length, 12);
-    headerJson.copy(header, 16);
-    writeFileSync(
-      join(customDshRes, "app.asar"),
-      Buffer.concat([header, Buffer.from("export {};", "utf8")])
-    );
+      const headerJson = Buffer.from(
+        JSON.stringify({
+          files: {
+            lib: {
+              files: {
+                "desktop-cli.js": { size: 9, offset: "0" },
+              },
+            },
+          },
+        }),
+        "utf8",
+      );
+      const alignedJsonSize = Math.ceil(headerJson.length / 4) * 4;
+      const headerSize = alignedJsonSize + 8;
+      const header = Buffer.alloc(16 + alignedJsonSize);
+      header.writeUInt32LE(4, 0);
+      header.writeUInt32LE(headerSize, 4);
+      header.writeUInt32LE(headerSize - 4, 8);
+      header.writeUInt32LE(headerJson.length, 12);
+      headerJson.copy(header, 16);
+      writeFileSync(
+        join(customDshRes, "app.asar"),
+        Buffer.concat([header, Buffer.from("export {};", "utf8")]),
+      );
 
-    const customAgyDir = join(root, "CustomApps", "Antigravity");
-    const customAgyBin = join(customAgyDir, "bin");
-    mkdirSync(customAgyBin, { recursive: true });
-    const agyExe = join(customAgyBin, "agy.exe");
-    writeFileSync(agyExe, "");
+      const customAgyDir = join(root, "CustomApps", "Antigravity");
+      const customAgyBin = join(customAgyDir, "bin");
+      mkdirSync(customAgyBin, { recursive: true });
+      const agyExe = join(customAgyBin, "agy.exe");
+      writeFileSync(agyExe, "");
 
-    const regOutput = [
-      "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\dsh-guid",
-      "    DisplayName    REG_SZ    DSH NEXT 2.0.24-next",
-      `    UninstallString    REG_SZ    "${join(customDshDir, "Uninstall DSH NEXT.exe")}" /currentuser`,
-      "",
-      "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\agy-guid",
-      "    DisplayName    REG_SZ    Antigravity 2.35.1",
-      `    InstallLocation    REG_SZ    ${customAgyDir}`,
-      "",
-      "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\skin-guid",
-      "    DisplayName    REG_SZ    AntigravityStarSuiteSkin",
-      `    InstallLocation    REG_SZ    ${root}`
-    ].join("\r\n");
+      const regOutput = [
+        "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\dsh-guid",
+        "    DisplayName    REG_SZ    DSH NEXT 2.0.24-next",
+        `    UninstallString    REG_SZ    "${join(customDshDir, "Uninstall DSH NEXT.exe")}" /currentuser`,
+        "",
+        "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\agy-guid",
+        "    DisplayName    REG_SZ    Antigravity 2.35.1",
+        `    InstallLocation    REG_SZ    ${customAgyDir}`,
+        "",
+        "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\skin-guid",
+        "    DisplayName    REG_SZ    AntigravityStarSuiteSkin",
+        `    InstallLocation    REG_SZ    ${root}`,
+      ].join("\r\n");
 
-    const mockEnv = { USERPROFILE: root, LOCALAPPDATA: join(root, "AppData", "Local") };
-    const foundDsh = findPackagedDshDesktopCli(mockEnv, "win32", root, {
-      queryRegistry: () => regOutput,
-      scanDriveRoots: false
-    });
-    assert.equal(foundDsh?.executablePath, dshExe);
+      const mockEnv = { USERPROFILE: root, LOCALAPPDATA: join(root, "AppData", "Local") };
+      const foundDsh = findPackagedDshDesktopCli(mockEnv, "win32", root, {
+        queryRegistry: () => regOutput,
+        scanDriveRoots: false,
+      });
+      assert.equal(foundDsh?.executablePath, dshExe);
 
-    const foundAgy = findPackagedAntigravityCli(mockEnv, "win32", root, {
-      queryRegistry: () => regOutput,
-      scanDriveRoots: false
-    });
-    assert.equal(foundAgy, agyExe);
+      const foundAgy = findPackagedAntigravityCli(mockEnv, "win32", root, {
+        queryRegistry: () => regOutput,
+        scanDriveRoots: false,
+      });
+      assert.equal(foundAgy, agyExe);
 
-    const extraDirs = getDefaultCliExtraDirs(
-      {
-        USERPROFILE: root,
-        LOCALAPPDATA: join(root, "AppData", "Local"),
-        APPDATA: join(root, "AppData", "Roaming"),
-        VOLTA_HOME: join(root, "volta"),
-        NVM_SYMLINK: join(root, "nvm")
-      },
-      "win32",
-      root
-    );
-    assert.ok(extraDirs.includes(join(root, ".bun", "bin")));
-    assert.ok(extraDirs.includes(join(root, "scoop", "shims")));
-    assert.ok(extraDirs.includes(join(root, "volta", "bin")));
-    assert.ok(extraDirs.includes(join(root, "nvm")));
-    assert.ok(extraDirs.includes(join(root, ".opencode", "bin")));
-    assert.ok(extraDirs.includes(join(root, ".dsh", "bin")));
-    assert.ok(extraDirs.includes(join(root, "AppData", "Local", "DSH NEXT", "bin")));
-  });
+      const extraDirs = getDefaultCliExtraDirs(
+        {
+          USERPROFILE: root,
+          LOCALAPPDATA: join(root, "AppData", "Local"),
+          APPDATA: join(root, "AppData", "Roaming"),
+          VOLTA_HOME: join(root, "volta"),
+          NVM_SYMLINK: join(root, "nvm"),
+        },
+        "win32",
+        root,
+      );
+      assert.ok(extraDirs.includes(join(root, ".bun", "bin")));
+      assert.ok(extraDirs.includes(join(root, "scoop", "shims")));
+      assert.ok(extraDirs.includes(join(root, "volta", "bin")));
+      assert.ok(extraDirs.includes(join(root, "nvm")));
+      assert.ok(extraDirs.includes(join(root, ".opencode", "bin")));
+      assert.ok(extraDirs.includes(join(root, ".dsh", "bin")));
+      assert.ok(extraDirs.includes(join(root, "AppData", "Local", "DSH NEXT", "bin")));
+    },
+  );
 
   test("Standard FS install paths resolve agy & DSH NEXT without touching Uninstall Registry, and uninstalled CLIs skip CoreRpcClient", async () => {
     const root = makeTempDir("pmx-fast-fs-no-reg-");
@@ -1098,9 +1097,9 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
     writeFileSync(dshExe, "MZ", "utf8");
     const asarHeaderJson = Buffer.from(
       JSON.stringify({
-        files: { lib: { files: { "desktop-cli.js": { size: 9, offset: "0" } } } }
+        files: { lib: { files: { "desktop-cli.js": { size: 9, offset: "0" } } } },
       }),
-      "utf8"
+      "utf8",
     );
     const aligned = Math.ceil(asarHeaderJson.length / 4) * 4;
     const hdr = Buffer.alloc(16 + aligned);
@@ -1111,7 +1110,7 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
     asarHeaderJson.copy(hdr, 16);
     writeFileSync(
       join(dshRes, "app.asar"),
-      Buffer.concat([hdr, Buffer.from("export {};", "utf8")])
+      Buffer.concat([hdr, Buffer.from("export {};", "utf8")]),
     );
 
     let regQueryCalls = 0;
@@ -1120,20 +1119,20 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       queryRegistry: () => {
         regQueryCalls += 1;
         return "";
-      }
+      },
     });
     const foundDsh = findPackagedDshDesktopCli(mockEnv, "win32", root, {
       queryRegistry: () => {
         regQueryCalls += 1;
         return "";
-      }
+      },
     });
     assert.equal(foundAgy, agyExe);
     assert.equal(foundDsh?.executablePath, dshExe);
     assert.equal(
       regQueryCalls,
       0,
-      "standard FS paths must hit before ever spawning reg.exe Uninstall Registry queries"
+      "standard FS paths must hit before ever spawning reg.exe Uninstall Registry queries",
     );
 
     // Uninstalled provider probe MUST NOT touch CoreRpcClient.listProviders()!
@@ -1141,20 +1140,29 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
     const probeService = new PrismuxProviderProbeService({
       homeDir: root,
       platform: "win32",
-      env: { USERPROFILE: root, LOCALAPPDATA: localAppData, APPDATA: join(root, "AppData", "Roaming"), PATH: "" },
+      env: {
+        USERPROFILE: root,
+        LOCALAPPDATA: localAppData,
+        APPDATA: join(root, "AppData", "Roaming"),
+        PATH: "",
+      },
       refreshEnv: () => undefined,
       coreRpcClient: {
         isConnected: () => true,
         listProviders: async () => {
           rpcCalls += 1;
           return [];
-        }
-      } as never
+        },
+      } as never,
     });
     const missingGemini = await probeService.probeProvider("gemini", { refresh: true });
     assert.equal(missingGemini.installed, false);
     assert.equal(missingGemini.status, "not_installed");
-    assert.equal(rpcCalls, 0, "uninstalled CLI must short-circuit via pure-FS before CoreRpcClient");
+    assert.equal(
+      rpcCalls,
+      0,
+      "uninstalled CLI must short-circuit via pure-FS before CoreRpcClient",
+    );
   });
 
   test("Daemon DSH discovery supports Official DeepSeek Harness Desktop (app.asar/dsh), DSH Desktop Stable (asar:false), DSH Desktop Beta, and validates explicit bootstrap", () => {
@@ -1200,25 +1208,36 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
     writeFileSync(
       officialAsar,
       buildAsar({
-        "package.json": JSON.stringify({ name: "@deepseek-ai/dsh-desktop", version: "0.2.3-alpha.3" }),
+        "package.json": JSON.stringify({
+          name: "@deepseek-ai/dsh-desktop",
+          version: "0.2.3-alpha.3",
+        }),
         "dsh/node_modules/@deepseek-ai/dsh/package.json": JSON.stringify({
           name: "@deepseek-ai/dsh",
-          version: "0.2.3-alpha.3"
+          version: "0.2.3-alpha.3",
         }),
-        "dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js": "export {};"
-      })
+        "dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js": "export {};",
+      }),
     );
 
     const foundOfficial = findPackagedDshDesktopCli(
       { USERPROFILE: officialRoot, LOCALAPPDATA: officialLocal },
       "win32",
       officialRoot,
-      { scanRegistry: false, bypassCache: true }
+      { scanRegistry: false, bypassCache: true },
     );
     assert.equal(foundOfficial?.executablePath, officialExe);
     assert.equal(
       foundOfficial?.bootstrapPath,
-      join(officialAsar, "dsh", "node_modules", "@deepseek-ai", "dsh-desktop-host", "lib", "cli.js")
+      join(
+        officialAsar,
+        "dsh",
+        "node_modules",
+        "@deepseek-ai",
+        "dsh-desktop-host",
+        "lib",
+        "cli.js",
+      ),
     );
     assert.equal(
       resolveDshInstalledVersionFastSync({
@@ -1226,20 +1245,20 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
         bootstrapPath: foundOfficial?.bootstrapPath,
         platform: "win32",
         env: { LOCALAPPDATA: officialLocal },
-        homeDir: officialRoot
+        homeDir: officialRoot,
       }),
-      "0.2.3-alpha.3"
+      "0.2.3-alpha.3",
     );
 
     // Invalid explicit DSH_DESKTOP_DSH_BOOTSTRAP MUST NOT be trusted blindly
     const badExplicit = findPackagedDshDesktopCli(
       {
         DSH_DESKTOP_APP_EXECUTABLE: officialExe,
-        DSH_DESKTOP_DSH_BOOTSTRAP: join(officialAsar, "lib", "desktop-cli.js")
+        DSH_DESKTOP_DSH_BOOTSTRAP: join(officialAsar, "lib", "desktop-cli.js"),
       },
       "win32",
       officialRoot,
-      { scanRegistry: false, bypassCache: true }
+      { scanRegistry: false, bypassCache: true },
     );
     assert.equal(badExplicit, null);
 
@@ -1248,12 +1267,20 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       { DSH_DESKTOP_APP_EXECUTABLE: officialExe },
       "win32",
       officialRoot,
-      { scanRegistry: false, bypassCache: true }
+      { scanRegistry: false, bypassCache: true },
     );
     assert.equal(inferredExplicit?.executablePath, officialExe);
     assert.equal(
       inferredExplicit?.bootstrapPath,
-      join(officialAsar, "dsh", "node_modules", "@deepseek-ai", "dsh-desktop-host", "lib", "cli.js")
+      join(
+        officialAsar,
+        "dsh",
+        "node_modules",
+        "@deepseek-ai",
+        "dsh-desktop-host",
+        "lib",
+        "cli.js",
+      ),
     );
 
     // 2. DSH Desktop Stable (`asar: false` -> `resources/app/lib/desktop-cli.js`)
@@ -1270,14 +1297,14 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
     writeFileSync(
       join(stableAppDir, "node_modules", "@deepseek-ai", "dsh", "package.json"),
       JSON.stringify({ name: "@deepseek-ai/dsh", version: "0.2.1-rc.3" }),
-      "utf8"
+      "utf8",
     );
 
     const foundStable = findPackagedDshDesktopCli(
       { USERPROFILE: stableRoot, LOCALAPPDATA: stableLocal },
       "win32",
       stableRoot,
-      { scanRegistry: false, bypassCache: true }
+      { scanRegistry: false, bypassCache: true },
     );
     assert.equal(foundStable?.executablePath, stableExe);
     assert.equal(foundStable?.bootstrapPath, stableBootstrap);
@@ -1287,9 +1314,9 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
         bootstrapPath: stableBootstrap,
         platform: "win32",
         env: { LOCALAPPDATA: stableLocal },
-        homeDir: stableRoot
+        homeDir: stableRoot,
       }),
-      "0.2.1-rc.3"
+      "0.2.1-rc.3",
     );
   });
 });

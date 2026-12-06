@@ -24,7 +24,7 @@ export interface SystemFontServiceOptions {
 
 const REGISTRY_FONT_KEYS = [
   "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts",
-  "HKCU\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts"
+  "HKCU\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts",
 ] as const;
 
 const FONT_STYLE_SUFFIX_RE =
@@ -35,9 +35,7 @@ export function parseWindowsRegistryFontOutput(stdout: string): string[] {
   const lines = stdout.split(/\r?\n/);
 
   for (const rawLine of lines) {
-    const match = /^\s{2,}(.+?)\s+REG_(?:SZ|EXPAND_SZ|MULTI_SZ)\s+.+$/i.exec(
-      rawLine
-    );
+    const match = /^\s{2,}(.+?)\s+REG_(?:SZ|EXPAND_SZ|MULTI_SZ)\s+.+$/i.exec(rawLine);
     if (!match || !match[1]) {
       continue;
     }
@@ -79,7 +77,7 @@ export function normalizeAndDedupeFontNames(rawFonts: readonly string[]): string
     }
   }
   return [...byLower.values()].sort((a, b) =>
-    a.localeCompare(b, undefined, { sensitivity: "base" })
+    a.localeCompare(b, undefined, { sensitivity: "base" }),
   );
 }
 
@@ -122,13 +120,13 @@ async function defaultDiscoverSystemFonts(): Promise<{
           const { stdout } = await execFileAsync("reg.exe", ["query", key], {
             timeout: 3_000,
             windowsHide: true,
-            maxBuffer: 4 * 1024 * 1024
+            maxBuffer: 4 * 1024 * 1024,
           });
           return parseWindowsRegistryFontOutput(stdout);
         } catch {
           return [];
         }
-      })
+      }),
     );
     const mergedReg = normalizeAndDedupeFontNames(regOutputs.flat());
     if (mergedReg.length > 0) {
@@ -143,7 +141,7 @@ async function defaultDiscoverSystemFonts(): Promise<{
     }
     return {
       fonts: normalizeAndDedupeFontNames(await scanFontFilesInDirs(dirs)),
-      source: "windows-font-dir"
+      source: "windows-font-dir",
     };
   }
 
@@ -155,14 +153,14 @@ async function defaultDiscoverSystemFonts(): Promise<{
     }
     return {
       fonts: normalizeAndDedupeFontNames(await scanFontFilesInDirs(dirs)),
-      source: "macos-font-dir"
+      source: "macos-font-dir",
     };
   }
 
   try {
     const { stdout } = await execFileAsync("fc-list", [":", "family"], {
       timeout: 3_000,
-      maxBuffer: 4 * 1024 * 1024
+      maxBuffer: 4 * 1024 * 1024,
     });
     const families = stdout
       .split(/\r?\n/)
@@ -184,7 +182,7 @@ async function defaultDiscoverSystemFonts(): Promise<{
   }
   return {
     fonts: normalizeAndDedupeFontNames(await scanFontFilesInDirs(linuxDirs)),
-    source: "linux-font-dir"
+    source: "linux-font-dir",
   };
 }
 
@@ -195,9 +193,7 @@ async function defaultDiscoverSystemFonts(): Promise<{
 export class SystemFontService {
   private readonly cacheTtlMs: number;
   private readonly loader: () => Promise<{ fonts: string[]; source: string }>;
-  private cachedResult:
-    | { fonts: string[]; source: string; scannedAt: number }
-    | null = null;
+  private cachedResult: { fonts: string[]; source: string; scannedAt: number } | null = null;
   private inflight: Promise<{ fonts: string[]; source: string }> | null = null;
 
   constructor(options?: SystemFontServiceOptions) {
@@ -222,7 +218,7 @@ export class SystemFontService {
         cached: true,
         source: this.cachedResult.source,
         scannedAt: this.cachedResult.scannedAt,
-        durationMs: Math.max(0, Date.now() - startedAt)
+        durationMs: Math.max(0, Date.now() - startedAt),
       };
     }
 
@@ -238,7 +234,7 @@ export class SystemFontService {
     this.cachedResult = {
       fonts: normalizedFonts,
       source: loaded.source,
-      scannedAt
+      scannedAt,
     };
 
     return {
@@ -247,7 +243,7 @@ export class SystemFontService {
       cached: false,
       source: loaded.source,
       scannedAt,
-      durationMs: Math.max(0, Date.now() - startedAt)
+      durationMs: Math.max(0, Date.now() - startedAt),
     };
   }
 }

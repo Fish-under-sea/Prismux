@@ -1102,8 +1102,7 @@ function normalizePersistedConfig(raw: unknown): OvernightFactoryPersistedConfig
   const enabled = typeof raw["enabled"] === "boolean" ? raw["enabled"] : base.enabled;
   // Backwards-compatible migration: legacy configs without `emailEnabled` inherit `enabled`;
   // once persisted, `emailEnabled` and `enabled` (Nightly Factory) evolve completely independently.
-  const emailEnabled =
-    typeof raw["emailEnabled"] === "boolean" ? raw["emailEnabled"] : enabled;
+  const emailEnabled = typeof raw["emailEnabled"] === "boolean" ? raw["emailEnabled"] : enabled;
 
   const gmailRaw = isPlainRecord(raw["gmail"]) ? raw["gmail"] : {};
   const gmail: OvernightGmailConfig = {
@@ -2562,16 +2561,14 @@ export class OvernightRouteService {
         const secrets = await this.readSecrets();
         const adapter = await this.createInboundAdapterForConfig(this.config, secrets);
         const pollRes = await adapter.pollIncremental();
-        const messages = pollRes.messages
-          .slice(0, limit)
-          .map((msg) => ({
-            messageId: msg.messageId,
-            from: msg.from,
-            subject: msg.subject || "(无主题)",
-            receivedAt: new Date(msg.receivedAt ?? this.now()).toISOString(),
-            snippet: (msg.textBody ?? msg.htmlBody ?? "").replace(/\s+/g, " ").trim().slice(0, 220),
-            attachmentCount: msg.attachments?.length ?? 0,
-          }));
+        const messages = pollRes.messages.slice(0, limit).map((msg) => ({
+          messageId: msg.messageId,
+          from: msg.from,
+          subject: msg.subject || "(无主题)",
+          receivedAt: new Date(msg.receivedAt ?? this.now()).toISOString(),
+          snippet: (msg.textBody ?? msg.htmlBody ?? "").replace(/\s+/g, " ").trim().slice(0, 220),
+          attachmentCount: msg.attachments?.length ?? 0,
+        }));
         return {
           available: true,
           refreshed: true,
@@ -2811,10 +2808,7 @@ export class OvernightRouteService {
       }
       const inFactoryWindow = isWithinExecutionWindow(this.config.strategy, now);
       const factoryRunnableNow = this.config.enabled && inFactoryWindow;
-      void this.pollNow(
-        { scheduledEmailOnly: !factoryRunnableNow },
-        "owner_chief",
-      ).catch(() => {
+      void this.pollNow({ scheduledEmailOnly: !factoryRunnableNow }, "owner_chief").catch(() => {
         // Error recorded in lastPollError.
       });
     }, BOOSTED_EMAIL_POLL_INTERVAL_MS);
@@ -2854,7 +2848,13 @@ export class OvernightRouteService {
     readonly inReplyTo?: string | undefined;
     readonly attachments?: ReadonlyArray<OutboundFileAttachment> | undefined;
     readonly isToolInitiated?: boolean | undefined;
-  }): Promise<{ readonly ok: boolean; readonly recipient?: string; readonly messageId?: string; readonly shortCode?: string; readonly error?: string }> {
+  }): Promise<{
+    readonly ok: boolean;
+    readonly recipient?: string;
+    readonly messageId?: string;
+    readonly shortCode?: string;
+    readonly error?: string;
+  }> {
     const recipient =
       input.recipient?.trim() ||
       this.config.testRecipient.trim() ||
@@ -3495,8 +3495,14 @@ export class OvernightRouteService {
       const summaryText =
         record.oracleSummary ||
         record.errorMessage ||
-        (record.branchName ? `分支 ${record.branchName} · 状态 ${record.status}` : `状态：${record.status}`);
-      const turns: Array<{ role: "user" | "assistant" | "system"; content: string; timestamp?: number }> = [
+        (record.branchName
+          ? `分支 ${record.branchName} · 状态 ${record.status}`
+          : `状态：${record.status}`);
+      const turns: Array<{
+        role: "user" | "assistant" | "system";
+        content: string;
+        timestamp?: number;
+      }> = [
         {
           role: "user",
           content: record.prompt?.trim() || record.subject,
@@ -3508,9 +3514,13 @@ export class OvernightRouteService {
             routedToChiefMain
               ? `邮件队列投递状态（已汇入主秘书主对话）：${record.status}`
               : `夜间工场运行状态：${record.status}${record.branchName ? `（分支：${record.branchName}）` : ""}`,
-            record.oracleSummary ? `${routedToChiefMain ? "受理摘要" : "评审摘要"}：${record.oracleSummary}` : "",
+            record.oracleSummary
+              ? `${routedToChiefMain ? "受理摘要" : "评审摘要"}：${record.oracleSummary}`
+              : "",
             record.errorMessage ? `错误详情：${record.errorMessage}` : "",
-            record.reviewComments.length > 0 ? `评审意见：\n- ${record.reviewComments.join("\n- ")}` : "",
+            record.reviewComments.length > 0
+              ? `评审意见：\n- ${record.reviewComments.join("\n- ")}`
+              : "",
             logLines ? `近期阶段日志：\n${logLines}` : "",
           ]
             .filter(Boolean)
@@ -3640,13 +3650,9 @@ export class OvernightRouteService {
         this.chiefManager?.getUnifiedPolicy().channels.emailIntakeMode ??
         "unified_chief";
       const shouldPollEmail =
-        this.config.emailEnabled &&
-        (intakeMode === "unified_chief" || factoryRunnableNow);
+        this.config.emailEnabled && (intakeMode === "unified_chief" || factoryRunnableNow);
       if (shouldPollEmail) {
-        void this.pollNow(
-          { scheduledEmailOnly: !factoryRunnableNow },
-          "owner_chief",
-        ).catch(() => {
+        void this.pollNow({ scheduledEmailOnly: !factoryRunnableNow }, "owner_chief").catch(() => {
           // Error already recorded in lastPollError.
         });
       }
@@ -3933,7 +3939,10 @@ export class OvernightRouteService {
       if (typeof st["localWorktreeOnlyNoPush"] === "boolean") {
         next.strategy.localWorktreeOnlyNoPush = st["localWorktreeOnlyNoPush"];
       }
-      if (st["emailIntakeMode"] === "unified_chief" || st["emailIntakeMode"] === "factory_tag_only") {
+      if (
+        st["emailIntakeMode"] === "unified_chief" ||
+        st["emailIntakeMode"] === "factory_tag_only"
+      ) {
         next.strategy.emailIntakeMode = st["emailIntakeMode"];
       }
       if (isPlainRecord(st["circuitBreaker"])) {
@@ -5794,9 +5803,11 @@ export class OvernightRouteService {
                           : undefined;
                     const rawBody = typeof data["body"] === "string" ? data["body"] : undefined;
                     const resolvedTextBody =
-                      explicitText ?? (rawBody !== undefined && bodyFmt !== "HTML" ? rawBody : undefined);
+                      explicitText ??
+                      (rawBody !== undefined && bodyFmt !== "HTML" ? rawBody : undefined);
                     const resolvedHtmlBody =
-                      explicitHtml ?? (rawBody !== undefined && bodyFmt === "HTML" ? rawBody : undefined);
+                      explicitHtml ??
+                      (rawBody !== undefined && bodyFmt === "HTML" ? rawBody : undefined);
                     const fullTo = extractAgentMailAddressList(data["to"]);
                     const fullFrom = extractAgentMailAddressFromField(data["from"]);
                     const rawInReplyTo =
@@ -5806,7 +5817,9 @@ export class OvernightRouteService {
                           ? data["inReplyTo"].trim()
                           : undefined;
                     const rawRefs = Array.isArray(data["references"])
-                      ? data["references"].filter((r): r is string => typeof r === "string" && r.trim().length > 0)
+                      ? data["references"].filter(
+                          (r): r is string => typeof r === "string" && r.trim().length > 0,
+                        )
                       : typeof data["references"] === "string"
                         ? data["references"].split(/\s+/).filter(Boolean)
                         : undefined;
@@ -5868,7 +5881,11 @@ export class OvernightRouteService {
                     };
 
                     // 1. Hydrate normal attachments (download via `agently-cli attachment +download` when only `attachment_id` is returned)
-                    for (let attIdx = 0; attIdx < rawAtts.length && parsedAtts.length < MAX_INBOUND_MAIL_ATTACHMENTS; attIdx += 1) {
+                    for (
+                      let attIdx = 0;
+                      attIdx < rawAtts.length && parsedAtts.length < MAX_INBOUND_MAIL_ATTACHMENTS;
+                      attIdx += 1
+                    ) {
                       const rawAtt = rawAtts[attIdx];
                       if (!isPlainRecord(rawAtt)) continue;
                       let attName =
@@ -5876,16 +5893,19 @@ export class OvernightRouteService {
                         (typeof rawAtt["name"] === "string" && rawAtt["name"].trim()) ||
                         `attachment-${attIdx + 1}.bin`;
                       let attMime =
-                        (typeof rawAtt["content_type"] === "string" && rawAtt["content_type"].trim()) ||
+                        (typeof rawAtt["content_type"] === "string" &&
+                          rawAtt["content_type"].trim()) ||
                         (typeof rawAtt["mime_type"] === "string" && rawAtt["mime_type"].trim()) ||
                         (typeof rawAtt["mimeType"] === "string" && rawAtt["mimeType"].trim()) ||
                         "application/octet-stream";
                       const attUrl =
-                        (typeof rawAtt["download_url"] === "string" && rawAtt["download_url"].trim()) ||
+                        (typeof rawAtt["download_url"] === "string" &&
+                          rawAtt["download_url"].trim()) ||
                         (typeof rawAtt["url"] === "string" && rawAtt["url"].trim()) ||
                         undefined;
                       const attBase64 =
-                        (typeof rawAtt["content_base64"] === "string" && rawAtt["content_base64"].trim()) ||
+                        (typeof rawAtt["content_base64"] === "string" &&
+                          rawAtt["content_base64"].trim()) ||
                         (typeof rawAtt["base64"] === "string" && rawAtt["base64"].trim()) ||
                         undefined;
                       let attLocalPath =
@@ -5893,8 +5913,10 @@ export class OvernightRouteService {
                         (typeof rawAtt["path"] === "string" && rawAtt["path"].trim()) ||
                         undefined;
                       const attId =
-                        (typeof rawAtt["attachment_id"] === "string" && rawAtt["attachment_id"].trim()) ||
-                        (typeof rawAtt["attachmentId"] === "string" && rawAtt["attachmentId"].trim()) ||
+                        (typeof rawAtt["attachment_id"] === "string" &&
+                          rawAtt["attachment_id"].trim()) ||
+                        (typeof rawAtt["attachmentId"] === "string" &&
+                          rawAtt["attachmentId"].trim()) ||
                         (typeof rawAtt["id"] === "string" && rawAtt["id"].trim()) ||
                         undefined;
                       const rawSize = rawAtt["size"];
@@ -5910,7 +5932,8 @@ export class OvernightRouteService {
                         !attLocalPath &&
                         !attBase64 &&
                         attId &&
-                        (attSizeBytes === undefined || attSizeBytes <= MAX_DOWNLOAD_ATTACHMENT_BYTES)
+                        (attSizeBytes === undefined ||
+                          attSizeBytes <= MAX_DOWNLOAD_ATTACHMENT_BYTES)
                       ) {
                         try {
                           const baseDir = ensureStagingDir();
@@ -5941,14 +5964,18 @@ export class OvernightRouteService {
                                   ? dlJson
                                   : null;
                             const savedTo =
-                              dlData && typeof dlData["saved_to"] === "string" && dlData["saved_to"].trim()
+                              dlData &&
+                              typeof dlData["saved_to"] === "string" &&
+                              dlData["saved_to"].trim()
                                 ? dlData["saved_to"].trim()
                                 : undefined;
                             if (savedTo && NodeFS.existsSync(savedTo)) {
                               attLocalPath = savedTo;
                             } else {
                               // Fallback: pick first file materialized inside relSubDir
-                              const entries = NodeFS.readdirSync(absSubDir, { withFileTypes: true });
+                              const entries = NodeFS.readdirSync(absSubDir, {
+                                withFileTypes: true,
+                              });
                               const firstFile = entries.find((e) => e.isFile());
                               if (firstFile) {
                                 attLocalPath = NodePath.join(absSubDir, firstFile.name);
@@ -6000,10 +6027,7 @@ export class OvernightRouteService {
 
                     // 2. Hydrate inline images embedded directly inside fresh HTML body
                     // (e.g. QQ Mail `<img src="https://wx.mail.qq.com/download/download?..." image-inside-content="1">`)
-                    if (
-                      resolvedHtmlBody &&
-                      parsedAtts.length < MAX_INBOUND_MAIL_ATTACHMENTS
-                    ) {
+                    if (resolvedHtmlBody && parsedAtts.length < MAX_INBOUND_MAIL_ATTACHMENTS) {
                       const inlineImages = extractFreshHtmlInlineImages(
                         resolvedHtmlBody,
                         MAX_INBOUND_MAIL_ATTACHMENTS - parsedAtts.length,
@@ -6026,11 +6050,17 @@ export class OvernightRouteService {
                             });
                             if (!resp.ok) continue;
                             const contentLen = Number(resp.headers.get("content-length") ?? "NaN");
-                            if (Number.isFinite(contentLen) && contentLen > MAX_INLINE_IMAGE_BYTES) {
+                            if (
+                              Number.isFinite(contentLen) &&
+                              contentLen > MAX_INLINE_IMAGE_BYTES
+                            ) {
                               continue;
                             }
                             const bytes = new Uint8Array(await resp.arrayBuffer());
-                            if (bytes.byteLength === 0 || bytes.byteLength > MAX_INLINE_IMAGE_BYTES) {
+                            if (
+                              bytes.byteLength === 0 ||
+                              bytes.byteLength > MAX_INLINE_IMAGE_BYTES
+                            ) {
                               continue;
                             }
                             const detected = detectRasterImageFromMagicBytes(bytes);
@@ -6039,9 +6069,9 @@ export class OvernightRouteService {
                               continue;
                             }
                             const baseDir = ensureStagingDir();
-                            const safeBase = inline.suggestedName
-                              .replace(/[\r\n\t/\\<>:"|?*]+/g, "_")
-                              .trim() || `inline-image-${inlineIdx + 1}`;
+                            const safeBase =
+                              inline.suggestedName.replace(/[\r\n\t/\\<>:"|?*]+/g, "_").trim() ||
+                              `inline-image-${inlineIdx + 1}`;
                             const finalName = /\.(?:png|jpe?g|gif|webp)$/i.test(safeBase)
                               ? safeBase
                               : `${safeBase}${detected.ext}`;
@@ -6362,8 +6392,7 @@ export class OvernightRouteService {
                     await adapter.acknowledgeProcessed?.(email.messageId);
                     this.activeInboundEmailWindows.delete(email.messageId);
                   } else {
-                    chiefMailRecord.oracleSummary =
-                      "主秘书已受理并委派处理，完成后将自动回邮。";
+                    chiefMailRecord.oracleSummary = "主秘书已受理并委派处理，完成后将自动回邮。";
                   }
                 } else {
                   chiefMailRecord.status = "failed";
@@ -6450,7 +6479,8 @@ export class OvernightRouteService {
             branchName: null,
             changedFilesCount: 0,
             testPassed: null,
-            oracleSummary: breakerDecision.reason ?? "夜间工场防死循环熔断器生效中，已跳过本次执行。",
+            oracleSummary:
+              breakerDecision.reason ?? "夜间工场防死循环熔断器生效中，已跳过本次执行。",
             reviewComments: [],
             deepLink: null,
             reportSent: false,
@@ -6468,7 +6498,12 @@ export class OvernightRouteService {
 
         // Preferred v5 path: launch a real visible Prismux Worktree thread on `apps/server` (< 200ms)!
         const workspaceDir = config.strategy.targetWorkspaceDir.trim();
-        if (!waitForCompletion && this.coreChiefBridge?.isConfigured() && workspaceDir && NodeFS.existsSync(workspaceDir)) {
+        if (
+          !waitForCompletion &&
+          this.coreChiefBridge?.isConfigured() &&
+          workspaceDir &&
+          NodeFS.existsSync(workspaceDir)
+        ) {
           const senderAddr = extractEmailAddress(email.from) || email.from;
           const runId = `run-${polledAt}-${NodeCrypto.randomUUID().slice(0, 6)}`;
           const launched = await this.coreChiefBridge.launchWorktreeTask({
@@ -6731,7 +6766,11 @@ export class OvernightRouteService {
         record.status = "cancelled";
         record.stage = "cancelled";
         record.completedAt = this.now();
-        this.circuitBreaker.recordRunFinished({ succeeded: false, cancelled: true, nowMs: record.completedAt });
+        this.circuitBreaker.recordRunFinished({
+          succeeded: false,
+          cancelled: true,
+          nowMs: record.completedAt,
+        });
         this.persistRuns();
         return record;
       }
@@ -7070,8 +7109,7 @@ export class OvernightRouteService {
     }
     if (typeof rawBody["provider"] === "string" && rawBody["provider"].trim().length > 0) {
       const effectiveProvider = this.resolveEffectiveAgentProvider(rawBody["provider"].trim());
-      const nextModel =
-        typeof rawBody["model"] === "string" ? rawBody["model"].trim() : task.model;
+      const nextModel = typeof rawBody["model"] === "string" ? rawBody["model"].trim() : task.model;
       this.assertOvernightProviderAndModelAllowed(effectiveProvider, nextModel);
       task.provider = rawBody["provider"].trim();
     } else if (typeof rawBody["model"] === "string") {

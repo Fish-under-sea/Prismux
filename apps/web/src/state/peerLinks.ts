@@ -9,7 +9,11 @@ import {
   createPeerLinkEnvironmentAtoms,
   linkThroughRoutes,
 } from "@prismux/client-runtime/state/peerLinks";
-import { AuthAccessReadScope, AuthAccessWriteScope, type EnvironmentId } from "@prismux/core-contracts";
+import {
+  AuthAccessReadScope,
+  AuthAccessWriteScope,
+  type EnvironmentId,
+} from "@prismux/core-contracts";
 import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 import { useEffect, useEffectEvent } from "react";

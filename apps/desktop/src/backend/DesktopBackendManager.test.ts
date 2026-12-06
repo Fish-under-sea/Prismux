@@ -821,8 +821,14 @@ describe("DesktopBackendManager", () => {
       );
       assert.equal(DesktopBackendManager.normalizeLoopbackDaemonUrl("http://0.0.0.0:4199"), null);
       assert.equal(DesktopBackendManager.normalizeLoopbackDaemonUrl("http://localhost:4199"), null);
-      assert.equal(DesktopBackendManager.normalizeLoopbackDaemonUrl("https://127.0.0.1:4199"), null);
-      assert.equal(DesktopBackendManager.normalizeLoopbackDaemonUrl("http://192.168.1.5:4199"), null);
+      assert.equal(
+        DesktopBackendManager.normalizeLoopbackDaemonUrl("https://127.0.0.1:4199"),
+        null,
+      );
+      assert.equal(
+        DesktopBackendManager.normalizeLoopbackDaemonUrl("http://192.168.1.5:4199"),
+        null,
+      );
 
       DesktopBackendManager.setLoopbackDaemonCredentials({
         url: "http://127.0.0.1:4199",

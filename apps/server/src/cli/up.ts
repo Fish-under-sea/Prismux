@@ -178,7 +178,8 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   if (Option.getOrElse(flags.connect, () => false)) {
     return yield* new CliError.UserError({
       cause: "connect",
-      userMessage: "Prismux Connect cloud relay is unavailable in local-first Prismux builds. Use --lan or Tailscale QR pairing instead.",
+      userMessage:
+        "Prismux Connect cloud relay is unavailable in local-first Prismux builds. Use --lan or Tailscale QR pairing instead.",
     });
   }
 
@@ -340,7 +341,9 @@ export const upCommand = Command.make("up", {
     Flag.withDefault(false),
   ),
 }).pipe(
-  Command.withShortDescription("Set up LAN/tailnet remote access and the Prismux background service."),
+  Command.withShortDescription(
+    "Set up LAN/tailnet remote access and the Prismux background service.",
+  ),
   Command.withDescription(
     "Set up LAN/tailnet remote access and the Prismux background service. Without a terminal, a needed restart runs without asking and stops running agent turns.",
   ),

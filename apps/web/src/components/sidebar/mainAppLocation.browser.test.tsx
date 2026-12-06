@@ -1,4 +1,9 @@
-import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@prismux/core-contracts";
+import {
+  EnvironmentId,
+  MessageId,
+  ThreadId,
+  type AssistantCitation,
+} from "@prismux/core-contracts";
 import type { AnyRouter } from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";

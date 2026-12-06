@@ -367,9 +367,7 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
       setLocalError(null);
       try {
         const payload =
-          mode === "selected"
-            ? { ids: Array.from(selectedIds) }
-            : { scope: "archived" as const };
+          mode === "selected" ? { ids: Array.from(selectedIds) } : { scope: "archived" as const };
         const res = await daemon.requestJson<DaemonChiefSessionMutateResponse>(
           "/v1/chief/sessions/batch-delete",
           {
@@ -553,9 +551,7 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
                 <HistoryIcon className="size-4 text-primary" />
-                <span className="text-xs font-semibold text-foreground">
-                  后台会话与归档池
-                </span>
+                <span className="text-xs font-semibold text-foreground">后台会话与归档池</span>
                 <Badge variant="info" className="font-mono text-[10.5px]">
                   <ZapIcon className="mr-0.5 size-3" />
                   缓存复用 {storage?.totalCacheReuseHits ?? 0} 次
@@ -567,7 +563,8 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
                 ) : null}
               </div>
               <p className="text-[11px] leading-relaxed text-muted-foreground">
-                仅统计未落入主秘书的后台与隔离会话；主秘书主对话及已汇入队列的 QQ 私聊、授权邮件由主线程承载，不计入本池配额。
+                仅统计未落入主秘书的后台与隔离会话；主秘书主对话及已汇入队列的 QQ
+                私聊、授权邮件由主线程承载，不计入本池配额。
               </p>
             </div>
 
@@ -617,10 +614,12 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
           <div className="mt-3 grid gap-2.5 sm:grid-cols-4">
             <div className="rounded-lg border border-border/50 bg-background/50 px-3 py-2 sm:col-span-2">
               <div className="flex items-center justify-between text-[11px]">
-                <span className="text-muted-foreground">归档池本地占用（按保留天数 / 条数 / 磁盘治理）</span>
+                <span className="text-muted-foreground">
+                  归档池本地占用（按保留天数 / 条数 / 磁盘治理）
+                </span>
                 <span className="font-mono font-medium tabular-nums text-foreground">
-                  {formatByteCount(storage?.totalBytes ?? 0)} / {policy?.maxTotalStorageMb ?? 500} MB
-                  （{archiveDiskPercent}%）
+                  {formatByteCount(storage?.totalBytes ?? 0)} / {policy?.maxTotalStorageMb ?? 500}{" "}
+                  MB （{archiveDiskPercent}%）
                 </span>
               </div>
               <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-foreground/10">
@@ -639,8 +638,8 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
               </div>
               <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[10.5px] text-muted-foreground">
                 <span>
-                  归档 {storage?.archivedCount ?? 0} / {policy?.maxArchivedSessions ?? 200} 条 · 保留{" "}
-                  {policy?.archiveRetentionDays ?? 30} 天
+                  归档 {storage?.archivedCount ?? 0} / {policy?.maxArchivedSessions ?? 200} 条 ·
+                  保留 {policy?.archiveRetentionDays ?? 30} 天
                 </span>
                 <span>累计已处理 {formatTokenCount(storage?.totalTokens ?? 0)} tokens</span>
               </div>
@@ -785,7 +784,8 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
                   <span className="text-[11px] text-muted-foreground">M tokens</span>
                 </div>
                 <p className="text-[10.5px] text-muted-foreground">
-                  默认中性值 300M tokens；在阈值内持久复用同一会话与 KV 缓存，超阈值自动提纯记忆并归档切新。
+                  默认中性值 300M tokens；在阈值内持久复用同一会话与 KV
+                  缓存，超阈值自动提纯记忆并归档切新。
                 </p>
               </div>
 
@@ -951,7 +951,8 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
                 按隔离命名空间自动整理合并碎片记忆线索，并精准降噪三类问题：
                 <strong className="font-medium text-foreground/90">废弃历史叙事</strong>、
                 <strong className="font-medium text-foreground/90">纯负向约束</strong>、
-                <strong className="font-medium text-foreground/90">机械格式脚手架</strong>。每晚定时与激活时段空闲做梦二选一启用。
+                <strong className="font-medium text-foreground/90">机械格式脚手架</strong>
+                。每晚定时与激活时段空闲做梦二选一启用。
               </p>
             </div>
 
@@ -1145,7 +1146,8 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
               className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/50 bg-background/50 px-3 py-2 text-[11px]"
             >
               <span className="text-foreground/90">
-                最近做梦（{formatTimestamp(lastDreamReport.completedAt)}）：{lastDreamReport.summary}
+                最近做梦（{formatTimestamp(lastDreamReport.completedAt)}）：
+                {lastDreamReport.summary}
               </span>
               <span className="font-mono text-[10.5px] text-muted-foreground">
                 废弃历史 {lastDreamReport.noiseCounts.obsoleteHistory} · 纯负向约束{" "}
@@ -1372,14 +1374,18 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
               const detail = detailsById[session.id];
               const ratioPct = Math.min(
                 100,
-                Math.round((session.estimatedTokens / Math.max(1, effectiveSingleSessionLimit)) * 100),
+                Math.round(
+                  (session.estimatedTokens / Math.max(1, effectiveSingleSessionLimit)) * 100,
+                ),
               );
 
               return (
                 <div
                   key={session.id}
                   data-pmx-chief-session-row={session.id}
-                  data-pmx-chief-session-routing={isRoutedToChiefMain ? "chief_main_thread" : "isolated_session"}
+                  data-pmx-chief-session-routing={
+                    isRoutedToChiefMain ? "chief_main_thread" : "isolated_session"
+                  }
                   className={`rounded-xl border transition-colors ${
                     isSelected
                       ? "border-primary/45 bg-primary/[0.04]"
@@ -1433,7 +1439,10 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
                           </Badge>
                         ) : null}
                         {session.memoryDistilledEntryId ? (
-                          <Badge variant="outline" className="text-[10px] text-emerald-600 dark:text-emerald-400">
+                          <Badge
+                            variant="outline"
+                            className="text-[10px] text-emerald-600 dark:text-emerald-400"
+                          >
                             <DatabaseIcon className="mr-0.5 size-2.5" />
                             已沉淀记忆
                           </Badge>

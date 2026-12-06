@@ -1158,7 +1158,10 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           { path: plain, git: null, threadCount: 1 },
           {
             path: repo,
-            git: { remoteKey: "github.com/Fish-under-sea/Prismux", repository: "Fish-under-sea/Prismux" },
+            git: {
+              remoteKey: "github.com/Fish-under-sea/Prismux",
+              repository: "Fish-under-sea/Prismux",
+            },
             threadCount: 2,
           },
         ]);
@@ -1219,7 +1222,10 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
 
           const input = { claudeHomePath, codexHomePath, configBaseDir };
           const result = yield* runScan(input);
-          const git = { remoteKey: "github.com/Fish-under-sea/Prismux", repository: "Fish-under-sea/Prismux" };
+          const git = {
+            remoteKey: "github.com/Fish-under-sea/Prismux",
+            repository: "Fish-under-sea/Prismux",
+          };
           expect(
             result.candidates.map((candidate) => ({ path: candidate.path, git: candidate.git })),
           ).toEqual([

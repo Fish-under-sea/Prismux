@@ -4,10 +4,7 @@ import {
   SidebarChiefWorkspaceCapsule,
   type ChiefStatusSnapshotLite,
 } from "./SidebarChiefWorkspaceCapsule";
-import {
-  formatChiefWorkspaceCapsuleTitle,
-  isChiefWorkspacePath,
-} from "./sidebarWorkspaceGrouping";
+import { formatChiefWorkspaceCapsuleTitle, isChiefWorkspacePath } from "./sidebarWorkspaceGrouping";
 
 describe("SidebarChiefWorkspaceCapsule & chief workspace path helpers", () => {
   it("recognizes ~/.prismux/chief-workspace paths across Windows and POSIX without false positives", () => {

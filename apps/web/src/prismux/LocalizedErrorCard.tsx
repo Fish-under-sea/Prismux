@@ -30,9 +30,7 @@ const ERROR_CARD_COPY = {
  * displays a localized title, optional status badge, concise diagnosis, actionable tips,
  * and a default-collapsed "查看原始报错" drawer + one-click "复制原始报错" button.
  */
-export const LocalizedErrorCard = memo(function LocalizedErrorCard(
-  props: LocalizedErrorCardProps,
-) {
+export const LocalizedErrorCard = memo(function LocalizedErrorCard(props: LocalizedErrorCardProps) {
   const {
     error,
     errorClass,
@@ -95,8 +93,7 @@ export const LocalizedErrorCard = memo(function LocalizedErrorCard(
       ? "border-warning/40 bg-warning/15 text-warning-foreground"
       : "border-error/40 bg-error/15 text-error-foreground";
 
-  const titleClass =
-    variant === "warning" ? "text-warning-foreground" : "text-error-foreground";
+  const titleClass = variant === "warning" ? "text-warning-foreground" : "text-error-foreground";
 
   const bodyClass =
     variant === "warning" ? "text-warning-foreground/90" : "text-error-foreground/90";
@@ -138,10 +135,7 @@ export const LocalizedErrorCard = memo(function LocalizedErrorCard(
       </div>
 
       {/* Concise Chinese diagnosis */}
-      <p
-        data-localized-error-diagnosis="1"
-        className={cn("text-xs leading-relaxed", bodyClass)}
-      >
+      <p data-localized-error-diagnosis="1" className={cn("text-xs leading-relaxed", bodyClass)}>
         {diagnosed.diagnosisZh}
       </p>
 

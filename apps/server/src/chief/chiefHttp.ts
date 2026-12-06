@@ -113,10 +113,7 @@ export function resolveChiefModelSelection(input: {
   const normalizedProvider = input.requestedProvider?.trim().toLowerCase() ?? "";
   const candidateKeys =
     normalizedProvider.length > 0
-      ? [
-          ...(CHIEF_PROVIDER_TO_INSTANCE_CANDIDATES[normalizedProvider] ?? []),
-          normalizedProvider,
-        ]
+      ? [...(CHIEF_PROVIDER_TO_INSTANCE_CANDIDATES[normalizedProvider] ?? []), normalizedProvider]
       : [];
 
   let matchedProvider: ServerProvider | undefined;
@@ -158,9 +155,13 @@ export function resolveChiefModelSelection(input: {
       ? requestedModel
       : input.fallbackSelection && input.fallbackSelection.instanceId === instanceId
         ? input.fallbackSelection.model
-        : providerModels.find((m) => m.isDefault)?.slug ??
+        : (providerModels.find((m) => m.isDefault)?.slug ??
           providerModels[0]?.slug ??
-          (instanceId === "antigravity" ? "gemini-3-flash" : isGeminiProvider ? "auto" : "default");
+          (instanceId === "antigravity"
+            ? "gemini-3-flash"
+            : isGeminiProvider
+              ? "auto"
+              : "default"));
 
   const REASONING_OPTION_IDS = new Set([
     "reasoningEffort",
@@ -177,8 +178,7 @@ export function resolveChiefModelSelection(input: {
     descriptorPool.find((d) => d.type === "select" && d.role === "reasoning") ??
     descriptorPool.find((d) => d.type === "select" && REASONING_OPTION_IDS.has(d.id));
   const fallbackReasoningId =
-    matchedProvider?.driver === "antigravity" ||
-    String(instanceId).toLowerCase() === "antigravity"
+    matchedProvider?.driver === "antigravity" || String(instanceId).toLowerCase() === "antigravity"
       ? "thought_level"
       : "reasoningEffort";
   const reasoningOptionId = reasoningDescriptor?.id ?? fallbackReasoningId;
@@ -211,7 +211,10 @@ export function resolveChiefModelSelection(input: {
           resolvedEffortValue = caseInsensitive.id;
         }
       }
-      options = [...preservedFallbackOptions, { id: reasoningOptionId, value: resolvedEffortValue }];
+      options = [
+        ...preservedFallbackOptions,
+        { id: reasoningOptionId, value: resolvedEffortValue },
+      ];
     }
   } else {
     options =
@@ -356,7 +359,9 @@ const stageInboundMediaAttachments = Effect.fn("ChiefHttp.stageInboundMediaAttac
     const url = readOptionalString(raw, "url");
     const caption = readOptionalString(raw, "caption");
     const keyframePaths = Array.isArray(raw["keyframePaths"])
-      ? raw["keyframePaths"].filter((p): p is string => typeof p === "string" && p.trim().length > 0)
+      ? raw["keyframePaths"].filter(
+          (p): p is string => typeof p === "string" && p.trim().length > 0,
+        )
       : [];
 
     if (kind === "video") {
@@ -369,7 +374,10 @@ const stageInboundMediaAttachments = Effect.fn("ChiefHttp.stageInboundMediaAttac
         if (frameBytes !== null) {
           const ok = yield* storeBytes({
             type: "image",
-            name: sanitizeAttachmentName(`${name}-keyframe-${k + 1}.jpg`, `video-keyframe-${k + 1}.jpg`),
+            name: sanitizeAttachmentName(
+              `${name}-keyframe-${k + 1}.jpg`,
+              `video-keyframe-${k + 1}.jpg`,
+            ),
             mimeType: "image/jpeg",
             bytes: frameBytes,
           });
@@ -425,7 +433,9 @@ const stageInboundMediaAttachments = Effect.fn("ChiefHttp.stageInboundMediaAttac
           continue;
         }
       }
-      notes.push(`[${kind === "sticker" ? "表情包" : "图片"} ${name}${caption ? `：${caption}` : "（暂无法读取图片数据）"}]`);
+      notes.push(
+        `[${kind === "sticker" ? "表情包" : "图片"} ${name}${caption ? `：${caption}` : "（暂无法读取图片数据）"}]`,
+      );
       continue;
     }
 
@@ -1201,8 +1211,7 @@ const statusRoute = HttpRouter.add(
         : null;
     const mainRunStatus = mainShell?.activityRunStatus ?? null;
     const activeRunId = mainShell?.activeRunId ?? null;
-    const queuedCount =
-      mainRecords?.runs.filter((run) => run.status === "queued").length ?? 0;
+    const queuedCount = mainRecords?.runs.filter((run) => run.status === "queued").length ?? 0;
     const mainThreadRunning =
       (activeRunId !== null && activeRunId !== undefined) ||
       mainRunStatus === "preparing" ||
@@ -1292,7 +1301,10 @@ const launchWorktreeTaskRoute = HttpRouter.add(
           commandId: CommandId.make(`chief:wt-project:${yield* random.uuidV4()}`),
           projectId: ProjectId.make(`proj-${(yield* random.uuidV4()).slice(0, 12)}`),
           title:
-            requestedWorkspaceRoot.split(/[/\\]+/).filter(Boolean).pop() ?? "Prismux Workspace",
+            requestedWorkspaceRoot
+              .split(/[/\\]+/)
+              .filter(Boolean)
+              .pop() ?? "Prismux Workspace",
           workspaceRoot: requestedWorkspaceRoot,
         });
         targetProject = bootstrapped.project;
@@ -1343,9 +1355,7 @@ const launchWorktreeTaskRoute = HttpRouter.add(
         messageId: MessageId.make(`chief:wt-msg:${yield* random.uuidV4()}`),
         text: prompt,
         attachments: [],
-        ...(parentThreadId !== undefined
-          ? { senderThreadId: ThreadId.make(parentThreadId) }
-          : {}),
+        ...(parentThreadId !== undefined ? { senderThreadId: ThreadId.make(parentThreadId) } : {}),
       },
       createdBy: "agent",
       creationSource: "server",
@@ -1399,7 +1409,9 @@ const approvalRespondRoute = HttpRouter.add(
     const body = isRecord(rawBody) ? rawBody : {};
     const threadId = readOptionalString(body, "threadId");
     const requestId = readOptionalString(body, "requestId");
-    const decisionRaw = readOptionalString(body, "decision") as ProviderApprovalDecision | undefined;
+    const decisionRaw = readOptionalString(body, "decision") as
+      | ProviderApprovalDecision
+      | undefined;
     const feedback = readOptionalString(body, "feedback");
 
     if (!threadId || !requestId || !decisionRaw || !VALID_APPROVAL_DECISIONS.has(decisionRaw)) {
@@ -1491,7 +1503,8 @@ const userInputRespondRoute = HttpRouter.add(
       return HttpServerResponse.jsonUnsafe(
         {
           ok: false,
-          error: 'Fields "threadId", "requestId", and either "answers" or "dismiss: true" are required.',
+          error:
+            'Fields "threadId", "requestId", and either "answers" or "dismiss: true" are required.',
         },
         { status: 400, headers: NO_STORE },
       );
@@ -1676,9 +1689,7 @@ const interruptRoute = HttpRouter.add(
         ...(requestedRunId ? { runId: RunId.make(requestedRunId) } : {}),
         reason,
       })
-      .pipe(
-        Effect.orElseSucceed(() => ({ type: "no_active_run" as const })),
-      );
+      .pipe(Effect.orElseSucceed(() => ({ type: "no_active_run" as const })));
 
     let cancelledQueuedCount = 0;
     if (clearQueued) {
@@ -1706,8 +1717,7 @@ const interruptRoute = HttpRouter.add(
 
     const interrupted = interruptResult.type === "interrupt_requested";
     const interruptedRunId =
-      interruptResult.type === "interrupt_requested" ||
-      interruptResult.type === "already_terminal"
+      interruptResult.type === "interrupt_requested" || interruptResult.type === "already_terminal"
         ? interruptResult.run.id
         : null;
 

@@ -179,14 +179,12 @@ describe("Prismux installDownloadedUpdate security & lifecycle", () => {
       const validExe = NodePath.join(updatesDir, "Prismux-Setup-0.1.1-alpha.1-win-x64.exe");
       await NodeFSP.writeFile(validExe, "MZ-original-payload");
       const actualHash = await computeFileSha256Hex(validExe);
-      const tamperedHash =
-        actualHash.startsWith("a") ? `b${actualHash.slice(1)}` : `a${actualHash.slice(1)}`;
+      const tamperedHash = actualHash.startsWith("a")
+        ? `b${actualHash.slice(1)}`
+        : `a${actualHash.slice(1)}`;
 
       let spawned = false;
-      const makeDeps = (
-        filePath: string,
-        sha256: string,
-      ): PrismuxInstallDownloadedUpdateDeps => ({
+      const makeDeps = (filePath: string, sha256: string): PrismuxInstallDownloadedUpdateDeps => ({
         platform: process.platform,
         portableMode: false,
         allowedUpdatesDirs: [updatesDir],
@@ -326,7 +324,10 @@ describe("Prismux installDownloadedUpdate security & lifecycle", () => {
             portableMode: false,
             allowedUpdatesDirs: [updatesDir],
             resolveAuthoritativeDownload: () =>
-              Effect.succeed({ downloadedFilePath: installerExe, downloadedSha256: expectedSha256 }),
+              Effect.succeed({
+                downloadedFilePath: installerExe,
+                downloadedSha256: expectedSha256,
+              }),
             showItemInFolder: () => {
               events.push("showItemInFolder");
             },
@@ -379,7 +380,10 @@ describe("Prismux installDownloadedUpdate security & lifecycle", () => {
             portableMode: false,
             allowedUpdatesDirs: [updatesDir],
             resolveAuthoritativeDownload: () =>
-              Effect.succeed({ downloadedFilePath: installerExe, downloadedSha256: expectedSha256 }),
+              Effect.succeed({
+                downloadedFilePath: installerExe,
+                downloadedSha256: expectedSha256,
+              }),
             showItemInFolder: () => {},
             markQuitting: () => Effect.void,
             stopManagedProcesses: () => Effect.void,
@@ -505,7 +509,10 @@ describe("Prismux installDownloadedUpdate security & lifecycle", () => {
     const lifecycleLayer = Layer.mergeAll(
       DesktopShutdown.layer,
       DesktopState.layer,
-      Layer.succeed(DesktopEnvironment.DesktopEnvironment, {} as DesktopEnvironment.DesktopEnvironment["Service"]),
+      Layer.succeed(
+        DesktopEnvironment.DesktopEnvironment,
+        {} as DesktopEnvironment.DesktopEnvironment["Service"],
+      ),
       Layer.succeed(DesktopWindow.DesktopWindow, {} as DesktopWindow.DesktopWindow["Service"]),
       Layer.succeed(ElectronApp.ElectronApp, {} as ElectronApp.ElectronApp["Service"]),
       Layer.succeed(ElectronTheme.ElectronTheme, {} as ElectronTheme.ElectronTheme["Service"]),

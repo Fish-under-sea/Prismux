@@ -213,13 +213,7 @@ export interface AgentAuxCodexGoal {
   threadId: string;
   goalId: string;
   objective: string;
-  status:
-    | "active"
-    | "paused"
-    | "blocked"
-    | "usage_limited"
-    | "budget_limited"
-    | "complete";
+  status: "active" | "paused" | "blocked" | "usage_limited" | "budget_limited" | "complete";
   tokenBudget: number | null;
   tokensUsed: number;
   timeUsedSeconds: number;
@@ -288,6 +282,6 @@ export type AgentAuxWatchListener = (snapshot: AgentAuxInspectResponse) => void;
 export interface AgentAuxInspectable {
   inspect(query: AgentAuxInspectQuery): Promise<AgentAuxInspectResponse>;
   resolveWatchTargets(
-    query: AgentAuxInspectQuery
+    query: AgentAuxInspectQuery,
   ): Promise<{ dirs: string[]; resolvedExact: boolean }>;
 }

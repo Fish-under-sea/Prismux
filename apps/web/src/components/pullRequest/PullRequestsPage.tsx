@@ -1714,10 +1714,7 @@ export function PullRequestsPage() {
                       </span>
                     ) : null}
                   </div>
-                  <div
-                    ref={managedSearchContainerRef}
-                    className="min-w-0 flex-1 basis-52 max-w-md"
-                  >
+                  <div ref={managedSearchContainerRef} className="min-w-0 flex-1 basis-52 max-w-md">
                     {searchInput}
                   </div>
                 </div>

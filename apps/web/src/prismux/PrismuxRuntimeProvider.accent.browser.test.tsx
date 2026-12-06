@@ -39,25 +39,13 @@ function AccentProbeWorkbench() {
   return (
     <div className="flex flex-col gap-4 p-4">
       <div className="flex gap-2">
-        <button
-          type="button"
-          data-testid="mode-light"
-          onClick={() => setThemeMode("light")}
-        >
+        <button type="button" data-testid="mode-light" onClick={() => setThemeMode("light")}>
           Light
         </button>
-        <button
-          type="button"
-          data-testid="mode-dark"
-          onClick={() => setThemeMode("dark")}
-        >
+        <button type="button" data-testid="mode-dark" onClick={() => setThemeMode("dark")}>
           Dark
         </button>
-        <button
-          type="button"
-          data-testid="mode-glass"
-          onClick={() => setThemeMode("glass")}
-        >
+        <button type="button" data-testid="mode-glass" onClick={() => setThemeMode("glass")}>
           Glass
         </button>
         <button
@@ -81,9 +69,7 @@ function AccentProbeWorkbench() {
         <button
           type="button"
           data-testid="accent-system"
-          onClick={() =>
-            setAppearance((prev) => ({ ...prev, accentMode: "system", accent: "" }))
-          }
+          onClick={() => setAppearance((prev) => ({ ...prev, accentMode: "system", accent: "" }))}
         >
           System
         </button>
@@ -113,11 +99,7 @@ function AccentProbeWorkbench() {
         onThemeModeChange={(m: ThemeMode) => setThemeMode(m)}
       />
 
-      <ThemePaletteCard
-        config={appearance}
-        onChange={setAppearance}
-        onOpenColorPicker={() => {}}
-      />
+      <ThemePaletteCard config={appearance} onChange={setAppearance} onOpenColorPicker={() => {}} />
     </div>
   );
 }
@@ -208,9 +190,7 @@ describe("PrismuxRuntimeProvider real-Chromium Light/Dark/Glass accent verificat
     // 2. Bright yellow (#facc15) in Light mode -> dark #000000 ink on button & active sidebar card updates
     await page.getByTestId("accent-yellow").click();
     await expectAccentRendered("#facc15", "#000000", "light", "0");
-    await expect
-      .poll(() => getComputedStyle(sidebarCard).borderColor)
-      .not.toBe(lightEmeraldBorder);
+    await expect.poll(() => getComputedStyle(sidebarCard).borderColor).not.toBe(lightEmeraldBorder);
 
     // 3. External built-in theme switch (`ocean` sets data-theme-id + inline context chips) must NOT clobber accent
     setTheme("ocean");

@@ -1024,7 +1024,12 @@ export const make = Effect.gen(function* () {
       // Avoid emitting spurious occluded:true on transient maximize/unmaximize/focus DWM transitions
       // when the window is not minimized and not system-occluded, and skip redundant false->false IPC spam.
       const nextOccluded = computeWindowOccluded();
-      if (nextOccluded && !systemOccluded && !window.isMinimized() && lastEmittedOccluded === false) {
+      if (
+        nextOccluded &&
+        !systemOccluded &&
+        !window.isMinimized() &&
+        lastEmittedOccluded === false
+      ) {
         return;
       }
       if (lastEmittedOccluded === nextOccluded) {

@@ -3,12 +3,7 @@ import { useLocale } from "gt-react";
 import { getActiveLocale } from "../../i18n/messages";
 import type { SidebarStorageLike } from "../sidebar/prismuxSidebarQuickNav.logic";
 
-export const WORKSPACE_BOARD_LANE_ORDER = [
-  "todo",
-  "in-progress",
-  "in-review",
-  "done",
-] as const;
+export const WORKSPACE_BOARD_LANE_ORDER = ["todo", "in-progress", "in-review", "done"] as const;
 
 export type WorkspaceBoardLaneId = (typeof WORKSPACE_BOARD_LANE_ORDER)[number];
 
@@ -311,12 +306,7 @@ export function useWorkspaceBoardCopy(): WorkspaceBoardCopy {
 }
 
 export function isWorkspaceBoardLaneId(value: unknown): value is WorkspaceBoardLaneId {
-  return (
-    value === "todo" ||
-    value === "in-progress" ||
-    value === "in-review" ||
-    value === "done"
-  );
+  return value === "todo" || value === "in-progress" || value === "in-review" || value === "done";
 }
 
 export function formatWorkspaceBoardModelLabel(modelName: string | null | undefined): string {
@@ -512,9 +502,7 @@ export function togglePinWorkspaceCard(
   cardKey: string,
   currentlyPinned: boolean,
 ): WorkspaceBoardPersistedState {
-  return currentlyPinned
-    ? unpinWorkspaceCard(state, cardKey)
-    : pinWorkspaceCard(state, cardKey);
+  return currentlyPinned ? unpinWorkspaceCard(state, cardKey) : pinWorkspaceCard(state, cardKey);
 }
 
 export function resetWorkspaceLaneOverrides(
@@ -580,7 +568,8 @@ export function buildWorkspaceBoardProjection(
   for (const input of inputs) {
     const inferredLane = inferWorkspaceBoardLane(input);
     const lane = resolveCardLane(input, state);
-    const isManualLane = Boolean(state.laneOverrides[input.key]) && lane === state.laneOverrides[input.key];
+    const isManualLane =
+      Boolean(state.laneOverrides[input.key]) && lane === state.laneOverrides[input.key];
     const isPinned = resolveCardPinned(input, state);
     const card: WorkspaceBoardCard = { ...input, lane, inferredLane, isManualLane, isPinned };
     laneTotals[lane] += 1;

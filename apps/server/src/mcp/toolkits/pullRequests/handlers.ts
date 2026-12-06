@@ -1107,10 +1107,7 @@ const make = Effect.gen(function* () {
                 });
               }).pipe(Effect.catchCause(dispatchFailure(PullRequestUnlinkFailedError))),
             );
-            const groups = Map.groupBy(
-              matching,
-              (pr) => `${pr.host}/${pr.repository}/${pr.state}`,
-            );
+            const groups = Map.groupBy(matching, (pr) => `${pr.host}/${pr.repository}/${pr.state}`);
             return {
               unlinked: [...groups.values()].map((prs) => ({
                 host: prs[0]!.host,

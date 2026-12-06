@@ -3,7 +3,7 @@ import {
   CliUpdateError,
   type CliUpdateInstallResult,
   type CliUpdatesCheckResponse,
-  type CliUpdateService
+  type CliUpdateService,
 } from "../system/CliUpdateService.js";
 
 export interface CliUpdateRouteResponse {
@@ -28,25 +28,20 @@ export class CliUpdateRouteService {
     this.service = service;
   }
 
-  async handleCheck(
-    searchParams: URLSearchParams
-  ): Promise<CliUpdateRouteResponse> {
+  async handleCheck(searchParams: URLSearchParams): Promise<CliUpdateRouteResponse> {
     const force = parseTruthyFlag(searchParams.get("force"));
     const provider = searchParams.get("provider")?.trim() || null;
     const response: CliUpdatesCheckResponse = await this.service.checkUpdates({
       force,
-      provider
+      provider,
     });
     return {
       statusCode: 200,
-      payload: response
+      payload: response,
     };
   }
 
-  async handleInstall(
-    rawBody: unknown,
-    callerScope: CallerScope
-  ): Promise<CliUpdateRouteResponse> {
+  async handleInstall(rawBody: unknown, callerScope: CallerScope): Promise<CliUpdateRouteResponse> {
     if (callerScope !== "owner_chief") {
       return {
         statusCode: 403,
@@ -54,32 +49,36 @@ export class CliUpdateRouteService {
           ok: false,
           error: {
             code: "forbidden",
-            message: "仅主控端（owner_chief）允许执行 CLI 自动更新。"
-          }
-        }
+            message: "仅主控端（owner_chief）允许执行 CLI 自动更新。",
+          },
+        },
       };
     }
 
-    if (!isRecord(rawBody) || typeof rawBody.provider !== "string" || rawBody.provider.trim().length === 0) {
+    if (
+      !isRecord(rawBody) ||
+      typeof rawBody.provider !== "string" ||
+      rawBody.provider.trim().length === 0
+    ) {
       return {
         statusCode: 400,
         payload: {
           ok: false,
           error: {
             code: "invalid_params",
-            message: 'Request body must include a non-empty string "provider".'
-          }
-        }
+            message: 'Request body must include a non-empty string "provider".',
+          },
+        },
       };
     }
 
     try {
       const result: CliUpdateInstallResult = await this.service.installUpdate(
-        rawBody.provider.trim()
+        rawBody.provider.trim(),
       );
       return {
         statusCode: 200,
-        payload: result
+        payload: result,
       };
     } catch (error) {
       if (error instanceof CliUpdateError) {
@@ -89,9 +88,9 @@ export class CliUpdateRouteService {
             ok: false,
             error: {
               code: error.code,
-              message: error.message
-            }
-          }
+              message: error.message,
+            },
+          },
         };
       }
       return {
@@ -100,9 +99,9 @@ export class CliUpdateRouteService {
           ok: false,
           error: {
             code: "CLI_UPDATE_INTERNAL_ERROR",
-            message: error instanceof Error ? error.message : String(error)
-          }
-        }
+            message: error instanceof Error ? error.message : String(error),
+          },
+        },
       };
     }
   }

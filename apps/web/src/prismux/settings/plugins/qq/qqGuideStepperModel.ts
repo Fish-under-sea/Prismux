@@ -79,11 +79,7 @@ export function resolveStepDrawerTarget(input: {
   readonly manualOverride: QqManualStepOverride;
 }): QqExpandableStep | null {
   if (input.manualOverride === "collapsed") return null;
-  if (
-    input.manualOverride === 1 ||
-    input.manualOverride === 2 ||
-    input.manualOverride === 3
-  ) {
+  if (input.manualOverride === 1 || input.manualOverride === 2 || input.manualOverride === 3) {
     return input.manualOverride;
   }
   return input.currentGuideStep === 4 ? null : input.currentGuideStep;
@@ -209,7 +205,9 @@ export function deriveQqRealtimeStatus(input: {
       tone: "amber",
       pulse: true,
       badgeLabel: input.botUin ? `重连中 · ${input.botUin}` : "OneBot 重连中",
-      headline: input.botUin ? `机器人 QQ ${input.botUin} 已就绪（OneBot 重连中）` : "NeroNet 已就绪（OneBot 重连中）",
+      headline: input.botUin
+        ? `机器人 QQ ${input.botUin} 已就绪（OneBot 重连中）`
+        : "NeroNet 已就绪（OneBot 重连中）",
       description:
         "NeroNet 进程在线，但 OneBot v11 WebSocket 通道暂未连上；可点击「立即重连 OneBot」或等待 3 秒自动恢复。",
       step4Done: false,
@@ -224,7 +222,9 @@ export function deriveQqRealtimeStatus(input: {
       tone: "amber",
       pulse: true,
       badgeLabel: "等待扫码登录",
-      headline: input.hasQrImage ? "虚拟屏二维码已就绪，请点击下方按钮扫码" : "正在拉起登录窗口并同步二维码…",
+      headline: input.hasQrImage
+        ? "虚拟屏二维码已就绪，请点击下方按钮扫码"
+        : "正在拉起登录窗口并同步二维码…",
       description:
         input.activeMode === "wsl-linux"
           ? "点击下方按钮即可弹出放大化交互式 WSL 虚拟屏，扫码并勾选「自动登录」后弹窗会自动关闭。"
@@ -295,7 +295,12 @@ export function mapVirtualScreenClickToX11(input: {
   readonly rectWidth: number;
   readonly rectHeight: number;
   readonly bounds?: QqVirtualScreenBounds | null;
-}): { readonly x: number; readonly y: number; readonly pctX: number; readonly pctY: number } | null {
+}): {
+  readonly x: number;
+  readonly y: number;
+  readonly pctX: number;
+  readonly pctY: number;
+} | null {
   if (
     !Number.isFinite(input.rectWidth) ||
     !Number.isFinite(input.rectHeight) ||

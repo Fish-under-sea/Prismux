@@ -323,9 +323,7 @@ export const emailMcpOnly = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return (
-    scope?.emailMcpEnabled === true &&
-    scope.thread !== undefined &&
-    scope.thread.subagent !== true
+    scope?.emailMcpEnabled === true && scope.thread !== undefined && scope.thread.subagent !== true
   );
 };
 

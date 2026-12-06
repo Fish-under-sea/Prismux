@@ -112,10 +112,7 @@ const envLocal = EnvironmentId.make("local");
 const envReadOnly = EnvironmentId.make("readonly");
 const projectId = ProjectId.make("proj-1");
 
-function makeShell(
-  id: string,
-  overrides: Partial<MockShell> = {},
-): MockShell {
+function makeShell(id: string, overrides: Partial<MockShell> = {}): MockShell {
   return {
     id: ThreadId.make(id),
     environmentId: envLocal,
@@ -220,11 +217,7 @@ describe("useThreadActions.archiveThreadsBatch", () => {
     expect(result.skippedRunningCount).toBe(2); // tRunning + childRunning
     expect(result.skippedUnauthorizedCount).toBe(1); // tReadOnly
     expect(result.failed).toHaveLength(0);
-    expect(result.archived.map((ref) => ref.threadId)).toEqual([
-      childArchivable.id,
-      t1.id,
-      t2.id,
-    ]);
+    expect(result.archived.map((ref) => ref.threadId)).toEqual([childArchivable.id, t1.id, t2.id]);
 
     // Archived mutations called only for the 3 eligible threads
     expect(state.archive).toHaveBeenCalledTimes(3);

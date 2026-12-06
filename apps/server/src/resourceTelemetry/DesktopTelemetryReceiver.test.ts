@@ -392,7 +392,10 @@ await Effect.runPromise(program);
         const demand = yield* waitForControlType("setDiagnosticsDemand");
         expect(demand.enabled).toBe(true);
 
-        const makeSnapshot = (sequence: number, idleSeconds: number): DesktopHostTelemetryMessage => {
+        const makeSnapshot = (
+          sequence: number,
+          idleSeconds: number,
+        ): DesktopHostTelemetryMessage => {
           const sampledAtUnixMs = Date.now();
           return {
             version: 1,

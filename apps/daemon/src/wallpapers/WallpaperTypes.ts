@@ -120,25 +120,20 @@ export const ALLOWED_IMAGE_EXTENSIONS = new Set<string>([
   ".webp",
   ".gif",
   ".bmp",
-  ".avif"
+  ".avif",
 ]);
 
-export const ALLOWED_VIDEO_EXTENSIONS = new Set<string>([
-  ".mp4",
-  ".webm",
-  ".mov",
-  ".m4v"
-]);
+export const ALLOWED_VIDEO_EXTENSIONS = new Set<string>([".mp4", ".webm", ".mov", ".m4v"]);
 
 export const ALL_RECOGNIZED_VIDEO_EXTENSIONS = new Set<string>([
   ...ALLOWED_VIDEO_EXTENSIONS,
   ".mkv",
-  ".avi"
+  ".avi",
 ]);
 
 export const ALLOWED_IMPORT_EXTENSIONS = new Set<string>([
   ...ALLOWED_IMAGE_EXTENSIONS,
-  ...ALLOWED_VIDEO_EXTENSIONS
+  ...ALLOWED_VIDEO_EXTENSIONS,
 ]);
 
 export const BUILTIN_WEBWALLGL_WALLPAPERS: readonly WallpaperInventoryItem[] = [];

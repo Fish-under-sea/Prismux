@@ -180,8 +180,12 @@ export function MobileAppSettingsRow() {
       title={gt("Mobile Web access")}
       description={
         hasLanAccess
-          ? gt("Scan the QR code with your phone browser to open this Prismux workspace over LAN or Tailscale.")
-          : gt("LAN access is off. Enable network access or Tailscale HTTPS in Environments & remote access to scan and connect from your phone browser.")
+          ? gt(
+              "Scan the QR code with your phone browser to open this Prismux workspace over LAN or Tailscale.",
+            )
+          : gt(
+              "LAN access is off. Enable network access or Tailscale HTTPS in Environments & remote access to scan and connect from your phone browser.",
+            )
       }
       control={
         <div className="flex flex-wrap items-center gap-2">
@@ -243,7 +247,11 @@ export function MobileAppSettingsRow() {
                       aria-label={isCopied ? gt("Copied URL") : gt("Copy URL")}
                       onClick={() => copyToClipboard(activeEndpoint.url)}
                     >
-                      {isCopied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
+                      {isCopied ? (
+                        <CheckIcon className="size-3" />
+                      ) : (
+                        <CopyIcon className="size-3" />
+                      )}
                     </Button>
                   </div>
                   <Button

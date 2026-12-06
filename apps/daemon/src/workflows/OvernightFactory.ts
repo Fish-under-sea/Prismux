@@ -55,7 +55,10 @@ import {
   type WorktreeSandboxPolicy,
 } from "../sandbox/WorktreeSandbox.js";
 import { sanitizeChildEnv } from "../core/CoreServerSupervisor.js";
-import { findPackagedAntigravityCli, getDefaultCliExtraDirs } from "../system/CliBinaryDiscovery.js";
+import {
+  findPackagedAntigravityCli,
+  getDefaultCliExtraDirs,
+} from "../system/CliBinaryDiscovery.js";
 import {
   buildSafeCliSpawnSpec,
   decodeWindowsProcessOutput,
@@ -823,7 +826,10 @@ function decodeBase64Url(input: string): string {
 }
 
 function decodeBytesWithCharset(bytes: Uint8Array, rawCharset?: string): string {
-  const charset = (rawCharset ?? "utf-8").trim().replace(/^["']|["']$/g, "").toLowerCase();
+  const charset = (rawCharset ?? "utf-8")
+    .trim()
+    .replace(/^["']|["']$/g, "")
+    .toLowerCase();
   const normalized =
     charset === "gb2312" || charset === "gbk" || charset === "cp936"
       ? "gb18030"
@@ -842,7 +848,11 @@ function decodeQuotedPrintableBytes(raw: string): Buffer {
   const out: number[] = [];
   for (let i = 0; i < unfolded.length; i += 1) {
     const ch = unfolded[i]!;
-    if (ch === "=" && i + 2 < unfolded.length && /^[0-9A-Fa-f]{2}$/.test(unfolded.slice(i + 1, i + 3))) {
+    if (
+      ch === "=" &&
+      i + 2 < unfolded.length &&
+      /^[0-9A-Fa-f]{2}$/.test(unfolded.slice(i + 1, i + 3))
+    ) {
       out.push(Number.parseInt(unfolded.slice(i + 1, i + 3), 16));
       i += 2;
     } else {
@@ -889,7 +899,11 @@ function extractHeaderParam(headerValue: string, paramName: string): string | un
       try {
         const pctBytes: number[] = [];
         for (let i = 0; i < encoded.length; i += 1) {
-          if (encoded[i] === "%" && i + 2 < encoded.length && /^[0-9A-Fa-f]{2}$/.test(encoded.slice(i + 1, i + 3))) {
+          if (
+            encoded[i] === "%" &&
+            i + 2 < encoded.length &&
+            /^[0-9A-Fa-f]{2}$/.test(encoded.slice(i + 1, i + 3))
+          ) {
             pctBytes.push(Number.parseInt(encoded.slice(i + 1, i + 3), 16));
             i += 2;
           } else {
@@ -902,7 +916,10 @@ function extractHeaderParam(headerValue: string, paramName: string): string | un
       }
     }
   }
-  const plainRe = new RegExp(`(?:^|;)\\s*${paramName}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^;\\s]+))`, "i");
+  const plainRe = new RegExp(
+    `(?:^|;)\\s*${paramName}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^;\\s]+))`,
+    "i",
+  );
   const match = plainRe.exec(headerValue);
   const val = match?.[1] ?? match?.[2] ?? match?.[3];
   return val !== undefined ? decodeRfc2047EncodedWords(val.trim()) : undefined;
@@ -983,7 +1000,7 @@ function parseMimeEntityRecursive(
 ): void {
   if (depth > 8) return;
   const contentType = headers.get("content-type") ?? "text/plain; charset=utf-8";
-  const mimeType = (contentType.split(";")[0]?.trim().toLowerCase() || "text/plain");
+  const mimeType = contentType.split(";")[0]?.trim().toLowerCase() || "text/plain";
   const transferEncoding = headers.get("content-transfer-encoding");
   const disposition = headers.get("content-disposition") ?? "";
   const contentId = headers.get("content-id")?.replace(/^<|>$/g, "").trim();
@@ -1011,9 +1028,11 @@ function parseMimeEntityRecursive(
     extractHeaderParam(disposition, "filename") ?? extractHeaderParam(contentType, "name");
   const isAttachmentDisposition = /^attachment\b/i.test(disposition.trim());
   const isInlineCidMedia =
-    Boolean(contentId) && (mimeType.startsWith("image/") || mimeType.startsWith("video/") || mimeType.startsWith("audio/"));
-  const isBinaryPart =
-    !mimeType.startsWith("text/") && mimeType !== "application/pgp-signature";
+    Boolean(contentId) &&
+    (mimeType.startsWith("image/") ||
+      mimeType.startsWith("video/") ||
+      mimeType.startsWith("audio/"));
+  const isBinaryPart = !mimeType.startsWith("text/") && mimeType !== "application/pgp-signature";
 
   if (isAttachmentDisposition || isInlineCidMedia || filename || isBinaryPart) {
     if (collector.attachments.length >= MAX_EMAIL_ATTACHMENTS) return;
@@ -1021,10 +1040,16 @@ function parseMimeEntityRecursive(
     const kind = inferEmailAttachmentKind(mimeType);
     const maxBytes = kind === "image" ? MAX_EMAIL_IMAGE_BYTES : MAX_EMAIL_FILE_BYTES;
     if (bytes.byteLength === 0 || bytes.byteLength > maxBytes) return;
-    const ext = mimeType.split("/")[1]?.replace(/[^a-z0-9]/gi, "").slice(0, 8) || "bin";
+    const ext =
+      mimeType
+        .split("/")[1]
+        ?.replace(/[^a-z0-9]/gi, "")
+        .slice(0, 8) || "bin";
     const resolvedName =
       filename?.trim() ||
-      (contentId ? `cid-${contentId.replace(/[^a-zA-Z0-9._-]/g, "_")}.${ext}` : `email-part-${collector.attachments.length + 1}.${ext}`);
+      (contentId
+        ? `cid-${contentId.replace(/[^a-zA-Z0-9._-]/g, "_")}.${ext}`
+        : `email-part-${collector.attachments.length + 1}.${ext}`);
     collector.attachments.push({
       kind,
       name: resolvedName,
@@ -1140,14 +1165,19 @@ function extractGmailParts(
     }
   }
   const contentId = partHeaders.get("content-id")?.replace(/^<|>$/g, "").trim();
-  const filename = typeof part.filename === "string" ? decodeRfc2047EncodedWords(part.filename.trim()) : "";
+  const filename =
+    typeof part.filename === "string" ? decodeRfc2047EncodedWords(part.filename.trim()) : "";
   const isAttachmentPart =
     Boolean(part.body?.attachmentId) ||
     filename.length > 0 ||
     (Boolean(contentId) && !mime.startsWith("text/") && !mime.startsWith("multipart/"));
 
   if (isAttachmentPart && !mime.startsWith("multipart/")) {
-    const ext = mime.split("/")[1]?.replace(/[^a-z0-9]/gi, "").slice(0, 8) || "bin";
+    const ext =
+      mime
+        .split("/")[1]
+        ?.replace(/[^a-z0-9]/gi, "")
+        .slice(0, 8) || "bin";
     collector.pendingAttachments.push({
       ...(part.body?.attachmentId ? { attachmentId: part.body.attachmentId } : {}),
       ...(part.body?.data ? { inlineData: part.body.data } : {}),
@@ -2116,8 +2146,7 @@ export function createDefaultOvernightCodingExecutor(
     });
 
     const executablePath =
-      findExec(plan.commands) ??
-      (provider === "antigravity" ? findPackagedAntigravityCli() : null);
+      findExec(plan.commands) ?? (provider === "antigravity" ? findPackagedAntigravityCli() : null);
     if (!executablePath) {
       throw new Error(
         `未在系统 PATH 中检测到 ${plan.providerLabel} CLI（${plan.commands.join(" / ")}）。请先安装并登录对应 CLI，或在执行策略中切换为已安装的合规执行代理。`,
@@ -3082,7 +3111,9 @@ export class OvernightFactory {
         testCommand: stageA.repoTarget.testCommand,
         ...(lastTestFailure !== undefined ? { lastTestFailure } : {}),
         ...(routedMeta?.provider ? { routedProvider: routedMeta.provider } : {}),
-        ...(runOptions?.agentTimeoutMs !== undefined ? { timeoutMs: runOptions.agentTimeoutMs } : {}),
+        ...(runOptions?.agentTimeoutMs !== undefined
+          ? { timeoutMs: runOptions.agentTimeoutMs }
+          : {}),
         ...(routedMeta?.modelId ? { routedModelId: routedMeta.modelId } : {}),
         ...(runOptions?.signal ? { signal: runOptions.signal } : {}),
         onLog: (message, level = "info") => {
@@ -3524,7 +3555,10 @@ export class OvernightFactory {
       ]);
       for (const line of configRaw.split(/\r?\n/)) {
         const trimmed = line.trim();
-        if (trimmed.startsWith("user.name ") && trimmed.slice("user.name ".length).trim().length > 0) {
+        if (
+          trimmed.startsWith("user.name ") &&
+          trimmed.slice("user.name ".length).trim().length > 0
+        ) {
           hasName = true;
         } else if (
           trimmed.startsWith("user.email ") &&

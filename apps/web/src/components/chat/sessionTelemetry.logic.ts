@@ -1223,7 +1223,8 @@ export function deriveSessionContextBreakdown(input: {
       case "user_message": {
         const messageId = typeof raw.messageId === "string" ? raw.messageId : null;
         const inlineText = typeof raw.text === "string" && raw.text.length > 0 ? raw.text : "";
-        const resolvedText = inlineText || (messageId ? (messageTextById.get(messageId) ?? "") : "");
+        const resolvedText =
+          inlineText || (messageId ? (messageTextById.get(messageId) ?? "") : "");
         if (messageId && resolvedText.length > 0) seenMessageIds.add(messageId);
         if (resolvedText.length > 0) conversationEst += estimateContextTextTokens(resolvedText);
         if (Array.isArray(raw.attachments) && raw.attachments.length > 0) {
@@ -1234,7 +1235,8 @@ export function deriveSessionContextBreakdown(input: {
       case "assistant_message": {
         const messageId = typeof raw.messageId === "string" ? raw.messageId : null;
         const inlineText = typeof raw.text === "string" && raw.text.length > 0 ? raw.text : "";
-        const resolvedText = inlineText || (messageId ? (messageTextById.get(messageId) ?? "") : "");
+        const resolvedText =
+          inlineText || (messageId ? (messageTextById.get(messageId) ?? "") : "");
         if (messageId && resolvedText.length > 0) seenMessageIds.add(messageId);
         if (resolvedText.length > 0) conversationEst += estimateContextTextTokens(resolvedText);
         break;
@@ -1372,14 +1374,22 @@ export function deriveSessionContextBreakdown(input: {
   // Reconcile wire-omitted tool results & measured assistant output tokens so omitted payloads
   // never collapse into "对话 2 · 工具 14" while dumping the remainder into "系统与指令".
   if (omittedToolResultCount > 0) {
-    const remainingBudget = Math.max(0, usedTokens - conversationEst - reasoningEst - toolsEst - systemNoticeEst);
-    const conservativePerOmitted = Math.min(900, Math.max(220, Math.round(remainingBudget / (omittedToolResultCount * 3))));
+    const remainingBudget = Math.max(
+      0,
+      usedTokens - conversationEst - reasoningEst - toolsEst - systemNoticeEst,
+    );
+    const conservativePerOmitted = Math.min(
+      900,
+      Math.max(220, Math.round(remainingBudget / (omittedToolResultCount * 3))),
+    );
     toolsEst += omittedToolResultCount * conservativePerOmitted;
   }
   if (lastCompletedCompactionIdx < 0) {
     let measuredOutputTokens = 0;
     for (const turn of serverProjection?.providerTurns ?? []) {
-      measuredOutputTokens += nonNegInt(turn.turnTokenUsage?.outputTokens ?? turn.tokenUsage?.outputTokens);
+      measuredOutputTokens += nonNegInt(
+        turn.turnTokenUsage?.outputTokens ?? turn.tokenUsage?.outputTokens,
+      );
     }
     if (measuredOutputTokens === 0) {
       measuredOutputTokens = nonNegInt(
@@ -1388,7 +1398,10 @@ export function deriveSessionContextBreakdown(input: {
     }
     const observedDialogueTokens = conversationEst + reasoningEst;
     if (measuredOutputTokens > observedDialogueTokens && observedDialogueTokens < usedTokens) {
-      const cappedTarget = Math.min(measuredOutputTokens, Math.max(observedDialogueTokens, Math.round(usedTokens * 0.75)));
+      const cappedTarget = Math.min(
+        measuredOutputTokens,
+        Math.max(observedDialogueTokens, Math.round(usedTokens * 0.75)),
+      );
       conversationEst += Math.max(0, cappedTarget - observedDialogueTokens);
     }
   }

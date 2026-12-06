@@ -1800,7 +1800,11 @@ export class DaemonRpcServer {
       const rawBody = await readJsonBody(req);
       const body = isRecord(rawBody) ? rawBody : {};
       if (typeof body["enabled"] !== "boolean") {
-        throw new BusinessRouteError(400, "INVALID_PARAMS", 'Field "enabled" (boolean) is required.');
+        throw new BusinessRouteError(
+          400,
+          "INVALID_PARAMS",
+          'Field "enabled" (boolean) is required.',
+        );
       }
       const slot = this.chiefManager.setEnabled(body["enabled"]);
       this.onChiefEnabledChanged?.(slot.enabled !== false);
@@ -2511,9 +2515,7 @@ export class DaemonRpcServer {
       const rawBody = await readJsonBody(req);
       const body = isRecord(rawBody) ? rawBody : {};
       const result = this.chiefIngress
-        ? this.chiefIngress.handleApprovalResolved(
-            body as unknown as ChiefApprovalResolvedPayload,
-          )
+        ? this.chiefIngress.handleApprovalResolved(body as unknown as ChiefApprovalResolvedPayload)
         : { removed: false };
       writeJsonResponse(res, 200, { ok: true, ...result });
       return true;
@@ -2682,7 +2684,11 @@ export class DaemonRpcServer {
         );
       }
       if (!this.qqGroupPolicyStore) {
-        throw new BusinessRouteError(503, "SERVICE_UNAVAILABLE", "QQ group policy store unavailable.");
+        throw new BusinessRouteError(
+          503,
+          "SERVICE_UNAVAILABLE",
+          "QQ group policy store unavailable.",
+        );
       }
       const groupId = decodeURIComponent(qqGroupPolicyMatch[1]!);
       if (method === "GET") {
@@ -2798,8 +2804,9 @@ export class DaemonRpcServer {
       return true;
     }
 
-    const qqGroupAnnDeleteMatch =
-      /^\/v1\/chief\/qq-groups\/([^/]+)\/announcements\/([^/]+)$/.exec(pathname);
+    const qqGroupAnnDeleteMatch = /^\/v1\/chief\/qq-groups\/([^/]+)\/announcements\/([^/]+)$/.exec(
+      pathname,
+    );
     if (method === "DELETE" && qqGroupAnnDeleteMatch) {
       const trustedCallerScope = this.authenticateHttpRequest(req, res);
       if (trustedCallerScope === null) return true;
@@ -3906,7 +3913,11 @@ export class DaemonRpcServer {
       }
       const canonicalPluginPath = `/plugins/${targetPluginId}${subPath}`;
       const matched = this.pluginHost.matchRoute(upperMethod, canonicalPluginPath);
-      if (!matched || matched.pluginId !== targetPluginId || typeof matched.handler !== "function") {
+      if (
+        !matched ||
+        matched.pluginId !== targetPluginId ||
+        typeof matched.handler !== "function"
+      ) {
         writeJsonResponse(res, 404, {
           ok: false,
           code: "PLUGIN_ROUTE_NOT_FOUND",
@@ -4111,7 +4122,9 @@ export class DaemonRpcServer {
           ok: sent.ok,
           delivered: sent.ok,
           ...(sent.recipient ? { recipient: sent.recipient } : {}),
-          detail: sent.ok ? `已发送邮件至 ${sent.recipient ?? "默认收件人"}。` : (sent.error ?? "邮件发送失败。"),
+          detail: sent.ok
+            ? `已发送邮件至 ${sent.recipient ?? "默认收件人"}。`
+            : (sent.error ?? "邮件发送失败。"),
           ...(sent.error ? { error: sent.error } : {}),
         });
         return true;
@@ -4600,15 +4613,13 @@ export class DaemonRpcServer {
 
             const MAX_COALESCED_REPLAY_BYTES = 64 * 1024;
             let isSyncReplay = true;
-            let pendingReplay:
-              | {
-                  ptyId: string;
-                  seq: number;
-                  timestamp: number;
-                  data: string;
-                  bytes: number;
-                }
-              | null = null;
+            let pendingReplay: {
+              ptyId: string;
+              seq: number;
+              timestamp: number;
+              data: string;
+              bytes: number;
+            } | null = null;
             const flushPendingReplay = () => {
               if (pendingReplay !== null) {
                 sendJson({

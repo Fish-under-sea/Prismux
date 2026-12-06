@@ -485,15 +485,27 @@ describe("settings sidebar indicator motion state machine", () => {
     expect(SETTINGS_NAV_GEOMETRY_TOLERANCE_PX).toBe(1);
     expect(
       areGeometryMapsEqual(
-        { "/settings/general": { y: 0, height: 28 }, "/settings/appearance": { y: 30, height: 28 } },
-        { "/settings/general": { y: 0, height: 28 }, "/settings/appearance": { y: 30, height: 28 } },
+        {
+          "/settings/general": { y: 0, height: 28 },
+          "/settings/appearance": { y: 30, height: 28 },
+        },
+        {
+          "/settings/general": { y: 0, height: 28 },
+          "/settings/appearance": { y: 30, height: 28 },
+        },
       ),
     ).toBe(true);
     // Fractional DPI 1px jitter is absorbed to prevent ResizeObserver ping-pong loops
     expect(
       areGeometryMapsEqual(
-        { "/settings/general": { y: 0, height: 28 }, "/settings/appearance": { y: 30, height: 28 } },
-        { "/settings/general": { y: 1, height: 29 }, "/settings/appearance": { y: 31, height: 27 } },
+        {
+          "/settings/general": { y: 0, height: 28 },
+          "/settings/appearance": { y: 30, height: 28 },
+        },
+        {
+          "/settings/general": { y: 1, height: 29 },
+          "/settings/appearance": { y: 31, height: 27 },
+        },
       ),
     ).toBe(true);
     // Real layout changes (>= 2px) are still detected

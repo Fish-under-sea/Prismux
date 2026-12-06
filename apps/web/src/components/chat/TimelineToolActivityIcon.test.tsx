@@ -352,10 +352,7 @@ describe("PrismuxWordmark & TimelineToolActivityIcon de-T3 branding", () => {
       <GTProvider locale="zh" translations={{}}>
         <TimelineRowCtx value={shared}>
           <TimelineRowActivityCtx value={DEFAULT_ACTIVITY}>
-            <SimpleWorkEntryRow
-              workEntry={legacyEntry}
-              workspaceRoot="D:\\Fish-code\\Prismux"
-            />
+            <SimpleWorkEntryRow workEntry={legacyEntry} workspaceRoot="D:\\Fish-code\\Prismux" />
           </TimelineRowActivityCtx>
         </TimelineRowCtx>
       </GTProvider>,

@@ -133,9 +133,7 @@ export function normalizeMobileAccessUrl(url: string | null | undefined): string
 
 export function formatPrismuxTrayTooltip(count: number): string {
   const safeCount = normalizeRunningAgentsCount(count);
-  return safeCount > 0
-    ? `Prismux — ${safeCount} 个正在运行的智能体`
-    : PRISMUX_TRAY_IDLE_TOOLTIP;
+  return safeCount > 0 ? `Prismux — ${safeCount} 个正在运行的智能体` : PRISMUX_TRAY_IDLE_TOOLTIP;
 }
 
 export function formatPrismuxTrayStatusLabel(count: number): string {
@@ -521,8 +519,7 @@ export function createElectronTrayApi(): PrismuxTrayElectronApi | null {
       NativeImageApi.createFromPath(imagePath) as unknown as PrismuxTrayNativeImageLike,
     createImageFromDataUrl: (dataUrl) =>
       NativeImageApi.createFromDataURL(dataUrl) as unknown as PrismuxTrayNativeImageLike,
-    createEmptyImage: () =>
-      NativeImageApi.createEmpty() as unknown as PrismuxTrayNativeImageLike,
+    createEmptyImage: () => NativeImageApi.createEmpty() as unknown as PrismuxTrayNativeImageLike,
   };
 }
 

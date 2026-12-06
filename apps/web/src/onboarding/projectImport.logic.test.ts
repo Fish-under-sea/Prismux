@@ -1,4 +1,8 @@
-import { EnvironmentId, ProjectId, type AgentSessionProjectCandidate } from "@prismux/core-contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  type AgentSessionProjectCandidate,
+} from "@prismux/core-contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

@@ -2,7 +2,13 @@ import { ArrowDownIcon, SearchIcon, SlidersHorizontalIcon, XIcon } from "lucide-
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { observeResize } from "~/lib/observeResize";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "~/components/ui/select";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "~/components/ui/select";
 import {
   formatAuxBoardMemberHandle,
   formatAuxBoardStatusTag,

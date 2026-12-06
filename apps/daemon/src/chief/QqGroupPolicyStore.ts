@@ -191,7 +191,10 @@ export class QqGroupPolicyStore {
     }
     return policy.announcements.slice(0, limit).map((item) => {
       const title = item.title.replace(/[\r\n]+/g, " ").trim();
-      const body = item.content.replace(/[\r\n]+/g, " ").trim().slice(0, 320);
+      const body = item.content
+        .replace(/[\r\n]+/g, " ")
+        .trim()
+        .slice(0, 320);
       return `[${title}] ${body}`;
     });
   }

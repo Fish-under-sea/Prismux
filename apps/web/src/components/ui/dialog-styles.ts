@@ -53,10 +53,7 @@ const DOCUMENT_POSITION_FOLLOWING_BIT = 4;
  * z-index, or same z-index and rendered later in DOM / portal order). Underlying modals
  * such as `AppRouteModal` underneath a top-level `ProviderDeleteDialog` return `false`.
  */
-function isElementStackedAbove(
-  candidate: Element,
-  reference: Element | null | undefined,
-): boolean {
+function isElementStackedAbove(candidate: Element, reference: Element | null | undefined): boolean {
   if (!reference) return true;
   if (candidate === reference || candidate.contains(reference)) {
     return false;

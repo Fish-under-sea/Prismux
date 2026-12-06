@@ -96,14 +96,13 @@ describe("1:1 Antigravity Native /btw (Side Question) Mode", () => {
     expect(deriveBtwThreadTitle("/btw 检查一下 RightPanelTabs 的渲染顺序\n第二行补充")).toBe(
       "检查一下 RightPanelTabs 的渲染顺序",
     );
-    expect(deriveBtwThreadTitle("/side   how does handoff work?  ")).toBe(
-      "how does handoff work?",
-    );
+    expect(deriveBtwThreadTitle("/side   how does handoff work?  ")).toBe("how does handoff work?");
     expect(deriveBtwThreadTitle("")).toBe(DEFAULT_BTW_THREAD_TITLE);
     expect(deriveBtwThreadTitle("Side chat")).toBe(DEFAULT_BTW_THREAD_TITLE);
     expect(deriveBtwThreadTitle("   ")).toBe(DEFAULT_BTW_THREAD_TITLE);
 
-    const longQuestion = "这是一个超过四十四个字符的非常长的旁路提问用来验证截断逻辑是否正常追加省略号而不产生越界问题";
+    const longQuestion =
+      "这是一个超过四十四个字符的非常长的旁路提问用来验证截断逻辑是否正常追加省略号而不产生越界问题";
     const truncated = deriveBtwThreadTitle(longQuestion);
     expect(truncated.endsWith("…")).toBe(true);
     expect(truncated.length).toBe(44);
@@ -118,7 +117,8 @@ describe("1:1 Antigravity Native /btw (Side Question) Mode", () => {
   });
 
   it("attaches invisible read-only BTW guardrail via message.context while keeping message.text 100% clean", () => {
-    const rawQuestion = "为什么 ProviderTurnStartService 要调用 projectComposerContextForProvider？";
+    const rawQuestion =
+      "为什么 ProviderTurnStartService 要调用 projectComposerContextForProvider？";
     const existingContext: OrchestrationMessageContext = {
       version: 1,
       records: [

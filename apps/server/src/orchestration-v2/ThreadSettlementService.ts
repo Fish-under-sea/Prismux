@@ -290,7 +290,9 @@ export class ThreadSettlementServiceV2 extends Context.Service<
   }
 >()("@prismux/server/orchestration-v2/ThreadSettlementService/ThreadSettlementServiceV2") {}
 
-function autoSettlementConfigured(settings: import("@prismux/core-contracts").ServerSettings): boolean {
+function autoSettlementConfigured(
+  settings: import("@prismux/core-contracts").ServerSettings,
+): boolean {
   if (settings.sidebarAutoSettleOnMerge || settings.sidebarAutoSettleAfterDays !== null) {
     return true;
   }

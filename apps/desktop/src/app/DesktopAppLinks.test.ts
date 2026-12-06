@@ -22,7 +22,9 @@ import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopPreReadyFileSystem from "./DesktopPreReadyFileSystem.ts";
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
 
-const appLinksStateDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "prismux-desktop-links-"));
+const appLinksStateDir = NodeFS.mkdtempSync(
+  NodePath.join(NodeOS.tmpdir(), "prismux-desktop-links-"),
+);
 afterAll(() => {
   NodeFS.rmSync(appLinksStateDir, { recursive: true, force: true });
 });

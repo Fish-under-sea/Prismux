@@ -66,7 +66,9 @@ vi.mock("../../components/ui/select", () => ({
         data-mock-select-value={value ?? ""}
         ref={(el) => {
           if (!el || !onValueChange) return;
-          const trigger = el.querySelector("[data-pmx-chief-provider-select],[data-pmx-chief-model-select]");
+          const trigger = el.querySelector(
+            "[data-pmx-chief-provider-select],[data-pmx-chief-model-select]",
+          );
           if (trigger?.hasAttribute("data-pmx-chief-provider-select")) {
             selectHandlers.set("provider", onValueChange);
           } else if (trigger?.hasAttribute("data-pmx-chief-model-select")) {
@@ -488,8 +490,17 @@ describe("PrismuxMemorySyncSettingsPage React.memo render isolation", () => {
         driver: "codex",
         displayName: "Codex",
         models: [
-          { slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, isDefault: true } as ServerProvider["models"][number],
-          { slug: "gpt-6-astra", name: "GPT-6 Astra", isCustom: false } as ServerProvider["models"][number],
+          {
+            slug: "gpt-5.4",
+            name: "GPT-5.4",
+            isCustom: false,
+            isDefault: true,
+          } as ServerProvider["models"][number],
+          {
+            slug: "gpt-6-astra",
+            name: "GPT-6 Astra",
+            isCustom: false,
+          } as ServerProvider["models"][number],
         ],
       }),
       makeMockProvider({
@@ -497,9 +508,21 @@ describe("PrismuxMemorySyncSettingsPage React.memo render isolation", () => {
         driver: "antigravity",
         displayName: "Antigravity",
         models: [
-          { slug: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen", isCustom: false } as ServerProvider["models"][number],
-          { slug: "gemini-3-pro", name: "Gemini 3 Pro", isCustom: false } as ServerProvider["models"][number],
-          { slug: "claude-opus-4-6", name: "Claude Opus 4.6", isCustom: false } as ServerProvider["models"][number],
+          {
+            slug: "gemini-4-hydrogen",
+            name: "Gemini 4 Hydrogen",
+            isCustom: false,
+          } as ServerProvider["models"][number],
+          {
+            slug: "gemini-3-pro",
+            name: "Gemini 3 Pro",
+            isCustom: false,
+          } as ServerProvider["models"][number],
+          {
+            slug: "claude-opus-4-6",
+            name: "Claude Opus 4.6",
+            isCustom: false,
+          } as ServerProvider["models"][number],
         ],
       }),
       makeMockProvider({
@@ -507,7 +530,11 @@ describe("PrismuxMemorySyncSettingsPage React.memo render isolation", () => {
         driver: "acpRegistry",
         displayName: "DeepSeek Harness",
         models: [
-          { slug: "deepseek-v4-pro", name: "DeepSeek V4 Pro", isCustom: false } as ServerProvider["models"][number],
+          {
+            slug: "deepseek-v4-pro",
+            name: "DeepSeek V4 Pro",
+            isCustom: false,
+          } as ServerProvider["models"][number],
         ],
       }),
     ];
@@ -628,7 +655,9 @@ describe("PrismuxMemorySyncSettingsPage React.memo render isolation", () => {
     expect(typeof effortSliderHandler).toBe("function");
 
     // 0. Selecting unsigned Antigravity is blocked, keeps Codex selected, renders red 需签署免责 badge, and navigates to waiver
-    const blockedAgyOption = container.querySelector('[data-pmx-chief-provider-blocked="antigravity"]');
+    const blockedAgyOption = container.querySelector(
+      '[data-pmx-chief-provider-blocked="antigravity"]',
+    );
     expect(blockedAgyOption).not.toBeNull();
     expect(blockedAgyOption?.getAttribute("aria-disabled")).toBe("true");
     expect(blockedAgyOption?.textContent).toContain("需签署免责");
@@ -649,13 +678,18 @@ describe("PrismuxMemorySyncSettingsPage React.memo render isolation", () => {
 
     // Clicking the blocked Antigravity option directly also routes straight to the waiver section
     mockNavigate.mockClear();
-    const blockedPropsKey = Object.keys(blockedAgyOption as unknown as Record<string, unknown>).find(
-      (key) => key.startsWith("__reactProps$"),
-    );
+    const blockedPropsKey = Object.keys(
+      blockedAgyOption as unknown as Record<string, unknown>,
+    ).find((key) => key.startsWith("__reactProps$"));
     const blockedOnClick = blockedPropsKey
       ? (
           (blockedAgyOption as unknown as Record<string, unknown>)[blockedPropsKey] as
-            | { onClick?: (event: { preventDefault: () => void; stopPropagation: () => void }) => void }
+            | {
+                onClick?: (event: {
+                  preventDefault: () => void;
+                  stopPropagation: () => void;
+                }) => void;
+              }
             | undefined
         )?.onClick
       : undefined;
@@ -781,9 +815,30 @@ describe("PrismuxMemorySyncSettingsPage React.memo render isolation", () => {
         status: { portableMode: false },
         syncMatrix: {},
         channels: {
-          webdav: { enabled: false, endpointUrl: "", username: "", remotePath: "/prismux/vault.prismux-backup", hasSecret: false },
-          s3: { enabled: false, endpointUrl: "", region: "us-east-1", bucket: "", forcePathStyle: true, accessKeyId: "", hasSecret: false },
-          github: { enabled: false, owner: "", repo: "", branch: "main", filePath: "prismux-vault.prismux-backup", hasSecret: false },
+          webdav: {
+            enabled: false,
+            endpointUrl: "",
+            username: "",
+            remotePath: "/prismux/vault.prismux-backup",
+            hasSecret: false,
+          },
+          s3: {
+            enabled: false,
+            endpointUrl: "",
+            region: "us-east-1",
+            bucket: "",
+            forcePathStyle: true,
+            accessKeyId: "",
+            hasSecret: false,
+          },
+          github: {
+            enabled: false,
+            owner: "",
+            repo: "",
+            branch: "main",
+            filePath: "prismux-vault.prismux-backup",
+            hasSecret: false,
+          },
         },
       })),
       triggerSyncNow: vi.fn(async () => ({ ok: true })),
@@ -873,9 +928,30 @@ describe("PrismuxMemorySyncSettingsPage React.memo render isolation", () => {
         status: { portableMode: false },
         syncMatrix: {},
         channels: {
-          webdav: { enabled: true, endpointUrl: "https://dav.example.com/dav", username: "fish", remotePath: "/prismux/vault.prismux-backup", hasSecret: true },
-          s3: { enabled: false, endpointUrl: "", region: "us-east-1", bucket: "", forcePathStyle: true, accessKeyId: "", hasSecret: false },
-          github: { enabled: true, owner: "Fish-under-sea", repo: "vault", branch: "main", filePath: "vault.enc", hasSecret: true },
+          webdav: {
+            enabled: true,
+            endpointUrl: "https://dav.example.com/dav",
+            username: "fish",
+            remotePath: "/prismux/vault.prismux-backup",
+            hasSecret: true,
+          },
+          s3: {
+            enabled: false,
+            endpointUrl: "",
+            region: "us-east-1",
+            bucket: "",
+            forcePathStyle: true,
+            accessKeyId: "",
+            hasSecret: false,
+          },
+          github: {
+            enabled: true,
+            owner: "Fish-under-sea",
+            repo: "vault",
+            branch: "main",
+            filePath: "vault.enc",
+            hasSecret: true,
+          },
         },
       })),
       triggerSyncNow: vi.fn(async () => ({ ok: true })),

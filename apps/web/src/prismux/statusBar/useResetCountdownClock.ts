@@ -64,9 +64,7 @@ export function useResetCountdownClock(
     if (!active) {
       return;
     }
-    const parsedTimes = signature
-      ? signature.split(",").map((entry) => Number(entry))
-      : [];
+    const parsedTimes = signature ? signature.split(",").map((entry) => Number(entry)) : [];
     const delay = getResetCountdownNextTickDelay(now, parsedTimes);
     if (delay === null) {
       return;

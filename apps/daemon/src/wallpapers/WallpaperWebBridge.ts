@@ -1,7 +1,4 @@
-export type WebBridgeDefaultProps = Record<
-  string,
-  { value: string | number | boolean | null }
->;
+export type WebBridgeDefaultProps = Record<string, { value: string | number | boolean | null }>;
 
 /**
  * Builds the early `<head>` bridge `<style>` + `<script>` injected into Steam Web
@@ -755,7 +752,7 @@ window.addEventListener("load",()=>{
 
 export function injectWebBridgeIntoHtml(
   htmlText: string,
-  defaultProps: WebBridgeDefaultProps
+  defaultProps: WebBridgeDefaultProps,
 ): string {
   const bridgeScript = buildWebBridgeScript(defaultProps);
   const headOpenMatch = /<head\b[^>]*>/i.exec(htmlText);

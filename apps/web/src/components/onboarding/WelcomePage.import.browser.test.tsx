@@ -843,7 +843,9 @@ it("integrates Celestial 3-state theme capsule, built-in wallpapers, genuine Ant
   expect(document.querySelector('[data-pmx-welcome-wallpaper="builtin:liquid-silk"]')).toBeNull();
 
   // Switch to Glass mode cleanly without synthetic scene presets
-  const glassStop = document.querySelector<HTMLButtonElement>('.dtp-label-btn[data-dtp-stop="glass"]');
+  const glassStop = document.querySelector<HTMLButtonElement>(
+    '.dtp-label-btn[data-dtp-stop="glass"]',
+  );
   expect(glassStop).not.toBeNull();
   await act(async () => glassStop?.click());
   await vi.waitFor(() =>

@@ -98,8 +98,16 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
       hasWorkingTreeChanges: true,
       workingTree: {
         files: [
-          { path: "src/components/overview/SessionOverviewPanel.tsx", insertions: 50, deletions: 8 },
-          { path: "src/components/overview/sessionOverview.logic.ts", insertions: 20, deletions: 4 },
+          {
+            path: "src/components/overview/SessionOverviewPanel.tsx",
+            insertions: 50,
+            deletions: 8,
+          },
+          {
+            path: "src/components/overview/sessionOverview.logic.ts",
+            insertions: 20,
+            deletions: 4,
+          },
           { path: "src/styles/glass.css", insertions: 8, deletions: 2 },
           { path: "package.json", insertions: 4, deletions: 1 },
           { path: "docs/overview.md", insertions: 4, deletions: 2 },

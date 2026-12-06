@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  computeTabStripScrollEdges,
-  TAB_STRIP_SCROLL_EDGE_EPSILON_PX,
-} from "./tabGroups.logic";
+import { computeTabStripScrollEdges, TAB_STRIP_SCROLL_EDGE_EPSILON_PX } from "./tabGroups.logic";
 
 describe("computeTabStripScrollEdges", () => {
   it("uses a >3px epsilon threshold", () => {

@@ -522,22 +522,20 @@ export function groupProjectFoldersByHost<
     }
   }
 
-  const groups: SidebarHostGroup<TFolder>[] = [...byEnv.entries()].map(
-    ([environmentId, entry]) => {
-      const descriptor = hostById.get(environmentId);
-      const label = descriptor?.label ?? String(environmentId);
-      return {
-        environmentId,
-        label,
-        hostname: normalizeDimmedHostname(label, descriptor?.hostname),
-        machine: descriptor?.machine ?? "server",
-        isPrimary: descriptor?.isPrimary ?? false,
-        isConnected: descriptor?.isConnected ?? true,
-        workspaceCount: entry.workspaceCount,
-        folders: entry.folders,
-      };
-    },
-  );
+  const groups: SidebarHostGroup<TFolder>[] = [...byEnv.entries()].map(([environmentId, entry]) => {
+    const descriptor = hostById.get(environmentId);
+    const label = descriptor?.label ?? String(environmentId);
+    return {
+      environmentId,
+      label,
+      hostname: normalizeDimmedHostname(label, descriptor?.hostname),
+      machine: descriptor?.machine ?? "server",
+      isPrimary: descriptor?.isPrimary ?? false,
+      isConnected: descriptor?.isConnected ?? true,
+      workspaceCount: entry.workspaceCount,
+      folders: entry.folders,
+    };
+  });
 
   groups.sort((left, right) => {
     const leftPref = preferredHostIndex.get(String(left.environmentId));

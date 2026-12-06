@@ -68,12 +68,16 @@ function createMockRootDocument() {
 describe("apps/web Light, Dark & Glass accent color cascade and runtime synchronization", () => {
   it("index.css delegates --primary, --primary-foreground, --ring, --sidebar-primary and --update-foreground to --pmx-accent tokens while preserving __preview", () => {
     expect(indexCss).toMatch(/--primary:\s*var\(--pmx-accent,\s*oklch\(/);
-    expect(indexCss).toMatch(/--primary-foreground:\s*var\(--pmx-accent-ink,\s*var\(--color-white\)\)/);
+    expect(indexCss).toMatch(
+      /--primary-foreground:\s*var\(--pmx-accent-ink,\s*var\(--color-white\)\)/,
+    );
     expect(indexCss).toMatch(/--ring:\s*var\(--pmx-accent,\s*var\(--primary\)\)/);
     expect(indexCss).toMatch(/--sidebar-primary:\s*var\(--primary\)/);
     expect(indexCss).toMatch(/--sidebar-primary-foreground:\s*var\(--primary-foreground\)/);
     expect(indexCss).toMatch(/--sidebar-ring:\s*var\(--ring\)/);
-    expect(indexCss).toMatch(/--update-foreground:\s*var\(--pmx-accent-text,\s*var\(--color-blue-400\)\)/);
+    expect(indexCss).toMatch(
+      /--update-foreground:\s*var\(--pmx-accent-text,\s*var\(--color-blue-400\)\)/,
+    );
 
     // Theme editor live preview retains precedence over inline accent overrides
     expect(indexCss).toMatch(
@@ -90,13 +94,55 @@ describe("apps/web Light, Dark & Glass accent color cascade and runtime synchron
     const { doc, html } = createMockRootDocument();
 
     const cases = [
-      { themeMode: "light" as const, accentMode: "custom" as const, accent: "#10b981", expectGlass: "0", isDark: false },
-      { themeMode: "dark" as const, accentMode: "custom" as const, accent: "#f472b6", expectGlass: "0", isDark: true },
-      { themeMode: "light" as const, accentMode: "custom" as const, accent: "#facc15", expectGlass: "0", isDark: false },
-      { themeMode: "dark" as const, accentMode: "custom" as const, accent: "#0d1524", expectGlass: "0", isDark: true },
-      { themeMode: "glass" as const, accentMode: "custom" as const, accent: "#8b5cf6", expectGlass: "1", isDark: true },
-      { themeMode: "light" as const, accentMode: "system" as const, accent: "", expectGlass: "0", isDark: false },
-      { themeMode: "dark" as const, accentMode: "system" as const, accent: "", expectGlass: "0", isDark: true },
+      {
+        themeMode: "light" as const,
+        accentMode: "custom" as const,
+        accent: "#10b981",
+        expectGlass: "0",
+        isDark: false,
+      },
+      {
+        themeMode: "dark" as const,
+        accentMode: "custom" as const,
+        accent: "#f472b6",
+        expectGlass: "0",
+        isDark: true,
+      },
+      {
+        themeMode: "light" as const,
+        accentMode: "custom" as const,
+        accent: "#facc15",
+        expectGlass: "0",
+        isDark: false,
+      },
+      {
+        themeMode: "dark" as const,
+        accentMode: "custom" as const,
+        accent: "#0d1524",
+        expectGlass: "0",
+        isDark: true,
+      },
+      {
+        themeMode: "glass" as const,
+        accentMode: "custom" as const,
+        accent: "#8b5cf6",
+        expectGlass: "1",
+        isDark: true,
+      },
+      {
+        themeMode: "light" as const,
+        accentMode: "system" as const,
+        accent: "",
+        expectGlass: "0",
+        isDark: false,
+      },
+      {
+        themeMode: "dark" as const,
+        accentMode: "system" as const,
+        accent: "",
+        expectGlass: "0",
+        isDark: true,
+      },
     ];
 
     for (const tc of cases) {

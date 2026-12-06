@@ -75,9 +75,7 @@ function IndexDraftLanding() {
   const [startState, setStartState] = useState({ failed: false, retryRequest: 0 });
   const [scratchFallbackToHero, setScratchFallbackToHero] = useState(false);
 
-  const liveThreadKeys = new Set(
-    threads.map((thread) => `${thread.environmentId}:${thread.id}`),
-  );
+  const liveThreadKeys = new Set(threads.map((thread) => `${thread.environmentId}:${thread.id}`));
   const startupRestorePlan = resolveStartupWorkspaceRestorePlan({
     tabsState: {
       layout: tabsLayout,

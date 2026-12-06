@@ -532,9 +532,7 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
       reorderProjects(state, currentProjectOrder, draggedProjectIds, targetProjectIds, placement),
     ),
   reorderHosts: (currentHostOrder, draggedHostId, targetHostId, placement) =>
-    set((state) =>
-      reorderHosts(state, currentHostOrder, draggedHostId, targetHostId, placement),
-    ),
+    set((state) => reorderHosts(state, currentHostOrder, draggedHostId, targetHostId, placement)),
   resetHostOrder: () => set((state) => resetHostOrder(state)),
 }));
 

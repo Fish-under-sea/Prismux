@@ -41,7 +41,8 @@ function makeOfficialCatalogFixture(): OfficialCatalogPluginRaw[] {
       id: "qq",
       packageName: "@prismux/plugin-qq",
       version: "0.2.0",
-      description: "OneBot v11 QQ private Chief Supervisor bridge and isolated group companion plugin.",
+      description:
+        "OneBot v11 QQ private Chief Supervisor bridge and isolated group companion plugin.",
       enginesPrismux: ">=0.1.0-0 <2.0.0",
       realms: ["daemon", "ui"],
       permissions: ["network:outbound", "network:inbound", "memory:social-qq", "hooks:subscribe"],
@@ -167,9 +168,11 @@ describe("Plugin Center model: 4-state tabs, category chips, search, and update 
       ),
     ).toEqual(["ai-prompt-helper"]);
     expect(
-      filterPluginCenterItems(items, { tab: "all", category: "communication", query: "onebot" }).map(
-        (i) => i.id,
-      ),
+      filterPluginCenterItems(items, {
+        tab: "all",
+        category: "communication",
+        query: "onebot",
+      }).map((i) => i.id),
     ).toEqual(["qq"]);
 
     // Deprecated entries are filtered out of active catalog and parsed via retiredPlugins
@@ -620,7 +623,16 @@ describe("Plugin Detail Drawer & Plugin Center View rendering", () => {
     };
 
     const html = renderToStaticMarkup(<DeclarativeGlassRenderer spec={validSpec} />);
-    for (const primitive of ["Stack", "Card", "Text", "Badge", "Button", "Switch", "Input", "Table"]) {
+    for (const primitive of [
+      "Stack",
+      "Card",
+      "Text",
+      "Badge",
+      "Button",
+      "Switch",
+      "Input",
+      "Table",
+    ]) {
       expect(html).toContain(`data-pmx-decl-node="${primitive}"`);
     }
     expect(html).toContain("pmx-decl-sort-btn");

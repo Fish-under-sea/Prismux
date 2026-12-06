@@ -962,9 +962,7 @@ function ResourceTelemetryDiagnosticsBody({
       setStorageInventory(data);
       setStorageError(null);
     } catch (cause: unknown) {
-      setStorageError(
-        cause instanceof Error ? cause.message : gt("Unable to scan local storage."),
-      );
+      setStorageError(cause instanceof Error ? cause.message : gt("Unable to scan local storage."));
     } finally {
       setStorageLoading(false);
     }
@@ -1137,7 +1135,11 @@ function ResourceTelemetryDiagnosticsBody({
   ]
     .filter(Boolean)
     .join(" · ");
-  const cpuHardwareDetail = [hostHardware.cpuBrand, coreTopology, uptimeLabel ? gt("Up {time}", { time: uptimeLabel }) : null]
+  const cpuHardwareDetail = [
+    hostHardware.cpuBrand,
+    coreTopology,
+    uptimeLabel ? gt("Up {time}", { time: uptimeLabel }) : null,
+  ]
     .filter(Boolean)
     .join(" · ");
 

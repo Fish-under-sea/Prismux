@@ -1,4 +1,8 @@
-import { AuthOrchestrationOperateScope, EnvironmentId, type EditorId } from "@prismux/core-contracts";
+import {
+  AuthOrchestrationOperateScope,
+  EnvironmentId,
+  type EditorId,
+} from "@prismux/core-contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@prismux/core-shared/keybindings";
 import { Cause } from "effect";
 import { AsyncResult } from "effect/reactivity";

@@ -820,7 +820,7 @@ function BoundSplitThreadRightPanel(props: {
   // and never surface a user-closed "agent-aux" panel via fallback while the thread panel is closed.
   const suppressClosedAgentAux = Boolean(
     rightPanelState.agentAuxUserClosed &&
-      (!rightPanelState.isOpen || activeRightPanelSurface?.kind !== "agent-aux"),
+    (!rightPanelState.isOpen || activeRightPanelSurface?.kind !== "agent-aux"),
   );
   const threadSurfaces = rightPanelState.surfaces.filter(
     (surface) =>

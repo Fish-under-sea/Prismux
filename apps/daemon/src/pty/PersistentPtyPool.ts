@@ -5,11 +5,7 @@ import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import process from "node:process";
 import { StringDecoder } from "node:string_decoder";
-import type {
-  PtyReplayFrame,
-  PtyReplayResult,
-  PtySessionDescriptor
-} from "@prismux/protocol";
+import type { PtyReplayFrame, PtyReplayResult, PtySessionDescriptor } from "@prismux/protocol";
 
 export const DEFAULT_PTY_RING_BUFFER_BYTES = 2 * 1024 * 1024;
 export const DEFAULT_DEAD_SESSION_TTL_MS = 30 * 60 * 1000;
@@ -34,10 +30,7 @@ export interface PersistentPtyPoolOptions {
   now?: () => number;
 }
 
-const POLLUTING_ENV_KEYS = new Set<string>([
-  "ELECTRON_RUN_AS_NODE",
-  "ELECTRON_NO_ATTACH_CONSOLE"
-]);
+const POLLUTING_ENV_KEYS = new Set<string>(["ELECTRON_RUN_AS_NODE", "ELECTRON_NO_ATTACH_CONSOLE"]);
 
 export interface PtySpawnOptions {
   ptyId?: string;
@@ -122,9 +115,7 @@ interface PtySessionState {
  * Removes Electron host-polluting environment variables and `undefined` entries
  * before spawning a PTY child process or sub-shell.
  */
-export function sanitizePtyEnv(
-  env: Record<string, string | undefined>
-): Record<string, string> {
+export function sanitizePtyEnv(env: Record<string, string | undefined>): Record<string, string> {
   const cleaned: Record<string, string> = {};
   for (const [key, value] of Object.entries(env)) {
     if (value === undefined) {
@@ -153,7 +144,7 @@ export function resolveDefaultShell(): string {
 function validateRingBufferBytes(value: number): number {
   if (!Number.isFinite(value) || value <= 0) {
     throw new RangeError(
-      `ringBufferBytes must be a positive finite number, received ${String(value)}`
+      `ringBufferBytes must be a positive finite number, received ${String(value)}`,
     );
   }
   return Math.floor(value);
@@ -202,11 +193,9 @@ function toDescriptor(state: PtySessionState): PtySessionDescriptor {
     ptyId: state.ptyId,
     cwd: state.cwd,
     group: state.group,
-    ...(state.worktreeBranch !== undefined
-      ? { worktreeBranch: state.worktreeBranch }
-      : {}),
+    ...(state.worktreeBranch !== undefined ? { worktreeBranch: state.worktreeBranch } : {}),
     alive: state.alive,
-    bufferBytes: state.bufferBytes
+    bufferBytes: state.bufferBytes,
   };
 }
 
@@ -270,7 +259,7 @@ export class PersistentPtyPool {
   private deadSweepTimer: NodeJS.Timeout | undefined;
 
   constructor(
-    ringBufferBytesOrOptions: number | PersistentPtyPoolOptions = DEFAULT_PTY_RING_BUFFER_BYTES
+    ringBufferBytesOrOptions: number | PersistentPtyPoolOptions = DEFAULT_PTY_RING_BUFFER_BYTES,
   ) {
     if (typeof ringBufferBytesOrOptions === "number") {
       this.ringBufferBytes = validateRingBufferBytes(ringBufferBytesOrOptions);
@@ -280,23 +269,21 @@ export class PersistentPtyPool {
       this.now = () => Date.now();
     } else {
       this.ringBufferBytes = validateRingBufferBytes(
-        ringBufferBytesOrOptions.ringBufferBytes ?? DEFAULT_PTY_RING_BUFFER_BYTES
+        ringBufferBytesOrOptions.ringBufferBytes ?? DEFAULT_PTY_RING_BUFFER_BYTES,
       );
       this.deadSessionTtlMs = Math.max(
         0,
-        ringBufferBytesOrOptions.deadSessionTtlMs ?? DEFAULT_DEAD_SESSION_TTL_MS
+        ringBufferBytesOrOptions.deadSessionTtlMs ?? DEFAULT_DEAD_SESSION_TTL_MS,
       );
       this.maxRetainedDeadSessions = Math.max(
         0,
         Math.floor(
-          ringBufferBytesOrOptions.maxRetainedDeadSessions ??
-            DEFAULT_MAX_RETAINED_DEAD_SESSIONS
-        )
+          ringBufferBytesOrOptions.maxRetainedDeadSessions ?? DEFAULT_MAX_RETAINED_DEAD_SESSIONS,
+        ),
       );
       this.sweepIntervalMs = Math.max(
         0,
-        ringBufferBytesOrOptions.sweepIntervalMs ??
-          DEFAULT_DEAD_SESSION_SWEEP_INTERVAL_MS
+        ringBufferBytesOrOptions.sweepIntervalMs ?? DEFAULT_DEAD_SESSION_SWEEP_INTERVAL_MS,
       );
       this.now = ringBufferBytesOrOptions.now ?? (() => Date.now());
     }
@@ -396,19 +383,17 @@ export class PersistentPtyPool {
       command: state.command ?? null,
       cwd: state.cwd,
       group: state.group,
-      ...(state.worktreeBranch !== undefined
-        ? { worktreeBranch: state.worktreeBranch }
-        : {}),
+      ...(state.worktreeBranch !== undefined ? { worktreeBranch: state.worktreeBranch } : {}),
       alive: state.alive,
       bufferBytes: state.bufferBytes,
       createdAt: state.createdAt,
-      lastActivityAt: state.lastActivityAt
+      lastActivityAt: state.lastActivityAt,
     }));
   }
 
   async killAndRemoveSession(
     ptyId: string,
-    signal: NodeJS.Signals | number | (string & {}) = "SIGTERM"
+    signal: NodeJS.Signals | number | (string & {}) = "SIGTERM",
   ): Promise<{ existed: boolean; killed: boolean; removed: boolean }> {
     const state = this.sessions.get(ptyId);
     if (state === undefined) {
@@ -457,7 +442,7 @@ export class PersistentPtyPool {
           ? validateRingBufferBytes(options.ringBufferBytes)
           : this.ringBufferBytes,
       cols: normalizeDimension(options.cols, DEFAULT_PTY_COLS),
-      rows: normalizeDimension(options.rows, DEFAULT_PTY_ROWS)
+      rows: normalizeDimension(options.rows, DEFAULT_PTY_ROWS),
     });
     this.sessions.set(ptyId, state);
     return toDescriptor(state);
@@ -477,14 +462,8 @@ export class PersistentPtyPool {
       options.cwd !== undefined && options.cwd.length > 0
         ? options.cwd
         : (existing?.cwd ?? process.cwd());
-    const cols = normalizeDimension(
-      options.cols,
-      existing?.cols ?? DEFAULT_PTY_COLS
-    );
-    const rows = normalizeDimension(
-      options.rows,
-      existing?.rows ?? DEFAULT_PTY_ROWS
-    );
+    const cols = normalizeDimension(options.cols, existing?.cols ?? DEFAULT_PTY_COLS);
+    const rows = normalizeDimension(options.rows, existing?.rows ?? DEFAULT_PTY_ROWS);
     const limitBytes =
       options.ringBufferBytes !== undefined
         ? validateRingBufferBytes(options.ringBufferBytes)
@@ -502,7 +481,7 @@ export class PersistentPtyPool {
 
     const cleanedEnv = sanitizePtyEnv({
       ...process.env,
-      ...options.env
+      ...options.env,
     });
     if (options.cols !== undefined && cleanedEnv.COLUMNS === undefined) {
       cleanedEnv.COLUMNS = String(cols);
@@ -524,7 +503,7 @@ export class PersistentPtyPool {
             cols,
             rows,
             lastActivityAt: this.now(),
-            killInitiated: false
+            killInitiated: false,
           })
         : this.createSessionState({
             ptyId,
@@ -535,7 +514,7 @@ export class PersistentPtyPool {
             alive: true,
             ringBufferBytes: limitBytes,
             cols,
-            rows
+            rows,
           });
     this.sessions.set(ptyId, state);
 
@@ -543,7 +522,7 @@ export class PersistentPtyPool {
       cwd,
       env: cleanedEnv,
       stdio: ["pipe", "pipe", "pipe"],
-      windowsHide: true
+      windowsHide: true,
     });
     state.child = child;
 
@@ -630,7 +609,7 @@ export class PersistentPtyPool {
         alive: true,
         ringBufferBytes: this.ringBufferBytes,
         cols: DEFAULT_PTY_COLS,
-        rows: DEFAULT_PTY_ROWS
+        rows: DEFAULT_PTY_ROWS,
       });
       this.sessions.set(ptyId, state);
     }
@@ -681,7 +660,7 @@ export class PersistentPtyPool {
       ptyId,
       seq,
       timestamp,
-      data: storedData
+      data: storedData,
     };
     state.frames.push({ frame, byteLength: storedBytes });
     state.bufferBytes += storedBytes;
@@ -712,7 +691,7 @@ export class PersistentPtyPool {
         oldestSeq: 0,
         latestSeq: 0,
         droppedBytes: 0,
-        bufferBytes: 0
+        bufferBytes: 0,
       };
     }
 
@@ -748,15 +727,11 @@ export class PersistentPtyPool {
       oldestSeq,
       latestSeq: state.lastSeq,
       droppedBytes: state.droppedBytes,
-      bufferBytes: state.bufferBytes
+      bufferBytes: state.bufferBytes,
     };
   }
 
-  subscribe(
-    ptyId: string,
-    listener: PtyFrameListener,
-    options?: PtySubscribeOptions
-  ): () => void {
+  subscribe(ptyId: string, listener: PtyFrameListener, options?: PtySubscribeOptions): () => void {
     const state = this.sessions.get(ptyId);
     if (state === undefined) {
       throw new Error(`PTY session not found: ${ptyId}`);
@@ -783,7 +758,7 @@ export class PersistentPtyPool {
           lastDeliveredSeq = frame.seq;
           listener(frame);
         }
-      }
+      },
     };
 
     state.subscribers.add(handle);
@@ -849,12 +824,7 @@ export class PersistentPtyPool {
     if (state === undefined || !state.alive) {
       return false;
     }
-    if (
-      !Number.isFinite(cols) ||
-      !Number.isFinite(rows) ||
-      cols < 1 ||
-      rows < 1
-    ) {
+    if (!Number.isFinite(cols) || !Number.isFinite(rows) || cols < 1 || rows < 1) {
       return false;
     }
     state.cols = Math.floor(cols);
@@ -864,7 +834,7 @@ export class PersistentPtyPool {
 
   async kill(
     ptyId: string,
-    signal: NodeJS.Signals | number | (string & {}) = "SIGTERM"
+    signal: NodeJS.Signals | number | (string & {}) = "SIGTERM",
   ): Promise<boolean> {
     const state = this.sessions.get(ptyId);
     if (state === undefined) {
@@ -880,8 +850,7 @@ export class PersistentPtyPool {
       return true;
     }
 
-    const alreadyDead =
-      child.exitCode !== null || child.signalCode !== null || !state.alive;
+    const alreadyDead = child.exitCode !== null || child.signalCode !== null || !state.alive;
     if (alreadyDead) {
       await state.closePromise;
       return false;
@@ -916,7 +885,7 @@ export class PersistentPtyPool {
                 }
               }
             }
-          }
+          },
         );
       } else {
         try {
@@ -939,7 +908,7 @@ export class PersistentPtyPool {
               { windowsHide: true },
               () => {
                 // Best-effort process tree termination on grace escalation.
-              }
+              },
             );
           }
           try {
@@ -963,7 +932,7 @@ export class PersistentPtyPool {
             resolveWait();
           }, KILL_FORCE_CLOSE_TIMEOUT_MS);
           forceCloseTimer.unref();
-        })
+        }),
       ]);
     } finally {
       if (graceTimer !== undefined) {
@@ -977,9 +946,7 @@ export class PersistentPtyPool {
     return true;
   }
 
-  async scanAgentScratchWorktrees(
-    repoRoot: string
-  ): Promise<ScratchWorktreeScanResult> {
+  async scanAgentScratchWorktrees(repoRoot: string): Promise<ScratchWorktreeScanResult> {
     const normalizedRoot = resolve(repoRoot);
     const worktreesRoot = join(normalizedRoot, ".claude", "worktrees");
 
@@ -991,7 +958,7 @@ export class PersistentPtyPool {
         repoRoot: normalizedRoot,
         discoveredWorktrees: [],
         group: "agent-scratch",
-        sessions: []
+        sessions: [],
       };
     }
 
@@ -1057,7 +1024,7 @@ export class PersistentPtyPool {
         alive: false,
         ringBufferBytes: this.ringBufferBytes,
         cols: DEFAULT_PTY_COLS,
-        rows: DEFAULT_PTY_ROWS
+        rows: DEFAULT_PTY_ROWS,
       });
       this.sessions.set(ptyId, created);
       sessions.push(toDescriptor(created));
@@ -1067,14 +1034,11 @@ export class PersistentPtyPool {
       repoRoot: normalizedRoot,
       discoveredWorktrees,
       group: "agent-scratch",
-      sessions
+      sessions,
     };
   }
 
-  adoptScratchWorktree(
-    ptyId: string,
-    projectName?: string
-  ): AdoptScratchWorktreeResult {
+  adoptScratchWorktree(ptyId: string, projectName?: string): AdoptScratchWorktreeResult {
     const state = this.sessions.get(ptyId);
     if (state === undefined) {
       throw new Error(`Cannot adopt unknown PTY session: ${ptyId}`);
@@ -1087,13 +1051,11 @@ export class PersistentPtyPool {
         ? projectName.trim()
         : (state.worktreeBranch ?? basename(state.cwd));
     const projectSlug = toSafeSlug(rawProject, "project");
-    const adoptedThreadId = `thread-${projectSlug}-${shortSha256(
-      `${ptyId}:${rawProject}`
-    )}`;
+    const adoptedThreadId = `thread-${projectSlug}-${shortSha256(`${ptyId}:${rawProject}`)}`;
 
     return {
       adoptedThreadId,
-      session: toDescriptor(state)
+      session: toDescriptor(state),
     };
   }
 
@@ -1149,7 +1111,7 @@ export class PersistentPtyPool {
       createdAt: now,
       lastActivityAt: now,
       killInitiated: false,
-      subscribers: new Set<SubscriberHandle>()
+      subscribers: new Set<SubscriberHandle>(),
     };
   }
 }

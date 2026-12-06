@@ -770,28 +770,30 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
       }),
   );
 
-  it.effect("immediately re-locks Antigravity text generation when the waiver file is revoked", () =>
-    Effect.gen(function* () {
-      const fixture = yield* makeFixture({ waiverState: "signed" });
-      expect(yield* fixture.textGeneration.generateThreadTitle(fixture.titleInput)).toEqual({
-        title: "Repair login",
-      });
-      yield* fixture.fs.writeFileString(
-        fixture.waiverFilePath,
-        JSON.stringify({
-          signed: false,
-          waiverVersion: null,
-          signedAt: null,
-          allowAntigravityAsControlledAgent: false,
-          allowExternalSubscriptionAgentsInSwarm: false,
-        }),
-      );
-      const denied = yield* fixture.textGeneration
-        .generateThreadTitle(fixture.titleInput)
-        .pipe(Effect.flip);
-      expect(denied.detail).toContain("ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED");
-      expect(fixture.state.workspaces).toHaveLength(1);
-    }),
+  it.effect(
+    "immediately re-locks Antigravity text generation when the waiver file is revoked",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeFixture({ waiverState: "signed" });
+        expect(yield* fixture.textGeneration.generateThreadTitle(fixture.titleInput)).toEqual({
+          title: "Repair login",
+        });
+        yield* fixture.fs.writeFileString(
+          fixture.waiverFilePath,
+          JSON.stringify({
+            signed: false,
+            waiverVersion: null,
+            signedAt: null,
+            allowAntigravityAsControlledAgent: false,
+            allowExternalSubscriptionAgentsInSwarm: false,
+          }),
+        );
+        const denied = yield* fixture.textGeneration
+          .generateThreadTitle(fixture.titleInput)
+          .pipe(Effect.flip);
+        expect(denied.detail).toContain("ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED");
+        expect(fixture.state.workspaces).toHaveLength(1);
+      }),
   );
 
   it.effect(

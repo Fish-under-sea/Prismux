@@ -1,12 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import {
-  AlertTriangleIcon,
-  LockIcon,
-  ShieldAlertIcon,
-  ShieldCheckIcon,
-  XIcon,
-} from "lucide-react";
+import { AlertTriangleIcon, LockIcon, ShieldAlertIcon, ShieldCheckIcon, XIcon } from "lucide-react";
 
 import { Badge } from "../../../components/ui/badge";
 import { Button } from "../../../components/ui/button";
@@ -225,12 +219,14 @@ export function PluginTrustAuditModal({
             <div className="flex items-center justify-between">
               <span className="font-semibold text-foreground">声明权限清单</span>
               <span className="tabular-nums text-muted-foreground">
-                共 {audit.permissions.length} 项（含 {audit.sensitivePermissions.length} 项敏感权限）
+                共 {audit.permissions.length} 项（含 {audit.sensitivePermissions.length}{" "}
+                项敏感权限）
               </span>
             </div>
             {audit.permissions.length === 0 ? (
               <div className="rounded-lg border border-border/60 bg-foreground/[0.025] px-3 py-2 text-muted-foreground dark:bg-white/[0.035]">
-                未在安装前返回静态权限列表（安装时内核仍将强制执行顶层 engines.prismux 校验与脚本禁用）。
+                未在安装前返回静态权限列表（安装时内核仍将强制执行顶层 engines.prismux
+                校验与脚本禁用）。
               </div>
             ) : (
               <ul className="divide-y divide-border/50 rounded-xl border border-border/60 bg-foreground/[0.025] dark:bg-white/[0.035]">
@@ -260,7 +256,8 @@ export function PluginTrustAuditModal({
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border/60 bg-foreground/[0.025] px-3 py-2 text-[11px] text-muted-foreground dark:bg-white/[0.035]">
             <LockIcon className="size-3.5 shrink-0" />
             <span>
-              安装过程强制禁用 preinstall / install / postinstall 生命周期脚本、不调用本机 git，凭据独立写入 0600 加密仓。
+              安装过程强制禁用 preinstall / install / postinstall 生命周期脚本、不调用本机
+              git，凭据独立写入 0600 加密仓。
             </span>
           </div>
 

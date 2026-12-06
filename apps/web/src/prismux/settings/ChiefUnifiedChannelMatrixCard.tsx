@@ -142,8 +142,7 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
           Array.isArray(statusRes.activeSubagents) ? statusRes.activeSubagents.length : 0,
         );
         const liveConnected =
-          statusRes.qqPrivateConnected === true ||
-          statusRes.channels?.qqPrivateConnected === true;
+          statusRes.qqPrivateConnected === true || statusRes.channels?.qqPrivateConnected === true;
         const liveBound =
           liveConnected ||
           statusRes.qqOwnerBound === true ||
@@ -315,7 +314,9 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
             ) : null}
           </div>
           <p className="text-[11.5px] leading-relaxed text-muted-foreground">
-            桌面工作区、本人 QQ 私聊与白名单邮件共享唯一持久化主秘书线程，重任务异步委派子代理绝不卡死对话；QQ 群聊运行于独立无工具防注入沙箱。
+            桌面工作区、本人 QQ
+            私聊与白名单邮件共享唯一持久化主秘书线程，重任务异步委派子代理绝不卡死对话；QQ
+            群聊运行于独立无工具防注入沙箱。
           </p>
         </div>
 
@@ -367,7 +368,8 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
             )}
           </div>
           <p className="text-[11px] leading-relaxed text-muted-foreground">
-            位于侧栏顶部与「本地 Windows」同级；轻量问答秒回，复杂编码/构建/长任务自动委派独立子代理并行推进。
+            位于侧栏顶部与「本地
+            Windows」同级；轻量问答秒回，复杂编码/构建/长任务自动委派独立子代理并行推进。
           </p>
         </div>
 
@@ -387,12 +389,17 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
                 variant={qqPrivateConnected ? "success" : qqDmBound ? "warning" : "outline"}
                 size="sm"
               >
-                {qqPrivateConnected ? "已直连主线程" : qqDmBound ? "已绑定 · 待重连" : "待配置 QQBOT"}
+                {qqPrivateConnected
+                  ? "已直连主线程"
+                  : qqDmBound
+                    ? "已绑定 · 待重连"
+                    : "待配置 QQBOT"}
               </Badge>
             )}
           </div>
           <p className="text-[11px] leading-relaxed text-muted-foreground">
-            与桌面主会话共享上下文与记忆，附带 <code className="font-mono">[QQ私聊]</code> 来源标记，子代理完工后直达回推。
+            与桌面主会话共享上下文与记忆，附带 <code className="font-mono">[QQ私聊]</code>{" "}
+            来源标记，子代理完工后直达回推。
           </p>
           <div className="flex justify-end">
             <Button
@@ -431,7 +438,8 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
             )}
           </div>
           <p className="text-[11px] leading-relaxed text-muted-foreground">
-            独立无工具 Worker 池 + SQLite 单群命名空间物理隔离 + 永久禁个人 AGY，仅支持闲聊、公告精华查询与脱敏只读进度。
+            独立无工具 Worker 池 + SQLite 单群命名空间物理隔离 + 永久禁个人
+            AGY，仅支持闲聊、公告精华查询与脱敏只读进度。
           </p>
           <div className="flex justify-end">
             <Button
@@ -483,7 +491,8 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
             ) : (
               "精确白名单发件人受理："
             )}
-            可独立开启 24h 收信接入主秘书，无需启用夜间工场；如需无人值守代码工场可在工场面板单独开启。
+            可独立开启 24h
+            收信接入主秘书，无需启用夜间工场；如需无人值守代码工场可在工场面板单独开启。
           </p>
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/45 pt-2">
             <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] font-medium text-foreground">
@@ -595,8 +604,8 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
           <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
             <CheckCircle2Icon className="size-3.5 text-success" />
             <span>
-              群聊沙箱并发上限 {policy.delegation.maxConcurrentGroupWorkers}（单群串行防乱序）· 忙时快速确认{" "}
-              {Math.round(policy.delegation.fastAckDelayMs / 1000)}s
+              群聊沙箱并发上限 {policy.delegation.maxConcurrentGroupWorkers}（单群串行防乱序）·
+              忙时快速确认 {Math.round(policy.delegation.fastAckDelayMs / 1000)}s
             </span>
           </div>
           <Button

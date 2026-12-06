@@ -61,7 +61,10 @@ import {
   type ThreadId,
 } from "@prismux/core-contracts";
 import { canCreateProjectInEnvironment } from "@prismux/client-runtime/operations/projects";
-import { findProjectByPath, inferProjectTitleFromPath } from "@prismux/client-runtime/state/projects";
+import {
+  findProjectByPath,
+  inferProjectTitleFromPath,
+} from "@prismux/client-runtime/state/projects";
 import { createModelSelection } from "@prismux/core-shared/model";
 import { resolveProjectSettings } from "@prismux/core-shared/projectSettings";
 import { applyDefaultReasoningEffortToSelection } from "../modelSelection";
@@ -70,7 +73,13 @@ import {
   type OlderSettledScope,
 } from "@prismux/client-runtime/state/threads";
 
-import { ArchiveIcon, ChevronDownIcon, Loader2Icon, MessageSquareIcon, PlusIcon } from "lucide-react";
+import {
+  ArchiveIcon,
+  ChevronDownIcon,
+  Loader2Icon,
+  MessageSquareIcon,
+  PlusIcon,
+} from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -261,10 +270,7 @@ import {
   subscribeOpenCreateWorkspace,
   writeSidebarProjectsSectionOpen,
 } from "./sidebar/prismuxSidebarQuickNav.logic";
-import {
-  formatAgentBrandName,
-  resolveProviderEntryDisplayName,
-} from "../prismux/agentBrand";
+import { formatAgentBrandName, resolveProviderEntryDisplayName } from "../prismux/agentBrand";
 import { OrcaActivityView } from "./sidebar/orcaProjects/OrcaActivityView";
 import {
   OrcaBrowseFolderFallbackDialog,
@@ -665,22 +671,22 @@ function useSidebarThreads(input: {
               ),
           )
           .map((folder) => {
-          const collapsed = !resolveProjectExpanded(
-            projectExpandedById,
-            sidebarFolderExpansionKeys(folder.group),
-          );
-          return {
-            group: folder.group,
-            collapsed,
-            // A closed folder still shows the open thread, and hints at the rest.
-            threads: collapsed
-              ? routeThreadOnly(folder.threads, routeRowThreadKey)
-              : folder.threads,
-            hiddenThreads: collapsed
-              ? folder.threads.filter((thread) => threadShellKey(thread) !== routeRowThreadKey)
-              : EMPTY_THREADS,
-          };
-        });
+            const collapsed = !resolveProjectExpanded(
+              projectExpandedById,
+              sidebarFolderExpansionKeys(folder.group),
+            );
+            return {
+              group: folder.group,
+              collapsed,
+              // A closed folder still shows the open thread, and hints at the rest.
+              threads: collapsed
+                ? routeThreadOnly(folder.threads, routeRowThreadKey)
+                : folder.threads,
+              hiddenThreads: collapsed
+                ? folder.threads.filter((thread) => threadShellKey(thread) !== routeRowThreadKey)
+                : EMPTY_THREADS,
+            };
+          });
   const orderedThreads = [
     ...pinnedThreads,
     ...(projectFolders === null
@@ -1157,11 +1163,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const resetHostOrderInStore = useUiStateStore((store) => store.resetHostOrder);
   const sidebarProjectSortOrder = useClientSettings((s) => s.sidebarProjectSortOrder);
   type SidebarOrderDragState =
-    | { readonly kind: "project"; readonly projectKey: string; readonly environmentId: EnvironmentId }
+    | {
+        readonly kind: "project";
+        readonly projectKey: string;
+        readonly environmentId: EnvironmentId;
+      }
     | { readonly kind: "host"; readonly environmentId: EnvironmentId };
   type SidebarOrderDropTarget =
-    | { readonly kind: "project"; readonly projectKey: string; readonly placement: SidebarDropPlacement }
-    | { readonly kind: "host"; readonly environmentId: EnvironmentId; readonly placement: SidebarDropPlacement };
+    | {
+        readonly kind: "project";
+        readonly projectKey: string;
+        readonly placement: SidebarDropPlacement;
+      }
+    | {
+        readonly kind: "host";
+        readonly environmentId: EnvironmentId;
+        readonly placement: SidebarDropPlacement;
+      };
   const [sidebarOrderDrag, setSidebarOrderDrag] = useState<SidebarOrderDragState | null>(null);
   const [sidebarOrderDropTarget, setSidebarOrderDropTarget] =
     useState<SidebarOrderDropTarget | null>(null);
@@ -1176,11 +1194,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ? group.memberProjects.map(getProjectOrderKey)
       : [getProjectOrderKey(group)];
   const commitProjectReorder = useStableCallback(
-    (
-      draggedProjectKey: string,
-      targetProjectKey: string,
-      placement: SidebarDropPlacement,
-    ) => {
+    (draggedProjectKey: string, targetProjectKey: string, placement: SidebarDropPlacement) => {
       const groups = projectGroupsRef.current;
       const draggedGroup = groups.find((entry) => entry.projectKey === draggedProjectKey);
       const targetGroup = groups.find((entry) => entry.projectKey === targetProjectKey);
@@ -1223,10 +1237,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const [orcaPrefs, setOrcaPrefs] = useState<OrcaProjectsPrefs>(() => readOrcaProjectsPrefs());
   const [activityViewActive, setActivityViewActive] = useState(false);
-  const [selectedAddProjectEnvId, setSelectedAddProjectEnvId] = useState<EnvironmentId | null>(null);
+  const [selectedAddProjectEnvId, setSelectedAddProjectEnvId] = useState<EnvironmentId | null>(
+    null,
+  );
   const [cloneDialogEnvId, setCloneDialogEnvId] = useState<EnvironmentId | null>(null);
-  const [createProjectDialogEnvId, setCreateProjectDialogEnvId] = useState<EnvironmentId | null>(null);
-  const [browseFolderDialogEnvId, setBrowseFolderDialogEnvId] = useState<EnvironmentId | null>(null);
+  const [createProjectDialogEnvId, setCreateProjectDialogEnvId] = useState<EnvironmentId | null>(
+    null,
+  );
+  const [browseFolderDialogEnvId, setBrowseFolderDialogEnvId] = useState<EnvironmentId | null>(
+    null,
+  );
   const [createWorkspaceOpen, setCreateWorkspaceOpen] = useState(false);
   const connectedEnvironmentIds = useConnectedEnvironmentIds();
   const queuePendingFileDrop = useSidebarPendingFileDropStore((s) => s.queuePendingFileDrop);
@@ -1478,10 +1498,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       });
     },
   );
-  const {
-    canPinProjectGroup: canPinProject,
-    setProjectGroupPinned,
-  } = useProjectPin();
+  const { canPinProjectGroup: canPinProject, setProjectGroupPinned } = useProjectPin();
   const { canRemoveProjectGroup, removeProjectGroup } = useProjectRemoval();
   const startThreadInProjectFolder = useStableCallback((group: SidebarProjectSnapshot) => {
     if (isMobile) setOpenMobile(false);
@@ -1546,7 +1563,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   ]
                 : []),
               ...reorderMenuItems,
-              { id: "project-settings", label: gt("Project settings"), icon: "settings", separatorBefore: reorderMenuItems.length > 0 },
+              {
+                id: "project-settings",
+                label: gt("Project settings"),
+                icon: "settings",
+                separatorBefore: reorderMenuItems.length > 0,
+              },
               {
                 id: "remove-project",
                 label: gt("Remove project"),
@@ -2768,7 +2790,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         !checkThreadOperations(
           cascadeEntries.flatMap(({ threadKey }) => {
             const thread =
-              threadByKeyRef.current.get(threadKey) ?? delegatedChildByKeyRef.current.get(threadKey);
+              threadByKeyRef.current.get(threadKey) ??
+              delegatedChildByKeyRef.current.get(threadKey);
             return thread ? [thread] : [];
           }),
         )
@@ -2870,7 +2893,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const archivableChildEntries = delegatedChildRefs.flatMap((childRef) => {
       const child =
         delegatedChildByKeyRef.current.get(scopedThreadKey(childRef)) ?? readThreadShell(childRef);
-      return child && threadRuntimeCanArchive(child.runtime) ? [{ ref: childRef, thread: child }] : [];
+      return child && threadRuntimeCanArchive(child.runtime)
+        ? [{ ref: childRef, thread: child }]
+        : [];
     });
     if (!checkThreadOperations([thread, ...archivableChildEntries.map((entry) => entry.thread)])) {
       return;
@@ -2952,10 +2977,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         scopeThreadRef(thread.environmentId, thread.id),
       );
       const childTargets = targets.flatMap((ref) =>
-        collectDelegatedChildThreadRefs(
-          scopedThreadKey(ref),
-          delegatedChildrenByParentRef.current,
-        ),
+        collectDelegatedChildThreadRefs(scopedThreadKey(ref), delegatedChildrenByParentRef.current),
       );
       await archiveThreadsBatch(targets, {
         hiddenSettledCount,
@@ -3657,7 +3679,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           : formatAgentBrandName(thread.providerInstanceId),
       });
     });
-  }, [listedThreads, localLastVisitedAtById, projectDisplayNameByKey, providerEntriesByEnvironment]);
+  }, [
+    listedThreads,
+    localLastVisitedAtById,
+    projectDisplayNameByKey,
+    providerEntriesByEnvironment,
+  ]);
 
   const orcaActivityBadge = useMemo(() => {
     const scopeFiltered = filterOrcaActivityItems(
@@ -4280,7 +4307,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (matched) return matched.projectKey;
     }
     return projectGroups[0]?.projectKey ?? null;
-  }, [newThreadContext.activeDraftThread, newThreadContext.activeThread, newThreadContext.defaultProjectRef, projectGroups]);
+  }, [
+    newThreadContext.activeDraftThread,
+    newThreadContext.activeThread,
+    newThreadContext.defaultProjectRef,
+    projectGroups,
+  ]);
 
   const cloneDialogEnv =
     orcaEnvironments.find((env) => env.environmentId === cloneDialogEnvId) ?? null;
@@ -4348,829 +4380,858 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     >
       <SidebarFolderDrop>
         <SidebarChromeHeader isElectron={isElectron} />
-      <SidebarContent
-        ref={sidebarContentRef}
-        className="min-h-full"
-        onPointerDown={handleSidebarContentPointerDown}
-        onClick={handleSidebarContentClick}
-        fixedHeader={
-          <SidebarGroup className={cn("z-[1]", railCompact && "px-1.5")}>
-            <PrismuxSidebarQuickNav
-              routeThreadRef={routeThreadRef}
-              showSearch={orcaPrefs.showSearch}
-            />
-            <OrcaProjectsHeader
-              projectsOpen={projectsSectionOpen}
-              onToggleProjectsOpen={handleToggleProjectsOpen}
-              canToggleAllProjects={canToggleAllProjects}
-              allProjectsCollapsed={allProjectsCollapsed}
-              onToggleCollapseAllProjects={handleToggleCollapseAllProjects}
-              activityViewActive={activityViewActive}
-              onToggleActivityView={handleToggleActivityView}
-              activityBadge={orcaActivityBadge}
-              prefs={orcaPrefs}
-              onUpdatePrefs={handleUpdateOrcaPrefs}
-              onMarkAllRead={handleMarkAllActivityRead}
-              onClearCompleted={handleClearCompletedActivities}
-              environments={orcaEnvironments}
-              selectedAddProjectEnvId={effectiveAddProjectEnvId}
-              onSelectAddProjectEnvId={setSelectedAddProjectEnvId}
-              onBrowseFolder={handleBrowseFolder}
-              onOpenCloneDialog={handleOpenCloneDialog}
-              onOpenCreateProjectDialog={handleOpenCreateProjectDialog}
-              onOpenCreateWorkspace={handleOpenCreateWorkspace}
-            />
-          </SidebarGroup>
-        }
-      >
-        <SidebarGroup
-          className={cn(
-            "flex-1",
-            railCompact
-              ? "items-center px-1.5"
-              : cn(
-                  "transition-opacity duration-[90ms] ease-out motion-reduce:transition-none",
-                  isTextHidden && "pointer-events-none opacity-0",
-                ),
-          )}
-          role="presentation"
-        >
-          {railCompact ? (
-            <ul
-              ref={attachTreeRef}
-              role="presentation"
-              data-testid="prismux-sidebar-rail-threads"
-              className="flex w-full flex-col items-center gap-1"
-            >
-              {(() => {
-                const railCandidates = [...pinnedThreads, ...activeThreads, ...workingThreads];
-                const activeAttentionKeys = new Set(
-                  orcaActivityItems
-                    .filter(
-                      (item) =>
-                        item.bucket === "attention" || item.bucket === "working" || item.isUnread,
-                    )
-                    .map((item) => item.key),
-                );
-                const railThreads = activityViewActive
-                  ? railCandidates.filter((thread) =>
-                      activeAttentionKeys.has(threadShellKey(thread)),
-                    )
-                  : railCandidates;
-                if (railThreads.length === 0 && !activityViewActive) {
-                  const railProjects = projectGroups.filter(
-                    (group) => !group.archived && !group.isScratch,
-                  );
-                  return railProjects.map((group) => (
-                    <li key={`rail-project:${group.projectKey}`} className="list-none">
-                      <SidebarRailMonogramButton
-                        icon={<ProjectFavicon project={group} className="size-4 shrink-0" />}
-                        primaryLabel={group.displayName}
-                        ariaLabel={group.displayName}
-                        dataProjectKey={group.projectKey}
-                        onClick={() => {
-                          setOpen(true);
-                          setProjectExpanded(sidebarFolderExpansionKeys(group), true);
-                        }}
-                      />
-                    </li>
-                  ));
-                }
-                return railThreads.map((thread) => {
-                  const threadRef = scopeThreadRef(thread.environmentId, thread.id);
-                  const threadKey = scopedThreadKey(threadRef);
-                  const isRouteActive = routeRowThreadKey === threadKey;
-                  const project =
-                    projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null;
-                  const projectDisplayName =
-                    projectDisplayNameByKey.get(`${thread.environmentId}:${thread.projectId}`) ??
-                    project?.title ??
-                    null;
-                  const effectiveThread = {
-                    ...thread,
-                    lastVisitedAt: resolveThreadLastVisitedAt(
-                      thread.lastVisitedAt,
-                      localLastVisitedAtById[threadKey],
-                    ),
-                  };
-                  const rowStatus = resolveSidebarRowStatus(effectiveThread);
-                  const agentLamp = resolveAgentRuntimeLamp(rowStatus);
-                  const isUnread =
-                    rowStatus === "ready" && hasUnseenCompletion(effectiveThread);
-                  const statusText = messages(agentLamp.labelMessage);
-                  const tooltipContent = resolveSidebarRailThreadTooltip({
-                    threadTitle: thread.title,
-                    projectDisplayName,
-                    lampState: agentLamp.state,
-                    statusText,
-                    fallbackTitle: gt("New thread"),
-                  });
-                  const dotClassName =
-                    agentLamp.state !== "idle"
-                      ? agentLamp.dotClassName
-                      : isUnread
-                        ? "bg-primary"
-                        : null;
-                  return (
-                    <li
-                      key={threadKey}
-                      className="list-none"
-                      onMouseEnter={() =>
-                        prefetchThreadSnapshot(threadRef.environmentId, threadRef.threadId)
-                      }
-                    >
-                      <SidebarRailMonogramButton
-                        icon={
-                          project ? (
-                            <ProjectFavicon project={project} className="size-4 shrink-0" />
-                          ) : (
-                            <MessageSquareIcon aria-hidden className="size-3.5 shrink-0" />
-                          )
-                        }
-                        primaryLabel={tooltipContent.primary}
-                        secondaryLabel={tooltipContent.secondary}
-                        ariaLabel={tooltipContent.ariaLabel}
-                        active={isRouteActive}
-                        dotClassName={dotClassName}
-                        dataRow={threadKey}
-                        onClick={() => navigateToThread(threadRef)}
-                      />
-                    </li>
-                  );
-                });
-              })()}
-            </ul>
-          ) : activityViewActive ? (
-            projectsSectionOpen ? (
-              <OrcaActivityView
-                items={orcaActivityItems}
-                prefs={orcaPrefs}
-                query={activitySearchQuery}
-                onQueryChange={setActivitySearchQuery}
-                searchInputRef={activitySearchInputRef}
-                activeThreadKey={routeRowThreadKey}
-                onSelectThread={(threadRef) => {
-                  void navigateToThread(threadRef);
-                }}
-                onMarkItemRead={handleMarkItemRead}
-                onResetFilters={handleResetOrcaActivityFilters}
+        <SidebarContent
+          ref={sidebarContentRef}
+          className="min-h-full"
+          onPointerDown={handleSidebarContentPointerDown}
+          onClick={handleSidebarContentClick}
+          fixedHeader={
+            <SidebarGroup className={cn("z-[1]", railCompact && "px-1.5")}>
+              <PrismuxSidebarQuickNav
+                routeThreadRef={routeThreadRef}
+                showSearch={orcaPrefs.showSearch}
               />
-            ) : null
-          ) : (
-            <>
-          {projectsSectionOpen &&
-          !hasProjectFolders &&
-          visibleDraftSessionCount === 0 &&
-          pinnedThreads.length +
-            activeThreads.length +
-            workingThreads.length +
-            snoozedThreads.length ===
-            0 &&
-          (settledCount === 0 || scopedProjectGroups.length > 0) ? (
-            <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
-              {projects.length === 0 ? (
-                <>
-                  <span>
-                    <T>No projects yet</T>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => handleBrowseFolder(effectiveAddProjectEnvId)}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-                  >
-                    <PlusIcon className="-mx-0.5 size-3" />
-                    <T>Add project</T>
-                  </button>
-                </>
-              ) : scopedProjectGroups.length > 0 ? (
-                <>
-                  <span>
-                    {settledCount > 0
-                      ? scopedProjectGroups.length > 1
-                        ? gt("No active threads in these projects")
-                        : gt("No active threads in {project}", {
-                            project: scopedProjectGroups[0]!.displayName,
-                          })
-                      : scopedProjectGroups.length > 1
-                        ? gt("No threads in these projects yet")
-                        : gt("No threads in {project} yet", {
-                            project: scopedProjectGroups[0]!.displayName,
-                          })}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setProjectScopeKeys([])}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-                  >
-                    <T>Show all projects</T>
-                  </button>
-                </>
-              ) : (
-                <T>No threads yet</T>
-              )}
-            </div>
-          ) : null}
-          {projectsSectionOpen ? (
-            <TooltipProvider
-              key="sidebar-thread-tooltips-150"
-              delay={150}
-              closeDelay={0}
-              timeout={400}
-            >
-              <DndContext
-                sensors={dndSensors}
-                autoScroll={isContextDrag ? false : SIDEBAR_AUTO_SCROLL}
-                collisionDetection={dndCollisionDetection}
-                modifiers={dndModifiers}
-                onDragStart={handleThreadDragStart}
-                onDragOver={handleThreadDragOver}
-                onDragEnd={handleThreadDragEnd}
+              <OrcaProjectsHeader
+                projectsOpen={projectsSectionOpen}
+                onToggleProjectsOpen={handleToggleProjectsOpen}
+                canToggleAllProjects={canToggleAllProjects}
+                allProjectsCollapsed={allProjectsCollapsed}
+                onToggleCollapseAllProjects={handleToggleCollapseAllProjects}
+                activityViewActive={activityViewActive}
+                onToggleActivityView={handleToggleActivityView}
+                activityBadge={orcaActivityBadge}
+                prefs={orcaPrefs}
+                onUpdatePrefs={handleUpdateOrcaPrefs}
+                onMarkAllRead={handleMarkAllActivityRead}
+                onClearCompleted={handleClearCompletedActivities}
+                environments={orcaEnvironments}
+                selectedAddProjectEnvId={effectiveAddProjectEnvId}
+                onSelectAddProjectEnvId={setSelectedAddProjectEnvId}
+                onBrowseFolder={handleBrowseFolder}
+                onOpenCloneDialog={handleOpenCloneDialog}
+                onOpenCreateProjectDialog={handleOpenCreateProjectDialog}
+                onOpenCreateWorkspace={handleOpenCreateWorkspace}
+              />
+            </SidebarGroup>
+          }
+        >
+          <SidebarGroup
+            className={cn(
+              "flex-1",
+              railCompact
+                ? "items-center px-1.5"
+                : cn(
+                    "transition-opacity duration-[90ms] ease-out motion-reduce:transition-none",
+                    isTextHidden && "pointer-events-none opacity-0",
+                  ),
+            )}
+            role="presentation"
+          >
+            {railCompact ? (
+              <ul
+                ref={attachTreeRef}
+                role="presentation"
+                data-testid="prismux-sidebar-rail-threads"
+                className="flex w-full flex-col items-center gap-1"
               >
-                <SortableContext items={sortableIds} strategy={sidebarSortingStrategy}>
-                  <ul
-                    ref={attachTreeRef}
-                    data-orca-compact={orcaPrefs.compactMode ? "true" : undefined}
-                    data-orca-tree={useOrcaCompactTree ? "true" : "false"}
-                    // Presentation flattens VoiceOver's list interaction boundary while preserving descendant
-                    // controls.
-                    role="presentation"
-                    className={cn(
-                      "relative flex flex-col gap-px",
-                      sidebarListItems.length > 0 && "flex-1",
-                      !useOrcaCompactTree &&
-                        orcaPrefs.compactMode &&
-                        "[&_[data-sidebar-row]]:min-h-7 [&_[data-sidebar-row]]:py-0.5",
-                      actionSweep !== null && "**:pointer-events-none",
-                      // Projected rows (two boundary labels, two hints) extend the scroll range; a range that
-                      // shrinks as the target changes clamps scrollTop and flips the target under a still pointer.
-                      dragState !== null &&
-                        "after:pointer-events-none after:absolute after:inset-x-0 after:-bottom-30 after:h-px after:content-['']",
-                    )}
-                  >
-                    {(() => {
-                      const renderThreadRow = (
-                        thread: EnvironmentThreadShell,
-                        section: SidebarSection,
-                        // The tree row of the project folder this row sits in.
-                        folderRow?: string,
-                        inWorkspaceCard = false,
-                      ) => {
-                        const threadKey = scopedThreadKey(
-                          scopeThreadRef(thread.environmentId, thread.id),
-                        );
-                        const isCard =
-                          section === "active" || section === "pinned" || section === "working";
-                        const rowVariant = useOrcaCompactTree
-                          ? "orca-compact"
-                          : folderRow
-                            ? folderRowsMultiline
-                              ? "folder-multiline"
-                              : "folder"
-                            : isCard
-                              ? "card"
-                              : "slim";
-                        const delegatedChildren = delegatedChildrenByParent.get(threadKey);
-                        const delegatedTreeHasRunning =
-                          delegatedChildRunningByParent.get(threadKey) ?? false;
-                        const delegatedTreeAutoExpand =
-                          delegatedAutoExpandByParent.get(threadKey) ?? false;
-                        const delegatedTreeExpanded =
-                          delegatedChildren !== undefined && delegatedChildren.length > 0
-                            ? resolveDelegatedTreeExpanded({
-                                hasRunningChild: delegatedTreeAutoExpand,
-                                entry: reconciledDelegatedExpansion.get(threadKey),
-                              })
-                            : false;
-                        const isChildRouteActive =
-                          delegatedTreeExpanded &&
-                          delegatedChildren !== undefined &&
-                          routeThreadKey !== null &&
-                          delegatedChildren.some((child) => threadShellKey(child) === routeThreadKey);
-                        return (
-                          <SortableThreadRow
-                            key={threadKey}
-                            sortableId={threadKey}
-                            contextDrag={isContextDrag}
-                            sortableDisabled={
-                              rowVariant === "orca-compact" ||
-                              renamingThreadKey === threadKey ||
-                              !draggableThreadKeys.has(threadKey) ||
-                              optimisticDrop !== null
-                            }
-                            thread={thread}
-                            variant={rowVariant}
-                            inWorkspaceCard={inWorkspaceCard}
-                            navigationParent={
-                              folderRow ??
-                              (section === "working" ||
-                              section === "snoozed" ||
-                              section === "settled"
-                                ? `shelf:${section}`
-                                : undefined)
-                            }
-                            variantAction={
-                              section === "snoozed"
-                                ? "unsnooze"
-                                : section === "settled"
-                                  ? "unsettle"
-                                  : "settle"
-                            }
-                            settlementSupported={serverConfigs.has(thread.environmentId)}
-                            snoozeSupported={serverConfigs.has(thread.environmentId)}
-                            pinningSupported={serverConfigs.has(thread.environmentId)}
-                            isPinned={thread.pinnedAt != null}
-                            dropVerb={
-                              dragState?.activeKey === threadKey
-                                ? resolveSidebarDropVerb(dragState.activeSection, dragTargetSection)
-                                : null
-                            }
-                            dragOverPinned={
-                              dragState?.activeKey === threadKey && dragTargetSection === "pinned"
-                            }
-                            sweepAction={
-                              actionSweep?.keys.has(threadKey) ? actionSweep.action : null
-                            }
-                            snoozeWakeLabelText={
-                              section === "snoozed" && thread.snoozedUntil != null
-                                ? snoozeWakeLabel(
-                                    thread.snoozedUntil,
-                                    { now: new Date().toISOString() },
-                                    messages,
-                                  )
-                                : null
-                            }
-                            wokeAt={threadWokeAt(thread, { now: snoozeNow })}
-                            isActive={routeRowThreadKey === threadKey && !isChildRouteActive}
-                            revealRef={
-                              routeRowThreadKey === threadKey ? revealActiveRow : undefined
-                            }
-                            isRouteThread={routeThreadKey === threadKey}
-                            delegatedChildren={delegatedChildren}
-                            delegatedTreeExpanded={delegatedTreeExpanded}
-                            delegatedTreeHasRunning={delegatedTreeHasRunning}
-                            activeDelegatedChildKey={routeThreadKey}
-                            localLastVisitedAtById={localLastVisitedAtById}
-                            onToggleDelegatedTree={handleToggleDelegatedTree}
-                            readOpensPullRequestsInRightPanel={readOpensPullRequestsInRightPanel}
-                            jumpLabel={
-                              showJumpHints ? (jumpLabelByKey.get(threadKey) ?? null) : null
-                            }
-                            environmentLabel={
-                              environmentLabelById.get(thread.environmentId) ?? null
-                            }
-                            environmentMachine={
-                              environmentMachineById.get(thread.environmentId) ?? "server"
-                            }
-                            project={
-                              projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ??
-                              null
-                            }
-                            projectDisplayName={
-                              projectDisplayNameByKey.get(
-                                `${thread.environmentId}:${thread.projectId}`,
-                              ) ?? null
-                            }
-                            providerEntryByInstanceId={
-                              providerEntriesByEnvironment.get(thread.environmentId) ??
-                              EMPTY_PROVIDER_ENTRIES
-                            }
-                            timestampFormat={timestampFormat}
-                            onThreadClick={handleThreadClick}
-                            onThreadActivate={navigateToThread}
-                            onStartRename={startThreadRename}
-                            onRenameTitleChange={setRenamingTitle}
-                            onCommitRename={commitThreadRename}
-                            onCancelRename={cancelThreadRename}
-                            isRenaming={renamingThreadKey === threadKey}
-                            renamingTitle={renamingThreadKey === threadKey ? renamingTitle : ""}
-                            onContextMenu={handleThreadContextMenu}
-                            onSettle={attemptSettle}
-                            onArchive={attemptArchive}
-                            onDelete={attemptDelete}
-                            onActionSweepStart={startActionSweep}
-                            onUnsettle={attemptUnsettle}
-                            onSnooze={attemptSnooze}
-                            onUnsnooze={attemptUnsnooze}
-                            onUnpin={attemptUnpin}
-                            onAcknowledgeWoke={acknowledgeWoke}
-                            onFileDropThreads={handleThreadFileDrop}
-                          />
-                        );
-                      };
-                      const from = isContextDrag ? null : (dragState?.activeSection ?? null);
-                      const items: ReactNode[] = [
-                        <SidebarDraftBlock
-                          key="draft-sessions"
-                          draftIds={draftIds}
-                          routeDraftComposer={routeDraftComposer}
-                          terminalLabels={draftTerminalLabels}
-                          jumpLabelByDraftId={draftJumpLabelById}
-                          projectByKey={projectByKey}
-                          projectDisplayNameByKey={projectDisplayNameByKey}
-                          routeDraftId={routeDraftIdForRows}
-                          onNavigateToDraft={navigateToDraft}
-                          onDraftContextMenu={handleDraftContextMenu}
-                        />,
-                      ];
-                      for (const item of sidebarListItems) {
-                        if (item.kind === "thread") {
-                          // Folders draw active rows in their own place below.
-                          if (projectFolders !== null && item.section === "active") continue;
-                          items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
-                          continue;
+                {(() => {
+                  const railCandidates = [...pinnedThreads, ...activeThreads, ...workingThreads];
+                  const activeAttentionKeys = new Set(
+                    orcaActivityItems
+                      .filter(
+                        (item) =>
+                          item.bucket === "attention" || item.bucket === "working" || item.isUnread,
+                      )
+                      .map((item) => item.key),
+                  );
+                  const railThreads = activityViewActive
+                    ? railCandidates.filter((thread) =>
+                        activeAttentionKeys.has(threadShellKey(thread)),
+                      )
+                    : railCandidates;
+                  if (railThreads.length === 0 && !activityViewActive) {
+                    const railProjects = projectGroups.filter(
+                      (group) => !group.archived && !group.isScratch,
+                    );
+                    return railProjects.map((group) => (
+                      <li key={`rail-project:${group.projectKey}`} className="list-none">
+                        <SidebarRailMonogramButton
+                          icon={<ProjectFavicon project={group} className="size-4 shrink-0" />}
+                          primaryLabel={group.displayName}
+                          ariaLabel={group.displayName}
+                          dataProjectKey={group.projectKey}
+                          onClick={() => {
+                            setOpen(true);
+                            setProjectExpanded(sidebarFolderExpansionKeys(group), true);
+                          }}
+                        />
+                      </li>
+                    ));
+                  }
+                  return railThreads.map((thread) => {
+                    const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+                    const threadKey = scopedThreadKey(threadRef);
+                    const isRouteActive = routeRowThreadKey === threadKey;
+                    const project =
+                      projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null;
+                    const projectDisplayName =
+                      projectDisplayNameByKey.get(`${thread.environmentId}:${thread.projectId}`) ??
+                      project?.title ??
+                      null;
+                    const effectiveThread = {
+                      ...thread,
+                      lastVisitedAt: resolveThreadLastVisitedAt(
+                        thread.lastVisitedAt,
+                        localLastVisitedAtById[threadKey],
+                      ),
+                    };
+                    const rowStatus = resolveSidebarRowStatus(effectiveThread);
+                    const agentLamp = resolveAgentRuntimeLamp(rowStatus);
+                    const isUnread = rowStatus === "ready" && hasUnseenCompletion(effectiveThread);
+                    const statusText = messages(agentLamp.labelMessage);
+                    const tooltipContent = resolveSidebarRailThreadTooltip({
+                      threadTitle: thread.title,
+                      projectDisplayName,
+                      lampState: agentLamp.state,
+                      statusText,
+                      fallbackTitle: gt("New thread"),
+                    });
+                    const dotClassName =
+                      agentLamp.state !== "idle"
+                        ? agentLamp.dotClassName
+                        : isUnread
+                          ? "bg-primary"
+                          : null;
+                    return (
+                      <li
+                        key={threadKey}
+                        className="list-none"
+                        onMouseEnter={() =>
+                          prefetchThreadSnapshot(threadRef.environmentId, threadRef.threadId)
                         }
-                        if (projectFolders !== null && item.marker === "active-placeholder") {
-                          const primaryEnvId =
-                            orcaEnvironments.find((env) => env.isPrimary)?.environmentId ??
-                            orcaEnvironments[0]?.environmentId ??
-                            null;
-                          items.push(
-                            <SidebarChiefWorkspaceCapsule
-                              key="chief-workspace-capsule"
-                              activeThreadId={routeThreadRef?.threadId ?? null}
-                              activeEnvironmentId={routeThreadRef?.environmentId ?? null}
-                              primaryEnvironmentId={primaryEnvId}
-                              onNavigateToThread={navigateToThread}
-                            />,
-                          );
-                          if (useOrcaCompactTree && orcaHostGroups !== null) {
-                            const canReorderHosts = orcaHostGroups.length > 1;
-                            for (const hostGroup of orcaHostGroups) {
-                              const isHostCollapsed = collapsedHostEnvIds.has(
-                                hostGroup.environmentId,
-                              );
-                              const canReorderProjectsInHost = hostGroup.folders.length > 1;
-                              items.push(
-                                <SidebarHostGroupCapsule
-                                  key={`host-group:${hostGroup.environmentId}`}
-                                  environmentId={hostGroup.environmentId}
-                                  label={hostGroup.label}
-                                  hostname={hostGroup.hostname}
-                                  machine={hostGroup.machine}
-                                  workspaceCount={hostGroup.workspaceCount}
-                                  collapsed={isHostCollapsed}
-                                  onToggle={() => toggleHostGroupCollapsed(hostGroup.environmentId)}
-                                  canReorder={canReorderHosts}
-                                  isDragging={
-                                    sidebarOrderDrag?.kind === "host" &&
-                                    sidebarOrderDrag.environmentId === hostGroup.environmentId
-                                  }
-                                  dropIndicator={
-                                    sidebarOrderDropTarget?.kind === "host" &&
-                                    sidebarOrderDropTarget.environmentId === hostGroup.environmentId
-                                      ? sidebarOrderDropTarget.placement
-                                      : null
-                                  }
-                                  onDragStartHost={handleHostDragStart}
-                                  onDragOverHost={handleHostDragOver}
-                                  onDragLeaveHost={handleHostDragLeave}
-                                  onDropHost={handleHostDrop}
-                                  onDragEndHost={clearSidebarOrderDrag}
-                                  onContextMenuHost={
-                                    canReorderHosts ? handleHostGroupContextMenu : undefined
-                                  }
-                                />,
-                              );
-                              if (isHostCollapsed) continue;
-                              for (const { folder, workspaces } of hostGroup.folders) {
-                                items.push(
-                                  <SidebarProjectFolderHeader
-                                    key={`project-folder:${folder.group.projectKey}`}
-                                    group={folder.group}
-                                    collapsed={folder.collapsed}
-                                    hiddenThreads={folder.hiddenThreads}
-                                    onToggle={toggleProjectFolder}
-                                    onNewThread={startThreadInProjectFolder}
-                                    onContextMenu={handleProjectFolderContextMenu}
-                                    canReorder={canReorderProjectsInHost}
-                                    isDragging={
-                                      sidebarOrderDrag?.kind === "project" &&
-                                      sidebarOrderDrag.projectKey === folder.group.projectKey
-                                    }
-                                    dropIndicator={
-                                      sidebarOrderDropTarget?.kind === "project" &&
-                                      sidebarOrderDropTarget.projectKey === folder.group.projectKey
-                                        ? sidebarOrderDropTarget.placement
-                                        : null
-                                    }
-                                    onDragStartProject={handleProjectDragStart}
-                                    onDragOverProject={handleProjectDragOver}
-                                    onDragLeaveProject={handleProjectDragLeave}
-                                    onDropProject={handleProjectDrop}
-                                    onDragEndProject={clearSidebarOrderDrag}
-                                  />,
-                                );
-                                for (const workspace of workspaces) {
-                                  const primaryThread = workspace.threads[0];
-                                  items.push(
-                                    <SidebarWorkspaceCard
-                                      key={`workspace:${folder.group.projectKey}:${workspace.workspaceKey}`}
-                                      workspace={workspace}
-                                      onActivateWorkspace={
-                                        primaryThread
-                                          ? () => {
-                                              void navigateToThread(
-                                                scopeThreadRef(
-                                                  primaryThread.environmentId,
-                                                  primaryThread.id,
-                                                ),
-                                              );
-                                            }
-                                          : undefined
-                                      }
-                                      onOpenWorkspaceFiles={
-                                        primaryThread
-                                          ? () => {
-                                              const targetRef = scopeThreadRef(
-                                                primaryThread.environmentId,
-                                                primaryThread.id,
-                                              );
-                                              useRightPanelStore.getState().open(targetRef, "files");
-                                              void navigateToThread(targetRef);
-                                            }
-                                          : undefined
-                                      }
-                                    >
-                                      {workspace.threads.map((thread) =>
-                                        renderThreadRow(
-                                          thread,
-                                          "active",
-                                          sidebarFolderRowId(folder.group.projectKey),
-                                          true,
-                                        ),
-                                      )}
-                                    </SidebarWorkspaceCard>,
-                                  );
-                                }
-                              }
-                            }
-                            continue;
+                      >
+                        <SidebarRailMonogramButton
+                          icon={
+                            project ? (
+                              <ProjectFavicon project={project} className="size-4 shrink-0" />
+                            ) : (
+                              <MessageSquareIcon aria-hidden className="size-3.5 shrink-0" />
+                            )
                           }
-                          const canReorderFlatProjects = projectFolders.length > 1;
-                          for (const folder of projectFolders) {
-                            items.push(
-                              <SidebarProjectFolderHeader
-                                key={`project-folder:${folder.group.projectKey}`}
-                                group={folder.group}
-                                collapsed={folder.collapsed}
-                                hiddenThreads={folder.hiddenThreads}
-                                onToggle={toggleProjectFolder}
-                                onNewThread={startThreadInProjectFolder}
-                                onContextMenu={handleProjectFolderContextMenu}
-                                canReorder={canReorderFlatProjects}
-                                isDragging={
-                                  sidebarOrderDrag?.kind === "project" &&
-                                  sidebarOrderDrag.projectKey === folder.group.projectKey
-                                }
-                                dropIndicator={
-                                  sidebarOrderDropTarget?.kind === "project" &&
-                                  sidebarOrderDropTarget.projectKey === folder.group.projectKey
-                                    ? sidebarOrderDropTarget.placement
-                                    : null
-                                }
-                                onDragStartProject={handleProjectDragStart}
-                                onDragOverProject={handleProjectDragOver}
-                                onDragLeaveProject={handleProjectDragLeave}
-                                onDropProject={handleProjectDrop}
-                                onDragEndProject={clearSidebarOrderDrag}
-                              />,
-                            );
-                            for (const thread of folder.threads) {
-                              items.push(
-                                renderThreadRow(
-                                  thread,
-                                  "active",
-                                  sidebarFolderRowId(folder.group.projectKey),
-                                ),
-                              );
-                            }
-                          }
-                          continue;
-                        }
-                        switch (item.marker) {
-                          case "pinned-header":
-                            items.push(
-                              <SidebarDragBoundary
-                                key="pinned-header"
-                                marker="pinned-header"
-                                label={gt("Pinned", { $context: "sidebar section" })}
-                                visible={from !== null}
-                                isDropTarget={dragTargetSection === "pinned"}
-                              />,
-                            );
-                            break;
-                          case "pinned-divider":
-                            items.push(
-                              <SidebarDragBoundary
-                                key="pinned-divider"
-                                marker="pinned-divider"
-                                label={gt("Active", { $context: "sidebar section" })}
-                                visible={from !== null}
-                                isDropTarget={dragTargetSection === "active"}
-                              />,
-                            );
-                            break;
-                          case "active-placeholder":
-                            items.push(
-                              <SidebarSectionPlaceholder
-                                key="active-placeholder"
-                                marker="active-placeholder"
-                                label={gt("Active", { $context: "sidebar section" })}
-                                showHint={
-                                  from !== null &&
-                                  (activeThreads.length === 0 ||
-                                    (from === "active" &&
-                                      activeThreads.length === 1 &&
-                                      dragTargetSection !== null &&
-                                      dragTargetSection !== "active"))
-                                }
-                                isDropTarget={dragTargetSection === "active"}
-                              />,
-                            );
-                            break;
-                          case "working-header":
-                            items.push(
-                              <SidebarSectionHeader
-                                key="working-shelf-header"
-                                marker="working-header"
-                                className="mt-auto"
-                                label={gt("Working", { $context: "sidebar section" })}
-                                count={workingThreads.length}
-                                toggle={{
-                                  expanded: workingShelfExpanded,
-                                  onToggle: toggleWorkingShelf,
-                                }}
-                              />,
-                            );
-                            break;
-                          case "snoozed-header":
-                            items.push(
-                              <SidebarSectionHeader
-                                key="snoozed-shelf-header"
-                                marker="snoozed-header"
-                                className={cn(workingThreads.length === 0 && "mt-auto")}
-                                label={gt("Snoozed", { $context: "sidebar section" })}
-                                count={snoozedThreads.length}
-                                toggle={{
-                                  expanded: snoozedShelfExpanded,
-                                  onToggle: toggleSnoozedShelf,
-                                }}
-                              />,
-                            );
-                            break;
-                          case "settled-header":
-                            items.push(
-                              <SidebarSectionHeader
-                                key="settled-shelf-header"
-                                marker="settled-header"
-                                className={cn(
-                                  workingThreads.length + snoozedThreads.length === 0 && "mt-auto",
-                                )}
-                                label={gt("Settled", { $context: "sidebar section" })}
-                                count={settledCount}
-                                dragging={from !== null}
-                                isDropTarget={dragTargetSection === "settled"}
-                                toggle={{
-                                  expanded: settledShelfExpanded,
-                                  onToggle: toggleSettledShelf,
-                                }}
-                                trailingAction={
-                                  archivableSettledThreads.length > 0 || archivingSettledBatch ? (
-                                    <button
-                                      type="button"
-                                      data-testid="sidebar-settled-archive-all"
-                                      data-sidebar-action-for="shelf:settled"
-                                      disabled={archivingSettledBatch}
-                                      aria-busy={archivingSettledBatch || undefined}
-                                      onClick={(event) => {
-                                        event.stopPropagation();
-                                        void handleArchiveAllSettled();
-                                      }}
-                                      className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 disabled:cursor-default disabled:opacity-60"
-                                    >
-                                      {archivingSettledBatch ? (
-                                        <Loader2Icon aria-hidden className="size-3 animate-spin" />
-                                      ) : (
-                                        <ArchiveIcon aria-hidden className="size-3" />
-                                      )}
-                                      <span>{gt("Archive all")}</span>
-                                    </button>
-                                  ) : undefined
-                                }
-                              />,
-                            );
-                            break;
-                          case "settled-placeholder":
-                            items.push(
-                              <SidebarSectionPlaceholder
-                                key="settled-placeholder"
-                                marker="settled-placeholder"
-                                label={gt("Settled", { $context: "sidebar section" })}
-                                showHint={
-                                  from !== null &&
-                                  (renderedSettledThreads.length === 0 ||
-                                    (from === "settled" &&
-                                      renderedSettledThreads.length === 1 &&
-                                      dragTargetSection !== null &&
-                                      dragTargetSection !== "settled"))
-                                }
-                                isDropTarget={dragTargetSection === "settled"}
-                              />,
-                            );
-                            break;
-                        }
-                      }
-                      return items;
-                    })()}
-                    {settledShelfExpanded && hiddenSettledCount > 0 ? (
-                      <li className="list-none">
+                          primaryLabel={tooltipContent.primary}
+                          secondaryLabel={tooltipContent.secondary}
+                          ariaLabel={tooltipContent.ariaLabel}
+                          active={isRouteActive}
+                          dotClassName={dotClassName}
+                          dataRow={threadKey}
+                          onClick={() => navigateToThread(threadRef)}
+                        />
+                      </li>
+                    );
+                  });
+                })()}
+              </ul>
+            ) : activityViewActive ? (
+              projectsSectionOpen ? (
+                <OrcaActivityView
+                  items={orcaActivityItems}
+                  prefs={orcaPrefs}
+                  query={activitySearchQuery}
+                  onQueryChange={setActivitySearchQuery}
+                  searchInputRef={activitySearchInputRef}
+                  activeThreadKey={routeRowThreadKey}
+                  onSelectThread={(threadRef) => {
+                    void navigateToThread(threadRef);
+                  }}
+                  onMarkItemRead={handleMarkItemRead}
+                  onResetFilters={handleResetOrcaActivityFilters}
+                />
+              ) : null
+            ) : (
+              <>
+                {projectsSectionOpen &&
+                !hasProjectFolders &&
+                visibleDraftSessionCount === 0 &&
+                pinnedThreads.length +
+                  activeThreads.length +
+                  workingThreads.length +
+                  snoozedThreads.length ===
+                  0 &&
+                (settledCount === 0 || scopedProjectGroups.length > 0) ? (
+                  <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
+                    {projects.length === 0 ? (
+                      <>
+                        <span>
+                          <T>No projects yet</T>
+                        </span>
                         <button
                           type="button"
-                          data-sidebar-row="settled:more"
-                          data-sidebar-parent="shelf:settled"
-                          aria-disabled={olderSettledShelf.loading}
-                          onClick={() => {
-                            if (olderSettledShelf.loading) return;
-                            olderSettledShelf.retry();
-                            showMoreSettled();
-                          }}
-                          className="flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground aria-disabled:cursor-default"
+                          onClick={() => handleBrowseFolder(effectiveAddProjectEnvId)}
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
                         >
-                          {/* Plus means "add", so revealing more uses a chevron. */}
-                          <ChevronDownIcon aria-hidden className="size-4 shrink-0" />
-                          {olderSettledShelf.loading
-                            ? gt("Loading")
-                            : olderSettledShelf.failed
-                              ? gt("Could not load older threads. Retry")
-                              : gt(
-                                  "{count, plural, one {Show {count} more} other {Show {count} more}}",
-                                  {
-                                    count: Math.min(hiddenSettledCount, SETTLED_TAIL_PAGE_COUNT),
-                                  },
-                                )}
+                          <PlusIcon className="-mx-0.5 size-3" />
+                          <T>Add project</T>
                         </button>
-                      </li>
-                    ) : null}
-                  </ul>
-                </SortableContext>
-              </DndContext>
-            </TooltipProvider>
-          ) : null}
-            </>
-          )}
-        </SidebarGroup>
-      </SidebarContent>
-      <SidebarChromeFooter />
+                      </>
+                    ) : scopedProjectGroups.length > 0 ? (
+                      <>
+                        <span>
+                          {settledCount > 0
+                            ? scopedProjectGroups.length > 1
+                              ? gt("No active threads in these projects")
+                              : gt("No active threads in {project}", {
+                                  project: scopedProjectGroups[0]!.displayName,
+                                })
+                            : scopedProjectGroups.length > 1
+                              ? gt("No threads in these projects yet")
+                              : gt("No threads in {project} yet", {
+                                  project: scopedProjectGroups[0]!.displayName,
+                                })}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setProjectScopeKeys([])}
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                        >
+                          <T>Show all projects</T>
+                        </button>
+                      </>
+                    ) : (
+                      <T>No threads yet</T>
+                    )}
+                  </div>
+                ) : null}
+                {projectsSectionOpen ? (
+                  <TooltipProvider
+                    key="sidebar-thread-tooltips-150"
+                    delay={150}
+                    closeDelay={0}
+                    timeout={400}
+                  >
+                    <DndContext
+                      sensors={dndSensors}
+                      autoScroll={isContextDrag ? false : SIDEBAR_AUTO_SCROLL}
+                      collisionDetection={dndCollisionDetection}
+                      modifiers={dndModifiers}
+                      onDragStart={handleThreadDragStart}
+                      onDragOver={handleThreadDragOver}
+                      onDragEnd={handleThreadDragEnd}
+                    >
+                      <SortableContext items={sortableIds} strategy={sidebarSortingStrategy}>
+                        <ul
+                          ref={attachTreeRef}
+                          data-orca-compact={orcaPrefs.compactMode ? "true" : undefined}
+                          data-orca-tree={useOrcaCompactTree ? "true" : "false"}
+                          // Presentation flattens VoiceOver's list interaction boundary while preserving descendant
+                          // controls.
+                          role="presentation"
+                          className={cn(
+                            "relative flex flex-col gap-px",
+                            sidebarListItems.length > 0 && "flex-1",
+                            !useOrcaCompactTree &&
+                              orcaPrefs.compactMode &&
+                              "[&_[data-sidebar-row]]:min-h-7 [&_[data-sidebar-row]]:py-0.5",
+                            actionSweep !== null && "**:pointer-events-none",
+                            // Projected rows (two boundary labels, two hints) extend the scroll range; a range that
+                            // shrinks as the target changes clamps scrollTop and flips the target under a still pointer.
+                            dragState !== null &&
+                              "after:pointer-events-none after:absolute after:inset-x-0 after:-bottom-30 after:h-px after:content-['']",
+                          )}
+                        >
+                          {(() => {
+                            const renderThreadRow = (
+                              thread: EnvironmentThreadShell,
+                              section: SidebarSection,
+                              // The tree row of the project folder this row sits in.
+                              folderRow?: string,
+                              inWorkspaceCard = false,
+                            ) => {
+                              const threadKey = scopedThreadKey(
+                                scopeThreadRef(thread.environmentId, thread.id),
+                              );
+                              const isCard =
+                                section === "active" ||
+                                section === "pinned" ||
+                                section === "working";
+                              const rowVariant = useOrcaCompactTree
+                                ? "orca-compact"
+                                : folderRow
+                                  ? folderRowsMultiline
+                                    ? "folder-multiline"
+                                    : "folder"
+                                  : isCard
+                                    ? "card"
+                                    : "slim";
+                              const delegatedChildren = delegatedChildrenByParent.get(threadKey);
+                              const delegatedTreeHasRunning =
+                                delegatedChildRunningByParent.get(threadKey) ?? false;
+                              const delegatedTreeAutoExpand =
+                                delegatedAutoExpandByParent.get(threadKey) ?? false;
+                              const delegatedTreeExpanded =
+                                delegatedChildren !== undefined && delegatedChildren.length > 0
+                                  ? resolveDelegatedTreeExpanded({
+                                      hasRunningChild: delegatedTreeAutoExpand,
+                                      entry: reconciledDelegatedExpansion.get(threadKey),
+                                    })
+                                  : false;
+                              const isChildRouteActive =
+                                delegatedTreeExpanded &&
+                                delegatedChildren !== undefined &&
+                                routeThreadKey !== null &&
+                                delegatedChildren.some(
+                                  (child) => threadShellKey(child) === routeThreadKey,
+                                );
+                              return (
+                                <SortableThreadRow
+                                  key={threadKey}
+                                  sortableId={threadKey}
+                                  contextDrag={isContextDrag}
+                                  sortableDisabled={
+                                    rowVariant === "orca-compact" ||
+                                    renamingThreadKey === threadKey ||
+                                    !draggableThreadKeys.has(threadKey) ||
+                                    optimisticDrop !== null
+                                  }
+                                  thread={thread}
+                                  variant={rowVariant}
+                                  inWorkspaceCard={inWorkspaceCard}
+                                  navigationParent={
+                                    folderRow ??
+                                    (section === "working" ||
+                                    section === "snoozed" ||
+                                    section === "settled"
+                                      ? `shelf:${section}`
+                                      : undefined)
+                                  }
+                                  variantAction={
+                                    section === "snoozed"
+                                      ? "unsnooze"
+                                      : section === "settled"
+                                        ? "unsettle"
+                                        : "settle"
+                                  }
+                                  settlementSupported={serverConfigs.has(thread.environmentId)}
+                                  snoozeSupported={serverConfigs.has(thread.environmentId)}
+                                  pinningSupported={serverConfigs.has(thread.environmentId)}
+                                  isPinned={thread.pinnedAt != null}
+                                  dropVerb={
+                                    dragState?.activeKey === threadKey
+                                      ? resolveSidebarDropVerb(
+                                          dragState.activeSection,
+                                          dragTargetSection,
+                                        )
+                                      : null
+                                  }
+                                  dragOverPinned={
+                                    dragState?.activeKey === threadKey &&
+                                    dragTargetSection === "pinned"
+                                  }
+                                  sweepAction={
+                                    actionSweep?.keys.has(threadKey) ? actionSweep.action : null
+                                  }
+                                  snoozeWakeLabelText={
+                                    section === "snoozed" && thread.snoozedUntil != null
+                                      ? snoozeWakeLabel(
+                                          thread.snoozedUntil,
+                                          { now: new Date().toISOString() },
+                                          messages,
+                                        )
+                                      : null
+                                  }
+                                  wokeAt={threadWokeAt(thread, { now: snoozeNow })}
+                                  isActive={routeRowThreadKey === threadKey && !isChildRouteActive}
+                                  revealRef={
+                                    routeRowThreadKey === threadKey ? revealActiveRow : undefined
+                                  }
+                                  isRouteThread={routeThreadKey === threadKey}
+                                  delegatedChildren={delegatedChildren}
+                                  delegatedTreeExpanded={delegatedTreeExpanded}
+                                  delegatedTreeHasRunning={delegatedTreeHasRunning}
+                                  activeDelegatedChildKey={routeThreadKey}
+                                  localLastVisitedAtById={localLastVisitedAtById}
+                                  onToggleDelegatedTree={handleToggleDelegatedTree}
+                                  readOpensPullRequestsInRightPanel={
+                                    readOpensPullRequestsInRightPanel
+                                  }
+                                  jumpLabel={
+                                    showJumpHints ? (jumpLabelByKey.get(threadKey) ?? null) : null
+                                  }
+                                  environmentLabel={
+                                    environmentLabelById.get(thread.environmentId) ?? null
+                                  }
+                                  environmentMachine={
+                                    environmentMachineById.get(thread.environmentId) ?? "server"
+                                  }
+                                  project={
+                                    projectByKey.get(
+                                      `${thread.environmentId}:${thread.projectId}`,
+                                    ) ?? null
+                                  }
+                                  projectDisplayName={
+                                    projectDisplayNameByKey.get(
+                                      `${thread.environmentId}:${thread.projectId}`,
+                                    ) ?? null
+                                  }
+                                  providerEntryByInstanceId={
+                                    providerEntriesByEnvironment.get(thread.environmentId) ??
+                                    EMPTY_PROVIDER_ENTRIES
+                                  }
+                                  timestampFormat={timestampFormat}
+                                  onThreadClick={handleThreadClick}
+                                  onThreadActivate={navigateToThread}
+                                  onStartRename={startThreadRename}
+                                  onRenameTitleChange={setRenamingTitle}
+                                  onCommitRename={commitThreadRename}
+                                  onCancelRename={cancelThreadRename}
+                                  isRenaming={renamingThreadKey === threadKey}
+                                  renamingTitle={
+                                    renamingThreadKey === threadKey ? renamingTitle : ""
+                                  }
+                                  onContextMenu={handleThreadContextMenu}
+                                  onSettle={attemptSettle}
+                                  onArchive={attemptArchive}
+                                  onDelete={attemptDelete}
+                                  onActionSweepStart={startActionSweep}
+                                  onUnsettle={attemptUnsettle}
+                                  onSnooze={attemptSnooze}
+                                  onUnsnooze={attemptUnsnooze}
+                                  onUnpin={attemptUnpin}
+                                  onAcknowledgeWoke={acknowledgeWoke}
+                                  onFileDropThreads={handleThreadFileDrop}
+                                />
+                              );
+                            };
+                            const from = isContextDrag ? null : (dragState?.activeSection ?? null);
+                            const items: ReactNode[] = [
+                              <SidebarDraftBlock
+                                key="draft-sessions"
+                                draftIds={draftIds}
+                                routeDraftComposer={routeDraftComposer}
+                                terminalLabels={draftTerminalLabels}
+                                jumpLabelByDraftId={draftJumpLabelById}
+                                projectByKey={projectByKey}
+                                projectDisplayNameByKey={projectDisplayNameByKey}
+                                routeDraftId={routeDraftIdForRows}
+                                onNavigateToDraft={navigateToDraft}
+                                onDraftContextMenu={handleDraftContextMenu}
+                              />,
+                            ];
+                            for (const item of sidebarListItems) {
+                              if (item.kind === "thread") {
+                                // Folders draw active rows in their own place below.
+                                if (projectFolders !== null && item.section === "active") continue;
+                                items.push(
+                                  renderThreadRow(threadByKey.get(item.key)!, item.section),
+                                );
+                                continue;
+                              }
+                              if (projectFolders !== null && item.marker === "active-placeholder") {
+                                const primaryEnvId =
+                                  orcaEnvironments.find((env) => env.isPrimary)?.environmentId ??
+                                  orcaEnvironments[0]?.environmentId ??
+                                  null;
+                                items.push(
+                                  <SidebarChiefWorkspaceCapsule
+                                    key="chief-workspace-capsule"
+                                    activeThreadId={routeThreadRef?.threadId ?? null}
+                                    activeEnvironmentId={routeThreadRef?.environmentId ?? null}
+                                    primaryEnvironmentId={primaryEnvId}
+                                    onNavigateToThread={navigateToThread}
+                                  />,
+                                );
+                                if (useOrcaCompactTree && orcaHostGroups !== null) {
+                                  const canReorderHosts = orcaHostGroups.length > 1;
+                                  for (const hostGroup of orcaHostGroups) {
+                                    const isHostCollapsed = collapsedHostEnvIds.has(
+                                      hostGroup.environmentId,
+                                    );
+                                    const canReorderProjectsInHost = hostGroup.folders.length > 1;
+                                    items.push(
+                                      <SidebarHostGroupCapsule
+                                        key={`host-group:${hostGroup.environmentId}`}
+                                        environmentId={hostGroup.environmentId}
+                                        label={hostGroup.label}
+                                        hostname={hostGroup.hostname}
+                                        machine={hostGroup.machine}
+                                        workspaceCount={hostGroup.workspaceCount}
+                                        collapsed={isHostCollapsed}
+                                        onToggle={() =>
+                                          toggleHostGroupCollapsed(hostGroup.environmentId)
+                                        }
+                                        canReorder={canReorderHosts}
+                                        isDragging={
+                                          sidebarOrderDrag?.kind === "host" &&
+                                          sidebarOrderDrag.environmentId === hostGroup.environmentId
+                                        }
+                                        dropIndicator={
+                                          sidebarOrderDropTarget?.kind === "host" &&
+                                          sidebarOrderDropTarget.environmentId ===
+                                            hostGroup.environmentId
+                                            ? sidebarOrderDropTarget.placement
+                                            : null
+                                        }
+                                        onDragStartHost={handleHostDragStart}
+                                        onDragOverHost={handleHostDragOver}
+                                        onDragLeaveHost={handleHostDragLeave}
+                                        onDropHost={handleHostDrop}
+                                        onDragEndHost={clearSidebarOrderDrag}
+                                        onContextMenuHost={
+                                          canReorderHosts ? handleHostGroupContextMenu : undefined
+                                        }
+                                      />,
+                                    );
+                                    if (isHostCollapsed) continue;
+                                    for (const { folder, workspaces } of hostGroup.folders) {
+                                      items.push(
+                                        <SidebarProjectFolderHeader
+                                          key={`project-folder:${folder.group.projectKey}`}
+                                          group={folder.group}
+                                          collapsed={folder.collapsed}
+                                          hiddenThreads={folder.hiddenThreads}
+                                          onToggle={toggleProjectFolder}
+                                          onNewThread={startThreadInProjectFolder}
+                                          onContextMenu={handleProjectFolderContextMenu}
+                                          canReorder={canReorderProjectsInHost}
+                                          isDragging={
+                                            sidebarOrderDrag?.kind === "project" &&
+                                            sidebarOrderDrag.projectKey === folder.group.projectKey
+                                          }
+                                          dropIndicator={
+                                            sidebarOrderDropTarget?.kind === "project" &&
+                                            sidebarOrderDropTarget.projectKey ===
+                                              folder.group.projectKey
+                                              ? sidebarOrderDropTarget.placement
+                                              : null
+                                          }
+                                          onDragStartProject={handleProjectDragStart}
+                                          onDragOverProject={handleProjectDragOver}
+                                          onDragLeaveProject={handleProjectDragLeave}
+                                          onDropProject={handleProjectDrop}
+                                          onDragEndProject={clearSidebarOrderDrag}
+                                        />,
+                                      );
+                                      for (const workspace of workspaces) {
+                                        const primaryThread = workspace.threads[0];
+                                        items.push(
+                                          <SidebarWorkspaceCard
+                                            key={`workspace:${folder.group.projectKey}:${workspace.workspaceKey}`}
+                                            workspace={workspace}
+                                            onActivateWorkspace={
+                                              primaryThread
+                                                ? () => {
+                                                    void navigateToThread(
+                                                      scopeThreadRef(
+                                                        primaryThread.environmentId,
+                                                        primaryThread.id,
+                                                      ),
+                                                    );
+                                                  }
+                                                : undefined
+                                            }
+                                            onOpenWorkspaceFiles={
+                                              primaryThread
+                                                ? () => {
+                                                    const targetRef = scopeThreadRef(
+                                                      primaryThread.environmentId,
+                                                      primaryThread.id,
+                                                    );
+                                                    useRightPanelStore
+                                                      .getState()
+                                                      .open(targetRef, "files");
+                                                    void navigateToThread(targetRef);
+                                                  }
+                                                : undefined
+                                            }
+                                          >
+                                            {workspace.threads.map((thread) =>
+                                              renderThreadRow(
+                                                thread,
+                                                "active",
+                                                sidebarFolderRowId(folder.group.projectKey),
+                                                true,
+                                              ),
+                                            )}
+                                          </SidebarWorkspaceCard>,
+                                        );
+                                      }
+                                    }
+                                  }
+                                  continue;
+                                }
+                                const canReorderFlatProjects = projectFolders.length > 1;
+                                for (const folder of projectFolders) {
+                                  items.push(
+                                    <SidebarProjectFolderHeader
+                                      key={`project-folder:${folder.group.projectKey}`}
+                                      group={folder.group}
+                                      collapsed={folder.collapsed}
+                                      hiddenThreads={folder.hiddenThreads}
+                                      onToggle={toggleProjectFolder}
+                                      onNewThread={startThreadInProjectFolder}
+                                      onContextMenu={handleProjectFolderContextMenu}
+                                      canReorder={canReorderFlatProjects}
+                                      isDragging={
+                                        sidebarOrderDrag?.kind === "project" &&
+                                        sidebarOrderDrag.projectKey === folder.group.projectKey
+                                      }
+                                      dropIndicator={
+                                        sidebarOrderDropTarget?.kind === "project" &&
+                                        sidebarOrderDropTarget.projectKey ===
+                                          folder.group.projectKey
+                                          ? sidebarOrderDropTarget.placement
+                                          : null
+                                      }
+                                      onDragStartProject={handleProjectDragStart}
+                                      onDragOverProject={handleProjectDragOver}
+                                      onDragLeaveProject={handleProjectDragLeave}
+                                      onDropProject={handleProjectDrop}
+                                      onDragEndProject={clearSidebarOrderDrag}
+                                    />,
+                                  );
+                                  for (const thread of folder.threads) {
+                                    items.push(
+                                      renderThreadRow(
+                                        thread,
+                                        "active",
+                                        sidebarFolderRowId(folder.group.projectKey),
+                                      ),
+                                    );
+                                  }
+                                }
+                                continue;
+                              }
+                              switch (item.marker) {
+                                case "pinned-header":
+                                  items.push(
+                                    <SidebarDragBoundary
+                                      key="pinned-header"
+                                      marker="pinned-header"
+                                      label={gt("Pinned", { $context: "sidebar section" })}
+                                      visible={from !== null}
+                                      isDropTarget={dragTargetSection === "pinned"}
+                                    />,
+                                  );
+                                  break;
+                                case "pinned-divider":
+                                  items.push(
+                                    <SidebarDragBoundary
+                                      key="pinned-divider"
+                                      marker="pinned-divider"
+                                      label={gt("Active", { $context: "sidebar section" })}
+                                      visible={from !== null}
+                                      isDropTarget={dragTargetSection === "active"}
+                                    />,
+                                  );
+                                  break;
+                                case "active-placeholder":
+                                  items.push(
+                                    <SidebarSectionPlaceholder
+                                      key="active-placeholder"
+                                      marker="active-placeholder"
+                                      label={gt("Active", { $context: "sidebar section" })}
+                                      showHint={
+                                        from !== null &&
+                                        (activeThreads.length === 0 ||
+                                          (from === "active" &&
+                                            activeThreads.length === 1 &&
+                                            dragTargetSection !== null &&
+                                            dragTargetSection !== "active"))
+                                      }
+                                      isDropTarget={dragTargetSection === "active"}
+                                    />,
+                                  );
+                                  break;
+                                case "working-header":
+                                  items.push(
+                                    <SidebarSectionHeader
+                                      key="working-shelf-header"
+                                      marker="working-header"
+                                      className="mt-auto"
+                                      label={gt("Working", { $context: "sidebar section" })}
+                                      count={workingThreads.length}
+                                      toggle={{
+                                        expanded: workingShelfExpanded,
+                                        onToggle: toggleWorkingShelf,
+                                      }}
+                                    />,
+                                  );
+                                  break;
+                                case "snoozed-header":
+                                  items.push(
+                                    <SidebarSectionHeader
+                                      key="snoozed-shelf-header"
+                                      marker="snoozed-header"
+                                      className={cn(workingThreads.length === 0 && "mt-auto")}
+                                      label={gt("Snoozed", { $context: "sidebar section" })}
+                                      count={snoozedThreads.length}
+                                      toggle={{
+                                        expanded: snoozedShelfExpanded,
+                                        onToggle: toggleSnoozedShelf,
+                                      }}
+                                    />,
+                                  );
+                                  break;
+                                case "settled-header":
+                                  items.push(
+                                    <SidebarSectionHeader
+                                      key="settled-shelf-header"
+                                      marker="settled-header"
+                                      className={cn(
+                                        workingThreads.length + snoozedThreads.length === 0 &&
+                                          "mt-auto",
+                                      )}
+                                      label={gt("Settled", { $context: "sidebar section" })}
+                                      count={settledCount}
+                                      dragging={from !== null}
+                                      isDropTarget={dragTargetSection === "settled"}
+                                      toggle={{
+                                        expanded: settledShelfExpanded,
+                                        onToggle: toggleSettledShelf,
+                                      }}
+                                      trailingAction={
+                                        archivableSettledThreads.length > 0 ||
+                                        archivingSettledBatch ? (
+                                          <button
+                                            type="button"
+                                            data-testid="sidebar-settled-archive-all"
+                                            data-sidebar-action-for="shelf:settled"
+                                            disabled={archivingSettledBatch}
+                                            aria-busy={archivingSettledBatch || undefined}
+                                            onClick={(event) => {
+                                              event.stopPropagation();
+                                              void handleArchiveAllSettled();
+                                            }}
+                                            className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 disabled:cursor-default disabled:opacity-60"
+                                          >
+                                            {archivingSettledBatch ? (
+                                              <Loader2Icon
+                                                aria-hidden
+                                                className="size-3 animate-spin"
+                                              />
+                                            ) : (
+                                              <ArchiveIcon aria-hidden className="size-3" />
+                                            )}
+                                            <span>{gt("Archive all")}</span>
+                                          </button>
+                                        ) : undefined
+                                      }
+                                    />,
+                                  );
+                                  break;
+                                case "settled-placeholder":
+                                  items.push(
+                                    <SidebarSectionPlaceholder
+                                      key="settled-placeholder"
+                                      marker="settled-placeholder"
+                                      label={gt("Settled", { $context: "sidebar section" })}
+                                      showHint={
+                                        from !== null &&
+                                        (renderedSettledThreads.length === 0 ||
+                                          (from === "settled" &&
+                                            renderedSettledThreads.length === 1 &&
+                                            dragTargetSection !== null &&
+                                            dragTargetSection !== "settled"))
+                                      }
+                                      isDropTarget={dragTargetSection === "settled"}
+                                    />,
+                                  );
+                                  break;
+                              }
+                            }
+                            return items;
+                          })()}
+                          {settledShelfExpanded && hiddenSettledCount > 0 ? (
+                            <li className="list-none">
+                              <button
+                                type="button"
+                                data-sidebar-row="settled:more"
+                                data-sidebar-parent="shelf:settled"
+                                aria-disabled={olderSettledShelf.loading}
+                                onClick={() => {
+                                  if (olderSettledShelf.loading) return;
+                                  olderSettledShelf.retry();
+                                  showMoreSettled();
+                                }}
+                                className="flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground aria-disabled:cursor-default"
+                              >
+                                {/* Plus means "add", so revealing more uses a chevron. */}
+                                <ChevronDownIcon aria-hidden className="size-4 shrink-0" />
+                                {olderSettledShelf.loading
+                                  ? gt("Loading")
+                                  : olderSettledShelf.failed
+                                    ? gt("Could not load older threads. Retry")
+                                    : gt(
+                                        "{count, plural, one {Show {count} more} other {Show {count} more}}",
+                                        {
+                                          count: Math.min(
+                                            hiddenSettledCount,
+                                            SETTLED_TAIL_PAGE_COUNT,
+                                          ),
+                                        },
+                                      )}
+                              </button>
+                            </li>
+                          ) : null}
+                        </ul>
+                      </SortableContext>
+                    </DndContext>
+                  </TooltipProvider>
+                ) : null}
+              </>
+            )}
+          </SidebarGroup>
+        </SidebarContent>
+        <SidebarChromeFooter />
 
-      {/* Orca Create Workspace (`Ctrl+N`) & Add Project liquid-glass dialogs */}
-      <OrcaCreateWorkspaceDialog
-        open={createWorkspaceOpen}
-        onOpenChange={setCreateWorkspaceOpen}
-        projects={projectGroups}
-        defaultProjectKey={defaultCreateWorkspaceProjectKey}
-        environments={orcaEnvironments}
-        defaultEnvironmentId={effectiveAddProjectEnvId}
-        agentOptionsByEnvironment={agentOptionsByEnvironment}
-        defaultAgentByEnvironment={defaultAgentByEnvironment}
-        resolveAgentCatalog={resolveWorkspaceAgentCatalog}
-        fallbackAgentOptions={fallbackAgentOptions}
-        onOpenProviderSettings={handleOpenProviderSettings}
-        onBrowseFolder={handleBrowseFolder}
-        onOpenCloneDialog={handleOpenCloneDialog}
-        onOpenCreateProjectDialog={handleOpenCreateProjectDialog}
-        onSubmit={handleSubmitCreateWorkspace}
-      />
+        {/* Orca Create Workspace (`Ctrl+N`) & Add Project liquid-glass dialogs */}
+        <OrcaCreateWorkspaceDialog
+          open={createWorkspaceOpen}
+          onOpenChange={setCreateWorkspaceOpen}
+          projects={projectGroups}
+          defaultProjectKey={defaultCreateWorkspaceProjectKey}
+          environments={orcaEnvironments}
+          defaultEnvironmentId={effectiveAddProjectEnvId}
+          agentOptionsByEnvironment={agentOptionsByEnvironment}
+          defaultAgentByEnvironment={defaultAgentByEnvironment}
+          resolveAgentCatalog={resolveWorkspaceAgentCatalog}
+          fallbackAgentOptions={fallbackAgentOptions}
+          onOpenProviderSettings={handleOpenProviderSettings}
+          onBrowseFolder={handleBrowseFolder}
+          onOpenCloneDialog={handleOpenCloneDialog}
+          onOpenCreateProjectDialog={handleOpenCreateProjectDialog}
+          onSubmit={handleSubmitCreateWorkspace}
+        />
 
-      <OrcaCloneProjectDialog
-        open={cloneDialogEnvId !== null}
-        onOpenChange={(open) => {
-          if (!open) setCloneDialogEnvId(null);
-        }}
-        environment={cloneDialogEnv}
-        canPickLocalFolder={isElectron && cloneDialogEnv?.isPrimary === true}
-        onPickParentFolder={handlePickParentFolder}
-        onSubmitClone={handleSubmitCloneProject}
-      />
+        <OrcaCloneProjectDialog
+          open={cloneDialogEnvId !== null}
+          onOpenChange={(open) => {
+            if (!open) setCloneDialogEnvId(null);
+          }}
+          environment={cloneDialogEnv}
+          canPickLocalFolder={isElectron && cloneDialogEnv?.isPrimary === true}
+          onPickParentFolder={handlePickParentFolder}
+          onSubmitClone={handleSubmitCloneProject}
+        />
 
-      <OrcaCreateProjectDialog
-        open={createProjectDialogEnvId !== null}
-        onOpenChange={(open) => {
-          if (!open) setCreateProjectDialogEnvId(null);
-        }}
-        environment={createProjectDialogEnv}
-        canPickLocalFolder={isElectron && createProjectDialogEnv?.isPrimary === true}
-        onPickParentFolder={handlePickParentFolder}
-        onSubmitCreate={handleSubmitCreateProject}
-      />
+        <OrcaCreateProjectDialog
+          open={createProjectDialogEnvId !== null}
+          onOpenChange={(open) => {
+            if (!open) setCreateProjectDialogEnvId(null);
+          }}
+          environment={createProjectDialogEnv}
+          canPickLocalFolder={isElectron && createProjectDialogEnv?.isPrimary === true}
+          onPickParentFolder={handlePickParentFolder}
+          onSubmitCreate={handleSubmitCreateProject}
+        />
 
-      <OrcaBrowseFolderFallbackDialog
-        open={browseFolderDialogEnvId !== null}
-        onOpenChange={(open) => {
-          if (!open) setBrowseFolderDialogEnvId(null);
-        }}
-        environment={browseFolderDialogEnv}
-        onSubmitFolderPath={addLocalFolderPathAsProject}
-      />
+        <OrcaBrowseFolderFallbackDialog
+          open={browseFolderDialogEnvId !== null}
+          onOpenChange={(open) => {
+            if (!open) setBrowseFolderDialogEnvId(null);
+          }}
+          environment={browseFolderDialogEnv}
+          onSubmitFolderPath={addLocalFolderPathAsProject}
+        />
       </SidebarFolderDrop>
     </TooltipProvider>
   );

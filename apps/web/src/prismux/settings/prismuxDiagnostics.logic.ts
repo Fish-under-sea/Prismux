@@ -144,7 +144,8 @@ function normalizeItem(raw: DaemonDiagnosticsItemDto): NormalizedDiagnosticItem 
     name: typeof raw.name === "string" && raw.name.trim().length > 0 ? raw.name.trim() : raw.id,
     status: normalizeStatus(raw.status),
     summary: typeof raw.summary === "string" ? raw.summary : "",
-    detail: typeof raw.detail === "string" && raw.detail.trim().length > 0 ? raw.detail.trim() : null,
+    detail:
+      typeof raw.detail === "string" && raw.detail.trim().length > 0 ? raw.detail.trim() : null,
     fixAction:
       typeof raw.fixAction === "string" && raw.fixAction.trim().length > 0
         ? raw.fixAction.trim()
@@ -163,9 +164,7 @@ function normalizeItem(raw: DaemonDiagnosticsItemDto): NormalizedDiagnosticItem 
   };
 }
 
-export function detectMemoryRetrievalState(
-  items: readonly NormalizedDiagnosticItem[],
-): {
+export function detectMemoryRetrievalState(items: readonly NormalizedDiagnosticItem[]): {
   readonly state: DiagnosticsMemoryRetrievalState;
   readonly detail: string | null;
 } {
@@ -324,9 +323,7 @@ export function normalizeDiagnosticsResponse(
   for (const categoryId of orderedCategoryIds) {
     const rawGroup = rawGroupsById.get(categoryId);
     const fallbackGroupItems = Array.isArray(rawGroup?.items)
-      ? rawGroup.items
-          .filter((item) => !isOmittedAiProviderDiagnosticItem(item))
-          .map(normalizeItem)
+      ? rawGroup.items.filter((item) => !isOmittedAiProviderDiagnosticItem(item)).map(normalizeItem)
       : [];
     const groupItems = itemsByCategory.get(categoryId) ?? fallbackGroupItems;
     if (groupItems.length === 0) {
@@ -739,9 +736,7 @@ export function subscribeDiagnosticsReport(listener: DiagnosticsReportListener):
  * a plugin or changing provider settings) so active views and the sidebar badge
  * immediately re-probe Daemon with `force=1`.
  */
-export function requestDiagnosticsRefresh(
-  reason: DiagnosticsRefreshReason = "external",
-): void {
+export function requestDiagnosticsRefresh(reason: DiagnosticsRefreshReason = "external"): void {
   for (const listener of diagnosticsRefreshRequestListeners) {
     try {
       listener(reason);

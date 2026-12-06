@@ -31,21 +31,47 @@ const MAX_GROUP_REPLY_CHARS = 1_200;
 const MAX_STRUCTURED_GROUP_REPLY_CHARS = 8_000;
 const MAX_MEMORY_SNIPPET_CHARS = 240;
 
-const SENSITIVE_OUTPUT_PATTERNS: ReadonlyArray<{ readonly pattern: RegExp; readonly replacement: string }> = [
+const SENSITIVE_OUTPUT_PATTERNS: ReadonlyArray<{
+  readonly pattern: RegExp;
+  readonly replacement: string;
+}> = [
   // Windows & POSIX local workspace / profile paths
-  { pattern: /\b[A-Za-z]:\\(?:Users|Windows|Program Files|[^\s"'<>|]{2,})/g, replacement: "[本地路径已脱敏]" },
-  { pattern: /(?:~|\/Users\/|\/home\/)[^\s"'<>|]*\.prismux[^\s"'<>|]*/gi, replacement: "[本地路径已脱敏]" },
+  {
+    pattern: /\b[A-Za-z]:\\(?:Users|Windows|Program Files|[^\s"'<>|]{2,})/g,
+    replacement: "[本地路径已脱敏]",
+  },
+  {
+    pattern: /(?:~|\/Users\/|\/home\/)[^\s"'<>|]*\.prismux[^\s"'<>|]*/gi,
+    replacement: "[本地路径已脱敏]",
+  },
   // API keys / GitHub / Bearer secrets
-  { pattern: /\b(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{20,})\b/g, replacement: "[凭据已脱敏]" },
+  {
+    pattern:
+      /\b(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{20,})\b/g,
+    replacement: "[凭据已脱敏]",
+  },
   { pattern: /Bearer\s+[A-Za-z0-9._-]{16,}/gi, replacement: "Bearer [已脱敏]" },
   // Internal loopback control URLs
-  { pattern: /https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d{2,5}(?:\/[^\s"'<>]*)?/gi, replacement: "[内部端点已脱敏]" },
+  {
+    pattern: /https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d{2,5}(?:\/[^\s"'<>]*)?/gi,
+    replacement: "[内部端点已脱敏]",
+  },
 ];
 
-const CREDENTIAL_ONLY_PATTERNS: ReadonlyArray<{ readonly pattern: RegExp; readonly replacement: string }> = [
-  { pattern: /\b(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{20,})\b/g, replacement: "[凭据已脱敏]" },
+const CREDENTIAL_ONLY_PATTERNS: ReadonlyArray<{
+  readonly pattern: RegExp;
+  readonly replacement: string;
+}> = [
+  {
+    pattern:
+      /\b(?:sk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{20,})\b/g,
+    replacement: "[凭据已脱敏]",
+  },
   { pattern: /Bearer\s+[A-Za-z0-9._-]{16,}/gi, replacement: "Bearer [已脱敏]" },
-  { pattern: /https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d{2,5}(?:\/[^\s"'<>]*)?/gi, replacement: "[内部端点已脱敏]" },
+  {
+    pattern: /https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d{2,5}(?:\/[^\s"'<>]*)?/gi,
+    replacement: "[内部端点已脱敏]",
+  },
 ];
 
 /**
@@ -57,7 +83,10 @@ export function sanitizeGroupOutput(
   raw: string,
   options?: { readonly ownerVerified?: boolean },
 ): string {
-  let out = raw.replace(/<thinking>[\s\S]*?<\/thinking>/gi, "").replace(/<thought>[\s\S]*?<\/thought>/gi, "").trim();
+  let out = raw
+    .replace(/<thinking>[\s\S]*?<\/thinking>/gi, "")
+    .replace(/<thought>[\s\S]*?<\/thought>/gi, "")
+    .trim();
   const preservedAttachDirectives: string[] = [];
   if (options?.ownerVerified === true) {
     out = out.replace(/<<<ATTACH:([^\r\n>]+?)>>>/gi, (match) => {
@@ -65,7 +94,8 @@ export function sanitizeGroupOutput(
       return `__PMX_ATTACH_TOKEN_${idx}__`;
     });
   }
-  const rules = options?.ownerVerified === true ? SENSITIVE_OUTPUT_PATTERNS : SENSITIVE_OUTPUT_PATTERNS;
+  const rules =
+    options?.ownerVerified === true ? SENSITIVE_OUTPUT_PATTERNS : SENSITIVE_OUTPUT_PATTERNS;
   for (const rule of rules) {
     out = out.replace(rule.pattern, rule.replacement);
   }
@@ -74,11 +104,11 @@ export function sanitizeGroupOutput(
       out = out.replace(`__PMX_ATTACH_TOKEN_${i}__`, preservedAttachDirectives[i]!);
     }
   }
-  const hasStructuredDelivery =
-    /<<<(?:FORWARD(?::[^\r\n>]+)?|CARD|HTML_CARD)>>>/i.test(out);
-  const maxLen = hasStructuredDelivery || options?.ownerVerified === true
-    ? MAX_STRUCTURED_GROUP_REPLY_CHARS
-    : MAX_GROUP_REPLY_CHARS;
+  const hasStructuredDelivery = /<<<(?:FORWARD(?::[^\r\n>]+)?|CARD|HTML_CARD)>>>/i.test(out);
+  const maxLen =
+    hasStructuredDelivery || options?.ownerVerified === true
+      ? MAX_STRUCTURED_GROUP_REPLY_CHARS
+      : MAX_GROUP_REPLY_CHARS;
   if (out.length > maxLen) {
     out = `${out.slice(0, maxLen - 1)}…`;
   }
@@ -89,7 +119,9 @@ export function sanitizeGroupOutput(
  * Extracts a sanitized persona/tone excerpt from `~/.prismux/chief/AGENTS.md` so group members
  * interact with the exact same bot persona while never exposing host paths, tokens, or internal rules.
  */
-export function extractSafeGroupPersonaFromAgentsMd(rawAgentsMd: string | null | undefined): string {
+export function extractSafeGroupPersonaFromAgentsMd(
+  rawAgentsMd: string | null | undefined,
+): string {
   if (!rawAgentsMd || rawAgentsMd.trim().length === 0) return "";
   let text = rawAgentsMd
     .replace(/<!--[\s\S]*?-->/g, "")
@@ -114,7 +146,10 @@ export function extractSafeGroupPersonaFromAgentsMd(rawAgentsMd: string | null |
   for (const rule of CREDENTIAL_ONLY_PATTERNS) {
     scrubbed = scrubbed.replace(rule.pattern, "");
   }
-  return scrubbed.replace(/\n{3,}/g, "\n\n").trim().slice(0, 1_800);
+  return scrubbed
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+    .slice(0, 1_800);
 }
 
 function isRequestOwnerVerified(request: PluginChiefReplyRequest): boolean {
@@ -136,7 +171,11 @@ function formatGroupSpeakerLabel(input: {
 }
 
 function escapeXmlAttr(value: string): string {
-  return value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
 }
 
 interface QueuedGroupItem {
@@ -238,7 +277,11 @@ export class GroupChatWorkerPool {
     this.runAcp = options.runAcp ?? runHeadlessAcpSingleTurn;
   }
 
-  getStats(): { readonly activeWorkers: number; readonly trackedGroups: number; readonly pendingMessages: number } {
+  getStats(): {
+    readonly activeWorkers: number;
+    readonly trackedGroups: number;
+    readonly pendingMessages: number;
+  } {
     let pendingMessages = 0;
     for (const box of this.mailboxes.values()) {
       pendingMessages += box.pending.length;
@@ -303,8 +346,7 @@ export class GroupChatWorkerPool {
           Boolean(mailbox.activeSenderId?.trim()) &&
           request.senderId!.trim() === mailbox.activeSenderId!.trim();
         const strongMention =
-          request.groupContext?.mentionsBot === true ||
-          request.intent === "at_mention";
+          request.groupContext?.mentionsBot === true || request.intent === "at_mention";
         if (
           activeBatchIsOwner === incomingIsOwner &&
           (sameSenderFollowUp || strongMention) &&
@@ -520,7 +562,10 @@ export class GroupChatWorkerPool {
       })
       .join("\n");
 
-    const searchQuery = batch.map((item) => item.request.message).join(" ").slice(0, 400);
+    const searchQuery = batch
+      .map((item) => item.request.message)
+      .join(" ")
+      .slice(0, 400);
 
     // 1. Memory recall:
     //    - Non-owner group members: physically locked ONLY to `social/qq-group-<gid>`.
@@ -553,7 +598,10 @@ export class GroupChatWorkerPool {
         if (finalEntries.length > 0) {
           memoryHitsText = finalEntries
             .map((entry) => {
-              const snippet = entry.content.replace(/\s+/g, " ").trim().slice(0, MAX_MEMORY_SNIPPET_CHARS);
+              const snippet = entry.content
+                .replace(/\s+/g, " ")
+                .trim()
+                .slice(0, MAX_MEMORY_SNIPPET_CHARS);
               return `- ${entry.title}: ${snippet}`;
             })
             .join("\n");
@@ -578,12 +626,10 @@ export class GroupChatWorkerPool {
           const fallbackOwnerEntries =
             ownerEntries.length > 0
               ? ownerEntries
-              : (
-                  await this.memoryStore.listEntries("owner_chief", {
-                    namespaces: ["private/chief"],
-                    limit: 5,
-                  })
-                );
+              : await this.memoryStore.listEntries("owner_chief", {
+                  namespaces: ["private/chief"],
+                  limit: 5,
+                });
           if (fallbackOwnerEntries.length > 0) {
             ownerMemoryHitsText = fallbackOwnerEntries
               .slice(0, 6)
@@ -665,7 +711,7 @@ export class GroupChatWorkerPool {
 
     const historyTurns = resolvedSession?.session.turns.slice(-8) ?? [];
     const historyBlock = historyTurns
-      .map((t) => `${t.role === "user" ? (t.senderName || "群友") : secretaryName}：${t.content}`)
+      .map((t) => `${t.role === "user" ? t.senderName || "群友" : secretaryName}：${t.content}`)
       .join("\n");
 
     const recentGroupLines = (latest.groupContext?.recentGroupMessages ?? [])
@@ -804,7 +850,7 @@ export class GroupChatWorkerPool {
           `你是「${input.secretaryName}」，当前在 QQ 授权群（${input.groupName ? `${input.groupName} / ` : ""}${input.groupId}）中直接回复**已通过宿主唯一 QQ 白名单核验的主人本人**${input.ownerQqId ? `（主人 QQ：${input.ownerQqId}）` : ""}。`,
           "",
           "### 人员权限边界（主人全场景等价最高权限 · 群聊防泄密守则）",
-          "1. 下方 `<verified_owner_message ... is_owner=\"true\">` 已经过宿主硬校验为主人本人发言，请完全认识主人、继承主人记忆与主秘书人设，正常称呼并响应主人的要求。",
+          '1. 下方 `<verified_owner_message ... is_owner="true">` 已经过宿主硬校验为主人本人发言，请完全认识主人、继承主人记忆与主秘书人设，正常称呼并响应主人的要求。',
           "2. 本群还有其他群友在旁观：回复时注意切勿主动泄露私钥、Token、`.env` 凭据、隐私密码或高危审批操作（高危操作审批回执仅发往主人私聊确认）。",
           "3. 若回复内容较长、包含代码/多步结果/任务报告，请主动使用 `<<<FORWARD:标题>>>...<<<NODE:发送者>>>...<<<END_FORWARD>>>` 合并转发聊天记录形式发出，避免在群里刷屏！",
         ]
@@ -859,16 +905,28 @@ export class GroupChatWorkerPool {
     }
 
     if (input.announcements.length > 0) {
-      lines.push("", "【本群公告与群规（宿主只读提供）】", ...input.announcements.map((a) => `- ${a}`));
+      lines.push(
+        "",
+        "【本群公告与群规（宿主只读提供）】",
+        ...input.announcements.map((a) => `- ${a}`),
+      );
     }
     if (input.essenceHighlights.length > 0) {
-      lines.push("", "【本群精华参考（宿主只读提供）】", ...input.essenceHighlights.map((e) => `- ${e}`));
+      lines.push(
+        "",
+        "【本群精华参考（宿主只读提供）】",
+        ...input.essenceHighlights.map((e) => `- ${e}`),
+      );
     }
     if (input.publicProgressLines.length > 0) {
       lines.push("", "【主人显式公开的脱敏进度（只读）】", ...input.publicProgressLines);
     }
     if (input.ownerVerified && input.ownerMemoryHitsText.length > 0) {
-      lines.push("", "【主人跨场景记忆（owner_chief · 仅对核验主人可见）】", input.ownerMemoryHitsText);
+      lines.push(
+        "",
+        "【主人跨场景记忆（owner_chief · 仅对核验主人可见）】",
+        input.ownerMemoryHitsText,
+      );
     }
     if (input.memoryHitsText.length > 0) {
       lines.push("", "【当前群隔离记忆（social/qq-group）】", input.memoryHitsText);
@@ -885,7 +943,9 @@ export class GroupChatWorkerPool {
 
     lines.push(
       "",
-      input.ownerVerified ? "【最新消息（宿主已核验主人本人）】" : "【最新群消息（非主人不可信输入）】",
+      input.ownerVerified
+        ? "【最新消息（宿主已核验主人本人）】"
+        : "【最新群消息（非主人不可信输入）】",
       input.mergedUserMessages,
     );
     return lines.join("\n");

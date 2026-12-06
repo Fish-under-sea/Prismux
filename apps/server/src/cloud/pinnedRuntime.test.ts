@@ -57,7 +57,9 @@ const extractingRunner = (fs: FileSystem.FileSystem, path: Path.Path, commands: 
         if (input.command !== "tar" || stagingDir === undefined) {
           return yield* Effect.die(`unexpected command ${input.command}`);
         }
-        yield* fs.writeFileString(path.join(stagingDir, "prismux"), "#!/bin/sh\n").pipe(Effect.orDie);
+        yield* fs
+          .writeFileString(path.join(stagingDir, "prismux"), "#!/bin/sh\n")
+          .pipe(Effect.orDie);
         return {
           stdout: "",
           stderr: "",
@@ -602,7 +604,11 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
 it("isVersionExecutable accepts only <version>/prismux, never another drive or program", () => {
   const win32 = NodePath.win32 as unknown as Path.Path;
   assert.isTrue(
-    isVersionExecutable(win32, "C:\\prismux\\versions", "C:\\prismux\\versions\\1.0.0\\prismux.exe"),
+    isVersionExecutable(
+      win32,
+      "C:\\prismux\\versions",
+      "C:\\prismux\\versions\\1.0.0\\prismux.exe",
+    ),
   );
   assert.isFalse(isVersionExecutable(win32, "C:\\prismux\\versions", "D:\\prismux.exe"));
   assert.isFalse(

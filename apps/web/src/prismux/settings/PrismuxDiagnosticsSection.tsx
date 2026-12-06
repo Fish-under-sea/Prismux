@@ -24,11 +24,7 @@ import {
 
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
-import {
-  Collapsible,
-  CollapsiblePanel,
-  CollapsibleTrigger,
-} from "../../components/ui/collapsible";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../../components/ui/collapsible";
 import { SidebarInset } from "../../components/ui/sidebar";
 import { toastManager } from "../../components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
@@ -483,9 +479,7 @@ function kpiTileSurfaceClasses(
   }
 }
 
-function extractDiagnosticProviderKey(
-  item: Pick<NormalizedDiagnosticItem, "id" | "name">,
-): string {
+function extractDiagnosticProviderKey(item: Pick<NormalizedDiagnosticItem, "id" | "name">): string {
   const trimmedId = item.id.trim();
   if (/^provider[.:_-]/i.test(trimmedId)) {
     return trimmedId.replace(/^provider[.:_-]+/i, "");
@@ -728,8 +722,7 @@ function PrismuxDiagnosticsContent({
   const liveServerProviders = useAtomValue(primaryServerProvidersAtom);
   const liveServerSettings = useAtomValue(primaryServerSettingsAtom);
   const effectiveProviders = serverProvidersOverride ?? liveServerProviders;
-  const effectiveSettings =
-    settingsOverride !== undefined ? settingsOverride : liveServerSettings;
+  const effectiveSettings = settingsOverride !== undefined ? settingsOverride : liveServerSettings;
   const derivedEntries = deriveProviderInstanceEntries(effectiveProviders);
   const brandedEntries = effectiveSettings
     ? brandProviderInstanceEntries(derivedEntries, effectiveSettings)
@@ -1323,11 +1316,7 @@ function PrismuxDiagnosticsContent({
               const groupTone = statusToneClasses(group.status);
               const GroupIcon = categoryIconComponent(group.id);
               return (
-                <section
-                  key={group.id}
-                  data-diagnostic-group={group.id}
-                  className="space-y-2.5"
-                >
+                <section key={group.id} data-diagnostic-group={group.id} className="space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 pb-2">
                     <div className="flex min-w-0 items-center gap-2.5">
                       <span

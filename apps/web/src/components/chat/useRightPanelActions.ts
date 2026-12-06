@@ -7,7 +7,11 @@ import type { ThreadPreviewState } from "../../previewStateStore";
 import { formatFilePathForClipboard } from "@prismux/client-runtime/media-actions";
 import { resolvePathLinkTarget } from "@prismux/core-shared/fileLinks";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { type ScopedThreadRef, type RunId, type PreviewSessionSnapshot } from "@prismux/core-contracts";
+import {
+  type ScopedThreadRef,
+  type RunId,
+  type PreviewSessionSnapshot,
+} from "@prismux/core-contracts";
 import { scopeThreadRef } from "@prismux/client-runtime/environment";
 import { sideThreadComposer, sideThreadKindOf } from "@prismux/client-runtime/side-thread";
 import { readThreadShell } from "../../state/entities";

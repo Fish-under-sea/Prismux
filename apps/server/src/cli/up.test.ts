@@ -430,10 +430,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
 });
 
 it("rewrites only the named service.env keys and keeps the user's lines", () => {
-  const before = ["# my settings", "PRISMUX_PORT=4000", "export PRISMUX_LAN=0", "PRISMUX_LAN=1", ""];
-  expect(upsertServiceEnv(before.join("\n"), { PRISMUX_LAN: "true", PRISMUX_HOST: undefined })).toBe(
-    ["# my settings", "PRISMUX_PORT=4000", "PRISMUX_LAN=true", ""].join("\n"),
-  );
+  const before = [
+    "# my settings",
+    "PRISMUX_PORT=4000",
+    "export PRISMUX_LAN=0",
+    "PRISMUX_LAN=1",
+    "",
+  ];
+  expect(
+    upsertServiceEnv(before.join("\n"), { PRISMUX_LAN: "true", PRISMUX_HOST: undefined }),
+  ).toBe(["# my settings", "PRISMUX_PORT=4000", "PRISMUX_LAN=true", ""].join("\n"));
   expect(upsertServiceEnv("", { PRISMUX_LAN: "false" })).toBe("PRISMUX_LAN=false\n");
   expect(
     upsertServiceEnv('PRISMUX_LAN="a\nb"\nCUSTOM="x\nPRISMUX_LAN=y"\nPRISMUX_LAN=true\n', {

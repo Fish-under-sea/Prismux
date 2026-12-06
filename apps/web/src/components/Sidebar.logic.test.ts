@@ -46,7 +46,13 @@ import {
 } from "@prismux/client-runtime/state/thread-sort";
 import { resolveProjectExpanded } from "../uiStateStore";
 import { threadSearchMatchKey } from "@prismux/client-runtime/state/thread-search";
-import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@prismux/core-contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+} from "@prismux/core-contracts";
 
 import {
   DEFAULT_INTERACTION_MODE,
@@ -1636,7 +1642,9 @@ describe("sidebarFolderExpansionKeys", () => {
   it("honors a collapse the legacy sidebar saved under a member's cwd", () => {
     const keys = sidebarFolderExpansionKeys({
       projectKey: "github.com/Fish-under-sea/Prismux",
-      memberProjects: [{ physicalProjectKey: "local:/code/prismux", workspaceRoot: "/code/prismux" }],
+      memberProjects: [
+        { physicalProjectKey: "local:/code/prismux", workspaceRoot: "/code/prismux" },
+      ],
     });
     const cwdKey = keys.at(-1)!;
 

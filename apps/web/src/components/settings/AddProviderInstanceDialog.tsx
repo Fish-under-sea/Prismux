@@ -146,7 +146,10 @@ function ProviderOptionGrid({
   readonly value: string;
   readonly disabled: boolean;
   readonly onValueChange: (value: string) => void;
-  readonly liveProvidersByDriver?: ReadonlyMap<string, import("@prismux/core-contracts").ServerProvider>;
+  readonly liveProvidersByDriver?: ReadonlyMap<
+    string,
+    import("@prismux/core-contracts").ServerProvider
+  >;
   readonly onCopyUpdateCommand?: (command: string, label: string) => void;
   readonly featuredPresetOption?: FeaturedLocalPresetOption | null;
   readonly "aria-label"?: string;

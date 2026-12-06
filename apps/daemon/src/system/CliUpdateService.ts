@@ -9,13 +9,13 @@ import type { AppUpdater } from "../updater/AppUpdater.js";
 import {
   defaultCliProbe,
   getDefaultCliExtraDirs,
-  type CliProbeResult
+  type CliProbeResult,
 } from "./CliBinaryDiscovery.js";
 import {
   buildSafeCliSpawnSpec,
   findExecutableOnPath,
   refreshWindowsEnvironmentFromRegistry,
-  type WindowsEnvRefreshResult
+  type WindowsEnvRefreshResult,
 } from "./WindowsEnvRefresh.js";
 
 const execFileAsync = promisify(execFile);
@@ -25,12 +25,7 @@ export const DEFAULT_CLI_CHECK_TIMEOUT_MS = 6_000;
 export const DEFAULT_CLI_PROBE_TIMEOUT_MS = 3_000;
 export const DEFAULT_CLI_INSTALL_TIMEOUT_MS = 180_000;
 
-export type ManagedCliProviderId =
-  | "codex"
-  | "claude"
-  | "gemini"
-  | "opencode"
-  | "antigravity";
+export type ManagedCliProviderId = "codex" | "claude" | "gemini" | "opencode" | "antigravity";
 
 export type CliInstallMethod = "npm-global" | "native-self-update" | "unsupported";
 
@@ -116,22 +111,18 @@ export interface CliUpdateServiceOptions {
   /** Called after a successful CLI update (e.g. clear ServiceDiagnosticsService cache). */
   onAfterUpdate?: () => void;
   /** Injectable CLI version probe for deterministic tests. */
-  cliProbe?: (
-    command: string,
-    args: string[],
-    timeoutMs: number
-  ) => Promise<CliProbeResult>;
+  cliProbe?: (command: string, args: string[], timeoutMs: number) => Promise<CliProbeResult>;
   /** Injectable npm registry latest-version fetcher for deterministic tests. */
   fetchLatestNpmVersion?: (
     packageName: string,
     registryUrl: string,
-    timeoutMs: number
+    timeoutMs: number,
   ) => Promise<string>;
   /** Injectable command executor for update installation tests. */
   execCommand?: (
     executablePath: string,
     args: readonly string[],
-    timeoutMs: number
+    timeoutMs: number,
   ) => Promise<CliCommandExecResult>;
   /** Injectable executable finder for locating `npm` / CLIs. */
   findExecutable?: (commandNames: readonly string[]) => string | null;
@@ -157,36 +148,36 @@ export const MANAGED_CLI_SPECS: Readonly<Record<ManagedCliProviderId, ManagedCli
     command: "codex",
     versionArgs: ["--version"],
     defaultNpmPackage: "@openai/codex",
-    updateSupported: true
+    updateSupported: true,
   },
   claude: {
     id: "claude",
     command: "claude",
     versionArgs: ["--version"],
     defaultNpmPackage: "@anthropic-ai/claude-code",
-    updateSupported: true
+    updateSupported: true,
   },
   gemini: {
     id: "gemini",
     command: "gemini",
     versionArgs: ["--version"],
     defaultNpmPackage: "@google/gemini-cli",
-    updateSupported: true
+    updateSupported: true,
   },
   opencode: {
     id: "opencode",
     command: "opencode",
     versionArgs: ["--version"],
     defaultNpmPackage: "opencode-ai",
-    updateSupported: true
+    updateSupported: true,
   },
   antigravity: {
     id: "antigravity",
     command: "agy",
     versionArgs: ["--version"],
     defaultNpmPackage: null,
-    updateSupported: false
-  }
+    updateSupported: false,
+  },
 };
 
 export const ALL_MANAGED_CLI_PROVIDERS: readonly ManagedCliProviderId[] = [
@@ -194,7 +185,7 @@ export const ALL_MANAGED_CLI_PROVIDERS: readonly ManagedCliProviderId[] = [
   "claude",
   "gemini",
   "opencode",
-  "antigravity"
+  "antigravity",
 ];
 
 const PROVIDER_ALIASES: Readonly<Record<string, ManagedCliProviderId>> = {
@@ -219,7 +210,7 @@ const PROVIDER_ALIASES: Readonly<Record<string, ManagedCliProviderId>> = {
   antigravity: "antigravity",
   agy: "antigravity",
   "antigravity-cli": "antigravity",
-  antigravity_cli: "antigravity"
+  antigravity_cli: "antigravity",
 };
 
 /**
@@ -228,7 +219,7 @@ const PROVIDER_ALIASES: Readonly<Record<string, ManagedCliProviderId>> = {
  * managed CLI provider ID.
  */
 export function normalizeCliProviderId(
-  raw: string | null | undefined
+  raw: string | null | undefined,
 ): ManagedCliProviderId | null {
   if (!raw || typeof raw !== "string") {
     return null;
@@ -271,8 +262,7 @@ export function normalizeCliProviderId(
 
 const SEMVER_EXTRACT_RE =
   /(?:^|[^0-9A-Za-z])v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)(?=$|[^0-9A-Za-z.-])/;
-const STRICT_SEMVER_RE =
-  /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+const STRICT_SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
 const NUMERIC_IDENT_RE = /^\d+$/;
 
 /**
@@ -283,9 +273,7 @@ const NUMERIC_IDENT_RE = /^\d+$/;
  * - `"2.1.331 (Claude Code)"` -> `"2.1.331"`
  * - `"v1.2.3-beta.4+build.1"` -> `"1.2.3-beta.4"`
  */
-export function extractSemverFromOutput(
-  raw: string | null | undefined
-): string | null {
+export function extractSemverFromOutput(raw: string | null | undefined): string | null {
   if (!raw || typeof raw !== "string") {
     return null;
   }
@@ -351,7 +339,7 @@ export function parseSemver(raw: string | null | undefined): ParsedSemver | null
  */
 export function compareSemver(
   a: string | null | undefined,
-  b: string | null | undefined
+  b: string | null | undefined,
 ): -1 | 0 | 1 | null {
   const left = parseSemver(a) ?? parseSemver(extractSemverFromOutput(a));
   const right = parseSemver(b) ?? parseSemver(extractSemverFromOutput(b));
@@ -396,7 +384,7 @@ export function compareSemver(
  */
 export function isNewerVersion(
   latest: string | null | undefined,
-  current: string | null | undefined
+  current: string | null | undefined,
 ): boolean {
   return compareSemver(latest, current) === 1;
 }
@@ -412,7 +400,7 @@ export function detectClaudeInstallMethod(
   options: {
     platform?: NodeJS.Platform;
     readTextFile?: (filePath: string) => string | null;
-  } = {}
+  } = {},
 ): Exclude<CliInstallMethod, "unsupported"> {
   if (!installedPath || installedPath.trim().length === 0) {
     return "npm-global";
@@ -431,9 +419,7 @@ export function detectClaudeInstallMethod(
 
   // Explicit npm / pnpm / yarn / node package manager locations
   if (
-    /(?:^|\/)(?:npm|pnpm|yarn|node_modules|nvm|volta|fnm|bun|corepack)(?:\/|$)/.test(
-      normalized
-    )
+    /(?:^|\/)(?:npm|pnpm|yarn|node_modules|nvm|volta|fnm|bun|corepack)(?:\/|$)/.test(normalized)
   ) {
     return "npm-global";
   }
@@ -442,10 +428,7 @@ export function detectClaudeInstallMethod(
   if (platform === "win32") {
     if (normalized.endsWith(".cmd") || normalized.endsWith(".bat")) {
       const content = (options.readTextFile ?? safeReadTextFile)(installedPath);
-      if (
-        content === null ||
-        /node_modules|@anthropic-ai\/claude-code|node\.exe/i.test(content)
-      ) {
+      if (content === null || /node_modules|@anthropic-ai\/claude-code|node\.exe/i.test(content)) {
         return "npm-global";
       }
     }
@@ -479,9 +462,7 @@ export function sanitizeUpdateErrorMessage(raw: string): string {
   const meaningful = lines.filter(
     (line) =>
       /npm (?:err!|error)/i.test(line) ||
-      /EACCES|EPERM|ENOENT|ETIMEDOUT|ENOTFOUND|ECONNREFUSED|ECONNRESET|404|403|502|503/i.test(
-        line
-      )
+      /EACCES|EPERM|ENOENT|ETIMEDOUT|ENOTFOUND|ECONNREFUSED|ECONNRESET|404|403|502|503/i.test(line),
   );
   const picked = (meaningful.length > 0 ? meaningful : lines).slice(0, 3).join(" | ");
   const result = picked || "CLI 自动更新执行失败";
@@ -491,7 +472,7 @@ export function sanitizeUpdateErrorMessage(raw: string): string {
 function httpGetJson(
   url: string,
   timeoutMs: number,
-  redirectsLeft = 3
+  redirectsLeft = 3,
 ): Promise<{ statusCode: number; body: string }> {
   return new Promise((resolvePromise, rejectPromise) => {
     let settled = false;
@@ -525,17 +506,14 @@ function httpGetJson(
         headers: {
           accept: "application/vnd.npm.install-v1+json, application/json",
           "user-agent": "Prismux-CliUpdater/0.1",
-          connection: "close"
-        }
+          connection: "close",
+        },
       },
       (res) => {
         const statusCode = res.statusCode ?? 0;
         const location = res.headers.location;
         if (
-          (statusCode === 301 ||
-            statusCode === 302 ||
-            statusCode === 307 ||
-            statusCode === 308) &&
+          (statusCode === 301 || statusCode === 302 || statusCode === 307 || statusCode === 308) &&
           typeof location === "string" &&
           location.length > 0 &&
           redirectsLeft > 0
@@ -565,14 +543,14 @@ function httpGetJson(
           clearTimeout(timer);
           succeed({
             statusCode,
-            body: Buffer.concat(chunks).toString("utf8")
+            body: Buffer.concat(chunks).toString("utf8"),
           });
         });
         res.on("error", (err) => {
           clearTimeout(timer);
           fail(err);
         });
-      }
+      },
     );
 
     const timer = setTimeout(() => {
@@ -592,7 +570,7 @@ function httpGetJson(
 export async function defaultFetchLatestNpmVersion(
   packageName: string,
   registryUrl: string,
-  timeoutMs: number
+  timeoutMs: number,
 ): Promise<string> {
   const base = registryUrl.replace(/\/+$/, "");
   const latestUrl = `${base}/${packageName}/latest`;
@@ -630,11 +608,11 @@ async function defaultExecCliCommand(
   options: {
     platform: NodeJS.Platform;
     env: Record<string, string | undefined>;
-  }
+  },
 ): Promise<CliCommandExecResult> {
   const spec = buildSafeCliSpawnSpec(executablePath, args, {
     platform: options.platform,
-    env: options.env
+    env: options.env,
   });
   try {
     const { stdout, stderr } = await execFileAsync(spec.file, spec.args, {
@@ -642,12 +620,12 @@ async function defaultExecCliCommand(
       windowsHide: true,
       maxBuffer: 4 * 1024 * 1024,
       env: spec.env,
-      windowsVerbatimArguments: spec.windowsVerbatimArguments
+      windowsVerbatimArguments: spec.windowsVerbatimArguments,
     });
     return {
       exitCode: 0,
       stdout: String(stdout ?? ""),
-      stderr: String(stderr ?? "")
+      stderr: String(stderr ?? ""),
     };
   } catch (error: unknown) {
     const err = error as {
@@ -664,7 +642,7 @@ async function defaultExecCliCommand(
       exitCode,
       stdout: String(err.stdout ?? ""),
       stderr: String(err.stderr ?? err.message ?? ""),
-      timedOut
+      timedOut,
     };
   }
 }
@@ -684,27 +662,24 @@ export class CliUpdateService {
   private readonly cliProbeFn: (
     command: string,
     args: string[],
-    timeoutMs: number
+    timeoutMs: number,
   ) => Promise<CliProbeResult>;
   private readonly fetchLatestFn: (
     packageName: string,
     registryUrl: string,
-    timeoutMs: number
+    timeoutMs: number,
   ) => Promise<string>;
   private readonly execCommandFn: (
     executablePath: string,
     args: readonly string[],
-    timeoutMs: number
+    timeoutMs: number,
   ) => Promise<CliCommandExecResult>;
   private readonly findExecutableFn: (commandNames: readonly string[]) => string | null;
   private readonly readTextFileFn: (filePath: string) => string | null;
   private readonly refreshEnvFn: () => Promise<WindowsEnvRefreshResult | void> | void;
 
   private readonly cache = new Map<ManagedCliProviderId, CliUpdateCheckItem>();
-  private readonly inflightChecks = new Map<
-    ManagedCliProviderId,
-    Promise<CliUpdateCheckItem>
-  >();
+  private readonly inflightChecks = new Map<ManagedCliProviderId, Promise<CliUpdateCheckItem>>();
   private readonly inflightInstalls = new Map<
     ManagedCliProviderId,
     Promise<CliUpdateInstallResult>
@@ -716,9 +691,10 @@ export class CliUpdateService {
     this.registryTimeoutMs = options.registryTimeoutMs ?? DEFAULT_CLI_CHECK_TIMEOUT_MS;
     this.probeTimeoutMs = options.probeTimeoutMs ?? DEFAULT_CLI_PROBE_TIMEOUT_MS;
     this.installTimeoutMs = options.installTimeoutMs ?? DEFAULT_CLI_INSTALL_TIMEOUT_MS;
-    this.npmRegistryUrl = (
-      options.npmRegistryUrl ?? UPDATE_ENDPOINTS.npmRegistry
-    ).replace(/\/+$/, "");
+    this.npmRegistryUrl = (options.npmRegistryUrl ?? UPDATE_ENDPOINTS.npmRegistry).replace(
+      /\/+$/,
+      "",
+    );
     this.npmMirrorRegistryUrl = (
       options.npmMirrorRegistryUrl ?? UPDATE_ENDPOINTS.npmMirrorRegistry
     ).replace(/\/+$/, "");
@@ -731,7 +707,7 @@ export class CliUpdateService {
       ((command, args, timeoutMs) =>
         defaultCliProbe(command, args, timeoutMs, {
           env: this.env,
-          platform: this.platform
+          platform: this.platform,
         }));
     this.fetchLatestFn = options.fetchLatestNpmVersion ?? defaultFetchLatestNpmVersion;
     this.execCommandFn =
@@ -739,7 +715,7 @@ export class CliUpdateService {
       ((executablePath, args, timeoutMs) =>
         defaultExecCliCommand(executablePath, args, timeoutMs, {
           platform: this.platform,
-          env: this.env
+          env: this.env,
         }));
     this.findExecutableFn =
       options.findExecutable ??
@@ -747,7 +723,7 @@ export class CliUpdateService {
         findExecutableOnPath(commandNames, {
           env: this.env,
           platform: this.platform,
-          extraDirs: getDefaultCliExtraDirs(this.env, this.platform)
+          extraDirs: getDefaultCliExtraDirs(this.env, this.platform),
         }));
     this.readTextFileFn = options.readTextFile ?? safeReadTextFile;
     this.refreshEnvFn =
@@ -756,7 +732,7 @@ export class CliUpdateService {
         refreshWindowsEnvironmentFromRegistry({
           targetEnv: this.env,
           platform: this.platform,
-          timeoutMs: 600
+          timeoutMs: 600,
         }));
   }
 
@@ -776,9 +752,7 @@ export class CliUpdateService {
     const override = policy?.pluginRegistryOverride ?? "auto";
     const route = policy?.routePreference ?? "auto";
 
-    const preferMirror =
-      override === "npmmirror" ||
-      (override === "auto" && route === "domestic");
+    const preferMirror = override === "npmmirror" || (override === "auto" && route === "domestic");
 
     if (preferMirror) {
       return this.npmMirrorRegistryUrl === this.npmRegistryUrl
@@ -790,10 +764,12 @@ export class CliUpdateService {
       : [this.npmRegistryUrl, this.npmMirrorRegistryUrl];
   }
 
-  async checkUpdates(options: {
-    force?: boolean;
-    provider?: string | null;
-  } = {}): Promise<CliUpdatesCheckResponse> {
+  async checkUpdates(
+    options: {
+      force?: boolean;
+      provider?: string | null;
+    } = {},
+  ): Promise<CliUpdatesCheckResponse> {
     const force = options.force === true;
     const requestedProvider = options.provider?.trim();
 
@@ -816,14 +792,14 @@ export class CliUpdateService {
           installMethod: "unsupported",
           registryUsed: null,
           checkedAt: now,
-          cached: false
+          cached: false,
         };
         return {
           ok: true,
           checkedAt: now,
           cached: false,
           items: [unsupported],
-          item: unsupported
+          item: unsupported,
         };
       }
 
@@ -836,7 +812,7 @@ export class CliUpdateService {
         checkedAt: item.checkedAt,
         cached: item.cached,
         items: [item],
-        item
+        item,
       };
     }
 
@@ -844,18 +820,18 @@ export class CliUpdateService {
       await this.safeRefreshEnv();
     }
     const items = await Promise.all(
-      ALL_MANAGED_CLI_PROVIDERS.map((id) => this.checkSingleProvider(id, force))
+      ALL_MANAGED_CLI_PROVIDERS.map((id) => this.checkSingleProvider(id, force)),
     );
     const checkedAt = items.reduce(
       (max, item) => (item.checkedAt > max ? item.checkedAt : max),
-      this.now()
+      this.now(),
     );
     const allCached = items.length > 0 && items.every((item) => item.cached);
     return {
       ok: true,
       checkedAt,
       cached: allCached,
-      items
+      items,
     };
   }
 
@@ -865,7 +841,7 @@ export class CliUpdateService {
       throw new CliUpdateError(
         400,
         "CLI_UPDATE_UNSUPPORTED",
-        `不支持自动更新提供方 "${rawProvider}"。`
+        `不支持自动更新提供方 "${rawProvider}"。`,
       );
     }
     const spec = MANAGED_CLI_SPECS[canonical];
@@ -873,17 +849,13 @@ export class CliUpdateService {
       throw new CliUpdateError(
         400,
         "CLI_UPDATE_UNSUPPORTED",
-        `${canonical} 为受管原生客户端，不支持通过 npm 静默自动更新。`
+        `${canonical} 为受管原生客户端，不支持通过 npm 静默自动更新。`,
       );
     }
 
     const existing = this.inflightInstalls.get(canonical);
     if (existing) {
-      throw new CliUpdateError(
-        409,
-        "CLI_UPDATE_IN_PROGRESS",
-        `${canonical} 正在更新中，请稍候…`
-      );
+      throw new CliUpdateError(409, "CLI_UPDATE_IN_PROGRESS", `${canonical} 正在更新中，请稍候…`);
     }
 
     const run = this.executeInstall(canonical).finally(() => {
@@ -897,7 +869,7 @@ export class CliUpdateService {
 
   private async checkSingleProvider(
     providerId: ManagedCliProviderId,
-    force: boolean
+    force: boolean,
   ): Promise<CliUpdateCheckItem> {
     const now = this.now();
     if (!force) {
@@ -920,15 +892,9 @@ export class CliUpdateService {
     return run;
   }
 
-  private async probeAndCompare(
-    providerId: ManagedCliProviderId
-  ): Promise<CliUpdateCheckItem> {
+  private async probeAndCompare(providerId: ManagedCliProviderId): Promise<CliUpdateCheckItem> {
     const spec = MANAGED_CLI_SPECS[providerId];
-    const probe = await this.cliProbeFn(
-      spec.command,
-      [...spec.versionArgs],
-      this.probeTimeoutMs
-    );
+    const probe = await this.cliProbeFn(spec.command, [...spec.versionArgs], this.probeTimeoutMs);
     const installedPath = probe.path ?? null;
     const rawVersion = probe.version ?? null;
     const currentVersion = extractSemverFromOutput(rawVersion);
@@ -940,7 +906,7 @@ export class CliUpdateService {
       : providerId === "claude"
         ? detectClaudeInstallMethod(installedPath, {
             platform: this.platform,
-            readTextFile: this.readTextFileFn
+            readTextFile: this.readTextFileFn,
           })
         : "npm-global";
 
@@ -960,20 +926,18 @@ export class CliUpdateService {
         installMethod: "unsupported",
         registryUsed: null,
         checkedAt: this.now(),
-        cached: false
+        cached: false,
       };
       this.cache.set(providerId, item);
       return item;
     }
 
-    const { latestVersion, registryUsed, error } = await this.fetchLatestWithFallback(
-      packageName
-    );
+    const { latestVersion, registryUsed, error } = await this.fetchLatestWithFallback(packageName);
     const hasUpdate = Boolean(
       probe.found &&
-        currentVersion &&
-        latestVersion &&
-        isNewerVersion(latestVersion, currentVersion)
+      currentVersion &&
+      latestVersion &&
+      isNewerVersion(latestVersion, currentVersion),
     );
 
     const item: CliUpdateCheckItem = {
@@ -992,7 +956,7 @@ export class CliUpdateService {
       registryUsed,
       checkedAt: this.now(),
       cached: false,
-      ...(error ? { error } : {})
+      ...(error ? { error } : {}),
     };
     this.cache.set(providerId, item);
     return item;
@@ -1008,36 +972,28 @@ export class CliUpdateService {
 
     for (const registry of registries) {
       try {
-        const version = await this.fetchLatestFn(
-          packageName,
-          registry,
-          this.registryTimeoutMs
-        );
+        const version = await this.fetchLatestFn(packageName, registry, this.registryTimeoutMs);
         const parsed = parseSemver(version);
         if (parsed) {
           return {
             latestVersion: parsed.normalized,
-            registryUsed: registry
+            registryUsed: registry,
           };
         }
         errors.push(`${registry}: invalid semver "${version}"`);
       } catch (err) {
-        errors.push(
-          `${registry}: ${err instanceof Error ? err.message : String(err)}`
-        );
+        errors.push(`${registry}: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
 
     return {
       latestVersion: null,
       registryUsed: null,
-      error: sanitizeUpdateErrorMessage(errors.join(" ; "))
+      error: sanitizeUpdateErrorMessage(errors.join(" ; ")),
     };
   }
 
-  private async executeInstall(
-    providerId: ManagedCliProviderId
-  ): Promise<CliUpdateInstallResult> {
+  private async executeInstall(providerId: ManagedCliProviderId): Promise<CliUpdateInstallResult> {
     const started = performance.now();
     const spec = MANAGED_CLI_SPECS[providerId];
 
@@ -1046,7 +1002,7 @@ export class CliUpdateService {
     const beforeProbe = await this.cliProbeFn(
       spec.command,
       [...spec.versionArgs],
-      this.probeTimeoutMs
+      this.probeTimeoutMs,
     );
     const previousVersion = extractSemverFromOutput(beforeProbe.version ?? null);
     const installedPath = beforeProbe.path ?? null;
@@ -1057,7 +1013,7 @@ export class CliUpdateService {
       providerId === "claude"
         ? detectClaudeInstallMethod(installedPath, {
             platform: this.platform,
-            readTextFile: this.readTextFileFn
+            readTextFile: this.readTextFileFn,
           })
         : "npm-global";
 
@@ -1069,19 +1025,15 @@ export class CliUpdateService {
         throw new CliUpdateError(
           400,
           "CLI_BINARY_NOT_FOUND",
-          `未找到本机 ${spec.command} 可执行文件，无法执行原地自更新。`
+          `未找到本机 ${spec.command} 可执行文件，无法执行原地自更新。`,
         );
       }
-      const res = await this.execCommandFn(
-        targetExe,
-        ["update"],
-        this.installTimeoutMs
-      );
+      const res = await this.execCommandFn(targetExe, ["update"], this.installTimeoutMs);
       if (res.timedOut) {
         throw new CliUpdateError(
           504,
           "CLI_UPDATE_TIMEOUT",
-          `${spec.command} update 执行超时（>${Math.round(this.installTimeoutMs / 1000)}s），请检查网络后重试。`
+          `${spec.command} update 执行超时（>${Math.round(this.installTimeoutMs / 1000)}s），请检查网络后重试。`,
         );
       }
       if (res.exitCode !== 0) {
@@ -1089,8 +1041,8 @@ export class CliUpdateService {
           502,
           "CLI_UPDATE_FAILED",
           sanitizeUpdateErrorMessage(
-            res.stderr || res.stdout || `${spec.command} update 退出码 ${res.exitCode}`
-          )
+            res.stderr || res.stdout || `${spec.command} update 退出码 ${res.exitCode}`,
+          ),
         );
       }
     } else {
@@ -1098,7 +1050,7 @@ export class CliUpdateService {
         throw new CliUpdateError(
           400,
           "CLI_UPDATE_UNSUPPORTED",
-          `${providerId} 未配置对应的 npm 包名。`
+          `${providerId} 未配置对应的 npm 包名。`,
         );
       }
       const npmExe = this.findExecutableFn(["npm"]);
@@ -1106,7 +1058,7 @@ export class CliUpdateService {
         throw new CliUpdateError(
           500,
           "NPM_NOT_FOUND",
-          "未在系统 PATH 中找到 npm，请确认 Node.js / npm 已正确安装。"
+          "未在系统 PATH 中找到 npm，请确认 Node.js / npm 已正确安装。",
         );
       }
 
@@ -1120,7 +1072,7 @@ export class CliUpdateService {
           `${packageName}@latest`,
           "--no-audit",
           "--no-fund",
-          `--registry=${registry}`
+          `--registry=${registry}`,
         ];
         const res = await this.execCommandFn(npmExe, args, this.installTimeoutMs);
         if (res.exitCode === 0) {
@@ -1132,7 +1084,7 @@ export class CliUpdateService {
           lastError = new CliUpdateError(
             504,
             "CLI_UPDATE_TIMEOUT",
-            `npm 更新 ${packageName} 超时（>${Math.round(this.installTimeoutMs / 1000)}s），请检查网络后重试。`
+            `npm 更新 ${packageName} 超时（>${Math.round(this.installTimeoutMs / 1000)}s），请检查网络后重试。`,
           );
           continue;
         }
@@ -1140,8 +1092,10 @@ export class CliUpdateService {
           502,
           "CLI_UPDATE_FAILED",
           sanitizeUpdateErrorMessage(
-            res.stderr || res.stdout || `npm install -g ${packageName}@latest 退出码 ${res.exitCode}`
-          )
+            res.stderr ||
+              res.stdout ||
+              `npm install -g ${packageName}@latest 退出码 ${res.exitCode}`,
+          ),
         );
       }
 
@@ -1161,17 +1115,14 @@ export class CliUpdateService {
     const afterProbe = await this.cliProbeFn(
       spec.command,
       [...spec.versionArgs],
-      this.probeTimeoutMs
+      this.probeTimeoutMs,
     );
     const afterRawVersion = afterProbe.version ?? null;
     const newVersion = extractSemverFromOutput(afterRawVersion);
     const cachedBefore = this.cache.get(providerId);
     const latestVersion = cachedBefore?.latestVersion ?? newVersion;
     const hasUpdate = Boolean(
-      afterProbe.found &&
-        newVersion &&
-        latestVersion &&
-        isNewerVersion(latestVersion, newVersion)
+      afterProbe.found && newVersion && latestVersion && isNewerVersion(latestVersion, newVersion),
     );
 
     const updatedItem: CliUpdateCheckItem = {
@@ -1189,7 +1140,7 @@ export class CliUpdateService {
       installMethod: method,
       registryUsed: registryUsed ?? cachedBefore?.registryUsed ?? null,
       checkedAt: this.now(),
-      cached: false
+      cached: false,
     };
     this.cache.set(providerId, updatedItem);
 
@@ -1206,7 +1157,7 @@ export class CliUpdateService {
       registryUsed: updatedItem.registryUsed,
       durationMs,
       item: updatedItem,
-      message: `${providerId} 已自动更新至 ${versionNote}`
+      message: `${providerId} 已自动更新至 ${versionNote}`,
     };
   }
 

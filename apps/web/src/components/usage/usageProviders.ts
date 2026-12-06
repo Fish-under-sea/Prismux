@@ -147,11 +147,13 @@ function mapDriverKindToUsageProviderKind(driver: ProviderDriverKind): UsageProv
 export function resolveVisibleUsageProviders(input: {
   readonly configuredEntries?: ReadonlyArray<ProviderInstanceEntry> | undefined;
   readonly providerOrder?: ReadonlyArray<ProviderInstanceId> | null | undefined;
-  readonly usageTotals?: ReadonlyArray<{
-    readonly provider: UsageProviderKind;
-    readonly costUsd: number;
-    readonly totalTokens: number;
-  }> | undefined;
+  readonly usageTotals?:
+    | ReadonlyArray<{
+        readonly provider: UsageProviderKind;
+        readonly costUsd: number;
+        readonly totalTokens: number;
+      }>
+    | undefined;
   readonly limitDrivers?: ReadonlyArray<ProviderDriverKind> | undefined;
 }): readonly UsageProviderKind[] {
   const visible = new Set<UsageProviderKind>();

@@ -208,9 +208,7 @@ function PreviewPanelShellFrame(
             collapsible && !maximized && "shrink-0",
           )}
           style={
-            collapsible && !maximized
-              ? { width: `var(${RESIZABLE_WIDTH_PROPERTY})` }
-              : undefined
+            collapsible && !maximized ? { width: `var(${RESIZABLE_WIDTH_PROPERTY})` } : undefined
           }
         >
           {props.children}

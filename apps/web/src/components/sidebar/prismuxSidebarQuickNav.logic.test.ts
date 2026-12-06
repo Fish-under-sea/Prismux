@@ -294,7 +294,9 @@ describe("Orca-aligned Prismux sidebar quick-nav logic", () => {
   });
 
   it("keeps sidebar chrome and quick-nav free of hardcoded Chinese copy so en/zh i18n is 100% driven by catalogs", () => {
-    const sidebarDir = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
+    const sidebarDir = path.dirname(
+      new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"),
+    );
     const files = [
       "PrismuxSidebarQuickNav.tsx",
       "SidebarChrome.tsx",
@@ -308,9 +310,7 @@ describe("Orca-aligned Prismux sidebar quick-nav logic", () => {
     for (const file of files) {
       const source = fs.readFileSync(path.join(sidebarDir, file), "utf8");
       // Strip single-line and block comments before checking for CJK characters in runtime code.
-      const withoutComments = source
-        .replace(/\/\*[\s\S]*?\*\//g, "")
-        .replace(/\/\/[^\n]*/g, "");
+      const withoutComments = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
       expect(withoutComments, `${file} should not contain hardcoded CJK copy`).not.toMatch(
         /[\u4e00-\u9fff]/,
       );

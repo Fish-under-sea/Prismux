@@ -22,11 +22,7 @@ import { APP_VERSION } from "../../branding";
 import { PrismuxAppIcon } from "../../components/PrismuxAppIcon";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
-import {
-  Collapsible,
-  CollapsiblePanel,
-  CollapsibleTrigger,
-} from "../../components/ui/collapsible";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../../components/ui/collapsible";
 import { Input } from "../../components/ui/input";
 import {
   Select,
@@ -48,10 +44,7 @@ import {
   openSafeExternalHttpsUrl,
   validateSafeHttpsUrl,
 } from "../../components/settings/prismuxProviderMeta";
-import {
-  type DaemonUpdateChannel,
-  type DaemonUpdatePackageKind,
-} from "../daemonClient";
+import { type DaemonUpdateChannel, type DaemonUpdatePackageKind } from "../daemonClient";
 import { usePrismuxRuntime } from "../PrismuxRuntimeProvider";
 import {
   formatTransferSpeed,
@@ -219,9 +212,7 @@ export function PrismuxUpdatesSettingsPage({
   const { daemon, daemonInfo } = usePrismuxRuntime();
   const notifierState = useUpdateNotifierState();
 
-  const [status, setStatus] = useState<UpdaterStatusView | null>(
-    () => notifierState.updaterStatus,
-  );
+  const [status, setStatus] = useState<UpdaterStatusView | null>(() => notifierState.updaterStatus);
   const [probe, setProbe] = useState<ProbeReportView | null>(
     () => notifierState.updaterStatus?.lastProbe ?? null,
   );
@@ -421,7 +412,9 @@ export function PrismuxUpdatesSettingsPage({
         setStatusMsg(msg);
         toastManager.add({
           type: parsedCheck.hasUpdate ? "info" : "success",
-          title: parsedCheck.hasUpdate ? `发现新版本 v${parsedCheck.latestVersion}` : "当前已是最新版本",
+          title: parsedCheck.hasUpdate
+            ? `发现新版本 v${parsedCheck.latestVersion}`
+            : "当前已是最新版本",
           description: msg,
         });
       }
@@ -623,9 +616,7 @@ export function PrismuxUpdatesSettingsPage({
   const runtimeVersion = resolveRuntimeVersion(effectiveStatus?.currentVersion, APP_VERSION);
   const progress = effectiveStatus?.progress ?? null;
   const isTransferActive =
-    downloading ||
-    notifierState.downloading ||
-    isUpdateTransferActive(effectiveStatus);
+    downloading || notifierState.downloading || isUpdateTransferActive(effectiveStatus);
   const hasVerifiedPackage = Boolean(
     effectiveStatus?.downloadedFilePath && effectiveStatus?.downloadedSha256,
   );
@@ -785,11 +776,7 @@ export function PrismuxUpdatesSettingsPage({
                 ) : (
                   <RotateCwIcon className={installing ? "size-3.5 animate-spin" : "size-3.5"} />
                 )}
-                {installing
-                  ? "正在执行…"
-                  : portableMode
-                    ? "打开安装包目录"
-                    : "一键安装并重启"}
+                {installing ? "正在执行…" : portableMode ? "打开安装包目录" : "一键安装并重启"}
               </Button>
             ) : checkResult?.hasUpdate && recommendedAsset ? (
               <Button
@@ -977,7 +964,7 @@ export function PrismuxUpdatesSettingsPage({
                         ? `正在合并安装包分卷…${progress.totalBytes ? `（${formatUpdateByteSize(progress.totalBytes)}）` : ""}`
                         : progress?.stage === "verifying"
                           ? `正在校验安装包完整性…${progress.totalBytes ? `（${formatUpdateByteSize(progress.totalBytes)}）` : ""}`
-                          : progress?.message ?? "正在连接下载源…"}
+                          : (progress?.message ?? "正在连接下载源…")}
                   </span>
                   <div className="flex flex-wrap items-center gap-1.5">
                     {speedText && progress?.stage === "downloading" ? (
@@ -1136,7 +1123,9 @@ export function PrismuxUpdatesSettingsPage({
         {probe ? (
           <div className="space-y-2 border-t border-border/50 px-4 py-3 sm:px-5">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span className="font-medium text-foreground">线路测速结果（延迟 + 实测速率加权）</span>
+              <span className="font-medium text-foreground">
+                线路测速结果（延迟 + 实测速率加权）
+              </span>
               <span>
                 推荐：
                 <strong className="text-foreground">
@@ -1200,11 +1189,7 @@ export function PrismuxUpdatesSettingsPage({
                 ) : null}
               </div>
               {safeReleaseHtmlUrl ? (
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => openExternal(safeReleaseHtmlUrl)}
-                >
+                <Button size="xs" variant="ghost" onClick={() => openExternal(safeReleaseHtmlUrl)}>
                   发行说明页
                   <ExternalLinkIcon className="size-3" />
                 </Button>

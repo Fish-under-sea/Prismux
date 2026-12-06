@@ -37,7 +37,10 @@ import {
   PROJECT_FAVICON_FALLBACK_MARKER,
 } from "@prismux/core-shared/projectFavicon";
 import { isNetworkPath } from "@prismux/core-shared/path";
-import { MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH, toolOutputImages } from "@prismux/core-shared/toolOutput";
+import {
+  MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
+  toolOutputImages,
+} from "@prismux/core-shared/toolOutput";
 import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";

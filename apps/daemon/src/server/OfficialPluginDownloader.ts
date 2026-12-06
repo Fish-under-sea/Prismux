@@ -7,7 +7,7 @@ import {
   getOfficialPluginArchiveNames,
   type NetworkRoutePreference,
   type OfficialPluginCatalog,
-  type OfficialPluginCatalogEntry
+  type OfficialPluginCatalogEntry,
 } from "@prismux/protocol";
 
 const DEFAULT_DOWNLOAD_TIMEOUT_MS = 15_000;
@@ -18,7 +18,7 @@ const GITEE_SUBDOMAIN_RE = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.gitee\.com$/i;
 const SENSITIVE_REDIRECT_HEADERS = new Set<string>([
   "authorization",
   "cookie",
-  "proxy-authorization"
+  "proxy-authorization",
 ]);
 
 const OFFICIAL_PLUGIN_ALLOWED_EXACT_HOSTS = new Set<string>([
@@ -27,7 +27,7 @@ const OFFICIAL_PLUGIN_ALLOWED_EXACT_HOSTS = new Set<string>([
   "objects.githubusercontent.com",
   "release-assets.githubusercontent.com",
   "github-releases.githubusercontent.com",
-  "gitee.com"
+  "gitee.com",
 ]);
 
 function isLoopbackHostname(hostname: string): boolean {
@@ -35,9 +35,7 @@ function isLoopbackHostname(hostname: string): boolean {
   return lower === "127.0.0.1" || lower === "localhost" || lower === "[::1]" || lower === "::1";
 }
 
-function stripSensitiveRedirectHeaders(
-  headers: Record<string, string>
-): Record<string, string> {
+function stripSensitiveRedirectHeaders(headers: Record<string, string>): Record<string, string> {
   const sanitized: Record<string, string> = {};
   for (const [key, value] of Object.entries(headers)) {
     if (!SENSITIVE_REDIRECT_HEADERS.has(key.toLowerCase())) {
@@ -96,7 +94,7 @@ function normalizeBaseUrl(raw: string): string {
 function applyGhProxy(
   url: string,
   proxyPrefix?: string,
-  allowInsecureLoopbackForTesting = false
+  allowInsecureLoopbackForTesting = false,
 ): string | null {
   const trimmed = proxyPrefix?.trim() ?? "";
   if (trimmed.length === 0) {
@@ -113,18 +111,13 @@ function applyGhProxy(
     parsed.protocol !== "https:" &&
     !(allowInsecureLoopbackForTesting && parsed.protocol === "http:" && isLoopback)
   ) {
-    throw new Error(
-      `customGhProxyPrefix must use https://, got "${trimmed}".`
-    );
+    throw new Error(`customGhProxyPrefix must use https://, got "${trimmed}".`);
   }
   const normalized = trimmed.endsWith("/") ? trimmed : `${trimmed}/`;
   return `${normalized}${url}`;
 }
 
-export function getOfficialPluginCandidateAssetNames(
-  pluginId: string,
-  version: string
-): string[] {
+export function getOfficialPluginCandidateAssetNames(pluginId: string, version: string): string[] {
   return getOfficialPluginArchiveNames(pluginId, version);
 }
 
@@ -132,7 +125,7 @@ export function buildOfficialPluginReleaseUrls(
   entry: OfficialPluginCatalogEntry,
   preference: NetworkRoutePreference = "auto",
   config?: OfficialPluginSourceConfig,
-  recommendedSource?: "github" | "gitee"
+  recommendedSource?: "github" | "gitee",
 ): Array<{ source: string; url: string }> {
   const candidates: Array<{ source: string; url: string }> = [];
   const seen = new Set<string>();
@@ -160,15 +153,11 @@ export function buildOfficialPluginReleaseUrls(
   const tag = entry.version.startsWith("v") ? entry.version : `v${entry.version}`;
   const assetNames = getOfficialPluginCandidateAssetNames(entry.id, entry.version);
 
-  const githubWebBase = normalizeBaseUrl(
-    config?.githubWebBase ?? UPDATE_ENDPOINTS.githubWebBase
-  );
+  const githubWebBase = normalizeBaseUrl(config?.githubWebBase ?? UPDATE_ENDPOINTS.githubWebBase);
   const githubOwner = config?.githubOwner ?? UPDATE_ENDPOINTS.githubOwner;
   const githubRepo = config?.githubRepo ?? UPDATE_ENDPOINTS.githubRepo;
 
-  const giteeWebBase = normalizeBaseUrl(
-    config?.giteeWebBase ?? UPDATE_ENDPOINTS.giteeWebBase
-  );
+  const giteeWebBase = normalizeBaseUrl(config?.giteeWebBase ?? UPDATE_ENDPOINTS.giteeWebBase);
   const giteeOwner = config?.giteeOwner ?? UPDATE_ENDPOINTS.giteeOwner;
   const giteeRepo = config?.giteeRepo ?? UPDATE_ENDPOINTS.giteeRepo;
 
@@ -190,8 +179,7 @@ export function buildOfficialPluginReleaseUrls(
   }
 
   const preferDomestic =
-    preference === "domestic" ||
-    (preference === "auto" && recommendedSource === "gitee");
+    preference === "domestic" || (preference === "auto" && recommendedSource === "gitee");
 
   const ordered = preferDomestic
     ? [...giteeEntries, ...githubEntries]
@@ -204,19 +192,15 @@ export function buildOfficialPluginReleaseUrls(
   return candidates;
 }
 
-export function getOfficialNpmFallbackSpecs(
-  entry: OfficialPluginCatalogEntry
-): string[] {
+export function getOfficialNpmFallbackSpecs(entry: OfficialPluginCatalogEntry): string[] {
   const cleanId = entry.id.trim();
-  const unscoped = cleanId.startsWith("prismux-plugin-")
-    ? cleanId
-    : `prismux-plugin-${cleanId}`;
+  const unscoped = cleanId.startsWith("prismux-plugin-") ? cleanId : `prismux-plugin-${cleanId}`;
   const scoped = `@fish-under-sea/${unscoped}`;
   return [
     `${unscoped}@${entry.version}`,
     `${unscoped}@latest`,
     `${scoped}@${entry.version}`,
-    `${scoped}@latest`
+    `${scoped}@latest`,
   ];
 }
 
@@ -226,7 +210,7 @@ interface OfficialDownloadSecurityPolicy {
 }
 
 function buildOfficialDownloadSecurityPolicy(
-  config?: OfficialPluginSourceConfig
+  config?: OfficialPluginSourceConfig,
 ): OfficialDownloadSecurityPolicy {
   const allowLoopback = config?.allowInsecureLoopbackForTesting === true;
   const extraAllowedHosts = new Set<string>();
@@ -252,13 +236,13 @@ function buildOfficialDownloadSecurityPolicy(
   registerConfiguredHost(config?.giteeWebBase);
   return {
     extraAllowedHosts,
-    allowInsecureLoopbackForTesting: allowLoopback
+    allowInsecureLoopbackForTesting: allowLoopback,
   };
 }
 
 function isAllowedOfficialDownloadHost(
   hostname: string,
-  security: OfficialDownloadSecurityPolicy
+  security: OfficialDownloadSecurityPolicy,
 ): boolean {
   const host = hostname.trim().toLowerCase();
   if (
@@ -274,7 +258,7 @@ function isAllowedOfficialDownloadHost(
 function validateOfficialDownloadUrl(
   rawUrl: string,
   security: OfficialDownloadSecurityPolicy,
-  previousProtocol?: string
+  previousProtocol?: string,
 ): URL {
   let parsedUrl: URL;
   try {
@@ -284,31 +268,23 @@ function validateOfficialDownloadUrl(
   }
 
   if (previousProtocol === "https:" && parsedUrl.protocol !== "https:") {
-    throw new Error(
-      `HTTPS-to-${parsedUrl.protocol} redirect downgrade is forbidden (${rawUrl}).`
-    );
+    throw new Error(`HTTPS-to-${parsedUrl.protocol} redirect downgrade is forbidden (${rawUrl}).`);
   }
 
   const host = parsedUrl.hostname.toLowerCase();
   const isLoopback = isLoopbackHostname(host);
   if (parsedUrl.protocol !== "https:") {
     if (
-      !(
-        parsedUrl.protocol === "http:" &&
-        security.allowInsecureLoopbackForTesting &&
-        isLoopback
-      )
+      !(parsedUrl.protocol === "http:" && security.allowInsecureLoopbackForTesting && isLoopback)
     ) {
       throw new Error(
-        `Insecure or unsupported protocol "${parsedUrl.protocol}" for ${rawUrl} (HTTPS required).`
+        `Insecure or unsupported protocol "${parsedUrl.protocol}" for ${rawUrl} (HTTPS required).`,
       );
     }
   }
 
   if (!isAllowedOfficialDownloadHost(host, security)) {
-    throw new Error(
-      `Blocked disallowed download/redirect host "${host}" for ${rawUrl}.`
-    );
+    throw new Error(`Blocked disallowed download/redirect host "${host}" for ${rawUrl}.`);
   }
 
   return parsedUrl;
@@ -321,7 +297,7 @@ function fetchBinaryWithRedirects(
   security: OfficialDownloadSecurityPolicy,
   headers: Record<string, string> = {},
   redirectsRemaining = MAX_REDIRECTS,
-  previousProtocol?: string
+  previousProtocol?: string,
 ): Promise<{ statusCode: number; contentType: string; bytes: Buffer; finalUrl: string }> {
   return new Promise((resolvePromise, rejectPromise) => {
     let parsedUrl: URL;
@@ -342,8 +318,8 @@ function fetchBinaryWithRedirects(
           "user-agent": "Prismux-Plugin-Installer/0.1",
           accept: "application/octet-stream, application/gzip, */*",
           connection: "close",
-          ...headers
-        }
+          ...headers,
+        },
       },
       (res) => {
         const statusCode = res.statusCode ?? 0;
@@ -358,7 +334,7 @@ function fetchBinaryWithRedirects(
           res.resume();
           if (typeof location !== "string" || location.trim().length === 0) {
             rejectPromise(
-              new Error(`Redirect HTTP ${statusCode} missing Location header (${rawUrl}).`)
+              new Error(`Redirect HTTP ${statusCode} missing Location header (${rawUrl}).`),
             );
             return;
           }
@@ -384,7 +360,7 @@ function fetchBinaryWithRedirects(
             security,
             nextHeaders,
             redirectsRemaining - 1,
-            parsedUrl.protocol
+            parsedUrl.protocol,
           ).then(resolvePromise, rejectPromise);
           return;
         }
@@ -397,9 +373,7 @@ function fetchBinaryWithRedirects(
           const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
           totalBytes += buf.byteLength;
           if (totalBytes > maxBytes) {
-            req.destroy(
-              new Error(`Downloaded archive exceeds limit (${maxBytes} bytes).`)
-            );
+            req.destroy(new Error(`Downloaded archive exceeds limit (${maxBytes} bytes).`));
             return;
           }
           chunks.push(buf);
@@ -410,14 +384,14 @@ function fetchBinaryWithRedirects(
             statusCode,
             contentType,
             bytes: Buffer.concat(chunks),
-            finalUrl: parsedUrl.toString()
+            finalUrl: parsedUrl.toString(),
           });
         });
 
         res.on("error", (err) => {
           rejectPromise(err);
         });
-      }
+      },
     );
 
     req.setTimeout(timeoutMs, () => {
@@ -444,13 +418,12 @@ export async function downloadOfficialPluginReleaseArchive(
     config?: OfficialPluginSourceConfig;
     recommendedSource?: "github" | "gitee";
     headers?: Record<string, string>;
-  }
+  },
 ): Promise<OfficialArchiveDownloadResult> {
-  const expectedSha =
-    typeof entry.sha256 === "string" ? entry.sha256.trim().toLowerCase() : "";
+  const expectedSha = typeof entry.sha256 === "string" ? entry.sha256.trim().toLowerCase() : "";
   if (!SHA256_HEX_RE.test(expectedSha)) {
     throw new Error(
-      `Refusing to download official plugin "${entry.id}": missing valid 64-char SHA-256 checksum.`
+      `Refusing to download official plugin "${entry.id}": missing valid 64-char SHA-256 checksum.`,
     );
   }
 
@@ -462,7 +435,7 @@ export async function downloadOfficialPluginReleaseArchive(
     entry,
     options?.preference ?? "auto",
     options?.config,
-    options?.recommendedSource
+    options?.recommendedSource,
   );
 
   const attempts: OfficialDownloadAttempt[] = [];
@@ -475,7 +448,7 @@ export async function downloadOfficialPluginReleaseArchive(
         timeoutMs,
         maxBytes,
         security,
-        options?.headers ?? {}
+        options?.headers ?? {},
       );
 
       if (response.statusCode < 200 || response.statusCode >= 300) {
@@ -484,21 +457,20 @@ export async function downloadOfficialPluginReleaseArchive(
           url: candidate.url,
           ok: false,
           statusCode: response.statusCode,
-          reason: `HTTP ${response.statusCode}`
+          reason: `HTTP ${response.statusCode}`,
         });
         continue;
       }
 
       const bytes = response.bytes;
-      const isGzip =
-        bytes.byteLength >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+      const isGzip = bytes.byteLength >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
       if (!isGzip) {
         attempts.push({
           source: candidate.source,
           url: candidate.url,
           ok: false,
           statusCode: response.statusCode,
-          reason: `响应内容不是有效的 .wb-plugin (gzip) 归档（content-type: ${response.contentType || "unknown"}）`
+          reason: `响应内容不是有效的 .wb-plugin (gzip) 归档（content-type: ${response.contentType || "unknown"}）`,
         });
         continue;
       }
@@ -511,7 +483,7 @@ export async function downloadOfficialPluginReleaseArchive(
           url: candidate.url,
           ok: false,
           statusCode: response.statusCode,
-          reason: `SHA-256 校验不匹配（期望 ${expectedSha.slice(0, 12)}…，实际 ${actualSha.slice(0, 12)}…）`
+          reason: `SHA-256 校验不匹配（期望 ${expectedSha.slice(0, 12)}…，实际 ${actualSha.slice(0, 12)}…）`,
         });
         continue;
       }
@@ -520,21 +492,21 @@ export async function downloadOfficialPluginReleaseArchive(
         source: candidate.source,
         url: candidate.url,
         ok: true,
-        statusCode: response.statusCode
+        statusCode: response.statusCode,
       });
       return {
         ok: true,
         bytes,
         sha256: actualSha,
         sourceUsed: `${candidate.source}:${candidate.url}`,
-        attempts
+        attempts,
       };
     } catch (err) {
       attempts.push({
         source: candidate.source,
         url: candidate.url,
         ok: false,
-        reason: err instanceof Error ? err.message : String(err)
+        reason: err instanceof Error ? err.message : String(err),
       });
     }
   }
@@ -542,7 +514,7 @@ export async function downloadOfficialPluginReleaseArchive(
   return {
     ok: false,
     ...(tamperError !== undefined ? { tamperError } : {}),
-    attempts
+    attempts,
   };
 }
 
@@ -562,7 +534,7 @@ function parseSemverParts(version: string): {
     major: Number(match[1]),
     minor: Number(match[2]),
     patch: Number(match[3]),
-    prerelease: match[4] ? match[4].split(".") : []
+    prerelease: match[4] ? match[4].split(".") : [],
   };
 }
 
@@ -601,7 +573,7 @@ export function compareOfficialPluginSemver(a: string, b: string): number {
  */
 export function mergeOfficialPluginCatalogs(
   localCatalog: OfficialPluginCatalog,
-  remoteCatalog: OfficialPluginCatalog | null
+  remoteCatalog: OfficialPluginCatalog | null,
 ): OfficialPluginCatalog {
   if (!remoteCatalog || !Array.isArray(remoteCatalog.plugins)) {
     return localCatalog;
@@ -625,7 +597,7 @@ export function mergeOfficialPluginCatalogs(
     }
   }
   const retiredById = new Map(
-    (localCatalog.retiredPlugins ?? []).map((item) => [item.id, item] as const)
+    (localCatalog.retiredPlugins ?? []).map((item) => [item.id, item] as const),
   );
   for (const remoteRetired of remoteCatalog.retiredPlugins ?? []) {
     if (remoteRetired && typeof remoteRetired.id === "string") {
@@ -636,7 +608,7 @@ export function mergeOfficialPluginCatalogs(
     schemaVersion: 1,
     generatedAt: remoteCatalog.generatedAt || localCatalog.generatedAt,
     plugins: [...byId.values()],
-    ...(retiredById.size > 0 ? { retiredPlugins: [...retiredById.values()] } : {})
+    ...(retiredById.size > 0 ? { retiredPlugins: [...retiredById.values()] } : {}),
   };
 }
 
@@ -668,7 +640,7 @@ export async function fetchRemoteOfficialPluginCatalog(options?: {
   const allowLoopback = config?.allowInsecureLoopbackForTesting === true;
   const timeoutMs = Math.max(
     1_500,
-    Math.min(12_000, options?.timeoutMs ?? config?.timeoutMs ?? DEFAULT_REMOTE_CATALOG_TIMEOUT_MS)
+    Math.min(12_000, options?.timeoutMs ?? config?.timeoutMs ?? DEFAULT_REMOTE_CATALOG_TIMEOUT_MS),
   );
 
   const githubWebBase = normalizeBaseUrl(config?.githubWebBase ?? UPDATE_ENDPOINTS.githubWebBase);
@@ -685,12 +657,12 @@ export async function fetchRemoteOfficialPluginCatalog(options?: {
   if (normalizedTag) {
     giteeUrls.push({
       source: "gitee-release-catalog",
-      url: `${giteeWebBase}/${giteeOwner}/${giteeRepo}/releases/download/${encodeURIComponent(normalizedTag)}/prismux-plugins-official.json`
+      url: `${giteeWebBase}/${giteeOwner}/${giteeRepo}/releases/download/${encodeURIComponent(normalizedTag)}/prismux-plugins-official.json`,
     });
   }
   giteeUrls.push({
     source: "gitee-raw-catalog",
-    url: `${giteeWebBase}/${giteeOwner}/${giteeRepo}/raw/main/plugins-official/catalog/official.json`
+    url: `${giteeWebBase}/${giteeOwner}/${giteeRepo}/raw/main/plugins-official/catalog/official.json`,
   });
 
   const githubUrls: Array<{ source: string; url: string }> = [];
@@ -698,18 +670,18 @@ export async function fetchRemoteOfficialPluginCatalog(options?: {
   if (normalizedTag) {
     rawGithubTargets.push({
       source: "github-release-catalog",
-      url: `${githubWebBase}/${githubOwner}/${githubRepo}/releases/download/${encodeURIComponent(normalizedTag)}/prismux-plugins-official.json`
+      url: `${githubWebBase}/${githubOwner}/${githubRepo}/releases/download/${encodeURIComponent(normalizedTag)}/prismux-plugins-official.json`,
     });
   }
   rawGithubTargets.push(
     {
       source: "github-latest-catalog",
-      url: `${githubWebBase}/${githubOwner}/${githubRepo}/releases/latest/download/prismux-plugins-official.json`
+      url: `${githubWebBase}/${githubOwner}/${githubRepo}/releases/latest/download/prismux-plugins-official.json`,
     },
     {
       source: "github-raw-catalog",
-      url: `https://raw.githubusercontent.com/${githubOwner}/${githubRepo}/main/plugins-official/catalog/official.json`
-    }
+      url: `https://raw.githubusercontent.com/${githubOwner}/${githubRepo}/main/plugins-official/catalog/official.json`,
+    },
   );
   for (const item of rawGithubTargets) {
     const proxied = applyGhProxy(item.url, config?.customGhProxyPrefix, allowLoopback);
@@ -725,7 +697,10 @@ export async function fetchRemoteOfficialPluginCatalog(options?: {
       candidates.push({ source: "custom-catalog", url: customUrl.trim() });
     }
   }
-  if (preference === "domestic" || (preference === "auto" && options?.recommendedSource === "gitee")) {
+  if (
+    preference === "domestic" ||
+    (preference === "auto" && options?.recommendedSource === "gitee")
+  ) {
     candidates.push(...giteeUrls, ...githubUrls);
   } else {
     candidates.push(...githubUrls, ...giteeUrls);
@@ -740,7 +715,7 @@ export async function fetchRemoteOfficialPluginCatalog(options?: {
         timeoutMs,
         MAX_REMOTE_CATALOG_BYTES,
         security,
-        { Accept: "application/json" }
+        { Accept: "application/json" },
       );
       if (response.statusCode < 200 || response.statusCode >= 300) {
         attempts.push({
@@ -748,7 +723,7 @@ export async function fetchRemoteOfficialPluginCatalog(options?: {
           url: candidate.url,
           ok: false,
           statusCode: response.statusCode,
-          reason: `HTTP ${response.statusCode}`
+          reason: `HTTP ${response.statusCode}`,
         });
         continue;
       }
@@ -763,7 +738,7 @@ export async function fetchRemoteOfficialPluginCatalog(options?: {
           url: candidate.url,
           ok: false,
           statusCode: response.statusCode,
-          reason: "Invalid official catalog JSON structure"
+          reason: "Invalid official catalog JSON structure",
         });
         continue;
       }
@@ -771,20 +746,20 @@ export async function fetchRemoteOfficialPluginCatalog(options?: {
         source: candidate.source,
         url: candidate.url,
         ok: true,
-        statusCode: response.statusCode
+        statusCode: response.statusCode,
       });
       return {
         ok: true,
         catalog: parsed as OfficialPluginCatalog,
         sourceUsed: `${candidate.source}:${candidate.url}`,
-        attempts
+        attempts,
       };
     } catch (err) {
       attempts.push({
         source: candidate.source,
         url: candidate.url,
         ok: false,
-        reason: err instanceof Error ? err.message : String(err)
+        reason: err instanceof Error ? err.message : String(err),
       });
     }
   }

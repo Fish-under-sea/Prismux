@@ -58,19 +58,15 @@ function normalizeTriggerDisplayCandidate(value: string): string {
   // Handle residual hyphenated version-plus-codename strings (e.g. "6.2-Astra", "6.2-astra")
   // or stripped lowercase words (e.g. "4 neon") so no raw lowercase slug ever reaches the trigger.
   const separated = slugFormatted.replace(/^(\d+(?:\.\d+)?)[-_]+([a-zA-Z])/, "$1 $2");
-  if (/^[a-z0-9.]+(?:[-_][a-z0-9.]+)+$/i.test(separated) && !/^GPT-\d/i.test(separated) && !/^GPT-OSS/i.test(separated)) {
-    return separated
-      .split(/[-_]+/)
-      .filter(Boolean)
-      .map(normalizeTriggerShortToken)
-      .join(" ");
+  if (
+    /^[a-z0-9.]+(?:[-_][a-z0-9.]+)+$/i.test(separated) &&
+    !/^GPT-\d/i.test(separated) &&
+    !/^GPT-OSS/i.test(separated)
+  ) {
+    return separated.split(/[-_]+/).filter(Boolean).map(normalizeTriggerShortToken).join(" ");
   }
 
-  return separated
-    .split(/\s+/)
-    .filter(Boolean)
-    .map(normalizeTriggerShortToken)
-    .join(" ");
+  return separated.split(/\s+/).filter(Boolean).map(normalizeTriggerShortToken).join(" ");
 }
 
 export function getDisplayModelName(

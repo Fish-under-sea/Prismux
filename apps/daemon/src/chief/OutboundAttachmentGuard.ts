@@ -26,11 +26,7 @@ export class OutboundAttachmentSecurityError extends Error {
     | "ATTACHMENT_CHANNEL_FORBIDDEN";
   readonly statusCode: number;
 
-  constructor(
-    code: OutboundAttachmentSecurityError["code"],
-    message: string,
-    statusCode = 400,
-  ) {
+  constructor(code: OutboundAttachmentSecurityError["code"], message: string, statusCode = 400) {
     super(message);
     this.name = "OutboundAttachmentSecurityError";
     this.code = code;
@@ -112,7 +108,11 @@ export function isSensitiveAttachmentPath(rawPath: string): {
 
   for (let i = 0; i < segments.length - 1; i += 1) {
     const seg = segments[i]!;
-    if (SENSITIVE_DIR_SEGMENTS.has(seg) || seg.startsWith("vault-") || seg.startsWith("prismux-secrets")) {
+    if (
+      SENSITIVE_DIR_SEGMENTS.has(seg) ||
+      seg.startsWith("vault-") ||
+      seg.startsWith("prismux-secrets")
+    ) {
       return {
         blocked: true,
         reason: `路径命中敏感目录保护规则（${seg}），已物理拦截外发。`,
@@ -291,12 +291,14 @@ export function parseRawOutboundAttachments(raw: unknown): OutboundFileAttachmen
     const rec = item as Record<string, unknown>;
     const filePath = typeof rec["path"] === "string" ? rec["path"].trim() : "";
     if (!filePath) continue;
-    const name = typeof rec["name"] === "string" && rec["name"].trim().length > 0
-      ? rec["name"].trim()
-      : undefined;
-    const mimeType = typeof rec["mimeType"] === "string" && rec["mimeType"].trim().length > 0
-      ? rec["mimeType"].trim()
-      : undefined;
+    const name =
+      typeof rec["name"] === "string" && rec["name"].trim().length > 0
+        ? rec["name"].trim()
+        : undefined;
+    const mimeType =
+      typeof rec["mimeType"] === "string" && rec["mimeType"].trim().length > 0
+        ? rec["mimeType"].trim()
+        : undefined;
     const rawKind = rec["kind"];
     const kind: OutboundFileAttachmentKind | undefined =
       rawKind === "auto" ||

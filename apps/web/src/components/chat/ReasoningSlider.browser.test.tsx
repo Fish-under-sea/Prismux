@@ -159,9 +159,7 @@ describe("PrismuxReasoningEffortSlider & ReasoningSliderCard (upstream v1.0.0 br
     expect(previewSlider?.getAttribute("data-pmx-re-runner-id")).toBe("deepseek");
     expect(previewSlider?.querySelector('[data-pmx-re-speed="1"]')).not.toBeNull();
     expect(previewSlider?.querySelector('[data-pmx-re-snow="1"]')).toBeNull();
-    expect(
-      document.querySelector('[data-pmx-deepseek-default-badge="deepseek"]'),
-    ).not.toBeNull();
+    expect(document.querySelector('[data-pmx-deepseek-default-badge="deepseek"]')).not.toBeNull();
 
     const deepseekWinterDefaultRadio = document.querySelector<HTMLInputElement>(
       '[data-pmx-deepseek-default="deepseek-winter"]',

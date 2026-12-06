@@ -12,13 +12,9 @@ import {
   renameSync,
   rmSync,
   statSync,
-  writeFileSync
+  writeFileSync,
 } from "node:fs";
-import {
-  lstat as lstatAsync,
-  readdir as readdirAsync,
-  rm as rmAsync
-} from "node:fs/promises";
+import { lstat as lstatAsync, readdir as readdirAsync, rm as rmAsync } from "node:fs/promises";
 import * as http from "node:http";
 import * as https from "node:https";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -48,15 +44,14 @@ import {
   type UpdaterSseEventType,
   type UpdaterStatusSnapshot,
   type UpdateSourceId,
-  type UpdateSplitArchivePart
+  type UpdateSplitArchivePart,
 } from "@prismux/protocol";
 
 const execFileAsync = promisify(execFile);
 
 const POLICY_FILENAME = "updater-policy.json";
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
-const SOFTWARE_SHA256SUMS_RE =
-  /^prismux-(?!plugins?-)(?:.+?-)?sha256sums(?:\.txt)?$/i;
+const SOFTWARE_SHA256SUMS_RE = /^prismux-(?!plugins?-)(?:.+?-)?sha256sums(?:\.txt)?$/i;
 const GITEE_SUBDOMAIN_RE = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.gitee\.com$/i;
 const WINDOWS_RESERVED_FILENAME_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
 const FORBIDDEN_FILENAME_CHARS_RE = /[:*?"<>|]/;
@@ -64,7 +59,7 @@ const TRAILING_DOT_OR_SPACE_RE = /[. ]$/;
 const SENSITIVE_REDIRECT_HEADERS = new Set<string>([
   "authorization",
   "cookie",
-  "proxy-authorization"
+  "proxy-authorization",
 ]);
 
 export const UPDATER_ALLOWED_EXACT_HOSTS: ReadonlySet<string> = new Set([
@@ -73,7 +68,7 @@ export const UPDATER_ALLOWED_EXACT_HOSTS: ReadonlySet<string> = new Set([
   "objects.githubusercontent.com",
   "release-assets.githubusercontent.com",
   "github-releases.githubusercontent.com",
-  "gitee.com"
+  "gitee.com",
 ]);
 
 function isLoopbackHostname(hostname: string): boolean {
@@ -81,9 +76,7 @@ function isLoopbackHostname(hostname: string): boolean {
   return lower === "127.0.0.1" || lower === "localhost" || lower === "[::1]" || lower === "::1";
 }
 
-function stripSensitiveRedirectHeaders(
-  headers: Record<string, string>
-): Record<string, string> {
+function stripSensitiveRedirectHeaders(headers: Record<string, string>): Record<string, string> {
   const sanitized: Record<string, string> = {};
   for (const [key, value] of Object.entries(headers)) {
     if (!SENSITIVE_REDIRECT_HEADERS.has(key.toLowerCase())) {
@@ -100,7 +93,7 @@ export interface UpdaterHttpSecurityOptions {
 
 export function isAllowedUpdaterHost(
   hostname: string,
-  security: UpdaterHttpSecurityOptions = {}
+  security: UpdaterHttpSecurityOptions = {},
 ): boolean {
   const host = hostname.trim().toLowerCase();
   if (
@@ -116,7 +109,7 @@ export function isAllowedUpdaterHost(
 export function validateUpdaterHttpUrl(
   rawUrl: string,
   security: UpdaterHttpSecurityOptions = {},
-  previousProtocol?: string
+  previousProtocol?: string,
 ): URL {
   let parsedUrl: URL;
   try {
@@ -126,9 +119,7 @@ export function validateUpdaterHttpUrl(
   }
 
   if (previousProtocol === "https:" && parsedUrl.protocol !== "https:") {
-    throw new Error(
-      `HTTPS-to-${parsedUrl.protocol} redirect downgrade is forbidden (${rawUrl}).`
-    );
+    throw new Error(`HTTPS-to-${parsedUrl.protocol} redirect downgrade is forbidden (${rawUrl}).`);
   }
 
   const allowLoopback = security.allowInsecureLoopbackForTesting === true;
@@ -138,15 +129,13 @@ export function validateUpdaterHttpUrl(
   if (parsedUrl.protocol !== "https:") {
     if (!(parsedUrl.protocol === "http:" && allowLoopback && isLoopback)) {
       throw new Error(
-        `Insecure or unsupported updater URL protocol "${parsedUrl.protocol}" (HTTPS required): "${rawUrl}".`
+        `Insecure or unsupported updater URL protocol "${parsedUrl.protocol}" (HTTPS required): "${rawUrl}".`,
       );
     }
   }
 
   if (!isAllowedUpdaterHost(host, security)) {
-    throw new Error(
-      `Blocked disallowed updater host "${host}" for URL "${rawUrl}".`
-    );
+    throw new Error(`Blocked disallowed updater host "${host}" for URL "${rawUrl}".`);
   }
 
   return parsedUrl;
@@ -160,21 +149,17 @@ export function validateUpdaterHttpUrl(
  */
 export function selectSoftwareChecksumAsset<T extends { name: string }>(
   rawAssets: readonly T[],
-  version?: string
+  version?: string,
 ): T | undefined {
   if (version && version.trim().length > 0) {
     const exactVersioned = `prismux-${version.trim().toLowerCase()}-sha256sums.txt`;
-    const exactMatch = rawAssets.find(
-      (item) => item.name.toLowerCase() === exactVersioned
-    );
+    const exactMatch = rawAssets.find((item) => item.name.toLowerCase() === exactVersioned);
     if (exactMatch !== undefined) {
       return exactMatch;
     }
   }
 
-  const dedicatedMatch = rawAssets.find((item) =>
-    SOFTWARE_SHA256SUMS_RE.test(item.name.trim())
-  );
+  const dedicatedMatch = rawAssets.find((item) => SOFTWARE_SHA256SUMS_RE.test(item.name.trim()));
   if (dedicatedMatch !== undefined) {
     return dedicatedMatch;
   }
@@ -207,7 +192,7 @@ const DEFAULT_EXTRACT_TIMEOUT_MS = 180_000;
  */
 export function computeWeightedSourceScore(
   latencyMs: number | null | undefined,
-  throughputBps: number | null | undefined
+  throughputBps: number | null | undefined,
 ): number | null {
   const validLatency =
     typeof latencyMs === "number" && Number.isFinite(latencyMs) && latencyMs >= 0
@@ -276,7 +261,7 @@ const PROCESS_CONTROL_CHAR_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/
  * 3. 清洗 ANSI 转义序列与不可见控制字符，保留换行与制表符，彻底杜绝中文路径/状态乱码。
  */
 export function decodeProcessOutputSafely(
-  raw: Buffer | Uint8Array | string | null | undefined
+  raw: Buffer | Uint8Array | string | null | undefined,
 ): string {
   if (raw === null || raw === undefined) {
     return "";
@@ -339,8 +324,7 @@ export interface UpdateCacheCleanupResult {
   errors: string[];
 }
 
-const INSTALLER_ARTIFACT_EXT_RE =
-  /\.(?:exe|zip|msi|dmg|appimage|deb|rpm|7z|7z\.\d{3}|sha256)$/i;
+const INSTALLER_ARTIFACT_EXT_RE = /\.(?:exe|zip|msi|dmg|appimage|deb|rpm|7z|7z\.\d{3}|sha256)$/i;
 
 export function extractInstallerVersionFromFilename(fileName: string): string | null {
   const trimmed = fileName.trim();
@@ -353,7 +337,7 @@ export function extractInstallerVersionFromFilename(fileName: string): string | 
     .replace(/\.(?:exe|zip|msi|dmg|appimage|deb|rpm|7z)$/i, "");
   stem = stem.replace(
     /-(?:win|windows|linux|mac|macos|darwin)(?:-(?:x64|arm64|ia32|universal))?$/i,
-    ""
+    "",
   );
   stem = stem.replace(/-(?:x64|arm64|ia32|universal)$/i, "");
   const match = /(?:^|[-_])v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/i.exec(stem);
@@ -453,9 +437,7 @@ export class UpdateHttpError extends Error {
   readonly url: string;
 
   constructor(statusCode: number, url: string, message?: string) {
-    super(
-      `Updater HTTP ${statusCode} for ${url}${message ? `: ${message}` : ""}`
-    );
+    super(`Updater HTTP ${statusCode} for ${url}${message ? `: ${message}` : ""}`);
     this.name = "UpdateHttpError";
     this.statusCode = statusCode;
     this.url = url;
@@ -469,7 +451,7 @@ export class UpdateIntegrityError extends Error {
 
   constructor(assetName: string, expectedSha256: string, actualSha256: string) {
     super(
-      `SHA-256 checksum mismatch for "${assetName}": expected ${expectedSha256}, got ${actualSha256}.`
+      `SHA-256 checksum mismatch for "${assetName}": expected ${expectedSha256}, got ${actualSha256}.`,
     );
     this.name = "UpdateIntegrityError";
     this.assetName = assetName;
@@ -565,7 +547,7 @@ function roundPercent1(value: number, min = 0, max = 100): number {
 function computeWeightedDownloadPercent(
   bytesDownloaded: number,
   totalBytes: number | null,
-  maxWeight = DOWNLOAD_PROGRESS_MAX_PERCENT
+  maxWeight = DOWNLOAD_PROGRESS_MAX_PERCENT,
 ): number | null {
   if (totalBytes === null || totalBytes <= 0) {
     return null;
@@ -578,7 +560,7 @@ function computeSplitPartWeightedPercent(
   partIndex: number,
   totalParts: number,
   partBytes: number,
-  partTotal: number | null
+  partTotal: number | null,
 ): number {
   const safeTotalParts = Math.max(1, totalParts);
   const safeIndex = Math.max(0, Math.min(safeTotalParts - 1, partIndex));
@@ -592,9 +574,7 @@ function computeSplitPartWeightedPercent(
   return roundPercent1(raw, 0, DOWNLOAD_PROGRESS_MAX_PERCENT);
 }
 
-function parsePositiveIntegerHeader(
-  rawHeader: string | string[] | undefined
-): number | null {
+function parsePositiveIntegerHeader(rawHeader: string | string[] | undefined): number | null {
   const value = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
   if (typeof value !== "string") {
     return null;
@@ -682,9 +662,7 @@ export function resolve7zaBinary(explicitPath?: string): string | null {
   }
 
   const candidates: string[] = [];
-  const procResourcesPath = (
-    process as NodeJS.Process & { resourcesPath?: string }
-  ).resourcesPath;
+  const procResourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
   const exeName = process.platform === "win32" ? "7za.exe" : "7za";
   if (typeof procResourcesPath === "string" && procResourcesPath.trim().length > 0) {
     candidates.push(join(procResourcesPath, "tools", exeName));
@@ -764,7 +742,7 @@ export function parseAndValidate7zSltListing(stdout: string): { entryPath: strin
   const pathEntries = entries.filter((entry) => entry.has("path"));
   if (pathEntries.length !== 1) {
     throw new Error(
-      `Split 7z archive must contain exactly 1 flat .exe entry, found ${pathEntries.length}.`
+      `Split 7z archive must contain exactly 1 flat .exe entry, found ${pathEntries.length}.`,
     );
   }
 
@@ -786,7 +764,7 @@ export function parseAndValidate7zSltListing(stdout: string): { entryPath: strin
     (entry.get("alternate streams") ?? "").length > 0
   ) {
     throw new Error(
-      `Split 7z archive entry "${entryPath}" contains forbidden symlink, hardlink, or alternate stream.`
+      `Split 7z archive entry "${entryPath}" contains forbidden symlink, hardlink, or alternate stream.`,
     );
   }
 
@@ -794,24 +772,29 @@ export function parseAndValidate7zSltListing(stdout: string): { entryPath: strin
   const mode = entry.get("mode") ?? "";
   const attrTokens = attrs.split(/\s+/).filter(Boolean);
   for (const token of attrTokens) {
-    if (token.startsWith("-") || token.startsWith("d") || token.startsWith("l") || token.startsWith("b") || token.startsWith("c") || token.startsWith("p")) {
+    if (
+      token.startsWith("-") ||
+      token.startsWith("d") ||
+      token.startsWith("l") ||
+      token.startsWith("b") ||
+      token.startsWith("c") ||
+      token.startsWith("p")
+    ) {
       // POSIX mode token (e.g. -rwxr-xr-x, drwxr-xr-x, lrwxrwxrwx)
       if (/^[dlbcp]/i.test(token)) {
         throw new Error(
-          `Split 7z archive entry "${entryPath}" has forbidden POSIX file type attributes "${attrs}".`
+          `Split 7z archive entry "${entryPath}" has forbidden POSIX file type attributes "${attrs}".`,
         );
       }
     } else if (/[DL]/i.test(token)) {
       // Windows attribute flags: D = Directory, L = Reparse Point / Symlink
       throw new Error(
-        `Split 7z archive entry "${entryPath}" has forbidden Windows attributes "${attrs}".`
+        `Split 7z archive entry "${entryPath}" has forbidden Windows attributes "${attrs}".`,
       );
     }
   }
   if (mode.length > 0 && /^[dlbcp]/i.test(mode)) {
-    throw new Error(
-      `Split 7z archive entry "${entryPath}" has forbidden mode "${mode}".`
-    );
+    throw new Error(`Split 7z archive entry "${entryPath}" has forbidden mode "${mode}".`);
   }
 
   if (
@@ -825,14 +808,12 @@ export function parseAndValidate7zSltListing(stdout: string): { entryPath: strin
     WINDOWS_RESERVED_FILENAME_RE.test(entryPath)
   ) {
     throw new Error(
-      `Split 7z archive entry path "${entryPath}" is unsafe (must be a single flat filename).`
+      `Split 7z archive entry path "${entryPath}" is unsafe (must be a single flat filename).`,
     );
   }
 
   if (!entryPath.toLowerCase().endsWith(".exe")) {
-    throw new Error(
-      `Split 7z archive entry "${entryPath}" must be a .exe installer file.`
-    );
+    throw new Error(`Split 7z archive entry "${entryPath}" must be a .exe installer file.`);
   }
 
   return { entryPath };
@@ -856,7 +837,7 @@ function extractAssetName(asset: RawReleaseAsset, downloadUrl: string): string {
 
 function classifyPackageAssetKind(
   assetName: string,
-  version: string
+  version: string,
 ): Exclude<UpdatePackageKind, "split-7z-exe"> | null {
   const lower = assetName.toLowerCase();
   if (
@@ -909,10 +890,7 @@ function parseSha256SumsText(text: string): Map<string, string> {
   return map;
 }
 
-function parseSingleAssetSha256Text(
-  text: string,
-  expectedAssetName: string
-): string | null {
+function parseSingleAssetSha256Text(text: string, expectedAssetName: string): string | null {
   const lines = text
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -941,17 +919,11 @@ function isStrictlyInsideDir(candidatePath: string, rootDir: string): boolean {
   const realCandidate = realpathSync(candidatePath);
   const rel = relative(realRoot, realCandidate);
   return (
-    rel !== "" &&
-    !rel.startsWith("..") &&
-    !isAbsolute(rel) &&
-    !rel.split(/[\\/]/).includes("..")
+    rel !== "" && !rel.startsWith("..") && !isAbsolute(rel) && !rel.split(/[\\/]/).includes("..")
   );
 }
 
-function findExtractedExeFile(
-  extractDir: string,
-  expectedExeName: string
-): string | null {
+function findExtractedExeFile(extractDir: string, expectedExeName: string): string | null {
   const direct = join(extractDir, expectedExeName);
   if (existsSync(direct) && statSync(direct).isFile()) {
     if (!isStrictlyInsideDir(direct, extractDir)) {
@@ -1010,7 +982,7 @@ const NAMED_HTML_ENTITIES: Readonly<Record<string, string>> = {
   gt: ">",
   quot: '"',
   apos: "'",
-  nbsp: " "
+  nbsp: " ",
 };
 
 function decodeHtmlEntities(raw: string): string {
@@ -1038,7 +1010,7 @@ function decodeHtmlEntities(raw: string): string {
         return NAMED_HTML_ENTITIES[named.toLowerCase()] ?? match;
       }
       return match;
-    }
+    },
   );
 }
 
@@ -1072,12 +1044,12 @@ export function normalizeReleaseNotesBody(raw: unknown): string | null {
 export function extractGiteeReleaseBodyFromHtml(blockHtml: string): string | null {
   const richRendererMatch =
     /<rich-markdown-renderer\b[^>]*>[\s\S]*?<textarea\b[^>]*>([\s\S]*?)<\/textarea>/i.exec(
-      blockHtml
+      blockHtml,
     );
   const textareaMatch =
     richRendererMatch ??
     /<textarea\b[^>]*class=["'][^"']*\bcontent\b[^"']*["'][^>]*>([\s\S]*?)<\/textarea>/i.exec(
-      blockHtml
+      blockHtml,
     );
   if (textareaMatch === null) {
     return null;
@@ -1094,10 +1066,9 @@ function parseGiteeReleaseTimestamp(raw: string | null | undefined): string | nu
     return null;
   }
   // Example: "2026-11-24 18:05:24 +0800"
-  const withOffset =
-    /^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}(?::\d{2})?)\s*([+-]\d{2}):?(\d{2})$/.exec(
-      trimmed
-    );
+  const withOffset = /^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}(?::\d{2})?)\s*([+-]\d{2}):?(\d{2})$/.exec(
+    trimmed,
+  );
   if (withOffset !== null) {
     const timePart = withOffset[2]!.length === 5 ? `${withOffset[2]!}:00` : withOffset[2]!;
     const isoCandidate = `${withOffset[1]!}T${timePart}${withOffset[3]!}:${withOffset[4]!}`;
@@ -1109,8 +1080,7 @@ function parseGiteeReleaseTimestamp(raw: string | null | undefined): string | nu
   // Example: "2026-11-24 18:11" (Gitee CN web UI local display time)
   const dateTimeLocal = /^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}(?::\d{2})?)$/.exec(trimmed);
   if (dateTimeLocal !== null) {
-    const timePart =
-      dateTimeLocal[2]!.length === 5 ? `${dateTimeLocal[2]!}:00` : dateTimeLocal[2]!;
+    const timePart = dateTimeLocal[2]!.length === 5 ? `${dateTimeLocal[2]!}:00` : dateTimeLocal[2]!;
     const parsed = new Date(`${dateTimeLocal[1]!}T${timePart}+08:00`);
     if (!Number.isNaN(parsed.getTime())) {
       return parsed.toISOString();
@@ -1140,18 +1110,18 @@ export function parseGiteeWebReleasesHtml(
   html: string,
   webBase: string,
   owner: string,
-  repo: string
+  repo: string,
 ): GiteeWebParsedRelease[] {
   const normalizedBase = normalizeBaseUrl(webBase);
   const ownerEsc = escapeRegExp(owner);
   const repoEsc = escapeRegExp(repo);
   const downloadRe = new RegExp(
     `href=["'](?:https?:\\/\\/[^"']+)?\\/${ownerEsc}\\/${repoEsc}\\/releases\\/download\\/([^"'/?#]+)\\/([^"'?#]+)["']`,
-    "gi"
+    "gi",
   );
   const tagRe = new RegExp(
     `href=["'](?:https?:\\/\\/[^"']+)?\\/${ownerEsc}\\/${repoEsc}\\/releases\\/tag\\/([^"'/?#]+)["']`,
-    "gi"
+    "gi",
   );
 
   const tags = new Map<string, string>();
@@ -1187,17 +1157,13 @@ export function parseGiteeWebReleasesHtml(
   // Extract structured release cards (`<div class='release-tag-item' data-tag='...'>`)
   // including full Markdown release body, title, and commit/release timestamp.
   const cardStarts = [
-    ...html.matchAll(
-      /<div\b[^>]*class=["'][^"']*\brelease-tag-item\b[^"']*["'][^>]*>/gi
-    )
+    ...html.matchAll(/<div\b[^>]*class=["'][^"']*\brelease-tag-item\b[^"']*["'][^>]*>/gi),
   ];
   for (let i = 0; i < cardStarts.length; i += 1) {
     const startMatch = cardStarts[i]!;
     const startIdx = startMatch.index ?? 0;
     const endIdx =
-      i + 1 < cardStarts.length
-        ? (cardStarts[i + 1]!.index ?? html.length)
-        : html.length;
+      i + 1 < cardStarts.length ? (cardStarts[i + 1]!.index ?? html.length) : html.length;
     const cardHtml = html.slice(startIdx, endIdx);
     const openingTag = startMatch[0];
 
@@ -1206,7 +1172,7 @@ export function parseGiteeWebReleasesHtml(
       /\bdata-tag-name=["']([^"']+)["']/i.exec(cardHtml)?.[1] ??
       new RegExp(
         `href=["'](?:https?:\\/\\/[^"']+)?\\/${ownerEsc}\\/${repoEsc}\\/releases\\/tag\\/([^"'/?#]+)["']`,
-        "i"
+        "i",
       ).exec(cardHtml)?.[1];
     if (!rawCardTag) {
       continue;
@@ -1217,10 +1183,9 @@ export function parseGiteeWebReleasesHtml(
     }
     const tagKey = canonicalTag.toLowerCase();
 
-    const titleMatch =
-      /<a\b[^>]*class=["'][^"']*\btitle\b[^"']*["'][^>]*>([\s\S]*?)<\/a>/i.exec(
-        cardHtml
-      );
+    const titleMatch = /<a\b[^>]*class=["'][^"']*\btitle\b[^"']*["'][^>]*>([\s\S]*?)<\/a>/i.exec(
+      cardHtml,
+    );
     const cleanedTitle = titleMatch
       ? decodeHtmlEntities(titleMatch[1]!.replace(/<[^>]+>/g, "")).trim()
       : "";
@@ -1230,19 +1195,19 @@ export function parseGiteeWebReleasesHtml(
     const commitDateAttr = /\bdata-commit-date=["']([^"']+)["']/i.exec(cardHtml)?.[1];
     const releaseTimeText =
       /<span\b[^>]*class=["'][^"']*\brelease-time\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i.exec(
-        cardHtml
+        cardHtml,
       )?.[1];
     const publishedAt =
       parseGiteeReleaseTimestamp(commitDateAttr) ??
       parseGiteeReleaseTimestamp(
-        releaseTimeText ? decodeHtmlEntities(releaseTimeText.replace(/<[^>]+>/g, "")) : null
+        releaseTimeText ? decodeHtmlEntities(releaseTimeText.replace(/<[^>]+>/g, "")) : null,
       );
 
     const existing = metaByTag.get(tagKey);
     metaByTag.set(tagKey, {
       name: existing?.name ?? (cleanedTitle.length > 0 ? cleanedTitle : null),
       body: existing?.body ?? body,
-      publishedAt: existing?.publishedAt ?? publishedAt
+      publishedAt: existing?.publishedAt ?? publishedAt,
     });
   }
 
@@ -1274,7 +1239,7 @@ export function parseGiteeWebReleasesHtml(
     if (!assetMap.has(fileKey)) {
       assetMap.set(fileKey, {
         name: fileName,
-        browser_download_url: `${normalizedBase}/${owner}/${repo}/releases/download/${encodeURIComponent(canonicalTag)}/${encodeURIComponent(fileName)}`
+        browser_download_url: `${normalizedBase}/${owner}/${repo}/releases/download/${encodeURIComponent(canonicalTag)}/${encodeURIComponent(fileName)}`,
       });
     }
   }
@@ -1295,7 +1260,7 @@ export function parseGiteeWebReleasesHtml(
       prerelease: parsed.prerelease.length > 0,
       draft: false,
       html_url: `${normalizedBase}/${owner}/${repo}/releases/tag/${encodeURIComponent(tagName)}`,
-      assets: assetMap ? [...assetMap.values()] : []
+      assets: assetMap ? [...assetMap.values()] : [],
     });
   }
 
@@ -1374,7 +1339,7 @@ function htmlFragmentToPlainReleaseNotes(rawHtml: string): string | null {
 function extractBalancedDivInnerHtmlByClass(html: string, classToken: string): string | null {
   const openRe = new RegExp(
     `<div\\b[^>]*class=["'][^"']*\\b${escapeRegExp(classToken)}\\b[^"']*["'][^>]*>`,
-    "i"
+    "i",
   );
   const openMatch = openRe.exec(html);
   if (openMatch === null) {
@@ -1407,14 +1372,14 @@ export function parseGitHubExpandedAssetsHtml(
   webBase: string,
   owner: string,
   repo: string,
-  fallbackTag?: string
+  fallbackTag?: string,
 ): GitHubWebParsedAsset[] {
   const normalizedBase = normalizeBaseUrl(webBase);
   const ownerEsc = escapeRegExp(owner);
   const repoEsc = escapeRegExp(repo);
   const downloadRe = new RegExp(
     `href=["'](?:https?:\\/\\/[^"']+)?\\/${ownerEsc}\\/${repoEsc}\\/releases\\/download\\/([^"'/?#]+)\\/([^"'?#]+)["']`,
-    "i"
+    "i",
   );
   const globalDownloadRe = new RegExp(downloadRe.source, "gi");
 
@@ -1443,7 +1408,7 @@ export function parseGitHubExpandedAssetsHtml(
     assetsByKey.set(key, {
       name: fileName,
       browser_download_url: `${normalizedBase}/${owner}/${repo}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(fileName)}`,
-      size: sizeBytes
+      size: sizeBytes,
     });
   };
 
@@ -1475,18 +1440,18 @@ export function parseGitHubWebReleasesHtml(
   html: string,
   webBase: string,
   owner: string,
-  repo: string
+  repo: string,
 ): GitHubWebParsedRelease[] {
   const normalizedBase = normalizeBaseUrl(webBase);
   const ownerEsc = escapeRegExp(owner);
   const repoEsc = escapeRegExp(repo);
   const tagLinkRe = new RegExp(
     `href=["'](?:https?:\\/\\/[^"']+)?\\/${ownerEsc}\\/${repoEsc}\\/releases\\/tag\\/([^"'/?#]+)["']`,
-    "gi"
+    "gi",
   );
   const expandedSrcRe = new RegExp(
     `(?:src|href)=["'](?:https?:\\/\\/[^"']+)?\\/${ownerEsc}\\/${repoEsc}\\/releases\\/expanded_assets\\/([^"'/?#]+)["']`,
-    "gi"
+    "gi",
   );
 
   const tags = new Map<string, string>();
@@ -1521,9 +1486,7 @@ export function parseGitHubWebReleasesHtml(
     sectionBlocks.push(m[0]);
   }
   if (sectionBlocks.length === 0) {
-    const cardStarts = [
-      ...html.matchAll(/<div\b[^>]*data-testid=["']release-card["'][^>]*>/gi)
-    ];
+    const cardStarts = [...html.matchAll(/<div\b[^>]*data-testid=["']release-card["'][^>]*>/gi)];
     for (let i = 0; i < cardStarts.length; i += 1) {
       const startIdx = cardStarts[i]!.index ?? 0;
       const endIdx =
@@ -1536,11 +1499,11 @@ export function parseGitHubWebReleasesHtml(
     const tagMatch =
       new RegExp(
         `href=["'](?:https?:\\/\\/[^"']+)?\\/${ownerEsc}\\/${repoEsc}\\/releases\\/tag\\/([^"'/?#]+)["']`,
-        "i"
+        "i",
       ).exec(block) ??
       new RegExp(
         `(?:src|href)=["'](?:https?:\\/\\/[^"']+)?\\/${ownerEsc}\\/${repoEsc}\\/releases\\/expanded_assets\\/([^"'/?#]+)["']`,
-        "i"
+        "i",
       ).exec(block);
     if (tagMatch === null) {
       continue;
@@ -1554,7 +1517,7 @@ export function parseGitHubWebReleasesHtml(
 
     const titleAnchorRe = new RegExp(
       `<a\\b[^>]*href=["'](?:https?:\\/\\/[^"']+)?\\/${ownerEsc}\\/${repoEsc}\\/releases\\/tag\\/${escapeRegExp(tagMatch[1]!)}["'][^>]*>([\\s\\S]*?)<\\/a>`,
-      "i"
+      "i",
     );
     const titleAnchorMatch = titleAnchorRe.exec(block);
     const headingMatch = /<h[12]\b[^>]*>([\s\S]*?)<\/h[12]>/i.exec(block);
@@ -1573,8 +1536,7 @@ export function parseGitHubWebReleasesHtml(
       }
     }
 
-    const prereleaseBadge =
-      />\s*Pre-release\s*</i.test(block) || /\bPre-release\b/.test(block);
+    const prereleaseBadge = />\s*Pre-release\s*</i.test(block) || /\bPre-release\b/.test(block);
     const bodyInner = extractBalancedDivInnerHtmlByClass(block, "markdown-body");
     const body = bodyInner !== null ? htmlFragmentToPlainReleaseNotes(bodyInner) : null;
 
@@ -1584,9 +1546,7 @@ export function parseGitHubWebReleasesHtml(
       body: existingMeta?.body ?? body,
       publishedAt: existingMeta?.publishedAt ?? publishedAt,
       prerelease:
-        existingMeta?.prerelease === true ||
-        prereleaseBadge ||
-        parsedSemver.prerelease.length > 0
+        existingMeta?.prerelease === true || prereleaseBadge || parsedSemver.prerelease.length > 0,
     });
 
     const inlineAssets = parseGitHubExpandedAssetsHtml(block, webBase, owner, repo, canonicalTag);
@@ -1614,7 +1574,7 @@ export function parseGitHubWebReleasesHtml(
 
   const allInlineAssets = new RegExp(
     `href=["'](?:https?:\\/\\/[^"']+)?\\/${ownerEsc}\\/${repoEsc}\\/releases\\/download\\/([^"'/?#]+)\\/([^"'?#]+)["']`,
-    "gi"
+    "gi",
   );
   for (const m of html.matchAll(allInlineAssets)) {
     const canonicalTag = registerTag(m[1]!);
@@ -1639,7 +1599,7 @@ export function parseGitHubWebReleasesHtml(
       assetMap.set(fileKey, {
         name: fileName,
         browser_download_url: `${normalizedBase}/${owner}/${repo}/releases/download/${encodeURIComponent(canonicalTag)}/${encodeURIComponent(fileName)}`,
-        size: null
+        size: null,
       });
     }
   }
@@ -1660,7 +1620,7 @@ export function parseGitHubWebReleasesHtml(
       prerelease: meta?.prerelease ?? parsed.prerelease.length > 0,
       draft: false,
       html_url: `${normalizedBase}/${owner}/${repo}/releases/tag/${encodeURIComponent(tagName)}`,
-      assets: assetMap ? [...assetMap.values()] : []
+      assets: assetMap ? [...assetMap.values()] : [],
     });
   }
 
@@ -1680,14 +1640,14 @@ export function parseGitHubReleasesAtomXml(
   xml: string,
   webBase: string,
   owner: string,
-  repo: string
+  repo: string,
 ): GitHubWebParsedRelease[] {
   const normalizedBase = normalizeBaseUrl(webBase);
   const ownerEsc = escapeRegExp(owner);
   const repoEsc = escapeRegExp(repo);
   const linkTagRe = new RegExp(
     `<link\\b[^>]*href=["'](?:https?:\\/\\/[^"']+)?\\/${ownerEsc}\\/${repoEsc}\\/releases\\/tag\\/([^"'/?#]+)["']`,
-    "i"
+    "i",
   );
   const seenTags = new Set<string>();
   const records: GitHubWebParsedRelease[] = [];
@@ -1728,9 +1688,7 @@ export function parseGitHubReleasesAtomXml(
     }
 
     const rawContent = /<content\b[^>]*>([\s\S]*?)<\/content>/i.exec(entryXml)?.[1];
-    const body = rawContent
-      ? htmlFragmentToPlainReleaseNotes(unwrapXmlText(rawContent))
-      : null;
+    const body = rawContent ? htmlFragmentToPlainReleaseNotes(unwrapXmlText(rawContent)) : null;
 
     records.push({
       tag_name: tagName,
@@ -1740,7 +1698,7 @@ export function parseGitHubReleasesAtomXml(
       prerelease: parsedSemver.prerelease.length > 0,
       draft: false,
       html_url: `${normalizedBase}/${owner}/${repo}/releases/tag/${encodeURIComponent(tagName)}`,
-      assets: []
+      assets: [],
     });
   }
 
@@ -1752,7 +1710,7 @@ export function parseGitHubReleasesAtomXml(
  * 用于在 GitHub API 触发 HTTP 403/429 匿名限流时无令牌精准还原 Releases 及资产列表。
  */
 export function parseGitHubWebReleasesFallback(
-  input: GitHubWebReleasesFallbackInput
+  input: GitHubWebReleasesFallbackInput,
 ): GitHubWebParsedRelease[] {
   const fromHtml =
     typeof input.releasesHtml === "string" && input.releasesHtml.trim().length > 0
@@ -1804,7 +1762,7 @@ export function parseGitHubWebReleasesFallback(
       input.webBase,
       input.owner,
       input.repo,
-      release.tag_name
+      release.tag_name,
     );
     if (parsedExpanded.length === 0) {
       return release;
@@ -1822,13 +1780,13 @@ export function parseGitHubWebReleasesFallback(
         merged.set(key, {
           name: asset.name,
           browser_download_url: asset.browser_download_url,
-          size: asset.size ?? existing.size
+          size: asset.size ?? existing.size,
         });
       }
     }
     return {
       ...release,
-      assets: [...merged.values()]
+      assets: [...merged.values()],
     };
   });
 }
@@ -1841,13 +1799,13 @@ export function openHttpWithRedirects(
   method: "GET" | "HEAD" = "GET",
   followRedirects = true,
   security: UpdaterHttpSecurityOptions = {},
-  customAgent?: http.Agent | https.Agent | false
+  customAgent?: http.Agent | https.Agent | false,
 ): Promise<HttpOpenedResponse> {
   const attemptOpen = (
     targetUrl: string,
     currentHeaders: Record<string, string>,
     redirectsLeft: number,
-    previousProtocol?: string
+    previousProtocol?: string,
   ): Promise<HttpOpenedResponse> =>
     new Promise((resolvePromise, rejectPromise) => {
       let parsedUrl: URL;
@@ -1878,8 +1836,8 @@ export function openHttpWithRedirects(
             "user-agent": `Mozilla/5.0 (compatible; Prismux-Updater/${DEFAULT_APP_VERSION})`,
             "accept-language": "zh-CN,zh;q=0.9,en;q=0.8",
             ...(effectiveAgent === false ? { connection: "close" } : {}),
-            ...currentHeaders
-          }
+            ...currentHeaders,
+          },
         },
         (res) => {
           const statusCode = res.statusCode ?? 0;
@@ -1898,8 +1856,8 @@ export function openHttpWithRedirects(
                 new UpdateHttpError(
                   statusCode,
                   parsedUrl.toString(),
-                  "Redirect response missing Location header."
-                )
+                  "Redirect response missing Location header.",
+                ),
               );
               return;
             }
@@ -1907,8 +1865,8 @@ export function openHttpWithRedirects(
               res.resume();
               rejectPromise(
                 new Error(
-                  `Too many redirects (exceeded ${maxRedirects} hops) while requesting ${rawUrl}.`
-                )
+                  `Too many redirects (exceeded ${maxRedirects} hops) while requesting ${rawUrl}.`,
+                ),
               );
               return;
             }
@@ -1918,7 +1876,7 @@ export function openHttpWithRedirects(
               nextParsed = new URL(location, parsedUrl);
             } catch {
               rejectPromise(
-                new Error(`Invalid redirect Location "${location}" from ${parsedUrl.toString()}.`)
+                new Error(`Invalid redirect Location "${location}" from ${parsedUrl.toString()}.`),
               );
               return;
             }
@@ -1930,7 +1888,7 @@ export function openHttpWithRedirects(
               nextParsed.toString(),
               nextHeaders,
               redirectsLeft - 1,
-              parsedUrl.protocol
+              parsedUrl.protocol,
             ).then(resolvePromise, rejectPromise);
             return;
           }
@@ -1941,16 +1899,16 @@ export function openHttpWithRedirects(
             statusCode,
             headers: res.headers,
             stream: res,
-            finalUrl: parsedUrl.toString()
+            finalUrl: parsedUrl.toString(),
           });
-        }
+        },
       );
 
       req.setTimeout(timeoutMs, () => {
         req.destroy(
           new RetryableTransferError(
-            `Updater request timed out after ${timeoutMs}ms (${targetUrl}).`
-          )
+            `Updater request timed out after ${timeoutMs}ms (${targetUrl}).`,
+          ),
         );
       });
 
@@ -1970,7 +1928,7 @@ async function fetchText(
   timeoutMs: number,
   maxRedirects: number,
   maxBytes = 8 * 1024 * 1024,
-  security: UpdaterHttpSecurityOptions = {}
+  security: UpdaterHttpSecurityOptions = {},
 ): Promise<string> {
   const response = await openHttpWithRedirects(
     url,
@@ -1979,7 +1937,7 @@ async function fetchText(
     maxRedirects,
     "GET",
     true,
-    security
+    security,
   );
   if (response.statusCode < 200 || response.statusCode >= 300) {
     response.stream.resume();
@@ -2002,7 +1960,7 @@ async function fetchText(
 
 async function computeFileSha256(
   filePath: string,
-  onProgress?: (hashedBytes: number, totalBytes: number) => void
+  onProgress?: (hashedBytes: number, totalBytes: number) => void,
 ): Promise<{ sha256: string; bytes: number }> {
   const totalBytes = existsSync(filePath) ? statSync(filePath).size : 0;
   onProgress?.(0, totalBytes);
@@ -2020,7 +1978,7 @@ async function computeFileSha256(
   }
   return {
     sha256: hash.digest("hex"),
-    bytes
+    bytes,
   };
 }
 
@@ -2031,9 +1989,7 @@ function sleepMs(ms: number): Promise<void> {
   return new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
 }
 
-function closeWriteStream(
-  stream: ReturnType<typeof createWriteStream>
-): Promise<void> {
+function closeWriteStream(stream: ReturnType<typeof createWriteStream>): Promise<void> {
   return new Promise((resolvePromise) => {
     if (stream.closed) {
       resolvePromise();
@@ -2044,9 +2000,7 @@ function closeWriteStream(
   });
 }
 
-function endWriteStream(
-  stream: ReturnType<typeof createWriteStream>
-): Promise<void> {
+function endWriteStream(stream: ReturnType<typeof createWriteStream>): Promise<void> {
   return new Promise((resolvePromise, rejectPromise) => {
     if (stream.closed) {
       resolvePromise();
@@ -2068,7 +2022,7 @@ function endWriteStream(
 
 function writeChunkToStream(
   stream: ReturnType<typeof createWriteStream>,
-  chunk: Buffer
+  chunk: Buffer,
 ): Promise<void> {
   return new Promise((resolvePromise, rejectPromise) => {
     let settled = false;
@@ -2116,11 +2070,7 @@ function isRetryableDownloadError(error: unknown): boolean {
     return true;
   }
   if (error instanceof UpdateHttpError) {
-    return (
-      error.statusCode >= 500 ||
-      error.statusCode === 408 ||
-      error.statusCode === 429
-    );
+    return error.statusCode >= 500 || error.statusCode === 408 || error.statusCode === 429;
   }
   if (error instanceof Error) {
     const code = (error as NodeJS.ErrnoException).code ?? "";
@@ -2136,7 +2086,7 @@ function isRetryableDownloadError(error: unknown): boolean {
       code === "ERR_STREAM_PREMATURE_CLOSE" ||
       code.startsWith("ERR_SSL_") ||
       /aborted|premature|socket hang up|timed out|unexpected eof|socket disconnected|tls/i.test(
-        error.message
+        error.message,
       )
     ) {
       return true;
@@ -2146,7 +2096,7 @@ function isRetryableDownloadError(error: unknown): boolean {
 }
 
 function parseContentRangeHeader(
-  rawHeader: string | string[] | undefined
+  rawHeader: string | string[] | undefined,
 ): { start: number; end: number | null; total: number | null } | null {
   const value = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
   if (typeof value !== "string") {
@@ -2223,62 +2173,51 @@ export class AppUpdater {
     this.currentVersion = currentVersion;
     this.dataDir = resolve(options.dataDir);
     this.portableMode = Boolean(options.portableMode);
-    this.downloadsDir = resolve(
-      options.downloadsDir ?? join(this.dataDir, "updates")
-    );
+    this.downloadsDir = resolve(options.downloadsDir ?? join(this.dataDir, "updates"));
     this.maxRedirects = options.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
     this.maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
     this.retryDelaysMs = options.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
     this.sevenZipPathOverride = options.sevenZipPath;
     this.autoCheckInitialDelayMs = Math.max(
       0,
-      options.autoCheckInitialDelayMs ?? DEFAULT_AUTO_CHECK_INITIAL_DELAY_MS
+      options.autoCheckInitialDelayMs ?? DEFAULT_AUTO_CHECK_INITIAL_DELAY_MS,
     );
     this.autoCheckIntervalMs = Math.max(
       1_000,
-      options.autoCheckIntervalMs ?? DEFAULT_AUTO_CHECK_INTERVAL_MS
+      options.autoCheckIntervalMs ?? DEFAULT_AUTO_CHECK_INTERVAL_MS,
     );
     this.timers = options.timers ?? {
       setTimeout,
       clearTimeout,
       setInterval,
-      clearInterval
+      clearInterval,
     };
-    this.allowInsecureLoopbackForTesting =
-      options.allowInsecureLoopbackForTesting === true;
+    this.allowInsecureLoopbackForTesting = options.allowInsecureLoopbackForTesting === true;
 
     this.endpoints = {
       githubOwner: options.endpoints?.githubOwner ?? UPDATE_ENDPOINTS.githubOwner,
       githubRepo: options.endpoints?.githubRepo ?? UPDATE_ENDPOINTS.githubRepo,
       githubApiBase: normalizeBaseUrl(
-        options.githubApiBase ??
-          options.endpoints?.githubApiBase ??
-          UPDATE_ENDPOINTS.githubApiBase
+        options.githubApiBase ?? options.endpoints?.githubApiBase ?? UPDATE_ENDPOINTS.githubApiBase,
       ),
       githubWebBase: normalizeBaseUrl(
-        options.githubWebBase ??
-          options.endpoints?.githubWebBase ??
-          UPDATE_ENDPOINTS.githubWebBase
+        options.githubWebBase ?? options.endpoints?.githubWebBase ?? UPDATE_ENDPOINTS.githubWebBase,
       ),
       giteeOwner: options.endpoints?.giteeOwner ?? UPDATE_ENDPOINTS.giteeOwner,
       giteeRepo: options.endpoints?.giteeRepo ?? UPDATE_ENDPOINTS.giteeRepo,
       giteeApiBase: normalizeBaseUrl(
-        options.giteeApiBase ??
-          options.endpoints?.giteeApiBase ??
-          UPDATE_ENDPOINTS.giteeApiBase
+        options.giteeApiBase ?? options.endpoints?.giteeApiBase ?? UPDATE_ENDPOINTS.giteeApiBase,
       ),
       giteeWebBase: normalizeBaseUrl(
-        options.giteeWebBase ??
-          options.endpoints?.giteeWebBase ??
-          UPDATE_ENDPOINTS.giteeWebBase
-      )
+        options.giteeWebBase ?? options.endpoints?.giteeWebBase ?? UPDATE_ENDPOINTS.giteeWebBase,
+      ),
     };
 
     const persisted = this.loadPersistedPolicy();
     this.policy = this.validatePolicy({
       ...DEFAULT_UPDATE_POLICY,
       ...(persisted ?? {}),
-      ...(options.initialPolicy ?? {})
+      ...(options.initialPolicy ?? {}),
     });
   }
 
@@ -2293,20 +2232,17 @@ export class AppUpdater {
    * - Keeps at most 1 newer installer (`> currentVersion`) within a 512 MiB cap
    */
   async cleanupUpdateCache(
-    options: UpdateCacheCleanupOptions = {}
+    options: UpdateCacheCleanupOptions = {},
   ): Promise<UpdateCacheCleanupResult> {
     const nowMs = options.nowMs ?? Date.now();
     const maxStaleTempAgeMs = Math.max(
       0,
-      options.maxStaleTempAgeMs ?? DEFAULT_UPDATE_TEMP_MAX_AGE_MS
+      options.maxStaleTempAgeMs ?? DEFAULT_UPDATE_TEMP_MAX_AGE_MS,
     );
-    const maxTotalBytes = Math.max(
-      0,
-      options.maxTotalBytes ?? DEFAULT_UPDATE_CACHE_MAX_BYTES
-    );
+    const maxTotalBytes = Math.max(0, options.maxTotalBytes ?? DEFAULT_UPDATE_CACHE_MAX_BYTES);
     const maxNewerInstallers = Math.max(
       0,
-      Math.floor(options.maxNewerInstallers ?? DEFAULT_MAX_RETAINED_NEWER_INSTALLERS)
+      Math.floor(options.maxNewerInstallers ?? DEFAULT_MAX_RETAINED_NEWER_INSTALLERS),
     );
 
     const removedFiles: string[] = [];
@@ -2320,7 +2256,7 @@ export class AppUpdater {
         removedFiles,
         freedBytes,
         keptFiles,
-        errors
+        errors,
       };
     }
 
@@ -2333,7 +2269,7 @@ export class AppUpdater {
         removedFiles,
         freedBytes,
         keptFiles,
-        errors
+        errors,
       };
     }
 
@@ -2362,17 +2298,13 @@ export class AppUpdater {
         name.startsWith(".split-work-") || name.toLowerCase().endsWith(".part");
       if (isTempArtifact) {
         if (nowMs - st.mtimeMs >= maxStaleTempAgeMs) {
-          const bytes = st.isDirectory()
-            ? await computePathSizeSafe(fullPath)
-            : st.size;
+          const bytes = st.isDirectory() ? await computePathSizeSafe(fullPath) : st.size;
           try {
             await rmAsync(fullPath, { recursive: true, force: true });
             removedFiles.push(name);
             freedBytes += bytes;
           } catch (err) {
-            errors.push(
-              `${name}: ${err instanceof Error ? err.message : String(err)}`
-            );
+            errors.push(`${name}: ${err instanceof Error ? err.message : String(err)}`);
           }
         } else {
           keptFiles.push(name);
@@ -2395,9 +2327,7 @@ export class AppUpdater {
             this.lastDownload = null;
           }
         } catch (err) {
-          errors.push(
-            `${name}: ${err instanceof Error ? err.message : String(err)}`
-          );
+          errors.push(`${name}: ${err instanceof Error ? err.message : String(err)}`);
         }
         continue;
       }
@@ -2407,7 +2337,7 @@ export class AppUpdater {
         fullPath,
         version: parsedVer,
         size: st.size,
-        mtimeMs: st.mtimeMs
+        mtimeMs: st.mtimeMs,
       });
     }
 
@@ -2445,9 +2375,7 @@ export class AppUpdater {
             this.lastDownload = null;
           }
         } catch (err) {
-          errors.push(
-            `${candidate.name}: ${err instanceof Error ? err.message : String(err)}`
-          );
+          errors.push(`${candidate.name}: ${err instanceof Error ? err.message : String(err)}`);
         }
       }
     }
@@ -2457,7 +2385,7 @@ export class AppUpdater {
       removedFiles,
       freedBytes,
       keptFiles,
-      errors
+      errors,
     };
   }
 
@@ -2473,7 +2401,7 @@ export class AppUpdater {
     level: UpdaterProgressLogLevel,
     stage: string,
     rawMessage: string,
-    options: { emit?: boolean } = {}
+    options: { emit?: boolean } = {},
   ): UpdaterProgressLogEntry | null {
     const cleaned = decodeProcessOutputSafely(rawMessage).replace(/\s+/g, " ").trim();
     if (cleaned.length === 0) {
@@ -2494,7 +2422,7 @@ export class AppUpdater {
       ts: now,
       level,
       stage,
-      message: cleaned
+      message: cleaned,
     };
     this.progressLogs.push(entry);
     while (this.progressLogs.length > MAX_UPDATER_PROGRESS_LOGS) {
@@ -2524,13 +2452,11 @@ export class AppUpdater {
       lastError: this.lastError,
       autoCheckEnabled: this.policy.autoCheckEnabled === true,
       nextAutoCheckAt: this.nextAutoCheckAt,
-      logs: this.getProgressLogs()
+      logs: this.getProgressLogs(),
     };
   }
 
-  subscribeEvents(
-    listener: (event: AppUpdaterSseEventPayload) => void
-  ): () => void {
+  subscribeEvents(listener: (event: AppUpdaterSseEventPayload) => void): () => void {
     this.eventListeners.add(listener);
     return () => {
       this.eventListeners.delete(listener);
@@ -2540,7 +2466,7 @@ export class AppUpdater {
   private emitEvent(
     type: UpdaterSseEventType,
     error?: string | null,
-    log?: UpdaterProgressLogEntry
+    log?: UpdaterProgressLogEntry,
   ): void {
     if (this.eventListeners.size === 0) {
       return;
@@ -2556,7 +2482,7 @@ export class AppUpdater {
       portableMode: status.portableMode,
       ...(error !== undefined ? { error } : {}),
       ...(log !== undefined ? { log } : {}),
-      status
+      status,
     };
     for (const listener of Array.from(this.eventListeners)) {
       try {
@@ -2635,9 +2561,7 @@ export class AppUpdater {
   setPolicy(patch: UpdatePolicyPatch): UpdatePolicyConfig {
     const merged: UpdatePolicyConfig = {
       ...this.policy,
-      ...(patch.routePreference !== undefined
-        ? { routePreference: patch.routePreference }
-        : {}),
+      ...(patch.routePreference !== undefined ? { routePreference: patch.routePreference } : {}),
       ...(patch.includePrerelease !== undefined
         ? { includePrerelease: patch.includePrerelease }
         : {}),
@@ -2648,13 +2572,10 @@ export class AppUpdater {
         ? { pluginRegistryOverride: patch.pluginRegistryOverride }
         : {}),
       ...(patch.timeoutMs !== undefined ? { timeoutMs: patch.timeoutMs } : {}),
-      ...(patch.autoCheckEnabled !== undefined
-        ? { autoCheckEnabled: patch.autoCheckEnabled }
-        : {})
+      ...(patch.autoCheckEnabled !== undefined ? { autoCheckEnabled: patch.autoCheckEnabled } : {}),
     };
     const validated = this.validatePolicy(merged);
-    const shouldResumeAutoCheck =
-      this.autoCheckLifecycleEnabled || this.autoCheckStarted;
+    const shouldResumeAutoCheck = this.autoCheckLifecycleEnabled || this.autoCheckStarted;
     this.policy = validated;
     this.savePersistedPolicy(validated);
 
@@ -2673,7 +2594,7 @@ export class AppUpdater {
 
   async probeSources(): Promise<SourceProbeReport> {
     this.appendProgressLog("info", "probe", "开始并发测速 GitHub / Gitee 双源线路…", {
-      emit: true
+      emit: true,
     });
     const timeoutMs = Math.min(this.policy.timeoutMs, 8_000);
     const githubApiUrl = `${this.endpoints.githubApiBase}/repos/${this.endpoints.githubOwner}/${this.endpoints.githubRepo}/releases?per_page=1`;
@@ -2687,19 +2608,16 @@ export class AppUpdater {
         "github",
         githubApiUrl,
         { accept: "application/vnd.github+json" },
-        timeoutMs
+        timeoutMs,
       );
-      if (
-        !apiProbe.reachable &&
-        (apiProbe.statusCode === 403 || apiProbe.statusCode === 429)
-      ) {
+      if (!apiProbe.reachable && (apiProbe.statusCode === 403 || apiProbe.statusCode === 429)) {
         const webProbe = await this.probeSingleSource(
           "github",
           githubWebLatestUrl,
           { accept: "text/html,application/xhtml+xml,*/*;q=0.8" },
           timeoutMs,
           "HEAD",
-          false
+          false,
         );
         if (webProbe.reachable) {
           return webProbe;
@@ -2713,19 +2631,16 @@ export class AppUpdater {
         "gitee",
         giteeApiUrl,
         { accept: "application/json" },
-        timeoutMs
+        timeoutMs,
       );
-      if (
-        !apiProbe.reachable &&
-        (apiProbe.statusCode === 403 || apiProbe.statusCode === 429)
-      ) {
+      if (!apiProbe.reachable && (apiProbe.statusCode === 403 || apiProbe.statusCode === 429)) {
         const latestProbe = await this.probeSingleSource(
           "gitee",
           giteeWebLatestUrl,
           { accept: "text/html,application/xhtml+xml,*/*;q=0.8" },
           timeoutMs,
           "HEAD",
-          false
+          false,
         );
         if (latestProbe.reachable) {
           return latestProbe;
@@ -2736,7 +2651,7 @@ export class AppUpdater {
           { accept: "text/html,application/xhtml+xml,*/*;q=0.8" },
           timeoutMs,
           "HEAD",
-          false
+          false,
         );
         if (webProbe.reachable) {
           return webProbe;
@@ -2745,19 +2660,10 @@ export class AppUpdater {
       return apiProbe;
     };
 
-    const [githubProbe, giteeProbe] = await Promise.all([
-      probeGithub(),
-      probeGitee()
-    ]);
+    const [githubProbe, giteeProbe] = await Promise.all([probeGithub(), probeGitee()]);
 
-    const ghScore = computeWeightedSourceScore(
-      githubProbe.latencyMs,
-      githubProbe.throughputBps
-    );
-    const giteeScore = computeWeightedSourceScore(
-      giteeProbe.latencyMs,
-      giteeProbe.throughputBps
-    );
+    const ghScore = computeWeightedSourceScore(githubProbe.latencyMs, githubProbe.throughputBps);
+    const giteeScore = computeWeightedSourceScore(giteeProbe.latencyMs, giteeProbe.throughputBps);
     githubProbe.weightedScore = ghScore;
     giteeProbe.weightedScore = giteeScore;
 
@@ -2785,7 +2691,7 @@ export class AppUpdater {
       probedAt: Date.now(),
       recommendedSource,
       recommendedRoute: recommendedSource === "gitee" ? "domestic" : "global",
-      sources: [githubProbe, giteeProbe]
+      sources: [githubProbe, giteeProbe],
     };
     this.lastProbe = report;
     const ghDesc = githubProbe.reachable
@@ -2798,14 +2704,12 @@ export class AppUpdater {
       "success",
       "probe",
       `源站测速完成：GitHub [${ghDesc}] | Gitee [${giteeDesc}] -> 优先路线 ${recommendedSource === "gitee" ? "Gitee（国内）" : "GitHub（国际）"}`,
-      { emit: true }
+      { emit: true },
     );
     return report;
   }
 
-  async checkForUpdates(
-    options?: CheckForUpdatesOptions
-  ): Promise<UpdateCheckResult> {
+  async checkForUpdates(options?: CheckForUpdatesOptions): Promise<UpdateCheckResult> {
     this.checking = true;
     const prevInstallState = this.installState;
     if (!this.downloading) {
@@ -2832,9 +2736,7 @@ export class AppUpdater {
       } else {
         probeReport = await this.probeSources();
         candidateOrder =
-          probeReport.recommendedSource === "gitee"
-            ? ["gitee", "github"]
-            : ["github", "gitee"];
+          probeReport.recommendedSource === "gitee" ? ["gitee", "github"] : ["github", "gitee"];
       }
 
       const finalizeCheckResult = (result: UpdateCheckResult): UpdateCheckResult => {
@@ -2869,7 +2771,7 @@ export class AppUpdater {
             includePrerelease,
             i > 0,
             probeReport,
-            errors
+            errors,
           );
           if (
             result.hasUpdate &&
@@ -2879,7 +2781,7 @@ export class AppUpdater {
             fallbackResultWithoutAsset ??= result;
             errors.push({
               source,
-              message: `No matching Windows installer or portable asset available on ${source} for ${result.latestVersion}`
+              message: `No matching Windows installer or portable asset available on ${source} for ${result.latestVersion}`,
             });
             continue;
           }
@@ -2887,7 +2789,7 @@ export class AppUpdater {
         } catch (error) {
           errors.push({
             source,
-            message: error instanceof Error ? error.message : String(error)
+            message: error instanceof Error ? error.message : String(error),
           });
         }
       }
@@ -2896,9 +2798,7 @@ export class AppUpdater {
         return finalizeCheckResult(fallbackResultWithoutAsset);
       }
 
-      const summary = errors
-        .map((item) => `${item.source}: ${item.message}`)
-        .join("; ");
+      const summary = errors.map((item) => `${item.source}: ${item.message}`).join("; ");
       const errMessage = `Failed to check for updates from all sources (${summary}).`;
       this.lastError = errMessage;
       if (!this.downloading) {
@@ -2911,9 +2811,7 @@ export class AppUpdater {
     }
   }
 
-  async downloadUpdate(
-    options?: DownloadUpdateOptions
-  ): Promise<UpdateDownloadResult> {
+  async downloadUpdate(options?: DownloadUpdateOptions): Promise<UpdateDownloadResult> {
     const progressListener = options?.onProgress;
     if (progressListener !== undefined) {
       this.activeDownloadProgressListeners.add(progressListener);
@@ -2956,7 +2854,7 @@ export class AppUpdater {
   }
 
   private async performDownloadUpdate(
-    options?: DownloadUpdateOptions
+    options?: DownloadUpdateOptions,
   ): Promise<UpdateDownloadResult> {
     this.downloading = true;
     this.installState = "downloading";
@@ -2967,20 +2865,19 @@ export class AppUpdater {
         (options?.sourceOverride !== undefined &&
         this.lastCheck?.sourceUsed !== options.sourceOverride
           ? await this.checkForUpdates({ sourceOverride: options.sourceOverride })
-          : this.lastCheck ??
+          : (this.lastCheck ??
             (await this.checkForUpdates(
               options?.sourceOverride !== undefined
                 ? { sourceOverride: options.sourceOverride }
-                : undefined
-            )));
+                : undefined,
+            ))));
       let primaryAsset = this.selectDownloadAsset(checkResult, options);
       let recoveredFromMissingPrimaryAsset = false;
       if (primaryAsset === null && options?.sourceOverride === undefined) {
-        const altSource: UpdateSourceId =
-          checkResult.sourceUsed === "gitee" ? "github" : "gitee";
+        const altSource: UpdateSourceId = checkResult.sourceUsed === "gitee" ? "github" : "gitee";
         try {
           const altCheck = await this.checkForUpdates({
-            sourceOverride: altSource
+            sourceOverride: altSource,
           });
           const altAsset = this.selectDownloadAsset(altCheck, options);
           if (altCheck.hasUpdate && altAsset !== null) {
@@ -2994,17 +2891,17 @@ export class AppUpdater {
       }
       if (primaryAsset === null) {
         throw new Error(
-          `No matching Windows installer or portable asset available for update check (current ${this.currentVersion}).`
+          `No matching Windows installer or portable asset available for update check (current ${this.currentVersion}).`,
         );
       }
 
       const expectedSha = this.requireValidSha256(
         primaryAsset.expectedSha256 ?? primaryAsset.sha256,
-        primaryAsset.expectedExeName ?? primaryAsset.name
+        primaryAsset.expectedExeName ?? primaryAsset.name,
       );
       const targetAssetName =
         primaryAsset.kind === "split-7z-exe"
-          ? primaryAsset.expectedExeName ?? primaryAsset.name
+          ? (primaryAsset.expectedExeName ?? primaryAsset.name)
           : primaryAsset.name;
       const safeName = sanitizeAssetFileName(targetAssetName);
       const destDir = resolve(options?.destDir ?? this.downloadsDir);
@@ -3067,11 +2964,7 @@ export class AppUpdater {
 
         if (stageChanged || partChanged || prog.stage === "error") {
           const level: UpdaterProgressLogLevel =
-            prog.stage === "error"
-              ? "error"
-              : prog.stage === "ready"
-                ? "success"
-                : "info";
+            prog.stage === "error" ? "error" : prog.stage === "ready" ? "success" : "info";
           const detail =
             prog.message ??
             (prog.stage === "downloading"
@@ -3083,18 +2976,16 @@ export class AppUpdater {
           prog.percent !== null &&
           prog.percent !== lastSsePercent &&
           (prog.percent >= 100 ||
-            (prog.stage === "downloading" &&
-              prog.percent >= DOWNLOAD_PROGRESS_MAX_PERCENT) ||
+            (prog.stage === "downloading" && prog.percent >= DOWNLOAD_PROGRESS_MAX_PERCENT) ||
             (prog.stage === "downloading" &&
               typeof prog.currentPart === "number" &&
               typeof prog.totalParts === "number" &&
               prog.totalParts > 1 &&
               prog.percent >=
                 roundPercent1(
-                  (prog.currentPart / prog.totalParts) *
-                    DOWNLOAD_PROGRESS_MAX_PERCENT,
+                  (prog.currentPart / prog.totalParts) * DOWNLOAD_PROGRESS_MAX_PERCENT,
                   0,
-                  DOWNLOAD_PROGRESS_MAX_PERCENT
+                  DOWNLOAD_PROGRESS_MAX_PERCENT,
                 )) ||
             (prog.stage === "verifying" && prog.percent >= VERIFY_MAX_PERCENT));
         const hitEndOfBytes =
@@ -3105,12 +2996,10 @@ export class AppUpdater {
         const hitPercentDelta =
           prog.percent !== null &&
           (lastSsePercent === null ||
-            Math.abs(prog.percent - lastSsePercent) >=
-              PROGRESS_SSE_MIN_PERCENT_DELTA);
+            Math.abs(prog.percent - lastSsePercent) >= PROGRESS_SSE_MIN_PERCENT_DELTA);
         const hitTimeInterval =
           now - lastSseEmitAt >= PROGRESS_SSE_THROTTLE_MS &&
-          (prog.bytesDownloaded !== lastSseBytes ||
-            prog.percent !== lastSsePercent);
+          (prog.bytesDownloaded !== lastSseBytes || prog.percent !== lastSsePercent);
 
         const shouldEmitSse =
           isTerminalOrDiscrete ||
@@ -3134,8 +3023,7 @@ export class AppUpdater {
       };
 
       const emitInitialHandshakeProgress = (asset: UpdateAssetInfo) => {
-        const splitParts =
-          asset.kind === "split-7z-exe" ? (asset.parts ?? []) : [];
+        const splitParts = asset.kind === "split-7z-exe" ? (asset.parts ?? []) : [];
         const initialTotalBytes = asset.totalBytes ?? asset.sizeBytes ?? null;
         emitProgress({
           stage: "downloading",
@@ -3148,11 +3036,11 @@ export class AppUpdater {
             ? {
                 currentPart: 1,
                 totalParts: splitParts.length,
-                partName: splitParts[0]?.name
+                partName: splitParts[0]?.name,
               }
             : { partName: asset.name }),
           message: `正在连接 ${asset.source === "gitee" ? "Gitee" : "GitHub"} 下载源...`,
-          updatedAt: Date.now()
+          updatedAt: Date.now(),
         });
       };
 
@@ -3169,7 +3057,7 @@ export class AppUpdater {
           usedFallbackSource,
           maxRetries,
           retryDelaysMs,
-          onProgress: emitProgress
+          onProgress: emitProgress,
         });
         this.downloading = false;
         this.lastDownload = result;
@@ -3178,7 +3066,7 @@ export class AppUpdater {
         this.appendProgressLog(
           "success",
           "ready",
-          `SHA-256 完整性强校验通过（${result.sha256.slice(0, 16)}…），已就绪：${result.filePath}`
+          `SHA-256 完整性强校验通过（${result.sha256.slice(0, 16)}…），已就绪：${result.filePath}`,
         );
         const readyProgress: UpdateDownloadProgress = {
           stage: "ready",
@@ -3188,7 +3076,7 @@ export class AppUpdater {
           percent: 100,
           source: result.sourceUsed,
           message: `校验完成，已就绪：${result.assetName}`,
-          updatedAt: Date.now()
+          updatedAt: Date.now(),
         };
         this.progress = readyProgress;
         this.emitEvent("ready");
@@ -3204,7 +3092,7 @@ export class AppUpdater {
             percent: this.progress?.percent ?? null,
             source: activeSource,
             message: primaryError.message,
-            updatedAt: Date.now()
+            updatedAt: Date.now(),
           };
           throw primaryError;
         }
@@ -3212,8 +3100,7 @@ export class AppUpdater {
         // Remove potentially partial bytes from primary source before switching mirrors.
         rmSync(partPath, { force: true });
 
-        const fallbackSource: UpdateSourceId =
-          activeSource === "github" ? "gitee" : "github";
+        const fallbackSource: UpdateSourceId = activeSource === "github" ? "gitee" : "github";
         const fallbackIncludePrerelease =
           checkResult.channel === "stable"
             ? false
@@ -3231,11 +3118,9 @@ export class AppUpdater {
               {
                 source: activeSource,
                 message:
-                  primaryError instanceof Error
-                    ? primaryError.message
-                    : String(primaryError)
-              }
-            ]
+                  primaryError instanceof Error ? primaryError.message : String(primaryError),
+              },
+            ],
           );
         } catch (fallbackCheckError) {
           const combined = `Primary source ${activeSource} failed (${primaryError instanceof Error ? primaryError.message : String(primaryError)}); fallback source ${fallbackSource} check failed (${fallbackCheckError instanceof Error ? fallbackCheckError.message : String(fallbackCheckError)}).`;
@@ -3244,14 +3129,12 @@ export class AppUpdater {
 
         const fallbackAsset =
           fallbackCheck.assets.find((item) => item.name === targetAssetName) ??
-          fallbackCheck.assets.find(
-            (item) => item.expectedExeName === targetAssetName
-          ) ??
+          fallbackCheck.assets.find((item) => item.expectedExeName === targetAssetName) ??
           fallbackCheck.assets.find((item) => item.kind === primaryAsset.kind) ??
           fallbackCheck.assets.find(
             (item) =>
               (primaryAsset.kind === "setup-exe" && item.kind === "split-7z-exe") ||
-              (primaryAsset.kind === "split-7z-exe" && item.kind === "setup-exe")
+              (primaryAsset.kind === "split-7z-exe" && item.kind === "setup-exe"),
           ) ??
           fallbackCheck.recommendedAsset;
 
@@ -3262,11 +3145,11 @@ export class AppUpdater {
 
         const fallbackSha = this.requireValidSha256(
           fallbackAsset.expectedSha256 ?? fallbackAsset.sha256,
-          fallbackAsset.expectedExeName ?? fallbackAsset.name
+          fallbackAsset.expectedExeName ?? fallbackAsset.name,
         );
         const fallbackTargetName =
           fallbackAsset.kind === "split-7z-exe"
-            ? fallbackAsset.expectedExeName ?? fallbackAsset.name
+            ? (fallbackAsset.expectedExeName ?? fallbackAsset.name)
             : fallbackAsset.name;
         if (
           fallbackCheck.latestVersion === checkResult.latestVersion &&
@@ -3296,23 +3179,20 @@ export class AppUpdater {
           source: activeAsset.source,
           partName: activeAsset.name,
           message: `主源 ${fallbackSource === "gitee" ? "GitHub" : "Gitee"} 连接多次中断，正在切换至备用源 ${fallbackSource === "gitee" ? "Gitee" : "GitHub"}...`,
-          updatedAt: Date.now()
+          updatedAt: Date.now(),
         });
 
         const fallbackResult = await this.executeAssetDownload({
           asset: activeAsset,
           expectedSha256: activeSha,
-          version:
-            fallbackCheck.latestVersion ??
-            checkResult.latestVersion ??
-            this.currentVersion,
+          version: fallbackCheck.latestVersion ?? checkResult.latestVersion ?? this.currentVersion,
           destDir,
           targetPath: fallbackTargetPath,
           partPath: fallbackPartPath,
           usedFallbackSource,
           maxRetries,
           retryDelaysMs,
-          onProgress: emitProgress
+          onProgress: emitProgress,
         });
         this.downloading = false;
         this.lastDownload = fallbackResult;
@@ -3321,7 +3201,7 @@ export class AppUpdater {
         this.appendProgressLog(
           "success",
           "ready",
-          `备用源下载与 SHA-256 校验通过（${fallbackResult.sha256.slice(0, 16)}…），已就绪：${fallbackResult.filePath}`
+          `备用源下载与 SHA-256 校验通过（${fallbackResult.sha256.slice(0, 16)}…），已就绪：${fallbackResult.filePath}`,
         );
         const readyProgress: UpdateDownloadProgress = {
           stage: "ready",
@@ -3331,7 +3211,7 @@ export class AppUpdater {
           percent: 100,
           source: fallbackResult.sourceUsed,
           message: `校验完成，已就绪：${fallbackResult.assetName}`,
-          updatedAt: Date.now()
+          updatedAt: Date.now(),
         };
         this.progress = readyProgress;
         this.emitEvent("ready");
@@ -3369,13 +3249,9 @@ export class AppUpdater {
   }
 
   private validatePolicy(raw: UpdatePolicyConfig): UpdatePolicyConfig {
-    if (
-      !(NETWORK_ROUTE_PREFERENCES as readonly string[]).includes(
-        raw.routePreference
-      )
-    ) {
+    if (!(NETWORK_ROUTE_PREFERENCES as readonly string[]).includes(raw.routePreference)) {
       throw new Error(
-        `Invalid routePreference "${String(raw.routePreference)}": expected one of ${NETWORK_ROUTE_PREFERENCES.join(", ")}.`
+        `Invalid routePreference "${String(raw.routePreference)}": expected one of ${NETWORK_ROUTE_PREFERENCES.join(", ")}.`,
       );
     }
     if (typeof raw.includePrerelease !== "boolean") {
@@ -3390,33 +3266,21 @@ export class AppUpdater {
       try {
         parsedProxy = new URL(cleanPrefix);
       } catch {
-        throw new Error(
-          `customGhProxyPrefix must be a valid https:// URL, got "${cleanPrefix}".`
-        );
+        throw new Error(`customGhProxyPrefix must be a valid https:// URL, got "${cleanPrefix}".`);
       }
       const isLoopback = isLoopbackHostname(parsedProxy.hostname);
       if (
         parsedProxy.protocol !== "https:" &&
-        !(
-          this.allowInsecureLoopbackForTesting &&
-          parsedProxy.protocol === "http:" &&
-          isLoopback
-        )
+        !(this.allowInsecureLoopbackForTesting && parsedProxy.protocol === "http:" && isLoopback)
       ) {
-        throw new Error(
-          `customGhProxyPrefix must start with https://, got "${cleanPrefix}".`
-        );
+        throw new Error(`customGhProxyPrefix must start with https://, got "${cleanPrefix}".`);
       }
     }
     if (
       raw.pluginRegistryOverride !== "auto" &&
-      !(PLUGIN_REGISTRY_IDS as readonly string[]).includes(
-        raw.pluginRegistryOverride
-      )
+      !(PLUGIN_REGISTRY_IDS as readonly string[]).includes(raw.pluginRegistryOverride)
     ) {
-      throw new Error(
-        `Invalid pluginRegistryOverride "${String(raw.pluginRegistryOverride)}".`
-      );
+      throw new Error(`Invalid pluginRegistryOverride "${String(raw.pluginRegistryOverride)}".`);
     }
     if (
       typeof raw.timeoutMs !== "number" ||
@@ -3437,7 +3301,7 @@ export class AppUpdater {
       customGhProxyPrefix: cleanPrefix,
       pluginRegistryOverride: raw.pluginRegistryOverride,
       timeoutMs: Math.round(raw.timeoutMs),
-      autoCheckEnabled
+      autoCheckEnabled,
     };
   }
 
@@ -3471,7 +3335,7 @@ export class AppUpdater {
 
     return {
       extraAllowedHosts,
-      allowInsecureLoopbackForTesting: this.allowInsecureLoopbackForTesting
+      allowInsecureLoopbackForTesting: this.allowInsecureLoopbackForTesting,
     };
   }
 
@@ -3494,7 +3358,7 @@ export class AppUpdater {
       writeFileSync(
         join(this.dataDir, POLICY_FILENAME),
         `${JSON.stringify(policy, null, 2)}\n`,
-        "utf8"
+        "utf8",
       );
     } catch {
       // Best-effort policy persistence
@@ -3503,7 +3367,7 @@ export class AppUpdater {
 
   private extractSampleAssetUrlFromReleaseBody(
     bodyText: string,
-    source: UpdateSourceId
+    source: UpdateSourceId,
   ): string | null {
     const trimmed = bodyText.trim();
     if (!trimmed.startsWith("[") && !trimmed.startsWith("{")) {
@@ -3541,14 +3405,12 @@ export class AppUpdater {
   private async probeAssetThroughputBps(
     sampleUrl: string,
     source: UpdateSourceId,
-    timeoutMs: number
+    timeoutMs: number,
   ): Promise<number | null> {
     const budgetMs = Math.min(timeoutMs, THROUGHPUT_PROBE_TIMEOUT_MS);
     try {
       const reqHeaders: Record<string, string> =
-        source === "github"
-          ? { range: `bytes=0-${THROUGHPUT_PROBE_MAX_BYTES - 1}` }
-          : {};
+        source === "github" ? { range: `bytes=0-${THROUGHPUT_PROBE_MAX_BYTES - 1}` } : {};
       const response = await openHttpWithRedirects(
         sampleUrl,
         reqHeaders,
@@ -3556,7 +3418,7 @@ export class AppUpdater {
         this.maxRedirects,
         "GET",
         true,
-        this.getHttpSecurityOptions()
+        this.getHttpSecurityOptions(),
       );
       if (response.statusCode !== 200 && response.statusCode !== 206) {
         response.stream.resume();
@@ -3600,7 +3462,7 @@ export class AppUpdater {
     headers: Record<string, string>,
     timeoutMs: number,
     method: "GET" | "HEAD" = "GET",
-    followRedirects = true
+    followRedirects = true,
   ): Promise<SourceEndpointProbe> {
     const startedAt = performance.now();
     try {
@@ -3611,7 +3473,7 @@ export class AppUpdater {
         this.maxRedirects,
         method,
         followRedirects,
-        this.getHttpSecurityOptions()
+        this.getHttpSecurityOptions(),
       );
       const latencyMs = Math.max(0, Math.round(performance.now() - startedAt));
       const reachable = response.statusCode >= 200 && response.statusCode < 400;
@@ -3651,7 +3513,7 @@ export class AppUpdater {
         statusCode: response.statusCode,
         latencyMs,
         throughputBps,
-        ...(reachable ? {} : { error: `HTTP ${response.statusCode}` })
+        ...(reachable ? {} : { error: `HTTP ${response.statusCode}` }),
       };
     } catch (error) {
       return {
@@ -3661,7 +3523,7 @@ export class AppUpdater {
         statusCode: null,
         latencyMs: null,
         throughputBps: null,
-        error: error instanceof Error ? error.message : String(error)
+        error: error instanceof Error ? error.message : String(error),
       };
     }
   }
@@ -3671,7 +3533,7 @@ export class AppUpdater {
     includePrerelease: boolean,
     usedFallbackSource: boolean,
     probeReport: SourceProbeReport | undefined,
-    priorErrors: Array<{ source: UpdateSourceId; message: string }>
+    priorErrors: Array<{ source: UpdateSourceId; message: string }>,
   ): Promise<UpdateCheckResult> {
     const releasesUrl =
       source === "github"
@@ -3689,7 +3551,7 @@ export class AppUpdater {
       "info",
       "check",
       `正在从 ${source === "gitee" ? "Gitee" : "GitHub"} 检查新版本（通道：${includePrerelease ? "Preview/RC" : "Stable"}）…`,
-      { emit: true }
+      { emit: true },
     );
     try {
       const rawText = await fetchText(
@@ -3698,7 +3560,7 @@ export class AppUpdater {
         this.policy.timeoutMs,
         this.maxRedirects,
         8 * 1024 * 1024,
-        this.getHttpSecurityOptions()
+        this.getHttpSecurityOptions(),
       );
       parsedJson = JSON.parse(rawText) as unknown;
     } catch (error) {
@@ -3712,7 +3574,7 @@ export class AppUpdater {
           "warn",
           "check",
           `Gitee API 返回 HTTP ${error.statusCode}，切换至无令牌 Web Releases HTML 回退解析…`,
-          { emit: true }
+          { emit: true },
         );
         const giteeWebUrl = `${this.endpoints.giteeWebBase}/${this.endpoints.giteeOwner}/${this.endpoints.giteeRepo}/releases`;
         const html = await fetchText(
@@ -3721,13 +3583,13 @@ export class AppUpdater {
           this.policy.timeoutMs,
           this.maxRedirects,
           8 * 1024 * 1024,
-          this.getHttpSecurityOptions()
+          this.getHttpSecurityOptions(),
         );
         parsedJson = parseGiteeWebReleasesHtml(
           html,
           this.endpoints.giteeWebBase,
           this.endpoints.giteeOwner,
-          this.endpoints.giteeRepo
+          this.endpoints.giteeRepo,
         );
       } else if (
         source === "github" &&
@@ -3738,7 +3600,7 @@ export class AppUpdater {
           "warn",
           "check",
           `GitHub API 触发匿名限流 (HTTP ${error.statusCode})，自动切换至无令牌 Web/Atom 回退通道…`,
-          { emit: true }
+          { emit: true },
         );
         parsedJson = await this.fetchGitHubWebReleasesFallback(includePrerelease);
       } else {
@@ -3767,8 +3629,7 @@ export class AppUpdater {
       if (parsedSemver === null) {
         continue;
       }
-      const prerelease =
-        raw.prerelease === true || parsedSemver.prerelease.length > 0;
+      const prerelease = raw.prerelease === true || parsedSemver.prerelease.length > 0;
       if (!includePrerelease && prerelease) {
         continue;
       }
@@ -3808,9 +3669,7 @@ export class AppUpdater {
         tagName,
         prerelease,
         releaseName:
-          typeof raw.name === "string" && raw.name.trim().length > 0
-            ? raw.name.trim()
-            : tagName,
+          typeof raw.name === "string" && raw.name.trim().length > 0 ? raw.name.trim() : tagName,
         releaseNotes: normalizeReleaseNotesBody(raw.body),
         publishedAt:
           typeof raw.published_at === "string" && raw.published_at.trim().length > 0
@@ -3822,7 +3681,7 @@ export class AppUpdater {
           typeof raw.html_url === "string" && raw.html_url.trim().length > 0
             ? raw.html_url.trim()
             : fallbackHtmlUrl,
-        rawAssets
+        rawAssets,
       });
     }
 
@@ -3846,7 +3705,7 @@ export class AppUpdater {
         recommendedAsset: null,
         assets: [],
         ...(probeReport !== undefined ? { probeReport } : {}),
-        ...(priorErrors.length > 0 ? { errors: [...priorErrors] } : {})
+        ...(priorErrors.length > 0 ? { errors: [...priorErrors] } : {}),
       };
     }
 
@@ -3861,7 +3720,7 @@ export class AppUpdater {
           Math.min(this.policy.timeoutMs, 8_000),
           this.maxRedirects,
           8 * 1024 * 1024,
-          this.getHttpSecurityOptions()
+          this.getHttpSecurityOptions(),
         );
         resolvedReleaseNotes = extractGiteeReleaseBodyFromHtml(tagHtml);
       } catch {
@@ -3870,9 +3729,7 @@ export class AppUpdater {
     }
 
     const hasUpdate = compareSemver(best.version, this.currentVersion) > 0;
-    const assets = hasUpdate
-      ? await this.resolveReleaseAssetsWithSha256(best, source)
-      : [];
+    const assets = hasUpdate ? await this.resolveReleaseAssetsWithSha256(best, source) : [];
     const recommendedAsset = this.pickRecommendedAsset(assets);
 
     return {
@@ -3892,12 +3749,12 @@ export class AppUpdater {
       recommendedAsset,
       assets,
       ...(probeReport !== undefined ? { probeReport } : {}),
-      ...(priorErrors.length > 0 ? { errors: [...priorErrors] } : {})
+      ...(priorErrors.length > 0 ? { errors: [...priorErrors] } : {}),
     };
   }
 
   private async fetchGitHubWebReleasesFallback(
-    includePrerelease: boolean
+    includePrerelease: boolean,
   ): Promise<GitHubWebParsedRelease[]> {
     const webBase = this.endpoints.githubWebBase;
     const owner = this.endpoints.githubOwner;
@@ -3918,7 +3775,7 @@ export class AppUpdater {
         this.policy.timeoutMs,
         this.maxRedirects,
         8 * 1024 * 1024,
-        security
+        security,
       );
       baseParsed = parseGitHubWebReleasesHtml(releasesHtml, webBase, owner, repo);
     } catch (htmlError) {
@@ -3927,7 +3784,7 @@ export class AppUpdater {
         "warn",
         "check",
         `GitHub Web Releases 页面获取受限 (${msg})，尝试 Atom Feed 回退…`,
-        { emit: true }
+        { emit: true },
       );
     }
 
@@ -3939,7 +3796,7 @@ export class AppUpdater {
         this.policy.timeoutMs,
         this.maxRedirects,
         4 * 1024 * 1024,
-        security
+        security,
       );
       baseParsed = parseGitHubReleasesAtomXml(atomXml, webBase, owner, repo);
     }
@@ -3952,7 +3809,7 @@ export class AppUpdater {
     const matchingTags = baseParsed
       .filter((rel) => includePrerelease || !rel.prerelease)
       .sort((a, b) =>
-        compareSemver(normalizeTagToVersion(b.tag_name), normalizeTagToVersion(a.tag_name))
+        compareSemver(normalizeTagToVersion(b.tag_name), normalizeTagToVersion(a.tag_name)),
       )
       .slice(0, 4)
       .map((rel) => rel.tag_name);
@@ -3968,13 +3825,13 @@ export class AppUpdater {
             Math.min(this.policy.timeoutMs, 10_000),
             this.maxRedirects,
             4 * 1024 * 1024,
-            security
+            security,
           );
           expandedAssetsByTag.set(tagName, fragmentHtml);
         } catch {
           // 单个 tag 的 expanded_assets 失败时不阻塞其余候选
         }
-      })
+      }),
     );
 
     const combined = parseGitHubWebReleasesFallback({
@@ -3983,14 +3840,14 @@ export class AppUpdater {
       expandedAssetsByTag,
       webBase,
       owner,
-      repo
+      repo,
     });
     const totalAssets = combined.reduce((sum, rel) => sum + rel.assets.length, 0);
     this.appendProgressLog(
       "success",
       "check",
       `GitHub 无令牌回退解析完成：发现 ${combined.length} 个发行版，提取 ${totalAssets} 个直链资产`,
-      { emit: true }
+      { emit: true },
     );
     return combined;
   }
@@ -4000,12 +3857,10 @@ export class AppUpdater {
     release: ParsedReleaseCandidate,
     source: UpdateSourceId,
     sumsMap: Map<string, string>,
-    sumsSourceUrl: string | undefined
+    sumsSourceUrl: string | undefined,
   ): Promise<{ sha256: string | null; sha256SourceUrl?: string }> {
     const companionName = `${assetName.toLowerCase()}.sha256`;
-    const companion = release.rawAssets.find(
-      (item) => item.name.toLowerCase() === companionName
-    );
+    const companion = release.rawAssets.find((item) => item.name.toLowerCase() === companionName);
     if (companion !== undefined) {
       const companionUrl = this.resolveSourceUrl(companion.downloadUrl, source);
       try {
@@ -4015,7 +3870,7 @@ export class AppUpdater {
           this.policy.timeoutMs,
           this.maxRedirects,
           256 * 1024,
-          this.getHttpSecurityOptions()
+          this.getHttpSecurityOptions(),
         );
         const parsedDigest = parseSingleAssetSha256Text(companionText, assetName);
         if (isValidSha256Hex(parsedDigest)) {
@@ -4030,7 +3885,7 @@ export class AppUpdater {
     if (isValidSha256Hex(fromSums)) {
       return {
         sha256: fromSums,
-        ...(sumsSourceUrl !== undefined ? { sha256SourceUrl: sumsSourceUrl } : {})
+        ...(sumsSourceUrl !== undefined ? { sha256SourceUrl: sumsSourceUrl } : {}),
       };
     }
 
@@ -4039,12 +3894,9 @@ export class AppUpdater {
 
   private async resolveReleaseAssetsWithSha256(
     release: ParsedReleaseCandidate,
-    source: UpdateSourceId
+    source: UpdateSourceId,
   ): Promise<UpdateAssetInfo[]> {
-    const checksumAsset = selectSoftwareChecksumAsset(
-      release.rawAssets,
-      release.version
-    );
+    const checksumAsset = selectSoftwareChecksumAsset(release.rawAssets, release.version);
 
     let sumsMap = new Map<string, string>();
     let sumsSourceUrl: string | undefined;
@@ -4057,7 +3909,7 @@ export class AppUpdater {
           this.policy.timeoutMs,
           this.maxRedirects,
           8 * 1024 * 1024,
-          this.getHttpSecurityOptions()
+          this.getHttpSecurityOptions(),
         );
         sumsMap = parseSha256SumsText(sumsText);
       } catch {
@@ -4079,7 +3931,7 @@ export class AppUpdater {
         release,
         source,
         sumsMap,
-        sumsSourceUrl
+        sumsSourceUrl,
       );
 
       const effectiveUrl = this.resolveSourceUrl(rawAsset.downloadUrl, source);
@@ -4090,10 +3942,8 @@ export class AppUpdater {
         effectiveUrl,
         sizeBytes: rawAsset.sizeBytes,
         sha256,
-        ...(sha256SourceUrl !== undefined
-          ? { sha256SourceUrl, sha256Url: sha256SourceUrl }
-          : {}),
-        source
+        ...(sha256SourceUrl !== undefined ? { sha256SourceUrl, sha256Url: sha256SourceUrl } : {}),
+        source,
       });
     }
 
@@ -4131,7 +3981,7 @@ export class AppUpdater {
         index: partIndex,
         name: rawAsset.name,
         downloadUrl: rawAsset.downloadUrl,
-        sizeBytes: rawAsset.sizeBytes
+        sizeBytes: rawAsset.sizeBytes,
       });
     }
 
@@ -4156,14 +4006,14 @@ export class AppUpdater {
           release,
           source,
           sumsMap,
-          sumsSourceUrl
+          sumsSourceUrl,
         );
         parts.push({
           name: entry.name,
           url: entry.downloadUrl,
           effectiveUrl: this.resolveSourceUrl(entry.downloadUrl, source),
           ...(entry.sizeBytes !== null ? { size: entry.sizeBytes } : {}),
-          sha256: partSha
+          sha256: partSha,
         });
       }
 
@@ -4177,7 +4027,7 @@ export class AppUpdater {
         release,
         source,
         sumsMap,
-        sumsSourceUrl
+        sumsSourceUrl,
       );
 
       const firstPart = parts[0]!;
@@ -4191,11 +4041,9 @@ export class AppUpdater {
         sha256,
         expectedSha256: sha256,
         expectedExeName: group.expectedExeName,
-        ...(sha256SourceUrl !== undefined
-          ? { sha256SourceUrl, sha256Url: sha256SourceUrl }
-          : {}),
+        ...(sha256SourceUrl !== undefined ? { sha256SourceUrl, sha256Url: sha256SourceUrl } : {}),
         parts,
-        source
+        source,
       });
     }
 
@@ -4209,9 +4057,7 @@ export class AppUpdater {
     return rawUrl;
   }
 
-  private pickRecommendedAsset(
-    assets: readonly UpdateAssetInfo[]
-  ): UpdateAssetInfo | null {
+  private pickRecommendedAsset(assets: readonly UpdateAssetInfo[]): UpdateAssetInfo | null {
     if (assets.length === 0) {
       return null;
     }
@@ -4230,7 +4076,7 @@ export class AppUpdater {
 
   private selectDownloadAsset(
     checkResult: UpdateCheckResult,
-    options?: DownloadUpdateOptions
+    options?: DownloadUpdateOptions,
   ): UpdateAssetInfo | null {
     if (options?.asset !== undefined) {
       return options.asset;
@@ -4239,24 +4085,19 @@ export class AppUpdater {
       const wanted = options.assetName.trim().toLowerCase();
       const byName = checkResult.assets.find(
         (item) =>
-          item.name.toLowerCase() === wanted ||
-          item.expectedExeName?.toLowerCase() === wanted
+          item.name.toLowerCase() === wanted || item.expectedExeName?.toLowerCase() === wanted,
       );
       if (byName !== undefined) {
         return byName;
       }
     }
     if (options?.kind !== undefined) {
-      const matched = checkResult.assets.find(
-        (item) => item.kind === options.kind
-      );
+      const matched = checkResult.assets.find((item) => item.kind === options.kind);
       if (matched !== undefined) {
         return matched;
       }
       if (options.kind === "setup-exe") {
-        const splitMatch = checkResult.assets.find(
-          (item) => item.kind === "split-7z-exe"
-        );
+        const splitMatch = checkResult.assets.find((item) => item.kind === "split-7z-exe");
         if (splitMatch !== undefined) {
           return splitMatch;
         }
@@ -4265,21 +4106,14 @@ export class AppUpdater {
     if (!checkResult.hasUpdate) {
       return null;
     }
-    return (
-      checkResult.recommendedAsset ??
-      this.pickRecommendedAsset(checkResult.assets)
-    );
+    return checkResult.recommendedAsset ?? this.pickRecommendedAsset(checkResult.assets);
   }
 
-  private requireValidSha256(
-    sha256: string | null | undefined,
-    assetName: string
-  ): string {
-    const normalized =
-      typeof sha256 === "string" ? sha256.trim().toLowerCase() : "";
+  private requireValidSha256(sha256: string | null | undefined, assetName: string): string {
+    const normalized = typeof sha256 === "string" ? sha256.trim().toLowerCase() : "";
     if (!SHA256_HEX_RE.test(normalized)) {
       throw new Error(
-        `Refusing to download or install update "${assetName}": missing valid 64-char SHA-256 checksum.`
+        `Refusing to download or install update "${assetName}": missing valid 64-char SHA-256 checksum.`,
       );
     }
     return normalized;
@@ -4302,9 +4136,7 @@ export class AppUpdater {
     while (true) {
       let bytesWrittenThisAttempt = 0;
       try {
-        const existingSize = existsSync(params.partPath)
-          ? statSync(params.partPath).size
-          : 0;
+        const existingSize = existsSync(params.partPath) ? statSync(params.partPath).size : 0;
         const headers: Record<string, string> = {};
         if (existingSize > 0) {
           headers["range"] = `bytes=${existingSize}-`;
@@ -4317,7 +4149,7 @@ export class AppUpdater {
           this.maxRedirects,
           "GET",
           true,
-          this.getHttpSecurityOptions()
+          this.getHttpSecurityOptions(),
         );
 
         if (response.statusCode === 416) {
@@ -4329,7 +4161,7 @@ export class AppUpdater {
                 params.onChunkProgress(checkExisting.bytes, checkExisting.bytes);
                 return {
                   bytes: checkExisting.bytes,
-                  resumedFromBytes: checkExisting.bytes
+                  resumedFromBytes: checkExisting.bytes,
                 };
               }
             } else if (
@@ -4339,14 +4171,12 @@ export class AppUpdater {
               params.onChunkProgress(existingSize, existingSize);
               return {
                 bytes: existingSize,
-                resumedFromBytes: existingSize
+                resumedFromBytes: existingSize,
               };
             }
             rmSync(params.partPath, { force: true });
           }
-          throw new RetryableTransferError(
-            "Server returned 416; restarting from byte 0."
-          );
+          throw new RetryableTransferError("Server returned 416; restarting from byte 0.");
         }
 
         if (response.statusCode !== 200 && response.statusCode !== 206) {
@@ -4354,9 +4184,7 @@ export class AppUpdater {
           throw new UpdateHttpError(response.statusCode, params.url);
         }
 
-        const contentRange = parseContentRangeHeader(
-          response.headers["content-range"]
-        );
+        const contentRange = parseContentRangeHeader(response.headers["content-range"]);
         let appendMode = false;
         let currentOffset = 0;
         if (response.statusCode === 206 && existingSize > 0) {
@@ -4364,7 +4192,7 @@ export class AppUpdater {
             response.stream.resume();
             rmSync(params.partPath, { force: true });
             throw new RetryableTransferError(
-              `Content-Range start ${contentRange.start} mismatched offset ${existingSize}.`
+              `Content-Range start ${contentRange.start} mismatched offset ${existingSize}.`,
             );
           }
           appendMode = true;
@@ -4374,9 +4202,7 @@ export class AppUpdater {
           }
         }
 
-        const parsedContentLength = parsePositiveIntegerHeader(
-          response.headers["content-length"]
-        );
+        const parsedContentLength = parsePositiveIntegerHeader(response.headers["content-length"]);
         const parsedContentRangeTotal =
           contentRange !== null &&
           contentRange.total !== null &&
@@ -4396,7 +4222,7 @@ export class AppUpdater {
 
         const writeStream = createWriteStream(params.partPath, {
           flags: appendMode ? "a" : "w",
-          highWaterMark: FILE_WRITE_HIGH_WATER_MARK
+          highWaterMark: FILE_WRITE_HIGH_WATER_MARK,
         });
 
         let streamError: unknown = null;
@@ -4412,8 +4238,8 @@ export class AppUpdater {
           stallTimer = this.timers.setTimeout(() => {
             response.stream.destroy(
               new RetryableTransferError(
-                `Download stream stalled for ${stallTimeoutMs}ms with 0 bytes (${params.url}).`
-              )
+                `Download stream stalled for ${stallTimeoutMs}ms with 0 bytes (${params.url}).`,
+              ),
             );
           }, stallTimeoutMs);
         };
@@ -4422,18 +4248,13 @@ export class AppUpdater {
           armStallWatchdog();
           for await (const chunk of response.stream) {
             armStallWatchdog();
-            const buf = Buffer.isBuffer(chunk)
-              ? chunk
-              : Buffer.from(chunk as Uint8Array);
+            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
             if (buf.length === 0) {
               continue;
             }
             await writeChunkToStream(writeStream, buf);
             bytesWrittenThisAttempt += buf.length;
-            params.onChunkProgress(
-              currentOffset + bytesWrittenThisAttempt,
-              totalBytesForProgress
-            );
+            params.onChunkProgress(currentOffset + bytesWrittenThisAttempt, totalBytesForProgress);
           }
         } catch (err) {
           streamError = err;
@@ -4453,16 +4274,13 @@ export class AppUpdater {
 
         if (!response.stream.complete) {
           throw new RetryableTransferError(
-            `Download stream aborted prematurely (${bytesWrittenThisAttempt} bytes received).`
+            `Download stream aborted prematurely (${bytesWrittenThisAttempt} bytes received).`,
           );
         }
 
-        if (
-          parsedContentLength !== null &&
-          bytesWrittenThisAttempt !== parsedContentLength
-        ) {
+        if (parsedContentLength !== null && bytesWrittenThisAttempt !== parsedContentLength) {
           throw new RetryableTransferError(
-            `Truncated response body: expected ${parsedContentLength} bytes, got ${bytesWrittenThisAttempt}.`
+            `Truncated response body: expected ${parsedContentLength} bytes, got ${bytesWrittenThisAttempt}.`,
           );
         }
 
@@ -4511,7 +4329,7 @@ export class AppUpdater {
         this.maxRedirects,
         "HEAD",
         true,
-        this.getHttpSecurityOptions()
+        this.getHttpSecurityOptions(),
       );
       response.stream.resume();
       if (response.statusCode < 200 || response.statusCode >= 300) {
@@ -4522,15 +4340,11 @@ export class AppUpdater {
         ? acceptRangesHeader.join(",").toLowerCase()
         : String(acceptRangesHeader ?? "").toLowerCase();
       const acceptsRanges = acceptRangesStr.includes("bytes");
-      const fromLength = parsePositiveIntegerHeader(
-        response.headers["content-length"]
-      );
+      const fromLength = parsePositiveIntegerHeader(response.headers["content-length"]);
       if (fromLength !== null) {
         return { sizeBytes: fromLength, acceptsRanges, finalUrl: response.finalUrl };
       }
-      const contentRange = parseContentRangeHeader(
-        response.headers["content-range"]
-      );
+      const contentRange = parseContentRangeHeader(response.headers["content-range"]);
       if (
         contentRange !== null &&
         contentRange.total !== null &&
@@ -4583,7 +4397,7 @@ export class AppUpdater {
           "GET",
           true,
           this.getHttpSecurityOptions(),
-          params.agent
+          params.agent,
         );
         if (
           (response.statusCode === 403 || response.statusCode === 404) &&
@@ -4593,7 +4407,9 @@ export class AppUpdater {
           // Signed direct URL may have expired; fall back to original release URL to refresh signature.
           response.stream.resume();
           activeUrl = params.fallbackUrl;
-          throw new RetryableTransferError(`Signed URL returned ${response.statusCode}; refreshing redirect.`);
+          throw new RetryableTransferError(
+            `Signed URL returned ${response.statusCode}; refreshing redirect.`,
+          );
         }
         if (response.statusCode !== 206) {
           response.stream.resume();
@@ -4603,7 +4419,7 @@ export class AppUpdater {
             response.statusCode >= 500
           ) {
             throw new RetryableTransferError(
-              `Range segment got transient HTTP ${response.statusCode}`
+              `Range segment got transient HTTP ${response.statusCode}`,
             );
           }
           throw new Error(`Range segment expected HTTP 206, got ${response.statusCode}`);
@@ -4612,13 +4428,13 @@ export class AppUpdater {
         if (contentRange !== null && contentRange.start !== reqStart) {
           response.stream.resume();
           throw new RetryableTransferError(
-            `Segment Content-Range start ${contentRange.start} mismatched ${reqStart}.`
+            `Segment Content-Range start ${contentRange.start} mismatched ${reqStart}.`,
           );
         }
 
         const writeStream = createWriteStream(params.segPath, {
           flags: offsetInSeg > 0 ? "a" : "w",
-          highWaterMark: FILE_WRITE_HIGH_WATER_MARK
+          highWaterMark: FILE_WRITE_HIGH_WATER_MARK,
         });
         let bytesWrittenThisAttempt = 0;
         let streamError: unknown = null;
@@ -4634,8 +4450,8 @@ export class AppUpdater {
           stallTimer = this.timers.setTimeout(() => {
             response.stream.destroy(
               new RetryableTransferError(
-                `Range segment stalled for ${stallTimeoutMs}ms (${activeUrl}).`
-              )
+                `Range segment stalled for ${stallTimeoutMs}ms (${activeUrl}).`,
+              ),
             );
           }, stallTimeoutMs);
         };
@@ -4668,7 +4484,7 @@ export class AppUpdater {
         const totalSeg = offsetInSeg + bytesWrittenThisAttempt;
         if (!response.stream.complete || totalSeg !== expectedSegBytes) {
           throw new RetryableTransferError(
-            `Truncated range segment: expected ${expectedSegBytes} bytes, got ${totalSeg}.`
+            `Truncated range segment: expected ${expectedSegBytes} bytes, got ${totalSeg}.`,
           );
         }
         params.onProgress(totalSeg);
@@ -4713,7 +4529,7 @@ export class AppUpdater {
     const chunkCount = Math.ceil(totalBytes / DYNAMIC_RANGE_CHUNK_BYTES);
     const segPaths: string[] = Array.from(
       { length: chunkCount },
-      (_, idx) => `${params.partPath}.seg${idx}`
+      (_, idx) => `${params.partPath}.seg${idx}`,
     );
     const segProgress: number[] = Array.from({ length: chunkCount }, () => 0);
     const directUrlInitial = probe.finalUrl || params.url;
@@ -4735,7 +4551,7 @@ export class AppUpdater {
     const runQueuePass = async (
       queue: number[],
       concurrency: number,
-      urlForPass: string
+      urlForPass: string,
     ): Promise<number[]> => {
       let cursor = 0;
       const failed: number[] = [];
@@ -4759,7 +4575,7 @@ export class AppUpdater {
               onProgress: (written) => {
                 segProgress[idx] = written;
                 reportAggregate();
-              }
+              },
             });
           } catch {
             // Preserve all already-downloaded sibling chunks; collect failed chunk for recovery pass.
@@ -4785,19 +4601,19 @@ export class AppUpdater {
 
       if (failedChunks.length > 0) {
         throw new Error(
-          `Parallel range download still missing ${failedChunks.length}/${chunkCount} chunks after recovery.`
+          `Parallel range download still missing ${failedChunks.length}/${chunkCount} chunks after recovery.`,
         );
       }
 
       const merged = createWriteStream(params.partPath, {
         flags: "w",
-        highWaterMark: FILE_WRITE_HIGH_WATER_MARK
+        highWaterMark: FILE_WRITE_HIGH_WATER_MARK,
       });
       try {
         for (const segPath of segPaths) {
           await new Promise<void>((resolvePipe, rejectPipe) => {
             const reader = createReadStream(segPath, {
-              highWaterMark: FILE_WRITE_HIGH_WATER_MARK
+              highWaterMark: FILE_WRITE_HIGH_WATER_MARK,
             });
             reader.on("error", rejectPipe);
             reader.on("end", () => resolvePipe());
@@ -4841,7 +4657,7 @@ export class AppUpdater {
   }): Promise<UpdateDownloadResult> {
     const effectiveDownloadUrl = this.resolveSourceUrl(
       params.asset.downloadUrl,
-      params.asset.source
+      params.asset.source,
     );
 
     let lastDownloadPercent = 0;
@@ -4852,18 +4668,15 @@ export class AppUpdater {
       "info",
       "downloading",
       `开始下载 ${params.asset.name}（来源：${params.asset.source === "gitee" ? "Gitee" : "GitHub"}${params.asset.sizeBytes ? `，大小 ${formatLogBytes(params.asset.sizeBytes)}` : ""}）`,
-      { emit: true }
+      { emit: true },
     );
     const handleChunkProgress = (bytesDownloaded: number, totalBytes: number | null) => {
       const rawPercent = computeWeightedDownloadPercent(
         bytesDownloaded,
         totalBytes,
-        DOWNLOAD_PROGRESS_MAX_PERCENT
+        DOWNLOAD_PROGRESS_MAX_PERCENT,
       );
-      const percent =
-        rawPercent !== null
-          ? Math.max(lastDownloadPercent, rawPercent)
-          : null;
+      const percent = rawPercent !== null ? Math.max(lastDownloadPercent, rawPercent) : null;
       if (percent !== null) {
         lastDownloadPercent = percent;
       }
@@ -4881,7 +4694,7 @@ export class AppUpdater {
         this.appendProgressLog(
           "info",
           "downloading",
-          `下载进度 ${percent !== null ? `${Math.round(percent)}%` : "传输中"} · ${formatLogBytes(bytesDownloaded)}${totalBytes ? ` / ${formatLogBytes(totalBytes)}` : ""}${speedText ? ` (${speedText})` : ""}`
+          `下载进度 ${percent !== null ? `${Math.round(percent)}%` : "传输中"} · ${formatLogBytes(bytesDownloaded)}${totalBytes ? ` / ${formatLogBytes(totalBytes)}` : ""}${speedText ? ` (${speedText})` : ""}`,
         );
       }
       params.onProgress({
@@ -4893,7 +4706,7 @@ export class AppUpdater {
         source: params.asset.source,
         partName: params.asset.name,
         message: `正在下载 ${params.asset.name}...`,
-        updatedAt: now
+        updatedAt: now,
       });
     };
 
@@ -4903,7 +4716,7 @@ export class AppUpdater {
       expectedSizeHint: params.asset.sizeBytes ?? null,
       maxRetries: params.maxRetries,
       retryDelaysMs: params.retryDelaysMs,
-      onChunkProgress: handleChunkProgress
+      onChunkProgress: handleChunkProgress,
     });
 
     const transfer =
@@ -4915,57 +4728,44 @@ export class AppUpdater {
         maxRetries: params.maxRetries,
         retryDelaysMs: params.retryDelaysMs,
         checkCompleteDigest: params.expectedSha256,
-        onChunkProgress: handleChunkProgress
+        onChunkProgress: handleChunkProgress,
       }));
 
     if (!existsSync(params.partPath)) {
-      throw new Error(
-        `Partial update file missing after download: ${params.partPath}`
-      );
+      throw new Error(`Partial update file missing after download: ${params.partPath}`);
     }
 
     const verifyTotalBytes = params.asset.sizeBytes ?? transfer.bytes;
     this.appendProgressLog(
       "info",
       "verifying",
-      `下载完成（${formatLogBytes(transfer.bytes)}），正在执行 SHA-256 完整性校验…`
+      `下载完成（${formatLogBytes(transfer.bytes)}），正在执行 SHA-256 完整性校验…`,
     );
     let lastVerifyPercent = DOWNLOAD_PROGRESS_MAX_PERCENT;
-    const computed = await computeFileSha256(
-      params.partPath,
-      (hashedBytes, totalHashBytes) => {
-        const frac =
-          totalHashBytes > 0
-            ? Math.max(0, Math.min(1, hashedBytes / totalHashBytes))
-            : 1;
-        const candidate = roundPercent1(
-          DOWNLOAD_PROGRESS_MAX_PERCENT +
-            frac * (VERIFY_MAX_PERCENT - DOWNLOAD_PROGRESS_MAX_PERCENT),
-          DOWNLOAD_PROGRESS_MAX_PERCENT,
-          VERIFY_MAX_PERCENT
-        );
-        const percent = Math.max(lastVerifyPercent, candidate);
-        lastVerifyPercent = percent;
-        params.onProgress({
-          stage: "verifying",
-          phase: "verifying",
-          bytesDownloaded: transfer.bytes,
-          totalBytes: verifyTotalBytes,
-          percent,
-          source: params.asset.source,
-          partName: params.asset.name,
-          message: "正在执行 SHA-256 完整性校验...",
-          updatedAt: Date.now()
-        });
-      }
-    );
+    const computed = await computeFileSha256(params.partPath, (hashedBytes, totalHashBytes) => {
+      const frac = totalHashBytes > 0 ? Math.max(0, Math.min(1, hashedBytes / totalHashBytes)) : 1;
+      const candidate = roundPercent1(
+        DOWNLOAD_PROGRESS_MAX_PERCENT + frac * (VERIFY_MAX_PERCENT - DOWNLOAD_PROGRESS_MAX_PERCENT),
+        DOWNLOAD_PROGRESS_MAX_PERCENT,
+        VERIFY_MAX_PERCENT,
+      );
+      const percent = Math.max(lastVerifyPercent, candidate);
+      lastVerifyPercent = percent;
+      params.onProgress({
+        stage: "verifying",
+        phase: "verifying",
+        bytesDownloaded: transfer.bytes,
+        totalBytes: verifyTotalBytes,
+        percent,
+        source: params.asset.source,
+        partName: params.asset.name,
+        message: "正在执行 SHA-256 完整性校验...",
+        updatedAt: Date.now(),
+      });
+    });
     if (computed.sha256 !== params.expectedSha256) {
       rmSync(params.partPath, { force: true });
-      throw new UpdateIntegrityError(
-        params.asset.name,
-        params.expectedSha256,
-        computed.sha256
-      );
+      throw new UpdateIntegrityError(params.asset.name, params.expectedSha256, computed.sha256);
     }
 
     rmSync(params.targetPath, { force: true });
@@ -4984,7 +4784,7 @@ export class AppUpdater {
       sourceUsed: params.asset.source,
       usedFallbackSource: params.usedFallbackSource,
       downloadUrl: effectiveDownloadUrl,
-      packageKind: params.asset.kind
+      packageKind: params.asset.kind,
     };
   }
 
@@ -5001,26 +4801,24 @@ export class AppUpdater {
   }): Promise<UpdateDownloadResult> {
     const parts = params.asset.parts ?? [];
     if (parts.length === 0) {
-      throw new Error(
-        `Split-7z update asset "${params.asset.name}" contains no archive parts.`
-      );
+      throw new Error(`Split-7z update asset "${params.asset.name}" contains no archive parts.`);
     }
 
     // Fail-closed: EVERY .7z.001..N volume MUST have a valid 64-char SHA-256 in SHA256SUMS
     // BEFORE downloading or invoking 7za.exe.
     const expectedPartShas: string[] = parts.map((part) =>
-      this.requireValidSha256(part.sha256, part.name)
+      this.requireValidSha256(part.sha256, part.name),
     );
 
     const sevenZipExe = this.resolve7zaPath();
     if (!sevenZipExe) {
       throw new Error(
-        "未找到受信任的 7za.exe，无法重组 Gitee 分卷安装包。请使用内置 resources/tools/7za.exe 或设置绝对路径 PRISMUX_7ZA_PATH。"
+        "未找到受信任的 7za.exe，无法重组 Gitee 分卷安装包。请使用内置 resources/tools/7za.exe 或设置绝对路径 PRISMUX_7ZA_PATH。",
       );
     }
 
     const expectedExeName = sanitizeAssetFileName(
-      params.asset.expectedExeName ?? params.asset.name
+      params.asset.expectedExeName ?? params.asset.name,
     );
     const workHash = createHash("sha256")
       .update(`${params.version}:${expectedExeName}:${params.expectedSha256}`)
@@ -5031,15 +4829,11 @@ export class AppUpdater {
     mkdirSync(workDir, { recursive: true });
 
     const knownPartSizes: Array<number | null> = parts.map((p) =>
-      typeof p.size === "number" && Number.isFinite(p.size) && p.size > 0
-        ? p.size
-        : null
+      typeof p.size === "number" && Number.isFinite(p.size) && p.size > 0 ? p.size : null,
     );
 
     const computeTotalArchiveBytes = (): number | null => {
-      if (
-        knownPartSizes.every((size): size is number => size !== null && size > 0)
-      ) {
+      if (knownPartSizes.every((size): size is number => size !== null && size > 0)) {
         return knownPartSizes.reduce((sum, size) => sum + size, 0);
       }
       if (
@@ -5065,13 +4859,12 @@ export class AppUpdater {
           missingIndices.map(async (idx) => {
             const part = parts[idx]!;
             const probeUrl =
-              part.effectiveUrl ??
-              this.resolveSourceUrl(part.url, params.asset.source);
+              part.effectiveUrl ?? this.resolveSourceUrl(part.url, params.asset.source);
             const probedSize = await this.probeRemoteAssetSize(probeUrl);
             if (probedSize !== null) {
               knownPartSizes[idx] = probedSize;
             }
-          })
+          }),
         );
       }
     }
@@ -5088,7 +4881,7 @@ export class AppUpdater {
     const emitSplitAggregateProgress = (
       activePartIndex: number,
       activePartName: string,
-      customMessage?: string
+      customMessage?: string,
     ) => {
       const aggregateBytes = partDownloadedBytes.reduce((sum, n) => sum + n, 0);
       if (aggregateBytes > maxReportedBytes) {
@@ -5100,7 +4893,7 @@ export class AppUpdater {
         weightedPercent = roundPercent1(
           (maxReportedBytes / totalArchiveBytes) * DOWNLOAD_PROGRESS_MAX_PERCENT,
           0,
-          DOWNLOAD_PROGRESS_MAX_PERCENT
+          DOWNLOAD_PROGRESS_MAX_PERCENT,
         );
       } else {
         let sumFrac = 0;
@@ -5121,7 +4914,7 @@ export class AppUpdater {
         weightedPercent = roundPercent1(
           (sumFrac / Math.max(1, parts.length)) * DOWNLOAD_PROGRESS_MAX_PERCENT,
           0,
-          DOWNLOAD_PROGRESS_MAX_PERCENT
+          DOWNLOAD_PROGRESS_MAX_PERCENT,
         );
       }
       const percent = Math.max(lastDownloadPercent, weightedPercent);
@@ -5130,7 +4923,10 @@ export class AppUpdater {
       const activeWorkers = Math.min(SPLIT_PART_CONCURRENCY, Math.max(1, concurrentRemaining));
       // Keep currentPart strictly monotonic (completedCount + 1, clamped to parts.length)
       // and avoid oscillating partName across concurrent workers so the header never jitters.
-      const stableCurrentPart = Math.min(parts.length, completedCount + (concurrentRemaining > 0 ? 1 : 0));
+      const stableCurrentPart = Math.min(
+        parts.length,
+        completedCount + (concurrentRemaining > 0 ? 1 : 0),
+      );
       params.onProgress({
         stage: "downloading",
         phase: "downloading",
@@ -5146,7 +4942,7 @@ export class AppUpdater {
           (activeWorkers > 1
             ? `正在 ${activeWorkers} 路并发下载安装包（已完成 ${completedCount}/${parts.length} 卷）`
             : `正在并发补齐最后分卷（已完成 ${completedCount}/${parts.length} 卷）`),
-        updatedAt: Date.now()
+        updatedAt: Date.now(),
       });
     };
 
@@ -5178,7 +4974,7 @@ export class AppUpdater {
         emitSplitAggregateProgress(
           i,
           safePartName,
-          `已复用分卷 ${i + 1}/${parts.length} (${safePartName})`
+          `已复用分卷 ${i + 1}/${parts.length} (${safePartName})`,
         );
       } else {
         pendingIndices.push(i);
@@ -5191,14 +4987,13 @@ export class AppUpdater {
       const finalPartPath = join(workDir, safePartName);
       const tempPartPath = `${finalPartPath}.part`;
       const effectivePartUrl =
-        part.effectiveUrl ??
-        this.resolveSourceUrl(part.url, params.asset.source);
+        part.effectiveUrl ?? this.resolveSourceUrl(part.url, params.asset.source);
       const expectedPartSize = knownPartSizes[i] ?? null;
       this.appendProgressLog(
         "info",
         "downloading",
         `开始下载分卷 [${i + 1}/${parts.length}] ${safePartName}${expectedPartSize ? ` (${formatLogBytes(expectedPartSize)})` : ""}`,
-        { emit: true }
+        { emit: true },
       );
 
       const transfer = await this.streamDownloadFileWithResume({
@@ -5215,7 +5010,7 @@ export class AppUpdater {
           }
           partDownloadedBytes[i] = partBytes;
           emitSplitAggregateProgress(i, safePartName);
-        }
+        },
       });
 
       rmSync(finalPartPath, { force: true });
@@ -5231,14 +5026,14 @@ export class AppUpdater {
         "success",
         "downloading",
         `分卷 [${i + 1}/${parts.length}] ${safePartName} 下载完成 (${formatLogBytes(transfer.bytes)})`,
-        { emit: true }
+        { emit: true },
       );
       emitSplitAggregateProgress(
         i,
         safePartName,
         doneCount >= parts.length
           ? `全部 ${parts.length} 个分卷下载完成，准备校验合并…`
-          : `正在并发下载安装包（已完成 ${doneCount}/${parts.length} 卷）`
+          : `正在并发下载安装包（已完成 ${doneCount}/${parts.length} 卷）`,
       );
     };
 
@@ -5279,7 +5074,7 @@ export class AppUpdater {
         emitSplitAggregateProgress(
           idx,
           safePartName,
-          `分卷 ${idx + 1}/${parts.length} 连接波动，正在单路稳定补齐…`
+          `分卷 ${idx + 1}/${parts.length} 连接波动，正在单路稳定补齐…`,
         );
         try {
           await downloadSingleSplitPart(idx);
@@ -5311,7 +5106,7 @@ export class AppUpdater {
         "success",
         "verifying",
         `分卷 [${i + 1}/${downloadedPartPaths.length}] ${safeVolName} SHA-256 校验通过 (${computedVol.sha256.slice(0, 12)}…)`,
-        { emit: true }
+        { emit: true },
       );
     }
 
@@ -5329,7 +5124,7 @@ export class AppUpdater {
         totalParts: parts.length,
         partName: expectedExeName,
         message,
-        updatedAt: Date.now()
+        updatedAt: Date.now(),
       });
     };
 
@@ -5339,7 +5134,7 @@ export class AppUpdater {
       "info",
       "extracting",
       `执行 7za l -slt 扁平路径安全预检：${basename(firstVolumePath)}`,
-      { emit: true }
+      { emit: true },
     );
     let listedExeName: string;
     try {
@@ -5350,8 +5145,8 @@ export class AppUpdater {
           encoding: "buffer",
           timeout: DEFAULT_EXTRACT_TIMEOUT_MS,
           windowsHide: true,
-          maxBuffer: 4 * 1024 * 1024
-        }
+          maxBuffer: 4 * 1024 * 1024,
+        },
       );
       const sltStdout = decodeProcessOutputSafely(sltRawStdout);
       const listing = parseAndValidate7zSltListing(sltStdout);
@@ -5360,7 +5155,7 @@ export class AppUpdater {
         "success",
         "extracting",
         `7za l -slt 扁平路径安全预检通过：${listedExeName}`,
-        { emit: true }
+        { emit: true },
       );
     } catch (error) {
       rmSync(workDir, { recursive: true, force: true });
@@ -5372,22 +5167,20 @@ export class AppUpdater {
           ? `${baseDetail} (${extraStderr})`
           : baseDetail;
       this.appendProgressLog("error", "extracting", `7za l -slt 安全预检失败：${detail}`, {
-        emit: true
+        emit: true,
       });
-      throw new Error(
-        `分卷 7z 归档安全预检失败（已自动清理残片）：${detail}`
-      );
+      throw new Error(`分卷 7z 归档安全预检失败（已自动清理残片）：${detail}`);
     }
 
     reportExtractProgress(
       DOWNLOAD_PROGRESS_MAX_PERCENT,
-      `正在使用 7-Zip 无损合并解压 ${expectedExeName}...`
+      `正在使用 7-Zip 无损合并解压 ${expectedExeName}...`,
     );
     this.appendProgressLog(
       "info",
       "extracting",
       `启动 7za x 无损合并解压 ${basename(firstVolumePath)} -> ${expectedExeName}`,
-      { emit: true }
+      { emit: true },
     );
 
     rmSync(extractDir, { recursive: true, force: true });
@@ -5400,10 +5193,7 @@ export class AppUpdater {
           extractPercent < DOWNLOAD_PROGRESS_MAX_PERCENT + 2
             ? DOWNLOAD_PROGRESS_MAX_PERCENT + 2
             : Math.min(SPLIT_EXTRACT_END_PERCENT - 1, extractPercent + 1);
-        reportExtractProgress(
-          extractPercent,
-          `正在使用 7-Zip 无损合并解压 ${expectedExeName}...`
-        );
+        reportExtractProgress(extractPercent, `正在使用 7-Zip 无损合并解压 ${expectedExeName}...`);
       }
     }, 350);
     unrefTimerHandle(extractHeartbeat);
@@ -5416,8 +5206,8 @@ export class AppUpdater {
           encoding: "buffer",
           timeout: DEFAULT_EXTRACT_TIMEOUT_MS,
           windowsHide: true,
-          maxBuffer: 4 * 1024 * 1024
-        }
+          maxBuffer: 4 * 1024 * 1024,
+        },
       );
       const decodedExtract = decodeProcessOutputSafely(extractRawStdout);
       const decodedErr = decodeProcessOutputSafely(extractRawStderr).trim();
@@ -5428,7 +5218,7 @@ export class AppUpdater {
           (line) =>
             line.length > 0 &&
             (/^(Extracting|Everything is Ok|Files:|Size:|Volumes:)/i.test(line) ||
-              line.toLowerCase().includes(".exe"))
+              line.toLowerCase().includes(".exe")),
         )
         .slice(-4);
       for (const line of summaryLines) {
@@ -5437,28 +5227,22 @@ export class AppUpdater {
       if (decodedErr.length > 0) {
         this.appendProgressLog("warn", "extracting", `7za stderr: ${decodedErr}`);
       }
-      this.appendProgressLog(
-        "success",
-        "extracting",
-        `7za x 无损合并完成：${expectedExeName}`,
-        { emit: true }
-      );
+      this.appendProgressLog("success", "extracting", `7za x 无损合并完成：${expectedExeName}`, {
+        emit: true,
+      });
     } catch (error) {
       rmSync(workDir, { recursive: true, force: true });
       const errObj = error as { stdout?: Buffer | string; stderr?: Buffer | string };
       const extraStderr = decodeProcessOutputSafely(errObj?.stderr).trim();
-      const baseDetail =
-        error instanceof Error ? error.message : String(error);
+      const baseDetail = error instanceof Error ? error.message : String(error);
       const detail =
         extraStderr.length > 0 && !baseDetail.includes(extraStderr)
           ? `${baseDetail} (${extraStderr})`
           : baseDetail;
       this.appendProgressLog("error", "extracting", `7za x 解压失败：${detail}`, {
-        emit: true
+        emit: true,
       });
-      throw new Error(
-        `分卷 7z 解压失败（已自动清理残片）：${detail}`
-      );
+      throw new Error(`分卷 7z 解压失败（已自动清理残片）：${detail}`);
     } finally {
       this.timers.clearInterval(extractHeartbeat);
     }
@@ -5477,56 +5261,43 @@ export class AppUpdater {
       !isStrictlyInsideDir(extractedExePath, extractDir)
     ) {
       rmSync(workDir, { recursive: true, force: true });
-      throw new Error(
-        `分卷解压后未找到合法的目标安装包 "${expectedExeName}"（已清理临时残片）。`
-      );
+      throw new Error(`分卷解压后未找到合法的目标安装包 "${expectedExeName}"（已清理临时残片）。`);
     }
 
     reportExtractProgress(
       SPLIT_EXTRACT_END_PERCENT,
-      `分卷合并完成，准备执行 SHA-256 校验 (${expectedExeName})...`
+      `分卷合并完成，准备执行 SHA-256 校验 (${expectedExeName})...`,
     );
 
     let lastVerifyPercent = SPLIT_EXTRACT_END_PERCENT;
-    const computed = await computeFileSha256(
-      extractedExePath,
-      (hashedBytes, totalHashBytes) => {
-        const frac =
-          totalHashBytes > 0
-            ? Math.max(0, Math.min(1, hashedBytes / totalHashBytes))
-            : 1;
-        const candidate = roundPercent1(
-          SPLIT_EXTRACT_END_PERCENT +
-            frac * (VERIFY_MAX_PERCENT - SPLIT_EXTRACT_END_PERCENT),
-          SPLIT_EXTRACT_END_PERCENT,
-          VERIFY_MAX_PERCENT
-        );
-        const percent = Math.max(lastVerifyPercent, candidate);
-        lastVerifyPercent = percent;
-        params.onProgress({
-          stage: "verifying",
-          phase: "verifying",
-          bytesDownloaded: completedPartsBytes,
-          totalBytes: resolvedTotalBytes,
-          percent,
-          source: params.asset.source,
-          currentPart: parts.length,
-          totalParts: parts.length,
-          partName: expectedExeName,
-          message: `正在校验整包 SHA-256 (${expectedExeName})...`,
-          updatedAt: Date.now()
-        });
-      }
-    );
+    const computed = await computeFileSha256(extractedExePath, (hashedBytes, totalHashBytes) => {
+      const frac = totalHashBytes > 0 ? Math.max(0, Math.min(1, hashedBytes / totalHashBytes)) : 1;
+      const candidate = roundPercent1(
+        SPLIT_EXTRACT_END_PERCENT + frac * (VERIFY_MAX_PERCENT - SPLIT_EXTRACT_END_PERCENT),
+        SPLIT_EXTRACT_END_PERCENT,
+        VERIFY_MAX_PERCENT,
+      );
+      const percent = Math.max(lastVerifyPercent, candidate);
+      lastVerifyPercent = percent;
+      params.onProgress({
+        stage: "verifying",
+        phase: "verifying",
+        bytesDownloaded: completedPartsBytes,
+        totalBytes: resolvedTotalBytes,
+        percent,
+        source: params.asset.source,
+        currentPart: parts.length,
+        totalParts: parts.length,
+        partName: expectedExeName,
+        message: `正在校验整包 SHA-256 (${expectedExeName})...`,
+        updatedAt: Date.now(),
+      });
+    });
     if (computed.sha256 !== params.expectedSha256) {
       // Immediately wipe all fragments and extracted tampered artifacts!
       rmSync(workDir, { recursive: true, force: true });
       rmSync(params.targetPath, { force: true });
-      throw new UpdateIntegrityError(
-        expectedExeName,
-        params.expectedSha256,
-        computed.sha256
-      );
+      throw new UpdateIntegrityError(expectedExeName, params.expectedSha256, computed.sha256);
     }
 
     rmSync(params.targetPath, { force: true });
@@ -5546,7 +5317,7 @@ export class AppUpdater {
       sourceUsed: params.asset.source,
       usedFallbackSource: params.usedFallbackSource,
       downloadUrl: params.asset.effectiveUrl,
-      packageKind: "split-7z-exe"
+      packageKind: "split-7z-exe",
     };
   }
 }

@@ -20,7 +20,10 @@ import {
 
 import { APP_VERSION } from "../../branding";
 import { PrismuxAppIcon } from "../../components/PrismuxAppIcon";
-import { openSafeExternalHttpsUrl, validateSafeHttpsUrl } from "../../components/settings/prismuxProviderMeta";
+import {
+  openSafeExternalHttpsUrl,
+  validateSafeHttpsUrl,
+} from "../../components/settings/prismuxProviderMeta";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import {
@@ -29,10 +32,7 @@ import {
   shouldDismissOnBackdropClick,
 } from "../../components/ui/dialog-styles";
 import { cn } from "../../lib/utils";
-import {
-  type DaemonUpdatePackageKind,
-  prismuxDaemonClient,
-} from "../daemonClient";
+import { type DaemonUpdatePackageKind, prismuxDaemonClient } from "../daemonClient";
 import { useOptionalPrismuxRuntime } from "../PrismuxRuntimeProvider";
 import {
   buildUpdaterStageSteps,
@@ -119,7 +119,8 @@ function parseSingleConsoleLog(raw: unknown): UpdaterConsoleLogEntry | null {
   const levelRaw = rec.level;
   const level: UpdaterConsoleLogEntry["level"] =
     levelRaw === "warn" || levelRaw === "error" || levelRaw === "success" ? levelRaw : "info";
-  const stage = typeof rec.stage === "string" && rec.stage.trim().length > 0 ? rec.stage.trim() : "info";
+  const stage =
+    typeof rec.stage === "string" && rec.stage.trim().length > 0 ? rec.stage.trim() : "info";
   const ts = typeof rec.ts === "number" && Number.isFinite(rec.ts) ? rec.ts : 0;
   return { seq, ts, level, stage, message };
 }
@@ -620,10 +621,7 @@ export function PrismuxUpdateReleaseModal() {
                 </div>
 
                 {/* 4-Stage Visual Progression Indicator */}
-                <div
-                  data-testid="prismux-update-modal-stages"
-                  className="grid grid-cols-4 gap-1.5"
-                >
+                <div data-testid="prismux-update-modal-stages" className="grid grid-cols-4 gap-1.5">
                   {stageSteps.map((step) => (
                     <div
                       key={step.id}
@@ -692,7 +690,7 @@ export function PrismuxUpdateReleaseModal() {
                             ? `正在通过内置 7za.exe 无损合并分卷…${progress.totalBytes ? `（${formatUpdateByteSize(progress.totalBytes)}）` : ""}`
                             : progress?.stage === "verifying"
                               ? `正在逐字节核验 SHA-256 摘要…${progress.totalBytes ? `（${formatUpdateByteSize(progress.totalBytes)}）` : ""}`
-                              : progress?.message ?? "正在连接下载源…"}
+                              : (progress?.message ?? "正在连接下载源…")}
                       </span>
                       <div className="flex flex-wrap items-center gap-1.5">
                         {speedText && progress?.stage === "downloading" ? (
@@ -769,10 +767,7 @@ export function PrismuxUpdateReleaseModal() {
                       >
                         {fallbackConsoleLogs.length > 0 ? (
                           fallbackConsoleLogs.map((entry) => (
-                            <div
-                              key={entry.seq}
-                              className="flex items-start gap-1.5 break-all"
-                            >
+                            <div key={entry.seq} className="flex items-start gap-1.5 break-all">
                               <span className="shrink-0 text-white/45">
                                 {formatConsoleTimestamp(entry.ts)}
                               </span>
@@ -855,7 +850,8 @@ export function PrismuxUpdateReleaseModal() {
                 data-testid="prismux-update-release-notes"
                 fallback={
                   <p className="text-muted-foreground">
-                    此版本包含性能与液态玻璃体验优化及若干稳定性修复，支持在软件内直接下载并完成 SHA-256 强校验升级。
+                    此版本包含性能与液态玻璃体验优化及若干稳定性修复，支持在软件内直接下载并完成
+                    SHA-256 强校验升级。
                   </p>
                 }
               />
@@ -907,11 +903,7 @@ export function PrismuxUpdateReleaseModal() {
                 ) : (
                   <RotateCwIcon className={cn("size-3.5", isInstalling && "animate-spin")} />
                 )}
-                {isInstalling
-                  ? "正在重启安装…"
-                  : portableMode
-                    ? "打开安装包目录"
-                    : "立即重启安装"}
+                {isInstalling ? "正在重启安装…" : portableMode ? "打开安装包目录" : "立即重启安装"}
               </Button>
             ) : (
               <Button

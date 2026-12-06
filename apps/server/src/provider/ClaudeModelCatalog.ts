@@ -219,7 +219,9 @@ function appendFastModeDescriptorIfMissing(
   capabilities: ModelCapabilities | null,
 ): ModelCapabilities {
   const existing = capabilities?.optionDescriptors ?? [];
-  if (existing.some((descriptor) => descriptor.type === "boolean" && descriptor.id === "fastMode")) {
+  if (
+    existing.some((descriptor) => descriptor.type === "boolean" && descriptor.id === "fastMode")
+  ) {
     return capabilities ?? { optionDescriptors: existing };
   }
   return {
@@ -228,7 +230,10 @@ function appendFastModeDescriptorIfMissing(
 }
 
 function buildClaudeReportedOptionDescriptors(
-  info: Pick<ClaudeReportedModelInfo, "supportsEffort" | "supportedEffortLevels" | "supportsFastMode">,
+  info: Pick<
+    ClaudeReportedModelInfo,
+    "supportsEffort" | "supportedEffortLevels" | "supportsFastMode"
+  >,
 ): ModelCapabilities["optionDescriptors"] {
   const efforts = info.supportsEffort ? (info.supportedEffortLevels ?? []) : [];
   return [

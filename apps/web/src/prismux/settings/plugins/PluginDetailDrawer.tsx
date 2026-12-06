@@ -308,7 +308,8 @@ export function PluginDetailDrawer({
               <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                 <LockIcon className="size-3.5 shrink-0 text-primary" />
                 <span>
-                  已启用 managed 单写锁：禁止插件在运行期私自热自更，升级与回滚统一由宿主插件中心原子替换。
+                  已启用 managed
+                  单写锁：禁止插件在运行期私自热自更，升级与回滚统一由宿主插件中心原子替换。
                 </span>
               </div>
             ) : null}
@@ -536,7 +537,8 @@ export function PluginDetailDrawer({
               className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs"
             >
               <span className="text-foreground">
-                确认安全卸载 <strong>{plugin.title}</strong>？将释放全部 ctx.effect() 监听、路由与声明式面板（零残留）。
+                确认安全卸载 <strong>{plugin.title}</strong>？将释放全部 ctx.effect()
+                监听、路由与声明式面板（零残留）。
               </span>
               <div className="flex items-center gap-2">
                 <Button
@@ -604,9 +606,7 @@ export function PluginDetailDrawer({
                     onClick={() => onRollback(plugin)}
                   >
                     <HistoryIcon className="size-3.5" />
-                    {plugin.previousVersion
-                      ? `一键回滚至 v${plugin.previousVersion}`
-                      : "一键回滚"}
+                    {plugin.previousVersion ? `一键回滚至 v${plugin.previousVersion}` : "一键回滚"}
                   </Button>
                   <Button
                     size="xs"

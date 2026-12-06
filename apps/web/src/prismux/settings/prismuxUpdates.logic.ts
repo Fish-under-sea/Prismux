@@ -396,9 +396,7 @@ export function applyUpdaterSseEvent(
       ? payload.downloadedFilePath
       : prev.downloadedFilePath;
   const nextSha =
-    typeof payload.downloadedSha256 === "string"
-      ? payload.downloadedSha256
-      : prev.downloadedSha256;
+    typeof payload.downloadedSha256 === "string" ? payload.downloadedSha256 : prev.downloadedSha256;
   const nextError =
     typeof payload.error === "string"
       ? payload.error
@@ -494,9 +492,7 @@ export function formatUpdaterStageWeightHint(
     progress?.stage === "extracting";
   if (split) {
     const partsCount =
-      progress?.totalParts !== null &&
-      progress?.totalParts !== undefined &&
-      progress.totalParts > 1
+      progress?.totalParts !== null && progress?.totalParts !== undefined && progress.totalParts > 1
         ? progress.totalParts
         : 3;
     const perPart = Math.round((90 / partsCount) * 10) / 10;

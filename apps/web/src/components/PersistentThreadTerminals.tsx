@@ -221,7 +221,9 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
             height={terminalUiState.terminalHeight}
             composerHeight={composerHeight}
             // Known-session order is MRU and changes on focus; persisted store order keeps sidebar labels stable.
-            terminalIds={canOperateTerminal ? terminalUiState.terminalIds : serverOrderedTerminalIds}
+            terminalIds={
+              canOperateTerminal ? terminalUiState.terminalIds : serverOrderedTerminalIds
+            }
             activeTerminalId={terminalUiState.activeTerminalId}
             terminalGroups={terminalUiState.terminalGroups}
             activeTerminalGroupId={terminalUiState.activeTerminalGroupId}

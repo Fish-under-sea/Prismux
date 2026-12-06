@@ -362,7 +362,8 @@ function makeMemoryRecallHarness(input: {
           tryHandlePromptCommand: () => Effect.succeed(true),
         }),
         Layer.mock(RunExecutionService.RunExecutionServiceV2)({
-          startRootRun: (runInput) => runInput.session.startTurn(runInput as never).pipe(Effect.orDie),
+          startRootRun: (runInput) =>
+            runInput.session.startTurn(runInput as never).pipe(Effect.orDie),
           forkBaseline: () => Effect.succeed(Effect.void),
         }),
         Layer.succeed(ProviderUsageAnalytics.ProviderTurnAnalytics, {
@@ -426,7 +427,8 @@ function makeMockMemoryClient(
         degradedToFtsOnly: false,
       }),
     save: () => Effect.succeed({ ok: false, error: "unavailable" }),
-    forget: (req) => Effect.succeed({ ok: false, id: req.id, deleted: false, error: "unavailable" }),
+    forget: (req) =>
+      Effect.succeed({ ok: false, id: req.id, deleted: false, error: "unavailable" }),
     context: () =>
       Effect.succeed({
         available: false,
@@ -438,76 +440,72 @@ function makeMockMemoryClient(
   };
 }
 
-effectIt.effect(
-  "Turn 1 注入冻结 <memories> 并写入可观测 context_injection TurnItem 事件",
-  () =>
-    Effect.gen(function* () {
-      const recallSpy = vi.fn<MemoryDaemonClient.MemoryDaemonClientService["recall"]>(() =>
-        Effect.succeed({
-          available: true,
-          fromCache: false,
-          memoriesBlock:
-            "<memories>\n- [fact] Prismux 架构红线: 单文件 SQLite WAL + FTS5 + sqlite-vec\n</memories>",
-          deltaBlock: null,
-          entries: [
-            {
-              id: "mem-arch-1",
-              namespace: "workspace/prismux",
-              kind: "fact",
-              title: "Prismux 架构红线",
-              content: "单文件 SQLite WAL + FTS5 + sqlite-vec",
-              updatedAt: 1_700_000_000_000,
-            },
-          ],
-          deltas: [],
-          degradedToFtsOnly: false,
-        }),
-      );
-
-      const harness = makeMemoryRecallHarness({
-        text: "帮我检查记忆引擎存储架构",
-        hasPriorTurn: false,
-        memoryClient: makeMockMemoryClient({ recall: recallSpy }),
-      });
-
-      yield* harness.start;
-
-      expect(recallSpy).toHaveBeenCalledTimes(1);
-      expect(recallSpy.mock.calls[0]?.[0]).toMatchObject({
-        sessionId: "thread-memory-recall-e2e",
-        query: "帮我检查记忆引擎存储架构",
-        namespaces: ["workspace/prismux", "private/chief"],
-      });
-
-      expect(harness.startTurn).toHaveBeenCalledTimes(1);
-      const sentText = harness.startTurn.mock.calls[0]?.[0].message.text ?? "";
-      expect(sentText).toContain("<memories>");
-      expect(sentText).toContain("Prismux 架构红线");
-      expect(sentText).toContain("帮我检查记忆引擎存储架构");
-
-      const memoryTurnItemEvents = harness.events.filter(
-        (
-          event,
-        ): event is Extract<OrchestrationV2DomainEvent, { type: "turn-item.updated" }> =>
-          event.type === "turn-item.updated" && event.payload.type === "context_injection",
-      );
-      expect(memoryTurnItemEvents).toHaveLength(1);
-      const payload = memoryTurnItemEvents[0]!.payload;
-      expect(payload.type).toBe("context_injection");
-      if (payload.type === "context_injection") {
-        expect(payload.sourceKind).toBe("runtime-context");
-        expect(payload.form).toBe("catalog");
-        expect(payload.label).toBe("长期记忆召回（1 条）");
-        expect(payload.baseline).toBe(true);
-        expect(payload.supersedesPrevious).toBe(false);
-        expect(payload.entries).toEqual([
+effectIt.effect("Turn 1 注入冻结 <memories> 并写入可观测 context_injection TurnItem 事件", () =>
+  Effect.gen(function* () {
+    const recallSpy = vi.fn<MemoryDaemonClient.MemoryDaemonClientService["recall"]>(() =>
+      Effect.succeed({
+        available: true,
+        fromCache: false,
+        memoriesBlock:
+          "<memories>\n- [fact] Prismux 架构红线: 单文件 SQLite WAL + FTS5 + sqlite-vec\n</memories>",
+        deltaBlock: null,
+        entries: [
           {
-            name: "Prismux 架构红线",
-            description: "[workspace/prismux · fact] 单文件 SQLite WAL + FTS5 + sqlite-vec",
+            id: "mem-arch-1",
+            namespace: "workspace/prismux",
+            kind: "fact",
+            title: "Prismux 架构红线",
+            content: "单文件 SQLite WAL + FTS5 + sqlite-vec",
+            updatedAt: 1_700_000_000_000,
           },
-        ]);
-      }
-    }),
+        ],
+        deltas: [],
+        degradedToFtsOnly: false,
+      }),
+    );
+
+    const harness = makeMemoryRecallHarness({
+      text: "帮我检查记忆引擎存储架构",
+      hasPriorTurn: false,
+      memoryClient: makeMockMemoryClient({ recall: recallSpy }),
+    });
+
+    yield* harness.start;
+
+    expect(recallSpy).toHaveBeenCalledTimes(1);
+    expect(recallSpy.mock.calls[0]?.[0]).toMatchObject({
+      sessionId: "thread-memory-recall-e2e",
+      query: "帮我检查记忆引擎存储架构",
+      namespaces: ["workspace/prismux", "private/chief"],
+    });
+
+    expect(harness.startTurn).toHaveBeenCalledTimes(1);
+    const sentText = harness.startTurn.mock.calls[0]?.[0].message.text ?? "";
+    expect(sentText).toContain("<memories>");
+    expect(sentText).toContain("Prismux 架构红线");
+    expect(sentText).toContain("帮我检查记忆引擎存储架构");
+
+    const memoryTurnItemEvents = harness.events.filter(
+      (event): event is Extract<OrchestrationV2DomainEvent, { type: "turn-item.updated" }> =>
+        event.type === "turn-item.updated" && event.payload.type === "context_injection",
+    );
+    expect(memoryTurnItemEvents).toHaveLength(1);
+    const payload = memoryTurnItemEvents[0]!.payload;
+    expect(payload.type).toBe("context_injection");
+    if (payload.type === "context_injection") {
+      expect(payload.sourceKind).toBe("runtime-context");
+      expect(payload.form).toBe("catalog");
+      expect(payload.label).toBe("长期记忆召回（1 条）");
+      expect(payload.baseline).toBe(true);
+      expect(payload.supersedesPrevious).toBe(false);
+      expect(payload.entries).toEqual([
+        {
+          name: "Prismux 架构红线",
+          description: "[workspace/prismux · fact] 单文件 SQLite WAL + FTS5 + sqlite-vec",
+        },
+      ]);
+    }
+  }),
 );
 
 effectIt.effect("后续轮次未变更时跳过重复注入与重复事件，变更时仅追加紧凑 <memory-delta>", () =>
@@ -543,8 +541,7 @@ effectIt.effect("后续轮次未变更时跳过重复注入与重复事件，变
     expect(unchangedHarness.startTurn.mock.calls[0]?.[0].message.text).toBe("继续下一步改造");
     expect(
       unchangedHarness.events.filter(
-        (event) =>
-          event.type === "turn-item.updated" && event.payload.type === "context_injection",
+        (event) => event.type === "turn-item.updated" && event.payload.type === "context_injection",
       ),
     ).toHaveLength(0);
 
@@ -591,9 +588,7 @@ effectIt.effect("后续轮次未变更时跳过重复注入与重复事件，变
     expect(deltaSentText).toContain("确认最新增量规则");
 
     const deltaEvents = deltaHarness.events.filter(
-      (
-        event,
-      ): event is Extract<OrchestrationV2DomainEvent, { type: "turn-item.updated" }> =>
+      (event): event is Extract<OrchestrationV2DomainEvent, { type: "turn-item.updated" }> =>
         event.type === "turn-item.updated" && event.payload.type === "context_injection",
     );
     expect(deltaEvents).toHaveLength(1);
@@ -638,8 +633,7 @@ effectIt.effect("Daemon 离线降级或未配置时静默透传原始用户消�
     );
     expect(
       offlineHarness.events.filter(
-        (event) =>
-          event.type === "turn-item.updated" && event.payload.type === "context_injection",
+        (event) => event.type === "turn-item.updated" && event.payload.type === "context_injection",
       ),
     ).toHaveLength(0);
   }),

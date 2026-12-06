@@ -1421,7 +1421,9 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
               <T>
                 Clear “
                 <Var>
-                  {profilePendingClear ? formatBrowserProfileLabel(profilePendingClear, locale) : ""}
+                  {profilePendingClear
+                    ? formatBrowserProfileLabel(profilePendingClear, locale)
+                    : ""}
                 </Var>
                 ”’s cookies and cache?
               </T>

@@ -143,7 +143,11 @@ export function describeComposerEffort(
     reasoning?.type === "select"
       ? ultrathink
         ? "ultrathink"
-        : getDescriptorStringValue(rawReasoning as SelectDescriptor, modelSelection, traits.reportedModelSelection)
+        : getDescriptorStringValue(
+            rawReasoning as SelectDescriptor,
+            modelSelection,
+            traits.reportedModelSelection,
+          )
       : null;
   const currentReasoningValue =
     reasoning?.type === "select" && !ultrathink
@@ -229,11 +233,7 @@ export function describeComposerEffort(
             {word}
           </span>
         ) : effectiveGlyph ? (
-          <EffortGlyph
-            count={effectiveGlyph.count}
-            filled={effectiveGlyph.filled}
-            size={size}
-          />
+          <EffortGlyph count={effectiveGlyph.count} filled={effectiveGlyph.filled} size={size} />
         ) : null}
         {fast ? <FastBolt ultra={ultrafast} /> : null}
         {display.ultracode ? (
@@ -671,7 +671,10 @@ function SpeedSegment(props: {
   } as const;
   const content = (
     <>
-      {speed === "Fast" || speed === "Fast Mode" || speed === "Ultrafast" || speed === "Ultra Fast" ? (
+      {speed === "Fast" ||
+      speed === "Fast Mode" ||
+      speed === "Ultrafast" ||
+      speed === "Ultra Fast" ? (
         <FastBolt ultra={speed === "Ultrafast" || speed === "Ultra Fast"} />
       ) : null}
       {props.label}
@@ -730,8 +733,7 @@ function SpeedControl(props: { traits: TraitsSelectionInput }) {
     const currentValue = traits.selectValue(speedSelect);
     const fastActive =
       fastChoice !== null &&
-      (currentValue === fastChoice.id ||
-        isFastServiceTierChoice({ id: currentValue, label: "" }));
+      (currentValue === fastChoice.id || isFastServiceTierChoice({ id: currentValue, label: "" }));
     const ultrafastActive =
       ultrafastChoice !== null &&
       (currentValue === ultrafastChoice.id ||
@@ -965,15 +967,11 @@ const SPEED_PILL_INACTIVE =
   "border-border/75 bg-background/60 text-muted-foreground hover:border-border hover:bg-accent/70 hover:text-foreground";
 const SPEED_PILL_FAST_ACTIVE =
   "border-warning/55 bg-warning/15 text-warning-foreground hover:bg-warning/20";
-const SPEED_PILL_ULTRA_ACTIVE =
-  "border-primary/55 bg-primary/15 text-primary hover:bg-primary/20";
+const SPEED_PILL_ULTRA_ACTIVE = "border-primary/55 bg-primary/15 text-primary hover:bg-primary/20";
 const SPEED_PILL_MODE_ACTIVE =
   "border-primary/50 bg-primary/14 text-foreground hover:bg-primary/18";
 
-function UnifiedSpeedRow(props: {
-  traitsInput: TraitsSelectionInput;
-  traits: TraitsSelection;
-}) {
+function UnifiedSpeedRow(props: { traitsInput: TraitsSelectionInput; traits: TraitsSelection }) {
   const gt = useGT();
   const { traitsInput, traits } = props;
   const { speedSelect, fastToggle, ultracodeToggle } = splitSpeed(
@@ -1049,8 +1047,7 @@ function UnifiedSpeedRow(props: {
     const currentValue = traits.selectValue(speedSelect);
     const fastActive =
       fastChoice !== null &&
-      (currentValue === fastChoice.id ||
-        isFastServiceTierChoice({ id: currentValue, label: "" }));
+      (currentValue === fastChoice.id || isFastServiceTierChoice({ id: currentValue, label: "" }));
     const ultrafastActive =
       ultrafastChoice !== null &&
       (currentValue === ultrafastChoice.id ||
@@ -1183,8 +1180,7 @@ function ComposerUnifiedOptionsFooterBody(props: {
 
   const hasEffort = effort !== null;
   const hasCuratedSpeedRow =
-    (traitsInput.provider === "claudeAgent" &&
-      (fastToggle !== null || ultracodeToggle !== null)) ||
+    (traitsInput.provider === "claudeAgent" && (fastToggle !== null || ultracodeToggle !== null)) ||
     (traitsInput.provider === "codex" &&
       speedSelect !== null &&
       fastModeControl?.kind === "serviceTier" &&

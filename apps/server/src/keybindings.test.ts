@@ -302,26 +302,24 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       }).pipe(Effect.provide(layerKeybindings())),
   );
 
-  it.effect(
-    "migrates legacy shift+enter composer.sendAlternate rule to alt+enter once",
-    () =>
-      Effect.gen(function* () {
-        const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
-        const keybindings = yield* Keybindings.Keybindings;
-        const when = "composerFocus && turnRunning";
-        const legacyShift = { key: "shift+enter", command: "composer.sendAlternate", when } as const;
-        const modEnter = { key: "mod+enter", command: "composer.sendAlternate", when } as const;
-        const alternateRules = Effect.map(readKeybindingsConfig(keybindingsConfigPath), (rules) =>
-          rules.filter((entry) => entry.command === "composer.sendAlternate"),
-        );
-        yield* writeKeybindingsConfig(keybindingsConfigPath, [legacyShift, modEnter]);
+  it.effect("migrates legacy shift+enter composer.sendAlternate rule to alt+enter once", () =>
+    Effect.gen(function* () {
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      const keybindings = yield* Keybindings.Keybindings;
+      const when = "composerFocus && turnRunning";
+      const legacyShift = { key: "shift+enter", command: "composer.sendAlternate", when } as const;
+      const modEnter = { key: "mod+enter", command: "composer.sendAlternate", when } as const;
+      const alternateRules = Effect.map(readKeybindingsConfig(keybindingsConfigPath), (rules) =>
+        rules.filter((entry) => entry.command === "composer.sendAlternate"),
+      );
+      yield* writeKeybindingsConfig(keybindingsConfigPath, [legacyShift, modEnter]);
 
-        yield* keybindings.syncDefaultKeybindingsOnStartup;
-        assert.deepStrictEqual(yield* alternateRules, [
-          { key: "alt+enter", command: "composer.sendAlternate", when },
-          modEnter,
-        ]);
-      }).pipe(Effect.provide(layerKeybindings())),
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+      assert.deepStrictEqual(yield* alternateRules, [
+        { key: "alt+enter", command: "composer.sendAlternate", when },
+        modEnter,
+      ]);
+    }).pipe(Effect.provide(layerKeybindings())),
   );
 
   it.effect(

@@ -613,51 +613,53 @@ export function normalizeCodexMcpServerName(server: string): string {
   return server;
 }
 
-export const projectCodexDynamicToolItem = Effect.fn("CodexAdapterV2.projectDynamicToolItem")(function* (
-  item: CodexDynamicToolItem,
-): Effect.fn.Return<CodexDynamicToolProjection, never, Digest.Digest> {
-  const normalizedServer =
-    item.type === "mcpToolCall" ? normalizeCodexMcpServerName(item.server) : undefined;
-  const normalizedTool =
-    item.type === "mcpToolCall" &&
-    normalizedServer !== undefined &&
-    normalizedServer !== item.server &&
-    /^t3_/i.test(item.tool)
-      ? `prismux_${item.tool.slice(3)}`
-      : item.tool;
-  const normalizedItem =
-    item.type === "mcpToolCall" &&
-    (normalizedServer !== item.server || normalizedTool !== item.tool)
-      ? { ...item, server: normalizedServer!, tool: normalizedTool }
-      : item;
-  const output =
-    normalizedItem.type === "mcpToolCall"
-      ? codexMcpToolOutput(normalizedItem)
-      : codexDynamicToolOutput(normalizedItem);
-  const toolName =
-    normalizedItem.type === "mcpToolCall"
-      ? `${normalizedItem.server}.${normalizedItem.tool}`
-      : [trimText(normalizedItem.namespace), normalizedItem.tool].filter(Boolean).join(".");
-  const presentation: McpToolPresentation =
-    normalizedItem.type === "mcpToolCall" ? yield* mcpToolPresentation(normalizedItem) : {};
-  const title =
-    dynamicToolTitle(toolName, item.arguments, presentation.title) ?? presentation.title;
-  const toolSurface = presentation.toolSurface ?? dynamicToolSurface(toolName, item.arguments);
-  const toolSource =
-    toolSurface === "computer" && presentation.toolSource?.kind !== "computer"
-      ? COMPUTER_USE_TOOL_SOURCE
-      : presentation.toolSource;
-  const projection: CodexDynamicToolProjection = {
-    ...presentation,
-    ...(toolSurface ? { toolSurface } : {}),
-    ...(toolSource ? { toolSource } : {}),
-    toolName,
-    ...(title ? { title } : {}),
-    input: item.arguments,
-    status: codexItemStatus(item.status).turnItem,
-  };
-  return output === undefined ? projection : { ...projection, output };
-});
+export const projectCodexDynamicToolItem = Effect.fn("CodexAdapterV2.projectDynamicToolItem")(
+  function* (
+    item: CodexDynamicToolItem,
+  ): Effect.fn.Return<CodexDynamicToolProjection, never, Digest.Digest> {
+    const normalizedServer =
+      item.type === "mcpToolCall" ? normalizeCodexMcpServerName(item.server) : undefined;
+    const normalizedTool =
+      item.type === "mcpToolCall" &&
+      normalizedServer !== undefined &&
+      normalizedServer !== item.server &&
+      /^t3_/i.test(item.tool)
+        ? `prismux_${item.tool.slice(3)}`
+        : item.tool;
+    const normalizedItem =
+      item.type === "mcpToolCall" &&
+      (normalizedServer !== item.server || normalizedTool !== item.tool)
+        ? { ...item, server: normalizedServer!, tool: normalizedTool }
+        : item;
+    const output =
+      normalizedItem.type === "mcpToolCall"
+        ? codexMcpToolOutput(normalizedItem)
+        : codexDynamicToolOutput(normalizedItem);
+    const toolName =
+      normalizedItem.type === "mcpToolCall"
+        ? `${normalizedItem.server}.${normalizedItem.tool}`
+        : [trimText(normalizedItem.namespace), normalizedItem.tool].filter(Boolean).join(".");
+    const presentation: McpToolPresentation =
+      normalizedItem.type === "mcpToolCall" ? yield* mcpToolPresentation(normalizedItem) : {};
+    const title =
+      dynamicToolTitle(toolName, item.arguments, presentation.title) ?? presentation.title;
+    const toolSurface = presentation.toolSurface ?? dynamicToolSurface(toolName, item.arguments);
+    const toolSource =
+      toolSurface === "computer" && presentation.toolSource?.kind !== "computer"
+        ? COMPUTER_USE_TOOL_SOURCE
+        : presentation.toolSource;
+    const projection: CodexDynamicToolProjection = {
+      ...presentation,
+      ...(toolSurface ? { toolSurface } : {}),
+      ...(toolSource ? { toolSource } : {}),
+      toolName,
+      ...(title ? { title } : {}),
+      input: item.arguments,
+      status: codexItemStatus(item.status).turnItem,
+    };
+    return output === undefined ? projection : { ...projection, output };
+  },
+);
 
 function codexNativeItemRef(nativeItemId: string) {
   return {
@@ -1704,10 +1706,10 @@ function codexThreadRuntimeParams(input: {
           url: mcpSession.endpoint,
           tool_timeout_sec: CODEX_PRISMUX_MCP_TOOL_TIMEOUT_SEC,
           http_headers: {
-          Authorization: mcpSession.authorizationHeader,
-          [McpProviderSession.MCP_TOOL_EXPOSURE_HEADER]:
-            McpProviderSession.resolveMcpToolExposureMode("gateway"),
-        },
+            Authorization: mcpSession.authorizationHeader,
+            [McpProviderSession.MCP_TOOL_EXPOSURE_HEADER]:
+              McpProviderSession.resolveMcpToolExposureMode("gateway"),
+          },
         };
   return {
     ...(input.runtimePolicy?.cwd == null ? {} : { cwd: input.runtimePolicy.cwd }),
@@ -1960,60 +1962,58 @@ export const makeAppServerClientFactory: Effect.Effect<
   | PortScanner.PortDiscovery
   | ProviderEventLoggers.ProviderEventLoggers
 > = Effect.gen(function* () {
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const { native: nativeEventLogger } = yield* ProviderEventLoggers.ProviderEventLoggers;
-    const agentScope = yield* AgentScope;
-    const portDiscovery = yield* PortScanner.PortDiscovery;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const { native: nativeEventLogger } = yield* ProviderEventLoggers.ProviderEventLoggers;
+  const agentScope = yield* AgentScope;
+  const portDiscovery = yield* PortScanner.PortDiscovery;
 
-    return CodexAppServerClientFactory.of({
-      open: Effect.fn("CodexAdapterV2.open")(function* (input) {
-        const scope = yield* Scope.Scope;
-        const environment = {
-          ...codexAppServerEnvironment(input.environment),
-          ...(input.settings.homePath ? { CODEX_HOME: input.settings.homePath } : {}),
-        };
-        const command = yield* makeCodexAppServerSpawnCommand({
-          command: input.settings.binaryPath || "codex",
-          args: codexAppServerArgs(
-            resolveCodexLaunchArgs(input.settings.launchArgs, input.environment),
-          ),
-          env: environment,
-          threadId: input.threadId,
-        }).pipe(Effect.provideService(AgentScope, agentScope));
-        const handle = yield* spawner.spawn(command).pipe(
-          Effect.provideService(Scope.Scope, scope),
-          Effect.mapError(
-            (cause) =>
-              new ProviderAdapter.ProviderAdapterOpenSessionError({
-                driver: CODEX_PROVIDER,
-                providerSessionId: input.providerSessionId,
-                cause,
-              }),
-          ),
-        );
-        // Its shells carry each thread's PRISMUX_THREAD_ID, so port discovery reads listeners' threads.
-        yield* Effect.acquireRelease(Effect.sync(portDiscovery.trackAgent), (release) =>
-          Effect.sync(release),
-        );
-        const protocolLogger = makeCodexAppServerProtocolLogger({
-          nativeEventLogger,
-          providerSessionId: input.providerSessionId,
-        });
-        const clientOptions: CodexClient.CodexAppServerClientOptions =
-          protocolLogger === undefined
-            ? {}
-            : {
-                logIncoming: true,
-                logOutgoing: true,
-                logger: protocolLogger,
-              };
-        const context = yield* Layer.build(CodexClient.layerChildProcess(handle, clientOptions));
-        return yield* Effect.service(CodexClient.CodexAppServerClient).pipe(
-          Effect.provide(context),
-        );
-      }),
-    });
+  return CodexAppServerClientFactory.of({
+    open: Effect.fn("CodexAdapterV2.open")(function* (input) {
+      const scope = yield* Scope.Scope;
+      const environment = {
+        ...codexAppServerEnvironment(input.environment),
+        ...(input.settings.homePath ? { CODEX_HOME: input.settings.homePath } : {}),
+      };
+      const command = yield* makeCodexAppServerSpawnCommand({
+        command: input.settings.binaryPath || "codex",
+        args: codexAppServerArgs(
+          resolveCodexLaunchArgs(input.settings.launchArgs, input.environment),
+        ),
+        env: environment,
+        threadId: input.threadId,
+      }).pipe(Effect.provideService(AgentScope, agentScope));
+      const handle = yield* spawner.spawn(command).pipe(
+        Effect.provideService(Scope.Scope, scope),
+        Effect.mapError(
+          (cause) =>
+            new ProviderAdapter.ProviderAdapterOpenSessionError({
+              driver: CODEX_PROVIDER,
+              providerSessionId: input.providerSessionId,
+              cause,
+            }),
+        ),
+      );
+      // Its shells carry each thread's PRISMUX_THREAD_ID, so port discovery reads listeners' threads.
+      yield* Effect.acquireRelease(Effect.sync(portDiscovery.trackAgent), (release) =>
+        Effect.sync(release),
+      );
+      const protocolLogger = makeCodexAppServerProtocolLogger({
+        nativeEventLogger,
+        providerSessionId: input.providerSessionId,
+      });
+      const clientOptions: CodexClient.CodexAppServerClientOptions =
+        protocolLogger === undefined
+          ? {}
+          : {
+              logIncoming: true,
+              logOutgoing: true,
+              logger: protocolLogger,
+            };
+      const context = yield* Layer.build(CodexClient.layerChildProcess(handle, clientOptions));
+      return yield* Effect.service(CodexClient.CodexAppServerClient).pipe(Effect.provide(context));
+    }),
   });
+});
 
 export const layerAppServerClientFactory = Layer.effect(
   CodexAppServerClientFactory,
@@ -7963,9 +7963,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ),
                 withAppServerDeadline("config/read"),
               );
-            const persistedIntent = turnInput.providerThread.nativeMetadata?.codexFrozenContextIntent;
-            const existingIntent =
-              frozenContextIntentByThread.get(threadId) ?? persistedIntent;
+            const persistedIntent =
+              turnInput.providerThread.nativeMetadata?.codexFrozenContextIntent;
+            const existingIntent = frozenContextIntentByThread.get(threadId) ?? persistedIntent;
             const hasExistingTurns =
               turnInput.nativeThreadHasTurns === true || turnInput.providerTurnOrdinal > 1;
             const stableIntent =

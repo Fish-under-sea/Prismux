@@ -231,9 +231,7 @@ describe("ComposerLiveTelemetryStrip 3 independent popovers (browser)", () => {
     const activeCategoryKey = activeRow!.getAttribute("data-context-category-row")!;
     await userEvent.hover(activeRow!);
     await expect
-      .poll(() =>
-        contextPopup.querySelector(`[data-context-vial-stratum="${activeCategoryKey}"]`),
-      )
+      .poll(() => contextPopup.querySelector(`[data-context-vial-stratum="${activeCategoryKey}"]`))
       .toBeTruthy();
     await expect
       .poll(() =>
@@ -245,7 +243,9 @@ describe("ComposerLiveTelemetryStrip 3 independent popovers (browser)", () => {
 
     // Click the compact gauge toggle button to switch from test-tube to ultra-slim minimalist left rail and back
     window.localStorage.removeItem("prismux.contextGaugeStyle");
-    const leftColVial = contextPopup.querySelector<HTMLElement>('[data-context-vial-column="true"]')!;
+    const leftColVial = contextPopup.querySelector<HTMLElement>(
+      '[data-context-vial-column="true"]',
+    )!;
     const gaugeToggle = contextPopup.querySelector<HTMLButtonElement>(
       '[data-context-gauge-toggle="true"]',
     )!;
@@ -270,7 +270,9 @@ describe("ComposerLiveTelemetryStrip 3 independent popovers (browser)", () => {
     const barPopoverRect = contextPopup.getBoundingClientRect();
     const barCol = contextPopup.querySelector<HTMLElement>('[data-context-vial-column="true"]')!;
     const barColRect = barCol.getBoundingClientRect();
-    const barTrack = contextPopup.querySelector<HTMLElement>('[data-context-minimal-track="true"]')!;
+    const barTrack = contextPopup.querySelector<HTMLElement>(
+      '[data-context-minimal-track="true"]',
+    )!;
     const barTrackRect = barTrack.getBoundingClientRect();
     const barToggleRect = gaugeToggle.getBoundingClientRect();
     expect(barPopoverRect.width).toBeLessThanOrEqual(412);
@@ -313,9 +315,7 @@ describe("ComposerLiveTelemetryStrip 3 independent popovers (browser)", () => {
 
     // Toggle back to vial mode -> persists "vial" and keeps toggle anchored on the left
     await userEvent.click(gaugeToggle);
-    await expect
-      .poll(() => contextPopup.querySelector('[data-context-vial="true"]'))
-      .toBeTruthy();
+    await expect.poll(() => contextPopup.querySelector('[data-context-vial="true"]')).toBeTruthy();
     expect(contextPopup.getAttribute("data-context-gauge-mode")).toBe("vial");
     expect(window.localStorage.getItem("prismux.contextGaugeStyle")).toBe("vial");
     const vialColRectAfter = contextPopup

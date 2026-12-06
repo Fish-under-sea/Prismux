@@ -425,7 +425,10 @@ describe("PrismuxUpgradeMigration", () => {
       false,
     );
     assert.equal(
-      isProtectedUserDataPath(NodePath.join(sandbox.appDataDir, "Prismux", "Local State"), resolved),
+      isProtectedUserDataPath(
+        NodePath.join(sandbox.appDataDir, "Prismux", "Local State"),
+        resolved,
+      ),
       true,
     );
     assert.equal(

@@ -549,8 +549,7 @@ export class UsageAggregator {
     }
     this.#candidatesMonotonicAsc = false;
     if (this.#callLogCandidates.length === this.#maxCallLogs && this.#maxCallLogs > 0) {
-      this.#minKeptCallLogTimestampMs =
-        this.#callLogCandidates[this.#maxCallLogs - 1]!.timestampMs;
+      this.#minKeptCallLogTimestampMs = this.#callLogCandidates[this.#maxCallLogs - 1]!.timestampMs;
     }
   }
 

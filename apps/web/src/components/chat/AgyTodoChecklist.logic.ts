@@ -179,10 +179,7 @@ export function readTodoDisclosureRecord(scopeKey: string): AgyTodoDisclosureRec
   return fromSession;
 }
 
-export function writeTodoDisclosureRecord(
-  scopeKey: string,
-  record: AgyTodoDisclosureRecord,
-): void {
+export function writeTodoDisclosureRecord(scopeKey: string, record: AgyTodoDisclosureRecord): void {
   const merged = readSessionDisclosureMap();
   merged.delete(scopeKey);
   merged.set(scopeKey, record);

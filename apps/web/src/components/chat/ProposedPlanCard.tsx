@@ -1,4 +1,7 @@
-import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@prismux/core-shared/proposedPlanText";
+import {
+  proposedPlanTitle,
+  stripDisplayedPlanMarkdown,
+} from "@prismux/core-shared/proposedPlanText";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, useState, useId } from "react";
 import { findRevealRef } from "./markdownFindContext";

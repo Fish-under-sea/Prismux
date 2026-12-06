@@ -341,9 +341,7 @@ export const make = Effect.gen(function* () {
         yield* writeUserPath([...entries, binDirectory].join(";"));
         yield* fs
           .writeFileString(ownedPathMarker, `${binDirectory}\n`)
-          .pipe(
-            Effect.mapError(() => fail("Added prismux to your PATH but could not record it.")),
-          );
+          .pipe(Effect.mapError(() => fail("Added prismux to your PATH but could not record it.")));
       }
       return yield* state;
     }
@@ -385,7 +383,10 @@ export const make = Effect.gen(function* () {
       // Best-effort `t3` compatibility symlink beside `prismux` (never overwrites a foreign `t3`).
       const legacyAliasLink = path.join(directory, DesktopCliShim.LEGACY_CLI_COMMAND);
       const legacyAliasOurs = yield* isOurLink(legacyAliasLink);
-      if ((yield* exists(legacyLauncher)) && (legacyAliasOurs || !(yield* exists(legacyAliasLink)))) {
+      if (
+        (yield* exists(legacyLauncher)) &&
+        (legacyAliasOurs || !(yield* exists(legacyAliasLink)))
+      ) {
         yield* linkManagedCommand(legacyAliasLink, legacyLauncher, legacyAliasOurs).pipe(
           Effect.ignore,
         );

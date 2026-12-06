@@ -22,7 +22,7 @@ function sha256Hex(buf: Buffer | string): string {
 }
 
 function startMockServer(
-  handler: (req: http.IncomingMessage, res: http.ServerResponse) => void
+  handler: (req: http.IncomingMessage, res: http.ServerResponse) => void,
 ): Promise<{ server: http.Server; baseUrl: string }> {
   return new Promise((resolvePromise, rejectPromise) => {
     const server = http.createServer(handler);
@@ -48,19 +48,20 @@ test("decodeProcessOutputSafely decodes UTF-8, falls back to GB18030 for Chinese
   // 1. Valid UTF-8 with BOM + ANSI escape codes
   const utf8Buf = Buffer.concat([
     Buffer.from([0xef, 0xbb, 0xbf]),
-    Buffer.from("\u001b[32m解压完成：C:\\用户\\测试\\Prismux-Setup.exe\u001b[0m\r\nOK\u0000\u0007", "utf8"),
+    Buffer.from(
+      "\u001b[32m解压完成：C:\\用户\\测试\\Prismux-Setup.exe\u001b[0m\r\nOK\u0000\u0007",
+      "utf8",
+    ),
   ]);
   assert.equal(
     decodeProcessOutputSafely(utf8Buf),
-    "解压完成：C:\\用户\\测试\\Prismux-Setup.exe\nOK"
+    "解压完成：C:\\用户\\测试\\Prismux-Setup.exe\nOK",
   );
 
   // 2. Raw GBK / GB18030 bytes for "错误：文件被占用" (invalid UTF-8 -> must fall back to gb18030!)
   // "错误" = B4 ED CE F3, "：" = A3 BA, "文件被占用" = CE C4 BC FE B1 BB D5 BC D3 C3
   const gbkBytes = Buffer.from([
-    0xb4, 0xed, 0xce, 0xf3,
-    0xa3, 0xba,
-    0xce, 0xc4, 0xbc, 0xfe, 0xb1, 0xbb, 0xd5, 0xbc, 0xd3, 0xc3,
+    0xb4, 0xed, 0xce, 0xf3, 0xa3, 0xba, 0xce, 0xc4, 0xbc, 0xfe, 0xb1, 0xbb, 0xd5, 0xbc, 0xd3, 0xc3,
   ]);
   assert.equal(decodeProcessOutputSafely(gbkBytes), "错误：文件被占用");
 
@@ -108,7 +109,7 @@ test("parseGitHubWebReleasesFallback parses HTML + expanded_assets and falls bac
     releasesHtml,
     "https://github.com",
     "Fish-under-sea",
-    "Prismux"
+    "Prismux",
   );
   assert.equal(parsedHtmlOnly.length, 1);
   assert.equal(parsedHtmlOnly[0]!.tag_name, "v0.3.4-rc.1");
@@ -121,7 +122,7 @@ test("parseGitHubWebReleasesFallback parses HTML + expanded_assets and falls bac
     expandedAssetsHtml,
     "https://github.com",
     "Fish-under-sea",
-    "Prismux"
+    "Prismux",
   );
   assert.equal(parsedAssets.length, 2);
   assert.equal(parsedAssets[0]!.name, "Prismux-Setup-0.3.4-rc.1.exe");
@@ -139,7 +140,7 @@ test("parseGitHubWebReleasesFallback parses HTML + expanded_assets and falls bac
   assert.equal(combinedFromHtml[0]!.assets.length, 2);
   assert.equal(
     combinedFromHtml[0]!.assets[0]!.browser_download_url,
-    "https://github.com/Fish-under-sea/Prismux/releases/download/v0.3.4-rc.1/Prismux-Setup-0.3.4-rc.1.exe"
+    "https://github.com/Fish-under-sea/Prismux/releases/download/v0.3.4-rc.1/Prismux-Setup-0.3.4-rc.1.exe",
   );
 
   // Atom XML fallback when HTML is unavailable
@@ -158,7 +159,7 @@ test("parseGitHubWebReleasesFallback parses HTML + expanded_assets and falls bac
     atomXml,
     "https://github.com",
     "Fish-under-sea",
-    "Prismux"
+    "Prismux",
   );
   assert.equal(parsedAtom.length, 1);
   assert.equal(parsedAtom[0]!.tag_name, "v0.3.4-rc.1");
@@ -304,15 +305,15 @@ test("AppUpdater recovers from GitHub API HTTP 403 via Web HTML -> expanded_asse
     assert.ok(status.logs.length >= 4 && status.logs.length <= MAX_UPDATER_PROGRESS_LOGS);
     assert.ok(
       status.logs.some((entry) => entry.message.includes("GitHub API 触发匿名限流")),
-      "Expected fallback notice in progress logs"
+      "Expected fallback notice in progress logs",
     );
     assert.ok(
       status.logs.some((entry) => entry.stage === "ready" && entry.level === "success"),
-      "Expected ready success log entry"
+      "Expected ready success log entry",
     );
     assert.ok(
       sseEvents.some((evt) => Array.isArray(evt.status.logs) && evt.status.logs.length > 0),
-      "Expected SSE snapshots to carry UTF-8 progress logs"
+      "Expected SSE snapshots to carry UTF-8 progress logs",
     );
   } finally {
     await closeMockServer(mockRef.server);

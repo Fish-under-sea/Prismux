@@ -65,10 +65,7 @@ export interface SubmenuAimController {
 
 function isFinitePoint(point: Point2D | null | undefined): point is Point2D {
   return (
-    point !== null &&
-    point !== undefined &&
-    Number.isFinite(point.x) &&
-    Number.isFinite(point.y)
+    point !== null && point !== undefined && Number.isFinite(point.x) && Number.isFinite(point.y)
   );
 }
 
@@ -88,10 +85,7 @@ function isValidRect(rect: RectLike | null | undefined): rect is RectLike {
 export function isPointInRect(point: Point2D, rect: RectLike): boolean {
   if (!isFinitePoint(point) || !isValidRect(rect)) return false;
   return (
-    point.x >= rect.left &&
-    point.x <= rect.right &&
-    point.y >= rect.top &&
-    point.y <= rect.bottom
+    point.x >= rect.left && point.x <= rect.right && point.y >= rect.top && point.y <= rect.bottom
   );
 }
 
@@ -218,9 +212,11 @@ export function createSubmenuAimController(
   options: SubmenuAimControllerOptions = {},
 ): SubmenuAimController {
   const dwellMs = options.dwellMs ?? SUBMENU_AIM_DWELL_MS;
-  const setTimerFn = options.setTimer ?? ((fn: () => void, ms: number) => globalThis.setTimeout(fn, ms));
+  const setTimerFn =
+    options.setTimer ?? ((fn: () => void, ms: number) => globalThis.setTimeout(fn, ms));
   const clearTimerFn =
-    options.clearTimer ?? ((handle: unknown) => globalThis.clearTimeout(handle as ReturnType<typeof setTimeout>));
+    options.clearTimer ??
+    ((handle: unknown) => globalThis.clearTimeout(handle as ReturnType<typeof setTimeout>));
 
   let prevPoint: Point2D | null = null;
   let lastPoint: Point2D | null = null;
@@ -365,7 +361,11 @@ export interface SubmenuAimConeHandle {
   /** Decide whether a mouse-initiated submenu close should be deferred by the aim cone. */
   readonly shouldDeferSubmenuClose: (
     submenuId: string,
-    pointerEvent: { readonly pointerType?: string; readonly clientX?: number; readonly clientY?: number } | null,
+    pointerEvent: {
+      readonly pointerType?: string;
+      readonly clientX?: number;
+      readonly clientY?: number;
+    } | null,
     onAllowClose: () => void,
   ) => boolean;
 }
@@ -374,9 +374,7 @@ export interface SubmenuAimConeHandle {
  * React hook coordinating safe-triangle hover protection for nested submenus inside a parent menu.
  * Never intercepts keyboard or touch interactions.
  */
-export function useSubmenuAimCone(
-  options: UseSubmenuAimConeOptions = {},
-): SubmenuAimConeHandle {
+export function useSubmenuAimCone(options: UseSubmenuAimConeOptions = {}): SubmenuAimConeHandle {
   const dwellMs = options.dwellMs ?? SUBMENU_AIM_DWELL_MS;
   const controllerRef = useRef<SubmenuAimController | null>(null);
   if (controllerRef.current === null) {
@@ -511,10 +509,7 @@ export function useSubmenuAimCone(
       if (pointerEvent.pointerType !== undefined && pointerEvent.pointerType !== "mouse") {
         return false;
       }
-      if (
-        typeof pointerEvent.clientX !== "number" ||
-        typeof pointerEvent.clientY !== "number"
-      ) {
+      if (typeof pointerEvent.clientX !== "number" || typeof pointerEvent.clientY !== "number") {
         return false;
       }
       const geometry = getActiveSubmenuGeometry();

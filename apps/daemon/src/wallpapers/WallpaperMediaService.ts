@@ -22,19 +22,16 @@ import {
   resolveWebAssetPathAsync,
   safeResolveInsideDir,
   safeResolveLocalPath,
-  WALLPAPER_ENGINE_APP_ID
+  WALLPAPER_ENGINE_APP_ID,
 } from "@prismux/wallpaper/node";
 import { buildValidatedCorsHeaders } from "../server/CorsOrigin.js";
-import {
-  inspectSteamScenePackageAsync,
-  renderSteamScenePlayerHtml
-} from "./SteamScenePackage.js";
+import { inspectSteamScenePackageAsync, renderSteamScenePlayerHtml } from "./SteamScenePackage.js";
 import {
   computeBufferSha256,
   computeFileSha256,
   computeFileSha256Async,
   findExistingDuplicateByHash,
-  WallpaperCatalogIndex
+  WallpaperCatalogIndex,
 } from "./WallpaperCatalogIndex.js";
 import {
   ALLOWED_IMPORT_EXTENSIONS,
@@ -56,7 +53,7 @@ import {
   type WallpaperServiceOptions,
   type WallpaperSource,
   type WallpaperUserProperty,
-  type WallpaperUserPropertyOption
+  type WallpaperUserPropertyOption,
 } from "./WallpaperTypes.js";
 import { injectWebBridgeIntoHtml, type WebBridgeDefaultProps } from "./WallpaperWebBridge.js";
 
@@ -98,7 +95,7 @@ export {
   computeBufferSha256,
   computeFileSha256Async,
   computeFileSha256,
-  findExistingDuplicateByHash
+  findExistingDuplicateByHash,
 };
 
 export type {
@@ -114,14 +111,14 @@ export type {
   WallpaperRescanRequest,
   WallpaperImportRequest,
   WallpaperServiceOptions,
-  WallpaperCatalogScanStats
+  WallpaperCatalogScanStats,
 };
 
 export function parseLibraryFoldersVdf(vdfText: string): string[] {
   return parseLibraryFoldersVdfBase(vdfText, {
     filterAppId: WALLPAPER_ENGINE_APP_ID,
     includeAllLibraries: true,
-    resolvePaths: true
+    resolvePaths: true,
   });
 }
 
@@ -142,7 +139,7 @@ function sanitizeImportFileName(rawName: string): string {
 
 async function ensureUniqueDestPathAsync(
   targetDir: string,
-  preferredName: string
+  preferredName: string,
 ): Promise<string> {
   const ext = extname(preferredName);
   const stem = ext.length > 0 ? preferredName.slice(0, -ext.length) : preferredName;
@@ -164,20 +161,19 @@ async function ensureUniqueDestPathAsync(
 
 async function queryWindowsRegistryValue(
   keyPath: string,
-  valueName: string
+  valueName: string,
 ): Promise<string | null> {
   if (HOST_PLATFORM !== "win32") {
     return null;
   }
   try {
-    const { stdout } = await execFileAsync(
-      "reg.exe",
-      ["query", keyPath, "/v", valueName],
-      { timeout: 2_000, windowsHide: true }
-    );
+    const { stdout } = await execFileAsync("reg.exe", ["query", keyPath, "/v", valueName], {
+      timeout: 2_000,
+      windowsHide: true,
+    });
     const regex = new RegExp(
       `^\\s*${valueName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s+REG_\\w+\\s+(.+)$`,
-      "im"
+      "im",
     );
     const match = regex.exec(stdout);
     if (!match || !match[1]) {
@@ -195,10 +191,7 @@ export async function discoverDefaultSteamRoots(): Promise<string[]> {
   if (HOST_PLATFORM === "win32") {
     const [hkcuSteam, hklmSteam] = await Promise.all([
       queryWindowsRegistryValue("HKCU\\SOFTWARE\\Valve\\Steam", "SteamPath"),
-      queryWindowsRegistryValue(
-        "HKLM\\SOFTWARE\\WOW6432Node\\Valve\\Steam",
-        "InstallPath"
-      )
+      queryWindowsRegistryValue("HKLM\\SOFTWARE\\WOW6432Node\\Valve\\Steam", "InstallPath"),
     ]);
     rawCandidates.push(
       hkcuSteam,
@@ -208,7 +201,7 @@ export async function discoverDefaultSteamRoots(): Promise<string[]> {
       "D:\\Steam",
       "D:\\SteamLibrary",
       "E:\\Steam",
-      "E:\\SteamLibrary"
+      "E:\\SteamLibrary",
     );
   } else if (HOST_PLATFORM === "darwin") {
     const home = process.env.HOME;
@@ -218,10 +211,7 @@ export async function discoverDefaultSteamRoots(): Promise<string[]> {
   } else {
     const home = process.env.HOME;
     if (home) {
-      rawCandidates.push(
-        join(home, ".local", "share", "Steam"),
-        join(home, ".steam", "steam")
-      );
+      rawCandidates.push(join(home, ".local", "share", "Steam"), join(home, ".steam", "steam"));
     }
   }
 
@@ -274,8 +264,7 @@ export class WallpaperMediaService {
       .map((dir) => resolve(dir));
     this.steamRootOverride = (options.steamRootOverride ?? "").trim();
     this.advancedEngineEnabled = options.advancedEngineEnabled === true;
-    this.steamRootsDiscoverer =
-      options.steamRootsDiscoverer ?? discoverDefaultSteamRoots;
+    this.steamRootsDiscoverer = options.steamRootsDiscoverer ?? discoverDefaultSteamRoots;
     this.catalogIndex = new WallpaperCatalogIndex(options.dataDir);
   }
 
@@ -391,8 +380,8 @@ export class WallpaperMediaService {
         dirs
           .map((d) => d.trim())
           .filter((d) => d.length > 0)
-          .map((d) => resolve(d))
-      )
+          .map((d) => resolve(d)),
+      ),
     ];
   }
 
@@ -427,7 +416,7 @@ export class WallpaperMediaService {
 
     await Promise.all([
       NodeFSP.mkdir(this.customWallpaperDir, { recursive: true }),
-      this.catalogIndex.ensureLoaded()
+      this.catalogIndex.ensureLoaded(),
     ]);
 
     const cycle = this.catalogIndex.beginScanCycle();
@@ -444,7 +433,7 @@ export class WallpaperMediaService {
         collected,
         nextItemsById,
         scanAdvancedEngineEnabled,
-        cycle.counters
+        cycle.counters,
       );
     }
 
@@ -455,7 +444,7 @@ export class WallpaperMediaService {
     >();
     const localScanDirs = [
       this.customWallpaperDir,
-      ...scanCustomDirs.filter((d) => d !== this.customWallpaperDir)
+      ...scanCustomDirs.filter((d) => d !== this.customWallpaperDir),
     ];
     for (const dir of localScanDirs) {
       if (await pathExistsAsync(dir)) {
@@ -464,7 +453,7 @@ export class WallpaperMediaService {
           collected,
           nextItemsById,
           seenCustomBySize,
-          cycle.counters
+          cycle.counters,
         );
       }
     }
@@ -495,7 +484,7 @@ export class WallpaperMediaService {
       steamRoots,
       workshopDirs,
       items: collected,
-      totalCount: collected.length
+      totalCount: collected.length,
     };
     this.lastInventory = snapshot;
     return snapshot;
@@ -525,21 +514,21 @@ export class WallpaperMediaService {
         throw new WallpaperServiceError(
           404,
           "SOURCE_NOT_FOUND",
-          `Source wallpaper file not found: "${resolvedSrc}".`
+          `Source wallpaper file not found: "${resolvedSrc}".`,
         );
       }
       if (!st.isFile()) {
         throw new WallpaperServiceError(
           400,
           "INVALID_SOURCE",
-          "sourcePath must refer to a regular file."
+          "sourcePath must refer to a regular file.",
         );
       }
       if (st.size <= 0 || st.size > MAX_IMPORT_SOURCE_FILE_BYTES) {
         throw new WallpaperServiceError(
           400,
           "INVALID_FILE_SIZE",
-          `Imported wallpaper size must be between 1 byte and ${MAX_IMPORT_SOURCE_FILE_BYTES} bytes.`
+          `Imported wallpaper size must be between 1 byte and ${MAX_IMPORT_SOURCE_FILE_BYTES} bytes.`,
         );
       }
       const ext = extname(resolvedSrc).toLowerCase();
@@ -547,7 +536,7 @@ export class WallpaperMediaService {
         throw new WallpaperServiceError(
           400,
           "UNSUPPORTED_EXTENSION",
-          `Unsupported wallpaper file extension "${ext}".`
+          `Unsupported wallpaper file extension "${ext}".`,
         );
       }
 
@@ -556,7 +545,7 @@ export class WallpaperMediaService {
       const existingDup = await this.catalogIndex.findExistingDuplicateByHashAsync(
         this.customWallpaperDir,
         st.size,
-        contentSha256
+        contentSha256,
       );
       if (existingDup !== null) {
         destPath = existingDup;
@@ -566,9 +555,7 @@ export class WallpaperMediaService {
             ? sanitizeImportFileName(request.fileName)
             : sanitizeImportFileName(basename(resolvedSrc));
         const finalName =
-          extname(preferredName).toLowerCase() === ext
-            ? preferredName
-            : `${preferredName}${ext}`;
+          extname(preferredName).toLowerCase() === ext ? preferredName : `${preferredName}${ext}`;
         destPath = await ensureUniqueDestPathAsync(this.customWallpaperDir, finalName);
         await this.atomicCopyFileAsync(resolvedSrc, destPath);
       }
@@ -584,18 +571,16 @@ export class WallpaperMediaService {
         throw new WallpaperServiceError(
           400,
           "UNSUPPORTED_EXTENSION",
-          `Unsupported wallpaper file extension "${ext}".`
+          `Unsupported wallpaper file extension "${ext}".`,
         );
       }
-      const cleanBase64 = request.base64
-        .trim()
-        .replace(/^data:[^;]+;base64,/i, "");
+      const cleanBase64 = request.base64.trim().replace(/^data:[^;]+;base64,/i, "");
       const bytes = Buffer.from(cleanBase64, "base64");
       if (bytes.byteLength <= 0 || bytes.byteLength > MAX_IMPORT_DECODED_BYTES) {
         throw new WallpaperServiceError(
           400,
           "INVALID_FILE_SIZE",
-          `Decoded wallpaper size must be between 1 byte and ${MAX_IMPORT_DECODED_BYTES} bytes.`
+          `Decoded wallpaper size must be between 1 byte and ${MAX_IMPORT_DECODED_BYTES} bytes.`,
         );
       }
 
@@ -604,7 +589,7 @@ export class WallpaperMediaService {
       const existingDup = await this.catalogIndex.findExistingDuplicateByHashAsync(
         this.customWallpaperDir,
         bytes.byteLength,
-        contentSha256
+        contentSha256,
       );
       if (existingDup !== null) {
         destPath = existingDup;
@@ -616,7 +601,7 @@ export class WallpaperMediaService {
       throw new WallpaperServiceError(
         400,
         "INVALID_IMPORT_PAYLOAD",
-        "Provide either { sourcePath } or { fileName, base64 }."
+        "Provide either { sourcePath } or { fileName, base64 }.",
       );
     }
 
@@ -636,17 +621,13 @@ export class WallpaperMediaService {
         indexed.item.title = request.title.trim();
       }
     } else {
-      indexed = await this.catalogIndex.indexSingleCustomFile(
-        destPath,
-        this.customWallpaperDir,
-        {
-          sha256: contentSha256,
-          fileSize: contentSize,
-          ...(typeof request.title === "string" && request.title.trim().length > 0
-            ? { title: request.title.trim() }
-            : {})
-        }
-      );
+      indexed = await this.catalogIndex.indexSingleCustomFile(destPath, this.customWallpaperDir, {
+        sha256: contentSha256,
+        fileSize: contentSize,
+        ...(typeof request.title === "string" && request.title.trim().length > 0
+          ? { title: request.title.trim() }
+          : {}),
+      });
       this.itemsById.set(indexed.item.id, indexed);
       if (this.inFlightRescan !== null) {
         this.pendingImportsDuringScan.set(indexed.item.id, indexed);
@@ -655,20 +636,16 @@ export class WallpaperMediaService {
 
     let inventory: WallpaperInventorySnapshot;
     if (this.lastInventory !== null) {
-      const existingIdx = this.lastInventory.items.findIndex(
-        (item) => item.id === indexed.item.id
-      );
+      const existingIdx = this.lastInventory.items.findIndex((item) => item.id === indexed.item.id);
       const nextItems =
         existingIdx >= 0
-          ? this.lastInventory.items.map((item, idx) =>
-              idx === existingIdx ? indexed.item : item
-            )
+          ? this.lastInventory.items.map((item, idx) => (idx === existingIdx ? indexed.item : item))
           : [...this.lastInventory.items, indexed.item];
       inventory = {
         ...this.lastInventory,
         scannedAt: Date.now(),
         items: nextItems,
-        totalCount: nextItems.length
+        totalCount: nextItems.length,
       };
       this.lastInventory = inventory;
     } else {
@@ -684,18 +661,14 @@ export class WallpaperMediaService {
         steamRoots: [],
         workshopDirs: [],
         items,
-        totalCount: items.length
+        totalCount: items.length,
       };
     }
 
     return { item: indexed.item, inventory };
   }
 
-  async servePreview(
-    rawId: string,
-    req: IncomingMessage,
-    res: ServerResponse
-  ): Promise<void> {
+  async servePreview(rawId: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
     const entry = await this.resolveIndexedEntry(rawId);
     if (!entry) {
       this.writeError(res, 404, "WALLPAPER_NOT_FOUND", "Wallpaper not found.");
@@ -709,11 +682,7 @@ export class WallpaperMediaService {
     await this.streamValidatedFile(target, entry.allowedRoot, req, res, "private, max-age=300");
   }
 
-  async serveMedia(
-    rawId: string,
-    req: IncomingMessage,
-    res: ServerResponse
-  ): Promise<void> {
+  async serveMedia(rawId: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
     const entry = await this.resolveIndexedEntry(rawId);
     if (!entry) {
       this.writeError(res, 404, "WALLPAPER_NOT_FOUND", "Wallpaper not found.");
@@ -741,21 +710,20 @@ export class WallpaperMediaService {
     rawRelPath: string,
     req: IncomingMessage,
     res: ServerResponse,
-    options?: { advancedEngineEnabled?: boolean }
+    options?: { advancedEngineEnabled?: boolean },
   ): Promise<void> {
     if (hasRawTraversal(rawRelPath)) {
       this.writeError(res, 403, "PATH_TRAVERSAL_BLOCKED", "Path traversal is forbidden.");
       return;
     }
 
-    const engineEnabled =
-      options?.advancedEngineEnabled ?? this.advancedEngineEnabled;
+    const engineEnabled = options?.advancedEngineEnabled ?? this.advancedEngineEnabled;
     if (!engineEnabled) {
       this.writeError(
         res,
         403,
         "ENGINE_DISABLED",
-        "Advanced wallpaper rendering engine (Web / Steam Scene) is disabled."
+        "Advanced wallpaper rendering engine (Web / Steam Scene) is disabled.",
       );
       return;
     }
@@ -767,8 +735,15 @@ export class WallpaperMediaService {
     }
 
     const cachedRealRoot = await this.getCachedRealRoot(entry.allowedRoot);
-    if (!(await isPathStrictlyInsideDirAsync(entry.scenePkgPath, entry.allowedRoot, cachedRealRoot))) {
-      this.writeError(res, 403, "PATH_TRAVERSAL_BLOCKED", "Scene package escapes allowed directory.");
+    if (
+      !(await isPathStrictlyInsideDirAsync(entry.scenePkgPath, entry.allowedRoot, cachedRealRoot))
+    ) {
+      this.writeError(
+        res,
+        403,
+        "PATH_TRAVERSAL_BLOCKED",
+        "Scene package escapes allowed directory.",
+      );
       return;
     }
 
@@ -817,7 +792,7 @@ export class WallpaperMediaService {
         "content-length": String(body.byteLength),
         "cache-control": "no-cache",
         ...buildValidatedCorsHeaders(req),
-        "cross-origin-resource-policy": "cross-origin"
+        "cross-origin-resource-policy": "cross-origin",
       });
       if (req.method?.toUpperCase() === "HEAD") {
         res.end();
@@ -848,7 +823,7 @@ export class WallpaperMediaService {
       req,
       res,
       "private, max-age=300",
-      cachedRealRoot
+      cachedRealRoot,
     );
   }
 
@@ -857,21 +832,20 @@ export class WallpaperMediaService {
     rawRelPath: string,
     req: IncomingMessage,
     res: ServerResponse,
-    options?: { refererWallpaperId?: string | null; advancedEngineEnabled?: boolean }
+    options?: { refererWallpaperId?: string | null; advancedEngineEnabled?: boolean },
   ): Promise<void> {
     if (hasRawTraversal(rawRelPath)) {
       this.writeError(res, 403, "PATH_TRAVERSAL_BLOCKED", "Path traversal is forbidden.");
       return;
     }
 
-    const engineEnabled =
-      options?.advancedEngineEnabled ?? this.advancedEngineEnabled;
+    const engineEnabled = options?.advancedEngineEnabled ?? this.advancedEngineEnabled;
     if (!engineEnabled) {
       this.writeError(
         res,
         403,
         "ENGINE_DISABLED",
-        "Advanced wallpaper rendering engine (Web / Steam Scene) is disabled."
+        "Advanced wallpaper rendering engine (Web / Steam Scene) is disabled.",
       );
       return;
     }
@@ -885,8 +859,7 @@ export class WallpaperMediaService {
       const refererEntry = await this.resolveIndexedEntry(options.refererWallpaperId);
       if (refererEntry && refererEntry.webRootDir) {
         entry = refererEntry;
-        effectiveRelPath =
-          rawRelPath.trim().length > 0 ? `${rawId}/${rawRelPath}` : rawId;
+        effectiveRelPath = rawRelPath.trim().length > 0 ? `${rawId}/${rawRelPath}` : rawId;
         if (hasRawTraversal(effectiveRelPath)) {
           this.writeError(res, 403, "PATH_TRAVERSAL_BLOCKED", "Path traversal is forbidden.");
           return;
@@ -908,14 +881,19 @@ export class WallpaperMediaService {
     const resolvedOutcome = await resolveWebAssetPathAsync(
       entry.webRootDir,
       requestedRel,
-      cachedRealRoot
+      cachedRealRoot,
     );
     if (!resolvedOutcome.ok) {
       if (resolvedOutcome.kind === "not_found") {
         this.writeError(res, 404, "ASSET_NOT_FOUND", "Web wallpaper asset not found.");
         return;
       }
-      this.writeError(res, 403, "PATH_TRAVERSAL_BLOCKED", "Asset path escapes wallpaper directory.");
+      this.writeError(
+        res,
+        403,
+        "PATH_TRAVERSAL_BLOCKED",
+        "Asset path escapes wallpaper directory.",
+      );
       return;
     }
 
@@ -932,7 +910,7 @@ export class WallpaperMediaService {
       req,
       res,
       "no-cache",
-      cachedRealRoot
+      cachedRealRoot,
     );
   }
 
@@ -945,7 +923,7 @@ export class WallpaperMediaService {
     entry: IndexedWallpaperEntry,
     req: IncomingMessage,
     res: ServerResponse,
-    cachedRealRoot?: string
+    cachedRealRoot?: string,
   ): Promise<void> {
     if (
       !entry.webRootDir ||
@@ -979,7 +957,7 @@ export class WallpaperMediaService {
       "content-length": String(body.byteLength),
       "cache-control": "no-cache",
       ...buildValidatedCorsHeaders(req),
-      "cross-origin-resource-policy": "cross-origin"
+      "cross-origin-resource-policy": "cross-origin",
     });
     if (req.method?.toUpperCase() === "HEAD") {
       res.end();
@@ -1012,14 +990,12 @@ export class WallpaperMediaService {
     }
   }
 
-  private async resolveIndexedEntry(
-    rawId: string
-  ): Promise<IndexedWallpaperEntry | null> {
+  private async resolveIndexedEntry(rawId: string): Promise<IndexedWallpaperEntry | null> {
     if (hasRawTraversal(rawId)) {
       throw new WallpaperServiceError(
         403,
         "PATH_TRAVERSAL_BLOCKED",
-        "Invalid wallpaper identifier."
+        "Invalid wallpaper identifier.",
       );
     }
     let decodedId: string;
@@ -1032,7 +1008,7 @@ export class WallpaperMediaService {
       throw new WallpaperServiceError(
         403,
         "PATH_TRAVERSAL_BLOCKED",
-        "Invalid wallpaper identifier."
+        "Invalid wallpaper identifier.",
       );
     }
 
@@ -1046,9 +1022,7 @@ export class WallpaperMediaService {
     return this.itemsById.get(decodedId) ?? null;
   }
 
-  private async resolveAllSteamLibraryRoots(
-    steamRootOverride: string
-  ): Promise<string[]> {
+  private async resolveAllSteamLibraryRoots(steamRootOverride: string): Promise<string[]> {
     const roots: string[] = [];
     const seen = new Set<string>();
 
@@ -1072,7 +1046,7 @@ export class WallpaperMediaService {
       await addRoot(seed);
       const vdfCandidates = [
         join(seed, "steamapps", "libraryfolders.vdf"),
-        join(seed, "config", "libraryfolders.vdf")
+        join(seed, "config", "libraryfolders.vdf"),
       ];
       for (const vdfPath of vdfCandidates) {
         try {
@@ -1093,13 +1067,7 @@ export class WallpaperMediaService {
     const dirs: string[] = [];
     const seen = new Set<string>();
     for (const root of steamRoots) {
-      const candidate = join(
-        root,
-        "steamapps",
-        "workshop",
-        "content",
-        WALLPAPER_ENGINE_APP_ID
-      );
+      const candidate = join(root, "steamapps", "workshop", "content", WALLPAPER_ENGINE_APP_ID);
       if (!(await pathExistsAsync(candidate))) {
         continue;
       }
@@ -1121,7 +1089,7 @@ export class WallpaperMediaService {
     req: IncomingMessage,
     res: ServerResponse,
     cacheControl: string,
-    cachedRealRoot?: string
+    cachedRealRoot?: string,
   ): Promise<void> {
     const realRoot = cachedRealRoot ?? (await this.getCachedRealRoot(allowedRoot));
     if (!(await isPathStrictlyInsideDirAsync(filePath, allowedRoot, realRoot))) {
@@ -1162,7 +1130,7 @@ export class WallpaperMediaService {
         "content-range": `bytes */${totalSize}`,
         "cache-control": cacheControl,
         ...corsHeaders,
-        "cross-origin-resource-policy": "cross-origin"
+        "cross-origin-resource-policy": "cross-origin",
       });
       res.end();
       return;
@@ -1174,7 +1142,7 @@ export class WallpaperMediaService {
       "cache-control": cacheControl,
       ...corsHeaders,
       "cross-origin-resource-policy": "cross-origin",
-      etag
+      etag,
     };
 
     if (req.method?.toUpperCase() === "HEAD") {
@@ -1183,12 +1151,12 @@ export class WallpaperMediaService {
         res.writeHead(206, {
           ...commonHeaders,
           "content-range": `bytes ${parsedRange.start}-${parsedRange.end}/${totalSize}`,
-          "content-length": String(chunkLength)
+          "content-length": String(chunkLength),
         });
       } else {
         res.writeHead(200, {
           ...commonHeaders,
-          "content-length": String(totalSize)
+          "content-length": String(totalSize),
         });
       }
       res.end();
@@ -1198,7 +1166,7 @@ export class WallpaperMediaService {
     if (totalSize === 0) {
       res.writeHead(200, {
         ...commonHeaders,
-        "content-length": "0"
+        "content-length": "0",
       });
       res.end();
       return;
@@ -1209,19 +1177,19 @@ export class WallpaperMediaService {
       res.writeHead(206, {
         ...commonHeaders,
         "content-range": `bytes ${parsedRange.start}-${parsedRange.end}/${totalSize}`,
-        "content-length": String(chunkLength)
+        "content-length": String(chunkLength),
       });
     } else {
       res.writeHead(200, {
         ...commonHeaders,
-        "content-length": String(totalSize)
+        "content-length": String(totalSize),
       });
     }
 
     const stream = createReadStream(filePath, {
       start: sliceStart + parsedRange.start,
       end: sliceStart + parsedRange.end,
-      highWaterMark: Math.min(256 * 1024, DEFAULT_CHUNK_BYTES)
+      highWaterMark: Math.min(256 * 1024, DEFAULT_CHUNK_BYTES),
     });
 
     const cleanup = () => {
@@ -1248,7 +1216,7 @@ export class WallpaperMediaService {
     req: IncomingMessage,
     res: ServerResponse,
     cacheControl: string,
-    cachedRealRoot?: string
+    cachedRealRoot?: string,
   ): Promise<void> {
     const realRoot = cachedRealRoot ?? (await this.getCachedRealRoot(allowedRoot));
     if (!(await isPathStrictlyInsideDirAsync(filePath, allowedRoot, realRoot))) {
@@ -1286,7 +1254,7 @@ export class WallpaperMediaService {
         "content-range": `bytes */${totalSize}`,
         "cache-control": cacheControl,
         ...corsHeaders,
-        "cross-origin-resource-policy": "cross-origin"
+        "cross-origin-resource-policy": "cross-origin",
       });
       res.end();
       return;
@@ -1298,7 +1266,7 @@ export class WallpaperMediaService {
       "cache-control": cacheControl,
       ...corsHeaders,
       "cross-origin-resource-policy": "cross-origin",
-      etag
+      etag,
     };
 
     if (req.method?.toUpperCase() === "HEAD") {
@@ -1307,12 +1275,12 @@ export class WallpaperMediaService {
         res.writeHead(206, {
           ...commonHeaders,
           "content-range": `bytes ${parsedRange.start}-${parsedRange.end}/${totalSize}`,
-          "content-length": String(chunkLength)
+          "content-length": String(chunkLength),
         });
       } else {
         res.writeHead(200, {
           ...commonHeaders,
-          "content-length": String(totalSize)
+          "content-length": String(totalSize),
         });
       }
       res.end();
@@ -1322,7 +1290,7 @@ export class WallpaperMediaService {
     if (totalSize === 0) {
       res.writeHead(200, {
         ...commonHeaders,
-        "content-length": "0"
+        "content-length": "0",
       });
       res.end();
       return;
@@ -1333,19 +1301,19 @@ export class WallpaperMediaService {
       res.writeHead(206, {
         ...commonHeaders,
         "content-range": `bytes ${parsedRange.start}-${parsedRange.end}/${totalSize}`,
-        "content-length": String(chunkLength)
+        "content-length": String(chunkLength),
       });
     } else {
       res.writeHead(200, {
         ...commonHeaders,
-        "content-length": String(totalSize)
+        "content-length": String(totalSize),
       });
     }
 
     const stream = createReadStream(filePath, {
       start: parsedRange.start,
       end: parsedRange.end,
-      highWaterMark: Math.min(256 * 1024, DEFAULT_CHUNK_BYTES)
+      highWaterMark: Math.min(256 * 1024, DEFAULT_CHUNK_BYTES),
     });
 
     const cleanup = () => {
@@ -1369,10 +1337,7 @@ export class WallpaperMediaService {
   private async atomicCopyFileAsync(srcPath: string, destPath: string): Promise<void> {
     const dir = dirname(destPath);
     await NodeFSP.mkdir(dir, { recursive: true });
-    const tmpPath = join(
-      dir,
-      `.tmp-${basename(destPath)}-${process.pid}-${randomUUID()}`
-    );
+    const tmpPath = join(dir, `.tmp-${basename(destPath)}-${process.pid}-${randomUUID()}`);
     try {
       await NodeFSP.copyFile(srcPath, tmpPath);
       await NodeFSP.rename(tmpPath, destPath);
@@ -1389,10 +1354,7 @@ export class WallpaperMediaService {
   private async atomicWriteBytesAsync(destPath: string, bytes: Uint8Array): Promise<void> {
     const dir = dirname(destPath);
     await NodeFSP.mkdir(dir, { recursive: true });
-    const tmpPath = join(
-      dir,
-      `.tmp-${basename(destPath)}-${process.pid}-${randomUUID()}`
-    );
+    const tmpPath = join(dir, `.tmp-${basename(destPath)}-${process.pid}-${randomUUID()}`);
     try {
       await NodeFSP.writeFile(tmpPath, bytes);
       await NodeFSP.rename(tmpPath, destPath);
@@ -1406,19 +1368,14 @@ export class WallpaperMediaService {
     }
   }
 
-  private writeError(
-    res: ServerResponse,
-    statusCode: number,
-    code: string,
-    message: string
-  ): void {
+  private writeError(res: ServerResponse, statusCode: number, code: string, message: string): void {
     if (res.destroyed || res.writableEnded) {
       return;
     }
     const body = `${JSON.stringify({ ok: false, error: { code, message } })}\n`;
     res.writeHead(statusCode, {
       "content-type": "application/json; charset=utf-8",
-      "content-length": String(Buffer.byteLength(body, "utf8"))
+      "content-length": String(Buffer.byteLength(body, "utf8")),
     });
     res.end(body);
   }

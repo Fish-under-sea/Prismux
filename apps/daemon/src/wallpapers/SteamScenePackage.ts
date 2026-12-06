@@ -79,7 +79,7 @@ const AUDIO_MIME_BY_EXT: Readonly<Record<string, string>> = {
   ".wav": "audio/wav",
   ".flac": "audio/flac",
   ".m4a": "audio/mp4",
-  ".aac": "audio/aac"
+  ".aac": "audio/aac",
 };
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -159,9 +159,7 @@ function parseSceneVec(raw: unknown): number[] | null {
     return nums;
   }
   if (Array.isArray(unwrapped)) {
-    const nums = unwrapped.map((v) =>
-      typeof v === "number" ? v : Number.parseFloat(String(v))
-    );
+    const nums = unwrapped.map((v) => (typeof v === "number" ? v : Number.parseFloat(String(v))));
     if (nums.length > 0 && nums.every((n) => Number.isFinite(n))) {
       return nums;
     }
@@ -169,10 +167,7 @@ function parseSceneVec(raw: unknown): number[] | null {
   return null;
 }
 
-function parseSceneVec2(
-  raw: unknown,
-  fallback: readonly [number, number]
-): [number, number] {
+function parseSceneVec2(raw: unknown, fallback: readonly [number, number]): [number, number] {
   const vec = parseSceneVec(raw);
   if (!vec || vec.length < 2) {
     return [fallback[0], fallback[1]];
@@ -182,7 +177,7 @@ function parseSceneVec2(
 
 function parseSceneVec3(
   raw: unknown,
-  fallback: readonly [number, number, number]
+  fallback: readonly [number, number, number],
 ): [number, number, number] {
   const vec = parseSceneVec(raw);
   if (!vec || vec.length < 2) {
@@ -214,7 +209,7 @@ function finalizeParsedPkgHeader(
   dataBase: number,
   fileSize: number,
   rawEntries: readonly RawPkgEntry[],
-  prefetch: PrefetchWindow
+  prefetch: PrefetchWindow,
 ): ParsedPkgHeader {
   const entries: SteamScenePkgEntry[] = [];
   for (const item of rawEntries) {
@@ -227,17 +222,13 @@ function finalizeParsedPkgHeader(
       name: item.name,
       normalizedName: normalizeEntryPath(item.name),
       offset: item.offset,
-      length: item.length
+      length: item.length,
     });
   }
   return { magic, dataBase, entries, prefetch };
 }
 
-function readFromPrefetch(
-  prefetch: PrefetchWindow,
-  offset: number,
-  length: number
-): Buffer | null {
+function readFromPrefetch(prefetch: PrefetchWindow, offset: number, length: number): Buffer | null {
   const relStart = offset - prefetch.fileStart;
   if (relStart >= 0 && relStart + length <= prefetch.buf.length) {
     return prefetch.buf.subarray(relStart, relStart + length);
@@ -249,7 +240,7 @@ function readExactBytesSync(
   fd: number,
   offset: number,
   length: number,
-  prefetch?: PrefetchWindow
+  prefetch?: PrefetchWindow,
 ): Buffer | null {
   if (length <= 0 || offset < 0) {
     return null;
@@ -276,7 +267,7 @@ async function readExactBytesAsync(
   fh: NodeFSP.FileHandle,
   offset: number,
   length: number,
-  prefetch?: PrefetchWindow
+  prefetch?: PrefetchWindow,
 ): Promise<Buffer | null> {
   if (length <= 0 || offset < 0) {
     return null;
@@ -290,12 +281,7 @@ async function readExactBytesAsync(
   const buf = Buffer.allocUnsafe(length);
   let totalRead = 0;
   while (totalRead < length) {
-    const { bytesRead } = await fh.read(
-      buf,
-      totalRead,
-      length - totalRead,
-      offset + totalRead
-    );
+    const { bytesRead } = await fh.read(buf, totalRead, length - totalRead, offset + totalRead);
     if (bytesRead <= 0) {
       return null;
     }
@@ -391,7 +377,7 @@ function readPkgHeaderIndexSync(fd: number, fileSize: number): ParsedPkgHeader |
   const dataBase = eofOffset - (buf.length - pos);
   return finalizeParsedPkgHeader(magic, dataBase, fileSize, rawEntries, {
     fileStart: eofOffset - buf.length,
-    buf
+    buf,
   });
 }
 
@@ -400,7 +386,7 @@ function readPkgHeaderIndexSync(fd: number, fileSize: number): ParsedPkgHeader |
  */
 async function readPkgHeaderIndexAsync(
   fh: NodeFSP.FileHandle,
-  fileSize: number
+  fileSize: number,
 ): Promise<ParsedPkgHeader | null> {
   if (fileSize < 16) {
     return null;
@@ -424,7 +410,7 @@ async function readPkgHeaderIndexAsync(
           chunk,
           totalGot,
           chunkLen - totalGot,
-          eofOffset + totalGot
+          eofOffset + totalGot,
         );
         if (bytesRead <= 0) {
           return false;
@@ -488,13 +474,13 @@ async function readPkgHeaderIndexAsync(
   const dataBase = eofOffset - (buf.length - pos);
   return finalizeParsedPkgHeader(magic, dataBase, fileSize, rawEntries, {
     fileStart: eofOffset - buf.length,
-    buf
+    buf,
   });
 }
 
 function readNullTerminatedAscii(
   buf: Buffer,
-  startOffset: number
+  startOffset: number,
 ): { value: string; nextOffset: number } | null {
   if (startOffset < 0 || startOffset >= buf.length) {
     return null;
@@ -505,13 +491,13 @@ function readNullTerminatedAscii(
   }
   return {
     value: buf.subarray(startOffset, zeroIdx).toString("ascii"),
-    nextOffset: zeroIdx + 1
+    nextOffset: zeroIdx + 1,
   };
 }
 
 function sniffMediaMagic(
   head: Buffer,
-  videoHint: boolean
+  videoHint: boolean,
 ): { kind: "image" | "video"; mimeType: string } | null {
   if (head.length < 4) {
     return null;
@@ -535,12 +521,7 @@ function sniffMediaMagic(
     return { kind: "image", mimeType: "image/jpeg" };
   }
   // PNG: 89 50 4E 47
-  if (
-    head[0] === 0x89 &&
-    head[1] === 0x50 &&
-    head[2] === 0x4e &&
-    head[3] === 0x47
-  ) {
+  if (head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47) {
     return { kind: "image", mimeType: "image/png" };
   }
   // WebP: RIFF....WEBP
@@ -558,12 +539,7 @@ function sniffMediaMagic(
     return { kind: "image", mimeType: "image/webp" };
   }
   // GIF: GIF8
-  if (
-    head[0] === 0x47 &&
-    head[1] === 0x49 &&
-    head[2] === 0x46 &&
-    head[3] === 0x38
-  ) {
+  if (head[0] === 0x47 && head[1] === 0x49 && head[2] === 0x46 && head[3] === 0x38) {
     return { kind: "image", mimeType: "image/gif" };
   }
   // BMP: BM
@@ -588,7 +564,7 @@ function parseTexProbeBuffer(
   entry: SteamScenePkgEntry,
   entryStart: number,
   entryEnd: number,
-  fileSize: number
+  fileSize: number,
 ): InspectedTexMedia | null {
   const texv = readNullTerminatedAscii(hdr, 0);
   if (!texv || !texv.value.startsWith("TEXV")) {
@@ -706,21 +682,9 @@ function parseTexProbeBuffer(
   }
 
   const width =
-    imageWidth > 0
-      ? imageWidth
-      : mipWidth > 0
-        ? mipWidth
-        : texWidth > 0
-          ? texWidth
-          : null;
+    imageWidth > 0 ? imageWidth : mipWidth > 0 ? mipWidth : texWidth > 0 ? texWidth : null;
   const height =
-    imageHeight > 0
-      ? imageHeight
-      : mipHeight > 0
-        ? mipHeight
-        : texHeight > 0
-          ? texHeight
-          : null;
+    imageHeight > 0 ? imageHeight : mipHeight > 0 ? mipHeight : texHeight > 0 ? texHeight : null;
 
   return {
     entryName: entry.normalizedName,
@@ -729,13 +693,11 @@ function parseTexProbeBuffer(
     byteStart,
     byteLength: byteLen,
     width,
-    height
+    height,
   };
 }
 
-function parseTexHeaderDimensionsBuffer(
-  hdr: Buffer
-): { width: number; height: number } | null {
+function parseTexHeaderDimensionsBuffer(hdr: Buffer): { width: number; height: number } | null {
   const texv = readNullTerminatedAscii(hdr, 0);
   if (!texv || !texv.value.startsWith("TEXV")) {
     return null;
@@ -761,7 +723,7 @@ function inspectTexEntrySync(
   fd: number,
   fileSize: number,
   header: ParsedPkgHeader,
-  entry: SteamScenePkgEntry
+  entry: SteamScenePkgEntry,
 ): InspectedTexMedia | null {
   if (isMaskTexturePath(entry.normalizedName) || entry.length < 48) {
     return null;
@@ -783,7 +745,7 @@ async function inspectTexEntryAsync(
   fh: NodeFSP.FileHandle,
   fileSize: number,
   header: ParsedPkgHeader,
-  entry: SteamScenePkgEntry
+  entry: SteamScenePkgEntry,
 ): Promise<InspectedTexMedia | null> {
   if (isMaskTexturePath(entry.normalizedName) || entry.length < 48) {
     return null;
@@ -805,7 +767,7 @@ function readTexHeaderDimensionsSync(
   fd: number,
   fileSize: number,
   header: ParsedPkgHeader,
-  entry: SteamScenePkgEntry
+  entry: SteamScenePkgEntry,
 ): { width: number; height: number } | null {
   if (isMaskTexturePath(entry.normalizedName) || entry.length < 48) {
     return null;
@@ -823,7 +785,7 @@ async function readTexHeaderDimensionsAsync(
   fh: NodeFSP.FileHandle,
   fileSize: number,
   header: ParsedPkgHeader,
-  entry: SteamScenePkgEntry
+  entry: SteamScenePkgEntry,
 ): Promise<{ width: number; height: number } | null> {
   if (isMaskTexturePath(entry.normalizedName) || entry.length < 48) {
     return null;
@@ -837,7 +799,7 @@ async function readTexHeaderDimensionsAsync(
     fh,
     entryStart,
     Math.min(entry.length, 96),
-    header.prefetch
+    header.prefetch,
   );
   return hdr ? parseTexHeaderDimensionsBuffer(hdr) : null;
 }
@@ -857,7 +819,7 @@ function readJsonEntrySync(
   fd: number,
   header: ParsedPkgHeader,
   entry: SteamScenePkgEntry | undefined,
-  cache: Map<string, unknown>
+  cache: Map<string, unknown>,
 ): unknown {
   if (!entry || entry.length <= 0 || entry.length > MAX_JSON_ENTRY_BYTES) {
     return null;
@@ -867,7 +829,7 @@ function readJsonEntrySync(
     return cache.get(key);
   }
   const parsed = parseJsonBuffer(
-    readExactBytesSync(fd, header.dataBase + entry.offset, entry.length, header.prefetch)
+    readExactBytesSync(fd, header.dataBase + entry.offset, entry.length, header.prefetch),
   );
   cache.set(key, parsed);
   return parsed;
@@ -877,7 +839,7 @@ async function readJsonEntryAsync(
   fh: NodeFSP.FileHandle,
   header: ParsedPkgHeader,
   entry: SteamScenePkgEntry | undefined,
-  cache: Map<string, unknown>
+  cache: Map<string, unknown>,
 ): Promise<unknown> {
   if (!entry || entry.length <= 0 || entry.length > MAX_JSON_ENTRY_BYTES) {
     return null;
@@ -887,7 +849,7 @@ async function readJsonEntryAsync(
     return cache.get(key);
   }
   const parsed = parseJsonBuffer(
-    await readExactBytesAsync(fh, header.dataBase + entry.offset, entry.length, header.prefetch)
+    await readExactBytesAsync(fh, header.dataBase + entry.offset, entry.length, header.prefetch),
   );
   cache.set(key, parsed);
   return parsed;
@@ -905,7 +867,7 @@ function extractEffectTags(rawEffects: unknown): string[] {
     "shake",
     "pulse",
     "twirl",
-    "iris"
+    "iris",
   ];
   for (const eff of rawEffects) {
     if (!isPlainRecord(eff)) {
@@ -938,7 +900,9 @@ type ResolvedObjectImage =
   | { kind: "puppet" }
   | { kind: "tex"; entry: SteamScenePkgEntry };
 
-function buildEntryLookup(entries: readonly SteamScenePkgEntry[]): (relPath: string) => SteamScenePkgEntry | undefined {
+function buildEntryLookup(
+  entries: readonly SteamScenePkgEntry[],
+): (relPath: string) => SteamScenePkgEntry | undefined {
   const entriesByLower = new Map<string, SteamScenePkgEntry>();
   for (const entry of entries) {
     const key = entry.normalizedName.toLowerCase();
@@ -952,7 +916,7 @@ function buildEntryLookup(entries: readonly SteamScenePkgEntry[]): (relPath: str
 
 function resolveTexEntryFromTextureRef(
   rawTexRef: string,
-  lookupEntry: (relPath: string) => SteamScenePkgEntry | undefined
+  lookupEntry: (relPath: string) => SteamScenePkgEntry | undefined,
 ): SteamScenePkgEntry | undefined {
   const clean = normalizeEntryPath(rawTexRef);
   if (clean.length === 0) {
@@ -973,7 +937,7 @@ function resolveTexEntryFromTextureRef(
 
 function resolveTexFromMaterialJson(
   matJson: unknown,
-  lookupEntry: (relPath: string) => SteamScenePkgEntry | undefined
+  lookupEntry: (relPath: string) => SteamScenePkgEntry | undefined,
 ): SteamScenePkgEntry | undefined {
   if (!isPlainRecord(matJson) || !Array.isArray(matJson["passes"])) {
     return undefined;
@@ -1020,7 +984,7 @@ function isUnsupportedBackdropCoverage(
   scaleX: number,
   scaleY: number,
   orthoWidth: number,
-  orthoHeight: number
+  orthoHeight: number,
 ): boolean {
   const fallbackW = texDims?.width ?? (orthoWidth > 0 ? orthoWidth : 0);
   const fallbackH = texDims?.height ?? (orthoHeight > 0 ? orthoHeight : 0);
@@ -1045,7 +1009,7 @@ function buildSceneLayerFromObject(
   scaleY: number,
   alpha: number,
   orthoWidth: number,
-  orthoHeight: number
+  orthoHeight: number,
 ): SteamSceneLayer {
   const fallbackW = asset.width ?? (orthoWidth > 0 ? orthoWidth : 1920);
   const fallbackH = asset.height ?? (orthoHeight > 0 ? orthoHeight : 1080);
@@ -1055,11 +1019,7 @@ function buildSceneLayerFromObject(
 
   const baseOrthoW = orthoWidth > 0 ? orthoWidth : effectiveW;
   const baseOrthoH = orthoHeight > 0 ? orthoHeight : effectiveH;
-  const [originX, originY] = parseSceneVec3(rawObj["origin"], [
-    baseOrthoW / 2,
-    baseOrthoH / 2,
-    0
-  ]);
+  const [originX, originY] = parseSceneVec3(rawObj["origin"], [baseOrthoW / 2, baseOrthoH / 2, 0]);
   const [, , angleZ] = parseSceneVec3(rawObj["angles"], [0, 0, 0]);
   const [parallaxX, parallaxY] = parseSceneVec2(rawObj["parallaxDepth"], [0, 0]);
   const effects = extractEffectTags(rawObj["effects"]);
@@ -1083,7 +1043,7 @@ function buildSceneLayerFromObject(
     alpha,
     parallaxX,
     parallaxY,
-    effects
+    effects,
   };
 }
 
@@ -1096,7 +1056,7 @@ function shouldFallbackToPreview(
   skippedPuppetLayerCount: number,
   skippedUnsupportedBackdropCount: number,
   orthoWidth: number,
-  orthoHeight: number
+  orthoHeight: number,
 ): boolean {
   const hasDecodedVideoLayer = layers.some((layer) => layer.kind === "video");
   // Protect against rendering disassembled skeletal puppet UV atlases as flat 2D sprites
@@ -1113,7 +1073,7 @@ function shouldFallbackToPreview(
           layer.kind === "image" &&
           layer.alpha >= 0.99 &&
           layer.width * Math.abs(layer.scaleX) * (layer.height * Math.abs(layer.scaleY)) >=
-            orthoArea * 0.85
+            orthoArea * 0.85,
       );
     if (!hasFullFrameOpaqueImage) {
       return true;
@@ -1133,7 +1093,7 @@ function finalizeSceneManifest(
   assets: SteamSceneAssetSlice[],
   orderedSoundEntries: SteamScenePkgEntry[],
   seenSoundKeys: Set<string>,
-  addSoundEntry: (entry: SteamScenePkgEntry | undefined) => void
+  addSoundEntry: (entry: SteamScenePkgEntry | undefined) => void,
 ): SteamScenePackageManifest | null {
   if (layers.length === 0) {
     return null;
@@ -1161,13 +1121,13 @@ function finalizeSceneManifest(
       byteStart: header.dataBase + soundEntry.offset,
       byteLength: soundEntry.length,
       width: null,
-      height: null
+      height: null,
     };
     assets.push(slice);
     sounds.push({
       name: soundEntry.normalizedName,
       assetIndex: slice.index,
-      mimeType
+      mimeType,
     });
   }
 
@@ -1191,7 +1151,7 @@ function finalizeSceneManifest(
     hasVideo: layers.some((layer) => layer.kind === "video"),
     layers,
     sounds,
-    assets
+    assets,
   };
 }
 
@@ -1200,9 +1160,7 @@ function finalizeSceneManifest(
  * chunked header/index probes (never loading the entire archive into memory)
  * and extracts renderable image/video layers and audio slices.
  */
-export function inspectSteamScenePackage(
-  pkgPath: string
-): SteamScenePackageManifest | null {
+export function inspectSteamScenePackage(pkgPath: string): SteamScenePackageManifest | null {
   let fd: number | undefined;
   try {
     const stats = statSync(pkgPath);
@@ -1222,9 +1180,7 @@ export function inspectSteamScenePackage(
     const assets: SteamSceneAssetSlice[] = [];
     const texAssetByKey = new Map<string, SteamSceneAssetSlice | null>();
 
-    const getOrInspectTex = (
-      entry: SteamScenePkgEntry
-    ): SteamSceneAssetSlice | null => {
+    const getOrInspectTex = (entry: SteamScenePkgEntry): SteamSceneAssetSlice | null => {
       const key = entry.normalizedName.toLowerCase();
       if (texAssetByKey.has(key)) {
         return texAssetByKey.get(key) ?? null;
@@ -1236,7 +1192,7 @@ export function inspectSteamScenePackage(
       }
       const slice: SteamSceneAssetSlice = {
         index: assets.length,
-        ...inspected
+        ...inspected,
       };
       assets.push(slice);
       texAssetByKey.set(key, slice);
@@ -1244,7 +1200,7 @@ export function inspectSteamScenePackage(
     };
 
     const resolveTexEntryFromMaterialPath = (
-      materialPath: string
+      materialPath: string,
     ): SteamScenePkgEntry | undefined => {
       const matEntry = lookupEntry(materialPath);
       const matJson = readJsonEntrySync(fd!, header, matEntry, jsonCache);
@@ -1363,7 +1319,7 @@ export function inspectSteamScenePackage(
                 scaleX,
                 scaleY,
                 orthoWidth,
-                orthoHeight
+                orthoHeight,
               )
             ) {
               skippedUnsupportedBackdropCount += 1;
@@ -1380,8 +1336,8 @@ export function inspectSteamScenePackage(
               scaleY,
               alpha,
               orthoWidth,
-              orthoHeight
-            )
+              orthoHeight,
+            ),
           );
         }
       }
@@ -1393,7 +1349,7 @@ export function inspectSteamScenePackage(
         skippedPuppetLayerCount,
         skippedUnsupportedBackdropCount,
         orthoWidth,
-        orthoHeight
+        orthoHeight,
       )
     ) {
       return null;
@@ -1445,7 +1401,7 @@ export function inspectSteamScenePackage(
           alpha: 1,
           parallaxX: 0,
           parallaxY: 0,
-          effects: []
+          effects: [],
         });
       }
     }
@@ -1461,7 +1417,7 @@ export function inspectSteamScenePackage(
       assets,
       orderedSoundEntries,
       seenSoundKeys,
-      addSoundEntry
+      addSoundEntry,
     );
   } catch {
     return null;
@@ -1482,7 +1438,7 @@ export function inspectSteamScenePackage(
  * Strictly enforces identical Puppet bone-mesh and DXT backdrop fallback rules.
  */
 export async function inspectSteamScenePackageAsync(
-  pkgPath: string
+  pkgPath: string,
 ): Promise<SteamScenePackageManifest | null> {
   let fh: NodeFSP.FileHandle | undefined;
   try {
@@ -1504,7 +1460,7 @@ export async function inspectSteamScenePackageAsync(
     const texAssetByKey = new Map<string, SteamSceneAssetSlice | null>();
 
     const getOrInspectTex = async (
-      entry: SteamScenePkgEntry
+      entry: SteamScenePkgEntry,
     ): Promise<SteamSceneAssetSlice | null> => {
       const key = entry.normalizedName.toLowerCase();
       if (texAssetByKey.has(key)) {
@@ -1517,7 +1473,7 @@ export async function inspectSteamScenePackageAsync(
       }
       const slice: SteamSceneAssetSlice = {
         index: assets.length,
-        ...inspected
+        ...inspected,
       };
       assets.push(slice);
       texAssetByKey.set(key, slice);
@@ -1525,7 +1481,7 @@ export async function inspectSteamScenePackageAsync(
     };
 
     const resolveTexEntryFromMaterialPath = async (
-      materialPath: string
+      materialPath: string,
     ): Promise<SteamScenePkgEntry | undefined> => {
       const matEntry = lookupEntry(materialPath);
       const matJson = await readJsonEntryAsync(fh!, header, matEntry, jsonCache);
@@ -1644,7 +1600,7 @@ export async function inspectSteamScenePackageAsync(
                 scaleX,
                 scaleY,
                 orthoWidth,
-                orthoHeight
+                orthoHeight,
               )
             ) {
               skippedUnsupportedBackdropCount += 1;
@@ -1661,8 +1617,8 @@ export async function inspectSteamScenePackageAsync(
               scaleY,
               alpha,
               orthoWidth,
-              orthoHeight
-            )
+              orthoHeight,
+            ),
           );
         }
       }
@@ -1674,7 +1630,7 @@ export async function inspectSteamScenePackageAsync(
         skippedPuppetLayerCount,
         skippedUnsupportedBackdropCount,
         orthoWidth,
-        orthoHeight
+        orthoHeight,
       )
     ) {
       return null;
@@ -1725,7 +1681,7 @@ export async function inspectSteamScenePackageAsync(
           alpha: 1,
           parallaxX: 0,
           parallaxY: 0,
-          effects: []
+          effects: [],
         });
       }
     }
@@ -1741,7 +1697,7 @@ export async function inspectSteamScenePackageAsync(
       assets,
       orderedSoundEntries,
       seenSoundKeys,
-      addSoundEntry
+      addSoundEntry,
     );
   } catch {
     return null;
@@ -1772,7 +1728,7 @@ function escapeHtmlText(raw: string): string {
  */
 export function renderSteamScenePlayerHtml(
   manifest: SteamScenePackageManifest,
-  title: string
+  title: string,
 ): string {
   const safeTitle = escapeHtmlText(title);
   const clientModel = {
@@ -1793,13 +1749,13 @@ export function renderSteamScenePlayerHtml(
       alpha: layer.alpha,
       parallaxX: layer.parallaxX,
       parallaxY: layer.parallaxY,
-      effects: layer.effects
+      effects: layer.effects,
     })),
     sounds: manifest.sounds.map((s) => ({
       name: s.name,
       src: `./asset/${s.assetIndex}`,
-      mimeType: s.mimeType
-    }))
+      mimeType: s.mimeType,
+    })),
   };
 
   const serializedModel = JSON.stringify(clientModel).replace(/</g, "\\u003c");

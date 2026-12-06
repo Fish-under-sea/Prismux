@@ -32,7 +32,11 @@ const state = vi.hoisted(() => ({
     worktreePath: string | null;
     archivedAt: string | null;
     deletedAt: string | null;
-    lineage: { sideChat: boolean; relationshipToParent: string | null; parentThreadId: ThreadId | null };
+    lineage: {
+      sideChat: boolean;
+      relationshipToParent: string | null;
+      parentThreadId: ThreadId | null;
+    };
   }>,
   operableEnvs: new Set<EnvironmentId>(),
   deleteProject: vi.fn(),
@@ -87,7 +91,9 @@ vi.mock("../state/session", async (original) => ({
     new Set(
       entries
         .map((entry) => entry.environmentId)
-        .filter((envId) => scope === AuthOrchestrationOperateScope && state.operableEnvs.has(envId)),
+        .filter(
+          (envId) => scope === AuthOrchestrationOperateScope && state.operableEnvs.has(envId),
+        ),
     ),
 }));
 vi.mock("../state/use-orchestration-command", () => ({
@@ -101,7 +107,11 @@ const projBId = ProjectId.make("proj-b");
 const threadAId = ThreadId.make("thread-a");
 const threadBId = ThreadId.make("thread-b");
 
-function makeGroup(projectId: ProjectId, title: string, workspaceRoot: string): SidebarProjectSnapshot {
+function makeGroup(
+  projectId: ProjectId,
+  title: string,
+  workspaceRoot: string,
+): SidebarProjectSnapshot {
   const member = {
     id: projectId,
     environmentId: envId,
@@ -134,8 +144,20 @@ describe("useProjectRemoval", () => {
     vi.clearAllMocks();
     state.operableEnvs = new Set([envId]);
     state.projects = [
-      { id: projAId, environmentId: envId, title: "Alpha", workspaceRoot: "/work/alpha", archivedAt: null },
-      { id: projBId, environmentId: envId, title: "Beta", workspaceRoot: "/work/beta", archivedAt: null },
+      {
+        id: projAId,
+        environmentId: envId,
+        title: "Alpha",
+        workspaceRoot: "/work/alpha",
+        archivedAt: null,
+      },
+      {
+        id: projBId,
+        environmentId: envId,
+        title: "Beta",
+        workspaceRoot: "/work/beta",
+        archivedAt: null,
+      },
     ];
     state.threads = [
       {

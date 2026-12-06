@@ -166,7 +166,12 @@ export function ContinuityPillGroup<T extends string>({
   const { geometry, moving } = useContinuityIndicator(value, listRef, itemRefs);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
-    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft" && event.key !== "Home" && event.key !== "End") {
+    if (
+      event.key !== "ArrowRight" &&
+      event.key !== "ArrowLeft" &&
+      event.key !== "Home" &&
+      event.key !== "End"
+    ) {
       return;
     }
     const enabled = options.filter((o) => !o.disabled);
@@ -256,9 +261,7 @@ export function ContinuityPillGroup<T extends string>({
               <span
                 className={cn(
                   "inline-flex min-w-4 items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] leading-none font-medium tabular-nums",
-                  active
-                    ? "bg-primary/14 text-primary"
-                    : "bg-foreground/8 text-muted-foreground",
+                  active ? "bg-primary/14 text-primary" : "bg-foreground/8 text-muted-foreground",
                 )}
               >
                 {option.badge}

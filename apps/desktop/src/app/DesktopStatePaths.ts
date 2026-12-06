@@ -33,6 +33,7 @@ export function resolveDesktopStateDir(input: {
   readonly t3Home?: Option.Option<string>;
 }): string {
   const useDevSubdir =
-    input.isDevelopment && Option.isNone(normalizeConfiguredBaseDir(input.prismuxHome ?? input.t3Home));
+    input.isDevelopment &&
+    Option.isNone(normalizeConfiguredBaseDir(input.prismuxHome ?? input.t3Home));
   return input.joinPath(input.baseDir, useDevSubdir ? "dev" : "userdata");
 }

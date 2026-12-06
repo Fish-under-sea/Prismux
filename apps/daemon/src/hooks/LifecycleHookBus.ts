@@ -11,7 +11,7 @@ import {
   type HookInvocationContext,
   type LifecycleHookEvent,
   type PermissionMode,
-  type RiskLevel
+  type RiskLevel,
 } from "@prismux/protocol";
 import { sanitizeChildEnv } from "../core/CoreServerSupervisor.js";
 
@@ -20,7 +20,7 @@ const MAX_HOOK_STDIO_BYTES = 1024 * 1024;
 const KILL_GRACE_MS = 50;
 
 export type HookHandlerFn = (
-  context: HookInvocationContext
+  context: HookInvocationContext,
 ) => Promise<HookExecutionResult | void> | HookExecutionResult | void;
 
 export interface CommandHookConfig extends HookHandlerConfig {
@@ -40,13 +40,7 @@ export interface LifecycleHookBusOptions {
   enforcePermissionGate?: boolean;
 }
 
-export type ToolActionCategory =
-  | "readonly"
-  | "edit"
-  | "delete"
-  | "network"
-  | "shell"
-  | "high_risk";
+export type ToolActionCategory = "readonly" | "edit" | "delete" | "network" | "shell" | "high_risk";
 
 export interface ApprovalDecisionRecord {
   requestId: string;
@@ -107,7 +101,7 @@ const READ_ONLY_TOOL_NAMES = new Set<string>([
   "view_diff",
   "diff",
   "memory_query",
-  "memory_search"
+  "memory_search",
 ]);
 
 const EDIT_TOOL_NAMES = new Set<string>([
@@ -123,7 +117,7 @@ const EDIT_TOOL_NAMES = new Set<string>([
   "patch_file",
   "update_file",
   "str_replace",
-  "str_replace_editor"
+  "str_replace_editor",
 ]);
 
 const DELETE_TOOL_NAMES = new Set<string>([
@@ -133,7 +127,7 @@ const DELETE_TOOL_NAMES = new Set<string>([
   "rm",
   "rmdir",
   "delete",
-  "remove"
+  "remove",
 ]);
 
 const NETWORK_TOOL_NAMES = new Set<string>([
@@ -144,7 +138,7 @@ const NETWORK_TOOL_NAMES = new Set<string>([
   "http",
   "curl",
   "wget",
-  "request"
+  "request",
 ]);
 
 const SHELL_TOOL_NAMES = new Set<string>([
@@ -158,7 +152,7 @@ const SHELL_TOOL_NAMES = new Set<string>([
   "terminal",
   "powershell",
   "pwsh",
-  "cmd"
+  "cmd",
 ]);
 
 const CREDENTIAL_TARGET_PATTERN =
@@ -173,47 +167,45 @@ const HIGH_RISK_SHELL_PATTERNS: ReadonlyArray<{
     pattern:
       /\brm\b(?=[^;|&]*\s(?:-[a-zA-Z]*r[a-zA-Z]*|--recursive)\b)(?=[^;|&]*\s(?:-[a-zA-Z]*f[a-zA-Z]*|--force)\b)/i,
     summaryPrefix: "准备执行高危强制递归删除命令",
-    reason: "命中高危规则：检测到 rm 递归强制删除指令（rm -rf），可能导致不可逆数据丢失"
+    reason: "命中高危规则：检测到 rm 递归强制删除指令（rm -rf），可能导致不可逆数据丢失",
   },
   {
-    pattern:
-      /\bremove-item\b(?=[^;|&]*\s-(?:recurse|r)\b)(?=[^;|&]*\s-(?:force|fo)\b)/i,
+    pattern: /\bremove-item\b(?=[^;|&]*\s-(?:recurse|r)\b)(?=[^;|&]*\s-(?:force|fo)\b)/i,
     summaryPrefix: "准备执行 PowerShell 强制递归删除命令",
     reason:
-      "命中高危规则：检测到 Remove-Item -Recurse -Force 强制递归删除指令，可能导致不可逆数据丢失"
+      "命中高危规则：检测到 Remove-Item -Recurse -Force 强制递归删除指令，可能导致不可逆数据丢失",
   },
   {
-    pattern:
-      /\bgit\s+push\b[^;|&]*(?:\s--force(?:-with-lease)?\b|\s-[a-zA-Z]*f[a-zA-Z]*\b)/i,
+    pattern: /\bgit\s+push\b[^;|&]*(?:\s--force(?:-with-lease)?\b|\s-[a-zA-Z]*f[a-zA-Z]*\b)/i,
     summaryPrefix: "准备执行高危 Git 强制推送命令",
-    reason: "命中高危规则：检测到 git push --force/-f 强制推送，可能覆盖远端提交历史"
+    reason: "命中高危规则：检测到 git push --force/-f 强制推送，可能覆盖远端提交历史",
   },
   {
     pattern: /\bgit\s+reset\b[^;|&]*\s--hard\b/i,
     summaryPrefix: "准备执行高危 Git 硬重置命令",
-    reason: "命中高危规则：检测到 git reset --hard 硬重置，将永久丢弃未提交改动"
+    reason: "命中高危规则：检测到 git reset --hard 硬重置，将永久丢弃未提交改动",
   },
   {
     pattern: /\bmkfs(?:\.[a-z0-9_+-]+)?\b/i,
     summaryPrefix: "准备执行高危磁盘格式化命令",
-    reason: "命中高危规则：检测到 mkfs 磁盘格式化指令，可能直接擦除存储设备"
+    reason: "命中高危规则：检测到 mkfs 磁盘格式化指令，可能直接擦除存储设备",
   },
   {
     pattern: /\bdd\b[^;|&]*\bif=/i,
     summaryPrefix: "准备执行高危底层块设备写入命令",
-    reason: "命中高危规则：检测到 dd if= 底层数据块读写指令，存在覆写磁盘或分区风险"
+    reason: "命中高危规则：检测到 dd if= 底层数据块读写指令，存在覆写磁盘或分区风险",
   },
   {
     pattern:
       /\b(?:curl|wget|fetch|iwr|invoke-webrequest)\b[^;\n]*\|\s*(?:sudo\s+)?(?:sh|bash|zsh|dash|ksh|pwsh|powershell|iex|invoke-expression)\b/i,
     summaryPrefix: "准备通过管道执行远程下载脚本",
-    reason: "命中高危规则：检测到远程脚本管道执行（curl/wget ... | sh），存在任意代码执行风险"
+    reason: "命中高危规则：检测到远程脚本管道执行（curl/wget ... | sh），存在任意代码执行风险",
   },
   {
     pattern: /\bchmod\b[^;|&]*\b0?777\b/i,
     summaryPrefix: "准备执行高危全开放权限修改命令",
-    reason: "命中高危规则：检测到 chmod 777 将文件或目录设为全局可读写执行，存在严重提权与泄露隐患"
-  }
+    reason: "命中高危规则：检测到 chmod 777 将文件或目录设为全局可读写执行，存在严重提权与泄露隐患",
+  },
 ];
 
 const SHELL_MODIFY_CREDENTIAL_VERB_PATTERN =
@@ -232,7 +224,7 @@ function normalizeToolName(toolName: string): string {
 
 function extractFirstString(
   input: Record<string, unknown> | undefined,
-  keys: readonly string[]
+  keys: readonly string[],
 ): string | undefined {
   if (input === undefined) {
     return undefined;
@@ -258,7 +250,7 @@ function extractTargetSummary(context: HookInvocationContext): {
     "cmd",
     "CommandLine",
     "commandLine",
-    "script"
+    "script",
   ]);
   const filePath = extractFirstString(input, [
     "filePath",
@@ -268,7 +260,7 @@ function extractTargetSummary(context: HookInvocationContext): {
     "TargetFile",
     "target",
     "destination",
-    "dest"
+    "dest",
   ]);
   const url = extractFirstString(input, ["url", "uri", "endpoint", "href"]);
   const fallbackSearch = extractFirstString(input, ["query", "pattern", "name"]);
@@ -278,7 +270,7 @@ function extractTargetSummary(context: HookInvocationContext): {
     ...(command !== undefined ? { command } : {}),
     ...(filePath !== undefined ? { filePath } : {}),
     ...(url !== undefined ? { url } : {}),
-    ...(rawTarget !== undefined ? { rawTarget } : {})
+    ...(rawTarget !== undefined ? { rawTarget } : {}),
   };
 }
 
@@ -309,7 +301,7 @@ function stableStringify(value: unknown): string {
     return `[${value.map((item) => stableStringify(item)).join(",")}]`;
   }
   const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
-    a.localeCompare(b)
+    a.localeCompare(b),
   );
   return `{${entries
     .map(([key, val]) => `${JSON.stringify(key)}:${stableStringify(val)}`)
@@ -399,10 +391,7 @@ class HookExecutionFailure extends Error {
   readonly exitCode: number | null;
   readonly timedOut: boolean;
 
-  constructor(
-    message: string,
-    options: { exitCode?: number | null; timedOut?: boolean } = {}
-  ) {
+  constructor(message: string, options: { exitCode?: number | null; timedOut?: boolean } = {}) {
     super(message);
     this.name = "HookExecutionFailure";
     this.exitCode = options.exitCode ?? null;
@@ -413,12 +402,10 @@ class HookExecutionFailure extends Error {
 async function runWithTimeout<T>(
   fn: () => Promise<T> | T,
   timeoutMs: number,
-  hookId: string
+  hookId: string,
 ): Promise<T> {
   const effectiveTimeoutMs =
-    Number.isFinite(timeoutMs) && timeoutMs >= 0
-      ? timeoutMs
-      : DEFAULT_HOOK_TIMEOUT_MS;
+    Number.isFinite(timeoutMs) && timeoutMs >= 0 ? timeoutMs : DEFAULT_HOOK_TIMEOUT_MS;
 
   let timer: NodeJS.Timeout | undefined;
   const executionPromise = Promise.resolve().then(() => fn());
@@ -428,10 +415,9 @@ async function runWithTimeout<T>(
   const timeoutPromise = new Promise<never>((_, rejectTimeout) => {
     timer = setTimeout(() => {
       rejectTimeout(
-        new HookExecutionFailure(
-          `Hook ${hookId} timed out after ${effectiveTimeoutMs}ms`,
-          { timedOut: true }
-        )
+        new HookExecutionFailure(`Hook ${hookId} timed out after ${effectiveTimeoutMs}ms`, {
+          timedOut: true,
+        }),
       );
     }, effectiveTimeoutMs);
   });
@@ -448,7 +434,7 @@ async function runWithTimeout<T>(
 
 function appendChunkBounded(
   current: string,
-  chunkText: string
+  chunkText: string,
 ): { next: string; truncated: boolean } {
   if (current.length >= MAX_HOOK_STDIO_BYTES) {
     return { next: current, truncated: true };
@@ -459,7 +445,7 @@ function appendChunkBounded(
   }
   return {
     next: current + chunkText.slice(0, remaining),
-    truncated: true
+    truncated: true,
   };
 }
 
@@ -475,13 +461,11 @@ function cleanupChildStreams(child: ChildProcess): void {
 
 async function executeExternalCommandHook(
   config: CommandHookConfig,
-  context: HookInvocationContext
+  context: HookInvocationContext,
 ): Promise<HookExecutionResult> {
   const rawCommand = config.command?.trim() ?? "";
   if (rawCommand.length === 0) {
-    throw new HookExecutionFailure(
-      `Command hook ${config.id} is missing a non-empty command.`
-    );
+    throw new HookExecutionFailure(`Command hook ${config.id} is missing a non-empty command.`);
   }
 
   let executable: string;
@@ -498,9 +482,7 @@ async function executeExternalCommandHook(
     const parsedTokens = splitCommandLine(rawCommand);
     const first = parsedTokens[0];
     if (first === undefined || first.length === 0) {
-      throw new HookExecutionFailure(
-        `Command hook ${config.id} resolved to an empty executable.`
-      );
+      throw new HookExecutionFailure(`Command hook ${config.id} resolved to an empty executable.`);
     }
     executable = first;
     args = parsedTokens.slice(1);
@@ -513,7 +495,7 @@ async function executeExternalCommandHook(
 
   const childEnv = sanitizeChildEnv({
     ...process.env,
-    ...config.env
+    ...config.env,
   });
 
   return new Promise<HookExecutionResult>((resolveResult, rejectResult) => {
@@ -563,16 +545,11 @@ async function executeExternalCommandHook(
         env: childEnv,
         shell: useShell,
         stdio: ["pipe", "pipe", "pipe"],
-        windowsHide: true
+        windowsHide: true,
       });
     } catch (spawnErr) {
-      const msg =
-        spawnErr instanceof Error ? spawnErr.message : String(spawnErr);
-      settleReject(
-        new HookExecutionFailure(
-          `Failed to spawn hook command (${config.id}): ${msg}`
-        )
-      );
+      const msg = spawnErr instanceof Error ? spawnErr.message : String(spawnErr);
+      settleReject(new HookExecutionFailure(`Failed to spawn hook command (${config.id}): ${msg}`));
       return;
     }
 
@@ -591,10 +568,9 @@ async function executeExternalCommandHook(
         }
         cleanupChildStreams(child);
         settleReject(
-          new HookExecutionFailure(
-            `Hook ${config.id} timed out after ${effectiveTimeoutMs}ms`,
-            { timedOut: true }
-          )
+          new HookExecutionFailure(`Hook ${config.id} timed out after ${effectiveTimeoutMs}ms`, {
+            timedOut: true,
+          }),
         );
       }, KILL_GRACE_MS);
       killFallbackTimer.unref();
@@ -607,14 +583,12 @@ async function executeExternalCommandHook(
     }, effectiveTimeoutMs);
 
     child.stdout?.on("data", (chunk: Buffer | string) => {
-      const text =
-        typeof chunk === "string" ? chunk : stdoutDecoder.write(chunk);
+      const text = typeof chunk === "string" ? chunk : stdoutDecoder.write(chunk);
       stdoutBuffer = appendChunkBounded(stdoutBuffer, text).next;
     });
 
     child.stderr?.on("data", (chunk: Buffer | string) => {
-      const text =
-        typeof chunk === "string" ? chunk : stderrDecoder.write(chunk);
+      const text = typeof chunk === "string" ? chunk : stderrDecoder.write(chunk);
       stderrBuffer = appendChunkBounded(stderrBuffer, text).next;
     });
 
@@ -633,9 +607,7 @@ async function executeExternalCommandHook(
     child.once("error", (error: Error) => {
       cleanupChildStreams(child);
       settleReject(
-        new HookExecutionFailure(
-          `Hook command ${config.id} failed to start: ${error.message}`
-        )
+        new HookExecutionFailure(`Hook command ${config.id} failed to start: ${error.message}`),
       );
     });
 
@@ -646,10 +618,10 @@ async function executeExternalCommandHook(
 
       if (timedOut) {
         settleReject(
-          new HookExecutionFailure(
-            `Hook ${config.id} timed out after ${effectiveTimeoutMs}ms`,
-            { exitCode: code, timedOut: true }
-          )
+          new HookExecutionFailure(`Hook ${config.id} timed out after ${effectiveTimeoutMs}ms`, {
+            exitCode: code,
+            timedOut: true,
+          }),
         );
         return;
       }
@@ -664,7 +636,7 @@ async function executeExternalCommandHook(
           feedback:
             trimmedStderr.length > 0
               ? trimmedStderr
-              : `Hook ${config.id} blocked execution with exit code 2.`
+              : `Hook ${config.id} blocked execution with exit code 2.`,
         });
         return;
       }
@@ -684,26 +656,18 @@ async function executeExternalCommandHook(
               if (parsed.decision === "block") {
                 settleResolve({
                   decision: "block",
-                  exitCode:
-                    typeof parsed.exitCode === "number" ? parsed.exitCode : 2,
-                  ...(parsedFeedback !== undefined
-                    ? { feedback: parsedFeedback }
-                    : {})
+                  exitCode: typeof parsed.exitCode === "number" ? parsed.exitCode : 2,
+                  ...(parsedFeedback !== undefined ? { feedback: parsedFeedback } : {}),
                 });
                 return;
               }
 
-              if (
-                parsed.decision === "modify" &&
-                isRecord(parsed.modifiedInput)
-              ) {
+              if (parsed.decision === "modify" && isRecord(parsed.modifiedInput)) {
                 settleResolve({
                   decision: "modify",
                   exitCode: 0,
                   modifiedInput: parsed.modifiedInput,
-                  ...(parsedFeedback !== undefined
-                    ? { feedback: parsedFeedback }
-                    : {})
+                  ...(parsedFeedback !== undefined ? { feedback: parsedFeedback } : {}),
                 });
                 return;
               }
@@ -712,9 +676,7 @@ async function executeExternalCommandHook(
                 settleResolve({
                   decision: "allow",
                   exitCode: 0,
-                  ...(parsedFeedback !== undefined
-                    ? { feedback: parsedFeedback }
-                    : {})
+                  ...(parsedFeedback !== undefined ? { feedback: parsedFeedback } : {}),
                 });
                 return;
               }
@@ -726,20 +688,18 @@ async function executeExternalCommandHook(
 
         settleResolve({
           decision: "allow",
-          exitCode: 0
+          exitCode: 0,
         });
         return;
       }
 
       const reasonParts = [
-        `Hook ${config.id} exited abnormally (code=${String(code)}, signal=${String(signal)})`
+        `Hook ${config.id} exited abnormally (code=${String(code)}, signal=${String(signal)})`,
       ];
       if (trimmedStderr.length > 0) {
         reasonParts.push(`stderr=${trimmedStderr}`);
       }
-      settleReject(
-        new HookExecutionFailure(reasonParts.join("; "), { exitCode: code })
-      );
+      settleReject(new HookExecutionFailure(reasonParts.join("; "), { exitCode: code }));
     });
 
     try {
@@ -763,16 +723,13 @@ const FINALIZED_APPROVAL_TTL_MS = 24 * 60 * 60 * 1000;
 function buildApprovalLookupKey(
   sessionId: string | undefined,
   threadId: string | undefined,
-  actionSignature: string
+  actionSignature: string,
 ): string {
   return `${sessionId ?? ""}\0${threadId ?? ""}\0${actionSignature}`;
 }
 
 export class LifecycleHookBus {
-  private readonly handlers = new Map<
-    LifecycleHookEvent,
-    RegisteredHookEntry[]
-  >();
+  private readonly handlers = new Map<LifecycleHookEvent, RegisteredHookEntry[]>();
   private readonly commandEntries = new WeakSet<RegisteredHookEntry>();
   private readonly approvalRecords = new Map<string, ApprovalDecisionRecord>();
   private readonly approvedRequestIdsByKey = new Map<string, string[]>();
@@ -793,9 +750,7 @@ export class LifecycleHookBus {
     this.permissionMode = mode;
   }
 
-  getRegisteredHooks(
-    event?: LifecycleHookEvent
-  ): ReadonlyArray<RegisteredHookEntry> {
+  getRegisteredHooks(event?: LifecycleHookEvent): ReadonlyArray<RegisteredHookEntry> {
     if (event !== undefined) {
       return [...(this.handlers.get(event) ?? [])];
     }
@@ -815,11 +770,10 @@ export class LifecycleHookBus {
   }
 
   register(config: CommandHookConfig, handler?: HookHandlerFn): () => void {
-    const hasCommand =
-      typeof config.command === "string" && config.command.trim().length > 0;
+    const hasCommand = typeof config.command === "string" && config.command.trim().length > 0;
     if (handler === undefined && !hasCommand) {
       throw new Error(
-        `Hook ${config.id} must provide either a handler function or a non-empty command.`
+        `Hook ${config.id} must provide either a handler function or a non-empty command.`,
       );
     }
 
@@ -827,19 +781,18 @@ export class LifecycleHookBus {
       ...config,
       onFailure: config.securityCritical
         ? "block"
-        : (config.onFailure ?? DEFAULT_SECURITY_HOOK_FAILURE_POLICY)
+        : (config.onFailure ?? DEFAULT_SECURITY_HOOK_FAILURE_POLICY),
     };
 
     const isBuiltInCommandHandler = handler === undefined && hasCommand;
     const resolvedHandler: HookHandlerFn =
       handler ??
-      ((invocationContext) =>
-        executeExternalCommandHook(resolvedConfig, invocationContext));
+      ((invocationContext) => executeExternalCommandHook(resolvedConfig, invocationContext));
 
     const list = this.handlers.get(resolvedConfig.event) ?? [];
     const entry: RegisteredHookEntry = {
       config: resolvedConfig,
-      handler: resolvedHandler
+      handler: resolvedHandler,
     };
     if (isBuiltInCommandHandler) {
       this.commandEntries.add(entry);
@@ -854,14 +807,12 @@ export class LifecycleHookBus {
       }
       this.handlers.set(
         resolvedConfig.event,
-        current.filter((item) => item !== entry)
+        current.filter((item) => item !== entry),
       );
     };
   }
 
-  registerCommandHook(
-    config: CommandHookConfig & { command: string }
-  ): () => void {
+  registerCommandHook(config: CommandHookConfig & { command: string }): () => void {
     if (config.command.trim().length === 0) {
       throw new Error(`Command hook ${config.id} cannot have an empty command.`);
     }
@@ -879,14 +830,14 @@ export class LifecycleHookBus {
 
   listApprovalRecords(): ApprovalDecisionRecord[] {
     return Array.from(this.approvalRecords.values()).map((record) => ({
-      ...record
+      ...record,
     }));
   }
 
   recordApprovalDecision(
     requestId: string,
     allow: boolean,
-    reason?: string
+    reason?: string,
   ): ApprovalDecisionRecord {
     const record = this.approvalRecords.get(requestId);
     if (record === undefined) {
@@ -899,7 +850,7 @@ export class LifecycleHookBus {
         return { ...record };
       }
       throw new Error(
-        `Approval request "${requestId}" is already finalized with status "${record.status}".`
+        `Approval request "${requestId}" is already finalized with status "${record.status}".`,
       );
     }
 
@@ -925,7 +876,7 @@ export class LifecycleHookBus {
     const mode = context.permissionMode ?? this.permissionMode;
     const assessment = this.assessPreToolRisk({
       ...context,
-      permissionMode: mode
+      permissionMode: mode,
     });
     const { card, category, touchesCredentials } = assessment;
 
@@ -934,7 +885,7 @@ export class LifecycleHookBus {
         decision: "allow",
         exitCode: 0,
         approvalGuide: card,
-        permissionEvaluated: true
+        permissionEvaluated: true,
       };
     }
 
@@ -944,7 +895,7 @@ export class LifecycleHookBus {
           decision: "allow",
           exitCode: 0,
           approvalGuide: card,
-          permissionEvaluated: true
+          permissionEvaluated: true,
         };
       }
       return {
@@ -952,7 +903,7 @@ export class LifecycleHookBus {
         exitCode: 2,
         feedback: `当前处于只读规划模式（plan），已禁止变更类工具：${card.actionSummary}`,
         approvalGuide: card,
-        permissionEvaluated: true
+        permissionEvaluated: true,
       };
     }
 
@@ -966,7 +917,7 @@ export class LifecycleHookBus {
           decision: "allow",
           exitCode: 0,
           approvalGuide: card,
-          permissionEvaluated: true
+          permissionEvaluated: true,
         };
       }
 
@@ -975,7 +926,7 @@ export class LifecycleHookBus {
         exitCode: 2,
         feedback: `当前模式（acceptEdits）仅自动放行常规文件编辑，已拦截未授权操作：${card.triggerReason}`,
         approvalGuide: card,
-        permissionEvaluated: true
+        permissionEvaluated: true,
       };
     }
 
@@ -985,15 +936,12 @@ export class LifecycleHookBus {
         decision: "allow",
         exitCode: 0,
         approvalGuide: card,
-        permissionEvaluated: true
+        permissionEvaluated: true,
       };
     }
 
     const actionSignature = createActionSignature(context);
-    const matchingRecord = this.findMatchingApprovalRecord(
-      context,
-      actionSignature
-    );
+    const matchingRecord = this.findMatchingApprovalRecord(context, actionSignature);
 
     if (matchingRecord !== undefined) {
       if (matchingRecord.status === "approved") {
@@ -1003,11 +951,10 @@ export class LifecycleHookBus {
           decision: "allow",
           exitCode: 0,
           feedback:
-            matchingRecord.decisionReason ??
-            `审批单 ${matchingRecord.requestId} 已批准放行`,
+            matchingRecord.decisionReason ?? `审批单 ${matchingRecord.requestId} 已批准放行`,
           approvalGuide: card,
           approvalRequestId: matchingRecord.requestId,
-          permissionEvaluated: true
+          permissionEvaluated: true,
         };
       }
 
@@ -1019,7 +966,7 @@ export class LifecycleHookBus {
           approvalGuide: card,
           approvalRequired: false,
           approvalRequestId: matchingRecord.requestId,
-          permissionEvaluated: true
+          permissionEvaluated: true,
         };
       }
 
@@ -1031,7 +978,7 @@ export class LifecycleHookBus {
           approvalGuide: card,
           approvalRequired: true,
           approvalRequestId: matchingRecord.requestId,
-          permissionEvaluated: true
+          permissionEvaluated: true,
         };
       }
     }
@@ -1046,7 +993,7 @@ export class LifecycleHookBus {
       actionSignature,
       card,
       status: "pending",
-      createdAt: nowMs
+      createdAt: nowMs,
     };
     this.approvalRecords.set(requestId, pendingRecord);
     this.pruneApprovalRecords(nowMs);
@@ -1059,7 +1006,7 @@ export class LifecycleHookBus {
       approvalGuide: card,
       approvalRequired: true,
       approvalRequestId: requestId,
-      permissionEvaluated: true
+      permissionEvaluated: true,
     };
   }
 
@@ -1067,7 +1014,7 @@ export class LifecycleHookBus {
     const resolvedPermissionMode = context.permissionMode ?? this.permissionMode;
     let workingContext: HookInvocationInput = {
       ...context,
-      permissionMode: resolvedPermissionMode
+      permissionMode: resolvedPermissionMode,
     };
 
     let hasModification = false;
@@ -1090,7 +1037,7 @@ export class LifecycleHookBus {
           : await runWithTimeout(
               () => entry.handler(workingContext),
               entry.config.timeoutMs,
-              entry.config.id
+              entry.config.id,
             );
 
         if (result === undefined) {
@@ -1111,22 +1058,19 @@ export class LifecycleHookBus {
               ? {
                   failurePolicyApplied:
                     result.failurePolicyApplied ??
-                    (entry.config.securityCritical ? "block" : undefined)
+                    (entry.config.securityCritical ? "block" : undefined),
                 }
               : {}),
-            ...(warnings.length > 0 ? { warnings } : {})
+            ...(warnings.length > 0 ? { warnings } : {}),
           };
         }
 
-        if (
-          result.decision === "modify" &&
-          result.modifiedInput !== undefined
-        ) {
+        if (result.decision === "modify" && result.modifiedInput !== undefined) {
           hasModification = true;
           latestModifiedInput = result.modifiedInput;
           workingContext = {
             ...workingContext,
-            toolInput: result.modifiedInput
+            toolInput: result.modifiedInput,
           };
         }
 
@@ -1134,8 +1078,7 @@ export class LifecycleHookBus {
           latestFeedback = result.feedback;
         }
       } catch (error) {
-        const message =
-          error instanceof Error ? error.message : String(error);
+        const message = error instanceof Error ? error.message : String(error);
 
         if (failurePolicy === "block") {
           return {
@@ -1146,7 +1089,7 @@ export class LifecycleHookBus {
             ...(workingContext.event === "PreToolUse"
               ? { approvalGuide: this.translatePreToolApproval(workingContext) }
               : {}),
-            ...(warnings.length > 0 ? { warnings } : {})
+            ...(warnings.length > 0 ? { warnings } : {}),
           };
         }
 
@@ -1159,10 +1102,7 @@ export class LifecycleHookBus {
       }
     }
 
-    if (
-      this.enforcePermissionGate &&
-      workingContext.event === "PreToolUse"
-    ) {
+    if (this.enforcePermissionGate && workingContext.event === "PreToolUse") {
       const gateResult = this.evaluatePermission(workingContext);
       if (gateResult.decision === "block") {
         return {
@@ -1170,7 +1110,7 @@ export class LifecycleHookBus {
           ...(hasModification && latestModifiedInput !== undefined
             ? { modifiedInput: latestModifiedInput }
             : {}),
-          ...(warnings.length > 0 ? { warnings } : {})
+          ...(warnings.length > 0 ? { warnings } : {}),
         };
       }
 
@@ -1194,7 +1134,7 @@ export class LifecycleHookBus {
             ? { failurePolicyApplied: appliedNonBlockingPolicy }
             : {}),
           ...(warnings.length > 0 ? { warnings } : {}),
-          permissionEvaluated: true
+          permissionEvaluated: true,
         };
       }
 
@@ -1206,7 +1146,7 @@ export class LifecycleHookBus {
         ...(appliedNonBlockingPolicy !== undefined
           ? { failurePolicyApplied: appliedNonBlockingPolicy }
           : {}),
-        ...(warnings.length > 0 ? { warnings } : {})
+        ...(warnings.length > 0 ? { warnings } : {}),
       };
     }
 
@@ -1219,7 +1159,7 @@ export class LifecycleHookBus {
         ...(appliedNonBlockingPolicy !== undefined
           ? { failurePolicyApplied: appliedNonBlockingPolicy }
           : {}),
-        ...(warnings.length > 0 ? { warnings } : {})
+        ...(warnings.length > 0 ? { warnings } : {}),
       };
     }
 
@@ -1230,16 +1170,12 @@ export class LifecycleHookBus {
       ...(appliedNonBlockingPolicy !== undefined
         ? { failurePolicyApplied: appliedNonBlockingPolicy }
         : {}),
-      ...(warnings.length > 0 ? { warnings } : {})
+      ...(warnings.length > 0 ? { warnings } : {}),
     };
   }
 
   private indexApprovedRecord(record: ApprovalDecisionRecord): void {
-    const key = buildApprovalLookupKey(
-      record.sessionId,
-      record.threadId,
-      record.actionSignature
-    );
+    const key = buildApprovalLookupKey(record.sessionId, record.threadId, record.actionSignature);
     const list = this.approvedRequestIdsByKey.get(key);
     if (list === undefined) {
       this.approvedRequestIdsByKey.set(key, [record.requestId]);
@@ -1253,11 +1189,7 @@ export class LifecycleHookBus {
   }
 
   private unindexApprovedRecord(record: ApprovalDecisionRecord): void {
-    const key = buildApprovalLookupKey(
-      record.sessionId,
-      record.threadId,
-      record.actionSignature
-    );
+    const key = buildApprovalLookupKey(record.sessionId, record.threadId, record.actionSignature);
     const list = this.approvedRequestIdsByKey.get(key);
     if (list === undefined) {
       return;
@@ -1281,10 +1213,7 @@ export class LifecycleHookBus {
   private pruneApprovalRecords(nowMs = Date.now()): void {
     const expiredCutoff = nowMs - FINALIZED_APPROVAL_TTL_MS;
     for (const record of this.approvalRecords.values()) {
-      if (
-        record.status !== "pending" &&
-        (record.decidedAt ?? record.createdAt) <= expiredCutoff
-      ) {
+      if (record.status !== "pending" && (record.decidedAt ?? record.createdAt) <= expiredCutoff) {
         this.evictApprovalRecord(record);
       }
     }
@@ -1313,7 +1242,7 @@ export class LifecycleHookBus {
 
   private findMatchingApprovalRecord(
     context: HookInvocationInput,
-    actionSignature: string
+    actionSignature: string,
   ): ApprovalDecisionRecord | undefined {
     if (context.approvalRequestId !== undefined) {
       const exact = this.approvalRecords.get(context.approvalRequestId);
@@ -1328,11 +1257,7 @@ export class LifecycleHookBus {
       return undefined;
     }
 
-    const key = buildApprovalLookupKey(
-      context.sessionId,
-      context.threadId,
-      actionSignature
-    );
+    const key = buildApprovalLookupKey(context.sessionId, context.threadId, actionSignature);
     const ids = this.approvedRequestIdsByKey.get(key);
     if (ids === undefined || ids.length === 0) {
       return undefined;
@@ -1357,8 +1282,7 @@ export class LifecycleHookBus {
       .filter((item): item is string => item !== undefined)
       .join(" ");
 
-    const touchesCredentials =
-      targetText.length > 0 && CREDENTIAL_TARGET_PATTERN.test(targetText);
+    const touchesCredentials = targetText.length > 0 && CREDENTIAL_TARGET_PATTERN.test(targetText);
     const modeLabel = context.permissionMode ?? this.permissionMode;
 
     // 1. Shell-based command analysis (highest precedence for destructive commands)
@@ -1375,18 +1299,13 @@ export class LifecycleHookBus {
               actionSummary: `${rule.summaryPrefix}：${effectiveCommand}`,
               riskLevel: "high",
               triggerReason: `${rule.reason}（事件：${context.event}，模式：${modeLabel}）`,
-              ...(rawTarget !== undefined
-                ? { rawCommandOrTarget: rawTarget }
-                : {})
-            }
+              ...(rawTarget !== undefined ? { rawCommandOrTarget: rawTarget } : {}),
+            },
           };
         }
       }
 
-      if (
-        touchesCredentials &&
-        SHELL_MODIFY_CREDENTIAL_VERB_PATTERN.test(effectiveCommand)
-      ) {
+      if (touchesCredentials && SHELL_MODIFY_CREDENTIAL_VERB_PATTERN.test(effectiveCommand)) {
         return {
           category: "high_risk",
           touchesCredentials: true,
@@ -1395,10 +1314,8 @@ export class LifecycleHookBus {
             actionSummary: `准备通过命令行修改或删除敏感凭据/密钥文件：${effectiveCommand}`,
             riskLevel: "high",
             triggerReason: `命中高危规则：命令行操作涉及修改敏感凭据或密钥文件（.env/.ssh/credentials）（事件：${context.event}，模式：${modeLabel}）`,
-            ...(rawTarget !== undefined
-              ? { rawCommandOrTarget: rawTarget }
-              : {})
-          }
+            ...(rawTarget !== undefined ? { rawCommandOrTarget: rawTarget } : {}),
+          },
         };
       }
 
@@ -1414,19 +1331,18 @@ export class LifecycleHookBus {
             triggerReason: touchesCredentials
               ? `命中中危规则：只读查询涉及敏感凭据文件，需注意内容脱敏（事件：${context.event}，模式：${modeLabel}）`
               : `命中低危规则：属于只读查看或检索命令（git status/diff/ls/grep 等），无写入副作用（事件：${context.event}，模式：${modeLabel}）`,
-            ...(rawTarget !== undefined
-              ? { rawCommandOrTarget: rawTarget }
-              : {})
-          }
+            ...(rawTarget !== undefined ? { rawCommandOrTarget: rawTarget } : {}),
+          },
         };
       }
 
       // Medium-risk shell commands (git commit/checkout, builds, general scripts)
-      const isGitStateChange = /\bgit\s+(?:commit|checkout|switch|merge|rebase|cherry-pick|stash|add|push)\b/i.test(
-        effectiveCommand
-      );
+      const isGitStateChange =
+        /\bgit\s+(?:commit|checkout|switch|merge|rebase|cherry-pick|stash|add|push)\b/i.test(
+          effectiveCommand,
+        );
       const isOutboundCommand = /\b(?:curl|wget|fetch|http|npm\s+publish)\b/i.test(
-        effectiveCommand
+        effectiveCommand,
       );
       const actionSummary = isGitStateChange
         ? `准备执行 Git 变更命令：${effectiveCommand}`
@@ -1447,10 +1363,8 @@ export class LifecycleHookBus {
           actionSummary,
           riskLevel: "medium",
           triggerReason,
-          ...(rawTarget !== undefined
-            ? { rawCommandOrTarget: rawTarget }
-            : {})
-        }
+          ...(rawTarget !== undefined ? { rawCommandOrTarget: rawTarget } : {}),
+        },
       };
     }
 
@@ -1473,10 +1387,8 @@ export class LifecycleHookBus {
           triggerReason: touchesCredentials
             ? `命中高危规则：删除敏感凭据或密钥文件（.env/.ssh/credentials）将造成严重服务中断或丢失（事件：${context.event}，模式：${modeLabel}）`
             : `命中中危规则：常规文件或目录删除操作不可直接撤回（事件：${context.event}，模式：${modeLabel}）`,
-          ...(rawTarget !== undefined
-            ? { rawCommandOrTarget: rawTarget }
-            : {})
-        }
+          ...(rawTarget !== undefined ? { rawCommandOrTarget: rawTarget } : {}),
+        },
       };
     }
 
@@ -1499,10 +1411,8 @@ export class LifecycleHookBus {
             actionSummary: `准备修改敏感凭据/密钥文件：${targetDesc}`,
             riskLevel: "high",
             triggerReason: `命中高危规则：修改或覆盖凭据密钥文件（.env/.ssh/credentials）属于高敏感操作（事件：${context.event}，模式：${modeLabel}）`,
-            ...(rawTarget !== undefined
-              ? { rawCommandOrTarget: rawTarget }
-              : {})
-          }
+            ...(rawTarget !== undefined ? { rawCommandOrTarget: rawTarget } : {}),
+          },
         };
       }
 
@@ -1514,10 +1424,8 @@ export class LifecycleHookBus {
           actionSummary: `准备写入或编辑文件：${targetDesc}`,
           riskLevel: "medium",
           triggerReason: `命中中危规则：常规文件写入、编辑或覆盖会改动工作区源码或配置（事件：${context.event}，模式：${modeLabel}）`,
-          ...(rawTarget !== undefined
-            ? { rawCommandOrTarget: rawTarget }
-            : {})
-        }
+          ...(rawTarget !== undefined ? { rawCommandOrTarget: rawTarget } : {}),
+        },
       };
     }
 
@@ -1537,10 +1445,8 @@ export class LifecycleHookBus {
           actionSummary: `准备发起出站 HTTP/网络请求：${targetDesc}`,
           riskLevel: "medium",
           triggerReason: `命中中危规则：出站 HTTP/fetch 请求可能向外部发送上下文数据或触发外部副作用（事件：${context.event}，模式：${modeLabel}）`,
-          ...(rawTarget !== undefined
-            ? { rawCommandOrTarget: rawTarget }
-            : {})
-        }
+          ...(rawTarget !== undefined ? { rawCommandOrTarget: rawTarget } : {}),
+        },
       };
     }
 
@@ -1566,10 +1472,8 @@ export class LifecycleHookBus {
           triggerReason: touchesCredentials
             ? `命中中危规则：读取敏感凭据路径（.env/.ssh/credentials）需防止凭据外泄（事件：${context.event}，模式：${modeLabel}）`
             : `命中低危规则：只读文件查看、目录列表或代码检索无副作用（事件：${context.event}，模式：${modeLabel}）`,
-          ...(rawTarget !== undefined
-            ? { rawCommandOrTarget: rawTarget }
-            : {})
-        }
+          ...(rawTarget !== undefined ? { rawCommandOrTarget: rawTarget } : {}),
+        },
       };
     }
 
@@ -1584,8 +1488,8 @@ export class LifecycleHookBus {
         triggerReason: touchesCredentials
           ? `命中高危规则：工具操作涉及敏感凭据或密钥路径（事件：${context.event}，模式：${modeLabel}）`
           : `命中中危规则：未分类工具调用默认按潜在状态变更操作评估（事件：${context.event}，模式：${modeLabel}）`,
-        ...(rawTarget !== undefined ? { rawCommandOrTarget: rawTarget } : {})
-      }
+        ...(rawTarget !== undefined ? { rawCommandOrTarget: rawTarget } : {}),
+      },
     };
   }
 }

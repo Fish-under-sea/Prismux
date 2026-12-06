@@ -367,7 +367,9 @@ export async function runAcpMcpCliFastPath(
   const endpoint = process.env.PRISMUX_ACP_MCP_ENDPOINT;
   const authorization = process.env.PRISMUX_ACP_MCP_AUTHORIZATION;
   if (endpoint === undefined || authorization === undefined) {
-    process.stderr.write(`${command} requires PRISMUX_ACP_MCP_ENDPOINT and PRISMUX_ACP_MCP_AUTHORIZATION.\n`);
+    process.stderr.write(
+      `${command} requires PRISMUX_ACP_MCP_ENDPOINT and PRISMUX_ACP_MCP_AUTHORIZATION.\n`,
+    );
     process.exitCode = 2;
     return;
   }

@@ -215,7 +215,13 @@ describe("PrismuxMemorySyncSettingsPage Chief Thread Slot logic & rendering", ()
           driver: "cursor",
           displayName: "Cursor",
           enabled: false,
-          models: [{ slug: "cursor-fast", name: "Cursor Fast", isCustom: false } as ServerProvider["models"][number]],
+          models: [
+            {
+              slug: "cursor-fast",
+              name: "Cursor Fast",
+              isCustom: false,
+            } as ServerProvider["models"][number],
+          ],
         }),
         makeMockProvider({
           instanceId: "opencode",
@@ -265,9 +271,9 @@ describe("PrismuxMemorySyncSettingsPage Chief Thread Slot logic & rendering", ()
     expect(options.some((o) => o.value === "acp" || o.value === "acpRegistry")).toBe(false);
     expect(options.some((o) => o.value === "claudeAgent")).toBe(false);
     expect(options.some((o) => o.label === "codex")).toBe(false);
-    expect(
-      options.some((o) => /^(cursor|gemini|opencode|pi|omp|oh-my-pi)$/i.test(o.value)),
-    ).toBe(false);
+    expect(options.some((o) => /^(cursor|gemini|opencode|pi|omp|oh-my-pi)$/i.test(o.value))).toBe(
+      false,
+    );
 
     // Ensure placeholder slugs ("antigravity-default", "default") AND unwaived AGY third-party models (Claude) are filtered out while first-party Gemini & merged models stay.
     expect(agyOpt?.models.map((m) => m.slug)).toEqual(["gemini-3-pro"]);
@@ -387,32 +393,56 @@ describe("PrismuxMemorySyncSettingsPage Chief Thread Slot logic & rendering", ()
           driver: "claudeAgent",
           displayName: "Claude",
           models: [
-            { slug: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", isCustom: false } as ServerProvider["models"][number],
+            {
+              slug: "claude-sonnet-4-6",
+              name: "Claude Sonnet 4.6",
+              isCustom: false,
+            } as ServerProvider["models"][number],
           ],
         }),
         makeMockProvider({
           instanceId: "pi",
           driver: "pi",
           displayName: "Pi",
-          models: [{ slug: "pi-default", name: "Pi Default", isCustom: false } as ServerProvider["models"][number]],
+          models: [
+            {
+              slug: "pi-default",
+              name: "Pi Default",
+              isCustom: false,
+            } as ServerProvider["models"][number],
+          ],
         }),
         makeMockProvider({
           instanceId: "acpRegistry_glm",
           driver: "acpRegistry",
           displayName: "GLM Agent",
-          models: [{ slug: "glm-5", name: "GLM-5", isCustom: false } as ServerProvider["models"][number]],
+          models: [
+            { slug: "glm-5", name: "GLM-5", isCustom: false } as ServerProvider["models"][number],
+          ],
         }),
         makeMockProvider({
           instanceId: "acpRegistry_qwen",
           driver: "acpRegistry",
           displayName: "Qwen Code",
-          models: [{ slug: "qwen3-coder", name: "Qwen3 Coder", isCustom: false } as ServerProvider["models"][number]],
+          models: [
+            {
+              slug: "qwen3-coder",
+              name: "Qwen3 Coder",
+              isCustom: false,
+            } as ServerProvider["models"][number],
+          ],
         }),
         makeMockProvider({
           instanceId: "acpRegistry_kimi",
           driver: "acpRegistry",
           displayName: "Kimi Code",
-          models: [{ slug: "kimi-k2", name: "Kimi K2", isCustom: false } as ServerProvider["models"][number]],
+          models: [
+            {
+              slug: "kimi-k2",
+              name: "Kimi K2",
+              isCustom: false,
+            } as ServerProvider["models"][number],
+          ],
         }),
       ],
       settings: null,
@@ -446,19 +476,29 @@ describe("PrismuxMemorySyncSettingsPage Chief Thread Slot logic & rendering", ()
           instanceId: "acpRegistry_local_bot",
           driver: "acpRegistry",
           displayName: "My Local Bot",
-          models: [{ slug: "local-1", name: "Local 1", isCustom: false } as ServerProvider["models"][number]],
+          models: [
+            {
+              slug: "local-1",
+              name: "Local 1",
+              isCustom: false,
+            } as ServerProvider["models"][number],
+          ],
         }),
         makeMockProvider({
           instanceId: "acpRegistry_cn_helper",
           driver: "acpRegistry",
           displayName: "我的自定义助手",
-          models: [{ slug: "cn-1", name: "CN 1", isCustom: false } as ServerProvider["models"][number]],
+          models: [
+            { slug: "cn-1", name: "CN 1", isCustom: false } as ServerProvider["models"][number],
+          ],
         }),
         makeMockProvider({
           instanceId: "acpRegistry",
           driver: "acpRegistry",
           displayName: "通用本地代理",
-          models: [{ slug: "gen-1", name: "Gen 1", isCustom: false } as ServerProvider["models"][number]],
+          models: [
+            { slug: "gen-1", name: "Gen 1", isCustom: false } as ServerProvider["models"][number],
+          ],
         }),
         // Retired ACP omp must still be excluded
         makeMockProvider({
@@ -548,7 +588,11 @@ describe("PrismuxMemorySyncSettingsPage Chief Thread Slot logic & rendering", ()
         driver: "acpRegistry",
         displayName: "DeepSeek Harness",
         models: [
-          { slug: "deepseek-v4-pro", name: "DeepSeek V4 Pro", isCustom: false } as ServerProvider["models"][number],
+          {
+            slug: "deepseek-v4-pro",
+            name: "DeepSeek V4 Pro",
+            isCustom: false,
+          } as ServerProvider["models"][number],
         ],
       }),
     ];
@@ -573,8 +617,16 @@ describe("PrismuxMemorySyncSettingsPage Chief Thread Slot logic & rendering", ()
         instanceId: "antigravity",
         driver: "antigravity",
         models: [
-          { slug: "gemini-3-pro", name: "Gemini 3 Pro", isCustom: false } as ServerProvider["models"][number],
-          { slug: "claude-sonnet-4-5", name: "Claude Sonnet 4.5", isCustom: false } as ServerProvider["models"][number],
+          {
+            slug: "gemini-3-pro",
+            name: "Gemini 3 Pro",
+            isCustom: false,
+          } as ServerProvider["models"][number],
+          {
+            slug: "claude-sonnet-4-5",
+            name: "Claude Sonnet 4.5",
+            isCustom: false,
+          } as ServerProvider["models"][number],
         ],
       }),
     ];

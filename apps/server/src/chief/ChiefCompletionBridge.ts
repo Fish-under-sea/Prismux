@@ -154,8 +154,14 @@ const make = Effect.gen(function* () {
     const cleanId = input.id.trim().slice(0, 80) || `pub-${now}`;
     const entry: ChiefPublicTaskStatus = {
       id: cleanId,
-      title: input.title.replace(/[\r\n]+/g, " ").trim().slice(0, 120),
-      stage: input.stage.replace(/[\r\n]+/g, " ").trim().slice(0, 120),
+      title: input.title
+        .replace(/[\r\n]+/g, " ")
+        .trim()
+        .slice(0, 120),
+      stage: input.stage
+        .replace(/[\r\n]+/g, " ")
+        .trim()
+        .slice(0, 120),
       status: input.status,
       updatedAt: now,
       publishedByOwner: input.publishedByOwner !== false,
@@ -193,9 +199,7 @@ const make = Effect.gen(function* () {
           .getThreadRecords(event.threadId, ["messages", "runs"])
           .pipe(Effect.orElseSucceed(() => null));
         const replyText =
-          records === null
-            ? ""
-            : extractLatestAssistantReplyForRun(records.messages, runId);
+          records === null ? "" : extractLatestAssistantReplyForRun(records.messages, runId);
         const errorText =
           status === "failed"
             ? "主秘书回合执行失败。"

@@ -198,7 +198,8 @@ describe("ProviderInstanceCard dual-entry deletion controls", () => {
     expect(cliInactiveButton).not.toContain("bg-primary");
 
     const cliHtml = renderCard({ mode: "editor", launchMode: "cli" });
-    const chatInactiveButton = cliHtml.match(/<button[^>]*data-launch-mode="chat"[^>]*>/)?.[0] ?? "";
+    const chatInactiveButton =
+      cliHtml.match(/<button[^>]*data-launch-mode="chat"[^>]*>/)?.[0] ?? "";
     const cliActiveButton = cliHtml.match(/<button[^>]*data-launch-mode="cli"[^>]*>/)?.[0] ?? "";
     expect(cliActiveButton).toContain('data-active="true"');
     expect(cliActiveButton).toContain('aria-checked="true"');

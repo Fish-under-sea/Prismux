@@ -1,5 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
-import { type ModelSelection, ProviderDriverKind, ProviderInstanceId } from "@prismux/core-contracts";
+import {
+  type ModelSelection,
+  ProviderDriverKind,
+  ProviderInstanceId,
+} from "@prismux/core-contracts";
 
 import { resolveProviderCatalog, type ModelManifestData } from "./ModelManifest.ts";
 import {
@@ -618,14 +622,20 @@ describe("Claude model catalog", () => {
       ),
     );
     assert.isTrue(
-      getClaudeCatalogModelCapabilities(routed, "gateway/claude-fast-preview").optionDescriptors?.some(
+      getClaudeCatalogModelCapabilities(
+        routed,
+        "gateway/claude-fast-preview",
+      ).optionDescriptors?.some(
         (descriptor) => descriptor.id === "fastMode" && descriptor.type === "boolean",
       ),
     );
   });
 
   it("surfaces only English Title-Case Fast Mode and Ultracode speed/mode booleans and strips unknown booleans", () => {
-    const opus55 = getClaudeCatalogModelCapabilities(BUNDLED_CLAUDE_MODEL_CATALOG, "claude-opus-5-5");
+    const opus55 = getClaudeCatalogModelCapabilities(
+      BUNDLED_CLAUDE_MODEL_CATALOG,
+      "claude-opus-5-5",
+    );
     const opusBooleans = (opus55.optionDescriptors ?? [])
       .filter((descriptor) => descriptor.type === "boolean")
       .map((descriptor) => `${descriptor.id}:${descriptor.label}`);

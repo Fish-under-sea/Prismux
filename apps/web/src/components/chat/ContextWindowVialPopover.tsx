@@ -712,10 +712,7 @@ export function ContextWindowVialPopover({
       data-telemetry-popover="context"
       data-context-gauge-mode={gaugeMode}
       aria-label={copy.contextWindowTitle}
-      className={cn(
-        "flex flex-col text-popover-foreground",
-        gaugeMode === "bar" ? "p-3" : "p-3.5",
-      )}
+      className={cn("flex flex-col text-popover-foreground", gaugeMode === "bar" ? "p-3" : "p-3.5")}
     >
       {/* Two-column body: Left vertical gauge (liquid test-tube / minimalist 36px rail) + Right context breakdown */}
       <div data-context-vial-grid="true">

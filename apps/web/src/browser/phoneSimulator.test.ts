@@ -162,7 +162,11 @@ describe("Phone Simulator presets and CDP device emulation mapping", () => {
     store.requestMobileSimulatorLaunch("iphone-16-pro");
 
     const html = renderToStaticMarkup(
-      createElement(GTProvider, { locale: "en", translations: {} }, createElement(PhoneSimulatorBlankStage)),
+      createElement(
+        GTProvider,
+        { locale: "en", translations: {} },
+        createElement(PhoneSimulatorBlankStage),
+      ),
     );
     expect(html).toContain("prismux-phone-simulator-blank-stage");
     expect(html).toContain("prismux-phone-bezel-frame");

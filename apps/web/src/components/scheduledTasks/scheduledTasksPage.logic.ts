@@ -108,7 +108,8 @@ const ZH_QUICK_TEMPLATES: readonly ScheduledTaskQuickPreset[] = [
     scheduleMode: "fixed",
     timeOfDay: "09:00",
     weekdays: [1, 2, 3, 4, 5],
-    prompt: "检查当前仓库最近 24 小时的变更、失败的构建与待处理 Issue，输出一份简明的优先处理清单。",
+    prompt:
+      "检查当前仓库最近 24 小时的变更、失败的构建与待处理 Issue，输出一份简明的优先处理清单。",
   },
   {
     id: "interval-audit",
@@ -133,12 +134,14 @@ const EN_QUICK_TEMPLATES: readonly ScheduledTaskQuickPreset[] = [
   {
     id: "daily-triage",
     title: "Weekday morning triage",
-    description: "Automatically review open issues, CI checks, and pending PRs every weekday morning.",
+    description:
+      "Automatically review open issues, CI checks, and pending PRs every weekday morning.",
     scheduleBadge: "Weekdays 09:00",
     scheduleMode: "fixed",
     timeOfDay: "09:00",
     weekdays: [1, 2, 3, 4, 5],
-    prompt: "Review repository changes, failing checks, and open issues from the last 24 hours, and produce a prioritized summary.",
+    prompt:
+      "Review repository changes, failing checks, and open issues from the last 24 hours, and produce a prioritized summary.",
   },
   {
     id: "interval-audit",
@@ -147,15 +150,18 @@ const EN_QUICK_TEMPLATES: readonly ScheduledTaskQuickPreset[] = [
     scheduleBadge: "Every 60 min",
     scheduleMode: "interval",
     intervalMinutes: "60",
-    prompt: "Run baseline health checks and dependency audits, reporting any regressions or high-severity advisories.",
+    prompt:
+      "Run baseline health checks and dependency audits, reporting any regressions or high-severity advisories.",
   },
   {
     id: "webhook-automation",
     title: "Webhook event handler",
-    description: "Launch an agent session automatically whenever GitHub, CI, or an external service posts a callback.",
+    description:
+      "Launch an agent session automatically whenever GitHub, CI, or an external service posts a callback.",
     scheduleBadge: "Webhook callback",
     scheduleMode: "webhook",
-    prompt: "Inspect the incoming webhook payload {{body}}, summarize the event context, and propose concrete next steps.",
+    prompt:
+      "Inspect the incoming webhook payload {{body}}, summarize the event context, and propose concrete next steps.",
   },
 ];
 
@@ -225,7 +231,8 @@ const ZH_COPY: ScheduledTasksPageCopy = {
 const EN_COPY: ScheduledTasksPageCopy = {
   isZh: false,
   pageTitle: "Scheduled Tasks",
-  pageSubtitle: "Run agent prompts automatically on a schedule, fixed time, once, or webhook callback",
+  pageSubtitle:
+    "Run agent prompts automatically on a schedule, fixed time, once, or webhook callback",
   closeLabel: "Close scheduled tasks",
   closeTooltip: "Close · Esc",
   newTaskAction: "New task",
@@ -242,8 +249,10 @@ const EN_COPY: ScheduledTasksPageCopy = {
   summaryBadge: (enabled, total) => `${enabled} / ${total} active`,
   failedCountBadge: (failed) => `${failed} failed`,
   noEnvironmentsTitle: "No environments available",
-  noEnvironmentsDescription: "Connect a local or remote Prismux environment to manage scheduled tasks.",
-  noCreatePermissionTooltip: "You do not have permission to manage scheduled tasks in this environment.",
+  noEnvironmentsDescription:
+    "Connect a local or remote Prismux environment to manage scheduled tasks.",
+  noCreatePermissionTooltip:
+    "You do not have permission to manage scheduled tasks in this environment.",
   emptyTitle: "No scheduled tasks yet",
   emptyDescription:
     "Create an interval, fixed-time, one-time, or webhook task to trigger agent runs automatically with full execution logs.",
@@ -255,7 +264,8 @@ const EN_COPY: ScheduledTasksPageCopy = {
   disconnectedPrefix: "Disconnected",
   errorPrefix: "Could not load scheduled tasks",
   taskUnavailableTitle: "Task unavailable",
-  taskUnavailableDescription: "This task was deleted or belongs to a different environment or project.",
+  taskUnavailableDescription:
+    "This task was deleted or belongs to a different environment or project.",
   statusEnabled: "Enabled",
   statusPaused: "Paused",
   statusListening: "Listening",
@@ -342,9 +352,7 @@ export function resolveScheduledTasksEffectiveEnvironments<
           (entry) => entry.connection.phase === "connected" && entry.serverConfig !== null,
         );
   const defaultEnvironment =
-    connectedEnvironments.find(
-      (entry) => entry.environmentId === input.primaryEnvironmentId,
-    ) ??
+    connectedEnvironments.find((entry) => entry.environmentId === input.primaryEnvironmentId) ??
     connectedEnvironments[0] ??
     environments.find((entry) => entry.environmentId === input.primaryEnvironmentId) ??
     environments[0] ??
@@ -433,7 +441,10 @@ export function filterScheduledTasks<
 >(tasks: ReadonlyArray<T>, filter: ScheduledTasksFilterState): T[] {
   const q = filter.query.trim().toLowerCase();
   return tasks.filter((task) => {
-    if (filter.statusFilter === "enabled" && (!task.enabled || task.blockedByPolicy !== undefined)) {
+    if (
+      filter.statusFilter === "enabled" &&
+      (!task.enabled || task.blockedByPolicy !== undefined)
+    ) {
       return false;
     }
     if (filter.statusFilter === "paused" && task.enabled) {

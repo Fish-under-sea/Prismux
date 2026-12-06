@@ -231,11 +231,7 @@ export function NotificationSettings() {
               updateSettings({ userInputWaitTimeoutSeconds: parsed });
             }}
           >
-            <SelectTrigger
-              size="sm"
-              className="w-full sm:w-56"
-              aria-label="选择框与提问等待超时"
-            >
+            <SelectTrigger size="sm" className="w-full sm:w-56" aria-label="选择框与提问等待超时">
               <SelectValue>
                 {formatUserInputWaitTimeoutLabel(userInputWaitTimeoutSeconds)}
               </SelectValue>

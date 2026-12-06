@@ -1,6 +1,9 @@
 import { assert } from "@effect/vitest";
 import type { ProviderReplayTranscript } from "@prismux/core-contracts";
-import { normalizeTerminalOutput, terminalOutputPlainText } from "@prismux/core-shared/terminalOutput";
+import {
+  normalizeTerminalOutput,
+  terminalOutputPlainText,
+} from "@prismux/core-shared/terminalOutput";
 
 import type { OrchestratorV2ScenarioResult } from "../../OrchestratorScenario.ts";
 import {

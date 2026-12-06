@@ -55,9 +55,13 @@ export function sortResourceWorkspaceGroups(
 ): NormalizedResourceWorkspaceGroup[] {
   const copy = [...groups];
   if (sortOption === "memory") {
-    copy.sort((a, b) => compareMetricDesc(a.memoryBytes, b.memoryBytes) || a.label.localeCompare(b.label));
+    copy.sort(
+      (a, b) => compareMetricDesc(a.memoryBytes, b.memoryBytes) || a.label.localeCompare(b.label),
+    );
   } else if (sortOption === "cpu") {
-    copy.sort((a, b) => compareMetricDesc(a.cpuPercent, b.cpuPercent) || a.label.localeCompare(b.label));
+    copy.sort(
+      (a, b) => compareMetricDesc(a.cpuPercent, b.cpuPercent) || a.label.localeCompare(b.label),
+    );
   } else {
     copy.sort((a, b) => a.label.localeCompare(b.label));
   }
@@ -274,7 +278,10 @@ export function normalizeResourcesSummary(
     for (const [workspace, ptys] of groupedUnseen) {
       const cpuSum = ptys.reduce(
         (acc, pty) =>
-          acc + (typeof pty.cpuPercent === "number" && Number.isFinite(pty.cpuPercent) ? pty.cpuPercent : 0),
+          acc +
+          (typeof pty.cpuPercent === "number" && Number.isFinite(pty.cpuPercent)
+            ? pty.cpuPercent
+            : 0),
         0,
       );
       const memSum = ptys.reduce(
@@ -347,8 +354,7 @@ export function normalizeResourcesSummary(
     finiteNumberOrNull(raw.daemon?.memoryBytes);
 
   const hostMemoryTotalBytes =
-    finiteNumberOrNull(raw.hostMemoryTotalBytes) ??
-    finiteNumberOrNull(raw.host?.totalMemoryBytes);
+    finiteNumberOrNull(raw.hostMemoryTotalBytes) ?? finiteNumberOrNull(raw.host?.totalMemoryBytes);
 
   const hostMemorySharePercent =
     memoryBytes !== null && hostMemoryTotalBytes !== null && hostMemoryTotalBytes > 0

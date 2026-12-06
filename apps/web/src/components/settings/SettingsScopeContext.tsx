@@ -1,4 +1,8 @@
-import { type EnvironmentId, PRISMUX_PROJECT_FILE_NAME, type PrismuxProjectFile } from "@prismux/core-contracts";
+import {
+  type EnvironmentId,
+  PRISMUX_PROJECT_FILE_NAME,
+  type PrismuxProjectFile,
+} from "@prismux/core-contracts";
 import { parsePrismuxProjectFile } from "@prismux/core-shared/prismuxProjectFile";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";

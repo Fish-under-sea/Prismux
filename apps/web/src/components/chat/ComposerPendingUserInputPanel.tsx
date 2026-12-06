@@ -383,195 +383,192 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
           )}
         >
           <div className="min-h-0 overflow-hidden">
-          <ComposerBanner.Scroll>
-            <div className="border-t border-border/45 px-4 pt-2.5 pb-3 wrap-anywhere">
-              <ChatMarkdown
-                text={activeQuestion.question}
-                cwd={cwd}
-                threadRef={threadRef}
-                lineBreaks
-                className={cn(
-                  "text-[13.5px] leading-relaxed font-medium text-foreground",
-                  questionTextAlign,
-                )}
-              />
-
-              {activeQuestion.options.length > 0 ? (
-                <div
-                  data-pmx-choice-options-layout={useCompactOptionGrid ? "grid" : "stack"}
+            <ComposerBanner.Scroll>
+              <div className="border-t border-border/45 px-4 pt-2.5 pb-3 wrap-anywhere">
+                <ChatMarkdown
+                  text={activeQuestion.question}
+                  cwd={cwd}
+                  threadRef={threadRef}
+                  lineBreaks
                   className={cn(
-                    "mt-3",
-                    useCompactOptionGrid
-                      ? "grid grid-cols-1 gap-2 sm:grid-cols-2"
-                      : "flex flex-col gap-2",
+                    "text-[13.5px] leading-relaxed font-medium text-foreground",
+                    questionTextAlign,
                   )}
-                >
-                  {activeQuestion.options.map((option, index) => {
-                    const optionValue = option.value ?? option.label;
-                    const isOptimisticallySelected =
-                      optimisticSingleSelect?.questionId === activeQuestion.id &&
-                      optimisticSingleSelect.optionValue === optionValue;
-                    const isSelected =
-                      isOptimisticallySelected || draftSelectedOptions?.[index] === true;
+                />
 
-                    return (
-                      <div key={`${activeQuestion.id}:${optionValue}`} className="min-w-0">
-                        <button
-                          type="button"
-                          aria-pressed={isSelected}
-                          disabled={disabled || isResponding}
-                          onClick={() => {
-                            handleOptionSelection(activeQuestion.id, optionValue);
-                          }}
-                          className={cn(
-                            questionTextAlign,
-                            "group relative flex w-full items-start gap-3 rounded-xl border px-3 py-2.5 outline-none transition-[transform,background-color,border-color,color,box-shadow] duration-150 ease-[cubic-bezier(0.32,0.72,0,1)] focus-visible:ring-2 focus-visible:ring-primary/45 motion-reduce:transition-none",
-                            isSelected
-                              ? "border-primary/65 bg-primary/14 text-foreground shadow-[0_0_0_1px_color-mix(in_srgb,var(--primary)_26%,transparent),inset_0_1px_0_rgba(255,255,255,0.12)]"
-                              : "border-border/60 bg-background/45 text-foreground/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] hover:border-primary/45 hover:bg-primary/[0.06] active:scale-[0.992]",
-                            (disabled || isResponding) && "cursor-not-allowed opacity-50",
-                            !disabled && !isResponding && "cursor-pointer",
-                          )}
-                        >
-                          <span className="pointer-events-none flex h-5 shrink-0 items-center">
-                            {activeQuestion.multiSelect ? (
-                              <CheckboxMark checked={isSelected} variant="contrast" />
-                            ) : (
-                              <OptionRadio checked={isSelected} />
+                {activeQuestion.options.length > 0 ? (
+                  <div
+                    data-pmx-choice-options-layout={useCompactOptionGrid ? "grid" : "stack"}
+                    className={cn(
+                      "mt-3",
+                      useCompactOptionGrid
+                        ? "grid grid-cols-1 gap-2 sm:grid-cols-2"
+                        : "flex flex-col gap-2",
+                    )}
+                  >
+                    {activeQuestion.options.map((option, index) => {
+                      const optionValue = option.value ?? option.label;
+                      const isOptimisticallySelected =
+                        optimisticSingleSelect?.questionId === activeQuestion.id &&
+                        optimisticSingleSelect.optionValue === optionValue;
+                      const isSelected =
+                        isOptimisticallySelected || draftSelectedOptions?.[index] === true;
+
+                      return (
+                        <div key={`${activeQuestion.id}:${optionValue}`} className="min-w-0">
+                          <button
+                            type="button"
+                            aria-pressed={isSelected}
+                            disabled={disabled || isResponding}
+                            onClick={() => {
+                              handleOptionSelection(activeQuestion.id, optionValue);
+                            }}
+                            className={cn(
+                              questionTextAlign,
+                              "group relative flex w-full items-start gap-3 rounded-xl border px-3 py-2.5 outline-none transition-[transform,background-color,border-color,color,box-shadow] duration-150 ease-[cubic-bezier(0.32,0.72,0,1)] focus-visible:ring-2 focus-visible:ring-primary/45 motion-reduce:transition-none",
+                              isSelected
+                                ? "border-primary/65 bg-primary/14 text-foreground shadow-[0_0_0_1px_color-mix(in_srgb,var(--primary)_26%,transparent),inset_0_1px_0_rgba(255,255,255,0.12)]"
+                                : "border-border/60 bg-background/45 text-foreground/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] hover:border-primary/45 hover:bg-primary/[0.06] active:scale-[0.992]",
+                              (disabled || isResponding) && "cursor-not-allowed opacity-50",
+                              !disabled && !isResponding && "cursor-pointer",
                             )}
-                          </span>
-
-                          <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-                            <span
-                              className="text-[13px] leading-snug font-semibold text-foreground"
-                              dir={textDirection(option.label)}
-                            >
-                              {option.label}
+                          >
+                            <span className="pointer-events-none flex h-5 shrink-0 items-center">
+                              {activeQuestion.multiSelect ? (
+                                <CheckboxMark checked={isSelected} variant="contrast" />
+                              ) : (
+                                <OptionRadio checked={isSelected} />
+                              )}
                             </span>
-                            {option.description && option.description !== option.label ? (
+
+                            <div className="min-w-0 flex-1 flex flex-col gap-0.5">
                               <span
-                                className="text-xs leading-relaxed text-muted-foreground"
-                                dir={textDirection(option.description)}
+                                className="text-[13px] leading-snug font-semibold text-foreground"
+                                dir={textDirection(option.label)}
                               >
-                                {option.description}
+                                {option.label}
+                              </span>
+                              {option.description && option.description !== option.label ? (
+                                <span
+                                  className="text-xs leading-relaxed text-muted-foreground"
+                                  dir={textDirection(option.description)}
+                                >
+                                  {option.description}
+                                </span>
+                              ) : null}
+                            </div>
+
+                            {index < 9 ? (
+                              <span
+                                aria-hidden="true"
+                                className={cn(
+                                  "inline-flex size-5.5 shrink-0 items-center justify-center rounded-md border font-mono text-[11px] font-medium transition-colors",
+                                  isSelected
+                                    ? "border-primary/55 bg-primary/20 text-primary"
+                                    : "border-border/65 bg-background/55 text-muted-foreground group-hover:border-primary/40 group-hover:text-foreground",
+                                )}
+                              >
+                                {index + 1}
                               </span>
                             ) : null}
-                          </div>
+                          </button>
 
-                          {index < 9 ? (
-                            <span
-                              aria-hidden="true"
-                              className={cn(
-                                "inline-flex size-5.5 shrink-0 items-center justify-center rounded-md border font-mono text-[11px] font-medium transition-colors",
-                                isSelected
-                                  ? "border-primary/55 bg-primary/20 text-primary"
-                                  : "border-border/65 bg-background/55 text-muted-foreground group-hover:border-primary/40 group-hover:text-foreground",
-                              )}
-                            >
-                              {index + 1}
-                            </span>
+                          {option.preview ? (
+                            <div className="mt-1.5 rounded-lg border border-border/55 bg-background/45 px-3 py-2">
+                              <ChatMarkdown
+                                text={option.preview}
+                                cwd={cwd}
+                                threadRef={threadRef}
+                                lineBreaks
+                                className="text-xs text-foreground/80"
+                              />
+                            </div>
                           ) : null}
-                        </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </div>
+            </ComposerBanner.Scroll>
 
-                        {option.preview ? (
-                          <div className="mt-1.5 rounded-lg border border-border/55 bg-background/45 px-3 py-2">
-                            <ChatMarkdown
-                              text={option.preview}
-                              cwd={cwd}
-                              threadRef={threadRef}
-                              lineBreaks
-                              className="text-xs text-foreground/80"
-                            />
-                          </div>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : null}
+            {/* Integrated panel footer: helper hint on the left, Previous + Next/Submit actions on the right */}
+            <div
+              data-pending-user-input-footer="true"
+              className="flex flex-wrap items-center justify-between gap-2 border-t border-border/45 px-4 py-2"
+            >
+              <span className="min-w-0 flex-1 text-[11px] leading-snug text-muted-foreground">
+                {activeQuestion.options.length > 0
+                  ? isZhLocale
+                    ? activeQuestion.multiSelect
+                      ? "支持多选（按数字键 1–9 快速切换），选完后点击右侧提交或在下方输入框补充说明。"
+                      : "点击选项或按数字键 1–9 立即提交，也可在下方输入框写自定义回答。"
+                    : activeQuestion.multiSelect
+                      ? "Select one or more options (keys 1–9), then submit on the right or add a note below."
+                      : "Click an option or press 1–9 to submit, or type a custom reply below."
+                  : isZhLocale
+                    ? "可在下方输入框填写回答后点击右侧按钮提交。"
+                    : "Type your answer below, then submit on the right."}
+              </span>
 
-            </div>
-          </ComposerBanner.Scroll>
-
-          {/* Integrated panel footer: helper hint on the left, Previous + Next/Submit actions on the right */}
-          <div
-            data-pending-user-input-footer="true"
-            className="flex flex-wrap items-center justify-between gap-2 border-t border-border/45 px-4 py-2"
-          >
-            <span className="min-w-0 flex-1 text-[11px] leading-snug text-muted-foreground">
-              {activeQuestion.options.length > 0
-                ? isZhLocale
-                  ? activeQuestion.multiSelect
-                    ? "支持多选（按数字键 1–9 快速切换），选完后点击右侧提交或在下方输入框补充说明。"
-                    : "点击选项或按数字键 1–9 立即提交，也可在下方输入框写自定义回答。"
-                  : activeQuestion.multiSelect
-                    ? "Select one or more options (keys 1–9), then submit on the right or add a note below."
-                    : "Click an option or press 1–9 to submit, or type a custom reply below."
-                : isZhLocale
-                  ? "可在下方输入框填写回答后点击右侧按钮提交。"
-                  : "Type your answer below, then submit on the right."}
-            </span>
-
-            <div className="flex shrink-0 items-center gap-1.5">
-              {questionIndex > 0 && onPreviousQuestion ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  data-pending-user-input-prev="true"
-                  onClick={onPreviousQuestion}
-                  disabled={isResponding}
-                  className="h-7 rounded-full px-3 text-xs"
-                >
-                  <ChevronLeftIcon className="size-3.5" aria-hidden="true" />
-                  <span>
-                    {gt("Previous", { $context: "button that goes to the previous question" })}
-                  </span>
-                </Button>
-              ) : null}
-
-              <button
-                type="button"
-                data-pending-user-input-submit="true"
-                onClick={() => {
-                  if (onSubmitAnswer) {
-                    onSubmitAnswer();
-                  } else {
-                    onAdvance();
-                  }
-                }}
-                disabled={
-                  responseDisabled ||
-                  (progress.isLastQuestion
-                    ? !(canSubmit ?? progress.canAdvance)
-                    : !(canAdvance ?? progress.canAdvance))
-                }
-                style={{
-                  backgroundColor: "var(--pmx-accent, var(--message-action))",
-                  color: "var(--pmx-accent-ink, var(--message-action-foreground))",
-                }}
-                className="inline-flex h-7 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full px-3.5 text-xs font-medium whitespace-nowrap shadow-xs outline-none transition-[opacity,filter,transform] duration-150 hover:brightness-105 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-45 disabled:shadow-none"
-              >
-                {isResponding ? (
-                  <span>{gt("Submitting...")}</span>
-                ) : !progress.isLastQuestion ? (
-                  <>
-                    <span>{gt("Next question")}</span>
-                    <ArrowRightIcon className="size-3.5" aria-hidden="true" />
-                  </>
-                ) : (
-                  <>
-                    <CheckIcon className="size-3.5" aria-hidden="true" />
+              <div className="flex shrink-0 items-center gap-1.5">
+                {questionIndex > 0 && onPreviousQuestion ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    data-pending-user-input-prev="true"
+                    onClick={onPreviousQuestion}
+                    disabled={isResponding}
+                    className="h-7 rounded-full px-3 text-xs"
+                  >
+                    <ChevronLeftIcon className="size-3.5" aria-hidden="true" />
                     <span>
-                      {questionIndex > 0 ? gt("Submit answers") : gt("Submit answer")}
+                      {gt("Previous", { $context: "button that goes to the previous question" })}
                     </span>
-                  </>
-                )}
-              </button>
+                  </Button>
+                ) : null}
+
+                <button
+                  type="button"
+                  data-pending-user-input-submit="true"
+                  onClick={() => {
+                    if (onSubmitAnswer) {
+                      onSubmitAnswer();
+                    } else {
+                      onAdvance();
+                    }
+                  }}
+                  disabled={
+                    responseDisabled ||
+                    (progress.isLastQuestion
+                      ? !(canSubmit ?? progress.canAdvance)
+                      : !(canAdvance ?? progress.canAdvance))
+                  }
+                  style={{
+                    backgroundColor: "var(--pmx-accent, var(--message-action))",
+                    color: "var(--pmx-accent-ink, var(--message-action-foreground))",
+                  }}
+                  className="inline-flex h-7 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full px-3.5 text-xs font-medium whitespace-nowrap shadow-xs outline-none transition-[opacity,filter,transform] duration-150 hover:brightness-105 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-45 disabled:shadow-none"
+                >
+                  {isResponding ? (
+                    <span>{gt("Submitting...")}</span>
+                  ) : !progress.isLastQuestion ? (
+                    <>
+                      <span>{gt("Next question")}</span>
+                      <ArrowRightIcon className="size-3.5" aria-hidden="true" />
+                    </>
+                  ) : (
+                    <>
+                      <CheckIcon className="size-3.5" aria-hidden="true" />
+                      <span>{questionIndex > 0 ? gt("Submit answers") : gt("Submit answer")}</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           </div>
         </div>
-      </div>
       ) : null}
     </Collapsible>
   );

@@ -453,7 +453,10 @@ export const ChatWidthDragHandles = memo(function ChatWidthDragHandles({
       const minPx = Math.min(MIN_CHAT_CONTENT_WIDTH_PX, maxPx);
       const nextPx = Math.max(
         minPx,
-        Math.min(maxPx, basePx + (expand ? CHAT_WIDTH_KEYBOARD_STEP_PX : -CHAT_WIDTH_KEYBOARD_STEP_PX)),
+        Math.min(
+          maxPx,
+          basePx + (expand ? CHAT_WIDTH_KEYBOARD_STEP_PX : -CHAT_WIDTH_KEYBOARD_STEP_PX),
+        ),
       );
       onCommitWidthPx(nextPx);
     },
@@ -474,7 +477,9 @@ export const ChatWidthDragHandles = memo(function ChatWidthDragHandles({
           aria-label="左右拖动调整对话内容宽度（双击还原默认宽度）"
           aria-valuemin={MIN_CHAT_CONTENT_WIDTH_PX}
           aria-valuemax={MAX_CHAT_CONTENT_WIDTH_PX}
-          aria-valuenow={widthPx >= MIN_CHAT_CONTENT_WIDTH_PX ? widthPx : DEFAULT_CHAT_CONTENT_MAX_WIDTH_PX}
+          aria-valuenow={
+            widthPx >= MIN_CHAT_CONTENT_WIDTH_PX ? widthPx : DEFAULT_CHAT_CONTENT_MAX_WIDTH_PX
+          }
           title="左右拖动调整对话宽度（双击还原默认）"
           className="[-webkit-app-region:no-drag]"
           data-pmx-chat-width-handle=""

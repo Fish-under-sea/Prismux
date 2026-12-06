@@ -4,7 +4,7 @@ import {
   type DialMode,
   type HandoffRequest,
   type HandoffResult,
-  type HandoffSummary
+  type HandoffSummary,
 } from "@prismux/protocol";
 
 export interface HandoffTranscriptMessage {
@@ -38,9 +38,7 @@ export type HandoffSummarizer = (input: {
 export interface HandoffEngineOptions {
   defaultDialMode?: DialMode;
   summarizer?: HandoffSummarizer;
-  onPersistHandoffNote?: (
-    note: HandoffNotePersistPayload
-  ) => Promise<void> | void;
+  onPersistHandoffNote?: (note: HandoffNotePersistPayload) => Promise<void> | void;
 }
 
 export interface HandoffExecutionResult extends HandoffResult {
@@ -55,7 +53,7 @@ export class DialModeToolDeniedError extends Error {
 
   constructor(threadId: string, dialMode: DialMode, toolName: string) {
     super(
-      `Thread "${threadId}" is in read-only dial mode "${dialMode}" and cannot invoke mutating tool "${toolName}".`
+      `Thread "${threadId}" is in read-only dial mode "${dialMode}" and cannot invoke mutating tool "${toolName}".`,
     );
     this.name = "DialModeToolDeniedError";
     this.threadId = threadId;
@@ -95,7 +93,7 @@ const READ_ONLY_DIAL_TOOLS = new Set<string>([
   "memory_query",
   "memory_search",
   "oracle_review",
-  "inspect"
+  "inspect",
 ]);
 
 const READ_ONLY_TOOL_PREFIXES = [
@@ -111,7 +109,7 @@ const READ_ONLY_TOOL_PREFIXES = [
   "analyze_",
   "review_",
   "check_",
-  "stat_"
+  "stat_",
 ] as const;
 
 const MUTATING_TOOL_NAMES = new Set<string>([
@@ -164,7 +162,7 @@ const MUTATING_TOOL_NAMES = new Set<string>([
   "git_stash",
   "memory_upsert",
   "install_plugin",
-  "uninstall_plugin"
+  "uninstall_plugin",
 ]);
 
 const MUTATING_TOOL_SEGMENTS = new Set<string>([
@@ -207,7 +205,7 @@ const MUTATING_TOOL_SEGMENTS = new Set<string>([
   "mv",
   "cp",
   "chmod",
-  "chown"
+  "chown",
 ]);
 
 function splitToolIdentifierTokens(toolName: string): string[] {
@@ -225,7 +223,7 @@ function splitToolIdentifierTokens(toolName: string): string[] {
 export function isToolAllowedInDialMode(
   mode: DialMode,
   toolName: string,
-  _toolInput?: Record<string, unknown>
+  _toolInput?: Record<string, unknown>,
 ): boolean {
   if (!DIAL_MODE_DESCRIPTIONS[mode].readOnly) {
     return true;
@@ -268,12 +266,12 @@ const KNOWN_PATH_ROOTS =
 
 const FILE_WITH_EXT_REGEX = new RegExp(
   `(?:^|[\\s(\`"'\\[【（:：,，、。;；?!！？\\u4e00-\\u9fff])((?:[a-zA-Z]:[\\\\/]|\\.{1,2}[\\\\/]|[a-zA-Z0-9._-]+(?:[\\\\/][a-zA-Z0-9._-]+)+[\\\\/]?|[a-zA-Z0-9._-]+)\\.${KNOWN_FILE_EXTENSIONS})(?=$|\\.(?=\\s|$)|[\\s)\`"'\\]】）,，、。;；:：?!！？\\u4e00-\\u9fff])`,
-  "g"
+  "g",
 );
 
 const ROOTED_PATH_REGEX = new RegExp(
   `(?:^|[\\s(\`"'\\[【（:：,，、。;；?!！？\\u4e00-\\u9fff])(${KNOWN_PATH_ROOTS}(?:[\\\\/][a-zA-Z0-9._-]+)+)(?=$|\\.(?=\\s|$)|[\\s)\`"'\\]】）,，、。;；:：?!！？\\u4e00-\\u9fff])`,
-  "g"
+  "g",
 );
 
 const EXPLICIT_GOAL_PREFIX =
@@ -358,10 +356,7 @@ function normalizeFilePathCandidate(rawPath: string): string | undefined {
 }
 
 function extractFilePathsFromText(text: string): string[] {
-  const sanitized = text.replace(
-    /(?:https?|wss?):\/\/[^\s)`"'】）,，。、;；?!！？]+/gi,
-    " "
-  );
+  const sanitized = text.replace(/(?:https?|wss?):\/\/[^\s)`"'】）,，。、;；?!！？]+/gi, " ");
   const found: string[] = [];
   const collect = (regex: RegExp) => {
     regex.lastIndex = 0;
@@ -389,7 +384,7 @@ function extractFilePathsFromText(text: string): string[] {
  */
 export function distillTranscript(
   messages: ReadonlyArray<HandoffTranscriptMessage>,
-  request: HandoffRequest
+  request: HandoffRequest,
 ): HandoffSummary {
   const explicitGoals: string[] = [];
   const userGoals: string[] = [];
@@ -448,11 +443,7 @@ export function distillTranscript(
         continue;
       }
 
-      if (
-        msg.role === "user" &&
-        userGoals.length === 0 &&
-        clause.length >= 6
-      ) {
+      if (msg.role === "user" && userGoals.length === 0 && clause.length >= 6) {
         userGoals.push(clause);
       }
     }
@@ -505,7 +496,7 @@ export function distillTranscript(
     goal,
     decisions: dedupeStrings(decisions, 12),
     touchedFiles: dedupeStrings(touchedFiles, 32),
-    openQuestions: dedupeStrings(openQuestions, 12)
+    openQuestions: dedupeStrings(openQuestions, 12),
   };
 }
 
@@ -567,7 +558,7 @@ export class HandoffEngine {
   isToolAllowedForThread(
     threadId: string,
     toolName: string,
-    toolInput?: Record<string, unknown>
+    toolInput?: Record<string, unknown>,
   ): boolean {
     return isToolAllowedInDialMode(this.getDialMode(threadId), toolName, toolInput);
   }
@@ -575,7 +566,7 @@ export class HandoffEngine {
   assertToolAllowedForThread(
     threadId: string,
     toolName: string,
-    toolInput?: Record<string, unknown>
+    toolInput?: Record<string, unknown>,
   ): void {
     const mode = this.getDialMode(threadId);
     if (!isToolAllowedInDialMode(mode, toolName, toolInput)) {
@@ -588,13 +579,13 @@ export class HandoffEngine {
       goal,
       decisions: [],
       touchedFiles: [],
-      openQuestions: []
+      openQuestions: [],
     };
   }
 
   distillTranscript(
     messages: ReadonlyArray<HandoffTranscriptMessage>,
-    request: HandoffRequest
+    request: HandoffRequest,
   ): HandoffSummary {
     return distillTranscript(messages, request);
   }
@@ -622,7 +613,7 @@ export class HandoffEngine {
       `# Handoff 续跑上下文`,
       `- 新线程 ID：${input.newThreadId}`,
       `- 来源线程 ID：${input.sourceThreadId}`,
-      `- 拨盘模式：${input.dialMode}（${modeDesc.label} · ${modeDesc.readOnly ? "只读护栏已开启" : "完整读写执行"}）`
+      `- 拨盘模式：${input.dialMode}（${modeDesc.label} · ${modeDesc.readOnly ? "只读护栏已开启" : "完整读写执行"}）`,
     ];
 
     if (input.targetWorkspace !== undefined && input.targetWorkspace.length > 0) {
@@ -661,19 +652,14 @@ export class HandoffEngine {
       }
     }
 
-    if (
-      input.additionalContext !== undefined &&
-      input.additionalContext.trim().length > 0
-    ) {
+    if (input.additionalContext !== undefined && input.additionalContext.trim().length > 0) {
       lines.push("", `## 附加指示`, input.additionalContext.trim());
     }
 
     return lines.join("\n");
   }
 
-  async executeHandoff(
-    request: HandoffExecutionRequest
-  ): Promise<HandoffExecutionResult> {
+  async executeHandoff(request: HandoffExecutionRequest): Promise<HandoffExecutionResult> {
     const dialMode = request.targetDialMode ?? this.defaultDialMode;
     const createdAt = Date.now();
     const newThreadId = `handoff-${createdAt}-${++this.threadSeq}-${randomUUID().slice(0, 6)}`;
@@ -688,37 +674,33 @@ export class HandoffEngine {
         const modelSummary = await this.summarizer({
           request,
           transcript,
-          fallbackSummary
+          fallbackSummary,
         });
         summary = {
           goal:
-            typeof modelSummary.goal === "string" &&
-            modelSummary.goal.trim().length > 0
+            typeof modelSummary.goal === "string" && modelSummary.goal.trim().length > 0
               ? modelSummary.goal.trim()
               : fallbackSummary.goal,
           decisions:
-            Array.isArray(modelSummary.decisions) &&
-            modelSummary.decisions.length > 0
+            Array.isArray(modelSummary.decisions) && modelSummary.decisions.length > 0
               ? dedupeStrings(modelSummary.decisions, 12)
               : fallbackSummary.decisions,
           touchedFiles:
-            Array.isArray(modelSummary.touchedFiles) &&
-            modelSummary.touchedFiles.length > 0
+            Array.isArray(modelSummary.touchedFiles) && modelSummary.touchedFiles.length > 0
               ? dedupeStrings(
                   [
                     ...modelSummary.touchedFiles.map(
-                      (item) => normalizeFilePathCandidate(item) ?? item
+                      (item) => normalizeFilePathCandidate(item) ?? item,
                     ),
-                    ...fallbackSummary.touchedFiles
+                    ...fallbackSummary.touchedFiles,
                   ],
-                  32
+                  32,
                 )
               : fallbackSummary.touchedFiles,
           openQuestions:
-            Array.isArray(modelSummary.openQuestions) &&
-            modelSummary.openQuestions.length > 0
+            Array.isArray(modelSummary.openQuestions) && modelSummary.openQuestions.length > 0
               ? dedupeStrings(modelSummary.openQuestions, 12)
-              : fallbackSummary.openQuestions
+              : fallbackSummary.openQuestions,
         };
       } catch {
         summary = fallbackSummary;
@@ -732,7 +714,7 @@ export class HandoffEngine {
       summary,
       targetWorkspace: request.targetWorkspace,
       targetBranch: request.targetBranch,
-      additionalContext: request.additionalContext
+      additionalContext: request.additionalContext,
     });
 
     let persistedNote = false;
@@ -747,9 +729,7 @@ export class HandoffEngine {
         ...(request.targetWorkspace !== undefined
           ? { targetWorkspace: request.targetWorkspace }
           : {}),
-        ...(request.targetBranch !== undefined
-          ? { targetBranch: request.targetBranch }
-          : {})
+        ...(request.targetBranch !== undefined ? { targetBranch: request.targetBranch } : {}),
       });
       persistedNote = true;
     }
@@ -761,7 +741,7 @@ export class HandoffEngine {
       summary,
       createdAt,
       continuationPrompt,
-      persistedNote
+      persistedNote,
     };
     this.handoffHistory.delete(newThreadId);
     this.handoffHistory.set(newThreadId, result);

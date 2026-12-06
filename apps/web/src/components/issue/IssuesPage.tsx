@@ -520,7 +520,9 @@ export function IssuesPage() {
       (target.tagName === "INPUT" ||
         target.tagName === "TEXTAREA" ||
         target.isContentEditable ||
-        target.closest("[data-slot='dialog-popup'], [data-slot='menu-popup'], [data-slot='popover-popup']"))
+        target.closest(
+          "[data-slot='dialog-popup'], [data-slot='menu-popup'], [data-slot='popover-popup']",
+        ))
     ) {
       return;
     }
@@ -630,12 +632,7 @@ export function IssuesPage() {
               <Var>{list.error}</Var> Showing the issues that loaded.
             </T>
           </span>
-          <Button
-            size="xs"
-            variant="outline"
-            data-pmx-work-panel-control="1"
-            onClick={list.retry}
-          >
+          <Button size="xs" variant="outline" data-pmx-work-panel-control="1" onClick={list.retry}>
             <T>Retry</T>
           </Button>
         </div>
@@ -761,9 +758,7 @@ export function IssuesPage() {
         outlined
         value={search.order ?? "updated"}
         options={resolveFilterOptions(SORT_OPTIONS, resolve)}
-        onChange={(order) =>
-          updateSearch({ order: order === "created" ? "created" : undefined })
-        }
+        onChange={(order) => updateSearch({ order: order === "created" ? "created" : undefined })}
       />
       <IssueFiltersMenu
         state={search.status}

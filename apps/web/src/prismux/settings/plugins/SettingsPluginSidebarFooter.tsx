@@ -47,9 +47,7 @@ interface PluginLiveSummary {
   readonly label: string;
 }
 
-export function extractSidebarFooterEntries(
-  rawResponse: unknown,
-): SidebarFooterPluginEntry[] {
+export function extractSidebarFooterEntries(rawResponse: unknown): SidebarFooterPluginEntry[] {
   if (typeof rawResponse !== "object" || rawResponse === null) return [];
   const rec = rawResponse as { plugins?: unknown };
   if (!Array.isArray(rec.plugins)) return [];

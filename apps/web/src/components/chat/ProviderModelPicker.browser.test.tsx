@@ -482,13 +482,17 @@ it("aligns a composer-owned model picker popup flush with the composer inner car
   await screen.getByRole("button", { name: "Choose model" }).click();
   await expect.element(page.getByTestId("effort-footer")).toBeVisible();
 
-  const innerCard = screen.container.querySelector<HTMLElement>('[data-pmx-composer-inner-card="1"]');
+  const innerCard = screen.container.querySelector<HTMLElement>(
+    '[data-pmx-composer-inner-card="1"]',
+  );
   const popup = document.querySelector<HTMLElement>('[data-slot="popover-popup"]');
   expect(innerCard).not.toBeNull();
   expect(popup).not.toBeNull();
   expect(popup?.getAttribute("data-align")).toBe("start");
   await vi.waitFor(() => {
-    const delta = Math.abs(popup!.getBoundingClientRect().left - innerCard!.getBoundingClientRect().left);
+    const delta = Math.abs(
+      popup!.getBoundingClientRect().left - innerCard!.getBoundingClientRect().left,
+    );
     expect(delta).toBeLessThanOrEqual(2);
   });
 });

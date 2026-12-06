@@ -324,7 +324,10 @@ export function resolveComposerBranchChipDisplay(input: {
 
   const visible =
     !input.isHomeOrScratch &&
-    (branchName !== null || input.isGitRepo || input.hasWorktreePath || input.envMode === "worktree");
+    (branchName !== null ||
+      input.isGitRepo ||
+      input.hasWorktreePath ||
+      input.envMode === "worktree");
 
   const displayLabel = branchName ? `${branchName} / ${checkoutLabel}` : checkoutLabel;
 

@@ -451,9 +451,7 @@ export const layer: Layer.Layer<
     // A failed probe is an operational error, not proof that the workspace cannot be snapshotted.
     const probeRepository = (scope: OrchestrationV2CheckpointScope) =>
       supportsCheckpointsAt(scope.cwd).pipe(
-        Effect.map((supported) =>
-          supported ? ("repository" as const) : ("missing" as const),
-        ),
+        Effect.map((supported) => (supported ? ("repository" as const) : ("missing" as const))),
         Effect.catch((cause) =>
           Effect.logWarning("orchestration V2 checkpoint repository probe failed", {
             scopeId: scope.id,

@@ -1,5 +1,12 @@
 import { Link } from "@tanstack/react-router";
-import { ArrowLeftIcon, ExternalLinkIcon, HardDriveIcon, LockIcon, NetworkIcon, ShieldCheckIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ExternalLinkIcon,
+  HardDriveIcon,
+  LockIcon,
+  NetworkIcon,
+  ShieldCheckIcon,
+} from "lucide-react";
 import { T } from "gt-react";
 
 import { PRISMUX_REPOSITORY_URL } from "../../legalLinks";

@@ -305,7 +305,8 @@ export function useSettingsRestore(onRestored?: () => void) {
     settings.chiefSoundEnabled !== DEFAULT_UNIFIED_SETTINGS.chiefSoundEnabled
       ? [gt("Notification sounds")]
       : []),
-    ...(settings.userInputWaitTimeoutSeconds !== DEFAULT_UNIFIED_SETTINGS.userInputWaitTimeoutSeconds
+    ...(settings.userInputWaitTimeoutSeconds !==
+    DEFAULT_UNIFIED_SETTINGS.userInputWaitTimeoutSeconds
       ? [gt("Choice wait timeout")]
       : []),
     ...(settings.inAppNotificationsEnabled !== DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled
@@ -1002,9 +1003,7 @@ export function GeneralSettingsPanel() {
             control={
               <Switch
                 checked={settings.minimizeOnClose}
-                onCheckedChange={(checked) =>
-                  updateSettings({ minimizeOnClose: Boolean(checked) })
-                }
+                onCheckedChange={(checked) => updateSettings({ minimizeOnClose: Boolean(checked) })}
                 aria-label={gt("Minimize to taskbar when closing window")}
               />
             }
@@ -2712,11 +2711,7 @@ export function AboutSettingsPanel() {
               : gt("How we handle your data. {telemetryOff}", { telemetryOff })
           }
           control={
-            <Button
-              render={<Link to="/settings/privacy-policy" />}
-              size="sm"
-              variant="outline"
-            >
+            <Button render={<Link to="/settings/privacy-policy" />} size="sm" variant="outline">
               <T>View policy</T>
             </Button>
           }

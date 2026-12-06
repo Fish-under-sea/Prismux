@@ -90,9 +90,7 @@ export function extractHostHardwareInfo(
   snapshot: ResourceTelemetrySnapshot | null,
   daemonResources?: DaemonSystemResourcesResponse | null,
 ): HostHardwareInfo {
-  const snapshotRecord = snapshot
-    ? (snapshot as unknown as Record<string, unknown>)
-    : null;
+  const snapshotRecord = snapshot ? (snapshot as unknown as Record<string, unknown>) : null;
   const hostRecord =
     snapshotRecord && typeof snapshotRecord.host === "object" && snapshotRecord.host !== null
       ? (snapshotRecord.host as Record<string, unknown>)

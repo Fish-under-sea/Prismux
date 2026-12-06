@@ -79,10 +79,7 @@ export function areSettingValuesEqual(left: unknown, right: unknown): boolean {
   return false;
 }
 
-export function isScopedSettingOverridden(
-  currentValue: unknown,
-  defaultValue: unknown,
-): boolean {
+export function isScopedSettingOverridden(currentValue: unknown, defaultValue: unknown): boolean {
   return !areSettingValuesEqual(currentValue, defaultValue);
 }
 

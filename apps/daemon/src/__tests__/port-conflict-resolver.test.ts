@@ -10,10 +10,7 @@ import { CoreServerSupervisor } from "../core/CoreServerSupervisor.js";
 import { PersistentPtyPool } from "../pty/PersistentPtyPool.js";
 import { DaemonRpcServer } from "../server/DaemonRpcServer.js";
 import { PairingManager } from "../server/PairingManager.js";
-import {
-  PortConflictResolver,
-  classifyPortOccupant,
-} from "../system/PortConflictResolver.js";
+import { PortConflictResolver, classifyPortOccupant } from "../system/PortConflictResolver.js";
 import {
   PortScannerService,
   type ProcessMetadata,
@@ -104,7 +101,7 @@ test("classifyPortOccupant protects system processes, active process tree, and t
       parentPid: 1000,
       processName: "Prismux.exe",
       executablePath: "C:\\Users\\Demo\\AppData\\Local\\Programs\\Prismux\\Prismux.exe",
-      commandLine: "\"C:\\Users\\Demo\\AppData\\Local\\Programs\\Prismux\\Prismux.exe\"",
+      commandLine: '"C:\\Users\\Demo\\AppData\\Local\\Programs\\Prismux\\Prismux.exe"',
     },
     portScannerService: scanner,
     activeTreePids: activeTree,
@@ -126,7 +123,7 @@ test("classifyPortOccupant protects system processes, active process tree, and t
       portScannerService: scanner,
       activeTreePids: activeTree,
     }).classification,
-    "stale-same-role"
+    "stale-same-role",
   );
   assert.equal(
     classifyPortOccupant({
@@ -136,7 +133,7 @@ test("classifyPortOccupant protects system processes, active process tree, and t
       portScannerService: scanner,
       activeTreePids: activeTree,
     }).classification,
-    "protected-prismux"
+    "protected-prismux",
   );
 
   // 6. Detached stale prismux-server -> stale-same-role for core-server
@@ -154,7 +151,7 @@ test("classifyPortOccupant protects system processes, active process tree, and t
       portScannerService: scanner,
       activeTreePids: activeTree,
     }).classification,
-    "stale-same-role"
+    "stale-same-role",
   );
 
   // 7. Third-party app (nginx / vite / python) -> third-party
@@ -303,7 +300,10 @@ test("DaemonRpcServer avoids third-party port conflict, binds fallback port, and
     await rpcServer.start();
     assert.deepEqual(terminatedPids, []);
     const boundPort = rpcServer.getPort();
-    assert.ok(boundPort > blocker.port, `Expected reassigned port > ${blocker.port}, got ${boundPort}`);
+    assert.ok(
+      boundPort > blocker.port,
+      `Expected reassigned port > ${blocker.port}, got ${boundPort}`,
+    );
 
     const resolution = rpcServer.getPortConflictResolution();
     assert.ok(resolution !== null);
@@ -326,7 +326,7 @@ test("DaemonRpcServer avoids third-party port conflict, binds fallback port, and
     assert.equal(healthJson.portResolution?.resolvedPort, boundPort);
     assert.ok(
       Array.isArray(healthJson.portConflictNotices) &&
-        healthJson.portConflictNotices.some((msg) => msg.includes("custom-dev-server.exe"))
+        healthJson.portConflictNotices.some((msg) => msg.includes("custom-dev-server.exe")),
     );
   } finally {
     await rpcServer.stop();
@@ -365,7 +365,7 @@ test("CoreServerSupervisor reassigns port and rewrites --port & healthUrl when o
   const inlineServerScript = [
     'const http = require("node:http");',
     'const idx = process.argv.indexOf("--port");',
-    'const port = Number(process.argv[idx + 1]);',
+    "const port = Number(process.argv[idx + 1]);",
     'const srv = http.createServer((req, res) => { res.writeHead(200); res.end("ok"); });',
     'srv.listen(port, "127.0.0.1");',
     'process.on("SIGTERM", () => srv.close(() => process.exit(0)));',
@@ -394,7 +394,7 @@ test("CoreServerSupervisor reassigns port and rewrites --port & healthUrl when o
     assert.equal(status.state, "running");
     assert.ok(
       typeof status.resolvedPort === "number" && status.resolvedPort > blocker.port,
-      `Expected core server resolvedPort > ${blocker.port}, got ${String(status.resolvedPort)}`
+      `Expected core server resolvedPort > ${blocker.port}, got ${String(status.resolvedPort)}`,
     );
     assert.equal(status.portResolution?.reassigned, true);
     assert.equal(status.portResolution?.requestedPort, blocker.port);

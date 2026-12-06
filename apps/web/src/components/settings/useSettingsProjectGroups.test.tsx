@@ -2,7 +2,10 @@ import { EnvironmentId, ProjectId } from "@prismux/core-contracts";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
 
-import type { SidebarProjectGroupMember, SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
+import type {
+  SidebarProjectGroupMember,
+  SidebarProjectSnapshot,
+} from "../../sidebarProjectGrouping";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { normalizeAndSortSettingsProjectGroups } from "./useSettingsProjectGroups";
 

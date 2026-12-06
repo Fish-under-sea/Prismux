@@ -172,7 +172,14 @@ function collectPayloadSignals(
 
   if (!isRecord(value)) return;
 
-  for (const statusKey of ["status", "statusCode", "status_code", "httpStatus", "http_status", "code"]) {
+  for (const statusKey of [
+    "status",
+    "statusCode",
+    "status_code",
+    "httpStatus",
+    "http_status",
+    "code",
+  ]) {
     if (statusKey in value) {
       const candidate = value[statusKey];
       const numeric = normalizeHttpStatus(candidate);
@@ -194,7 +201,14 @@ function collectPayloadSignals(
     }
   }
 
-  for (const msgKey of ["message", "detail", "details", "error_description", "errorMessage", "msg"]) {
+  for (const msgKey of [
+    "message",
+    "detail",
+    "details",
+    "error_description",
+    "errorMessage",
+    "msg",
+  ]) {
     const candidate = value[msgKey];
     if (typeof candidate === "string" && candidate.trim()) {
       collectPayloadSignals(candidate, messages, codes, state, depth + 1);
@@ -384,9 +398,7 @@ export function diagnoseModelError(
             "请为该路径改用 API Key 或自定义兼容端点模型。",
             "单人本地任务请使用官方 agy + Gemini 模型并配置精确本人白名单。",
           ]
-        : [
-            "请前往「设置 → 代理与模型 → 订阅风控免责」核对并签署免责声明，或切换为 API Key 端点。",
-          ],
+        : ["请前往「设置 → 代理与模型 → 订阅风控免责」核对并签署免责声明，或切换为 API Key 端点。"],
       "风控拦截",
     );
   }
@@ -460,7 +472,8 @@ export function diagnoseModelError(
 
   if (isRateLimit) {
     const isOverloaded =
-      signals.httpStatus === 529 || /\b(?:overloaded|server is busy|capacity)\b/i.test(combinedLower);
+      signals.httpStatus === 529 ||
+      /\b(?:overloaded|server is busy|capacity)\b/i.test(combinedLower);
     return build(
       "rate_limit",
       "请求频率受限或模型服务繁忙（429）",

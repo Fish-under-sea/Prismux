@@ -431,7 +431,9 @@ export class PrismuxDaemon {
                 report.summary,
                 `覆盖命名空间：${report.namespacesProcessed.join("、") || "无"}`,
                 `三类降噪统计：废弃历史叙事 ${report.noiseCounts.obsoleteHistory} 处、纯负向约束 ${report.noiseCounts.pureNegativeConstraint} 处、机械格式脚手架 ${report.noiseCounts.mechanicalScaffold} 处`,
-                ...report.actions.slice(0, 12).map((act) => `- [${act.namespace}] (${act.action}) ${act.title}：${act.note}`),
+                ...report.actions
+                  .slice(0, 12)
+                  .map((act) => `- [${act.namespace}] (${act.action}) ${act.title}：${act.note}`),
               ].join("\n"),
               timestamp: report.completedAt,
             },
@@ -992,10 +994,7 @@ export class PrismuxDaemon {
     return { pluginId, enabled: true };
   }
 
-  async uninstallPlugin(
-    pluginId: string,
-    options?: { purgeData?: boolean },
-  ): Promise<void> {
+  async uninstallPlugin(pluginId: string, options?: { purgeData?: boolean }): Promise<void> {
     await this.pluginHost.uninstallPlugin(pluginId);
     await this.pluginInstaller.uninstall(pluginId, options);
     this.pluginModules.delete(pluginId);

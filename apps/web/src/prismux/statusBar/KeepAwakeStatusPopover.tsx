@@ -44,9 +44,7 @@ export function KeepAwakeStatusPopover({
             aria-hidden
             className={cn(
               "size-3.5 shrink-0 transition-colors",
-              isActiveLock
-                ? "text-amber-600 dark:text-amber-400"
-                : "text-muted-foreground",
+              isActiveLock ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground",
             )}
           />
           <span className="truncate font-semibold tracking-tight text-foreground">
@@ -83,11 +81,7 @@ export function KeepAwakeStatusPopover({
       <div className="border-t border-border/70" />
 
       {/* 3-State Radio Option List */}
-      <div
-        role="radiogroup"
-        aria-label={state.title}
-        className="flex flex-col gap-0.5 p-1.5"
-      >
+      <div role="radiogroup" aria-label={state.title} className="flex flex-col gap-0.5 p-1.5">
         {state.options.map((option) => {
           const selected = state.mode === option.mode;
           const optionIsActivelyLocking = selected && isActiveLock;
@@ -111,10 +105,7 @@ export function KeepAwakeStatusPopover({
               )}
             >
               {/* Left glowing dot indicator */}
-              <span
-                aria-hidden
-                className="mt-1 flex size-3 shrink-0 items-center justify-center"
-              >
+              <span aria-hidden className="mt-1 flex size-3 shrink-0 items-center justify-center">
                 {selected ? (
                   <span
                     className={cn(
@@ -159,9 +150,7 @@ export function KeepAwakeStatusPopover({
             </span>
           ) : null}
         </div>
-        {error ? (
-          <div className="mt-1 text-red-600 dark:text-red-400">{error}</div>
-        ) : null}
+        {error ? <div className="mt-1 text-red-600 dark:text-red-400">{error}</div> : null}
       </div>
     </div>
   );

@@ -8,11 +8,7 @@ import * as Schema from "effect/Schema";
 
 import { CLAUDE_SYNTHETIC_MODEL } from "../provider/Drivers/claudeUsage.ts";
 import { mergeUsageCopies } from "./usageAggregation.ts";
-import {
-  GUARD_LENGTH,
-  type CachedFile,
-  type ScanCache,
-} from "./usageTranscriptTypes.ts";
+import { GUARD_LENGTH, type CachedFile, type ScanCache } from "./usageTranscriptTypes.ts";
 
 export type { CachedFile, ScanCache };
 
@@ -237,9 +233,12 @@ export function decodeScanCache(
         model === undefined ||
         (unresolvedServiceTierTurnId != null && typeof unresolvedServiceTierTurnId !== "string") ||
         !Number.isFinite(cacheCreation1h) ||
-        (rawTtftMs != null && (typeof rawTtftMs !== "number" || !Number.isFinite(rawTtftMs) || rawTtftMs < 0)) ||
+        (rawTtftMs != null &&
+          (typeof rawTtftMs !== "number" || !Number.isFinite(rawTtftMs) || rawTtftMs < 0)) ||
         (rawDurationMs != null &&
-          (typeof rawDurationMs !== "number" || !Number.isFinite(rawDurationMs) || rawDurationMs <= 0)) ||
+          (typeof rawDurationMs !== "number" ||
+            !Number.isFinite(rawDurationMs) ||
+            rawDurationMs <= 0)) ||
         (rateModelIndex != null && rateModel === undefined) ||
         !Number.isFinite(uncached) ||
         !Number.isFinite(cached) ||

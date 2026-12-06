@@ -142,7 +142,8 @@ export function SubagentTooltipContent(props: {
       );
     })();
   const entry = entries.find(
-    (candidate) => candidate.instanceId === (props.provider?.instanceId ?? props.providerInstanceId),
+    (candidate) =>
+      candidate.instanceId === (props.provider?.instanceId ?? props.providerInstanceId),
   );
   const entryDisplayName = entry
     ? resolveProviderEntryDisplayName(entry)

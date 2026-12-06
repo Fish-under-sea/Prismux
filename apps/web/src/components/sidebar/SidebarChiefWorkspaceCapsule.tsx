@@ -32,13 +32,15 @@ export interface ChiefStatusSnapshotLite {
     readonly provider?: string;
     readonly channel?: string;
   }>;
-  readonly channelSummary?: {
-    readonly qqDmBound?: boolean;
-    readonly qqPrivateConnected?: boolean;
-    readonly qqGroupCount?: number;
-    readonly emailIntakeMode?: string;
-    readonly mainThreadBusy?: boolean;
-  } | undefined;
+  readonly channelSummary?:
+    | {
+        readonly qqDmBound?: boolean;
+        readonly qqPrivateConnected?: boolean;
+        readonly qqGroupCount?: number;
+        readonly emailIntakeMode?: string;
+        readonly mainThreadBusy?: boolean;
+      }
+    | undefined;
 }
 
 export interface SidebarChiefWorkspaceCapsuleProps {
@@ -55,9 +57,7 @@ function normalizeStatusPayload(raw: unknown): ChiefStatusSnapshotLite | null {
   if (typeof raw !== "object" || raw === null) return null;
   const obj = raw as Record<string, unknown>;
   const slot =
-    typeof obj.slot === "object" && obj.slot !== null
-      ? (obj.slot as Record<string, unknown>)
-      : obj;
+    typeof obj.slot === "object" && obj.slot !== null ? (obj.slot as Record<string, unknown>) : obj;
   const secretaryName =
     typeof slot.secretaryName === "string" && slot.secretaryName.trim().length > 0
       ? slot.secretaryName.trim()
@@ -342,10 +342,7 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
       </button>
 
       <ContinuityDisclosure open={expanded}>
-        <div
-          data-testid="sidebar-chief-workspace-children"
-          className="mt-1 py-0.5"
-        >
+        <div data-testid="sidebar-chief-workspace-children" className="mt-1 py-0.5">
           <div
             data-testid="sidebar-chief-main-card"
             className={cn(
@@ -426,10 +423,7 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
             </div>
 
             {activeSubagentCount > 0 && status ? (
-              <div
-                data-testid="sidebar-chief-active-subagents"
-                className="mt-1 space-y-0.5 pl-3"
-              >
+              <div data-testid="sidebar-chief-active-subagents" className="mt-1 space-y-0.5 pl-3">
                 {status.activeSubagents.map((sub) => {
                   const subActive = activeThreadId === sub.threadId;
                   const envId = (status.serverEnvironmentId ?? primaryEnvironmentId) as

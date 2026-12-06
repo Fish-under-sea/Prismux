@@ -98,13 +98,17 @@ describe("prismuxRemoteConnect pure QR remote access", () => {
     expect(installCommandsSource).toContain("prismux");
 
     expect(
-      NodeFS.existsSync(NodePath.resolve(import.meta.dirname, "../clerk/T3ConnectSidebarSignIn.tsx")),
+      NodeFS.existsSync(
+        NodePath.resolve(import.meta.dirname, "../clerk/T3ConnectSidebarSignIn.tsx"),
+      ),
     ).toBe(false);
     expect(
-      NodeFS.existsSync(NodePath.resolve(import.meta.dirname, "../clerk/T3ChatUserProfilePage.tsx")),
+      NodeFS.existsSync(
+        NodePath.resolve(import.meta.dirname, "../clerk/T3ChatUserProfilePage.tsx"),
+      ),
     ).toBe(false);
-    expect(NodeFS.existsSync(NodePath.resolve(import.meta.dirname, "T3ConnectAccountCard.tsx"))).toBe(
-      false,
-    );
+    expect(
+      NodeFS.existsSync(NodePath.resolve(import.meta.dirname, "T3ConnectAccountCard.tsx")),
+    ).toBe(false);
   });
 });

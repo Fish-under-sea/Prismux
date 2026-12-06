@@ -162,7 +162,4 @@ const ThreadLaunchTool = Tool.make("prismux_thread_launch", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromSubagents);
 
-export const ProjectToolkit = Toolkit.make(
-  ThreadLaunchTool,
-  ProjectTool,
-);
+export const ProjectToolkit = Toolkit.make(ThreadLaunchTool, ProjectTool);

@@ -180,77 +180,80 @@ it.effect("reads a management key from its secret provider", () => {
   );
 });
 
-it.effect("keeps an account's last good reading when the relay's next read of it is refused", () => {
-  let refused = true;
-  let userId = "user-a";
-  const readAccount = Effect.gen(function* () {
-    const sources = yield* UsageLimitSources.make;
-    return Effect.gen(function* () {
-      yield* sources.refresh;
-      const [source] = yield* sources.current;
-      return source?.accounts[0]?.usageLimits;
+it.effect(
+  "keeps an account's last good reading when the relay's next read of it is refused",
+  () => {
+    let refused = true;
+    let userId = "user-a";
+    const readAccount = Effect.gen(function* () {
+      const sources = yield* UsageLimitSources.make;
+      return Effect.gen(function* () {
+        yield* sources.refresh;
+        const [source] = yield* sources.current;
+        return source?.accounts[0]?.usageLimits;
+      });
     });
-  });
-  return Effect.gen(function* () {
-    const read = yield* readAccount;
-    expect(yield* read).toBeUndefined();
-    refused = false;
-    const good = yield* read;
-    expect(good?.windows[0]?.usedPercent).toBeCloseTo(78, 1);
-    expect(good?.unavailable).toBeUndefined();
-    refused = true;
-    const afterRefusal = yield* read;
-    expect(afterRefusal?.windows[0]?.usedPercent).toBeCloseTo(78, 1);
-    userId = "user-b";
-    refused = false;
-    const changed = yield* read;
-    expect(changed?.windows[0]?.usedPercent).toBeCloseTo(78, 1);
-  }).pipe(
-    Effect.provide([
-      ServerSettings.layerTest({
-        usageLimitSources: {
-          [UsageLimitSourceId.make("hub")]: {
-            kind: "newapi",
-            url: "http://hub.test:8317",
-            managementKey: "management-secret",
-            enabled: true,
+    return Effect.gen(function* () {
+      const read = yield* readAccount;
+      expect(yield* read).toBeUndefined();
+      refused = false;
+      const good = yield* read;
+      expect(good?.windows[0]?.usedPercent).toBeCloseTo(78, 1);
+      expect(good?.unavailable).toBeUndefined();
+      refused = true;
+      const afterRefusal = yield* read;
+      expect(afterRefusal?.windows[0]?.usedPercent).toBeCloseTo(78, 1);
+      userId = "user-b";
+      refused = false;
+      const changed = yield* read;
+      expect(changed?.windows[0]?.usedPercent).toBeCloseTo(78, 1);
+    }).pipe(
+      Effect.provide([
+        ServerSettings.layerTest({
+          usageLimitSources: {
+            [UsageLimitSourceId.make("hub")]: {
+              kind: "newapi",
+              url: "http://hub.test:8317",
+              managementKey: "management-secret",
+              enabled: true,
+            },
           },
-        },
-      }),
-      Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-        shouldRunScopeWork: () => Effect.succeed(false),
-      }),
-      Layer.succeed(SecretResolver.SecretResolver, {
-        label: (provider) => Effect.succeed(provider),
-        read: (references) => Effect.succeed(references.map(() => undefined)),
-        invalidate: () => Effect.void,
-      }),
-      Layer.succeed(
-        HttpClient.HttpClient,
-        HttpClient.make((request) =>
-          Effect.sync(() => {
-            if (refused) {
-              return HttpClientResponse.fromWeb(request, Response.json({}, { status: 429 }));
-            }
-            return HttpClientResponse.fromWeb(
-              request,
-              Response.json({
-                success: true,
-                data: {
-                  id: userId,
-                  username: userId,
-                  quota: 220_000,
-                  used_quota: 780_000,
-                },
-              }),
-            );
-          }),
+        }),
+        Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+          shouldRunScopeWork: () => Effect.succeed(false),
+        }),
+        Layer.succeed(SecretResolver.SecretResolver, {
+          label: (provider) => Effect.succeed(provider),
+          read: (references) => Effect.succeed(references.map(() => undefined)),
+          invalidate: () => Effect.void,
+        }),
+        Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.sync(() => {
+              if (refused) {
+                return HttpClientResponse.fromWeb(request, Response.json({}, { status: 429 }));
+              }
+              return HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  success: true,
+                  data: {
+                    id: userId,
+                    username: userId,
+                    quota: 220_000,
+                    used_quota: 780_000,
+                  },
+                }),
+              );
+            }),
+          ),
         ),
-      ),
-      NodeCrypto.layer,
-    ]),
-  );
-});
+        NodeCrypto.layer,
+      ]),
+    );
+  },
+);
 
 const NOW = Date.parse("2026-11-13T12:00:00.000Z");
 const at = (hours: number) => DateTime.formatIso(DateTime.makeUnsafe(NOW + hours * 3_600_000));

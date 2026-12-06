@@ -595,14 +595,19 @@ describe("Wallpaper render loss & recovery regression guards (browser)", () => {
     const videoStore = createWallpaperStore({
       includeBuiltins: false,
       wallpapers: [
-        makeVideoWallpaper("vid-tok", "http://127.0.0.1:47910/v1/wallpapers/media/vid-tok?token=t1"),
+        makeVideoWallpaper(
+          "vid-tok",
+          "http://127.0.0.1:47910/v1/wallpapers/media/vid-tok?token=t1",
+        ),
       ],
       settings: { selectedId: "vid-tok", playing: true, videoAudioEnabled: false },
     });
 
     try {
       // 1. VideoStage: token + _r query refresh keeps same <video>, zero load(), opacity stays 1
-      await using vidScreen = await render(<WallpaperStage store={videoStore} />, { router: false });
+      await using vidScreen = await render(<WallpaperStage store={videoStore} />, {
+        router: false,
+      });
       const initialVideo = vidScreen.container.querySelector("video")!;
       const layer = vidScreen.container.querySelector<HTMLElement>(".pmx-wp-stage__video-layer")!;
       Object.defineProperty(initialVideo, "readyState", { value: 4, configurable: true });
@@ -629,10 +634,8 @@ describe("Wallpaper render loss & recovery regression guards (browser)", () => {
       expect(layer.style.opacity).toBe("1");
 
       // 2. ImageCrossfadeStage: token/_r refresh keeps same <img> node without unmounting or crossfade flash
-      const svg1 =
-        "http://127.0.0.1:47910/v1/wallpapers/media/img-tok?token=t1";
-      const svg2 =
-        "http://127.0.0.1:47910/v1/wallpapers/media/img-tok?token=t2&_r=99";
+      const svg1 = "http://127.0.0.1:47910/v1/wallpapers/media/img-tok?token=t1";
+      const svg2 = "http://127.0.0.1:47910/v1/wallpapers/media/img-tok?token=t2&_r=99";
       await using imgScreen = await render(
         <ImageCrossfadeStage
           src={svg1}

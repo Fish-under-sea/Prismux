@@ -831,7 +831,9 @@ describe("OvernightRouteService & /v1/overnight/* API (encrypted credentials, OA
         }),
       });
       assert.equal(agyThirdPartyTaskRes.status, 403);
-      const agyThirdPartyJson = (await agyThirdPartyTaskRes.json()) as { error?: { code?: string } };
+      const agyThirdPartyJson = (await agyThirdPartyTaskRes.json()) as {
+        error?: { code?: string };
+      };
       assert.equal(agyThirdPartyJson.error?.code, "AGY_THIRD_PARTY_MODEL_LOCKED");
 
       // Wildcard sender whitelist rejected when targeting personal AGY

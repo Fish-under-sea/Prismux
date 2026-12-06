@@ -190,7 +190,9 @@ describe("errorDiagnostics", () => {
     expect(acpCrash.category).toBe("cli_process");
     expect(acpCrash.statusBadge).toBe("ACP");
 
-    expect(diagnoseModelError("Child process terminated with SIGKILL").category).toBe("cli_process");
+    expect(diagnoseModelError("Child process terminated with SIGKILL").category).toBe(
+      "cli_process",
+    );
   });
 
   it("diagnoses 400 bad request / schema / invalid JSON errors", () => {

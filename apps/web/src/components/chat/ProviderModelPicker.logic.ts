@@ -1,9 +1,6 @@
 import type { ProviderDriverKind, ProviderInstanceId } from "@prismux/core-contracts";
 
-import {
-  formatAgentBrandName,
-  resolveProviderEntryDisplayName,
-} from "../../prismux/agentBrand";
+import { formatAgentBrandName, resolveProviderEntryDisplayName } from "../../prismux/agentBrand";
 import { orderProviderInstanceEntries } from "../../providerInstances";
 import type { ModelEsque } from "./providerIconUtils";
 
@@ -100,10 +97,7 @@ export function formatModelSourceSubtitle(input: {
   if (sub && sub.toLowerCase() !== resolvedName.toLowerCase()) {
     return `${resolvedName} · via ${sub}`;
   }
-  if (
-    resolvedName.length > 0 &&
-    resolvedName.toLowerCase() !== canonicalBrand.toLowerCase()
-  ) {
+  if (resolvedName.length > 0 && resolvedName.toLowerCase() !== canonicalBrand.toLowerCase()) {
     return input.isDefaultInstance ? resolvedName : `${canonicalBrand} · via ${resolvedName}`;
   }
   return canonicalBrand;
@@ -250,7 +244,11 @@ export function filterConcreteReasoningChoices<
  * falls back cleanly to the model's concrete default or `medium` / `high` / middle stop.
  */
 export function resolveConcreteReasoningValue<
-  T extends { readonly id: string; readonly label: string; readonly isDefault?: boolean | undefined },
+  T extends {
+    readonly id: string;
+    readonly label: string;
+    readonly isDefault?: boolean | undefined;
+  },
 >(
   concreteChoices: ReadonlyArray<T>,
   currentValue: string | null | undefined,

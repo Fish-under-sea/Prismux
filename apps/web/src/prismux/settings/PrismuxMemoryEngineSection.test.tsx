@@ -296,7 +296,8 @@ function installMinimalDom() {
       (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
       if (prevDocument === undefined) delete (globalThis as Record<string, unknown>).document;
       else (globalThis as Record<string, unknown>).document = prevDocument;
-      if (prevIFrame === undefined) delete (globalThis as Record<string, unknown>).HTMLIFrameElement;
+      if (prevIFrame === undefined)
+        delete (globalThis as Record<string, unknown>).HTMLIFrameElement;
       else (globalThis as Record<string, unknown>).HTMLIFrameElement = prevIFrame;
       if (prevWindow === undefined) delete (globalThis as Record<string, unknown>).window;
       else (globalThis as Record<string, unknown>).window = prevWindow;

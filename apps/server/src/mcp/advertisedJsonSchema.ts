@@ -101,10 +101,7 @@ const compact = (schema: Json, optional: boolean): Json => {
   return result;
 };
 
-const advertisedSchemaCache = new WeakMap<
-  Tool.Any,
-  ReturnType<typeof Tool.getJsonSchema>
->();
+const advertisedSchemaCache = new WeakMap<Tool.Any, ReturnType<typeof Tool.getJsonSchema>>();
 
 /**
  * The input schema T3 advertises for a tool. Drops JSON noise that every thread pays for:

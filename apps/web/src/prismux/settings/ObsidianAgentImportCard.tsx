@@ -199,10 +199,14 @@ export const ObsidianAgentImportCard = memo(function ObsidianAgentImportCard({
         setActiveJobId(job.jobId);
       }
       if (job.vaultPath && job.vaultPath.trim().length > 0) {
-        setVaultPath((prev) => (prev.trim().length > 0 && !options?.fromInitialMount ? prev : job.vaultPath));
+        setVaultPath((prev) =>
+          prev.trim().length > 0 && !options?.fromInitialMount ? prev : job.vaultPath,
+        );
       }
       if (job.namespace && job.namespace.trim().length > 0) {
-        setNamespace((prev) => (prev.trim().length > 0 && !options?.fromInitialMount ? prev : job.namespace));
+        setNamespace((prev) =>
+          prev.trim().length > 0 && !options?.fromInitialMount ? prev : job.namespace,
+        );
       }
       if (typeof job.useAgentCuration === "boolean" && options?.fromInitialMount) {
         setUseAgentCuration(job.useAgentCuration);
@@ -225,8 +229,7 @@ export const ObsidianAgentImportCard = memo(function ObsidianAgentImportCard({
         setPlanning(false);
         setCancellingJob(false);
         setJobStartedAt(null);
-        const isAlreadyHydrated =
-          job.jobId !== null && hydratedJobIdRef.current === job.jobId;
+        const isAlreadyHydrated = job.jobId !== null && hydratedJobIdRef.current === job.jobId;
         if (!isAlreadyHydrated) {
           hydratedJobIdRef.current = job.jobId;
           const shouldNotify =

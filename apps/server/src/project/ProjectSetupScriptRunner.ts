@@ -1,4 +1,9 @@
-import { linkOriginIsFenced, ProjectId, type ProjectScript, ThreadId } from "@prismux/core-contracts";
+import {
+  linkOriginIsFenced,
+  ProjectId,
+  type ProjectScript,
+  ThreadId,
+} from "@prismux/core-contracts";
 import { splitsSurrogatePair } from "@prismux/core-shared/assistantCitations";
 import {
   projectScriptRuntimeEnv,

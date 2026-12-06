@@ -286,9 +286,7 @@ export function validateEnabledSyncChannels(state: {
   readonly github: GitHubFormState;
 }): string | null {
   return (
-    validateWebDavForm(state.webdav) ??
-    validateS3Form(state.s3) ??
-    validateGitHubForm(state.github)
+    validateWebDavForm(state.webdav) ?? validateS3Form(state.s3) ?? validateGitHubForm(state.github)
   );
 }
 
@@ -773,7 +771,9 @@ export const PrismuxSyncEngineSection = memo(function PrismuxSyncEngineSection({
     [],
   );
 
-  const persistFullConfig = useCallback(async (): Promise<{ ok: true } | { ok: false; error: string }> => {
+  const persistFullConfig = useCallback(async (): Promise<
+    { ok: true } | { ok: false; error: string }
+  > => {
     const validationErr = validateEnabledSyncChannels({ webdav, s3, github });
     if (validationErr) {
       return { ok: false, error: validationErr };
@@ -1464,7 +1464,9 @@ export const PrismuxSyncEngineSection = memo(function PrismuxSyncEngineSection({
                       size="sm"
                       data-pmx-sync-input="webdav.password"
                       autoComplete="new-password"
-                      placeholder={webdav.hasSecret ? "密码已加密保存（留空不变）" : "输入应用专用密码"}
+                      placeholder={
+                        webdav.hasSecret ? "密码已加密保存（留空不变）" : "输入应用专用密码"
+                      }
                       value={webdav.password}
                       onChange={(event) => {
                         setWebdav((prev) => ({ ...prev, password: event.target.value }));
@@ -1672,7 +1674,9 @@ export const PrismuxSyncEngineSection = memo(function PrismuxSyncEngineSection({
                   ·
                 </span>
                 <span className="text-muted-foreground">
-                  {enabledChannelCount > 0 ? `已启用 ${enabledChannelCount} 个云端通道` : "暂未启用云端通道"}
+                  {enabledChannelCount > 0
+                    ? `已启用 ${enabledChannelCount} 个云端通道`
+                    : "暂未启用云端通道"}
                 </span>
                 {syncOperationReport ? (
                   <>
@@ -1735,7 +1739,9 @@ export const PrismuxSyncEngineSection = memo(function PrismuxSyncEngineSection({
                     void handleTriggerSyncNow("both");
                   }}
                 >
-                  <RefreshCwIcon className={syncingDirection === "both" ? "size-3.5 animate-spin" : "size-3.5"} />
+                  <RefreshCwIcon
+                    className={syncingDirection === "both" ? "size-3.5 animate-spin" : "size-3.5"}
+                  />
                   {syncingDirection === "both" ? "同步中…" : "立即同步"}
                 </Button>
               </div>
@@ -1775,9 +1781,7 @@ export const PrismuxSyncEngineSection = memo(function PrismuxSyncEngineSection({
                     ) : (
                       <XCircleIcon className="size-3.5 text-destructive" />
                     )}
-                    <span>
-                      {syncOperationReport.kind === "sync" ? "同步结果" : "连通性结果"}
-                    </span>
+                    <span>{syncOperationReport.kind === "sync" ? "同步结果" : "连通性结果"}</span>
                     <Badge variant={syncOperationReport.ok ? "success" : "error"} size="sm">
                       {syncOperationReport.ok ? "成功" : "异常"}
                     </Badge>
@@ -1991,24 +1995,16 @@ export const PrismuxSyncEngineSection = memo(function PrismuxSyncEngineSection({
                     >
                       <span>{ch.label}</span>
                       {enabled ? (
-                        <span
-                          aria-hidden="true"
-                          className="size-1.5 rounded-full bg-emerald-500"
-                        />
+                        <span aria-hidden="true" className="size-1.5 rounded-full bg-emerald-500" />
                       ) : null}
                       {dirty ? (
-                        <span
-                          aria-hidden="true"
-                          className="size-1.5 rounded-full bg-amber-500"
-                        />
+                        <span aria-hidden="true" className="size-1.5 rounded-full bg-amber-500" />
                       ) : null}
                     </button>
                   );
                 })}
               </div>
-              <span className="text-xs text-muted-foreground">
-                支持同时启用多个通道互为备份。
-              </span>
+              <span className="text-xs text-muted-foreground">支持同时启用多个通道互为备份。</span>
             </div>
 
             {renderActiveChannelEditor()}
@@ -2110,10 +2106,7 @@ export const PrismuxSyncEngineSection = memo(function PrismuxSyncEngineSection({
             <Badge variant={hasPassphrase ? "success" : "warning"} size="sm">
               {hasPassphrase ? "主口令已密封" : "未设主口令"}
             </Badge>
-            <Badge
-              variant={syncPortable ? "info" : daemonReady ? "success" : "warning"}
-              size="sm"
-            >
+            <Badge variant={syncPortable ? "info" : daemonReady ? "success" : "warning"} size="sm">
               {syncPortable ? "便携模式" : daemonReady ? "服务在线" : "服务未连接"}
             </Badge>
           </div>

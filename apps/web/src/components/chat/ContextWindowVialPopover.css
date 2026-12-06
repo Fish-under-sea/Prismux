@@ -53,7 +53,8 @@
   align-items: stretch;
 }
 
-[data-telemetry-popover="context"][data-context-gauge-mode="bar"] [data-context-vial-column="true"] {
+[data-telemetry-popover="context"][data-context-gauge-mode="bar"]
+  [data-context-vial-column="true"] {
   display: flex;
   flex-direction: column;
   align-items: center;

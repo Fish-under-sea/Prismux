@@ -284,9 +284,7 @@ export function buildDisposableCleanRequest(
       actionSet.add(category.cleanAction);
     }
   }
-  return actionSet.size > 0
-    ? { targetIds, actions: Array.from(actionSet) }
-    : { targetIds };
+  return actionSet.size > 0 ? { targetIds, actions: Array.from(actionSet) } : { targetIds };
 }
 
 export function buildManagedCleanRequest(

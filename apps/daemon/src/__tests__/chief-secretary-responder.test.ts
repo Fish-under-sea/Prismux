@@ -186,7 +186,9 @@ test("AGY 2026-12-01: ChiefSecretaryResponder hard-blocks personal AGY in QQ gro
 
     // 3. Deprecated `requireDesktopConfirmationForRemoteAgy` converges to `false` in Chief v5
     //    (legacy frontend simulated draft staging removed; official `agy acp` executes directly)
-    const updatedWaiver = waiverStore.updateWaiver({ requireDesktopConfirmationForRemoteAgy: true });
+    const updatedWaiver = waiverStore.updateWaiver({
+      requireDesktopConfirmationForRemoteAgy: true,
+    });
     assert.equal(updatedWaiver.requireDesktopConfirmationForRemoteAgy, false);
     const privDirectAgain = await responder.reply({
       callerScope: "owner_chief",

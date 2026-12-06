@@ -158,11 +158,7 @@ export function BundledAcpBrandIcon({
   }
   if (brandKey === "gemini") {
     return (
-      <GeminiIcon
-        className={cn("size-full", className)}
-        data-acp-brand-icon="gemini"
-        aria-hidden
-      />
+      <GeminiIcon className={cn("size-full", className)} data-acp-brand-icon="gemini" aria-hidden />
     );
   }
   if (brandKey === "opencode") {

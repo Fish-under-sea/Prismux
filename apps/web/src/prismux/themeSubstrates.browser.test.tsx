@@ -150,7 +150,11 @@ function SubstrateShellHarness() {
                   style={{ padding: "14px", borderRadius: "12px", border: "1px solid transparent" }}
                 >
                   Work Panel Surface
-                  <div role="tablist" data-slot="tabs-list" style={{ display: "inline-flex", gap: "4px" }}>
+                  <div
+                    role="tablist"
+                    data-slot="tabs-list"
+                    style={{ display: "inline-flex", gap: "4px" }}
+                  >
                     <button
                       type="button"
                       role="tab"
@@ -253,7 +257,9 @@ describe("Theme Substrates — 1:1 AGY starNeko, rewritten poetic styles & all-m
     const workPanel = document.querySelector<HTMLElement>('[data-testid="work-panel"]')!;
     const activeRow = document.querySelector<HTMLElement>('[data-testid="sidebar-active-card"]')!;
     const activeTab = document.querySelector<HTMLElement>('[data-testid="topbar-active-tab"]')!;
-    const activePill = document.querySelector<HTMLElement>('[data-testid="work-panel-active-pill"]')!;
+    const activePill = document.querySelector<HTMLElement>(
+      '[data-testid="work-panel-active-pill"]',
+    )!;
     const bodyText = document.querySelector<HTMLElement>('[data-testid="primary-body-text"]')!;
 
     const modes = [

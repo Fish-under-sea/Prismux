@@ -571,16 +571,14 @@ export function installIsolatedPasskeyBridge(options: IsolatedPasskeyBridgeOptio
       return;
     }
     const passkeyChannel = data.channel as PasskeyChannel;
-    void options
-      .invoke(passkeyChannel, toCloneable(data.publicKey))
-      .then(
-        (result) => {
-          port1.postMessage({ nonce, id: data.id, ok: true, result });
-        },
-        () => {
-          port1.postMessage({ nonce, id: data.id, ok: false, error: "NotAllowedError" });
-        },
-      );
+    void options.invoke(passkeyChannel, toCloneable(data.publicKey)).then(
+      (result) => {
+        port1.postMessage({ nonce, id: data.id, ok: true, result });
+      },
+      () => {
+        port1.postMessage({ nonce, id: data.id, ok: false, error: "NotAllowedError" });
+      },
+    );
   };
   if (typeof port1.start === "function") {
     port1.start();

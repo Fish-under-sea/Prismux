@@ -48,7 +48,8 @@ const IDLE_TERMINATE_MS = 30_000;
  * so both Vitest TS and bundled production server builds decode Antigravity SQLite conversation DBs
  * off the main event loop in parallel without spawning a new Worker thread per database file.
  */
-const WORKER_SCRIPT = String.raw`
+const WORKER_SCRIPT =
+  String.raw`
 const { parentPort } = require("node:worker_threads");
 const { DatabaseSync } = require("node:sqlite");
 
@@ -189,7 +190,9 @@ const protobufDurationMs = (value) => {
   const totalMs = Math.round(seconds * 1000 + nanos / 1_000_000);
   return totalMs >= 0 && totalMs <= MAX_CALL_DURATION_MS ? totalMs : null;
 };
-` + ANTIGRAVITY_WORKER_MODEL_HELPERS_SOURCE + String.raw`
+` +
+  ANTIGRAVITY_WORKER_MODEL_HELPERS_SOURCE +
+  String.raw`
 function blob(value) {
   if (!(value instanceof Uint8Array)) throw new Error("Invalid Antigravity metadata blob");
   return value;

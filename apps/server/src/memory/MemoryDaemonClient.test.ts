@@ -135,7 +135,11 @@ describe("MemoryDaemonClient", () => {
             const parsed = JSON.parse(String(init?.body ?? "{}")) as { callerScope?: string };
             if (parsed.callerScope === "qq_group:777") {
               return new Response(
-                JSON.stringify({ ok: true, token: "qq-777-scoped-token", callerScope: "qq_group:777" }),
+                JSON.stringify({
+                  ok: true,
+                  token: "qq-777-scoped-token",
+                  callerScope: "qq_group:777",
+                }),
                 { status: 200 },
               );
             }
@@ -175,8 +179,7 @@ describe("MemoryDaemonClient", () => {
       });
       expect(failClosed.available).toBe(false);
       const leakedOwnerCalls = seenRequests.filter(
-        (req) =>
-          req.url.endsWith("/v1/memory/recall") && req.auth === "Bearer owner-secret-token",
+        (req) => req.url.endsWith("/v1/memory/recall") && req.auth === "Bearer owner-secret-token",
       );
       expect(leakedOwnerCalls).toEqual([]);
     }),

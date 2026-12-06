@@ -519,11 +519,13 @@ async function probeMainWorldReactMetadata(element: Element): Promise<{
       readonly stack?: unknown;
     } | null;
     if (!result || typeof result !== "object") return null;
-    const componentName =
-      typeof result.componentName === "string" ? result.componentName : null;
+    const componentName = typeof result.componentName === "string" ? result.componentName : null;
     const stack = Array.isArray(result.stack)
       ? result.stack
-          .filter((frame): frame is Record<string, unknown> => typeof frame === "object" && frame !== null)
+          .filter(
+            (frame): frame is Record<string, unknown> =>
+              typeof frame === "object" && frame !== null,
+          )
           .map((frame) => ({
             functionName: typeof frame.functionName === "string" ? frame.functionName : null,
             fileName: typeof frame.fileName === "string" ? frame.fileName : null,

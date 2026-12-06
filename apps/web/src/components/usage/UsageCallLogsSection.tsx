@@ -25,10 +25,7 @@ import {
   type UsageCallLogRecord,
   type UsageCallStatus,
 } from "./usageCallTelemetryStore";
-import {
-  resolveUsageProviderDisplay,
-  useConfiguredUsageProviders,
-} from "./usageProviders";
+import { resolveUsageProviderDisplay, useConfiguredUsageProviders } from "./usageProviders";
 
 // oxlint-disable-next-line prismux/no-em-dash-copy -- tabular empty-cell placeholder for missing call log values
 const EMPTY_CELL_DASH = "—";
@@ -226,11 +223,7 @@ export function UsageCallLogsSection({
     const set = new Set<string>();
     for (const log of logs) {
       if (providerFilter !== "all" && log.provider !== providerFilter) continue;
-      const displayModel = formatUsageModelDisplayName(
-        log.model,
-        configuredEntries,
-        log.provider,
-      );
+      const displayModel = formatUsageModelDisplayName(log.model, configuredEntries, log.provider);
       if (displayModel) set.add(displayModel);
     }
     return Array.from(set).toSorted();
@@ -383,7 +376,9 @@ export function UsageCallLogsSection({
               <SelectItem value="timestamp">{m(USAGE_CALL_LOG_MESSAGES.sortTime)}</SelectItem>
               <SelectItem value="ttftMs">{m(USAGE_CALL_LOG_MESSAGES.sortTtft)}</SelectItem>
               <SelectItem value="tps">{m(USAGE_CALL_LOG_MESSAGES.sortTps)}</SelectItem>
-              <SelectItem value="cacheHitRate">{m(USAGE_CALL_LOG_MESSAGES.sortCacheHit)}</SelectItem>
+              <SelectItem value="cacheHitRate">
+                {m(USAGE_CALL_LOG_MESSAGES.sortCacheHit)}
+              </SelectItem>
             </SelectPopup>
           </Select>
           <Button
@@ -480,7 +475,9 @@ export function UsageCallLogsSection({
                           ) : (
                             <ChevronRightIcon className="size-3.5 shrink-0" aria-hidden />
                           )}
-                          <span>{formatCallTimestamp(log.timestamp, timeZone, hour12, locale)}</span>
+                          <span>
+                            {formatCallTimestamp(log.timestamp, timeZone, hour12, locale)}
+                          </span>
                         </button>
                       </td>
                       <td className="py-2 px-3 text-left">
@@ -508,7 +505,9 @@ export function UsageCallLogsSection({
                       <td className="hidden py-2 px-3 text-muted-foreground md:table-cell">
                         <span>{formatTokens(log.inputTokens)}</span>
                         <span className="mx-1 opacity-45">/</span>
-                        <span className="text-foreground">{formatTokens(log.cachedInputTokens)}</span>
+                        <span className="text-foreground">
+                          {formatTokens(log.cachedInputTokens)}
+                        </span>
                         <span className="mx-1 opacity-45">/</span>
                         <span>{formatTokens(log.cacheCreationTokens)}</span>
                         <span className="mx-1 opacity-45">/</span>
@@ -550,9 +549,7 @@ export function UsageCallLogsSection({
                               <dt className="text-muted-foreground">
                                 {m(USAGE_CALL_LOG_MESSAGES.detailCallId)}
                               </dt>
-                              <dd className="truncate font-mono text-foreground">
-                                {log.id}
-                              </dd>
+                              <dd className="truncate font-mono text-foreground">{log.id}</dd>
                             </div>
                             <div>
                               <dt className="text-muted-foreground">
@@ -634,8 +631,8 @@ export function UsageCallLogsSection({
           className="flex items-center justify-between gap-2 text-xs text-muted-foreground tabular-nums"
         >
           <span>
-            {pageStartIndex + 1}–{Math.min(pageStartIndex + pagedLogs.length, visibleLogs.length)}{" "}
-            / {visibleLogs.length}
+            {pageStartIndex + 1}–{Math.min(pageStartIndex + pagedLogs.length, visibleLogs.length)} /{" "}
+            {visibleLogs.length}
           </span>
           <div className="flex items-center gap-1.5">
             <Button

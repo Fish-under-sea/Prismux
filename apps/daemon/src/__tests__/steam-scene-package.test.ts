@@ -8,20 +8,12 @@ import * as NodeVM from "node:vm";
 import {
   inspectSteamScenePackage,
   renderSteamScenePlayerHtml,
-  unwrapSceneValue
+  unwrapSceneValue,
 } from "../wallpapers/SteamScenePackage.js";
 
 const assert: typeof NodeAssert = NodeAssert;
 const { Buffer } = NodeBuffer;
-const {
-  closeSync,
-  existsSync,
-  mkdtempSync,
-  openSync,
-  readSync,
-  rmSync,
-  writeFileSync
-} = NodeFS;
+const { closeSync, existsSync, mkdtempSync, openSync, readSync, rmSync, writeFileSync } = NodeFS;
 const { tmpdir } = NodeOS;
 const { join } = NodePath;
 const { after, test } = NodeTest;
@@ -39,10 +31,7 @@ interface SyntheticPkgEntry {
   data: Buffer;
 }
 
-function buildSyntheticScenePkg(
-  magic: string,
-  entries: readonly SyntheticPkgEntry[]
-): Buffer {
+function buildSyntheticScenePkg(magic: string, entries: readonly SyntheticPkgEntry[]): Buffer {
   const magicBuf = Buffer.from(magic, "utf8");
   const magicLenBuf = Buffer.alloc(4);
   magicLenBuf.writeInt32LE(magicBuf.byteLength, 0);
@@ -87,10 +76,7 @@ interface SyntheticTexOptions {
 }
 
 function buildSyntheticTex(options: SyntheticTexOptions): Buffer {
-  const parts: Buffer[] = [
-    Buffer.from("TEXV0005\0", "ascii"),
-    Buffer.from("TEXI0001\0", "ascii")
-  ];
+  const parts: Buffer[] = [Buffer.from("TEXV0005\0", "ascii"), Buffer.from("TEXI0001\0", "ascii")];
 
   const texiMeta = Buffer.alloc(28);
   texiMeta.writeInt32LE(options.format ?? 0, 0);
@@ -156,14 +142,14 @@ function makeFakeJpegPayload(): Buffer {
   return Buffer.concat([
     Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]),
     Buffer.from("JFIF\0\x01\x01\x00\x00\x01\x00\x01\x00\x00", "latin1"),
-    Buffer.from([0xff, 0xd9])
+    Buffer.from([0xff, 0xd9]),
   ]);
 }
 
 function makeFakePngPayload(): Buffer {
   return Buffer.from([
-    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
-    0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x0f, 0x00, 0x00, 0x00, 0x08, 0x70
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x0f, 0x00, 0x00, 0x00, 0x08, 0x70,
   ]);
 }
 
@@ -193,39 +179,36 @@ test("PKGV0017 + TEXB0003 embedded MP4 video texture, mask/LZ4 skip, audio slice
               origin: "1280.00000 899.00000 0.00000",
               scale: "1.00000 1.00000 1.00000",
               size: "2560.00000 1798.00000",
-              alpha: 1
+              alpha: 1,
             },
             {
               name: "hidden_layer",
               image: "models/hero.json",
               visible: { user: "toggle_hidden", value: false },
               origin: "1280 899 0",
-              size: "2560 1798"
+              size: "2560 1798",
             },
             {
               name: "particle_fog",
               visible: true,
-              origin: "1280 899 0"
+              origin: "1280 899 0",
             },
             {
               name: "bgm_track",
-              sound: ["sounds/theme.mp3"]
-            }
-          ]
+              sound: ["sounds/theme.mp3"],
+            },
+          ],
         }),
-        "utf8"
-      )
+        "utf8",
+      ),
     },
     {
       name: "models/hero.json",
-      data: Buffer.from(JSON.stringify({ material: "materials/hero.json" }), "utf8")
+      data: Buffer.from(JSON.stringify({ material: "materials/hero.json" }), "utf8"),
     },
     {
       name: "materials/hero.json",
-      data: Buffer.from(
-        JSON.stringify({ passes: [{ textures: ["hero"] }] }),
-        "utf8"
-      )
+      data: Buffer.from(JSON.stringify({ passes: [{ textures: ["hero"] }] }), "utf8"),
     },
     {
       name: "materials/hero.tex",
@@ -237,8 +220,8 @@ test("PKGV0017 + TEXB0003 embedded MP4 video texture, mask/LZ4 skip, audio slice
         imgWidth: 2560,
         imgHeight: 1798,
         freeImageFormat: -1,
-        payload: mp4Bytes
-      })
+        payload: mp4Bytes,
+      }),
     },
     {
       name: "materials/masks/waterwaves_mask_1.tex",
@@ -252,13 +235,13 @@ test("PKGV0017 + TEXB0003 embedded MP4 video texture, mask/LZ4 skip, audio slice
         imgHeight: 1080,
         lz4Flag: 1,
         uncompressedSize: 2073600,
-        payload: Buffer.alloc(64, 0x1f)
-      })
+        payload: Buffer.alloc(64, 0x1f),
+      }),
     },
     {
       name: "sounds/theme.mp3",
-      data: mp3Bytes
-    }
+      data: mp3Bytes,
+    },
   ]);
 
   writeFileSync(pkgPath, pkgBuf);
@@ -284,7 +267,7 @@ test("PKGV0017 + TEXB0003 embedded MP4 video texture, mask/LZ4 skip, audio slice
   // Verify exact zero-copy slice inside scene.pkg matches the original MP4 bytes
   const extractedMp4 = pkgBuf.subarray(
     videoSlice.byteStart,
-    videoSlice.byteStart + videoSlice.byteLength
+    videoSlice.byteStart + videoSlice.byteLength,
   );
   assert.deepEqual(extractedMp4, mp4Bytes);
 
@@ -293,7 +276,7 @@ test("PKGV0017 + TEXB0003 embedded MP4 video texture, mask/LZ4 skip, audio slice
   assert.equal(soundSlice.mimeType, "audio/mpeg");
   assert.deepEqual(
     pkgBuf.subarray(soundSlice.byteStart, soundSlice.byteStart + soundSlice.byteLength),
-    mp3Bytes
+    mp3Bytes,
   );
 
   const html = renderSteamScenePlayerHtml(manifest, "Shiroko 2K");
@@ -328,7 +311,7 @@ test("PKGV0023 + TEXB0004 multi-layer scene.json Y-up coordinate conversion, wra
               size: "3840.0 2160.0",
               alpha: { value: 1 },
               parallaxDepth: "0.2 0.2",
-              effects: [{ file: "effects/foliagesway/effect.json" }]
+              effects: [{ file: "effects/foliagesway/effect.json" }],
             },
             {
               name: "halo_top",
@@ -337,32 +320,32 @@ test("PKGV0023 + TEXB0004 multi-layer scene.json Y-up coordinate conversion, wra
               origin: "2050.0 1900.0 0.0",
               size: "1100.0 520.0",
               parallaxDepth: "0.6 0.4",
-              effects: [{ file: "effects/lightshafts/effect.json" }]
+              effects: [{ file: "effects/lightshafts/effect.json" }],
             },
             {
               name: "zero_scale_visualizer",
               image: "models/halo.json",
               scale: "0 0 0",
-              size: "8 8"
+              size: "8 8",
             },
             {
               name: "zero_alpha_hidden",
               image: "models/halo.json",
               alpha: { value: 0 },
-              size: "100 100"
-            }
-          ]
+              size: "100 100",
+            },
+          ],
         }),
-        "utf8"
-      )
+        "utf8",
+      ),
     },
     {
       name: "models/bg.json",
-      data: Buffer.from(JSON.stringify({ material: "materials/bg.json" }), "utf8")
+      data: Buffer.from(JSON.stringify({ material: "materials/bg.json" }), "utf8"),
     },
     {
       name: "materials/bg.json",
-      data: Buffer.from(JSON.stringify({ passes: [{ textures: ["bg"] }] }), "utf8")
+      data: Buffer.from(JSON.stringify({ passes: [{ textures: ["bg"] }] }), "utf8"),
     },
     {
       name: "materials/bg.tex",
@@ -374,16 +357,16 @@ test("PKGV0023 + TEXB0004 multi-layer scene.json Y-up coordinate conversion, wra
         imgHeight: 2160,
         freeImageFormat: 2,
         isVideoMp4: 0,
-        payload: bgJpeg
-      })
+        payload: bgJpeg,
+      }),
     },
     {
       name: "models/halo.json",
-      data: Buffer.from(JSON.stringify({ material: "materials/halo.json" }), "utf8")
+      data: Buffer.from(JSON.stringify({ material: "materials/halo.json" }), "utf8"),
     },
     {
       name: "materials/halo.json",
-      data: Buffer.from(JSON.stringify({ passes: [{ textures: ["halo"] }] }), "utf8")
+      data: Buffer.from(JSON.stringify({ passes: [{ textures: ["halo"] }] }), "utf8"),
     },
     {
       name: "materials/halo.tex",
@@ -395,13 +378,13 @@ test("PKGV0023 + TEXB0004 multi-layer scene.json Y-up coordinate conversion, wra
         imgHeight: 520,
         freeImageFormat: 13,
         isVideoMp4: 0,
-        payload: fgPng
-      })
+        payload: fgPng,
+      }),
     },
     {
       name: "sounds/ambient.flac",
-      data: flacBytes
-    }
+      data: flacBytes,
+    },
   ]);
 
   writeFileSync(pkgPath, pkgBuf);
@@ -453,8 +436,8 @@ test("Fallback to largest non-mask .tex when scene.json is corrupt or empty, and
           texHeight: 512,
           imgWidth: 512,
           imgHeight: 512,
-          payload: smallPng
-        })
+          payload: smallPng,
+        }),
       },
       {
         name: "materials/hero_large.tex",
@@ -464,10 +447,10 @@ test("Fallback to largest non-mask .tex when scene.json is corrupt or empty, and
           texHeight: 2160,
           imgWidth: 3840,
           imgHeight: 2160,
-          payload: largeWebp
-        })
-      }
-    ])
+          payload: largeWebp,
+        }),
+      },
+    ]),
   );
 
   const manifest = inspectSteamScenePackage(fallbackPkg);
@@ -507,32 +490,32 @@ test("Puppet/bone-mesh scenes return null unless backed by a non-puppet video la
                 name: "character_puppet",
                 image: "models/character.json",
                 origin: "1920 1080 0",
-                size: "3840 2160"
+                size: "3840 2160",
               },
               {
                 name: "branch_overlay",
                 image: "models/branch.json",
                 origin: "1920 400 0",
-                size: "3840 818"
-              }
-            ]
+                size: "3840 818",
+              },
+            ],
           }),
-          "utf8"
-        )
+          "utf8",
+        ),
       },
       {
         name: "models/character.json",
         data: Buffer.from(
           JSON.stringify({
             material: "materials/character.json",
-            puppet: "models/character_puppet.mdl"
+            puppet: "models/character_puppet.mdl",
           }),
-          "utf8"
-        )
+          "utf8",
+        ),
       },
       {
         name: "materials/character.json",
-        data: Buffer.from(JSON.stringify({ passes: [{ textures: ["character"] }] }), "utf8")
+        data: Buffer.from(JSON.stringify({ passes: [{ textures: ["character"] }] }), "utf8"),
       },
       {
         name: "materials/character.tex",
@@ -542,16 +525,16 @@ test("Puppet/bone-mesh scenes return null unless backed by a non-puppet video la
           texHeight: 4096,
           imgWidth: 3840,
           imgHeight: 2160,
-          payload: makeFakePngPayload()
-        })
+          payload: makeFakePngPayload(),
+        }),
       },
       {
         name: "models/branch.json",
-        data: Buffer.from(JSON.stringify({ material: "materials/branch.json" }), "utf8")
+        data: Buffer.from(JSON.stringify({ material: "materials/branch.json" }), "utf8"),
       },
       {
         name: "materials/branch.json",
-        data: Buffer.from(JSON.stringify({ passes: [{ textures: ["branch"] }] }), "utf8")
+        data: Buffer.from(JSON.stringify({ passes: [{ textures: ["branch"] }] }), "utf8"),
       },
       {
         name: "materials/branch.tex",
@@ -561,10 +544,10 @@ test("Puppet/bone-mesh scenes return null unless backed by a non-puppet video la
           texHeight: 1024,
           imgWidth: 3840,
           imgHeight: 818,
-          payload: makeFakePngPayload()
-        })
-      }
-    ])
+          payload: makeFakePngPayload(),
+        }),
+      },
+    ]),
   );
   assert.equal(inspectSteamScenePackage(puppetOnlyPkg), null);
 
@@ -583,26 +566,26 @@ test("Puppet/bone-mesh scenes return null unless backed by a non-puppet video la
                 name: "solo_puppet",
                 image: "models/solo_puppet.json",
                 origin: "960 540 0",
-                size: "1920 1080"
-              }
-            ]
+                size: "1920 1080",
+              },
+            ],
           }),
-          "utf8"
-        )
+          "utf8",
+        ),
       },
       {
         name: "models/solo_puppet.json",
         data: Buffer.from(
           JSON.stringify({
             material: "materials/solo_puppet.json",
-            puppet: "models/solo_puppet.mdl"
+            puppet: "models/solo_puppet.mdl",
           }),
-          "utf8"
-        )
+          "utf8",
+        ),
       },
       {
         name: "materials/solo_puppet.json",
-        data: Buffer.from(JSON.stringify({ passes: [{ textures: ["solo_puppet"] }] }), "utf8")
+        data: Buffer.from(JSON.stringify({ passes: [{ textures: ["solo_puppet"] }] }), "utf8"),
       },
       {
         name: "materials/solo_puppet.tex",
@@ -612,10 +595,10 @@ test("Puppet/bone-mesh scenes return null unless backed by a non-puppet video la
           texHeight: 2048,
           imgWidth: 1920,
           imgHeight: 1080,
-          payload: makeFakePngPayload()
-        })
-      }
-    ])
+          payload: makeFakePngPayload(),
+        }),
+      },
+    ]),
   );
   assert.equal(inspectSteamScenePackage(purePuppetPkg), null);
 
@@ -634,26 +617,26 @@ test("Puppet/bone-mesh scenes return null unless backed by a non-puppet video la
                 name: "bg_video",
                 image: "models/bg_video.json",
                 origin: "960 540 0",
-                size: "1920 1080"
+                size: "1920 1080",
               },
               {
                 name: "overlay_puppet",
                 image: "models/solo_puppet.json",
                 origin: "960 540 0",
-                size: "800 800"
-              }
-            ]
+                size: "800 800",
+              },
+            ],
           }),
-          "utf8"
-        )
+          "utf8",
+        ),
       },
       {
         name: "models/bg_video.json",
-        data: Buffer.from(JSON.stringify({ material: "materials/bg_video.json" }), "utf8")
+        data: Buffer.from(JSON.stringify({ material: "materials/bg_video.json" }), "utf8"),
       },
       {
         name: "materials/bg_video.json",
-        data: Buffer.from(JSON.stringify({ passes: [{ textures: ["bg_video"] }] }), "utf8")
+        data: Buffer.from(JSON.stringify({ passes: [{ textures: ["bg_video"] }] }), "utf8"),
       },
       {
         name: "materials/bg_video.tex",
@@ -665,22 +648,22 @@ test("Puppet/bone-mesh scenes return null unless backed by a non-puppet video la
           texHeight: 1080,
           imgWidth: 1920,
           imgHeight: 1080,
-          payload: makeFakeMp4Payload()
-        })
+          payload: makeFakeMp4Payload(),
+        }),
       },
       {
         name: "models/solo_puppet.json",
         data: Buffer.from(
           JSON.stringify({
             material: "materials/solo_puppet.json",
-            puppet: "models/solo_puppet.mdl"
+            puppet: "models/solo_puppet.mdl",
           }),
-          "utf8"
-        )
+          "utf8",
+        ),
       },
       {
         name: "materials/solo_puppet.json",
-        data: Buffer.from(JSON.stringify({ passes: [{ textures: ["solo_puppet"] }] }), "utf8")
+        data: Buffer.from(JSON.stringify({ passes: [{ textures: ["solo_puppet"] }] }), "utf8"),
       },
       {
         name: "materials/solo_puppet.tex",
@@ -690,10 +673,10 @@ test("Puppet/bone-mesh scenes return null unless backed by a non-puppet video la
           texHeight: 1024,
           imgWidth: 800,
           imgHeight: 800,
-          payload: makeFakePngPayload()
-        })
-      }
-    ])
+          payload: makeFakePngPayload(),
+        }),
+      },
+    ]),
   );
   const videoManifest = inspectSteamScenePackage(puppetWithVideoPkg);
   assert.ok(videoManifest);
@@ -722,26 +705,26 @@ test("DXT/compressed primary backdrop without full-frame replacement returns nul
                 name: "dxt_backdrop",
                 image: "models/bg.json",
                 origin: "1920 1080 0",
-                size: "3840 2160"
+                size: "3840 2160",
               },
               {
                 name: "partial_branch",
                 image: "models/branch.json",
                 origin: "1920 400 0",
-                size: "3840 818"
-              }
-            ]
+                size: "3840 818",
+              },
+            ],
           }),
-          "utf8"
-        )
+          "utf8",
+        ),
       },
       {
         name: "models/bg.json",
-        data: Buffer.from(JSON.stringify({ material: "materials/bg.json" }), "utf8")
+        data: Buffer.from(JSON.stringify({ material: "materials/bg.json" }), "utf8"),
       },
       {
         name: "materials/bg.json",
-        data: Buffer.from(JSON.stringify({ passes: [{ textures: ["bg"] }] }), "utf8")
+        data: Buffer.from(JSON.stringify({ passes: [{ textures: ["bg"] }] }), "utf8"),
       },
       {
         name: "materials/bg.tex",
@@ -752,16 +735,16 @@ test("DXT/compressed primary backdrop without full-frame replacement returns nul
           texHeight: 2160,
           imgWidth: 3840,
           imgHeight: 2160,
-          payload: dxtPayload
-        })
+          payload: dxtPayload,
+        }),
       },
       {
         name: "models/branch.json",
-        data: Buffer.from(JSON.stringify({ material: "materials/branch.json" }), "utf8")
+        data: Buffer.from(JSON.stringify({ material: "materials/branch.json" }), "utf8"),
       },
       {
         name: "materials/branch.json",
-        data: Buffer.from(JSON.stringify({ passes: [{ textures: ["branch"] }] }), "utf8")
+        data: Buffer.from(JSON.stringify({ passes: [{ textures: ["branch"] }] }), "utf8"),
       },
       {
         name: "materials/branch.tex",
@@ -771,10 +754,10 @@ test("DXT/compressed primary backdrop without full-frame replacement returns nul
           texHeight: 1024,
           imgWidth: 3840,
           imgHeight: 818,
-          payload: makeFakePngPayload()
-        })
-      }
-    ])
+          payload: makeFakePngPayload(),
+        }),
+      },
+    ]),
   );
   assert.equal(inspectSteamScenePackage(partialScenePkg), null);
 
@@ -793,27 +776,27 @@ test("DXT/compressed primary backdrop without full-frame replacement returns nul
                 name: "dxt_backdrop",
                 image: "models/bg.json",
                 origin: "1920 1080 0",
-                size: "3840 2160"
+                size: "3840 2160",
               },
               {
                 name: "opaque_full_frame",
                 image: "models/full.json",
                 origin: "1920 1080 0",
                 size: "3840 2160",
-                alpha: 1
-              }
-            ]
+                alpha: 1,
+              },
+            ],
           }),
-          "utf8"
-        )
+          "utf8",
+        ),
       },
       {
         name: "models/bg.json",
-        data: Buffer.from(JSON.stringify({ material: "materials/bg.json" }), "utf8")
+        data: Buffer.from(JSON.stringify({ material: "materials/bg.json" }), "utf8"),
       },
       {
         name: "materials/bg.json",
-        data: Buffer.from(JSON.stringify({ passes: [{ textures: ["bg"] }] }), "utf8")
+        data: Buffer.from(JSON.stringify({ passes: [{ textures: ["bg"] }] }), "utf8"),
       },
       {
         name: "materials/bg.tex",
@@ -824,16 +807,16 @@ test("DXT/compressed primary backdrop without full-frame replacement returns nul
           texHeight: 2160,
           imgWidth: 3840,
           imgHeight: 2160,
-          payload: dxtPayload
-        })
+          payload: dxtPayload,
+        }),
       },
       {
         name: "models/full.json",
-        data: Buffer.from(JSON.stringify({ material: "materials/full.json" }), "utf8")
+        data: Buffer.from(JSON.stringify({ material: "materials/full.json" }), "utf8"),
       },
       {
         name: "materials/full.json",
-        data: Buffer.from(JSON.stringify({ passes: [{ textures: ["full"] }] }), "utf8")
+        data: Buffer.from(JSON.stringify({ passes: [{ textures: ["full"] }] }), "utf8"),
       },
       {
         name: "materials/full.tex",
@@ -843,10 +826,10 @@ test("DXT/compressed primary backdrop without full-frame replacement returns nul
           texHeight: 2160,
           imgWidth: 3840,
           imgHeight: 2160,
-          payload: makeFakeJpegPayload()
-        })
-      }
-    ])
+          payload: makeFakeJpegPayload(),
+        }),
+      },
+    ]),
   );
   const coveredManifest = inspectSteamScenePackage(coveredScenePkg);
   assert.ok(coveredManifest);
@@ -880,7 +863,7 @@ test("8K scene player uses viewport-scaled CSS stage, percentage layers, no will
         alpha: 1,
         parallaxX: 0.5,
         parallaxY: 0.5,
-        effects: ["foliagesway"]
+        effects: ["foliagesway"],
       },
       {
         name: "accent_top",
@@ -896,11 +879,11 @@ test("8K scene player uses viewport-scaled CSS stage, percentage layers, no will
         alpha: 0.9,
         parallaxX: 0.8,
         parallaxY: 0.6,
-        effects: []
-      }
+        effects: [],
+      },
     ],
     sounds: [],
-    assets: []
+    assets: [],
   };
 
   const html = renderSteamScenePlayerHtml(manifest, "8K Test Scene");
@@ -949,7 +932,7 @@ test("8K scene player uses viewport-scaled CSS stage, percentage layers, no will
         const arr = this.listeners.get(type) ?? [];
         arr.push(cb);
         this.listeners.set(type, arr);
-      }
+      },
     };
     if (tag === "img") {
       node.complete = false;
@@ -978,13 +961,13 @@ test("8K scene player uses viewport-scaled CSS stage, percentage layers, no will
     parent: {
       postMessage: (msg: { type?: string }) => {
         posted.push(msg);
-      }
+      },
     },
     addEventListener: (type: string, cb: (ev: unknown) => void) => {
       const list = winListeners.get(type) ?? [];
       list.push(cb);
       winListeners.set(type, list);
-    }
+    },
   };
   fakeWin["window"] = fakeWin;
 
@@ -995,7 +978,7 @@ test("8K scene player uses viewport-scaled CSS stage, percentage layers, no will
       documentElement: { clientWidth: 1280, clientHeight: 720 },
       getElementById: (id: string) => (id === "pmx-viewport" ? viewportEl : null),
       createElement: makeEl,
-      addEventListener: () => undefined
+      addEventListener: () => undefined,
     },
     requestAnimationFrame: (cb: (ts: number) => void) => {
       rafQueue.push(cb);
@@ -1004,7 +987,7 @@ test("8K scene player uses viewport-scaled CSS stage, percentage layers, no will
     cancelAnimationFrame: () => undefined,
     queueMicrotask,
     setTimeout: () => 1,
-    clearTimeout: () => undefined
+    clearTimeout: () => undefined,
   });
 
   // Verify stage is viewport-scaled (~1305.60px x 734.40px with 1.02 cover overscan), NEVER 7680px x 4320px
@@ -1031,7 +1014,7 @@ test("8K scene player uses viewport-scaled CSS stage, percentage layers, no will
   assert.equal(createdImgs[0]!.decoding, "async");
   assert.equal(
     posted.some((m) => m.type === "prismuxWebReady"),
-    false
+    false,
   );
   for (const cb of createdImgs[0]!.listeners.get("load") ?? []) {
     cb();
@@ -1041,7 +1024,7 @@ test("8K scene player uses viewport-scaled CSS stage, percentage layers, no will
   assert.equal(
     posted.some((m) => m.type === "prismuxWebReady"),
     false,
-    "prismuxWebReady must wait until img.decode() resolves"
+    "prismuxWebReady must wait until img.decode() resolves",
   );
   resolveDecode();
   await Promise.resolve();
@@ -1049,7 +1032,7 @@ test("8K scene player uses viewport-scaled CSS stage, percentage layers, no will
   assert.equal(
     posted.some((m) => m.type === "prismuxWebReady"),
     true,
-    "prismuxWebReady must fire once img.decode() resolves"
+    "prismuxWebReady must fire once img.decode() resolves",
   );
 
   // Verify rAF tick parallax/breathe deltas use screen CSS stageW/stageH (NOT raw 7680/4320)
@@ -1060,7 +1043,7 @@ test("8K scene player uses viewport-scaled CSS stage, percentage layers, no will
   assert.ok(match, `Expected translate3d in transform, got: ${tf}`);
   assert.ok(
     Math.abs(Number(match[1])) < 5 && Math.abs(Number(match[2])) < 5,
-    `Expected screen-scaled breathe delta (< 5px), got dx=${match[1]}, dy=${match[2]}`
+    `Expected screen-scaled breathe delta (< 5px), got dx=${match[1]}, dy=${match[2]}`,
   );
 
   // Verify applyGeneralProperties.fps throttles startLoop() instead of burning 60-240Hz unconditionally
@@ -1068,8 +1051,8 @@ test("8K scene player uses viewport-scaled CSS stage, percentage layers, no will
     cb({
       data: {
         type: "wallpaperPropertyListener",
-        applyGeneralProperties: { fps: 15, paused: false }
-      }
+        applyGeneralProperties: { fps: 15, paused: false },
+      },
     });
   }
   const beforeThrottleTf = bgLayer.style["transform"] ?? "";
@@ -1083,7 +1066,7 @@ test("8K scene player uses viewport-scaled CSS stage, percentage layers, no will
   assert.notEqual(
     bgLayer.style["transform"],
     beforeThrottleTf,
-    "startLoop must render once elapsed timestamp exceeds 1000/fpsLimit"
+    "startLoop must render once elapsed timestamp exceeds 1000/fpsLimit",
   );
 });
 
@@ -1104,7 +1087,7 @@ test("Conditional real-world verification on local Steam 431960 scene.pkg archiv
     "3294725369",
     "3342381863",
     "3404976219",
-    "3669681034"
+    "3669681034",
   ];
   const expectedVideoIds = new Set(["2966081148", "3133869533", "3342381863"]);
 
@@ -1121,7 +1104,7 @@ test("Conditional real-world verification on local Steam 431960 scene.pkg archiv
       assert.equal(
         manifest,
         null,
-        "Expected null for puppet-mesh + DXT5-backdrop scene 3404976219 so preview fallback is used"
+        "Expected null for puppet-mesh + DXT5-backdrop scene 3404976219 so preview fallback is used",
       );
       continue;
     }

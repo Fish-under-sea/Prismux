@@ -1,9 +1,6 @@
 import { msg } from "gt-react";
 import type { DaemonSystemPortEntryDto } from "../../prismux/daemonClient";
-import {
-  isPortInWorkspace,
-  resolvePortOpenUrl,
-} from "../../prismux/statusBar/portsPolling";
+import { isPortInWorkspace, resolvePortOpenUrl } from "../../prismux/statusBar/portsPolling";
 
 export type AgentRuntimeLampState = "running" | "approval" | "idle";
 
@@ -20,9 +17,7 @@ const AGENT_LAMP_MESSAGES = {
   idle: msg("Idle", { $context: "agent runtime status lamp" }),
 } as const;
 
-export function resolveAgentRuntimeLamp(
-  status: string | null | undefined,
-): AgentRuntimeLampInfo {
+export function resolveAgentRuntimeLamp(status: string | null | undefined): AgentRuntimeLampInfo {
   if (status === "preparing" || status === "working") {
     return {
       state: "running",
@@ -66,9 +61,7 @@ export function formatPortMicroBadgeLabel(
   return `:${first.port} +${ports.length - 1}`;
 }
 
-export function resolvePrimaryPortUrl(
-  ports: readonly DaemonSystemPortEntryDto[],
-): string | null {
+export function resolvePrimaryPortUrl(ports: readonly DaemonSystemPortEntryDto[]): string | null {
   const first = ports[0];
   return first ? resolvePortOpenUrl(first) : null;
 }
@@ -172,8 +165,9 @@ export const SIDEBAR_UTILITY_ITEM_ATTR = "data-sidebar-utility-item" as const;
 export function resolveToolbarItemOwningFocus(
   toolbar: ParentNode | null,
   activeElement: Element | null = typeof document !== "undefined" ? document.activeElement : null,
-  doc: { getElementById(id: string): Element | null } | null =
-    typeof document !== "undefined" ? document : null,
+  doc: { getElementById(id: string): Element | null } | null = typeof document !== "undefined"
+    ? document
+    : null,
 ): string | null {
   if (!toolbar || !activeElement) return null;
 

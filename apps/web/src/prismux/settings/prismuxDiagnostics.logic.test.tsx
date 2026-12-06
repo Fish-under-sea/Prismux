@@ -5,7 +5,15 @@ import { beforeAll, describe, expect, it, vi } from "vite-plus/test";
 let mockedPathname = "/settings/maintenance";
 
 vi.mock("@tanstack/react-router", () => ({
-  Link: ({ children, to, ...props }: { children?: unknown; to?: string; [key: string]: unknown }) => (
+  Link: ({
+    children,
+    to,
+    ...props
+  }: {
+    children?: unknown;
+    to?: string;
+    [key: string]: unknown;
+  }) => (
     <a href={to} {...props}>
       {children as never}
     </a>
@@ -41,10 +49,7 @@ import {
   subscribeDiagnosticsReport,
   toggleDiagnosticStatusFilter,
 } from "./prismuxDiagnostics.logic";
-import {
-  DiagnosticItemCard,
-  PrismuxDiagnosticsSection,
-} from "./PrismuxDiagnosticsSection";
+import { DiagnosticItemCard, PrismuxDiagnosticsSection } from "./PrismuxDiagnosticsSection";
 
 describe("prismuxDiagnostics.logic & PrismuxDiagnosticsSection", () => {
   beforeAll(async () => {
@@ -499,11 +504,7 @@ describe("prismuxDiagnostics.logic & PrismuxDiagnosticsSection", () => {
     // Copied feedback renders checkmark state on DiagnosticItemCard, and zh locale uses compact "复制修复"
     const copiedCardHtml = renderToStaticMarkup(
       <GTProvider locale="en" translations={{}}>
-        <DiagnosticItemCard
-          item={report.items[3]!}
-          copied
-          onCopyCommand={() => undefined}
-        />
+        <DiagnosticItemCard item={report.items[3]!} copied onCopyCommand={() => undefined} />
       </GTProvider>,
     );
     expect(copiedCardHtml).toContain("Copied ✓");

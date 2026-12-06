@@ -1117,14 +1117,8 @@ describe("readAntigravityUsage", () => {
           emitted.some((model) => model.startsWith("antigravity-model-")),
           `unexpected ghost model in ${JSON.stringify(emitted)}`,
         );
-        assert.strictEqual(
-          emitted.filter((model) => model === "gemini-4-neon").length,
-          4,
-        );
-        assert.strictEqual(
-          emitted.filter((model) => model === "gemini-4-hydrogen").length,
-          3,
-        );
+        assert.strictEqual(emitted.filter((model) => model === "gemini-4-neon").length, 4);
+        assert.strictEqual(emitted.filter((model) => model === "gemini-4-hydrogen").length, 3);
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

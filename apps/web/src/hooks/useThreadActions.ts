@@ -617,7 +617,9 @@ export function useThreadActions() {
             ]
           : []),
       ];
-      const confirmed = await settlePromise(() => localApi.dialogs.confirm(confirmLines.join("\n")));
+      const confirmed = await settlePromise(() =>
+        localApi.dialogs.confirm(confirmLines.join("\n")),
+      );
       if (confirmed._tag === "Failure" || !confirmed.value) {
         return {
           cancelled: true,
@@ -830,8 +832,7 @@ export function useThreadActions() {
     }
 
     if (failed.length > 0) {
-      const firstMessage =
-        thrownErrorMessage(failed[0]!.error, m) ?? m(msg("An error occurred."));
+      const firstMessage = thrownErrorMessage(failed[0]!.error, m) ?? m(msg("An error occurred."));
       toastManager.add(
         stackedThreadToast({
           type: "error",
@@ -843,7 +844,12 @@ export function useThreadActions() {
           ),
           description:
             failed.length > 1
-              ? m(msg("{message} (+{more} more)", { message: firstMessage, more: failed.length - 1 }))
+              ? m(
+                  msg("{message} (+{more} more)", {
+                    message: firstMessage,
+                    more: failed.length - 1,
+                  }),
+                )
               : firstMessage,
         }),
       );

@@ -31,7 +31,13 @@ describe("ThreadUndoToast bottom-right floating popup", () => {
       Parameters<typeof GTProvider>[0]["translations"]
     >;
 
-    function Probe({ action, count }: { readonly action: ThreadUndoNoticeAction; readonly count: number }) {
+    function Probe({
+      action,
+      count,
+    }: {
+      readonly action: ThreadUndoNoticeAction;
+      readonly count: number;
+    }) {
       const messages = useMessages();
       const gt = useGT();
       const summary = threadUndoNoticeSummary({ action, count }, messages);

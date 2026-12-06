@@ -1,7 +1,13 @@
 import type { ModelSelection, ProviderInstanceId, RuntimeMode } from "@prismux/core-contracts";
 import { createModelSelection } from "@prismux/core-shared/model";
 import { T, useGT, useMessages } from "gt-react";
-import { CheckCircle2Icon, ChevronDownIcon, LockIcon, ShieldAlertIcon, ShieldCheckIcon } from "lucide-react";
+import {
+  CheckCircle2Icon,
+  ChevronDownIcon,
+  LockIcon,
+  ShieldAlertIcon,
+  ShieldCheckIcon,
+} from "lucide-react";
 import { type ComponentProps, memo, useId, useRef } from "react";
 
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
@@ -33,9 +39,7 @@ export function formatChiefExclusiveModeTitle(secretaryName: string): string {
  * Dedicated Chief Secretary permission popover card (completely independent from
  * regular project workspaces' 3 generic permission radio options).
  */
-export function ChiefExclusivePermissionsCard(props: {
-  readonly secretaryName: string;
-}) {
+export function ChiefExclusivePermissionsCard(props: { readonly secretaryName: string }) {
   const modeTitle = formatChiefExclusiveModeTitle(props.secretaryName);
   return (
     <div
@@ -86,7 +90,8 @@ export function ChiefExclusivePermissionsCard(props: {
               仅极度高危拦截并推送 QQ 审批
             </div>
             <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
-              不可逆磁盘/系统破坏、递归强删非缓存目录、Git 强推/硬重置、清库 SQL、公开发布或篡改核心凭据。
+              不可逆磁盘/系统破坏、递归强删非缓存目录、Git 强推/硬重置、清库
+              SQL、公开发布或篡改核心凭据。
             </div>
           </div>
         </div>
@@ -210,9 +215,7 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
           className="w-[min(21rem,calc(100vw-1.5rem))] p-0.5"
           {...composerFloatingLayerProps}
         >
-          <ChiefExclusivePermissionsCard
-            secretaryName={props.chiefWorkspaceMode.secretaryName}
-          />
+          <ChiefExclusivePermissionsCard secretaryName={props.chiefWorkspaceMode.secretaryName} />
         </MenuPopup>
       </Menu>
     );

@@ -325,9 +325,7 @@ interface CompiledStateCodec {
   readonly encode: (a: unknown) => unknown;
 }
 const transcriptStateCodecs = new WeakMap<Schema.Top, CompiledStateCodec>();
-function getCompiledStateCodec<State>(
-  schema: Schema.Codec<State, unknown, never, never>,
-): {
+function getCompiledStateCodec<State>(schema: Schema.Codec<State, unknown, never, never>): {
   readonly decode: (u: unknown) => Option.Option<State>;
   readonly encode: (a: State) => unknown;
 } {

@@ -156,8 +156,7 @@ export function PrismuxRemoteConnectDialog({
     ) {
       return;
     }
-    const scopes =
-      delegatableScopes.length > 0 ? delegatableScopes : [...AuthStandardClientScopes];
+    const scopes = delegatableScopes.length > 0 ? delegatableScopes : [...AuthStandardClientScopes];
     setIsCreatingPairing(true);
     const result = await createPairingCredential({
       environmentId: primaryEnvironmentId,

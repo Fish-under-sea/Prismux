@@ -405,9 +405,9 @@ describe("workspace card beside chat", () => {
     })!;
     expect(card).not.toBeNull();
     expect(card.y + card.height).toBeLessThanOrEqual(container.height - bottomInset);
-    expect(container.height - composerReservedBottom - (card.y + card.height)).toBeGreaterThanOrEqual(
-      OVERVIEW_COMPOSER_CLEARANCE,
-    );
+    expect(
+      container.height - composerReservedBottom - (card.y + card.height),
+    ).toBeGreaterThanOrEqual(OVERVIEW_COMPOSER_CLEARANCE);
 
     // Multiline composer growth shrinks available overview height dynamically.
     const tallComposerCard = resolveThreadDetailsCardLayout({
@@ -454,9 +454,9 @@ describe("workspace card beside chat", () => {
       detailsCardInlineOpen: true,
     });
     expect(model.detailsCardPlacement).not.toBeNull();
-    expect(
-      model.detailsCardPlacement!.y + model.detailsCardPlacement!.height,
-    ).toBeLessThanOrEqual(760 - 220 - OVERVIEW_COMPOSER_CLEARANCE);
+    expect(model.detailsCardPlacement!.y + model.detailsCardPlacement!.height).toBeLessThanOrEqual(
+      760 - 220 - OVERVIEW_COMPOSER_CLEARANCE,
+    );
     expect(model.layout.composer.insetStart).toBe(0);
     expect(model.layout.composer.insetEnd).toBe(0);
     expect(model.layout.chat.insetEnd).toBeGreaterThan(0);

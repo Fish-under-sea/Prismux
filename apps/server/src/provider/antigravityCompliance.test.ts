@@ -135,10 +135,14 @@ const ANTIGRAVITY_DEDICATED_PROXY_OR_ROTATION_PATTERNS: ReadonlyArray<{
   readonly label: string;
   readonly regex: RegExp;
 }> = [
-  { label: "HTTP reverse proxy middleware", regex: /\b(?:createProxyServer|http-proxy-middleware)\b/iu },
+  {
+    label: "HTTP reverse proxy middleware",
+    regex: /\b(?:createProxyServer|http-proxy-middleware)\b/iu,
+  },
   {
     label: "dedicated account rotation / credential pool helper",
-    regex: /\b(?:rotateAccount|rotateAntigravityAccount|rotateAgyAccount|accountPool|credentialPool|tokenPool|roundRobinAccount|proxyForward|reverseProxy)\b/iu,
+    regex:
+      /\b(?:rotateAccount|rotateAntigravityAccount|rotateAgyAccount|accountPool|credentialPool|tokenPool|roundRobinAccount|proxyForward|reverseProxy)\b/iu,
   },
 ];
 
@@ -242,7 +246,9 @@ describe("Antigravity (agy) ban-proof compliance static guard", () => {
 
     if (hasUnifiedWaiver) {
       const contents = NodeFS.readFileSync(SUBSCRIPTION_RISK_WAIVER_SECTION_PATH, "utf8");
-      expect(contents).toContain('SUBSCRIPTION_WAIVER_ENDPOINT = "/v1/security/subscription-waiver"');
+      expect(contents).toContain(
+        'SUBSCRIPTION_WAIVER_ENDPOINT = "/v1/security/subscription-waiver"',
+      );
       expect(contents).toContain('SUBSCRIPTION_WAIVER_VERSION = "v3-unified-2026"');
       expect(contents).toContain("defaultLocked: true");
       expect(contents).toContain("signed: false");

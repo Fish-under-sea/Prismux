@@ -110,24 +110,24 @@ describe("resource telemetry localization and speed-limit display", () => {
   });
 
   it("does not display alarming idle P-state throttling when thermalState is unknown", () => {
-    expect(
-      resolveCpuSpeedLimitDisplay({ speedLimitPercent: 23, thermalState: "unknown" }),
-    ).toEqual({
-      value: "Normal (unthrottled)",
-      tone: "default",
-    });
+    expect(resolveCpuSpeedLimitDisplay({ speedLimitPercent: 23, thermalState: "unknown" })).toEqual(
+      {
+        value: "Normal (unthrottled)",
+        tone: "default",
+      },
+    );
     expect(
       resolveCpuSpeedLimitDisplay({ speedLimitPercent: null, thermalState: "unknown" }),
     ).toEqual({
       value: "Normal (unthrottled)",
       tone: "default",
     });
-    expect(
-      resolveCpuSpeedLimitDisplay({ speedLimitPercent: 70, thermalState: "serious" }),
-    ).toEqual({
-      value: "70%",
-      tone: "warning",
-    });
+    expect(resolveCpuSpeedLimitDisplay({ speedLimitPercent: 70, thermalState: "serious" })).toEqual(
+      {
+        value: "70%",
+        tone: "warning",
+      },
+    );
     expect(
       resolveCpuSpeedLimitDisplay({ speedLimitPercent: 45, thermalState: "critical" }),
     ).toEqual({

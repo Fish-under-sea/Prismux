@@ -10,8 +10,7 @@ export const BTW_READONLY_RUNTIME_MODE: RuntimeMode = "approval-required";
 
 export const DEFAULT_BTW_THREAD_TITLE = "旁路提问";
 
-export const BTW_READONLY_GUARDRAIL_CONTEXT_ID =
-  "btw-guardrail_readonly" as ComposerContextId;
+export const BTW_READONLY_GUARDRAIL_CONTEXT_ID = "btw-guardrail_readonly" as ComposerContextId;
 
 export const BTW_READONLY_SYSTEM_INSTRUCTION = [
   "You are answering a read-only Side Question (/btw) running in parallel beside the user's main conversation.",

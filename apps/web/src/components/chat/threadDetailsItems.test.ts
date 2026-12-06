@@ -30,7 +30,12 @@ describe("thread details items", () => {
     { legacy: false, items: {}, usage: true, context: true },
     { legacy: true, items: {}, usage: true, context: true },
     { legacy: true, items: { usage: false }, usage: false, context: true },
-    { legacy: false, items: { usage: false, context: false, retired: false }, usage: false, context: false },
+    {
+      legacy: false,
+      items: { usage: false, context: false, retired: false },
+      usage: false,
+      context: false,
+    },
   ])("resolves Usage and Context defaults and explicit overrides: %o", (row) => {
     const visibility = resolveThreadDetailsVisibility({
       threadDetailsItems: row.items,

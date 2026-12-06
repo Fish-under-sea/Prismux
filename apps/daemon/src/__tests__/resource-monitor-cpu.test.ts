@@ -7,7 +7,7 @@ import {
   ResourceMonitorService,
   computeNormalizedCpuPercent,
   normalizeHostMetricsReport,
-  type OsProcessSnapshotEntry
+  type OsProcessSnapshotEntry,
 } from "../system/ResourceMonitorService.js";
 
 test("computeNormalizedCpuPercent aligns exactly with Windows Task Manager formula across core counts", () => {
@@ -29,7 +29,7 @@ test("ResourceMonitorService does not double-divide Electron system-total percen
     ptyPool: pool,
     mainPid: 1000,
     treeCacheTtlMs: 0,
-    sampleProcessTree: async () => new Map()
+    sampleProcessTree: async () => new Map(),
   });
 
   try {
@@ -40,10 +40,22 @@ test("ResourceMonitorService does not double-divide Electron system-total percen
       cpuCores: 32,
       electronProcesses: [
         { pid: 1000, type: "Browser", cpuPercent: 0.8, workingSetBytes: 120_000_000 },
-        { pid: 1001, type: "Tab", name: "Workbench", cpuPercent: 4.2, workingSetBytes: 260_000_000 },
+        {
+          pid: 1001,
+          type: "Tab",
+          name: "Workbench",
+          cpuPercent: 4.2,
+          workingSetBytes: 260_000_000,
+        },
         { pid: 1002, type: "GPU", cpuPercent: 3.1, workingSetBytes: 180_000_000 },
-        { pid: 1003, type: "Utility", name: "Network Service", cpuPercent: 0.6, workingSetBytes: 40_000_000 }
-      ]
+        {
+          pid: 1003,
+          type: "Utility",
+          name: "Network Service",
+          cpuPercent: 0.6,
+          workingSetBytes: 40_000_000,
+        },
+      ],
     });
     assert.ok(normalizedDefault !== null);
     assert.equal(normalizedDefault.cpuScale, "system-total");
@@ -51,14 +63,14 @@ test("ResourceMonitorService does not double-divide Electron system-total percen
     monitor.ingestHostMetrics(normalizedDefault);
     monitor.ingestHostMetrics({
       ...normalizedDefault,
-      collectedAt: normalizedDefault.collectedAt + 2_000
+      collectedAt: normalizedDefault.collectedAt + 2_000,
     });
 
     const snap = await monitor.getResources({ forceRefresh: true });
     assert.equal(snap.desktop?.cpuPercent, 8.7);
     assert.ok(
       snap.totalCpuPercent !== null && snap.totalCpuPercent >= 8.7,
-      `Expected totalCpuPercent >= 8.7 (not 32x-shrunk 0.1%), got ${String(snap.totalCpuPercent)}`
+      `Expected totalCpuPercent >= 8.7 (not 32x-shrunk 0.1%), got ${String(snap.totalCpuPercent)}`,
     );
   } finally {
     monitor.stop();
@@ -72,7 +84,7 @@ test("ResourceMonitorService derives exact Electron CPU% from cumulativeCpuSecon
     ptyPool: pool,
     mainPid: 2000,
     treeCacheTtlMs: 0,
-    sampleProcessTree: async () => new Map()
+    sampleProcessTree: async () => new Map(),
   });
 
   try {
@@ -84,10 +96,29 @@ test("ResourceMonitorService derives exact Electron CPU% from cumulativeCpuSecon
       cpuCores: 32,
       cpuScale: "system-total",
       electronProcesses: [
-        { pid: 2000, type: "Browser", cpuPercent: 0, cumulativeCpuSeconds: 1.0, workingSetBytes: 100_000_000 },
-        { pid: 2001, type: "Tab", name: "Main", cpuPercent: 0, cumulativeCpuSeconds: 2.0, workingSetBytes: 220_000_000 },
-        { pid: 2002, type: "GPU", cpuPercent: 0, cumulativeCpuSeconds: 1.5, workingSetBytes: 160_000_000 }
-      ]
+        {
+          pid: 2000,
+          type: "Browser",
+          cpuPercent: 0,
+          cumulativeCpuSeconds: 1.0,
+          workingSetBytes: 100_000_000,
+        },
+        {
+          pid: 2001,
+          type: "Tab",
+          name: "Main",
+          cpuPercent: 0,
+          cumulativeCpuSeconds: 2.0,
+          workingSetBytes: 220_000_000,
+        },
+        {
+          pid: 2002,
+          type: "GPU",
+          cpuPercent: 0,
+          cumulativeCpuSeconds: 1.5,
+          workingSetBytes: 160_000_000,
+        },
+      ],
     });
 
     // Push 2 (+2.0s wall clock on 32 cores):
@@ -99,10 +130,29 @@ test("ResourceMonitorService derives exact Electron CPU% from cumulativeCpuSecon
       cpuCores: 32,
       cpuScale: "system-total",
       electronProcesses: [
-        { pid: 2000, type: "Browser", cpuPercent: 0, cumulativeCpuSeconds: 1.512, workingSetBytes: 100_000_000 },
-        { pid: 2001, type: "Tab", name: "Main", cpuPercent: 0, cumulativeCpuSeconds: 4.688, workingSetBytes: 220_000_000 },
-        { pid: 2002, type: "GPU", cpuPercent: 0, cumulativeCpuSeconds: 3.484, workingSetBytes: 160_000_000 }
-      ]
+        {
+          pid: 2000,
+          type: "Browser",
+          cpuPercent: 0,
+          cumulativeCpuSeconds: 1.512,
+          workingSetBytes: 100_000_000,
+        },
+        {
+          pid: 2001,
+          type: "Tab",
+          name: "Main",
+          cpuPercent: 0,
+          cumulativeCpuSeconds: 4.688,
+          workingSetBytes: 220_000_000,
+        },
+        {
+          pid: 2002,
+          type: "GPU",
+          cpuPercent: 0,
+          cumulativeCpuSeconds: 3.484,
+          workingSetBytes: 160_000_000,
+        },
+      ],
     });
 
     const snap1 = await monitor.getResources({ forceRefresh: true });
@@ -140,8 +190,8 @@ test("ResourceMonitorService preserves non-zero OS process CPU% across cached os
             memoryBytes: 150_000_000,
             privateMemoryBytes: 100_000_000,
             cpuSeconds: sampleCall === 1 ? 5.0 : 5.5,
-            cpuPercent: null
-          }
+            cpuPercent: null,
+          },
         ],
         [
           3001,
@@ -153,12 +203,12 @@ test("ResourceMonitorService preserves non-zero OS process CPU% across cached os
             memoryBytes: 120_000_000,
             privateMemoryBytes: 90_000_000,
             cpuSeconds: cpuSec,
-            cpuPercent: null
-          }
-        ]
+            cpuPercent: null,
+          },
+        ],
       ]);
       return map;
-    }
+    },
   });
 
   try {
@@ -173,7 +223,7 @@ test("ResourceMonitorService preserves non-zero OS process CPU% across cached os
       snap2.coreServer !== null &&
         snap2.coreServer.cpuPercent !== null &&
         snap2.coreServer.cpuPercent > 0,
-      `Expected positive T3 Server CPU% on frame 2, got ${String(snap2.coreServer?.cpuPercent)}`
+      `Expected positive T3 Server CPU% on frame 2, got ${String(snap2.coreServer?.cpuPercent)}`,
     );
     const measuredT3Cpu = snap2.coreServer.cpuPercent;
 
@@ -184,7 +234,7 @@ test("ResourceMonitorService preserves non-zero OS process CPU% across cached os
     assert.equal(
       snap3.coreServer?.cpuPercent,
       measuredT3Cpu,
-      `Cached osTree hit wiped T3 Server CPU% from ${measuredT3Cpu} to ${String(snap3.coreServer?.cpuPercent)}`
+      `Cached osTree hit wiped T3 Server CPU% from ${measuredT3Cpu} to ${String(snap3.coreServer?.cpuPercent)}`,
     );
   } finally {
     monitor.stop();
@@ -198,7 +248,7 @@ test("ResourceMonitorService preserves sub-0.1% process sums without early round
     ptyPool: pool,
     mainPid: 4000,
     treeCacheTtlMs: 0,
-    sampleProcessTree: async () => new Map()
+    sampleProcessTree: async () => new Map(),
   });
 
   try {
@@ -208,7 +258,7 @@ test("ResourceMonitorService preserves sub-0.1% process sums without early round
       type: i === 0 ? "Browser" : "Utility",
       name: `Worker ${i}`,
       cpuPercent: 0.04,
-      workingSetBytes: 20_000_000
+      workingSetBytes: 20_000_000,
     }));
 
     monitor.ingestHostMetrics({
@@ -216,14 +266,14 @@ test("ResourceMonitorService preserves sub-0.1% process sums without early round
       mainPid: 4000,
       cpuCores: 32,
       cpuScale: "system-total",
-      electronProcesses
+      electronProcesses,
     });
     monitor.ingestHostMetrics({
       collectedAt: Date.now(),
       mainPid: 4000,
       cpuCores: 32,
       cpuScale: "system-total",
-      electronProcesses
+      electronProcesses,
     });
 
     const snap = await monitor.getResources({ forceRefresh: true });
@@ -246,9 +296,9 @@ test("ResourceMonitorService live calibration captures ~1-core CPU usage from a 
     process.execPath,
     [
       "-e",
-      "const end = Date.now() + 6000; let acc = 0; while (Date.now() < end) { acc += Math.sqrt(12345.6789); } console.log(acc);"
+      "const end = Date.now() + 6000; let acc = 0; while (Date.now() < end) { acc += Math.sqrt(12345.6789); } console.log(acc);",
     ],
-    { stdio: "ignore", windowsHide: true }
+    { stdio: "ignore", windowsHide: true },
   );
 
   assert.ok(typeof burner.pid === "number" && burner.pid > 0);
@@ -256,7 +306,7 @@ test("ResourceMonitorService live calibration captures ~1-core CPU usage from a 
     ptyPool: pool,
     mainPid: process.pid,
     coreServerPid: burner.pid,
-    treeCacheTtlMs: 0
+    treeCacheTtlMs: 0,
   });
 
   try {
@@ -274,21 +324,20 @@ test("ResourceMonitorService live calibration captures ~1-core CPU usage from a 
 
     assert.ok(
       typeof burnerCpu === "number" && burnerCpu > 0.5,
-      `Expected live 1-core burner CPU% > 0.5% (expected ~${expectedOneCoreTotalPct.toFixed(2)}% on ${logicalCores} cores), got ${String(burnerCpu)}`
+      `Expected live 1-core burner CPU% > 0.5% (expected ~${expectedOneCoreTotalPct.toFixed(2)}% on ${logicalCores} cores), got ${String(burnerCpu)}`,
     );
     assert.ok(
       burnerCpu >= expectedOneCoreTotalPct * 0.4 && burnerCpu <= expectedOneCoreTotalPct * 1.85,
-      `Expected live 1-core burner CPU% near ${expectedOneCoreTotalPct.toFixed(2)}% (±tolerance), got ${burnerCpu}%`
+      `Expected live 1-core burner CPU% near ${expectedOneCoreTotalPct.toFixed(2)}% (±tolerance), got ${burnerCpu}%`,
     );
     const roundedBurnerCpu = Math.round(burnerCpu * 10) / 10;
     assert.ok(
       typeof snap2.totalCpuPercent === "number" && snap2.totalCpuPercent >= roundedBurnerCpu,
-      `Expected totalCpuPercent (${String(snap2.totalCpuPercent)}) >= roundedBurnerCpu (${roundedBurnerCpu}, raw ${burnerCpu})`
+      `Expected totalCpuPercent (${String(snap2.totalCpuPercent)}) >= roundedBurnerCpu (${roundedBurnerCpu}, raw ${burnerCpu})`,
     );
     // Verify totalCpuPercent equals rounded sum of unique process entries (zero double-counting).
-    const processCpuSum = Math.round(
-      snap2.processes.reduce((acc, p) => acc + (p.cpuPercent ?? 0), 0) * 10
-    ) / 10;
+    const processCpuSum =
+      Math.round(snap2.processes.reduce((acc, p) => acc + (p.cpuPercent ?? 0), 0) * 10) / 10;
     assert.equal(snap2.totalCpuPercent, processCpuSum);
   } finally {
     monitor.stop();
@@ -320,8 +369,8 @@ test("ResourceMonitorService prefers Windows OS Private Working Set over inflate
             privateWorkingSetBytes: 60_000_000,
             privateMemoryBytes: 85_000_000,
             cpuSeconds: 2.0,
-            cpuPercent: null
-          }
+            cpuPercent: null,
+          },
         ],
         [
           5001,
@@ -334,8 +383,8 @@ test("ResourceMonitorService prefers Windows OS Private Working Set over inflate
             privateWorkingSetBytes: 140_000_000,
             privateMemoryBytes: 180_000_000,
             cpuSeconds: 4.0,
-            cpuPercent: null
-          }
+            cpuPercent: null,
+          },
         ],
         [
           5002,
@@ -348,10 +397,10 @@ test("ResourceMonitorService prefers Windows OS Private Working Set over inflate
             privateWorkingSetBytes: 45_000_000,
             privateMemoryBytes: 70_000_000,
             cpuSeconds: 1.5,
-            cpuPercent: null
-          }
-        ]
-      ])
+            cpuPercent: null,
+          },
+        ],
+      ]),
   });
 
   try {
@@ -363,9 +412,15 @@ test("ResourceMonitorService prefers Windows OS Private Working Set over inflate
       electronProcesses: [
         // Total workingSetBytes includes shared DLL/Chromium/GPU pages (4.5x inflated sum = 1.1 GB)
         { pid: 5000, type: "Browser", cpuPercent: 0.4, workingSetBytes: 250_000_000 },
-        { pid: 5001, type: "Tab", name: "Workbench", cpuPercent: 1.2, workingSetBytes: 550_000_000 },
-        { pid: 5002, type: "GPU", cpuPercent: 0.8, workingSetBytes: 300_000_000 }
-      ]
+        {
+          pid: 5001,
+          type: "Tab",
+          name: "Workbench",
+          cpuPercent: 1.2,
+          workingSetBytes: 550_000_000,
+        },
+        { pid: 5002, type: "GPU", cpuPercent: 0.8, workingSetBytes: 300_000_000 },
+      ],
     });
 
     const snap = await monitor.getResources({ forceRefresh: true });

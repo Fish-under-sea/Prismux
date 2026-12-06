@@ -6,7 +6,7 @@ import {
   rmSync,
   symlinkSync,
   utimesSync,
-  writeFileSync
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,10 +14,7 @@ import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { after, describe, test } from "node:test";
 import { SqliteMemoryStore } from "@prismux/memory-core";
-import {
-  AgentAuxService,
-  ROSTER_SCAN_TTL_MS
-} from "../agentAux/AgentAuxService.js";
+import { AgentAuxService, ROSTER_SCAN_TTL_MS } from "../agentAux/AgentAuxService.js";
 import {
   AppUpdater,
   DEFAULT_DEAD_SESSION_TTL_MS,
@@ -34,7 +31,7 @@ import {
   defaultDetectAndroidSdk,
   extractInstallerVersionFromFilename,
   type StorageCleanResponse,
-  type StorageInventoryResponse
+  type StorageInventoryResponse,
 } from "../index.js";
 
 const tempDirs: string[] = [];
@@ -68,14 +65,14 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
       PATH: binDir,
       USERPROFILE: root,
       LOCALAPPDATA: join(root, "AppData", "Local"),
-      COMSPEC: process.env["COMSPEC"]
+      COMSPEC: process.env["COMSPEC"],
     };
 
     // 1. Negative cache on defaultCliProbe
     const first = await defaultCliProbe("nonexistent-pmx-tool", ["--version"], 1000, {
       env: fakeEnv,
       platform: process.platform,
-      includeFallbackDirs: false
+      includeFallbackDirs: false,
     });
     assert.equal(first.found, false);
 
@@ -89,14 +86,14 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
       process.platform === "win32"
         ? "@echo off\r\necho tool-v1.2.3\r\n"
         : "#!/bin/sh\necho tool-v1.2.3\n",
-      { mode: 0o755 }
+      { mode: 0o755 },
     );
 
     // Within 5-min negative TTL, cached miss is returned without re-scanning
     const cachedMiss = await defaultCliProbe("nonexistent-pmx-tool", ["--version"], 1000, {
       env: fakeEnv,
       platform: process.platform,
-      includeFallbackDirs: false
+      includeFallbackDirs: false,
     });
     assert.equal(cachedMiss.found, false);
 
@@ -105,7 +102,7 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
       env: fakeEnv,
       platform: process.platform,
       includeFallbackDirs: false,
-      refresh: true
+      refresh: true,
     });
     assert.equal(refreshed.found, true);
     assert.equal(refreshed.path, binFile);
@@ -114,12 +111,12 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
     const sdkEnv = {
       PATH: "",
       USERPROFILE: root,
-      LOCALAPPDATA: join(root, "AppData", "Local")
+      LOCALAPPDATA: join(root, "AppData", "Local"),
     };
     const adbMiss1 = defaultDetectAndroidSdk({
       env: sdkEnv,
       platform: "win32",
-      homeDir: root
+      homeDir: root,
     });
     assert.equal(adbMiss1.adbPath, null);
 
@@ -131,7 +128,7 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
     const adbMissCached = defaultDetectAndroidSdk({
       env: sdkEnv,
       platform: "win32",
-      homeDir: root
+      homeDir: root,
     });
     assert.equal(adbMissCached.adbPath, null);
 
@@ -140,7 +137,7 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
     const adbHit = defaultDetectAndroidSdk({
       env: sdkEnv,
       platform: "win32",
-      homeDir: root
+      homeDir: root,
     });
     assert.equal(adbHit.adbPath, join(adbDir, "adb.exe"));
   });
@@ -163,18 +160,18 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
             found: true,
             path: "/usr/bin/codex",
             version: "codex-cli 0.200.0",
-            latencyMs: 3
+            latencyMs: 3,
           };
         }
         return { found: false, path: null, version: null, latencyMs: 1 };
-      }
+      },
     });
 
     // 1. Default scoped probeAll ONLY scans configured provider (`codex`) — NEVER `agy` or `dsh`!
     const scopedRes = await probeService.probeAll();
     assert.deepEqual(
       scopedRes.providers.map((p) => p.providerId),
-      ["codex"]
+      ["codex"],
     );
     assert.deepEqual(probedCommands, ["codex"]);
 
@@ -209,7 +206,7 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
         return cmd === "codex"
           ? { found: true, path: "/usr/bin/codex", version: "0.200.0", latencyMs: 2 }
           : { found: false, path: null, version: null, latencyMs: 1 };
-      }
+      },
     });
 
     await diag.runDiagnostics({ providers: ["codex"] });
@@ -228,7 +225,7 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
     const pool = new PersistentPtyPool();
     const monitor = new ResourceMonitorService({
       ptyPool: pool,
-      mainPid: 8000
+      mainPid: 8000,
     });
     cleanups.push(async () => {
       monitor.stop();
@@ -244,8 +241,8 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
       cpuCores: 8,
       cpuScale: "system-total",
       electronProcesses: [
-        { pid: 8000, type: "Browser", cpuPercent: 1.5, workingSetBytes: 90_000_000 }
-      ]
+        { pid: 8000, type: "Browser", cpuPercent: 1.5, workingSetBytes: 90_000_000 },
+      ],
     });
     monitor.ingestHostMetrics({
       collectedAt: ts,
@@ -253,8 +250,8 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
       cpuCores: 8,
       cpuScale: "system-total",
       electronProcesses: [
-        { pid: 8000, type: "Browser", cpuPercent: 1.5, workingSetBytes: 90_000_000 }
-      ]
+        { pid: 8000, type: "Browser", cpuPercent: 1.5, workingSetBytes: 90_000_000 },
+      ],
     });
 
     const t0 = performance.now();
@@ -267,7 +264,7 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
     // Must complete nearly instantaneously without spawning powershell.exe!
     assert.ok(
       elapsedMs < 250,
-      `Expected zero-PowerShell fast return (<250ms), took ${Math.round(elapsedMs)}ms`
+      `Expected zero-PowerShell fast return (<250ms), took ${Math.round(elapsedMs)}ms`,
     );
   });
 
@@ -312,7 +309,7 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
       openCodexDb: (dbPath) => {
         openCount += 1;
         return new DatabaseSync(dbPath, { readOnly: true });
-      }
+      },
     });
 
     const snap1 = await service.inspect({ provider: "codex", sessionId: parentThread });
@@ -326,9 +323,7 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
 
     // Modify goals_1.sqlite (bump mtime & update row) -> reopens goals_1 only!
     const goalsDb2 = new DatabaseSync(goalsDbPath);
-    goalsDb2
-      .prepare("UPDATE thread_goals SET tokens_used = 500 WHERE goal_id = 'g1'")
-      .run();
+    goalsDb2.prepare("UPDATE thread_goals SET tokens_used = 500 WHERE goal_id = 'g1'").run();
     goalsDb2.close();
     const futureDate = new Date(Date.now() + 5_000);
     utimesSync(goalsDbPath, futureDate, futureDate);
@@ -346,7 +341,7 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
       deadSessionTtlMs: 30 * 60 * 1000,
       maxRetainedDeadSessions: 2,
       sweepIntervalMs: 0,
-      now: () => nowMs
+      now: () => nowMs,
     });
     cleanups.push(() => pool.dispose());
 
@@ -377,13 +372,10 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
   });
 
   test("AppUpdater.cleanupUpdateCache deletes <= currentVersion installers, >24h stale temps, and enforces 1 newer / 512 MiB cap", async () => {
-    assert.equal(
-      extractInstallerVersionFromFilename("Prismux-Setup-0.2.2-rc.1.exe"),
-      "0.2.2-rc.1"
-    );
+    assert.equal(extractInstallerVersionFromFilename("Prismux-Setup-0.2.2-rc.1.exe"), "0.2.2-rc.1");
     assert.equal(
       extractInstallerVersionFromFilename("Prismux-Portable-0.2.2-rc.1-win-x64.zip"),
-      "0.2.2-rc.1"
+      "0.2.2-rc.1",
     );
 
     const dataDir = makeTempDir("pmx-updater-clean-");
@@ -416,7 +408,7 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
 
     const updater = new AppUpdater({
       currentVersion: "0.2.2-rc.1",
-      dataDir
+      dataDir,
     });
 
     const result = await updater.cleanupUpdateCache({ nowMs });
@@ -519,7 +511,7 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
       machineId: "storage-test",
       embeddingDimensions: 4,
       enableWal: true,
-      loadVectorExtension: false
+      loadVectorExtension: false,
     });
     await memoryStore.initialize();
     cleanups.push(() => memoryStore.close());
@@ -528,7 +520,7 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
       kind: "fact",
       title: "Protected DB Entry",
       content: "Must survive compact-db and all clean calls",
-      machineId: "storage-test"
+      machineId: "storage-test",
     });
 
     let nowMs = 1_750_000_000_000;
@@ -539,7 +531,7 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
       tempCacheDirs: [tempDirA, tempDirB],
       legacyT3Dir: legacyDir,
       memoryStore,
-      now: () => nowMs
+      now: () => nowMs,
     });
 
     // 1. Scan and validate contract
@@ -548,10 +540,8 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
     assert.equal(inv1.warningThresholdBytes, STORAGE_WARNING_THRESHOLD_BYTES);
     assert.equal(inv1.roots.length, 5);
     assert.equal(
-      inv1.reclaimableDisposableBytes +
-        inv1.reclaimableManagedBytes +
-        inv1.protectedBytes,
-      inv1.totalBytes
+      inv1.reclaimableDisposableBytes + inv1.reclaimableManagedBytes + inv1.protectedBytes,
+      inv1.totalBytes,
     );
     assert.ok(inv1.policies.length >= 4);
 
@@ -577,7 +567,7 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
 
     // 4. Clean disposable categories (`clean-cache`, `clean-logs`, `clean-updates`)
     const cleanDisposable = await svc.clean({
-      actions: ["clean-cache", "clean-logs", "clean-updates"]
+      actions: ["clean-cache", "clean-logs", "clean-updates"],
     });
     assert.equal(cleanDisposable.ok, true);
     assert.ok(cleanDisposable.freedBytes > 0);
@@ -625,15 +615,15 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
         electronUserDataDir: join(sandbox, "electron-userdata"),
         updaterLocalCacheDir: join(sandbox, "prismux-updater"),
         tempCacheDirs: [join(sandbox, "temp-prismux")],
-        legacyT3Dir: join(sandbox, "legacy-t3")
-      }
+        legacyT3Dir: join(sandbox, "legacy-t3"),
+      },
     });
     const ready = await daemon.start();
     cleanups.push(() => daemon.stop());
 
     const headers = {
       Authorization: `Bearer ${token}`,
-      "content-type": "application/json"
+      "content-type": "application/json",
     };
 
     // Unauthenticated -> 401
@@ -644,7 +634,7 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
     const groupToken = "qq-group-storage-forbidden";
     daemon.pairingManager.registerScopedToken(groupToken, "qq_group:42", "qq-42");
     const forbidden = await fetch(`${ready.httpUrl}/v1/system/storage`, {
-      headers: { Authorization: `Bearer ${groupToken}` }
+      headers: { Authorization: `Bearer ${groupToken}` },
     });
     assert.equal(forbidden.status, 403);
 
@@ -660,7 +650,7 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
     const cleanRes = await fetch(`${ready.httpUrl}/v1/system/storage/clean`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ actions: ["clean-logs"] })
+      body: JSON.stringify({ actions: ["clean-logs"] }),
     });
     assert.equal(cleanRes.status, 200);
     const cleanJson = (await cleanRes.json()) as StorageCleanResponse;
@@ -670,10 +660,9 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
     assert.equal(existsSync(join(dataDir, "credentials", "secret.enc")), true);
 
     // Owner GET /v1/providers/probe?providers=codex -> returns only codex
-    const scopedProbeRes = await fetch(
-      `${ready.httpUrl}/v1/providers/probe?providers=codex`,
-      { headers }
-    );
+    const scopedProbeRes = await fetch(`${ready.httpUrl}/v1/providers/probe?providers=codex`, {
+      headers,
+    });
     assert.equal(scopedProbeRes.status, 200);
     const scopedProbeJson = (await scopedProbeRes.json()) as {
       ok: boolean;
@@ -682,7 +671,7 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
     assert.equal(scopedProbeJson.ok, true);
     assert.deepEqual(
       scopedProbeJson.providers.map((p) => p.providerId),
-      ["codex"]
+      ["codex"],
     );
   });
 });

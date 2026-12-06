@@ -65,8 +65,7 @@ function PopoverPopup({
   // guards.
   const Viewport = keepMounted ? "div" : PopoverPrimitive.Viewport;
   const isTransparentShell =
-    variant === "panel" ||
-    (typeof className === "string" && /\bbg-transparent\b/.test(className));
+    variant === "panel" || (typeof className === "string" && /\bbg-transparent\b/.test(className));
   return (
     <PopoverPrimitive.Portal keepMounted={keepMounted}>
       {touchBackdrop ? (

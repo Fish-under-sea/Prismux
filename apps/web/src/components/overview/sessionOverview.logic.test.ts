@@ -1015,7 +1015,8 @@ describe("sessionOverview.logic", () => {
         {
           id: TurnItemId.make("cmd-skill-md"),
           type: "command_execution",
-          input: "Get-Content C:\\Users\\Fish\\.gemini\\antigravity\\builtin\\skills\\swarm_pane\\SKILL.md",
+          input:
+            "Get-Content C:\\Users\\Fish\\.gemini\\antigravity\\builtin\\skills\\swarm_pane\\SKILL.md",
           status: "completed",
         } as never,
         {

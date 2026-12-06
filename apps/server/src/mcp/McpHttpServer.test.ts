@@ -762,7 +762,12 @@ it.effect(
         runLimit: 50,
         maxCharsPerItem: 20_000,
       });
-      yield* callTool("prismux_thread_read", { ...thread, limit: 7, runLimit: 1, maxCharsPerItem: 1 });
+      yield* callTool("prismux_thread_read", {
+        ...thread,
+        limit: 7,
+        runLimit: 1,
+        maxCharsPerItem: 1,
+      });
 
       expect(calls).toEqual([
         { ...thread, limit: 100, runLimit: 50, maxCharsPerItem: 20_000 },
@@ -2123,26 +2128,31 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("registers EmailToolkit and ChiefChannelToolkit through McpToolAccess.routed without dying", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const server = yield* McpServer.McpServer;
-      expect(server).toBeDefined();
-    }),
-  ).pipe(
-    Effect.provide(
-      Layer.mergeAll(McpHttpServer.layerEmailToolkit, McpHttpServer.layerChiefChannelToolkit).pipe(
-        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provide(
-          Layer.mergeAll(
-            McpToolAccessTestkit.liveThreadsLayer,
-            Layer.mock(MemoryDaemonClient.MemoryDaemonClient)({ isConfigured: () => false }),
-            Layer.mock(ChiefCompletionBridge.ChiefCompletionBridge)({}),
-            Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+it.effect(
+  "registers EmailToolkit and ChiefChannelToolkit through McpToolAccess.routed without dying",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const server = yield* McpServer.McpServer;
+        expect(server).toBeDefined();
+      }),
+    ).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          McpHttpServer.layerEmailToolkit,
+          McpHttpServer.layerChiefChannelToolkit,
+        ).pipe(
+          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+          Layer.provide(
+            Layer.mergeAll(
+              McpToolAccessTestkit.liveThreadsLayer,
+              Layer.mock(MemoryDaemonClient.MemoryDaemonClient)({ isConfigured: () => false }),
+              Layer.mock(ChiefCompletionBridge.ChiefCompletionBridge)({}),
+              Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+            ),
           ),
+          Layer.provideMerge(NodeServices.layer),
         ),
-        Layer.provideMerge(NodeServices.layer),
       ),
     ),
-  ),
 );

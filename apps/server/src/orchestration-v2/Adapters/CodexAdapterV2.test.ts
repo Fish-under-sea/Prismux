@@ -192,66 +192,68 @@ describe("CodexAdapterV2 runtime policy", () => {
       }),
   );
 
-  it.effect("resolves Codex reasoning summary: detailed by default, auto on Bedrock, explicit user config respected", () =>
-    Effect.gen(function* () {
-      assert.equal(CodexAdapterV2.resolveCodexReasoningSummary({}), "detailed");
-      assert.equal(
-        CodexAdapterV2.resolveCodexReasoningSummary({
-          configuredReasoningSummary: "auto",
-          modelProvider: "magpie",
-        }),
-        "detailed",
-      );
-      assert.equal(
-        CodexAdapterV2.resolveCodexReasoningSummary({
-          configuredReasoningSummary: undefined,
+  it.effect(
+    "resolves Codex reasoning summary: detailed by default, auto on Bedrock, explicit user config respected",
+    () =>
+      Effect.gen(function* () {
+        assert.equal(CodexAdapterV2.resolveCodexReasoningSummary({}), "detailed");
+        assert.equal(
+          CodexAdapterV2.resolveCodexReasoningSummary({
+            configuredReasoningSummary: "auto",
+            modelProvider: "magpie",
+          }),
+          "detailed",
+        );
+        assert.equal(
+          CodexAdapterV2.resolveCodexReasoningSummary({
+            configuredReasoningSummary: undefined,
+            modelProvider: "amazon-bedrock",
+          }),
+          "auto",
+        );
+        assert.equal(
+          CodexAdapterV2.resolveCodexReasoningSummary({
+            configuredReasoningSummary: "auto",
+            modelProvider: "bedrock",
+          }),
+          "auto",
+        );
+        assert.equal(
+          CodexAdapterV2.resolveCodexReasoningSummary({
+            configuredReasoningSummary: "concise",
+            modelProvider: "openai",
+          }),
+          "concise",
+        );
+        assert.equal(
+          CodexAdapterV2.resolveCodexReasoningSummary({
+            configuredReasoningSummary: "none",
+            modelProvider: "openai",
+          }),
+          "none",
+        );
+
+        const bedrockParams = yield* CodexAdapterV2.buildCodexTurnStartParams({
+          nativeThreadId: "native-bedrock",
+          codexInput: [{ type: "text", text: "test" }],
+          runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.2-astra" },
           modelProvider: "amazon-bedrock",
-        }),
-        "auto",
-      );
-      assert.equal(
-        CodexAdapterV2.resolveCodexReasoningSummary({
-          configuredReasoningSummary: "auto",
-          modelProvider: "bedrock",
-        }),
-        "auto",
-      );
-      assert.equal(
-        CodexAdapterV2.resolveCodexReasoningSummary({
-          configuredReasoningSummary: "concise",
-          modelProvider: "openai",
-        }),
-        "concise",
-      );
-      assert.equal(
-        CodexAdapterV2.resolveCodexReasoningSummary({
-          configuredReasoningSummary: "none",
-          modelProvider: "openai",
-        }),
-        "none",
-      );
+        });
+        assert.equal(bedrockParams.summary, "auto");
 
-      const bedrockParams = yield* CodexAdapterV2.buildCodexTurnStartParams({
-        nativeThreadId: "native-bedrock",
-        codexInput: [{ type: "text", text: "test" }],
-        runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
-        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.2-astra" },
-        modelProvider: "amazon-bedrock",
-      });
-      assert.equal(bedrockParams.summary, "auto");
-
-      const defaultParams = yield* CodexAdapterV2.buildCodexTurnStartParams({
-        nativeThreadId: "native-magpie",
-        codexInput: [{ type: "text", text: "test" }],
-        runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
-        modelSelection: {
-          instanceId: ProviderInstanceId.make("codex"),
-          model: "dragonapi/gpt-promax/gpt-6.2-astra",
-        },
-        modelProvider: "magpie",
-      });
-      assert.equal(defaultParams.summary, "detailed");
-    }),
+        const defaultParams = yield* CodexAdapterV2.buildCodexTurnStartParams({
+          nativeThreadId: "native-magpie",
+          codexInput: [{ type: "text", text: "test" }],
+          runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("codex"),
+            model: "dragonapi/gpt-promax/gpt-6.2-astra",
+          },
+          modelProvider: "magpie",
+        });
+        assert.equal(defaultParams.summary, "detailed");
+      }),
   );
 
   it.effect("derives concrete Codex turn policies from every T3 runtime mode", () =>
@@ -2870,7 +2872,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         "mcp_servers.extra.command": "cat",
       };
       for (const recordedMcp of [
-        { mcp_servers: { "prismux": recordedServer } },
+        { mcp_servers: { prismux: recordedServer } },
         { "mcp_servers.prismux": recordedServer, "mcp_servers.extra.command": "echo" },
       ]) {
         const entries = codexReplayPreamble({
@@ -12984,56 +12986,58 @@ describe("codexDynamicToolOutput", () => {
     ]);
   });
 
-  it.effect("normalizes historical t3-code MCP server keys to prismux during replay projection", () =>
-    Effect.gen(function* () {
-      assert.strictEqual(CodexAdapterV2.normalizeCodexMcpServerName("t3-code"), "prismux");
-      assert.strictEqual(CodexAdapterV2.normalizeCodexMcpServerName("t3_code"), "prismux");
-      assert.strictEqual(
-        CodexAdapterV2.normalizeCodexMcpServerName("t3-code-direct"),
-        "prismux-direct",
-      );
-      assert.strictEqual(CodexAdapterV2.normalizeCodexMcpServerName("github"), "github");
+  it.effect(
+    "normalizes historical t3-code MCP server keys to prismux during replay projection",
+    () =>
+      Effect.gen(function* () {
+        assert.strictEqual(CodexAdapterV2.normalizeCodexMcpServerName("t3-code"), "prismux");
+        assert.strictEqual(CodexAdapterV2.normalizeCodexMcpServerName("t3_code"), "prismux");
+        assert.strictEqual(
+          CodexAdapterV2.normalizeCodexMcpServerName("t3-code-direct"),
+          "prismux-direct",
+        );
+        assert.strictEqual(CodexAdapterV2.normalizeCodexMcpServerName("github"), "github");
 
-      const legacyCapabilities = yield* CodexAdapterV2.projectCodexDynamicToolItem({
-        type: "mcpToolCall",
-        id: "legacy-mcp-1",
-        server: "t3-code",
-        tool: "orchestrator_capabilities",
-        status: "completed",
-        arguments: {},
-      });
-      assert.strictEqual(legacyCapabilities.toolName, "prismux.orchestrator_capabilities");
+        const legacyCapabilities = yield* CodexAdapterV2.projectCodexDynamicToolItem({
+          type: "mcpToolCall",
+          id: "legacy-mcp-1",
+          server: "t3-code",
+          tool: "orchestrator_capabilities",
+          status: "completed",
+          arguments: {},
+        });
+        assert.strictEqual(legacyCapabilities.toolName, "prismux.orchestrator_capabilities");
 
-      const legacyDirect = yield* CodexAdapterV2.projectCodexDynamicToolItem({
-        type: "mcpToolCall",
-        id: "legacy-mcp-2",
-        server: "t3-code-direct",
-        tool: "delegate_task",
-        status: "completed",
-        arguments: { task: "audit" },
-      });
-      assert.strictEqual(legacyDirect.toolName, "prismux-direct.delegate_task");
+        const legacyDirect = yield* CodexAdapterV2.projectCodexDynamicToolItem({
+          type: "mcpToolCall",
+          id: "legacy-mcp-2",
+          server: "t3-code-direct",
+          tool: "delegate_task",
+          status: "completed",
+          arguments: { task: "audit" },
+        });
+        assert.strictEqual(legacyDirect.toolName, "prismux-direct.delegate_task");
 
-      const legacyToolPrefix = yield* CodexAdapterV2.projectCodexDynamicToolItem({
-        type: "mcpToolCall",
-        id: "legacy-mcp-3",
-        server: "t3-code",
-        tool: "t3_thread_wait",
-        status: "completed",
-        arguments: {},
-      });
-      assert.strictEqual(legacyToolPrefix.toolName, "prismux.prismux_thread_wait");
+        const legacyToolPrefix = yield* CodexAdapterV2.projectCodexDynamicToolItem({
+          type: "mcpToolCall",
+          id: "legacy-mcp-3",
+          server: "t3-code",
+          tool: "t3_thread_wait",
+          status: "completed",
+          arguments: {},
+        });
+        assert.strictEqual(legacyToolPrefix.toolName, "prismux.prismux_thread_wait");
 
-      const thirdParty = yield* CodexAdapterV2.projectCodexDynamicToolItem({
-        type: "mcpToolCall",
-        id: "external-mcp-1",
-        server: "chrome-devtools",
-        tool: "navigate_page",
-        status: "completed",
-        arguments: { url: "https://example.com" },
-      });
-      assert.strictEqual(thirdParty.toolName, "chrome-devtools.navigate_page");
-    }).pipe(Effect.provide(NodeCrypto.layer)),
+        const thirdParty = yield* CodexAdapterV2.projectCodexDynamicToolItem({
+          type: "mcpToolCall",
+          id: "external-mcp-1",
+          server: "chrome-devtools",
+          tool: "navigate_page",
+          status: "completed",
+          arguments: { url: "https://example.com" },
+        });
+        assert.strictEqual(thirdParty.toolName, "chrome-devtools.navigate_page");
+      }).pipe(Effect.provide(NodeCrypto.layer)),
   );
 });
 

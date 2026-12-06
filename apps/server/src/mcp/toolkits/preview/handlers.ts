@@ -385,7 +385,9 @@ const handlers = {
         ...(input.tabId === undefined ? {} : { tabId: input.tabId }),
         accept,
         ...(promptText === undefined ? {} : { promptText }),
-      }).pipe(Effect.flatMap((decoded) => invokeTargeted<PreviewAutomationStatus>("dialog", decoded)));
+      }).pipe(
+        Effect.flatMap((decoded) => invokeTargeted<PreviewAutomationStatus>("dialog", decoded)),
+      );
     }
     return decodeActInput[action](input).pipe(
       Effect.mapError(

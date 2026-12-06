@@ -52,7 +52,10 @@ export class GuestShareService extends Context.Service<
     ) => Effect.Effect<{ readonly sessionToken: string }, GuestShareAccessError>;
     readonly stream: (
       sessionToken: string,
-    ) => Effect.Effect<Stream.Stream<GuestStreamEvent, GuestShareAccessError>, GuestShareAccessError>;
+    ) => Effect.Effect<
+      Stream.Stream<GuestStreamEvent, GuestShareAccessError>,
+      GuestShareAccessError
+    >;
     readonly submit: (
       sessionToken: string,
       request: GuestSubmitRequest,
@@ -65,10 +68,7 @@ export class GuestShareService extends Context.Service<
       sessionToken: string,
       attachmentId: string,
     ) => Effect.Effect<{ readonly path: string; readonly mimeType: string }, GuestShareAccessError>;
-    readonly deleteAttachment: (
-      threadId: ThreadId,
-      attachmentId: string,
-    ) => Effect.Effect<void>;
+    readonly deleteAttachment: (threadId: ThreadId, attachmentId: string) => Effect.Effect<void>;
   }
 >()("@prismux/server/guest/GuestShareService") {}
 

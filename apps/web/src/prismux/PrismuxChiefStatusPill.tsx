@@ -196,9 +196,7 @@ export const PrismuxChiefStatusPill = memo(function PrismuxChiefStatusPill({
               ? res.slot.agentsMdPath
               : null;
         const snapshot: ChiefSlotBroadcastDetail = {
-          enabled:
-            (res as { enabled?: unknown }).enabled !== false &&
-            (slotRec.enabled !== false),
+          enabled: (res as { enabled?: unknown }).enabled !== false && slotRec.enabled !== false,
           provider: nextProvider,
           model: nextModel,
           reasoningEffort: nextEffort,
@@ -285,11 +283,7 @@ export const PrismuxChiefStatusPill = memo(function PrismuxChiefStatusPill({
   const modelLabel = formattedModel.length > 0 ? formattedModel : "跟随提供方默认";
   const effortLabel = formatEffortForTooltip(effectiveEffort);
   const dialLabel = DIAL_MODE_TOOLTIP_LABELS[effectiveDialMode];
-  const onlineLabel = !effectiveEnabled
-    ? "已关闭"
-    : effectiveOnline
-      ? "在线"
-      : "离线 / 本地预览";
+  const onlineLabel = !effectiveEnabled ? "已关闭" : effectiveOnline ? "在线" : "离线 / 本地预览";
 
   const ariaLabel = hasCustomName
     ? `${effectiveSecretaryName}（主秘书槽位）· 引擎：${brandName}，模型：${modelLabel}，默认思考强度：${effortLabel}，独立 AGENTS.md 已加载，喊「${effectiveSecretaryName}」即可唤起，档位：${dialLabel}，状态：${onlineLabel}，点击管理秘书与记忆设置`
@@ -325,7 +319,12 @@ export const PrismuxChiefStatusPill = memo(function PrismuxChiefStatusPill({
             ) : (
               <BanIcon className="size-3.5 shrink-0 text-destructive" aria-hidden />
             )}
-            <span className={cn("truncate tracking-tight", !effectiveEnabled && "line-through opacity-75")}>
+            <span
+              className={cn(
+                "truncate tracking-tight",
+                !effectiveEnabled && "line-through opacity-75",
+              )}
+            >
               {pillLabel}
             </span>
           </button>

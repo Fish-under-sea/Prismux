@@ -971,11 +971,11 @@ export function ProviderInstanceCard({
   });
   const isMissingCli = isProviderConfirmedNotInstalled(effectiveProvider);
   const effectiveUpdateCommand =
-    updateCommand ?? (versionAdvisory && cliMeta?.updateCommandHint ? cliMeta.updateCommandHint : null);
-  const latestVersionBadge =
-    liveProvider?.versionAdvisory?.latestVersion
-      ? getProviderVersionLabel(liveProvider.versionAdvisory.latestVersion)
-      : null;
+    updateCommand ??
+    (versionAdvisory && cliMeta?.updateCommandHint ? cliMeta.updateCommandHint : null);
+  const latestVersionBadge = liveProvider?.versionAdvisory?.latestVersion
+    ? getProviderVersionLabel(liveProvider.versionAdvisory.latestVersion)
+    : null;
   const accentColor = normalizeProviderAccentColor(instance.accentColor);
   const managedPolicy = useManagedPolicy(environmentId);
   const instanceLocks = managedInstanceLocks(managedPolicy, instance.driver, m);
@@ -1254,10 +1254,7 @@ export function ProviderInstanceCard({
                     <Spinner tone="muted" size="sm" />
                   ) : (
                     <VersionAdvisoryIcon
-                      className={cn(
-                        "size-3 shrink-0",
-                        hasCompatibilityWarning && "text-warning",
-                      )}
+                      className={cn("size-3 shrink-0", hasCompatibilityWarning && "text-warning")}
                     />
                   )}
                   <span className="max-w-20 truncate tabular-nums">
@@ -1910,10 +1907,7 @@ export function ProviderInstanceCard({
             <div
               inert={readOnly}
               aria-disabled={readOnly || undefined}
-              className={cn(
-                "divide-y divide-border/45",
-                readOnly && "opacity-50 select-none",
-              )}
+              className={cn("divide-y divide-border/45", readOnly && "opacity-50 select-none")}
             >
               {environmentFields.map((field) => (
                 <ProviderEnvironmentFieldRow

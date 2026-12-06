@@ -1084,8 +1084,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                     ...latest,
                     active: Option.none<ActiveBackendRun>(),
                     ready: false,
-                    compileCacheDisabled:
-                      latest.compileCacheDisabled || shouldDisableCompileCache,
+                    compileCacheDisabled: latest.compileCacheDisabled || shouldDisableCompileCache,
                   };
                   return [
                     {

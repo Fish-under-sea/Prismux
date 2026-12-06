@@ -388,19 +388,23 @@ export function filterQuickLaunchResults(
 
   const openTabs = input.openTabs.filter(({ tab }) => {
     const brand = tab.providerId ? formatAgentBrandName(tab.providerId) : "";
-    const text = [tab.title, tab.kind, tab.providerId ?? "", brand, tab.url ?? "", tab.shell ?? ""].join(" ");
+    const text = [
+      tab.title,
+      tab.kind,
+      tab.providerId ?? "",
+      brand,
+      tab.url ?? "",
+      tab.shell ?? "",
+    ].join(" ");
     return matchesAllTokens(text, tokens);
   });
 
   const historyThreads = input.historyThreads
     .filter((thread) => {
       const brand = thread.providerId ? formatAgentBrandName(thread.providerId) : "";
-      const text = [
-        thread.title,
-        thread.projectName ?? "",
-        thread.providerId ?? "",
-        brand,
-      ].join(" ");
+      const text = [thread.title, thread.projectName ?? "", thread.providerId ?? "", brand].join(
+        " ",
+      );
       return matchesAllTokens(text, tokens);
     })
     .slice(0, 8);
