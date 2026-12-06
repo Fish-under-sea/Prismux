@@ -1965,5 +1965,35 @@ describe("extractAcpTodoToolPlanUpdate", () => {
       },
     };
     expect(extractAcpTodoToolPlanUpdate(unrelatedTool)).toBeUndefined();
+
+    const clearStepsTool: AcpToolCallState = {
+      toolCallId: "clear-1",
+      kind: "other",
+      title: "update_steps",
+      status: "completed",
+      data: {
+        title: "update_steps",
+        rawInput: { steps: [] },
+      },
+    };
+    expect(extractAcpTodoToolPlanUpdate(clearStepsTool)).toEqual({
+      nativePlanId: "legacy",
+      kind: "removed",
+    });
+
+    const clearTodosTool: AcpToolCallState = {
+      toolCallId: "clear-2",
+      kind: "other",
+      title: "todo_write",
+      status: "completed",
+      data: {
+        meta: { dshToolName: "todo_write" },
+        rawInput: { todos: [] },
+      },
+    };
+    expect(extractAcpTodoToolPlanUpdate(clearTodosTool)).toEqual({
+      nativePlanId: "legacy",
+      kind: "removed",
+    });
   });
 });

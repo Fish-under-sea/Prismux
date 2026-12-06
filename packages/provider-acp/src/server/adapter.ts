@@ -5181,10 +5181,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             flavor.extractTodoPlanUpdate?.(toolCall) ?? extractAcpTodoToolPlanUpdate(toolCall);
           if (
             todoPlanUpdate !== undefined &&
-            todoPlanUpdate.kind === "items" &&
-            todoPlanUpdate.plan.length > 0
+            (todoPlanUpdate.kind === "removed" ||
+              (todoPlanUpdate.kind === "items" && todoPlanUpdate.plan.length > 0))
           ) {
             yield* emitPlan(context, todoPlanUpdate, false).pipe(Effect.orDie);
+            if (todoPlanUpdate.kind === "removed") {
+              yield* emitPlan(context, todoPlanUpdate, true).pipe(Effect.orDie);
+            }
             if (previous === undefined || context.todoPlanToolCallIds.has(toolCall.toolCallId)) {
               context.todoPlanToolCallIds.add(toolCall.toolCallId);
               yield* rearmDeferredFinalize(context);
@@ -5783,6 +5786,23 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (update.kind === "removed" && existing === undefined) return;
           const now = yield* DateTime.now;
           let planState = existing;
+          // When a new run in the same session reuses a nativePlanId whose previous run's plan was
+          // already completed, supersede the completed plan and allocate a fresh plan bound to the
+          // new run. Active/in-progress named session plans retain ACP v2 in-place replacement semantics.
+          if (
+            planState !== undefined &&
+            update.kind === "items" &&
+            planState.origin.runId !== context.input.runId &&
+            planState.latest?.status === "completed"
+          ) {
+            yield* emitProviderEvent({
+              type: "plan.updated",
+              driver,
+              plan: { ...planState.latest, status: "superseded" },
+            });
+            plans.delete(update.nativePlanId);
+            planState = undefined;
+          }
           if (planState === undefined) {
             const nativeItemId = `${context.nativeTurnId}:plan:${encodeURIComponent(update.nativePlanId)}`;
             planState = {
@@ -5866,11 +5886,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               markdown,
             };
           }
-          planState.latest = plan;
-          if (update.kind !== "removed") {
+          if (update.kind === "removed") {
+            plans.delete(update.nativePlanId);
+          } else {
+            planState.latest = plan;
             planState.lastUpdatedRunId = context.input.runId;
+            plans.set(update.nativePlanId, planState);
           }
-          plans.set(update.nativePlanId, planState);
           const completed =
             plan.status === "completed" || plan.status === "superseded" || plan.status === "stale";
           const nodeKind = plan.kind === "todo_list" ? "todo_list" : "plan";

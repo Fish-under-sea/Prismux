@@ -4450,6 +4450,7 @@ export default function ChatView(props: ChatViewProps) {
                     plans={serverProjection?.plans}
                     turnItems={serverProjection?.turnItems}
                     runs={serverProjection?.runs}
+                    latestRunId={activeLatestRun?.runId ?? activeRuntime?.activeRunId ?? null}
                     turnStartedAtMs={
                       activeWorkStartedAt && Number.isFinite(Date.parse(activeWorkStartedAt))
                         ? Date.parse(activeWorkStartedAt)

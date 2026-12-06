@@ -1,17 +1,25 @@
-import { ChevronRightIcon, MinusCircleIcon, PauseCircleIcon, XCircleIcon } from "lucide-react";
+import {
+  ChevronRightIcon,
+  MinusCircleIcon,
+  PauseCircleIcon,
+  XCircleIcon,
+  XIcon,
+} from "lucide-react";
 import { memo, useEffect, useId, useRef, useState } from "react";
 import type { OrchestrationV2PlanArtifact } from "@prismux/core-contracts";
 import { cn } from "~/lib/utils";
 import type { WorkLogEntry } from "../../session-logic";
 import {
-  AGY_TODO_AUTO_COLLAPSE_COMPLETED_MS,
   AGY_TODO_AUTO_COLLAPSE_IDLE_MS,
+  AGY_TODO_AUTO_DISMISS_COMPLETED_MS,
   AGY_TODO_COPY_ZH,
+  AGY_TODO_DISMISS_ANIMATION_MS,
   buildTodoDisclosureScopeKey,
   computeTodoStatusSignature,
   extractActiveTodoChecklist,
   extractTodoChecklistFromTurnItem,
   extractTodoChecklistFromWorkEntry,
+  isTodoChecklistDismissed,
   readTodoDisclosureRecord,
   resolveTodoExpandedState,
   writeTodoDisclosureRecord,
@@ -283,6 +291,12 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
     readonly scopeKey: string;
     readonly signature: string;
     readonly durationMs: number;
+    readonly mode: "collapse" | "dismiss";
+    readonly holdExpanded: boolean;
+  } | null>(null);
+  const [exitingScope, setExitingScope] = useState<{
+    readonly scopeKey: string;
+    readonly signature: string;
   } | null>(null);
 
   const timing = {
@@ -346,6 +360,14 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
     readonly wasExpanded: boolean;
   } | null>(null);
 
+  const isDismissed = snapshot
+    ? isTodoChecklistDismissed({
+        variant,
+        snapshot,
+        persisted: persistedRecord,
+      })
+    : false;
+
   const baseExpanded = snapshot
     ? resolveTodoExpandedState({
         variant,
@@ -360,12 +382,25 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
     autoCollapseState.scopeKey === scopeKey &&
     autoCollapseState.signature === statusSignature;
 
-  // While auto-collapse countdown is active, hold the panel open smoothly until the timer fires.
-  const expanded = autoCollapseActive ? true : baseExpanded;
+  const isExiting =
+    exitingScope !== null &&
+    exitingScope.scopeKey === scopeKey &&
+    exitingScope.signature === statusSignature;
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- tracks live status transitions to schedule graceful auto-collapse without abrupt snapping
+  const userPinnedCurrentOpen =
+    persistedRecord !== null &&
+    persistedRecord.reason === "user" &&
+    persistedRecord.open === true &&
+    persistedRecord.statusSignature === statusSignature;
+
+  // Hold the panel open during collapse countdown, or keep its natural state during dismiss countdown.
+  const expanded = autoCollapseActive && autoCollapseState.holdExpanded ? true : baseExpanded;
+
+  // Track live transitions AND catch completed/stale dock panels reliably (even across planId changes,
+  // intermediate non-working frames, or tab switches) so completed checklists always auto-close cleanly.
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- schedules graceful auto-dismiss/auto-collapse without abrupt snapping
   useEffect(() => {
-    if (!snapshot || variant !== "dock") {
+    if (!snapshot || variant !== "dock" || isDismissed) {
       prevSnapshotRef.current = null;
       return;
     }
@@ -379,37 +414,81 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
       wasExpanded: expanded,
     };
 
-    if (!prev || prev.scopeKey !== scopeKey || prev.statusSignature === statusSignature) {
-      return;
-    }
-
-    // Status genuinely refreshed: if active work resumed, cancel any pending auto-collapse.
+    // Active work resumed -> cancel any pending auto-collapse / auto-dismiss / exit animation.
     if (snapshot.hasActiveWork && !snapshot.allCompleted && !snapshot.isStale) {
       setAutoCollapseState(null);
+      setExitingScope(null);
       return;
     }
 
-    // Live transition from active work into completed or ended/stale while open -> graceful auto-collapse!
-    const transitionedToCompleted = prev.hasActiveWork && snapshot.allCompleted && prev.wasExpanded;
-    const transitionedToInactive =
-      prev.hasActiveWork && !snapshot.hasActiveWork && !snapshot.allCompleted && prev.wasExpanded;
+    // Completed & settled dock checklist -> always schedule automatic dismissal unless user explicitly pinned it open.
+    if (snapshot.allCompleted && !snapshot.hasActiveWork && isTurnWorking !== true) {
+      if (userPinnedCurrentOpen) {
+        return;
+      }
+      setAutoCollapseState((current) => {
+        if (
+          current !== null &&
+          current.scopeKey === scopeKey &&
+          current.signature === statusSignature &&
+          current.mode === "dismiss"
+        ) {
+          return current;
+        }
+        return {
+          scopeKey,
+          signature: statusSignature,
+          durationMs: AGY_TODO_AUTO_DISMISS_COMPLETED_MS,
+          mode: "dismiss",
+          holdExpanded: prev?.wasExpanded === true,
+        };
+      });
+      return;
+    }
 
-    if (transitionedToCompleted || transitionedToInactive) {
+    // Ended/stale checklist that was open -> gracefully auto-collapse so it stops blocking the composer.
+    const transitionedToInactive =
+      prev !== null &&
+      prev.scopeKey === scopeKey &&
+      prev.statusSignature !== statusSignature &&
+      prev.hasActiveWork &&
+      !snapshot.hasActiveWork &&
+      !snapshot.allCompleted &&
+      prev.wasExpanded;
+
+    if (transitionedToInactive && !userPinnedCurrentOpen) {
       setAutoCollapseState({
         scopeKey,
         signature: statusSignature,
-        durationMs: transitionedToCompleted
-          ? AGY_TODO_AUTO_COLLAPSE_COMPLETED_MS
-          : AGY_TODO_AUTO_COLLAPSE_IDLE_MS,
+        durationMs: AGY_TODO_AUTO_COLLAPSE_IDLE_MS,
+        mode: "collapse",
+        holdExpanded: true,
       });
     }
-  }, [expanded, scopeKey, snapshot, statusSignature, variant]);
+  }, [
+    expanded,
+    isDismissed,
+    isTurnWorking,
+    scopeKey,
+    snapshot,
+    statusSignature,
+    userPinnedCurrentOpen,
+    variant,
+  ]);
 
-  // Execute auto-collapse timer (paused cleanly whenever pointer hovers over the card).
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- schedules auto-collapse timer with hover pause
+  // Execute auto-collapse or auto-dismiss timer (paused cleanly whenever pointer hovers over the card).
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- schedules auto-collapse/auto-dismiss timer with hover pause
   useEffect(() => {
-    if (!autoCollapseActive || !autoCollapseState || isPointerHovering) return;
+    if (!autoCollapseActive || !autoCollapseState || isPointerHovering || isExiting) return;
     const timer = window.setTimeout(() => {
+      if (autoCollapseState.mode === "dismiss") {
+        setExitingScope({
+          scopeKey: autoCollapseState.scopeKey,
+          signature: autoCollapseState.signature,
+        });
+        setAutoCollapseState(null);
+        return;
+      }
       writeTodoDisclosureRecord(autoCollapseState.scopeKey, {
         open: false,
         reason: "auto-collapse",
@@ -421,9 +500,28 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
     return () => {
       window.clearTimeout(timer);
     };
-  }, [autoCollapseActive, autoCollapseState, isPointerHovering]);
+  }, [autoCollapseActive, autoCollapseState, isExiting, isPointerHovering]);
 
-  if (!snapshot || snapshot.steps.length === 0) {
+  // Commit dismissal after the smooth fade/collapse exit animation completes.
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- finalizes dismissal after continuous exit transition
+  useEffect(() => {
+    if (!isExiting || !exitingScope) return;
+    const timer = window.setTimeout(() => {
+      writeTodoDisclosureRecord(exitingScope.scopeKey, {
+        open: false,
+        dismissed: true,
+        reason: "auto-dismiss",
+        statusSignature: exitingScope.signature,
+      });
+      setExitingScope(null);
+      setDisclosureRev((n) => n + 1);
+    }, AGY_TODO_DISMISS_ANIMATION_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [exitingScope, isExiting]);
+
+  if (!snapshot || snapshot.steps.length === 0 || isDismissed) {
     return null;
   }
 
@@ -435,6 +533,7 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
     event.stopPropagation();
     const nextOpen = !expanded;
     setAutoCollapseState(null);
+    setExitingScope(null);
     writeTodoDisclosureRecord(scopeKey, {
       open: nextOpen,
       reason: "user",
@@ -442,6 +541,21 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
     });
     setDisclosureRev((n) => n + 1);
   };
+
+  const handleDismiss = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    setAutoCollapseState(null);
+    setExitingScope(null);
+    writeTodoDisclosureRecord(scopeKey, {
+      open: false,
+      dismissed: true,
+      reason: "user",
+      statusSignature,
+    });
+    setDisclosureRev((n) => n + 1);
+  };
+
+  const autoDismissActive = autoCollapseActive && autoCollapseState?.mode === "dismiss";
 
   return (
     <section
@@ -457,12 +571,18 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
               : "idle"
       }
       data-agy-todo-autocollapsing={autoCollapseActive ? "true" : "false"}
+      data-agy-todo-autodismissing={autoDismissActive ? "true" : "false"}
+      data-dock-exiting={isExiting ? "true" : "false"}
       onMouseEnter={() => setIsPointerHovering(true)}
       onMouseLeave={() => setIsPointerHovering(false)}
-      className={cn(variant === "dock" ? "space-y-1.5" : "mt-1 mb-1 ml-1 space-y-1.5", className)}
+      className={cn(
+        "pmx-todo-dock-shell",
+        variant === "dock" ? "space-y-1.5" : "mt-1 mb-1 ml-1 space-y-1.5",
+        className,
+      )}
     >
       {/* AGY Header Toggle Pill: 已进行 2m > ◔ 4/7 步 */}
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 items-center justify-between gap-2">
         <button
           type="button"
           aria-expanded={expanded}
@@ -470,7 +590,7 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
           data-agy-todo-toggle="true"
           onClick={handleToggle}
           className={cn(
-            "group/agy-pill inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-left transition-colors duration-150 motion-reduce:transition-none",
+            "group/agy-pill inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-left transition-colors duration-150 motion-reduce:transition-none",
             "hover:bg-muted/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60",
             "[[data-pmx-glass='1']_&]:hover:bg-card/55",
           )}
@@ -481,9 +601,11 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
               "shrink-0 text-xs font-medium",
               snapshot.hasActiveWork
                 ? "text-primary"
-                : snapshot.isStale
-                  ? "text-warning-foreground/85"
-                  : "text-muted-foreground",
+                : snapshot.allCompleted
+                  ? "text-success-foreground"
+                  : snapshot.isStale
+                    ? "text-warning-foreground/85"
+                    : "text-muted-foreground",
             )}
           >
             {snapshot.elapsedLabelZh}
@@ -517,7 +639,33 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
             </span>
           ) : null}
         </button>
+        {variant === "dock" && !snapshot.hasActiveWork ? (
+          <button
+            type="button"
+            aria-label={AGY_TODO_COPY_ZH.dismissLabel}
+            data-agy-todo-dismiss="true"
+            onClick={handleDismiss}
+            className={cn(
+              "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground/75 transition-colors duration-150 motion-reduce:transition-none",
+              "hover:bg-muted/55 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60",
+              "[[data-pmx-glass='1']_&]:hover:bg-card/60",
+            )}
+          >
+            <XIcon aria-hidden="true" className="size-3.5" />
+          </button>
+        ) : null}
       </div>
+
+      {autoDismissActive && !expanded && autoCollapseState ? (
+        <div aria-hidden="true" className="pmx-todo-autocollapse-track rounded-full">
+          <div
+            key={`pill-${autoCollapseState.signature}`}
+            data-paused={isPointerHovering ? "true" : "false"}
+            className="pmx-todo-autocollapse-fill"
+            style={{ animationDuration: `${autoCollapseState.durationMs}ms` }}
+          />
+        </div>
+      ) : null}
 
       {/* Collapsible Frosted Glass Checklist Card with continuous cubic-bezier motion */}
       <div
@@ -551,11 +699,7 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
               ))}
             </ul>
             {autoCollapseActive && autoCollapseState ? (
-              <div
-                aria-hidden="true"
-                className="pmx-todo-autocollapse-track"
-                title={AGY_TODO_COPY_ZH.autoCollapseHint}
-              >
+              <div aria-hidden="true" className="pmx-todo-autocollapse-track">
                 <div
                   key={autoCollapseState.signature}
                   data-paused={isPointerHovering ? "true" : "false"}

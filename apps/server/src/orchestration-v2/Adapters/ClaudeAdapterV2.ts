@@ -8690,6 +8690,25 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           };
           const ordinal = yield* resolveItemOrdinal(input.context, projectionNativeItemId);
           const steps = [...(input.steps ?? [])];
+          const latestPlanKey = `${input.context.input.threadId}:${input.kind}`;
+          const previousPlan = (yield* Ref.get(latestPlanByKind)).get(latestPlanKey);
+          // Explicit empty TodoWrite (`todos: []`) clears & supersedes any active checklist in this thread
+          // without persisting an empty phantom todo_list record.
+          if (input.kind === "todo_list" && steps.length === 0) {
+            if (previousPlan !== undefined && previousPlan.status !== "superseded") {
+              yield* emitProviderEvent({
+                type: "plan.updated" as const,
+                driver: CLAUDE_PROVIDER,
+                plan: { ...previousPlan, status: "superseded" as const },
+              });
+              yield* Ref.update(latestPlanByKind, (current) => {
+                const updated = new Map(current);
+                updated.delete(latestPlanKey);
+                return updated;
+              });
+            }
+            return;
+          }
           const todoStatus = steps.every((step) => step.status === "completed")
             ? "completed"
             : "active";
@@ -8759,8 +8778,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   markdown: input.markdown ?? "",
                   streaming: false,
                 };
-          const latestPlanKey = `${input.context.input.threadId}:${input.kind}`;
-          const previousPlan = (yield* Ref.get(latestPlanByKind)).get(latestPlanKey);
           yield* Effect.all(
             [
               ...(previousPlan === undefined ||

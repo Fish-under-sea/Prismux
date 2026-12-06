@@ -58,10 +58,15 @@ const DSH_FETCH_TOOLS = new Set(["web_fetch"]);
 const DSH_TODO_TOOLS = new Set([
   "todo_write",
   "todowrite",
+  "todo_list",
+  "todolist",
   "todo",
   "todos",
+  "manage_todo_list",
+  "managetodolist",
   "write_todos",
   "update_plan",
+  "set_plan",
   "update_steps",
 ]);
 const DSH_THINK_TOOLS = new Set([...DSH_TODO_TOOLS, "exit_plan_mode", "get_goal", "update_goal"]);

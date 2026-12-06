@@ -586,10 +586,16 @@ function normalizePlanStepStatus(
 const ACP_TODO_TOOL_NAMES = new Set([
   "todo",
   "todos",
+  "todo_list",
+  "todolist",
   "todowrite",
   "todo_write",
+  "manage_todo_list",
+  "managetodolist",
   "update_plan",
   "updateplan",
+  "set_plan",
+  "setplan",
   "update_steps",
   "updatesteps",
   "write_todos",
@@ -670,10 +676,11 @@ function extractTodoArrayFromContainer(container: unknown):
   | {
       readonly items: ReadonlyArray<unknown>;
       readonly explanation?: string;
+      readonly explicitEmpty?: boolean;
     }
   | undefined {
   if (Array.isArray(container)) {
-    return container.length > 0 ? { items: container } : undefined;
+    return container.length > 0 ? { items: container } : { items: [], explicitEmpty: true };
   }
   if (typeof container === "string") {
     const trimmed = container.trim();
@@ -692,29 +699,42 @@ function extractTodoArrayFromContainer(container: unknown):
       .find((value): value is string => typeof value === "string" && value.trim().length > 0)
       ?.trim() || undefined;
   const keys = ["todos", "steps", "plan", "items", "tasks", "entries"] as const;
+  let sawExplicitEmpty = false;
   for (const key of keys) {
     const field = container[key];
-    if (Array.isArray(field) && field.length > 0) {
-      return explanation ? { items: field, explanation } : { items: field };
+    if (Array.isArray(field)) {
+      if (field.length > 0) {
+        return explanation ? { items: field, explanation } : { items: field };
+      }
+      sawExplicitEmpty = true;
+      continue;
     }
     if (typeof field === "string") {
       const nested = extractTodoArrayFromContainer(field);
       if (nested) {
-        return explanation && !nested.explanation ? { ...nested, explanation } : nested;
+        if (nested.items.length > 0) {
+          return explanation && !nested.explanation ? { ...nested, explanation } : nested;
+        }
+        if (nested.explicitEmpty) {
+          sawExplicitEmpty = true;
+        }
       }
     }
+  }
+  if (sawExplicitEmpty) {
+    return { items: [], explicitEmpty: true };
   }
   return undefined;
 }
 
 /**
- * Extracts a canonical ACP `items` plan update from todo/step-tracking tool calls
- * emitted by Antigravity (`update_steps`), DeepSeek Harness (`todo_write`),
- * Claude/OpenCode (`TodoWrite`/`todowrite`), Codex (`update_plan`), or `write_todos`.
+ * Extracts a canonical ACP `items` (or `removed` on explicit empty reset) plan update from
+ * todo/step-tracking tool calls emitted by Antigravity (`update_steps`), DeepSeek Harness
+ * (`todo_write`), Claude/OpenCode (`TodoWrite`/`todowrite`), Codex (`update_plan`), or `write_todos`.
  */
 export function extractAcpTodoToolPlanUpdate(
   toolCall: AcpToolCallState,
-): Extract<AcpPlanUpdate, { readonly kind: "items" }> | undefined {
+): Extract<AcpPlanUpdate, { readonly kind: "items" | "removed" }> | undefined {
   const meta = isRecord(toolCall.data.meta) ? toolCall.data.meta : undefined;
   const candidateNames = [
     typeof meta?.dshToolName === "string" ? meta.dshToolName : undefined,
@@ -733,6 +753,13 @@ export function extractAcpTodoToolPlanUpdate(
     extractTodoArrayFromContainer(toolCall.data.rawInput) ??
     extractTodoArrayFromContainer(toolCall.data.rawOutput);
   if (!extracted) return undefined;
+
+  if (extracted.explicitEmpty && extracted.items.length === 0) {
+    return {
+      nativePlanId: "legacy",
+      kind: "removed",
+    };
+  }
 
   const plan = extracted.items.flatMap((entry, index) => {
     const parsed = parseAcpTodoStepItem(entry, index);

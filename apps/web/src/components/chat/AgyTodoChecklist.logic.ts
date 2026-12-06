@@ -81,17 +81,22 @@ export const AGY_TODO_COPY_ZH = {
   staleLabel: "计划未同步（运行已结束）",
   staleNotice: "运行已结束，模型未更新最终任务状态，以下为结束前快照",
   autoCollapseHint: "任务已结束，即将自动收起",
+  autoDismissHint: "全部任务已完成，即将自动关闭回收",
+  dismissLabel: "关闭任务面板",
 } as const;
 
 export const AGY_TODO_DISCLOSURE_STORAGE_KEY = "prismux.agyTodo.disclosure.v1" as const;
 export const AGY_TODO_AUTO_COLLAPSE_COMPLETED_MS = 2_200;
 export const AGY_TODO_AUTO_COLLAPSE_IDLE_MS = 1_600;
+export const AGY_TODO_AUTO_DISMISS_COMPLETED_MS = 3_200;
+export const AGY_TODO_DISMISS_ANIMATION_MS = 240;
 const MAX_PERSISTED_TODO_DISCLOSURES = 80;
 
 export interface AgyTodoDisclosureRecord {
   readonly open: boolean;
-  readonly reason: "user" | "auto-collapse";
+  readonly reason: "user" | "auto-collapse" | "auto-dismiss";
   readonly statusSignature: string;
+  readonly dismissed?: boolean | undefined;
 }
 
 const memoryDisclosureStore = new Map<string, AgyTodoDisclosureRecord>();
@@ -110,8 +115,11 @@ function readSessionDisclosureMap(): Map<string, AgyTodoDisclosureRecord> {
         typeof value === "object" &&
         typeof (value as AgyTodoDisclosureRecord).open === "boolean" &&
         ((value as AgyTodoDisclosureRecord).reason === "user" ||
-          (value as AgyTodoDisclosureRecord).reason === "auto-collapse") &&
-        typeof (value as AgyTodoDisclosureRecord).statusSignature === "string"
+          (value as AgyTodoDisclosureRecord).reason === "auto-collapse" ||
+          (value as AgyTodoDisclosureRecord).reason === "auto-dismiss") &&
+        typeof (value as AgyTodoDisclosureRecord).statusSignature === "string" &&
+        ((value as AgyTodoDisclosureRecord).dismissed === undefined ||
+          typeof (value as AgyTodoDisclosureRecord).dismissed === "boolean")
       ) {
         merged.set(key, value as AgyTodoDisclosureRecord);
       }
@@ -207,6 +215,25 @@ export function clearTodoDisclosureStoreForTests(): void {
 }
 
 /**
+ * Pure dismissal decision for `AgyTodoChecklist`:
+ * - Only applies to the composer `"dock"` surface (`"inline"` timeline cards stay inspectable in history).
+ * - Once auto-dismissed on completion or manually closed by the user for the current `statusSignature`,
+ *   the dock remains closed across remounts until a genuinely refreshed task snapshot arrives.
+ */
+export function isTodoChecklistDismissed(input: {
+  readonly variant: "dock" | "inline";
+  readonly snapshot: Pick<
+    AgyTodoChecklistSnapshot,
+    "planId" | "allCompleted" | "isStale" | "hasActiveWork" | "steps"
+  >;
+  readonly persisted: AgyTodoDisclosureRecord | null;
+}): boolean {
+  if (input.variant !== "dock") return false;
+  if (!input.persisted?.dismissed) return false;
+  return input.persisted.statusSignature === computeTodoStatusSignature(input.snapshot);
+}
+
+/**
  * Pure expansion decision for `AgyTodoChecklist`:
  * - If the user collapsed (or auto-collapse closed) the panel for the current `statusSignature`,
  *   it MUST stay collapsed across route switches (e.g. Tasks / Workspace Board -> back to Chat).
@@ -294,7 +321,7 @@ function isEffectiveRun(run: AgyTodoRunLike): boolean {
   return !(run.status === "cancelled" && run.startedAt === null);
 }
 
-function shouldHideStalePlanForNewerRun(input: {
+function isPlanSupersededByNewerRun(input: {
   readonly runId: string | null | undefined;
   readonly runs?: ReadonlyArray<AgyTodoRunLike> | null | undefined;
   readonly latestRunId?: string | null | undefined;
@@ -342,10 +369,16 @@ function areTodoStepsAllCompleted(steps: ReadonlyArray<AgyTodoStep>): boolean {
 const TODO_DYNAMIC_TOOL_NAMES = new Set([
   "todo",
   "todos",
+  "todo_list",
+  "todolist",
   "todowrite",
   "todo_write",
+  "manage_todo_list",
+  "managetodolist",
   "update_plan",
   "updateplan",
+  "set_plan",
+  "setplan",
   "update_steps",
   "updatesteps",
   "write_todos",
@@ -789,15 +822,11 @@ export function extractActiveTodoChecklist(
   if (latestPlan !== undefined) {
     const steps = mapPlanSteps(latestPlan.steps);
     if (steps.length > 0) {
-      const stale = isTodoPlanStale(
-        latestPlan,
-        input.runs,
-        input.isTurnWorking,
-        areTodoStepsAllCompleted(steps),
-      );
+      const allCompleted = areTodoStepsAllCompleted(steps);
+      const stale = isTodoPlanStale(latestPlan, input.runs, input.isTurnWorking, allCompleted);
       if (
-        stale &&
-        shouldHideStalePlanForNewerRun({
+        (stale || allCompleted) &&
+        isPlanSupersededByNewerRun({
           runId: latestPlan.runId,
           runs: input.runs,
           latestRunId: input.latestRunId,
@@ -837,8 +866,8 @@ export function extractActiveTodoChecklist(
     const snapshot = extractTodoChecklistFromTurnItem(latestTodoItem, timing);
     if (!snapshot) return null;
     if (
-      snapshot.isStale &&
-      shouldHideStalePlanForNewerRun({
+      (snapshot.isStale || snapshot.allCompleted) &&
+      isPlanSupersededByNewerRun({
         runId: latestTodoItem.runId,
         runs: input.runs,
         latestRunId: input.latestRunId,
@@ -857,8 +886,8 @@ export function extractActiveTodoChecklist(
       const snapshot = extractTodoChecklistFromTurnItem(item, timing);
       if (snapshot) {
         if (
-          snapshot.isStale &&
-          shouldHideStalePlanForNewerRun({
+          (snapshot.isStale || snapshot.allCompleted) &&
+          isPlanSupersededByNewerRun({
             runId: item.runId,
             runs: input.runs,
             latestRunId: input.latestRunId,
@@ -880,8 +909,8 @@ export function extractActiveTodoChecklist(
     if (snapshot) {
       const entryRunId = entry.structuredPayload?.runId ?? entry.projectedItem?.item?.runId ?? null;
       if (
-        snapshot.isStale &&
-        shouldHideStalePlanForNewerRun({
+        (snapshot.isStale || snapshot.allCompleted) &&
+        isPlanSupersededByNewerRun({
           runId: entryRunId,
           runs: input.runs,
           latestRunId: input.latestRunId,

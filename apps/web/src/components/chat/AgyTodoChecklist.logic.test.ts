@@ -20,6 +20,7 @@ import {
   computeTodoStatusSignature,
   extractActiveTodoChecklist,
   formatAgyElapsedZh,
+  isTodoChecklistDismissed,
   normalizeAgyTodoStepStatus,
   readTodoDisclosureRecord,
   resolveTodoExpandedState,
@@ -501,6 +502,160 @@ describe("AgyTodoChecklist.logic", () => {
         persisted,
       }),
     ).toBe(false);
+
+    clearTodoDisclosureStoreForTests();
+  });
+
+  it("immediately resets completed checklists from an earlier run once a new run starts in the same thread", () => {
+    const completedSteps = [
+      { id: "1", text: "同步代码并修复 #500", status: "completed" as const },
+      { id: "2", text: "运行全量验证", status: "completed" as const },
+    ];
+    const completedPlan = makePlan(
+      "plan-done-run1",
+      "completed",
+      completedSteps,
+      undefined,
+      "run-1",
+    );
+    const completedTurnItem: OrchestrationV2TurnItem = {
+      ...makeBaseTurnItem("item-done-run1"),
+      runId: RunId.make("run-1"),
+      type: "todo_list",
+      planId: PlanId.make("plan-done-run1"),
+      steps: completedSteps,
+    };
+    const run1 = { id: RunId.make("run-1"), status: "completed" as const, ordinal: 1 };
+    const run2Active = { id: RunId.make("run-2"), status: "running" as const, ordinal: 2 };
+    const run2Done = { id: RunId.make("run-2"), status: "completed" as const, ordinal: 2 };
+
+    // Same run: still returns the completed snapshot so the dock can play its brief auto-dismiss transition.
+    const sameRunSnap = extractActiveTodoChecklist({
+      plans: [completedPlan],
+      turnItems: [completedTurnItem],
+      runs: [run1],
+      latestRunId: "run-1",
+      isTurnWorking: false,
+    });
+    expect(sameRunSnap?.allCompleted).toBe(true);
+    expect(sameRunSnap?.stepCountLabelZh).toBe("2/2 步");
+
+    // New run starting (even via latestRunId before run list catches up) immediately clears old completed checklist.
+    expect(
+      extractActiveTodoChecklist({
+        plans: [completedPlan],
+        turnItems: [completedTurnItem],
+        runs: [run1],
+        latestRunId: "run-2",
+        isTurnWorking: true,
+      }),
+    ).toBeNull();
+
+    // New active run 2 in runs list clears old completed plan without falling through to Priority 2/3.
+    expect(
+      extractActiveTodoChecklist({
+        plans: [completedPlan],
+        turnItems: [completedTurnItem],
+        runs: [run1, run2Active],
+        isTurnWorking: true,
+      }),
+    ).toBeNull();
+
+    // New completed run 2 (simple Q&A with no todo_list) also keeps old completed plan hidden.
+    expect(
+      extractActiveTodoChecklist({
+        plans: [completedPlan],
+        turnItems: [completedTurnItem],
+        runs: [run1, run2Done],
+        isTurnWorking: false,
+      }),
+    ).toBeNull();
+  });
+
+  it("supports auto-dismiss & manual dismiss persistence on dock while keeping inline cards visible and reviving on fresh work", () => {
+    clearTodoDisclosureStoreForTests();
+    const completedPlan = makePlan(
+      "plan-dismiss",
+      "completed",
+      [
+        { id: "1", text: "修改前后端", status: "completed" },
+        { id: "2", text: "验证并发布", status: "completed" },
+      ],
+      undefined,
+      "run-1",
+    );
+    const snapDone = extractActiveTodoChecklist({
+      plans: [completedPlan],
+      runs: [{ id: RunId.make("run-1"), status: "completed", ordinal: 1 }],
+      isTurnWorking: false,
+    })!;
+    const sigDone = computeTodoStatusSignature(snapDone);
+    const scopeKey = buildTodoDisclosureScopeKey("dock", "env-1:thread-dismiss", snapDone.planId);
+
+    // Before dismissal: dock renders with manual dismiss button.
+    const beforeHtml = renderToStaticMarkup(
+      createElement(AgyTodoChecklist, {
+        variant: "dock",
+        snapshot: snapDone,
+        threadKey: "env-1:thread-dismiss",
+        isTurnWorking: false,
+      }),
+    );
+    expect(beforeHtml).toContain('data-agy-todo-state="completed"');
+    expect(beforeHtml).toContain('data-agy-todo-dismiss="true"');
+
+    // Auto-dismiss persists and unmounts dock cleanly across remounts.
+    writeTodoDisclosureRecord(scopeKey, {
+      open: false,
+      dismissed: true,
+      reason: "auto-dismiss",
+      statusSignature: sigDone,
+    });
+    const persisted = readTodoDisclosureRecord(scopeKey);
+    expect(isTodoChecklistDismissed({ variant: "dock", snapshot: snapDone, persisted })).toBe(true);
+    expect(isTodoChecklistDismissed({ variant: "inline", snapshot: snapDone, persisted })).toBe(
+      false,
+    );
+
+    const dismissedHtml = renderToStaticMarkup(
+      createElement(AgyTodoChecklist, {
+        variant: "dock",
+        snapshot: snapDone,
+        threadKey: "env-1:thread-dismiss",
+        isTurnWorking: false,
+      }),
+    );
+    expect(dismissedHtml).toBe("");
+
+    // Fresh work with updated status signature revives the dock automatically.
+    const refreshedPlan = makePlan(
+      "plan-dismiss",
+      "active",
+      [
+        { id: "1", text: "新任务第一步", status: "running" },
+        { id: "2", text: "新任务第二步", status: "pending" },
+      ],
+      undefined,
+      "run-2",
+    );
+    const snapFresh = extractActiveTodoChecklist({
+      plans: [refreshedPlan],
+      runs: [{ id: RunId.make("run-2"), status: "running", ordinal: 2 }],
+      isTurnWorking: true,
+    })!;
+    expect(isTodoChecklistDismissed({ variant: "dock", snapshot: snapFresh, persisted })).toBe(
+      false,
+    );
+    const revivedHtml = renderToStaticMarkup(
+      createElement(AgyTodoChecklist, {
+        variant: "dock",
+        snapshot: snapFresh,
+        threadKey: "env-1:thread-dismiss",
+        isTurnWorking: true,
+      }),
+    );
+    expect(revivedHtml).toContain("新任务第一步");
+    expect(revivedHtml).not.toContain('data-agy-todo-dismiss="true"');
 
     clearTodoDisclosureStoreForTests();
   });

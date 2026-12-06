@@ -3,6 +3,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   buildRuntimeInstructions,
   PULL_REQUEST_LINKING_INSTRUCTIONS,
+  TASK_PROGRESS_PANEL_INSTRUCTIONS,
 } from "./runtimeInstructions.ts";
 
 describe("buildRuntimeInstructions", () => {
@@ -25,12 +26,14 @@ describe("buildRuntimeInstructions", () => {
       isSubagent: true,
     });
     assert.include(plainProse, "<runtime_info>");
+    assert.notInclude(plainProse, "<task_progress>");
     assert.notInclude(plainProse, "<pull_request_linking>");
 
     const plainTopLevel = buildRuntimeInstructions({
       harness: "Codex",
       prompt: "Explain how async/await works in TypeScript.",
     });
+    assert.include(plainTopLevel, TASK_PROGRESS_PANEL_INSTRUCTIONS);
     assert.notInclude(plainTopLevel, "<pull_request_linking>");
 
     const prPrompt = buildRuntimeInstructions({
