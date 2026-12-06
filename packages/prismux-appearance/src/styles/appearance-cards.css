@@ -2593,6 +2593,14 @@ html[data-prismux-gpu="0"] .pmx-re-slider[data-top] .pmx-re-track {
   background-position: 0 0;
 }
 
+html:is([data-pmx-occluded="1"], [data-pmx-window-blurred="1"]) .pmx-re-root.is-runner .pmx-re-knob,
+html:is([data-pmx-occluded="1"], [data-pmx-window-blurred="1"])
+  .pmx-re-slider[data-top]
+  .pmx-re-track {
+  animation-play-state: paused !important;
+  will-change: auto !important;
+}
+
 @media (forced-colors: active) {
   .pmx-re-track,
   .pmx-re-stop.is-active,

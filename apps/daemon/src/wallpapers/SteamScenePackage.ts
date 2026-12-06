@@ -1796,6 +1796,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#
 
   const videos=[];
   const animatedNodes=[];
+  let hasContinuousMotion=false;
   let stageEl=null;
   let soloVideoEl=null;
   let audioEl=null;
@@ -1995,6 +1996,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#
       }
 
       const hasMotionEffect=l.effects.some((ef)=>ef==="foliagesway"||ef==="waterwaves"||ef==="lightshafts"||ef==="shake"||ef==="pulse");
+      if(hasMotionEffect){hasContinuousMotion=true;}
       const depthScale=l.parallaxX!==0||l.parallaxY!==0
         ?{px:l.parallaxX,py:l.parallaxY}
         :totalLayers>1
@@ -2006,7 +2008,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#
           baseSuffix,
           px:depthScale.px,
           py:depthScale.py,
-          breathe:hasMotionEffect?1:(totalLayers>1?0.35:0.45),
+          breathe:hasMotionEffect?1:0,
           phase:idx*1.17
         });
       }
@@ -2024,11 +2026,20 @@ html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#
     lastFrameTs=0;
   }
 
+  function isDocHidden(){
+    return Boolean(typeof document!=="undefined"&&document.hidden);
+  }
+
+  function hasPendingParallax(){
+    return Math.abs(targetPtrX-curPtrX)>0.002||Math.abs(targetPtrY-curPtrY)>0.002;
+  }
+
   function startLoop(){
-    if(paused||reducedMotion||animatedNodes.length===0||rafId)return;
+    if(paused||isDocHidden()||reducedMotion||animatedNodes.length===0||rafId)return;
+    if(!hasContinuousMotion&&!hasPendingParallax())return;
     lastFrameTs=0;
     const tick=(ts)=>{
-      if(paused){rafId=0;return;}
+      if(paused||isDocHidden()){rafId=0;return;}
       const minInterval=fpsLimit>0?(1000/fpsLimit):0;
       if(minInterval>0&&lastFrameTs>0&&(ts-lastFrameTs)<minInterval-0.5){
         rafId=requestAnimationFrame(tick);
@@ -2042,10 +2053,15 @@ html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#
       const maxShiftY=stageH*0.006;
       for(let i=0;i<animatedNodes.length;i++){
         const item=animatedNodes[i];
-        const dx=curPtrX*maxShiftX*item.px+Math.sin(t*0.65+item.phase)*item.breathe*(stageW*0.0014);
-        const dy=curPtrY*maxShiftY*item.py+Math.cos(t*0.52+item.phase)*item.breathe*(stageH*0.0012);
-        const s=1+Math.sin(t*0.45+item.phase)*0.0025*item.breathe;
-        item.el.style.transform="translate(-50%,-50%) translate3d("+dx.toFixed(2)+"px,"+dy.toFixed(2)+"px,0) scale("+s.toFixed(5)+")"+item.baseSuffix;
+        const dx=curPtrX*maxShiftX*item.px+(item.breathe>0?Math.sin(t*0.65+item.phase)*item.breathe*(stageW*0.0014):0);
+        const dy=curPtrY*maxShiftY*item.py+(item.breathe>0?Math.cos(t*0.52+item.phase)*item.breathe*(stageH*0.0012):0);
+        const s=item.breathe>0?(1+Math.sin(t*0.45+item.phase)*0.0025*item.breathe):1;
+        item.el.style.transform="translate(-50%,-50%) translate3d("+dx.toFixed(2)+"px,"+dy.toFixed(2)+"px,0)"+(s!==1?" scale("+s.toFixed(5)+")":"")+item.baseSuffix;
+      }
+      if(!hasContinuousMotion&&!hasPendingParallax()){
+        rafId=0;
+        lastFrameTs=0;
+        return;
       }
       rafId=requestAnimationFrame(tick);
     };
@@ -2069,6 +2085,20 @@ html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#
     const vh=Math.max(1,window.innerHeight||1);
     targetPtrX=Math.max(-1,Math.min(1,(clientX/vw-0.5)*2));
     targetPtrY=Math.max(-1,Math.min(1,(clientY/vh-0.5)*2));
+    if(!rafId&&!hasContinuousMotion){startLoop();}
+  }
+
+  if(typeof document!=="undefined"&&typeof document.addEventListener==="function"){
+    document.addEventListener("visibilitychange",()=>{
+      if(isDocHidden()){
+        stopLoop();
+        for(const v of videos){try{if(!v.paused)v.pause();}catch{}}
+        if(audioEl){try{if(!audioEl.paused)audioEl.pause();}catch{}}
+      }else{
+        startLoop();
+        syncMediaPlayback();
+      }
+    });
   }
 
   window.addEventListener("pointermove",(e)=>{updatePointer(e.clientX,e.clientY);},{passive:true});
@@ -2084,6 +2114,7 @@ html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#
       if(typeof m.x==="number"&&typeof m.y==="number"){
         if(m.x>=-1&&m.x<=1&&m.y>=-1&&m.y<=1&&m.normalized){
           targetPtrX=m.x;targetPtrY=m.y;
+          if(!rafId&&!hasContinuousMotion){startLoop();}
         }else{
           updatePointer(m.x,m.y);
         }

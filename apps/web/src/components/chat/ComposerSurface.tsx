@@ -262,6 +262,27 @@ function ComposerShimmerBorder() {
       leadAnimation = null;
     };
 
+    const isBackgroundSuspended = () =>
+      typeof document !== "undefined" &&
+      (document.hidden ||
+        document.documentElement?.getAttribute("data-pmx-occluded") === "1" ||
+        (typeof document.hasFocus === "function" && !document.hasFocus()));
+
+    const syncPlayState = () => {
+      const suspended = isBackgroundSuspended();
+      for (const anim of activeAnimations) {
+        try {
+          if (suspended) {
+            if (typeof anim.pause === "function") anim.pause();
+          } else if (typeof anim.play === "function") {
+            anim.play();
+          }
+        } catch {
+          // Ignore test/jsdom WAAPI stubs lacking pause/play.
+        }
+      }
+    };
+
     const syncGeometry = () => {
       const rect = ring.getBoundingClientRect();
       const width = rect.width > 0 ? rect.width : ring.offsetWidth;
@@ -322,6 +343,7 @@ function ComposerShimmerBorder() {
           leadAnimation = anim;
         }
       }
+      syncPlayState();
     };
 
     syncGeometry();
@@ -330,7 +352,22 @@ function ComposerShimmerBorder() {
       syncGeometry();
     });
 
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", syncPlayState);
+    }
+    if (typeof window !== "undefined") {
+      window.addEventListener("blur", syncPlayState);
+      window.addEventListener("focus", syncPlayState);
+    }
+
     return () => {
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", syncPlayState);
+      }
+      if (typeof window !== "undefined") {
+        window.removeEventListener("blur", syncPlayState);
+        window.removeEventListener("focus", syncPlayState);
+      }
       unobserve();
       cancelAll();
     };

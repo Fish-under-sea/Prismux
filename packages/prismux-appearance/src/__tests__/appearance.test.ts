@@ -6120,4 +6120,43 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
     assert.ok(htmlOn.includes('data-phrase-rotation="on"'));
     assert.ok(htmlOff.includes('data-phrase-rotation="off"'));
   });
+
+  it("pauses idle topbar RGB sparkles at rest and gates infinite decorative CSS animations on occluded/blurred windows for 0% idle GPU", () => {
+    const bridgeCss = fs.readFileSync(
+      new URL("../../src/styles/prismux-glass-bridge.css", import.meta.url),
+      "utf8",
+    );
+    const cardsCss = fs.readFileSync(
+      new URL("../../src/styles/appearance-cards.css", import.meta.url),
+      "utf8",
+    );
+    const celestialCss = fs.readFileSync(
+      new URL("../../src/styles/celestial-capsule.css", import.meta.url),
+      "utf8",
+    );
+
+    // Topbar wallpaper icon rests paused at 0% idle GPU (no permanent will-change: filter) and animates on interaction
+    assert.match(
+      bridgeCss,
+      /html \[data-pmx-topbar-toggle-kind="wallpaper"\] \[data-pmx-wallpaper-icon="1"\]\s*\{[^}]*animation-play-state:\s*paused;/s,
+    );
+    assert.match(
+      bridgeCss,
+      /\[data-pmx-topbar-toggle-kind="wallpaper"\]:is\(\s*:hover,\s*:focus-visible,\s*\[data-pressed\],\s*\[aria-pressed="true"\],\s*\[data-popup-open\]\s*\):not\(:disabled\)\s*\[data-pmx-wallpaper-icon="1"\]\s*\{\s*animation-play-state:\s*running;\s*\}/s,
+    );
+
+    // Background / occluded / unfocused low-power pause gates exist across all 3 stylesheets
+    assert.match(
+      bridgeCss,
+      /html:is\(\[data-pmx-occluded="1"\],\s*\[data-pmx-window-blurred="1"\]\)[\s\S]*?animation-play-state:\s*paused\s*!important;[\s\S]*?will-change:\s*auto\s*!important;/,
+    );
+    assert.match(
+      cardsCss,
+      /html:is\(\[data-pmx-occluded="1"\],\s*\[data-pmx-window-blurred="1"\]\) \.pmx-re-root\.is-runner \.pmx-re-knob/,
+    );
+    assert.match(
+      celestialCss,
+      /html:is\(\[data-pmx-occluded="1"\],\s*\[data-pmx-window-blurred="1"\]\) \.pmx-theme-pill \.dtp-track \*/,
+    );
+  });
 });

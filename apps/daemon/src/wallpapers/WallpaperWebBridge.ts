@@ -11,78 +11,157 @@ const d=${serializedDefaults};
 let delivered=false,lastVals=Object.create(null),timer=null;
 let pendingInit=null,layoutRafId=0,layoutFallbackTimer=null;
 let masterMuted=true,masterVol=0,isPaused=false;
+let targetFps=30,lastDeliveredRafTs=0;
 let webReadySent=false;
 const seenInitUrls=[];
 
-// 0. Master rAF Pause Controller (freezes uncooperative Web/WebGL wallpapers cleanly when paused/occluded)
+// 0. GPU Fill-Rate & Low-Power WebGL Guard (caps excessive HiDPI DPR > 1.0 & defaults WebGL to low-power)
+try{
+  const rawDpr=typeof window.devicePixelRatio==="number"&&Number.isFinite(window.devicePixelRatio)?window.devicePixelRatio:1;
+  if(rawDpr>1){
+    Object.defineProperty(window,"devicePixelRatio",{
+      configurable:true,
+      enumerable:true,
+      get:function(){return 1;}
+    });
+  }
+}catch{}
+try{
+  if(typeof HTMLCanvasElement==="function"&&HTMLCanvasElement.prototype&&typeof HTMLCanvasElement.prototype.getContext==="function"){
+    const origGetContext=HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext=function(contextType,attrs){
+      if(typeof contextType==="string"){
+        const lower=contextType.toLowerCase();
+        if(lower==="webgl"||lower==="webgl2"||lower==="experimental-webgl"){
+          if(!attrs||typeof attrs!=="object"){
+            return origGetContext.call(this,contextType,{powerPreference:"low-power"});
+          }
+          if(!("powerPreference" in attrs)||!attrs.powerPreference){
+            return origGetContext.call(this,contextType,Object.assign({powerPreference:"low-power"},attrs));
+          }
+        }
+      }
+      return origGetContext.apply(this,arguments);
+    };
+  }
+}catch{}
+
+// 0.5. Master rAF Pause & Frame-Batched FPS Pacer (0 rAF when paused/hidden; enforces host fps cap on 120–240Hz displays)
 const origRaf=typeof window.requestAnimationFrame==="function"
   ? window.requestAnimationFrame.bind(window)
   : (typeof requestAnimationFrame==="function"?requestAnimationFrame:null);
 const origCancelRaf=typeof window.cancelAnimationFrame==="function"
   ? window.cancelAnimationFrame.bind(window)
   : (typeof cancelAnimationFrame==="function"?cancelAnimationFrame:null);
-const MAX_PAUSED_RAF_QUEUE=64;
-const pausedRafQueue=new Map();
-const pausedRafIdByCb=new Map();
+const MAX_MANAGED_RAF_QUEUE=64;
+const managedRafQueue=new Map();
+const managedRafIdByCb=new Map();
 let syntheticRafSeq=1000000;
+let pumpRafId=0;
 
-function enqueuePausedRaf(cb){
-  const existingId=pausedRafIdByCb.get(cb);
-  if(existingId!==undefined){
-    pausedRafQueue.delete(existingId);
-    pausedRafIdByCb.delete(cb);
+function isEffectivelyPaused(){
+  return isPaused||Boolean(typeof document!=="undefined"&&document.hidden);
+}
+
+function stopRafPump(){
+  if(pumpRafId&&origCancelRaf){
+    origCancelRaf(pumpRafId);
   }
-  while(pausedRafQueue.size>=MAX_PAUSED_RAF_QUEUE){
-    const oldest=pausedRafQueue.entries().next().value;
+  pumpRafId=0;
+}
+
+function enqueueManagedRaf(cb){
+  const existingId=managedRafIdByCb.get(cb);
+  if(existingId!==undefined){
+    managedRafQueue.delete(existingId);
+    managedRafIdByCb.delete(cb);
+  }
+  while(managedRafQueue.size>=MAX_MANAGED_RAF_QUEUE){
+    const oldest=managedRafQueue.entries().next().value;
     if(!oldest)break;
-    pausedRafQueue.delete(oldest[0]);
-    if(pausedRafIdByCb.get(oldest[1])===oldest[0]){
-      pausedRafIdByCb.delete(oldest[1]);
+    managedRafQueue.delete(oldest[0]);
+    if(managedRafIdByCb.get(oldest[1])===oldest[0]){
+      managedRafIdByCb.delete(oldest[1]);
     }
   }
   const qId=++syntheticRafSeq;
-  pausedRafQueue.set(qId,cb);
-  pausedRafIdByCb.set(cb,qId);
+  managedRafQueue.set(qId,cb);
+  managedRafIdByCb.set(cb,qId);
   return qId;
+}
+
+function pumpManagedRaf(ts){
+  pumpRafId=0;
+  if(isEffectivelyPaused()||managedRafQueue.size===0)return;
+  const minInterval=targetFps>0&&targetFps<120?(1000/targetFps):0;
+  if(minInterval>0&&lastDeliveredRafTs>0&&(ts-lastDeliveredRafTs)<(minInterval-0.75)){
+    pumpRafId=origRaf(pumpManagedRaf);
+    return;
+  }
+  lastDeliveredRafTs=ts;
+  const batch=Array.from(managedRafQueue.entries());
+  managedRafQueue.clear();
+  managedRafIdByCb.clear();
+  for(let i=0;i<batch.length;i++){
+    const cb=batch[i][1];
+    try{cb(ts);}catch(err){setTimeout(()=>{throw err;},0);}
+  }
+  if(!isEffectivelyPaused()&&managedRafQueue.size>0&&!pumpRafId){
+    pumpRafId=origRaf(pumpManagedRaf);
+  }
+}
+
+function ensureRafPump(){
+  if(!origRaf||pumpRafId||isEffectivelyPaused()||managedRafQueue.size===0)return;
+  pumpRafId=origRaf(pumpManagedRaf);
 }
 
 function scheduleManagedRaf(cb){
   if(!origRaf||typeof cb!=="function")return 0;
-  if(isPaused){
-    return enqueuePausedRaf(cb);
+  const qId=enqueueManagedRaf(cb);
+  if(!isEffectivelyPaused()){
+    ensureRafPump();
   }
-  return origRaf((ts)=>{
-    if(isPaused){
-      enqueuePausedRaf(cb);
-      return;
-    }
-    cb(ts);
-  });
+  return qId;
 }
 
 function flushPausedRafQueue(){
-  if(isPaused||!origRaf||pausedRafQueue.size===0)return;
-  const queued=Array.from(pausedRafQueue.values());
-  pausedRafQueue.clear();
-  pausedRafIdByCb.clear();
-  for(let i=0;i<queued.length;i++){
-    scheduleManagedRaf(queued[i]);
-  }
+  if(isEffectivelyPaused()||!origRaf||managedRafQueue.size===0)return;
+  lastDeliveredRafTs=0;
+  ensureRafPump();
+}
+
+function applyTargetFps(nextFps){
+  if(typeof nextFps!=="number"||!Number.isFinite(nextFps))return;
+  targetFps=nextFps<=0?0:Math.max(1,Math.min(120,Math.round(nextFps)));
 }
 
 if(origRaf){
   window.requestAnimationFrame=scheduleManagedRaf;
   window.cancelAnimationFrame=function(id){
-    if(pausedRafQueue.has(id)){
-      const cb=pausedRafQueue.get(id);
-      pausedRafQueue.delete(id);
-      if(cb!==undefined&&pausedRafIdByCb.get(cb)===id){
-        pausedRafIdByCb.delete(cb);
+    if(managedRafQueue.has(id)){
+      const cb=managedRafQueue.get(id);
+      managedRafQueue.delete(id);
+      if(cb!==undefined&&managedRafIdByCb.get(cb)===id){
+        managedRafIdByCb.delete(cb);
+      }
+      if(managedRafQueue.size===0){
+        stopRafPump();
       }
       return;
     }
     if(origCancelRaf){origCancelRaf(id);}
   };
+}
+
+if(typeof document!=="undefined"&&typeof document.addEventListener==="function"){
+  document.addEventListener("visibilitychange",()=>{
+    if(isEffectivelyPaused()){
+      stopRafPump();
+    }else{
+      flushPausedRafQueue();
+    }
+  });
 }
 
 const wpRootUrl=(()=>{try{return new URL("./",window.location.href);}catch{return null;}})();
@@ -538,7 +617,9 @@ function applyMasterPaused(nextPaused){
     }
   });
   audioCtxSet.forEach((ctx)=>{syncAudioContext(ctx);});
-  if(!isPaused){
+  if(isPaused){
+    stopRafPump();
+  }else{
     flushPausedRafQueue();
   }
 }
@@ -631,8 +712,13 @@ function deliver(raw,gen,audio,forceInit){
   if(audio&&typeof audio==="object"){
     applyMasterAudio(audio.muted,audio.volume);
   }
-  if(gen&&typeof gen.paused==="boolean"){
-    applyMasterPaused(gen.paused);
+  if(gen&&typeof gen==="object"){
+    if(typeof gen.fps==="number"&&Number.isFinite(gen.fps)){
+      applyTargetFps(gen.fps);
+    }
+    if(typeof gen.paused==="boolean"){
+      applyMasterPaused(gen.paused);
+    }
   }
   const isInit=!delivered;
   if(isInit&&!forceInit&&!hasViewportLayout()){
@@ -680,9 +766,21 @@ function postParent(msg){
   try{if(window.parent&&window.parent!==window){window.parent.postMessage(msg,"*");}}catch{}
 }
 function notifyBridgeReady(){postParent({type:"prismuxWeBridgeReady"});}
+const webGlPatchedMethods=[];
+function restoreWebGlPatches(){
+  while(webGlPatchedMethods.length>0){
+    const entry=webGlPatchedMethods.pop();
+    try{
+      if(entry&&entry.proto&&entry.proto[entry.fnName]===entry.wrapped){
+        entry.proto[entry.fnName]=entry.orig;
+      }
+    }catch{}
+  }
+}
 function markWebReady(){
   if(webReadySent)return;
   webReadySent=true;
+  restoreWebGlPatches();
   postParent({type:"prismuxWebReady"});
 }
 
@@ -692,13 +790,15 @@ function patchWebGlReady(ctorName){
   for(const fnName of ["drawElements","drawArrays"]){
     const orig=Ctor.prototype[fnName];
     if(typeof orig!=="function")continue;
-    Ctor.prototype[fnName]=function(mode,count){
+    const wrapped=function(mode,count){
       const res=orig.apply(this,arguments);
       if(!webReadySent&&typeof count==="number"&&count>0){
         queueMicrotask(markWebReady);
       }
       return res;
     };
+    Ctor.prototype[fnName]=wrapped;
+    webGlPatchedMethods.push({proto:Ctor.prototype,fnName,orig,wrapped});
   }
 }
 patchWebGlReady("WebGLRenderingContext");

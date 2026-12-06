@@ -1037,6 +1037,11 @@
   color: var(--dock-muted, var(--pmx-muted-color, #8e8e93));
 }
 
+/* Background / occluded / unfocused low-power GPU gate: halt decorative ambient keyframes cleanly. */
+html:is([data-pmx-occluded="1"], [data-pmx-window-blurred="1"]) .pmx-theme-pill .dtp-track * {
+  animation-play-state: paused !important;
+}
+
 /* Reduced motion accessibility: snap transitions and halt ambient animations. */
 @media (prefers-reduced-motion: reduce) {
   .pmx-theme-pill .dtp-track,

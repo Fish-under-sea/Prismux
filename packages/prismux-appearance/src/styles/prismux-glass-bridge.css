@@ -1690,11 +1690,12 @@ html[data-pmx-theme="dark"]
   transform: translateX(-50%) scaleX(1);
 }
 
-/* Wallpaper Sparkles button: RGB prism dynamic gradient SVG + soft prism aura on hover/active */
+/* Wallpaper Sparkles button: RGB prism dynamic gradient SVG; rests motionless at 0% idle GPU
+ * and flows smoothly on hover, focus, or while the wallpaper quick panel is open. */
 html [data-pmx-topbar-toggle-kind="wallpaper"] [data-pmx-wallpaper-icon="1"] {
   opacity: 1 !important;
-  will-change: filter;
   animation: pmx-wallpaper-rgb-flow-light 5.5s linear infinite;
+  animation-play-state: paused;
   transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -1703,6 +1704,19 @@ html[data-pmx-theme="dark"]
   [data-pmx-topbar-toggle-kind="wallpaper"]
   [data-pmx-wallpaper-icon="1"] {
   animation: pmx-wallpaper-rgb-flow 5.5s linear infinite;
+  animation-play-state: paused;
+}
+
+html
+  [data-pmx-topbar-toggle-kind="wallpaper"]:is(
+    :hover,
+    :focus-visible,
+    [data-pressed],
+    [aria-pressed="true"],
+    [data-popup-open]
+  ):not(:disabled)
+  [data-pmx-wallpaper-icon="1"] {
+  animation-play-state: running;
 }
 
 html [data-pmx-topbar-toggle-kind="wallpaper"]:hover:not(:disabled) [data-pmx-wallpaper-icon="1"] {
@@ -6379,6 +6393,28 @@ html[data-pmx-theme="light"] .pmx-appearance.pmx-decl-root .pmx-decl-switch-thum
     0 0.5px 1px rgba(0, 0, 0, 0.25),
     inset 0 1px 0 rgba(255, 255, 255, 0.95),
     0 0 0 1px rgba(0, 0, 0, 0.08);
+}
+
+/* Background / occluded / unfocused low-power GPU gate:
+ * Suspends decorative infinite CSS animations and releases permanent will-change layers
+ * whenever the main window is hidden, minimized, occluded, or unfocused, resuming at 0ms on focus. */
+html:is([data-pmx-occluded="1"], [data-pmx-window-blurred="1"])
+  :is(
+    [data-pmx-topbar-toggle-kind="wallpaper"] [data-pmx-wallpaper-icon="1"],
+    [data-sidebar-card="1"][data-sidebar-agent-active="1"]::before,
+    [data-sidebar-row][data-sidebar-agent-active="1"]::before,
+    [data-agent-logo-breathing="1"],
+    [data-pmx-composer-layout="agy"][data-pmx-composer-active="1"]::before,
+    [data-pmx-tree-rgb-beam="1"]
+  ) {
+  animation-play-state: paused !important;
+  will-change: auto !important;
+}
+
+html:is([data-pmx-occluded="1"], [data-pmx-window-blurred="1"])
+  [data-pmx-composer-shimmer="1"]
+  > [data-pmx-composer-shimmer-segment] {
+  will-change: auto !important;
 }
 
 @media (forced-colors: active) {

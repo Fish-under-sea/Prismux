@@ -420,6 +420,12 @@ export const WebWallGLStageCanvas = memo(function WebWallGLStageCanvas({
   useEffect(() => {
     const onPointerMove = (e: PointerEvent) => {
       if (liveRef.current.paused || !liveRef.current.parallaxEnabled) return;
+      if (
+        typeof document !== "undefined" &&
+        (document.hidden || (typeof document.hasFocus === "function" && !document.hasFocus()))
+      ) {
+        return;
+      }
       const w = window.innerWidth || 1;
       const h = window.innerHeight || 1;
       liveRef.current.targetMouseX = Math.max(0, Math.min(1, e.clientX / w));
@@ -1592,8 +1598,7 @@ export function VideoStage({
     const clearFreezeFrame = () => {
       const canvas = freezeCanvasRef.current;
       if (!canvas) return;
-      canvas.style.opacity = "0";
-      canvas.dataset.pmxFreezeActive = "0";
+      releaseFreezeCanvas(canvas);
     };
 
     const clearWatchdog = () => {
@@ -1705,7 +1710,7 @@ export function VideoStage({
       target.playsInline = true;
       target.setAttribute("playsinline", "");
       target.autoplay = !cur.paused;
-      target.preload = "auto";
+      target.preload = cur.paused ? "metadata" : "auto";
       target.loop = cur.loop;
       applyVideoAudio(target, cur.muted, cur.volume);
       syncPlaybackRate(target);
@@ -2053,6 +2058,9 @@ export function VideoStage({
 
       if (reason === "wake" || reason === "retry" || reason === "unpause") {
         externalPauseRecoveries = 0;
+        if (video.preload !== "auto") {
+          video.preload = "auto";
+        }
       }
       if (reason === "wake" || reason === "retry") {
         watchdogAttempt = 0;
@@ -2203,8 +2211,14 @@ export function VideoStage({
     };
     const handleTimeUpdate = () => {
       if (disposed || video.error !== null || video.readyState < 2) return;
+      const freezeActive = freezeCanvasRef.current?.dataset.pmxFreezeActive === "1";
+      if (hasValidFrame && !freezeActive && failedCanonicalRef.current !== canonicalSrc) {
+        return;
+      }
       hasValidFrame = true;
-      clearFreezeFrame();
+      if (freezeActive) {
+        clearFreezeFrame();
+      }
       setFailedCanonical((prev) => (prev === canonicalSrc ? null : prev));
       setReadyCanonical((prev) => (prev === canonicalSrc ? prev : canonicalSrc));
     };
@@ -2479,7 +2493,11 @@ export function VideoStage({
               objectFit:
                 videoFailed && mediaStyle.objectFit === "cover" ? "contain" : mediaStyle.objectFit,
               opacity: videoReady && !videoFailed ? 0 : 1,
-              transition: "opacity 240ms ease",
+              visibility: videoReady && !videoFailed ? "hidden" : "visible",
+              transition:
+                videoReady && !videoFailed
+                  ? "opacity 240ms ease, visibility 0ms linear 240ms"
+                  : "opacity 240ms ease, visibility 0ms linear 0ms",
             }}
           />
         </>
@@ -2937,6 +2955,12 @@ function SteamSceneFallback({
     let lastFrameTs = 0;
 
     const onMove = (e: PointerEvent) => {
+      if (
+        typeof document !== "undefined" &&
+        (document.hidden || (typeof document.hasFocus === "function" && !document.hasFocus()))
+      ) {
+        return;
+      }
       const w = window.innerWidth || 1;
       const h = window.innerHeight || 1;
       targetX = (e.clientX / w - 0.5) * 14;
@@ -3129,6 +3153,25 @@ function subscribeWindowBlur(cb: () => void): () => void {
   };
 }
 
+/**
+ * Releases the GPU backing-store texture of a video freeze-frame canvas immediately
+ * so a 1920x1080 (~8 MB RGBA) surface never lingers in VRAM once hidden.
+ */
+export function releaseFreezeCanvas(canvas: {
+  width: number;
+  height: number;
+  style: { opacity: string };
+  dataset: Record<string, string | undefined>;
+}): void {
+  canvas.style.opacity = "0";
+  canvas.dataset.pmxFreezeActive = "0";
+  if (canvas.width !== 0) canvas.width = 0;
+  if (canvas.height !== 0) canvas.height = 0;
+}
+
+/** Frame-rate ceiling applied to live Web/Scene/WebWallGL wallpapers while unfocused (when pauseOnBlur is off). */
+export const UNFOCUSED_LIVE_FPS_CAP = 15;
+
 /** Computes the effective live frame cap by intersecting `sceneLiveFps` with global `fpsCap` (0 = uncapped). */
 export function resolveEffectiveLiveFps(sceneLiveFps: number, fpsCap: number): number {
   const base = Number.isFinite(sceneLiveFps) && sceneLiveFps > 0 ? sceneLiveFps : 30;
@@ -3136,6 +3179,21 @@ export function resolveEffectiveLiveFps(sceneLiveFps: number, fpsCap: number): n
     return Math.max(1, Math.min(base, fpsCap));
   }
   return Math.max(1, base);
+}
+
+/**
+ * Steps down live Web/Scene/WebWallGL rendering FPS when the window is unfocused
+ * (without abruptly freezing visible dual-monitor wallpapers), cutting background GPU load by 50–75%.
+ */
+export function resolveAdaptiveLiveFps(
+  baseLiveFps: number,
+  options: { readonly windowBlurred: boolean; readonly pauseOnBlur: boolean },
+): number {
+  const safeBase = Number.isFinite(baseLiveFps) && baseLiveFps > 0 ? Math.max(1, baseLiveFps) : 30;
+  if (options.windowBlurred && !options.pauseOnBlur) {
+    return Math.min(safeBase, UNFOCUSED_LIVE_FPS_CAP);
+  }
+  return safeBase;
 }
 
 interface BatteryManagerLike extends EventTarget {
@@ -3489,6 +3547,10 @@ export function WallpaperStage({
   const softRenderPaused = settings.sceneSoftRenderPause && isSoftwareRenderer;
   const effectivePaused = occluded || !settings.playing || batteryPaused;
   const effectiveLiveFps = resolveEffectiveLiveFps(settings.sceneLiveFps, settings.fpsCap);
+  const adaptiveLiveFps = resolveAdaptiveLiveFps(effectiveLiveFps, {
+    windowBlurred: winBlurred,
+    pauseOnBlur: settings.pauseOnBlur,
+  });
   const effectiveAudioEnergy = audioEnergyProp ?? snap.audioEnergy;
   const audioEnergyRef = useRef<number | number[]>(effectiveAudioEnergy);
 
@@ -3587,6 +3649,7 @@ export function WallpaperStage({
       data-pmx-wallpaper-paused={effectivePaused ? "1" : "0"}
       data-pmx-wallpaper-occluded={occluded ? "1" : "0"}
       data-pmx-fps-cap={String(effectiveLiveFps)}
+      data-pmx-live-fps={String(adaptiveLiveFps)}
       data-pmx-battery-paused={batteryPaused ? "1" : "0"}
       data-pmx-soft-render-paused={softRenderPaused ? "1" : "0"}
       className={className ? `pmx-wp-stage ${className}` : "pmx-wp-stage"}
@@ -3637,7 +3700,7 @@ export function WallpaperStage({
               poster={currentWallpaper.previewUrl}
               userProps={resolvedProps}
               paused={liveRuntimePaused || !settings.sceneLive}
-              fpsLimit={effectiveLiveFps}
+              fpsLimit={adaptiveLiveFps}
               muted={!settings.videoAudioEnabled}
               volume={settings.videoVolume}
               objectFit={settings.objectFit}
@@ -3680,7 +3743,7 @@ export function WallpaperStage({
                 )}
                 themeMode={settings.themeMode}
                 paused={liveRuntimePaused || !settings.sceneLive}
-                fpsLimit={effectiveLiveFps}
+                fpsLimit={adaptiveLiveFps}
                 audioReactive={settings.audioReactive}
                 audioEnergyRef={audioEnergyRef}
                 speed={shaderSpeed}
@@ -3695,7 +3758,7 @@ export function WallpaperStage({
               poster={currentWallpaper.previewUrl}
               userProps={resolvedProps}
               paused={liveRuntimePaused}
-              fpsLimit={effectiveLiveFps}
+              fpsLimit={adaptiveLiveFps}
               muted={!settings.videoAudioEnabled}
               volume={settings.videoVolume}
               objectFit={settings.objectFit}
@@ -3706,7 +3769,7 @@ export function WallpaperStage({
               wallpaper={currentWallpaper}
               themeMode={settings.themeMode}
               paused={liveRuntimePaused || !settings.sceneLive}
-              fpsLimit={effectiveLiveFps}
+              fpsLimit={adaptiveLiveFps}
               audioReactive={settings.audioReactive}
               audioEnergy={effectiveAudioEnergy}
               objectFit={settings.objectFit}

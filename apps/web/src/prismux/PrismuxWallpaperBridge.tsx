@@ -100,7 +100,7 @@ export function buildFreshWallpaperMediaUrl(
   return daemon.resolveMediaUrl(wallpaper.mediaUrl);
 }
 
-const HARD_OCCLUSION_REASONS = new Set(["minimized", "lock-screen", "suspend"]);
+const HARD_OCCLUSION_REASONS = new Set(["minimized", "hidden", "lock-screen", "suspend"]);
 
 /**
  * Z-0 Fullscreen Wallpaper Stage (0 Token visual layer).

@@ -1398,10 +1398,31 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
     let receivedLiveOcclusionEvent = false;
     let docHidden = typeof document !== "undefined" ? document.visibilityState === "hidden" : false;
 
+    const syncRootPowerAttrs = (nextOccluded: boolean) => {
+      if (typeof document === "undefined" || !document.documentElement) return;
+      const html = document.documentElement;
+      if (nextOccluded) {
+        html.setAttribute("data-pmx-occluded", "1");
+      } else {
+        html.removeAttribute("data-pmx-occluded");
+      }
+    };
+
+    const syncRootBlurAttr = (blurred: boolean) => {
+      if (typeof document === "undefined" || !document.documentElement) return;
+      const html = document.documentElement;
+      if (blurred) {
+        html.setAttribute("data-pmx-window-blurred", "1");
+      } else {
+        html.removeAttribute("data-pmx-window-blurred");
+      }
+    };
+
     const recompute = () => {
       const nextOccluded = bridgeOccluded || docHidden;
       setOccluded(nextOccluded);
       wallpaperStore.setOccluded(nextOccluded);
+      syncRootPowerAttrs(nextOccluded);
     };
 
     const handleVisibility = () => {
@@ -1410,7 +1431,14 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
         receivedLiveOcclusionEvent = true;
         bridgeOccluded = false;
       }
+      syncRootBlurAttr(
+        docHidden || (typeof document.hasFocus === "function" && !document.hasFocus()),
+      );
       recompute();
+    };
+
+    const handleWindowBlur = () => {
+      syncRootBlurAttr(true);
     };
 
     const handleWindowFocus = () => {
@@ -1419,13 +1447,18 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
         receivedLiveOcclusionEvent = true;
         bridgeOccluded = false;
       }
+      syncRootBlurAttr(docHidden);
       recompute();
     };
 
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", handleVisibility);
+      syncRootBlurAttr(
+        docHidden || (typeof document.hasFocus === "function" && !document.hasFocus()),
+      );
     }
     if (typeof window !== "undefined") {
+      window.addEventListener("blur", handleWindowBlur);
       window.addEventListener("focus", handleWindowFocus);
     }
 
@@ -1457,8 +1490,11 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
       cancelled = true;
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", handleVisibility);
+        document.documentElement?.removeAttribute("data-pmx-occluded");
+        document.documentElement?.removeAttribute("data-pmx-window-blurred");
       }
       if (typeof window !== "undefined") {
+        window.removeEventListener("blur", handleWindowBlur);
         window.removeEventListener("focus", handleWindowFocus);
       }
       unsubscribeOcclusion?.();

@@ -10,6 +10,7 @@ import {
   renderSteamScenePlayerHtml,
   unwrapSceneValue,
 } from "../wallpapers/SteamScenePackage.js";
+import { buildWebBridgeScript } from "../wallpapers/WallpaperWebBridge.js";
 
 const assert: typeof NodeAssert = NodeAssert;
 const { Buffer } = NodeBuffer;
@@ -1140,4 +1141,272 @@ test("Conditional real-world verification on local Steam 431960 scene.pkg archiv
   }
 
   assert.ok(checkedCount > 0);
+});
+
+test("Static image-only Steam scene idles at 0 FPS and wakes parallax strictly on demand until settled", () => {
+  const manifest = {
+    pkgPath: "synthetic-static.pkg",
+    pkgMagic: "PKGV0023",
+    pkgFileSize: 1024,
+    pkgMtimeMs: 1,
+    orthoWidth: 3840,
+    orthoHeight: 2160,
+    width: 3840,
+    height: 2160,
+    hasVideo: false,
+    layers: [
+      {
+        name: "static_bg",
+        assetIndex: 0,
+        kind: "image" as const,
+        originX: 1920,
+        originY: 1080,
+        width: 3840,
+        height: 2160,
+        scaleX: 1,
+        scaleY: 1,
+        angleZ: 0,
+        alpha: 1,
+        parallaxX: 0.4,
+        parallaxY: 0.4,
+        effects: [],
+      },
+    ],
+    sounds: [],
+    assets: [],
+  };
+
+  const html = renderSteamScenePlayerHtml(manifest, "Static Scene");
+  const scriptMatch = /<script data-pmx-scene-player="1">([\s\S]*?)<\/script>/.exec(html);
+  assert.ok(scriptMatch && scriptMatch[1]);
+
+  interface FakeNode {
+    tagName: string;
+    id: string;
+    className: string;
+    style: Record<string, string>;
+    children: FakeNode[];
+    appendChild: (child: FakeNode) => FakeNode;
+    addEventListener: () => void;
+  }
+  const makeEl = (tag: string): FakeNode => ({
+    tagName: tag.toUpperCase(),
+    id: "",
+    className: "",
+    style: {},
+    children: [],
+    appendChild(child: FakeNode) {
+      this.children.push(child);
+      return child;
+    },
+    addEventListener: () => undefined,
+  });
+
+  const viewportEl = makeEl("div");
+  viewportEl.id = "pmx-viewport";
+  const rafQueue: Array<(ts: number) => void> = [];
+  const winListeners = new Map<string, Array<(ev: unknown) => void>>();
+  const fakeWin: Record<string, unknown> = {
+    innerWidth: 1920,
+    innerHeight: 1080,
+    matchMedia: () => ({ matches: false }),
+    parent: { postMessage: () => undefined },
+    addEventListener: (type: string, cb: (ev: unknown) => void) => {
+      const list = winListeners.get(type) ?? [];
+      list.push(cb);
+      winListeners.set(type, list);
+    },
+  };
+  fakeWin["window"] = fakeWin;
+
+  NodeVM.runInNewContext(scriptMatch[1], {
+    window: fakeWin,
+    document: {
+      hidden: false,
+      readyState: "complete",
+      documentElement: { clientWidth: 1920, clientHeight: 1080 },
+      getElementById: (id: string) => (id === "pmx-viewport" ? viewportEl : null),
+      createElement: makeEl,
+      addEventListener: () => undefined,
+    },
+    requestAnimationFrame: (cb: (ts: number) => void) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    },
+    cancelAnimationFrame: () => undefined,
+    queueMicrotask,
+    setTimeout: () => 1,
+    clearTimeout: () => undefined,
+  });
+
+  // Pure static image scene must NOT start a 30 FPS idle rAF loop on load (0% GPU!)
+  assert.equal(rafQueue.length, 0, "Static scene with zero motion effects must idle at 0 rAF");
+
+  // Pointer movement wakes on-demand parallax smoothly and stops automatically once settled
+  for (const cb of winListeners.get("pointermove") ?? []) {
+    cb({ clientX: 1920, clientY: 1080 });
+  }
+  assert.equal(rafQueue.length, 1, "Pointer movement should wake on-demand parallax loop");
+
+  let ts = 100;
+  let steps = 0;
+  while (rafQueue.length > 0 && steps < 240) {
+    ts += 40;
+    rafQueue.shift()!(ts);
+    steps += 1;
+  }
+  assert.equal(
+    rafQueue.length,
+    0,
+    "Static scene parallax loop must settle and stop scheduling rAF automatically",
+  );
+  assert.ok(steps > 1 && steps < 240, `Expected smooth convergence before cap, got ${steps} ticks`);
+});
+
+test("WallpaperWebBridge enforces host FPS pacing, caps HiDPI DPR to 1.0, defaults WebGL low-power, and unpatches draw calls after first frame", async () => {
+  const scriptHtml = buildWebBridgeScript({});
+  const scriptMatch = /<script data-pmx-we-bridge="1">([\s\S]*?)<\/script>/.exec(scriptHtml);
+  assert.ok(scriptMatch && scriptMatch[1]);
+
+  let nextRealRafId = 1;
+  const activeRealRafs = new Map<number, (ts: number) => void>();
+  const winListeners = new Map<string, Array<(ev: unknown) => void>>();
+  const posted: Array<{ type?: string }> = [];
+  const glCalls: Array<{ contextType: string; attrs: Record<string, unknown> | undefined }> = [];
+
+  class FakeCanvasElement {
+    getContext(contextType: string, attrs?: Record<string, unknown>) {
+      glCalls.push({ contextType, attrs });
+      return {};
+    }
+  }
+  const origDrawElements = function fakeDrawElements() {
+    return "ok";
+  };
+  const origDrawArrays = function fakeDrawArrays() {
+    return "ok";
+  };
+  class FakeWebGL2 {
+    drawElements = origDrawElements;
+    drawArrays = origDrawArrays;
+  }
+  FakeWebGL2.prototype.drawElements = origDrawElements;
+  FakeWebGL2.prototype.drawArrays = origDrawArrays;
+
+  const fakeWin: Record<string, unknown> = {
+    devicePixelRatio: 2,
+    location: { href: "http://127.0.0.1:47910/v1/wallpapers/web/demo/index.html" },
+    parent: {
+      postMessage: (msg: { type?: string }) => {
+        posted.push(msg);
+      },
+    },
+    requestAnimationFrame: (cb: (ts: number) => void) => {
+      const id = nextRealRafId++;
+      activeRealRafs.set(id, cb);
+      return id;
+    },
+    cancelAnimationFrame: (id: number) => {
+      activeRealRafs.delete(id);
+    },
+    addEventListener: (type: string, cb: (ev: unknown) => void) => {
+      const list = winListeners.get(type) ?? [];
+      list.push(cb);
+      winListeners.set(type, list);
+    },
+    WebGL2RenderingContext: FakeWebGL2,
+  };
+  fakeWin["window"] = fakeWin;
+
+  NodeVM.runInNewContext(scriptMatch[1], {
+    window: fakeWin,
+    document: {
+      hidden: false,
+      readyState: "complete",
+      documentElement: { clientWidth: 1920, clientHeight: 1080 },
+      addEventListener: () => undefined,
+      querySelectorAll: () => [],
+      querySelector: () => null,
+    },
+    HTMLCanvasElement: FakeCanvasElement,
+    URL,
+    queueMicrotask,
+    setTimeout: () => 1,
+    clearTimeout: () => undefined,
+  });
+
+  // 1. HiDPI devicePixelRatio 2.0 is capped to 1.0 (75% fewer fragment pixels on 4K displays)
+  assert.equal(fakeWin["devicePixelRatio"], 1);
+
+  // 2. WebGL contexts default to powerPreference: "low-power" while preserving caller options
+  const canvas = new FakeCanvasElement();
+  canvas.getContext("webgl2");
+  canvas.getContext("webgl", { alpha: false });
+  canvas.getContext("webgl2", { powerPreference: "high-performance" });
+  assert.deepEqual({ ...glCalls[0]?.attrs }, { powerPreference: "low-power" });
+  assert.deepEqual({ ...glCalls[1]?.attrs }, { powerPreference: "low-power", alpha: false });
+  assert.deepEqual({ ...glCalls[2]?.attrs }, { powerPreference: "high-performance" });
+
+  // 3. First WebGL drawElements emits prismuxWebReady and restores native prototype method (0 hot-path wrapper cost)
+  assert.notEqual(FakeWebGL2.prototype.drawElements, origDrawElements);
+  const glInst = Object.create(FakeWebGL2.prototype) as {
+    drawElements: (mode: number, count: number) => string;
+  };
+  glInst.drawElements(4, 6);
+  await Promise.resolve();
+  assert.equal(
+    posted.some((m) => m.type === "prismuxWebReady"),
+    true,
+  );
+  assert.equal(FakeWebGL2.prototype.drawElements, origDrawElements);
+
+  // 4. Frame-batched FPS pacing enforces applyGeneralProperties.fps (15 FPS skips 16ms/32ms ticks)
+  for (const cb of winListeners.get("message") ?? []) {
+    cb({
+      data: {
+        type: "wallpaperPropertyListener",
+        applyGeneralProperties: { fps: 15, paused: false },
+      },
+    });
+  }
+  const managedRaf = fakeWin["requestAnimationFrame"] as (cb: (ts: number) => void) => number;
+  const renderedTimestampsA: number[] = [];
+  const renderedTimestampsB: number[] = [];
+  const loopA = (ts: number) => {
+    renderedTimestampsA.push(ts);
+    managedRaf(loopA);
+  };
+  const loopB = (ts: number) => {
+    renderedTimestampsB.push(ts);
+    managedRaf(loopB);
+  };
+  managedRaf(loopA);
+  managedRaf(loopB);
+
+  const stepRealRaf = (ts: number) => {
+    const entries = Array.from(activeRealRafs.entries());
+    activeRealRafs.clear();
+    for (const [, cb] of entries) {
+      cb(ts);
+    }
+  };
+
+  stepRealRaf(1000);
+  stepRealRaf(1016); // < 66.7ms -> skipped
+  stepRealRaf(1032); // < 66.7ms -> skipped
+  stepRealRaf(1048); // < 66.7ms -> skipped
+  stepRealRaf(1070); // >= 66.7ms -> delivered to BOTH same-frame callbacks in batch
+  assert.deepEqual(renderedTimestampsA, [1000, 1070]);
+  assert.deepEqual(renderedTimestampsB, [1000, 1070]);
+
+  // 5. Paused state halts the underlying native rAF pump completely (0 GPU ticks)
+  for (const cb of winListeners.get("message") ?? []) {
+    cb({
+      data: {
+        type: "wallpaperPropertyListener",
+        applyGeneralProperties: { fps: 15, paused: true },
+      },
+    });
+  }
+  assert.equal(activeRealRafs.size, 0, "Paused state must cancel active native rAF pump");
 });

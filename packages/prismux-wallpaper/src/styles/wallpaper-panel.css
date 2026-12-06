@@ -2569,6 +2569,12 @@ html:is(.dark, [data-pmx-theme="dark"]):is(
   background: #450a0a;
 }
 
+/* Pause spinning vinyl thumbnails when window is hidden, occluded, or unfocused (0% idle GPU). */
+html:is([data-pmx-occluded="1"], [data-pmx-window-blurred="1"]) .pmx-wp-vinyl,
+html:is([data-pmx-occluded="1"], [data-pmx-window-blurred="1"]) .pmx-wp-qp__thumb img {
+  animation-play-state: paused !important;
+}
+
 /* ── Reduced Motion & Solid Non-Glass Fallbacks ────────────────────────── */
 @media (prefers-reduced-motion: reduce) {
   .pmx-wp-qp__thumb img,

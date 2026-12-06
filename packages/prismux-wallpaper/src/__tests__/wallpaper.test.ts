@@ -33,6 +33,9 @@ import {
   disposeVideoElement,
   disposeWebWallGLCanvas,
   OCCLUSION_HYSTERESIS_MS,
+  UNFOCUSED_LIVE_FPS_CAP,
+  releaseFreezeCanvas,
+  resolveAdaptiveLiveFps,
   resolveEffectiveLiveFps,
   resolveVideoRecoveryAction,
   silenceAndBlankIframe,
@@ -2142,5 +2145,48 @@ describe("@prismux/wallpaper — Store, Filtering, Module Reset, Virtual Window 
     assert.equal(OCCLUSION_HYSTERESIS_MS, 250);
     assert.ok(VIDEO_FREEZE_PROBE_INTERVAL_MS >= 1500);
     assert.ok(VIDEO_FREEZE_PROBE_REQUIRED_STALL_CYCLES >= 2);
+  });
+
+  it("releases freeze-frame canvas VRAM, steps down unfocused live FPS, eliminates 4Hz timeupdate churn, and suspends background animations", async () => {
+    // 1. releaseFreezeCanvas zeroes backing-store dimensions to free 1920x1080 (~8 MB) GPU surface
+    const fakeCanvas = {
+      width: 1920,
+      height: 1080,
+      style: { opacity: "1" },
+      dataset: { pmxFreezeActive: "1" } as Record<string, string | undefined>,
+    };
+    releaseFreezeCanvas(fakeCanvas);
+    assert.equal(fakeCanvas.width, 0);
+    assert.equal(fakeCanvas.height, 0);
+    assert.equal(fakeCanvas.style.opacity, "0");
+    assert.equal(fakeCanvas.dataset.pmxFreezeActive, "0");
+
+    // 2. Unfocused live FPS step-down caps background Web/Scene/WebWallGL at UNFOCUSED_LIVE_FPS_CAP (15 FPS)
+    assert.equal(UNFOCUSED_LIVE_FPS_CAP, 15);
+    assert.equal(resolveAdaptiveLiveFps(60, { windowBlurred: false, pauseOnBlur: false }), 60);
+    assert.equal(resolveAdaptiveLiveFps(60, { windowBlurred: true, pauseOnBlur: false }), 15);
+    assert.equal(resolveAdaptiveLiveFps(30, { windowBlurred: true, pauseOnBlur: false }), 15);
+    assert.equal(resolveAdaptiveLiveFps(10, { windowBlurred: true, pauseOnBlur: false }), 10);
+    assert.equal(resolveAdaptiveLiveFps(60, { windowBlurred: true, pauseOnBlur: true }), 60);
+
+    // 3. Static verification of WallpaperStage & panel CSS GPU power reductions
+    const here = dirname(fileURLToPath(import.meta.url));
+    const pkgRoot = join(here, "..", "..");
+    const [stageSrc, panelCss] = await Promise.all([
+      readFile(join(pkgRoot, "src", "WallpaperStage.tsx"), "utf8"),
+      readFile(join(pkgRoot, "src", "styles", "wallpaper-panel.css"), "utf8"),
+    ]);
+    assert.match(stageSrc, /releaseFreezeCanvas\(canvas\)/);
+    assert.match(stageSrc, /target\.preload = cur\.paused \? "metadata" : "auto"/);
+    assert.match(
+      stageSrc,
+      /if \(hasValidFrame && !freezeActive && failedCanonicalRef\.current !== canonicalSrc\)/,
+    );
+    assert.match(stageSrc, /visibility:\s*videoReady && !videoFailed \? "hidden" : "visible"/);
+    assert.match(stageSrc, /data-pmx-live-fps=\{String\(adaptiveLiveFps\)\}/);
+    assert.match(
+      panelCss,
+      /html:is\(\[data-pmx-occluded="1"\],\s*\[data-pmx-window-blurred="1"\]\) \.pmx-wp-vinyl/,
+    );
   });
 });

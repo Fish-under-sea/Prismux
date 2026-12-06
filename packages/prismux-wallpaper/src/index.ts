@@ -17,6 +17,9 @@ export {
   VIDEO_FREEZE_PROBE_INTERVAL_MS,
   VIDEO_FREEZE_PROBE_REQUIRED_STALL_CYCLES,
   WATCHDOG_BACKOFF_MS,
+  UNFOCUSED_LIVE_FPS_CAP,
+  releaseFreezeCanvas,
+  resolveAdaptiveLiveFps,
   resolveEffectiveLiveFps,
   resolveVideoRecoveryAction,
 } from "./WallpaperStage.js";
