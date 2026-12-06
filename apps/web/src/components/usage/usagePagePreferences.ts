@@ -8,8 +8,11 @@ const UsagePagePreferencesSchema = Schema.Struct({
   metric: Schema.Literals(["cost", "tokens", "limits"]),
   windowDays: Schema.Literals([1, 7, 30, 90]),
   hiddenProviders: Schema.optional(Schema.Array(UsageProviderKind)),
+  currency: Schema.optional(Schema.Literals(["USD", "CNY"])),
+  chartView: Schema.optional(Schema.Literals(["heatmap", "trend"])),
 });
 export type UsagePagePreferences = typeof UsagePagePreferencesSchema.Type;
+export type UsageChartViewMode = "heatmap" | "trend";
 
 const DEFAULT_PREFERENCES: UsagePagePreferences = { metric: "limits", windowDays: 30 };
 

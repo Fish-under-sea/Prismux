@@ -1,5 +1,10 @@
 import { T, useGT, useLocale, Var } from "gt-react";
-import { formatPercent, formatTokens, formatUsd } from "@prismux/core-shared/usageFormat";
+import {
+  formatPercent,
+  formatTokens,
+  formatUsageCurrency,
+  type UsageCurrency,
+} from "@prismux/core-shared/usageFormat";
 import { isModelCostUnknown, type ModelTotals } from "@prismux/core-shared/usageMerge";
 
 import { mergeAnsweredUsage, type EnvironmentUsageStatus } from "../../state/usage";
@@ -38,6 +43,7 @@ export function UsageModelDialog({
   model,
   environments,
   metric,
+  currency = "USD",
   chartWindow,
   onSetPrice,
   onClose,
@@ -45,6 +51,7 @@ export function UsageModelDialog({
   readonly model: ModelTotals;
   readonly environments: readonly EnvironmentUsageStatus[];
   readonly metric: UsageChartMetric;
+  readonly currency?: UsageCurrency | undefined;
   readonly chartWindow: UsageChartWindow;
   readonly onSetPrice: () => void;
   readonly onClose: () => void;
@@ -62,12 +69,13 @@ export function UsageModelDialog({
   const costUnknown = isModelCostUnknown(model);
   const hitRate = cacheHitRate(model);
   const perMillion = costPerMillionTokens(model);
+  const formatCurrency = (value: number) => formatUsageCurrency(value, currency, locale);
   const stats = [
-    { label: gt("Cost"), value: costUnknown ? gt("Unpriced") : formatUsd(model.costUsd, locale) },
+    { label: gt("Cost"), value: costUnknown ? gt("Unpriced") : formatCurrency(model.costUsd) },
     { label: gt("Tokens"), value: formatTokens(model.totalTokens) },
     perMillion === null
       ? null
-      : { label: gt("Per 1M tokens"), value: formatUsd(perMillion, locale) },
+      : { label: gt("Per 1M tokens"), value: formatCurrency(perMillion) },
     hitRate === null ? null : { label: gt("Cache hit"), value: formatPercent(hitRate) },
   ].filter((stat) => stat !== null);
 
@@ -114,6 +122,7 @@ export function UsageModelDialog({
               hours={chartWindow.hours}
               hourly={usage.hourly}
               metric={costUnknown ? "tokens" : metric}
+              currency={currency}
               referenceTime={chartWindow.referenceTime}
               resolution={chartWindow.resolution}
               timeZone={chartWindow.timeZone}
@@ -125,7 +134,7 @@ export function UsageModelDialog({
                 <UsageShareBar
                   label={gt("Cost by type")}
                   segments={costTypeSegments(usage.categoryCost)}
-                  format={(value: number) => formatUsd(value, locale)}
+                  format={formatCurrency}
                 />
               )}
               <UsageShareBar
@@ -137,8 +146,8 @@ export function UsageModelDialog({
                 <UsageShareBar
                   label={gt("Cost by speed")}
                   segments={speedCostSegments(usage.speedCost)}
-                  format={(value: number) => formatUsd(value, locale)}
-                  aside={<SpeedPremium premiumUsd={usage.speedCost.premium} />}
+                  format={formatCurrency}
+                  aside={<SpeedPremium premiumUsd={usage.speedCost.premium} currency={currency} />}
                 />
               ) : null}
             </div>
@@ -161,14 +170,20 @@ export function UsageModelDialog({
   );
 }
 
-export function SpeedPremium({ premiumUsd }: { readonly premiumUsd: number }) {
+export function SpeedPremium({
+  premiumUsd,
+  currency = "USD",
+}: {
+  readonly premiumUsd: number;
+  readonly currency?: UsageCurrency | undefined;
+}) {
   const locale = useLocale();
   return (
     <span className="text-xs text-muted-foreground">
       <T>
         Premium{" "}
         <span className="text-foreground tabular-nums">
-          <Var>{formatUsd(premiumUsd, locale)}</Var>
+          <Var>{formatUsageCurrency(premiumUsd, currency, locale)}</Var>
         </span>
       </T>
     </span>

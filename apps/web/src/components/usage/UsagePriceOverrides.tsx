@@ -4,7 +4,11 @@ import {
   type EnvironmentId,
   sessionGrantsScope,
 } from "@prismux/core-contracts";
-import { ChevronDownIcon, PlusIcon, RotateCcwIcon, XIcon } from "lucide-react";
+import {
+  DEFAULT_USD_TO_CNY_RATE,
+  type UsageCurrency,
+} from "@prismux/core-shared/usageFormat";
+import { ChevronDownIcon, PlusIcon, RotateCcwIcon, SparklesIcon, XIcon } from "lucide-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useRef, useState } from "react";
@@ -27,8 +31,10 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
-import { Menu, MenuCheckboxItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import { Menu, MenuCheckboxItem, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import { isUsagePriceEdit, USAGE_PRICE_FIELDS } from "./usagePriceForm";
 import {
@@ -45,6 +51,61 @@ import {
   type UsagePriceTarget,
   type UsagePriceWriteResult,
 } from "./usagePriceTargets";
+import {
+  OFFICIAL_MODEL_PRICING_PRESETS,
+  convertCurrencyRateStringToUsd,
+  convertUsdRateStringToCurrency,
+  formatPresetRateNumber,
+  type OfficialModelPricingPreset,
+} from "./usagePricingPresets";
+
+const PRESET_VENDORS = [
+  ...new Set(OFFICIAL_MODEL_PRICING_PRESETS.map((preset) => preset.vendor)),
+];
+
+function convertDraftsCurrency(
+  drafts: readonly UsagePriceDraft[],
+  fromCurrency: UsageCurrency,
+  toCurrency: UsageCurrency,
+): readonly UsagePriceDraft[] {
+  if (fromCurrency === toCurrency) return drafts;
+  const convert =
+    toCurrency === "CNY"
+      ? (value: string) => convertUsdRateStringToCurrency(value, "CNY")
+      : (value: string) => convertCurrencyRateStringToUsd(value, "CNY");
+  return drafts.map((draft) => {
+    const nextValues: Partial<Record<UsagePriceField, string>> = {};
+    for (const [key, value] of Object.entries(draft.values) as Array<[UsagePriceField, string]>) {
+      nextValues[key] = convert(value);
+    }
+    return { ...draft, values: nextValues };
+  });
+}
+
+function presetToDisplayValues(
+  preset: OfficialModelPricingPreset,
+  currency: UsageCurrency,
+): Partial<Record<UsagePriceField, string>> {
+  const source = currency === "CNY" ? preset.cny : preset.usd;
+  return {
+    inputCostPerMillionTokens: formatPresetRateNumber(source.inputCostPerMillionTokens),
+    outputCostPerMillionTokens: formatPresetRateNumber(source.outputCostPerMillionTokens),
+    ...(source.cacheReadCostPerMillionTokens === undefined
+      ? {}
+      : {
+          cacheReadCostPerMillionTokens: formatPresetRateNumber(
+            source.cacheReadCostPerMillionTokens,
+          ),
+        }),
+    ...(source.cacheWriteCostPerMillionTokens === undefined
+      ? {}
+      : {
+          cacheWriteCostPerMillionTokens: formatPresetRateNumber(
+            source.cacheWriteCostPerMillionTokens,
+          ),
+        }),
+  };
+}
 
 const priceTargetsAtom = Atom.make((get): readonly UsagePriceTarget[] =>
   [...get(environmentPresentations.presentationsAtom)].map(([environmentId, environment]) => {
@@ -99,15 +160,22 @@ export function UsagePriceOverrides({
   usage,
   initialSelectedEnvironmentIds,
   initialModel,
+  currency,
+  onCurrencyChange,
   onOpenChange,
 }: {
   readonly usage: readonly EnvironmentUsageStatus[];
   readonly initialSelectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly initialModel?: string | undefined;
+  readonly currency?: UsageCurrency | undefined;
+  readonly onCurrencyChange?: ((currency: UsageCurrency) => void) | undefined;
   readonly onOpenChange: (open: boolean) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const [localCurrency, setLocalCurrency] = useState<UsageCurrency>(currency ?? "USD");
+  const activeCurrency: UsageCurrency = currency ?? localCurrency;
+  const [presetVendor, setPresetVendor] = useState<string>("all");
   const environments = useAtomValue(priceTargetsAtom).map((target) =>
     target.unavailable === null ? target : { ...target, unavailable: messages(target.unavailable) },
   );
@@ -141,6 +209,7 @@ export function UsagePriceOverrides({
   const models = [
     ...new Set([
       ...customModels,
+      ...OFFICIAL_MODEL_PRICING_PRESETS.map((preset) => preset.model),
       ...usage
         .filter((environment) =>
           selected.some((target) => target.environmentId === environment.environmentId),
@@ -148,6 +217,10 @@ export function UsagePriceOverrides({
         .flatMap((environment) => environment.summary?.buckets.map((bucket) => bucket.model) ?? []),
     ]),
   ].sort();
+  const filteredPresets =
+    presetVendor === "all"
+      ? OFFICIAL_MODEL_PRICING_PRESETS
+      : OFFICIAL_MODEL_PRICING_PRESETS.filter((preset) => preset.vendor === presetVendor);
   const newModels = new Set(
     drafts.filter((draft) => draft.isNew).map((draft) => draft.model.trim()),
   );
@@ -166,7 +239,11 @@ export function UsagePriceOverrides({
     ...drafts.filter((draft) => draft.isNew),
   ];
   const stagedDrafts = drafts.filter((draft) => !isEmptyUsagePriceDraft(draft));
-  const errors = usagePriceTableErrors(selected, stagedDrafts, messages);
+  const stagedDraftsUsd =
+    activeCurrency === "USD"
+      ? stagedDrafts
+      : convertDraftsCurrency(stagedDrafts, activeCurrency, "USD");
+  const errors = usagePriceTableErrors(selected, stagedDraftsUsd, messages);
   // New rows still block Save, but show a price error only once a price or mapping is typed.
   const awaitingPrice = new Set<string>();
   for (const draft of stagedDrafts) {
@@ -227,10 +304,61 @@ export function UsagePriceOverrides({
       setDrafts((previous) => previous.filter((entry) => entry.id !== draft.id));
     else updateDraft(draft);
   };
+  const selectCurrency = (nextCurrency: UsageCurrency) => {
+    if (nextCurrency === activeCurrency) return;
+    setDrafts((previous) => convertDraftsCurrency(previous, activeCurrency, nextCurrency));
+    setLocalCurrency(nextCurrency);
+    onCurrencyChange?.(nextCurrency);
+    setAttempt(null);
+  };
+  const applyOfficialPresets = (
+    presetsToApply: readonly OfficialModelPricingPreset[],
+    presetCurrency: UsageCurrency,
+  ) => {
+    setDrafts((previous) => {
+      const converted = convertDraftsCurrency(previous, activeCurrency, presetCurrency);
+      const next = [...converted];
+      for (const preset of presetsToApply) {
+        const displayValues = presetToDisplayValues(preset, presetCurrency);
+        const existingCustom = customModels.includes(preset.model);
+        const existingIndex = next.findIndex(
+          (entry) =>
+            (existingCustom && entry.id === `model:${preset.model}`) ||
+            entry.model.trim() === preset.model,
+        );
+        if (existingIndex >= 0) {
+          const current = next[existingIndex]!;
+          next[existingIndex] = {
+            ...current,
+            removed: false,
+            values: { ...current.values, ...displayValues },
+          };
+        } else {
+          const id = existingCustom ? `model:${preset.model}` : `new:${nextRowId.current++}`;
+          next.push({
+            id,
+            model: preset.model,
+            isNew: !existingCustom,
+            values: displayValues,
+          });
+        }
+      }
+      return next;
+    });
+    if (presetCurrency !== activeCurrency) {
+      setLocalCurrency(presetCurrency);
+      onCurrencyChange?.(presetCurrency);
+    }
+    setAttempt(null);
+  };
   const editCell = (row: UsagePriceDraft, field: UsagePriceField, value: string) => {
     const values = { ...row.values, [field]: value };
-    const original = usagePriceCell(selected, row.model, field, messages);
-    if (matchesSaved(row, original, value)) delete values[field];
+    const originalUsd = usagePriceCell(selected, row.model, field, messages);
+    const originalDisplay = {
+      ...originalUsd,
+      value: convertUsdRateStringToCurrency(originalUsd.value, activeCurrency),
+    };
+    if (matchesSaved(row, originalDisplay, value)) delete values[field];
     updateOrDropDraft({ ...row, values });
   };
   const editAlias = (row: UsagePriceDraft, value: string) => {
@@ -241,7 +369,7 @@ export function UsagePriceOverrides({
   const save = async (retry = false) => {
     if (pending) return;
     const destinations = retry ? failedDestinations : selected;
-    const edits = retry && attempt ? attempt.drafts : stagedDrafts;
+    const edits = retry && attempt ? attempt.drafts : stagedDraftsUsd;
     if (destinations.length === 0 || edits.length === 0) return;
     const targets = destinations.map(
       (destination) =>
@@ -363,10 +491,123 @@ export function UsagePriceOverrides({
                 </MenuPopup>
               </Menu>
             </div>
-            <span className="text-xs text-muted-foreground">
-              <T>USD / million tokens</T>
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <ToggleGroup
+                aria-label={gt("Billing currency")}
+                variant="segmented"
+                value={[activeCurrency]}
+                onValueChange={(next) => {
+                  const value = next[0];
+                  if (value === "USD" || value === "CNY") selectCurrency(value);
+                }}
+              >
+                <Toggle value="USD" disabled={pending}>
+                  {gt("USD ($)")}
+                </Toggle>
+                <Toggle value="CNY" disabled={pending}>
+                  {gt("CNY (¥)")}
+                </Toggle>
+              </ToggleGroup>
+              <span className="text-xs text-muted-foreground">
+                {activeCurrency === "CNY" ? (
+                  <T>CNY / million tokens</T>
+                ) : (
+                  <T>USD / million tokens</T>
+                )}
+              </span>
+            </div>
           </div>
+          {selected.length > 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/25 px-3 py-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+                  <SparklesIcon className="size-3.5 text-muted-foreground" aria-hidden />
+                  <T>Official pricing presets</T>
+                </span>
+                <Select
+                  value={presetVendor}
+                  onValueChange={(value) => {
+                    if (value) setPresetVendor(value);
+                  }}
+                >
+                  <SelectTrigger
+                    aria-label={gt("Preset vendor")}
+                    size="compact"
+                    className="w-auto min-w-28"
+                    disabled={locked}
+                  >
+                    <SelectValue>
+                      {presetVendor === "all"
+                        ? gt("All vendors ({count})", {
+                            count: OFFICIAL_MODEL_PRICING_PRESETS.length,
+                          })
+                        : presetVendor}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup align="start">
+                    <SelectItem value="all">
+                      {gt("All vendors ({count})", {
+                        count: OFFICIAL_MODEL_PRICING_PRESETS.length,
+                      })}
+                    </SelectItem>
+                    {PRESET_VENDORS.map((vendor) => (
+                      <SelectItem key={vendor} value={vendor}>
+                        {vendor}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+                <Menu>
+                  <MenuTrigger
+                    render={<Button variant="outline" size="xs" />}
+                    disabled={locked}
+                  >
+                    <span>
+                      <T>Pick model</T>
+                    </span>
+                    <ChevronDownIcon className="size-3 shrink-0" aria-hidden />
+                  </MenuTrigger>
+                  <MenuPopup align="start" className="max-h-72 overflow-y-auto">
+                    {filteredPresets.map((preset) => {
+                      const rate = activeCurrency === "CNY" ? preset.cny : preset.usd;
+                      const symbol = activeCurrency === "CNY" ? "¥" : "$";
+                      return (
+                        <MenuItem
+                          key={preset.model}
+                          onClick={() => applyOfficialPresets([preset], activeCurrency)}
+                        >
+                          <span className="flex w-full items-center justify-between gap-4">
+                            <span className="font-mono text-xs">{preset.model}</span>
+                            <span className="text-2xs text-muted-foreground tabular-nums">
+                              {`${symbol}${formatPresetRateNumber(rate.inputCostPerMillionTokens)} / ${symbol}${formatPresetRateNumber(rate.outputCostPerMillionTokens)}`}
+                            </span>
+                          </span>
+                        </MenuItem>
+                      );
+                    })}
+                  </MenuPopup>
+                </Menu>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  size="xs"
+                  variant={activeCurrency === "USD" ? "secondary" : "outline"}
+                  disabled={locked}
+                  onClick={() => applyOfficialPresets(filteredPresets, "USD")}
+                >
+                  <T>Apply official USD</T>
+                </Button>
+                <Button
+                  size="xs"
+                  variant={activeCurrency === "CNY" ? "secondary" : "outline"}
+                  disabled={locked}
+                  onClick={() => applyOfficialPresets(filteredPresets, "CNY")}
+                >
+                  <T>Apply official CNY</T>
+                </Button>
+              </div>
+            </div>
+          ) : null}
           {selected.length === 0 ? (
             <p className="text-sm text-muted-foreground">
               {environments.length === 0
@@ -512,8 +753,12 @@ export function UsagePriceOverrides({
                                   field.key,
                                   messages,
                                 );
+                                const savedDisplayValue = convertUsdRateStringToCurrency(
+                                  cell.value,
+                                  activeCurrency,
+                                );
                                 const value =
-                                  row.values[field.key] ?? (row.isNew ? "" : cell.value);
+                                  row.values[field.key] ?? (row.isNew ? "" : savedDisplayValue);
                                 return (
                                   <TableCell key={field.key}>
                                     <Input
@@ -611,6 +856,9 @@ export function UsagePriceOverrides({
                 {gt(
                   "Blank cache rates use the input price. Enter 0 for free tokens. A mapped model’s usage counts as the model it maps to.",
                 )}
+                {activeCurrency === "CNY"
+                  ? ` ${gt("CNY values convert against USD storage at 1 USD = {rate} CNY; official CN vendor presets match native CNY list prices.", { rate: DEFAULT_USD_TO_CNY_RATE })}`
+                  : ""}
                 {selected.length > 1
                   ? ` ${gt("Mixed cells keep each environment’s rate until you edit them.")}`
                   : ""}

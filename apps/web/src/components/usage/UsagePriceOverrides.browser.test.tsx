@@ -82,4 +82,19 @@ describe("UsagePriceOverrides", () => {
       .toHaveTextContent("Output is required on workstation.");
     await expect.element(page.getByRole("button", { name: "Save changes" })).toBeDisabled();
   });
+
+  it("switches between USD and CNY billing and loads official MiniMax presets", async () => {
+    await using _screen = await renderPrices();
+    await expect.element(page.getByText("USD / million tokens")).toBeVisible();
+
+    await userEvent.click(page.getByRole("button", { name: "CNY (¥)" }));
+    await expect.element(page.getByText("CNY / million tokens")).toBeVisible();
+
+    await userEvent.click(page.getByRole("button", { name: "Apply official CNY" }));
+    await expect.element(page.getByLabelText("Input price for minimax-m4")).toHaveValue("5");
+    await expect.element(page.getByLabelText("Output price for minimax-m4")).toHaveValue("20");
+    await expect
+      .element(page.getByLabelText("Input price for minimax-m3.1-flash"))
+      .toHaveValue("1.08");
+  });
 });

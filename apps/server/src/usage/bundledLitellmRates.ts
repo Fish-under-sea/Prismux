@@ -16,7 +16,7 @@
  *   - Zhipu GLM 5.4 / 5.3 / 5.2 / 5.1 / 5 / 4.x
  *   - Alibaba Qwen 4 / 3.8 / 3.7 (>256k tier) / 3.5 / 3-Coder / 3
  *   - Moonshot Kimi K3.1 / K3 / K2.7 / K2.6 / K2.5 / K2
- *   - MiniMax M3.1 / M3 (>512k tier) / M2.7 / M2.5 / M2.1 / M1
+ *   - MiniMax M4 / M3.1 / M3.1-Flash / M3 (>512k tier) / M2.7 / M2.5 / M2.1 / M1
  *   - xAI Grok 4.7 / 4.6 / 4.5 / 4.3 / 4.20 / Build 0.1 / 4 / 3 (>200k tier)
  *   - ByteDance Doubao / Seed 2.1 / 2.0 / 1.6 / 1.5
  *   - Mistral Large 4 / Medium 3.5 / Large 3 / Small 4 / Ministral 3 / Devstral / Codestral
@@ -936,7 +936,31 @@ export const BUNDLED_LITELLM_RATES_DOCUMENT: Readonly<Record<string, BundledLite
   // =========================================================================
   // MiniMax (official 2026-08 ~ 2026-12)
   // =========================================================================
+  "minimax-m4": {
+    input_cost_per_token: 0.8e-6,
+    output_cost_per_token: 3.1e-6,
+    cache_read_input_token_cost: 0.05e-6,
+    cache_creation_input_token_cost: 0.8e-6,
+  },
+  "MiniMax-M4": {
+    input_cost_per_token: 0.8e-6,
+    output_cost_per_token: 3.1e-6,
+    cache_read_input_token_cost: 0.05e-6,
+    cache_creation_input_token_cost: 0.8e-6,
+  },
+  "minimax-m3.1": {
+    input_cost_per_token: 0.3e-6,
+    output_cost_per_token: 1.2e-6,
+    cache_read_input_token_cost: 0.03e-6,
+    cache_creation_input_token_cost: 0.3e-6,
+  },
   "minimax-m3.1-flash": {
+    input_cost_per_token: 0.15e-6,
+    output_cost_per_token: 0.6e-6,
+    cache_read_input_token_cost: 0.015e-6,
+    cache_creation_input_token_cost: 0.15e-6,
+  },
+  "MiniMax-M3.1-Flash": {
     input_cost_per_token: 0.15e-6,
     output_cost_per_token: 0.6e-6,
     cache_read_input_token_cost: 0.015e-6,

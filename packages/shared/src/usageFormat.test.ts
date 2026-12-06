@@ -2,7 +2,15 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { UsageSource } from "@prismux/core-contracts";
 
-import { formatHourShort, formatTokens, makeWindow, usageSourceMessages } from "./usageFormat.ts";
+import {
+  DEFAULT_USD_TO_CNY_RATE,
+  formatHourShort,
+  formatTokens,
+  formatUsageCurrency,
+  formatUsd,
+  makeWindow,
+  usageSourceMessages,
+} from "./usageFormat.ts";
 
 function malformedSource(count: number, overrides: Partial<UsageSource> = {}): UsageSource {
   return {
@@ -182,5 +190,20 @@ describe("token formatting", () => {
     expect(formatTokens(999_999)).toBe("1M");
     expect(formatTokens(999_999_999)).toBe("1B");
     expect(formatTokens(-999_999)).toBe("-1M");
+  });
+});
+
+describe("dual-currency usage formatting", () => {
+  it("keeps USD formatting identical to formatUsd and converts CNY using the reference FX rate", () => {
+    expect(formatUsageCurrency(10, "USD", "en")).toBe(formatUsd(10, "en"));
+    expect(formatUsageCurrency(10, "CNY", "zh-CN")).toBe(
+      new Intl.NumberFormat("zh-CN", {
+        style: "currency",
+        currency: "CNY",
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      }).format(10 * DEFAULT_USD_TO_CNY_RATE),
+    );
+    expect(formatUsageCurrency(10, "CNY", "en", 7.0)).toContain("70.00");
   });
 });

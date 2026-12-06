@@ -10,7 +10,14 @@ import {
   type UsageSummary,
   type UsageSummaryInput,
 } from "@prismux/core-contracts";
-import { CircleAlertIcon, ChevronDownIcon, InfoIcon, SlidersHorizontalIcon } from "lucide-react";
+import {
+  ActivityIcon,
+  CircleAlertIcon,
+  ChevronDownIcon,
+  Grid3x3Icon,
+  InfoIcon,
+  SlidersHorizontalIcon,
+} from "lucide-react";
 import { T, useGT, useLocale, useMessages, Var } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { settlePromise } from "@prismux/client-runtime/state/runtime";
@@ -52,8 +59,9 @@ import {
   formatHourShort,
   formatPercent,
   formatTokens,
-  formatUsd,
+  formatUsageCurrency,
   makeWindow,
+  type UsageCurrency,
 } from "@prismux/core-shared/usageFormat";
 import {
   formatUsageContractMismatch,
@@ -83,6 +91,7 @@ import {
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { UsageLimitsSection } from "./UsageLimits";
+import { UsageHeatmap, UsageProviderLegend } from "./UsageHeatmap";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
 import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
@@ -114,6 +123,7 @@ import {
 import {
   readUsagePagePreferences,
   saveUsagePagePreferences,
+  type UsageChartViewMode,
   type UsagePagePreferences,
 } from "./usagePagePreferences";
 import { USAGE_CALL_LOG_MESSAGES, UsageCallLogsSection } from "./UsageCallLogsSection";
@@ -260,7 +270,10 @@ export function UsagePage() {
       preferences.windowDays === 1 ? "hour" : "day",
     ),
   }));
+  const [heatmapWindow, setHeatmapWindow] = useState(() => makeWindow(371, undefined, "day"));
   const metric = preferences.metric;
+  const currency: UsageCurrency = preferences.currency ?? "USD";
+  const chartView: UsageChartViewMode = preferences.chartView ?? "heatmap";
   const showingLimits = metric === "limits";
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [limitsNow, setLimitsNow] = useState(() => Date.now());
@@ -279,6 +292,10 @@ export function UsagePage() {
     isPartial,
     refresh,
   } = useUsage(window, selectedEnvironmentIds, hiddenProviders);
+  const heatmapEnabled = !showingLimits && chartView === "heatmap";
+  const heatmapUsage = useUsage(heatmapWindow, selectedEnvironmentIds, hiddenProviders, {
+    enabled: heatmapEnabled,
+  });
   const merged = shown?.merged ?? answeredUsage;
   const shownWindow = shown?.window ?? window;
   const shownHourly = shownWindow.resolution === "hour";
@@ -353,6 +370,12 @@ export function UsagePage() {
     if (nextMetric === "limits") setLimitsNow(Date.now());
     updatePreferences({ metric: nextMetric });
   };
+  const selectCurrency = (nextCurrency: UsageCurrency) => {
+    updatePreferences({ currency: nextCurrency });
+  };
+  const selectChartView = (nextChartView: UsageChartViewMode) => {
+    updatePreferences({ chartView: nextChartView });
+  };
   const refreshLimits = (automatic = false) =>
     // Settled so the timestamp still advances when a refresh throws.
     settlePromise(() =>
@@ -422,7 +445,18 @@ export function UsagePage() {
     }
     refreshingRef.current = true;
     setIsRefreshing(true);
-    void refresh(nextWindow).finally(() => {
+    const refreshes: Promise<unknown>[] = [refresh(nextWindow)];
+    if (heatmapEnabled) {
+      const nextHeatmapWindow = makeWindow(371, undefined, "day");
+      if (
+        nextHeatmapWindow.sinceDay !== heatmapWindow.sinceDay ||
+        nextHeatmapWindow.untilDay !== heatmapWindow.untilDay
+      ) {
+        setHeatmapWindow(nextHeatmapWindow);
+      }
+      refreshes.push(heatmapUsage.refresh(nextHeatmapWindow));
+    }
+    void Promise.allSettled(refreshes).finally(() => {
       refreshingRef.current = false;
       setIsRefreshing(false);
     });
@@ -446,6 +480,9 @@ export function UsagePage() {
   }, [showingLimits, connectedLimitsEnvironments]);
 
   const days = enumerateDays(shownWindow.sinceDay, shownWindow.untilDay);
+  const heatmapShownWindow = heatmapUsage.shown?.window ?? heatmapWindow;
+  const heatmapDays = enumerateDays(heatmapShownWindow.sinceDay, heatmapShownWindow.untilDay);
+  const heatmapMerged = heatmapUsage.shown?.merged ?? merged;
   const hours =
     shownWindow.sinceTime === undefined || shownWindow.untilTime === undefined
       ? []
@@ -661,8 +698,16 @@ export function UsagePage() {
                 hour12={hour12}
                 days={days}
                 hours={hours}
+                heatmapDays={heatmapDays}
+                heatmapMerged={heatmapMerged}
+                heatmapPending={heatmapEnabled && heatmapUsage.isPending}
                 showingKept={showingKept}
                 metric={metric === "tokens" ? "tokens" : "cost"}
+                currency={currency}
+                chartView={chartView}
+                onSelectMetric={selectMetric}
+                onSelectCurrency={selectCurrency}
+                onSelectChartView={selectChartView}
                 selectedEnvironments={selectedEnvironments}
                 availableProviders={availableProviders}
                 hiddenProviders={hiddenProviders}
@@ -679,6 +724,7 @@ export function UsagePage() {
           models={merged.models}
           environments={selectedEnvironments}
           metric={metric === "tokens" ? "tokens" : "cost"}
+          currency={currency}
           chartWindow={{
             days,
             hours,
@@ -695,6 +741,8 @@ export function UsagePage() {
           usage={environments}
           initialSelectedEnvironmentIds={selectedEnvironmentIds}
           initialModel={priceDialog.model}
+          currency={currency}
+          onCurrencyChange={selectCurrency}
           onOpenChange={(open) => {
             if (!open) setPriceDialog(null);
           }}
@@ -710,8 +758,16 @@ function UsageOverview({
   hour12,
   days,
   hours,
+  heatmapDays,
+  heatmapMerged,
+  heatmapPending,
   showingKept,
   metric,
+  currency,
+  chartView,
+  onSelectMetric,
+  onSelectCurrency,
+  onSelectChartView,
   selectedEnvironments,
   availableProviders,
   hiddenProviders,
@@ -724,8 +780,16 @@ function UsageOverview({
   readonly hour12: boolean;
   readonly days: readonly string[];
   readonly hours: readonly string[];
+  readonly heatmapDays: readonly string[];
+  readonly heatmapMerged: MergedUsage;
+  readonly heatmapPending: boolean;
   readonly showingKept: boolean;
   readonly metric: "tokens" | "cost";
+  readonly currency: UsageCurrency;
+  readonly chartView: UsageChartViewMode;
+  readonly onSelectMetric: (metric: UsageMetric) => void;
+  readonly onSelectCurrency: (currency: UsageCurrency) => void;
+  readonly onSelectChartView: (view: UsageChartViewMode) => void;
   readonly selectedEnvironments: readonly EnvironmentUsageStatus[];
   readonly availableProviders: readonly UsageProviderKind[];
   readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
@@ -736,6 +800,7 @@ function UsageOverview({
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
+  const formatCurrency = (value: number) => formatUsageCurrency(value, currency, locale);
   const {
     entries: configuredProviderEntries,
     providerOrder: configuredProviderOrder,
@@ -744,6 +809,8 @@ function UsageOverview({
   const [breakdown, setBreakdown] = useState<"model" | "time" | "calls">(() =>
     isCallLogsHashActive() ? "calls" : "model",
   );
+  const [detailsExpanded, setDetailsExpanded] = useState(false);
+  const [selectedHeatmapDay, setSelectedHeatmapDay] = useState<string | null>(null);
   const shownHourly = shownWindow.resolution === "hour";
   const backendCallLogs = extractBackendCallLogs(selectedEnvironments, hiddenProviders);
   const mergedCallLogs = useUsageCallLogs(backendCallLogs);
@@ -804,6 +871,25 @@ function UsageOverview({
     0,
   );
   const rankedProviders = rankProvidersByMetric(activeProviders, merged.providers, metric);
+  const heatmapProvidersWithData = new Set(providersWithUsage(heatmapMerged.providers));
+  const heatmapActiveProviders = [...PROVIDER_ORDER].filter(
+    (provider) =>
+      heatmapProvidersWithData.has(provider) ||
+      providersWithData.has(provider) ||
+      loading.providers.has(provider),
+  );
+  const heatmapRankedProviders = rankProvidersByMetric(
+    heatmapActiveProviders,
+    heatmapMerged.providers,
+    metric,
+  );
+  const sessionSummaryText = gt(
+    "{count, plural, one {{formatted} session} other {{formatted} sessions}}",
+    {
+      count: merged.sessions,
+      formatted: formatCount(merged.sessions, locale),
+    },
+  );
 
   return (
     <div aria-busy={loadingPartial} className="flex flex-col gap-6">
@@ -812,235 +898,452 @@ function UsageOverview({
           {message}
         </p>
       ))}
-      <section className="grid gap-6 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
-        <div className="flex min-w-0 flex-col gap-5">
-          <div className="flex flex-col gap-1">
-            <p
-              className={cn(
-                "text-4xl font-semibold text-foreground tabular-nums",
-                figureClass(loadingPartial),
-              )}
+
+      {/* Unified dark/glass hero card: 4 KPI tabs in requested order + collapsible detail drawer + Heatmap/Trend switcher */}
+      <section className="overflow-hidden rounded-2xl border border-border/75 bg-card/65 shadow-xs backdrop-blur-sm">
+        {/* Top 4-column KPI header: 真实 token 消耗 | 缓存命中率 | 平均速度 | 总成本 */}
+        <div className="relative border-b border-border/70">
+          <div className="grid grid-cols-2 lg:grid-cols-4">
+            {/* 1. True token usage */}
+            <button
+              type="button"
+              onClick={() => onSelectMetric("tokens")}
+              aria-pressed={metric === "tokens"}
+              className="group relative flex min-w-0 flex-col gap-1.5 px-5 py-4 text-left transition-colors hover:bg-muted/30 focus-visible:bg-muted/35 focus-visible:outline-none"
             >
-              {metric === "cost"
-                ? formatUsd(merged.costUsd, locale)
-                : formatTokens(merged.totalTokens)}
-            </p>
-            <p className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-              <span>
-                <span className={figureClass(loadingPartial)}>
-                  {gt("{count, plural, one {{formatted} sessions} other {{formatted} sessions}}", {
-                    count: merged.sessions,
-                    formatted: formatCount(merged.sessions, locale),
-                  })}
+              <span className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                <span className="truncate">
+                  <T>True token usage</T>
                 </span>
-                {metric === "cost" && ` · ${gt("API estimate")}`}
+                <span className={cn("shrink-0 text-3xs tabular-nums", figureClass(loadingPartial))}>
+                  {sessionSummaryText}
+                </span>
               </span>
-              {metric === "cost" && merged.costQuality.unpricedShare > 0 && (
-                <Popover>
-                  <PopoverTrigger
-                    openOnHover
-                    render={<InlineButton tone="muted" />}
-                    aria-label={gt("Unpriced usage details")}
+              <span
+                className={cn(
+                  "text-2xl font-semibold tracking-tight text-foreground tabular-nums sm:text-3xl",
+                  figureClass(loadingPartial),
+                )}
+              >
+                {formatTokens(merged.totalTokens)}
+              </span>
+              {metric === "tokens" ? (
+                <span
+                  aria-hidden
+                  className="absolute inset-x-0 bottom-0 h-0.5"
+                  style={{ backgroundColor: "var(--pmx-accent, var(--primary))" }}
+                />
+              ) : null}
+            </button>
+
+            {/* 2. Cache hit rate */}
+            <button
+              type="button"
+              onClick={() => setDetailsExpanded((open) => !open)}
+              aria-expanded={detailsExpanded}
+              className="group relative flex min-w-0 flex-col gap-1.5 border-l border-border/50 px-5 py-4 text-left transition-colors hover:bg-muted/30 focus-visible:bg-muted/35 focus-visible:outline-none"
+            >
+              <span className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                <span className="truncate">{m(USAGE_CALL_LOG_MESSAGES.cacheHitRate)}</span>
+                {merged.costQuality.cacheSavingsUsd > 0 ? (
+                  <span
+                    className={cn("shrink-0 text-3xs tabular-nums", figureClass(loadingPartial))}
                   >
-                    <InfoIcon className="size-3" aria-hidden />
-                  </PopoverTrigger>
-                  <PopoverPopup side="top" tooltipStyle>
-                    <T>
-                      API estimate excludes{" "}
-                      <Var>{formatPercent(merged.costQuality.unpricedShare)}</Var> unpriced records.
-                    </T>
-                  </PopoverPopup>
-                </Popover>
-              )}
-            </p>
+                    {gt("Saved {amount}", {
+                      amount: formatCurrency(merged.costQuality.cacheSavingsUsd),
+                    })}
+                  </span>
+                ) : null}
+              </span>
+              <span
+                className={cn(
+                  "text-2xl font-semibold tracking-tight text-foreground tabular-nums sm:text-3xl",
+                  figureClass(loadingPartial),
+                )}
+              >
+                {formatCacheHitRate(callSummary.cacheHitRate)}
+              </span>
+            </button>
+
+            {/* 3. Average speed */}
+            <button
+              type="button"
+              onClick={() => setDetailsExpanded((open) => !open)}
+              aria-expanded={detailsExpanded}
+              className="group relative flex min-w-0 flex-col gap-1.5 border-t border-border/50 px-5 py-4 text-left transition-colors hover:bg-muted/30 focus-visible:bg-muted/35 focus-visible:outline-none lg:border-t-0 lg:border-l"
+            >
+              <span className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                <span className="truncate">{m(USAGE_CALL_LOG_MESSAGES.avgSpeed)}</span>
+                {callSummary.avgTtftMs !== null ? (
+                  <span
+                    className={cn("shrink-0 text-3xs tabular-nums", figureClass(loadingPartial))}
+                  >
+                    {gt("TTFT {duration}", { duration: formatTtft(callSummary.avgTtftMs) })}
+                  </span>
+                ) : null}
+              </span>
+              <span
+                className={cn(
+                  "text-2xl font-semibold tracking-tight text-foreground tabular-nums sm:text-3xl",
+                  figureClass(loadingPartial),
+                )}
+              >
+                {formatTps(callSummary.avgTps)}
+              </span>
+            </button>
+
+            {/* 4. Total cost */}
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() => onSelectMetric("cost")}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  onSelectMetric("cost");
+                }
+              }}
+              aria-pressed={metric === "cost"}
+              className="group relative flex min-w-0 cursor-pointer flex-col gap-1.5 border-t border-l border-border/50 px-5 py-4 text-left transition-colors hover:bg-muted/30 focus-visible:bg-muted/35 focus-visible:outline-none lg:border-t-0"
+            >
+              <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                <span className="inline-flex min-w-0 items-center gap-1 truncate">
+                  <span className="truncate">
+                    <T>Total cost</T>
+                  </span>
+                  {merged.costQuality.unpricedShare > 0 ? (
+                    <Popover>
+                      <PopoverTrigger
+                        openOnHover
+                        render={<InlineButton tone="muted" />}
+                        aria-label={gt("Unpriced usage details")}
+                        onClick={(event) => event.stopPropagation()}
+                      >
+                        <InfoIcon className="size-3" aria-hidden />
+                      </PopoverTrigger>
+                      <PopoverPopup side="top" tooltipStyle>
+                        <T>
+                          API estimate excludes{" "}
+                          <Var>{formatPercent(merged.costQuality.unpricedShare)}</Var> unpriced
+                          records.
+                        </T>
+                      </PopoverPopup>
+                    </Popover>
+                  ) : null}
+                </span>
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onSelectCurrency(currency === "USD" ? "CNY" : "USD");
+                  }}
+                  aria-label={
+                    currency === "USD"
+                      ? gt("Switch display currency to CNY")
+                      : gt("Switch display currency to USD")
+                  }
+                  className="shrink-0 rounded-md border border-border/70 bg-muted/40 px-1.5 py-0.5 text-3xs font-medium text-foreground transition-colors hover:bg-muted"
+                >
+                  {currency === "CNY" ? "CNY ¥" : "USD $"}
+                </button>
+              </div>
+              <span
+                className={cn(
+                  "text-2xl font-semibold tracking-tight text-foreground tabular-nums sm:text-3xl",
+                  figureClass(loadingPartial),
+                )}
+              >
+                {formatCurrency(merged.costUsd)}
+              </span>
+              {metric === "cost" ? (
+                <span
+                  aria-hidden
+                  className="absolute inset-x-0 bottom-0 h-0.5"
+                  style={{ backgroundColor: "var(--pmx-accent, var(--primary))" }}
+                />
+              ) : null}
+            </div>
           </div>
 
-          {showChatGptSharing ? (
-            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span>
-                <T>ChatGPT shared usage</T>
-              </span>
-              <ChatGptUsageButton size="xs" />
-            </div>
-          ) : null}
+          {/* Center chevron drawer button */}
+          <button
+            type="button"
+            onClick={() => setDetailsExpanded((open) => !open)}
+            aria-expanded={detailsExpanded}
+            aria-label={
+              detailsExpanded ? gt("Collapse usage totals") : gt("Expand usage totals")
+            }
+            className="absolute bottom-0 left-1/2 z-10 flex size-6 -translate-x-1/2 translate-y-1/2 items-center justify-center rounded-full border border-border/80 bg-background text-muted-foreground shadow-xs transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          >
+            <ChevronDownIcon
+              className={cn(
+                "size-3.5 transition-transform duration-200",
+                detailsExpanded && "rotate-180",
+              )}
+              aria-hidden
+            />
+          </button>
+        </div>
 
-          {rankedProviders.map((provider) => {
-            const totals = merged.providers.find((entry) => entry.provider === provider);
-            const share = metric === "cost" ? (totals?.costShare ?? 0) : (totals?.tokenShare ?? 0);
-            const providerSessions = totals?.sessions ?? 0;
-            const sessionLabel = gt(
-              "{count, plural, one {{formatted} session} other {{formatted} sessions}}",
-              { count: providerSessions, formatted: formatCount(providerSessions, locale) },
-            );
-            const providerLoading = loadingProviders.has(provider);
-            const awaitingData = providerLoading && !providersWithData.has(provider);
-            return (
-              <div key={provider} className="flex flex-col gap-1">
-                <dl className="flex items-baseline justify-between gap-4">
-                  <dt className="flex min-w-0 items-center gap-2 text-sm text-foreground">
-                    <span
-                      aria-hidden
-                      className="size-2 shrink-0 rounded-full"
-                      style={{
-                        backgroundColor: PROVIDER_PRESENTATION[provider].color,
-                      }}
-                    />
-                    <ProviderMark
-                      provider={provider}
-                      entries={configuredProviderEntries}
-                      className="size-4"
-                    />
-                    <span className="flex min-w-0 items-baseline gap-1.5">
-                      <span className="truncate">{getConfiguredProviderLabel(provider)}</span>
-                      <span
+        {/* Collapsible details drawer: provider cards + full 8 totals + type/speed share bars */}
+        {detailsExpanded ? (
+          <div className="flex flex-col gap-5 border-b border-border/70 bg-muted/15 px-5 py-5">
+            {showChatGptSharing ? (
+              <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                <span>
+                  <T>ChatGPT shared usage</T>
+                </span>
+                <ChatGptUsageButton size="xs" />
+              </div>
+            ) : null}
+
+            {rankedProviders.length > 0 ? (
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {rankedProviders.map((provider) => {
+                  const totals = merged.providers.find((entry) => entry.provider === provider);
+                  const share =
+                    metric === "cost" ? (totals?.costShare ?? 0) : (totals?.tokenShare ?? 0);
+                  const providerSessions = totals?.sessions ?? 0;
+                  const sessionLabel = gt(
+                    "{count, plural, one {{formatted} session} other {{formatted} sessions}}",
+                    { count: providerSessions, formatted: formatCount(providerSessions, locale) },
+                  );
+                  const providerLoading = loadingProviders.has(provider);
+                  const awaitingData = providerLoading && !providersWithData.has(provider);
+                  return (
+                    <div
+                      key={provider}
+                      className="flex flex-col gap-1 rounded-xl border border-border/60 bg-background/50 px-3 py-2.5"
+                    >
+                      <dl className="flex items-baseline justify-between gap-2">
+                        <dt className="flex min-w-0 items-center gap-1.5 text-xs text-foreground">
+                          <span
+                            aria-hidden
+                            className="size-2 shrink-0 rounded-full"
+                            style={{
+                              backgroundColor: PROVIDER_PRESENTATION[provider].color,
+                            }}
+                          />
+                          <ProviderMark
+                            provider={provider}
+                            entries={configuredProviderEntries}
+                            className="size-3.5"
+                          />
+                          <span className="truncate font-medium">
+                            {getConfiguredProviderLabel(provider)}
+                          </span>
+                        </dt>
+                        <dd
+                          className={cn(
+                            "shrink-0 text-xs font-medium text-foreground tabular-nums",
+                            figureClass(providerLoading),
+                          )}
+                        >
+                          {awaitingData
+                            ? "-"
+                            : metric === "cost"
+                              ? formatCurrency(totals?.costUsd ?? 0)
+                              : formatTokens(totals?.totalTokens ?? 0)}
+                        </dd>
+                      </dl>
+                      <p
                         className={cn(
-                          "shrink-0 whitespace-nowrap text-2xs text-muted-foreground tabular-nums",
+                          "text-3xs text-muted-foreground tabular-nums",
                           figureClass(providerLoading),
                           awaitingData && "invisible",
                         )}
                       >
-                        {sessionLabel}
-                      </span>
-                    </span>
-                  </dt>
-                  <dd
-                    className={cn(
-                      "shrink-0 text-sm font-medium text-foreground tabular-nums",
-                      figureClass(providerLoading),
-                    )}
-                  >
-                    {awaitingData
-                      ? "-"
-                      : metric === "cost"
-                        ? formatUsd(totals?.costUsd ?? 0, locale)
-                        : formatTokens(totals?.totalTokens ?? 0)}
-                  </dd>
-                </dl>
-                <p
-                  className={cn(
-                    "text-xs text-muted-foreground",
-                    figureClass(providerLoading),
-                    awaitingData && "invisible",
-                  )}
-                >
-                  {metric === "cost"
-                    ? gt("{share} of cost · {tokens} tokens", {
-                        share: formatPercent(share),
-                        tokens: formatTokens(totals?.totalTokens ?? 0),
-                      })
-                    : gt("{share} of tokens · {cost}", {
-                        share: formatPercent(share),
-                        cost: formatUsd(totals?.costUsd ?? 0, locale),
-                      })}
-                </p>
+                        {metric === "cost"
+                          ? gt("{share} of cost · {tokens} tokens", {
+                              share: formatPercent(share),
+                              tokens: formatTokens(totals?.totalTokens ?? 0),
+                            })
+                          : gt("{share} of tokens · {cost}", {
+                              share: formatPercent(share),
+                              cost: formatCurrency(totals?.costUsd ?? 0),
+                            })}
+                        {` · ${sessionLabel}`}
+                      </p>
+                    </div>
+                  );
+                })}
               </div>
-            );
-          })}
-        </div>
+            ) : null}
 
-        <div className="flex min-w-0 flex-col gap-3">
-          <h2 className="text-sm font-medium text-foreground">
-            {shownHourly
-              ? metric === "tokens"
-                ? gt("Hourly processed tokens")
-                : gt("Hourly cost")
-              : metric === "tokens"
-                ? gt("Daily processed tokens")
-                : gt("Daily cost")}
-          </h2>
-          <UsageProviderChart
-            providers={activeProviders}
-            loadingProviders={chartLoadingProviders}
-            days={days}
-            daily={merged.daily}
-            hours={hours}
-            hourly={merged.hourly}
-            metric={metric}
-            referenceTime={shownWindow.untilTime}
-            resolution={shownHourly ? "hour" : "day"}
-            timeZone={shownWindow.timeZone}
-            hour12={hour12}
-          />
-        </div>
-      </section>
+            <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
+              <Metric
+                loading={loadingPartial}
+                label={gt("Processed tokens")}
+                value={formatTokens(merged.totalTokens)}
+              />
+              <Metric
+                loading={loadingPartial}
+                label={gt("Cached input")}
+                value={formatTokens(merged.cachedInputTokens)}
+              />
+              <Metric
+                loading={loadingPartial}
+                label={gt("Uncached input")}
+                value={formatTokens(merged.uncachedInputTokens)}
+              />
+              <Metric
+                loading={loadingPartial}
+                label={gt("Output", { $context: "output tokens" })}
+                value={formatTokens(merged.outputTokens)}
+              />
+              <Metric
+                loading={loadingPartial}
+                label={gt("Cache savings")}
+                value={formatCurrency(merged.costQuality.cacheSavingsUsd)}
+              />
+              <Metric
+                loading={loadingPartial}
+                label={m(USAGE_CALL_LOG_MESSAGES.avgTtft)}
+                value={formatTtft(callSummary.avgTtftMs)}
+              />
+              <Metric
+                loading={loadingPartial}
+                label={m(USAGE_CALL_LOG_MESSAGES.avgSpeed)}
+                value={formatTps(callSummary.avgTps)}
+              />
+              <Metric
+                loading={loadingPartial}
+                label={m(USAGE_CALL_LOG_MESSAGES.cacheHitRate)}
+                value={formatCacheHitRate(callSummary.cacheHitRate)}
+              />
+            </dl>
 
-      <section className="flex flex-col gap-2">
-        <h2 className="text-sm font-medium text-foreground">
-          <T>Totals</T>
-        </h2>
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 sm:grid-cols-4">
-          <Metric
-            loading={loadingPartial}
-            label={gt("Processed tokens")}
-            value={formatTokens(merged.totalTokens)}
-          />
-          <Metric
-            loading={loadingPartial}
-            label={gt("Cached input")}
-            value={formatTokens(merged.cachedInputTokens)}
-          />
-          <Metric
-            loading={loadingPartial}
-            label={gt("Uncached input")}
-            value={formatTokens(merged.uncachedInputTokens)}
-          />
-          <Metric
-            loading={loadingPartial}
-            label={gt("Output", { $context: "output tokens" })}
-            value={formatTokens(merged.outputTokens)}
-          />
-          <Metric
-            loading={loadingPartial}
-            label={gt("Cache savings")}
-            value={formatUsd(merged.costQuality.cacheSavingsUsd, locale)}
-          />
-          <Metric
-            loading={loadingPartial}
-            label={m(USAGE_CALL_LOG_MESSAGES.avgTtft)}
-            value={formatTtft(callSummary.avgTtftMs)}
-          />
-          <Metric
-            loading={loadingPartial}
-            label={m(USAGE_CALL_LOG_MESSAGES.avgSpeed)}
-            value={formatTps(callSummary.avgTps)}
-          />
-          <Metric
-            loading={loadingPartial}
-            label={m(USAGE_CALL_LOG_MESSAGES.cacheHitRate)}
-            value={formatCacheHitRate(callSummary.cacheHitRate)}
-          />
-        </dl>
-      </section>
+            {merged.totalTokens > 0 ? (
+              <div
+                className={cn(
+                  "grid gap-x-10 gap-y-6 border-t border-border/50 pt-4 lg:grid-cols-2",
+                  figureClass(loadingPartial),
+                )}
+              >
+                <UsageShareBar
+                  label={gt("Tokens by type")}
+                  segments={tokenTypeSegments(merged)}
+                  format={formatTokens}
+                />
+                {merged.costUsd > 0 ? (
+                  <UsageShareBar
+                    label={gt("Cost by type")}
+                    segments={costTypeSegments(merged.categoryCost)}
+                    format={formatCurrency}
+                  />
+                ) : null}
+                {merged.speedCost.fast + merged.speedCost.ultrafast > 0 ? (
+                  <UsageShareBar
+                    label={gt("Cost by speed")}
+                    segments={speedCostSegments(merged.speedCost)}
+                    format={formatCurrency}
+                    aside={
+                      <SpeedPremium premiumUsd={merged.speedCost.premium} currency={currency} />
+                    }
+                  />
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
 
-      {merged.totalTokens > 0 ? (
-        <section
-          className={cn("grid gap-x-12 gap-y-8 lg:grid-cols-2", figureClass(loadingPartial))}
-        >
-          {metric === "tokens" ? (
-            <UsageShareBar
-              label={gt("Tokens by type")}
-              segments={tokenTypeSegments(merged)}
-              format={formatTokens}
+        {/* Visualization body: Heatmap <-> Trend chart */}
+        <div className="flex flex-col gap-4 px-5 pt-5 pb-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <h2 className="text-sm font-medium text-foreground">
+                {chartView === "heatmap"
+                  ? gt("Usage heatmap")
+                  : shownHourly
+                    ? metric === "tokens"
+                      ? gt("Hourly processed tokens")
+                      : gt("Hourly cost")
+                    : metric === "tokens"
+                      ? gt("Daily processed tokens")
+                      : gt("Daily cost")}
+              </h2>
+              {chartView === "heatmap" ? (
+                <p className="text-xs text-muted-foreground">
+                  <T>Daily usage over the last 53 weeks; color intensity follows your theme accent.</T>
+                </p>
+              ) : null}
+            </div>
+            <ToggleGroup
+              aria-label={gt("Usage chart view")}
+              variant="segmented"
+              value={[chartView]}
+              onValueChange={(next) => {
+                const value = next[0];
+                if (value === "heatmap" || value === "trend") onSelectChartView(value);
+              }}
+            >
+              <Toggle value="heatmap">
+                <Grid3x3Icon className="size-3.5" aria-hidden />
+                <T>Heatmap</T>
+              </Toggle>
+              <Toggle value="trend">
+                <ActivityIcon className="size-3.5" aria-hidden />
+                <T>Trend</T>
+              </Toggle>
+            </ToggleGroup>
+          </div>
+
+          {chartView === "heatmap" ? (
+            <UsageHeatmap
+              days={heatmapDays}
+              daily={heatmapMerged.daily}
+              metric={metric}
+              currency={currency}
+              providers={heatmapRankedProviders}
+              providerTotals={heatmapMerged.providers}
+              loadingProviders={chartLoadingProviders}
+              totalTokens={heatmapMerged.totalTokens}
+              totalCostUsd={heatmapMerged.costUsd}
+              totalSessions={heatmapMerged.sessions}
+              selectedDay={selectedHeatmapDay}
+              onSelectDay={(day) => {
+                setSelectedHeatmapDay(day);
+                if (day !== null && breakdown === "calls") {
+                  setBreakdown("time");
+                }
+              }}
+              providerEntries={configuredProviderEntries}
+              providerOrder={configuredProviderOrder}
+              loading={loadingPartial || heatmapPending}
             />
           ) : (
-            <>
-              <UsageShareBar
-                label={gt("Cost by type")}
-                segments={costTypeSegments(merged.categoryCost)}
-                format={(value: number) => formatUsd(value, locale)}
+            <div className="flex flex-col gap-3">
+              <UsageProviderChart
+                providers={activeProviders}
+                loadingProviders={chartLoadingProviders}
+                days={days}
+                daily={merged.daily}
+                hours={hours}
+                hourly={merged.hourly}
+                metric={metric}
+                currency={currency}
+                referenceTime={shownWindow.untilTime}
+                resolution={shownHourly ? "hour" : "day"}
+                timeZone={shownWindow.timeZone}
+                hour12={hour12}
+                providerEntries={configuredProviderEntries}
+                providerOrder={configuredProviderOrder}
               />
-              {merged.speedCost.fast + merged.speedCost.ultrafast > 0 ? (
-                <UsageShareBar
-                  label={gt("Cost by speed")}
-                  segments={speedCostSegments(merged.speedCost)}
-                  format={(value: number) => formatUsd(value, locale)}
-                  aside={<SpeedPremium premiumUsd={merged.speedCost.premium} />}
+              <div className="pt-1">
+                <UsageProviderLegend
+                  providers={rankedProviders}
+                  providerTotals={merged.providers}
+                  metric={metric}
+                  currency={currency}
+                  loadingProviders={chartLoadingProviders}
+                  providerEntries={configuredProviderEntries}
+                  providerOrder={configuredProviderOrder}
                 />
-              ) : null}
-            </>
+              </div>
+            </div>
           )}
-        </section>
-      ) : null}
+        </div>
+      </section>
 
       <section className="flex flex-col gap-3">
         <div className="flex items-center justify-between gap-3">
@@ -1158,7 +1461,7 @@ function UsageOverview({
                             <T>Unpriced</T>
                           </span>
                         ) : (
-                          formatUsd(model.costUsd, locale)
+                          formatCurrency(model.costUsd)
                         )}
                       </td>
                       <td className={cn("hidden py-2.5 pl-6 sm:table-cell", rowFigures)}>
@@ -1211,45 +1514,54 @@ function UsageOverview({
                     </td>
                   </tr>
                 ) : (
-                  breakdownPeriods.map((period) => (
-                    <tr
-                      key={"hourStart" in period ? period.hourStart : period.day}
-                      className="border-b border-border/50 transition-colors hover:bg-muted/50"
-                    >
-                      <td className="py-2 pl-2 text-foreground">
-                        {"hourStart" in period
-                          ? formatHourShort(period.hourStart, shownWindow.timeZone, hour12, locale)
-                          : formatDayShort(period.day, locale)}
-                      </td>
-                      {activeProviders.map((provider) => (
+                  breakdownPeriods.map((period) => {
+                    const isSelectedDay =
+                      !("hourStart" in period) &&
+                      selectedHeatmapDay !== null &&
+                      period.day === selectedHeatmapDay;
+                    return (
+                      <tr
+                        key={"hourStart" in period ? period.hourStart : period.day}
+                        className={cn(
+                          "border-b border-border/50 transition-colors hover:bg-muted/50",
+                          isSelectedDay && "bg-muted/60",
+                        )}
+                      >
+                        <td className="py-2 pl-2 text-foreground">
+                          {"hourStart" in period
+                            ? formatHourShort(period.hourStart, shownWindow.timeZone, hour12, locale)
+                            : formatDayShort(period.day, locale)}
+                        </td>
+                        {activeProviders.map((provider) => (
+                          <td
+                            key={provider}
+                            className={cn(
+                              "py-2 pl-4 text-right text-muted-foreground tabular-nums",
+                              figureClass(loadingProviders.has(provider)),
+                            )}
+                          >
+                            {formatCurrency(period.byProvider.get(provider)?.costUsd ?? 0)}
+                          </td>
+                        ))}
                         <td
-                          key={provider}
                           className={cn(
-                            "py-2 pl-4 text-right text-muted-foreground tabular-nums",
-                            figureClass(loadingProviders.has(provider)),
+                            "py-2 pl-4 text-right text-foreground tabular-nums",
+                            figureClass(loadingPartial),
                           )}
                         >
-                          {formatUsd(period.byProvider.get(provider)?.costUsd ?? 0, locale)}
+                          {formatCurrency(period.costUsd)}
                         </td>
-                      ))}
-                      <td
-                        className={cn(
-                          "py-2 pl-4 text-right text-foreground tabular-nums",
-                          figureClass(loadingPartial),
-                        )}
-                      >
-                        {formatUsd(period.costUsd, locale)}
-                      </td>
-                      <td
-                        className={cn(
-                          "py-2 pr-2 pl-4 text-right text-muted-foreground tabular-nums",
-                          figureClass(loadingPartial),
-                        )}
-                      >
-                        {formatTokens(period.totalTokens)}
-                      </td>
-                    </tr>
-                  ))
+                        <td
+                          className={cn(
+                            "py-2 pr-2 pl-4 text-right text-muted-foreground tabular-nums",
+                            figureClass(loadingPartial),
+                          )}
+                        >
+                          {formatTokens(period.totalTokens)}
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>

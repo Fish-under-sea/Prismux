@@ -753,5 +753,37 @@ describe("usage pricing", () => {
     });
     expect(minimax.costSource).toBe("modelPriced");
     expect(minimax.costUsd).toBeCloseTo(0.15 + 0.6, 8);
+
+    // MiniMax M4 and M3.1 official 2026-12 bundled pricing.
+    const minimaxM4 = priceUsage(bundled, {
+      model: "minimax/MiniMax-M4",
+      rateModel: "MiniMax-M4",
+      speed: "standard",
+      reportedCostUsd: null,
+      totals: {
+        uncachedInputTokens: 1_000_000,
+        cachedInputTokens: 1_000_000,
+        cacheCreationTokens: 0,
+        outputTokens: 1_000_000,
+        reasoningTokens: 0,
+      },
+    });
+    expect(minimaxM4.costSource).toBe("modelPriced");
+    expect(minimaxM4.costUsd).toBeCloseTo(0.8 + 0.05 + 3.1, 8);
+
+    const minimaxM31 = priceUsage(bundled, {
+      model: "minimax-m3.1",
+      speed: "standard",
+      reportedCostUsd: null,
+      totals: {
+        uncachedInputTokens: 1_000_000,
+        cachedInputTokens: 0,
+        cacheCreationTokens: 0,
+        outputTokens: 1_000_000,
+        reasoningTokens: 0,
+      },
+    });
+    expect(minimaxM31.costSource).toBe("modelPriced");
+    expect(minimaxM31.costUsd).toBeCloseTo(0.3 + 1.2, 8);
   });
 });
