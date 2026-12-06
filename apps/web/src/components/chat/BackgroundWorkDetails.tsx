@@ -86,7 +86,7 @@ export function BackgroundWorkDetails(props: {
                     </span>
                   </div>
                   {command ? (
-                    <div className="rounded-md border border-border bg-muted/20 p-3 font-mono text-xs whitespace-pre-wrap break-words">
+                    <div className="rounded-md border border-border/70 bg-muted/45 p-3 font-mono text-xs whitespace-pre-wrap break-words dark:bg-foreground/6">
                       <ShellCommandBlock command={command} />
                     </div>
                   ) : null}

@@ -1734,7 +1734,7 @@ html[data-theme-id] :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblo
 /* T3 Chat renders inline code and compact chat artifacts with its translucent
    secondary surface flattened over the light chat canvas. The raw muted and
    secondary tokens are substantially darker than those visible pixels. */
-html[data-theme-id="prismux-chat"] {
+html[data-theme-id="prismux-chat"]:not([data-pmx-glass="1"]) {
   @variant light {
     & .chat-markdown :not(pre) > code,
     & [data-changed-files-state],
@@ -2783,6 +2783,71 @@ html [data-pmx-glass="1"] .pmx-reasoning-header {
   );
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+}
+
+/* Changed-files timeline card & sticky header: tri-mode (Light / Dark / Liquid Glass + Wallpaper)
+ * without nested backdrop-filter and without layout containment blocking sticky header or sizing. */
+.pmx-changed-files-card {
+  contain: style;
+}
+
+.pmx-changed-files-header {
+  background: color-mix(in srgb, var(--muted) 72%, var(--card));
+  border-bottom: 1px solid color-mix(in srgb, var(--contrast-border) 72%, transparent);
+  border-top-left-radius: calc(var(--radius-xl) - 1px);
+  border-top-right-radius: calc(var(--radius-xl) - 1px);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+html.dark .pmx-changed-files-header,
+html[data-pmx-theme="dark"] .pmx-changed-files-header,
+.dark .pmx-changed-files-header {
+  background: color-mix(in srgb, var(--muted) 84%, var(--card));
+  border-bottom-color: color-mix(in srgb, var(--contrast-border) 72%, transparent);
+}
+
+html:is([data-pmx-wallpaper="1"], [data-pmx-wallpaper-visible="1"])[data-pmx-glass="0"]
+  .pmx-changed-files-header {
+  background: var(--pmx-wallpaper-card-veil, var(--card));
+}
+
+html[data-pmx-glass="1"] .pmx-changed-files-header,
+html [data-pmx-glass="1"] .pmx-changed-files-header {
+  background: color-mix(
+    in srgb,
+    var(--pmx-overlay-bg, var(--pmx-card-bg, var(--card))) 94%,
+    color-mix(in srgb, var(--contrast-foreground) 4%, transparent)
+  );
+  border-bottom-color: var(
+    --pmx-glass-border,
+    color-mix(in srgb, var(--contrast-border) 72%, transparent)
+  );
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+html[data-pmx-glass="1"]:is(
+    [data-pmx-gpu="0"],
+    [data-prismux-gpu="0"],
+    [data-pmx-reduced-transparency="1"]
+  )
+  .pmx-changed-files-header,
+html
+  [data-pmx-glass="1"]:is(
+    [data-pmx-gpu="0"],
+    [data-prismux-gpu="0"],
+    [data-pmx-reduced-transparency="1"]
+  )
+  .pmx-changed-files-header {
+  background: var(--pmx-glass-tint, var(--card));
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  html[data-pmx-glass="1"] .pmx-changed-files-header,
+  html [data-pmx-glass="1"] .pmx-changed-files-header {
+    background: var(--pmx-glass-tint, var(--card));
+  }
 }
 
 .pmx-reasoning-toolbar {

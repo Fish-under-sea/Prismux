@@ -25,6 +25,7 @@ import {
 } from "../../prismux/reasoningTranslation";
 import type { WorkLogEntry } from "../../session-logic";
 import { DshDisclosureLeadingSlot, SimpleWorkEntryRow } from "./TimelineWorkEntryRow";
+import { ChangedFilesCard } from "./ChangedFilesTree";
 import {
   LiveWorkEntryTimelineRow,
   PrtsNeuronWorkingIcon,
@@ -65,6 +66,10 @@ vi.mock("gt-react", () => ({
   msg: (text: string) => text,
   T: ({ children }: { children?: unknown }) => children ?? null,
   Var: ({ children }: { children?: unknown }) => children ?? null,
+}));
+
+vi.mock("@legendapp/list/react", () => ({
+  useSyncLayout: () => () => undefined,
 }));
 
 vi.mock("@tanstack/react-router", () => ({
@@ -1440,6 +1445,33 @@ describe("1:1 DSH NEXT Thinking & Command/Tool hierarchy & disclosure guarantees
     expect(zhTimedHtml).toContain("py-0.5");
     expect(nonDshTimedHtml).toContain("min-h-8");
     expect(nonDshTimedHtml).toContain("py-0.5");
+  });
+
+  it("renders ChangedFilesCard with unified tri-mode pmx-step-card and sticky header surfaces (no transparent dark:bg-input/20 or opaque bg-secondary)", () => {
+    const html = renderToStaticMarkup(
+      <ChangedFilesCard
+        runId={RunId.make("run-changed-files-trimode")}
+        files={[
+          { path: "src/client/handlers/stream.ts", kind: "modified", additions: 60, deletions: 25 },
+          { path: "test/stream.test.ts", kind: "modified", additions: 35, deletions: 16 },
+        ]}
+        totals={{ count: 2, additions: 95, deletions: 41 }}
+        allDirectoriesExpanded={false}
+        resolvedTheme="dark"
+        onToggleAllDirectories={() => undefined}
+        onOpenTurnDiff={() => undefined}
+      />,
+    );
+    expect(html).toContain('data-changed-files-state="tree"');
+    expect(html).toContain('data-changed-files-header=""');
+    expect(html).toContain("pmx-step-card");
+    expect(html).toContain("pmx-changed-files-card");
+    expect(html).toContain("pmx-changed-files-header");
+    expect(html).not.toContain("dark:bg-input/20");
+    expect(html).not.toContain("bg-secondary");
+    expect(html).not.toContain("dark:bg-background");
+    expect(html).not.toContain("text-muted-foreground/90");
+    expect(html).toContain("text-foreground/80");
   });
 
   // Reference MessageId to verify contract import stays clean if extended later
