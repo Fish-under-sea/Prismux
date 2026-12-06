@@ -243,6 +243,7 @@ const RESOLVED_VERSION = readBundledManifestVersion(resolvePluginRootDir());
 export const manifest: PluginManifest & { readonly ui: "components" } = {
   id: PLUGIN_ID,
   version: RESOLVED_VERSION,
+  icon: "assets/icon.png",
   realms: ["daemon", "ui"],
   permissions: ["ui:panel"],
   modelVisible: false,

@@ -37,6 +37,7 @@ import { cn } from "../../../lib/utils";
 import { requestDiagnosticsRefresh } from "../prismuxDiagnostics.logic";
 import { PluginCreatorGuideModal } from "./PluginCreatorGuideModal";
 import { PluginDetailDrawer } from "./PluginDetailDrawer";
+import { PluginIconBadge } from "./PluginIconBadge";
 import { PluginRollbackDialog } from "./PluginRollbackDialog";
 import { PluginTrustAuditModal } from "./PluginTrustAuditModal";
 import { dispatchPrismuxPluginsChanged } from "./SettingsPluginSidebarFooter";
@@ -66,6 +67,7 @@ import {
 
 export interface PluginCenterDaemonTransport {
   requestJson<T>(path: string, init?: RequestInit): Promise<T>;
+  resolveMediaUrl?(path: string | null | undefined): string | null;
 }
 
 export interface PrismuxPluginCenterViewProps {
@@ -897,12 +899,18 @@ export function PrismuxPluginCenterView({
           {/* Card Top: Icon + Title + Version + Status */}
           <div className="flex items-start justify-between gap-3">
             <div className="flex min-w-0 flex-1 items-start gap-3">
-              <span
-                aria-hidden="true"
-                className="inline-flex size-9 shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-primary/10 text-primary"
-              >
-                <PackageIcon className="size-4" />
-              </span>
+              <PluginIconBadge
+                pluginId={plugin.id}
+                alt={plugin.title}
+                resolvedDaemonIconUrl={
+                  plugin.iconUrl && typeof daemon.resolveMediaUrl === "function"
+                    ? daemon.resolveMediaUrl(plugin.iconUrl)
+                    : null
+                }
+                fallbackKind="package"
+                className="size-10 rounded-xl shadow-xs"
+                sizePx={40}
+              />
               <div className="min-w-0 flex-1 space-y-1">
                 <h4 className="truncate text-sm font-semibold text-foreground" title={plugin.title}>
                   <button
@@ -1483,6 +1491,11 @@ export function PrismuxPluginCenterView({
       {/* Plugin Detail Drawer */}
       <PluginDetailDrawer
         plugin={selectedPlugin}
+        resolvedIconUrl={
+          selectedPlugin?.iconUrl && typeof daemon.resolveMediaUrl === "function"
+            ? daemon.resolveMediaUrl(selectedPlugin.iconUrl)
+            : null
+        }
         logs={selectedPlugin ? (logsByPlugin[selectedPlugin.id] ?? []) : []}
         loadingLogs={selectedPlugin !== null && loadingLogsFor === selectedPlugin.id}
         busyKey={busyKey}

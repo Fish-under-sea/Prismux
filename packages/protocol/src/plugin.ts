@@ -56,7 +56,7 @@ export interface PluginSettingsEntrySpec {
   slot: "settings-sidebar-footer";
   title: string;
   subtitle?: string;
-  icon?: "prismux-app" | "puzzle";
+  icon?: "plugin-icon" | "prismux-app" | "puzzle";
   routeSlug: string;
   statusRoute?: string;
 }
@@ -64,6 +64,8 @@ export interface PluginSettingsEntrySpec {
 export interface PluginManifest {
   id: string;
   version: string;
+  /** Optional relative path (e.g. "assets/icon.png") to a bundled square icon image. */
+  icon?: string;
   realms: PluginRealm[];
   permissions: PluginPermission[];
   modelVisible: boolean;

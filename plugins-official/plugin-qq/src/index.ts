@@ -192,6 +192,7 @@ export { PLUGIN_QQ_USER_AGENT, PLUGIN_QQ_VERSION };
 export const manifest: PluginManifest = {
   id: "qq",
   version: PLUGIN_QQ_VERSION,
+  icon: "assets/icon.png",
   realms: ["daemon", "ui"],
   permissions: [
     "network:outbound",
@@ -212,7 +213,7 @@ export const manifest: PluginManifest = {
     slot: "settings-sidebar-footer",
     title: "QQBOT",
     subtitle: "三模式 OneBot v11 秘书与群聊桥接",
-    icon: "prismux-app",
+    icon: "plugin-icon",
     routeSlug: "qq",
     statusRoute: "/v1/plugins/runtime/qq/status",
   },
@@ -3231,6 +3232,12 @@ export class QqPluginRuntime {
     return this.controller.adoptRunningInstanceIfAvailable();
   }
 
+  async autoStartOnHostLaunch(): Promise<boolean> {
+    if (this.disposed) return false;
+    const result = await this.controller.autoStartIfConfigured();
+    return result.started;
+  }
+
   async configure(nextConfig: OneBotConnectionConfig): Promise<SanitizedOneBotConnectionConfig> {
     this.assertActive();
     const validation = validateOneBotConnectionConfig(nextConfig);
@@ -3634,16 +3641,15 @@ export class QqPluginRuntime {
       return;
     }
     this.disposed = true;
+    if (this.wsBridge !== null) {
+      const bridge = this.wsBridge;
+      this.wsBridge = null;
+      await bridge.close().catch(() => undefined);
+    }
     await this.controller.dispose();
     this.pacingEngine.dispose();
     this.loopback.dispose();
     this.notifications.length = 0;
-
-    if (this.wsBridge !== null) {
-      const bridge = this.wsBridge;
-      this.wsBridge = null;
-      await bridge.close();
-    }
   }
 
   private assertActive(): void {
@@ -4141,14 +4147,14 @@ export function applyWithOptions(
       await runtime.handleHookNotification(hookCtx);
     });
 
-    // Hydrate stored OneBot access token and adopt any already-running NeroNet instance asynchronously
-    // when running with an explicit plugin data directory (always set by CordisPluginHost in production).
-    const shouldAutoAdopt =
+    // Hydrate stored OneBot access token, then adopt any already-running NeroNet instance
+    // or auto-start the configured mode when `autoStartOnLaunch` is enabled and ready.
+    const shouldAutoBootstrap =
       options?.autoAdoptRunning !== false && Boolean(ctx.dataDir || options?.pluginDataDir);
     void runtime
       .hydrateStoredToken()
       .catch(() => undefined)
-      .then(() => (shouldAutoAdopt ? runtime.adoptRunningInstance() : false))
+      .then(() => (shouldAutoBootstrap ? runtime.autoStartOnHostLaunch() : false))
       .catch(() => undefined);
   }
 

@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { ChevronRightIcon, PuzzleIcon } from "lucide-react";
+import { ChevronRightIcon } from "lucide-react";
 
 import { cn } from "../../../lib/utils";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../../components/ui/tooltip";
 import { useOptionalPrismuxRuntime } from "../../PrismuxRuntimeProvider";
 import { useChiefAvatarSrc } from "../../ChiefSecretaryAvatar";
-import { resolvePrismuxLogoSrc } from "../../PrismuxBootSplash";
+import { PluginIconBadge } from "./PluginIconBadge";
 
 export const PRISMUX_PLUGINS_CHANGED_EVENT = "prismux:plugins-changed";
 
@@ -21,7 +21,8 @@ export interface SidebarFooterPluginEntry {
   readonly version: string;
   readonly title: string;
   readonly subtitle: string;
-  readonly icon: "prismux-app" | "puzzle";
+  readonly icon: "plugin-icon" | "prismux-app" | "puzzle";
+  readonly iconUrl?: string;
   readonly routePath: string;
   readonly statusRoute?: string;
 }
@@ -29,14 +30,16 @@ export interface SidebarFooterPluginEntry {
 interface InstalledPluginApiItem {
   readonly enabled?: boolean;
   readonly mounted?: boolean;
+  readonly iconUrl?: string;
   readonly manifest?: {
     readonly id?: string;
     readonly version?: string;
+    readonly icon?: string;
     readonly settingsEntry?: {
       readonly slot?: string;
       readonly title?: string;
       readonly subtitle?: string;
-      readonly icon?: "prismux-app" | "puzzle";
+      readonly icon?: "plugin-icon" | "prismux-app" | "puzzle";
       readonly routeSlug?: string;
       readonly statusRoute?: string;
     };
@@ -77,7 +80,15 @@ export function extractSidebarFooterEntries(rawResponse: unknown): SidebarFooter
         typeof entry.subtitle === "string" && entry.subtitle.trim().length > 0
           ? entry.subtitle.trim()
           : "插件控制台",
-      icon: entry.icon === "prismux-app" ? "prismux-app" : "puzzle",
+      icon:
+        entry.icon === "plugin-icon"
+          ? "plugin-icon"
+          : entry.icon === "prismux-app"
+            ? "prismux-app"
+            : "puzzle",
+      ...(typeof item.iconUrl === "string" && item.iconUrl.trim().length > 0
+        ? { iconUrl: item.iconUrl.trim() }
+        : {}),
       routePath: `/settings/plugin/${entry.routeSlug.trim()}`,
       ...(typeof entry.statusRoute === "string" && entry.statusRoute.startsWith("/")
         ? { statusRoute: entry.statusRoute }
@@ -198,9 +209,7 @@ export function SettingsPluginSidebarFooter({
     return null;
   }
 
-  const fallbackLogoSrc = resolvePrismuxLogoSrc();
-  const logoSrc = failedAvatarSrc === chiefAvatar.src ? fallbackLogoSrc : chiefAvatar.src;
-
+  const hasCustomChiefAvatar = chiefAvatar.isCustom && failedAvatarSrc !== chiefAvatar.src;
   return (
     <div
       data-settings-plugin-footer="true"
@@ -270,35 +279,56 @@ export function SettingsPluginSidebarFooter({
                   style={{ backgroundColor: "var(--pmx-accent, var(--primary))" }}
                 />
               ) : null}
-              <span className="relative flex size-9 shrink-0 items-center justify-center rounded-full bg-background/55 ring-1 ring-inset ring-foreground/10">
-                {entry.icon === "prismux-app" ? (
-                  <img
-                    src={logoSrc}
-                    alt={entry.title}
-                    data-pmx-qqbot-synced-avatar="true"
-                    data-pmx-chief-avatar-custom={
-                      chiefAvatar.isCustom && failedAvatarSrc !== chiefAvatar.src ? "1" : "0"
-                    }
-                    onError={() => {
-                      if (logoSrc !== fallbackLogoSrc) {
-                        setFailedAvatarSrc(chiefAvatar.src);
-                      }
-                    }}
-                    className="size-7 rounded-full object-cover select-none"
-                    draggable={false}
-                  />
-                ) : (
-                  <PuzzleIcon className="size-4.5 text-primary" />
-                )}
-                <span
-                  aria-hidden="true"
-                  data-plugin-status-tone={summary.tone}
-                  className={cn(
-                    "absolute right-0 bottom-0 size-2.5 rounded-full ring-2 ring-background",
-                    statusDotClass,
-                  )}
-                />
-              </span>
+              {(() => {
+                const useSyncedChiefAvatar =
+                  hasCustomChiefAvatar &&
+                  (entry.icon === "prismux-app" ||
+                    entry.pluginId === "qq" ||
+                    entry.pluginId === "prismux-plugin-qq");
+                return (
+                  <span
+                    className={cn(
+                      "relative flex size-9 shrink-0 items-center justify-center bg-background/55 ring-1 ring-inset ring-foreground/10",
+                      useSyncedChiefAvatar ? "rounded-full" : "rounded-xl",
+                    )}
+                  >
+                    {useSyncedChiefAvatar ? (
+                      <img
+                        src={chiefAvatar.src}
+                        alt={entry.title}
+                        data-pmx-qqbot-synced-avatar="true"
+                        data-pmx-chief-avatar-custom="1"
+                        onError={() => {
+                          setFailedAvatarSrc(chiefAvatar.src);
+                        }}
+                        className="size-7 rounded-full object-cover select-none"
+                        draggable={false}
+                      />
+                    ) : (
+                      <PluginIconBadge
+                        pluginId={entry.pluginId}
+                        alt={entry.title}
+                        resolvedDaemonIconUrl={
+                          entry.iconUrl && typeof daemon?.resolveMediaUrl === "function"
+                            ? daemon.resolveMediaUrl(entry.iconUrl)
+                            : null
+                        }
+                        fallbackKind={entry.icon === "prismux-app" ? "prismux-app" : "puzzle"}
+                        className="size-8 rounded-lg border-0 bg-transparent"
+                        sizePx={32}
+                      />
+                    )}
+                    <span
+                      aria-hidden="true"
+                      data-plugin-status-tone={summary.tone}
+                      className={cn(
+                        "absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-background",
+                        statusDotClass,
+                      )}
+                    />
+                  </span>
+                );
+              })()}
               {!compactRail ? (
                 <>
                   <span className="min-w-0 flex-1">

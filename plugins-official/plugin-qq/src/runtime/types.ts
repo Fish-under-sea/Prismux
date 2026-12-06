@@ -227,6 +227,9 @@ export interface QqModeRuntimeSettings {
   readonly wslStatusPort: number;
   readonly wslWsPort: number;
   readonly wslHttpPort: number;
+  /** Lifecycle automation */
+  readonly autoStartOnLaunch: boolean;
+  readonly autoStopOnHostExit: boolean;
   /** Compliance */
   readonly licenseAccepted: boolean;
   readonly licenseAcceptedAt: number | null;
@@ -250,6 +253,8 @@ export const DEFAULT_QQ_MODE_SETTINGS: QqModeRuntimeSettings = {
   wslStatusPort: 5100,
   wslWsPort: 3021,
   wslHttpPort: 3020,
+  autoStartOnLaunch: true,
+  autoStopOnHostExit: true,
   licenseAccepted: false,
   licenseAcceptedAt: null,
   licenseAcceptedVersion: null,

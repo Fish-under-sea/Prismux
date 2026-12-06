@@ -89,6 +89,7 @@ export interface PluginCenterItem {
   readonly featured: boolean;
   readonly contributions: PluginCapabilityContributions;
   readonly declarativeUi?: DeclarativeUiPanelSpec;
+  readonly iconUrl?: string;
 }
 
 export interface OfficialCatalogPluginRaw {
@@ -114,6 +115,7 @@ export interface OfficialCatalogPluginRaw {
   readonly featured?: boolean;
   readonly contributions?: Partial<PluginCapabilityContributions>;
   readonly declarativeUi?: DeclarativeUiPanelSpec;
+  readonly iconUrl?: string;
 }
 
 export interface InstalledPluginRaw {
@@ -136,6 +138,7 @@ export interface InstalledPluginRaw {
   readonly category?: string;
   readonly contributions?: Partial<PluginCapabilityContributions>;
   readonly declarativeUi?: DeclarativeUiPanelSpec;
+  readonly iconUrl?: string;
 }
 
 export interface EvaluatedPermissionItem {
@@ -879,6 +882,9 @@ export function parseCatalogPluginsPayload(payload: unknown): OfficialCatalogPlu
       ...(typeof rec.featured === "boolean" ? { featured: rec.featured } : {}),
       ...(parsedContributions !== undefined ? { contributions: parsedContributions } : {}),
       ...(parsedDeclarativeUi !== undefined ? { declarativeUi: parsedDeclarativeUi } : {}),
+      ...(typeof rec.iconUrl === "string" && rec.iconUrl.trim().length > 0
+        ? { iconUrl: rec.iconUrl.trim() }
+        : {}),
     });
   }
   return result;
@@ -956,6 +962,9 @@ export function parseInstalledPluginsPayload(payload: unknown): InstalledPluginR
           : {}),
       ...(parsedContributions !== undefined ? { contributions: parsedContributions } : {}),
       ...(parsedDeclarativeUi !== undefined ? { declarativeUi: parsedDeclarativeUi } : {}),
+      ...(typeof rec.iconUrl === "string" && rec.iconUrl.trim().length > 0
+        ? { iconUrl: rec.iconUrl.trim() }
+        : {}),
     });
   }
   return result;
@@ -1029,6 +1038,7 @@ export function mergePluginCenterItems(
         permissions,
       ),
       ...(declarativeUi ? { declarativeUi } : {}),
+      ...((inst?.iconUrl ?? cat.iconUrl) ? { iconUrl: inst?.iconUrl ?? cat.iconUrl } : {}),
     });
   }
 
@@ -1081,6 +1091,7 @@ export function mergePluginCenterItems(
         inst.permissions,
       ),
       ...(declarativeUi ? { declarativeUi } : {}),
+      ...(inst.iconUrl ? { iconUrl: inst.iconUrl } : {}),
     });
   }
 

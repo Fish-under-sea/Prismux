@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import * as http from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, describe, test } from "node:test";
 import {
   analyzeAndTrimXvfbPng,
@@ -67,6 +67,11 @@ import {
 
 describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
   const tempDirs: string[] = [];
+  function createTempDir(): string {
+    const dir = mkdtempSync(join(tmpdir(), "prismux-qq-runtime-test-"));
+    tempDirs.push(dir);
+    return dir;
+  }
 
   afterEach(() => {
     while (tempDirs.length > 0) {
@@ -75,17 +80,20 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
     }
   });
 
-  test("declares settings-sidebar-footer QQBOT entry with Prismux app icon", () => {
+  test("declares settings-sidebar-footer QQBOT entry with dedicated plugin icon", () => {
     assert.equal(manifest.id, "qq");
+    assert.equal(manifest.icon, "assets/icon.png");
     assert.equal(manifest.modelVisible, false);
     assert.deepEqual(manifest.settingsEntry, {
       slot: "settings-sidebar-footer",
       title: "QQBOT",
       subtitle: "三模式 OneBot v11 秘书与群聊桥接",
-      icon: "prismux-app",
+      icon: "plugin-icon",
       routeSlug: "qq",
       statusRoute: "/v1/plugins/runtime/qq/status",
     });
+    const iconFile = resolve(import.meta.dirname, "..", "..", "assets", "icon.png");
+    assert.equal(existsSync(iconFile), true, "plugin-qq assets/icon.png must exist");
   });
 
   test("builds accurate Mode 1 (win-local), Mode 2 (win-isolated sandbox), and Mode 3 (wsl-linux) launch specs", () => {
@@ -1389,5 +1397,176 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
     } finally {
       await runtimeV2.dispose();
     }
+  });
+
+  test("autoStartIfConfigured defaults to enabled, respects license/disabled/readiness gates, and launches when ready", async () => {
+    const dir = createTempDir();
+    let startedMode: string | null = null;
+    const offlineProbe = async () => ({
+      reachable: false,
+      ready: false,
+      waitingForLogin: false,
+      state: "unreachable",
+      reason: null,
+      selfId: null,
+      rawStatusCode: null,
+    });
+
+    const controller: QqRuntimeController = new QqRuntimeController({
+      pluginDataDir: dir,
+      wslStatusProber: offlineProbe,
+      winStatusProber: offlineProbe,
+      wslDependencyInspector: async (distro) => ({
+        distro,
+        hasNode24: true,
+        nodeVersion: "v24.14.0",
+        hasXvfb: true,
+        hasLinuxQq: true,
+        hasCaptureTool: true,
+        hasNeroNet: true,
+      }),
+      startModeOverride: async (mode) => {
+        startedMode = mode;
+        return controller.getSnapshot();
+      },
+    });
+
+    assert.equal(controller.getSettings().autoStartOnLaunch, true);
+    assert.equal(controller.getSettings().autoStopOnHostExit, true);
+
+    const noLicenseRes = await controller.autoStartIfConfigured();
+    assert.equal(noLicenseRes.started, false);
+    assert.equal(noLicenseRes.reason, "license-not-accepted");
+    assert.equal(startedMode, null);
+
+    controller.acceptLicense(true);
+    controller.updateSettings({ activeMode: "wsl-linux", wslDistro: "Ubuntu-24.04" });
+
+    controller.updateSettings({ autoStartOnLaunch: false });
+    const disabledRes = await controller.autoStartIfConfigured();
+    assert.equal(disabledRes.started, false);
+    assert.equal(disabledRes.reason, "autostart-disabled");
+    assert.equal(startedMode, null);
+
+    controller.updateSettings({ autoStartOnLaunch: true });
+    const startedRes = await controller.autoStartIfConfigured();
+    assert.equal(startedRes.started, true);
+    assert.equal(startedRes.adopted, false);
+    assert.equal(startedRes.reason, "started");
+    assert.equal(startedMode, "wsl-linux");
+    assert.notEqual(controller.getSnapshot().phase, "error");
+
+    await controller.dispose();
+
+    const reloaded = new QqRuntimeController({
+      pluginDataDir: dir,
+      wslStatusProber: offlineProbe,
+      winStatusProber: offlineProbe,
+    });
+    assert.equal(reloaded.getSettings().autoStartOnLaunch, true);
+    assert.equal(reloaded.getSettings().autoStopOnHostExit, true);
+    reloaded.updateSettings({ autoStartOnLaunch: false, autoStopOnHostExit: false });
+    await reloaded.dispose();
+
+    const reloadedFalse = new QqRuntimeController({
+      pluginDataDir: dir,
+      wslStatusProber: offlineProbe,
+      winStatusProber: offlineProbe,
+    });
+    assert.equal(reloadedFalse.getSettings().autoStartOnLaunch, false);
+    assert.equal(reloadedFalse.getSettings().autoStopOnHostExit, false);
+    await reloadedFalse.dispose();
+  });
+
+  test("autoStartIfConfigured skips gracefully without entering error state when mode prerequisites are missing", async () => {
+    const dir = createTempDir();
+    let startCalls = 0;
+    const offlineProbe = async () => ({
+      reachable: false,
+      ready: false,
+      waitingForLogin: false,
+      state: "unreachable",
+      reason: null,
+      selfId: null,
+      rawStatusCode: null,
+    });
+
+    const controller: QqRuntimeController = new QqRuntimeController({
+      pluginDataDir: dir,
+      wslStatusProber: offlineProbe,
+      winStatusProber: offlineProbe,
+      winQqProcessLister: async () => [{ pid: 9999 }],
+      startModeOverride: async () => {
+        startCalls += 1;
+        return controller.getSnapshot();
+      },
+    });
+    controller.acceptLicense(true);
+    controller.updateSettings({
+      activeMode: "win-local",
+      winLocalAdminPid: 9999,
+      autoStartOnLaunch: true,
+    });
+
+    const res = await controller.autoStartIfConfigured();
+    assert.equal(res.started, false);
+    assert.equal(res.skipped, true);
+    assert.equal(res.reason, "win-local-only-admin-qq");
+    assert.equal(startCalls, 0);
+    assert.equal(controller.getSnapshot().phase, "stopped");
+    await controller.dispose();
+  });
+
+  test("dispose() honors autoStopOnHostExit switch for WSL/managed instances (true stops supervisor, false detaches cleanly)", async () => {
+    const onlineProbe = async () => ({
+      reachable: true,
+      ready: true,
+      waitingForLogin: false,
+      state: "ready",
+      reason: null,
+      selfId: "123456789",
+      rawStatusCode: 200,
+    });
+
+    const dirRelease = createTempDir();
+    const stopCallsRelease: Array<{ mode: string; distro: string | null }> = [];
+    const ctrlRelease = new QqRuntimeController({
+      pluginDataDir: dirRelease,
+      wslStatusProber: onlineProbe,
+      stopSupervisorOverride: async (mode, _home, distro) => {
+        stopCallsRelease.push({ mode, distro });
+      },
+    });
+    ctrlRelease.acceptLicense(true);
+    ctrlRelease.updateSettings({
+      activeMode: "wsl-linux",
+      wslDistro: "Ubuntu-24.04",
+      autoStopOnHostExit: true,
+    });
+    const adopted1 = await ctrlRelease.adoptRunningInstanceIfAvailable();
+    assert.equal(adopted1, true);
+    await ctrlRelease.dispose();
+    assert.equal(stopCallsRelease.length, 1);
+    assert.deepEqual(stopCallsRelease[0], { mode: "wsl-linux", distro: "Ubuntu-24.04" });
+
+    const dirKeepAlive = createTempDir();
+    const stopCallsKeepAlive: Array<{ mode: string; distro: string | null }> = [];
+    const ctrlKeepAlive = new QqRuntimeController({
+      pluginDataDir: dirKeepAlive,
+      wslStatusProber: onlineProbe,
+      stopSupervisorOverride: async (mode, _home, distro) => {
+        stopCallsKeepAlive.push({ mode, distro });
+      },
+    });
+    ctrlKeepAlive.acceptLicense(true);
+    ctrlKeepAlive.updateSettings({
+      activeMode: "wsl-linux",
+      wslDistro: "Ubuntu-24.04",
+      autoStopOnHostExit: false,
+    });
+    const adopted2 = await ctrlKeepAlive.adoptRunningInstanceIfAvailable();
+    assert.equal(adopted2, true);
+    await ctrlKeepAlive.dispose();
+    assert.equal(stopCallsKeepAlive.length, 0);
   });
 });

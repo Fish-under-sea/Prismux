@@ -62,7 +62,8 @@ import {
   CHIEF_SLOT_UPDATED_EVENT,
   type ChiefSlotBroadcastDetail,
 } from "../../../PrismuxChiefStatusPill";
-import { ChiefSecretaryAvatar } from "../../../ChiefSecretaryAvatar";
+import { ChiefSecretaryAvatar, useChiefAvatarSrc } from "../../../ChiefSecretaryAvatar";
+import { PluginIconBadge } from "../PluginIconBadge";
 import { ContinuityPillGroup } from "../../../motion/ContinuityMotion";
 import { getAnchorHighlightProps, useAnchorHighlight } from "../../useAnchorHighlight";
 import { comparePluginSemver } from "../pluginCenterModel";
@@ -162,6 +163,8 @@ interface QqModeSettings {
   readonly wslStatusPort: number;
   readonly wslWsPort: number;
   readonly wslHttpPort: number;
+  readonly autoStartOnLaunch?: boolean;
+  readonly autoStopOnHostExit?: boolean;
   readonly licenseAccepted: boolean;
   readonly licenseAcceptedAt: number | null;
   readonly licenseAcceptedVersion: string | null;
@@ -315,6 +318,7 @@ const API_BASE = "/v1/plugins/runtime/qq";
 export function QqBotPluginWorkspace() {
   const runtime = useOptionalPrismuxRuntime();
   const daemon = runtime?.daemon;
+  const chiefAvatar = useChiefAvatarSrc();
   const routeHash = useLocation({ select: (loc) => loc.hash });
   const highlightedAnchor = useAnchorHighlight(routeHash, ["owner-dm", "group-sandbox"]);
 
@@ -1470,11 +1474,31 @@ export function QqBotPluginWorkspace() {
             <Link
               to={"/settings/memory" as never}
               hash="chief-avatar"
-              title="同步自「主秘书头像」设置，点击可导入并划分圆形头像"
+              aria-label="同步自主秘书头像设置，点击可导入并划分圆形头像"
               data-pmx-qqbot-hero-avatar-link="true"
-              className="group relative flex size-13 shrink-0 items-center justify-center rounded-full border border-border/70 bg-background/80 shadow-sm transition-transform duration-150 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className={cn(
+                "group relative flex size-13 shrink-0 items-center justify-center border border-border/70 bg-background/80 shadow-sm transition-transform duration-150 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                chiefAvatar.isCustom ? "rounded-full" : "rounded-2xl",
+              )}
             >
-              <ChiefSecretaryAvatar size={42} alt="QQBOT" className="ring-0" />
+              {chiefAvatar.isCustom ? (
+                <ChiefSecretaryAvatar size={42} alt="QQBOT" className="ring-0" />
+              ) : (
+                <PluginIconBadge
+                  pluginId="qq"
+                  alt="QQBOT"
+                  resolvedDaemonIconUrl={
+                    typeof daemon?.resolveMediaUrl === "function"
+                      ? daemon.resolveMediaUrl(
+                          `/v1/plugins/icon/qq?v=${encodeURIComponent(displayedPluginVersion || "0")}`,
+                        )
+                      : null
+                  }
+                  fallbackKind="prismux-app"
+                  className="size-11 rounded-xl border-0 bg-transparent"
+                  sizePx={44}
+                />
+              )}
             </Link>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
@@ -2831,6 +2855,67 @@ export function QqBotPluginWorkspace() {
                   ) : null}
                 </>
               ) : null}
+
+              {/* Universal QQBOT Lifecycle Automation Switches (all 3 modes) */}
+              <div className="mt-1 space-y-2 border-t border-border/50 pt-3">
+                <div className="text-xs font-semibold text-foreground">启停与退出释放策略</div>
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-background/45 px-3 py-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="font-medium text-foreground">随 Prismux 启动自动拉起 QQBOT</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      软件启动时优先接管后台运行中的实例；若未运行且当前模式依赖已就绪，则自动启动并恢复
+                      OneBot 连接
+                    </div>
+                  </div>
+                  <Switch
+                    aria-label="随 Prismux 启动自动拉起 QQBOT"
+                    checked={settings?.autoStartOnLaunch !== false}
+                    disabled={busyAction !== null}
+                    onCheckedChange={(checked) =>
+                      void runAction("auto-start-on-launch", async () => {
+                        await postJson(`${API_BASE}/mode/settings`, {
+                          autoStartOnLaunch: Boolean(checked),
+                        });
+                        toastManager.add({
+                          type: "success",
+                          title: checked
+                            ? "已开启「随 Prismux 自动启动 QQBOT」"
+                            : "已关闭「随 Prismux 自动启动 QQBOT」",
+                        });
+                      })
+                    }
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-background/45 px-3 py-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="font-medium text-foreground">
+                      关闭软件时自动释放并关闭 QQBOT
+                    </div>
+                    <div className="text-[11px] text-muted-foreground">
+                      开启后退出 Prismux 会同步关闭 NeroNet / 隔离 QQ / WSL
+                      实例并释放内存与端口；关闭后退出软件仍允许后台持续运行
+                    </div>
+                  </div>
+                  <Switch
+                    aria-label="关闭软件时自动释放并关闭 QQBOT"
+                    checked={settings?.autoStopOnHostExit !== false}
+                    disabled={busyAction !== null}
+                    onCheckedChange={(checked) =>
+                      void runAction("auto-stop-on-exit", async () => {
+                        await postJson(`${API_BASE}/mode/settings`, {
+                          autoStopOnHostExit: Boolean(checked),
+                        });
+                        toastManager.add({
+                          type: "success",
+                          title: checked
+                            ? "已开启「关闭软件自动释放并关闭 QQBOT」"
+                            : "已关闭「关闭软件自动释放并关闭 QQBOT」（允许后台驻留）",
+                        });
+                      })
+                    }
+                  />
+                </div>
+              </div>
             </section>
           </div>
 

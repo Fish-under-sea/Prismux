@@ -58,6 +58,7 @@ import { TaskDispatchRouter } from "./dispatch/TaskDispatchRouter.js";
 import { HandoffEngine } from "./handoff/HandoffEngine.js";
 import { LifecycleHookBus } from "./hooks/LifecycleHookBus.js";
 import { MemoryHttpService } from "./memory/MemoryHttpHandlers.js";
+import { PluginVersionAutoUpdater } from "./plugins/PluginVersionAutoUpdater.js";
 import { PersistentPtyPool } from "./pty/PersistentPtyPool.js";
 import { WorktreeSandbox } from "./sandbox/WorktreeSandbox.js";
 import { SubscriptionOrchestrationGuard } from "./security/AntigravityPolicyGuard.js";
@@ -86,6 +87,7 @@ import {
 } from "./workflows/OvernightFactory.js";
 
 export * from "./appearance/AppearanceConfigStore.js";
+export * from "./plugins/PluginVersionAutoUpdater.js";
 export * from "./core/CoreServerSupervisor.js";
 export * from "./core/CoreRpcClient.js";
 export * from "./dispatch/ArtifactResultBackdoor.js";
@@ -229,6 +231,8 @@ export interface DaemonStartOptions {
   steamRootsDiscoverer?: () => Promise<string[]>;
   storageQuotaOptions?: Omit<StorageQuotaServiceOptions, "dataDir" | "memoryStore" | "appUpdater">;
   disableAutoUpdateCheck?: boolean;
+  disablePluginAutoUpgrade?: boolean;
+  pluginAutoUpgradeDelayMs?: number;
   onShutdownRequested?: (reason?: string) => void | Promise<void>;
 }
 
@@ -273,6 +277,7 @@ export class PrismuxDaemon {
   readonly pluginHost: CordisPluginHost;
   readonly pluginCredentialStore: EncryptedPluginCredentialStore;
   readonly pluginInstaller: CordisStreamingInstaller;
+  readonly pluginAutoUpdater: PluginVersionAutoUpdater;
   readonly appUpdater: AppUpdater;
   readonly memoryStore: SqliteMemoryStore;
   readonly memoryRecallCache: SessionMemoryRecallCache;
@@ -768,6 +773,17 @@ export class PrismuxDaemon {
       onMountPlugin: (record, mod) => this.mountPluginModule(record, mod),
       onTogglePlugin: (pluginId, enabled) => this.togglePlugin(pluginId, enabled),
       onUninstallPlugin: (pluginId, opts) => this.uninstallPlugin(pluginId, opts),
+      getPluginAutoUpgradeStatus: () => this.pluginAutoUpdater.getStatus(),
+    });
+    this.pluginAutoUpdater = new PluginVersionAutoUpdater({
+      stateDir: this.pluginInstaller.getPluginsDir(),
+      hostVersion: resolvedHostVersion,
+      listInstalledPlugins: () => this.pluginInstaller.listInstalled(),
+      loadOfficialCatalog: () => this.businessService.loadOfficialCatalogForAutoUpgrade(),
+      upgradeOfficialPlugin: (pluginId, opts) =>
+        this.businessService.silentUpgradeOfficialPlugin(pluginId, opts),
+      recordPluginLog: (pluginId, level, source, message) =>
+        this.businessService.recordAutoUpgradeLog(pluginId, level, source, message),
     });
     this.businessService.restorePersistedSyncConfig();
     this.overnightRouteService = new OvernightRouteService({
@@ -1385,6 +1401,14 @@ export class PrismuxDaemon {
       ) {
         this.appUpdater.startAutoCheck();
       }
+      if (
+        !this.options.disablePluginAutoUpgrade &&
+        process.env["PRISMUX_DISABLE_PLUGIN_AUTO_UPGRADE"] !== "1"
+      ) {
+        this.pluginAutoUpdater.scheduleIfHostVersionChanged(
+          this.options.pluginAutoUpgradeDelayMs ?? 3_500,
+        );
+      }
       return info;
     } catch (error) {
       await this.performStop();
@@ -1393,6 +1417,7 @@ export class PrismuxDaemon {
   }
 
   private async performStop(): Promise<void> {
+    this.pluginAutoUpdater.dispose();
     this.chiefDreamEngine.stopScheduler();
     this.chiefSessionManager.stopPeriodicCleanup();
     this.overnightRouteService.stop();
