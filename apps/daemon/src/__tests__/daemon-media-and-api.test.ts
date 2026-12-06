@@ -3760,8 +3760,8 @@ test("Web wallpaper bridge deduplicates and caps pausedRafQueue and prunes close
   });
   assert.equal(
     realRafQueue.size,
-    63,
-    "distinct paused rAF queue must be capped at 64 (minus 1 cancelled)",
+    1,
+    "frame-batched FPS pacer flushes queued paused callbacks via a single native rAF pump",
   );
   for (const [, cb] of Array.from(realRafQueue.entries())) {
     cb(200);
