@@ -146,6 +146,31 @@ import {
 } from "./runtime/index.js";
 
 import {
+  DEFAULT_QQ_TTS_CONFIG,
+  deleteQqTtsApiKey,
+  deriveLegacyOptionalTtsFields,
+  detectInboundVoiceTriggerIntent,
+  FISH_AUDIO_DEVELOPERS_URL,
+  FISH_AUDIO_HOT_VOICE_PRESETS,
+  inspectQqTtsCredentials,
+  migrateLegacyTtsConfig,
+  normalizeQqTtsConfig,
+  readQqTtsApiKey,
+  saveQqTtsApiKey,
+  searchFishAudioVoices,
+  shouldSynthesizeQqVoice,
+  synthesizeQqSpeech,
+  testQqTtsConfiguration,
+  type FishAudioVoiceSearchResult,
+  type InboundVoiceTriggerIntent,
+  type QqTtsConfig,
+  type QqTtsConfigPatch,
+  type QqTtsCredentialsStatus,
+  type QqTtsProviderMode,
+  type QqTtsSynthesisResult,
+} from "./tts/index.js";
+
+import {
   backupCorruptConfigFileSync,
   PLUGIN_QQ_USER_AGENT,
   PLUGIN_QQ_VERSION,
@@ -161,6 +186,7 @@ export * from "./reportCardRenderer.js";
 export * from "./stickerStore.js";
 export * from "./router.js";
 export * from "./runtime/index.js";
+export * from "./tts/index.js";
 export { PLUGIN_QQ_USER_AGENT, PLUGIN_QQ_VERSION };
 
 export const manifest: PluginManifest = {
@@ -213,6 +239,7 @@ export interface QqPluginRuntimeOptions {
   pluginDataDir?: string;
   autoAdoptRunning?: boolean;
   randomFn?: () => number;
+  ttsFetchFn?: typeof fetch;
   onOwnerNotification?: (record: QqOwnerNotificationRecord) => Promise<void> | void;
 }
 
@@ -235,6 +262,7 @@ export interface QqGovernanceSettings {
   pacing: GroupPacingConfig;
   atmosphere: GroupAtmosphereGuardConfig;
   features: QqHumanizeFeaturesConfig;
+  tts: QqTtsConfig;
 }
 
 export function buildDefaultGovernanceSettings(
@@ -242,6 +270,7 @@ export function buildDefaultGovernanceSettings(
 ): QqGovernanceSettings {
   const preset =
     ANTHROPOMORPHISM_PRESETS[presetId] ?? ANTHROPOMORPHISM_PRESETS.restrained_secretary;
+  const tts = normalizeQqTtsConfig(DEFAULT_QQ_TTS_CONFIG);
   return {
     preset: preset.id,
     pacing: {
@@ -264,10 +293,9 @@ export function buildDefaultGovernanceSettings(
       enablePokeReply: preset.enablePokeReply,
       enableMarkdownClean: preset.enableMarkdownClean,
       enableMultiSegment: preset.enableMultiSegment,
-      optionalTtsEnabled: false,
-      optionalTtsEndpoint: "",
-      optionalTtsVoice: "",
+      ...deriveLegacyOptionalTtsFields(tts),
     },
+    tts,
   };
 }
 
@@ -303,6 +331,10 @@ function loadPersistedGovernance(dataDir: string | undefined): QqGovernanceSetti
         ? raw.preset
         : "restrained_secretary";
     const defaults = buildDefaultGovernanceSettings(preset);
+    const tts =
+      raw.tts && typeof raw.tts === "object"
+        ? normalizeQqTtsConfig(raw.tts, defaults.tts)
+        : migrateLegacyTtsConfig(raw.features);
     return {
       preset,
       pacing: {
@@ -331,7 +363,9 @@ function loadPersistedGovernance(dataDir: string | undefined): QqGovernanceSetti
           Number.isFinite(raw.features.stickerReplyProbability)
             ? Math.max(0, Math.min(1, raw.features.stickerReplyProbability))
             : defaults.features.stickerReplyProbability,
+        ...deriveLegacyOptionalTtsFields(tts),
       },
+      tts,
     };
   } catch {
     backupCorruptConfigFileSync(filePath);
@@ -561,7 +595,10 @@ export class QqPluginRuntime {
   private readonly recentInboundMessages = new Map<string, OneBotResolvedMessageRecord>();
   private readonly recentGroupTranscripts = new Map<string, string[]>();
   private readonly recentStickerIds: string[] = [];
+  private readonly pendingVoiceIntentByTarget = new Map<string, InboundVoiceTriggerIntent>();
+  private readonly lastVoiceSentAtByTarget = new Map<string, number>();
   private readonly randomFn: () => number;
+  private readonly ttsFetchFn?: typeof fetch;
   private lastKnownSecretaryName = "主秘书";
   private config: OneBotConnectionConfig;
   private disposed = false;
@@ -583,6 +620,7 @@ export class QqPluginRuntime {
     };
     this.onOwnerNotification = options?.onOwnerNotification;
     this.randomFn = options?.randomFn ?? Math.random;
+    this.ttsFetchFn = options?.ttsFetchFn;
     this.governance = loadPersistedGovernance(this.pluginDataDir);
     if (options?.pacingConfig) {
       this.governance = {
@@ -1058,6 +1096,7 @@ export class QqPluginRuntime {
       pacing: this.pacingEngine.getConfig(),
       atmosphere: this.atmosphereGuard.getConfig(),
       features: { ...this.governance.features },
+      tts: normalizeQqTtsConfig(this.governance.tts),
     };
   }
 
@@ -1066,6 +1105,7 @@ export class QqPluginRuntime {
     pacing?: Partial<GroupPacingConfig>;
     atmosphere?: Partial<GroupAtmosphereGuardConfig>;
     features?: Partial<QqHumanizeFeaturesConfig>;
+    tts?: QqTtsConfigPatch;
   }): QqGovernanceSettings {
     this.assertActive();
     if (patch.pacing) {
@@ -1079,6 +1119,34 @@ export class QqPluginRuntime {
       Number.isFinite(patch.features.stickerReplyProbability)
         ? Math.max(0, Math.min(1, patch.features.stickerReplyProbability))
         : this.governance.features.stickerReplyProbability;
+
+    let nextTts = this.governance.tts;
+    if (patch.tts) {
+      nextTts = normalizeQqTtsConfig(patch.tts, this.governance.tts);
+    } else if (
+      patch.features &&
+      (patch.features.optionalTtsEnabled !== undefined ||
+        patch.features.optionalTtsEndpoint !== undefined ||
+        patch.features.optionalTtsVoice !== undefined)
+    ) {
+      const legacyPatch: QqTtsConfigPatch = {
+        ...(patch.features.optionalTtsEnabled === false
+          ? { mode: "disabled" as const }
+          : patch.features.optionalTtsEnabled === true && this.governance.tts.mode === "disabled"
+            ? { mode: "local" as const }
+            : {}),
+        local: {
+          ...(patch.features.optionalTtsEndpoint !== undefined
+            ? { endpointUrl: patch.features.optionalTtsEndpoint }
+            : {}),
+          ...(patch.features.optionalTtsVoice !== undefined
+            ? { voice: patch.features.optionalTtsVoice }
+            : {}),
+        },
+      };
+      nextTts = normalizeQqTtsConfig(legacyPatch, this.governance.tts);
+    }
+
     this.governance = {
       preset: patch.preset ?? this.governance.preset,
       pacing: this.pacingEngine.getConfig(),
@@ -1087,7 +1155,9 @@ export class QqPluginRuntime {
         ...this.governance.features,
         ...(patch.features ?? {}),
         stickerReplyProbability: nextStickerProb,
+        ...deriveLegacyOptionalTtsFields(nextTts),
       },
+      tts: nextTts,
     };
     savePersistedGovernance(this.pluginDataDir, this.governance);
     return this.getGovernance();
@@ -1096,7 +1166,8 @@ export class QqPluginRuntime {
   applyAnthropomorphismPreset(presetId: AnthropomorphismPresetId): QqGovernanceSettings {
     this.assertActive();
     const next = buildDefaultGovernanceSettings(presetId);
-    // Preserve user's custom keywords, quiet hours times, bot blacklist, and optional TTS URL.
+    const preservedTts = normalizeQqTtsConfig(this.governance.tts);
+    // Preserve user's custom keywords, quiet hours times, bot blacklist, and optional TTS config.
     const merged: QqGovernanceSettings = {
       preset: next.preset,
       pacing: {
@@ -1111,10 +1182,9 @@ export class QqPluginRuntime {
       },
       features: {
         ...next.features,
-        optionalTtsEnabled: this.governance.features.optionalTtsEnabled,
-        optionalTtsEndpoint: this.governance.features.optionalTtsEndpoint,
-        optionalTtsVoice: this.governance.features.optionalTtsVoice,
+        ...deriveLegacyOptionalTtsFields(preservedTts),
       },
+      tts: preservedTts,
     };
     this.pacingEngine.updateConfig(merged.pacing);
     this.atmosphereGuard.updateConfig(merged.atmosphere);
@@ -2012,6 +2082,61 @@ export class QqPluginRuntime {
     let cardCount = 0;
     const inlineAttachmentErrors: string[] = [];
 
+    // Optional TTS evaluation (private DM & group chat behave identically; zero LLM prompt overhead).
+    const nowMs = Date.now();
+    const rawPendingIntent = this.pendingVoiceIntentByTarget.get(targetKey) ?? null;
+    const pendingIntent =
+      rawPendingIntent && nowMs - rawPendingIntent.requestedAtMs <= 5 * 60_000
+        ? rawPendingIntent
+        : null;
+    if (rawPendingIntent && !pendingIntent) {
+      this.pendingVoiceIntentByTarget.delete(targetKey);
+    }
+    const plainBubbleText = plan
+      .filter((item): item is Extract<QqDeliveryItem, { kind: "text" }> => item.kind === "text")
+      .map((item) => item.text)
+      .join(" ")
+      .trim();
+    const ttsDecision = shouldSynthesizeQqVoice({
+      config: this.governance.tts,
+      replyText: plainBubbleText || trimmed,
+      pendingIntentReason: pendingIntent?.reason ?? null,
+      lastVoiceSentAtMs: this.lastVoiceSentAtByTarget.get(targetKey) ?? null,
+      nowMs,
+    });
+    // Preserve pending `/voice` intent across system/approval notices; consume it on real replies.
+    if (pendingIntent && ttsDecision.skipReason !== "system_or_empty") {
+      this.pendingVoiceIntentByTarget.delete(targetKey);
+    }
+
+    let synthesizedVoice: QqTtsSynthesisResult | null = null;
+    if (
+      ttsDecision.shouldSpeak &&
+      ttsDecision.speechText &&
+      this.governance.tts.mode !== "disabled" &&
+      input.bridge.isConnected() &&
+      !this.disposed
+    ) {
+      const apiKey = await readQqTtsApiKey(this.ctx.credentials, this.governance.tts.mode).catch(
+        () => null,
+      );
+      const synthRes = await synthesizeQqSpeech({
+        text: ttsDecision.speechText,
+        config: this.governance.tts,
+        apiKey,
+        fetchFn: this.ttsFetchFn,
+      });
+      if (synthRes.ok && synthRes.audioBase64) {
+        synthesizedVoice = synthRes;
+      } else if (!synthRes.skipped) {
+        this.controller
+          .getLogBuffer()
+          .push("warn", "tts", `QQ 语音合成失败，已自动降级为纯文字：${synthRes.message}`);
+      }
+    }
+    const suppressPlainTextForVoice =
+      synthesizedVoice !== null && this.governance.tts.trigger.alsoSendText === false;
+
     // Prefix segments (`reply` and/or `at`) applied cleanly onto the FIRST sent bubble!
     const prefixSegments: OneBotMessageSegment[] = [];
     if (control.shouldQuoteReply && input.replyToMessageId) {
@@ -2122,9 +2247,35 @@ export class QqPluginRuntime {
         continue;
       }
 
+      if (suppressPlainTextForVoice) {
+        continue;
+      }
+
       sendWithOptionalPrefix(item.text);
       this.rateLimiter.recordSendSuccess();
       sentCount += 1;
+    }
+
+    // 2.5 Optional QQ OneBot v11 `record` voice segment (standalone message per OneBot protocol).
+    if (synthesizedVoice?.audioBase64 && input.bridge.isConnected() && !this.disposed) {
+      const recordSegs: OneBotMessageSegment[] = [
+        { type: "record", data: { file: `base64://${synthesizedVoice.audioBase64}` } },
+      ];
+      input.bridge.sendAction(
+        input.target.kind === "private"
+          ? buildOneBotSendPrivateMsgAction(input.target.userId, recordSegs)
+          : buildOneBotSendGroupMsgAction(input.target.groupId, recordSegs),
+      );
+      this.rateLimiter.recordSendSuccess();
+      this.lastVoiceSentAtByTarget.set(targetKey, Date.now());
+      sentCount += 1;
+      this.controller
+        .getLogBuffer()
+        .push(
+          "info",
+          "tts",
+          `已投递 QQ 语音条（${targetKey} · ${ttsDecision.reason ?? "auto"} · ${synthesizedVoice.modelUsed ?? this.governance.tts.mode} · ${synthesizedVoice.latencyMs} ms）。`,
+        );
     }
 
     if (attachmentsAllowed && explicitAttachments.length > 0) {
@@ -2845,9 +2996,149 @@ export class QqPluginRuntime {
     });
   }
 
+  getTtsConfig(): QqTtsConfig {
+    return normalizeQqTtsConfig(this.governance.tts);
+  }
+
+  async inspectTtsCredentials(): Promise<QqTtsCredentialsStatus> {
+    this.assertActive();
+    return inspectQqTtsCredentials(this.ctx.credentials);
+  }
+
+  async updateTtsConfig(input: {
+    tts?: QqTtsConfigPatch;
+    apiKey?: string;
+    apiKeyMode?: Exclude<QqTtsProviderMode, "disabled">;
+    clearApiKeyMode?: Exclude<QqTtsProviderMode, "disabled">;
+  }): Promise<{
+    ok: true;
+    tts: QqTtsConfig;
+    credentials: QqTtsCredentialsStatus;
+    governance: QqGovernanceSettings;
+  }> {
+    this.assertActive();
+    if (input.tts) {
+      this.updateGovernance({ tts: input.tts });
+    }
+    if (
+      input.clearApiKeyMode === "fish_audio_free" ||
+      input.clearApiKeyMode === "generic_api" ||
+      input.clearApiKeyMode === "local"
+    ) {
+      await deleteQqTtsApiKey(this.ctx.credentials, input.clearApiKeyMode);
+    }
+    if (typeof input.apiKey === "string" && input.apiKey.trim().length > 0) {
+      const targetMode =
+        input.apiKeyMode === "fish_audio_free" ||
+        input.apiKeyMode === "generic_api" ||
+        input.apiKeyMode === "local"
+          ? input.apiKeyMode
+          : this.governance.tts.mode !== "disabled"
+            ? this.governance.tts.mode
+            : null;
+      if (targetMode) {
+        await saveQqTtsApiKey(this.ctx.credentials, targetMode, input.apiKey);
+      }
+    }
+    return {
+      ok: true,
+      tts: this.getTtsConfig(),
+      credentials: await this.inspectTtsCredentials(),
+      governance: this.getGovernance(),
+    };
+  }
+
+  async searchFishAudioVoices(input?: {
+    query?: string;
+    pageSize?: number;
+    apiKeyOverride?: string;
+  }): Promise<FishAudioVoiceSearchResult> {
+    this.assertActive();
+    const apiKey =
+      input?.apiKeyOverride?.trim() ||
+      (await readQqTtsApiKey(this.ctx.credentials, "fish_audio_free").catch(() => null));
+    return searchFishAudioVoices({
+      query: input?.query ?? "",
+      pageSize: input?.pageSize,
+      apiKey,
+      fetchFn: this.ttsFetchFn,
+    });
+  }
+
+  async previewTts(input?: {
+    text?: string;
+    draftConfig?: QqTtsConfigPatch;
+    apiKeyOverride?: string;
+  }): Promise<QqTtsSynthesisResult> {
+    this.assertActive();
+    const effectiveConfig = input?.draftConfig
+      ? normalizeQqTtsConfig(input.draftConfig, this.governance.tts)
+      : this.getTtsConfig();
+    const apiKey =
+      effectiveConfig.mode !== "disabled"
+        ? input?.apiKeyOverride?.trim() ||
+          (await readQqTtsApiKey(this.ctx.credentials, effectiveConfig.mode).catch(() => null))
+        : null;
+    const sampleText = (
+      input?.text?.trim() || "你好呀，我是 Prismux QQ 助手，现在的语音效果清晰自然吗？"
+    ).slice(0, 400);
+    return synthesizeQqSpeech({
+      text: sampleText,
+      config: effectiveConfig,
+      apiKey,
+      fetchFn: this.ttsFetchFn,
+      skipLengthCheck: true,
+    });
+  }
+
+  async testTtsConfig(input?: {
+    endpointUrl?: string;
+    draftConfig?: QqTtsConfigPatch;
+    apiKeyOverride?: string;
+  }) {
+    this.assertActive();
+    if (
+      !input?.draftConfig &&
+      typeof input?.endpointUrl === "string" &&
+      input.endpointUrl.trim().length > 0
+    ) {
+      return testLocalTtsEndpoint(input.endpointUrl);
+    }
+    const effectiveConfig = input?.draftConfig
+      ? normalizeQqTtsConfig(input.draftConfig, this.governance.tts)
+      : this.getTtsConfig();
+    const apiKey =
+      effectiveConfig.mode !== "disabled"
+        ? input?.apiKeyOverride?.trim() ||
+          (await readQqTtsApiKey(this.ctx.credentials, effectiveConfig.mode).catch(() => null))
+        : null;
+    return testQqTtsConfiguration({
+      config: effectiveConfig,
+      apiKey,
+      fetchFn: this.ttsFetchFn,
+    });
+  }
+
   async testLocalTts(endpointUrl: string) {
     this.assertActive();
     return testLocalTtsEndpoint(endpointUrl);
+  }
+
+  private recordInboundVoiceIntent(
+    targetKey: string,
+    rawText: string,
+    segments?: ReadonlyArray<OneBotMessageSegment>,
+  ): void {
+    const hasVoiceSeg =
+      Array.isArray(segments) && segments.some((s) => s.type.toLowerCase() === "record");
+    const intent = detectInboundVoiceTriggerIntent(rawText, hasVoiceSeg);
+    if (intent) {
+      this.pendingVoiceIntentByTarget.set(targetKey, intent);
+      if (this.pendingVoiceIntentByTarget.size > 200) {
+        const oldestKey = this.pendingVoiceIntentByTarget.keys().next().value;
+        if (oldestKey) this.pendingVoiceIntentByTarget.delete(oldestKey);
+      }
+    }
   }
 
   async detectEnvironment(): Promise<QqEnvironmentReport> {
@@ -3117,6 +3408,11 @@ export class QqPluginRuntime {
           // and advance the per-group sequence BEFORE routing so Stale-Cancel accurately measures
           // how many real group messages scrolled past while an LLM reply was generating!
           this.recordInboundEventCache(event, segments);
+          const inboundVoiceTargetKey =
+            event.message_type === "group" && event.group_id !== undefined
+              ? `grp:${String(event.group_id)}`
+              : `dm:${String(event.user_id)}`;
+          this.recordInboundVoiceIntent(inboundVoiceTargetKey, rawMessage, segments);
           if (event.message_type === "group" && event.group_id !== undefined) {
             this.atmosphereGuard.recordGroupMessage(String(event.group_id));
           }
@@ -3254,6 +3550,11 @@ export class QqPluginRuntime {
 
   async handleInboundMessage(message: QqInboundMessage): Promise<QqRouteResult> {
     this.assertActive();
+    const inboundVoiceTargetKey =
+      message.messageType === "group" && message.groupId
+        ? `grp:${message.groupId}`
+        : `dm:${message.userId}`;
+    this.recordInboundVoiceIntent(inboundVoiceTargetKey, message.rawMessage, message.segments);
     if (message.messageType === "group" && message.groupId && message.isLoopback !== true) {
       this.atmosphereGuard.recordGroupMessage(message.groupId);
     }
@@ -3737,8 +4038,43 @@ export function applyWithOptions(
         }),
       }),
     );
-    ctx.registerRoute?.("POST", "/plugins/qq/tts/test", async (body?: { endpointUrl?: string }) =>
-      runtime.testLocalTts(body?.endpointUrl ?? ""),
+    ctx.registerRoute?.("GET", "/plugins/qq/tts/config", async () => ({
+      ok: true,
+      tts: runtime.getTtsConfig(),
+      credentials: await runtime.inspectTtsCredentials(),
+      presets: FISH_AUDIO_HOT_VOICE_PRESETS,
+      developersUrl: FISH_AUDIO_DEVELOPERS_URL,
+    }));
+    ctx.registerRoute?.(
+      "POST",
+      "/plugins/qq/tts/config",
+      async (body?: {
+        tts?: QqTtsConfigPatch;
+        apiKey?: string;
+        apiKeyMode?: Exclude<QqTtsProviderMode, "disabled">;
+        clearApiKeyMode?: Exclude<QqTtsProviderMode, "disabled">;
+      }) => runtime.updateTtsConfig(body ?? {}),
+    );
+    ctx.registerRoute?.(
+      "POST",
+      "/plugins/qq/tts/voices/search",
+      async (body?: { query?: string; pageSize?: number; apiKeyOverride?: string }) =>
+        runtime.searchFishAudioVoices(body ?? {}),
+    );
+    ctx.registerRoute?.(
+      "POST",
+      "/plugins/qq/tts/preview",
+      async (body?: { text?: string; draftConfig?: QqTtsConfigPatch; apiKeyOverride?: string }) =>
+        runtime.previewTts(body ?? {}),
+    );
+    ctx.registerRoute?.(
+      "POST",
+      "/plugins/qq/tts/test",
+      async (body?: {
+        endpointUrl?: string;
+        draftConfig?: QqTtsConfigPatch;
+        apiKeyOverride?: string;
+      }) => runtime.testTtsConfig(body ?? {}),
     );
     ctx.registerRoute?.("GET", "/plugins/qq/webui/credentials", async () => ({
       ok: true,

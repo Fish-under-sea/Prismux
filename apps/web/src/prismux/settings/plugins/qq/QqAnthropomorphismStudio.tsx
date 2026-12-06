@@ -1,10 +1,10 @@
 /* oxlint-disable prismux/no-untranslated-copy -- Prismux v5 QQBOT Anthropomorphism, Sticker Studio & Optional Hardware-Tiered Extensions UI */
 import {
   ArrowDownIcon,
+  ArrowRightIcon,
   ArrowUpIcon,
   CheckCircle2Icon,
   ClipboardCopyIcon,
-  CpuIcon,
   FolderSearchIcon,
   ImagePlusIcon,
   LayersIcon,
@@ -53,6 +53,11 @@ import { Textarea } from "../../../../components/ui/textarea";
 import { toastManager } from "../../../../components/ui/toast";
 import { cn } from "../../../../lib/utils";
 import { ContinuityDisclosure, ContinuityPillGroup } from "../../../motion/ContinuityMotion";
+import {
+  QqTtsStudioTab,
+  type QqHardwareReportView,
+  type QqTtsProviderMode,
+} from "./QqTtsStudioTab";
 
 const API_BASE = "/v1/plugins/runtime/qq";
 
@@ -104,6 +109,9 @@ interface GovernancePayload {
     optionalTtsEnabled: boolean;
     optionalTtsEndpoint: string;
     optionalTtsVoice: string;
+  };
+  tts?: {
+    mode: QqTtsProviderMode;
   };
 }
 
@@ -206,29 +214,6 @@ interface StickerItem {
   previewDataUrl?: string | null;
 }
 
-interface HardwareReport {
-  platform: string;
-  systemMemoryGb: number;
-  gpus: Array<{ name: string; vendor: string; vramMb: number; source: string }>;
-  bestVramGb: number;
-  tier: string;
-  tierLabel: string;
-  tierSummary: string;
-  ffmpegAvailable: boolean;
-  pythonAvailable: boolean;
-  recommendations: Array<{
-    id: string;
-    name: string;
-    tier: string;
-    minVramGb: number;
-    supportsVoiceClone: boolean;
-    defaultPort: number;
-    summary: string;
-    repoUrl: string;
-    recommended: boolean;
-  }>;
-}
-
 interface DeployPromptView {
   scenario: DeployPromptScenario;
   title: string;
@@ -299,10 +284,11 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
   const [batchScope, setBatchScope] = useState("global");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Hardware & Deploy Prompts state
-  const [hardware, setHardware] = useState<HardwareReport | null>(null);
+  // Hardware, TTS Tab Summary & Deploy Prompts state
+  const [activeStudioTab, setActiveStudioTab] = useState<string>("governance");
+  const [ttsModeSummary, setTtsModeSummary] = useState<QqTtsProviderMode>("disabled");
+  const [hardware, setHardware] = useState<QqHardwareReportView | null>(null);
   const [activePrompt, setActivePrompt] = useState<DeployPromptView | null>(null);
-  const [ttsTestResult, setTtsTestResult] = useState<string | null>(null);
 
   // Sync selectedGroupId when authorizedGroups loads
   useEffect(() => {
@@ -332,6 +318,11 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
         setGovernance(govRes.governance);
         setKeywordsText((govRes.governance.pacing.keywords ?? []).join(", "));
         setBotBlacklistText((govRes.governance.atmosphere.botQqBlacklist ?? []).join(", "));
+        if (govRes.governance.tts?.mode) {
+          setTtsModeSummary(govRes.governance.tts.mode);
+        } else if (govRes.governance.features.optionalTtsEnabled) {
+          setTtsModeSummary("local");
+        }
       }
       if (govRes?.circuitBreaker) {
         setBreaker(govRes.circuitBreaker);
@@ -945,7 +936,7 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
   const handleProbeHardware = async () => {
     setBusyKey("hw-probe");
     try {
-      const res = await daemonRequestJson<{ ok?: boolean; hardware?: HardwareReport }>(
+      const res = await daemonRequestJson<{ ok?: boolean; hardware?: QqHardwareReportView }>(
         `${API_BASE}/hardware/recommend`,
       );
       if (res?.hardware) {
@@ -985,26 +976,14 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
     }
   };
 
-  const handleTestLocalTts = async () => {
-    const endpoint = governance?.features.optionalTtsEndpoint?.trim() ?? "";
-    if (!endpoint) {
-      toastManager.add({ type: "warning", title: "请先填写本机 TTS 服务地址（仅限 127.0.0.1）" });
-      return;
-    }
-    setBusyKey("tts-test");
-    try {
-      const res = await daemonRequestJson<{ ok?: boolean; message?: string }>(
-        `${API_BASE}/tts/test`,
-        {
-          method: "POST",
-          body: JSON.stringify({ endpointUrl: endpoint }),
-        },
-      );
-      setTtsTestResult(res?.message ?? (res?.ok ? "本机 TTS 已就绪" : "连通失败"));
-    } finally {
-      setBusyKey(null);
-    }
-  };
+  const ttsModeBadge =
+    ttsModeSummary === "fish_audio_free"
+      ? "Fish 免费"
+      : ttsModeSummary === "generic_api"
+        ? "云端 API"
+        : ttsModeSummary === "local"
+          ? "本机"
+          : "关闭";
 
   const visibleStickers = stickers.filter((s) => {
     if (stickerEmotionFilter !== "all" && s.emotion !== stickerEmotionFilter) return false;
@@ -2277,149 +2256,45 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
       ),
     },
     {
+      id: "tts",
+      label: "语音与 TTS",
+      badge: ttsModeBadge,
+      content: (
+        <QqTtsStudioTab
+          daemonRequestJson={daemonRequestJson}
+          hardware={hardware}
+          hardwareBusy={busyKey === "hw-probe"}
+          onProbeHardware={handleProbeHardware}
+          onGenerateLocalTtsPrompt={(modelId) => handleGeneratePrompt("tts_deploy", modelId)}
+          onModeSummaryChange={setTtsModeSummary}
+        />
+      ),
+    },
+    {
       id: "extensions",
       label: "可选增强与社区部署",
-      badge: hardware ? `${hardware.bestVramGb}GB` : "可选",
+      badge: "辅助提示词",
       content: (
         <div className="space-y-4">
-          {/* Hardware Probe & 4-Tier Optional TTS Matrix */}
-          <div className="space-y-3 rounded-xl border border-border/60 bg-background/45 p-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="space-y-0.5">
-                <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
-                  <CpuIcon className="size-4 text-primary" />
-                  <span>本机显存探测与开源语音（TTS）推荐</span>
-                  <Badge variant="outline" size="sm">
-                    完全可选 · 未安装不影响文字与表情包
-                  </Badge>
-                </div>
-                <p className="text-[11px] text-muted-foreground">
-                  实测本机 GPU 显存、ffmpeg 与 Python 环境，自动推荐最合适的本地开源模型并生成一键
-                  Agent 部署提示词。
-                </p>
+          {/* Redirect Card to Dedicated Voice & TTS Tab */}
+          <div className="pmx-continuity-card flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/35 bg-primary/5 p-3.5">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                <Volume2Icon className="size-4 text-primary" />
+                <span>可选语音（TTS）已升级至独立「语音与 TTS」工作台</span>
+                <Badge variant="success" size="sm">
+                  推荐免费 Fish Audio s3-pro-free
+                </Badge>
               </div>
-              <Button
-                type="button"
-                size="xs"
-                disabled={busyKey !== null}
-                onClick={() => void handleProbeHardware()}
-              >
-                <RefreshCwIcon
-                  className={busyKey === "hw-probe" ? "size-3 animate-spin" : "size-3"}
-                />
-                检测本机显存与环境
-              </Button>
+              <p className="text-[11px] text-muted-foreground">
+                支持免费云端 Fish Audio（曼波 / 影视解说等热门音色在线检索试听）、通用协议 + Key
+                与本机显存部署，群聊私聊等价可用。
+              </p>
             </div>
-
-            {hardware ? (
-              <div className="space-y-3">
-                <div className="flex flex-wrap items-center gap-2 rounded-lg border border-primary/35 bg-primary/6 px-3 py-2 text-xs">
-                  <Badge variant="info" size="sm">
-                    {hardware.tierLabel}
-                  </Badge>
-                  <span className="text-foreground">
-                    {hardware.gpus.length > 0
-                      ? hardware.gpus
-                          .map((g) =>
-                            g.vramMb > 0
-                              ? `${g.name} (${(g.vramMb / 1024).toFixed(1)} GB)`
-                              : `${g.name} (共享显存)`,
-                          )
-                          .join(" / ")
-                      : "未检测到独立显卡（CPU 模式）"}
-                  </span>
-                  <span className="ml-auto flex items-center gap-2 text-[11px] text-muted-foreground">
-                    <span>内存 {hardware.systemMemoryGb} GB</span>
-                    <span>ffmpeg：{hardware.ffmpegAvailable ? "✓" : "未装"}</span>
-                    <span>Python：{hardware.pythonAvailable ? "✓" : "未装"}</span>
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-                  {hardware.recommendations.map((rec) => (
-                    <div
-                      key={rec.id}
-                      className={cn(
-                        "pmx-continuity-card flex flex-col justify-between gap-2 rounded-xl border p-3",
-                        rec.recommended
-                          ? "border-primary/55 bg-primary/6"
-                          : "border-border/60 bg-background/55",
-                      )}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <span className="text-xs font-semibold text-foreground">{rec.name}</span>
-                        {rec.recommended ? (
-                          <Badge variant="success" size="sm">
-                            本机推荐
-                          </Badge>
-                        ) : null}
-                      </div>
-                      <p className="text-[11px] leading-relaxed text-muted-foreground">
-                        {rec.summary}
-                      </p>
-                      <div className="flex items-center justify-between pt-1">
-                        <span className="font-mono text-[10.5px] text-muted-foreground">
-                          127.0.0.1:{rec.defaultPort} ·{" "}
-                          {rec.supportsVoiceClone ? "支持音色克隆" : "免克隆轻量"}
-                        </span>
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant={rec.recommended ? "default" : "outline"}
-                          onClick={() => void handleGeneratePrompt("tts_deploy", rec.id)}
-                        >
-                          生成部署提示词
-                        </Button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ) : null}
-
-            {/* Optional Local TTS Endpoint Binding */}
-            {governance ? (
-              <div className="flex flex-wrap items-center gap-2 border-t border-border/50 pt-3">
-                <Volume2Icon className="size-3.5 shrink-0 text-primary" />
-                <span className="text-xs font-medium text-foreground">本机 TTS 端点（可选）</span>
-                <Input
-                  value={governance.features.optionalTtsEndpoint}
-                  onChange={(e) =>
-                    setGovernance((prev) =>
-                      prev
-                        ? {
-                            ...prev,
-                            features: { ...prev.features, optionalTtsEndpoint: e.target.value },
-                          }
-                        : prev,
-                    )
-                  }
-                  placeholder="http://127.0.0.1:9880"
-                  className="w-56 font-mono text-xs"
-                />
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  disabled={busyKey !== null}
-                  onClick={() => void handleTestLocalTts()}
-                >
-                  测试连通性
-                </Button>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost-muted"
-                  disabled={busyKey !== null}
-                  onClick={() => void handleSaveGovernance()}
-                >
-                  保存
-                </Button>
-                {ttsTestResult ? (
-                  <span className="text-[11px] text-muted-foreground">{ttsTestResult}</span>
-                ) : null}
-              </div>
-            ) : null}
+            <Button type="button" size="xs" onClick={() => setActiveStudioTab("tts")}>
+              前往语音与 TTS 配置
+              <ArrowRightIcon className="size-3" />
+            </Button>
           </div>
 
           {/* 3 One-Click Personalized Agent Deploy Prompts */}
@@ -2460,57 +2335,6 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                 </Button>
               ))}
             </div>
-
-            <ContinuityDisclosure open={activePrompt !== null}>
-              {activePrompt ? (
-                <div className="space-y-2 rounded-xl border border-primary/40 bg-background/70 p-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-foreground">
-                        {activePrompt.title}
-                      </div>
-                      <div className="truncate font-mono text-[10.5px] text-muted-foreground">
-                        目标目录：{activePrompt.targetDir}
-                      </div>
-                    </div>
-                    <Button
-                      type="button"
-                      size="xs"
-                      onClick={() => {
-                        void copyToClipboard(activePrompt.prompt).then((ok) => {
-                          toastManager.add({
-                            type: ok ? "success" : "warning",
-                            title: ok
-                              ? "已复制提示词，可直接发给 Agent 执行"
-                              : "请手动选中下方文本复制",
-                          });
-                        });
-                      }}
-                    >
-                      <ClipboardCopyIcon className="size-3" />
-                      一键复制提示词
-                    </Button>
-                  </div>
-                  <Textarea
-                    readOnly
-                    rows={8}
-                    value={activePrompt.prompt}
-                    className="font-mono text-[11px] leading-relaxed"
-                  />
-                  <div className="flex flex-wrap gap-2">
-                    {activePrompt.safetyNotes.map((note) => (
-                      <span
-                        key={note}
-                        className="inline-flex items-center gap-1 text-[10.5px] text-muted-foreground"
-                      >
-                        <CheckCircle2Icon className="size-3 text-success" />
-                        {note}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
-            </ContinuityDisclosure>
           </div>
         </div>
       ),
@@ -2523,11 +2347,11 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
         <div className="space-y-0.5">
           <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
             <SparklesIcon className="size-4 text-primary" />
-            <span>QQBOT 拟人化治理、表情包工坊与可选扩展中心</span>
+            <span>QQBOT 拟人化治理、表情包工坊与可选语音中心</span>
           </div>
           <p className="text-xs text-muted-foreground">
             统一管理群聊防注入沙箱与拟人节奏、二改内置版 NeroNet 装配插件与重构面板同步、4
-            通道表情包打标以及按本机显存定制的可选语音扩展。
+            通道表情包打标以及免费 Fish Audio / 通用 API / 本机多模式可选语音。
           </p>
         </div>
       </div>
@@ -2535,9 +2359,71 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
       <SettingsSegmentedTabs
         tabs={tabs}
         defaultTabId="governance"
+        activeTabId={activeStudioTab}
+        onTabChange={setActiveStudioTab}
         syncHash={false}
         ariaLabel="QQBOT 拟人化与扩展分区"
       />
+
+      {/* Shared Agent Deploy Prompt Drawer (visible from both TTS local mode & Extensions tab) */}
+      <ContinuityDisclosure open={activePrompt !== null}>
+        {activePrompt ? (
+          <div className="mt-4 space-y-2 rounded-xl border border-primary/40 bg-background/70 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-foreground">{activePrompt.title}</div>
+                <div className="truncate font-mono text-[10.5px] text-muted-foreground">
+                  目标目录：{activePrompt.targetDir}
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="xs"
+                  onClick={() => {
+                    void copyToClipboard(activePrompt.prompt).then((ok) => {
+                      toastManager.add({
+                        type: ok ? "success" : "warning",
+                        title: ok
+                          ? "已复制提示词，可直接发给 Agent 执行"
+                          : "请手动选中下方文本复制",
+                      });
+                    });
+                  }}
+                >
+                  <ClipboardCopyIcon className="size-3" />
+                  一键复制提示词
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost-muted"
+                  onClick={() => setActivePrompt(null)}
+                >
+                  收起
+                </Button>
+              </div>
+            </div>
+            <Textarea
+              readOnly
+              rows={8}
+              value={activePrompt.prompt}
+              className="font-mono text-[11px] leading-relaxed"
+            />
+            <div className="flex flex-wrap gap-2">
+              {activePrompt.safetyNotes.map((note) => (
+                <span
+                  key={note}
+                  className="inline-flex items-center gap-1 text-[10.5px] text-muted-foreground"
+                >
+                  <CheckCircle2Icon className="size-3 text-success" />
+                  {note}
+                </span>
+              ))}
+            </div>
+          </div>
+        ) : null}
+      </ContinuityDisclosure>
     </section>
   );
 });
