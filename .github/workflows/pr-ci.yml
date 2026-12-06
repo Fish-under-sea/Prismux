@@ -87,6 +87,9 @@ jobs:
       - name: Run static architecture, compliance, license, supply-chain & doc guards
         run: pnpm test:scripts
 
+      - name: Verify repository formatting (vp fmt --check)
+        run: pnpm fmt:check
+
   build-and-typecheck:
     name: Build & Typecheck
     runs-on: ubuntu-latest
