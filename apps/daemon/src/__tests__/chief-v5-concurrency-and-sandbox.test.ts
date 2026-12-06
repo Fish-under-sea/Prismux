@@ -1201,4 +1201,138 @@ describe("Chief v5 concurrency, Fast-Ack pushback, and QQ group anti-injection s
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("Bug 3 regression: QQ DM approval ('批准') never crashes paused runs via steer, strips legacy sticker catalog tail, and queues follow-ups during pending approval", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "prismux-chief-approval-nosteer-"));
+    try {
+      const chiefManager = new ChiefThreadManager({ dataDir: dir });
+      await chiefManager.init();
+      const groupPool = {
+        enqueue: async () => ({ ok: true, reply: "" }),
+        getStats: () => ({ activeWorkers: 0, pendingMessages: 0, maxWorkers: 2 }),
+      } as unknown as GroupChatWorkerPool;
+
+      const dispatchedModes: Array<{ mode?: string; text?: string }> = [];
+      const approvalResponses: Array<{ requestId?: string; decision?: string }> = [];
+      const coreBridge = new CoreChiefBridgeClient({
+        coreHttpUrl: "http://127.0.0.1:49996",
+        coreToken: "tok",
+        fetchImpl: async (url, init) => {
+          const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+          if (String(url).endsWith("/api/internal/chief/dispatch-turn")) {
+            dispatchedModes.push({
+              mode: typeof body["mode"] === "string" ? body["mode"] : undefined,
+              text: typeof body["text"] === "string" ? body["text"] : undefined,
+            });
+            return new Response(
+              JSON.stringify({
+                ok: true,
+                settled: false,
+                fastAck: true,
+                projectId: "proj-chief",
+                threadId: "th-chief-appr",
+                runId: `run-${dispatchedModes.length}`,
+                status: "running",
+              }),
+              { status: 202, headers: { "content-type": "application/json" } },
+            );
+          }
+          if (String(url).endsWith("/api/internal/chief/approval-respond")) {
+            approvalResponses.push({
+              requestId: typeof body["requestId"] === "string" ? body["requestId"] : undefined,
+              decision: typeof body["decision"] === "string" ? body["decision"] : undefined,
+            });
+            return new Response(JSON.stringify({ ok: true }), { status: 200 });
+          }
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        },
+      });
+
+      const pushedOutbounds: Array<Record<string, unknown>> = [];
+      const dispatcher = new ChiefIngressDispatcher({
+        chiefManager,
+        coreBridge,
+        groupPool,
+        ownerDebounceMs: 0,
+        interjectMode: "steer",
+        onPushOwnerOutbound: async (payload) => {
+          pushedOutbounds.push(payload as unknown as Record<string, unknown>);
+          return { ok: true };
+        },
+      });
+
+      // 1. Owner kicks off a task that enters Fast-Ack async mode
+      const startRes = await dispatcher.dispatchPluginReply({
+        callerScope: "owner_chief",
+        channel: "qq_private",
+        senderId: "1661715118",
+        message: "帮我给表情包打标",
+      });
+      assert.equal(startRes.ok, true);
+      assert.equal(dispatchedModes.length, 1);
+
+      // 2. Run pauses on an approval request (#A101)
+      await dispatcher.handleApprovalRequested({
+        threadId: "th-chief-appr",
+        runId: "run-1",
+        requestId: "req-cmd-101",
+        title: "Ran command",
+        isExtremeHighRisk: false,
+      });
+      assert.equal(dispatcher.listPendingApprovals().length, 1);
+
+      // 3. Ordinary follow-up message while approval is open MUST fold into tail queue (NOT mode: "steer"!)
+      const followUpPromise = dispatcher.dispatchPluginReply({
+        callerScope: "owner_chief",
+        channel: "qq_private",
+        senderId: "1661715118",
+        message: "顺便记得把标签写详细点",
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(
+        dispatchedModes.filter((d) => d.mode === "steer").length,
+        0,
+        "MUST NEVER steer into an approval-paused provider turn",
+      );
+
+      // 4. Owner replies "批准" even with a legacy trailing sticker catalog block -> intercepted cleanly!
+      const approveRes = await dispatcher.dispatchPluginReply({
+        callerScope: "owner_chief",
+        channel: "qq_private",
+        senderId: "1661715118",
+        message:
+          "批准\n\n[可选表情包标签列表，需要时可在回复末尾附 1 个 [STICKER:<id>]：\n- [STICKER:qqfav_abc] emotion=cute\n]",
+      });
+      assert.equal(approveRes.ok, true);
+      assert.match(approveRes.reply, /已批准/);
+      assert.equal(approvalResponses.length, 1);
+      assert.equal(approvalResponses[0]?.requestId, "req-cmd-101");
+      assert.equal(approvalResponses[0]?.decision, "accept");
+      assert.equal(
+        dispatchedModes.filter((d) => d.mode === "steer").length,
+        0,
+        "Approval reply must never fall through to steer",
+      );
+
+      // 5. Once approved run settles, reply pushes back to QQ DM AND queued follow-up drains cleanly!
+      const settled = await dispatcher.handleTurnSettled({
+        threadId: "th-chief-appr",
+        runId: "run-1",
+        status: "completed",
+        correlationId: startRes.correlationId ?? "corr-1",
+        source: "qq_private",
+        replyTarget: { kind: "qq_private", targetId: "1661715118" },
+        replyText: "搞定啦主人！10 张表情包全部打好标签啦！",
+      });
+      assert.equal(settled.pushed, true);
+      assert.ok(pushedOutbounds.some((p) => String(p["message"]).includes("10 张表情包")));
+
+      const followUpRes = await followUpPromise;
+      assert.equal(followUpRes.ok, true);
+      assert.equal(dispatchedModes.length, 2);
+      assert.equal(dispatchedModes[1]?.text, "顺便记得把标签写详细点");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

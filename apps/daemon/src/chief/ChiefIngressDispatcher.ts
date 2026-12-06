@@ -134,11 +134,17 @@ const QQ_USER_INPUT_TARGET_RE = /^#?(Q\d{2,4})(?:\s+([\s\S]+))?$/i;
 const QQ_USER_INPUT_DISMISS_RE =
   /^(?:\/)?(?:取消|跳过|忽略|不用了|放弃|cancel|skip|dismiss)[！!。.？?]*$/i;
 
+const LEGACY_STICKER_CATALOG_TAIL_RE = /\s*\[(?:可选表情包标签列表|可用表情包目录)[\s\S]*\]\s*$/;
+
+function stripLegacyStickerCatalogTail(text: string): string {
+  return text.replace(LEGACY_STICKER_CATALOG_TAIL_RE, "").trim();
+}
+
 export function extractQqUserInputShortCode(text: string): {
   readonly shortCode?: string | undefined;
   readonly body: string;
 } {
-  const trimmed = text.trim();
+  const trimmed = stripLegacyStickerCatalogTail(text);
   const match = QQ_USER_INPUT_TARGET_RE.exec(trimmed);
   if (match && match[1]) {
     return {
@@ -331,7 +337,7 @@ const QQ_QUEUE_QUERY_CMD_RE =
   /^(?:\/queue|排队情况|队列情况|队列状态|查队列|看队列)[！!。.？?\s]*$/i;
 
 export function isOwnerInterruptCommand(text: string): boolean {
-  const normalized = text.trim();
+  const normalized = stripLegacyStickerCatalogTail(text);
   if (normalized.length === 0 || normalized.length > 24) {
     return false;
   }
@@ -339,7 +345,7 @@ export function isOwnerInterruptCommand(text: string): boolean {
 }
 
 export function isOwnerQueueQueryCommand(text: string): boolean {
-  const normalized = text.trim();
+  const normalized = stripLegacyStickerCatalogTail(text);
   if (normalized.length === 0 || normalized.length > 24) {
     return false;
   }
@@ -384,7 +390,7 @@ export interface ChiefQueueSnapshot {
  * Only matches standalone commands so ordinary conversation sentences are never hijacked.
  */
 export function parseQqApprovalCommand(text: string): ParsedQqApprovalCommand | null {
-  const normalized = text.trim();
+  const normalized = stripLegacyStickerCatalogTail(text);
   if (normalized.length === 0 || normalized.length > 48) {
     return null;
   }
@@ -675,20 +681,6 @@ export class ChiefIngressDispatcher {
           `<quoted_message>\n${request.groupContext.quotedMessageSummary.trim()}\n</quoted_message>`,
         );
       }
-      const groupStickers =
-        request.groupContext?.availableStickers ?? request.availableStickers ?? [];
-      if (groupStickers.length > 0) {
-        contextBlocks.push(
-          "[可用表情包目录（按需在句尾附 [STICKER:id]，最多 1 张）]\n" +
-            groupStickers
-              .slice(0, 12)
-              .map(
-                (s) =>
-                  `- id=${s.id} | 情绪=${s.emotion} | 语境=${s.scenes.join("/")} | 画面=${s.caption}`,
-              )
-              .join("\n"),
-        );
-      }
       if (rawMessage.length > 0) {
         contextBlocks.push(rawMessage);
       }
@@ -838,9 +830,15 @@ export class ChiefIngressDispatcher {
 
       // When Chief already has an active run in flight (even during the initial 12s Fast-Ack wait),
       // P0 owner QQ private follow-ups NEVER get stuck behind the Fast-Ack serial lock!
+      // CRITICAL GUARD: NEVER send `mode: "steer"` while the active run is paused on a live
+      // approval or Ask-User prompt (providers such as ACP reject/fail mid-approval steer with
+      // `Provider turn failed.`). Fold into `ownerPendingTail` so it runs cleanly once resolved.
       if (item.priority === 0 && item.source === "qq_private" && this.hasActiveOwnerExecution()) {
+        this.pruneExpiredApprovals();
+        this.pruneExpiredUserInputs();
+        const hasBlockingPrompt = this.pendingApprovals.size > 0 || this.pendingUserInputs.size > 0;
         const mode = this.resolveInterjectMode();
-        if (mode === "steer" && this.coreBridge?.isConfigured()) {
+        if (!hasBlockingPrompt && mode === "steer" && this.coreBridge?.isConfigured()) {
           void this.executeOwnerSteerInterjection(item)
             .then((result) => task.resolve(result))
             .catch((error: unknown) => {
@@ -853,7 +851,7 @@ export class ChiefIngressDispatcher {
             });
           return;
         }
-        // `queue` mode (or standalone fallback): fold into `ownerPendingTail` and dispatch atomically after active run finishes.
+        // `queue` mode (or approval-paused / standalone fallback): fold into `ownerPendingTail` and dispatch atomically after active run finishes.
         this.ownerPendingTail.push(task);
         if (!this.ownerProcessing && !this.activeRun?.inDispatchWindow && this.activeRun === null) {
           void this.drainOwnerQueue();

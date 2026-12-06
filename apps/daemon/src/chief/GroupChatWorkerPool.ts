@@ -891,17 +891,14 @@ export class GroupChatWorkerPool {
     );
 
     if (input.availableStickers.length > 0) {
-      const stickerSummary = input.availableStickers
-        .slice(0, 12)
-        .map(
-          (s) =>
-            `- id=${s.id} | 情绪=${s.emotion} | 语境=${s.scenes.join("/")} | 画面=${s.caption}`,
-        )
-        .join("\n");
-      lines.push(
-        "- 如某张表情非常契合当前语境，可在句尾附带 `[STICKER:<id>]`（每次最多 1 张，不可编造不存在的 id）：",
-        stickerSummary,
-      );
+      const uniqueEmotions = Array.from(
+        new Set(input.availableStickers.map((s) => s.emotion.trim()).filter((em) => em.length > 0)),
+      ).slice(0, 12);
+      if (uniqueEmotions.length > 0) {
+        lines.push(
+          `- **表情包配图（零上下文负担）**：仅在情绪特别贴切时，在回复末尾附 1 个 \`[STICKER:<情绪词或场景词>]\`（当前可用情绪：${uniqueEmotions.join(" / ")}，例如 \`[STICKER:${uniqueEmotions[0]}]\`），宿主将按本群可见表情库标签与设定概率自动选图并剥离标记，无需列举 ID。`,
+        );
+      }
     }
 
     if (input.announcements.length > 0) {

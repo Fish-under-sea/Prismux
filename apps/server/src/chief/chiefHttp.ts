@@ -935,8 +935,20 @@ const dispatchTurnRoute = HttpRouter.add(
       );
     }
 
-    // Wait BEFORE registering async completion callback so a turn settling synchronously
-    // inside the fast-ack window can NEVER race with ChiefCompletionBridge and double-send!
+    // Register the run BEFORE `waitForThread` in sync-wait mode so even if the HTTP client
+    // disconnects/aborts mid-wait, `onInterrupt` releases the turn to `ChiefCompletionBridge`
+    // and final completion is NEVER silently lost! While `syncWaitActive` is true, any synchronous
+    // completion is held from double-sending and claimed cleanly via `consumeAsyncTurn`.
+    if (replyTarget !== null) {
+      yield* completionBridge.beginSyncWaitTurn({
+        runId: sent.run.id,
+        threadId: ensured.threadId,
+        correlationId,
+        source,
+        replyTarget,
+      });
+    }
+
     const waited = yield* threadManagement
       .waitForThread({
         projectId: ensured.project.id,
@@ -950,37 +962,43 @@ const dispatchTurnRoute = HttpRouter.add(
           run: sent.run,
           timedOut: true,
         })),
+        Effect.onInterrupt(() =>
+          replyTarget !== null ? completionBridge.releaseSyncWaitTurn(sent.run.id) : Effect.void,
+        ),
       );
 
     if (waited.timedOut) {
-      if (replyTarget !== null) {
-        yield* completionBridge.registerAsyncTurn({
-          runId: sent.run.id,
-          threadId: ensured.threadId,
-          correlationId,
-          source,
-          replyTarget,
-        });
-      }
-      // Race-free re-check: if the run reached a terminal status in the tiny gap between
-      // waitForThread timing out and registerAsyncTurn, claim it synchronously so neither
-      // silent drops nor duplicate async callbacks can occur.
+      // Check if the run (or its latest restart continuation) reached a terminal status right at
+      // the boundary; if so, claim it synchronously so neither silent drops nor duplicates occur.
       const postTimeoutRecords = yield* threadManagement
         .getThreadRecords(ensured.threadId, ["messages", "runs"])
         .pipe(Effect.orElseSucceed(() => null));
-      const postRun = postTimeoutRecords?.runs.find((r) => r.id === sent.run.id);
+      let postRun = postTimeoutRecords?.runs.find((r) => r.id === sent.run.id);
+      if (postRun !== undefined && postTimeoutRecords !== null) {
+        for (let hops = 0; hops < postTimeoutRecords.runs.length; hops += 1) {
+          const next = postTimeoutRecords.runs.find(
+            (candidate) => candidate.restartContinuationOfRunId === postRun!.id,
+          );
+          if (next === undefined) break;
+          postRun = next;
+        }
+      }
+      const effectiveRunId = postRun?.id ?? sent.run.id;
       const isAlreadyTerminal =
         postRun !== undefined &&
         (postRun.status === "completed" ||
           postRun.status === "failed" ||
           postRun.status === "cancelled" ||
           postRun.status === "interrupted");
-      if (isAlreadyTerminal && postTimeoutRecords !== null) {
-        const claimed = yield* completionBridge.consumeAsyncTurn(sent.run.id);
+      if (postRun !== undefined && isAlreadyTerminal && postTimeoutRecords !== null) {
+        const claimed = yield* completionBridge.consumeAsyncTurn(effectiveRunId);
+        if (effectiveRunId !== sent.run.id) {
+          yield* completionBridge.consumeAsyncTurn(sent.run.id);
+        }
         if (claimed !== null || replyTarget === null) {
           const replyText = ChiefCompletionBridge.extractLatestAssistantReplyForRun(
             postTimeoutRecords.messages,
-            sent.run.id,
+            effectiveRunId,
           );
           return HttpServerResponse.jsonUnsafe(
             {
@@ -990,7 +1008,7 @@ const dispatchTurnRoute = HttpRouter.add(
               environmentId: ensured.environmentId,
               projectId: ensured.project.id,
               threadId: ensured.threadId,
-              runId: sent.run.id,
+              runId: effectiveRunId,
               delivery: sent.delivery,
               correlationId,
               status: postRun.status,
@@ -1002,6 +1020,10 @@ const dispatchTurnRoute = HttpRouter.add(
         }
       }
 
+      if (replyTarget !== null) {
+        yield* completionBridge.releaseSyncWaitTurn(sent.run.id);
+      }
+
       return HttpServerResponse.jsonUnsafe(
         {
           ok: true,
@@ -1010,7 +1032,7 @@ const dispatchTurnRoute = HttpRouter.add(
           environmentId: ensured.environmentId,
           projectId: ensured.project.id,
           threadId: ensured.threadId,
-          runId: sent.run.id,
+          runId: effectiveRunId,
           delivery: sent.delivery,
           correlationId,
           status: waited.run?.status ?? "running",
@@ -1019,13 +1041,21 @@ const dispatchTurnRoute = HttpRouter.add(
       );
     }
 
+    const effectiveRunId = waited.run?.id ?? sent.run.id;
+    if (replyTarget !== null) {
+      yield* completionBridge.consumeAsyncTurn(effectiveRunId);
+      if (effectiveRunId !== sent.run.id) {
+        yield* completionBridge.consumeAsyncTurn(sent.run.id);
+      }
+    }
+
     const records = yield* threadManagement
       .getThreadRecords(ensured.threadId, ["messages", "runs"])
       .pipe(Effect.orElseSucceed(() => null));
     const replyText =
       records === null
         ? ""
-        : ChiefCompletionBridge.extractLatestAssistantReplyForRun(records.messages, sent.run.id);
+        : ChiefCompletionBridge.extractLatestAssistantReplyForRun(records.messages, effectiveRunId);
     const finalStatus = waited.run?.status ?? "completed";
 
     return HttpServerResponse.jsonUnsafe(
@@ -1036,7 +1066,7 @@ const dispatchTurnRoute = HttpRouter.add(
         environmentId: ensured.environmentId,
         projectId: ensured.project.id,
         threadId: ensured.threadId,
-        runId: sent.run.id,
+        runId: effectiveRunId,
         delivery: sent.delivery,
         correlationId,
         status: finalStatus,
@@ -1404,6 +1434,7 @@ const approvalRespondRoute = HttpRouter.add(
     const request = yield* HttpServerRequest.HttpServerRequest;
     const random = yield* SecureRandom.SecureRandom;
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+    const completionBridge = yield* ChiefCompletionBridge.ChiefCompletionBridge;
 
     const rawBody = yield* request.json.pipe(Effect.orElseSucceed(() => ({})));
     const body = isRecord(rawBody) ? rawBody : {};
@@ -1428,20 +1459,19 @@ const approvalRespondRoute = HttpRouter.add(
     const effectiveFeedback =
       decisionRaw === "decline" && trimmedFeedback ? trimmedFeedback : undefined;
 
-    const dispatchApproval = (includeFeedback: boolean) =>
-      Effect.gen(function* () {
-        const commandId = CommandId.make(`chief:approval-respond:${yield* random.uuidV4()}`);
-        return yield* threadManagement.dispatch({
-          type: "runtime-request.respond",
-          commandId,
-          threadId: ThreadId.make(threadId),
-          requestId: RuntimeRequestId.make(requestId),
-          decision: decisionRaw,
-          ...(includeFeedback && effectiveFeedback !== undefined
-            ? { feedback: effectiveFeedback }
-            : {}),
-        });
+    const dispatchApproval = Effect.fn("dispatchApproval")(function* (includeFeedback: boolean) {
+      const commandId = CommandId.make(`chief:approval-respond:${yield* random.uuidV4()}`);
+      return yield* threadManagement.dispatch({
+        type: "runtime-request.respond",
+        commandId,
+        threadId: ThreadId.make(threadId),
+        requestId: RuntimeRequestId.make(requestId),
+        decision: decisionRaw,
+        ...(includeFeedback && effectiveFeedback !== undefined
+          ? { feedback: effectiveFeedback }
+          : {}),
       });
+    });
 
     if (effectiveFeedback !== undefined) {
       yield* dispatchApproval(true).pipe(
@@ -1455,6 +1485,32 @@ const approvalRespondRoute = HttpRouter.add(
       );
     } else {
       yield* dispatchApproval(false);
+    }
+
+    // If the owner approved via QQ DM for a run that didn't yet carry an async QQ reply target
+    // (e.g. initiated on Desktop or recovered after restart), bind QQ DM delivery so the owner
+    // receives the post-approval completion seamlessly on QQ as well.
+    const approvalThreadId = ThreadId.make(threadId);
+    const postApprovalRecords = yield* threadManagement
+      .getThreadRecords(approvalThreadId, ["runs"])
+      .pipe(Effect.orElseSucceed(() => null));
+    const activeApprovalRun = postApprovalRecords?.runs
+      .toSorted((a, b) => b.ordinal - a.ordinal)
+      .find(
+        (r) =>
+          r.status === "running" ||
+          r.status === "waiting" ||
+          r.status === "starting" ||
+          r.status === "preparing",
+      );
+    if (activeApprovalRun !== undefined) {
+      yield* completionBridge.ensureRunReplyTarget({
+        runId: activeApprovalRun.id,
+        threadId: approvalThreadId,
+        correlationId: `chief:approval-followup:${requestId}`,
+        source: "qq_private",
+        replyTarget: { kind: "qq_private" },
+      });
     }
 
     return HttpServerResponse.jsonUnsafe(

@@ -655,6 +655,7 @@ export function detectBotMention(
   message: string | readonly OneBotMessageSegment[],
   botQqId?: string,
   botAliases: readonly string[] = [],
+  options?: { readonly strictAtOnly?: boolean },
 ): boolean {
   const segments = parseOneBotMessageSegments(message);
   if (botQqId) {
@@ -667,10 +668,16 @@ export function detectBotMention(
   }
 
   if (botAliases.length > 0) {
+    const strictAtOnly = options?.strictAtOnly === true;
     const plain = extractPlainTextFromSegments(segments).toLowerCase();
     for (const alias of botAliases) {
       const trimmed = alias.trim().toLowerCase();
-      if (trimmed.length > 0 && plain.includes(trimmed)) {
+      if (trimmed.length === 0) continue;
+      // In strict `at_only` mode, never trigger on bare words without an explicit `@` prefix.
+      if (strictAtOnly && !trimmed.startsWith("@")) {
+        continue;
+      }
+      if (plain.includes(trimmed)) {
         return true;
       }
     }

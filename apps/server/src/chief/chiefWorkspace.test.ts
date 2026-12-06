@@ -1,5 +1,25 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderInstanceId, type ServerProvider } from "@prismux/core-contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+import {
+  EventId,
+  MessageId,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+  TurnItemId,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
+  type ServerProvider,
+} from "@prismux/core-contracts";
+import * as MemoryDaemonClient from "../memory/MemoryDaemonClient.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectService from "../project/ProjectService.ts";
 import {
   buildChiefSupervisorContextBlock,
   formatChiefMainThreadTitle,
@@ -8,6 +28,7 @@ import {
   resolveChiefWorkspaceRoot,
 } from "./chiefWorkspace.ts";
 import { resolveChiefModelSelection } from "./chiefHttp.ts";
+import * as ChiefCompletionBridge from "./ChiefCompletionBridge.ts";
 import { extractLatestAssistantReplyForRun } from "./ChiefCompletionBridge.ts";
 
 describe("chiefWorkspace helpers", () => {
@@ -169,5 +190,257 @@ describe("extractLatestAssistantReplyForRun", () => {
     expect(extractLatestAssistantReplyForRun(messages, "run-99")).toBe(
       "已派发子代理处理 tack 持续迭代。",
     );
+  });
+});
+
+describe("ChiefCompletionBridge Bug 4 resilience (Desktop approval, continuation chains & sync-wait release)", () => {
+  const makeRun = (
+    id: string,
+    status: OrchestrationV2Run["status"],
+    extra?: Partial<OrchestrationV2Run>,
+  ): OrchestrationV2Run =>
+    ({
+      id: RunId.make(id),
+      threadId: ThreadId.make("th-chief-1"),
+      ordinal: 1,
+      providerInstanceId: ProviderInstanceId.make("antigravity"),
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("antigravity"),
+        model: "gemini-3-pro",
+      },
+      providerThreadId: null,
+      userMessageId: MessageId.make("msg-user-1"),
+      rootNodeId: null,
+      activeAttemptId: null,
+      status,
+      requestedAt: DateTime.nowUnsafe(),
+      startedAt: DateTime.nowUnsafe(),
+      completedAt: status === "completed" ? DateTime.nowUnsafe() : null,
+      checkpointId: null,
+      contextHandoffId: null,
+      ...extra,
+    }) as OrchestrationV2Run;
+
+  const makeBridgeLayer = (opts: {
+    readonly messagesByRun: Map<string, string>;
+    readonly continuationPendingRunIds?: ReadonlySet<string>;
+    readonly posted: Array<{ path: string; body: Record<string, unknown> }>;
+  }) => {
+    const chiefRoot = resolveChiefWorkspaceRoot();
+    return ChiefCompletionBridge.layer.pipe(
+      Layer.provide(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          streamDomainEvents: Stream.empty,
+          restartContinuationPending: (run) =>
+            Effect.succeed(opts.continuationPendingRunIds?.has(run.id) === true),
+        }),
+      ),
+      Layer.provide(
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getThreadShell: () =>
+            Effect.succeed({
+              id: ThreadId.make("th-chief-1"),
+              projectId: ProjectId.make("proj-chief-1"),
+            } as never),
+          getThreadRecords: (_threadId, _fields) =>
+            Effect.succeed({
+              messages: Array.from(opts.messagesByRun.entries()).map(([runId, text], idx) => ({
+                id: MessageId.make(`msg-a-${idx}`),
+                role: "assistant",
+                runId: RunId.make(runId),
+                text,
+              })),
+              runs: [],
+              turnItems: [],
+            } as never),
+        }),
+      ),
+      Layer.provide(
+        Layer.mock(ProjectService.ProjectService)({
+          getById: () =>
+            Effect.succeedSome({
+              id: ProjectId.make("proj-chief-1"),
+              workspaceRoot: chiefRoot,
+            } as never),
+        }),
+      ),
+      Layer.provide(
+        Layer.mock(MemoryDaemonClient.MemoryDaemonClient)({
+          isConfigured: () => true,
+          postOwnerDaemonJson: (path, body) =>
+            Effect.sync(() => {
+              opts.posted.push({ path, body: body as Record<string, unknown> });
+              return { ok: true, status: 200, data: { ok: true, pushed: true } };
+            }),
+        }),
+      ),
+    );
+  };
+
+  it("delivers completion to QQ after Desktop approval and follows restartContinuationOfRunId chains", async () => {
+    const posted: Array<{ path: string; body: Record<string, unknown> }> = [];
+    const messagesByRun = new Map<string, string>([
+      ["run-cont-2", "搞定啦主人！10 张表情包全部打好标签啦！[STICKER:happy]"],
+    ]);
+    const layer = makeBridgeLayer({
+      messagesByRun,
+      continuationPendingRunIds: new Set(["run-orig-1"]),
+      posted,
+    });
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const bridge = yield* ChiefCompletionBridge.ChiefCompletionBridge;
+        const threadId = ThreadId.make("th-chief-1");
+        const run1 = RunId.make("run-orig-1");
+        const run2 = RunId.make("run-cont-2");
+        const now = DateTime.nowUnsafe();
+
+        // 1. QQ DM turn begins sync wait immediately after dispatch
+        yield* bridge.beginSyncWaitTurn({
+          runId: run1,
+          threadId,
+          correlationId: "corr-qq-1",
+          source: "qq_private",
+          replyTarget: { kind: "qq_private", targetId: "1661715118" },
+        });
+
+        // 2. Approval request opens & is pushed to QQ DM; Fast-Ack window times out -> released to async bridge
+        yield* bridge.handle({
+          id: EventId.make("ev-1"),
+          type: "turn-item.updated",
+          threadId,
+          runId: run1,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make("ti-appr-1"),
+            threadId,
+            runId: run1,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "waiting",
+            title: "Ran command",
+            startedAt: now,
+            completedAt: null,
+            updatedAt: now,
+            type: "approval_request",
+            requestId: RuntimeRequestId.make("req-a102"),
+            requestKind: "command",
+            prompt: "Ran command",
+          },
+        } as OrchestrationV2DomainEvent);
+        yield* bridge.releaseSyncWaitTurn(run1);
+
+        // 3. User clicks Approve on Desktop -> approval resolves -> R1 is cut with continuation pending!
+        yield* bridge.handle({
+          id: EventId.make("ev-2"),
+          type: "turn-item.updated",
+          threadId,
+          runId: run1,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make("ti-appr-1"),
+            threadId,
+            runId: run1,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "completed",
+            title: "Ran command",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "approval_request",
+            requestId: RuntimeRequestId.make("req-a102"),
+            requestKind: "command",
+          },
+        } as OrchestrationV2DomainEvent);
+
+        yield* bridge.handle({
+          id: EventId.make("ev-3"),
+          type: "run.updated",
+          threadId,
+          runId: run1,
+          occurredAt: now,
+          payload: makeRun("run-orig-1", "interrupted"),
+        } as OrchestrationV2DomainEvent);
+
+        // Must NOT emit a premature turn-settled interruption error while continuation is pending!
+        expect(posted.filter((p) => p.path === "/v1/chief/turn-settled")).toHaveLength(0);
+
+        // 4. Continuation run R2 spawns and finishes -> inherits QQ replyTarget and delivers final answer!
+        yield* bridge.handle({
+          id: EventId.make("ev-4"),
+          type: "run.created",
+          threadId,
+          runId: run2,
+          occurredAt: now,
+          payload: makeRun("run-cont-2", "running", { restartContinuationOfRunId: run1 }),
+        } as OrchestrationV2DomainEvent);
+
+        yield* bridge.handle({
+          id: EventId.make("ev-5"),
+          type: "run.updated",
+          threadId,
+          runId: run2,
+          occurredAt: now,
+          payload: makeRun("run-cont-2", "completed", { restartContinuationOfRunId: run1 }),
+        } as OrchestrationV2DomainEvent);
+      }).pipe(Effect.provide(layer)),
+    );
+
+    const settledPosts = posted.filter((p) => p.path === "/v1/chief/turn-settled");
+    expect(settledPosts).toHaveLength(1);
+    expect(settledPosts[0]?.body["runId"]).toBe("run-cont-2");
+    expect(settledPosts[0]?.body["replyText"]).toContain("10 张表情包全部打好标签");
+    expect((settledPosts[0]?.body["replyTarget"] as { kind?: string })?.kind).toBe("qq_private");
+  });
+
+  it("delivers immediately if a run settles during sync wait and the HTTP client disconnects (releaseSyncWaitTurn)", async () => {
+    const posted: Array<{ path: string; body: Record<string, unknown> }> = [];
+    const messagesByRun = new Map<string, string>([["run-sync-abort", "断连兜底回传成功！"]]);
+    const layer = makeBridgeLayer({ messagesByRun, posted });
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const bridge = yield* ChiefCompletionBridge.ChiefCompletionBridge;
+        const threadId = ThreadId.make("th-chief-1");
+        const runId = RunId.make("run-sync-abort");
+        const now = DateTime.nowUnsafe();
+
+        yield* bridge.beginSyncWaitTurn({
+          runId,
+          threadId,
+          correlationId: "corr-abort-1",
+          source: "qq_private",
+          replyTarget: { kind: "qq_private", targetId: "1661715118" },
+        });
+
+        // Run finishes while HTTP route is still in sync wait -> held from pushing yet (no double-send)
+        yield* bridge.handle({
+          id: EventId.make("ev-s1"),
+          type: "run.updated",
+          threadId,
+          runId,
+          occurredAt: now,
+          payload: makeRun("run-sync-abort", "completed"),
+        } as OrchestrationV2DomainEvent);
+        expect(posted.filter((p) => p.path === "/v1/chief/turn-settled")).toHaveLength(0);
+
+        // HTTP route interrupted/timed out -> releaseSyncWaitTurn immediately pushes the held reply!
+        yield* bridge.releaseSyncWaitTurn(runId);
+      }).pipe(Effect.provide(layer)),
+    );
+
+    const settledPosts = posted.filter((p) => p.path === "/v1/chief/turn-settled");
+    expect(settledPosts).toHaveLength(1);
+    expect(settledPosts[0]?.body["replyText"]).toBe("断连兜底回传成功！");
   });
 });

@@ -538,9 +538,11 @@ export class QqMessageRouter {
   syncSecretaryAlias(secretaryName: string): void {
     const clean = secretaryName.trim();
     if (!clean) return;
+    // Only register explicit `@<name>` alias (never bare `<name>`) so casual group chatter
+    // mentioning the secretary's name without `@` never bypasses `at_only` mode or cooldown.
+    const atAlias = clean.startsWith("@") ? clean : `@${clean}`;
     const merged = new Set(this.botAliases);
-    merged.add(`@${clean}`);
-    merged.add(clean);
+    merged.add(atAlias);
     this.botAliases = Array.from(merged);
   }
 
@@ -805,10 +807,17 @@ export class QqMessageRouter {
     };
 
     const botQqId = message.botQqId ?? this.config.botQqId;
-    const mentionsBot =
+    const triggerMode = this.pacingEngine.getConfig().triggerMode ?? "at_only";
+    const strictAtOnly = triggerMode === "at_only";
+    const explicitMention =
       message.mentionsBot === true ||
-      message.quotedFromBot === true ||
-      detectBotMention(message.segments ?? message.rawMessage, botQqId, this.botAliases);
+      detectBotMention(message.segments ?? message.rawMessage, botQqId, this.botAliases, {
+        strictAtOnly,
+      });
+    // In `at_only` mode, only an explicit `@bot` triggers a reply (quoting an older bot message
+    // without `@` will NOT cause unsolicited chime-ins). In keyword / chime modes, quoting the bot
+    // naturally triggers a reply.
+    const mentionsBot = explicitMention || (!strictAtOnly && message.quotedFromBot === true);
 
     let pacingDecision = this.pacingEngine.evaluate(
       {

@@ -97,6 +97,7 @@ interface GovernancePayload {
     enableMarkRead: boolean;
     enableEmojiReaction: boolean;
     enableStickerReply: boolean;
+    stickerReplyProbability?: number;
     enablePokeReply: boolean;
     enableMarkdownClean: boolean;
     enableMultiSegment: boolean;
@@ -403,6 +404,8 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
       );
       if (res?.governance) {
         setGovernance(res.governance);
+        setKeywordsText((res.governance.pacing.keywords ?? []).join(", "));
+        setBotBlacklistText((res.governance.atmosphere.botQqBlacklist ?? []).join(", "));
         toastManager.add({
           type: "success",
           title: `已切换至「${preset === "restrained_secretary" ? "克制秘书" : preset === "group_buddy" ? "群友搭子" : "沉浸拟人"}」预设`,
@@ -1084,7 +1087,16 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                     onChange={(mode) =>
                       void persistGovernancePatch((prev) => ({
                         ...prev,
-                        pacing: { ...prev.pacing, triggerMode: mode },
+                        pacing: {
+                          ...prev.pacing,
+                          triggerMode: mode,
+                          randomChimeProbability:
+                            mode === "at_keywords_and_chime"
+                              ? prev.pacing.randomChimeProbability > 0
+                                ? prev.pacing.randomChimeProbability
+                                : 0.06
+                              : 0,
+                        },
                       }))
                     }
                     options={[
@@ -1093,6 +1105,13 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                       { id: "at_keywords_and_chime", label: "+ 低频接茬" },
                     ]}
                   />
+                  <p className="text-[10.5px] text-muted-foreground">
+                    {(governance.pacing.triggerMode ?? "at_only") === "at_only"
+                      ? "严格仅响应真正的 @机器人，忽略裸提名字、关键词、普通引用与随机接茬。"
+                      : governance.pacing.triggerMode === "at_and_keywords"
+                        ? "响应 @机器人、引用机器人消息及命中下方自定义触发词，关闭随机接茬。"
+                        : "支持 @机器人、关键词与低频随机接茬（受冷却时间与 Stale-Cancel 保护）。"}
+                  </p>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2.5">
@@ -1142,6 +1161,70 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                             : prev,
                         )
                       }
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] text-muted-foreground">
+                      低频接茬概率（0–30%）
+                    </label>
+                    <Input
+                      type="number"
+                      min={0}
+                      max={30}
+                      step={1}
+                      disabled={governance.pacing.triggerMode !== "at_keywords_and_chime"}
+                      className="font-mono text-xs"
+                      value={Math.round((governance.pacing.randomChimeProbability ?? 0) * 100)}
+                      onChange={(e) => {
+                        const rawPct = Number(e.target.value);
+                        const clampedPct = Number.isFinite(rawPct)
+                          ? Math.max(0, Math.min(30, rawPct))
+                          : 0;
+                        setGovernance((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                pacing: {
+                                  ...prev.pacing,
+                                  randomChimeProbability: clampedPct / 100,
+                                },
+                              }
+                            : prev,
+                        );
+                      }}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] text-muted-foreground">
+                      表情包触发概率（0–100%）
+                    </label>
+                    <Input
+                      type="number"
+                      min={0}
+                      max={100}
+                      step={5}
+                      disabled={!governance.features.enableStickerReply}
+                      className="font-mono text-xs"
+                      value={Math.round(
+                        (governance.features.stickerReplyProbability ?? 0.25) * 100,
+                      )}
+                      onChange={(e) => {
+                        const rawPct = Number(e.target.value);
+                        const clampedPct = Number.isFinite(rawPct)
+                          ? Math.max(0, Math.min(100, rawPct))
+                          : 0;
+                        setGovernance((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                features: {
+                                  ...prev.features,
+                                  stickerReplyProbability: clampedPct / 100,
+                                },
+                              }
+                            : prev,
+                        );
+                      }}
                     />
                   </div>
                 </div>
@@ -1204,7 +1287,7 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                       ["enableTypingIndicator", "私聊「对方正在输入」", "建连支持时自动显示"],
                       ["enableMarkRead", "自动上报消息已读", "降低机器感"],
                       ["enableEmojiReaction", "群消息贴表情回应", "内置 NeroNet 自动适配"],
-                      ["enableStickerReply", "按语境发表情包", "仅使用当前群可见标签库"],
+                      ["enableStickerReply", "按语境发表情包", "按情绪 O(1) 零污染选图 · 严守隔离"],
                       ["enablePokeReply", "戳一戳轻互动回戳", "受每 2 分钟 1 次频控保护"],
                     ] as const
                   ).map(([key, label, hint]) => (

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1089,9 +1089,11 @@ describe("@prismux/plugin-qq v5 anthropomorphism, multi-backend capability & sec
       },
     };
 
-    const runtime = applyWithOptions(ctx, { autoAdoptRunning: false });
+    const runtime = applyWithOptions(ctx, { autoAdoptRunning: false, randomFn: () => 0.1 });
     cleanups.push(() => runtime.dispose());
-    runtime.updateGovernance({ features: { enableStickerReply: true } });
+    runtime.updateGovernance({
+      features: { enableStickerReply: true, stickerReplyProbability: 1 },
+    });
     await runtime.configure({
       mode: "forward-ws",
       wsUrl: "ws://127.0.0.1:3001",
@@ -1122,21 +1124,23 @@ describe("@prismux/plugin-qq v5 anthropomorphism, multi-backend capability & sec
     assert.equal(globalSticker.ok, true);
     if (!globalSticker.ok) return;
 
-    // 1. Private DM prompt MUST include private_only sticker catalog + availableStickers!
+    // 1. O(1) zero-pollution design: DM `message` stays 100% clean (never appends sticker catalog!),
+    // while `availableStickers` passes only compact O(1) distinct emotions (`cute`, `happy`).
     await runtime.handleInboundMessage({
       messageType: "private",
       userId: "1661715118",
       rawMessage: "猫猫晚安呀",
     });
     assert.equal(capturedRequests.length, 1);
-    assert.ok(capturedRequests[0]!.message.includes(privSticker.entry.id));
-    assert.ok(capturedRequests[0]!.message.includes("[STICKER:<id>]"));
+    assert.equal(capturedRequests[0]!.message, "猫猫晚安呀");
+    assert.equal(capturedRequests[0]!.message.includes("可选表情包标签列表"), false);
     assert.ok(
       Array.isArray(capturedRequests[0]!.availableStickers) &&
         capturedRequests[0]!.availableStickers.length === 2,
     );
 
-    // 2. Async/direct sendPrivateToOwner strips [STICKER:id] from prose AND sends sticker image frame
+    // 2. Async/direct sendPrivateToOwner strips [STICKER:...] from prose AND sends sticker image frame
+    // for BOTH exact IDs and semantic emotion/scene tokens!
     const sentActions: Array<{ action: string; params: Record<string, unknown> }> = [];
     (runtime as unknown as { wsBridge: unknown }).wsBridge = {
       isConnected: () => true,
@@ -1160,7 +1164,18 @@ describe("@prismux/plugin-qq v5 anthropomorphism, multi-backend capability & sec
     assert.equal(stickerSegs[0]?.type, "image");
     assert.equal(stickerSegs[0]?.data?.["subType"], "1");
 
-    // 3. Group chat MUST NEVER send a private_only sticker even if referenced
+    sentActions.length = 0;
+    const semanticRes = await runtime.sendPrivateToOwner("贴贴晚安啦 [STICKER:撒娇]", {
+      immediate: true,
+    });
+    assert.equal(semanticRes.ok, true);
+    assert.equal(
+      sentActions.filter((a) => a.action === "send_private_msg").length,
+      2,
+      "Semantic [STICKER:撒娇] must resolve and send sticker in DM",
+    );
+
+    // 3. Group chat MUST NEVER send a private_only sticker even if referenced by exact ID or scene
     sentActions.length = 0;
     await runtime.sendGroupMessage("945310176", `大家好 [STICKER:${privSticker.entry.id}]`);
     const grpMsgs = sentActions.filter((a) => a.action === "send_group_msg");
@@ -1248,6 +1263,7 @@ describe("@prismux/plugin-qq v5 anthropomorphism, multi-backend capability & sec
     const runtime = applyWithOptions(ctx, { autoAdoptRunning: false });
     cleanups.push(() => runtime.dispose());
     runtime.updateGovernance({
+      pacing: { triggerMode: "at_and_keywords" },
       atmosphere: {
         quietHoursEnabled: true,
         quietStart: "00:00",
@@ -1333,5 +1349,221 @@ describe("@prismux/plugin-qq v5 anthropomorphism, multi-backend capability & sec
       calledActions.some((c) => c.action === "send_group_forward_msg"),
       "Merged forward delivery must invoke send_group_forward_msg",
     );
+  });
+
+  test("Bug 1 regression: strict at_only blocks bare secretary name & un-mentioned quote, and real Stale-Cancel counts ignored group messages", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "prismux-qq-strict-at-only-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+
+    const slowGate: { release: (() => void) | null } = { release: null };
+    let askCount = 0;
+    const ctx: PluginContext = {
+      manifest,
+      realm: "daemon",
+      distribution: "managed",
+      dataDir: dir,
+      credentials: {
+        get: async () => null,
+        set: async () => undefined,
+        delete: async () => undefined,
+      },
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+      effect: () => undefined,
+      host: {
+        askChief: async (req) => {
+          askCount += 1;
+          if (req.channel === "qq_private") {
+            return { ok: true, reply: "主人我在呢", secretaryName: "区区" };
+          }
+          // Slow group reply to verify Stale-Cancel once 3 ordinary messages scroll past!
+          await new Promise<void>((resolve) => {
+            slowGate.release = resolve;
+          });
+          return { ok: true, reply: "我来回复啦！", secretaryName: "区区" };
+        },
+      },
+    };
+
+    const runtime = applyWithOptions(ctx, { autoAdoptRunning: false });
+    cleanups.push(() => runtime.dispose());
+    runtime.updateGovernance({
+      pacing: { triggerMode: "at_only", cooldownMs: 25_000, keywords: ["区区", "棱镜"] },
+      atmosphere: { staleCancelThreshold: 3, quietHoursEnabled: false },
+    });
+    await runtime.configure({
+      mode: "forward-ws",
+      wsUrl: "ws://127.0.0.1:3001",
+      ownerQqId: "1661715118",
+      botQqId: "999000",
+      authorizedGroups: ["945310176"],
+    });
+
+    // Trigger private DM first so `syncSecretaryAlias("区区")` runs just like production
+    await runtime.handleInboundMessage({
+      messageType: "private",
+      userId: "1661715118",
+      rawMessage: "你好",
+    });
+    assert.equal(askCount, 1);
+
+    // 1. Bare secretary name ("区区今天天气真好") MUST be suppressed in at_only mode!
+    const bareNameRes = await runtime.handleInboundMessage({
+      messageType: "group",
+      groupId: "945310176",
+      userId: "222001",
+      rawMessage: "区区今天天气真好",
+    });
+    assert.equal(bareNameRes.route, "authorized_group_suppressed");
+    assert.equal(askCount, 1);
+
+    // 2. Un-mentioned quote (`quotedFromBot: true` without `@bot`) MUST be suppressed in at_only!
+    const quoteOnlyRes = await runtime.handleInboundMessage({
+      messageType: "group",
+      groupId: "945310176",
+      userId: "222001",
+      rawMessage: "哈哈确实",
+      quotedFromBot: true,
+    });
+    assert.equal(quoteOnlyRes.route, "authorized_group_suppressed");
+    assert.equal(askCount, 1);
+
+    // 3. Explicit `[CQ:at,qq=999000]` triggers, then 3 ignored chatter messages scroll past -> Stale-Cancel drops stale reply!
+    const slowTriggerPromise = runtime.handleInboundMessage({
+      messageType: "group",
+      groupId: "945310176",
+      userId: "222001",
+      rawMessage: "[CQ:at,qq=999000] 帮我看看这个",
+    });
+    // Wait a tick for askChief to start
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(askCount, 2);
+
+    // 3 non-trigger group messages scroll past (each is suppressed by at_only, yet MUST advance groupSeq!)
+    for (let i = 1; i <= 3; i += 1) {
+      const chatter = await runtime.handleInboundMessage({
+        messageType: "group",
+        groupId: "945310176",
+        userId: `33300${i}`,
+        rawMessage: `无关闲聊消息 ${i}`,
+      });
+      assert.equal(chatter.route, "authorized_group_suppressed");
+    }
+    slowGate.release?.();
+    const slowRes = await slowTriggerPromise;
+    assert.equal(
+      slowRes.replyText ?? "",
+      "",
+      "Stale-Cancel must cancel delayed non-owner reply after 3 ignored group messages",
+    );
+  });
+
+  test("Bug 2 & Bug 5 regression: 500-sticker O(1) zero-bloat prompt, stickers.json external hot-reload, and stickerReplyProbability gating", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "prismux-qq-sticker-500-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+
+    const capturedRequests: Array<{ message: string; availableStickers?: unknown[] }> = [];
+    let nextRoll = 0.1;
+    const ctx: PluginContext = {
+      manifest,
+      realm: "daemon",
+      distribution: "managed",
+      dataDir: dir,
+      credentials: {
+        get: async () => null,
+        set: async () => undefined,
+        delete: async () => undefined,
+      },
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+      effect: () => undefined,
+      host: {
+        askChief: async (req) => {
+          capturedRequests.push({
+            message: req.message,
+            availableStickers: req.availableStickers as unknown[] | undefined,
+          });
+          return { ok: true, reply: "收到啦" };
+        },
+      },
+    };
+
+    const runtime = applyWithOptions(ctx, {
+      autoAdoptRunning: false,
+      randomFn: () => nextRoll,
+    });
+    cleanups.push(() => runtime.dispose());
+    runtime.updateGovernance({
+      features: { enableStickerReply: true, stickerReplyProbability: 0.3 },
+    });
+    await runtime.configure({
+      mode: "forward-ws",
+      wsUrl: "ws://127.0.0.1:3001",
+      ownerQqId: "1661715118",
+      botQqId: "999000",
+      authorizedGroups: ["945310176"],
+    });
+
+    // Seed 500 stickers directly into stickers.json as untagged QQ favorites
+    const stickersJsonPath = join(dir, "stickers", "stickers.json");
+    const store = new StickerLibraryStore(dir);
+    const urls = Array.from({ length: 500 }, (_, idx) => `https://example.invalid/fav/${idx}.webp`);
+    const imported = store.importQqFavoriteUrls(urls, { scope: "global" });
+    assert.equal(imported.imported, 500);
+
+    // 1. Even with 500 stickers, inbound DM message is 100% pure & availableStickers <= 12 (O(1))
+    await runtime.handleInboundMessage({
+      messageType: "private",
+      userId: "1661715118",
+      rawMessage: "批准",
+    });
+    assert.equal(capturedRequests.length, 1);
+    assert.equal(capturedRequests[0]!.message, "批准");
+    assert.ok(
+      (capturedRequests[0]!.availableStickers?.length ?? 0) <= 12,
+      "availableStickers must stay O(1) <= 12 even with 500 stickers",
+    );
+
+    // 2. External Agent edits stickers.json directly with non-canonical emotions (`surprised`, `lazy`, `playful`)
+    const diskEntries = JSON.parse(readFileSync(stickersJsonPath, "utf8")) as Array<
+      Record<string, unknown>
+    >;
+    diskEntries[0]!["emotion"] = "surprised";
+    diskEntries[0]!["scenes"] = ["惊讶", "oh my god"];
+    diskEntries[0]!["caption"] = "蓝发毛线帽小女孩睁大眼睛张嘴惊讶";
+    diskEntries[1]!["emotion"] = "lazy";
+    diskEntries[1]!["scenes"] = ["躺平", "蠕动"];
+    diskEntries[1]!["caption"] = "蓝紫发异色瞳猫娘窝进被窝里蠕动";
+    writeFileSync(stickersJsonPath, JSON.stringify(diskEntries, null, 2), "utf8");
+
+    // Hot-reload takes effect immediately on the existing runtime WITHOUT restart!
+    const reloadedList = runtime.listStickers({ search: "毛线帽" });
+    assert.equal(reloadedList.length, 1);
+    assert.equal(reloadedList[0]?.emotion, "shocked", "surprised must normalize to shocked");
+
+    const sentActions: Array<{ action: string; params: Record<string, unknown> }> = [];
+    (runtime as unknown as { wsBridge: unknown }).wsBridge = {
+      isConnected: () => true,
+      sendAction: (a: { action: string; params: Record<string, unknown> }) => sentActions.push(a),
+      callAction: async () => ({ status: "ok", retcode: 0, data: {} }),
+      close: async () => undefined,
+    };
+
+    // 3. Probability gate: nextRoll=0.8 > 0.3 -> strips [STICKER:shocked], sends text ONLY (no sticker)
+    nextRoll = 0.8;
+    await runtime.sendPrivateToOwner("天呐吓死本喵了！[STICKER:shocked]", { immediate: true });
+    assert.equal(sentActions.filter((a) => a.action === "send_private_msg").length, 1);
+    assert.equal(String(sentActions[0]!.params["message"]).includes("[STICKER:"), false);
+
+    // 4. Probability gate: nextRoll=0.1 < 0.3 -> resolves externally tagged `surprised` sticker and sends it!
+    sentActions.length = 0;
+    nextRoll = 0.1;
+    await runtime.sendPrivateToOwner("天呐吓死本喵了！[STICKER:surprised]", { immediate: true });
+    const dmFrames = sentActions.filter((a) => a.action === "send_private_msg");
+    assert.equal(dmFrames.length, 2, "Should send text bubble + resolved sticker frame");
+    const imgSegs = dmFrames[1]!.params["message"] as Array<{
+      type: string;
+      data: Record<string, string>;
+    }>;
+    assert.equal(imgSegs[0]?.type, "image");
+    assert.equal(imgSegs[0]?.data?.["file"], diskEntries[0]!["remoteUrl"]);
   });
 });

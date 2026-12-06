@@ -14,7 +14,7 @@ const REPLY_TOKEN_RE = /\[REPLY\]/gi;
 const POKE_TOKEN_RE = /\[POKE\]/gi;
 const AT_TOKEN_RE = /\[AT:(\d{5,15}|all)\]/i;
 const REACT_TOKEN_RE = /\[REACT:([a-zA-Z0-9_-]{1,32})\]/i;
-const STICKER_TOKEN_RE = /\[STICKER:([a-zA-Z0-9_-]{1,64})\]/i;
+const STICKER_TOKEN_RE = /\[STICKER:([^\r\n\]]{1,64})\]/i;
 
 /**
  * Strips LLM chain-of-thought XML tags, converts Markdown formatting into natural QQ prose,

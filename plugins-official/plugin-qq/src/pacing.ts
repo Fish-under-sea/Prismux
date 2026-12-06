@@ -12,6 +12,7 @@ export interface AnthropomorphismPresetSpec {
   readonly triggerMode: GroupTriggerMode;
   readonly cooldownMs: number;
   readonly randomChimeProbability: number;
+  readonly stickerReplyProbability: number;
   readonly enableTypingIndicator: boolean;
   readonly enableMarkRead: boolean;
   readonly enableEmojiReaction: boolean;
@@ -34,6 +35,7 @@ export const ANTHROPOMORPHISM_PRESETS: Readonly<
     triggerMode: "at_only",
     cooldownMs: 25_000,
     randomChimeProbability: 0,
+    stickerReplyProbability: 0.15,
     enableTypingIndicator: true,
     enableMarkRead: true,
     enableEmojiReaction: false,
@@ -52,6 +54,7 @@ export const ANTHROPOMORPHISM_PRESETS: Readonly<
     triggerMode: "at_and_keywords",
     cooldownMs: 18_000,
     randomChimeProbability: 0.04,
+    stickerReplyProbability: 0.25,
     enableTypingIndicator: true,
     enableMarkRead: true,
     enableEmojiReaction: true,
@@ -70,6 +73,7 @@ export const ANTHROPOMORPHISM_PRESETS: Readonly<
     triggerMode: "at_keywords_and_chime",
     cooldownMs: 15_000,
     randomChimeProbability: 0.08,
+    stickerReplyProbability: 0.35,
     enableTypingIndicator: true,
     enableMarkRead: true,
     enableEmojiReaction: true,
@@ -558,16 +562,31 @@ export class GroupPacingEngine {
   }
 
   updateConfig(partial: Partial<GroupPacingConfig>): void {
+    const prevMode = this.config.triggerMode ?? "at_only";
+    const nextMode = partial.triggerMode ?? prevMode;
+    let nextChimeProb =
+      partial.randomChimeProbability !== undefined
+        ? clampProbability(partial.randomChimeProbability)
+        : this.config.randomChimeProbability;
+    if (nextMode !== "at_keywords_and_chime") {
+      if (partial.triggerMode !== undefined && partial.triggerMode !== prevMode) {
+        nextChimeProb = 0;
+      }
+    } else if (
+      partial.triggerMode === "at_keywords_and_chime" &&
+      prevMode !== "at_keywords_and_chime" &&
+      nextChimeProb <= 0
+    ) {
+      nextChimeProb = 0.06;
+    }
     this.config = {
       ...this.config,
       ...partial,
+      triggerMode: nextMode,
       cooldownMs:
         partial.cooldownMs !== undefined ? Math.max(0, partial.cooldownMs) : this.config.cooldownMs,
       keywords: partial.keywords !== undefined ? [...partial.keywords] : [...this.config.keywords],
-      randomChimeProbability:
-        partial.randomChimeProbability !== undefined
-          ? clampProbability(partial.randomChimeProbability)
-          : this.config.randomChimeProbability,
+      randomChimeProbability: nextChimeProb,
     };
   }
 

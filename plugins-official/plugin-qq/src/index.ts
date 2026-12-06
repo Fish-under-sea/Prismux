@@ -212,6 +212,7 @@ export interface QqPluginRuntimeOptions {
   defaultWorkspacePath?: string;
   pluginDataDir?: string;
   autoAdoptRunning?: boolean;
+  randomFn?: () => number;
   onOwnerNotification?: (record: QqOwnerNotificationRecord) => Promise<void> | void;
 }
 
@@ -220,6 +221,7 @@ export interface QqHumanizeFeaturesConfig {
   enableMarkRead: boolean;
   enableEmojiReaction: boolean;
   enableStickerReply: boolean;
+  stickerReplyProbability: number;
   enablePokeReply: boolean;
   enableMarkdownClean: boolean;
   enableMultiSegment: boolean;
@@ -258,6 +260,7 @@ export function buildDefaultGovernanceSettings(
       enableMarkRead: preset.enableMarkRead,
       enableEmojiReaction: preset.enableEmojiReaction,
       enableStickerReply: preset.enableStickerReply,
+      stickerReplyProbability: preset.stickerReplyProbability,
       enablePokeReply: preset.enablePokeReply,
       enableMarkdownClean: preset.enableMarkdownClean,
       enableMultiSegment: preset.enableMultiSegment,
@@ -323,6 +326,11 @@ function loadPersistedGovernance(dataDir: string | undefined): QqGovernanceSetti
       features: {
         ...defaults.features,
         ...(raw.features ?? {}),
+        stickerReplyProbability:
+          typeof raw.features?.stickerReplyProbability === "number" &&
+          Number.isFinite(raw.features.stickerReplyProbability)
+            ? Math.max(0, Math.min(1, raw.features.stickerReplyProbability))
+            : defaults.features.stickerReplyProbability,
       },
     };
   } catch {
@@ -552,6 +560,8 @@ export class QqPluginRuntime {
   private readonly recentOutboundDigests = new Map<string, number>();
   private readonly recentInboundMessages = new Map<string, OneBotResolvedMessageRecord>();
   private readonly recentGroupTranscripts = new Map<string, string[]>();
+  private readonly recentStickerIds: string[] = [];
+  private readonly randomFn: () => number;
   private lastKnownSecretaryName = "主秘书";
   private config: OneBotConnectionConfig;
   private disposed = false;
@@ -572,6 +582,7 @@ export class QqPluginRuntime {
       ],
     };
     this.onOwnerNotification = options?.onOwnerNotification;
+    this.randomFn = options?.randomFn ?? Math.random;
     this.governance = loadPersistedGovernance(this.pluginDataDir);
     if (options?.pacingConfig) {
       this.governance = {
@@ -667,22 +678,22 @@ export class QqPluginRuntime {
               .filter((part) => part.length > 0)
               .join("\n");
 
-            // Issue #26 fix: inject owner-scoped sticker catalog (`private_only` + `global`) into private DM prompt.
-            const stickerHint =
-              this.governance.features.enableStickerReply && this.stickerStore
-                ? this.stickerStore.buildPromptCatalog("owner_chief", 12)
-                : "";
-            const combinedMessage =
-              stickerHint.length > 0
-                ? `${baseMessage}\n\n[可选表情包标签列表，需要时可在回复末尾附 1 个 [STICKER:<id>]：\n${stickerHint}\n]`
-                : baseMessage;
+            // O(1) zero-pollution sticker design: NEVER append sticker lists into the owner's user message
+            // (keeps desktop chat bubbles clean, prevents 500-sticker context bloat, and preserves exact
+            // short control commands such as `批准` / `拒绝` / `/stop` / `#Q101`).
+            const ownerEmotionSummary =
+              this.governance.features.enableStickerReply &&
+              this.governance.features.stickerReplyProbability > 0 &&
+              this.stickerStore
+                ? this.stickerStore.getAvailableEmotionSummary("owner_chief")
+                : { total: 0, emotions: [] };
             const availableStickers =
-              this.governance.features.enableStickerReply && this.stickerStore
-                ? this.stickerStore.selectForCallerScope("owner_chief", 12).map((s) => ({
-                    id: s.id,
-                    emotion: s.emotion,
-                    scenes: s.scenes,
-                    caption: s.caption,
+              ownerEmotionSummary.emotions.length > 0
+                ? ownerEmotionSummary.emotions.map((emotion) => ({
+                    id: emotion,
+                    emotion,
+                    scenes: [],
+                    caption: "",
                   }))
                 : undefined;
 
@@ -690,7 +701,7 @@ export class QqPluginRuntime {
               callerScope: "owner_chief",
               channel: "qq_private",
               ownerVerified: true,
-              message: combinedMessage,
+              message: baseMessage,
               ...(combinedAttachments.length > 0 ? { attachments: combinedAttachments } : {}),
               ...(availableStickers && availableStickers.length > 0 ? { availableStickers } : {}),
               senderId: dispatchCtx.userId,
@@ -753,9 +764,12 @@ export class QqPluginRuntime {
             ) {
               return "";
             }
+            const currentGroupSeq = this.atmosphereGuard.getGroupSequence(groupCtx.groupId);
             const capturedSeq = isLoopback
               ? 0
-              : this.atmosphereGuard.recordGroupMessage(groupCtx.groupId);
+              : currentGroupSeq > 0
+                ? currentGroupSeq
+                : this.atmosphereGuard.recordGroupMessage(groupCtx.groupId);
 
             // Best-effort read-only group notices & essence highlights for live group context
             // (skipped during local loopback self-tests to avoid 8s OneBot round-trip stalls).
@@ -809,22 +823,21 @@ export class QqPluginRuntime {
               .filter((part) => part.length > 0)
               .join("\n");
 
-            const stickerHint =
-              this.governance.features.enableStickerReply && this.stickerStore
-                ? this.stickerStore.buildPromptCatalog(groupCtx.callerScope, 12)
-                : "";
-            const messageWithStickerHint =
-              stickerHint.length > 0
-                ? `${groupBaseText}\n\n[可选表情包标签列表，需要时可在回复末尾附 1 个 [STICKER:<id>]：\n${stickerHint}\n]`
-                : groupBaseText;
-
+            // O(1) zero-pollution sticker design: NEVER append sticker lists into user text;
+            // only pass distinct available emotions (max 12) strictly within `groupCtx.callerScope`.
+            const groupEmotionSummary =
+              this.governance.features.enableStickerReply &&
+              this.governance.features.stickerReplyProbability > 0 &&
+              this.stickerStore
+                ? this.stickerStore.getAvailableEmotionSummary(groupCtx.callerScope)
+                : { total: 0, emotions: [] };
             const availableStickers =
-              this.governance.features.enableStickerReply && this.stickerStore
-                ? this.stickerStore.selectForCallerScope(groupCtx.callerScope, 12).map((s) => ({
-                    id: s.id,
-                    emotion: s.emotion,
-                    scenes: s.scenes,
-                    caption: s.caption,
+              groupEmotionSummary.emotions.length > 0
+                ? groupEmotionSummary.emotions.map((emotion) => ({
+                    id: emotion,
+                    emotion,
+                    scenes: [],
+                    caption: "",
                   }))
                 : undefined;
 
@@ -838,7 +851,7 @@ export class QqPluginRuntime {
               channel: "qq_group",
               groupId: groupCtx.groupId,
               ownerVerified: groupCtx.isOwner,
-              message: messageWithStickerHint,
+              message: groupBaseText,
               ...(combinedGroupAttachments.length > 0
                 ? { attachments: combinedGroupAttachments }
                 : {}),
@@ -947,6 +960,7 @@ export class QqPluginRuntime {
       groupResponder: resolvedGroupResponder,
       daemonDispatcher: resolvedDaemonDispatcher,
       defaultWorkspacePath: options?.defaultWorkspacePath,
+      randomFn: this.randomFn,
     });
     this.loopback = new OneBotLoopbackHarness(this.router);
     this.controller = new QqRuntimeController({
@@ -1060,6 +1074,11 @@ export class QqPluginRuntime {
     if (patch.atmosphere) {
       this.atmosphereGuard.updateConfig(patch.atmosphere);
     }
+    const nextStickerProb =
+      patch.features?.stickerReplyProbability !== undefined &&
+      Number.isFinite(patch.features.stickerReplyProbability)
+        ? Math.max(0, Math.min(1, patch.features.stickerReplyProbability))
+        : this.governance.features.stickerReplyProbability;
     this.governance = {
       preset: patch.preset ?? this.governance.preset,
       pacing: this.pacingEngine.getConfig(),
@@ -1067,6 +1086,7 @@ export class QqPluginRuntime {
       features: {
         ...this.governance.features,
         ...(patch.features ?? {}),
+        stickerReplyProbability: nextStickerProb,
       },
     };
     savePersistedGovernance(this.pluginDataDir, this.governance);
@@ -2119,31 +2139,45 @@ export class QqPluginRuntime {
       }
     }
 
-    // 3. Issue #26 fix: execute whitelisted `[STICKER:<id>]` uniformly across sync DM, async DM, and group!
+    // 3. Zero-token host-side sticker matching (`[STICKER:<emotion|scene|id>]`) strictly scoped & probability-gated!
     if (
       control.stickerId &&
       this.governance.features.enableStickerReply &&
       this.stickerStore &&
       input.bridge.isConnected()
     ) {
-      const stickerScope =
-        input.target.kind === "private"
-          ? ("owner_chief" as const)
-          : (`qq_group:${input.target.groupId}` as const);
-      const allowed = this.stickerStore.selectForCallerScope(stickerScope, 60);
-      const sticker = allowed.find((s) => s.id === control.stickerId);
-      if (sticker) {
-        const allowSticker =
-          input.target.kind === "private" ||
-          input.isOwnerAuthorized === true ||
-          this.rateLimiter.tryConsume(input.target.groupId, "sticker").allowed;
-        if (allowSticker) {
-          await this.sendStickerToTarget(
-            input.target.kind === "private"
-              ? { userId: input.target.userId, sticker }
-              : { groupId: input.target.groupId, sticker },
-          ).catch(() => undefined);
-          sentCount += 1;
+      const stickerProb = Math.max(
+        0,
+        Math.min(1, this.governance.features.stickerReplyProbability ?? 0.25),
+      );
+      const passesProbability =
+        stickerProb > 0 && (stickerProb >= 1 || this.randomFn() < stickerProb);
+      if (passesProbability) {
+        const stickerScope =
+          input.target.kind === "private"
+            ? ("owner_chief" as const)
+            : (`qq_group:${input.target.groupId}` as const);
+        const sticker = this.stickerStore.resolveStickerForToken(control.stickerId, stickerScope, {
+          randomFn: this.randomFn,
+          recentIds: this.recentStickerIds,
+        });
+        if (sticker) {
+          const allowSticker =
+            input.target.kind === "private" ||
+            input.isOwnerAuthorized === true ||
+            this.rateLimiter.tryConsume(input.target.groupId, "sticker").allowed;
+          if (allowSticker) {
+            await this.sendStickerToTarget(
+              input.target.kind === "private"
+                ? { userId: input.target.userId, sticker }
+                : { groupId: input.target.groupId, sticker },
+            ).catch(() => undefined);
+            this.recentStickerIds.push(sticker.id);
+            if (this.recentStickerIds.length > 6) {
+              this.recentStickerIds.splice(0, this.recentStickerIds.length - 6);
+            }
+            sentCount += 1;
+          }
         }
       }
     }
@@ -2238,6 +2272,9 @@ export class QqPluginRuntime {
         ...(meta?.atUserId ? { pokeTargetUserId: meta.atUserId } : {}),
         attachments: meta?.attachments,
       });
+      if (res.sentCount > 0) {
+        this.pacingEngine.markReplied(cleanGroupId);
+      }
       return res.ok ? { ok: true } : { ok: false, error: res.error };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -3077,8 +3114,12 @@ export class QqPluginRuntime {
               : extractPlainTextFromSegments(segments));
 
           // Always cache inbound messages (for quote/reply fallback & read-only recent group context)
-          // BEFORE checking whether this message triggers a reply!
+          // and advance the per-group sequence BEFORE routing so Stale-Cancel accurately measures
+          // how many real group messages scrolled past while an LLM reply was generating!
           this.recordInboundEventCache(event, segments);
+          if (event.message_type === "group" && event.group_id !== undefined) {
+            this.atmosphereGuard.recordGroupMessage(String(event.group_id));
+          }
 
           // Pre-check whether a group reply segment directly quotes the bot's own message so
           // quoting the bot naturally triggers a reply even without an explicit `@bot`.
@@ -3140,7 +3181,7 @@ export class QqPluginRuntime {
             );
             if (rawReply.trim().length > 0) {
               try {
-                await this.deliverPlannedReply({
+                const delivered = await this.deliverPlannedReply({
                   bridge,
                   target: { kind: "group", groupId: gid },
                   rawText: rawReply,
@@ -3152,6 +3193,9 @@ export class QqPluginRuntime {
                   ...(inboundMessageIdStr ? { replyToMessageId: inboundMessageIdStr } : {}),
                   pokeTargetUserId: String(event.user_id),
                 });
+                if (delivered.sentCount > 0) {
+                  this.pacingEngine.markReplied(gid);
+                }
               } catch (err) {
                 this.handleDeliveryFailure(err instanceof Error ? err.message : String(err));
               }
@@ -3210,6 +3254,9 @@ export class QqPluginRuntime {
 
   async handleInboundMessage(message: QqInboundMessage): Promise<QqRouteResult> {
     this.assertActive();
+    if (message.messageType === "group" && message.groupId && message.isLoopback !== true) {
+      this.atmosphereGuard.recordGroupMessage(message.groupId);
+    }
     return this.router.routeMessage(message);
   }
 

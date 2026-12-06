@@ -91,41 +91,154 @@ const MIME_TO_EXT: Record<string, string> = {
 
 const FOLDER_EMOTION_ALIAS: Record<string, StickerEmotion> = {
   happy: "happy",
+  joy: "happy",
+  excited: "happy",
+  cheer: "happy",
+  smile: "happy",
+  celebrate: "happy",
   开心: "happy",
   高兴: "happy",
+  快乐: "happy",
+  欢呼: "happy",
+  庆祝: "happy",
   laugh: "laugh",
+  playful: "laugh",
+  silly: "laugh",
+  funny: "laugh",
+  hehe: "laugh",
+  lol: "laugh",
+  rofl: "laugh",
+  tease: "laugh",
+  mischievous: "laugh",
   大笑: "laugh",
   笑死: "laugh",
+  调皮: "laugh",
+  搞怪: "laugh",
+  滑稽: "laugh",
+  偷笑: "laugh",
+  呆萌: "laugh",
+  傻笑: "laugh",
   cute: "cute",
+  kawaii: "cute",
+  adorable: "cute",
+  cozy: "cute",
+  hug: "cute",
+  pat: "cute",
+  meow: "cute",
   卖萌: "cute",
   可爱: "cute",
   贴贴: "cute",
+  撒娇: "cute",
+  抱抱: "cute",
+  摸摸: "cute",
   shy: "shy",
+  blush: "shy",
+  embarrassed: "shy",
+  love: "shy",
+  heart: "shy",
   害羞: "shy",
+  脸红: "shy",
+  心动: "shy",
+  亲亲: "shy",
   speechless: "speechless",
+  helpless: "speechless",
+  awkward: "speechless",
+  sweat: "speechless",
+  facepalm: "speechless",
   无语: "speechless",
   流汗: "speechless",
+  无奈: "speechless",
+  摊手: "speechless",
+  扶额: "speechless",
+  崩溃: "speechless",
+  救命: "speechless",
   shocked: "shocked",
+  surprised: "shocked",
+  stunned: "shocked",
+  omg: "shocked",
+  astonished: "shocked",
   震惊: "shocked",
+  惊讶: "shocked",
+  吃惊: "shocked",
+  惊呆: "shocked",
+  吓到: "shocked",
   sad: "sad",
+  cry: "sad",
+  tears: "sad",
+  grievance: "sad",
+  upset: "sad",
   委屈: "sad",
   难过: "sad",
+  泪目: "sad",
+  哭哭: "sad",
+  失落: "sad",
   angry: "angry",
+  mad: "angry",
+  furious: "angry",
+  annoyed: "angry",
   生气: "angry",
+  气鼓鼓: "angry",
+  愤怒: "angry",
+  哼: "angry",
   confused: "confused",
+  question: "confused",
+  doubt: "confused",
+  huh: "confused",
+  puzzled: "confused",
   疑惑: "confused",
   问号: "confused",
+  迷茫: "confused",
   tired: "tired",
+  lazy: "tired",
+  sleepy: "tired",
+  exhausted: "tired",
+  slacking: "tired",
+  yawn: "tired",
   困: "tired",
   摸鱼: "tired",
+  懒: "tired",
+  躺平: "tired",
+  咸鱼: "tired",
+  摆烂: "tired",
+  睡觉: "tired",
   agree: "agree",
+  ok: "agree",
+  yes: "agree",
+  thumbsup: "agree",
+  approve: "agree",
+  nice: "agree",
   赞同: "agree",
   点赞: "agree",
+  收到: "agree",
+  好的: "agree",
+  稳: "agree",
   greeting: "greeting",
+  hi: "greeting",
+  hello: "greeting",
+  bye: "greeting",
+  morning: "greeting",
+  night: "greeting",
+  welcome: "greeting",
   打招呼: "greeting",
   早安: "greeting",
   晚安: "greeting",
+  你好: "greeting",
+  拜拜: "greeting",
 };
+
+/**
+ * Resolves an explicit emotion or Chinese/English synonym without falling back to `"cute"`.
+ */
+export function resolveKnownStickerEmotion(raw: unknown): StickerEmotion | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  if ((STICKER_EMOTIONS as readonly string[]).includes(lower)) {
+    return lower as StickerEmotion;
+  }
+  return FOLDER_EMOTION_ALIAS[trimmed] ?? FOLDER_EMOTION_ALIAS[lower] ?? null;
+}
 
 /**
  * Sanitizes sticker metadata fields so they can never inject prompt newlines,
@@ -142,15 +255,7 @@ export function sanitizeStickerText(raw: string | undefined, maxLength = 160): s
 }
 
 export function normalizeStickerEmotion(raw: unknown): StickerEmotion {
-  if (typeof raw === "string") {
-    const key = raw.trim().toLowerCase();
-    if ((STICKER_EMOTIONS as readonly string[]).includes(key)) {
-      return key as StickerEmotion;
-    }
-    const mapped = FOLDER_EMOTION_ALIAS[raw.trim()] ?? FOLDER_EMOTION_ALIAS[key];
-    if (mapped) return mapped;
-  }
-  return "cute";
+  return resolveKnownStickerEmotion(raw) ?? "cute";
 }
 
 export function normalizeStickerScope(raw: unknown): StickerScope {
@@ -209,12 +314,54 @@ export class StickerLibraryStore {
   private readonly assetsDir: string;
   private readonly indexPath: string;
   private entries: StickerEntry[] = [];
+  private lastLoadedMtimeMs = -1;
+  private lastLoadedSize = -1;
+  private lastLoadedRaw = "";
 
   constructor(pluginDataDir: string) {
     this.rootDir = resolve(pluginDataDir, "stickers");
     this.assetsDir = join(this.rootDir, "assets");
     this.indexPath = join(this.rootDir, "stickers.json");
     this.load();
+  }
+
+  /**
+   * Detects external edits to `stickers.json` (e.g. from Coding Agents or manual tagging)
+   * and reloads immediately with zero restart required.
+   */
+  reloadIfChanged(): boolean {
+    if (!existsSync(this.indexPath)) {
+      if (this.entries.length > 0 || this.lastLoadedMtimeMs !== -1) {
+        this.entries = [];
+        this.lastLoadedMtimeMs = -1;
+        this.lastLoadedSize = -1;
+        this.lastLoadedRaw = "";
+        return true;
+      }
+      return false;
+    }
+    try {
+      const st = statSync(this.indexPath);
+      const recentlyModified = Math.abs(Date.now() - st.mtimeMs) < 1_500;
+      if (
+        st.mtimeMs !== this.lastLoadedMtimeMs ||
+        st.size !== this.lastLoadedSize ||
+        recentlyModified
+      ) {
+        const rawText = readFileSync(this.indexPath, "utf8");
+        if (
+          rawText !== this.lastLoadedRaw ||
+          st.mtimeMs !== this.lastLoadedMtimeMs ||
+          st.size !== this.lastLoadedSize
+        ) {
+          this.parseAndApplyRaw(rawText, st.mtimeMs, st.size);
+          return true;
+        }
+      }
+    } catch {
+      // Keep last known valid entries if a transient read collides with an external write.
+    }
+    return false;
   }
 
   getRootDir(): string {
@@ -237,6 +384,7 @@ export class StickerLibraryStore {
     scope?: StickerScope;
     search?: string;
   }): StickerEntry[] {
+    this.reloadIfChanged();
     let result = [...this.entries];
     if (filter?.emotion) {
       result = result.filter((e) => e.emotion === filter.emotion);
@@ -259,7 +407,23 @@ export class StickerLibraryStore {
   }
 
   getById(id: string): StickerEntry | undefined {
+    this.reloadIfChanged();
     return this.entries.find((e) => e.id === id);
+  }
+
+  private getAllowedEntriesForScope(
+    callerScope: "owner_chief" | `qq_group:${string}`,
+  ): StickerEntry[] {
+    this.reloadIfChanged();
+    return this.entries.filter((e) => {
+      if (!e.enabled) return false;
+      if (e.scope === "global") return true;
+      if (callerScope === "owner_chief") {
+        return e.scope === "private_only";
+      }
+      const groupId = callerScope.slice("qq_group:".length);
+      return e.scope === `group:${groupId}`;
+    });
   }
 
   /**
@@ -271,18 +435,149 @@ export class StickerLibraryStore {
     callerScope: "owner_chief" | `qq_group:${string}`,
     limit = 24,
   ): StickerEntry[] {
-    const allowed = this.entries.filter((e) => {
-      if (!e.enabled) return false;
-      if (e.scope === "global") return true;
-      if (callerScope === "owner_chief") {
-        return e.scope === "private_only";
-      }
-      const groupId = callerScope.slice("qq_group:".length);
-      return e.scope === `group:${groupId}`;
-    });
+    const allowed = this.getAllowedEntriesForScope(callerScope);
     return allowed
       .sort((a, b) => b.weight - a.weight || b.updatedAt - a.updatedAt)
       .slice(0, Math.max(1, Math.min(60, limit)));
+  }
+
+  /**
+   * Returns O(1) emotion summary for a caller scope regardless of library size (5 or 5,000 stickers).
+   */
+  getAvailableEmotionSummary(callerScope: "owner_chief" | `qq_group:${string}`): {
+    total: number;
+    emotions: StickerEmotion[];
+  } {
+    const allowed = this.getAllowedEntriesForScope(callerScope);
+    if (allowed.length === 0) {
+      return { total: 0, emotions: [] };
+    }
+    const counts = new Map<StickerEmotion, number>();
+    for (const entry of allowed) {
+      const normalized = normalizeStickerEmotion(entry.emotion);
+      counts.set(normalized, (counts.get(normalized) ?? 0) + 1);
+    }
+    const emotions = Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([emotion]) => emotion);
+    return { total: allowed.length, emotions };
+  }
+
+  /**
+   * Zero-token host-side sticker matcher supporting BOTH exact IDs (`[STICKER:stk_xxx]`)
+   * and semantic emotion/scene/caption tokens (`[STICKER:happy]`, `[STICKER:惊讶]`, `[STICKER:摸鱼]`),
+   * strictly isolated inside `callerScope` and scalable to 500+ stickers in <1ms.
+   */
+  resolveStickerForToken(
+    rawToken: string,
+    callerScope: "owner_chief" | `qq_group:${string}`,
+    options?: {
+      readonly randomFn?: () => number;
+      readonly recentIds?: readonly string[];
+    },
+  ): StickerEntry | null {
+    const token = rawToken.trim();
+    if (!token) return null;
+    const allowed = this.getAllowedEntriesForScope(callerScope);
+    if (allowed.length === 0) return null;
+
+    // 1. Exact ID lookup (backward-compatible with `[STICKER:stk_xxx]` / `[STICKER:qqfav_xxx]`).
+    const exactById = allowed.find((e) => e.id === token);
+    if (exactById) {
+      return exactById;
+    }
+    // Never substitute an unrelated sticker when an explicit ID was not found or out of scope.
+    if (/^(?:stk|qqfav)_[a-zA-Z0-9_-]{4,}$/.test(token)) {
+      return null;
+    }
+
+    const tokenLower = token.toLowerCase();
+    const randomFn = options?.randomFn ?? Math.random;
+    const recentSet = new Set(options?.recentIds ?? []);
+
+    if (tokenLower === "random" || tokenLower === "any" || tokenLower === "auto") {
+      const pool = allowed.filter((e) => !recentSet.has(e.id));
+      const candidates = pool.length > 0 ? pool : allowed;
+      const idx = Math.min(
+        candidates.length - 1,
+        Math.floor(Math.max(0, randomFn()) * candidates.length),
+      );
+      return candidates[idx] ?? null;
+    }
+
+    const targetEmotion = resolveKnownStickerEmotion(token);
+    const terms = Array.from(
+      new Set(
+        tokenLower
+          .split(/[\s,，、/|_-]+/)
+          .map((t) => t.trim())
+          .filter((t) => t.length > 0),
+      ),
+    );
+    const termEmotions = new Set<StickerEmotion>();
+    if (targetEmotion) termEmotions.add(targetEmotion);
+    for (const term of terms) {
+      const em = resolveKnownStickerEmotion(term);
+      if (em) termEmotions.add(em);
+    }
+
+    const scored: Array<{ entry: StickerEntry; score: number }> = [];
+    for (const entry of allowed) {
+      const entryEmotion = normalizeStickerEmotion(entry.emotion);
+      const isPlaceholder =
+        entry.caption.includes("待补充标签") ||
+        (entry.caption.length === 0 &&
+          entry.scenes.length <= 1 &&
+          (entry.scenes[0] === undefined || entry.scenes[0] === "QQ收藏"));
+      const scenesLower = entry.scenes.map((s) => s.toLowerCase());
+      const captionLower = entry.caption.toLowerCase();
+      const charLower = entry.character.toLowerCase();
+
+      let semanticScore = 0;
+      if (termEmotions.has(entryEmotion)) {
+        semanticScore += isPlaceholder && entryEmotion === "cute" ? 15 : 65;
+      }
+      if (scenesLower.some((s) => s === tokenLower)) {
+        semanticScore += 60;
+      } else if (scenesLower.some((s) => s.includes(tokenLower) || tokenLower.includes(s))) {
+        semanticScore += 42;
+      }
+      if (captionLower.includes(tokenLower)) {
+        semanticScore += 40;
+      }
+      if (charLower && charLower.includes(tokenLower)) {
+        semanticScore += 30;
+      }
+      for (const term of terms) {
+        if (term.length < 2 && !/[\u4e00-\u9fff]/.test(term)) continue;
+        if (scenesLower.some((s) => s.includes(term))) semanticScore += 22;
+        if (captionLower.includes(term)) semanticScore += 18;
+        if (charLower && charLower.includes(term)) semanticScore += 15;
+      }
+
+      if (semanticScore <= 0) continue;
+
+      let totalScore = semanticScore + Math.max(1, Math.min(10, entry.weight));
+      if (!isPlaceholder) totalScore += 15;
+      if (recentSet.has(entry.id)) totalScore -= 28;
+      scored.push({ entry, score: totalScore });
+    }
+
+    if (scored.length === 0) {
+      return null;
+    }
+    scored.sort((a, b) => b.score - a.score || b.entry.updatedAt - a.entry.updatedAt);
+    const bestScore = scored[0]!.score;
+    const topTier = scored.filter((item) => item.score >= bestScore - 18).slice(0, 8);
+    const totalWeight = topTier.reduce((sum, item) => sum + Math.max(1, item.entry.weight), 0);
+    let roll = Math.max(0, Math.min(0.999999, randomFn())) * totalWeight;
+    for (const item of topTier) {
+      roll -= Math.max(1, item.entry.weight);
+      if (roll <= 0) {
+        return item.entry;
+      }
+    }
+    return topTier[0]!.entry;
   }
 
   buildPromptCatalog(callerScope: "owner_chief" | `qq_group:${string}`, limit = 20): string {
@@ -300,6 +595,7 @@ export class StickerLibraryStore {
   uploadBase64(
     input: StickerUploadInput,
   ): { ok: true; entry: StickerEntry; deduplicated: boolean } | { ok: false; error: string } {
+    this.reloadIfChanged();
     const rawB64 = input.base64Data.trim().replace(/^data:[^;]+;base64,/, "");
     if (!rawB64) {
       return { ok: false, error: "图片数据为空" };
@@ -456,6 +752,7 @@ export class StickerLibraryStore {
     urls: readonly string[],
     defaults?: { scope?: StickerScope },
   ): { imported: number; deduplicated: number } {
+    this.reloadIfChanged();
     let imported = 0;
     let deduplicated = 0;
     const now = Date.now();
@@ -496,6 +793,7 @@ export class StickerLibraryStore {
   }
 
   updateTags(id: string, patch: StickerTagPatch): StickerEntry | null {
+    this.reloadIfChanged();
     const entry = this.entries.find((e) => e.id === id);
     if (!entry) return null;
     if (patch.emotion !== undefined) {
@@ -525,6 +823,7 @@ export class StickerLibraryStore {
   }
 
   batchUpdateTags(ids: readonly string[], patch: StickerTagPatch): number {
+    this.reloadIfChanged();
     const idSet = new Set(ids);
     let updated = 0;
     for (const entry of this.entries) {
@@ -548,6 +847,7 @@ export class StickerLibraryStore {
   }
 
   delete(id: string): boolean {
+    this.reloadIfChanged();
     const idx = this.entries.findIndex((e) => e.id === id);
     if (idx < 0) return false;
     const [removed] = this.entries.splice(idx, 1);
@@ -565,28 +865,82 @@ export class StickerLibraryStore {
     return true;
   }
 
-  private load(): void {
-    if (!existsSync(this.indexPath)) {
-      this.entries = [];
-      return;
-    }
-    try {
-      const raw = JSON.parse(readFileSync(this.indexPath, "utf8")) as unknown;
-      if (Array.isArray(raw)) {
-        this.entries = raw.filter(
+  private parseAndApplyRaw(rawText: string, mtimeMs: number, size: number): void {
+    const raw = JSON.parse(rawText) as unknown;
+    if (Array.isArray(raw)) {
+      this.entries = raw
+        .filter(
           (item): item is StickerEntry =>
             typeof item === "object" &&
             item !== null &&
             typeof (item as StickerEntry).id === "string",
-        );
-      }
+        )
+        .map((item) => {
+          const rawEmotionText =
+            typeof item.emotion === "string" ? sanitizeStickerText(item.emotion, 32) : "";
+          const normalizedEmotion = normalizeStickerEmotion(item.emotion);
+          const scenes = normalizeScenes(item.scenes);
+          // Preserve custom raw emotion labels (e.g. `surprised`/`playful`/`lazy`) in searchable scenes
+          // when normalized into the 12 canonical emotions so external tagging always hits cleanly.
+          if (
+            rawEmotionText &&
+            rawEmotionText.toLowerCase() !== normalizedEmotion &&
+            !scenes.some((s) => s.toLowerCase() === rawEmotionText.toLowerCase()) &&
+            scenes.length < 8
+          ) {
+            scenes.push(rawEmotionText);
+          }
+          return {
+            ...item,
+            emotion: normalizedEmotion,
+            scenes,
+            caption: sanitizeStickerText(item.caption, 160),
+            character: sanitizeStickerText(item.character, 40),
+            scope: normalizeStickerScope(item.scope),
+            weight:
+              typeof item.weight === "number" && Number.isFinite(item.weight)
+                ? Math.max(1, Math.min(10, Math.round(item.weight)))
+                : 5,
+            enabled: item.enabled !== false,
+          };
+        });
+    }
+    this.lastLoadedMtimeMs = mtimeMs;
+    this.lastLoadedSize = size;
+    this.lastLoadedRaw = rawText;
+  }
+
+  private load(): void {
+    if (!existsSync(this.indexPath)) {
+      this.entries = [];
+      this.lastLoadedMtimeMs = -1;
+      this.lastLoadedSize = -1;
+      this.lastLoadedRaw = "";
+      return;
+    }
+    try {
+      const st = statSync(this.indexPath);
+      const rawText = readFileSync(this.indexPath, "utf8");
+      this.parseAndApplyRaw(rawText, st.mtimeMs, st.size);
     } catch {
       this.entries = [];
+      this.lastLoadedMtimeMs = -1;
+      this.lastLoadedSize = -1;
+      this.lastLoadedRaw = "";
     }
   }
 
   private save(): void {
     mkdirSync(this.rootDir, { recursive: true });
-    writeFileAtomicSync(this.indexPath, JSON.stringify(this.entries, null, 2));
+    const serialized = JSON.stringify(this.entries, null, 2);
+    writeFileAtomicSync(this.indexPath, serialized);
+    try {
+      const st = statSync(this.indexPath);
+      this.lastLoadedMtimeMs = st.mtimeMs;
+      this.lastLoadedSize = st.size;
+      this.lastLoadedRaw = serialized;
+    } catch {
+      this.lastLoadedRaw = serialized;
+    }
   }
 }

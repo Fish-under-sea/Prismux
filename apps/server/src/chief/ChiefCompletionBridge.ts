@@ -1,10 +1,12 @@
 import {
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
   type RunId,
   type ThreadId,
 } from "@prismux/core-contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
@@ -48,10 +50,32 @@ export interface ChiefPublicTaskStatus {
   readonly publishedByOwner: boolean;
 }
 
-const PENDING_TURN_TTL_MS = 30 * 60 * 1_000;
+const PENDING_TURN_TTL_MS = 4 * 60 * 60 * 1_000;
 const MAX_PUBLIC_STATUS_ENTRIES = 32;
+const TURN_SETTLED_POST_TIMEOUT_MS = 30_000;
 
 const TERMINAL_RUN_STATUSES = new Set(["completed", "failed", "cancelled", "interrupted"]);
+
+interface InternalPendingTurnEntry extends ChiefPendingTurnRegistration {
+  syncWaitActive: boolean;
+  settledWhileWaiting?:
+    | {
+        readonly status: string;
+        readonly threadId: ThreadId;
+        readonly runId: RunId;
+      }
+    | undefined;
+}
+
+function continuationParentRunIds(run: OrchestrationV2Run): ReadonlyArray<RunId> {
+  const parents: RunId[] = [];
+  if (run.restartContinuationOfRunId !== undefined) parents.push(run.restartContinuationOfRunId);
+  if (run.manualContinuationOfRunId !== undefined) parents.push(run.manualContinuationOfRunId);
+  if (run.usageLimitContinuationOfRunId !== undefined) {
+    parents.push(run.usageLimitContinuationOfRunId);
+  }
+  return parents;
+}
 
 export function extractLatestAssistantReplyForRun(
   messages: ReadonlyArray<{
@@ -83,6 +107,13 @@ export interface ChiefCompletionBridgeService {
   readonly registerAsyncTurn: (
     input: Omit<ChiefPendingTurnRegistration, "registeredAt">,
   ) => Effect.Effect<void>;
+  readonly beginSyncWaitTurn: (
+    input: Omit<ChiefPendingTurnRegistration, "registeredAt">,
+  ) => Effect.Effect<void>;
+  readonly releaseSyncWaitTurn: (runId: RunId) => Effect.Effect<void>;
+  readonly ensureRunReplyTarget: (
+    input: Omit<ChiefPendingTurnRegistration, "registeredAt">,
+  ) => Effect.Effect<boolean>;
   readonly consumeAsyncTurn: (runId: RunId) => Effect.Effect<ChiefPendingTurnRegistration | null>;
   readonly publishPublicStatus: (input: {
     readonly id: string;
@@ -105,7 +136,8 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const daemonClient = yield* MemoryDaemonClient.MemoryDaemonClient;
 
-  const pendingTurns = new Map<string, ChiefPendingTurnRegistration>();
+  const pendingTurns = new Map<string, InternalPendingTurnEntry>();
+  const continuationOriginByRunId = new Map<string, string>();
   const deliveredRunIds = new Set<string>();
   const pushedApprovalRequestIds = new Set<string>();
   const pushedUserInputRequestIds = new Set<string>();
@@ -117,6 +149,15 @@ const make = Effect.gen(function* () {
         pendingTurns.delete(key);
       }
     }
+    if (continuationOriginByRunId.size > 512) {
+      const oldest = Array.from(continuationOriginByRunId.keys()).slice(
+        0,
+        continuationOriginByRunId.size - 256,
+      );
+      for (const id of oldest) {
+        continuationOriginByRunId.delete(id);
+      }
+    }
     if (deliveredRunIds.size > 512) {
       const oldest = Array.from(deliveredRunIds).slice(0, deliveredRunIds.size - 256);
       for (const id of oldest) {
@@ -125,15 +166,244 @@ const make = Effect.gen(function* () {
     }
   };
 
+  const resolveOrInheritPendingForRun = (
+    run: OrchestrationV2Run,
+    now: number,
+  ): InternalPendingTurnEntry | undefined => {
+    const direct = pendingTurns.get(run.id);
+    if (direct !== undefined) {
+      return direct;
+    }
+    for (const parentId of continuationParentRunIds(run)) {
+      const originId = continuationOriginByRunId.get(parentId) ?? parentId;
+      const inherited = pendingTurns.get(parentId) ?? pendingTurns.get(originId);
+      if (inherited !== undefined) {
+        continuationOriginByRunId.set(run.id, originId);
+        const childEntry: InternalPendingTurnEntry = {
+          ...inherited,
+          runId: run.id,
+          registeredAt: now,
+          settledWhileWaiting: undefined,
+        };
+        pendingTurns.set(run.id, childEntry);
+        return childEntry;
+      }
+    }
+    return undefined;
+  };
+
+  const refreshPendingTtlForThreadOrRun = (
+    threadId: ThreadId,
+    runId: RunId | null | undefined,
+    now: number,
+  ) => {
+    if (runId != null) {
+      const entry = pendingTurns.get(runId);
+      if (entry !== undefined) {
+        pendingTurns.set(runId, { ...entry, registeredAt: now });
+        return;
+      }
+      const originId = continuationOriginByRunId.get(runId);
+      if (originId !== undefined) {
+        const originEntry = pendingTurns.get(originId);
+        if (originEntry !== undefined) {
+          pendingTurns.set(originId, { ...originEntry, registeredAt: now });
+          return;
+        }
+      }
+    }
+    for (const [key, entry] of pendingTurns.entries()) {
+      if (entry.threadId === threadId) {
+        pendingTurns.set(key, { ...entry, registeredAt: now });
+      }
+    }
+  };
+
+  const clearPendingChain = (runId: string) => {
+    const originId = continuationOriginByRunId.get(runId) ?? runId;
+    deliveredRunIds.add(runId);
+    deliveredRunIds.add(originId);
+    pendingTurns.delete(runId);
+    pendingTurns.delete(originId);
+    for (const [childId, mappedOrigin] of continuationOriginByRunId.entries()) {
+      if (mappedOrigin === originId) {
+        pendingTurns.delete(childId);
+        deliveredRunIds.add(childId);
+      }
+    }
+  };
+
+  const deliverTurnSettled = Effect.fn("ChiefCompletionBridge.deliverTurnSettled")(function* (
+    pending: InternalPendingTurnEntry,
+    settled: {
+      readonly threadId: ThreadId;
+      readonly runId: RunId;
+      readonly status: string;
+    },
+  ) {
+    if (deliveredRunIds.has(settled.runId)) {
+      pendingTurns.delete(settled.runId);
+      return;
+    }
+    clearPendingChain(settled.runId);
+
+    const records = yield* projections
+      .getThreadRecords(settled.threadId, ["messages", "runs"])
+      .pipe(Effect.orElseSucceed(() => null));
+    let replyText =
+      records === null ? "" : extractLatestAssistantReplyForRun(records.messages, settled.runId);
+    if (replyText.length === 0 && settled.status === "completed") {
+      const itemRecords = yield* projections
+        .getThreadRecords(settled.threadId, ["turnItems"], {
+          turnItemRunIds: [settled.runId],
+          turnItemTypes: ["assistant_message"],
+        })
+        .pipe(Effect.orElseSucceed(() => null));
+      const assistantItems = (itemRecords?.turnItems ?? []).filter(
+        (
+          item,
+        ): item is Extract<
+          typeof itemRecords extends null
+            ? never
+            : NonNullable<typeof itemRecords>["turnItems"][number],
+          { readonly type: "assistant_message" }
+        > =>
+          item.type === "assistant_message" &&
+          typeof item.text === "string" &&
+          item.text.trim().length > 0,
+      );
+      if (assistantItems.length > 0) {
+        replyText = assistantItems[assistantItems.length - 1]!.text.trim();
+      }
+    }
+    const errorText =
+      settled.status === "failed"
+        ? "主秘书回合执行失败。"
+        : settled.status === "cancelled" || settled.status === "interrupted"
+          ? "主秘书回合已被中断或取消。"
+          : undefined;
+
+    if (daemonClient.postOwnerDaemonJson !== undefined) {
+      const payload = {
+        threadId: settled.threadId,
+        runId: settled.runId,
+        status: settled.status,
+        correlationId: pending.correlationId,
+        source: pending.source,
+        replyTarget: pending.replyTarget,
+        replyText,
+        ...(errorText !== undefined ? { error: errorText } : {}),
+      };
+      const firstAttempt = yield* daemonClient.postOwnerDaemonJson(
+        "/v1/chief/turn-settled",
+        payload,
+        { timeoutMs: TURN_SETTLED_POST_TIMEOUT_MS },
+      );
+      if (!firstAttempt.ok) {
+        yield* Effect.logWarning("ChiefCompletionBridge turn-settled push failed; retrying once", {
+          threadId: settled.threadId,
+          runId: settled.runId,
+          status: firstAttempt.status,
+        });
+        yield* Effect.sleep(Duration.millis(1_500));
+        const retryAttempt = yield* daemonClient.postOwnerDaemonJson(
+          "/v1/chief/turn-settled",
+          payload,
+          { timeoutMs: TURN_SETTLED_POST_TIMEOUT_MS },
+        );
+        if (!retryAttempt.ok) {
+          yield* Effect.logWarning("ChiefCompletionBridge turn-settled retry failed", {
+            threadId: settled.threadId,
+            runId: settled.runId,
+            status: retryAttempt.status,
+          });
+        }
+      }
+    }
+  });
+
   const registerAsyncTurn: ChiefCompletionBridgeService["registerAsyncTurn"] = Effect.fn(
     "ChiefCompletionBridge.registerAsyncTurn",
   )(function* (input) {
     const now = yield* Clock.currentTimeMillis;
     pruneExpiredPending(now);
+    const existing = pendingTurns.get(input.runId);
     pendingTurns.set(input.runId, {
       ...input,
       registeredAt: now,
+      syncWaitActive: false,
+      ...(existing?.settledWhileWaiting !== undefined
+        ? { settledWhileWaiting: existing.settledWhileWaiting }
+        : {}),
     });
+  });
+
+  const beginSyncWaitTurn: ChiefCompletionBridgeService["beginSyncWaitTurn"] = Effect.fn(
+    "ChiefCompletionBridge.beginSyncWaitTurn",
+  )(function* (input) {
+    const now = yield* Clock.currentTimeMillis;
+    pruneExpiredPending(now);
+    deliveredRunIds.delete(input.runId);
+    pendingTurns.set(input.runId, {
+      ...input,
+      registeredAt: now,
+      syncWaitActive: true,
+    });
+  });
+
+  const releaseSyncWaitTurn: ChiefCompletionBridgeService["releaseSyncWaitTurn"] = Effect.fn(
+    "ChiefCompletionBridge.releaseSyncWaitTurn",
+  )(function* (runId) {
+    const existing = pendingTurns.get(runId);
+    if (existing === undefined) return;
+    const now = yield* Clock.currentTimeMillis;
+    const updated: InternalPendingTurnEntry = {
+      ...existing,
+      registeredAt: now,
+      syncWaitActive: false,
+    };
+    pendingTurns.set(runId, updated);
+    if (updated.settledWhileWaiting !== undefined) {
+      yield* deliverTurnSettled(updated, updated.settledWhileWaiting);
+      return;
+    }
+    // Check if any continuation child already inherited and settled while waiting.
+    for (const [childId, originId] of continuationOriginByRunId.entries()) {
+      if (originId !== runId) continue;
+      const childEntry = pendingTurns.get(childId);
+      if (childEntry === undefined) continue;
+      const updatedChild: InternalPendingTurnEntry = {
+        ...childEntry,
+        registeredAt: now,
+        syncWaitActive: false,
+      };
+      pendingTurns.set(childId, updatedChild);
+      if (updatedChild.settledWhileWaiting !== undefined) {
+        yield* deliverTurnSettled(updatedChild, updatedChild.settledWhileWaiting);
+        return;
+      }
+    }
+  });
+
+  const ensureRunReplyTarget: ChiefCompletionBridgeService["ensureRunReplyTarget"] = Effect.fn(
+    "ChiefCompletionBridge.ensureRunReplyTarget",
+  )(function* (input) {
+    const now = yield* Clock.currentTimeMillis;
+    pruneExpiredPending(now);
+    if (deliveredRunIds.has(input.runId)) {
+      return false;
+    }
+    const existing = pendingTurns.get(input.runId);
+    if (existing !== undefined) {
+      pendingTurns.set(input.runId, { ...existing, registeredAt: now });
+      return false;
+    }
+    pendingTurns.set(input.runId, {
+      ...input,
+      registeredAt: now,
+      syncWaitActive: false,
+    });
+    return true;
   });
 
   const consumeAsyncTurn: ChiefCompletionBridgeService["consumeAsyncTurn"] = Effect.fn(
@@ -141,8 +411,7 @@ const make = Effect.gen(function* () {
   )(function* (runId) {
     const existing = pendingTurns.get(runId) ?? null;
     if (existing !== null) {
-      pendingTurns.delete(runId);
-      deliveredRunIds.add(runId);
+      clearPendingChain(runId);
     }
     return existing;
   });
@@ -185,44 +454,57 @@ const make = Effect.gen(function* () {
 
   const handle: ChiefCompletionBridgeService["handle"] = Effect.fnUntraced(
     function* (event) {
+      if (event.type === "run.created") {
+        const now = yield* Clock.currentTimeMillis;
+        resolveOrInheritPendingForRun(event.payload, now);
+        return;
+      }
+
       if (event.type === "run.updated") {
+        const now = yield* Clock.currentTimeMillis;
         const status = event.payload.status;
-        if (!TERMINAL_RUN_STATUSES.has(status)) return;
         const runId = event.payload.id;
+        const pending = resolveOrInheritPendingForRun(event.payload, now);
+        if (!TERMINAL_RUN_STATUSES.has(status)) {
+          if (pending !== undefined) {
+            pendingTurns.set(runId, { ...pending, registeredAt: now });
+          }
+          return;
+        }
         if (deliveredRunIds.has(runId)) return;
-        const pending = pendingTurns.get(runId);
         if (pending === undefined) return;
-        pendingTurns.delete(runId);
-        deliveredRunIds.add(runId);
 
-        const records = yield* projections
-          .getThreadRecords(event.threadId, ["messages", "runs"])
-          .pipe(Effect.orElseSucceed(() => null));
-        const replyText =
-          records === null ? "" : extractLatestAssistantReplyForRun(records.messages, runId);
-        const errorText =
-          status === "failed"
-            ? "主秘书回合执行失败。"
-            : status === "cancelled" || status === "interrupted"
-              ? "主秘书回合已被中断或取消。"
-              : undefined;
+        // If a run was cut/interrupted and the orchestrator is actively spawning a restart
+        // continuation run, keep the pending registration alive so the continuation delivers
+        // the real final answer instead of pushing a premature interruption error!
+        if (status !== "completed" && typeof engine.restartContinuationPending === "function") {
+          const continuationPending = yield* engine
+            .restartContinuationPending(event.payload)
+            .pipe(Effect.orElseSucceed(() => false));
+          if (continuationPending) {
+            pendingTurns.set(runId, { ...pending, registeredAt: now });
+            return;
+          }
+        }
 
-        if (daemonClient.postOwnerDaemonJson !== undefined) {
-          yield* daemonClient.postOwnerDaemonJson(
-            "/v1/chief/turn-settled",
-            {
+        if (pending.syncWaitActive) {
+          pendingTurns.set(runId, {
+            ...pending,
+            registeredAt: now,
+            settledWhileWaiting: {
+              status,
               threadId: event.threadId,
               runId,
-              status,
-              correlationId: pending.correlationId,
-              source: pending.source,
-              replyTarget: pending.replyTarget,
-              replyText,
-              ...(errorText !== undefined ? { error: errorText } : {}),
             },
-            { timeoutMs: 8_000 },
-          );
+          });
+          return;
         }
+
+        yield* deliverTurnSettled(pending, {
+          threadId: event.threadId,
+          runId,
+          status,
+        });
         return;
       }
 
@@ -234,6 +516,10 @@ const make = Effect.gen(function* () {
         ) {
           return;
         }
+        const nowMs = yield* Clock.currentTimeMillis;
+        // Keep any QQ-originated pending turn alive across long human approval / Ask-User pauses!
+        refreshPendingTtlForThreadOrRun(event.threadId, item.runId, nowMs);
+
         const threadShell = yield* projections
           .getThreadShell(event.threadId)
           .pipe(Effect.orElseSucceed(() => null));
@@ -266,6 +552,7 @@ const make = Effect.gen(function* () {
               "/v1/chief/approval-requested",
               {
                 threadId: event.threadId,
+                ...(item.runId !== null ? { runId: item.runId } : {}),
                 requestId: item.requestId,
                 requestKind: item.requestKind,
                 title: item.title ?? null,
@@ -300,7 +587,6 @@ const make = Effect.gen(function* () {
             const oldest = Array.from(pushedUserInputRequestIds).slice(0, 256);
             for (const id of oldest) pushedUserInputRequestIds.delete(id);
           }
-          const nowMs = yield* Clock.currentTimeMillis;
           yield* daemonClient.postOwnerDaemonJson(
             "/v1/chief/user-input-requested",
             {
@@ -388,6 +674,7 @@ const make = Effect.gen(function* () {
       yield* forkParked(
         Stream.runForEach(engine.streamDomainEvents, (event) => {
           if (
+            event.type !== "run.created" &&
             event.type !== "run.updated" &&
             event.type !== "subagent.updated" &&
             event.type !== "turn-item.updated"
@@ -408,6 +695,9 @@ const make = Effect.gen(function* () {
     start,
     handle,
     registerAsyncTurn,
+    beginSyncWaitTurn,
+    releaseSyncWaitTurn,
+    ensureRunReplyTarget,
     consumeAsyncTurn,
     publishPublicStatus,
     listPublicStatuses,
