@@ -39,15 +39,15 @@ prismux-plugin-example/
 
 ### 2.2 `package.json` 强制规范
 
-| 字段 | 要求 | 说明 |
-| :--- | :--- | :--- |
-| `name` | 社区插件使用 `prismux-plugin-<name>` | 官方插件保留 `@prismux/plugin-<id>` 作用域；第三方社区插件统一使用 `prismux-plugin-` 前缀 |
-| `version` | 严格 SemVer 2.0 | 须与 `plugin.manifest.json` 中的 `version` 保持一致（如 `0.1.0`、`0.3.8-rc.2`） |
-| `type` | 必须为 `"module"` | 守护进程通过原生 ESM `import()` 动态加载插件入口 |
-| `engines.prismux` | **必填顶层字段** | 宿主内核直接解析顶层 `engines.prismux` SemVer 范围，**绝不回退读取 `peerDependencies`** |
-| `exports` / `main` | 指向包内编译后 JS 文件 | 守护进程加载顺序：`exports["./daemon"]` → `exports["."]`（字符串或 `{ import }`）→ `main`，禁止越界跳出插件目录 |
-| `scripts` | 禁止包含安装生命周期脚本 | `preinstall`、`install`、`postinstall`、`prepare` 会被流式安装器**强制忽略且绝不执行**，同时会触发安装安全警告 |
-| `keywords` | 推荐包含 `"prismux-plugin"` | 便于社区检索与 GitHub Topic `prismux-plugin` 对齐 |
+| 字段               | 要求                                 | 说明                                                                                                            |
+| :----------------- | :----------------------------------- | :-------------------------------------------------------------------------------------------------------------- |
+| `name`             | 社区插件使用 `prismux-plugin-<name>` | 官方插件保留 `@prismux/plugin-<id>` 作用域；第三方社区插件统一使用 `prismux-plugin-` 前缀                       |
+| `version`          | 严格 SemVer 2.0                      | 须与 `plugin.manifest.json` 中的 `version` 保持一致（如 `0.1.0`、`0.3.8-rc.2`）                                 |
+| `type`             | 必须为 `"module"`                    | 守护进程通过原生 ESM `import()` 动态加载插件入口                                                                |
+| `engines.prismux`  | **必填顶层字段**                     | 宿主内核直接解析顶层 `engines.prismux` SemVer 范围，**绝不回退读取 `peerDependencies`**                         |
+| `exports` / `main` | 指向包内编译后 JS 文件               | 守护进程加载顺序：`exports["./daemon"]` → `exports["."]`（字符串或 `{ import }`）→ `main`，禁止越界跳出插件目录 |
+| `scripts`          | 禁止包含安装生命周期脚本             | `preinstall`、`install`、`postinstall`、`prepare` 会被流式安装器**强制忽略且绝不执行**，同时会触发安装安全警告  |
+| `keywords`         | 推荐包含 `"prismux-plugin"`          | 便于社区检索与 GitHub Topic `prismux-plugin` 对齐                                                               |
 
 > [!IMPORTANT]
 > **关于 `engines.prismux` 与预发布版本兼容**：Prismux 当前处于 `0.3.x-rc.*` 预发布阶段。依据 `@prismux/cordis-kernel` 的 SemVer 引擎规则，当范围下界包含预发布标记（如 `>=0.1.0-0 <2.0.0`）时，可同时匹配 `0.3.8-rc.2` 等预发布宿主与后续 `0.3.x` / `1.x` 正式版；若只写 `^0.1.0`，则不会匹配 `0.3.x-rc.*` 预发布宿主。建议统一声明：
@@ -92,22 +92,22 @@ prismux-plugin-example/
 
 定义于 `packages/protocol/src/plugin.ts`（`KnownPluginPermission`）及 `packages/cordis-kernel/src/StreamingInstaller.ts`：
 
-| 权限标识 | 说明 | 审计级别 |
-| :--- | :--- | :--- |
-| `network:outbound` | 发起出站网络请求 | 敏感（插件中心提示审计） |
-| `network:inbound` | 监听入站网络请求与本地端口 | 高敏 |
-| `memory:private-chief` | 读写主人私密主秘书记忆（`private/chief`） | 高敏 |
-| `memory:workspace` | 读写工作区项目记忆（`workspace/*`） | 常规 |
-| `memory:social-qq` | 读写隔离 QQ 群聊记忆（`social/qq-group-*`） | 常规 |
-| `hooks:subscribe` | 只读订阅生命周期钩子事件 | 常规 |
-| `hooks:intercept` | 拦截并改写工具调用与模型生命周期钩子 | **高危（强制二次确认）** |
-| `pty:spawn` | 创建本地或远程交互式终端（PTY） | 高敏 |
-| `fs:read` | 读取本地文件系统 | 常规 / 插件中心敏感提示 |
-| `fs:write` | 写入或修改本地文件系统 | 高敏 |
-| `ui:panel` | 注册工作台声明式分屏 / 配置面板 | 常规（0 Token 宿主层） |
-| `ui:status-bar` | 注册状态栏与顶部胶囊组件 | 常规（0 Token 宿主层） |
-| `pet:lease` | 历史兼容权限（原桌宠联动插件 `pet` 已停用并移除，新插件勿再申请） | 常规（历史兼容） |
-| `notifications:push` | 推送系统或灵动岛通知卡片 | 常规 |
+| 权限标识               | 说明                                                              | 审计级别                 |
+| :--------------------- | :---------------------------------------------------------------- | :----------------------- |
+| `network:outbound`     | 发起出站网络请求                                                  | 敏感（插件中心提示审计） |
+| `network:inbound`      | 监听入站网络请求与本地端口                                        | 高敏                     |
+| `memory:private-chief` | 读写主人私密主秘书记忆（`private/chief`）                         | 高敏                     |
+| `memory:workspace`     | 读写工作区项目记忆（`workspace/*`）                               | 常规                     |
+| `memory:social-qq`     | 读写隔离 QQ 群聊记忆（`social/qq-group-*`）                       | 常规                     |
+| `hooks:subscribe`      | 只读订阅生命周期钩子事件                                          | 常规                     |
+| `hooks:intercept`      | 拦截并改写工具调用与模型生命周期钩子                              | **高危（强制二次确认）** |
+| `pty:spawn`            | 创建本地或远程交互式终端（PTY）                                   | 高敏                     |
+| `fs:read`              | 读取本地文件系统                                                  | 常规 / 插件中心敏感提示  |
+| `fs:write`             | 写入或修改本地文件系统                                            | 高敏                     |
+| `ui:panel`             | 注册工作台声明式分屏 / 配置面板                                   | 常规（0 Token 宿主层）   |
+| `ui:status-bar`        | 注册状态栏与顶部胶囊组件                                          | 常规（0 Token 宿主层）   |
+| `pet:lease`            | 历史兼容权限（原桌宠联动插件 `pet` 已停用并移除，新插件勿再申请） | 常规（历史兼容）         |
+| `notifications:push`   | 推送系统或灵动岛通知卡片                                          | 常规                     |
 
 ### 2.5 `0600` 独立加密凭据隔离
 
@@ -138,20 +138,20 @@ await ctx.credentials.delete("webhookSecret");
 
 `CordisPluginContext`（扩展自 `@prismux/protocol` 的 `PluginContext`）提供以下宿主能力：
 
-| 成员 | 所属域 / 说明 | 卸载清理方式 |
-| :--- | :--- | :--- |
-| `ctx.manifest` / `ctx.realm` / `ctx.distribution` | 只读元信息 | — |
-| `ctx.dataDir` | 插件独占的本地安装 / 持久化数据目录根路径（如 `~/.prismux/plugins/<id>`） | 卸载时按受管策略移除，升级保留快照 |
-| `ctx.host` | 可选 Daemon 宿主运行时桥接（`PluginHostBridge`：`getDaemonUrl` / `getDaemonToken` / `queryMemory` / `askChief` / `dispatchThread`），强制沿传输层施加调用方作用域隔离 | 随插件上下文释放，零残留 |
-| `ctx.effect(disposable)` | 注册任意同步或异步清理回调（支持 `Promise<void>`） | 卸载或 `apply()` 异常时按 LIFO 顺序执行 |
-| `ctx.credentials` | 隔离加密凭据句柄（`get` / `set` / `delete`） | 凭据持久化保留，不随卸载泄露 |
-| `ctx.logger` | 结构化日志（`info` / `warn` / `error`），写入插件运行日志查看器 | — |
-| `ctx.onHook?.(event, handler)` | 订阅 6 大官方生命周期钩子 | 宿主自动托管，卸载零残留 |
-| `ctx.registerRoute?.(method, path, handler)` | 注册 Daemon 扩展路由（`GET`/`POST`/`PUT`/`DELETE`），建议统一前缀 `/plugins/<id>/*` | 宿主自动托管，冲突抛错，卸载零残留 |
-| `ctx.registerPanel?.(panelId, { title, component })` | 注册面板（若 `component` 为声明式 Spec 将自动走声明式校验） | 宿主自动托管，卸载零残留 |
-| `ctx.registerDeclarativePanel(panelId, spec, handlers?)` | 注册受限声明式液态玻璃面板，返回 `DeclarativePanelHandle` | 宿主自动通过 `ctx.effect()` 销毁 |
-| `ctx.registerStyle(styleId, cssText)` | 注册受管样式表（仅使用 `--pmx-*` / 语义变量，见主题参考文档） | 宿主自动移除样式表，零残留 |
-| `ctx.setInterval` / `ctx.setTimeout` / `ctx.registerTimer` | 受管定时器（替代裸全局定时器） | 卸载时自动 `clearInterval` / `clearTimeout` |
+| 成员                                                       | 所属域 / 说明                                                                                                                                                         | 卸载清理方式                                |
+| :--------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------ |
+| `ctx.manifest` / `ctx.realm` / `ctx.distribution`          | 只读元信息                                                                                                                                                            | —                                           |
+| `ctx.dataDir`                                              | 插件独占的本地安装 / 持久化数据目录根路径（如 `~/.prismux/plugins/<id>`）                                                                                             | 卸载时按受管策略移除，升级保留快照          |
+| `ctx.host`                                                 | 可选 Daemon 宿主运行时桥接（`PluginHostBridge`：`getDaemonUrl` / `getDaemonToken` / `queryMemory` / `askChief` / `dispatchThread`），强制沿传输层施加调用方作用域隔离 | 随插件上下文释放，零残留                    |
+| `ctx.effect(disposable)`                                   | 注册任意同步或异步清理回调（支持 `Promise<void>`）                                                                                                                    | 卸载或 `apply()` 异常时按 LIFO 顺序执行     |
+| `ctx.credentials`                                          | 隔离加密凭据句柄（`get` / `set` / `delete`）                                                                                                                          | 凭据持久化保留，不随卸载泄露                |
+| `ctx.logger`                                               | 结构化日志（`info` / `warn` / `error`），写入插件运行日志查看器                                                                                                       | —                                           |
+| `ctx.onHook?.(event, handler)`                             | 订阅 6 大官方生命周期钩子                                                                                                                                             | 宿主自动托管，卸载零残留                    |
+| `ctx.registerRoute?.(method, path, handler)`               | 注册 Daemon 扩展路由（`GET`/`POST`/`PUT`/`DELETE`），建议统一前缀 `/plugins/<id>/*`                                                                                   | 宿主自动托管，冲突抛错，卸载零残留          |
+| `ctx.registerPanel?.(panelId, { title, component })`       | 注册面板（若 `component` 为声明式 Spec 将自动走声明式校验）                                                                                                           | 宿主自动托管，卸载零残留                    |
+| `ctx.registerDeclarativePanel(panelId, spec, handlers?)`   | 注册受限声明式液态玻璃面板，返回 `DeclarativePanelHandle`                                                                                                             | 宿主自动通过 `ctx.effect()` 销毁            |
+| `ctx.registerStyle(styleId, cssText)`                      | 注册受管样式表（仅使用 `--pmx-*` / 语义变量，见主题参考文档）                                                                                                         | 宿主自动移除样式表，零残留                  |
+| `ctx.setInterval` / `ctx.setTimeout` / `ctx.registerTimer` | 受管定时器（替代裸全局定时器）                                                                                                                                        | 卸载时自动 `clearInterval` / `clearTimeout` |
 
 ### 3.2 `ctx.effect()` 卸载零残留写法
 
@@ -166,7 +166,7 @@ export async function apply(ctx: PluginContext): Promise<void> {
     // 1. 注册受管路由与钩子（宿主自动追踪清理）
     ctx.registerRoute?.("GET", "/plugins/example/status", () => ({
       active: !controller.signal.aborted,
-      items: state.size
+      items: state.size,
     }));
 
     ctx.onHook?.("Stop", (hookCtx) => {
@@ -192,16 +192,16 @@ Prismux UI 域禁止插件注入原始 DOM、HTML 字符串、`<iframe>` 或内�
 
 ### 4.1 允许的 8 大声明式原语
 
-| 原语 `type` | 核心属性 | 用途说明 |
-| :--- | :--- | :--- |
-| `Stack` | `direction`（`row`/`column`）、`gap`（`none`/`xs`/`sm`/`md`/`lg`）、`align`、`justify`、`wrap`、`children` | 弹性布局容器 |
-| `Card` | `title`、`subtitle`、`tone`（`default`/`subtle`/`accent`/`warning`/`danger`）、`padded`、`children` | 自动适配浅色 / 深色 / 液态玻璃的分组卡片 |
-| `Text` | `content`、`variant`（`title`/`heading`/`body`/`muted`/`caption`/`code`）、`tone`、`tabularNums` | 语义排版文本（自动转义防 XSS） |
-| `Badge` | `label`、`variant`（`default`/`info`/`success`/`warning`/`danger`/`outline`） | 状态与能力徽章 |
-| `Button` | `label`、`actionId`、`payload`（JSON-Safe）、`variant`（`primary`/`secondary`/`outline`/`ghost`/`danger`）、`size`（`sm`/`md`）、`disabled`、`disabledReason`、`loading` | 触发已声明的受控动作（内置 `500 ms` 点击防劫持稳定期） |
-| `Switch` | `label`、`description`、`atomKey`、`checked`、`actionId`、`disabled`、`disabledReason` | 绑定布尔型 Atom 的开关控件 |
-| `Input` | `label`、`labelHidden`、`description`、`atomKey`、`value`、`placeholder`、`inputType`（`text`/`number`/`password`/`search`/`url`）、`actionId`、`readOnly`、`maxLength` | 绑定字符串 / 数值型 Atom 的输入框 |
-| `Table` | `caption`、`columns`（`key`/`label`/`align`/`mono`/`sortable`）、`rows`、`emptyText`、`compact` | 支持前端排序的结构化数据表 |
+| 原语 `type` | 核心属性                                                                                                                                                                 | 用途说明                                               |
+| :---------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------- |
+| `Stack`     | `direction`（`row`/`column`）、`gap`（`none`/`xs`/`sm`/`md`/`lg`）、`align`、`justify`、`wrap`、`children`                                                               | 弹性布局容器                                           |
+| `Card`      | `title`、`subtitle`、`tone`（`default`/`subtle`/`accent`/`warning`/`danger`）、`padded`、`children`                                                                      | 自动适配浅色 / 深色 / 液态玻璃的分组卡片               |
+| `Text`      | `content`、`variant`（`title`/`heading`/`body`/`muted`/`caption`/`code`）、`tone`、`tabularNums`                                                                         | 语义排版文本（自动转义防 XSS）                         |
+| `Badge`     | `label`、`variant`（`default`/`info`/`success`/`warning`/`danger`/`outline`）                                                                                            | 状态与能力徽章                                         |
+| `Button`    | `label`、`actionId`、`payload`（JSON-Safe）、`variant`（`primary`/`secondary`/`outline`/`ghost`/`danger`）、`size`（`sm`/`md`）、`disabled`、`disabledReason`、`loading` | 触发已声明的受控动作（内置 `500 ms` 点击防劫持稳定期） |
+| `Switch`    | `label`、`description`、`atomKey`、`checked`、`actionId`、`disabled`、`disabledReason`                                                                                   | 绑定布尔型 Atom 的开关控件                             |
+| `Input`     | `label`、`labelHidden`、`description`、`atomKey`、`value`、`placeholder`、`inputType`（`text`/`number`/`password`/`search`/`url`）、`actionId`、`readOnly`、`maxLength`  | 绑定字符串 / 数值型 Atom 的输入框                      |
+| `Table`     | `caption`、`columns`（`key`/`label`/`align`/`mono`/`sortable`）、`rows`、`emptyText`、`compact`                                                                          | 支持前端排序的结构化数据表                             |
 
 ### 4.2 状态原子（`atoms`）、受控动作（`actions`）与安全硬边界
 
@@ -344,8 +344,8 @@ export const manifest: PluginManifest = {
   permissions: ["hooks:subscribe", "ui:panel"],
   modelVisible: false,
   behaviors: {
-    autostart: true
-  }
+    autostart: true,
+  },
 };
 
 export function apply(ctx: PluginContext): void {
@@ -355,14 +355,14 @@ export function apply(ctx: PluginContext): void {
     ctx.onHook?.("Stop", (hookCtx) => {
       recentStops.unshift({
         threadId: hookCtx.threadId,
-        timestamp: hookCtx.timestamp
+        timestamp: hookCtx.timestamp,
       });
       if (recentStops.length > 20) {
         recentStops.pop();
       }
       ctx.logger.info("Recorded Stop lifecycle event", {
         threadId: hookCtx.threadId,
-        total: recentStops.length
+        total: recentStops.length,
       });
     });
 
@@ -372,7 +372,7 @@ export function apply(ctx: PluginContext): void {
         pluginId: manifest.id,
         version: manifest.version,
         hasToken,
-        recentStopCount: recentStops.length
+        recentStopCount: recentStops.length,
       };
     });
   }
@@ -390,14 +390,14 @@ export function apply(ctx: PluginContext): void {
             key: "notifyOnStop",
             type: "boolean",
             defaultValue: true,
-            persist: "plugin"
-          }
+            persist: "plugin",
+          },
         ],
         actions: [
           {
             id: "hello:ping",
-            label: "发送自检日志"
-          }
+            label: "发送自检日志",
+          },
         ],
         root: {
           type: "Stack",
@@ -416,26 +416,26 @@ export function apply(ctx: PluginContext): void {
                   wrap: true,
                   children: [
                     { type: "Badge", label: "0 Token 纯净", variant: "success" },
-                    { type: "Badge", label: "Hook: Stop", variant: "info" }
-                  ]
+                    { type: "Badge", label: "Hook: Stop", variant: "info" },
+                  ],
                 },
                 {
                   type: "Switch",
                   label: "记录任务完工事件",
-                  atomKey: "notifyOnStop"
+                  atomKey: "notifyOnStop",
                 },
                 {
                   type: "Button",
                   label: "发送自检日志",
                   actionId: "hello:ping",
                   variant: "primary",
-                  size: "sm"
-                }
-              ]
-            }
-          ]
-        }
-      }
+                  size: "sm",
+                },
+              ],
+            },
+          ],
+        },
+      },
     });
   }
 

@@ -10,12 +10,12 @@
 
 ## 命名与识别规范
 
-| 步骤 | 规则 |
-| :--- | :--- |
-| 读取用户名 | PowerShell 中读取 `$env:USERNAME`（Unix / macOS 读取 `$env:USER` 或 `whoami`） |
+| 步骤       | 规则                                                                                                       |
+| :--------- | :--------------------------------------------------------------------------------------------------------- |
+| 读取用户名 | PowerShell 中读取 `$env:USERNAME`（Unix / macOS 读取 `$env:USER` 或 `whoami`）                             |
 | 规范化处理 | 全部转小写；空格、`\`、`/`、`:` 及非 ASCII 字符替换为 `-`；连续多个 `-` 合并为单个 `-`，并去除首尾多余 `-` |
-| 目标文件名 | `docs/agents/local/<规范化用户名>.md` |
-| 映射示例 | `Fish` → `local/fish.md`；`Zhang San` → `local/zhang-san.md`；`CORP\Alice` → `local/corp-alice.md` |
+| 目标文件名 | `docs/agents/local/<规范化用户名>.md`                                                                      |
+| 映射示例   | `Fish` → `local/fish.md`；`Zhang San` → `local/zhang-san.md`；`CORP\Alice` → `local/corp-alice.md`         |
 
 档案正文开头第一条引用块需写回原始用户名与用户主目录以便核对：
 
@@ -39,9 +39,9 @@
 
 ## 目录内容
 
-| 文件 | 说明 |
-| :--- | :--- |
-| [`README.md`](./README.md) | 本说明文档：命名规范、建档流程与优先级边界 |
+| 文件                                         | 说明                                       |
+| :------------------------------------------- | :----------------------------------------- |
+| [`README.md`](./README.md)                   | 本说明文档：命名规范、建档流程与优先级边界 |
 | [`local/_template.md`](./local/_template.md) | 跨平台个人环境档案模板，新建个人档案时复制 |
-| [`local/fish.md`](./local/fish.md) | `Fish` 的本机环境档案示例与实测记录 |
-| `local/<规范化用户名>.md` | 其他贡献者各自维护的本机环境档案 |
+| [`local/fish.md`](./local/fish.md)           | `Fish` 的本机环境档案示例与实测记录        |
+| `local/<规范化用户名>.md`                    | 其他贡献者各自维护的本机环境档案           |
