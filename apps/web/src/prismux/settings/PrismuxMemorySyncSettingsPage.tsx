@@ -1985,6 +1985,7 @@ const PrismuxMemorySyncSettingsPageShell = memo(function PrismuxMemorySyncSettin
         "prismux-memory",
         "prismux-memory-sync",
         "prismux-chief-slot",
+        "chief-avatar",
         "chief-identity",
         "chief-agents-md",
       ],

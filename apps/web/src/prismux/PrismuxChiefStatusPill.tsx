@@ -25,6 +25,8 @@ export interface ChiefSlotBroadcastDetail {
   readonly reasoningEffort?: string | null;
   readonly dialMode?: PrismuxDialMode;
   readonly secretaryName?: string | null;
+  readonly avatarRevision?: string | null;
+  readonly serverThreadId?: string | null;
   readonly agentsMdPath?: string | null;
 }
 
@@ -50,6 +52,14 @@ export function emitChiefSlotUpdated(detail: ChiefSlotBroadcastDetail): void {
       detail.secretaryName !== undefined
         ? detail.secretaryName
         : (lastKnownChiefSlot?.secretaryName ?? null),
+    avatarRevision:
+      detail.avatarRevision !== undefined
+        ? detail.avatarRevision
+        : (lastKnownChiefSlot?.avatarRevision ?? null),
+    serverThreadId:
+      detail.serverThreadId !== undefined
+        ? detail.serverThreadId
+        : (lastKnownChiefSlot?.serverThreadId ?? null),
     agentsMdPath:
       detail.agentsMdPath !== undefined
         ? detail.agentsMdPath
@@ -195,6 +205,16 @@ export const PrismuxChiefStatusPill = memo(function PrismuxChiefStatusPill({
             : typeof res.slot.agentsMdPath === "string"
               ? res.slot.agentsMdPath
               : null;
+        const rawAvatarRevision =
+          typeof res.avatarRevision === "string"
+            ? res.avatarRevision.trim() || null
+            : typeof res.slot.avatarRevision === "string"
+              ? res.slot.avatarRevision.trim() || null
+              : null;
+        const rawServerThreadId =
+          typeof res.slot.serverThreadId === "string" && res.slot.serverThreadId.trim().length > 0
+            ? res.slot.serverThreadId.trim()
+            : null;
         const snapshot: ChiefSlotBroadcastDetail = {
           enabled: (res as { enabled?: unknown }).enabled !== false && slotRec.enabled !== false,
           provider: nextProvider,
@@ -202,6 +222,8 @@ export const PrismuxChiefStatusPill = memo(function PrismuxChiefStatusPill({
           reasoningEffort: nextEffort,
           dialMode: nextDialMode,
           secretaryName: rawSecretaryName,
+          avatarRevision: rawAvatarRevision,
+          serverThreadId: rawServerThreadId,
           agentsMdPath: rawAgentsMdPath,
         };
         lastKnownChiefSlot = snapshot;

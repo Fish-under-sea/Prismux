@@ -139,6 +139,10 @@ export interface DaemonChiefSlotDto {
   provider: string;
   activeProvider?: string;
   secretaryName?: string;
+  avatarRevision?: string | null;
+  serverEnvironmentId?: string;
+  serverProjectId?: string;
+  serverThreadId?: string;
   agentsMdPath?: string;
   workspacePath?: string;
   model?: string;
@@ -155,6 +159,7 @@ export interface DaemonChiefStatusResponse {
   ok: boolean;
   slot: DaemonChiefSlotDto;
   secretaryName?: string;
+  avatarRevision?: string | null;
   agentsMdPath?: string;
   dialMode: "agent" | "oracle" | "review";
   availableProviders?: string[];
@@ -167,7 +172,30 @@ export interface DaemonChiefProfileUpdateResponse {
   ok: boolean;
   slot: DaemonChiefSlotDto;
   secretaryName: string;
+  avatarRevision?: string | null;
   agentsMdPath: string;
+}
+
+export interface DaemonChiefAvatarUploadResponse {
+  ok: boolean;
+  avatarRevision: string;
+  meta?: {
+    revision: string;
+    sha256: string;
+    bytes: number;
+    contentType: string;
+    width?: number;
+    height?: number;
+    updatedAt: number;
+  };
+  slot?: DaemonChiefSlotDto;
+}
+
+export interface DaemonChiefAvatarDeleteResponse {
+  ok: boolean;
+  removed?: boolean;
+  avatarRevision: null;
+  slot?: DaemonChiefSlotDto;
 }
 
 export interface DaemonChiefAgentsMdResponse {
@@ -2005,6 +2033,36 @@ export class PrismuxDaemonClient {
     return this.requestJson<DaemonChiefProfileUpdateResponse>("/v1/chief/profile", {
       method: "PUT",
       body: JSON.stringify(payload),
+    });
+  }
+
+  buildChiefAvatarUrl(revision?: string | null): string | null {
+    const cleanRev = typeof revision === "string" ? revision.trim() : "";
+    if (!cleanRev) {
+      return null;
+    }
+    const base = this.cachedInfo.baseUrl ? normalizeBaseUrl(this.cachedInfo.baseUrl) : "";
+    if (!base) {
+      return null;
+    }
+    const params = new URLSearchParams();
+    params.set("v", cleanRev);
+    if (this.cachedInfo.token) {
+      params.set("token", this.cachedInfo.token);
+    }
+    return `${base}/v1/chief/avatar?${params.toString()}`;
+  }
+
+  uploadChiefAvatar(payload: { imageBase64: string }): Promise<DaemonChiefAvatarUploadResponse> {
+    return this.requestJson<DaemonChiefAvatarUploadResponse>("/v1/chief/avatar", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  deleteChiefAvatar(): Promise<DaemonChiefAvatarDeleteResponse> {
+    return this.requestJson<DaemonChiefAvatarDeleteResponse>("/v1/chief/avatar", {
+      method: "DELETE",
     });
   }
 

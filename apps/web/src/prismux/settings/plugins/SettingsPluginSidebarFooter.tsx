@@ -5,6 +5,7 @@ import { ChevronRightIcon } from "lucide-react";
 import { cn } from "../../../lib/utils";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../../components/ui/tooltip";
 import { useOptionalPrismuxRuntime } from "../../PrismuxRuntimeProvider";
+import { useChiefAvatarSrc } from "../../ChiefSecretaryAvatar";
 import { PluginIconBadge } from "./PluginIconBadge";
 
 export const PRISMUX_PLUGINS_CHANGED_EVENT = "prismux:plugins-changed";
@@ -151,6 +152,8 @@ export function SettingsPluginSidebarFooter({
     entriesOverride ?? [],
   );
   const [summaries, setSummaries] = useState<Readonly<Record<string, PluginLiveSummary>>>({});
+  const chiefAvatar = useChiefAvatarSrc();
+  const [failedAvatarSrc, setFailedAvatarSrc] = useState<string | null>(null);
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- subscribes to daemon installed-plugin registry & live plugin-change events
   useEffect(() => {
@@ -206,6 +209,7 @@ export function SettingsPluginSidebarFooter({
     return null;
   }
 
+  const hasCustomChiefAvatar = chiefAvatar.isCustom && failedAvatarSrc !== chiefAvatar.src;
   return (
     <div
       data-settings-plugin-footer="true"
@@ -275,28 +279,56 @@ export function SettingsPluginSidebarFooter({
                   style={{ backgroundColor: "var(--pmx-accent, var(--primary))" }}
                 />
               ) : null}
-              <span className="relative flex size-9 shrink-0 items-center justify-center rounded-xl bg-background/55 ring-1 ring-inset ring-foreground/10">
-                <PluginIconBadge
-                  pluginId={entry.pluginId}
-                  alt={entry.title}
-                  resolvedDaemonIconUrl={
-                    entry.iconUrl && typeof daemon?.resolveMediaUrl === "function"
-                      ? daemon.resolveMediaUrl(entry.iconUrl)
-                      : null
-                  }
-                  fallbackKind={entry.icon === "prismux-app" ? "prismux-app" : "puzzle"}
-                  className="size-8 rounded-lg border-0 bg-transparent"
-                  sizePx={32}
-                />
-                <span
-                  aria-hidden="true"
-                  data-plugin-status-tone={summary.tone}
-                  className={cn(
-                    "absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-background",
-                    statusDotClass,
-                  )}
-                />
-              </span>
+              {(() => {
+                const useSyncedChiefAvatar =
+                  hasCustomChiefAvatar &&
+                  (entry.icon === "prismux-app" ||
+                    entry.pluginId === "qq" ||
+                    entry.pluginId === "prismux-plugin-qq");
+                return (
+                  <span
+                    className={cn(
+                      "relative flex size-9 shrink-0 items-center justify-center bg-background/55 ring-1 ring-inset ring-foreground/10",
+                      useSyncedChiefAvatar ? "rounded-full" : "rounded-xl",
+                    )}
+                  >
+                    {useSyncedChiefAvatar ? (
+                      <img
+                        src={chiefAvatar.src}
+                        alt={entry.title}
+                        data-pmx-qqbot-synced-avatar="true"
+                        data-pmx-chief-avatar-custom="1"
+                        onError={() => {
+                          setFailedAvatarSrc(chiefAvatar.src);
+                        }}
+                        className="size-7 rounded-full object-cover select-none"
+                        draggable={false}
+                      />
+                    ) : (
+                      <PluginIconBadge
+                        pluginId={entry.pluginId}
+                        alt={entry.title}
+                        resolvedDaemonIconUrl={
+                          entry.iconUrl && typeof daemon?.resolveMediaUrl === "function"
+                            ? daemon.resolveMediaUrl(entry.iconUrl)
+                            : null
+                        }
+                        fallbackKind={entry.icon === "prismux-app" ? "prismux-app" : "puzzle"}
+                        className="size-8 rounded-lg border-0 bg-transparent"
+                        sizePx={32}
+                      />
+                    )}
+                    <span
+                      aria-hidden="true"
+                      data-plugin-status-tone={summary.tone}
+                      className={cn(
+                        "absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-background",
+                        statusDotClass,
+                      )}
+                    />
+                  </span>
+                );
+              })()}
               {!compactRail ? (
                 <>
                   <span className="min-w-0 flex-1">

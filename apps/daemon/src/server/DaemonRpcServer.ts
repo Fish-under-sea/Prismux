@@ -60,6 +60,7 @@ import {
   handleThinkingGifHttpRoute,
   isThinkingGifRoute,
 } from "../appearance/ThinkingGifAssetStore.js";
+import { handleChiefAvatarHttpRoute, isChiefAvatarRoute } from "../chief/ChiefAvatarAssetStore.js";
 import type { ChiefMemoryDreamEngine } from "../chief/ChiefMemoryDreamEngine.js";
 import type { ChiefSessionManager } from "../chief/ChiefSessionManager.js";
 import type { ChiefThreadManager } from "../chief/ChiefThreadManager.js";
@@ -1773,6 +1774,18 @@ export class DaemonRpcServer {
       });
     }
 
+    if (isChiefAvatarRoute(pathname)) {
+      return await handleChiefAvatarHttpRoute({
+        req,
+        res,
+        method,
+        pathname,
+        chiefManager: this.chiefManager,
+        authenticate: (allowQueryToken) =>
+          this.authenticateHttpRequest(req, res, requestUrl, allowQueryToken),
+      });
+    }
+
     if (method === "GET" && pathname === "/v1/chief") {
       const trustedCallerScope = this.authenticateHttpRequest(req, res);
       if (trustedCallerScope === null) return true;
@@ -2009,6 +2022,7 @@ export class DaemonRpcServer {
         ok: true,
         enabled: this.chiefManager.isEnabled(),
         secretaryName: slot.secretaryName ?? "主秘书",
+        avatarRevision: slot.avatarRevision ?? null,
         activeProvider: slot.activeProvider,
         ...(slot.model ? { model: slot.model } : {}),
         ...(slot.reasoningEffort ? { reasoningEffort: slot.reasoningEffort } : {}),

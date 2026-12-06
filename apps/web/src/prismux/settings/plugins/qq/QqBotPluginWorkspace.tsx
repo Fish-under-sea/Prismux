@@ -62,6 +62,7 @@ import {
   CHIEF_SLOT_UPDATED_EVENT,
   type ChiefSlotBroadcastDetail,
 } from "../../../PrismuxChiefStatusPill";
+import { ChiefSecretaryAvatar, useChiefAvatarSrc } from "../../../ChiefSecretaryAvatar";
 import { PluginIconBadge } from "../PluginIconBadge";
 import { ContinuityPillGroup } from "../../../motion/ContinuityMotion";
 import { getAnchorHighlightProps, useAnchorHighlight } from "../../useAnchorHighlight";
@@ -317,6 +318,7 @@ const API_BASE = "/v1/plugins/runtime/qq";
 export function QqBotPluginWorkspace() {
   const runtime = useOptionalPrismuxRuntime();
   const daemon = runtime?.daemon;
+  const chiefAvatar = useChiefAvatarSrc();
   const routeHash = useLocation({ select: (loc) => loc.hash });
   const highlightedAnchor = useAnchorHighlight(routeHash, ["owner-dm", "group-sandbox"]);
 
@@ -1469,22 +1471,35 @@ export function QqBotPluginWorkspace() {
         {/* Hero Status Header */}
         <section className="pmx-step-card flex flex-wrap items-center justify-between gap-4 rounded-2xl px-5 py-4">
           <div className="flex min-w-0 items-center gap-4">
-            <div className="relative flex size-13 shrink-0 items-center justify-center rounded-2xl border border-border/70 bg-background/80 shadow-sm">
-              <PluginIconBadge
-                pluginId="qq"
-                alt="QQBOT"
-                resolvedDaemonIconUrl={
-                  typeof daemon?.resolveMediaUrl === "function"
-                    ? daemon.resolveMediaUrl(
-                        `/v1/plugins/icon/qq?v=${encodeURIComponent(displayedPluginVersion || "0")}`,
-                      )
-                    : null
-                }
-                fallbackKind="prismux-app"
-                className="size-11 rounded-xl border-0 bg-transparent"
-                sizePx={44}
-              />
-            </div>
+            <Link
+              to={"/settings/memory" as never}
+              hash="chief-avatar"
+              aria-label="同步自主秘书头像设置，点击可导入并划分圆形头像"
+              data-pmx-qqbot-hero-avatar-link="true"
+              className={cn(
+                "group relative flex size-13 shrink-0 items-center justify-center border border-border/70 bg-background/80 shadow-sm transition-transform duration-150 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                chiefAvatar.isCustom ? "rounded-full" : "rounded-2xl",
+              )}
+            >
+              {chiefAvatar.isCustom ? (
+                <ChiefSecretaryAvatar size={42} alt="QQBOT" className="ring-0" />
+              ) : (
+                <PluginIconBadge
+                  pluginId="qq"
+                  alt="QQBOT"
+                  resolvedDaemonIconUrl={
+                    typeof daemon?.resolveMediaUrl === "function"
+                      ? daemon.resolveMediaUrl(
+                          `/v1/plugins/icon/qq?v=${encodeURIComponent(displayedPluginVersion || "0")}`,
+                        )
+                      : null
+                  }
+                  fallbackKind="prismux-app"
+                  className="size-11 rounded-xl border-0 bg-transparent"
+                  sizePx={44}
+                />
+              )}
+            </Link>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-lg font-semibold tracking-tight text-foreground">QQBOT</h1>
@@ -2846,11 +2861,10 @@ export function QqBotPluginWorkspace() {
                 <div className="text-xs font-semibold text-foreground">启停与退出释放策略</div>
                 <div className="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-background/45 px-3 py-2 text-xs">
                   <div className="min-w-0">
-                    <div className="font-medium text-foreground">
-                      随 Prismux 启动自动拉起 QQBOT
-                    </div>
+                    <div className="font-medium text-foreground">随 Prismux 启动自动拉起 QQBOT</div>
                     <div className="text-[11px] text-muted-foreground">
-                      软件启动时优先接管后台运行中的实例；若未运行且当前模式依赖已就绪，则自动启动并恢复 OneBot 连接
+                      软件启动时优先接管后台运行中的实例；若未运行且当前模式依赖已就绪，则自动启动并恢复
+                      OneBot 连接
                     </div>
                   </div>
                   <Switch
@@ -2878,7 +2892,8 @@ export function QqBotPluginWorkspace() {
                       关闭软件时自动释放并关闭 QQBOT
                     </div>
                     <div className="text-[11px] text-muted-foreground">
-                      开启后退出 Prismux 会同步关闭 NeroNet / 隔离 QQ / WSL 实例并释放内存与端口；关闭后退出软件仍允许后台持续运行
+                      开启后退出 Prismux 会同步关闭 NeroNet / 隔离 QQ / WSL
+                      实例并释放内存与端口；关闭后退出软件仍允许后台持续运行
                     </div>
                   </div>
                   <Switch

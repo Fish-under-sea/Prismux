@@ -69,7 +69,11 @@ NodeTest.test(
       NodeAssert.equal(manifest.icon, "assets/icon.png");
       NodeAssert.equal(manifest.modelVisible, false);
       const iconPath = NodePath.resolve(import.meta.dirname, "..", "..", "assets", "icon.png");
-      NodeAssert.equal(NodeFS.existsSync(iconPath), true, "composer-mascots assets/icon.png must exist");
+      NodeAssert.equal(
+        NodeFS.existsSync(iconPath),
+        true,
+        "composer-mascots assets/icon.png must exist",
+      );
       const iconHeader = NodeFS.readFileSync(iconPath).subarray(0, 8);
       NodeAssert.deepEqual(
         [...iconHeader],

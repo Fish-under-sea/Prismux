@@ -1002,10 +1002,12 @@ export class DaemonBusinessService {
         enabled: slot.enabled !== false,
         provider: slot.activeProvider,
         secretaryName: slot.secretaryName ?? DEFAULT_CHIEF_SECRETARY_NAME,
+        ...(slot.avatarRevision !== undefined ? { avatarRevision: slot.avatarRevision } : {}),
         agentsMdPath: slot.agentsMdPath,
         ...(slot.reasoningEffort !== undefined ? { defaultEffort: slot.reasoningEffort } : {}),
       },
       secretaryName: slot.secretaryName ?? DEFAULT_CHIEF_SECRETARY_NAME,
+      avatarRevision: slot.avatarRevision ?? null,
       agentsMdPath: slot.agentsMdPath,
       dialMode,
       availableProviders: (CHIEF_PROVIDER_KINDS as readonly string[]).includes(slot.activeProvider)
@@ -1106,10 +1108,12 @@ export class DaemonBusinessService {
         enabled: slot.enabled !== false,
         provider: slot.activeProvider,
         secretaryName: slot.secretaryName ?? DEFAULT_CHIEF_SECRETARY_NAME,
+        ...(slot.avatarRevision !== undefined ? { avatarRevision: slot.avatarRevision } : {}),
         agentsMdPath: slot.agentsMdPath,
         ...(slot.reasoningEffort !== undefined ? { defaultEffort: slot.reasoningEffort } : {}),
       },
       secretaryName: slot.secretaryName ?? DEFAULT_CHIEF_SECRETARY_NAME,
+      avatarRevision: slot.avatarRevision ?? null,
       agentsMdPath: slot.agentsMdPath,
       dialMode: effectiveDialMode,
     };
@@ -1165,10 +1169,12 @@ export class DaemonBusinessService {
         enabled: slot.enabled !== false,
         provider: slot.activeProvider,
         secretaryName: slot.secretaryName ?? DEFAULT_CHIEF_SECRETARY_NAME,
+        ...(slot.avatarRevision !== undefined ? { avatarRevision: slot.avatarRevision } : {}),
         agentsMdPath: slot.agentsMdPath,
         ...(slot.reasoningEffort !== undefined ? { defaultEffort: slot.reasoningEffort } : {}),
       },
       secretaryName: slot.secretaryName ?? DEFAULT_CHIEF_SECRETARY_NAME,
+      avatarRevision: slot.avatarRevision ?? null,
       agentsMdPath: slot.agentsMdPath,
       dialMode: this.ctx.chiefManager.getDialMode(),
     };
@@ -3697,7 +3703,10 @@ export class DaemonBusinessService {
   private async getMergedInstalledPlugins(): Promise<
     Array<InstalledPluginRecord & { mounted: boolean; iconUrl?: string }>
   > {
-    const merged = new Map<string, InstalledPluginRecord & { mounted: boolean; iconUrl?: string }>();
+    const merged = new Map<
+      string,
+      InstalledPluginRecord & { mounted: boolean; iconUrl?: string }
+    >();
 
     if (this.ctx.pluginInstaller) {
       const diskRecords = await this.ctx.pluginInstaller.listInstalled();

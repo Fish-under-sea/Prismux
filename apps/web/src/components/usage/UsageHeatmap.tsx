@@ -23,24 +23,27 @@ import {
 
 export const HEATMAP_LEVEL_STYLES = [
   {
-    backgroundColor: "color-mix(in srgb, var(--muted) 72%, var(--background))",
-    borderColor: "color-mix(in srgb, var(--border) 65%, transparent)",
+    backgroundColor: "color-mix(in srgb, var(--foreground) 8%, var(--card))",
+    borderColor: "transparent",
   },
   {
-    backgroundColor: "color-mix(in srgb, var(--pmx-accent, var(--primary)) 26%, var(--muted))",
-    borderColor: "color-mix(in srgb, var(--pmx-accent, var(--primary)) 34%, transparent)",
+    backgroundColor:
+      "color-mix(in srgb, var(--pmx-accent, var(--primary)) 26%, color-mix(in srgb, var(--foreground) 8%, var(--card)))",
+    borderColor: "transparent",
   },
   {
-    backgroundColor: "color-mix(in srgb, var(--pmx-accent, var(--primary)) 52%, var(--muted))",
-    borderColor: "color-mix(in srgb, var(--pmx-accent, var(--primary)) 58%, transparent)",
+    backgroundColor:
+      "color-mix(in srgb, var(--pmx-accent, var(--primary)) 50%, color-mix(in srgb, var(--foreground) 8%, var(--card)))",
+    borderColor: "transparent",
   },
   {
-    backgroundColor: "color-mix(in srgb, var(--pmx-accent, var(--primary)) 78%, var(--muted))",
-    borderColor: "color-mix(in srgb, var(--pmx-accent, var(--primary)) 82%, transparent)",
+    backgroundColor:
+      "color-mix(in srgb, var(--pmx-accent, var(--primary)) 75%, color-mix(in srgb, var(--foreground) 8%, var(--card)))",
+    borderColor: "transparent",
   },
   {
     backgroundColor: "var(--pmx-accent, var(--primary))",
-    borderColor: "var(--pmx-accent, var(--primary))",
+    borderColor: "transparent",
   },
 ] as const;
 
@@ -82,6 +85,18 @@ function formatMonthLabel(date: Date, locale: string): string {
   const intlLocale = locale === "en" ? "en-US" : locale;
   return new Intl.DateTimeFormat(intlLocale, {
     month: "short",
+    timeZone: "UTC",
+  }).format(date);
+}
+
+function formatDayWithYear(day: string, locale: string): string {
+  const date = parseUtcDay(day);
+  if (Number.isNaN(date.getTime())) return day;
+  const intlLocale = locale === "en" ? "en-US" : locale;
+  return new Intl.DateTimeFormat(intlLocale, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
     timeZone: "UTC",
   }).format(date);
 }
@@ -142,6 +157,10 @@ export function buildHeatmapGrid(
     percentile(0.82),
   ];
 
+  const totalWeeks = Math.max(
+    1,
+    Math.ceil((alignedEnd.getTime() - alignedStart.getTime() + 86_400_000) / (7 * 86_400_000)),
+  );
   const weeks: HeatmapWeekColumn[] = [];
   const monthLabels: HeatmapMonthLabel[] = [];
   let lastMonthKey = "";
@@ -170,7 +189,8 @@ export function buildHeatmapGrid(
 
       const monthKey = `${cursor.getUTCFullYear()}-${cursor.getUTCMonth()}`;
       if (inRange && monthKey !== lastMonthKey) {
-        if (weekIndex - lastLabelWeek >= 3) {
+        // Avoid overlapping adjacent month labels and prevent right-edge clipping on the last column.
+        if (weekIndex - lastLabelWeek >= 3 && totalWeeks - 1 - weekIndex >= 2) {
           monthLabels.push({
             weekIndex,
             label: formatMonthLabel(cursor, locale),
@@ -338,8 +358,8 @@ export function UsageHeatmap({
   const dateRangeLabel =
     firstDay !== undefined && lastDay !== undefined
       ? gt("{start} – {end}", {
-          start: formatDayShort(firstDay, locale),
-          end: formatDayShort(lastDay, locale),
+          start: formatDayWithYear(firstDay, locale),
+          end: formatDayWithYear(lastDay, locale),
         })
       : "";
 
@@ -396,7 +416,10 @@ export function UsageHeatmap({
 
       <div
         ref={containerRef}
-        className={cn("relative overflow-x-auto pb-1 transition-opacity", loading && "opacity-50")}
+        className={cn(
+          "relative overflow-x-auto pr-1 pb-1 transition-opacity",
+          loading && "opacity-50",
+        )}
         onMouseLeave={() => setHovered(null)}
       >
         <div className="inline-flex min-w-full flex-col gap-1.5">
@@ -413,7 +436,7 @@ export function UsageHeatmap({
                 return (
                   <span
                     key={week.weekIndex}
-                    className="h-4 overflow-visible whitespace-nowrap text-3xs leading-4 text-muted-foreground"
+                    className="h-4 overflow-visible whitespace-nowrap text-3xs leading-4 text-muted-foreground select-none"
                   >
                     {monthLabel?.label ?? ""}
                   </span>
@@ -424,7 +447,7 @@ export function UsageHeatmap({
 
           {/* Weekday axis + 7xN grid */}
           <div className="flex gap-2">
-            <div className="grid w-7 shrink-0 grid-rows-7 gap-0.75 text-right text-3xs leading-none text-muted-foreground">
+            <div className="grid w-7 shrink-0 grid-rows-7 gap-0.75 text-right text-3xs leading-none text-muted-foreground select-none">
               {weekdayRows.map((row) => (
                 <span key={row.id} className="flex items-center justify-end pr-0.5">
                   {row.label}
@@ -450,8 +473,7 @@ export function UsageHeatmap({
                         <span
                           key={cell.day}
                           aria-hidden
-                          className="aspect-square min-h-[10px] w-full rounded-xs opacity-20"
-                          style={HEATMAP_LEVEL_STYLES[0]}
+                          className="aspect-square min-h-[10px] w-full rounded-[3px] bg-transparent"
                         />
                       );
                     }
@@ -461,7 +483,7 @@ export function UsageHeatmap({
                         type="button"
                         role="gridcell"
                         aria-label={gt("{day}: {tokens} tokens, {cost}", {
-                          day: formatDayShort(cell.day, locale),
+                          day: formatDayWithYear(cell.day, locale),
                           tokens: formatTokens(cell.tokens),
                           cost: formatUsageCurrency(cell.costUsd, currency, locale),
                         })}
@@ -484,17 +506,11 @@ export function UsageHeatmap({
                         onBlur={() => setHovered(null)}
                         onClick={() => onSelectDay?.(selectedDay === cell.day ? null : cell.day)}
                         className={cn(
-                          "aspect-square min-h-[10px] w-full rounded-xs border transition-transform duration-100 hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset",
-                          isSelected && "scale-110 ring-2 ring-inset",
+                          "aspect-square min-h-[10px] w-full rounded-[3px] transition-[transform,filter] duration-100 hover:z-10 hover:brightness-120 hover:outline-1 hover:outline-foreground/65 focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/70",
+                          isSelected &&
+                            "z-10 ring-2 ring-foreground/85 ring-offset-1 ring-offset-background",
                         )}
-                        style={{
-                          ...levelStyle,
-                          ...(isSelected
-                            ? {
-                                boxShadow: "0 0 0 2px var(--pmx-accent, var(--primary))",
-                              }
-                            : {}),
-                        }}
+                        style={levelStyle}
                       />
                     );
                   })}
@@ -595,7 +611,7 @@ export function UsageHeatmap({
               <span
                 key={`heatmap-level-${level}`}
                 aria-hidden
-                className="size-2.5 rounded-xs border"
+                className="size-2.5 rounded-[2.5px]"
                 style={HEATMAP_LEVEL_STYLES[level]}
               />
             ))}

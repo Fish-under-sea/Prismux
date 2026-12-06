@@ -12,10 +12,14 @@ import {
 } from "@prismux/core-contracts";
 import {
   ActivityIcon,
+  BarChart3Icon,
+  CalendarIcon,
   CircleAlertIcon,
   ChevronDownIcon,
   Grid3x3Icon,
+  HelpCircleIcon,
   InfoIcon,
+  ListFilterIcon,
   SlidersHorizontalIcon,
 } from "lucide-react";
 import { T, useGT, useLocale, useMessages, Var } from "gt-react";
@@ -67,28 +71,22 @@ import {
   formatUsageContractMismatch,
   usageSourceMessages,
 } from "@prismux/core-shared/usageFormatCopy";
-import { Button, InlineButton } from "../ui/button";
+import { InlineButton } from "../ui/button";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import {
   Menu,
   MenuCheckboxItem,
   MenuItem,
   MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
   MenuSeparator,
   MenuTrigger,
 } from "../ui/menu";
 import { ScrollArea } from "../ui/scroll-area";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { AppRouteModal, AppRouteModalClose } from "../AppRouteModal";
 import { Skeleton } from "../ui/skeleton";
-import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import {
-  WorkspaceBreadcrumb,
-  WorkspaceBreadcrumbItem,
-  WorkspaceBreadcrumbSeparator,
-  WorkspaceBreadcrumbText,
-} from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { UsageLimitsSection } from "./UsageLimits";
 import { UsageHeatmap, UsageProviderLegend } from "./UsageHeatmap";
@@ -110,7 +108,6 @@ import {
   type UsageMetric,
 } from "./usageShortcuts";
 import {
-  ACTIVE_USAGE_PROVIDER_ORDER,
   formatUsageModelDisplayName,
   PROVIDER_ORDER,
   PROVIDER_PRESENTATION,
@@ -172,10 +169,6 @@ function isCallLogsHashActive(): boolean {
   const hash = globalThis.window.location.hash.toLowerCase();
   const search = globalThis.window.location.search.toLowerCase();
   return hash === "#calls" || hash === "#call-logs" || search.includes("tab=calls");
-}
-
-function isUsageMetric(value: string | null | undefined): value is UsageMetric {
-  return METRIC_OPTIONS.some((option) => option.value === value);
 }
 
 function isUsageWindowDays(value: number): value is UsagePagePreferences["windowDays"] {
@@ -272,6 +265,9 @@ export function UsagePage() {
   }));
   const [heatmapWindow, setHeatmapWindow] = useState(() => makeWindow(371, undefined, "day"));
   const metric = preferences.metric;
+  const [lastStatsMetric, setLastStatsMetric] = useState<"tokens" | "cost">(() =>
+    metric === "cost" ? "cost" : "tokens",
+  );
   const currency: UsageCurrency = preferences.currency ?? "USD";
   const chartView: UsageChartViewMode = preferences.chartView ?? "heatmap";
   const showingLimits = metric === "limits";
@@ -368,6 +364,7 @@ export function UsagePage() {
   };
   const selectMetric = (nextMetric: UsageMetric) => {
     if (nextMetric === "limits") setLimitsNow(Date.now());
+    else setLastStatsMetric(nextMetric);
     updatePreferences({ metric: nextMetric });
   };
   const selectCurrency = (nextCurrency: UsageCurrency) => {
@@ -506,146 +503,61 @@ export function UsagePage() {
           end: formatDayShort(shownWindow.untilDay, locale),
         });
   const windowOptionLabel = WINDOW_OPTIONS.find((option) => option.days === windowDays)?.label;
-  const metricOptionLabel = METRIC_OPTIONS.find((option) => option.value === metric)?.label;
   const topbarContent = (
-    <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2 @4xl/usage-header:flex">
-      <WorkspaceBreadcrumb ariaLabel={gt("Usage breadcrumb")} className="min-w-0">
-        <WorkspaceBreadcrumbItem>
-          <h1>
-            <T>Usage</T>
-          </h1>
-        </WorkspaceBreadcrumbItem>
-        <WorkspaceBreadcrumbSeparator />
-        <WorkspaceBreadcrumbItem className="min-w-10 shrink">
-          <UsageEnvironmentFilter
-            environments={environments}
-            selectedEnvironments={selectedEnvironments}
-            selectedEnvironmentIds={selectedEnvironmentIds}
-            onSelectionChange={setSelectedEnvironmentIds}
-            showUsageStatus={!showingLimits}
-            refreshing={refreshingUsage}
-            isPartial={isPartial}
-            duplicateSources={merged.duplicateSources}
-            contractMismatches={merged.contractMismatches}
-            onOpenModelPrices={() => setPriceDialog({})}
-          />
-        </WorkspaceBreadcrumbItem>
-        <WorkspaceBreadcrumbSeparator />
-        <WorkspaceBreadcrumbItem current className="min-w-10">
-          <UsageProviderFilter
-            availableProviders={availableProviders}
-            hiddenProviders={hiddenProviders}
-            onChange={(next) => updatePreferences({ hiddenProviders: next })}
-          />
-        </WorkspaceBreadcrumbItem>
-      </WorkspaceBreadcrumb>
-      {!showingLimits ? (
-        <span className="hidden min-w-0 truncate text-xs text-muted-foreground @7xl/usage-header:block">
-          {windowLabel}
-        </span>
-      ) : null}
-      <div className="ms-auto hidden shrink-0 items-center justify-end gap-2 @4xl/usage-header:flex">
-        {/* Limits are always current, so they have no period. The period sits before the metric
-            tabs so dropping it never moves them. */}
-        {showingLimits ? null : (
-          <ToggleGroup
-            aria-label={gt("Usage period")}
-            variant="segmented"
-            value={[String(windowDays)]}
-            onValueChange={(next) => {
-              const value = next[0];
-              if (value) selectWindow(Number(value));
-            }}
+    <div className="flex w-full min-w-0 items-center justify-between gap-3 py-2">
+      <div className="flex min-w-0 items-center gap-2">
+        <BarChart3Icon className="size-4.25 shrink-0 text-foreground/85" aria-hidden />
+        <h1 className="truncate text-base font-semibold tracking-tight text-foreground">
+          <T>Usage statistics</T>
+        </h1>
+        <Popover>
+          <PopoverTrigger
+            openOnHover
+            render={
+              <button
+                type="button"
+                className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              />
+            }
+            aria-label={gt("Usage statistics info")}
           >
-            {WINDOW_OPTIONS.map((option) => (
-              <Toggle key={option.days} value={String(option.days)} title={shortcutTitle(option)}>
-                {m(option.label)}
-              </Toggle>
-            ))}
-          </ToggleGroup>
-        )}
-        <ToggleGroup
-          aria-label={gt("Usage metric")}
-          variant="segmented"
-          value={[metric]}
-          onValueChange={(next) => {
-            const value = next[0];
-            if (isUsageMetric(value)) selectMetric(value);
-          }}
-        >
-          {METRIC_OPTIONS.map((option) => (
-            <Toggle key={option.value} value={option.value} title={shortcutTitle(option)}>
-              {m(option.label)}
-            </Toggle>
-          ))}
-        </ToggleGroup>
-        <Button
-          onClick={refreshWindow}
-          aria-label={showingLimits ? gt("Refresh limits") : gt("Refresh usage")}
-          aria-busy={isRefreshing}
-          disabled={isRefreshing || (!showingLimits && !canReadDiagnostics)}
-          size="icon-sm"
-          variant="ghost"
-        >
-          <RefreshIcon size="sm" refreshing={isRefreshing} />
-        </Button>
+            <HelpCircleIcon className="size-3.5" aria-hidden />
+          </PopoverTrigger>
+          <PopoverPopup side="bottom" align="start" tooltipStyle>
+            <T>
+              Aggregates local and connected environment transcripts and call logs. Switch between
+              53-week heatmap and trend chart views, or inspect provider limits.
+            </T>
+          </PopoverPopup>
+        </Popover>
       </div>
-      <div className="ms-auto flex shrink-0 items-center justify-end gap-1 @4xl/usage-header:hidden">
-        {showingLimits ? null : (
-          <Select value={String(windowDays)} onValueChange={(value) => selectWindow(Number(value))}>
-            <SelectTrigger
-              aria-label={gt("Usage period")}
-              size="compact"
-              variant="ghost"
-              className="w-auto min-w-0"
-            >
-              <SelectValue>{windowOptionLabel && m(windowOptionLabel)}</SelectValue>
-            </SelectTrigger>
-            <SelectPopup align="end" alignItemWithTrigger={false}>
-              {WINDOW_OPTIONS.map((option) => (
-                <SelectItem
-                  key={option.days}
-                  value={String(option.days)}
-                  title={shortcutTitle(option)}
-                >
-                  {m(option.label)}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-        )}
-        <Select
-          value={metric}
-          onValueChange={(value) => {
-            if (isUsageMetric(value)) selectMetric(value);
-          }}
-        >
-          <SelectTrigger
-            aria-label={gt("Usage metric")}
-            size="compact"
-            variant="ghost"
-            className="w-auto min-w-0"
+
+      <div className="ms-auto flex shrink-0 items-center gap-2">
+        <div className="inline-flex h-8 items-center overflow-hidden rounded-lg border border-foreground/[0.12] bg-foreground/[0.04]">
+          <button
+            type="button"
+            onClick={refreshWindow}
+            aria-label={showingLimits ? gt("Refresh limits") : gt("Refresh usage")}
+            aria-busy={isRefreshing}
+            disabled={isRefreshing || (!showingLimits && !canReadDiagnostics)}
+            className="inline-flex h-full items-center gap-1.5 px-2.5 text-xs text-foreground/90 transition-colors hover:bg-foreground/[0.07] hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
           >
-            <SelectValue>{metricOptionLabel && m(metricOptionLabel)}</SelectValue>
-          </SelectTrigger>
-          <SelectPopup align="end" alignItemWithTrigger={false}>
-            {METRIC_OPTIONS.map((option) => (
-              <SelectItem key={option.value} value={option.value} title={shortcutTitle(option)}>
-                {m(option.label)}
-              </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
-        <Button
-          onClick={refreshWindow}
-          aria-label={showingLimits ? gt("Refresh limits") : gt("Refresh usage")}
-          aria-busy={isRefreshing}
-          disabled={isRefreshing || (!showingLimits && !canReadDiagnostics)}
-          size="icon-sm"
-          variant="ghost"
-        >
-          <RefreshIcon size="sm" refreshing={isRefreshing} />
-        </Button>
+            <RefreshIcon size="xs" refreshing={isRefreshing} />
+            <span className="hidden whitespace-nowrap sm:inline">
+              {isRefreshing ? gt("Syncing…") : gt("Just synced")}
+            </span>
+          </button>
+          <span aria-hidden className="h-4 w-px bg-foreground/[0.12]" />
+          <button
+            type="button"
+            onClick={() => setPriceDialog({})}
+            aria-label={gt("Custom model prices")}
+            title={gt("Custom model prices")}
+            className="inline-flex size-8 items-center justify-center text-muted-foreground transition-colors hover:bg-foreground/[0.07] hover:text-foreground"
+          >
+            <SlidersHorizontalIcon className="size-3.5" aria-hidden />
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -653,69 +565,191 @@ export function UsagePage() {
   return (
     <AppRouteModal label={gt("Usage")}>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="@container/usage-header flex min-h-12 shrink-0 items-center gap-1 border-b ps-5 pe-2">
+        <header className="@container/usage-header flex min-h-13 shrink-0 items-center gap-1.5 border-b border-foreground/[0.08] ps-5 pe-3">
           {topbarContent}
           <AppRouteModalClose />
         </header>
 
         <ScrollArea className="min-h-0 flex-1" observeContent>
           <WorkspacePageContainer width="wide">
-            {selectedEnvironments.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                {environments.length === 0
-                  ? showingLimits
-                    ? gt("Connect an environment to see limits.")
-                    : gt("Connect an environment to see usage.")
-                  : showingLimits
-                    ? gt("Select an environment to see limits.")
-                    : gt("Select an environment to see usage.")}
-              </p>
-            ) : showingLimits ? (
-              <UsageLimitsSection
-                selectedEnvironmentIds={selectedEnvironmentIds}
-                hiddenProviders={hiddenProviders}
-                now={limitsNow}
-              />
-            ) : shown === null ? (
-              <UsageSkeleton />
-            ) : !canReadDiagnostics ? (
-              <div className="space-y-2 py-12 text-center text-sm text-muted-foreground">
-                {selectedEnvironments.map((environment) => (
-                  <p key={environment.environmentId}>
-                    {selectedEnvironments.length > 1
-                      ? gt("{environment}: {error}", {
-                          environment: environment.label,
-                          error: environment.error,
-                        })
-                      : environment.error}
-                  </p>
-                ))}
+            <div className="flex flex-col gap-4">
+              {/* Second Row: Capsule Filter Strip (matching HTML shell) */}
+              <div className="flex flex-wrap items-center gap-2.5">
+                {!showingLimits ? (
+                  <>
+                    <Menu>
+                      <MenuTrigger
+                        render={
+                          <button
+                            type="button"
+                            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-foreground/[0.12] bg-card/80 px-2.5 text-xs font-medium text-foreground transition-colors hover:border-foreground/[0.2] hover:bg-foreground/[0.06]"
+                          />
+                        }
+                        aria-label={gt("Usage period")}
+                      >
+                        <CalendarIcon
+                          className="size-3.5 shrink-0 text-muted-foreground"
+                          aria-hidden
+                        />
+                        <span className="whitespace-nowrap">
+                          {windowOptionLabel ? m(windowOptionLabel) : `${windowDays}d`}
+                        </span>
+                        <ChevronDownIcon
+                          className="size-3.5 shrink-0 text-muted-foreground"
+                          aria-hidden
+                        />
+                      </MenuTrigger>
+                      <MenuPopup align="start">
+                        <MenuRadioGroup
+                          value={String(windowDays)}
+                          onValueChange={(value) => selectWindow(Number(value))}
+                        >
+                          {WINDOW_OPTIONS.map((option) => (
+                            <MenuRadioItem
+                              key={option.days}
+                              value={String(option.days)}
+                              title={shortcutTitle(option)}
+                            >
+                              {m(option.label)}
+                            </MenuRadioItem>
+                          ))}
+                        </MenuRadioGroup>
+                      </MenuPopup>
+                    </Menu>
+                    <span aria-hidden className="h-4 w-px bg-foreground/[0.12]" />
+                  </>
+                ) : null}
+
+                <UsageProviderPillBar
+                  availableProviders={availableProviders}
+                  hiddenProviders={hiddenProviders}
+                  onChange={(next) => updatePreferences({ hiddenProviders: next })}
+                />
+
+                <UsageEnvironmentFilter
+                  environments={environments}
+                  selectedEnvironments={selectedEnvironments}
+                  selectedEnvironmentIds={selectedEnvironmentIds}
+                  onSelectionChange={setSelectedEnvironmentIds}
+                  availableProviders={availableProviders}
+                  hiddenProviders={hiddenProviders}
+                  onHiddenProvidersChange={(next) => updatePreferences({ hiddenProviders: next })}
+                  showUsageStatus={!showingLimits}
+                  refreshing={refreshingUsage}
+                  isPartial={isPartial}
+                  duplicateSources={merged.duplicateSources}
+                  contractMismatches={merged.contractMismatches}
+                  onOpenModelPrices={() => setPriceDialog({})}
+                />
+
+                <div className="ms-auto flex items-center gap-2.5">
+                  {!showingLimits ? (
+                    <span className="hidden text-xs text-muted-foreground tabular-nums xl:inline">
+                      {windowLabel}
+                    </span>
+                  ) : null}
+                  <div
+                    role="group"
+                    aria-label={gt("Usage mode")}
+                    className="inline-flex h-8 items-center gap-0.5 rounded-lg border border-foreground/[0.12] bg-card/80 p-0.75"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => selectMetric(lastStatsMetric)}
+                      aria-pressed={!showingLimits}
+                      title={shortcutTitle(
+                        METRIC_OPTIONS.find((option) => option.value === lastStatsMetric) ??
+                          METRIC_OPTIONS[0]!,
+                      )}
+                      className={cn(
+                        "inline-flex h-full items-center rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors",
+                        !showingLimits
+                          ? "bg-foreground/[0.13] text-foreground shadow-2xs"
+                          : "text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground",
+                      )}
+                    >
+                      <T>Usage statistics</T>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => selectMetric("limits")}
+                      aria-pressed={showingLimits}
+                      title={shortcutTitle(
+                        METRIC_OPTIONS.find((option) => option.value === "limits") ??
+                          METRIC_OPTIONS[2]!,
+                      )}
+                      className={cn(
+                        "inline-flex h-full items-center rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors",
+                        showingLimits
+                          ? "bg-foreground/[0.13] text-foreground shadow-2xs"
+                          : "text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground",
+                      )}
+                    >
+                      <T>Limits</T>
+                    </button>
+                  </div>
+                </div>
               </div>
-            ) : (
-              <UsageOverview
-                merged={merged}
-                shownWindow={shownWindow}
-                hour12={hour12}
-                days={days}
-                hours={hours}
-                heatmapDays={heatmapDays}
-                heatmapMerged={heatmapMerged}
-                heatmapPending={heatmapEnabled && heatmapUsage.isPending}
-                showingKept={showingKept}
-                metric={metric === "tokens" ? "tokens" : "cost"}
-                currency={currency}
-                chartView={chartView}
-                onSelectMetric={selectMetric}
-                onSelectCurrency={selectCurrency}
-                onSelectChartView={selectChartView}
-                selectedEnvironments={selectedEnvironments}
-                availableProviders={availableProviders}
-                hiddenProviders={hiddenProviders}
-                refreshingUsage={refreshingUsage}
-                showChatGptSharing={showChatGptSharing}
-                onSelectModel={selectUsageModel}
-              />
-            )}
+
+              {selectedEnvironments.length === 0 ? (
+                <div className="rounded-xl border border-foreground/[0.09] bg-card/75 px-5 py-10 text-center text-sm text-muted-foreground backdrop-blur-md">
+                  {environments.length === 0
+                    ? showingLimits
+                      ? gt("Connect an environment to see limits.")
+                      : gt("Connect an environment to see usage.")
+                    : showingLimits
+                      ? gt("Select an environment to see limits.")
+                      : gt("Select an environment to see usage.")}
+                </div>
+              ) : showingLimits ? (
+                <div className="rounded-xl border border-foreground/[0.09] bg-card/75 p-5 backdrop-blur-md">
+                  <UsageLimitsSection
+                    selectedEnvironmentIds={selectedEnvironmentIds}
+                    hiddenProviders={hiddenProviders}
+                    now={limitsNow}
+                  />
+                </div>
+              ) : shown === null ? (
+                <UsageSkeleton />
+              ) : !canReadDiagnostics ? (
+                <div className="space-y-2 rounded-xl border border-foreground/[0.09] bg-card/75 py-12 text-center text-sm text-muted-foreground backdrop-blur-md">
+                  {selectedEnvironments.map((environment) => (
+                    <p key={environment.environmentId}>
+                      {selectedEnvironments.length > 1
+                        ? gt("{environment}: {error}", {
+                            environment: environment.label,
+                            error: environment.error,
+                          })
+                        : environment.error}
+                    </p>
+                  ))}
+                </div>
+              ) : (
+                <UsageOverview
+                  merged={merged}
+                  shownWindow={shownWindow}
+                  hour12={hour12}
+                  days={days}
+                  hours={hours}
+                  heatmapDays={heatmapDays}
+                  heatmapMerged={heatmapMerged}
+                  heatmapPending={heatmapEnabled && heatmapUsage.isPending}
+                  showingKept={showingKept}
+                  metric={metric === "tokens" ? "tokens" : "cost"}
+                  currency={currency}
+                  chartView={chartView}
+                  onSelectMetric={selectMetric}
+                  onSelectCurrency={selectCurrency}
+                  onSelectChartView={selectChartView}
+                  selectedEnvironments={selectedEnvironments}
+                  availableProviders={availableProviders}
+                  hiddenProviders={hiddenProviders}
+                  refreshingUsage={refreshingUsage}
+                  showChatGptSharing={showChatGptSharing}
+                  onSelectModel={selectUsageModel}
+                />
+              )}
+            </div>
           </WorkspacePageContainer>
         </ScrollArea>
       </div>
@@ -892,24 +926,24 @@ function UsageOverview({
   );
 
   return (
-    <div aria-busy={loadingPartial} className="flex flex-col gap-6">
+    <div aria-busy={loadingPartial} className="flex flex-col gap-4">
       {sourceMessages.map((message) => (
-        <p key={message} className="mb-4 text-sm text-muted-foreground">
+        <p key={message} className="mb-2 text-sm text-muted-foreground">
           {message}
         </p>
       ))}
 
       {/* Unified dark/glass hero card: 4 KPI tabs in requested order + collapsible detail drawer + Heatmap/Trend switcher */}
-      <section className="overflow-hidden rounded-2xl border border-border/75 bg-card/65 shadow-xs backdrop-blur-sm">
+      <section className="overflow-hidden rounded-xl border border-foreground/[0.09] bg-card/75 shadow-xs backdrop-blur-md">
         {/* Top 4-column KPI header: 真实 token 消耗 | 缓存命中率 | 平均速度 | 总成本 */}
-        <div className="relative border-b border-border/70">
+        <div className="relative border-b border-foreground/[0.08]">
           <div className="grid grid-cols-2 lg:grid-cols-4">
             {/* 1. True token usage */}
             <button
               type="button"
               onClick={() => onSelectMetric("tokens")}
               aria-pressed={metric === "tokens"}
-              className="group relative flex min-w-0 flex-col gap-1.5 px-5 py-4 text-left transition-colors hover:bg-muted/30 focus-visible:bg-muted/35 focus-visible:outline-none"
+              className="group relative flex min-w-0 flex-col gap-1.5 px-5 py-4 text-left transition-colors hover:bg-foreground/[0.03] focus-visible:bg-foreground/[0.05] focus-visible:outline-none"
             >
               <span className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                 <span className="truncate">
@@ -941,7 +975,7 @@ function UsageOverview({
               type="button"
               onClick={() => setDetailsExpanded((open) => !open)}
               aria-expanded={detailsExpanded}
-              className="group relative flex min-w-0 flex-col gap-1.5 border-l border-border/50 px-5 py-4 text-left transition-colors hover:bg-muted/30 focus-visible:bg-muted/35 focus-visible:outline-none"
+              className="group relative flex min-w-0 flex-col gap-1.5 border-l border-foreground/[0.07] px-5 py-4 text-left transition-colors hover:bg-foreground/[0.03] focus-visible:bg-foreground/[0.05] focus-visible:outline-none"
             >
               <span className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                 <span className="truncate">{m(USAGE_CALL_LOG_MESSAGES.cacheHitRate)}</span>
@@ -970,7 +1004,7 @@ function UsageOverview({
               type="button"
               onClick={() => setDetailsExpanded((open) => !open)}
               aria-expanded={detailsExpanded}
-              className="group relative flex min-w-0 flex-col gap-1.5 border-t border-border/50 px-5 py-4 text-left transition-colors hover:bg-muted/30 focus-visible:bg-muted/35 focus-visible:outline-none lg:border-t-0 lg:border-l"
+              className="group relative flex min-w-0 flex-col gap-1.5 border-t border-foreground/[0.07] px-5 py-4 text-left transition-colors hover:bg-foreground/[0.03] focus-visible:bg-foreground/[0.05] focus-visible:outline-none lg:border-t-0 lg:border-l"
             >
               <span className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                 <span className="truncate">{m(USAGE_CALL_LOG_MESSAGES.avgSpeed)}</span>
@@ -1004,7 +1038,7 @@ function UsageOverview({
                 }
               }}
               aria-pressed={metric === "cost"}
-              className="group relative flex min-w-0 cursor-pointer flex-col gap-1.5 border-t border-l border-border/50 px-5 py-4 text-left transition-colors hover:bg-muted/30 focus-visible:bg-muted/35 focus-visible:outline-none lg:border-t-0"
+              className="group relative flex min-w-0 cursor-pointer flex-col gap-1.5 border-t border-l border-foreground/[0.07] px-5 py-4 text-left transition-colors hover:bg-foreground/[0.03] focus-visible:bg-foreground/[0.05] focus-visible:outline-none lg:border-t-0"
             >
               <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                 <span className="inline-flex min-w-0 items-center gap-1 truncate">
@@ -1042,7 +1076,7 @@ function UsageOverview({
                       ? gt("Switch display currency to CNY")
                       : gt("Switch display currency to USD")
                   }
-                  className="shrink-0 rounded-md border border-border/70 bg-muted/40 px-1.5 py-0.5 text-3xs font-medium text-foreground transition-colors hover:bg-muted"
+                  className="shrink-0 rounded-md border border-foreground/[0.14] bg-foreground/[0.05] px-1.5 py-0.5 text-3xs font-medium text-foreground transition-colors hover:bg-foreground/[0.1]"
                 >
                   {currency === "CNY" ? "CNY ¥" : "USD $"}
                 </button>
@@ -1071,7 +1105,7 @@ function UsageOverview({
             onClick={() => setDetailsExpanded((open) => !open)}
             aria-expanded={detailsExpanded}
             aria-label={detailsExpanded ? gt("Collapse usage totals") : gt("Expand usage totals")}
-            className="absolute bottom-0 left-1/2 z-10 flex size-6 -translate-x-1/2 translate-y-1/2 items-center justify-center rounded-full border border-border/80 bg-background text-muted-foreground shadow-xs transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            className="absolute bottom-0 left-1/2 z-10 flex size-6 -translate-x-1/2 translate-y-1/2 items-center justify-center rounded-full border border-foreground/[0.14] bg-card text-muted-foreground shadow-sm transition-colors hover:bg-foreground/[0.12] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           >
             <ChevronDownIcon
               className={cn(
@@ -1085,7 +1119,7 @@ function UsageOverview({
 
         {/* Collapsible details drawer: provider cards + full 8 totals + type/speed share bars */}
         {detailsExpanded ? (
-          <div className="flex flex-col gap-5 border-b border-border/70 bg-muted/15 px-5 py-5">
+          <div className="flex flex-col gap-5 border-b border-foreground/[0.08] bg-background/35 px-5 py-5">
             {showChatGptSharing ? (
               <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                 <span>
@@ -1268,24 +1302,40 @@ function UsageOverview({
                 </p>
               ) : null}
             </div>
-            <ToggleGroup
+            <div
+              role="group"
               aria-label={gt("Usage chart view")}
-              variant="segmented"
-              value={[chartView]}
-              onValueChange={(next) => {
-                const value = next[0];
-                if (value === "heatmap" || value === "trend") onSelectChartView(value);
-              }}
+              className="inline-flex h-8 items-center gap-0.5 rounded-lg border border-foreground/[0.12] bg-background/45 p-0.75"
             >
-              <Toggle value="heatmap">
+              <button
+                type="button"
+                onClick={() => onSelectChartView("heatmap")}
+                aria-pressed={chartView === "heatmap"}
+                className={cn(
+                  "inline-flex h-full items-center gap-1.5 rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors",
+                  chartView === "heatmap"
+                    ? "bg-foreground/[0.13] text-foreground shadow-2xs"
+                    : "text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground",
+                )}
+              >
                 <Grid3x3Icon className="size-3.5" aria-hidden />
                 <T>Heatmap</T>
-              </Toggle>
-              <Toggle value="trend">
+              </button>
+              <button
+                type="button"
+                onClick={() => onSelectChartView("trend")}
+                aria-pressed={chartView === "trend"}
+                className={cn(
+                  "inline-flex h-full items-center gap-1.5 rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors",
+                  chartView === "trend"
+                    ? "bg-foreground/[0.13] text-foreground shadow-2xs"
+                    : "text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground",
+                )}
+              >
                 <ActivityIcon className="size-3.5" aria-hidden />
                 <T>Trend</T>
-              </Toggle>
-            </ToggleGroup>
+              </button>
+            </div>
           </div>
 
           {chartView === "heatmap" ? (
@@ -1345,21 +1395,16 @@ function UsageOverview({
         </div>
       </section>
 
-      <section className="flex flex-col gap-3">
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="text-sm font-medium text-foreground">
+      {/* Secondary Breakdown Card (matching HTML dual-card shell) */}
+      <section className="flex flex-col gap-3.5 rounded-xl border border-foreground/[0.09] bg-card/75 p-5 shadow-xs backdrop-blur-md">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-sm font-semibold text-foreground">
             <T>Breakdown</T>
           </h2>
-          <ToggleGroup
+          <div
+            role="group"
             aria-label={gt("Usage breakdown")}
-            variant="segmented"
-            value={[breakdown]}
-            onValueChange={(next) => {
-              const value = next[0];
-              if (value === "model" || value === "time" || value === "calls") {
-                setBreakdown(value);
-              }
-            }}
+            className="inline-flex h-8 items-center gap-0.5 rounded-lg border border-foreground/[0.12] bg-background/45 p-0.75"
           >
             {(
               [
@@ -1368,11 +1413,22 @@ function UsageOverview({
                 { value: "calls", label: m(USAGE_CALL_LOG_MESSAGES.tabCallLogs) },
               ] as const
             ).map((option) => (
-              <Toggle key={option.value} value={option.value}>
+              <button
+                key={option.value}
+                type="button"
+                onClick={() => setBreakdown(option.value)}
+                aria-pressed={breakdown === option.value}
+                className={cn(
+                  "inline-flex h-full items-center rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors",
+                  breakdown === option.value
+                    ? "bg-foreground/[0.13] text-foreground shadow-2xs"
+                    : "text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground",
+                )}
+              >
                 {option.label}
-              </Toggle>
+              </button>
             ))}
-          </ToggleGroup>
+          </div>
         </div>
 
         {breakdown === "calls" ? (
@@ -1674,11 +1730,87 @@ function UsageCoverageNotice({
   );
 }
 
+function UsageProviderPillBar({
+  availableProviders,
+  hiddenProviders,
+  onChange,
+}: {
+  readonly availableProviders: readonly UsageProviderKind[];
+  readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
+  readonly onChange: (hiddenProviders: readonly UsageProviderKind[]) => void;
+}) {
+  const gt = useGT();
+  const { entries: configuredProviderEntries, getLabel: getConfiguredProviderLabel } =
+    useConfiguredUsageProviders();
+  const visible = availableProviders.filter((provider) => !hiddenProviders.has(provider));
+  const allVisible = visible.length === availableProviders.length;
+  const focusedProvider = visible.length === 1 ? visible[0] : null;
+
+  return (
+    <div
+      role="group"
+      aria-label={gt("Provider filter")}
+      className="inline-flex h-8 items-center gap-0.5 rounded-lg border border-foreground/[0.12] bg-card/80 p-0.75"
+    >
+      <button
+        type="button"
+        onClick={() => onChange([])}
+        aria-pressed={allVisible}
+        className={cn(
+          "inline-flex h-full items-center rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors",
+          allVisible
+            ? "bg-foreground/[0.13] text-foreground shadow-2xs"
+            : "text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground",
+        )}
+      >
+        <T>All</T>
+      </button>
+      {availableProviders.map((provider) => {
+        const label = getConfiguredProviderLabel(provider);
+        const isFocused = focusedProvider === provider;
+        const isHidden = hiddenProviders.has(provider);
+        return (
+          <button
+            key={provider}
+            type="button"
+            title={label}
+            aria-label={label}
+            aria-pressed={isFocused}
+            onClick={() => {
+              if (isFocused) {
+                onChange([]);
+              } else {
+                onChange(availableProviders.filter((entry) => entry !== provider));
+              }
+            }}
+            className={cn(
+              "inline-flex size-6.5 items-center justify-center rounded-md transition-all",
+              isFocused
+                ? "bg-foreground/[0.14] text-foreground shadow-2xs"
+                : "text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground",
+              isHidden && "opacity-35 hover:opacity-80",
+            )}
+          >
+            <ProviderMark
+              provider={provider}
+              entries={configuredProviderEntries}
+              className="size-3.5"
+            />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function UsageEnvironmentFilter({
   environments,
   selectedEnvironments,
   selectedEnvironmentIds,
   onSelectionChange,
+  availableProviders,
+  hiddenProviders,
+  onHiddenProvidersChange,
   showUsageStatus,
   refreshing,
   isPartial,
@@ -1690,6 +1822,9 @@ function UsageEnvironmentFilter({
   readonly selectedEnvironments: readonly EnvironmentUsageStatus[];
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly onSelectionChange: (ids: ReadonlySet<EnvironmentId> | null) => void;
+  readonly availableProviders: readonly UsageProviderKind[];
+  readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
+  readonly onHiddenProvidersChange: (hiddenProviders: readonly UsageProviderKind[]) => void;
   readonly showUsageStatus: boolean;
   readonly refreshing: boolean;
   readonly isPartial: boolean;
@@ -1699,36 +1834,51 @@ function UsageEnvironmentFilter({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { getLabel: getConfiguredProviderLabel } = useConfiguredUsageProviders();
+  const { entries: configuredProviderEntries, getLabel: getConfiguredProviderLabel } =
+    useConfiguredUsageProviders();
   const allSelected = selectedEnvironmentIds === null;
-  const label = allSelected
-    ? gt("All environments")
-    : selectedEnvironments.length === 1
-      ? selectedEnvironments[0]!.label
-      : gt("{count, plural, one {{count} environments} other {{count} environments}}", {
-          count: selectedEnvironments.length,
-        });
+  const visibleProviders = availableProviders.filter((provider) => !hiddenProviders.has(provider));
+  const allProvidersVisible = visibleProviders.length === availableProviders.length;
+  const label =
+    allSelected && allProvidersVisible
+      ? gt("Environments / providers")
+      : !allSelected
+        ? selectedEnvironments.length === 1
+          ? selectedEnvironments[0]!.label
+          : gt("{count, plural, one {{count} environments} other {{count} environments}}", {
+              count: selectedEnvironments.length,
+            })
+        : visibleProviders.length === 0
+          ? gt("No providers")
+          : visibleProviders.length === 1
+            ? getConfiguredProviderLabel(visibleProviders[0]!)
+            : gt("{count, plural, one {{count} providers} other {{count} providers}}", {
+                count: visibleProviders.length,
+              });
   const hasIssue =
     selectedEnvironments.some((environment) => environment.error !== null) ||
     contractMismatches.length > 0;
 
   return (
     <Menu>
-      <MenuTrigger render={<InlineButton />} className="group/usage-environment min-w-0 max-w-full">
-        <WorkspaceBreadcrumbText>{label}</WorkspaceBreadcrumbText>
-        <span className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground">
-          {showUsageStatus && hasIssue ? (
-            <CircleAlertIcon
-              className="size-3.5 text-warning-foreground"
-              aria-label={gt("Some environments could not report usage")}
-            />
-          ) : (
-            <ChevronDownIcon
-              className="size-3.5 opacity-60 transition-opacity group-hover/usage-environment:opacity-100 group-focus-visible/usage-environment:opacity-100 group-data-popup-open/usage-environment:opacity-100"
-              aria-hidden
-            />
-          )}
-        </span>
+      <MenuTrigger
+        render={
+          <button
+            type="button"
+            className="inline-flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-lg border border-foreground/[0.12] bg-card/80 px-2.5 text-xs font-medium text-foreground transition-colors hover:border-foreground/[0.2] hover:bg-foreground/[0.06]"
+          />
+        }
+      >
+        {showUsageStatus && hasIssue ? (
+          <CircleAlertIcon
+            className="size-3.5 shrink-0 text-warning-foreground"
+            aria-label={gt("Some environments could not report usage")}
+          />
+        ) : (
+          <ListFilterIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+        )}
+        <span className="truncate">{label}</span>
+        <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
       </MenuTrigger>
       <MenuPopup align="start">
         <MenuCheckboxItem
@@ -1738,7 +1888,6 @@ function UsageEnvironmentFilter({
         >
           <T>All environments</T>
         </MenuCheckboxItem>
-        <MenuSeparator />
         {environments.map((environment) => {
           const checked =
             selectedEnvironmentIds === null ||
@@ -1795,6 +1944,39 @@ function UsageEnvironmentFilter({
             <T>No environments connected.</T>
           </p>
         ) : null}
+        <MenuSeparator />
+        <MenuCheckboxItem
+          checked={allProvidersVisible}
+          closeOnClick={false}
+          onCheckedChange={(checked) =>
+            onHiddenProvidersChange(checked ? [] : [...availableProviders])
+          }
+        >
+          <T>All providers</T>
+        </MenuCheckboxItem>
+        {availableProviders.map((provider) => (
+          <MenuCheckboxItem
+            key={provider}
+            checked={!hiddenProviders.has(provider)}
+            closeOnClick={false}
+            onCheckedChange={(checked) =>
+              onHiddenProvidersChange(
+                availableProviders.filter((entry) =>
+                  entry === provider ? !checked : hiddenProviders.has(entry),
+                ),
+              )
+            }
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              <ProviderMark
+                provider={provider}
+                entries={configuredProviderEntries}
+                className="size-3.5"
+              />
+              <span className="truncate">{getConfiguredProviderLabel(provider)}</span>
+            </span>
+          </MenuCheckboxItem>
+        ))}
         {showUsageStatus && isPartial ? (
           <p className="px-2 py-2 text-xs text-muted-foreground">
             <T>Totals are partial while selected environments scan.</T>
@@ -1817,157 +1999,36 @@ function UsageEnvironmentFilter({
   );
 }
 
-function UsageProviderFilter({
-  availableProviders,
-  hiddenProviders,
-  onChange,
-}: {
-  readonly availableProviders: readonly UsageProviderKind[];
-  readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
-  readonly onChange: (hiddenProviders: readonly UsageProviderKind[]) => void;
-}) {
-  const gt = useGT();
-  const { entries: configuredProviderEntries, getLabel: getConfiguredProviderLabel } =
-    useConfiguredUsageProviders();
-  const visible = availableProviders.filter((provider) => !hiddenProviders.has(provider));
-  const allVisible = visible.length === availableProviders.length;
-  const label = allVisible
-    ? gt("All providers")
-    : visible.length === 0
-      ? gt("No providers")
-      : visible.length === 1
-        ? getConfiguredProviderLabel(visible[0]!)
-        : gt("{count, plural, one {{count} providers} other {{count} providers}}", {
-            count: visible.length,
-          });
-
-  return (
-    <Menu>
-      <MenuTrigger render={<InlineButton />} className="group/usage-provider min-w-0 max-w-full">
-        <span className="min-w-0 truncate">{label}</span>
-        <ChevronDownIcon
-          className="size-3.5 shrink-0 text-muted-foreground opacity-60 transition-opacity group-hover/usage-provider:opacity-100 group-focus-visible/usage-provider:opacity-100 group-data-popup-open/usage-provider:opacity-100"
-          aria-hidden
-        />
-      </MenuTrigger>
-      <MenuPopup align="start">
-        <MenuCheckboxItem
-          checked={allVisible}
-          closeOnClick={false}
-          onCheckedChange={(checked) => onChange(checked ? [] : [...availableProviders])}
-        >
-          <T>All providers</T>
-        </MenuCheckboxItem>
-        <MenuSeparator />
-        {availableProviders.map((provider) => (
-          <MenuCheckboxItem
-            key={provider}
-            checked={!hiddenProviders.has(provider)}
-            closeOnClick={false}
-            onCheckedChange={(checked) =>
-              onChange(
-                availableProviders.filter((entry) =>
-                  entry === provider ? !checked : hiddenProviders.has(entry),
-                ),
-              )
-            }
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              <ProviderMark
-                provider={provider}
-                entries={configuredProviderEntries}
-                className="size-3.5"
-              />
-              <span className="truncate">{getConfiguredProviderLabel(provider)}</span>
-            </span>
-          </MenuCheckboxItem>
-        ))}
-      </MenuPopup>
-    </Menu>
-  );
-}
-
-const SKELETON_PROVIDER_SLOTS = ACTIVE_USAGE_PROVIDER_ORDER.slice(0, 4);
-
 function UsageSkeleton() {
-  const gt = useGT();
   return (
-    <>
-      <section className="grid gap-6 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
-        <div className="flex flex-col gap-5">
-          <div className="flex flex-col gap-1">
-            <Skeleton className="h-10 w-36" />
-            <Skeleton className="h-4 w-32" />
-          </div>
-          {SKELETON_PROVIDER_SLOTS.map((provider) => (
-            <div key={provider} className="flex flex-col gap-1">
-              <div className="flex min-h-5 items-center justify-between gap-4">
-                <span className="flex items-center gap-2">
-                  <Skeleton shape="pill" className="size-2 shrink-0" />
-                  <Skeleton shape="pill" className="size-4 shrink-0" />
-                  <Skeleton className="h-3.5 w-20" />
-                </span>
-                <Skeleton className="h-3.5 w-14" />
-              </div>
-              <Skeleton className="h-4 w-36" />
+    <div className="flex flex-col gap-4">
+      <section className="overflow-hidden rounded-xl border border-foreground/[0.09] bg-card/75 backdrop-blur-md">
+        <div className="grid grid-cols-2 border-b border-foreground/[0.08] lg:grid-cols-4">
+          {[0, 1, 2, 3].map((slot) => (
+            <div key={slot} className="flex flex-col gap-2 px-5 py-4">
+              <Skeleton className="h-3.5 w-24" />
+              <Skeleton className="h-8 w-28" />
             </div>
           ))}
         </div>
-
-        <div className="flex flex-col gap-3">
-          <Skeleton className="h-5 w-24" />
-          <div className="flex flex-col gap-1">
-            <Skeleton className="ml-16 h-56" />
-            <Skeleton className="ml-16 h-4" />
+        <div className="flex flex-col gap-3 px-5 py-5">
+          <div className="flex items-center justify-between gap-3">
+            <Skeleton className="h-4 w-32" />
+            <Skeleton className="h-7 w-32" />
           </div>
+          <Skeleton className="h-36 w-full" />
         </div>
       </section>
 
-      <section className="flex flex-col gap-2">
-        <h2 className="text-sm font-medium text-foreground">
-          <T>Totals</T>
-        </h2>
-        <MetricSkeletons
-          labels={[
-            gt("Processed tokens"),
-            gt("Cached input"),
-            gt("Uncached input"),
-            gt("Output", { $context: "output tokens" }),
-            gt("Cache savings"),
-          ]}
-        />
-      </section>
-
-      <section className="grid gap-x-12 gap-y-8 lg:grid-cols-2">
-        <div className="flex flex-col gap-2.5">
-          <Skeleton className="h-5 w-28" />
-          <Skeleton className="h-2" />
-          <Skeleton className="h-4 w-72" />
-        </div>
-      </section>
-
-      <section className="flex flex-col gap-3">
+      <section className="flex flex-col gap-3 rounded-xl border border-foreground/[0.09] bg-card/75 p-5 backdrop-blur-md">
         <div className="flex items-center justify-between gap-3">
-          <h2 className="text-sm font-medium text-foreground">
+          <h2 className="text-sm font-semibold text-foreground">
             <T>Breakdown</T>
           </h2>
-          <Skeleton shape="card" className="h-7 w-28" />
+          <Skeleton shape="card" className="h-7 w-36" />
         </div>
         <Skeleton className="h-44" />
       </section>
-    </>
-  );
-}
-
-function MetricSkeletons({ labels }: { readonly labels: readonly string[] }) {
-  return (
-    <div className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 md:grid-cols-5">
-      {labels.map((label) => (
-        <div key={label} className="flex flex-col gap-0.5">
-          <span className="text-xs text-muted-foreground">{label}</span>
-          <Skeleton className="h-6 w-16" />
-        </div>
-      ))}
     </div>
   );
 }

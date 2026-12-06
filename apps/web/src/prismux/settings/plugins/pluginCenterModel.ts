@@ -1038,7 +1038,7 @@ export function mergePluginCenterItems(
         permissions,
       ),
       ...(declarativeUi ? { declarativeUi } : {}),
-      ...(inst?.iconUrl ?? cat.iconUrl ? { iconUrl: inst?.iconUrl ?? cat.iconUrl } : {}),
+      ...((inst?.iconUrl ?? cat.iconUrl) ? { iconUrl: inst?.iconUrl ?? cat.iconUrl } : {}),
     });
   }
 

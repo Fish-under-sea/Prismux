@@ -1,11 +1,11 @@
 /* oxlint-disable prismux/no-untranslated-copy -- Prismux v5 Chief Secretary unified workspace capsule */
 import { scopeThreadRef } from "@prismux/client-runtime/environment";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@prismux/core-contracts";
-import { Loader2Icon, RefreshCwIcon, SparklesIcon } from "lucide-react";
+import { Loader2Icon, RefreshCwIcon } from "lucide-react";
 import { memo, useCallback, useEffect, useState } from "react";
 
 import { cn } from "~/lib/utils";
-import { AgentBrandLogo } from "../../prismux/agentBrand";
+import { ChiefSecretaryAvatar } from "../../prismux/ChiefSecretaryAvatar";
 import { prismuxDaemonClient, type PrismuxDaemonClient } from "../../prismux/daemonClient";
 import { ContinuityDisclosure } from "../../prismux/motion/ContinuityMotion";
 import {
@@ -20,6 +20,7 @@ export const CHIEF_SIDEBAR_EXPANDED_STORAGE_KEY = "prismux:sidebar:chief-expande
 export interface ChiefStatusSnapshotLite {
   readonly enabled?: boolean;
   readonly secretaryName: string;
+  readonly avatarRevision?: string | null;
   readonly provider: string;
   readonly model: string;
   readonly serverEnvironmentId?: string | null;
@@ -87,10 +88,17 @@ function normalizeStatusPayload(raw: unknown): ChiefStatusSnapshotLite | null {
         };
 
   const enabled = obj.enabled !== false && slot.enabled !== false;
+  const avatarRevision =
+    typeof obj.avatarRevision === "string" && obj.avatarRevision.trim().length > 0
+      ? obj.avatarRevision.trim()
+      : typeof slot.avatarRevision === "string" && slot.avatarRevision.trim().length > 0
+        ? slot.avatarRevision.trim()
+        : null;
 
   return {
     enabled,
     secretaryName,
+    avatarRevision,
     provider,
     model,
     serverEnvironmentId:
@@ -176,6 +184,10 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
       setStatus((prev) => ({
         enabled: detail.enabled !== undefined ? detail.enabled : (prev?.enabled ?? true),
         secretaryName: detail.secretaryName?.trim() || prev?.secretaryName || "主秘书",
+        avatarRevision:
+          detail.avatarRevision !== undefined
+            ? detail.avatarRevision
+            : (prev?.avatarRevision ?? null),
         provider: detail.provider || prev?.provider || "codex",
         model: detail.model ?? prev?.model ?? "",
         serverEnvironmentId: prev?.serverEnvironmentId ?? null,
@@ -309,19 +321,19 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
             : "border-sidebar-border/60 bg-sidebar-control-surface/35 hover:border-sidebar-border/90 hover:bg-sidebar-control-surface/60",
         )}
       >
-        {status?.provider ? (
-          <span className="relative flex size-3.5 shrink-0 items-center justify-center">
-            <AgentBrandLogo provider={status.provider} size={14} />
-            {isBusy ? (
-              <span
-                aria-hidden="true"
-                className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-primary ring-1 ring-sidebar animate-pulse"
-              />
-            ) : null}
-          </span>
-        ) : (
-          <SparklesIcon className="size-3.5 shrink-0 text-primary" />
-        )}
+        <span className="relative flex size-4 shrink-0 items-center justify-center">
+          <ChiefSecretaryAvatar
+            size={16}
+            alt={`${secretaryDisplayName}头像`}
+            avatarRevision={status?.avatarRevision}
+          />
+          {isBusy ? (
+            <span
+              aria-hidden="true"
+              className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-primary ring-1 ring-sidebar animate-pulse"
+            />
+          ) : null}
+        </span>
         <span
           data-testid="sidebar-chief-workspace-label"
           className="truncate font-semibold tracking-tight text-sidebar-foreground/95"
