@@ -4,10 +4,7 @@ import {
   type EnvironmentId,
   sessionGrantsScope,
 } from "@prismux/core-contracts";
-import {
-  DEFAULT_USD_TO_CNY_RATE,
-  type UsageCurrency,
-} from "@prismux/core-shared/usageFormat";
+import { DEFAULT_USD_TO_CNY_RATE, type UsageCurrency } from "@prismux/core-shared/usageFormat";
 import { ChevronDownIcon, PlusIcon, RotateCcwIcon, SparklesIcon, XIcon } from "lucide-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
@@ -31,7 +28,14 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
-import { Menu, MenuCheckboxItem, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
@@ -59,9 +63,7 @@ import {
   type OfficialModelPricingPreset,
 } from "./usagePricingPresets";
 
-const PRESET_VENDORS = [
-  ...new Set(OFFICIAL_MODEL_PRICING_PRESETS.map((preset) => preset.vendor)),
-];
+const PRESET_VENDORS = [...new Set(OFFICIAL_MODEL_PRICING_PRESETS.map((preset) => preset.vendor))];
 
 function convertDraftsCurrency(
   drafts: readonly UsagePriceDraft[],
@@ -558,10 +560,7 @@ export function UsagePriceOverrides({
                   </SelectPopup>
                 </Select>
                 <Menu>
-                  <MenuTrigger
-                    render={<Button variant="outline" size="xs" />}
-                    disabled={locked}
-                  >
+                  <MenuTrigger render={<Button variant="outline" size="xs" />} disabled={locked}>
                     <span>
                       <T>Pick model</T>
                     </span>

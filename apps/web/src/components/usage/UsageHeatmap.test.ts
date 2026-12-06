@@ -2,11 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { enumerateDays } from "@prismux/core-shared/usageFormat";
 import type { DailyTotals } from "@prismux/core-shared/usageMerge";
 
-import {
-  HEATMAP_LEVEL_STYLES,
-  buildHeatmapGrid,
-  resolveHeatmapLevel,
-} from "./UsageHeatmap";
+import { HEATMAP_LEVEL_STYLES, buildHeatmapGrid, resolveHeatmapLevel } from "./UsageHeatmap";
 
 function makeDailyEntry(day: string, totalTokens: number, costUsd: number): DailyTotals {
   return {

@@ -9,7 +9,7 @@ import {
 import type { DailyTotals, ProviderTotals } from "@prismux/core-shared/usageMerge";
 import { T, useGT, useLocale } from "gt-react";
 import { XIcon } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import type { ProviderInstanceEntry } from "../../providerInstances";
@@ -86,7 +86,10 @@ function formatMonthLabel(date: Date, locale: string): string {
   }).format(date);
 }
 
-export function resolveHeatmapLevel(value: number, thresholds: readonly [number, number, number]): 0 | 1 | 2 | 3 | 4 {
+export function resolveHeatmapLevel(
+  value: number,
+  thresholds: readonly [number, number, number],
+): 0 | 1 | 2 | 3 | 4 {
   if (value <= 0) return 0;
   if (value <= thresholds[0]) return 1;
   if (value <= thresholds[1]) return 2;
@@ -247,12 +250,7 @@ export function UsageProviderLegend({
               iconClassName="size-3.5 shrink-0"
             />
             <span className="font-medium text-foreground">{label}</span>
-            <span
-              className={cn(
-                "text-muted-foreground tabular-nums",
-                isLoading && "opacity-40",
-              )}
-            >
+            <span className={cn("text-muted-foreground tabular-nums", isLoading && "opacity-40")}>
               {formattedValue}
             </span>
           </>
@@ -326,10 +324,7 @@ export function UsageHeatmap({
     providerOrder,
   });
   const orderedProviders = orderProviders(providers);
-  const { weeks, monthLabels } = useMemo(
-    () => buildHeatmapGrid(days, daily, metric, locale),
-    [days, daily, metric, locale],
-  );
+  const { weeks, monthLabels } = buildHeatmapGrid(days, daily, metric, locale);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [hovered, setHovered] = useState<{
@@ -348,20 +343,17 @@ export function UsageHeatmap({
         })
       : "";
 
-  const weekdayLabels = [
-    gt("Mon"),
-    "",
-    gt("Wed"),
-    "",
-    gt("Fri"),
-    "",
-    gt("Sun"),
+  const weekdayRows = [
+    { id: "mon", label: gt("Mon") },
+    { id: "tue", label: "" },
+    { id: "wed", label: gt("Wed") },
+    { id: "thu", label: "" },
+    { id: "fri", label: gt("Fri") },
+    { id: "sat", label: "" },
+    { id: "sun", label: gt("Sun") },
   ] as const;
 
-  const handleCellEnter = (
-    event: React.MouseEvent<HTMLButtonElement>,
-    cell: HeatmapCellData,
-  ) => {
+  const handleCellEnter = (event: React.MouseEvent<HTMLButtonElement>, cell: HeatmapCellData) => {
     const container = containerRef.current;
     if (container === null) return;
     const containerRect = container.getBoundingClientRect();
@@ -404,17 +396,14 @@ export function UsageHeatmap({
 
       <div
         ref={containerRef}
-        className={cn(
-          "relative overflow-x-auto pb-1 transition-opacity",
-          loading && "opacity-50",
-        )}
+        className={cn("relative overflow-x-auto pb-1 transition-opacity", loading && "opacity-50")}
         onMouseLeave={() => setHovered(null)}
       >
         <div className="inline-flex min-w-full flex-col gap-1.5">
           {/* Month axis */}
           <div className="flex items-end pl-9">
             <div
-              className="grid flex-1 gap-[3px]"
+              className="grid flex-1 gap-0.75"
               style={{
                 gridTemplateColumns: `repeat(${Math.max(1, weeks.length)}, minmax(10px, 1fr))`,
               }}
@@ -435,19 +424,16 @@ export function UsageHeatmap({
 
           {/* Weekday axis + 7xN grid */}
           <div className="flex gap-2">
-            <div className="grid w-7 shrink-0 grid-rows-7 gap-[3px] text-right text-3xs leading-none text-muted-foreground">
-              {weekdayLabels.map((label, index) => (
-                <span
-                  key={index}
-                  className="flex items-center justify-end pr-0.5"
-                >
-                  {label}
+            <div className="grid w-7 shrink-0 grid-rows-7 gap-0.75 text-right text-3xs leading-none text-muted-foreground">
+              {weekdayRows.map((row) => (
+                <span key={row.id} className="flex items-center justify-end pr-0.5">
+                  {row.label}
                 </span>
               ))}
             </div>
 
             <div
-              className="grid flex-1 gap-[3px]"
+              className="grid flex-1 gap-0.75"
               style={{
                 gridTemplateColumns: `repeat(${Math.max(1, weeks.length)}, minmax(10px, 1fr))`,
               }}
@@ -455,7 +441,7 @@ export function UsageHeatmap({
               aria-label={gt("Usage heatmap")}
             >
               {weeks.map((week) => (
-                <div key={week.weekIndex} className="grid grid-rows-7 gap-[3px]" role="row">
+                <div key={week.weekIndex} className="grid grid-rows-7 gap-0.75" role="row">
                   {week.cells.map((cell) => {
                     const isSelected = selectedDay === cell.day;
                     const levelStyle = HEATMAP_LEVEL_STYLES[cell.level];
@@ -464,7 +450,7 @@ export function UsageHeatmap({
                         <span
                           key={cell.day}
                           aria-hidden
-                          className="aspect-square min-h-[10px] w-full rounded-[3px] opacity-20"
+                          className="aspect-square min-h-[10px] w-full rounded-xs opacity-20"
                           style={HEATMAP_LEVEL_STYLES[0]}
                         />
                       );
@@ -489,23 +475,23 @@ export function UsageHeatmap({
                           setHovered({
                             cell,
                             left: Math.max(8, cellRect.left - containerRect.left - 80),
-                            top: Math.max(8, cellRect.top - containerRect.top + cellRect.height + 8),
+                            top: Math.max(
+                              8,
+                              cellRect.top - containerRect.top + cellRect.height + 8,
+                            ),
                           });
                         }}
                         onBlur={() => setHovered(null)}
-                        onClick={() =>
-                          onSelectDay?.(selectedDay === cell.day ? null : cell.day)
-                        }
+                        onClick={() => onSelectDay?.(selectedDay === cell.day ? null : cell.day)}
                         className={cn(
-                          "aspect-square min-h-[10px] w-full rounded-[3px] border transition-transform duration-100 hover:scale-110 focus-visible:outline-none focus-visible:ring-2",
-                          isSelected && "scale-110 ring-2 ring-offset-1 ring-offset-background",
+                          "aspect-square min-h-[10px] w-full rounded-xs border transition-transform duration-100 hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset",
+                          isSelected && "scale-110 ring-2 ring-inset",
                         )}
                         style={{
                           ...levelStyle,
                           ...(isSelected
                             ? {
-                                boxShadow:
-                                  "0 0 0 2px var(--pmx-accent, var(--primary))",
+                                boxShadow: "0 0 0 2px var(--pmx-accent, var(--primary))",
                               }
                             : {}),
                         }}
@@ -553,7 +539,10 @@ export function UsageHeatmap({
               <div className="mt-1.5 space-y-0.5 border-t border-border/60 pt-1.5">
                 {orderedProviders.map((provider) => {
                   const providerEntry = hovered.cell.entry?.byProvider.get(provider);
-                  if (!providerEntry || (providerEntry.totalTokens === 0 && providerEntry.costUsd === 0)) {
+                  if (
+                    !providerEntry ||
+                    (providerEntry.totalTokens === 0 && providerEntry.costUsd === 0)
+                  ) {
                     return null;
                   }
                   return (
@@ -602,12 +591,12 @@ export function UsageHeatmap({
             <T>Less</T>
           </span>
           <div className="flex items-center gap-1">
-            {HEATMAP_LEVEL_STYLES.map((style, index) => (
+            {([0, 1, 2, 3, 4] as const).map((level) => (
               <span
-                key={index}
+                key={`heatmap-level-${level}`}
                 aria-hidden
-                className="size-2.5 rounded-[2px] border"
-                style={style}
+                className="size-2.5 rounded-xs border"
+                style={HEATMAP_LEVEL_STYLES[level]}
               />
             ))}
           </div>

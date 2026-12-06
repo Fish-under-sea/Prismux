@@ -1070,9 +1070,7 @@ function UsageOverview({
             type="button"
             onClick={() => setDetailsExpanded((open) => !open)}
             aria-expanded={detailsExpanded}
-            aria-label={
-              detailsExpanded ? gt("Collapse usage totals") : gt("Expand usage totals")
-            }
+            aria-label={detailsExpanded ? gt("Collapse usage totals") : gt("Expand usage totals")}
             className="absolute bottom-0 left-1/2 z-10 flex size-6 -translate-x-1/2 translate-y-1/2 items-center justify-center rounded-full border border-border/80 bg-background text-muted-foreground shadow-xs transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           >
             <ChevronDownIcon
@@ -1264,7 +1262,9 @@ function UsageOverview({
               </h2>
               {chartView === "heatmap" ? (
                 <p className="text-xs text-muted-foreground">
-                  <T>Daily usage over the last 53 weeks; color intensity follows your theme accent.</T>
+                  <T>
+                    Daily usage over the last 53 weeks; color intensity follows your theme accent.
+                  </T>
                 </p>
               ) : null}
             </div>
@@ -1529,7 +1529,12 @@ function UsageOverview({
                       >
                         <td className="py-2 pl-2 text-foreground">
                           {"hourStart" in period
-                            ? formatHourShort(period.hourStart, shownWindow.timeZone, hour12, locale)
+                            ? formatHourShort(
+                                period.hourStart,
+                                shownWindow.timeZone,
+                                hour12,
+                                locale,
+                              )
                             : formatDayShort(period.day, locale)}
                         </td>
                         {activeProviders.map((provider) => (
