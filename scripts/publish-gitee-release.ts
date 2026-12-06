@@ -1069,7 +1069,8 @@ export async function publishGiteeRelease(options: {
     console.log(`Creating public Gitee repo ${OWNER}/${REPO}...`);
     const createPayload = encodeFormBody({
       name: REPO,
-      description: "Prismux — 极简液态玻璃 AI 超级工作台与 24h 秘书系统",
+      description:
+        "Prismux — 类 DSH SuperAgent 架构的纯本地 24h Loop AI 超级工作台（零遥测、原生 6 家代理、持久主秘书与夜间工场、单文件 SQLite 记忆与 0 Token 液态玻璃）",
       private: "false",
     });
     const created = await requestHttps("https://gitee.com/api/v5/user/repos", {

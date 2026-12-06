@@ -4965,7 +4965,8 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     ...(macWebAuthn ? { prismuxWebAuthn: macWebAuthn } : {}),
     private: true,
     packageManager: rootPackageJson.packageManager,
-    description: "Prismux — 极简液态玻璃 AI 超级工作台与 24h 秘书系统（四大官方插件默认零预装）",
+    description:
+      "Prismux — 类 DSH SuperAgent 架构的纯本地 24h Loop AI 超级工作台（零遥测、单文件 SQLite 记忆、0 Token 液态玻璃与按需零预装官方插件）",
     license: "MIT",
     homepage: "https://github.com/Fish-under-sea/Prismux",
     author: "Prismux",
