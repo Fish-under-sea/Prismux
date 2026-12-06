@@ -84,7 +84,7 @@ export interface QqTtsFishAudioConfig {
   referenceId: string;
   /** 面板回显用音色名称（如「曼波」「影视解说」）。 */
   voiceLabel: string;
-  /** 输出音频格式（OneBot 兼容性最佳为 mp3）。 */
+  /** 输出音频格式（默认 wav：NeroNet 等协议端免 ffmpeg 原生直发 QQ 语音条）。 */
   format: QqTtsAudioFormat;
 }
 
@@ -133,14 +133,14 @@ export const DEFAULT_QQ_TTS_CONFIG: QqTtsConfig = {
     model: FISH_AUDIO_FREE_MODEL,
     referenceId: "",
     voiceLabel: "",
-    format: "mp3",
+    format: "wav",
   },
   genericApi: {
     protocol: "openai_speech",
     endpointUrl: "",
     model: "tts-1",
     voice: "alloy",
-    format: "mp3",
+    format: "wav",
     speed: 1.0,
   },
   local: {
@@ -148,7 +148,7 @@ export const DEFAULT_QQ_TTS_CONFIG: QqTtsConfig = {
     endpointUrl: "",
     model: "breeze-tts-2",
     voice: "default",
-    format: "mp3",
+    format: "wav",
     speed: 1.0,
   },
 };
@@ -296,4 +296,27 @@ export function deriveLegacyOptionalTtsFields(config: QqTtsConfig): {
     optionalTtsEndpoint: config.local.endpointUrl,
     optionalTtsVoice: config.local.voice,
   };
+}
+
+export function getActiveTtsAudioFormat(config: QqTtsConfig): QqTtsAudioFormat {
+  if (config.mode === "fish_audio_free") return config.fishAudio.format;
+  if (config.mode === "generic_api") return config.genericApi.format;
+  if (config.mode === "local") return config.local.format;
+  return "wav";
+}
+
+/**
+ * 返回将当前激活模式音频格式覆写为指定格式的新配置（用于协议端缺少 ffmpeg 时无副作用回退 WAV）。
+ */
+export function withTtsAudioFormat(config: QqTtsConfig, format: QqTtsAudioFormat): QqTtsConfig {
+  if (config.mode === "fish_audio_free") {
+    return { ...config, fishAudio: { ...config.fishAudio, format } };
+  }
+  if (config.mode === "generic_api") {
+    return { ...config, genericApi: { ...config.genericApi, format } };
+  }
+  if (config.mode === "local") {
+    return { ...config, local: { ...config.local, format } };
+  }
+  return config;
 }

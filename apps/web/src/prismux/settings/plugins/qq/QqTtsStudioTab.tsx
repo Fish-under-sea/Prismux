@@ -1,5 +1,6 @@
 /* oxlint-disable prismux/no-untranslated-copy -- Prismux QQBOT Optional Multi-Mode TTS Studio Panel */
 import {
+  AlertTriangleIcon,
   CheckCircle2Icon,
   ChevronDownIcon,
   ChevronUpIcon,
@@ -13,6 +14,7 @@ import {
   RefreshCwIcon,
   SaveIcon,
   SearchIcon,
+  SendIcon,
   ShieldCheckIcon,
   SparklesIcon,
   Trash2Icon,
@@ -153,14 +155,14 @@ const DEFAULT_TTS_CONFIG_VIEW: QqTtsConfigView = {
     model: "s3-pro-free",
     referenceId: "",
     voiceLabel: "",
-    format: "mp3",
+    format: "wav",
   },
   genericApi: {
     protocol: "openai_speech",
     endpointUrl: "",
     model: "tts-1",
     voice: "alloy",
-    format: "mp3",
+    format: "wav",
     speed: 1.0,
   },
   local: {
@@ -168,7 +170,7 @@ const DEFAULT_TTS_CONFIG_VIEW: QqTtsConfigView = {
     endpointUrl: "",
     model: "breeze-tts-2",
     voice: "default",
-    format: "mp3",
+    format: "wav",
     speed: 1.0,
   },
 };
@@ -211,9 +213,9 @@ const PROTOCOL_LABELS: Readonly<Record<QqTtsGenericProtocol, string>> = {
 };
 
 const FORMAT_LABELS: Readonly<Record<QqTtsAudioFormat, string>> = {
-  mp3: "MP3（QQ 兼容性最佳）",
-  wav: "WAV（无损体积较大）",
-  opus: "Opus / OGG（高压缩）",
+  wav: "WAV（推荐 · NeroNet 免 ffmpeg 直发 QQ 语音条）",
+  mp3: "MP3（体积小 · 需协议端安装 ffmpeg）",
+  opus: "Opus / OGG（需协议端安装 ffmpeg）",
 };
 
 function formatTaskCount(count: number): string {
@@ -262,6 +264,12 @@ export const QqTtsStudioTab = memo(function QqTtsStudioTab({
   const [previewAudioUrl, setPreviewAudioUrl] = useState<string | null>(null);
   const [previewMeta, setPreviewMeta] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [sendTestBusy, setSendTestBusy] = useState(false);
+  const [sendTestResult, setSendTestResult] = useState<{
+    ok: boolean;
+    message: string;
+    usedWavFallback?: boolean;
+  } | null>(null);
 
   const loadTtsConfig = useCallback(async () => {
     setLoading(true);
@@ -440,6 +448,78 @@ export const QqTtsStudioTab = memo(function QqTtsStudioTab({
       });
     } finally {
       setTesting(false);
+    }
+  };
+
+  const activeFormat: QqTtsAudioFormat =
+    tts.mode === "fish_audio_free"
+      ? tts.fishAudio.format
+      : tts.mode === "generic_api"
+        ? tts.genericApi.format
+        : tts.mode === "local"
+          ? tts.local.format
+          : "wav";
+
+  const showFfmpegFormatWarning =
+    tts.mode !== "disabled" &&
+    activeFormat !== "wav" &&
+    hardware !== null &&
+    hardware.ffmpegAvailable === false;
+
+  const handleSwitchActiveFormatToWav = () => {
+    setTts((prev) => {
+      if (prev.mode === "fish_audio_free") {
+        return { ...prev, fishAudio: { ...prev.fishAudio, format: "wav" } };
+      }
+      if (prev.mode === "generic_api") {
+        return { ...prev, genericApi: { ...prev.genericApi, format: "wav" } };
+      }
+      if (prev.mode === "local") {
+        return { ...prev, local: { ...prev.local, format: "wav" } };
+      }
+      return prev;
+    });
+  };
+
+  const handleSendTestVoiceToQq = async () => {
+    if (tts.mode === "disabled") {
+      toastManager.add({ type: "warning", title: "请先选择一个语音模式再发送实测 QQ 语音条" });
+      return;
+    }
+    setSendTestBusy(true);
+    setSendTestResult(null);
+    try {
+      const res = await daemonRequestJson<{
+        ok?: boolean;
+        message?: string;
+        usedWavFallback?: boolean;
+      }>(`${API_BASE}/tts/send-test`, {
+        method: "POST",
+        body: JSON.stringify({
+          text: previewText.trim() || DEFAULT_PREVIEW_SAMPLE,
+          draftConfig: tts,
+          ...(activeApiKeyOverride ? { apiKeyOverride: activeApiKeyOverride } : {}),
+        }),
+      });
+      const ok = res?.ok === true;
+      const message =
+        res?.message || (ok ? "已向主人 QQ 发送实测语音条" : "发送实测 QQ 语音条失败");
+      setSendTestResult({ ok, message, usedWavFallback: res?.usedWavFallback });
+      toastManager.add({
+        type: ok ? "success" : "warning",
+        title: ok ? "实测 QQ 语音条已发出" : "实测 QQ 语音条投递失败",
+        description: message,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setSendTestResult({ ok: false, message: msg });
+      toastManager.add({
+        type: "error",
+        title: "实测 QQ 语音条发送异常",
+        description: msg,
+      });
+    } finally {
+      setSendTestBusy(false);
     }
   };
 
@@ -1584,6 +1664,16 @@ export const QqTtsStudioTab = memo(function QqTtsStudioTab({
                 <Button
                   type="button"
                   size="xs"
+                  variant="secondary"
+                  disabled={sendTestBusy}
+                  onClick={() => void handleSendTestVoiceToQq()}
+                >
+                  <SendIcon className={sendTestBusy ? "size-3 animate-pulse" : "size-3"} />
+                  {sendTestBusy ? "正在发送到 QQ…" : "发送实测语音到我的 QQ"}
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
                   variant="outline"
                   disabled={testing}
                   onClick={() => void handleTestConnectivity()}
@@ -1592,6 +1682,26 @@ export const QqTtsStudioTab = memo(function QqTtsStudioTab({
                   {testing ? "检测中…" : "测试鉴权 / 连通性"}
                 </Button>
               </div>
+
+              {showFfmpegFormatWarning ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-2xs text-foreground">
+                  <span className="inline-flex items-center gap-1.5">
+                    <AlertTriangleIcon className="size-3.5 shrink-0 text-warning" />
+                    <span>
+                      本机未检测到 ffmpeg，NeroNet 发送 {activeFormat.toUpperCase()}{" "}
+                      语音条可能触发转码缺失（发送失败时会自动回退 WAV），建议直接选用 WAV。
+                    </span>
+                  </span>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    onClick={handleSwitchActiveFormatToWav}
+                  >
+                    一键切换 WAV
+                  </Button>
+                </div>
+              ) : null}
 
               {previewAudioUrl ? (
                 <div className="rounded-lg border border-primary/35 bg-background/75 p-2">
@@ -1602,6 +1712,19 @@ export const QqTtsStudioTab = memo(function QqTtsStudioTab({
               {previewError ? (
                 <div className="rounded-lg border border-destructive/40 bg-destructive/8 px-3 py-2 text-[11px] text-destructive">
                   {previewError}
+                </div>
+              ) : null}
+
+              {sendTestResult ? (
+                <div
+                  className={cn(
+                    "rounded-lg border px-3 py-2 text-2xs",
+                    sendTestResult.ok
+                      ? "border-success/40 bg-success/8 text-foreground"
+                      : "border-destructive/40 bg-destructive/8 text-destructive",
+                  )}
+                >
+                  {sendTestResult.message}
                 </div>
               ) : null}
 

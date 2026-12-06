@@ -1,7 +1,19 @@
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, extname, join, resolve } from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import type {
   DispatchTaskArtifact,
   HookInvocationContext,
@@ -152,7 +164,10 @@ import {
   detectInboundVoiceTriggerIntent,
   FISH_AUDIO_DEVELOPERS_URL,
   FISH_AUDIO_HOT_VOICE_PRESETS,
+  getActiveTtsAudioFormat,
+  inferAudioExtensionFromBuffer,
   inspectQqTtsCredentials,
+  isOneBotRecordConverterMissingError,
   migrateLegacyTtsConfig,
   normalizeQqTtsConfig,
   readQqTtsApiKey,
@@ -161,14 +176,41 @@ import {
   shouldSynthesizeQqVoice,
   synthesizeQqSpeech,
   testQqTtsConfiguration,
+  withTtsAudioFormat,
   type FishAudioVoiceSearchResult,
   type InboundVoiceTriggerIntent,
+  type QqTtsAudioFormat,
   type QqTtsConfig,
   type QqTtsConfigPatch,
   type QqTtsCredentialsStatus,
   type QqTtsProviderMode,
   type QqTtsSynthesisResult,
 } from "./tts/index.js";
+
+const execFileAsync = promisify(execFile);
+
+export interface QqVoiceRecordDeliveryResult {
+  readonly ok: boolean;
+  readonly deliveryMethod?: "base64" | "temp_file";
+  readonly messageId?: string;
+  readonly retcode?: number;
+  readonly converterMissing?: boolean;
+  readonly error?: string;
+}
+
+export interface QqTtsSendTestResult {
+  readonly ok: boolean;
+  readonly message: string;
+  readonly messageId?: string;
+  readonly retcode?: number;
+  readonly deliveryMethod?: "base64" | "temp_file";
+  readonly formatUsed?: QqTtsAudioFormat;
+  readonly usedWavFallback?: boolean;
+  readonly latencyMs: number;
+  readonly bytes?: number;
+  readonly modelUsed?: string;
+  readonly error?: string;
+}
 
 import {
   backupCorruptConfigFileSync,
@@ -1753,6 +1795,8 @@ export class QqPluginRuntime {
         const fileUri = resolveOutboundMediaSource(item.realPath, item.sizeBytes, true);
         const segs: OneBotMessageSegment[] = [{ type: segType, data: { file: fileUri } }];
         let deliveredMedia = false;
+        let mediaFailureReason = "";
+        let mediaRetcode: number | undefined;
         try {
           const mediaRes =
             target.kind === "group"
@@ -1770,18 +1814,79 @@ export class QqPluginRuntime {
             this.rateLimiter.recordSendSuccess();
             sentCount += 1;
             deliveredMedia = true;
+          } else {
+            mediaRetcode = mediaRes.retcode;
+            mediaFailureReason =
+              mediaRes.wording ||
+              mediaRes.message ||
+              `OneBot ${segType} 返回失败（retcode=${String(mediaRes.retcode ?? "unknown")}）`;
           }
-        } catch {
+        } catch (err) {
           deliveredMedia = false;
+          mediaFailureReason = err instanceof Error ? err.message : String(err);
         }
+
+        // 若音频为 MP3/OGG/AMR 且协议端报缺少转码器，尝试借本机 ffmpeg 异步转 24kHz WAV 重发一次 QQ 语音条
+        if (
+          !deliveredMedia &&
+          item.kind === "audio" &&
+          isOneBotRecordConverterMissingError(mediaFailureReason)
+        ) {
+          const tempWavPath = await this.tryTranscodeAudioToTempWav(item.realPath);
+          if (tempWavPath) {
+            try {
+              const wavBase64 = readFileSync(tempWavPath).toString("base64");
+              const wavDelivery = await this.deliverOneBotVoiceRecord({
+                bridge,
+                target,
+                audioBase64: wavBase64,
+                format: "wav",
+                label: item.name,
+              });
+              if (wavDelivery.ok) {
+                this.rateLimiter.recordSendSuccess();
+                sentCount += 1;
+                deliveredMedia = true;
+                this.controller
+                  .getLogBuffer()
+                  .push(
+                    "info",
+                    "tts",
+                    `附件「${item.name}」已通过本机 ffmpeg 转为 WAV 并以 QQ 语音条送达（${wavDelivery.deliveryMethod ?? "base64"}）。`,
+                  );
+              } else if (wavDelivery.error) {
+                mediaFailureReason = `${mediaFailureReason}；WAV 重试亦失败：${wavDelivery.error}`;
+              }
+            } finally {
+              try {
+                unlinkSync(tempWavPath);
+              } catch {
+                // ignore temp cleanup errors
+              }
+            }
+          }
+        }
+
         if (!deliveredMedia) {
+          if (item.kind === "audio") {
+            const converterHint = isOneBotRecordConverterMissingError(mediaFailureReason)
+              ? "（协议端缺少 ffmpeg 转码器，无法将非 WAV/SILK 音频转为 QQ 语音条；建议输出 WAV/SILK 或安装 ffmpeg）"
+              : "";
+            this.controller
+              .getLogBuffer()
+              .push(
+                "warn",
+                "tts",
+                `音频附件「${item.name}」以 QQ 语音条发送失败${mediaRetcode !== undefined ? `（retcode=${mediaRetcode}）` : ""}：${mediaFailureReason || "协议端未返回详情"}${converterHint}；即将降级为普通文件上传。`,
+              );
+          }
           const fallbackRes = await uploadAsFile(item);
           if (fallbackRes.ok) {
             this.rateLimiter.recordSendSuccess();
             sentCount += 1;
           } else {
             errors.push(
-              `发送${item.kind === "audio" ? "语音" : "视频"}「${item.name}」及降级文件直传均失败：${fallbackRes.error}`,
+              `发送${item.kind === "audio" ? "语音" : "视频"}「${item.name}」失败（${mediaFailureReason || "协议端拒绝"}），且降级文件直传亦失败：${fallbackRes.error}`,
             );
           }
         }
@@ -2137,6 +2242,7 @@ export class QqPluginRuntime {
     }
     const suppressPlainTextForVoice =
       synthesizedVoice !== null && this.governance.tts.trigger.alsoSendText === false;
+    const suppressedTextItems: string[] = [];
 
     // Prefix segments (`reply` and/or `at`) applied cleanly onto the FIRST sent bubble!
     const prefixSegments: OneBotMessageSegment[] = [];
@@ -2249,6 +2355,7 @@ export class QqPluginRuntime {
       }
 
       if (suppressPlainTextForVoice) {
+        suppressedTextItems.push(item.text);
         continue;
       }
 
@@ -2257,26 +2364,104 @@ export class QqPluginRuntime {
       sentCount += 1;
     }
 
-    // 2.5 Optional QQ OneBot v11 `record` voice segment (standalone message per OneBot protocol).
-    if (synthesizedVoice?.audioBase64 && input.bridge.isConnected() && !this.disposed) {
-      const recordSegs: OneBotMessageSegment[] = [
-        { type: "record", data: { file: `base64://${synthesizedVoice.audioBase64}` } },
-      ];
-      input.bridge.sendAction(
-        input.target.kind === "private"
-          ? buildOneBotSendPrivateMsgAction(input.target.userId, recordSegs)
-          : buildOneBotSendGroupMsgAction(input.target.groupId, recordSegs),
-      );
-      this.rateLimiter.recordSendSuccess();
-      this.lastVoiceSentAtByTarget.set(targetKey, Date.now());
-      sentCount += 1;
-      this.controller
-        .getLogBuffer()
-        .push(
-          "info",
-          "tts",
-          `已投递 QQ 语音条（${targetKey} · ${ttsDecision.reason ?? "auto"} · ${synthesizedVoice.modelUsed ?? this.governance.tts.mode} · ${synthesizedVoice.latencyMs} ms）。`,
-        );
+    // 2.5 Optional QQ OneBot v11 `record` voice segment (verified via `callAction` with automatic WAV fallback).
+    const initialAudioBase64 = synthesizedVoice?.audioBase64;
+    if (synthesizedVoice && initialAudioBase64 && input.bridge.isConnected() && !this.disposed) {
+      let activeSynth = synthesizedVoice;
+      let activeFormat: QqTtsAudioFormat =
+        activeSynth.formatUsed ?? getActiveTtsAudioFormat(this.governance.tts);
+      let usedWavFallback = false;
+
+      let voiceDelivery = await this.deliverOneBotVoiceRecord({
+        bridge: input.bridge,
+        target: input.target,
+        audioBase64: initialAudioBase64,
+        format: activeFormat,
+        label: targetKey,
+      });
+
+      // 若协议端缺少 ffmpeg（如 NeroNet 返回 NERONET_RECORD_CONVERTER_MISSING）且当前非 WAV，自动以 WAV 重合成一次重发
+      if (
+        !voiceDelivery.ok &&
+        voiceDelivery.converterMissing &&
+        activeFormat !== "wav" &&
+        ttsDecision.speechText &&
+        this.governance.tts.mode !== "disabled" &&
+        input.bridge.isConnected() &&
+        !this.disposed
+      ) {
+        this.controller
+          .getLogBuffer()
+          .push(
+            "warn",
+            "tts",
+            `协议端拒绝 ${activeFormat.toUpperCase()} 语音条（${voiceDelivery.error ?? "缺少 ffmpeg 转码器"}），正自动改用 WAV 格式重合成并重发 QQ 语音条…`,
+          );
+        const fallbackApiKey = await readQqTtsApiKey(
+          this.ctx.credentials,
+          this.governance.tts.mode,
+        ).catch(() => null);
+        const wavSynth = await synthesizeQqSpeech({
+          text: ttsDecision.speechText,
+          config: withTtsAudioFormat(this.governance.tts, "wav"),
+          apiKey: fallbackApiKey,
+          fetchFn: this.ttsFetchFn,
+        });
+        if (wavSynth.ok && wavSynth.audioBase64) {
+          activeSynth = wavSynth;
+          activeFormat = "wav";
+          usedWavFallback = true;
+          voiceDelivery = await this.deliverOneBotVoiceRecord({
+            bridge: input.bridge,
+            target: input.target,
+            audioBase64: wavSynth.audioBase64,
+            format: "wav",
+            label: `${targetKey}-wav-fallback`,
+          });
+        }
+      }
+
+      if (voiceDelivery.ok) {
+        this.rateLimiter.recordSendSuccess();
+        this.lastVoiceSentAtByTarget.set(targetKey, Date.now());
+        sentCount += 1;
+        this.controller
+          .getLogBuffer()
+          .push(
+            "info",
+            "tts",
+            `已投递 QQ 语音条（${targetKey} · ${ttsDecision.reason ?? "auto"} · ${activeSynth.modelUsed ?? this.governance.tts.mode} · ${activeFormat.toUpperCase()}${usedWavFallback ? " [自动 WAV 兜底]" : ""} · ${voiceDelivery.deliveryMethod ?? "base64"}${voiceDelivery.messageId ? ` · msgId=${voiceDelivery.messageId}` : ""} · ${activeSynth.latencyMs} ms）。`,
+          );
+      } else {
+        this.controller
+          .getLogBuffer()
+          .push(
+            "warn",
+            "tts",
+            `QQ 语音条投递失败（${targetKey}${voiceDelivery.retcode !== undefined ? ` · retcode=${voiceDelivery.retcode}` : ""}）：${voiceDelivery.error ?? "协议端拒绝 record 消息"}。建议在「语音与 TTS」中将输出格式设为 WAV 或为协议端安装 ffmpeg。`,
+          );
+        // 若此前因 `alsoSendText: false` 抑制了文字气泡，语音失败时立刻补发文字防止静默丢消息
+        if (
+          suppressPlainTextForVoice &&
+          suppressedTextItems.length > 0 &&
+          input.bridge.isConnected() &&
+          !this.disposed
+        ) {
+          for (const textItem of suppressedTextItems) {
+            if (!input.bridge.isConnected() || this.disposed) break;
+            sendWithOptionalPrefix(textItem);
+            this.rateLimiter.recordSendSuccess();
+            sentCount += 1;
+          }
+          this.controller
+            .getLogBuffer()
+            .push(
+              "info",
+              "tts",
+              `语音条投递失败后已自动补发 ${suppressedTextItems.length} 条纯文字消息兜底。`,
+            );
+        }
+      }
     }
 
     if (attachmentsAllowed && explicitAttachments.length > 0) {
@@ -3090,6 +3275,334 @@ export class QqPluginRuntime {
       fetchFn: this.ttsFetchFn,
       skipLengthCheck: true,
     });
+  }
+
+  /**
+   * 通过 OneBot `callAction` 真正发送 QQ `record` 语音条并校验协议端回执；
+   * 若 `base64://` 被不支持无后缀数据的协议端拒绝（非转码器缺失类错误），自动回退为带准确扩展名的受控临时文件并在 `finally` 清理。
+   */
+  private async deliverOneBotVoiceRecord(input: {
+    readonly bridge: OneBotWsBridge;
+    readonly target:
+      | { readonly kind: "private"; readonly userId: string }
+      | { readonly kind: "group"; readonly groupId: string };
+    readonly audioBase64: string;
+    readonly format: QqTtsAudioFormat;
+    readonly label?: string;
+  }): Promise<QqVoiceRecordDeliveryResult> {
+    const action = input.target.kind === "group" ? "send_group_msg" : "send_private_msg";
+    const sendRecord = async (
+      fileUri: string,
+    ): Promise<{
+      ok: boolean;
+      messageId?: string;
+      retcode?: number;
+      error?: string;
+    }> => {
+      const segs: OneBotMessageSegment[] = [{ type: "record", data: { file: fileUri } }];
+      const params =
+        input.target.kind === "group"
+          ? { group_id: input.target.groupId, message: segs }
+          : { user_id: input.target.userId, message: segs };
+      try {
+        const res = await input.bridge.callAction(action, params, 20_000);
+        if (res.status === "ok" || res.retcode === 0) {
+          const dataObj =
+            typeof res.data === "object" && res.data !== null
+              ? (res.data as Record<string, unknown>)
+              : null;
+          const rawId = dataObj?.["message_id"];
+          const messageId =
+            typeof rawId === "number" || typeof rawId === "string" ? String(rawId) : undefined;
+          return {
+            ok: true,
+            ...(messageId ? { messageId } : {}),
+            ...(typeof res.retcode === "number" ? { retcode: res.retcode } : {}),
+          };
+        }
+        const detail =
+          res.wording ||
+          res.message ||
+          `OneBot ${action} 返回失败（retcode=${String(res.retcode ?? "unknown")}）`;
+        return {
+          ok: false,
+          ...(typeof res.retcode === "number" ? { retcode: res.retcode } : {}),
+          error: detail,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    };
+
+    const base64Res = await sendRecord(`base64://${input.audioBase64}`);
+    if (base64Res.ok) {
+      return {
+        ok: true,
+        deliveryMethod: "base64",
+        ...(base64Res.messageId ? { messageId: base64Res.messageId } : {}),
+        ...(base64Res.retcode !== undefined ? { retcode: base64Res.retcode } : {}),
+      };
+    }
+
+    const base64Err = base64Res.error ?? "OneBot record 投递失败";
+    if (isOneBotRecordConverterMissingError(base64Err)) {
+      return {
+        ok: false,
+        deliveryMethod: "base64",
+        ...(base64Res.retcode !== undefined ? { retcode: base64Res.retcode } : {}),
+        converterMissing: true,
+        error: base64Err,
+      };
+    }
+
+    // 非转码器缺失错误：部分协议端需要带扩展名的真实文件路径识别 WAV/SILK，落盘临时文件再试一次
+    const buf = Buffer.from(input.audioBase64, "base64");
+    const ext = inferAudioExtensionFromBuffer(buf, input.format);
+    const stageDir = join(tmpdir(), "prismux-qq-voice");
+    const tmpPath = join(stageDir, `voice-${Date.now()}-${randomUUID().slice(0, 8)}${ext}`);
+    try {
+      mkdirSync(stageDir, { recursive: true });
+      writeFileSync(tmpPath, buf);
+      const isWslBackend =
+        process.platform === "win32" &&
+        this.controller.getSnapshot().settings.activeMode === "wsl-linux";
+      let fileUri = pathToFileURL(tmpPath).href;
+      if (isWslBackend) {
+        const m = /^([A-Za-z]):[\\/](.*)$/.exec(tmpPath);
+        if (m) {
+          fileUri = `/mnt/${m[1]!.toLowerCase()}/${m[2]!.replace(/\\/g, "/")}`;
+        }
+      }
+      const fileRes = await sendRecord(fileUri);
+      if (fileRes.ok) {
+        return {
+          ok: true,
+          deliveryMethod: "temp_file",
+          ...(fileRes.messageId ? { messageId: fileRes.messageId } : {}),
+          ...(fileRes.retcode !== undefined ? { retcode: fileRes.retcode } : {}),
+        };
+      }
+      const fileErr = fileRes.error ?? base64Err;
+      return {
+        ok: false,
+        deliveryMethod: "temp_file",
+        ...(fileRes.retcode !== undefined
+          ? { retcode: fileRes.retcode }
+          : base64Res.retcode !== undefined
+            ? { retcode: base64Res.retcode }
+            : {}),
+        converterMissing: isOneBotRecordConverterMissingError(fileErr),
+        error: fileErr,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        deliveryMethod: "base64",
+        ...(base64Res.retcode !== undefined ? { retcode: base64Res.retcode } : {}),
+        converterMissing: false,
+        error: `${base64Err}（临时文件回退失败：${err instanceof Error ? err.message : String(err)}）`,
+      };
+    } finally {
+      try {
+        unlinkSync(tmpPath);
+      } catch {
+        // ignore temp cleanup errors
+      }
+    }
+  }
+
+  /**
+   * 借本机 `ffmpeg`（若已安装）将非 WAV/SILK 音频异步转为 24 kHz 单声道 WAV，供 OneBot 无转码直发 QQ 语音条。
+   * 缺失 `ffmpeg` 时静默返回 `null`，绝不抛错也不阻塞主事件循环。
+   */
+  private async tryTranscodeAudioToTempWav(sourcePath: string): Promise<string | null> {
+    const ext = extname(sourcePath).toLowerCase();
+    if (ext === ".wav" || ext === ".silk" || ext === ".slk") {
+      return null;
+    }
+    const stageDir = join(tmpdir(), "prismux-qq-voice");
+    const outPath = join(stageDir, `transcoded-${Date.now()}-${randomUUID().slice(0, 8)}.wav`);
+    try {
+      mkdirSync(stageDir, { recursive: true });
+      await execFileAsync(
+        "ffmpeg",
+        [
+          "-y",
+          "-hide_banner",
+          "-loglevel",
+          "error",
+          "-i",
+          sourcePath,
+          "-ar",
+          "24000",
+          "-ac",
+          "1",
+          "-f",
+          "wav",
+          outPath,
+        ],
+        { timeout: 15_000, windowsHide: true },
+      );
+      if (existsSync(outPath) && statSync(outPath).size > 44) {
+        return outPath;
+      }
+    } catch {
+      // ffmpeg not installed or transcode failed
+    }
+    try {
+      unlinkSync(outPath);
+    } catch {
+      // ignore
+    }
+    return null;
+  }
+
+  /**
+   * 面板端到端实测：按当前配置或未保存草稿合成语音，并真正向「主人唯一 QQ 号」发送一条 QQ 语音条（OneBot `record`）。
+   */
+  async sendTestVoiceToOwner(input?: {
+    text?: string;
+    draftConfig?: QqTtsConfigPatch;
+    apiKeyOverride?: string;
+  }): Promise<QqTtsSendTestResult> {
+    this.assertActive();
+    const startedAt = Date.now();
+    const ownerQqId = this.config.ownerQqId.trim();
+    if (!ownerQqId) {
+      return {
+        ok: false,
+        latencyMs: 0,
+        message: "请先在「基础绑定」中配置主人唯一 QQ 号，再发送实测 QQ 语音条。",
+        error: "missing_owner_qq_id",
+      };
+    }
+    if (!this.wsBridge?.isConnected()) {
+      return {
+        ok: false,
+        latencyMs: 0,
+        message: "当前 OneBot WebSocket 尚未连接，请先启动并登录 QQBOT 后再发实测语音。",
+        error: "onebot_not_connected",
+      };
+    }
+
+    const effectiveConfig = input?.draftConfig
+      ? normalizeQqTtsConfig(input.draftConfig, this.governance.tts)
+      : this.getTtsConfig();
+    if (effectiveConfig.mode === "disabled") {
+      return {
+        ok: false,
+        latencyMs: 0,
+        message: "当前语音模式为「关闭」，请先选择一个 TTS 引擎模式后再实测发送。",
+        error: "tts_disabled",
+      };
+    }
+
+    const apiKey =
+      input?.apiKeyOverride?.trim() ||
+      (await readQqTtsApiKey(this.ctx.credentials, effectiveConfig.mode).catch(() => null));
+    const sampleText = (
+      input?.text?.trim() || "主人好呀，这是一条来自 Prismux QQBOT 的实测 QQ 语音条！"
+    ).slice(0, 400);
+
+    let synth = await synthesizeQqSpeech({
+      text: sampleText,
+      config: effectiveConfig,
+      apiKey,
+      fetchFn: this.ttsFetchFn,
+      skipLengthCheck: true,
+    });
+    if (!synth.ok || !synth.audioBase64) {
+      return {
+        ok: false,
+        latencyMs: Math.max(0, Date.now() - startedAt),
+        ...(synth.modelUsed ? { modelUsed: synth.modelUsed } : {}),
+        message: synth.message || "语音合成失败，未能发送到 QQ。",
+        error: synth.error ?? "synthesis_failed",
+      };
+    }
+
+    let formatUsed: QqTtsAudioFormat = synth.formatUsed ?? getActiveTtsAudioFormat(effectiveConfig);
+    let usedWavFallback = false;
+    const target = { kind: "private" as const, userId: ownerQqId };
+
+    let delivery = await this.deliverOneBotVoiceRecord({
+      bridge: this.wsBridge,
+      target,
+      audioBase64: synth.audioBase64,
+      format: formatUsed,
+      label: `owner-test-${ownerQqId}`,
+    });
+
+    if (!delivery.ok && delivery.converterMissing && formatUsed !== "wav") {
+      const wavSynth = await synthesizeQqSpeech({
+        text: sampleText,
+        config: withTtsAudioFormat(effectiveConfig, "wav"),
+        apiKey,
+        fetchFn: this.ttsFetchFn,
+        skipLengthCheck: true,
+      });
+      if (wavSynth.ok && wavSynth.audioBase64) {
+        synth = wavSynth;
+        formatUsed = "wav";
+        usedWavFallback = true;
+        delivery = await this.deliverOneBotVoiceRecord({
+          bridge: this.wsBridge,
+          target,
+          audioBase64: wavSynth.audioBase64,
+          format: "wav",
+          label: `owner-test-${ownerQqId}-wav`,
+        });
+      }
+    }
+
+    const latencyMs = Math.max(0, Date.now() - startedAt);
+    if (delivery.ok) {
+      this.rateLimiter.recordSendSuccess();
+      this.controller
+        .getLogBuffer()
+        .push(
+          "info",
+          "tts",
+          `实测 QQ 语音条已发往主人 ${ownerQqId}（${formatUsed.toUpperCase()}${usedWavFallback ? " [自动 WAV 兜底]" : ""} · ${delivery.deliveryMethod ?? "base64"}${delivery.messageId ? ` · msgId=${delivery.messageId}` : ""} · ${latencyMs} ms）。`,
+        );
+      return {
+        ok: true,
+        ...(delivery.messageId ? { messageId: delivery.messageId } : {}),
+        ...(delivery.retcode !== undefined ? { retcode: delivery.retcode } : {}),
+        ...(delivery.deliveryMethod ? { deliveryMethod: delivery.deliveryMethod } : {}),
+        formatUsed,
+        usedWavFallback,
+        latencyMs,
+        ...(synth.bytes !== undefined ? { bytes: synth.bytes } : {}),
+        ...(synth.modelUsed ? { modelUsed: synth.modelUsed } : {}),
+        message: usedWavFallback
+          ? `协议端缺少 ffmpeg，已自动改用 WAV 格式向 QQ ${ownerQqId} 发出实测语音条（${latencyMs} ms），建议将输出格式设为 WAV。`
+          : `已向 QQ ${ownerQqId} 发送实测 QQ 语音条（${formatUsed.toUpperCase()} · ${latencyMs} ms${delivery.messageId ? ` · 消息 ID ${delivery.messageId}` : ""}）。`,
+      };
+    }
+
+    this.controller
+      .getLogBuffer()
+      .push(
+        "warn",
+        "tts",
+        `向主人 ${ownerQqId} 发送实测 QQ 语音条失败${delivery.retcode !== undefined ? `（retcode=${delivery.retcode}）` : ""}：${delivery.error ?? "协议端拒绝 record"}`,
+      );
+    return {
+      ok: false,
+      ...(delivery.retcode !== undefined ? { retcode: delivery.retcode } : {}),
+      ...(delivery.deliveryMethod ? { deliveryMethod: delivery.deliveryMethod } : {}),
+      formatUsed,
+      usedWavFallback,
+      latencyMs,
+      ...(synth.bytes !== undefined ? { bytes: synth.bytes } : {}),
+      ...(synth.modelUsed ? { modelUsed: synth.modelUsed } : {}),
+      message: `语音合成成功，但 OneBot 投递 QQ 语音条失败：${delivery.error ?? "协议端拒绝 record 消息"}。请确认输出格式已设为 WAV，或为协议端安装 ffmpeg。`,
+      error: delivery.error ?? "onebot_record_rejected",
+    };
   }
 
   async testTtsConfig(input?: {
@@ -4072,6 +4585,12 @@ export function applyWithOptions(
       "/plugins/qq/tts/preview",
       async (body?: { text?: string; draftConfig?: QqTtsConfigPatch; apiKeyOverride?: string }) =>
         runtime.previewTts(body ?? {}),
+    );
+    ctx.registerRoute?.(
+      "POST",
+      "/plugins/qq/tts/send-test",
+      async (body?: { text?: string; draftConfig?: QqTtsConfigPatch; apiKeyOverride?: string }) =>
+        runtime.sendTestVoiceToOwner(body ?? {}),
     );
     ctx.registerRoute?.(
       "POST",

@@ -16,11 +16,57 @@ export interface QqTtsSynthesisResult {
   readonly skipped?: boolean;
   readonly audioBase64?: string;
   readonly mimeType?: string;
+  readonly formatUsed?: QqTtsAudioFormat;
   readonly bytes?: number;
   readonly latencyMs: number;
   readonly modelUsed?: string;
   readonly message: string;
   readonly error?: string;
+}
+
+/**
+ * 根据音频魔数与期望格式推断扩展名，便于无扩展名 `base64://` 被协议端拒收时落盘带准确后缀的短生命周期临时文件。
+ */
+export function inferAudioExtensionFromBuffer(
+  buf: Buffer,
+  fallbackFormat: QqTtsAudioFormat = "wav",
+): ".wav" | ".silk" | ".mp3" | ".ogg" {
+  if (
+    buf.length >= 12 &&
+    buf.subarray(0, 4).toString("ascii") === "RIFF" &&
+    buf.subarray(8, 12).toString("ascii") === "WAVE"
+  ) {
+    return ".wav";
+  }
+  if (
+    (buf.length >= 10 &&
+      buf[0] === 0x02 &&
+      buf.subarray(1, 10).toString("ascii") === "#!SILK_V3") ||
+    (buf.length >= 9 && buf.subarray(0, 9).toString("ascii") === "#!SILK_V3")
+  ) {
+    return ".silk";
+  }
+  if (buf.length >= 4 && buf.subarray(0, 4).toString("ascii") === "OggS") {
+    return ".ogg";
+  }
+  if (
+    (buf.length >= 3 && buf.subarray(0, 3).toString("ascii") === "ID3") ||
+    (buf.length >= 2 && buf[0] === 0xff && (buf[1]! & 0xe0) === 0xe0)
+  ) {
+    return ".mp3";
+  }
+  if (fallbackFormat === "wav") return ".wav";
+  if (fallbackFormat === "opus") return ".ogg";
+  return ".mp3";
+}
+
+/**
+ * 识别 OneBot 协议端因缺少 ffmpeg / 语音转码器导致的 `record` 发送失败（如 NeroNet `NERONET_RECORD_CONVERTER_MISSING`）。
+ */
+export function isOneBotRecordConverterMissingError(errorText: string): boolean {
+  return /NERONET_RECORD_CONVERTER_MISSING|ffmpeg|converter|transcode|silk.*convert|转码|编码器缺失/i.test(
+    errorText,
+  );
 }
 
 export interface FishAudioVoiceSearchItem {
@@ -277,10 +323,11 @@ export async function synthesizeQqSpeech(input: {
       ok: true,
       audioBase64: buf.toString("base64"),
       mimeType,
+      formatUsed: expectedFormat,
       bytes: buf.byteLength,
       latencyMs,
       modelUsed,
-      message: `合成成功（${modelUsed} · ${latencyMs} ms · ${(buf.byteLength / 1024).toFixed(1)} KB）。`,
+      message: `合成成功（${modelUsed} · ${expectedFormat.toUpperCase()} · ${latencyMs} ms · ${(buf.byteLength / 1024).toFixed(1)} KB）。`,
     };
   } catch (err) {
     const latencyMs = Math.max(0, Date.now() - startedAt);

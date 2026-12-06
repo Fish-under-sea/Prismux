@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +12,9 @@ import {
   DEFAULT_QQ_TTS_CONFIG,
   FISH_AUDIO_FREE_MODEL,
   FISH_AUDIO_HOT_VOICE_PRESETS,
+  getActiveTtsAudioFormat,
+  inferAudioExtensionFromBuffer,
+  isOneBotRecordConverterMissingError,
   manifest,
   OneBotWsBridge,
   detectInboundVoiceTriggerIntent,
@@ -27,6 +30,7 @@ import {
   synthesizeQqSpeech,
   testQqTtsConfiguration,
   validateTtsEndpointUrl,
+  withTtsAudioFormat,
 } from "../index.js";
 
 function createMemoryCredentials(): PluginCredentialsHandle {
@@ -47,7 +51,25 @@ function createMemoryCredentials(): PluginCredentialsHandle {
 test("TTS config defaults to disabled, migrates legacy loopback fields, and hard-locks Fish Audio free model", () => {
   assert.equal(DEFAULT_QQ_TTS_CONFIG.mode, "disabled");
   assert.equal(DEFAULT_QQ_TTS_CONFIG.fishAudio.model, "s3-pro-free");
+  assert.equal(DEFAULT_QQ_TTS_CONFIG.fishAudio.format, "wav");
+  assert.equal(DEFAULT_QQ_TTS_CONFIG.genericApi.format, "wav");
+  assert.equal(DEFAULT_QQ_TTS_CONFIG.local.format, "wav");
   assert.equal(FISH_AUDIO_FREE_MODEL, "s3-pro-free");
+  assert.equal(
+    inferAudioExtensionFromBuffer(Buffer.from("RIFF\x24\x00\x00\x00WAVEfmt ", "binary")),
+    ".wav",
+  );
+  assert.equal(inferAudioExtensionFromBuffer(Buffer.from("\x02#!SILK_V3abc", "binary")), ".silk");
+  assert.equal(inferAudioExtensionFromBuffer(Buffer.from("OggS\x00\x02", "binary")), ".ogg");
+  assert.equal(inferAudioExtensionFromBuffer(Buffer.from("ID3\x03\x00", "binary")), ".mp3");
+  assert.equal(isOneBotRecordConverterMissingError("NERONET_RECORD_CONVERTER_MISSING"), true);
+  assert.equal(isOneBotRecordConverterMissingError("missing ffmpeg binary"), true);
+  assert.equal(isOneBotRecordConverterMissingError("network timeout"), false);
+  const wavOverridden = withTtsAudioFormat(
+    normalizeQqTtsConfig({ mode: "fish_audio_free", fishAudio: { format: "mp3" } }),
+    "wav",
+  );
+  assert.equal(getActiveTtsAudioFormat(wavOverridden), "wav");
   assert.ok(FISH_AUDIO_HOT_VOICE_PRESETS.some((preset) => preset.query === "曼波"));
   assert.ok(FISH_AUDIO_HOT_VOICE_PRESETS.some((preset) => preset.query === "影视解说"));
 
@@ -601,6 +623,318 @@ test("QqPluginRuntime TTS routes isolate API keys from JSON disk file and delive
     assert.equal(privMsgs.length, 1);
     const firstPrivParams = privMsgs[0]?.["params"] as Record<string, unknown> | undefined;
     assert.equal(String(firstPrivParams?.["message"]), "即使语音超时也能正常收到文字！");
+  } finally {
+    await runtime.dispose();
+    await server.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("QQ TTS auto-falls back to WAV on NERONET_RECORD_CONVERTER_MISSING, recovers plain text on failure, retries temp file on base64 rejection, logs attachment fallback, and supports /tts/send-test", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "prismux-qq-tts-voice-fix-"));
+  const port = await allocateFreePort();
+  const credentials = createMemoryCredentials();
+  const routes = new Map<string, (body?: unknown) => Promise<unknown> | unknown>();
+  const capturedActions: Array<Record<string, unknown>> = [];
+  const requestedFormats: string[] = [];
+
+  const fakeMp3 = Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x22]);
+  const fakeWav = Buffer.from(
+    "RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00data\x04\x00\x00\x00",
+    "binary",
+  );
+
+  const mockFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    const urlStr = String(url);
+    if (urlStr === "https://api.fish.audio/v1/tts") {
+      const parsed = JSON.parse(String(init?.body ?? "{}")) as { format?: string };
+      const fmt = parsed.format ?? "wav";
+      requestedFormats.push(fmt);
+      if (fmt === "wav") {
+        return new Response(fakeWav, {
+          status: 200,
+          headers: { "content-type": "audio/wav" },
+        });
+      }
+      return new Response(fakeMp3, {
+        status: 200,
+        headers: { "content-type": "audio/mpeg" },
+      });
+    }
+    throw new Error(`Unexpected URL in mockFetch: ${urlStr}`);
+  }) as typeof fetch;
+
+  type RecordResponderMode = "reject_mp3_accept_wav" | "reject_all_record" | "require_temp_file";
+  let responderMode: RecordResponderMode = "reject_mp3_accept_wav";
+
+  const server = new OneBotWsBridge(
+    {
+      mode: "reverse-ws",
+      wsUrl: `ws://127.0.0.1:${port}/onebot/v11/ws`,
+      ownerQqId: "10086",
+      authorizedGroups: ["555666"],
+      implementation: "neronet",
+    },
+    {
+      onRawFrame: (frame) => {
+        const obj = frame as Record<string, unknown>;
+        const action = typeof obj["action"] === "string" ? obj["action"] : "";
+        if (!action) return;
+        capturedActions.push(obj);
+        const echo = typeof obj["echo"] === "string" ? obj["echo"] : undefined;
+        if (!echo) return;
+
+        const params = (obj["params"] as Record<string, unknown> | undefined) ?? {};
+        const message = params["message"];
+        const recordSeg = Array.isArray(message)
+          ? (message.find((s) => (s as { type?: string })?.type === "record") as
+              | { data?: { file?: string } }
+              | undefined)
+          : undefined;
+
+        if (recordSeg) {
+          const fileVal = String(recordSeg.data?.file ?? "");
+          if (responderMode === "reject_all_record") {
+            server.sendAction({
+              status: "failed",
+              retcode: 100,
+              wording: "NERONET_RECORD_CONVERTER_MISSING: ffmpeg required",
+              echo,
+            } as never);
+            return;
+          }
+          if (responderMode === "require_temp_file") {
+            if (fileVal.startsWith("base64://")) {
+              server.sendAction({
+                status: "failed",
+                retcode: 1200,
+                wording: "record segment requires file extension",
+                echo,
+              } as never);
+              return;
+            }
+            server.sendAction({
+              status: "ok",
+              retcode: 0,
+              data: { message_id: 9002 },
+              echo,
+            } as never);
+            return;
+          }
+          // reject_mp3_accept_wav: reject non-WAV base64 payloads just like NeroNet without ffmpeg
+          if (fileVal === `base64://${fakeMp3.toString("base64")}`) {
+            server.sendAction({
+              status: "failed",
+              retcode: 100,
+              wording: "NERONET_RECORD_CONVERTER_MISSING: ffmpeg not found for mp3",
+              echo,
+            } as never);
+            return;
+          }
+          server.sendAction({
+            status: "ok",
+            retcode: 0,
+            data: { message_id: 7788 },
+            echo,
+          } as never);
+          return;
+        }
+
+        server.sendAction({ status: "ok", retcode: 0, data: { message_id: 1001 }, echo } as never);
+      },
+    },
+  );
+  await server.connect();
+
+  const ctx: PluginContext = {
+    manifest,
+    realm: "daemon",
+    distribution: "managed",
+    dataDir,
+    credentials,
+    logger: {
+      info: () => undefined,
+      warn: () => undefined,
+      error: () => undefined,
+    },
+    effect: () => undefined,
+    registerRoute: (method, path, handler) => {
+      routes.set(
+        `${method.toUpperCase()} ${path}`,
+        handler as (body?: unknown) => Promise<unknown>,
+      );
+    },
+  };
+
+  const runtime = applyWithOptions(ctx, {
+    pluginDataDir: dataDir,
+    autoAdoptRunning: false,
+    ttsFetchFn: mockFetch,
+    initialConfig: {
+      mode: "forward-ws",
+      wsUrl: `ws://127.0.0.1:${port}/onebot/v11/ws`,
+      ownerQqId: "10086",
+      authorizedGroups: ["555666"],
+      implementation: "neronet",
+    },
+  });
+
+  try {
+    await runtime.connectTransport();
+
+    // Configure legacy MP3 setting + alsoSendText: false to prove automatic WAV fallback
+    await runtime.updateTtsConfig({
+      tts: {
+        mode: "fish_audio_free",
+        fishAudio: {
+          model: "s3-pro-free",
+          referenceId: "voice-manbo-999",
+          voiceLabel: "曼波",
+          format: "mp3",
+        },
+        trigger: {
+          enableCommandTrigger: true,
+          replyToIncomingVoice: true,
+          autoVoiceForAllReplies: false,
+          alsoSendText: false,
+          maxChars: 240,
+          cooldownMs: 0,
+        },
+      },
+      apiKey: "fish_key_voice_test",
+      apiKeyMode: "fish_audio_free",
+    });
+
+    // 1. NeroNet rejects MP3 with NERONET_RECORD_CONVERTER_MISSING -> auto re-synthesizes WAV and delivers voice bubble!
+    requestedFormats.length = 0;
+    capturedActions.length = 0;
+    await runtime.handleInboundMessage({
+      messageType: "private",
+      userId: "10086",
+      rawMessage: "/voice 汇报一下今天的状态",
+    });
+    const autoWavRes = await runtime.sendPrivateToOwner("主人，一切运转正常！", {
+      immediate: true,
+    });
+    assert.equal(autoWavRes.ok, true);
+    assert.deepEqual(requestedFormats, ["mp3", "wav"]);
+    const wavRecordSent = capturedActions.some((a) => {
+      const msg = (a["params"] as Record<string, unknown> | undefined)?.["message"];
+      return (
+        Array.isArray(msg) &&
+        msg.some(
+          (seg) =>
+            (seg as { type?: string; data?: { file?: string } }).type === "record" &&
+            (seg as { data?: { file?: string } }).data?.file ===
+              `base64://${fakeWav.toString("base64")}`,
+        )
+      );
+    });
+    assert.equal(wavRecordSent, true);
+    assert.ok(
+      runtime.getLogs().some((entry) => entry.message.includes("自动 WAV 兜底")),
+      "Expected log entry noting automatic WAV fallback",
+    );
+
+    // 2. When record fails permanently AND alsoSendText is false, suppressed plain text MUST be delivered so reply is never lost!
+    responderMode = "reject_all_record";
+    capturedActions.length = 0;
+    await runtime.handleInboundMessage({
+      messageType: "private",
+      userId: "10086",
+      rawMessage: "/voice 再测试一次失败补发",
+    });
+    const textRecoveryRes = await runtime.sendPrivateToOwner("语音拒收时绝不能丢消息！", {
+      immediate: true,
+    });
+    assert.equal(textRecoveryRes.ok, true);
+    await waitUntil(() =>
+      capturedActions.some(
+        (a) =>
+          a["action"] === "send_private_msg" &&
+          String((a["params"] as Record<string, unknown> | undefined)?.["message"]) ===
+            "语音拒收时绝不能丢消息！",
+      ),
+    );
+
+    // 3. When OneBot backend rejects extensionless base64:// (non-converter error), falls back to .wav temp file!
+    responderMode = "require_temp_file";
+    await runtime.updateTtsConfig({
+      tts: { fishAudio: { format: "wav" } },
+    });
+    capturedActions.length = 0;
+    const sendTestHandler = routes.get("POST /plugins/qq/tts/send-test");
+    assert.ok(sendTestHandler);
+    const sendTestRes = (await sendTestHandler({
+      text: "实测发送一条真正的 QQ 语音条",
+    })) as {
+      ok: boolean;
+      messageId?: string;
+      deliveryMethod?: string;
+      formatUsed?: string;
+    };
+    assert.equal(sendTestRes.ok, true);
+    assert.equal(sendTestRes.messageId, "9002");
+    assert.equal(sendTestRes.deliveryMethod, "temp_file");
+    assert.equal(sendTestRes.formatUsed, "wav");
+    const tempFileRecord = capturedActions.find((a) => {
+      const msg = (a["params"] as Record<string, unknown> | undefined)?.["message"];
+      return (
+        Array.isArray(msg) &&
+        msg.some(
+          (seg) =>
+            (seg as { type?: string; data?: { file?: string } }).type === "record" &&
+            String((seg as { data?: { file?: string } }).data?.file ?? "").endsWith(".wav"),
+        )
+      );
+    });
+    assert.ok(tempFileRecord, "Expected second record attempt with .wav temp file path");
+
+    // 4. Send-test route with draftConfig mp3 triggers automatic WAV fallback and reports usedWavFallback: true
+    responderMode = "reject_mp3_accept_wav";
+    const draftFallbackTest = (await sendTestHandler({
+      text: "测试 MP3 草稿自动切 WAV",
+      draftConfig: {
+        mode: "fish_audio_free",
+        fishAudio: { format: "mp3" },
+      },
+    })) as {
+      ok: boolean;
+      usedWavFallback?: boolean;
+      formatUsed?: string;
+      messageId?: string;
+    };
+    assert.equal(draftFallbackTest.ok, true);
+    assert.equal(draftFallbackTest.usedWavFallback, true);
+    assert.equal(draftFallbackTest.formatUsed, "wav");
+    assert.equal(draftFallbackTest.messageId, "7788");
+
+    // 5. Attachment audio path (`<<<ATTACH:clip.mp3>>>`) falls back to file upload WITH explicit warning log when record fails!
+    responderMode = "reject_all_record";
+    const mp3AttachmentPath = join(dataDir, "clip.mp3");
+    writeFileSync(mp3AttachmentPath, fakeMp3);
+    capturedActions.length = 0;
+    const attachRes = await runtime.sendPrivateToOwner("请查收音频附件", {
+      immediate: true,
+      attachments: [{ path: mp3AttachmentPath, name: "clip.mp3" }],
+    });
+    assert.equal(attachRes.ok, true);
+    assert.ok(
+      capturedActions.some((a) => a["action"] === "upload_private_file"),
+      "Expected fallback upload_private_file after record rejection",
+    );
+    assert.ok(
+      runtime
+        .getLogs()
+        .some(
+          (entry) =>
+            entry.level === "warn" &&
+            entry.message.includes("clip.mp3") &&
+            entry.message.includes("NERONET_RECORD_CONVERTER_MISSING") &&
+            entry.message.includes("降级为普通文件上传"),
+        ),
+      "Expected explicit warn log describing NERONET_RECORD_CONVERTER_MISSING and file fallback",
+    );
   } finally {
     await runtime.dispose();
     await server.close();
