@@ -7,8 +7,10 @@ import {
   type ChiefPendingUserInputRequest,
   type ChiefUserInputQuestion,
   type InboundMediaAttachment,
+  type OutboundFileAttachment,
   type PluginChiefReplyRequest,
   type PluginChiefReplyResult,
+  type QqOutboundDeliveryMode,
 } from "@prismux/protocol";
 import type { AntigravityPolicyGuard } from "../security/AntigravityPolicyGuard.js";
 import type { ChiefThreadManager } from "./ChiefThreadManager.js";
@@ -22,13 +24,17 @@ export type ChiefIngressPriority = 0 | 1 | 2;
 
 export interface ChiefOwnerIngressItem {
   readonly priority: ChiefIngressPriority;
-  readonly source: "desktop" | "qq_private" | "email" | "overnight_factory" | "generic";
+  readonly source: "desktop" | "qq_private" | "qq_group_owner" | "email" | "overnight_factory" | "generic";
   readonly text: string;
   readonly attachments?: ReadonlyArray<InboundMediaAttachment> | undefined;
   readonly senderId?: string | undefined;
   readonly senderLabel?: string | undefined;
+  readonly groupId?: string | undefined;
   readonly messageId?: string | undefined;
   readonly correlationId: string;
+  /** Optional compliant non-AGY provider override (mandatory for `qq_group_owner` when Chief primary is AGY). */
+  readonly providerOverride?: ReturnType<ChiefThreadManager["getSlot"]>["activeProvider"] | undefined;
+  readonly modelOverride?: string | undefined;
   readonly replyTarget?: CoreChiefDispatchTurnRequest["replyTarget"];
 }
 
@@ -407,9 +413,15 @@ export interface ChiefIngressDispatcherOptions {
   }) => boolean;
   readonly fallbackOwnerReply?: (request: PluginChiefReplyRequest) => Promise<PluginChiefReplyResult>;
   readonly onPushOwnerOutbound?: (payload: {
-    readonly channel: "qq_private" | "email";
+    readonly channel: "qq_private" | "qq_group" | "email";
     readonly message: string;
     readonly targetId?: string | undefined;
+    readonly replyToMessageId?: string | undefined;
+    readonly atUserId?: string | undefined;
+    readonly deliveryMode?: QqOutboundDeliveryMode | undefined;
+    readonly forwardTitle?: string | undefined;
+    readonly ownerAuthorized?: boolean | undefined;
+    readonly attachments?: ReadonlyArray<OutboundFileAttachment> | undefined;
     readonly recipient?: string | undefined;
     readonly subject?: string | undefined;
     readonly inReplyTo?: string | undefined;
@@ -578,8 +590,113 @@ export class ChiefIngressDispatcher {
         error: "CHIEF_DISABLED: 主秘书功能已关闭，已暂停主秘书与群陪聊受理。",
       };
     }
-    if (parseQqGroupScope(request.callerScope) !== null) {
-      return this.groupPool.enqueue(request);
+    const parsedGroupId = parseQqGroupScope(request.callerScope);
+    if (parsedGroupId !== null) {
+      const isVerifiedOwnerInGroup =
+        request.ownerVerified === true || request.groupContext?.ownerVerified === true;
+      if (!isVerifiedOwnerInGroup) {
+        return this.groupPool.enqueue(request);
+      }
+
+      // Host-verified owner inside an authorized QQ group:
+      // - Receives equivalent Chief Secretary privileges, persona, memory, and tools;
+      // - STILL hard-locked against personal Antigravity (`AGY_MULTI_USER_FORBIDDEN`);
+      // - High-risk approval & Ask-User confirmation cards ALWAYS stay routed to owner's private QQ DM!
+      const slot = this.chiefManager.getSlot();
+      const secretaryName = slot.secretaryName?.trim() || DEFAULT_CHIEF_SECRETARY_NAME;
+      let effectiveGroupProvider = slot.activeProvider;
+      let effectiveGroupModel = slot.model;
+      if (isAntigravityProvider(effectiveGroupProvider)) {
+        const fallbackProvider = slot.qqGroupFallbackProvider;
+        if (fallbackProvider && !isAntigravityProvider(fallbackProvider)) {
+          effectiveGroupProvider = fallbackProvider;
+          effectiveGroupModel = slot.qqGroupFallbackModel;
+        } else {
+          return {
+            ok: false,
+            reply: "",
+            secretaryName,
+            provider: slot.activeProvider,
+            model: slot.model,
+            error:
+              "AGY_MULTI_USER_FORBIDDEN: QQ 授权群聊（含主人在群内发出的指令）永久禁止调用个人版 Antigravity（AGY）以防多用户共享订阅红线。请在 Prismux 设置中配置「QQ 群聊独立合规引擎」（推荐 Google Gemini CLI / DSH / Codex / Claude），或切换主秘书引擎。",
+          };
+        }
+      }
+
+      if (!this.coreBridge?.isConfigured()) {
+        return this.groupPool.enqueue(request);
+      }
+
+      const rawMessage = typeof request.message === "string" ? request.message.trim() : "";
+      const groupAttachments =
+        Array.isArray(request.attachments) && request.attachments.length > 0
+          ? request.attachments
+          : undefined;
+      if (rawMessage.length === 0 && !groupAttachments) {
+        return { ok: false, reply: "", error: "Inbound group message is empty." };
+      }
+
+      const groupLabel = request.groupContext?.groupName
+        ? `${request.groupContext.groupName} (${parsedGroupId})`
+        : parsedGroupId;
+      const senderDisplay = request.senderName?.trim()
+        ? `${request.senderName.trim()} (QQ:${request.senderId?.trim() || request.groupContext?.ownerQqId || "已核验"})`
+        : `主人 (QQ:${request.senderId?.trim() || request.groupContext?.ownerQqId || "已核验"})`;
+      const contextBlocks: string[] = [
+        `[宿主已核验主人群聊上下文] 所在群：${groupLabel} | 发言人：${senderDisplay}（is_owner=true） | 你的直接回复会自动发回该群；若结果较长/含代码/多步骤/绘图报告，请使用 <<<FORWARD:标题>>>...<<<NODE:发送者>>>...<<<END_FORWARD>>> 避免刷屏；需发本机非敏感照片或文件可用 <<<ATTACH:绝对路径>>> 或调用 prismux_chief_reply_channel(channel="qq_group", groupId="${parsedGroupId}")。`,
+      ];
+      if (
+        request.groupContext?.recentGroupMessages &&
+        request.groupContext.recentGroupMessages.length > 0
+      ) {
+        contextBlocks.push(
+          "<group_recent_context>\n" +
+            request.groupContext.recentGroupMessages.slice(-12).join("\n") +
+            "\n</group_recent_context>",
+        );
+      }
+      if (request.groupContext?.quotedMessageSummary?.trim()) {
+        contextBlocks.push(
+          `<quoted_message>\n${request.groupContext.quotedMessageSummary.trim()}\n</quoted_message>`,
+        );
+      }
+      const groupStickers = request.groupContext?.availableStickers ?? request.availableStickers ?? [];
+      if (groupStickers.length > 0) {
+        contextBlocks.push(
+          "[可用表情包目录（按需在句尾附 [STICKER:id]，最多 1 张）]\n" +
+            groupStickers
+              .slice(0, 12)
+              .map((s) => `- id=${s.id} | 情绪=${s.emotion} | 语境=${s.scenes.join("/")} | 画面=${s.caption}`)
+              .join("\n"),
+        );
+      }
+      if (rawMessage.length > 0) {
+        contextBlocks.push(rawMessage);
+      }
+
+      const correlationId =
+        request.correlationId?.trim() || `chief-grp-${randomUUID().slice(0, 12)}`;
+      return this.enqueueOwner({
+        priority: 0,
+        source: "qq_group_owner",
+        text: contextBlocks.join("\n\n"),
+        ...(groupAttachments ? { attachments: groupAttachments } : {}),
+        senderId: request.senderId,
+        senderLabel: `${senderDisplay} · 群 ${groupLabel}`,
+        groupId: parsedGroupId,
+        messageId: request.messageId,
+        correlationId,
+        providerOverride: effectiveGroupProvider,
+        modelOverride: effectiveGroupModel,
+        replyTarget: {
+          kind: "qq_group",
+          targetId: parsedGroupId,
+          ...(request.messageId ? { messageId: request.messageId } : {}),
+          ...(request.senderId ? { senderId: request.senderId } : {}),
+          ...(request.groupContext?.groupName ? { groupName: request.groupContext.groupName } : {}),
+        },
+      });
     }
     if (request.callerScope !== "owner_chief") {
       return {
@@ -870,8 +987,13 @@ export class ChiefIngressDispatcher {
   ): Promise<PluginChiefReplyResult> {
     const slot = this.chiefManager.getSlot();
     const secretaryName = slot.secretaryName?.trim() || DEFAULT_CHIEF_SECRETARY_NAME;
-    const provider = slot.activeProvider;
-    const model = slot.model;
+    const provider = item.providerOverride ?? slot.activeProvider;
+    const model =
+      item.modelOverride !== undefined
+        ? item.modelOverride
+        : item.providerOverride !== undefined
+          ? undefined
+          : slot.model;
     const currentActive = this.activeRun;
 
     const policy = this.chiefManager.getUnifiedPolicy();
@@ -1001,6 +1123,27 @@ export class ChiefIngressDispatcher {
       return {
         pushed: res.ok,
         detail: res.ok ? "Pushed async completion reply to owner QQ DM." : (res.error ?? "QQ push failed."),
+      };
+    }
+
+    if (target.kind === "qq_group" && target.targetId) {
+      const res = await this.onPushOwnerOutbound({
+        channel: "qq_group",
+        message: text,
+        targetId: target.targetId,
+        ...(target.messageId ? { replyToMessageId: target.messageId } : {}),
+        ...(target.senderId ? { atUserId: target.senderId } : {}),
+        deliveryMode: "auto",
+        ownerAuthorized: true,
+        correlationId: payload.correlationId,
+        segmented: true,
+        source: "chief_group_owner_async_settled",
+      });
+      return {
+        pushed: res.ok,
+        detail: res.ok
+          ? `Pushed async completion reply to authorized QQ group ${target.targetId}.`
+          : (res.error ?? "QQ group push failed."),
       };
     }
 
@@ -1246,6 +1389,10 @@ export class ChiefIngressDispatcher {
     if (this.pendingUserInputs.size === 0) {
       return null;
     }
+    if (source === "qq_group_owner") {
+      // Security policy: Ask-User confirmation replies MUST happen in owner private QQ DM or Desktop.
+      return null;
+    }
     const { shortCode, body } = extractQqUserInputShortCode(message);
     if (source !== "qq_private" && !shortCode) {
       return null;
@@ -1420,6 +1567,10 @@ export class ChiefIngressDispatcher {
   ): Promise<PluginChiefReplyResult | null> {
     this.pruneExpiredApprovals();
     if (this.pendingApprovals.size === 0) {
+      return null;
+    }
+    if (source === "qq_group_owner") {
+      // Security policy: high-risk approval confirmation MUST happen in owner private QQ DM or Desktop.
       return null;
     }
     const parsed = parseQqApprovalCommand(message);
@@ -1640,8 +1791,27 @@ export class ChiefIngressDispatcher {
   private async executeOwnerItem(item: ChiefOwnerIngressItem): Promise<PluginChiefReplyResult> {
     const slot = this.chiefManager.getSlot();
     const secretaryName = slot.secretaryName?.trim() || DEFAULT_CHIEF_SECRETARY_NAME;
-    const provider = slot.activeProvider;
-    const model = slot.model;
+    const provider = item.providerOverride ?? slot.activeProvider;
+    const model =
+      item.modelOverride !== undefined
+        ? item.modelOverride
+        : item.providerOverride !== undefined
+          ? undefined
+          : slot.model;
+
+    // Permanent Section 6(c) hard-lock: qq_group_owner MUST NEVER invoke personal Antigravity.
+    if (item.source === "qq_group_owner" && isAntigravityProvider(provider)) {
+      return {
+        ok: false,
+        reply: "",
+        secretaryName,
+        provider,
+        model,
+        correlationId: item.correlationId,
+        error:
+          "AGY_MULTI_USER_FORBIDDEN: QQ 授权群聊永久禁止调用个人版 Antigravity（AGY）。请配置非 AGY 群聊合规引擎。",
+      };
+    }
 
     // 1. Enforce 2026-12-01 Section 6 policy guard (Switch A third-party model lock, owner verification).
     if (isAntigravityProvider(provider) && this.policyGuard) {
@@ -1737,7 +1907,9 @@ export class ChiefIngressDispatcher {
             ok: true,
             accepted: true,
             fastAck: false,
-            reply: response.replyText?.trim() || (item.source === "qq_private" ? "" : "已处理完成。"),
+            reply:
+              response.replyText?.trim() ||
+              (item.source === "qq_private" || item.source === "qq_group_owner" ? "" : "已处理完成。"),
             correlationId: item.correlationId,
             threadId: response.threadId,
             runId: response.runId,

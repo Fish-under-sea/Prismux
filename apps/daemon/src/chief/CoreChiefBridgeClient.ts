@@ -37,7 +37,7 @@ export interface CoreChiefEnsureResponse {
 export interface CoreChiefDispatchTurnRequest {
   readonly text: string;
   readonly attachments?: ReadonlyArray<InboundMediaAttachment> | undefined;
-  readonly source: "qq_private" | "email" | "overnight_factory" | "desktop" | "generic";
+  readonly source: "qq_private" | "qq_group_owner" | "email" | "overnight_factory" | "desktop" | "generic";
   readonly correlationId: string;
   readonly senderLabel?: string | undefined;
   readonly waitTimeoutMs?: number | undefined;
@@ -49,8 +49,11 @@ export interface CoreChiefDispatchTurnRequest {
   readonly reasoningEffort?: string | undefined;
   readonly workspaceRoot?: string | undefined;
   readonly replyTarget?: {
-    readonly kind: "qq_private" | "email" | "overnight_factory" | "desktop";
+    readonly kind: "qq_private" | "qq_group" | "email" | "overnight_factory" | "desktop";
     readonly targetId?: string | undefined;
+    readonly messageId?: string | undefined;
+    readonly senderId?: string | undefined;
+    readonly groupName?: string | undefined;
     readonly recipient?: string | undefined;
     readonly subject?: string | undefined;
     readonly inReplyTo?: string | undefined;

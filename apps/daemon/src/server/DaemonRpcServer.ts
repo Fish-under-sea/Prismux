@@ -42,7 +42,12 @@ import {
   type NetworkRoutePreference,
   type ObsidianImportRequest,
   type OutboundFileAttachment,
+  type PluginQqGroupMessageMeta,
+  type PluginQqNativeActionRequest,
+  type PluginQqNativeActionResult,
+  type PluginQqPrivateMessageMeta,
   type PluginRegistryOverride,
+  type QqOutboundDeliveryMode,
   type CoreBridgeStatus,
   type UpdateChannel,
   type UpdatePackageKind,
@@ -137,13 +142,16 @@ export interface DaemonRpcServerOptions {
   onSendQqPrivateMessage?: (
     userId: string,
     text: string,
-    meta?: {
-      readonly correlationId?: string;
-      readonly source?: string;
-      readonly segmented?: boolean;
-      readonly attachments?: ReadonlyArray<OutboundFileAttachment>;
-    },
+    meta?: PluginQqPrivateMessageMeta,
   ) => Promise<{ readonly ok: boolean; readonly error?: string }>;
+  onSendQqGroupMessage?: (
+    groupId: string,
+    text: string,
+    meta?: PluginQqGroupMessageMeta,
+  ) => Promise<{ readonly ok: boolean; readonly error?: string }>;
+  onExecuteQqNativeAction?: (
+    request: PluginQqNativeActionRequest,
+  ) => Promise<PluginQqNativeActionResult>;
   onSendQqGroupAnnouncement?: (
     groupId: string,
     text: string,
@@ -610,6 +618,8 @@ export class DaemonRpcServer {
   private readonly chiefIngress: ChiefIngressDispatcher | undefined;
   private readonly qqGroupPolicyStore: QqGroupPolicyStore | undefined;
   private readonly onSendQqPrivateMessage: DaemonRpcServerOptions["onSendQqPrivateMessage"];
+  private readonly onSendQqGroupMessage: DaemonRpcServerOptions["onSendQqGroupMessage"];
+  private readonly onExecuteQqNativeAction: DaemonRpcServerOptions["onExecuteQqNativeAction"];
   private readonly onSendQqGroupAnnouncement: DaemonRpcServerOptions["onSendQqGroupAnnouncement"];
   private readonly getQqChannelStatus: DaemonRpcServerOptions["getQqChannelStatus"];
   private readonly onChiefEnabledChanged: DaemonRpcServerOptions["onChiefEnabledChanged"];
@@ -685,6 +695,8 @@ export class DaemonRpcServer {
     this.chiefIngress = options.chiefIngress;
     this.qqGroupPolicyStore = options.qqGroupPolicyStore;
     this.onSendQqPrivateMessage = options.onSendQqPrivateMessage;
+    this.onSendQqGroupMessage = options.onSendQqGroupMessage;
+    this.onExecuteQqNativeAction = options.onExecuteQqNativeAction;
     this.onSendQqGroupAnnouncement = options.onSendQqGroupAnnouncement;
     this.getQqChannelStatus = options.getQqChannelStatus;
     this.startedAt = options.startedAt ?? Date.now();
@@ -1901,10 +1913,24 @@ export class DaemonRpcServer {
       const channelRaw = body["channel"];
       const channel =
         channelRaw === "qq_private" || channelRaw === "qq_group" ? channelRaw : "generic";
+      // Transport-layer anti-spoofing: restricted `qq_group:<gid>` tokens can NEVER claim `ownerVerified=true`.
+      const rawGroupContext = isRecord(body["groupContext"])
+        ? (body["groupContext"] as Record<string, unknown>)
+        : undefined;
+      const verifiedOwnerFlag =
+        trustedCallerScope === "owner_chief" &&
+        (body["ownerVerified"] === true || rawGroupContext?.["ownerVerified"] === true);
+      const sanitizedGroupContext = rawGroupContext
+        ? ({
+            ...rawGroupContext,
+            ownerVerified: verifiedOwnerFlag,
+          } as Parameters<ChiefSecretaryResponder["reply"]>[0]["groupContext"])
+        : undefined;
       const result = await this.chiefResponder.reply({
         callerScope: effectiveScope,
         message: typeof body["message"] === "string" ? body["message"] : "",
         channel,
+        ...(verifiedOwnerFlag ? { ownerVerified: true } : {}),
         ...(typeof body["senderId"] === "string" ? { senderId: body["senderId"] } : {}),
         ...(typeof body["senderName"] === "string" ? { senderName: body["senderName"] } : {}),
         ...(body["senderRole"] === "owner" ||
@@ -1925,13 +1951,14 @@ export class DaemonRpcServer {
               >[0]["attachments"],
             }
           : {}),
-        ...(isRecord(body["groupContext"])
+        ...(Array.isArray(body["availableStickers"])
           ? {
-              groupContext: body["groupContext"] as Parameters<
+              availableStickers: body["availableStickers"] as Parameters<
                 ChiefSecretaryResponder["reply"]
-              >[0]["groupContext"],
+              >[0]["availableStickers"],
             }
           : {}),
+        ...(sanitizedGroupContext !== undefined ? { groupContext: sanitizedGroupContext } : {}),
       });
       const isPolicyBlocked =
         !result.ok &&
@@ -2227,11 +2254,26 @@ export class DaemonRpcServer {
             throw err;
           }
         }
+        const rawDeliveryMode = body["deliveryMode"];
+        const deliveryMode: QqOutboundDeliveryMode | undefined =
+          rawDeliveryMode === "auto" ||
+          rawDeliveryMode === "text" ||
+          rawDeliveryMode === "forward" ||
+          rawDeliveryMode === "card"
+            ? rawDeliveryMode
+            : undefined;
         const pushed = await this.onSendQqPrivateMessage(targetId, message, {
           ...(typeof body["correlationId"] === "string"
             ? { correlationId: body["correlationId"] }
             : {}),
           ...(typeof body["segmented"] === "boolean" ? { segmented: body["segmented"] } : {}),
+          ...(typeof body["replyToMessageId"] === "string"
+            ? { replyToMessageId: body["replyToMessageId"] }
+            : {}),
+          ...(deliveryMode !== undefined ? { deliveryMode } : {}),
+          ...(typeof body["forwardTitle"] === "string"
+            ? { forwardTitle: body["forwardTitle"] }
+            : {}),
           ...(validatedAttachments.length > 0 ? { attachments: validatedAttachments } : {}),
           source: "chief_outbound",
         });
@@ -2243,6 +2285,84 @@ export class DaemonRpcServer {
               ? `已推送消息及 ${validatedAttachments.length} 个附件至主人 QQ 私聊。`
               : "已推送至主人 QQ 私聊。"
             : (pushed.error ?? "QQ 私聊推送失败。"),
+          ...(pushed.error ? { error: pushed.error } : {}),
+        });
+        return true;
+      }
+      if (channel === "qq_group") {
+        const rawGroupId =
+          (typeof body["groupId"] === "string" && body["groupId"].trim()) ||
+          (typeof body["targetId"] === "string" && body["targetId"].trim()) ||
+          "";
+        if (!/^\d{5,15}$/.test(rawGroupId)) {
+          throw new BusinessRouteError(
+            400,
+            "INVALID_PARAMS",
+            'Valid numeric "groupId" (5-15 digits) is required for channel "qq_group".',
+          );
+        }
+        if (!this.onSendQqGroupMessage) {
+          writeJsonResponse(res, 503, {
+            ok: false,
+            delivered: false,
+            error: "QQ 插件未在线或未注册群聊发送能力。",
+          });
+          return true;
+        }
+        let validatedAttachments: OutboundFileAttachment[] = [];
+        if (rawAttachments.length > 0) {
+          try {
+            // `trustedCallerScope === "owner_chief"` is already enforced at route entry.
+            const resolved = validateOutboundAttachments(rawAttachments, {
+              channel: "qq_group",
+              ownerVerified: true,
+            });
+            validatedAttachments = resolved.map((item) => ({
+              path: item.realPath,
+              name: item.name,
+              mimeType: item.mimeType,
+              kind: item.kind,
+            }));
+          } catch (err: unknown) {
+            if (err instanceof OutboundAttachmentSecurityError) {
+              throw new BusinessRouteError(err.statusCode, err.code, err.message);
+            }
+            throw err;
+          }
+        }
+        const rawDeliveryMode = body["deliveryMode"];
+        const deliveryMode: QqOutboundDeliveryMode | undefined =
+          rawDeliveryMode === "auto" ||
+          rawDeliveryMode === "text" ||
+          rawDeliveryMode === "forward" ||
+          rawDeliveryMode === "card"
+            ? rawDeliveryMode
+            : undefined;
+        const pushed = await this.onSendQqGroupMessage(rawGroupId, message, {
+          ...(typeof body["correlationId"] === "string"
+            ? { correlationId: body["correlationId"] }
+            : {}),
+          ...(typeof body["segmented"] === "boolean" ? { segmented: body["segmented"] } : {}),
+          ...(typeof body["replyToMessageId"] === "string"
+            ? { replyToMessageId: body["replyToMessageId"] }
+            : {}),
+          ...(typeof body["atUserId"] === "string" ? { atUserId: body["atUserId"] } : {}),
+          ...(deliveryMode !== undefined ? { deliveryMode } : {}),
+          ...(typeof body["forwardTitle"] === "string"
+            ? { forwardTitle: body["forwardTitle"] }
+            : {}),
+          ...(validatedAttachments.length > 0 ? { attachments: validatedAttachments } : {}),
+          ownerAuthorized: true,
+          source: "chief_outbound",
+        });
+        writeJsonResponse(res, pushed.ok ? 200 : 502, {
+          ok: pushed.ok,
+          delivered: pushed.ok,
+          detail: pushed.ok
+            ? validatedAttachments.length > 0
+              ? `已向授权 QQ 群 ${rawGroupId} 发送消息及 ${validatedAttachments.length} 个附件。`
+              : `已向授权 QQ 群 ${rawGroupId} 发送消息。`
+            : (pushed.error ?? "QQ 群消息发送失败。"),
           ...(pushed.error ? { error: pushed.error } : {}),
         });
         return true;
@@ -2276,7 +2396,62 @@ export class DaemonRpcServer {
         });
         return true;
       }
-      throw new BusinessRouteError(400, "INVALID_PARAMS", 'Channel must be "qq_private" or "email".');
+      throw new BusinessRouteError(
+        400,
+        "INVALID_PARAMS",
+        'Channel must be "qq_private", "qq_group", or "email".',
+      );
+    }
+
+    if (method === "POST" && pathname === "/v1/chief/qq-action") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to access /v1/chief/qq-action.`,
+        );
+      }
+      if (!this.chiefManager.isEnabled()) {
+        writeJsonResponse(res, 409, {
+          ok: false,
+          error: { code: "CHIEF_DISABLED", message: "主秘书功能已关闭。" },
+        });
+        return true;
+      }
+      if (!this.onExecuteQqNativeAction) {
+        writeJsonResponse(res, 503, {
+          ok: false,
+          error: "QQ 插件未在线或未注册原生动作能力。",
+        });
+        return true;
+      }
+      const rawBody = await readJsonBody(req);
+      const body = isRecord(rawBody) ? rawBody : {};
+      const action = typeof body["action"] === "string" ? body["action"].trim() : "";
+      if (!action) {
+        throw new BusinessRouteError(400, "INVALID_PARAMS", 'Field "action" is required.');
+      }
+      // If uploading a local file via native action, enforce identical non-sensitive validation!
+      if (action === "upload_group_file" && typeof body["filePath"] === "string") {
+        try {
+          validateOutboundAttachments([{ path: body["filePath"] }], {
+            channel: "qq_group",
+            ownerVerified: true,
+          });
+        } catch (err: unknown) {
+          if (err instanceof OutboundAttachmentSecurityError) {
+            throw new BusinessRouteError(err.statusCode, err.code, err.message);
+          }
+          throw err;
+        }
+      }
+      const result = await this.onExecuteQqNativeAction(
+        body as unknown as PluginQqNativeActionRequest,
+      );
+      writeJsonResponse(res, result.ok ? 200 : result.unsupported ? 501 : 502, result);
+      return true;
     }
 
     if (method === "POST" && pathname === "/v1/chief/turn-settled") {

@@ -20,8 +20,11 @@ import { forkParked } from "../serverActivation.ts";
 import { isChiefWorkspacePath } from "./chiefWorkspace.ts";
 
 export interface ChiefAsyncTurnReplyTarget {
-  readonly kind: "qq_private" | "email" | "overnight_factory" | "desktop";
+  readonly kind: "qq_private" | "qq_group" | "email" | "overnight_factory" | "desktop";
   readonly targetId?: string | undefined;
+  readonly messageId?: string | undefined;
+  readonly senderId?: string | undefined;
+  readonly groupName?: string | undefined;
   readonly recipient?: string | undefined;
   readonly subject?: string | undefined;
   readonly inReplyTo?: string | undefined;

@@ -468,11 +468,13 @@ function formatChannelTaggedMessage(input: {
   const sourceLabel =
     input.source === "qq_private"
       ? "QQ私聊"
-      : input.source === "email"
-        ? "邮件"
-        : input.source === "overnight_factory"
-          ? "夜间工场"
-          : input.source;
+      : input.source === "qq_group_owner"
+        ? "QQ群聊 · 主人已核验"
+        : input.source === "email"
+          ? "邮件"
+          : input.source === "overnight_factory"
+            ? "夜间工场"
+            : input.source;
   const sender = input.senderLabel?.trim();
   const tag = sender ? `[${sourceLabel} · ${sender}]` : `[${sourceLabel}]`;
   return `${tag} ${cleanText}`;
@@ -486,6 +488,7 @@ const ensureChiefWorkspace = Effect.fn("ChiefHttp.ensureChiefWorkspace")(functio
   readonly workspaceRoot?: string | undefined;
   readonly preferredThreadId?: string | undefined;
   readonly forceNewThread?: boolean | undefined;
+  readonly preserveProjectDefaults?: boolean | undefined;
   readonly initialNote?: string | undefined;
 }) {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -536,10 +539,11 @@ const ensureChiefWorkspace = Effect.fn("ChiefHttp.ensureChiefWorkspace")(functio
     project = bootstrapped.project;
     createdProject = bootstrapped.created;
   } else if (
-    project.title !== workspaceTitle ||
-    input.provider !== undefined ||
-    input.model !== undefined ||
-    input.reasoningEffort !== undefined
+    !input.preserveProjectDefaults &&
+    (project.title !== workspaceTitle ||
+      input.provider !== undefined ||
+      input.model !== undefined ||
+      input.reasoningEffort !== undefined)
   ) {
     const commandId = CommandId.make(`chief:rename-project:${yield* random.uuidV4()}`);
     project = yield* projectService
@@ -840,6 +844,7 @@ const dispatchTurnRoute = HttpRouter.add(
       reasoningEffort: readOptionalString(body, "reasoningEffort"),
       workspaceRoot: readOptionalString(body, "workspaceRoot"),
       preferredThreadId: readOptionalString(body, "preferredThreadId"),
+      preserveProjectDefaults: source === "qq_group_owner",
     });
 
     const stagedMedia = yield* stageInboundMediaAttachments(rawAttachments);
@@ -877,12 +882,16 @@ const dispatchTurnRoute = HttpRouter.add(
       rawReplyTarget !== null
         ? {
             kind:
+              rawReplyTarget["kind"] === "qq_group" ||
               rawReplyTarget["kind"] === "email" ||
               rawReplyTarget["kind"] === "overnight_factory" ||
               rawReplyTarget["kind"] === "desktop"
                 ? rawReplyTarget["kind"]
                 : "qq_private",
             targetId: readOptionalString(rawReplyTarget, "targetId"),
+            messageId: readOptionalString(rawReplyTarget, "messageId"),
+            senderId: readOptionalString(rawReplyTarget, "senderId"),
+            groupName: readOptionalString(rawReplyTarget, "groupName"),
             recipient: readOptionalString(rawReplyTarget, "recipient"),
             subject: readOptionalString(rawReplyTarget, "subject"),
             inReplyTo: readOptionalString(rawReplyTarget, "inReplyTo"),

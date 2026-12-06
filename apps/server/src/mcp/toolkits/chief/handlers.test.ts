@@ -207,6 +207,70 @@ describe("ChiefChannelToolkit visibility & execution", () => {
         (postedDaemonCalls[0]?.body as { attachments?: Array<{ path: string }> })?.attachments?.[0]
           ?.path,
       ).toBe("C:/tmp/report.pdf");
+
+      // Owner qq_group reply with forward deliveryMode + attachments
+      const groupOutboundRes = yield* mcp
+        .callTool({
+          name: "prismux_chief_reply_channel",
+          arguments: {
+            channel: "qq_group",
+            groupId: "945310176",
+            message: "鹈鹕骑车动态 HTML 测试完成",
+            deliveryMode: "forward",
+            forwardTitle: "鹈鹕骑车动态 HTML 测试报告",
+            attachments: [{ path: "C:/tmp/pelican.html", name: "pelican.html" }],
+          },
+        })
+        .pipe(
+          Effect.provideService(McpSchema.McpServerClient, testClient),
+          Effect.provideService(
+            McpInvocationContext.McpInvocationContext,
+            makeScope({ isChiefWorkspace: true }),
+          ),
+        );
+      expect(groupOutboundRes.isError).not.toBe(true);
+      expect(postedDaemonCalls[1]?.path).toBe("/v1/chief/outbound");
+      expect((postedDaemonCalls[1]?.body as { channel?: string; groupId?: string; deliveryMode?: string })).toMatchObject({
+        channel: "qq_group",
+        groupId: "945310176",
+        deliveryMode: "forward",
+      });
+
+      // Native QQ action tool succeeds for Chief and is denied for non-chief workspace
+      const qqActRes = yield* mcp
+        .callTool({
+          name: "prismux_chief_qq_action",
+          arguments: {
+            action: "get_group_msg_history",
+            groupId: "945310176",
+            count: 15,
+          },
+        })
+        .pipe(
+          Effect.provideService(McpSchema.McpServerClient, testClient),
+          Effect.provideService(
+            McpInvocationContext.McpInvocationContext,
+            makeScope({ isChiefWorkspace: true }),
+          ),
+        );
+      expect(qqActRes.isError).not.toBe(true);
+      expect(postedDaemonCalls[2]?.path).toBe("/v1/chief/qq-action");
+
+      const qqActDenied = yield* Effect.exit(
+        mcp
+          .callTool({
+            name: "prismux_chief_qq_action",
+            arguments: { action: "get_group_msg_history", groupId: "945310176" },
+          })
+          .pipe(
+            Effect.provideService(McpSchema.McpServerClient, testClient),
+            Effect.provideService(
+              McpInvocationContext.McpInvocationContext,
+              makeScope({ isChiefWorkspace: false }),
+            ),
+          ),
+      );
+      expect(qqActDenied._tag).toBe("Failure");
     }).pipe(Effect.provide(testLayer));
   });
 });

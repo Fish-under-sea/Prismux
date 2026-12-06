@@ -15,6 +15,7 @@ export const CHIEF_CHANNEL_TOOL_NAMES: ReadonlySet<string> = new Set([
   "prismux_chief_check_email",
   "prismux_chief_group_announce",
   "prismux_chief_publish_public_status",
+  "prismux_chief_qq_action",
 ]);
 
 const sharedDependencies = [
@@ -40,13 +41,18 @@ const OutboundFileAttachmentSchema = Schema.Struct({
 export const ChiefReplyChannelTool = Tool.make("prismux_chief_reply_channel", {
   ...shared,
   description:
-    "Send an owner-scoped progress update, completion report, or local file/image attachments (up to 8 files) back to the owner's QQ DM or whitelisted email.",
+    "Send an owner-authorized reply, completion report, merged-forward chat record (`deliveryMode: 'forward'`), or non-sensitive local file/photo attachments (up to 8 files) to the owner's QQ DM, an authorized QQ group, or whitelisted email.",
   parameters: Schema.Struct({
-    channel: Schema.Literals(["qq_private", "email"]),
-    message: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(4_000))),
+    channel: Schema.Literals(["qq_private", "qq_group", "email"]),
+    groupId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(32))),
+    message: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(8_000))),
     attachments: Schema.optional(
       Schema.Array(OutboundFileAttachmentSchema).check(Schema.isMaxLength(8)),
     ),
+    deliveryMode: Schema.optional(Schema.Literals(["auto", "text", "forward", "card"])),
+    forwardTitle: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(120))),
+    replyToMessageId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
+    atUserId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(32))),
     recipient: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(320))),
     subject: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
     inReplyTo: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
@@ -54,7 +60,7 @@ export const ChiefReplyChannelTool = Tool.make("prismux_chief_reply_channel", {
   }),
   success: Schema.Struct({
     delivered: Schema.Boolean,
-    channel: Schema.Literals(["qq_private", "email"]),
+    channel: Schema.Literals(["qq_private", "qq_group", "email"]),
     detail: Schema.String,
   }),
 })
@@ -131,9 +137,67 @@ export const ChiefPublishPublicStatusTool = Tool.make("prismux_chief_publish_pub
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.chiefWorkspaceOnly);
 
+const QqForwardNodeSchema = Schema.Struct({
+  senderName: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
+  senderId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(32))),
+  text: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(4_000))),
+  imagePath: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(1_024))),
+});
+
+export const ChiefQqActionTool = Tool.make("prismux_chief_qq_action", {
+  ...shared,
+  description:
+    "Execute an owner-authorized native OneBot v11 QQ action (fetch quoted/forwarded messages, group history, group/member/friend info, poke, emoji reaction, essence pin/unpin, recall, group file upload, merged forward chat record, or group moderation).",
+  parameters: Schema.Struct({
+    action: Schema.Literals([
+      "get_msg",
+      "get_forward_msg",
+      "get_group_msg_history",
+      "get_group_info",
+      "get_group_member_list",
+      "get_group_member_info",
+      "get_friend_list",
+      "get_stranger_info",
+      "delete_msg",
+      "set_essence_msg",
+      "delete_essence_msg",
+      "send_poke",
+      "set_msg_emoji_like",
+      "set_group_card",
+      "set_group_ban",
+      "set_group_whole_ban",
+      "upload_group_file",
+      "send_forward_msg",
+    ]),
+    groupId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(32))),
+    userId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(32))),
+    messageId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
+    forwardId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
+    count: Schema.optional(clampedPositiveInt(50)),
+    text: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
+    filePath: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(1_024))),
+    fileName: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
+    emojiId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(32))),
+    durationSeconds: Schema.optional(Schema.Number),
+    enable: Schema.optional(Schema.Boolean),
+    title: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(120))),
+    nodes: Schema.optional(Schema.Array(QqForwardNodeSchema).check(Schema.isMaxLength(25))),
+  }),
+  success: Schema.Struct({
+    ok: Schema.Boolean,
+    action: Schema.String,
+    unsupported: Schema.optional(Schema.Boolean),
+    data: Schema.optional(Schema.Unknown),
+    detail: Schema.String,
+  }),
+})
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.chiefWorkspaceOnly);
+
 export const ChiefChannelToolkit = Toolkit.make(
   ChiefReplyChannelTool,
   ChiefCheckEmailTool,
   ChiefGroupAnnounceTool,
   ChiefPublishPublicStatusTool,
+  ChiefQqActionTool,
 );

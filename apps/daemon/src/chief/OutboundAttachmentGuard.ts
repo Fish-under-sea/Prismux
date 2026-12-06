@@ -317,8 +317,9 @@ export function parseRawOutboundAttachments(raw: unknown): OutboundFileAttachmen
 }
 
 /**
- * Validates outbound file attachments before any Email or QQ DM transfer:
- * - Permanently forbids QQ group channels
+ * Validates outbound file attachments before any Email, QQ DM, or host-verified owner QQ group transfer:
+ * - Forbids unverified/non-owner QQ group channels by default (`ATTACHMENT_CHANNEL_FORBIDDEN`)
+ * - Allows non-sensitive files in QQ group ONLY when `ownerVerified === true`
  * - Enforces max count (<= 8) & total byte budget (Email <= 20MB, QQ <= 50MB)
  * - Checks both original and `realpathSync` target against hardcoded sensitive credential/key blacklists
  * - Ensures each entry exists and is a regular file
@@ -327,6 +328,7 @@ export function validateOutboundAttachments(
   rawAttachments: unknown,
   options: {
     readonly channel: "email" | "qq_private" | "qq_group";
+    readonly ownerVerified?: boolean;
     readonly maxTotalBytes?: number;
     readonly maxCount?: number;
   },
@@ -336,10 +338,10 @@ export function validateOutboundAttachments(
     return [];
   }
 
-  if (options.channel === "qq_group") {
+  if (options.channel === "qq_group" && options.ownerVerified !== true) {
     throw new OutboundAttachmentSecurityError(
       "ATTACHMENT_CHANNEL_FORBIDDEN",
-      "安全红线：QQ 群聊永久禁止主秘书外发本机任意文件附件。",
+      "安全红线：未通过宿主主人身份核验的 QQ 群聊禁止外发本机文件附件。",
       403,
     );
   }
@@ -428,7 +430,7 @@ export function validateOutboundAttachments(
       const actualMb = (totalBytes / (1024 * 1024)).toFixed(2);
       throw new OutboundAttachmentSecurityError(
         "ATTACHMENT_SIZE_EXCEEDED",
-        `附件总大小（${actualMb} MB）超出 ${options.channel === "email" ? "邮件" : "QQ 私聊"} 通道上限（${limitMb} MB）。`,
+        `附件总大小（${actualMb} MB）超出 ${options.channel === "email" ? "邮件" : options.channel === "qq_group" ? "QQ 群聊" : "QQ 私聊"} 通道上限（${limitMb} MB）。`,
         413,
       );
     }

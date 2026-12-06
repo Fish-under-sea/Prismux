@@ -61,19 +61,35 @@ export const layer = McpToolAccess.toLayer(ChiefChannelToolkit, {
           message: 'Either "message" or non-empty "attachments" is required.',
         });
       }
+      if (input.channel === "qq_group") {
+        const cleanGroupId = input.groupId?.trim() ?? "";
+        if (!/^\d{5,15}$/.test(cleanGroupId)) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: 'Field "groupId" (5-15 digits) is required when channel is "qq_group".',
+          });
+        }
+      }
       const daemon = yield* requireDaemonClient();
       const res = yield* daemon.postOwnerDaemonJson(
         "/v1/chief/outbound",
         {
           channel: input.channel,
+          ...(input.groupId !== undefined ? { groupId: input.groupId.trim() } : {}),
           message,
           ...(attachments.length > 0 ? { attachments } : {}),
+          ...(input.deliveryMode !== undefined ? { deliveryMode: input.deliveryMode } : {}),
+          ...(input.forwardTitle !== undefined ? { forwardTitle: input.forwardTitle } : {}),
+          ...(input.replyToMessageId !== undefined
+            ? { replyToMessageId: input.replyToMessageId }
+            : {}),
+          ...(input.atUserId !== undefined ? { atUserId: input.atUserId } : {}),
           ...(input.recipient !== undefined ? { recipient: input.recipient } : {}),
           ...(input.subject !== undefined ? { subject: input.subject } : {}),
           ...(input.inReplyTo !== undefined ? { inReplyTo: input.inReplyTo } : {}),
           ...(input.correlationId !== undefined ? { correlationId: input.correlationId } : {}),
         },
-        { timeoutMs: attachments.length > 0 ? 25_000 : 8_000 },
+        { timeoutMs: attachments.length > 0 || input.deliveryMode === "forward" ? 25_000 : 10_000 },
       );
       const data = isRecord(res.data) ? res.data : {};
       if (!res.ok) {
@@ -97,7 +113,9 @@ export const layer = McpToolAccess.toLayer(ChiefChannelToolkit, {
             ? data["detail"]
             : input.channel === "qq_private"
               ? "已推送至主人 QQ 私聊。"
-              : "已通过邮件回复主人。",
+              : input.channel === "qq_group"
+                ? `已发送至授权 QQ 群 ${input.groupId ?? ""}。`
+                : "已通过邮件回复主人。",
       };
     }),
   ),
@@ -213,6 +231,50 @@ export const layer = McpToolAccess.toLayer(ChiefChannelToolkit, {
         stage: entry.stage,
         status: entry.status,
         updatedAt: entry.updatedAt,
+      };
+    }),
+  ),
+
+  prismux_chief_qq_action: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      yield* assertChiefSupervisorScope();
+      const daemon = yield* requireDaemonClient();
+      const res = yield* daemon.postOwnerDaemonJson(
+        "/v1/chief/qq-action",
+        {
+          action: input.action,
+          ...(input.groupId !== undefined ? { groupId: input.groupId.trim() } : {}),
+          ...(input.userId !== undefined ? { userId: input.userId.trim() } : {}),
+          ...(input.messageId !== undefined ? { messageId: input.messageId.trim() } : {}),
+          ...(input.forwardId !== undefined ? { forwardId: input.forwardId.trim() } : {}),
+          ...(input.count !== undefined ? { count: input.count } : {}),
+          ...(input.text !== undefined ? { text: input.text } : {}),
+          ...(input.filePath !== undefined ? { filePath: input.filePath } : {}),
+          ...(input.fileName !== undefined ? { fileName: input.fileName } : {}),
+          ...(input.emojiId !== undefined ? { emojiId: input.emojiId } : {}),
+          ...(input.durationSeconds !== undefined ? { durationSeconds: input.durationSeconds } : {}),
+          ...(input.enable !== undefined ? { enable: input.enable } : {}),
+          ...(input.title !== undefined ? { title: input.title } : {}),
+          ...(input.nodes !== undefined ? { nodes: input.nodes } : {}),
+        },
+        { timeoutMs: input.action === "upload_group_file" || input.action === "send_forward_msg" ? 25_000 : 12_000 },
+      );
+      const data = isRecord(res.data) ? res.data : {};
+      const ok = res.ok && data["ok"] !== false;
+      const unsupported = data["unsupported"] === true || res.status === 501;
+      const detail = ok
+        ? `QQ 原生动作 ${input.action} 执行成功。`
+        : typeof data["error"] === "string"
+          ? data["error"]
+          : isRecord(data["error"]) && typeof data["error"]["message"] === "string"
+            ? data["error"]["message"]
+            : `QQ 原生动作 ${input.action} 执行失败（HTTP ${res.status || "unreachable"}）。`;
+      return {
+        ok,
+        action: input.action,
+        ...(unsupported ? { unsupported: true } : {}),
+        ...(data["data"] !== undefined ? { data: data["data"] } : {}),
+        detail,
       };
     }),
   ),

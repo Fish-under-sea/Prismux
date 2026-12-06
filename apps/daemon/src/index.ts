@@ -468,6 +468,18 @@ export class PrismuxDaemon {
             }
             return this.qqOutboundHandlers.sendPrivateMessage(userId, text, meta);
           },
+          sendQqGroupMessage: async (groupId, text, meta) => {
+            if (!this.qqOutboundHandlers?.sendGroupMessage) {
+              return { ok: false, error: "QQ plugin group outbound handler is not active." };
+            }
+            return this.qqOutboundHandlers.sendGroupMessage(groupId, text, meta);
+          },
+          executeQqNativeAction: async (request) => {
+            if (!this.qqOutboundHandlers?.executeNativeAction) {
+              return { ok: false, error: "QQ plugin native action handler is not active." };
+            }
+            return this.qqOutboundHandlers.executeNativeAction(request);
+          },
           sendQqGroupAnnouncement: async (groupId, text, options) => {
             if (!this.qqOutboundHandlers) {
               return {
@@ -625,6 +637,27 @@ export class PrismuxDaemon {
             correlationId: payload.correlationId,
             source: payload.source ?? "chief_async_settled",
             ...(payload.segmented !== undefined ? { segmented: payload.segmented } : {}),
+            ...(payload.replyToMessageId ? { replyToMessageId: payload.replyToMessageId } : {}),
+            ...(payload.deliveryMode ? { deliveryMode: payload.deliveryMode } : {}),
+            ...(payload.forwardTitle ? { forwardTitle: payload.forwardTitle } : {}),
+            ...(payload.attachments ? { attachments: payload.attachments } : {}),
+          });
+        }
+        if (payload.channel === "qq_group") {
+          const groupId = payload.targetId?.trim() || "";
+          if (!this.qqOutboundHandlers?.sendGroupMessage || !groupId) {
+            return { ok: false, error: "QQ 插件未在线或缺少目标群号。" };
+          }
+          return this.qqOutboundHandlers.sendGroupMessage(groupId, payload.message, {
+            correlationId: payload.correlationId,
+            source: payload.source ?? "chief_group_owner_async_settled",
+            ...(payload.segmented !== undefined ? { segmented: payload.segmented } : {}),
+            ...(payload.replyToMessageId ? { replyToMessageId: payload.replyToMessageId } : {}),
+            ...(payload.atUserId ? { atUserId: payload.atUserId } : {}),
+            ...(payload.deliveryMode ? { deliveryMode: payload.deliveryMode } : {}),
+            ...(payload.forwardTitle ? { forwardTitle: payload.forwardTitle } : {}),
+            ...(payload.attachments ? { attachments: payload.attachments } : {}),
+            ownerAuthorized: payload.ownerAuthorized === true,
           });
         }
         return this.overnightRouteService.sendChiefOutboundEmail({
@@ -768,6 +801,18 @@ export class PrismuxDaemon {
           return { ok: false, error: "QQ 插件未在线。" };
         }
         return this.qqOutboundHandlers.sendPrivateMessage(userId, text, meta);
+      },
+      onSendQqGroupMessage: async (groupId, text, meta) => {
+        if (!this.qqOutboundHandlers?.sendGroupMessage) {
+          return { ok: false, error: "QQ 插件未在线或未注册群聊发送能力。" };
+        }
+        return this.qqOutboundHandlers.sendGroupMessage(groupId, text, meta);
+      },
+      onExecuteQqNativeAction: async (request) => {
+        if (!this.qqOutboundHandlers?.executeNativeAction) {
+          return { ok: false, error: "QQ 插件未在线或未注册原生动作能力。" };
+        }
+        return this.qqOutboundHandlers.executeNativeAction(request);
       },
       onSendQqGroupAnnouncement: async (groupId, text, opts) => {
         if (!this.qqOutboundHandlers) {
