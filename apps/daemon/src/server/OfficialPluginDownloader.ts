@@ -569,7 +569,9 @@ export function compareOfficialPluginSemver(a: string, b: string): number {
 
 /**
  * Merges a locally bundled official plugin catalog with an online fetched catalog,
- * keeping whichever entry has the higher SemVer version (and adopting newly published plugins).
+ * keeping whichever entry has the higher SemVer version — and when both carry the
+ * same version, preferring the live remote entry so refreshed Release checksums
+ * supersede a stale bundled `official.json`.
  */
 export function mergeOfficialPluginCatalogs(
   localCatalog: OfficialPluginCatalog,
@@ -592,7 +594,11 @@ export function mergeOfficialPluginCatalogs(
       continue;
     }
     const existing = byId.get(remoteEntry.id);
-    if (!existing || compareOfficialPluginSemver(remoteEntry.version, existing.version) > 0) {
+    const versionCmp = existing
+      ? compareOfficialPluginSemver(remoteEntry.version, existing.version)
+      : 1;
+    const remoteHasValidSha = SHA256_HEX_RE.test(remoteEntry.sha256.trim().toLowerCase());
+    if (!existing || versionCmp > 0 || (versionCmp === 0 && remoteHasValidSha)) {
       byId.set(remoteEntry.id, remoteEntry);
     }
   }
@@ -673,15 +679,25 @@ export async function fetchRemoteOfficialPluginCatalog(options?: {
       url: `${githubWebBase}/${githubOwner}/${githubRepo}/releases/download/${encodeURIComponent(normalizedTag)}/prismux-plugins-official.json`,
     });
   }
+  const isDefaultGithubHost = githubWebBase === normalizeBaseUrl(UPDATE_ENDPOINTS.githubWebBase);
   rawGithubTargets.push(
     {
       source: "github-latest-catalog",
       url: `${githubWebBase}/${githubOwner}/${githubRepo}/releases/latest/download/prismux-plugins-official.json`,
     },
-    {
-      source: "github-raw-catalog",
-      url: `https://raw.githubusercontent.com/${githubOwner}/${githubRepo}/main/plugins-official/catalog/official.json`,
-    },
+    ...(isDefaultGithubHost
+      ? [
+          {
+            source: "github-raw-catalog",
+            url: `https://raw.githubusercontent.com/${githubOwner}/${githubRepo}/main/plugins-official/catalog/official.json`,
+          },
+        ]
+      : [
+          {
+            source: "github-raw-catalog",
+            url: `${githubWebBase}/${githubOwner}/${githubRepo}/raw/main/plugins-official/catalog/official.json`,
+          },
+        ]),
   );
   for (const item of rawGithubTargets) {
     const proxied = applyGhProxy(item.url, config?.customGhProxyPrefix, allowLoopback);

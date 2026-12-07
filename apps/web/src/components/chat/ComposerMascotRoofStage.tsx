@@ -72,7 +72,9 @@ interface InstalledPluginsResponse {
 }
 
 export interface ComposerMascotRoofStageProps {
-  /** Authoritative provider snapshot; never reads selectedModel. */
+  /** Active model slug/name in the Composer; drives automatic mascot switching. */
+  readonly selectedModel?: string | null;
+  /** Authoritative provider snapshot used only as fallback when model family is unrecognized. */
   readonly providerStatus: Pick<
     ServerProvider,
     "canonicalHarnessId" | "driver" | "instanceId"
@@ -273,6 +275,7 @@ function getStatusLabel(state: MascotFsmState, gt: ReturnType<typeof useGT>): st
 }
 
 export function ComposerMascotRoofStage({
+  selectedModel,
   providerStatus,
   driverKind,
   instanceId,
@@ -342,14 +345,18 @@ export function ComposerMascotRoofStage({
     moved: boolean;
   } | null>(null);
 
-  // Resolve Harness strictly from Harness metadata (never from selectedModel).
+  // Follow the active Composer model first, falling back to Harness metadata when unrecognized.
   const harnessResolution = resolveComposerMascotHarness({
+    selectedModel,
     providerStatus,
     driverKind,
     instanceId,
   });
   const detectedHarnessId = harnessResolution.harnessId;
-  const detectedHarnessLabel = resolveMascotDisplayLabel(detectedHarnessId, catalog);
+  const detectedHarnessLabel =
+    harnessResolution.source === "model"
+      ? harnessResolution.displayLabel
+      : resolveMascotDisplayLabel(detectedHarnessId, catalog);
   const effectiveSelection = resolveEffectiveMascotSelection({
     detectedHarnessId,
     overrideHarnessId: config.overrideHarnessId,
@@ -357,7 +364,9 @@ export function ComposerMascotRoofStage({
   });
   const activeHarnessId = effectiveSelection.effectiveHarnessId;
   const isMascotOverridden = effectiveSelection.isOverridden;
-  const activeHarnessLabel = resolveMascotDisplayLabel(activeHarnessId, catalog);
+  const activeHarnessLabel = isMascotOverridden
+    ? resolveMascotDisplayLabel(activeHarnessId, catalog)
+    : detectedHarnessLabel;
   const targetAtlasEntry = resolveMascotAtlasTarget(activeHarnessId, catalog, defaultHarnessId);
   const targetAtlasHarnessId = targetAtlasEntry?.harnessId ?? null;
 
@@ -896,8 +905,8 @@ export function ComposerMascotRoofStage({
                   <span>{gt("Companion")}</span>
                   <span>
                     {isMascotOverridden
-                      ? `${gt("Harness")}: ${detectedHarnessLabel}`
-                      : gt("Following Harness")}
+                      ? `${gt("Model")}: ${detectedHarnessLabel}`
+                      : gt("Following Model")}
                   </span>
                 </div>
                 <button
@@ -915,7 +924,7 @@ export function ComposerMascotRoofStage({
                       : "border-border/60 bg-transparent text-muted-foreground hover:text-foreground",
                   )}
                 >
-                  <span className="truncate font-medium">{gt("Auto · Follow Harness")}</span>
+                  <span className="truncate font-medium">{gt("Auto · Follow Model")}</span>
                   <span className="shrink-0 text-3xs opacity-80">{detectedHarnessLabel}</span>
                 </button>
                 <div className="grid grid-cols-3 gap-1">

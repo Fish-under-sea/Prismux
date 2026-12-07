@@ -3061,15 +3061,45 @@ export class DaemonBusinessService {
               ...this.ctx.officialPluginSources,
             };
 
-            const releaseDl = await downloadOfficialPluginReleaseArchive(entry, {
+            let activeEntry = entry;
+            let releaseDl = await downloadOfficialPluginReleaseArchive(activeEntry, {
               preference: effectiveNetworkPref,
               config: mergedSourceConfig,
               recommendedSource: updaterSnapshot?.lastProbe?.recommendedSource,
             });
 
+            if (
+              !releaseDl.ok &&
+              releaseDl.tamperError !== undefined &&
+              mergedSourceConfig.disableRemoteFallback !== true
+            ) {
+              // If the locally cached/bundled catalog carried a stale SHA-256 for this release,
+              // force a single live remote catalog refresh before failing closed on ChecksumMismatchError.
+              const refreshed = await this.loadMergedOfficialCatalog(catalogPath, {
+                refresh: true,
+              });
+              const refreshedEntry = refreshed.catalog.plugins.find(
+                (item) => item.id === pluginId && item.status !== "deprecated",
+              );
+              const refreshedSha = (refreshedEntry?.sha256 ?? "").trim().toLowerCase();
+              const activeSha = (activeEntry.sha256 ?? "").trim().toLowerCase();
+              if (
+                refreshedEntry &&
+                ((refreshedSha.length > 0 && refreshedSha !== activeSha) ||
+                  refreshedEntry.version !== activeEntry.version)
+              ) {
+                activeEntry = refreshedEntry;
+                releaseDl = await downloadOfficialPluginReleaseArchive(activeEntry, {
+                  preference: effectiveNetworkPref,
+                  config: mergedSourceConfig,
+                  recommendedSource: updaterSnapshot?.lastProbe?.recommendedSource,
+                });
+              }
+            }
+
             if (releaseDl.ok) {
               details = await this.ctx.pluginInstaller.installOfficialEntry(
-                entry,
+                activeEntry,
                 releaseDl.bytes,
                 {
                   confirmedAudit,

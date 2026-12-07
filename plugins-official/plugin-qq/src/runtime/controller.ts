@@ -10,6 +10,7 @@ import {
   detectWindowsQqExecutableFromRegistry,
   inspectWslDistroDependencies,
   listRunningWindowsQqProcesses,
+  listWslDistros,
   probeNeroNetStatusEndpoint,
 } from "./environment.js";
 import { QqLogRingBuffer } from "./logRingBuffer.js";
@@ -266,6 +267,15 @@ export interface QqRuntimeControllerOptions {
   readonly winStatusProber?: (port: number) => Promise<NeroNetStatusProbe>;
   readonly portPreflightRunner?: typeof portOwnershipGuard.preflightPorts;
   readonly wslDependencyInspector?: (distro: string) => Promise<WslDependencyReport>;
+  readonly wslDistroLister?: () => Promise<{
+    readonly available: boolean;
+    readonly distros: readonly {
+      readonly name: string;
+      readonly version: number;
+      readonly isDefault?: boolean;
+    }[];
+  }>;
+  readonly autoStartRetryDelaysMs?: readonly number[];
   readonly winQqProcessLister?: () => Promise<readonly { readonly pid: number }[]>;
   readonly winQqExecutableDetector?: (preferredPath?: string) => Promise<string | null>;
   readonly stopSupervisorOverride?: (
@@ -303,6 +313,15 @@ export class QqRuntimeController {
   private readonly winStatusProber: (port: number) => Promise<NeroNetStatusProbe>;
   private readonly portPreflightRunner: typeof portOwnershipGuard.preflightPorts;
   private readonly wslDependencyInspector: (distro: string) => Promise<WslDependencyReport>;
+  private readonly wslDistroLister: () => Promise<{
+    readonly available: boolean;
+    readonly distros: readonly {
+      readonly name: string;
+      readonly version: number;
+      readonly isDefault?: boolean;
+    }[];
+  }>;
+  private readonly autoStartRetryDelaysMs: readonly number[];
   private readonly winQqProcessLister: () => Promise<readonly { readonly pid: number }[]>;
   private readonly winQqExecutableDetector: (preferredPath?: string) => Promise<string | null>;
   private readonly stopSupervisorOverride?: (
@@ -312,6 +331,8 @@ export class QqRuntimeController {
   ) => Promise<void>;
   private readonly startModeOverride?: (mode: QqRuntimeMode) => Promise<QqControllerSnapshot>;
   private autoStartInFlight: Promise<QqAutoStartResult> | null = null;
+  private autoStartRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private autoStartRetryAttempt = 0;
 
   private settings: QqModeRuntimeSettings;
   private phase: QqLifecyclePhase = "stopped";
@@ -370,6 +391,8 @@ export class QqRuntimeController {
     this.winStatusProber = options?.winStatusProber ?? probeNeroNetStatusEndpoint;
     this.portPreflightRunner = options?.portPreflightRunner ?? portOwnershipGuard.preflightPorts;
     this.wslDependencyInspector = options?.wslDependencyInspector ?? inspectWslDistroDependencies;
+    this.wslDistroLister = options?.wslDistroLister ?? listWslDistros;
+    this.autoStartRetryDelaysMs = options?.autoStartRetryDelaysMs ?? [8_000, 16_000];
     this.winQqProcessLister = options?.winQqProcessLister ?? listRunningWindowsQqProcesses;
     this.winQqExecutableDetector =
       options?.winQqExecutableDetector ??
@@ -870,6 +893,88 @@ export class QqRuntimeController {
     return { ok: true, wsUrl, message: `已连接 ${wsUrl}` };
   }
 
+  private clearAutoStartRetryTimer(): void {
+    if (this.autoStartRetryTimer !== null) {
+      clearTimeout(this.autoStartRetryTimer);
+      this.autoStartRetryTimer = null;
+    }
+  }
+
+  private async resolveAutoStartWslDistro(): Promise<string | null> {
+    const existing = this.settings.wslDistro.trim();
+    if (existing.length > 0) {
+      return existing;
+    }
+    try {
+      const listed = await this.wslDistroLister();
+      if (!listed.available || listed.distros.length === 0) {
+        return null;
+      }
+      const picked =
+        listed.distros.find((d) => d.isDefault && d.version === 2) ??
+        listed.distros.find((d) => d.version === 2) ??
+        listed.distros.find((d) => d.isDefault) ??
+        listed.distros[0];
+      const name = picked?.name.trim() ?? "";
+      if (!name) {
+        return null;
+      }
+      this.settings = { ...this.settings, wslDistro: name };
+      this.persistSettings();
+      this.logs.push(
+        "info",
+        "autostart",
+        `未显式指定 WSL2 发行版，已自动匹配默认发行版 "${name}" 用于随 Prismux 自启动。`,
+      );
+      return name;
+    } catch {
+      return null;
+    }
+  }
+
+  private isTransientAutoStartReason(reason: string): boolean {
+    return (
+      reason === "wsl-inspect-failed" ||
+      reason === "wsl-cold-timeout" ||
+      reason === "win-local-qq-not-running" ||
+      reason.startsWith("start-failed:")
+    );
+  }
+
+  private scheduleAutoStartRetryIfTransient(reason: string): boolean {
+    if (
+      this.disposed ||
+      !this.settings.autoStartOnLaunch ||
+      !this.settings.licenseAccepted ||
+      this.phase !== "stopped" ||
+      !this.isTransientAutoStartReason(reason)
+    ) {
+      return false;
+    }
+    const delayMs = this.autoStartRetryDelaysMs[this.autoStartRetryAttempt];
+    if (delayMs === undefined) {
+      return false;
+    }
+    this.autoStartRetryAttempt += 1;
+    this.clearAutoStartRetryTimer();
+    this.logs.push(
+      "info",
+      "autostart",
+      `检测到瞬时启动未就绪（${reason}），将在 ${Math.round(delayMs / 1000)} 秒后执行第 ${this.autoStartRetryAttempt} 次自动重试…`,
+    );
+    this.autoStartRetryTimer = setTimeout(() => {
+      this.autoStartRetryTimer = null;
+      if (this.disposed || this.phase !== "stopped" || !this.settings.autoStartOnLaunch) {
+        return;
+      }
+      void this.autoStartIfConfigured().catch(() => undefined);
+    }, delayMs);
+    if (typeof this.autoStartRetryTimer.unref === "function") {
+      this.autoStartRetryTimer.unref();
+    }
+    return true;
+  }
+
   /**
    * 自动接管后台已在运行的 NeroNet 实例（例如 Prismux 重启后仍在运行的 24h WSL2 实例）。
    */
@@ -878,8 +983,11 @@ export class QqRuntimeController {
       return false;
     }
     const mode = this.settings.activeMode;
-    if (mode === "wsl-linux" && !this.settings.wslDistro.trim()) {
-      return false;
+    if (mode === "wsl-linux") {
+      const resolvedDistro = await this.resolveAutoStartWslDistro();
+      if (!resolvedDistro) {
+        return false;
+      }
     }
     const probe = await this.probeStatusForMode(mode);
     if (this.disposed || this.phase !== "stopped" || !probe.reachable) {
@@ -953,6 +1061,11 @@ export class QqRuntimeController {
       return { started: false, adopted: false, skipped: true, mode, reason: `phase:${this.phase}` };
     }
     if (!this.settings.licenseAccepted) {
+      this.logs.push(
+        "info",
+        "autostart",
+        "尚未确认 NeroNet 许可协议，本次跳过随 Prismux 自动拉起 QQBOT。",
+      );
       return {
         started: false,
         adopted: false,
@@ -964,6 +1077,8 @@ export class QqRuntimeController {
 
     const adopted = await this.adoptRunningInstanceIfAvailable();
     if (adopted) {
+      this.autoStartRetryAttempt = 0;
+      this.clearAutoStartRetryTimer();
       return {
         started: true,
         adopted: true,
@@ -995,6 +1110,7 @@ export class QqRuntimeController {
         "autostart",
         `已开启随 Prismux 自启动，但当前 ${mode} 模式前置条件未就绪（${readiness.detail}），本次跳过自动拉起。`,
       );
+      this.scheduleAutoStartRetryIfTransient(readiness.reason);
       return {
         started: false,
         adopted: false,
@@ -1019,6 +1135,8 @@ export class QqRuntimeController {
       } else {
         await this.startMode(mode);
       }
+      this.autoStartRetryAttempt = 0;
+      this.clearAutoStartRetryTimer();
       return {
         started: true,
         adopted: false,
@@ -1028,13 +1146,21 @@ export class QqRuntimeController {
       };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      const failReason = `start-failed:${msg}`;
       this.logs.push("warn", "autostart", `随 Prismux 自动拉起 QQBOT 失败：${msg}`);
+      // Allow bounded transient retry (e.g. cold boot or port release after plugin hot-upgrade)
+      // without leaving the controller stuck in a terminal error phase on startup.
+      if (this.autoStartRetryAttempt < this.autoStartRetryDelaysMs.length && !this.disposed) {
+        this.phase = "stopped";
+        this.statusMessage = "随 Prismux 自动启动遇到瞬时异常，正在准备自动重试…";
+        this.scheduleAutoStartRetryIfTransient(failReason);
+      }
       return {
         started: false,
         adopted: false,
         skipped: false,
         mode,
-        reason: `start-failed:${msg}`,
+        reason: failReason,
       };
     }
   }
@@ -1053,13 +1179,26 @@ export class QqRuntimeController {
     }
 
     if (mode === "wsl-linux") {
-      const distro = this.settings.wslDistro.trim();
+      const distro = await this.resolveAutoStartWslDistro();
       if (!distro) {
         return { ready: false, reason: "wsl-distro-empty", detail: "尚未选择目标 WSL2 发行版" };
       }
       try {
         const dep = await this.wslDependencyInspector(distro);
         if (!dep.hasNeroNet || !dep.hasLinuxQq || !dep.hasXvfb || !dep.hasNode24) {
+          if (
+            !dep.hasNeroNet &&
+            !dep.hasLinuxQq &&
+            !dep.hasXvfb &&
+            !dep.hasNode24 &&
+            dep.nodeVersion === null
+          ) {
+            return {
+              ready: false,
+              reason: "wsl-cold-timeout",
+              detail: `WSL (${distro}) 探测无响应（可能仍在冷启动中）`,
+            };
+          }
           const missing: string[] = [];
           if (!dep.hasNode24) missing.push("Node 24");
           if (!dep.hasXvfb) missing.push("Xvfb");
@@ -1142,6 +1281,9 @@ export class QqRuntimeController {
         mode: nextMode,
         hintAutoLogin: nextMode === "wsl-linux",
       };
+    }
+    if (patch.autoStartOnLaunch === false) {
+      this.clearAutoStartRetryTimer();
     }
     this.persistSettings();
     return this.getSettings();
@@ -1441,6 +1583,7 @@ export class QqRuntimeController {
 
   async startMode(requestedMode?: QqRuntimeMode): Promise<QqControllerSnapshot> {
     this.assertActive();
+    this.clearAutoStartRetryTimer();
     const mode = requestedMode ?? this.settings.activeMode;
     if (mode !== this.settings.activeMode) {
       this.updateSettings({ activeMode: mode });
@@ -1542,6 +1685,7 @@ export class QqRuntimeController {
     preserveExternalWslSupervisor?: boolean;
     forceStopOnDispose?: boolean;
   }): Promise<QqControllerSnapshot> {
+    this.clearAutoStartRetryTimer();
     this.clearPollTimer();
     const prevMode = this.runningMode;
     const prevIsolatedHome = this.runningIsolatedHomeDir;
@@ -1771,6 +1915,7 @@ export class QqRuntimeController {
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
+    this.clearAutoStartRetryTimer();
     if (this.settings.autoStopOnHostExit) {
       this.logs.push(
         "info",

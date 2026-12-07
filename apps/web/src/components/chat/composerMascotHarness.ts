@@ -8,6 +8,8 @@ import {
 } from "@prismux/core-contracts";
 
 export interface ComposerMascotHarnessInput {
+  /** Active model slug/name in the Composer; takes priority over Harness identity. */
+  readonly selectedModel?: string | null | undefined;
   readonly providerStatus?:
     | Pick<ServerProvider, "canonicalHarnessId" | "driver" | "instanceId">
     | null
@@ -19,7 +21,7 @@ export interface ComposerMascotHarnessInput {
 export interface ComposerMascotHarnessResolution {
   readonly harnessId: string;
   readonly displayLabel: string;
-  readonly source: "canonical" | "driver" | "instance" | "fallback";
+  readonly source: "model" | "canonical" | "driver" | "instance" | "fallback";
 }
 
 export interface MascotCatalogEntry {
@@ -41,16 +43,100 @@ function formatFallbackHarnessLabel(harnessId: string): string {
     .join(" ");
 }
 
+const MODEL_MASCOT_DISPLAY_NAMES = {
+  "claude-code": "Claude",
+  antigravity: "Gemini",
+  dsh: "DeepSeek",
+  minimax: "MiniMax",
+  grokbuild: "Grok",
+  zcode: "GLM",
+  qoder: "Qwen",
+  codex: "Codex",
+  pi: "Pi",
+} as const;
+
 /**
- * Resolves the active Composer Harness identity strictly from Harness metadata
- * (`canonicalHarnessId` -> built-in `driver` -> legacy `instanceId` stem).
- *
- * Intentionally accepts NO `selectedModel` or `modelSelection` parameter so
- * changing models under the same Harness can never switch the mascot.
+ * Maps an active Composer model slug/name (e.g. `claude-sonnet-4-6`, `gemini-2.5-pro`,
+ * `gpt-5.4`, `deepseek-r1`, `minimax-m4`, `grok-4`, `glm-4.5`, `qwen3-coder`) to the
+ * matching pixel mascot atlas ID. Returns `null` when the model family is unrecognized so
+ * callers can cleanly fall back to Harness metadata.
+ */
+export function resolveMascotIdFromModel(
+  selectedModel?: string | null | undefined,
+): { readonly harnessId: string; readonly displayLabel: string } | null {
+  const raw = selectedModel?.trim().toLowerCase();
+  if (!raw || raw.length === 0) return null;
+
+  const pick = (harnessId: keyof typeof MODEL_MASCOT_DISPLAY_NAMES) => ({
+    harnessId,
+    displayLabel: MODEL_MASCOT_DISPLAY_NAMES[harnessId],
+  });
+
+  // 1. Specific model family keywords (checked before vendor prefixes so routed
+  //    models like `openrouter/anthropic/claude-opus-4` or `dsh/minimax-m4` match accurately).
+  if (/(?:claude|sonnet|opus|haiku)/u.test(raw)) {
+    return pick("claude-code");
+  }
+  if (/(?:gemini|gemma|antigravity)/u.test(raw)) {
+    return pick("antigravity");
+  }
+  if (/(?:deepseek|\bdsh\b)/u.test(raw)) {
+    return pick("dsh");
+  }
+  if (/(?:minimax|abab)/u.test(raw)) {
+    return pick("minimax");
+  }
+  if (/grok/u.test(raw)) {
+    return pick("grokbuild");
+  }
+  if (/(?:chatglm|glm|zhipu|bigmodel|zcode)/u.test(raw)) {
+    return pick("zcode");
+  }
+  if (/(?:qwen|qwq|qoder|tongyi|dashscope)/u.test(raw)) {
+    return pick("qoder");
+  }
+  if (/(?:gpt|codex|chatgpt|(?:^|[/:\s_-])o[134](?:$|[-._\s]))/u.test(raw)) {
+    return pick("codex");
+  }
+  if (/(?:(?:^|[/:\s_-])pi(?:$|[-._\s/])|inflection)/u.test(raw)) {
+    return pick("pi");
+  }
+
+  // 2. Vendor prefix fallbacks (e.g. `anthropic/...`, `google/...`, `openai/...`, `xai/...`).
+  if (/(?:^|[/:\s_-])anthropic(?:$|[/:\s_-])/u.test(raw)) {
+    return pick("claude-code");
+  }
+  if (/(?:^|[/:\s_-])google(?:$|[/:\s_-])/u.test(raw)) {
+    return pick("antigravity");
+  }
+  if (/(?:^|[/:\s_-])openai(?:$|[/:\s_-])/u.test(raw)) {
+    return pick("codex");
+  }
+  if (/(?:^|[/:\s_-])xai(?:$|[/:\s_-])/u.test(raw)) {
+    return pick("grokbuild");
+  }
+
+  return null;
+}
+
+/**
+ * Resolves the active Composer mascot identity by following the currently selected
+ * **Model** first (`selectedModel`), and falling back gracefully to Harness metadata
+ * (`canonicalHarnessId` -> built-in `driver` -> legacy `instanceId` stem) only when
+ * no model is selected or the model family is unrecognized.
  */
 export function resolveComposerMascotHarness(
   input: ComposerMascotHarnessInput,
 ): ComposerMascotHarnessResolution {
+  const fromModel = resolveMascotIdFromModel(input.selectedModel);
+  if (fromModel) {
+    return {
+      harnessId: fromModel.harnessId,
+      displayLabel: fromModel.displayLabel,
+      source: "model",
+    };
+  }
+
   const rawCanonical = input.providerStatus?.canonicalHarnessId?.trim();
   if (rawCanonical && rawCanonical.length > 0) {
     const known = normalizeKnownCanonicalHarnessId(rawCanonical);

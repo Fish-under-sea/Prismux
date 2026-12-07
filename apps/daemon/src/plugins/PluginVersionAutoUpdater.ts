@@ -36,12 +36,15 @@ interface PersistedAutoUpgradeState {
   readonly schemaVersion: 1;
   readonly lastCheckedHostVersion: string;
   readonly lastCheckedAt: number;
+  readonly needsRetry?: boolean;
   readonly lastRunSummary?: PluginAutoUpgradeRunSummary;
 }
 
 export interface PluginVersionAutoUpdaterDeps {
   readonly stateDir: string;
   readonly hostVersion: string;
+  /** Optional policy predicate; defaults to `true` (auto-upgrade installed official plugins on software update). */
+  readonly isEnabled?: () => boolean;
   readonly listInstalledPlugins: () => Promise<readonly InstalledPluginRecord[]>;
   readonly loadOfficialCatalog: () => Promise<OfficialPluginCatalog | null>;
   readonly upgradeOfficialPlugin: (
@@ -59,8 +62,10 @@ export interface PluginVersionAutoUpdaterDeps {
 
 export interface PluginVersionAutoUpdaterStatus {
   readonly hostVersion: string;
+  readonly enabled: boolean;
   readonly lastCheckedHostVersion: string | null;
   readonly lastCheckedAt: number | null;
+  readonly needsRetry: boolean;
   readonly running: boolean;
   readonly scheduled: boolean;
   readonly lastRunSummary: PluginAutoUpgradeRunSummary | null;
@@ -215,6 +220,7 @@ export class PluginVersionAutoUpdater {
         schemaVersion: 1,
         lastCheckedHostVersion: lastVer,
         lastCheckedAt: lastAt,
+        ...(rec["needsRetry"] === true ? { needsRetry: true } : {}),
         ...(rec["lastRunSummary"] && typeof rec["lastRunSummary"] === "object"
           ? { lastRunSummary: rec["lastRunSummary"] as PluginAutoUpgradeRunSummary }
           : {}),
@@ -226,11 +232,27 @@ export class PluginVersionAutoUpdater {
     }
   }
 
+  private isEnabled(): boolean {
+    return this.deps.isEnabled ? this.deps.isEnabled() !== false : true;
+  }
+
+  private static summaryHasUnresolvedFailure(summary: PluginAutoUpgradeRunSummary): boolean {
+    if (
+      summary.reason.startsWith("catalog-") ||
+      summary.reason.startsWith("list-installed-failed")
+    ) {
+      return true;
+    }
+    return summary.results.some((item) => item.outcome === "failed");
+  }
+
   private persistState(summary: PluginAutoUpgradeRunSummary): void {
+    const needsRetry = PluginVersionAutoUpdater.summaryHasUnresolvedFailure(summary);
     const next: PersistedAutoUpgradeState = {
       schemaVersion: 1,
       lastCheckedHostVersion: this.hostVersion,
       lastCheckedAt: summary.checkedAt,
+      ...(needsRetry ? { needsRetry: true } : {}),
       lastRunSummary: summary,
     };
     this.cachedState = next;
@@ -246,8 +268,10 @@ export class PluginVersionAutoUpdater {
     const state = this.readState();
     return {
       hostVersion: this.hostVersion,
+      enabled: this.isEnabled(),
       lastCheckedHostVersion: state?.lastCheckedHostVersion ?? null,
       lastCheckedAt: state?.lastCheckedAt ?? null,
+      needsRetry: state?.needsRetry === true,
       running: this.inFlight !== null,
       scheduled: this.delayTimer !== null,
       lastRunSummary: state?.lastRunSummary ?? null,
@@ -255,19 +279,21 @@ export class PluginVersionAutoUpdater {
   }
 
   /**
-   * Schedules a single deferred check ONLY when the persisted `lastCheckedHostVersion`
-   * differs from the current `hostVersion`. On normal launches of the same version,
-   * returns `false` synchronously without even allocating a `setTimeout` timer.
+   * Schedules a single deferred check ONLY when auto-upgrade is enabled AND either:
+   * - the persisted `lastCheckedHostVersion` differs from the current `hostVersion`, OR
+   * - the previous check for this host version ended with an unresolved transient failure (`needsRetry: true`).
+   * On normal launches of the same version with no pending retry, returns `false` synchronously
+   * without allocating a `setTimeout` timer or making any network call.
    */
   scheduleIfHostVersionChanged(delayMs = 3_500): boolean {
-    if (this.disposed || this.hostVersion.length === 0) {
+    if (this.disposed || this.hostVersion.length === 0 || !this.isEnabled()) {
       return false;
     }
     if (this.inFlight !== null || this.delayTimer !== null) {
       return false;
     }
     const state = this.readState();
-    if (state?.lastCheckedHostVersion === this.hostVersion) {
+    if (state?.lastCheckedHostVersion === this.hostVersion && state.needsRetry !== true) {
       return false;
     }
 
@@ -319,7 +345,20 @@ export class PluginVersionAutoUpdater {
       };
     }
 
-    if (previousHostVersion === this.hostVersion) {
+    if (!this.isEnabled()) {
+      return {
+        hostVersion: this.hostVersion,
+        previousHostVersion,
+        checkedAt,
+        triggered: false,
+        reason: "auto-upgrade-disabled",
+        results: [],
+      };
+    }
+
+    const isRetryAfterFailure =
+      previousHostVersion === this.hostVersion && state?.needsRetry === true;
+    if (previousHostVersion === this.hostVersion && !isRetryAfterFailure) {
       return {
         hostVersion: this.hostVersion,
         previousHostVersion,
@@ -481,7 +520,11 @@ export class PluginVersionAutoUpdater {
       previousHostVersion,
       checkedAt,
       triggered: true,
-      reason: previousHostVersion ? "host-version-updated" : "initial-version-check",
+      reason: isRetryAfterFailure
+        ? "retry-after-previous-failure"
+        : previousHostVersion
+          ? "host-version-updated"
+          : "initial-version-check",
       results,
     };
     this.persistState(summary);

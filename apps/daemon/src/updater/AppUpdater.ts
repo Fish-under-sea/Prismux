@@ -2573,6 +2573,9 @@ export class AppUpdater {
         : {}),
       ...(patch.timeoutMs !== undefined ? { timeoutMs: patch.timeoutMs } : {}),
       ...(patch.autoCheckEnabled !== undefined ? { autoCheckEnabled: patch.autoCheckEnabled } : {}),
+      ...(patch.pluginAutoUpgradeEnabled !== undefined
+        ? { pluginAutoUpgradeEnabled: patch.pluginAutoUpgradeEnabled }
+        : {}),
     };
     const validated = this.validatePolicy(merged);
     const shouldResumeAutoCheck = this.autoCheckLifecycleEnabled || this.autoCheckStarted;
@@ -3294,6 +3297,10 @@ export class AppUpdater {
       raw.autoCheckEnabled === undefined
         ? Boolean(DEFAULT_UPDATE_POLICY.autoCheckEnabled)
         : Boolean(raw.autoCheckEnabled);
+    const pluginAutoUpgradeEnabled =
+      raw.pluginAutoUpgradeEnabled === undefined
+        ? DEFAULT_UPDATE_POLICY.pluginAutoUpgradeEnabled !== false
+        : Boolean(raw.pluginAutoUpgradeEnabled);
 
     return {
       routePreference: raw.routePreference as NetworkRoutePreference,
@@ -3302,6 +3309,7 @@ export class AppUpdater {
       pluginRegistryOverride: raw.pluginRegistryOverride,
       timeoutMs: Math.round(raw.timeoutMs),
       autoCheckEnabled,
+      pluginAutoUpgradeEnabled,
     };
   }
 

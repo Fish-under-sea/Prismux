@@ -191,7 +191,15 @@ export async function listWslDistros(): Promise<{
 
 export function buildWslDependencyProbeScript(): string {
   return [
-    "NODE_VER=$(node -v 2>/dev/null || true)",
+    'NODE_BIN=""',
+    'if [ -n "${HOME:-}" ] && [ -x "$HOME/.prismux-qq-wsl/neronet/node" ]; then',
+    '  NODE_BIN="$HOME/.prismux-qq-wsl/neronet/node"',
+    "elif command -v node >/dev/null 2>&1; then",
+    "  NODE_BIN=$(command -v node)",
+    "elif [ -x /usr/local/bin/node ]; then",
+    "  NODE_BIN=/usr/local/bin/node",
+    "fi",
+    'NODE_VER=$([ -n "$NODE_BIN" ] && "$NODE_BIN" -v 2>/dev/null || true)',
     "HAS_XVFB=$(command -v Xvfb >/dev/null 2>&1 && echo 1 || echo 0)",
     "QQ_BIN=$([ -x /opt/QQ/qq ] && echo /opt/QQ/qq || (command -v qq 2>/dev/null || true))",
     "MISSING_QQ_LIBS=''",
@@ -212,7 +220,7 @@ export async function inspectWslDistroDependencies(distro: string): Promise<WslD
     const { stdout } = await execWslBashScript({
       distro,
       script: probeCmd,
-      timeoutMs: 12_000,
+      timeoutMs: 20_000,
     });
     const line = stdout.trim().split(/\r?\n/).pop() ?? "";
     const [nodeVerRaw, xvfbRaw, qqRaw, capRaw, nnRaw, missingLibsRaw] = line.split("|");

@@ -123,17 +123,23 @@ const syncJsonVersionFile = Effect.fn("syncJsonVersionFile")(function* (
     return true;
   }
 
-  const encoded = yield* encodePackageJson({ ...parsed, version }).pipe(
-    Effect.mapError(
-      (cause) =>
-        new ReleasePackageManifestError({
-          operation: "encode",
-          filePath,
-          cause,
-        }),
-    ),
-  );
-  yield* fs.writeFileString(filePath, `${encoded}\n`).pipe(
+  // Prefer an in-place top-level `"version"` replacement so existing `vp fmt`
+  // formatting (e.g. single-line arrays in `plugin.manifest.json`) is preserved
+  // verbatim and never drifts between `release-all.ts` packaging and `vp fmt`.
+  const inPlaceVersionRe = /^(\s*"version"\s*:\s*")([^"]+)(")/m;
+  const nextText = inPlaceVersionRe.test(rawText)
+    ? rawText.replace(inPlaceVersionRe, `$1${version}$3`)
+    : `${yield* encodePackageJson({ ...parsed, version }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ReleasePackageManifestError({
+              operation: "encode",
+              filePath,
+              cause,
+            }),
+        ),
+      )}\n`;
+  yield* fs.writeFileString(filePath, nextText).pipe(
     Effect.mapError(
       (cause) =>
         new ReleasePackageManifestError({

@@ -7,11 +7,12 @@ import {
   resolveEffectiveMascotSelection,
   resolveMascotAtlasTarget,
   resolveMascotDisplayLabel,
+  resolveMascotIdFromModel,
   type MascotCatalogEntry,
 } from "./composerMascotHarness";
 
 describe("resolveComposerMascotHarness", () => {
-  it("resolves all 8 Issue #19 Harnesses plus MiniMax via canonicalHarnessId and always spells Antigravity in full", () => {
+  it("resolves all 8 Issue #19 Harnesses plus MiniMax via canonicalHarnessId when no model is provided", () => {
     const cases: ReadonlyArray<{
       readonly raw: string;
       readonly id: string;
@@ -45,39 +46,67 @@ describe("resolveComposerMascotHarness", () => {
     }
   });
 
-  it("switches mascot immediately when Harness changes and never changes when switching Models under the same Harness", () => {
+  it("switches mascot immediately when selectedModel changes even under the same Harness, and falls back to Harness for unknown models", () => {
     const dshProvider = {
       instanceId: ProviderInstanceId.make("acp-work-1"),
       driver: ProviderDriverKind.make("acpRegistry"),
       canonicalHarnessId: "dsh",
     };
-    const codexProvider = {
-      instanceId: ProviderInstanceId.make("codex-work"),
-      driver: ProviderDriverKind.make("codex"),
-      canonicalHarnessId: "codex",
-    };
 
-    // Simulate switching models inside the same DSH Harness (Claude / GPT / Gemini / DeepSeek / Grok).
-    // The resolver deliberately has no model parameter, so every model choice yields the exact same Harness.
-    const modelChoices = [
-      "claude-sonnet-4-6",
-      "gpt-5.4",
-      "gemini-2.5-pro",
-      "deepseek-r1",
-      "grok-4",
+    const modelCases: ReadonlyArray<{
+      readonly selectedModel: string;
+      readonly expectedId: string;
+      readonly expectedLabel: string;
+    }> = [
+      { selectedModel: "claude-sonnet-4-6", expectedId: "claude-code", expectedLabel: "Claude" },
+      {
+        selectedModel: "anthropic/claude-opus-4-6",
+        expectedId: "claude-code",
+        expectedLabel: "Claude",
+      },
+      { selectedModel: "gpt-5.4", expectedId: "codex", expectedLabel: "Codex" },
+      { selectedModel: "gpt-6.1-sol", expectedId: "codex", expectedLabel: "Codex" },
+      { selectedModel: "o3-mini", expectedId: "codex", expectedLabel: "Codex" },
+      { selectedModel: "gemini-2.5-pro", expectedId: "antigravity", expectedLabel: "Gemini" },
+      { selectedModel: "Gemini 4 Neon", expectedId: "antigravity", expectedLabel: "Gemini" },
+      { selectedModel: "deepseek-r1", expectedId: "dsh", expectedLabel: "DeepSeek" },
+      { selectedModel: "Minimax-M4 · 付费组", expectedId: "minimax", expectedLabel: "MiniMax" },
+      { selectedModel: "grok-4", expectedId: "grokbuild", expectedLabel: "Grok" },
+      { selectedModel: "glm-4.5", expectedId: "zcode", expectedLabel: "GLM" },
+      { selectedModel: "qwen3-coder-plus", expectedId: "qoder", expectedLabel: "Qwen" },
+      { selectedModel: "pi-2.5", expectedId: "pi", expectedLabel: "Pi" },
     ];
-    const resultsAcrossModels = modelChoices.map((_selectedModel) =>
-      resolveComposerMascotHarness({ providerStatus: dshProvider }),
-    );
-    for (const result of resultsAcrossModels) {
-      expect(result.harnessId).toBe("dsh");
-      expect(result.displayLabel).toBe("DSH");
+
+    for (const item of modelCases) {
+      expect(resolveMascotIdFromModel(item.selectedModel)).toEqual({
+        harnessId: item.expectedId,
+        displayLabel: item.expectedLabel,
+      });
+      const result = resolveComposerMascotHarness({
+        selectedModel: item.selectedModel,
+        providerStatus: dshProvider,
+      });
+      expect(result).toEqual({
+        harnessId: item.expectedId,
+        displayLabel: item.expectedLabel,
+        source: "model",
+      });
     }
 
-    // Switching Harness immediately switches the mascot identity.
-    const afterHarnessSwitch = resolveComposerMascotHarness({ providerStatus: codexProvider });
-    expect(afterHarnessSwitch.harnessId).toBe("codex");
-    expect(afterHarnessSwitch.displayLabel).toBe("Codex");
+    // Unrecognized custom model name falls back cleanly to the active Harness.
+    const unknownModelResult = resolveComposerMascotHarness({
+      selectedModel: "custom-internal-model-v1",
+      providerStatus: dshProvider,
+    });
+    expect(unknownModelResult).toEqual({
+      harnessId: "dsh",
+      displayLabel: "DSH",
+      source: "canonical",
+    });
+
+    // Ensure substrings like "copilot" or "rapid" do not falsely match "pi".
+    expect(resolveMascotIdFromModel("copilot-next")).toBeNull();
+    expect(resolveMascotIdFromModel("rapid-v2")).toBeNull();
   });
 
   it("falls back cleanly from canonicalHarnessId -> driver -> instanceId -> default", () => {

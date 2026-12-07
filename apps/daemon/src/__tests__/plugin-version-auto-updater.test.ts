@@ -286,5 +286,72 @@ NodeTest.describe(
         NodeAssert.equal(hasPluginPermissionEscalation(installed, modelVis).escalated, true);
       },
     );
+
+    NodeTest.test(
+      "marks needsRetry on transient failure and retries automatically on next launch until upgraded",
+      async () => {
+        const stateDir = createTempDir();
+        let attempt = 0;
+        const makeUpdater = () =>
+          new PluginVersionAutoUpdater({
+            stateDir,
+            hostVersion: "0.4.3-rc.2",
+            listInstalledPlugins: async () => [makeInstalled("qq", "0.4.2-rc.1")],
+            loadOfficialCatalog: async () => makeCatalog([{ id: "qq", version: "0.4.3-rc.2" }]),
+            upgradeOfficialPlugin: async () => {
+              attempt += 1;
+              if (attempt === 1) {
+                throw new Error("SHA256 checksum mismatch (transient)");
+              }
+              return { version: "0.4.3-rc.2" };
+            },
+          });
+
+        const firstUpdater = makeUpdater();
+        const first = await firstUpdater.runOnceIfHostVersionChanged();
+        NodeAssert.equal(first.triggered, true);
+        NodeAssert.equal(first.results[0]?.outcome, "failed");
+        NodeAssert.equal(firstUpdater.getStatus().needsRetry, true);
+        firstUpdater.dispose();
+
+        // Next Prismux launch on the SAME hostVersion must automatically retry and clear needsRetry.
+        const secondUpdater = makeUpdater();
+        NodeAssert.equal(secondUpdater.getStatus().needsRetry, true);
+        const second = await secondUpdater.runOnceIfHostVersionChanged();
+        NodeAssert.equal(second.triggered, true);
+        NodeAssert.equal(second.reason, "retry-after-previous-failure");
+        NodeAssert.equal(second.results[0]?.outcome, "upgraded");
+        NodeAssert.equal(secondUpdater.getStatus().needsRetry, false);
+        NodeAssert.equal(secondUpdater.scheduleIfHostVersionChanged(500), false);
+        secondUpdater.dispose();
+      },
+    );
+
+    NodeTest.test(
+      "respects isEnabled policy predicate (defaults to true, skips cleanly when disabled)",
+      async () => {
+        const stateDir = createTempDir();
+        let catalogCalls = 0;
+        const updater = new PluginVersionAutoUpdater({
+          stateDir,
+          hostVersion: "0.4.3-rc.2",
+          isEnabled: () => false,
+          listInstalledPlugins: async () => [makeInstalled("qq", "0.4.2-rc.1")],
+          loadOfficialCatalog: async () => {
+            catalogCalls += 1;
+            return makeCatalog([{ id: "qq", version: "0.4.3-rc.2" }]);
+          },
+          upgradeOfficialPlugin: async () => ({ version: "0.4.3-rc.2" }),
+        });
+
+        NodeAssert.equal(updater.getStatus().enabled, false);
+        NodeAssert.equal(updater.scheduleIfHostVersionChanged(100), false);
+        const summary = await updater.runOnceIfHostVersionChanged();
+        NodeAssert.equal(summary.triggered, false);
+        NodeAssert.equal(summary.reason, "auto-upgrade-disabled");
+        NodeAssert.equal(catalogCalls, 0);
+        updater.dispose();
+      },
+    );
   },
 );

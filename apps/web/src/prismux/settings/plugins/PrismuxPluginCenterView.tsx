@@ -117,6 +117,14 @@ export function parsePluginRegistryOverrideFromUpdaterStatus(
   return "auto";
 }
 
+export function parsePluginAutoUpgradeEnabledFromUpdaterStatus(payload: unknown): boolean {
+  if (typeof payload !== "object" || payload === null) return true;
+  const policy = (payload as Record<string, unknown>).policy;
+  if (typeof policy !== "object" || policy === null) return true;
+  const raw = (policy as Record<string, unknown>).pluginAutoUpgradeEnabled;
+  return raw !== false;
+}
+
 const REGISTRY_OVERRIDE_LABELS: Readonly<Record<PluginRegistryOverrideValue, string>> = {
   auto: "智能测速（自动切换）",
   npmmirror: "国内镜像（npmmirror）",
@@ -211,6 +219,8 @@ export function PrismuxPluginCenterView({
   const [npmInput, setNpmInput] = useState("");
   const [registryOverride, setRegistryOverride] = useState<PluginRegistryOverrideValue>("auto");
   const [savingRegistry, setSavingRegistry] = useState(false);
+  const [pluginAutoUpgradeEnabled, setPluginAutoUpgradeEnabled] = useState(true);
+  const [savingAutoUpgrade, setSavingAutoUpgrade] = useState(false);
   const [creatorGuideOpen, setCreatorGuideOpen] = useState(false);
   const localFileInputRef = useRef<HTMLInputElement>(null);
   const networkPreference = pluginRegistryOverrideToNetworkPreference(registryOverride);
@@ -274,6 +284,7 @@ export function PrismuxPluginCenterView({
         dispatchPrismuxPluginsChanged();
         if (updaterRes !== null) {
           setRegistryOverride(parsePluginRegistryOverrideFromUpdaterStatus(updaterRes));
+          setPluginAutoUpgradeEnabled(parsePluginAutoUpgradeEnabledFromUpdaterStatus(updaterRes));
         }
         if (options?.notifyUser) {
           const merged = mergePluginCenterItems(nextCatalog, nextInstalled, previousVersions);
@@ -324,6 +335,32 @@ export function PrismuxPluginCenterView({
       }
     },
     [daemon],
+  );
+
+  const handlePluginAutoUpgradeChange = useCallback(
+    async (next: boolean) => {
+      const previous = pluginAutoUpgradeEnabled;
+      setPluginAutoUpgradeEnabled(next);
+      setSavingAutoUpgrade(true);
+      setErrorMsg(null);
+      try {
+        await daemon.requestJson<unknown>("/v1/updater/policy", {
+          method: "POST",
+          body: JSON.stringify({ pluginAutoUpgradeEnabled: next }),
+        });
+        setStatusMsg(
+          next
+            ? "已开启「软件更新时自动升级已安装官方插件」（默认开启）。"
+            : "已关闭「软件更新时自动升级已安装官方插件」，后续需在插件中心手动升级。",
+        );
+      } catch (err) {
+        setPluginAutoUpgradeEnabled(previous);
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+      } finally {
+        setSavingAutoUpgrade(false);
+      }
+    },
+    [daemon, pluginAutoUpgradeEnabled],
   );
 
   useEffect(() => {
@@ -1306,9 +1343,30 @@ export function PrismuxPluginCenterView({
               <code className="rounded bg-foreground/[0.06] px-1 py-0.5 font-mono text-[11px] text-foreground dark:bg-white/[0.08]">
                 qq
               </code>{" "}
+              /{" "}
+              <code className="rounded bg-foreground/[0.06] px-1 py-0.5 font-mono text-[11px] text-foreground dark:bg-white/[0.08]">
+                composer-mascots
+              </code>{" "}
               默认不预装，按需安装并支持随时无残留卸载。
             </p>
           </div>
+          <label className="flex shrink-0 cursor-pointer items-center gap-2.5 rounded-lg border border-border/60 bg-background/45 px-3 py-2 text-xs">
+            <div className="min-w-0">
+              <div className="font-medium text-foreground">随软件更新自动升级已安装插件</div>
+              <div className="text-[11px] text-muted-foreground">
+                默认开启 · 软件升级后自动静默更新已安装官方插件
+              </div>
+            </div>
+            <Switch
+              aria-label="随软件更新自动升级已安装插件"
+              data-testid="plugin-auto-upgrade-switch"
+              checked={pluginAutoUpgradeEnabled}
+              disabled={savingAutoUpgrade || !daemonReady}
+              onCheckedChange={(checked) => {
+                void handlePluginAutoUpgradeChange(Boolean(checked));
+              }}
+            />
+          </label>
         </div>
       </div>
 

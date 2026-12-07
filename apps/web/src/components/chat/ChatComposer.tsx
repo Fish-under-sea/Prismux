@@ -4092,6 +4092,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       </ComposerBanner.Dock>
       <div className="relative">
         <ComposerMascotRoofStage
+          selectedModel={selectedModelForPickerWithCustomFallback || selectedModel || null}
           providerStatus={selectedProviderStatus}
           driverKind={selectedProvider ?? null}
           instanceId={selectedInstanceId ?? null}

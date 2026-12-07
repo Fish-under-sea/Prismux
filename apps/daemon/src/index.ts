@@ -778,6 +778,7 @@ export class PrismuxDaemon {
     this.pluginAutoUpdater = new PluginVersionAutoUpdater({
       stateDir: this.pluginInstaller.getPluginsDir(),
       hostVersion: resolvedHostVersion,
+      isEnabled: () => this.appUpdater.getPolicy().pluginAutoUpgradeEnabled !== false,
       listInstalledPlugins: () => this.pluginInstaller.listInstalled(),
       loadOfficialCatalog: () => this.businessService.loadOfficialCatalogForAutoUpgrade(),
       upgradeOfficialPlugin: (pluginId, opts) =>

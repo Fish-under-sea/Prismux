@@ -391,7 +391,7 @@ export function apply(ctx: PluginContext & DeclarativePanelRegistrar): void {
         ],
         actions: [
           { id: "reset_position", label: "重置屋檐位置" },
-          { id: "follow_harness", label: "自动跟随当前智能体" },
+          { id: "follow_harness", label: "自动跟随当前模型" },
         ],
         root: {
           type: "Stack",
@@ -402,7 +402,7 @@ export function apply(ctx: PluginContext & DeclarativePanelRegistrar): void {
             {
               type: "Card",
               id: "summary-card",
-              title: "智能体像素伴宠图鉴",
+              title: "模型像素伴宠图鉴",
               children: [
                 {
                   type: "Stack",
@@ -413,18 +413,18 @@ export function apply(ctx: PluginContext & DeclarativePanelRegistrar): void {
                     {
                       type: "Text",
                       id: "ready-text",
-                      content: `已就绪智能体：${readyList || "无"}`,
+                      content: `已就绪伴宠图集：${readyList || "无"}`,
                     },
                     {
                       type: "Text",
                       id: "pending-text",
-                      content: `待补充智能体（自动回退）：${pendingList || "无"}`,
+                      content: `待补充图集（自动回退）：${pendingList || "无"}`,
                       tone: "muted",
                     },
                     {
                       type: "Badge",
                       id: "token-badge",
-                      label: "0 Token · 仅随智能体切换",
+                      label: "0 Token · 随当前模型切换",
                       variant: "success",
                     },
                   ],
@@ -459,7 +459,7 @@ export function apply(ctx: PluginContext & DeclarativePanelRegistrar): void {
                 {
                   type: "Button",
                   id: "follow-harness-btn",
-                  label: "自动跟随当前智能体",
+                  label: "自动跟随当前模型",
                   actionId: "follow_harness",
                   variant: "secondary",
                 },

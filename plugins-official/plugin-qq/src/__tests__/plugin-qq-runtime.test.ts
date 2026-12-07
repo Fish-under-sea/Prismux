@@ -1517,6 +1517,74 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
     await controller.dispose();
   });
 
+  test("autoStartIfConfigured auto-discovers default WSL2 distro when wslDistro is empty and retries transient cold-start failures", async () => {
+    const dir = createTempDir();
+    let inspectCalls = 0;
+    let startedMode: string | null = null;
+    const offlineProbe = async () => ({
+      reachable: false,
+      ready: false,
+      waitingForLogin: false,
+      state: "unreachable",
+      reason: null,
+      selfId: null,
+      rawStatusCode: null,
+    });
+
+    const controller: QqRuntimeController = new QqRuntimeController({
+      pluginDataDir: dir,
+      wslStatusProber: offlineProbe,
+      winStatusProber: offlineProbe,
+      wslDistroLister: async () => ({
+        available: true,
+        distros: [{ name: "Ubuntu-24.04", version: 2, isDefault: true }],
+      }),
+      wslDependencyInspector: async (distro) => {
+        inspectCalls += 1;
+        // First call simulates cold WSL2 VM boot timeout (all-false + null nodeVersion).
+        if (inspectCalls === 1) {
+          return {
+            distro,
+            hasNode24: false,
+            nodeVersion: null,
+            hasXvfb: false,
+            hasLinuxQq: false,
+            hasCaptureTool: false,
+            hasNeroNet: false,
+          };
+        }
+        return {
+          distro,
+          hasNode24: true,
+          nodeVersion: "v24.14.0",
+          hasXvfb: true,
+          hasLinuxQq: true,
+          hasCaptureTool: true,
+          hasNeroNet: true,
+        };
+      },
+      autoStartRetryDelaysMs: [25],
+      startModeOverride: async (mode) => {
+        startedMode = mode;
+        return controller.getSnapshot();
+      },
+    });
+
+    controller.acceptLicense(true);
+    controller.updateSettings({ activeMode: "wsl-linux", wslDistro: "", autoStartOnLaunch: true });
+
+    const first = await controller.autoStartIfConfigured();
+    assert.equal(first.started, false);
+    assert.equal(first.reason, "wsl-cold-timeout");
+    assert.equal(controller.getSettings().wslDistro, "Ubuntu-24.04");
+
+    // Wait for bounded auto-retry timer to fire and launch successfully.
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(inspectCalls >= 2, true);
+    assert.equal(startedMode, "wsl-linux");
+    await controller.dispose();
+  });
+
   test("dispose() honors autoStopOnHostExit switch for WSL/managed instances (true stops supervisor, false detaches cleanly)", async () => {
     const onlineProbe = async () => ({
       reachable: true,

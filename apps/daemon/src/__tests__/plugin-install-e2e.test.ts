@@ -661,6 +661,20 @@ test("mergeOfficialPluginCatalogs prefers newer remote SemVer plugin versions ov
   // Older remote must never downgrade newer local catalog.
   const noDowngrade = mergeOfficialPluginCatalogs(remote, local);
   assert.equal(noDowngrade.plugins[0]?.version, "0.2.8-rc.1");
+
+  // Same SemVer remote catalog with refreshed valid SHA-256 supersedes stale bundled checksum.
+  const remoteRefreshedSameVersion = {
+    ...remote,
+    plugins: [
+      {
+        ...remote.plugins[0]!,
+        sha256: "c".repeat(64),
+      },
+    ],
+  };
+  const refreshedSame = mergeOfficialPluginCatalogs(remote, remoteRefreshedSameVersion);
+  assert.equal(refreshedSame.plugins[0]?.version, "0.2.8-rc.1");
+  assert.equal(refreshedSame.plugins[0]?.sha256, "c".repeat(64));
 });
 
 test("hot-upgrading a multi-file ESM plugin invalidates transitive relative submodules in the same daemon process", async () => {

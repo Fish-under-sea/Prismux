@@ -5605,6 +5605,9 @@ export class DaemonRpcServer {
     if (rawParams.autoCheckEnabled !== undefined) {
       patch.autoCheckEnabled = requireBooleanParam(rawParams, "autoCheckEnabled");
     }
+    if (rawParams.pluginAutoUpgradeEnabled !== undefined) {
+      patch.pluginAutoUpgradeEnabled = requireBooleanParam(rawParams, "pluginAutoUpgradeEnabled");
+    }
 
     try {
       return updater.setPolicy(patch);
