@@ -980,9 +980,23 @@ export const make = Effect.gen(function* () {
         const viewerRoots = new Map<string, string[]>();
         const refinedProjectIdsByHost = new Map<string, ProjectId[]>();
         const seen = new Set<string>();
-        for (const project of projects) {
+        const orderedProjects =
+          filter.projectId === undefined && filter.projectIds === undefined
+            ? projects.toSorted(
+                (left, right) =>
+                  Number(left.archivedAt != null) - Number(right.archivedAt != null),
+              )
+            : projects;
+        for (const project of orderedProjects) {
           if (filter.projectId !== undefined && project.id !== filter.projectId) continue;
           if (filter.projectIds !== undefined && !filter.projectIds.includes(project.id)) continue;
+          if (
+            filter.projectId === undefined &&
+            filter.projectIds === undefined &&
+            project.archivedAt != null
+          ) {
+            continue;
+          }
           const identity = project.repositoryIdentity;
           let kind = identity?.provider;
           const repository = sourceControlDefinitions.repositorySelector(

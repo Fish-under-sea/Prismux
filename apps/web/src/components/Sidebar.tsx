@@ -166,6 +166,7 @@ import {
   useServerConfigs,
   useQuietThreadShells,
   useWorkspaces,
+  waitForProject,
   waitForWorkspace,
 } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
@@ -1534,7 +1535,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
   const { canPinProjectGroup: canPinProject, setProjectGroupPinned } = useProjectPin();
-  const { canRemoveProjectGroup, removeProjectGroup } = useProjectRemoval();
+  const {
+    canRemoveProjectGroup,
+    removeProjectGroup,
+    canDeleteProjectGroup,
+    deleteProjectGroup,
+  } = useProjectRemoval();
   const startThreadInProjectFolder = useStableCallback((group: SidebarProjectSnapshot) => {
     if (isMobile) setOpenMobile(false);
     void handleNewThread(scopeProjectRef(group.environmentId, group.id), {
@@ -1737,11 +1743,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               {
                 id: "remove-project",
                 label: gt("Remove project"),
-                icon: "trash",
-                destructive: true,
+                destructive: false,
                 separatorBefore: true,
                 disabled: !canRemoveProjectGroup(group),
               },
+              ...(!group.isScratch && !isChiefWorkspaceGroup(group)
+                ? [
+                    {
+                      id: "delete-project",
+                      label: orcaCopy.isZh ? "删除项目" : "Delete project",
+                      icon: "trash",
+                      destructive: true,
+                      disabled: !canDeleteProjectGroup(group),
+                    },
+                  ]
+                : []),
             ],
             position,
             source,
@@ -1782,6 +1798,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "remove-project":
             void removeProjectGroup(group);
+            return;
+          case "delete-project":
+            void deleteProjectGroup(group);
             return;
         }
       })();
@@ -4181,11 +4200,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setCreateProjectDialogEnvId(targetEnvId);
   });
 
-  const handlePickParentFolder = useStableCallback(async (): Promise<string | null> => {
-    const api = readLocalApi();
-    if (!isElectron || !api) return null;
-    return api.dialogs.pickFolder().catch(() => null);
-  });
+  const handlePickParentFolder = useStableCallback(
+    async (initialPath?: string): Promise<string | null> => {
+      const api = readLocalApi();
+      if (!isElectron || !api) return null;
+      const trimmed = initialPath?.trim();
+      return api.dialogs
+        .pickFolder(trimmed ? { initialPath: trimmed } : undefined)
+        .catch(() => null);
+    },
+  );
 
   const handleSubmitCloneProject = useStableCallback(
     async (input: {
@@ -4232,8 +4256,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         }
         return false;
       }
+      const projectRef = scopeProjectRef(input.environmentId, result.value.projectId);
+      await waitForProject(projectRef, 3_000).catch(() => null);
       if (isMobile) setOpenMobile(false);
-      void handleNewThread(scopeProjectRef(input.environmentId, projectId));
+      void handleNewThread(projectRef);
       return true;
     },
   );

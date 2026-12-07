@@ -215,7 +215,7 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
         id: workspace.projectId,
       });
       const project = projectByKey.get(projectKey);
-      if (!project || project.archivedAt !== null) continue;
+      if (!project || project.archivedAt !== null || isChiefWorkspaceProject(project)) continue;
       const wsKey = `${workspace.environmentId}:${workspace.id}`;
       const memberThreads = [...(threadsByWorkspaceKey.get(wsKey) ?? [])].sort((a, b) => {
         const bMs = Date.parse(b.latestRun?.completedAt ?? b.updatedAt ?? b.createdAt) || 0;

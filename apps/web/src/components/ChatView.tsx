@@ -4563,9 +4563,13 @@ export default function ChatView(props: ChatViewProps) {
                             }
                             isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
                             bannerItems={
-                              isDraftHeroState || composerBannerItems.length === 0
+                              composerBannerItems.length === 0
                                 ? EMPTY_COMPOSER_BANNER_ITEMS
-                                : composerBannerItems
+                                : isDraftHeroState
+                                  ? projectCloneBannerItem !== null
+                                    ? [projectCloneBannerItem]
+                                    : EMPTY_COMPOSER_BANNER_ITEMS
+                                  : composerBannerItems
                             }
                             resumeCompactionTokens={resumeCompactionTokens}
                             keepFullHistory={keepFullHistory}
@@ -4750,12 +4754,20 @@ export default function ChatView(props: ChatViewProps) {
                       </div>
                     ) : null}
                   </ComposerSurface.Shell>
-                  {isDraftHeroState && composerBannerItems.length > 0 ? (
+                  {isDraftHeroState &&
+                  composerBannerItems.some((item) => item !== projectCloneBannerItem) ? (
                     // Out of flow, like the headline, so a notice never moves the centered composer.
                     // Short windows pin the composer to the bottom, where an out-of-flow notice
                     // would fall off-screen, so there it takes space and lifts the composer.
                     <div className="absolute inset-x-0 top-full flex flex-col gap-1 pt-4 [@media(max-height:34rem)]:static">
-                      <ComposerBannerStack items={composerBannerItems} detached />
+                      <ComposerBannerStack
+                        items={
+                          projectCloneBannerItem === null
+                            ? composerBannerItems
+                            : composerBannerItems.filter((item) => item !== projectCloneBannerItem)
+                        }
+                        detached
+                      />
                     </div>
                   ) : null}
                 </div>

@@ -49,6 +49,70 @@ export interface OrcaStorageLike {
 }
 
 export const ORCA_PROJECTS_PREFS_STORAGE_KEY = "prismux.sidebar.orca-projects-prefs:v1" as const;
+export const ORCA_LAST_CLONE_DIR_STORAGE_KEY = "prismux.addProject.lastCloneDir.v1" as const;
+export const ORCA_LAST_CREATE_DIR_STORAGE_KEY = "prismux.addProject.lastCreateDir.v1" as const;
+
+export type RememberedProjectParentDirKind = "clone" | "create";
+
+function rememberedProjectParentDirStorageKey(kind: RememberedProjectParentDirKind): string {
+  return kind === "clone" ? ORCA_LAST_CLONE_DIR_STORAGE_KEY : ORCA_LAST_CREATE_DIR_STORAGE_KEY;
+}
+
+function normalizeRememberedEnvKey(environmentId: string | null | undefined): string {
+  const trimmed = environmentId?.trim();
+  return trimmed && trimmed.length > 0 ? trimmed : "__default__";
+}
+
+function readRememberedDirMap(
+  key: string,
+  storage: OrcaStorageLike | null,
+): Record<string, string> {
+  if (!storage) return {};
+  try {
+    const raw = storage.getItem(key);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const result: Record<string, string> = {};
+    for (const [entryKey, entryValue] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof entryValue === "string" && entryValue.trim().length > 0) {
+        result[entryKey] = entryValue.trim();
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+export function readRememberedProjectParentDir(
+  kind: RememberedProjectParentDirKind,
+  environmentId: string | null | undefined,
+  storage: OrcaStorageLike | null = getDefaultStorage(),
+): string | null {
+  const map = readRememberedDirMap(rememberedProjectParentDirStorageKey(kind), storage);
+  const envKey = normalizeRememberedEnvKey(environmentId);
+  return map[envKey] ?? null;
+}
+
+export function writeRememberedProjectParentDir(
+  kind: RememberedProjectParentDirKind,
+  environmentId: string | null | undefined,
+  directory: string,
+  storage: OrcaStorageLike | null = getDefaultStorage(),
+): void {
+  if (!storage) return;
+  const trimmed = directory.trim();
+  if (trimmed.length === 0) return;
+  const key = rememberedProjectParentDirStorageKey(kind);
+  const map = readRememberedDirMap(key, storage);
+  map[normalizeRememberedEnvKey(environmentId)] = trimmed;
+  try {
+    storage.setItem(key, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota or private browsing errors.
+  }
+}
 
 export const ORCA_ACTIVITY_GROUP_BY_VALUES = ["status", "project", "recent"] as const;
 export type OrcaActivityGroupBy = (typeof ORCA_ACTIVITY_GROUP_BY_VALUES)[number];

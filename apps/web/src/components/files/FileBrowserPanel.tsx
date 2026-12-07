@@ -8,11 +8,12 @@ import type {
 import type { EnvironmentId, ProjectEntry } from "@prismux/core-contracts";
 import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
 import { settlePromise } from "@prismux/client-runtime/state/runtime";
+import { normalizeProjectPathForComparison } from "@prismux/core-shared/path";
 import { serializeComposerFileLink } from "@prismux/core-shared/composerTrigger";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
-import { T, useGT, useMessages } from "gt-react";
-import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
+import { T, useGT, useLocale, useMessages } from "gt-react";
+import { ChevronsDownUpIcon, ChevronsUpDownIcon, LoaderCircleIcon } from "lucide-react";
 import { type Ref, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -26,6 +27,7 @@ import { useTheme } from "~/hooks/useTheme";
 import { useWorkspaceMutationRefresh } from "~/hooks/useWorkspaceMutationRefresh";
 import { useFileContextMenu, type FileContextMenuAction } from "~/fileContextMenu";
 import { readLocalApi } from "~/localApi";
+import { useEnvironmentProjectClones } from "~/state/projectClones";
 import { PRISMUX_PIERRE_ICONS } from "~/pierre-icons";
 import {
   PIERRE_TREE_UNSAFE_CSS,
@@ -205,7 +207,14 @@ export default function FileBrowserPanel({
   const panelPath = (relativePath: string) =>
     hostFolder ? joinHostPath(cwd, relativePath) : relativePath;
   const gt = useGT();
+  const isZh = useLocale().toLowerCase().startsWith("zh");
   const messages = useMessages();
+  const environmentClones = useEnvironmentProjectClones(environmentId);
+  const normalizedCwd = normalizeProjectPathForComparison(cwd);
+  const matchingClone =
+    environmentClones.find(
+      (clone) => normalizeProjectPathForComparison(clone.destinationPath) === normalizedCwd,
+    ) ?? null;
   const { resolvedTheme } = useTheme();
   const composerRef = useComposerHandleContext();
   const fileContextMenu = useFileContextMenu(environmentId);
@@ -482,6 +491,16 @@ export default function FileBrowserPanel({
     },
     resourceKey: `files:${environmentId}:${cwd}`,
   });
+  const lastCompletedCloneKeyRef = useRef<string | null>(null);
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- refreshes root directory entries as soon as a background git clone finishes
+  useEffect(() => {
+    if (matchingClone?.phase !== "done") return;
+    const doneKey = `${matchingClone.projectId}:${matchingClone.endedAt ?? matchingClone.sequence}`;
+    if (lastCompletedCloneKeyRef.current === doneKey) return;
+    lastCompletedCloneKeyRef.current = doneKey;
+    refresh();
+    if (query.trim()) pathSearch.refresh();
+  }, [matchingClone, pathSearch, query, refresh]);
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- applies tree path changes to the imperative Pierre tree model as a reset or batch update
   useEffect(() => {
@@ -663,6 +682,20 @@ export default function FileBrowserPanel({
       {query.trim() && pathSearch.truncated && !pathSearch.isPending ? (
         <div className="px-3 py-1 text-xs text-muted-foreground">
           <T>More matches available. Refine your search.</T>
+        </div>
+      ) : null}
+      {matchingClone?.phase === "running" && entries.length === 0 ? (
+        <div
+          role="status"
+          data-testid="file-browser-cloning-status"
+          className="flex items-center gap-2 px-3 py-3 text-xs text-muted-foreground"
+        >
+          <LoaderCircleIcon aria-hidden className="size-3.5 shrink-0 animate-spin text-primary" />
+          <span>
+            {isZh
+              ? `正在克隆仓库${typeof matchingClone.percent === "number" ? `（${matchingClone.percent}%）` : "…"}，完成后将自动加载文件。`
+              : `Cloning repository${typeof matchingClone.percent === "number" ? ` (${matchingClone.percent}%)` : "..."} — files will appear automatically once done.`}
+          </span>
         </div>
       ) : null}
       {(!ready || pathSearch.isPending) && (

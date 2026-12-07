@@ -14,6 +14,20 @@ import { m } from "./i18n/messages";
 
 let cachedApi: LocalApi | undefined;
 
+function isWindowsDesktopRenderer(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const info = `${navigator.platform ?? ""} ${navigator.userAgent ?? ""}`;
+  return /win/i.test(info);
+}
+
+function hasDestructiveMenuItem<T extends string>(items: readonly ContextMenuItem<T>[]): boolean {
+  return items.some(
+    (item) =>
+      item.destructive === true ||
+      (Array.isArray(item.children) && hasDestructiveMenuItem(item.children)),
+  );
+}
+
 export function createLocalApi(): LocalApi {
   return {
     dialogs: {
@@ -54,16 +68,17 @@ export function createLocalApi(): LocalApi {
         position?: { x: number; y: number },
         source?: ContextMenuSource,
       ): Promise<T | null> => {
-        if (window.desktopBridge) {
+        // Win32 native HMENU cannot render red text for destructive entries (e.g. "删除项目").
+        // Use the liquid-glass DOM context menu on Windows whenever a menu contains destructive items
+        // so dangerous actions are unmistakably rendered in red by default.
+        if (window.desktopBridge && !(isWindowsDesktopRenderer() && hasDestructiveMenuItem(items))) {
           return window.desktopBridge.showContextMenu(items, position, source) as Promise<T | null>;
         }
         return showContextMenuFallback(items, position);
       },
-      // Unlike native menus, the DOM fallback needs dismissal when underlying state disappears.
+      // Always dismiss any active DOM context menu (also used on Windows desktop for destructive menus).
       close: async () => {
-        if (!window.desktopBridge) {
-          dismissContextMenu();
-        }
+        dismissContextMenu();
       },
     },
     persistence: {

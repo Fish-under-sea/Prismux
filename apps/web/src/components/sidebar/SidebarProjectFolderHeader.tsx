@@ -1,10 +1,16 @@
 import type { EnvironmentThreadShell } from "@prismux/client-runtime/state/models";
-import { scopedThreadKey, scopeThreadRef } from "@prismux/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@prismux/client-runtime/environment";
 import type { ContextMenuSource } from "@prismux/core-contracts";
 import {
+  AlertCircleIcon,
   ChevronDownIcon,
   FolderGit2Icon,
   GripVerticalIcon,
+  LoaderCircleIcon,
   NetworkIcon,
   SquarePenIcon,
 } from "lucide-react";
@@ -16,6 +22,7 @@ import { contextMenuSourceOf } from "../../contextMenuSource";
 import { ensureLocalApi } from "../../localApi";
 import { useOptionalPrismuxRuntime } from "../../prismux/PrismuxRuntimeProvider";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
+import { useProjectClone } from "../../state/projectClones";
 import { useUiStateStore } from "../../uiStateStore";
 import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { ProjectFavicon } from "../ProjectFavicon";
@@ -80,6 +87,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   const orcaCopy = useOrcaProjectsCopy();
   const { group, collapsed, hiddenThreads } = props;
   const rowId = sidebarFolderRowId(group.projectKey);
+  const activeClone = useProjectClone(scopeProjectRef(group.environmentId, group.id));
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
   const prismuxRuntime = useOptionalPrismuxRuntime();
   const folderPorts = findWorkspaceListeningPorts(
@@ -185,6 +193,49 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         <span className="min-w-0 flex-1 truncate text-sm font-semibold text-sidebar-foreground/95">
           {group.displayName}
         </span>
+        {activeClone && activeClone.phase !== "done" ? (
+          <span
+            data-testid={`sidebar-project-clone-badge-${group.projectKey}`}
+            data-clone-phase={activeClone.phase}
+            title={
+              activeClone.phase === "running"
+                ? (activeClone.detail ??
+                  (orcaCopy.isZh ? "正在克隆 Git 仓库…" : "Cloning Git repository..."))
+                : activeClone.phase === "failed"
+                  ? (activeClone.error ?? (orcaCopy.isZh ? "克隆失败" : "Clone failed"))
+                  : orcaCopy.isZh
+                    ? "克隆已取消"
+                    : "Clone cancelled"
+            }
+            className={cn(
+              "inline-flex h-4 shrink-0 items-center gap-1 rounded-sm px-1.5 font-mono text-[10px] leading-none font-medium tabular-nums group-hover/project-folder:invisible",
+              activeClone.phase === "running"
+                ? "bg-primary/15 text-primary"
+                : activeClone.phase === "failed"
+                  ? "bg-destructive/15 text-destructive-foreground"
+                  : "bg-warning/15 text-warning-foreground",
+            )}
+          >
+            {activeClone.phase === "running" ? (
+              <LoaderCircleIcon aria-hidden className="size-2.5 shrink-0 animate-spin" />
+            ) : (
+              <AlertCircleIcon aria-hidden className="size-2.5 shrink-0" />
+            )}
+            <span>
+              {activeClone.phase === "running"
+                ? `${orcaCopy.isZh ? "克隆中" : "Cloning"}${
+                    typeof activeClone.percent === "number" ? ` ${activeClone.percent}%` : ""
+                  }`
+                : activeClone.phase === "failed"
+                  ? orcaCopy.isZh
+                    ? "克隆失败"
+                    : "Failed"
+                  : orcaCopy.isZh
+                    ? "已取消"
+                    : "Cancelled"}
+            </span>
+          </span>
+        ) : null}
         {folderPortLabel ? (
           <span
             role="button"

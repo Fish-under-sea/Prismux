@@ -233,6 +233,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         snapshot.snapshotSequence >= lastPersisted.snapshot.snapshotSequence &&
         snapshot.schemaVersion === lastPersisted.snapshot.schemaVersion &&
         snapshot.projects === lastPersisted.snapshot.projects &&
+        snapshot.workspaces === lastPersisted.snapshot.workspaces &&
         snapshot.threads === lastPersisted.snapshot.threads &&
         snapshot.archivedThreads === lastPersisted.snapshot.archivedThreads
       ) {

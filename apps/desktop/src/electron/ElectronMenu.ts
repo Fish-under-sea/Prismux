@@ -119,20 +119,26 @@ export const make = Effect.gen(function* () {
   let destructiveMenuIconCache: Option.Option<Electron.NativeImage> | undefined;
 
   const getDestructiveMenuIcon = (): Option.Option<Electron.NativeImage> => {
-    if (platform !== "darwin") {
-      return Option.none();
-    }
     if (destructiveMenuIconCache !== undefined) {
       return destructiveMenuIconCache;
     }
 
     try {
-      const icon = Electron.nativeImage.createFromNamedImage("trash").resize({
-        width: 12,
-        height: 12,
-      });
-      icon.setTemplateImage(true);
-      destructiveMenuIconCache = icon.isEmpty() ? Option.none() : Option.some(icon);
+      if (platform === "darwin") {
+        const icon = Electron.nativeImage.createFromNamedImage("trash").resize({
+          width: 12,
+          height: 12,
+        });
+        icon.setTemplateImage(true);
+        destructiveMenuIconCache = icon.isEmpty() ? Option.none() : Option.some(icon);
+      } else {
+        const redTrashSvg =
+          '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ef4444" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>';
+        const icon = Electron.nativeImage
+          .createFromDataURL(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(redTrashSvg)}`)
+          .resize({ width: 14, height: 14 });
+        destructiveMenuIconCache = icon.isEmpty() ? Option.none() : Option.some(icon);
+      }
     } catch {
       destructiveMenuIconCache = Option.none();
     }

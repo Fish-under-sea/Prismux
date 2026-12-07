@@ -359,4 +359,82 @@ describe("4-pill Composer location bar: Host -> Project (with icon) -> Workspace
     expect(html).not.toContain('data-composer-workspace-picker="true"');
     expect(html).not.toContain('data-composer-branch-picker="true"');
   });
+
+  it("locks Chief Secretary workspace to Host + read-only Chief pill only (no Project, Workspace, or Branch pickers)", () => {
+    initializeGT({ defaultLocale: "en", locales: ["en", "zh"] });
+    const host = resolveComposerHostDisplay({
+      activeEnvironmentId: LOCAL_ENV_ID,
+      environments: [
+        {
+          environmentId: LOCAL_ENV_ID,
+          savedLabel: "Local environment",
+          runtimeLabel: "ROG-FISH",
+          isPrimary: true,
+          connected: true,
+          machine: "windows",
+        },
+      ],
+    });
+    const chiefProject = {
+      id: "proj-chief" as ProjectId,
+      environmentId: LOCAL_ENV_ID,
+      title: "秘书的工作区",
+      workspaceRoot: "C:\\Users\\Fish\\.prismux\\chief-workspace",
+    };
+    const project = resolveComposerProjectDisplay({
+      activeProject: chiefProject,
+      scratchWorkspaceRoot: "C:\\Users\\Fish",
+      isScratch: false,
+    });
+    const workspace = resolveComposerWorkspaceDisplay({
+      activeProject: chiefProject,
+      activeWorktreePath: null,
+      draftEnvMode: "local",
+      isDraft: false,
+      scratchWorkspaceRoot: "C:\\Users\\Fish",
+      isScratch: false,
+    });
+    const branch = resolveComposerBranchChipDisplay({
+      activeBranch: "main",
+      envMode: "local",
+      hasWorktreePath: false,
+      isHomeOrScratch: false,
+      isGitRepo: true,
+    });
+
+    const html = renderToStaticMarkup(
+      createElement(
+        GTProvider,
+        { locale: "en", translations: {} },
+        createElement(
+          TooltipProvider,
+          null,
+          createElement(ComposerWorkspaceLocationBarView, {
+            variant: "top-tray",
+            isChiefWorkspace: true,
+            host,
+            project,
+            workspace,
+            branch,
+            projects: [],
+            scratchAvailable: true,
+            canPickLocalFolder: true,
+            onSelectEnvironment: () => undefined,
+            onManageEnvironments: () => undefined,
+            onSelectProject: () => undefined,
+            onSelectScratch: () => undefined,
+            onPickLocalFolder: () => undefined,
+            onOpenAddProject: () => undefined,
+          }),
+        ),
+      ),
+    );
+
+    expect(html).toContain('data-composer-work-location="true"');
+    expect(html).toContain('data-composer-chief-workspace-pill="true"');
+    expect(html).toContain("秘书的工作区");
+    expect(html).not.toContain('data-composer-project-picker="true"');
+    expect(html).not.toContain('data-composer-workspace-picker="true"');
+    expect(html).not.toContain('data-composer-branch-picker="true"');
+  });
 });

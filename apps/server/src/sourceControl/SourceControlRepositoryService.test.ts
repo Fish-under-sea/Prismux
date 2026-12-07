@@ -937,55 +937,180 @@ it.effect("publish succeeds with status remote_added when the local repo has no 
       protocol: "ssh",
     });
 
-    assert.deepStrictEqual(result, {
-      repository: { provider: SourceControlProviderKind.make("github"), ...CLONE_URLS },
-      remoteName: "origin",
-      remoteUrl: CLONE_URLS.sshUrl,
-      branch: "main",
-      status: "remote_added",
-    });
-    assert.strictEqual(pushCalls, 0);
-  }).pipe(
-    Effect.provide(
-      layer({
-        git: {
-          execute: (input) =>
-            input.args[0] === "rev-parse"
-              ? Effect.fail(
-                  new GitCommandError({
-                    operation: input.operation,
-                    command: "git rev-parse --verify HEAD",
-                    cwd: input.cwd,
-                    detail: "fatal: Needed a single revision",
-                  }),
-                )
-              : Effect.succeed(processOutput()),
-          statusDetails: () =>
-            Effect.succeed({
-              isRepo: true,
-              hasOriginRemote: true,
-              isDefaultBranch: true,
-              branch: "main",
-              upstreamRef: null,
-              hasWorkingTreeChanges: false,
-              workingTree: { files: [], insertions: 0, deletions: 0 },
-              hasUpstream: false,
-              aheadCount: 0,
-              behindCount: 0,
-              aheadOfDefaultCount: 0,
-            }),
-          pushCurrentBranch: () =>
-            Effect.sync(() => {
-              pushCalls += 1;
-              return {
-                status: "pushed" as const,
+      assert.deepStrictEqual(result, {
+        repository: { provider: SourceControlProviderKind.make("github"), ...CLONE_URLS },
+        remoteName: "origin",
+        remoteUrl: CLONE_URLS.sshUrl,
+        branch: "main",
+        status: "remote_added",
+      });
+      assert.strictEqual(pushCalls, 0);
+    }).pipe(
+      Effect.provide(
+        layer({
+          git: {
+            execute: (input) =>
+              input.args[0] === "rev-parse"
+                ? Effect.fail(
+                    new GitCommandError({
+                      operation: input.operation,
+                      command: "git rev-parse --verify HEAD",
+                      cwd: input.cwd,
+                      detail: "fatal: Needed a single revision",
+                    }),
+                  )
+                : Effect.succeed(processOutput()),
+            statusDetails: () =>
+              Effect.succeed({
+                isRepo: true,
+                hasOriginRemote: true,
+                isDefaultBranch: true,
                 branch: "main",
-                upstreamBranch: "origin/main",
-                setUpstream: true,
-              };
-            }),
-        },
-      }),
-    ),
-  );
+                upstreamRef: null,
+                hasWorkingTreeChanges: false,
+                workingTree: { files: [], insertions: 0, deletions: 0 },
+                hasUpstream: false,
+                aheadCount: 0,
+                behindCount: 0,
+                aheadOfDefaultCount: 0,
+              }),
+            pushCurrentBranch: () =>
+              Effect.sync(() => {
+                pushCalls += 1;
+                return {
+                  status: "pushed" as const,
+                  branch: "main",
+                  upstreamBranch: "origin/main",
+                  setUpstream: true,
+                };
+              }),
+          },
+        }),
+      ),
+    );
 });
+
+it.effect("retries HTTPS clone with OpenSSL + HTTP/1.1 after TLS/HTTP2 EOF failure", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const temporaryDirectory = yield* fs.makeTempDirectoryScoped({
+      prefix: "t3-source-control-clone-tls-fallback-",
+    });
+    const destinationPath = path.join(temporaryDirectory, "FISH-DOCK-Plugins");
+    const calls: Array<{ args: ReadonlyArray<string>; env: NodeJS.ProcessEnv | undefined }> = [];
+
+    yield* Effect.gen(function* () {
+      const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+      const result = yield* service.cloneRepository({
+        remoteUrl: "https://github.com/Fish-under-sea/FISH-DOCK-Plugins",
+        destinationPath,
+      });
+      assert.strictEqual(result.cwd, destinationPath);
+      assert.strictEqual(calls.length, 2);
+      assert.deepStrictEqual(calls[0]?.args, [
+        "clone",
+        "--progress",
+        "--",
+        "https://github.com/Fish-under-sea/FISH-DOCK-Plugins",
+        "FISH-DOCK-Plugins",
+      ]);
+      assert.deepStrictEqual(calls[1]?.args, [
+        "-c",
+        "http.sslBackend=openssl",
+        "-c",
+        "http.version=HTTP/1.1",
+        "clone",
+        "--progress",
+        "--",
+        "https://github.com/Fish-under-sea/FISH-DOCK-Plugins",
+        "FISH-DOCK-Plugins",
+      ]);
+    }).pipe(
+      Effect.provide(
+        layer({
+          git: {
+            execute: (input) =>
+              Effect.gen(function* () {
+                calls.push({ args: input.args, env: input.env });
+                if (calls.length === 1) {
+                  yield* (input.progress?.onStderrLine?.(
+                    "fatal: unable to access 'https://github.com/Fish-under-sea/FISH-DOCK-Plugins/': OpenSSL SSL_read: unexpected eof while reading",
+                  ) ?? Effect.void);
+                  return yield* new GitCommandError({
+                    operation: input.operation,
+                    command: "git clone",
+                    cwd: input.cwd,
+                    detail: "git clone failed",
+                  });
+                }
+                return processOutput();
+              }),
+          },
+        }),
+      ),
+    );
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("retries HTTPS .git clone directly without proxy after localhost proxy refusal", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const temporaryDirectory = yield* fs.makeTempDirectoryScoped({
+      prefix: "t3-source-control-clone-proxy-fallback-",
+    });
+    const destinationPath = path.join(temporaryDirectory, "FISH-DOCK-Plugins");
+    const calls: Array<{ args: ReadonlyArray<string>; env: NodeJS.ProcessEnv | undefined }> = [];
+
+    yield* Effect.gen(function* () {
+      const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+      const result = yield* service.cloneRepository({
+        remoteUrl: "https://github.com/Fish-under-sea/FISH-DOCK-Plugins.git",
+        destinationPath,
+      });
+      assert.strictEqual(result.cwd, destinationPath);
+      assert.strictEqual(calls.length, 2);
+      assert.deepStrictEqual(calls[1]?.args, [
+        "-c",
+        "http.proxy=",
+        "-c",
+        "https.proxy=",
+        "-c",
+        "http.sslBackend=openssl",
+        "-c",
+        "http.version=HTTP/1.1",
+        "clone",
+        "--progress",
+        "--",
+        "https://github.com/Fish-under-sea/FISH-DOCK-Plugins.git",
+        "FISH-DOCK-Plugins",
+      ]);
+      assert.strictEqual(calls[1]?.env?.["HTTP_PROXY"], "");
+      assert.strictEqual(calls[1]?.env?.["HTTPS_PROXY"], "");
+    }).pipe(
+      Effect.provide(
+        layer({
+          git: {
+            execute: (input) =>
+              Effect.gen(function* () {
+                calls.push({ args: input.args, env: input.env });
+                if (calls.length === 1) {
+                  yield* (input.progress?.onStderrLine?.(
+                    "fatal: unable to access 'https://github.com/Fish-under-sea/FISH-DOCK-Plugins.git/': Failed to connect to 127.0.0.1 port 7890 after 2048 ms: Could not connect to server",
+                  ) ?? Effect.void);
+                  return yield* new GitCommandError({
+                    operation: input.operation,
+                    command: "git clone",
+                    cwd: input.cwd,
+                    detail: "git clone failed",
+                  });
+                }
+                return processOutput();
+              }),
+          },
+        }),
+      ),
+    );
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);

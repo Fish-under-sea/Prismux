@@ -75,6 +75,27 @@ describe("Orca-aligned Tasks view pure logic", () => {
       assignee: null,
       text: "refactor",
     });
+
+    // `is:all` and `state:all` must be consumed as state tokens rather than leaking into free text.
+    expect(parseTasksQuery("is:pr is:all", "prs")).toEqual({
+      kind: "pr",
+      state: "all",
+      involvement: "all",
+      labels: [],
+      author: null,
+      assignee: null,
+      text: "",
+    });
+
+    expect(parseTasksQuery("is:issue state:all glass", "issues")).toEqual({
+      kind: "issue",
+      state: "all",
+      involvement: "all",
+      labels: [],
+      author: null,
+      assignee: null,
+      text: "glass",
+    });
   });
 
   it("serializes and patches query chips cleanly without dropping existing free text or labels", () => {
@@ -119,11 +140,13 @@ describe("Orca-aligned Tasks view pure logic", () => {
     expect(readSelectedTaskProjectKeys(storage)).toEqual([]);
     expect(normalizeSelectedTaskProjectKeys(["p1", "p2"], [])).toEqual([]);
 
-    // Persisted selection prunes removed projects.
+    // Persisted selection prunes removed projects, and falls back to all available projects if every
+    // previously selected project has since been removed or excluded.
     writeSelectedTaskProjectKeys(["p2", "deleted"], storage);
     expect(
       normalizeSelectedTaskProjectKeys(["p1", "p2"], readSelectedTaskProjectKeys(storage)),
     ).toEqual(["p2"]);
+    expect(normalizeSelectedTaskProjectKeys(["p1", "p2"], ["deleted-only"])).toEqual(["p1", "p2"]);
 
     const zhCopy = getTasksViewCopy("zh");
     const enCopy = getTasksViewCopy("en");

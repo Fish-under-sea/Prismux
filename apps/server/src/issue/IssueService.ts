@@ -246,9 +246,17 @@ const make = Effect.gen(function* () {
       ),
       Effect.flatMap(
         Effect.fnUntraced(function* (allShells) {
-          const shells = allShells.filter(
-            (project) => !filter.excludeProjectIds?.includes(project.id),
-          );
+          // Prefer active projects over archived checkouts so an archived duplicate of the same
+          // repository never hijacks the scope when deduplicating in `list()`.
+          const shells = allShells
+            .filter(
+              (project) =>
+                !filter.excludeProjectIds?.includes(project.id) &&
+                (filter.projectId !== undefined || project.archivedAt == null),
+            )
+            .toSorted(
+              (left, right) => Number(left.archivedAt != null) - Number(right.archivedAt != null),
+            );
           if (shells.length === 0) return [];
           // One read per listing, not per project, and never cached so Settings changes apply.
           const bound = yield* bindings.list(filter.projectId).pipe(

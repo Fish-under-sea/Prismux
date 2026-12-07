@@ -85,6 +85,7 @@ import {
   useThreadShell,
   useVisibleThreadShells,
 } from "../../state/entities";
+import { isChiefWorkspaceProject } from "../sidebar/sidebarWorkspaceGrouping";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { scopeThreadRef } from "@prismux/client-runtime/environment";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
@@ -1843,7 +1844,10 @@ function ScheduledTaskEditorForm({
   const allProjects = useProjects();
   const projectsOn = (id: EnvironmentId) =>
     allProjects.filter(
-      (project) => project.environmentId === id && matchesScheduledTaskScope(scope, id, project.id),
+      (project) =>
+        project.environmentId === id &&
+        matchesScheduledTaskScope(scope, id, project.id) &&
+        (!isChiefWorkspaceProject(project) || project.id === task?.projectId),
     );
   const scopedProjects = projectsOn(environmentId);
   const settings = useEnvironmentSettings(environmentId);

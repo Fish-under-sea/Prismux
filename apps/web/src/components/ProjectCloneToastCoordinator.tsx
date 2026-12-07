@@ -28,6 +28,10 @@ import {
 import { sourceControlEnvironment } from "../state/sourceControl";
 import { useAtomCommand } from "../state/use-atom-command";
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
+import {
+  clearProjectFileQueryDataForWorkspace,
+  refreshProjectEntriesForWorkspace,
+} from "./files/projectFilesQueryState";
 import { toastManager } from "./ui/toast";
 import { stackedThreadToast } from "./ui/toastHelpers";
 
@@ -80,6 +84,7 @@ function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentI
   });
   const removeClonedProject = useRemoveClonedProject();
   const toasts = useRef(new Map<ProjectId, TrackedToast>());
+  const refreshedDoneKeys = useRef(new Set<string>());
 
   const isViewingProjectDraft = (projectId: ProjectId) => {
     if (!routeDraftId) return false;
@@ -96,6 +101,14 @@ function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentI
     const seen = new Set<ProjectId>();
     for (const clone of clones) {
       seen.add(clone.projectId);
+      if (clone.phase === "done") {
+        const doneKey = `${clone.projectId}:${clone.endedAt ?? clone.sequence}`;
+        if (!refreshedDoneKeys.current.has(doneKey)) {
+          refreshedDoneKeys.current.add(doneKey);
+          clearProjectFileQueryDataForWorkspace(environmentId, clone.destinationPath);
+          refreshProjectEntriesForWorkspace(environmentId, clone.destinationPath);
+        }
+      }
       const key = renderKey(clone);
       const tracked = toasts.current.get(clone.projectId);
       const name = projectCloneDisplayName(clone);
@@ -106,16 +119,16 @@ function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentI
         toasts.current.delete(clone.projectId);
       };
       const ref = { environmentId, projectId: clone.projectId };
-      if (isViewingProjectDraft(clone.projectId)) {
+      // While viewing the newly cloned project draft, the composer banner + sidebar badge
+      // show live progress, so silence only the "running" toast. Always surface "failed"
+      // and "done" toasts so errors and completion are never silently hidden.
+      if (isViewingProjectDraft(clone.projectId) && clone.phase === "running") {
         silenceProjectCloneToasts(ref);
         closeToast();
         continue;
       }
       if (tracked?.renderedKey === key) continue;
-      if (
-        isProjectCloneToastSilenced(ref) &&
-        (clone.phase === "running" || clone.phase === "done")
-      ) {
+      if (isProjectCloneToastSilenced(ref) && clone.phase === "running") {
         closeToast();
         continue;
       }

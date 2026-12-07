@@ -72,6 +72,7 @@ import {
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { useProjects } from "../../state/entities";
+import { isChiefWorkspaceProject } from "../../components/sidebar/sidebarWorkspaceGrouping";
 import { primaryServerProvidersAtom } from "../../state/server";
 import { AgentBrandLogo } from "../agentBrand";
 import { ContinuityPillGroup } from "../motion/ContinuityMotion";
@@ -4491,7 +4492,7 @@ function PrismuxOvernightFactoryShell({
               <label className="space-y-1">
                 <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
                   <FolderGit2Icon className="size-3.5 text-primary" />
-                  目标工作区目录（本地 Git 仓库路径）
+                  目标项目目录（本地 Git 仓库路径，执行时自动派生独立 Worktree 工作区）
                 </span>
                 <Input
                   size="sm"
@@ -4506,7 +4507,7 @@ function PrismuxOvernightFactoryShell({
               </label>
               {workspaceOptions.length > 0 ? (
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-xs text-muted-foreground">快速选择当前工作区：</span>
+                  <span className="text-xs text-muted-foreground">快速选择当前项目：</span>
                   {workspaceOptions.slice(0, 5).map((proj) => (
                     <button
                       key={proj.cwd}
@@ -5550,10 +5551,12 @@ export function PrismuxOvernightFactorySettingsPage({
   const chiefProvider = chiefProviderOverride ?? runtime?.chiefProvider ?? "";
   const workspaceOptions =
     workspaceOptionsOverride ??
-    projects.map((p) => ({
-      title: p.title,
-      cwd: p.workspaceRoot,
-    }));
+    projects
+      .filter((p) => p.archivedAt === null && !p.isScratch && !isChiefWorkspaceProject(p))
+      .map((p) => ({
+        title: p.title,
+        cwd: p.workspaceRoot,
+      }));
 
   return (
     <PrismuxOvernightFactoryShell

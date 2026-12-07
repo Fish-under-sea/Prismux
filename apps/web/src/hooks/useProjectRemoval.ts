@@ -13,10 +13,12 @@ import { msg } from "gt-react";
 import { clearDraftSendState } from "../components/chat/draftSendState";
 import { disarmFreshSession } from "../components/chat/freshSessionArms";
 import { clearProjectFileQueryDataForWorkspace } from "../components/files/projectFilesQueryState";
+import { isChiefWorkspaceProject } from "../components/sidebar/sidebarWorkspaceGrouping";
+import { toastManager } from "../components/ui/toast";
 import { useWorkspaceTabsStore } from "../components/workspace/workspaceTabsStore";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useDiffPanelStore } from "../diffPanelStore";
-import { m as resolveMessage } from "../i18n/messages";
+import { getActiveLocale, m as resolveMessage } from "../i18n/messages";
 import { releaseProjectDraftUploads } from "../lib/composerDraftUploads";
 import { closeWorkspaceTabsForThread } from "../lib/ephemeralNewThread";
 import { clearThreadTerminalFocus } from "../lib/terminalFocus";
@@ -48,6 +50,11 @@ export interface ProjectRemovalInput {
   };
   readonly allMembers?: ReadonlyArray<SidebarProjectGroupMember> | undefined;
   readonly hasOtherMembers?: boolean | undefined;
+  /**
+   * When `true`, permanently deletes BOTH the Prismux project record AND the project's
+   * physical folder on disk (irreversible). Defaults to `false` (remove record only).
+   */
+  readonly deleteFolderOnDisk?: boolean | undefined;
   /**
    * Caller-specific navigation when the entire group has been removed (e.g. returning to
    * `/settings/projects` in settings). When omitted, safely navigates away from the removed
@@ -132,12 +139,57 @@ export function useProjectRemoval() {
     readonly memberProjects: ReadonlyArray<Pick<SidebarProjectGroupMember, "environmentId">>;
   }): boolean => canRemoveProjectMembers(group.memberProjects);
 
+  const canDeleteProjectMembers = (
+    members: ReadonlyArray<
+      Pick<SidebarProjectGroupMember, "environmentId" | "workspaceRoot" | "isScratch">
+    >,
+  ): boolean =>
+    members.length > 0 &&
+    members.every(
+      (member) =>
+        !member.isScratch &&
+        !isChiefWorkspaceProject(member) &&
+        operableEnvironmentIds.has(member.environmentId),
+    );
+
+  const canDeleteProjectGroup = (group: {
+    readonly isScratch?: boolean | undefined;
+    readonly memberProjects: ReadonlyArray<
+      Pick<SidebarProjectGroupMember, "environmentId" | "workspaceRoot" | "isScratch">
+    >;
+  }): boolean => !group.isScratch && canDeleteProjectMembers(group.memberProjects);
+
   const removeProjectMembers = async (
     input: ProjectRemovalInput,
   ): Promise<ProjectRemovalOutcome> => {
-    const { members, group, hasOtherMembers = false, onWholeGroupRemoved } = input;
+    const {
+      members,
+      group,
+      hasOtherMembers = false,
+      deleteFolderOnDisk = false,
+      onWholeGroupRemoved,
+    } = input;
     const allMembers = input.allMembers ?? group.memberProjects;
-    const failureTitle = resolveMessage(msg("Failed to remove project"));
+    const isZh = getActiveLocale().toLowerCase().startsWith("zh");
+    const failureTitle = deleteFolderOnDisk
+      ? isZh
+        ? "删除项目失败"
+        : "Failed to delete project"
+      : resolveMessage(msg("Failed to remove project"));
+
+    if (
+      deleteFolderOnDisk &&
+      members.some((member) => member.isScratch || isChiefWorkspaceProject(member))
+    ) {
+      toastManager.add({
+        type: "warning",
+        title: isZh ? "受保护的工作区不可删除磁盘目录" : "Protected workspace cannot be deleted",
+        description: isZh
+          ? "秘书专属工作区与临时工作区受系统保护，不允许删除其磁盘文件夹。"
+          : "Chief secretary and scratch workspaces are protected and cannot be deleted from disk.",
+      });
+      return { removed: false, isWholeGroup: false, removedMemberKeys: new Set() };
+    }
 
     if (checkProjectAccess(members, failureTitle)) {
       return { removed: false, isWholeGroup: false, removedMemberKeys: new Set() };
@@ -147,19 +199,45 @@ export function useProjectRemoval() {
       return { removed: false, isWholeGroup: false, removedMemberKeys: new Set() };
     }
 
-    const { projectThreads, isWholeGroup, confirmationMessage } = planProjectRemoval(
-      {
-        members,
-        groupMemberCount: group.memberProjects.length,
-        hasOtherMembers,
-        displayName: group.displayName,
-        threads,
-        unloadedThreadCount: readUnloadedThreadCount(members, threads),
-      },
-      resolveMessage,
-    );
+    const unloadedThreadCount = readUnloadedThreadCount(members, threads);
+    const { projectThreads, isWholeGroup, confirmationMessage: baseConfirmation } =
+      planProjectRemoval(
+        {
+          members,
+          groupMemberCount: group.memberProjects.length,
+          hasOtherMembers,
+          displayName: group.displayName,
+          threads,
+          unloadedThreadCount,
+        },
+        resolveMessage,
+      );
+    const totalThreads = projectThreads.length + unloadedThreadCount;
+    const folderPaths = [...new Set(members.map((member) => member.workspaceRoot))];
+    const confirmationMessage = deleteFolderOnDisk
+      ? isZh
+        ? [
+            `确定彻底删除项目「${group.displayName}」及其磁盘文件夹吗？`,
+            `此操作将永久删除以下本地文件夹中的全部文件（不会进入回收站，且无法恢复）：`,
+            ...folderPaths.map((folder) => `• ${folder}`),
+            ...(totalThreads > 0
+              ? [`同时将删除该项目下的 ${totalThreads} 个会话记录。`]
+              : []),
+          ].join("\n")
+        : [
+            `Permanently delete project "${group.displayName}" and its folder on disk?`,
+            "This will permanently delete all files in the following local folder(s) (bypasses Trash/Recycle Bin and cannot be undone):",
+            ...folderPaths.map((folder) => `• ${folder}`),
+            ...(totalThreads > 0
+              ? [`This will also delete ${totalThreads} thread(s) in this project.`]
+              : []),
+          ].join("\n")
+      : baseConfirmation;
     const confirmed = await settlePromise(() =>
-      api.dialogs.confirm(confirmationMessage, { variant: "destructive" }),
+      api.dialogs.confirm(confirmationMessage, {
+        variant: "destructive",
+        ...(deleteFolderOnDisk ? { initialFocus: "cancel" as const } : {}),
+      }),
     );
     if (confirmed._tag === "Failure" || !confirmed.value) {
       return { removed: false, isWholeGroup, removedMemberKeys: new Set() };
@@ -242,13 +320,18 @@ export function useProjectRemoval() {
           input: {
             projectId: member.id,
             force: true,
+            ...(deleteFolderOnDisk ? { deleteFolderOnDisk: true } : {}),
           },
         }),
         () => undefined,
       );
       if (result._tag === "Failure") {
         reportProjectFailure(
-          resolveMessage(msg('Failed to remove "{title}"', { title: member.title })),
+          deleteFolderOnDisk
+            ? isZh
+              ? `删除项目「${member.title}」失败`
+              : `Failed to delete "${member.title}"`
+            : resolveMessage(msg('Failed to remove "{title}"', { title: member.title })),
           result,
         );
         return { removed: false, isWholeGroup, removedMemberKeys };
@@ -388,10 +471,34 @@ export function useProjectRemoval() {
       ...(options?.onWholeGroupRemoved ? { onWholeGroupRemoved: options.onWholeGroupRemoved } : {}),
     });
 
+  const deleteProjectMembers = (
+    input: Omit<ProjectRemovalInput, "deleteFolderOnDisk">,
+  ): Promise<ProjectRemovalOutcome> =>
+    removeProjectMembers({
+      ...input,
+      deleteFolderOnDisk: true,
+    });
+
+  const deleteProjectGroup = (
+    group: SidebarProjectSnapshot,
+    options?: { readonly onWholeGroupRemoved?: (() => void) | undefined },
+  ) =>
+    deleteProjectMembers({
+      members: group.memberProjects,
+      group,
+      allMembers: group.memberProjects,
+      hasOtherMembers: false,
+      ...(options?.onWholeGroupRemoved ? { onWholeGroupRemoved: options.onWholeGroupRemoved } : {}),
+    });
+
   return {
     canRemoveProjectMembers,
     canRemoveProjectGroup,
+    canDeleteProjectMembers,
+    canDeleteProjectGroup,
     removeProjectMembers,
     removeProjectGroup,
+    deleteProjectMembers,
+    deleteProjectGroup,
   };
 }

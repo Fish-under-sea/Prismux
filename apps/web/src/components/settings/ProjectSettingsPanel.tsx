@@ -9,7 +9,7 @@ import { useProjectRemoval } from "../../hooks/useProjectRemoval";
 import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
 import { InfoIcon, LockIcon, PinIcon, Trash2Icon } from "lucide-react";
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useLocale, useMessages } from "gt-react";
 
 import { persistClientSettingsUpdate, useClientSettings } from "../../hooks/useSettings";
 import { derivePhysicalProjectKey } from "@prismux/client-runtime/state/project-grouping";
@@ -258,6 +258,7 @@ function ProjectDetail({
   hasOtherMembers: boolean;
 }) {
   const gt = useGT();
+  const isZh = useLocale().toLowerCase().startsWith("zh");
   const navigate = useNavigate({ from: "/settings" });
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { environments } = useEnvironments();
@@ -273,7 +274,8 @@ function ProjectDetail({
     group.memberProjects.find(
       (member) => environmentById.get(member.environmentId)?.serverConfig != null,
     ) ?? group.memberProjects[0]!;
-  const { removeProjectMembers } = useProjectRemoval();
+  const { removeProjectMembers, deleteProjectMembers, canDeleteProjectMembers } =
+    useProjectRemoval();
   const projectNameEditedRef = useRef(false);
 
   const faviconPath = group.faviconPath ?? null;
@@ -342,6 +344,21 @@ function ProjectDetail({
 
   const removeMembers = (members: ReadonlyArray<SidebarProjectGroupMember>) =>
     removeProjectMembers({
+      members,
+      group,
+      allMembers,
+      hasOtherMembers,
+      onWholeGroupRemoved: () => {
+        void navigate({
+          to: "/settings/projects",
+          search: ({ machine }) => ({ project: undefined, machine, checkout: undefined }),
+          replace: true,
+        });
+      },
+    });
+
+  const deleteMembers = (members: ReadonlyArray<SidebarProjectGroupMember>) =>
+    deleteProjectMembers({
       members,
       group,
       allMembers,
@@ -718,6 +735,49 @@ function ProjectDetail({
               )
             }
           />
+          {!group.isScratch ? (
+            <SettingsRow
+              title={
+                <span className={isChiefWorkspace ? undefined : "font-medium text-destructive-foreground"}>
+                  {isChiefWorkspace
+                    ? isZh
+                      ? "删除主秘书工作区"
+                      : "Delete Chief workspace"
+                    : isZh
+                      ? "删除项目（连同本地文件夹）"
+                      : "Delete project (and folder on disk)"}
+                </span>
+              }
+              description={
+                isChiefWorkspace
+                  ? isZh
+                    ? "主秘书工作区受系统保护，禁止删除其磁盘实体目录。"
+                    : "Chief secretary workspace is protected and its folder on disk cannot be deleted."
+                  : isZh
+                    ? `彻底删除该项目记录、会话以及本地磁盘文件夹（${group.workspaceRoot}）。此操作不可撤销且不会进入回收站。`
+                    : `Permanently deletes this project entry, its threads, and the local folder on disk (${group.workspaceRoot}). This cannot be undone and bypasses Trash/Recycle Bin.`
+              }
+              control={
+                isChiefWorkspace ? (
+                  <Button size="sm" variant="outline" disabled data-pmx-chief-delete-locked="">
+                    <LockIcon className="size-3.5" />
+                    {isZh ? "已锁定（不可删除）" : "Locked (protected)"}
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    data-testid="project-settings-delete-folder-btn"
+                    disabled={!canEditGroup || !canDeleteProjectMembers(group.memberProjects)}
+                    onClick={() => void deleteMembers(group.memberProjects)}
+                  >
+                    <Trash2Icon />
+                    {isZh ? "删除项目" : "Delete project"}
+                  </Button>
+                )
+              }
+            />
+          ) : null}
         </SettingsSection>
       </SettingsPageContainer>
 

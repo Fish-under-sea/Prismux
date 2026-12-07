@@ -1,5 +1,6 @@
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
+import { isChiefWorkspacePath } from "../chief/chiefWorkspace.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import { resolveProjectSettings } from "@prismux/core-shared/projectSettings";
 import {
@@ -1413,6 +1414,18 @@ const make = Effect.gen(function* () {
           }),
         ),
       );
+      if (
+        isChiefWorkspacePath(project.workspaceRoot) &&
+        input.creationSource !== "server" &&
+        input.reuseExistingThread !== true
+      ) {
+        return yield* mapError(
+          input,
+          "create-thread",
+        )(
+          "Chief Secretary workspace maintains a single persistent session. Use Rotate instead of creating a new session.",
+        );
+      }
       if (input.reuseExistingThread === true && input.threadId === undefined) {
         return yield* mapError(
           input,

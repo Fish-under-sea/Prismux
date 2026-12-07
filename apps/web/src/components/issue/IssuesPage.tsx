@@ -57,6 +57,7 @@ import {
   type PullRequestFilterOption,
 } from "~/components/pullRequest/PullRequestListFilters";
 import { m, type MessageResolver } from "~/i18n/messages";
+import { isChiefWorkspaceProject } from "../sidebar/sidebarWorkspaceGrouping";
 import { resolveFilterOptions } from "../pullRequest/pullRequestListOptions";
 import { IssueFiltersMenu } from "./IssueListFilterPickers";
 import { issueFilterProjects, issueListTargets, issueProjectKeys } from "./issuesSearch.logic";
@@ -216,8 +217,10 @@ export function IssuesPage() {
   );
   const environmentLabels = new Map(environments.map((e) => [e.environmentId, e.label] as const));
   const filterProjects = issueFilterProjects(
-    projects.filter((project) =>
-      capableEnvironments.some((e) => e.environmentId === project.environmentId),
+    projects.filter(
+      (project) =>
+        !isChiefWorkspaceProject(project) &&
+        capableEnvironments.some((e) => e.environmentId === project.environmentId),
     ),
     environmentLabels,
   );

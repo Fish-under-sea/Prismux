@@ -46,15 +46,19 @@ import {
   matchDialogSubmitShortcut,
   NO_PROJECT_SELECTION_VALUE,
   normalizeOrcaProjectsPrefs,
+  ORCA_LAST_CLONE_DIR_STORAGE_KEY,
+  ORCA_LAST_CREATE_DIR_STORAGE_KEY,
   ORCA_PROJECTS_PREFS_STORAGE_KEY,
   ORCA_WORKSPACE_EMOJI_DEFAULTS,
   readOrcaProjectsPrefs,
+  readRememberedProjectParentDir,
   resolveWorkspaceAgentDisplayLabel,
   sameWorkspaceAgentCatalog,
   summarizeOrcaActivityBadge,
   validateAndNormalizeGitCloneUrl,
   validateNewProjectName,
   writeOrcaProjectsPrefs,
+  writeRememberedProjectParentDir,
   type OrcaProjectsPrefs,
   type OrcaStorageLike,
 } from "./orcaProjects.logic";
@@ -1226,5 +1230,33 @@ describe("Orca workspace agent catalog sync with Providers settings", () => {
     });
     expect(projectACatalog.options.map((opt) => opt.providerInstanceId)).toEqual([codex1, dshId]);
     expect(projectACatalog.effectiveDefaultAgent?.providerInstanceId).toBe(dshId);
+  });
+});
+
+describe("Remembered project parent directories for Clone & Create Project dialogs", () => {
+  it("persists clone and create parent directories independently per environment and ignores corrupted JSON", () => {
+    const storage = createMemoryStorage();
+    const remoteEnvId = EnvironmentId.make("env-linux");
+
+    expect(readRememberedProjectParentDir("clone", LOCAL_ENV_ID, storage)).toBeNull();
+    expect(readRememberedProjectParentDir("create", LOCAL_ENV_ID, storage)).toBeNull();
+
+    writeRememberedProjectParentDir("clone", LOCAL_ENV_ID, "  D:\\Fish-code\\AGY  ", storage);
+    writeRememberedProjectParentDir("create", LOCAL_ENV_ID, "D:\\Fish-code\\Sandbox", storage);
+    writeRememberedProjectParentDir("clone", remoteEnvId, "/home/fish/repos", storage);
+
+    expect(readRememberedProjectParentDir("clone", LOCAL_ENV_ID, storage)).toBe(
+      "D:\\Fish-code\\AGY",
+    );
+    expect(readRememberedProjectParentDir("create", LOCAL_ENV_ID, storage)).toBe(
+      "D:\\Fish-code\\Sandbox",
+    );
+    expect(readRememberedProjectParentDir("clone", remoteEnvId, storage)).toBe("/home/fish/repos");
+    expect(readRememberedProjectParentDir("create", remoteEnvId, storage)).toBeNull();
+
+    storage.setItem(ORCA_LAST_CLONE_DIR_STORAGE_KEY, "{broken-json");
+    storage.setItem(ORCA_LAST_CREATE_DIR_STORAGE_KEY, "[]");
+    expect(readRememberedProjectParentDir("clone", LOCAL_ENV_ID, storage)).toBeNull();
+    expect(readRememberedProjectParentDir("create", LOCAL_ENV_ID, storage)).toBeNull();
   });
 });

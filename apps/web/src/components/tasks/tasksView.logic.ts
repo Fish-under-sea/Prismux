@@ -343,14 +343,24 @@ export function parseTasksQuery(
         kind = "pr";
         continue;
       }
-      if (lowerVal === "open" || lowerVal === "closed" || lowerVal === "merged") {
+      if (
+        lowerVal === "open" ||
+        lowerVal === "closed" ||
+        lowerVal === "merged" ||
+        lowerVal === "all"
+      ) {
         state = lowerVal;
         sawStateToken = true;
         continue;
       }
     }
     if (key === "state") {
-      if (lowerVal === "open" || lowerVal === "closed" || lowerVal === "merged") {
+      if (
+        lowerVal === "open" ||
+        lowerVal === "closed" ||
+        lowerVal === "merged" ||
+        lowerVal === "all"
+      ) {
         state = lowerVal;
         sawStateToken = true;
         continue;
@@ -530,7 +540,11 @@ export function normalizeSelectedTaskProjectKeys(
   if (persistedKeys === null) {
     return [...availableKeys];
   }
-  return persistedKeys.filter((key) => availableSet.has(key));
+  if (persistedKeys.length === 0) {
+    return [];
+  }
+  const filtered = persistedKeys.filter((key) => availableSet.has(key));
+  return filtered.length > 0 ? filtered : [...availableKeys];
 }
 
 export function formatRelativeTaskTime(

@@ -61,6 +61,9 @@ export const projectMutationOperation = Effect.fn("projectMutationOperation")(fu
         commandId: mutation.commandId,
         projectId: mutation.projectId,
         ...(mutation.force === undefined ? {} : { force: mutation.force }),
+        ...(mutation.deleteFolderOnDisk === undefined
+          ? {}
+          : { deleteFolderOnDisk: mutation.deleteFolderOnDisk }),
       });
   }
 });
@@ -73,6 +76,14 @@ export const mutateProjectWithClone = Effect.fn("mutateProjectWithClone")(functi
 ) {
   if (mutation.type !== "project.delete")
     return yield* projectMutationOperation(projects, mutation);
+  if (mutation.deleteFolderOnDisk === true) {
+    // Interrupt any active clone BEFORE deleting the folder so git releases Windows handles
+    // and discardClone cannot re-create an empty directory after deletion completes.
+    return yield* clones.discard(mutation.projectId).pipe(
+      Effect.andThen(projectMutationOperation(projects, mutation)),
+      Effect.uninterruptible,
+    );
+  }
   return yield* projectMutationOperation(projects, mutation).pipe(
     Effect.tap(() => clones.discard(mutation.projectId)),
     Effect.uninterruptible,

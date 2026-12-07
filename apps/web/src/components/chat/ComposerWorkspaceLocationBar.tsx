@@ -37,6 +37,7 @@ import {
   FolderPlusIcon,
   GitBranchIcon,
   LayersIcon,
+  LockIcon,
   MessageSquareDashedIcon,
   PlusIcon,
   SettingsIcon,
@@ -108,6 +109,7 @@ export interface ComposerWorkspaceLocationBarViewProps {
   readonly workspace: ResolvedComposerWorkspaceDisplay;
   readonly workspaces?: readonly ComposerLocationWorkspaceInput[] | undefined;
   readonly canCreateWorkspace?: boolean | undefined;
+  readonly isChiefWorkspace?: boolean | undefined;
   readonly branch?: ResolvedComposerBranchChipDisplay | null | undefined;
   readonly branchOptions?: readonly ComposerBranchOption[] | undefined;
   readonly isLoadingBranches?: boolean | undefined;
@@ -153,6 +155,7 @@ export function ComposerWorkspaceLocationBarView(props: ComposerWorkspaceLocatio
     workspace,
     workspaces = [],
     canCreateWorkspace = true,
+    isChiefWorkspace = false,
     branch = null,
     branchOptions = [],
     isLoadingBranches = false,
@@ -617,6 +620,46 @@ export function ComposerWorkspaceLocationBarView(props: ComposerWorkspaceLocatio
       </Menu>
     ) : null;
 
+  // Chief Secretary workspace is intentionally NOT a project and disallows manual
+  // workspace/session creation — only the machine indicator and a locked workspace pill render.
+  if (isChiefWorkspace) {
+    const chiefPillClass = isTopTray
+      ? "inline-flex h-6 min-w-0 max-w-56 shrink cursor-default items-center gap-1.5 rounded-lg border border-border/55 bg-foreground/[0.04] px-2 text-xs font-medium text-foreground/82 dark:bg-white/[0.05] dark:text-foreground/80"
+      : "inline-flex h-6 min-w-0 max-w-48 shrink cursor-default items-center gap-1 rounded-md px-1.5 text-xs font-normal text-foreground/78 dark:text-foreground/75";
+    return (
+      <div
+        data-composer-location-bar="true"
+        data-composer-location-variant={variant}
+        data-composer-chief-mode="true"
+        className={cn("flex min-w-0 shrink items-center gap-1", className)}
+      >
+        {hostMenuNode}
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <span
+                data-composer-chief-workspace-pill="true"
+                aria-label={project.displayLabel}
+                className={chiefPillClass}
+              />
+            }
+          >
+            {project.project !== null ? (
+              <ProjectFavicon project={project.project} className="size-3.5 shrink-0" />
+            ) : null}
+            <span className="min-w-0 truncate">{project.displayLabel}</span>
+            <LockIcon aria-hidden="true" className="size-3 shrink-0 opacity-65" />
+          </TooltipTrigger>
+          <TooltipPopup data-pmx-glass-zone="overlays" side="top" align="start" className="max-w-72">
+            <T>
+              Chief Workspace keeps a single persistent session. Use Rotate to start fresh.
+            </T>
+          </TooltipPopup>
+        </Tooltip>
+      </div>
+    );
+  }
+
   return (
     <div
       data-composer-location-bar="true"
@@ -1070,6 +1113,7 @@ export const ComposerWorkspaceLocationBar = memo(function ComposerWorkspaceLocat
       workspace={workspaceDisplay}
       workspaces={activeProjectWorkspaces}
       canCreateWorkspace={!activeProjectIsChief && !activeProjectIsScratch}
+      isChiefWorkspace={activeProjectIsChief}
       branch={branchDisplay}
       branchOptions={branchOptions}
       isLoadingBranches={branchMenuOpen && branchListQuery.isPending && !branchListQuery.data}

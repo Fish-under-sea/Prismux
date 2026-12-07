@@ -71,4 +71,39 @@ describe("LocalApi", () => {
 
     await expect(createLocalApi().dialogs.confirm("Delete this thread?")).resolves.toBe(false);
   });
+
+  it("uses themed DOM context menu on Windows desktop when items include destructive entries", async () => {
+    const nativeShowMock = vi.fn().mockResolvedValue("remove-project");
+    showContextMenuFallbackMock.mockResolvedValue("delete-project");
+    Object.defineProperty(testWindow(), "desktopBridge", {
+      configurable: true,
+      value: { showContextMenu: nativeShowMock },
+    });
+    const originalPlatform = navigator.platform;
+    Object.defineProperty(navigator, "platform", {
+      configurable: true,
+      value: "Win32",
+    });
+    try {
+      const { createLocalApi } = await import("./localApi");
+      const api = createLocalApi();
+
+      const destructiveResult = await api.contextMenu.show([
+        { id: "remove-project", label: "移除项目", destructive: false },
+        { id: "delete-project", label: "删除项目", icon: "trash", destructive: true },
+      ]);
+      expect(destructiveResult).toBe("delete-project");
+      expect(showContextMenuFallbackMock).toHaveBeenCalledTimes(1);
+      expect(nativeShowMock).not.toHaveBeenCalled();
+
+      const normalResult = await api.contextMenu.show([{ id: "copy-path", label: "复制路径" }]);
+      expect(normalResult).toBe("remove-project");
+      expect(nativeShowMock).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(navigator, "platform", {
+        configurable: true,
+        value: originalPlatform,
+      });
+    }
+  });
 });

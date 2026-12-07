@@ -22,9 +22,13 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
+import { isChiefWorkspacePath } from "../chief/chiefWorkspace.ts";
+import * as ServerConfig from "../config.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as IdAllocator from "@prismux/provider-core/server/IdAllocator";
@@ -73,6 +77,7 @@ export interface ProjectDeleteInput {
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
   readonly force?: boolean;
+  readonly deleteFolderOnDisk?: boolean;
 }
 
 export class ProjectNotFoundError extends Schema.TaggedError<ProjectNotFoundError>()(
@@ -125,6 +130,7 @@ export class ProjectOperationError extends Schema.TaggedError<ProjectOperationEr
       "list-projects",
       "list-threads",
       "delete-thread",
+      "delete-folder",
       "dispatch-project-command",
     ]),
     projectId: Schema.optional(ProjectId),
@@ -202,6 +208,9 @@ export const make = Effect.gen(function* () {
   const legacyImporter = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const serverConfig = yield* ServerConfig.ServerConfig;
+  const homeDirectory = yield* HostProcess.HomeDirectory;
+  const hostPlatform = yield* HostProcess.Platform;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
@@ -759,6 +768,127 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  const normalizeForSafetyComparison = (rawPath: string): string => {
+    const resolved = path.resolve(rawPath).replaceAll("\\", "/").replace(/\/+$/, "");
+    return hostPlatform === "win32" ? resolved.toLowerCase() : resolved;
+  };
+
+  const isSameOrAncestor = (candidate: string, target: string): boolean => {
+    const c = normalizeForSafetyComparison(candidate);
+    const t = normalizeForSafetyComparison(target);
+    if (c.length === 0 || t.length === 0) return false;
+    return c === t || t.startsWith(`${c}/`);
+  };
+
+  const isStrictChild = (candidate: string, parent: string): boolean => {
+    const c = normalizeForSafetyComparison(candidate);
+    const p = normalizeForSafetyComparison(parent);
+    if (c.length === 0 || p.length === 0 || c === p) return false;
+    return c.startsWith(`${p}/`);
+  };
+
+  const assertSafeProjectFolderForDeletion = Effect.fn(
+    "ProjectService.assertSafeProjectFolderForDeletion",
+  )(function* (projectId: ProjectId, workspaceRoot: string) {
+    const trimmed = workspaceRoot.trim();
+    if (trimmed.length === 0 || !path.isAbsolute(trimmed)) {
+      return yield* new ProjectInvalidError({
+        projectId,
+        detail: "Refusing to delete a non-absolute project path on disk.",
+      });
+    }
+    const resolved = path.resolve(trimmed);
+    if (path.dirname(resolved) === resolved) {
+      return yield* new ProjectInvalidError({
+        projectId,
+        detail: `Refusing to delete filesystem root "${resolved}".`,
+      });
+    }
+    if (isChiefWorkspacePath(resolved, serverConfig.baseDir)) {
+      return yield* new ProjectInvalidError({
+        projectId,
+        detail: "秘书专属工作区受系统保护，禁止删除其磁盘目录。",
+      });
+    }
+    const scratchRoot = path.resolve(serverConfig.baseDir, "scratch");
+    if (isSameOrAncestor(scratchRoot, resolved) || isSameOrAncestor(resolved, scratchRoot)) {
+      return yield* new ProjectInvalidError({
+        projectId,
+        detail: "临时工作区目录受系统保护，禁止删除其磁盘目录。",
+      });
+    }
+    if (isSameOrAncestor(resolved, homeDirectory)) {
+      return yield* new ProjectInvalidError({
+        projectId,
+        detail: `Refusing to delete user home directory or ancestor "${resolved}".`,
+      });
+    }
+    const baseDir = path.resolve(serverConfig.baseDir);
+    const namedProjectsRoot = path.resolve(baseDir, "projects");
+    if (isSameOrAncestor(resolved, baseDir)) {
+      return yield* new ProjectInvalidError({
+        projectId,
+        detail: `Refusing to delete Prismux data directory or ancestor "${resolved}".`,
+      });
+    }
+    if (isSameOrAncestor(baseDir, resolved) && !isStrictChild(resolved, namedProjectsRoot)) {
+      return yield* new ProjectInvalidError({
+        projectId,
+        detail: `Refusing to delete protected Prismux internal directory "${resolved}".`,
+      });
+    }
+    const normalized = normalizeForSafetyComparison(resolved);
+    const protectedSystemDirs =
+      hostPlatform === "win32"
+        ? ["c:/windows", "c:/program files", "c:/program files (x86)", "c:/programdata", "c:/users"]
+        : ["/bin", "/sbin", "/etc", "/usr", "/var", "/opt", "/system", "/library", "/applications", "/users", "/home", "/tmp", "/private/tmp"];
+    if (protectedSystemDirs.some((dir) => normalized === dir || dir.startsWith(`${normalized}/`))) {
+      return yield* new ProjectInvalidError({
+        projectId,
+        detail: `Refusing to delete protected system directory "${resolved}".`,
+      });
+    }
+    return resolved;
+  });
+
+  const deleteFolderOnDiskSafely = Effect.fn("ProjectService.deleteFolderOnDiskSafely")(function* (
+    projectId: ProjectId,
+    resolved: string,
+  ) {
+    const stat = yield* fileSystem.lstat(resolved).pipe(
+      Effect.asSome,
+      Effect.catchIf(
+        (cause) => PlatformError.isPlatformError(cause) && cause.reason._tag === "NotFound",
+        () => Effect.succeedNone,
+      ),
+      Effect.mapError(
+        (cause) =>
+          new ProjectOperationError({
+            operation: "delete-folder",
+            projectId,
+            workspaceRoot: resolved,
+            cause,
+          }),
+      ),
+    );
+    if (Option.isNone(stat)) return;
+    const isSymlink = stat.value.type === "SymbolicLink";
+    yield* fileSystem
+      .remove(resolved, { recursive: !isSymlink, force: true })
+      .pipe(
+        Effect.retry({ schedule: Schedule.spaced("150 millis"), times: 3 }),
+        Effect.mapError(
+          (cause) =>
+            new ProjectOperationError({
+              operation: "delete-folder",
+              projectId,
+              workspaceRoot: resolved,
+              cause,
+            }),
+        ),
+      );
+  });
+
   const deleteProject: ProjectService["Service"]["delete"] = Effect.fn("ProjectService.delete")(
     function* (input) {
       const { projectId } = input;
@@ -769,6 +899,10 @@ export const make = Effect.gen(function* () {
       }
 
       const isFirstDelete = existing.value.deletedAt === null;
+      const validatedFolderToDelete =
+        isFirstDelete && input.deleteFolderOnDisk === true
+          ? yield* assertSafeProjectFolderForDeletion(projectId, existing.value.workspaceRoot)
+          : null;
       if (isFirstDelete) {
         yield* deleteChildThreads(input);
       }
@@ -777,6 +911,9 @@ export const make = Effect.gen(function* () {
         yield* clearProjectSettingsOverrides(projectId);
       }
       yield* projectEnrichment.invalidate([existing.value.workspaceRoot]);
+      if (validatedFolderToDelete !== null) {
+        yield* deleteFolderOnDiskSafely(projectId, validatedFolderToDelete);
+      }
       return yield* readCommitted(projectId);
     },
   );

@@ -44,7 +44,12 @@ import {
 } from "../../ui/menu";
 import { SidebarMenuButton } from "../../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
-import { validateAndNormalizeGitCloneUrl, validateNewProjectName } from "./orcaProjects.logic";
+import {
+  readRememberedProjectParentDir,
+  validateAndNormalizeGitCloneUrl,
+  validateNewProjectName,
+  writeRememberedProjectParentDir,
+} from "./orcaProjects.logic";
 import { useOrcaProjectsCopy } from "./orcaProjectsCopy";
 
 export interface OrcaEnvironmentOption {
@@ -248,7 +253,7 @@ export interface OrcaCloneProjectDialogProps {
   readonly onOpenChange: (open: boolean) => void;
   readonly environment: OrcaEnvironmentOption | null;
   readonly canPickLocalFolder: boolean;
-  readonly onPickParentFolder: () => Promise<string | null>;
+  readonly onPickParentFolder: (initialPath?: string) => Promise<string | null>;
   readonly onSubmitClone: (input: {
     readonly environmentId: EnvironmentId;
     readonly remoteUrl: string;
@@ -274,15 +279,16 @@ export function OrcaCloneProjectDialog({
     environment?.addProjectBaseDirectory ?? undefined,
   );
 
-  // Reset fields cleanly on open
+  // Reset fields cleanly on open, pre-filling the last remembered clone directory if available
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- resets modal form inputs when opening dialog
   useEffect(() => {
     if (!open) return;
+    const remembered = readRememberedProjectParentDir("clone", environment?.environmentId);
     setGitUrl("");
-    setParentDir(defaultBaseDir);
+    setParentDir(remembered ?? defaultBaseDir);
     setError(null);
     setSubmitting(false);
-  }, [defaultBaseDir, open]);
+  }, [defaultBaseDir, environment?.environmentId, open]);
 
   const parsedUrl = validateAndNormalizeGitCloneUrl(gitUrl);
   const resolvedParent = parentDir.trim() || defaultBaseDir;
@@ -314,6 +320,9 @@ export function OrcaCloneProjectDialog({
             getCloneDirectoryPath(validated.normalizedUrl, environment.ghqCloneLayout === true),
           )
         : validated.folderName;
+    if (resolvedParent.length > 0) {
+      writeRememberedProjectParentDir("clone", environment.environmentId, resolvedParent);
+    }
     setError(null);
     setSubmitting(true);
     const ok = await onSubmitClone({
@@ -400,8 +409,15 @@ export function OrcaCloneProjectDialog({
                     aria-label={copy.chooseFolder}
                     title={copy.chooseFolder}
                     onClick={() => {
-                      void onPickParentFolder().then((picked) => {
-                        if (picked) setParentDir(picked);
+                      void onPickParentFolder(resolvedParent || undefined).then((picked) => {
+                        if (picked) {
+                          setParentDir(picked);
+                          writeRememberedProjectParentDir(
+                            "clone",
+                            environment?.environmentId,
+                            picked,
+                          );
+                        }
                       });
                     }}
                   >
@@ -460,7 +476,7 @@ export interface OrcaCreateProjectDialogProps {
   readonly onOpenChange: (open: boolean) => void;
   readonly environment: OrcaEnvironmentOption | null;
   readonly canPickLocalFolder: boolean;
-  readonly onPickParentFolder: () => Promise<string | null>;
+  readonly onPickParentFolder: (initialPath?: string) => Promise<string | null>;
   readonly onSubmitCreate: (input: {
     readonly environmentId: EnvironmentId;
     readonly name: string;
@@ -489,11 +505,12 @@ export function OrcaCreateProjectDialog({
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- resets modal form inputs when opening dialog
   useEffect(() => {
     if (!open) return;
+    const remembered = readRememberedProjectParentDir("create", environment?.environmentId);
     setName("");
-    setParentDir(defaultRoot);
+    setParentDir(remembered ?? defaultRoot);
     setError(null);
     setSubmitting(false);
-  }, [defaultRoot, open]);
+  }, [defaultRoot, environment?.environmentId, open]);
 
   const validated = validateNewProjectName(name);
   const effectiveRoot = parentDir.trim() || defaultRoot;
@@ -517,6 +534,9 @@ export function OrcaCreateProjectDialog({
         result.reason === "empty" ? copy.projectNameEmptyError : copy.projectNameInvalidError,
       );
       return;
+    }
+    if (effectiveRoot.length > 0) {
+      writeRememberedProjectParentDir("create", environment.environmentId, effectiveRoot);
     }
     setError(null);
     setSubmitting(true);
@@ -589,6 +609,7 @@ export function OrcaCreateProjectDialog({
               <div className="flex gap-2">
                 <Input
                   id="orca-create-project-parent"
+                  data-testid="orca-create-project-parent-input"
                   value={parentDir}
                   onChange={(event) => setParentDir(event.target.value)}
                   placeholder={copy.parentFolderPlaceholder}
@@ -606,8 +627,15 @@ export function OrcaCreateProjectDialog({
                     aria-label={copy.chooseFolder}
                     title={copy.chooseFolder}
                     onClick={() => {
-                      void onPickParentFolder().then((picked) => {
-                        if (picked) setParentDir(picked);
+                      void onPickParentFolder(effectiveRoot || undefined).then((picked) => {
+                        if (picked) {
+                          setParentDir(picked);
+                          writeRememberedProjectParentDir(
+                            "create",
+                            environment?.environmentId,
+                            picked,
+                          );
+                        }
                       });
                     }}
                   >

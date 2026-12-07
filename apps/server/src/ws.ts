@@ -235,6 +235,7 @@ import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
+import { isChiefWorkspacePath } from "./chief/chiefWorkspace.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as ScratchThreadPromotion from "./project/ScratchThreadPromotion.ts";
@@ -2061,6 +2062,27 @@ export const layerWsRpc = (
               ? { "orchestration_v2.source_thread_id": command.sourceThreadId }
               : {}),
           }).pipe(
+            Effect.andThen(
+              command.type === "thread.create"
+                ? projectService.getShell(command.projectId).pipe(
+                    Effect.orElseSucceed(() => Option.none<OrchestrationProjectShell>()),
+                    Effect.flatMap((shell) =>
+                      Option.isSome(shell) && isChiefWorkspacePath(shell.value.workspaceRoot)
+                        ? Effect.fail(
+                            new OrchestrationV2DispatchCommandError({
+                              commandId: command.commandId,
+                              commandType: command.type,
+                              message:
+                                "秘书专属工作区不允许手动创建新会话，如需新建对话请使用「轮换会话」。",
+                              detail:
+                                "Chief secretary workspace does not allow manually creating threads. Use rotate instead.",
+                            }),
+                          )
+                        : Effect.void,
+                    ),
+                  )
+                : Effect.void,
+            ),
             Effect.andThen(
               startup
                 .enqueueCommand(

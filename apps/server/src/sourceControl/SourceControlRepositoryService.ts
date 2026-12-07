@@ -186,6 +186,62 @@ const isSshRejection = (error: SourceControlRepositoryError) =>
   isGitCommandError(error.cause) &&
   (error.cause.reason === "authentication_failed" || error.cause.reason === "host_key_unverified");
 
+const isHttpCloneUrl = (url: string): boolean => /^https?:\/\//i.test(url.trim());
+
+const isProxyConnectionFailure = (error: SourceControlRepositoryError): boolean => {
+  const detail = error.detail.toLowerCase();
+  return (
+    detail.includes("failed to connect to 127.0.0.1") ||
+    detail.includes("failed to connect to localhost") ||
+    detail.includes("could not resolve proxy") ||
+    detail.includes("proxy connect aborted") ||
+    detail.includes("failed to connect to proxy") ||
+    /received http code \d+ from proxy/i.test(detail)
+  );
+};
+
+const isHttpTransportFailure = (error: SourceControlRepositoryError): boolean => {
+  const detail = error.detail.toLowerCase();
+  return (
+    detail.includes("unexpected eof") ||
+    detail.includes("early eof") ||
+    detail.includes("http/2") ||
+    detail.includes("http2") ||
+    detail.includes("schannel") ||
+    detail.includes("sec_e_") ||
+    detail.includes("rpc failed") ||
+    detail.includes("ssl_error_syscall") ||
+    detail.includes("connection was reset") ||
+    detail.includes("gnutls") ||
+    detail.includes("the remote end hung up unexpectedly") ||
+    detail.includes("recv failure")
+  );
+};
+
+const DIRECT_NO_PROXY_ENV: NodeJS.ProcessEnv = {
+  HTTP_PROXY: "",
+  HTTPS_PROXY: "",
+  ALL_PROXY: "",
+  http_proxy: "",
+  https_proxy: "",
+  all_proxy: "",
+};
+
+const OPENSSL_HTTP1_GIT_ARGS: ReadonlyArray<string> = [
+  "-c",
+  "http.sslBackend=openssl",
+  "-c",
+  "http.version=HTTP/1.1",
+];
+
+const DIRECT_NO_PROXY_GIT_ARGS: ReadonlyArray<string> = [
+  "-c",
+  "http.proxy=",
+  "-c",
+  "https.proxy=",
+  ...OPENSSL_HTTP1_GIT_ARGS,
+];
+
 function selectRemoteUrl(
   urls: SourceControlRepositoryCloneUrls,
   protocol: SourceControlCloneProtocol | undefined,
@@ -362,11 +418,29 @@ export const make = Effect.gen(function* () {
     });
   };
 
+  const resetPartialCloneBeforeRetry = Effect.fn(
+    "SourceControlRepositoryService.resetPartialCloneBeforeRetry",
+  )(function* (destinationPath: string) {
+    const entries = yield* fileSystem
+      .readDirectory(destinationPath)
+      .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
+    if (entries.length === 0 || !entries.includes(".git")) return;
+    yield* fileSystem.remove(destinationPath, { recursive: true, force: true }).pipe(
+      Effect.andThen(fileSystem.makeDirectory(destinationPath, { recursive: true })),
+      Effect.retry({ schedule: Schedule.spaced("150 millis"), times: 3 }),
+      Effect.ignore,
+    );
+  });
+
   const runClone = Effect.fn("SourceControlRepositoryService.runClone")(function* (
     input: SourceControlCloneRepositoryInput,
     destinationPath: string,
     cloneUrl: string,
     options?: SourceControlCloneOptions,
+    retryOverrides?: {
+      readonly extraGitArgs?: ReadonlyArray<string>;
+      readonly env?: NodeJS.ProcessEnv;
+    },
   ) {
     const onProgress = options?.onProgress;
     // Git mixes progress and diagnostics on stderr; retain non-progress tail lines for failure details.
@@ -388,18 +462,29 @@ export const make = Effect.gen(function* () {
     const normalizedCloneUrl = cloneUrl.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#]+)\?/i, "$1/?");
     const provider = input.provider ?? SourceControlProviderKind.make("unknown");
     const timeoutMs = options?.timeoutMs === undefined ? CLONE_TIMEOUT_MS : options.timeoutMs;
+    const extraGitArgs = retryOverrides?.extraGitArgs ?? [];
+    const cloneEnv: NodeJS.ProcessEnv = retryOverrides?.env
+      ? { ...CLONE_ENV, ...retryOverrides.env }
+      : CLONE_ENV;
     const clone = git
       .execute({
         operation: "SourceControlRepositoryService.cloneRepository",
         cwd: path.dirname(destinationPath),
-        args: ["clone", "--progress", "--", normalizedCloneUrl, path.basename(destinationPath)],
+        args: [
+          ...extraGitArgs,
+          "clone",
+          "--progress",
+          "--",
+          normalizedCloneUrl,
+          path.basename(destinationPath),
+        ],
         // The deadline is applied below so a timeout is reported as one, not as git's last line.
         timeoutMs: null,
         // Buffered output is unused and progress can be huge; cap it while retaining line callbacks.
         maxOutputBytes: 256 * 1024,
         appendTruncationMarker: true,
         keepLineCallbacksAfterTruncation: true,
-        env: CLONE_ENV,
+        env: cloneEnv,
         progress: { onStderrLine },
       })
       .pipe(
@@ -442,13 +527,50 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  const runCloneWithHttpFallbacks = Effect.fn(
+    "SourceControlRepositoryService.runCloneWithHttpFallbacks",
+  )(function* (
+    input: SourceControlCloneRepositoryInput,
+    destinationPath: string,
+    cloneUrl: string,
+    options?: SourceControlCloneOptions,
+  ) {
+    return yield* runClone(input, destinationPath, cloneUrl, options).pipe(
+      Effect.catch((initialError) => {
+        if (!isHttpCloneUrl(cloneUrl)) {
+          return Effect.fail(initialError);
+        }
+        if (isProxyConnectionFailure(initialError)) {
+          return resetPartialCloneBeforeRetry(destinationPath).pipe(
+            Effect.andThen(
+              runClone(input, destinationPath, cloneUrl, options, {
+                extraGitArgs: DIRECT_NO_PROXY_GIT_ARGS,
+                env: DIRECT_NO_PROXY_ENV,
+              }),
+            ),
+          );
+        }
+        if (isHttpTransportFailure(initialError)) {
+          return resetPartialCloneBeforeRetry(destinationPath).pipe(
+            Effect.andThen(
+              runClone(input, destinationPath, cloneUrl, options, {
+                extraGitArgs: OPENSSL_HTTP1_GIT_ARGS,
+              }),
+            ),
+          );
+        }
+        return Effect.fail(initialError);
+      }),
+    );
+  });
+
   const cloneRepository = Effect.fn("SourceControlRepositoryService.cloneRepository")(function* (
     input: SourceControlCloneRepositoryInput,
     options?: SourceControlCloneOptions,
   ) {
     const prepared = yield* prepareClone(input);
     const httpsUrl = httpsFallbackUrl(input, prepared);
-    const remoteUrl = yield* runClone(
+    const remoteUrl = yield* runCloneWithHttpFallbacks(
       input,
       prepared.destinationPath,
       prepared.cloneUrl,
@@ -459,7 +581,10 @@ export const make = Effect.gen(function* () {
       Effect.catch((sshError) =>
         httpsUrl === null || !isSshRejection(sshError)
           ? Effect.fail(sshError)
-          : runClone(input, prepared.destinationPath, httpsUrl, options).pipe(
+          : resetPartialCloneBeforeRetry(prepared.destinationPath).pipe(
+              Effect.andThen(
+                runCloneWithHttpFallbacks(input, prepared.destinationPath, httpsUrl, options),
+              ),
               Effect.as(redactRemoteUrl(httpsUrl)),
               Effect.mapError(
                 (httpsError) =>

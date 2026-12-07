@@ -209,6 +209,15 @@ export function clearProjectFileQueryData(
   releaseUnsavedFile(atom);
 }
 
+/** Forces the cached root directory listing of a workspace to refetch (e.g. right after git clone completes). */
+export function refreshProjectEntriesForWorkspace(
+  environmentId: EnvironmentId,
+  cwd: string,
+): void {
+  appAtomRegistry.refresh(getProjectEntriesQueryAtom(environmentId, cwd));
+  appAtomRegistry.refresh(getProjectEntriesQueryAtom(environmentId, cwd, ""));
+}
+
 /** Releases all mounted unsaved file overlays belonging to a deleted workspace or worktree. */
 export function clearProjectFileQueryDataForWorkspace(
   environmentId: EnvironmentId,

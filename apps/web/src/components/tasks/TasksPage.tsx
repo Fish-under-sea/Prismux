@@ -16,6 +16,7 @@ import type {
   PullRequestListState,
 } from "@prismux/core-contracts";
 import {
+  AlertCircleIcon,
   ArrowLeftIcon,
   CheckIcon,
   ChevronDownIcon,
@@ -58,6 +59,7 @@ import {
 import type { EnvironmentPullRequestEntry } from "../pullRequest/pullRequestList.logic";
 import { useNavigateToMainApp } from "../sidebar/mainAppLocation";
 import { requestOpenCreateWorkspace } from "../sidebar/prismuxSidebarQuickNav.logic";
+import { isChiefWorkspaceProject } from "../sidebar/sidebarWorkspaceGrouping";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -268,6 +270,7 @@ export const TasksPage = memo(function TasksPage() {
       projects.filter(
         (project) =>
           project.archivedAt === null &&
+          !isChiefWorkspaceProject(project) &&
           !isScratchProject(project, scratchWorkspaceRootFor(project.environmentId)),
       ),
     [projects, scratchWorkspaceRootFor],
@@ -330,14 +333,37 @@ export const TasksPage = memo(function TasksPage() {
   );
 
   const hiddenProjectPairs = useMemo(() => {
+    // Exclude every project outside the active selection (including archived, scratch, Chief, and
+    // unchecked checkouts) so another checkout of the same repo never hijacks the server scope.
     const pairs: Array<readonly [EnvironmentId, ProjectId]> = [];
-    for (const project of activeProjects) {
+    for (const project of projects) {
       if (!selectedProjectKeySet.has(pullRequestProjectKey(project))) {
         pairs.push([project.environmentId, project.id] as const);
       }
     }
     return pairs;
-  }, [activeProjects, selectedProjectKeySet]);
+  }, [projects, selectedProjectKeySet]);
+
+  const selectedProjectByRepoSlug = useMemo(() => {
+    const byEnvAndSlug = new Map<string, ProjectId>();
+    for (const project of selectedProjects) {
+      const displayName = project.repositoryIdentity?.displayName?.trim().toLowerCase();
+      if (displayName) {
+        byEnvAndSlug.set(`${project.environmentId}\u0000${displayName}`, project.id);
+      }
+      const canonical = project.repositoryIdentity?.canonicalKey?.trim().toLowerCase();
+      if (canonical) {
+        const slashIdx = canonical.indexOf("/");
+        if (slashIdx > 0) {
+          byEnvAndSlug.set(
+            `${project.environmentId}\u0000${canonical.slice(slashIdx + 1)}`,
+            project.id,
+          );
+        }
+      }
+    }
+    return byEnvAndSlug;
+  }, [selectedProjects]);
 
   const issueTargets = useMemo(() => {
     if (tabMode !== "issues" || selectedProjects.length === 0 || issueCapableEnvs.length === 0) {
@@ -396,17 +422,29 @@ export const TasksPage = memo(function TasksPage() {
   const issueRows = useMemo<readonly EnvironmentIssueEntry[]>(() => {
     if (selectedProjects.length === 0) return [];
     const groups = groupIssues(heldIssues, debouncedText, activeProjects, sortOrder);
-    return groups
-      .flatMap((group) => group.rows)
-      .filter((row) =>
-        selectedProjectKeySet.has(
-          pullRequestProjectKey({ environmentId: row.environmentId, id: row.projectId }),
-        ),
+    const matched: EnvironmentIssueEntry[] = [];
+    for (const row of groups.flatMap((group) => group.rows)) {
+      const directKey = pullRequestProjectKey({
+        environmentId: row.environmentId,
+        id: row.projectId,
+      });
+      if (selectedProjectKeySet.has(directKey)) {
+        matched.push(row);
+        continue;
+      }
+      const fallbackProjectId = selectedProjectByRepoSlug.get(
+        `${row.environmentId}\u0000${row.scope.trim().toLowerCase()}`,
       );
+      if (fallbackProjectId !== undefined) {
+        matched.push({ ...row, projectId: fallbackProjectId });
+      }
+    }
+    return matched;
   }, [
     activeProjects,
     debouncedText,
     heldIssues,
+    selectedProjectByRepoSlug,
     selectedProjectKeySet,
     selectedProjects.length,
     sortOrder,
@@ -473,11 +511,23 @@ export const TasksPage = memo(function TasksPage() {
   const prList = usePullRequestHostList(prTargets);
   const prRows = useMemo<readonly EnvironmentPullRequestEntry[]>(() => {
     if (selectedProjects.length === 0 || !prList.data) return [];
-    const entries = prList.data.entries.filter((entry) =>
-      selectedProjectKeySet.has(
-        pullRequestProjectKey({ environmentId: entry.environmentId, id: entry.projectId }),
-      ),
-    );
+    const entries: EnvironmentPullRequestEntry[] = [];
+    for (const entry of prList.data.entries) {
+      const directKey = pullRequestProjectKey({
+        environmentId: entry.environmentId,
+        id: entry.projectId,
+      });
+      if (selectedProjectKeySet.has(directKey)) {
+        entries.push(entry);
+        continue;
+      }
+      const fallbackProjectId = selectedProjectByRepoSlug.get(
+        `${entry.environmentId}\u0000${entry.repository.trim().toLowerCase()}`,
+      );
+      if (fallbackProjectId !== undefined) {
+        entries.push({ ...entry, projectId: fallbackProjectId });
+      }
+    }
     const authorFilter = parsedQuery.author?.toLowerCase();
     const filtered = authorFilter
       ? entries.filter((entry) => entry.author?.login.toLowerCase().includes(authorFilter))
@@ -487,7 +537,58 @@ export const TasksPage = memo(function TasksPage() {
       const b = Date.parse(left.updatedAt);
       return (Number.isFinite(a) ? a : 0) - (Number.isFinite(b) ? b : 0);
     });
-  }, [parsedQuery.author, prList.data, selectedProjectKeySet, selectedProjects.length]);
+  }, [
+    parsedQuery.author,
+    prList.data,
+    selectedProjectByRepoSlug,
+    selectedProjectKeySet,
+    selectedProjects.length,
+  ]);
+
+  const activeErrorMessages = useMemo<readonly string[]>(() => {
+    const messages: string[] = [];
+    const seen = new Set<string>();
+    const pushUnique = (text: string | null | undefined) => {
+      const trimmed = text?.trim();
+      if (!trimmed || seen.has(trimmed)) return;
+      seen.add(trimmed);
+      messages.push(trimmed);
+    };
+    if (tabMode === "issues") {
+      pushUnique(issueList.error);
+      for (const [, answer] of issueList.answers) {
+        for (const err of answer.errors) {
+          pushUnique(err.projectTitle ? `${err.projectTitle}: ${err.message}` : err.message);
+        }
+        for (const tracker of answer.trackers) {
+          if (!tracker.configured && tracker.detail) {
+            pushUnique(`${tracker.host}: ${tracker.detail}`);
+          }
+        }
+      }
+    } else if (tabMode === "prs") {
+      pushUnique(prList.error?.message);
+      for (const err of prList.data?.errors ?? []) {
+        pushUnique(err.projectTitle ? `${err.projectTitle}: ${err.message}` : err.message);
+      }
+      for (const provider of prList.data?.providers ?? []) {
+        if (!provider.configured && provider.detail) {
+          pushUnique(`${provider.host}: ${provider.detail}`);
+        }
+      }
+    }
+    return messages;
+  }, [issueList.answers, issueList.error, prList.data, prList.error, tabMode]);
+
+  const handleRetryErrors = () => {
+    if (tabMode === "issues") {
+      issueList.retry();
+      issueList.refresh();
+    } else if (tabMode === "prs") {
+      prList.retry();
+      prList.refresh();
+    }
+  };
 
   const isBusy =
     (tabMode === "issues" && issueList.isPending) || (tabMode === "prs" && prList.isPending);
@@ -982,6 +1083,7 @@ export const TasksPage = memo(function TasksPage() {
                               { id: "open", label: copy.chipOpen },
                               { id: "merged", label: copy.chipMerged },
                               { id: "closed", label: copy.chipClosed },
+                              { id: "all", label: copy.chipAll },
                             ] as const
                           ).map((chip) => (
                             <PresetChip
@@ -1017,17 +1119,29 @@ export const TasksPage = memo(function TasksPage() {
                       </div>
                     ) : (
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <PresetChip
-                          label={copy.chipOpen}
-                          active={parsedQuery.state === "open" && parsedQuery.involvement === "all"}
-                          onClick={() => applyFilterPatch({ state: "open", involvement: "all" })}
-                        />
+                        {(
+                          [
+                            { id: "open", label: copy.chipOpen },
+                            { id: "closed", label: copy.chipClosed },
+                            { id: "all", label: copy.chipAll },
+                          ] as const
+                        ).map((chip) => (
+                          <PresetChip
+                            key={chip.id}
+                            label={chip.label}
+                            active={
+                              parsedQuery.state === chip.id && parsedQuery.involvement === "all"
+                            }
+                            onClick={() => applyFilterPatch({ state: chip.id, involvement: "all" })}
+                          />
+                        ))}
+                        <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-border/60" />
                         <PresetChip
                           label={copy.chipAssignedToMe}
                           active={parsedQuery.involvement === "assigned"}
                           onClick={() =>
                             applyFilterPatch({
-                              state: parsedQuery.state === "all" ? "open" : parsedQuery.state,
+                              state: parsedQuery.state,
                               involvement:
                                 parsedQuery.involvement === "assigned" ? "all" : "assigned",
                             })
@@ -1267,6 +1381,40 @@ export const TasksPage = memo(function TasksPage() {
                         <span>{copy.columnUpdated}</span>
                         <span />
                       </div>
+
+                      {/* Actionable Error / Unconfigured Tracker Banner */}
+                      {activeErrorMessages.length > 0 ? (
+                        <div
+                          role="alert"
+                          data-testid="tasks-error-banner"
+                          className="flex flex-wrap items-start justify-between gap-2.5 border-b border-destructive/30 bg-destructive/8 px-3.5 py-2.5 text-xs text-destructive"
+                        >
+                          <div className="flex min-w-0 flex-1 items-start gap-2">
+                            <AlertCircleIcon
+                              aria-hidden="true"
+                              className="mt-0.5 size-3.5 shrink-0"
+                            />
+                            <div className="min-w-0 space-y-0.5">
+                              <p className="font-semibold">{copy.errorPrefix}</p>
+                              {activeErrorMessages.map((msgText) => (
+                                <p key={msgText} className="break-words text-[11.5px] opacity-90">
+                                  {msgText}
+                                </p>
+                              ))}
+                            </div>
+                          </div>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="xs"
+                            disabled={isBusy}
+                            onClick={handleRetryErrors}
+                            className="shrink-0 border-destructive/40 text-destructive hover:bg-destructive/12"
+                          >
+                            {copy.retryAction}
+                          </Button>
+                        </div>
+                      ) : null}
 
                       {/* Loading skeletons */}
                       {isBusy && (tabMode === "issues" ? issueRows.length : prRows.length) === 0 ? (

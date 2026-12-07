@@ -1146,3 +1146,80 @@ it.effect("rejects an update that waited on the lock while its project was delet
     );
   }).pipe(Effect.provide(layerProjectServiceDependencies)),
 );
+
+it.effect("deletes the physical project folder on disk only when deleteFolderOnDisk is true", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const service = yield* ProjectService.make;
+
+    const keepRoot = yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-keep-" });
+    yield* fileSystem.writeFileString(`${keepRoot}/README.md`, "keep me");
+    const keepId = ProjectId.make("project:keep-folder");
+    yield* service.create({
+      commandId: CommandId.make("command:keep-folder:create"),
+      projectId: keepId,
+      title: "Keep Folder",
+      workspaceRoot: keepRoot,
+    });
+    yield* service.delete({
+      commandId: CommandId.make("command:keep-folder:delete"),
+      projectId: keepId,
+    });
+    assert.isTrue(yield* fileSystem.exists(keepRoot));
+    assert.isTrue(yield* fileSystem.exists(`${keepRoot}/README.md`));
+
+    const deleteRoot = yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-delete-" });
+    yield* fileSystem.writeFileString(`${deleteRoot}/README.md`, "delete me");
+    const deleteId = ProjectId.make("project:delete-folder");
+    yield* service.create({
+      commandId: CommandId.make("command:delete-folder:create"),
+      projectId: deleteId,
+      title: "Delete Folder",
+      workspaceRoot: deleteRoot,
+    });
+    yield* service.delete({
+      commandId: CommandId.make("command:delete-folder:delete"),
+      projectId: deleteId,
+      deleteFolderOnDisk: true,
+    });
+    assert.isFalse(yield* fileSystem.exists(deleteRoot));
+    assert.isNotNull(
+      Option.getOrThrow(yield* service.getById(deleteId, { includeDeleted: true })).deletedAt,
+    );
+  }).pipe(Effect.provide(layerProjectServiceDependencies)),
+);
+
+it.effect("refuses deleteFolderOnDisk for Chief workspace, scratch, home directory, and Prismux baseDir", () =>
+  Effect.gen(function* () {
+    const service = yield* ProjectService.make;
+    const config = yield* ServerConfig.ServerConfig;
+    const homeDir = yield* HostProcess.HomeDirectory;
+
+    const protectedPaths = [
+      { id: "project:protect-chief", path: `${config.baseDir}/chief-workspace` },
+      { id: "project:protect-scratch", path: `${config.baseDir}/scratch` },
+      { id: "project:protect-basedir", path: config.baseDir },
+      { id: "project:protect-home", path: homeDir },
+    ];
+
+    for (const entry of protectedPaths) {
+      const projectId = ProjectId.make(entry.id);
+      yield* service.create({
+        commandId: CommandId.make(`command:${entry.id}:create`),
+        projectId,
+        title: entry.id,
+        workspaceRoot: entry.path,
+      });
+      const failure = yield* service
+        .delete({
+          commandId: CommandId.make(`command:${entry.id}:delete`),
+          projectId,
+          deleteFolderOnDisk: true,
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(failure, ProjectService.ProjectInvalidError);
+      // Safety rejection must leave the project row intact.
+      assert.isNull(Option.getOrThrow(yield* service.getById(projectId)).deletedAt);
+    }
+  }).pipe(Effect.provide(layerProjectServiceDependencies)),
+);
