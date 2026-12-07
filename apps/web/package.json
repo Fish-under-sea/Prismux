@@ -1,6 +1,6 @@
 {
   "name": "@prismux/web",
-  "version": "0.4.5-rc.1",
+  "version": "0.4.6-rc.1",
   "private": true,
   "type": "module",
   "scripts": {
