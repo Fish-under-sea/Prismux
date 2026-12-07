@@ -75,10 +75,14 @@
    - **满 9 进 1**：修订号为 `9` 再 `+0.0.1` 时进位至下一个次版本（如 `0.2.9-rc.x` → `0.3.0-rc.1`，严禁 `0.2.10`）；`0.9.9` 进位 `1.0.0` 前须先向用户确认。
    - **大小写约定**：Release 标题、UI 与文档用大写 `RC`（`Prismux v0.3.8-RC.2`，GitHub `--latest` + `isPrerelease: false`，Gitee `prerelease: false`）；SemVer、Git Tag、`package.json` 与 npm 用小写 `rc`（`0.3.8-rc.2`、`v0.3.8-rc.2`，npm RC 带 `--tag rc`）。
    - 用 `node scripts/update-release-package-versions.ts <version>` 同步全仓与活跃插件版本，更新 `README.md` / `README.en.md`，运行 `node scripts/render-readme.mjs` 重绘资产并肉眼核验版本卡。
-2. **发版前验证**：清空代理后跑绿核心包 `build` / `typecheck` / 单测、`pnpm test:scripts` 与 `vp run build:desktop`；核查 `docs/specs/*` diff 为 0、`core.hookspath` 为空、`~/.gitconfig` 未改；关键 UI 改动启动实机 Electron 44 截屏自审并确保收尾零残留 `electron.exe`。
+2. **发版前强制 PR CI 等价预检（阻断打包发版）**：
+   - 清空代理后，**在执行 `pnpm release:build`、打标或推送前**，必须按 `.github/workflows/pr-ci.yml` 在本地完整跑绿以下三组等价预检（任一项失败即阻断打包发版，严禁先推后补）：
+     - **守卫与格式**：`pnpm test:scripts` 与 `pnpm fmt:check`（更新 `README*.md` 或 `plugins-official/catalog/official.json` 后须复跑 `pnpm fmt:check`，并核验 `official.json` 与发版产物 SHA-256 一致）；
+     - **构建与严格类型检查**：构建 `@prismux/{protocol,cordis-kernel,memory-core,sync-vault,appearance,wallpaper,daemon,plugin-qq,plugin-composer-mascots}` 与 `vp run build:desktop`，跑绿 `@prismux/{core-contracts,core-shared,client-runtime,provider-acp-registry}` 的 `typecheck`，并对 `@prismux/desktop` 与 `@prismux/web` 执行 `effect-tsgo tsrs --noEmit`（覆盖测试文件与 `exactOptionalPropertyTypes`）；
+     - **单测与仓内卫生**：跑绿 `@prismux/{protocol,cordis-kernel,memory-core,sync-vault,appearance,wallpaper,plugin-qq,plugin-composer-mascots,core-contracts,daemon}` 及本次改动受影响包的单测；核查 `docs/specs/*` diff 为 0、`core.hookspath` 为空、`~/.gitconfig` 未改；关键 UI 改动启动实机 Electron 44 截屏自审并确保收尾零残留 `electron.exe`。
 3. **打包红线（`pnpm release:build`）**：Windows NSIS 须 `perMachine: false`、默认 `$LOCALAPPDATA\Programs\Prismux`、双语快捷方式页、非 `.asar` `vec0.dll` 与随包 `7za.exe`、**零预装官方插件**；仅打包活跃官方插件（`qq`、`composer-mascots`），严禁打包已停用插件。
 4. **打标、双推与四端验收**：
-   - 打 Annotated Tag `v<version>`，推送 `main` 与 `v<version>` 至 `origin`（GitHub）与 `gitee`。
+   - 打 Annotated Tag `v<version>`，推送 `main` 与 `v<version>` 至 `origin`（GitHub）与 `gitee`，并确认 `main` 触发的 `.github/workflows/pr-ci.yml` 全部作业通过。
    - **GitHub Release**：标题大写 `RC`、`--latest`，上传完整安装包与全部活跃插件归档并校验服务器 SHA-256；**严禁删除历史 Release 或附件**。
    - **Gitee Release**：`scripts/publish-gitee-release.ts` 上传 80 MB `.7z.001..N` 分卷与活跃插件附件，验匿名 `HEAD 200` 与 SHA-256，并**自动清理旧版 Gitee 附件（保留历史说明页）**。
    - **GitHub Packages**：确认 `.github/workflows/publish-github-packages.yml` 成功发布全部活跃插件包，并保持废弃包零残留（Packages 计数严格等于活跃插件数）。
