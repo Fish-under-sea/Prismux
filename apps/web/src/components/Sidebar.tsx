@@ -1535,12 +1535,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
   const { canPinProjectGroup: canPinProject, setProjectGroupPinned } = useProjectPin();
-  const {
-    canRemoveProjectGroup,
-    removeProjectGroup,
-    canDeleteProjectGroup,
-    deleteProjectGroup,
-  } = useProjectRemoval();
+  const { canRemoveProjectGroup, removeProjectGroup, canDeleteProjectGroup, deleteProjectGroup } =
+    useProjectRemoval();
   const startThreadInProjectFolder = useStableCallback((group: SidebarProjectSnapshot) => {
     if (isMobile) setOpenMobile(false);
     void handleNewThread(scopeProjectRef(group.environmentId, group.id), {

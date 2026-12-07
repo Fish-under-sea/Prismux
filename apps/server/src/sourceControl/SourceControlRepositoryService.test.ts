@@ -937,57 +937,57 @@ it.effect("publish succeeds with status remote_added when the local repo has no 
       protocol: "ssh",
     });
 
-      assert.deepStrictEqual(result, {
-        repository: { provider: SourceControlProviderKind.make("github"), ...CLONE_URLS },
-        remoteName: "origin",
-        remoteUrl: CLONE_URLS.sshUrl,
-        branch: "main",
-        status: "remote_added",
-      });
-      assert.strictEqual(pushCalls, 0);
-    }).pipe(
-      Effect.provide(
-        layer({
-          git: {
-            execute: (input) =>
-              input.args[0] === "rev-parse"
-                ? Effect.fail(
-                    new GitCommandError({
-                      operation: input.operation,
-                      command: "git rev-parse --verify HEAD",
-                      cwd: input.cwd,
-                      detail: "fatal: Needed a single revision",
-                    }),
-                  )
-                : Effect.succeed(processOutput()),
-            statusDetails: () =>
-              Effect.succeed({
-                isRepo: true,
-                hasOriginRemote: true,
-                isDefaultBranch: true,
+    assert.deepStrictEqual(result, {
+      repository: { provider: SourceControlProviderKind.make("github"), ...CLONE_URLS },
+      remoteName: "origin",
+      remoteUrl: CLONE_URLS.sshUrl,
+      branch: "main",
+      status: "remote_added",
+    });
+    assert.strictEqual(pushCalls, 0);
+  }).pipe(
+    Effect.provide(
+      layer({
+        git: {
+          execute: (input) =>
+            input.args[0] === "rev-parse"
+              ? Effect.fail(
+                  new GitCommandError({
+                    operation: input.operation,
+                    command: "git rev-parse --verify HEAD",
+                    cwd: input.cwd,
+                    detail: "fatal: Needed a single revision",
+                  }),
+                )
+              : Effect.succeed(processOutput()),
+          statusDetails: () =>
+            Effect.succeed({
+              isRepo: true,
+              hasOriginRemote: true,
+              isDefaultBranch: true,
+              branch: "main",
+              upstreamRef: null,
+              hasWorkingTreeChanges: false,
+              workingTree: { files: [], insertions: 0, deletions: 0 },
+              hasUpstream: false,
+              aheadCount: 0,
+              behindCount: 0,
+              aheadOfDefaultCount: 0,
+            }),
+          pushCurrentBranch: () =>
+            Effect.sync(() => {
+              pushCalls += 1;
+              return {
+                status: "pushed" as const,
                 branch: "main",
-                upstreamRef: null,
-                hasWorkingTreeChanges: false,
-                workingTree: { files: [], insertions: 0, deletions: 0 },
-                hasUpstream: false,
-                aheadCount: 0,
-                behindCount: 0,
-                aheadOfDefaultCount: 0,
-              }),
-            pushCurrentBranch: () =>
-              Effect.sync(() => {
-                pushCalls += 1;
-                return {
-                  status: "pushed" as const,
-                  branch: "main",
-                  upstreamBranch: "origin/main",
-                  setUpstream: true,
-                };
-              }),
-          },
-        }),
-      ),
-    );
+                upstreamBranch: "origin/main",
+                setUpstream: true,
+              };
+            }),
+        },
+      }),
+    ),
+  );
 });
 
 it.effect("retries HTTPS clone with OpenSSL + HTTP/1.1 after TLS/HTTP2 EOF failure", () =>
@@ -1034,9 +1034,11 @@ it.effect("retries HTTPS clone with OpenSSL + HTTP/1.1 after TLS/HTTP2 EOF failu
               Effect.gen(function* () {
                 calls.push({ args: input.args, env: input.env });
                 if (calls.length === 1) {
-                  yield* (input.progress?.onStderrLine?.(
-                    "fatal: unable to access 'https://github.com/Fish-under-sea/FISH-DOCK-Plugins/': OpenSSL SSL_read: unexpected eof while reading",
-                  ) ?? Effect.void);
+                  yield* (
+                    input.progress?.onStderrLine?.(
+                      "fatal: unable to access 'https://github.com/Fish-under-sea/FISH-DOCK-Plugins/': OpenSSL SSL_read: unexpected eof while reading",
+                    ) ?? Effect.void
+                  );
                   return yield* new GitCommandError({
                     operation: input.operation,
                     command: "git clone",
@@ -1096,9 +1098,11 @@ it.effect("retries HTTPS .git clone directly without proxy after localhost proxy
               Effect.gen(function* () {
                 calls.push({ args: input.args, env: input.env });
                 if (calls.length === 1) {
-                  yield* (input.progress?.onStderrLine?.(
-                    "fatal: unable to access 'https://github.com/Fish-under-sea/FISH-DOCK-Plugins.git/': Failed to connect to 127.0.0.1 port 7890 after 2048 ms: Could not connect to server",
-                  ) ?? Effect.void);
+                  yield* (
+                    input.progress?.onStderrLine?.(
+                      "fatal: unable to access 'https://github.com/Fish-under-sea/FISH-DOCK-Plugins.git/': Failed to connect to 127.0.0.1 port 7890 after 2048 ms: Could not connect to server",
+                    ) ?? Effect.void
+                  );
                   return yield* new GitCommandError({
                     operation: input.operation,
                     command: "git clone",

@@ -310,38 +310,40 @@ describe("prepareTurnMemoryRecall", () => {
       }),
   );
 
-  it.effect("routes Chief Secretary workspace strictly to private/chief (never workspace/chief-workspace)", () =>
-    Effect.gen(function* () {
-      const seen: Array<MemoryRecallRequest> = [];
-      const client = makeClient({
-        onRecall: (req) => {
-          seen.push(req);
-          return {
-            available: true,
-            fromCache: false,
-            memoriesBlock: "",
-            deltaBlock: null,
-            entries: [],
-            deltas: [],
-            degradedToFtsOnly: false,
-          };
-        },
-      });
+  it.effect(
+    "routes Chief Secretary workspace strictly to private/chief (never workspace/chief-workspace)",
+    () =>
+      Effect.gen(function* () {
+        const seen: Array<MemoryRecallRequest> = [];
+        const client = makeClient({
+          onRecall: (req) => {
+            seen.push(req);
+            return {
+              available: true,
+              fromCache: false,
+              memoriesBlock: "",
+              deltaBlock: null,
+              entries: [],
+              deltas: [],
+              degradedToFtsOnly: false,
+            };
+          },
+        });
 
-      yield* prepareTurnMemoryRecall({
-        memoryClient: client,
-        thread: ownerThread,
-        workspaceRoot: "C:\\Users\\Fish\\.prismux\\chief-workspace",
-        projectTitle: "区区的工作区",
-        contextBoundary: 0,
-        userText: "帮我查一下发版习惯",
-        nativeThreadHasTurns: false,
-        compact: false,
-        slashCommand: false,
-      });
+        yield* prepareTurnMemoryRecall({
+          memoryClient: client,
+          thread: ownerThread,
+          workspaceRoot: "C:\\Users\\Fish\\.prismux\\chief-workspace",
+          projectTitle: "区区的工作区",
+          contextBoundary: 0,
+          userText: "帮我查一下发版习惯",
+          nativeThreadHasTurns: false,
+          compact: false,
+          slashCommand: false,
+        });
 
-      expect(seen).toHaveLength(1);
-      expect(seen[0]?.namespaces).toEqual(["private/chief"]);
-    }),
+        expect(seen).toHaveLength(1);
+        expect(seen[0]?.namespaces).toEqual(["private/chief"]);
+      }),
   );
 });

@@ -650,10 +650,13 @@ export function ComposerWorkspaceLocationBarView(props: ComposerWorkspaceLocatio
             <span className="min-w-0 truncate">{project.displayLabel}</span>
             <LockIcon aria-hidden="true" className="size-3 shrink-0 opacity-65" />
           </TooltipTrigger>
-          <TooltipPopup data-pmx-glass-zone="overlays" side="top" align="start" className="max-w-72">
-            <T>
-              Chief Workspace keeps a single persistent session. Use Rotate to start fresh.
-            </T>
+          <TooltipPopup
+            data-pmx-glass-zone="overlays"
+            side="top"
+            align="start"
+            className="max-w-72"
+          >
+            <T>Chief Workspace keeps a single persistent session. Use Rotate to start fresh.</T>
           </TooltipPopup>
         </Tooltip>
       </div>

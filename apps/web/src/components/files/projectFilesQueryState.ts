@@ -210,10 +210,7 @@ export function clearProjectFileQueryData(
 }
 
 /** Forces the cached root directory listing of a workspace to refetch (e.g. right after git clone completes). */
-export function refreshProjectEntriesForWorkspace(
-  environmentId: EnvironmentId,
-  cwd: string,
-): void {
+export function refreshProjectEntriesForWorkspace(environmentId: EnvironmentId, cwd: string): void {
   appAtomRegistry.refresh(getProjectEntriesQueryAtom(environmentId, cwd));
   appAtomRegistry.refresh(getProjectEntriesQueryAtom(environmentId, cwd, ""));
 }

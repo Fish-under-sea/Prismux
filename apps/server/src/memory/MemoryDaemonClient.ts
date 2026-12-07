@@ -587,11 +587,14 @@ export function make(options: MemoryDaemonClientOptions): MemoryDaemonClientServ
         if (token === null) {
           return { available: false, found: false, entry: null };
         }
-        const res = await requestJson(`/v1/memory/entries/${encodeURIComponent(request.id.trim())}`, {
-          method: "GET",
-          token,
-          timeoutMs: readTimeoutMs,
-        });
+        const res = await requestJson(
+          `/v1/memory/entries/${encodeURIComponent(request.id.trim())}`,
+          {
+            method: "GET",
+            token,
+            timeoutMs: readTimeoutMs,
+          },
+        );
         if (res.status === 404) {
           return { available: true, found: false, entry: null };
         }

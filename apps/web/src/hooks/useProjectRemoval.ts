@@ -200,18 +200,21 @@ export function useProjectRemoval() {
     }
 
     const unloadedThreadCount = readUnloadedThreadCount(members, threads);
-    const { projectThreads, isWholeGroup, confirmationMessage: baseConfirmation } =
-      planProjectRemoval(
-        {
-          members,
-          groupMemberCount: group.memberProjects.length,
-          hasOtherMembers,
-          displayName: group.displayName,
-          threads,
-          unloadedThreadCount,
-        },
-        resolveMessage,
-      );
+    const {
+      projectThreads,
+      isWholeGroup,
+      confirmationMessage: baseConfirmation,
+    } = planProjectRemoval(
+      {
+        members,
+        groupMemberCount: group.memberProjects.length,
+        hasOtherMembers,
+        displayName: group.displayName,
+        threads,
+        unloadedThreadCount,
+      },
+      resolveMessage,
+    );
     const totalThreads = projectThreads.length + unloadedThreadCount;
     const folderPaths = [...new Set(members.map((member) => member.workspaceRoot))];
     const confirmationMessage = deleteFolderOnDisk
@@ -220,9 +223,7 @@ export function useProjectRemoval() {
             `确定彻底删除项目「${group.displayName}」及其磁盘文件夹吗？`,
             `此操作将永久删除以下本地文件夹中的全部文件（不会进入回收站，且无法恢复）：`,
             ...folderPaths.map((folder) => `• ${folder}`),
-            ...(totalThreads > 0
-              ? [`同时将删除该项目下的 ${totalThreads} 个会话记录。`]
-              : []),
+            ...(totalThreads > 0 ? [`同时将删除该项目下的 ${totalThreads} 个会话记录。`] : []),
           ].join("\n")
         : [
             `Permanently delete project "${group.displayName}" and its folder on disk?`,

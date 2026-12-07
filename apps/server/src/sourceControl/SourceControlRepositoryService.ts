@@ -425,11 +425,13 @@ export const make = Effect.gen(function* () {
       .readDirectory(destinationPath)
       .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
     if (entries.length === 0 || !entries.includes(".git")) return;
-    yield* fileSystem.remove(destinationPath, { recursive: true, force: true }).pipe(
-      Effect.andThen(fileSystem.makeDirectory(destinationPath, { recursive: true })),
-      Effect.retry({ schedule: Schedule.spaced("150 millis"), times: 3 }),
-      Effect.ignore,
-    );
+    yield* fileSystem
+      .remove(destinationPath, { recursive: true, force: true })
+      .pipe(
+        Effect.andThen(fileSystem.makeDirectory(destinationPath, { recursive: true })),
+        Effect.retry({ schedule: Schedule.spaced("150 millis"), times: 3 }),
+        Effect.ignore,
+      );
   });
 
   const runClone = Effect.fn("SourceControlRepositoryService.runClone")(function* (

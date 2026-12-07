@@ -738,7 +738,11 @@ function ProjectDetail({
           {!group.isScratch ? (
             <SettingsRow
               title={
-                <span className={isChiefWorkspace ? undefined : "font-medium text-destructive-foreground"}>
+                <span
+                  className={
+                    isChiefWorkspace ? undefined : "font-medium text-destructive-foreground"
+                  }
+                >
                   {isChiefWorkspace
                     ? isZh
                       ? "删除主秘书工作区"

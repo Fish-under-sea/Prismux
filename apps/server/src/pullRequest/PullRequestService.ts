@@ -983,8 +983,7 @@ export const make = Effect.gen(function* () {
         const orderedProjects =
           filter.projectId === undefined && filter.projectIds === undefined
             ? projects.toSorted(
-                (left, right) =>
-                  Number(left.archivedAt != null) - Number(right.archivedAt != null),
+                (left, right) => Number(left.archivedAt != null) - Number(right.archivedAt != null),
               )
             : projects;
         for (const project of orderedProjects) {

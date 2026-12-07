@@ -293,9 +293,7 @@ function splitMixedScriptSegment(segment: string): string[] {
   if (!CJK_CHAR_RE.test(segment)) {
     return [segment];
   }
-  const pieces = segment.match(
-    /[\u3400-\u9fff\uf900-\ufaff]+|[^\u3400-\u9fff\uf900-\ufaff]+/gu,
-  );
+  const pieces = segment.match(/[\u3400-\u9fff\uf900-\ufaff]+|[^\u3400-\u9fff\uf900-\ufaff]+/gu);
   return pieces ? pieces.filter((p) => p.length > 0) : [segment];
 }
 
@@ -730,9 +728,7 @@ export class SqliteMemoryStore implements MemoryStore {
     const cleanContent = input.content.replace(/\0/g, "").trim();
     const rawTitle = input.title.replace(/[\r\n\t\0]+/g, " ").trim();
     const cleanTitle =
-      rawTitle.length > 0
-        ? rawTitle
-        : cleanContent.replace(/\s+/g, " ").slice(0, 48) || "(无标题)";
+      rawTitle.length > 0 ? rawTitle : cleanContent.replace(/\s+/g, " ").slice(0, 48) || "(无标题)";
 
     const tags = input.tags !== undefined ? normalizeMemoryTags(input.tags) : undefined;
 
@@ -742,7 +738,9 @@ export class SqliteMemoryStore implements MemoryStore {
         : undefined;
 
     const sourceRef =
-      input.sourceRef === undefined || input.sourceRef === null || input.sourceRef.trim().length === 0
+      input.sourceRef === undefined ||
+      input.sourceRef === null ||
+      input.sourceRef.trim().length === 0
         ? null
         : input.sourceRef.trim();
 
@@ -1530,7 +1528,12 @@ export class SqliteMemoryStore implements MemoryStore {
         const res = scorePrecisionHit(item.entry, item.baseScore, terms, nowMs);
         // Relevance gate for OR-fallback on multi-term prompts: drop noisy 1-term hits
         // unless that term is a specific match in the entry's title or tags.
-        if (usedOrFallback && terms.length >= 3 && res.matchedCount < 2 && !res.hasSpecificTitleHit) {
+        if (
+          usedOrFallback &&
+          terms.length >= 3 &&
+          res.matchedCount < 2 &&
+          !res.hasSpecificTitleHit
+        ) {
           continue;
         }
         scored.push({

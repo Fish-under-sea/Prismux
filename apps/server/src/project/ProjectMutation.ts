@@ -79,10 +79,9 @@ export const mutateProjectWithClone = Effect.fn("mutateProjectWithClone")(functi
   if (mutation.deleteFolderOnDisk === true) {
     // Interrupt any active clone BEFORE deleting the folder so git releases Windows handles
     // and discardClone cannot re-create an empty directory after deletion completes.
-    return yield* clones.discard(mutation.projectId).pipe(
-      Effect.andThen(projectMutationOperation(projects, mutation)),
-      Effect.uninterruptible,
-    );
+    return yield* clones
+      .discard(mutation.projectId)
+      .pipe(Effect.andThen(projectMutationOperation(projects, mutation)), Effect.uninterruptible);
   }
   return yield* projectMutationOperation(projects, mutation).pipe(
     Effect.tap(() => clones.discard(mutation.projectId)),

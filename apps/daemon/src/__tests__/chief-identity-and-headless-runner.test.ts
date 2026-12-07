@@ -244,7 +244,10 @@ describe("Chief custom identity, independent AGENTS.md, HTTP memory routes & hea
       };
       assert.equal(statsJson.ok, true);
       assert.equal(statsJson.totalEntries, 1);
-      assert.ok((statsJson.dbSizeBytes ?? 0) > 0, "memory stats should report real dbSizeBytes > 0");
+      assert.ok(
+        (statsJson.dbSizeBytes ?? 0) > 0,
+        "memory stats should report real dbSizeBytes > 0",
+      );
 
       const searchMatchRes = await fetch(`${baseUrl}/v1/memory/search`, {
         method: "POST",

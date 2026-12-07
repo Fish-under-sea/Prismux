@@ -841,7 +841,21 @@ export const make = Effect.gen(function* () {
     const protectedSystemDirs =
       hostPlatform === "win32"
         ? ["c:/windows", "c:/program files", "c:/program files (x86)", "c:/programdata", "c:/users"]
-        : ["/bin", "/sbin", "/etc", "/usr", "/var", "/opt", "/system", "/library", "/applications", "/users", "/home", "/tmp", "/private/tmp"];
+        : [
+            "/bin",
+            "/sbin",
+            "/etc",
+            "/usr",
+            "/var",
+            "/opt",
+            "/system",
+            "/library",
+            "/applications",
+            "/users",
+            "/home",
+            "/tmp",
+            "/private/tmp",
+          ];
     if (protectedSystemDirs.some((dir) => normalized === dir || dir.startsWith(`${normalized}/`))) {
       return yield* new ProjectInvalidError({
         projectId,
@@ -873,20 +887,18 @@ export const make = Effect.gen(function* () {
     );
     if (Option.isNone(stat)) return;
     const isSymlink = stat.value.type === "SymbolicLink";
-    yield* fileSystem
-      .remove(resolved, { recursive: !isSymlink, force: true })
-      .pipe(
-        Effect.retry({ schedule: Schedule.spaced("150 millis"), times: 3 }),
-        Effect.mapError(
-          (cause) =>
-            new ProjectOperationError({
-              operation: "delete-folder",
-              projectId,
-              workspaceRoot: resolved,
-              cause,
-            }),
-        ),
-      );
+    yield* fileSystem.remove(resolved, { recursive: !isSymlink, force: true }).pipe(
+      Effect.retry({ schedule: Schedule.spaced("150 millis"), times: 3 }),
+      Effect.mapError(
+        (cause) =>
+          new ProjectOperationError({
+            operation: "delete-folder",
+            projectId,
+            workspaceRoot: resolved,
+            cause,
+          }),
+      ),
+    );
   });
 
   const deleteProject: ProjectService["Service"]["delete"] = Effect.fn("ProjectService.delete")(

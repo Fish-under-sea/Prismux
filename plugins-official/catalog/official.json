@@ -10,10 +10,7 @@
       "engines": {
         "prismux": ">=0.1.2-0 <2.0.0 || >=0.1.1-0 <2.0.0 || >=0.1.0-0 <2.0.0 || >=0.0.1-0 <0.1.0"
       },
-      "realms": [
-        "daemon",
-        "ui"
-      ],
+      "realms": ["daemon", "ui"],
       "permissions": [
         "network:outbound",
         "network:inbound",
@@ -37,13 +34,8 @@
       "engines": {
         "prismux": ">=0.1.2-0 <2.0.0 || >=0.1.1-0 <2.0.0 || >=0.1.0-0 <2.0.0 || >=0.0.1-0 <0.1.0"
       },
-      "realms": [
-        "daemon",
-        "ui"
-      ],
-      "permissions": [
-        "ui:panel"
-      ],
+      "realms": ["daemon", "ui"],
+      "permissions": ["ui:panel"],
       "modelVisible": false,
       "sha256": "601e982fcb0ddb85d279e0be55245ceaf2c752dd39328ace18c12dcdce12ec26",
       "bytes": 409751,

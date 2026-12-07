@@ -1189,37 +1189,39 @@ it.effect("deletes the physical project folder on disk only when deleteFolderOnD
   }).pipe(Effect.provide(layerProjectServiceDependencies)),
 );
 
-it.effect("refuses deleteFolderOnDisk for Chief workspace, scratch, home directory, and Prismux baseDir", () =>
-  Effect.gen(function* () {
-    const service = yield* ProjectService.make;
-    const config = yield* ServerConfig.ServerConfig;
-    const homeDir = yield* HostProcess.HomeDirectory;
+it.effect(
+  "refuses deleteFolderOnDisk for Chief workspace, scratch, home directory, and Prismux baseDir",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectService.make;
+      const config = yield* ServerConfig.ServerConfig;
+      const homeDir = yield* HostProcess.HomeDirectory;
 
-    const protectedPaths = [
-      { id: "project:protect-chief", path: `${config.baseDir}/chief-workspace` },
-      { id: "project:protect-scratch", path: `${config.baseDir}/scratch` },
-      { id: "project:protect-basedir", path: config.baseDir },
-      { id: "project:protect-home", path: homeDir },
-    ];
+      const protectedPaths = [
+        { id: "project:protect-chief", path: `${config.baseDir}/chief-workspace` },
+        { id: "project:protect-scratch", path: `${config.baseDir}/scratch` },
+        { id: "project:protect-basedir", path: config.baseDir },
+        { id: "project:protect-home", path: homeDir },
+      ];
 
-    for (const entry of protectedPaths) {
-      const projectId = ProjectId.make(entry.id);
-      yield* service.create({
-        commandId: CommandId.make(`command:${entry.id}:create`),
-        projectId,
-        title: entry.id,
-        workspaceRoot: entry.path,
-      });
-      const failure = yield* service
-        .delete({
-          commandId: CommandId.make(`command:${entry.id}:delete`),
+      for (const entry of protectedPaths) {
+        const projectId = ProjectId.make(entry.id);
+        yield* service.create({
+          commandId: CommandId.make(`command:${entry.id}:create`),
           projectId,
-          deleteFolderOnDisk: true,
-        })
-        .pipe(Effect.flip);
-      assert.instanceOf(failure, ProjectService.ProjectInvalidError);
-      // Safety rejection must leave the project row intact.
-      assert.isNull(Option.getOrThrow(yield* service.getById(projectId)).deletedAt);
-    }
-  }).pipe(Effect.provide(layerProjectServiceDependencies)),
+          title: entry.id,
+          workspaceRoot: entry.path,
+        });
+        const failure = yield* service
+          .delete({
+            commandId: CommandId.make(`command:${entry.id}:delete`),
+            projectId,
+            deleteFolderOnDisk: true,
+          })
+          .pipe(Effect.flip);
+        assert.instanceOf(failure, ProjectService.ProjectInvalidError);
+        // Safety rejection must leave the project row intact.
+        assert.isNull(Option.getOrThrow(yield* service.getById(projectId)).deletedAt);
+      }
+    }).pipe(Effect.provide(layerProjectServiceDependencies)),
 );
