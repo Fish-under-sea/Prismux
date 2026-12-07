@@ -1,5 +1,6 @@
 import {
   DEFAULT_CHIEF_SECRETARY_NAME,
+  MEMORY_LIMITS,
   formatQqGroupNamespace,
   isAntigravityProvider,
   parseQqGroupScope,
@@ -14,13 +15,13 @@ import type { DesktopIpcDispatchHub } from "../dispatch/DesktopIpcDispatchHub.js
 import type { AntigravityPolicyGuard } from "../security/AntigravityPolicyGuard.js";
 import {
   formatProviderDisplay,
-  isSupportedObsidianCurationProvider,
-  resolveObsidianCuratorInvocation,
+  isSupportedHeadlessChiefProvider,
+  resolveHeadlessChiefInvocation,
   runHeadlessAcpSingleTurn,
   runSafeCliCapture,
-  type CuratorRunOutcome,
-  type ObsidianCuratorInvocation,
-} from "./ChiefObsidianCurator.js";
+  type HeadlessChiefInvocation,
+  type HeadlessChiefRunOutcome,
+} from "./ChiefHeadlessRunner.js";
 import type { ChiefSessionManager } from "./ChiefSessionManager.js";
 import { detectExplicitMemoryIntent } from "./ChiefMemoryDreamEngine.js";
 import type { ChiefThreadManager } from "./ChiefThreadManager.js";
@@ -30,7 +31,8 @@ const DEFAULT_CHIEF_REPLY_TIMEOUT_MS = 300_000;
 const MAX_HISTORY_TURNS_PER_CHANNEL = 12;
 const MAX_TRACKED_CHANNELS = 64;
 const MAX_AGENTS_MD_CHARS = 4_000;
-const MAX_MEMORY_SNIPPET_CHARS = 320;
+const MAX_MEMORY_SNIPPET_CHARS = 200;
+const MAX_MEMORY_RECALL_TOTAL_CHARS = MEMORY_LIMITS.defaultRecallChars;
 const MAX_REPLY_CHARS = 2_400;
 
 interface ChannelHistoryTurn {
@@ -51,15 +53,15 @@ export interface ChiefSecretaryResponderOptions {
     prompt: string;
     model?: string;
     cwd: string;
-  }) => Promise<ObsidianCuratorInvocation | { readonly unsupportedReason: string }>;
+  }) => Promise<HeadlessChiefInvocation | { readonly unsupportedReason: string }>;
   readonly runCli?: (
-    invocation: ObsidianCuratorInvocation,
+    invocation: HeadlessChiefInvocation,
     signal: AbortSignal,
-  ) => Promise<CuratorRunOutcome>;
+  ) => Promise<HeadlessChiefRunOutcome>;
   readonly runAcp?: (
-    invocation: ObsidianCuratorInvocation,
+    invocation: HeadlessChiefInvocation,
     signal: AbortSignal,
-  ) => Promise<CuratorRunOutcome>;
+  ) => Promise<HeadlessChiefRunOutcome>;
 }
 
 function isValidCallerScope(scope: string): scope is CallerScope {
@@ -107,7 +109,7 @@ export class ChiefSecretaryResponder {
     this.policyGuard = options.policyGuard;
     this.timeoutMs = Math.max(5_000, options.timeoutMs ?? DEFAULT_CHIEF_REPLY_TIMEOUT_MS);
     this.resolveInvocation =
-      options.resolveInvocation ?? ((input) => resolveObsidianCuratorInvocation(input));
+      options.resolveInvocation ?? ((input) => resolveHeadlessChiefInvocation(input));
     this.runCli = options.runCli ?? runSafeCliCapture;
     this.runAcp = options.runAcp ?? runHeadlessAcpSingleTurn;
   }
@@ -200,7 +202,7 @@ export class ChiefSecretaryResponder {
       if (
         fallbackProvider &&
         !isAntigravityProvider(fallbackProvider) &&
-        isSupportedObsidianCurationProvider(fallbackProvider)
+        isSupportedHeadlessChiefProvider(fallbackProvider)
       ) {
         effectiveProvider = fallbackProvider;
         effectiveModel = slot.qqGroupFallbackModel;
@@ -219,7 +221,7 @@ export class ChiefSecretaryResponder {
 
     const providerLabel = formatProviderDisplay(effectiveProvider);
 
-    if (!isSupportedObsidianCurationProvider(effectiveProvider)) {
+    if (!isSupportedHeadlessChiefProvider(effectiveProvider)) {
       return {
         ok: false,
         reply: "",
@@ -300,29 +302,38 @@ export class ChiefSecretaryResponder {
       }
     }
 
-    // 1. Physically scoped memory recall
+    // 1. Physically scoped, small-and-precise memory recall
     let memoryHitsText = "";
     if (this.memoryStore) {
       try {
-        const memRes: MemoryQueryResponse = await this.memoryStore.query({
+        const memRes: MemoryQueryResponse = await this.memoryStore.query(
+          {
+            callerScope,
+            query: message,
+            ...(lockedNamespace ? { namespaces: [lockedNamespace] } : {}),
+            limit: MEMORY_LIMITS.defaultRecallLimit,
+          },
           callerScope,
-          query: message,
-          ...(lockedNamespace ? { namespaces: [lockedNamespace] } : {}),
-          limit: 5,
-        });
+        );
         const filteredHits = lockedNamespace
           ? memRes.hits.filter((h) => h.entry.namespace === lockedNamespace)
           : memRes.hits;
         if (filteredHits.length > 0) {
-          memoryHitsText = filteredHits
-            .map((h) => {
-              const snippet = h.entry.content
-                .replace(/\s+/g, " ")
-                .trim()
-                .slice(0, MAX_MEMORY_SNIPPET_CHARS);
-              return `- [${h.entry.namespace}] ${h.entry.title}: ${snippet}`;
-            })
-            .join("\n");
+          const lines: string[] = [];
+          let usedChars = 0;
+          for (const h of filteredHits) {
+            const snippet = h.entry.content
+              .replace(/\s+/g, " ")
+              .trim()
+              .slice(0, MAX_MEMORY_SNIPPET_CHARS);
+            const line = `- [${h.entry.namespace}] ${h.entry.title}: ${snippet}`;
+            if (lines.length > 0 && usedChars + line.length + 1 > MAX_MEMORY_RECALL_TOTAL_CHARS) {
+              break;
+            }
+            lines.push(line);
+            usedChars += line.length + 1;
+          }
+          memoryHitsText = lines.join("\n");
         }
       } catch {
         // Best-effort memory recall; never block chief reply.
@@ -401,6 +412,7 @@ export class ChiefSecretaryResponder {
             kind: detected.kind,
             title: detected.title,
             content: detected.content,
+            tags: ["显式记忆"],
             sourceRef: `chief-explicit:${channelKey}`,
             importance: detected.importance,
             machineId: "prismux-local",
@@ -497,7 +509,7 @@ export class ChiefSecretaryResponder {
         ? resolvedSession.session.providerSessionId
         : undefined;
 
-    const effectiveInvocation: ObsidianCuratorInvocation = {
+    const effectiveInvocation: HeadlessChiefInvocation = {
       ...resolved,
       ...(policyApproved && resolved.policyApproved !== true ? { policyApproved: true } : {}),
       ...(reusableProviderSessionId && resolved.mode === "acp-single-turn"
@@ -510,7 +522,7 @@ export class ChiefSecretaryResponder {
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
-    let outcome: CuratorRunOutcome;
+    let outcome: HeadlessChiefRunOutcome;
     try {
       outcome =
         effectiveInvocation.mode === "acp-single-turn"

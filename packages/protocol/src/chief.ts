@@ -421,7 +421,6 @@ export const CHIEF_SESSION_SOURCES = [
   "qq_private",
   "qq_group",
   "email",
-  "obsidian_import",
   "overnight_factory",
   "dispatch_task",
   "chief_dream",
@@ -437,7 +436,7 @@ export type ChiefSessionStatus = (typeof CHIEF_SESSION_STATUSES)[number];
  * Distinguishes sessions routed directly into the desktop Chief Main Thread (e.g. unified owner
  * QQ DM / Email queue entries — excluded from isolated session-pool quota & archive metrics)
  * from standalone background / isolated sessions managed by ChiefSessionManager (e.g. QQ group
- * sandboxes, Obsidian imports, `#factory` Overnight Factory runs, dispatch traces, dream runs,
+ * sandboxes, `#factory` Overnight Factory runs, dispatch traces, dream runs,
  * and offline headless fallback sessions).
  */
 export const CHIEF_SESSION_ROUTING_MODES = ["chief_main_thread", "isolated_session"] as const;

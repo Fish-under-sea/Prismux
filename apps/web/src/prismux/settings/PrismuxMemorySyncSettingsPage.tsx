@@ -107,20 +107,18 @@ import {
 } from "./ChiefIdentityAndAgentsMdSection";
 import { ChiefUnifiedChannelMatrixCard } from "./ChiefUnifiedChannelMatrixCard";
 import { ChiefSessionManagerSection } from "./ChiefSessionManagerSection";
-import { ObsidianAgentImportCard } from "./ObsidianAgentImportCard";
 import { PrismuxMemoryEngineSection } from "./PrismuxMemoryEngineSection";
 import { PrismuxSyncEngineSection } from "./PrismuxSyncEngineSection";
 
 type DialModeValue = "agent" | "oracle" | "review";
 
-export type PrismuxMemorySettingsTabId = "chief" | "sessions" | "memory" | "obsidian" | "sync";
+export type PrismuxMemorySettingsTabId = "chief" | "sessions" | "memory" | "sync";
 
 export type PrismuxMemorySyncSectionKey =
   | "chiefSlot"
   | "identityAgentsMd"
   | "sessions"
   | "memory"
-  | "obsidian"
   | "sync";
 
 export const CHIEF_DEFAULT_MODEL_SENTINEL = "__chief_provider_default__";
@@ -824,7 +822,7 @@ interface ChiefSlotControlsSectionProps {
 /**
  * Strictly memo-isolated Chief Provider / Model / Reasoning Effort / Dial controls card.
  * All draft dropdown state stays local to this component so switching Provider or Model
- * NEVER re-renders SettingsPageContainer, AGENTS.md editor, Memory search, Obsidian card,
+ * NEVER re-renders SettingsPageContainer, AGENTS.md editor, Memory search,
  * or E2EE Sync forms.
  */
 const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
@@ -1922,9 +1920,6 @@ const PrismuxMemorySyncSettingsPageShell = memo(function PrismuxMemorySyncSettin
   const handleMemoryRender = useCallback(() => {
     onSectionRenderRef.current?.("memory");
   }, []);
-  const handleObsidianRender = useCallback(() => {
-    onSectionRenderRef.current?.("obsidian");
-  }, []);
   const handleSyncRender = useCallback(() => {
     onSectionRenderRef.current?.("sync");
   }, []);
@@ -2064,33 +2059,10 @@ const PrismuxMemorySyncSettingsPageShell = memo(function PrismuxMemorySyncSettin
           activeProviderLabel={chiefSummary.providerLabel}
           activeModel={chiefSummary.model}
           activeSlotRef={activeSlotRef}
-          includeObsidian={false}
           onRender={handleMemoryRender}
-          onObsidianRender={handleObsidianRender}
           onError={handleError}
           onStatus={handleStatus}
         />
-      ),
-    },
-    {
-      id: "obsidian",
-      label: "Obsidian 迁移",
-      hashAnchors: ["prismux-obsidian-import", "obsidian-import"],
-      content: (
-        <SettingsSection id="prismux-obsidian-import" title="Obsidian 笔记迁移">
-          <ObsidianAgentImportCard
-            daemon={daemon}
-            secretaryName={chiefSummary.secretaryName}
-            activeProvider={chiefSummary.provider}
-            activeProviderLabel={chiefSummary.providerLabel}
-            activeModel={chiefSummary.model}
-            activeSlotRef={activeSlotRef}
-            onRender={handleObsidianRender}
-            onCommitted={handleMemoryDataChanged}
-            onError={handleError}
-            onStatus={handleStatus}
-          />
-        </SettingsSection>
       ),
     },
     ...(showSyncSection
@@ -2139,7 +2111,7 @@ const PrismuxMemorySyncSettingsPageShell = memo(function PrismuxMemorySyncSettin
             </Badge>
           </div>
           <p className="text-xs text-muted-foreground">
-            管理主秘书引擎与人设、统一溯源清理秘书与桥接会话、检索长期记忆或后台迁移 Obsidian 笔记。
+            管理主秘书引擎与人设、统一溯源清理秘书与桥接会话，以及小预算精准检索与管理本地长期记忆。
           </p>
         </div>
       </div>
@@ -2183,8 +2155,8 @@ const PrismuxMemorySyncSettingsPageShell = memo(function PrismuxMemorySyncSettin
 /**
  * Dedicated `/settings/memory` control center ("秘书与记忆"), organized into 3 segmented tabs:
  * 1. `chief` (主秘书与人设)
- * 2. `memory` (混合记忆库)
- * 3. `obsidian` (Obsidian 迁移)
+ * 2. `sessions` (会话管理)
+ * 3. `memory` (混合记忆库)
  */
 export function PrismuxMemorySettingsPage({
   serverProvidersOverride,

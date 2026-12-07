@@ -104,35 +104,97 @@ function resolveReadNamespaces(input: {
   return { namespaces: combined, deniedEmpty: false };
 }
 
+const MCP_SEARCH_DEFAULT_LIMIT = 5;
+const MCP_SEARCH_SNIPPET_CHARS = 260;
+const MCP_CONTEXT_DEFAULT_LIMIT = 4;
+const MCP_CONTEXT_SNIPPET_CHARS = 220;
+const MCP_CONTEXT_TOTAL_BUDGET_CHARS = 1000;
+
+function normalizeToolTags(tags?: ReadonlyArray<string>): ReadonlyArray<string> | undefined {
+  if (!tags || tags.length === 0) return undefined;
+  const seen = new Set<string>();
+  const out: Array<string> = [];
+  for (const raw of tags) {
+    const clean = raw.trim().replace(/^#+/, "").slice(0, 24);
+    if (clean.length === 0) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= 8) break;
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 function formatSavedContent(input: {
   readonly content: string;
   readonly why?: string | undefined;
-  readonly tags?: ReadonlyArray<string> | undefined;
 }): string {
   const parts: Array<string> = [input.content.trim()];
   const trimmedWhy = input.why?.trim();
   if (trimmedWhy && trimmedWhy.length > 0) {
     parts.push(`Why: ${trimmedWhy}`);
   }
-  const cleanTags = (input.tags ?? [])
-    .map((tag) => tag.trim().replace(/^#/, ""))
-    .filter((tag) => tag.length > 0);
-  if (cleanTags.length > 0) {
-    parts.push(`Tags: ${cleanTags.map((tag) => `#${tag}`).join(" ")}`);
-  }
   return parts.join("\n\n");
 }
 
-function mapHits(hits: ReadonlyArray<MemoryDaemonClient.MemorySearchHitView>) {
-  return hits.map((hit) => ({
-    id: hit.entry.id,
-    namespace: hit.entry.namespace,
-    kind: hit.entry.kind,
-    title: hit.entry.title,
-    content: hit.entry.content,
-    score: hit.score,
-    updatedAt: hit.entry.updatedAt,
-  }));
+function clipMcpSnippet(
+  content: string,
+  maxChars: number,
+): { readonly content: string; readonly truncated: boolean; readonly fullLength: number } {
+  const fullLength = content.length;
+  if (fullLength <= maxChars) {
+    return { content, truncated: false, fullLength };
+  }
+  return {
+    content: `${content.slice(0, Math.max(1, maxChars)).trimEnd()}…`,
+    truncated: true,
+    fullLength,
+  };
+}
+
+function mapCompactHits(
+  hits: ReadonlyArray<MemoryDaemonClient.MemorySearchHitView>,
+  options: { readonly maxSnippetChars: number; readonly maxTotalChars?: number },
+) {
+  const mapped: Array<{
+    readonly id: string;
+    readonly namespace: string;
+    readonly kind: string;
+    readonly title: string;
+    readonly content: string;
+    readonly tags?: ReadonlyArray<string>;
+    readonly truncated?: boolean;
+    readonly fullLength?: number;
+    readonly score: number;
+    readonly updatedAt: number;
+  }> = [];
+  let usedChars = 0;
+
+  for (const hit of hits) {
+    const clipped = clipMcpSnippet(hit.entry.content, options.maxSnippetChars);
+    const entryCost = hit.entry.title.length + clipped.content.length;
+    if (
+      options.maxTotalChars !== undefined &&
+      mapped.length > 0 &&
+      usedChars + entryCost > options.maxTotalChars
+    ) {
+      break;
+    }
+    usedChars += entryCost;
+    mapped.push({
+      id: hit.entry.id,
+      namespace: hit.entry.namespace,
+      kind: hit.entry.kind,
+      title: hit.entry.title,
+      content: clipped.content,
+      ...(hit.entry.tags && hit.entry.tags.length > 0 ? { tags: hit.entry.tags } : {}),
+      ...(clipped.truncated ? { truncated: true, fullLength: clipped.fullLength } : {}),
+      score: hit.score,
+      updatedAt: hit.entry.updatedAt,
+    });
+  }
+  return mapped;
 }
 
 export const layer = McpToolAccess.toLayer(MemoryToolkit, {
@@ -153,18 +215,57 @@ export const layer = McpToolAccess.toLayer(MemoryToolkit, {
           degradedToFtsOnly: false,
         };
       }
+      const limit =
+        typeof input.limit === "number" && Number.isFinite(input.limit)
+          ? Math.max(1, Math.min(15, Math.floor(input.limit)))
+          : MCP_SEARCH_DEFAULT_LIMIT;
       const outcome = yield* ctx.memoryClient.search({
-        query: input.query,
+        query: input.query.slice(0, 600),
         callerScope: ctx.identity.callerScope,
         namespaces: target.namespaces,
         ...(input.kinds !== undefined ? { kinds: input.kinds } : {}),
-        limit: input.limit ?? 10,
+        limit,
       });
       return {
         available: outcome.available,
-        hits: mapHits(outcome.hits),
+        hits: mapCompactHits(outcome.hits, { maxSnippetChars: MCP_SEARCH_SNIPPET_CHARS }),
         totalCandidates: outcome.totalCandidates,
         degradedToFtsOnly: outcome.degradedToFtsOnly,
+      };
+    }),
+  ),
+  prismux_memory_get: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      const ctx = yield* resolveCallerMemoryContext();
+      if (ctx.memoryClient.getById === undefined) {
+        return { available: ctx.memoryClient.isConfigured(), found: false, entry: null };
+      }
+      const outcome = yield* ctx.memoryClient.getById({
+        id: input.id,
+        callerScope: ctx.identity.callerScope,
+      });
+      if (!outcome.found || outcome.entry === null) {
+        return {
+          available: outcome.available,
+          found: false,
+          entry: null,
+        };
+      }
+      return {
+        available: outcome.available,
+        found: true,
+        entry: {
+          id: outcome.entry.id,
+          namespace: outcome.entry.namespace,
+          kind: outcome.entry.kind,
+          title: outcome.entry.title,
+          content: outcome.entry.content,
+          tags: outcome.entry.tags ?? [],
+          ...(outcome.entry.importance !== undefined
+            ? { importance: outcome.entry.importance }
+            : {}),
+          updatedAt: outcome.entry.updatedAt,
+        },
       };
     }),
   ),
@@ -196,16 +297,36 @@ export const layer = McpToolAccess.toLayer(MemoryToolkit, {
       }
 
       const kind = input.kind ?? "fact";
+      const trimmedTitle = input.title.trim().slice(0, 120);
+      const trimmedContent = input.content.trim().slice(0, 1600);
+      if (trimmedTitle.length === 0 || trimmedContent.length === 0) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "Both title and content must be non-empty strings.",
+        });
+      }
+      const normalizedTags = normalizeToolTags(input.tags);
+      const defaultImportance =
+        kind === "preference"
+          ? 0.85
+          : kind === "fact" || kind === "member_profile"
+            ? 0.75
+            : kind === "handoff_note"
+              ? 0.7
+              : 0.65;
+      const trimmedId = input.id?.trim();
       const outcome = yield* ctx.memoryClient.save({
+        ...(trimmedId && trimmedId.length > 0 ? { id: trimmedId } : {}),
         callerScope: ctx.identity.callerScope,
         namespace,
         kind,
-        title: input.title,
+        title: trimmedTitle,
         content: formatSavedContent({
-          content: input.content,
-          why: input.why,
-          tags: input.tags,
+          content: trimmedContent,
+          why: input.why?.slice(0, 300),
         }),
+        ...(normalizedTags !== undefined ? { tags: normalizedTags } : {}),
+        importance: defaultImportance,
         sourceRef: ctx.sourceRef,
       });
       if (!outcome.ok || outcome.id === undefined) {
@@ -263,12 +384,15 @@ export const layer = McpToolAccess.toLayer(MemoryToolkit, {
         callerScope: ctx.identity.callerScope,
         namespaces: target.namespaces,
         ...(input.query !== undefined ? { query: input.query } : {}),
-        limit: input.limit ?? 10,
+        limit: input.limit ?? MCP_CONTEXT_DEFAULT_LIMIT,
       });
       return {
         available: outcome.available,
         workspaceNamespace: ctx.identity.isQqGroup ? null : ctx.workspaceNamespace,
-        hits: mapHits(outcome.hits),
+        hits: mapCompactHits(outcome.hits, {
+          maxSnippetChars: MCP_CONTEXT_SNIPPET_CHARS,
+          maxTotalChars: MCP_CONTEXT_TOTAL_BUDGET_CHARS,
+        }),
         degradedToFtsOnly: outcome.degradedToFtsOnly,
       };
     }),

@@ -828,7 +828,7 @@ describe("PrismuxMemorySyncSettingsPage Chief Thread Slot logic & rendering", ()
     expect(html).not.toMatch(/magpie/i);
   });
 
-  it("renders /settings/memory across 3 segmented tabs (chief / memory / obsidian) with fixed maintenance#diagnostics link and denoised copy", () => {
+  it("renders /settings/memory across 3 segmented tabs (chief / sessions / memory) without retired Obsidian migration and with fixed maintenance#diagnostics link", () => {
     // Tab 1: Chief
     const chiefTabHtml = renderToStaticMarkup(
       <GTProvider locale="zh" translations={{}}>
@@ -843,8 +843,9 @@ describe("PrismuxMemorySyncSettingsPage Chief Thread Slot logic & rendering", ()
     expect(chiefTabHtml).toContain('id="prismux-memory"');
     expect(chiefTabHtml).toContain("data-pmx-memory-settings-page");
     expect(chiefTabHtml).toContain("主秘书与人设");
+    expect(chiefTabHtml).toContain("会话管理");
     expect(chiefTabHtml).toContain("混合记忆库");
-    expect(chiefTabHtml).toContain("Obsidian 迁移");
+    expect(chiefTabHtml).not.toContain("Obsidian");
     expect(chiefTabHtml).toContain("data-pmx-chief-provider-select");
     expect(chiefTabHtml).toContain("data-pmx-chief-effort-slider");
     expect(chiefTabHtml).not.toContain("data-pmx-chief-effort-select");
@@ -870,21 +871,7 @@ describe("PrismuxMemorySyncSettingsPage Chief Thread Slot logic & rendering", ()
     expect(memoryTabHtml).not.toContain("POST /v1/memory/search");
     expect(memoryTabHtml).not.toContain("vec0.dll");
     expect(memoryTabHtml).not.toContain("_callerScope");
-
-    // Tab 3: Obsidian migration
-    const obsidianTabHtml = renderToStaticMarkup(
-      <GTProvider locale="zh" translations={{}}>
-        <PrismuxMemorySettingsPage
-          serverProvidersOverride={mockProviders}
-          settingsOverride={null}
-          daemonReadyOverride
-          initialTabOverride="obsidian"
-        />
-      </GTProvider>,
-    );
-    expect(obsidianTabHtml).toContain("data-pmx-obsidian-agent-import");
-    expect(obsidianTabHtml).toContain("由主秘书 Agent 智能整理后再入库（推荐）");
-    expect(obsidianTabHtml).toContain("Agent 智能扫描与整理");
+    expect(memoryTabHtml).not.toContain("data-pmx-obsidian-agent-import");
   });
 
   it("renders /settings/sync with a single header and 2 segmented tabs (overview & channels) with denoised copy", () => {

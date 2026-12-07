@@ -3089,7 +3089,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "auf dem Computer, der diese Seite geöffnet hat"]
+      "c": [
+        " ",
+        "auf dem Computer, der diese Seite geöffnet hat"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3101,7 +3104,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· wer es ausführt, erhält diesen Zugriff"]
+      "c": [
+        " ",
+        "· wer es ausführt, erhält diesen Zugriff"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Genehmige nur eine Anmeldung, die du gerade selbst gestartet hast.",
@@ -12247,7 +12253,6 @@
   "0e76d2ce2345ff32": "wallpaper background steam workshop 431960 webwallgl rotation video live stage",
   "fae57e65d2329a84": "Plugin Center",
   "680e3b82749f3158": "plugins extensions qq cordis npm marketplace official zero preinstalled",
-  "e211bd3501999f9b": "memory sync chief thread slot secretary sqlite obsidian webdav s3 github magpie e2ee encrypted",
   "d9d8bbcf81d23e45": "updates upgrade dual source gitee github npmmirror mirror release probe speed test",
   "37617d86f3f074c4": "Prismux Startseite",
   "a1761e822ab06189": "Use local agy CLI",
@@ -12491,5 +12496,6 @@
   "bc9502997853dbeb": "confirmation desktop app close window minimize taskbar tray accidental exit windows",
   "5cd196e8a85ce8da": "Descending",
   "5263925a7592ecb5": "Ascending",
-  "9c7977caf081c71d": "ACP Agent"
+  "9c7977caf081c71d": "ACP Agent",
+  "ebcf9666f6b34cb5": "memory chief thread slot secretary agents.md sqlite wal fts5 sqlite-vec memory & sync"
 }

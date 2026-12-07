@@ -375,7 +375,7 @@ function stripSummaryFromDetail(detail: ChiefSessionDetail): ChiefSessionSummary
 
 /**
  * Unified persistent lifecycle manager for all Chief Secretary, QQ bridge,
- * Obsidian curation, Overnight Factory, Dispatch, and Dream sessions:
+ * Overnight Factory, Dispatch, and Dream sessions:
  *
  * - Reuses active sessions per `(scopeKey, callerScope)` within configurable single-session
  *   token thresholds (100M–1000M tokens, neutral default 300M tokens) to maximize KV/prompt cache hits.
@@ -519,6 +519,7 @@ export class ChiefSessionManager {
         kind: detected.kind,
         title: detected.title,
         content: detected.content,
+        tags: ["显式记忆"],
         sourceRef: input.sessionId ? `chief-explicit:${input.sessionId}` : "chief-explicit",
         importance: detected.importance,
         machineId: this.machineId,
@@ -718,7 +719,7 @@ export class ChiefSessionManager {
 
   /**
    * Records or updates a traceable session for automated secretary workflows
-   * (Obsidian memory import, Overnight Factory runs, Dispatch Hub envelopes, Dream cycles).
+   * (Overnight Factory runs, Dispatch Hub envelopes, Dream cycles).
    */
   upsertTraceSession(input: UpsertTraceSessionInput): ChiefSessionDetail {
     const nowMs = this.now();
@@ -1314,15 +1315,13 @@ export class ChiefSessionManager {
         ? "QQ 私聊主秘书"
         : input.source === "qq_group"
           ? `QQ 群 ${input.groupId ?? ""} 会话`.trim()
-          : input.source === "obsidian_import"
-            ? "Obsidian 记忆整理"
-            : input.source === "overnight_factory"
-              ? "夜间工场任务"
-              : input.source === "dispatch_task"
-                ? "派发任务会话"
-                : input.source === "chief_dream"
-                  ? "主秘书做梦整理"
-                  : "主秘书会话");
+          : input.source === "overnight_factory"
+            ? "夜间工场任务"
+            : input.source === "dispatch_task"
+              ? "派发任务会话"
+              : input.source === "chief_dream"
+                ? "主秘书做梦整理"
+                : "主秘书会话");
 
     const detail: ChiefSessionDetail = {
       id,
@@ -1454,6 +1453,7 @@ export class ChiefSessionManager {
         title: denoised.cleanedTitle || rawTitle,
         content: denoised.cleanedContent,
         sourceRef: `chief-session:${detail.id}`,
+        dedupeBySourceRef: true,
         importance: highlightedPoints.length > 0 ? 0.85 : 0.6,
         machineId: this.machineId,
       });

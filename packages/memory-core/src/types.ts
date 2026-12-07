@@ -6,8 +6,6 @@ import type {
   MemoryQueryRequest,
   MemoryQueryResponse,
   MemoryUpsertInput,
-  ObsidianImportRequest,
-  ObsidianImportResult,
 } from "@prismux/protocol";
 
 export interface MemoryStoreConfig {
@@ -35,8 +33,4 @@ export interface MemoryStore {
   ): Promise<MemoryQueryResponse>;
   softDelete(id: string, deletedAt?: number): Promise<boolean>;
   close(): Promise<void>;
-}
-
-export interface ObsidianVaultImporter {
-  importVault(request: ObsidianImportRequest): Promise<ObsidianImportResult>;
 }

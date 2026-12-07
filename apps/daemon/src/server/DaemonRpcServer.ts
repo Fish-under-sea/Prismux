@@ -11,11 +11,7 @@ type ServerResponse = NodeHttp.ServerResponse;
 type AddressInfo = NodeNet.AddressInfo;
 type Duplex = NodeStream.Duplex;
 import type { CordisPluginHost } from "@prismux/cordis-kernel";
-import {
-  ForwardIdentityGuard,
-  type ObsidianVaultImporterImpl,
-  type SqliteMemoryStore,
-} from "@prismux/memory-core";
+import { ForwardIdentityGuard, type SqliteMemoryStore } from "@prismux/memory-core";
 import {
   CHIEF_SESSION_SOURCES,
   DEFAULT_APP_VERSION,
@@ -40,7 +36,6 @@ import {
   type MemoryQueryResponse,
   type MemoryUpsertInput,
   type NetworkRoutePreference,
-  type ObsidianImportRequest,
   type OutboundFileAttachment,
   type PluginQqGroupMessageMeta,
   type PluginQqNativeActionRequest,
@@ -179,7 +174,6 @@ export interface DaemonRpcServerOptions {
   appUpdater?: AppUpdater;
   memoryStore?: SqliteMemoryStore;
   memoryHttpService?: MemoryHttpService;
-  obsidianImporter?: ObsidianVaultImporterImpl;
   handoffEngine?: HandoffEngine;
   hookBus?: LifecycleHookBus;
   coreSupervisor?: CoreServerSupervisor;
@@ -590,7 +584,6 @@ export class DaemonRpcServer {
   private readonly appUpdater: AppUpdater | undefined;
   private readonly memoryStore: SqliteMemoryStore | undefined;
   private readonly memoryHttpService: MemoryHttpService | undefined;
-  private readonly obsidianImporter: ObsidianVaultImporterImpl | undefined;
   private readonly handoffEngine: HandoffEngine | undefined;
   private readonly hookBus: LifecycleHookBus | undefined;
   private readonly identityGuard = new ForwardIdentityGuard();
@@ -664,7 +657,6 @@ export class DaemonRpcServer {
             pairingManager: options.pairingManager,
           })
         : undefined);
-    this.obsidianImporter = options.obsidianImporter;
     this.handoffEngine = options.handoffEngine;
     this.hookBus = options.hookBus;
     this.coreSupervisor = options.coreSupervisor ?? options.t3Supervisor;
@@ -1116,52 +1108,6 @@ export class DaemonRpcServer {
           updatedAt: entry.updatedAt,
           entry,
         });
-        return;
-      }
-
-      if (method === "POST" && requestUrl.pathname === "/v1/memory/import-obsidian") {
-        const trustedCallerScope = this.authenticateHttpRequest(req, res);
-        if (trustedCallerScope === null) {
-          return;
-        }
-        if (trustedCallerScope !== "owner_chief") {
-          writeJsonResponse(res, 403, {
-            ok: false,
-            error: {
-              code: "forbidden",
-              message: "Only owner_chief callerScope may import an Obsidian vault.",
-            },
-          });
-          return;
-        }
-        if (this.obsidianImporter === undefined) {
-          throw new RpcDispatchError("not_configured", "Obsidian importer is not configured.", 503);
-        }
-        const rawBody = await readJsonBody(req);
-        if (!isRecord(rawBody)) {
-          throw new RpcDispatchError("invalid_params", "Request body must be a JSON object.");
-        }
-        const vaultPath = requireStringParam(rawBody, "vaultPath");
-        const targetNsRaw = optionalStringParam(rawBody, "targetNamespace");
-        let targetNamespace: MemoryNamespace | undefined;
-        if (targetNsRaw !== undefined) {
-          if (!isValidMemoryNamespace(targetNsRaw)) {
-            throw new RpcDispatchError(
-              "invalid_params",
-              `Invalid targetNamespace: "${targetNsRaw}".`,
-            );
-          }
-          targetNamespace = targetNsRaw;
-        }
-        const dryRun =
-          rawBody.dryRun !== undefined ? requireBooleanParam(rawBody, "dryRun") : undefined;
-        const importReq: ObsidianImportRequest = {
-          vaultPath,
-          ...(targetNamespace !== undefined ? { targetNamespace } : {}),
-          ...(dryRun !== undefined ? { dryRun } : {}),
-        };
-        const result = await this.obsidianImporter.importVault(importReq);
-        writeJsonResponse(res, 200, result);
         return;
       }
 
@@ -2862,7 +2808,8 @@ export class DaemonRpcServer {
             kind: "fact",
             title: `群公告 · ${title || "最新公告"}`,
             content,
-            sourceRef: `qq-group-notice:${groupId}`,
+            tags: ["群公告"],
+            sourceRef: `qq-group-notice:${groupId}:${entry?.id ?? Date.now()}`,
             importance: 0.9,
             machineId: this.machineId,
           })
@@ -3230,123 +3177,6 @@ export class DaemonRpcServer {
       return true;
     }
 
-    if (method === "GET" && pathname === "/v1/memory/import-obsidian/job") {
-      const trustedCallerScope = this.authenticateHttpRequest(req, res);
-      if (trustedCallerScope === null) return true;
-      if (!this.businessService) {
-        throw new BusinessRouteError(
-          503,
-          "SERVICE_UNAVAILABLE",
-          "Business routes service is not configured.",
-        );
-      }
-      const job = this.businessService.getObsidianImportJob(trustedCallerScope);
-      writeJsonResponse(res, 200, job);
-      return true;
-    }
-
-    if (method === "POST" && pathname === "/v1/memory/import-obsidian/plan/start") {
-      const trustedCallerScope = this.authenticateHttpRequest(req, res);
-      if (trustedCallerScope === null) return true;
-      if (!this.businessService) {
-        throw new BusinessRouteError(
-          503,
-          "SERVICE_UNAVAILABLE",
-          "Business routes service is not configured.",
-        );
-      }
-      const rawBody = await readJsonBody(req);
-      const job = this.businessService.startObsidianVaultImportPlan(rawBody, trustedCallerScope);
-      writeJsonResponse(res, 202, job);
-      return true;
-    }
-
-    if (method === "POST" && pathname === "/v1/memory/import-obsidian/job/cancel") {
-      const trustedCallerScope = this.authenticateHttpRequest(req, res);
-      if (trustedCallerScope === null) return true;
-      if (!this.businessService) {
-        throw new BusinessRouteError(
-          503,
-          "SERVICE_UNAVAILABLE",
-          "Business routes service is not configured.",
-        );
-      }
-      const job = this.businessService.cancelObsidianImportJob(trustedCallerScope);
-      writeJsonResponse(res, 200, job);
-      return true;
-    }
-
-    if (
-      (method === "DELETE" && pathname === "/v1/memory/import-obsidian/job") ||
-      (method === "POST" && pathname === "/v1/memory/import-obsidian/job/clear")
-    ) {
-      const trustedCallerScope = this.authenticateHttpRequest(req, res);
-      if (trustedCallerScope === null) return true;
-      if (!this.businessService) {
-        throw new BusinessRouteError(
-          503,
-          "SERVICE_UNAVAILABLE",
-          "Business routes service is not configured.",
-        );
-      }
-      const job = this.businessService.clearObsidianImportJob(trustedCallerScope);
-      writeJsonResponse(res, 200, job);
-      return true;
-    }
-
-    if (method === "GET" && pathname === "/v1/memory/import-obsidian/progress") {
-      const trustedCallerScope = this.authenticateHttpRequest(req, res);
-      if (trustedCallerScope === null) return true;
-      if (!this.businessService) {
-        throw new BusinessRouteError(
-          503,
-          "SERVICE_UNAVAILABLE",
-          "Business routes service is not configured.",
-        );
-      }
-      const progress = this.businessService.getObsidianPlanProgress(trustedCallerScope);
-      writeJsonResponse(res, 200, progress);
-      return true;
-    }
-
-    if (method === "POST" && pathname === "/v1/memory/import-obsidian/plan") {
-      const trustedCallerScope = this.authenticateHttpRequest(req, res);
-      if (trustedCallerScope === null) return true;
-      if (!this.businessService) {
-        throw new BusinessRouteError(
-          503,
-          "SERVICE_UNAVAILABLE",
-          "Business routes service is not configured.",
-        );
-      }
-      const rawBody = await readJsonBody(req);
-      const result = await this.businessService.planObsidianVaultImport(
-        rawBody,
-        trustedCallerScope,
-      );
-      writeJsonResponse(res, 200, result);
-      return true;
-    }
-
-    if (method === "POST" && pathname === "/v1/memory/import-obsidian/commit") {
-      const trustedCallerScope = this.authenticateHttpRequest(req, res);
-      if (trustedCallerScope === null) return true;
-      if (!this.businessService) {
-        throw new BusinessRouteError(
-          503,
-          "SERVICE_UNAVAILABLE",
-          "Business routes service is not configured.",
-        );
-      }
-      const rawBody = await readJsonBody(req);
-      const result = await this.businessService.commitObsidianVaultImport(
-        rawBody,
-        trustedCallerScope,
-      );
-      writeJsonResponse(res, 200, result);
-      return true;
-    }
-
     if (method === "GET" && pathname === "/v1/memory/stats") {
       const trustedCallerScope = this.authenticateHttpRequest(req, res);
       if (trustedCallerScope === null) return true;
@@ -3398,6 +3228,33 @@ export class DaemonRpcServer {
     }
 
     const memoryEntryMatch = /^\/v1\/memory\/entries\/([^/]+)$/.exec(pathname);
+    if (method === "GET" && memoryEntryMatch?.[1]) {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (!this.memoryStore) {
+        throw new BusinessRouteError(503, "MEMORY_UNAVAILABLE", "Memory store is not configured.");
+      }
+      let entryId: string;
+      try {
+        entryId = decodeURIComponent(memoryEntryMatch[1]).trim();
+      } catch {
+        throw new BusinessRouteError(400, "INVALID_PARAMS", "Malformed memory entry id.");
+      }
+      if (entryId.length === 0) {
+        throw new BusinessRouteError(400, "INVALID_PARAMS", "Memory entry id is required.");
+      }
+      const entry = await this.memoryStore.getById(entryId, trustedCallerScope);
+      if (entry === null || entry.deletedAt != null) {
+        throw new BusinessRouteError(
+          404,
+          "MEMORY_NOT_FOUND",
+          `Memory entry "${entryId}" was not found in caller scope "${trustedCallerScope}".`,
+        );
+      }
+      writeJsonResponse(res, 200, { ok: true, entry });
+      return true;
+    }
+
     if (method === "DELETE" && memoryEntryMatch?.[1]) {
       const trustedCallerScope = this.authenticateHttpRequest(req, res);
       if (trustedCallerScope === null) return true;
@@ -4956,6 +4813,12 @@ export class DaemonRpcServer {
       importance = rawParams.importance;
     }
 
+    const tags = parseOptionalStringArray(rawParams.tags, "tags");
+    const dedupeBySourceRef =
+      rawParams.dedupeBySourceRef !== undefined
+        ? requireBooleanParam(rawParams, "dedupeBySourceRef")
+        : undefined;
+
     const machineId = optionalStringParam(rawParams, "machineId") ?? this.machineId;
     const embedding = parseOptionalEmbedding(rawParams.embedding);
 
@@ -4965,7 +4828,9 @@ export class DaemonRpcServer {
       kind: kindRaw as MemoryKind,
       title,
       content: contentValue,
+      ...(tags !== undefined ? { tags } : {}),
       ...(sourceRef !== undefined ? { sourceRef } : {}),
+      ...(dedupeBySourceRef !== undefined ? { dedupeBySourceRef } : {}),
       ...(importance !== undefined ? { importance } : {}),
       machineId,
     };

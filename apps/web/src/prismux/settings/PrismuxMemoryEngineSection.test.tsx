@@ -355,7 +355,7 @@ describe("PrismuxMemoryEngineSection runtime observability & switches", () => {
     expect(parsed.runtimeConfig).toEqual({
       mcpToolsEnabled: false,
       autoRecallEnabled: true,
-      maxRecallChars: 2400,
+      maxRecallChars: 2000,
     });
     expect(parsed.recallStats).toMatchObject({
       totalRecalls: 5,
@@ -397,7 +397,7 @@ describe("PrismuxMemoryEngineSection runtime observability & switches", () => {
     let persistedConfig = {
       mcpToolsEnabled: true,
       autoRecallEnabled: true,
-      maxRecallChars: 1600,
+      maxRecallChars: 1400,
     };
     const putBodies: Array<Record<string, unknown>> = [];
     let shouldFailPut = false;
@@ -484,8 +484,8 @@ describe("PrismuxMemoryEngineSection runtime observability & switches", () => {
       expect(statusBar?.getAttribute("data-memory-mcp-enabled")).toBe("true");
       expect(statusBar?.getAttribute("data-memory-autorecall-enabled")).toBe("true");
       expect(statusBar?.textContent).toContain("memory.db 已连接");
-      expect(statusBar?.textContent).toContain("MCP 4 工具就绪");
-      expect(statusBar?.textContent).toContain("自动召回 · ≤ 1600 字符");
+      expect(statusBar?.textContent).toContain("MCP 5 工具就绪");
+      expect(statusBar?.textContent).toContain("自动召回 · ≤ 1400 字符");
       expect(statusBar?.textContent).toContain("最近召回命中 3/4");
       expect(statusBar?.textContent).toContain("单文件 SQLite 红线");
 
@@ -516,23 +516,23 @@ describe("PrismuxMemoryEngineSection runtime observability & switches", () => {
       expect(putBodies[0]).toEqual({
         mcpToolsEnabled: false,
         autoRecallEnabled: true,
-        maxRecallChars: 1600,
+        maxRecallChars: 1400,
       });
       expect(statusBar?.getAttribute("data-memory-mcp-enabled")).toBe("false");
       expect(statusBar?.textContent).toContain("MCP 工具已关闭");
 
-      // Change recall budget to 1200 chars
+      // Change recall budget to 1000 chars
       await act(async () => {
-        selectHandlers.get("recallBudget")?.("1200");
+        selectHandlers.get("recallBudget")?.("1000");
         await Promise.resolve();
         await Promise.resolve();
       });
       expect(putBodies[1]).toEqual({
         mcpToolsEnabled: false,
         autoRecallEnabled: true,
-        maxRecallChars: 1200,
+        maxRecallChars: 1000,
       });
-      expect(statusBar?.textContent).toContain("自动召回 · ≤ 1200 字符");
+      expect(statusBar?.textContent).toContain("自动召回 · ≤ 1000 字符");
 
       // Toggle auto-recall switch OFF with simulated daemon failure -> rolls back cleanly
       shouldFailPut = true;

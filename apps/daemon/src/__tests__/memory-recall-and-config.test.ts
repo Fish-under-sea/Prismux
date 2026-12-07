@@ -55,7 +55,7 @@ NodeTest.test(
       assert.deepEqual(initialCfgBody.config, {
         mcpToolsEnabled: true,
         autoRecallEnabled: true,
-        maxRecallChars: 2400,
+        maxRecallChars: 1000,
       });
 
       // 2. Seed memories across all three domains (chief, workspace, qq-group-888)
@@ -75,7 +75,34 @@ NodeTest.test(
         title: "Chief Coding Style",
         content:
           "Always prefer strict TypeScript with zero telemetry and atomic commits for Prismux.",
+        tags: ["typescript", "style"],
+        sourceRef: "manual-ui",
       });
+
+      // Saving a second distinct memory with the SAME sourceRef MUST allocate a brand-new ULID (never overwrite!)
+      const secondManualEntry = await upsert({
+        namespace: "private/chief",
+        kind: "fact",
+        title: "Release Packaging Rule",
+        content: "Use Node 22 LTS when publishing large npm tarballs.",
+        tags: ["release"],
+        sourceRef: "manual-ui",
+      });
+      assert.notEqual(secondManualEntry.id, chiefEntry.id);
+
+      // GET /v1/memory/entries/:id returns full entry + structured tags for owner_chief
+      const getChiefRes = await fetch(
+        `${ready.httpUrl}/v1/memory/entries/${encodeURIComponent(chiefEntry.id)}`,
+        { headers: ownerHeaders },
+      );
+      assert.equal(getChiefRes.status, 200);
+      const getChiefJson = (await getChiefRes.json()) as {
+        ok: boolean;
+        entry: { id: string; tags?: string[] };
+      };
+      assert.equal(getChiefJson.ok, true);
+      assert.equal(getChiefJson.entry.id, chiefEntry.id);
+      assert.deepEqual(getChiefJson.entry.tags, ["typescript", "style"]);
 
       const workspaceEntry = await upsert({
         namespace: "workspace/prismux",
@@ -100,8 +127,8 @@ NodeTest.test(
           sessionId: "thread-alpha",
           query: "Prismux SQLite",
           namespaces: ["workspace/prismux", "private/chief"],
-          maxBlockChars: 2400,
-          limit: 8,
+          maxBlockChars: 1000,
+          limit: 4,
         }),
       });
       assert.equal(turn1Res.status, 200);
@@ -117,7 +144,7 @@ NodeTest.test(
       assert.equal(turn1.fromCache, false);
       assert.ok(turn1.memoriesBlock.includes("<memories>"));
       assert.ok(turn1.memoriesBlock.includes("Prismux SQLite Architecture"));
-      assert.ok(turn1.memoriesBlock.length <= 2400);
+      assert.ok(turn1.memoriesBlock.length <= 1000);
       assert.equal(turn1.deltaBlock, null);
       assert.equal(turn1.deltas.length, 0);
 
@@ -244,7 +271,19 @@ NodeTest.test(
       assert.ok(!qqAllowedRecall.memoriesBlock.includes("Chief Coding Style"));
       assert.ok(!qqAllowedRecall.memoriesBlock.includes("Prismux SQLite Architecture"));
 
-      // qq_group:888 cannot forget private/chief entry, but can forget its own group entry
+      // qq_group:888 cannot read or forget private/chief entry, but can read & forget its own group entry
+      const qqGetChiefRes = await fetch(
+        `${ready.httpUrl}/v1/memory/entries/${encodeURIComponent(chiefEntry.id)}`,
+        { headers: qqHeaders },
+      );
+      assert.equal(qqGetChiefRes.status, 404);
+
+      const qqGetOwnRes = await fetch(
+        `${ready.httpUrl}/v1/memory/entries/${encodeURIComponent(groupEntry.id)}`,
+        { headers: qqHeaders },
+      );
+      assert.equal(qqGetOwnRes.status, 200);
+
       const qqForgetChiefRes = await fetch(`${ready.httpUrl}/v1/memory/forget`, {
         method: "POST",
         headers: qqHeaders,
@@ -308,7 +347,7 @@ NodeTest.test(
       assert.deepEqual(updatedCfg.config, {
         mcpToolsEnabled: false,
         autoRecallEnabled: true,
-        maxRecallChars: 2400,
+        maxRecallChars: 2000,
       });
     } finally {
       await daemon.stop();
@@ -335,7 +374,7 @@ NodeTest.test(
       assert.deepEqual(body.config, {
         mcpToolsEnabled: false,
         autoRecallEnabled: true,
-        maxRecallChars: 2400,
+        maxRecallChars: 2000,
       });
     } finally {
       await restarted.stop();

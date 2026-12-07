@@ -1,3 +1,5 @@
+import { isChiefWorkspacePath } from "../chief/chiefWorkspace.ts";
+
 export const MEMORY_KINDS = [
   "fact",
   "preference",
@@ -86,11 +88,16 @@ export function resolveMemoryCallerScope(
 
 /**
  * Normalizes a workspace root path or project title into a deterministic `workspace/<repoSlug>` namespace.
+ * Returns `null` for the dedicated Chief Secretary workspace (`~/.prismux/chief-workspace`)
+ * so Chief always reads/writes its canonical `private/chief` namespace instead of a bogus `workspace/chief-workspace`.
  */
 export function buildWorkspaceMemoryNamespace(
   workspaceRoot?: string | null,
   projectTitle?: string | null,
 ): `workspace/${string}` | null {
+  if (isChiefWorkspacePath(workspaceRoot)) {
+    return null;
+  }
   let rawBase = "";
   if (typeof workspaceRoot === "string" && workspaceRoot.trim().length > 0) {
     const normalized = workspaceRoot.trim().replaceAll("\\", "/").replace(/\/+$/, "");

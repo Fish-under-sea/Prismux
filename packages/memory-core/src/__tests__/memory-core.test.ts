@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -11,16 +11,14 @@ import {
   MCP_TOOL_TIMEOUT_MS,
   McpTimeoutBreaker,
   McpToolTimeoutError,
-  ObsidianVaultImporterImpl,
   SqliteMemoryStore,
   collectDocument,
   createMonotonicUlidGenerator,
   decodeUlidTimestamp,
+  extractPrecisionQueryTerms,
   generateUlid,
   isValidUlid,
-  planObsidianImport,
   withMcpTimeout,
-  type ObsidianPlanProgressEvent,
 } from "../index.js";
 
 test("generateUlid generates 26-char Crockford Base32 ULIDs monotonic within the same ms", () => {
@@ -337,9 +335,27 @@ test("SqliteMemoryStore supports owner_chief cross-domain, CJK trigram, short-te
     assert.equal(vecOnly.hits[0]!.entry.id, e3.id);
     assert.equal(vecOnly.hits[0]!.matchSource, "vector");
 
-    // Idempotent upsert by (namespace, sourceRef) updates existing row instead of inserting duplicate.
+    // Distinct memory with the SAME provenance sourceRef MUST allocate a fresh ULID (never overwrite!).
+    const secondSameSource = await store.upsert(
+      {
+        namespace: "private/chief",
+        kind: "fact",
+        title: "不同主题的新记忆",
+        content: "共享同一来源 thread/manual-ui 的不同记忆绝不覆盖旧条目。",
+        sourceRef: "note:glass",
+        tags: ["architecture", "#sqlite"],
+        machineId: "test-win-2",
+        importance: 0.85,
+      },
+      [0, 1, 0, 0],
+    );
+    assert.notEqual(secondSameSource.id, e1.id);
+    assert.deepEqual(secondSameSource.tags, ["architecture", "sqlite"]);
+
+    // Explicit `id` updates in place while preserving `id` and `createdAt`.
     const updatedE1 = await store.upsert(
       {
+        id: e1.id,
         namespace: "private/chief",
         kind: "fact",
         title: "液态玻璃渲染 v2",
@@ -352,6 +368,28 @@ test("SqliteMemoryStore supports owner_chief cross-domain, CJK trigram, short-te
     );
     assert.equal(updatedE1.id, e1.id);
     assert.equal(updatedE1.createdAt, e1.createdAt);
+
+    // Explicit `dedupeBySourceRef: true` updates idempotently for 1:1 pipelines (e.g. archived session distillation).
+    const sessionSnap1 = await store.upsert({
+      namespace: "private/chief",
+      kind: "handoff_note",
+      title: "Session Summary v1",
+      content: "Initial session summary.",
+      sourceRef: "chief-session:s1",
+      dedupeBySourceRef: true,
+      machineId: "test-win-2",
+    });
+    const sessionSnap2 = await store.upsert({
+      namespace: "private/chief",
+      kind: "handoff_note",
+      title: "Session Summary v2",
+      content: "Refined session summary.",
+      sourceRef: "chief-session:s1",
+      dedupeBySourceRef: true,
+      machineId: "test-win-2",
+    });
+    assert.equal(sessionSnap2.id, sessionSnap1.id);
+    assert.equal(sessionSnap2.content, "Refined session summary.");
 
     // Soft delete removes entry from queries, getById, and listEntries.
     const deleted = await store.softDelete(e2.id);
@@ -407,149 +445,133 @@ test("SqliteMemoryStore supports owner_chief cross-domain, CJK trigram, short-te
   }
 });
 
-test("ObsidianVaultImporterImpl scans vault, ignores system dirs, parses YAML/wikilinks & imports idempotently", async () => {
-  const tempRoot = await mkdtemp(join(tmpdir(), "prismux-obs-"));
-  const vaultDir = join(tempRoot, "vault");
+test("SqliteMemoryStore prevents shared-sourceRef overwrites, migrates legacy schema for tags, and supports precision natural-language search", async () => {
+  const tempRoot = await mkdtemp(join(tmpdir(), "prismux-mem-precision-"));
+  const dbPath = join(tempRoot, "memory.db");
+
+  // 1. Seed a legacy SQLite DB missing `tags_json` to verify zero-loss auto-migration.
+  const legacyDb = new DatabaseSync(dbPath);
+  try {
+    legacyDb.exec(`
+      CREATE TABLE memory_entries (
+        id TEXT PRIMARY KEY,
+        namespace TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        title TEXT NOT NULL,
+        content TEXT NOT NULL,
+        source_ref TEXT,
+        importance REAL NOT NULL DEFAULT 0.5,
+        machine_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        deleted_at INTEGER
+      );
+      INSERT INTO memory_entries (
+        id, namespace, kind, title, content, source_ref, importance, machine_id, created_at, updated_at, deleted_at
+      ) VALUES (
+        '01LEGACYENTRY0000000000001', 'private/chief', 'preference', 'Legacy Pref',
+        'Prefer pnpm workspace filters.', 'manual-ui', 0.8, 'win-legacy', 1000, 1000, NULL
+      );
+    `);
+  } finally {
+    legacyDb.close();
+  }
+
   const store = new SqliteMemoryStore({
-    dbPath: join(tempRoot, "memory.db"),
-    machineId: "obs-machine",
+    dbPath,
+    machineId: "precision-machine",
     embeddingDimensions: 4,
     enableWal: true,
   });
 
   try {
-    await mkdir(join(vaultDir, ".obsidian"), { recursive: true });
-    await mkdir(join(vaultDir, ".trash"), { recursive: true });
-    await mkdir(join(vaultDir, ".git"), { recursive: true });
-    await mkdir(join(vaultDir, "Daily"), { recursive: true });
-    await mkdir(join(vaultDir, "Secret App", "Sub"), { recursive: true });
-
-    // Ignored directories
-    await writeFile(join(vaultDir, ".obsidian", "ignored.md"), "# Should be ignored", "utf8");
-    await writeFile(join(vaultDir, ".trash", "trashed.md"), "# Trashed note", "utf8");
-    await writeFile(join(vaultDir, ".git", "internal.md"), "# Git internal", "utf8");
-
-    // Empty note (skipped)
-    await writeFile(join(vaultDir, "empty.md"), "   \n  \n", "utf8");
-
-    // Root note -> private/chief
-    await writeFile(
-      join(vaultDir, "inbox-idea.md"),
-      "# Root Idea\n\nRemember to check [[Secret App/Design|Architecture]].",
-      "utf8",
-    );
-
-    // Daily note -> private/chief with YAML frontmatter
-    await writeFile(
-      join(vaultDir, "Daily", "2026-11-22.md"),
-      [
-        "---",
-        'title: "Daily Standup Log"',
-        "kind: episodic",
-        "importance: 0.88",
-        'tags: [journal, "prismux"]',
-        "---",
-        "Finished [[inbox-idea]] and reviewed [[Secret App/Design|Design Spec]].",
-      ].join("\n"),
-      "utf8",
-    );
-
-    // Project folder note -> workspace/secret-app with multiline tags
-    await writeFile(
-      join(vaultDir, "Secret App", "Sub", "Design.md"),
-      [
-        "---",
-        "kind: fact",
-        "tags:",
-        "  - architecture",
-        "  - sqlite-vec",
-        "---",
-        "Hybrid search notes referencing [[Daily/2026-11-22|Today]].",
-      ].join("\n"),
-      "utf8",
-    );
-
     await store.initialize();
-    const importer = new ObsidianVaultImporterImpl(store, "obs-machine");
+    const migrated = await store.getById("01LEGACYENTRY0000000000001", "owner_chief");
+    assert.ok(migrated);
+    assert.deepEqual(migrated.tags, []);
 
-    // Dry run scans and counts without writing to store.
-    const dryRes = await importer.importVault({ vaultPath: vaultDir, dryRun: true });
-    assert.equal(dryRes.scannedFiles, 4);
-    assert.equal(dryRes.skippedFiles, 1);
-    assert.equal(dryRes.importedEntries, 0);
-    assert.equal((await store.listEntries("owner_chief")).length, 0);
+    // 2. Saving 3 distinct memories with identical provenance `thread:chief-main-1` creates 3 distinct ULIDs!
+    const m1 = await store.upsert({
+      namespace: "private/chief",
+      kind: "preference",
+      title: "发版 Node 版本",
+      content: "npm 发布大包时切换到 Node 22 LTS，避免 Node 24 Z_DATA_ERROR。",
+      tags: ["release", "nodejs"],
+      sourceRef: "thread:chief-main-1",
+      importance: 0.9,
+      machineId: "precision-machine",
+    });
+    const m2 = await store.upsert({
+      namespace: "private/chief",
+      kind: "fact",
+      title: "记忆召回预算",
+      content: "Prismux 自动召回默认预算为 1000 字符，保持小而精准。",
+      tags: ["memory", "recall"],
+      sourceRef: "thread:chief-main-1",
+      importance: 0.85,
+      machineId: "precision-machine",
+    });
+    const m3 = await store.upsert({
+      namespace: "private/chief",
+      kind: "fact",
+      title: "午餐偏好",
+      content: "周五喜欢吃番茄鸡蛋面。",
+      tags: ["food"],
+      sourceRef: "thread:chief-main-1",
+      importance: 0.4,
+      machineId: "precision-machine",
+    });
+    assert.equal(new Set([m1.id, m2.id, m3.id]).size, 3);
 
-    // Real import writes 3 entries.
-    const importRes = await importer.importVault({ vaultPath: vaultDir });
-    assert.equal(importRes.scannedFiles, 4);
-    assert.equal(importRes.skippedFiles, 1);
-    assert.equal(importRes.importedEntries, 3);
+    // 3. Exact carbon-copy retry deduplicates cleanly without creating a 4th row.
+    const dupRetry = await store.upsert({
+      namespace: "private/chief",
+      kind: "fact",
+      title: "记忆召回预算",
+      content: "Prismux 自动召回默认预算为 1000 字符，保持小而精准。",
+      tags: ["budget"],
+      sourceRef: "thread:chief-main-1",
+      importance: 0.9,
+      machineId: "precision-machine",
+    });
+    assert.equal(dupRetry.id, m2.id);
+    assert.deepEqual(dupRetry.tags, ["memory", "recall", "budget"]);
 
-    const allEntries = await store.listEntries("owner_chief");
-    assert.equal(allEntries.length, 3);
+    // 4. Natural-language Chinese prompt without spaces matches precisely and excludes unrelated noise.
+    const terms = extractPrecisionQueryTerms("帮我看看今天Prismux记忆召回怎么改");
+    assert.ok(terms.includes("Prismux"));
+    assert.ok(terms.some((t) => t.includes("记忆召回")));
 
-    const daily = allEntries.find((e) => e.sourceRef === "obsidian:Daily/2026-11-22.md");
-    assert.ok(daily);
-    assert.equal(daily.namespace, "private/chief");
-    assert.equal(daily.kind, "episodic");
-    assert.equal(daily.title, "Daily Standup Log");
-    assert.equal(daily.importance, 0.88);
-    assert.ok(daily.content.includes("[Tags: journal, prismux]"));
-    assert.ok(daily.content.includes("Secret App/Design (Design Spec)"));
-
-    const design = allEntries.find((e) => e.sourceRef === "obsidian:Secret App/Sub/Design.md");
-    assert.ok(design);
-    assert.equal(design.namespace, "workspace/secret-app");
-    assert.ok(design.content.includes("[Tags: architecture, sqlite-vec]"));
-
-    // Repeat import is strictly idempotent (still 3 entries, same IDs).
-    const repeatRes = await importer.importVault({ vaultPath: vaultDir });
-    assert.equal(repeatRes.importedEntries, 3);
-    const afterRepeat = await store.listEntries("owner_chief");
-    assert.equal(afterRepeat.length, 3);
-    assert.equal(
-      afterRepeat.find((e) => e.sourceRef === "obsidian:Daily/2026-11-22.md")?.id,
-      daily.id,
+    const naturalRes = await store.query(
+      { callerScope: "owner_chief", query: "帮我看看今天Prismux记忆召回怎么改" },
+      "owner_chief",
     );
-    assert.ok(daily.content.includes("[WikiLinks: inbox-idea, Secret App/Design (Design Spec)]"));
+    assert.equal(naturalRes.hits.length, 1);
+    assert.equal(naturalRes.hits[0]!.entry.id, m2.id);
 
-    // Explicit targetNamespace overrides directory mapping.
-    const overrideRes = await importer.importVault({
-      vaultPath: vaultDir,
-      targetNamespace: "workspace/forced-override",
-    });
-    assert.equal(overrideRes.importedEntries, 3);
-    const overridden = await store.listEntries("owner_chief", {
-      namespaces: ["workspace/forced-override"],
-    });
-    assert.equal(overridden.length, 3);
+    // 5. Tag search finds entries via indexed tags_json without polluting `content`.
+    const tagRes = await store.query(
+      { callerScope: "owner_chief", query: "nodejs" },
+      "owner_chief",
+    );
+    assert.equal(tagRes.hits.length, 1);
+    assert.equal(tagRes.hits[0]!.entry.id, m1.id);
+    assert.equal(tagRes.hits[0]!.entry.content.includes("Tags:"), false);
 
-    // Verify persistence across reopen of the single SQLite file (both FTS5 and sqlite-vec).
+    // 6. Persistence across single-file SQLite reopen.
     await store.close();
     const reopened = new SqliteMemoryStore({
-      dbPath: join(tempRoot, "memory.db"),
-      machineId: "obs-machine",
+      dbPath,
+      machineId: "precision-machine",
       embeddingDimensions: 4,
       enableWal: true,
     });
     try {
       await reopened.initialize();
-      assert.equal(reopened.isVectorSearchEnabled(), true);
-      const persistedAll = await reopened.query(
-        { callerScope: "owner_chief", query: "Daily Standup Log" },
-        "owner_chief",
-      );
-      assert.equal(persistedAll.hits.length, 2);
-      const persistedPrivate = await reopened.query(
-        {
-          callerScope: "owner_chief",
-          query: "Daily Standup Log",
-          namespaces: ["private/chief"],
-        },
-        "owner_chief",
-      );
-      assert.equal(persistedPrivate.hits.length, 1);
-      assert.equal(persistedPrivate.hits[0]!.entry.id, daily.id);
+      const entries = await reopened.listEntries("owner_chief");
+      assert.equal(entries.length, 4);
+      const reloaded = await reopened.getById(m2.id, "owner_chief");
+      assert.deepEqual(reloaded?.tags, ["memory", "recall", "budget"]);
     } finally {
       await reopened.close();
     }
@@ -940,7 +962,7 @@ test("SqliteMemoryStore: getEntriesByIds handles >32,766 IDs via batching & uses
   }
 });
 
-test("UTF-16 surrogate pair safety, Obsidian .MD / depth / size guards, and onProgress streaming", async () => {
+test("UTF-16 surrogate pair safety across sliceUnicodeSafe and CollectorAndGuard chunking", () => {
   // 1. Exhaustive cut lengths over mixed CJK, CJK Extension B (𠮷), and complex Emoji (🚀, 👨‍👩‍👧‍👦)
   const mixed = "你好𠮷🚀世界👨‍👩‍👧‍👦Prismux🐱✨测试";
   for (let len = 0; len <= mixed.length + 2; len += 1) {
@@ -969,59 +991,6 @@ test("UTF-16 surrogate pair safety, Obsidian .MD / depth / size guards, and onPr
   assert.ok(chunks.length > 1);
   for (const chunk of chunks) {
     assert.equal(chunk.text.isWellFormed(), true);
-  }
-
-  // 3. Obsidian uppercase .MD stripping, >16 nesting depth guard, >4MiB size guard, and onProgress streaming
-  const vaultDir = await mkdtemp(join(tmpdir(), "prismux-obs-hardening-"));
-  try {
-    await writeFile(
-      join(vaultDir, "UPPERCASE_NOTE.MD"),
-      "我们团队决定了新架构方向，优先保持本地 SQLite 零遥测方案 🚀𠮷👨‍👩‍👧‍👦，并将在所有桌面端持续演进。",
-      "utf8",
-    );
-    // Create an oversized 5 MiB file (> 4 MiB guard)
-    await writeFile(join(vaultDir, "giant.md"), "x".repeat(5 * 1024 * 1024), "utf8");
-    // Create a 20-level deep directory (> 16 depth guard)
-    let deepDir = vaultDir;
-    for (let d = 0; d < 20; d += 1) {
-      deepDir = join(deepDir, `d${d}`);
-    }
-    await mkdir(deepDir, { recursive: true });
-    await writeFile(
-      join(deepDir, "too-deep.md"),
-      "Deep note content that exceeds depth ceiling.",
-      "utf8",
-    );
-
-    const progressEvents: ObsidianPlanProgressEvent[] = [];
-    const plan = await planObsidianImport(
-      { vaultPath: vaultDir, useAgentCuration: false },
-      {
-        onProgress: (ev) => {
-          progressEvents.push(ev);
-        },
-      },
-    );
-
-    assert.equal(plan.ok, true);
-    assert.ok(
-      plan.items.some((item) => item.title === "UPPERCASE_NOTE" && item.summary.isWellFormed()),
-      "Uppercase .MD extension must be stripped case-insensitively and summary must be UTF-16 well-formed",
-    );
-    assert.ok(
-      plan.warnings.some((w) => w.includes("giant.md") && w.includes("oversized")),
-      "Oversized >4MiB markdown file must be skipped with warning",
-    );
-    assert.ok(
-      plan.warnings.some((w) => w.includes("max nesting depth")),
-      "Directory deeper than 16 levels must be skipped with warning",
-    );
-    const stages = progressEvents.map((e) => e.stage);
-    assert.ok(stages.includes("scanning"));
-    assert.ok(stages.includes("filtering"));
-    assert.equal(stages[stages.length - 1], "done");
-  } finally {
-    await rm(vaultDir, { recursive: true, force: true });
   }
 });
 

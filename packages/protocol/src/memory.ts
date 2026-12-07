@@ -12,12 +12,32 @@ export type MemoryNamespace = "private/chief" | `workspace/${string}` | `social/
 
 export type CallerScope = "owner_chief" | `qq_group:${string}`;
 
+/** Shared small-and-precise storage & recall budget constants across memory-core, daemon, server, and web. */
+export const MEMORY_LIMITS = {
+  maxTitleChars: 80,
+  maxAtomicContentChars: 1600,
+  maxTagsPerEntry: 8,
+  maxTagChars: 24,
+  minRecallChars: 400,
+  defaultRecallChars: 1000,
+  maxRecallChars: 2000,
+  defaultRecallLimit: 4,
+  recallPreviewChars: 220,
+  recallDeltaPreviewChars: 160,
+  mcpSearchDefaultLimit: 5,
+  mcpSearchMaxLimit: 15,
+  mcpSearchSnippetChars: 260,
+  mcpContextDefaultLimit: 4,
+  mcpContextMaxLimit: 10,
+} as const;
+
 export interface MemoryEntry {
   id: string;
   namespace: MemoryNamespace;
   kind: MemoryKind;
   title: string;
   content: string;
+  tags?: string[];
   sourceRef?: string | null;
   importance: number;
   machineId: string;
@@ -27,12 +47,17 @@ export interface MemoryEntry {
 }
 
 export interface MemoryUpsertInput {
+  /** Explicit entry ID to update in place. Omit to create a new memory with a fresh ULID. */
   id?: string;
   namespace: MemoryNamespace;
   kind: MemoryKind;
   title: string;
   content: string;
+  tags?: string[];
+  /** Provenance metadata (e.g. `thread:<id>`, `manual-ui`). Never causes overwrite unless `dedupeBySourceRef: true`. */
   sourceRef?: string | null;
+  /** Explicit opt-in for 1:1 idempotent pipelines (e.g. session archive distillation) to update by `(namespace, sourceRef)`. Default `false`. */
+  dedupeBySourceRef?: boolean;
   importance?: number;
   machineId: string;
 }
@@ -56,130 +81,6 @@ export interface MemoryQueryResponse {
   hits: MemoryQueryHit[];
   totalCandidates: number;
   degradedToFtsOnly: boolean;
-}
-
-export interface ObsidianImportRequest {
-  vaultPath: string;
-  targetNamespace?: MemoryNamespace;
-  dryRun?: boolean;
-}
-
-export interface ObsidianImportResult {
-  scannedFiles: number;
-  importedEntries: number;
-  skippedFiles: number;
-  warnings: string[];
-}
-
-export const OBSIDIAN_CURATED_KINDS = [
-  "preference",
-  "decision",
-  "project",
-  "knowledge",
-  "experience",
-] as const;
-
-export type ObsidianCuratedKind = (typeof OBSIDIAN_CURATED_KINDS)[number];
-
-export type ObsidianCurationSource = "agent" | "structured-fallback";
-
-export interface ObsidianCuratedItem {
-  id: string;
-  title: string;
-  summary: string;
-  kind: ObsidianCuratedKind;
-  namespace: MemoryNamespace;
-  tags: string[];
-  sourceFile: string;
-  selected: boolean;
-  curationSource: ObsidianCurationSource;
-  importance?: number;
-  redactedSecretCount?: number;
-}
-
-export interface ObsidianImportPlanRequest {
-  vaultPath: string;
-  namespace?: MemoryNamespace;
-  targetNamespace?: MemoryNamespace;
-  useAgentCuration?: boolean;
-  provider?: string;
-  model?: string;
-}
-
-export interface ObsidianImportPlanStats {
-  scannedFiles: number;
-  curatedCount: number;
-  deduplicatedCount: number;
-  filteredNoiseCount: number;
-  redactedSecretCount: number;
-  skippedFiles: number;
-}
-
-export interface ObsidianImportPlanResponse {
-  ok: boolean;
-  vaultPath: string;
-  defaultNamespace: MemoryNamespace;
-  useAgentCuration: boolean;
-  curationSource: ObsidianCurationSource;
-  curatorLabel?: string;
-  items: ObsidianCuratedItem[];
-  stats: ObsidianImportPlanStats;
-  warnings: string[];
-}
-
-export interface ObsidianImportCommitRequest {
-  items: ObsidianCuratedItem[];
-}
-
-export interface ObsidianImportCommitResponse {
-  ok: boolean;
-  committedCount: number;
-  skippedCount: number;
-  redactedSecretCount: number;
-  entryIds: string[];
-  warnings: string[];
-}
-
-export type ObsidianImportJobStatus = "idle" | "running" | "completed" | "failed" | "cancelled";
-
-export interface ObsidianImportJobProgress {
-  active: boolean;
-  stage:
-    | "idle"
-    | "scanning"
-    | "filtering"
-    | "curating"
-    | "deduplicating"
-    | "done"
-    | "error"
-    | "cancelled";
-  message: string;
-  scannedFiles: number;
-  totalFiles: number;
-  validNotes: number;
-  currentBatch: number;
-  totalBatches: number;
-  curatedSoFar: number;
-  startedAt: number;
-  updatedAt: number;
-}
-
-export interface ObsidianImportJobSnapshot {
-  ok: true;
-  jobId: string | null;
-  status: ObsidianImportJobStatus;
-  vaultPath: string;
-  namespace: MemoryNamespace;
-  useAgentCuration: boolean;
-  provider?: string;
-  model?: string;
-  startedAt: number;
-  updatedAt: number;
-  completedAt: number | null;
-  progress: ObsidianImportJobProgress;
-  plan: (ObsidianImportPlanResponse & { fallbackReason?: string }) | null;
-  error: string | null;
-  sessionId?: string | null;
 }
 
 export const MEMORY_PRIVATE_CHIEF_NAMESPACE = "private/chief" as const;

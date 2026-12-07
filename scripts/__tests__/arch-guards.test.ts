@@ -686,29 +686,21 @@ NodeTest.describe("Architecture Governance Guards", () => {
     });
 
     NodeTest.it(
-      "packages/memory-core/src/obsidianImport.ts consumes Obsidian directory constants from ObsidianImporter.ts (SSOT)",
+      "retired Obsidian vault import modules remain permanently deleted across all layers",
       () => {
-        const obsidianImportSource = stripCommentsPreservingStrings(
-          NodeFS.readFileSync(
-            NodePath.resolve(REPO_ROOT, "packages/memory-core/src/obsidianImport.ts"),
-            "utf8",
-          ),
-        );
-        NodeAssert.equal(
-          /\bconst\s+IGNORED_DIRECTORY_NAMES\b/.test(obsidianImportSource),
-          false,
-          "obsidianImport.ts must not duplicate IGNORED_DIRECTORY_NAMES",
-        );
-        NodeAssert.equal(
-          /\bconst\s+PRIVATE_TOP_DIRECTORIES\b/.test(obsidianImportSource),
-          false,
-          "obsidianImport.ts must not duplicate PRIVATE_TOP_DIRECTORIES",
-        );
-        NodeAssert.equal(
-          /\basync\s+function\s+collectMarkdownFiles\b/.test(obsidianImportSource),
-          false,
-          "obsidianImport.ts must not duplicate collectMarkdownFiles",
-        );
+        const retiredObsidianPaths = [
+          "packages/memory-core/src/ObsidianImporter.ts",
+          "packages/memory-core/src/obsidianImport.ts",
+          "apps/daemon/src/chief/ChiefObsidianCurator.ts",
+          "apps/web/src/prismux/settings/ObsidianAgentImportCard.tsx",
+        ];
+        for (const relPath of retiredObsidianPaths) {
+          NodeAssert.equal(
+            NodeFS.existsSync(NodePath.resolve(REPO_ROOT, relPath)),
+            false,
+            `Retired Obsidian import module "${relPath}" must remain deleted`,
+          );
+        }
       },
     );
   });

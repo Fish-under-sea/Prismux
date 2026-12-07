@@ -13,6 +13,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 export const MEMORY_TOOL_NAMES: ReadonlySet<string> = new Set([
   "prismux_memory_search",
+  "prismux_memory_get",
   "prismux_memory_save",
   "prismux_memory_forget",
   "prismux_memory_context",
@@ -28,7 +29,21 @@ const MemoryEntrySummarySchema = Schema.Struct({
   kind: Schema.String,
   title: Schema.String,
   content: Schema.String,
+  tags: Schema.optional(Schema.Array(Schema.String)),
+  truncated: Schema.optional(Schema.Boolean),
+  fullLength: Schema.optional(Schema.Number),
   score: Schema.Number,
+  updatedAt: Schema.Number,
+});
+
+const MemoryEntryFullSchema = Schema.Struct({
+  id: Schema.String,
+  namespace: Schema.String,
+  kind: Schema.String,
+  title: Schema.String,
+  content: Schema.String,
+  tags: Schema.Array(Schema.String),
+  importance: Schema.optional(Schema.Number),
   updatedAt: Schema.Number,
 });
 
@@ -47,12 +62,12 @@ const shared = {
 
 export const MemorySearchTool = Tool.make("prismux_memory_search", {
   ...shared,
-  description: "Search local long-term memories across workspace or chief scope.",
+  description: "Search memories (previews).",
   parameters: Schema.Struct({
-    query: Schema.String.check(Schema.isMaxLength(1000)),
+    query: Schema.String,
     scope: Schema.optional(MemoryReadScopeSchema),
     kinds: Schema.optional(Schema.Array(MemoryKindSchema)),
-    limit: Schema.optional(clampedPositiveInt(30)),
+    limit: Schema.optional(Schema.Number),
   }),
   success: Schema.Struct({
     available: Schema.Boolean,
@@ -64,16 +79,32 @@ export const MemorySearchTool = Tool.make("prismux_memory_search", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
 
+export const MemoryGetTool = Tool.make("prismux_memory_get", {
+  ...shared,
+  description: "Fetch full content of one long-term memory entry by id.",
+  parameters: Schema.Struct({
+    id: TrimmedNonEmptyString,
+  }),
+  success: Schema.Struct({
+    available: Schema.Boolean,
+    found: Schema.Boolean,
+    entry: Schema.NullOr(MemoryEntryFullSchema),
+  }),
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+
 export const MemorySaveTool = Tool.make("prismux_memory_save", {
   ...shared,
-  description: "Save one atomic long-term memory into workspace or chief scope.",
+  description: "Save memory (pass id to update).",
   parameters: Schema.Struct({
-    title: TrimmedNonEmptyString,
-    content: TrimmedNonEmptyString,
+    id: Schema.optional(Schema.String),
+    title: Schema.String,
+    content: Schema.String,
     kind: Schema.optional(MemoryKindSchema),
     scope: Schema.optional(MemoryWriteScopeSchema),
-    tags: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(12))),
-    why: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
+    tags: Schema.optional(Schema.Array(Schema.String)),
+    why: Schema.optional(Schema.String),
   }),
   success: Schema.Struct({
     id: Schema.String,
@@ -97,11 +128,12 @@ export const MemoryForgetTool = Tool.make("prismux_memory_forget", {
 
 export const MemoryContextTool = Tool.make("prismux_memory_context", {
   ...shared,
-  description: "Fetch high-priority long-term memories for the current workspace and chief.",
+  description:
+    "Fetch a compact, high-priority set of long-term memories for the current workspace and chief.",
   parameters: Schema.Struct({
-    query: Schema.optional(Schema.String.check(Schema.isMaxLength(500))),
+    query: Schema.optional(Schema.String.check(Schema.isMaxLength(400))),
     scope: Schema.optional(MemoryReadScopeSchema),
-    limit: Schema.optional(clampedPositiveInt(20)),
+    limit: Schema.optional(clampedPositiveInt(10)),
   }),
   success: Schema.Struct({
     available: Schema.Boolean,
@@ -115,6 +147,7 @@ export const MemoryContextTool = Tool.make("prismux_memory_context", {
 
 export const MemoryToolkit = Toolkit.make(
   MemorySearchTool,
+  MemoryGetTool,
   MemorySaveTool,
   MemoryForgetTool,
   MemoryContextTool,

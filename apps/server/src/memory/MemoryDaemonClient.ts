@@ -10,7 +10,8 @@ export const MEMORY_READ_TIMEOUT_MS = 2_000;
 export const MEMORY_WRITE_TIMEOUT_MS = 3_000;
 export const MEMORY_CONFIG_CACHE_TTL_MS = 10_000;
 export const MEMORY_CONFIG_ERROR_TTL_MS = 5_000;
-export const MAX_MEMORY_RECALL_CHARS = 2400;
+export const DEFAULT_MEMORY_RECALL_CHARS = 1000;
+export const MAX_MEMORY_RECALL_CHARS = 2000;
 
 export interface MemoryRuntimeConfig {
   readonly mcpToolsEnabled: boolean;
@@ -21,7 +22,7 @@ export interface MemoryRuntimeConfig {
 export const DEFAULT_MEMORY_RUNTIME_CONFIG: MemoryRuntimeConfig = {
   mcpToolsEnabled: true,
   autoRecallEnabled: true,
-  maxRecallChars: MAX_MEMORY_RECALL_CHARS,
+  maxRecallChars: DEFAULT_MEMORY_RECALL_CHARS,
 };
 
 export interface MemoryEntryView {
@@ -30,6 +31,7 @@ export interface MemoryEntryView {
   readonly kind: MemoryKind;
   readonly title: string;
   readonly content: string;
+  readonly tags?: ReadonlyArray<string>;
   readonly sourceRef?: string | null;
   readonly importance?: number;
   readonly updatedAt: number;
@@ -96,13 +98,26 @@ export interface MemorySearchOutcome {
 }
 
 export interface MemorySaveRequest {
+  readonly id?: string | undefined;
   readonly callerScope: MemoryCallerScope;
   readonly namespace: MemoryNamespace;
   readonly kind: MemoryKind;
   readonly title: string;
   readonly content: string;
+  readonly tags?: ReadonlyArray<string> | undefined;
   readonly sourceRef?: string | undefined;
   readonly importance?: number | undefined;
+}
+
+export interface MemoryGetRequest {
+  readonly id: string;
+  readonly callerScope: MemoryCallerScope;
+}
+
+export interface MemoryGetOutcome {
+  readonly available: boolean;
+  readonly found: boolean;
+  readonly entry: MemoryEntryView | null;
 }
 
 export interface MemorySaveOutcome {
@@ -156,6 +171,7 @@ export interface MemoryDaemonClientService {
   readonly recall: (request: MemoryRecallRequest) => Effect.Effect<MemoryRecallOutcome>;
   readonly forkRecall?: (request: MemoryForkRequest) => Effect.Effect<MemoryForkOutcome>;
   readonly search: (request: MemorySearchRequest) => Effect.Effect<MemorySearchOutcome>;
+  readonly getById?: (request: MemoryGetRequest) => Effect.Effect<MemoryGetOutcome>;
   readonly save: (request: MemorySaveRequest) => Effect.Effect<MemorySaveOutcome>;
   readonly forget: (request: MemoryForgetRequest) => Effect.Effect<MemoryForgetOutcome>;
   readonly context: (request: MemoryContextRequest) => Effect.Effect<MemorySearchOutcome>;
@@ -257,35 +273,45 @@ function parseRuntimeConfig(raw: unknown): MemoryRuntimeConfig {
   };
 }
 
+function parseEntryView(raw: unknown): MemoryEntryView | null {
+  if (!isRecord(raw)) return null;
+  if (
+    typeof raw.id !== "string" ||
+    typeof raw.namespace !== "string" ||
+    typeof raw.kind !== "string" ||
+    typeof raw.title !== "string" ||
+    typeof raw.content !== "string"
+  ) {
+    return null;
+  }
+  const tags = Array.isArray(raw.tags)
+    ? raw.tags.filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+    : undefined;
+  return {
+    id: raw.id,
+    namespace: raw.namespace as MemoryNamespace,
+    kind: raw.kind as MemoryKind,
+    title: raw.title,
+    content: raw.content,
+    ...(tags !== undefined ? { tags } : {}),
+    ...(typeof raw.sourceRef === "string" || raw.sourceRef === null
+      ? { sourceRef: raw.sourceRef }
+      : {}),
+    ...(typeof raw.importance === "number" ? { importance: raw.importance } : {}),
+    updatedAt: typeof raw.updatedAt === "number" ? raw.updatedAt : 0,
+  };
+}
+
 function parseSearchOutcome(raw: unknown): MemorySearchOutcome {
   if (!isRecord(raw)) return EMPTY_SEARCH_OUTCOME;
   const rawHits = Array.isArray(raw.hits) ? raw.hits : [];
   const hits: Array<MemorySearchHitView> = [];
   for (const item of rawHits) {
-    if (!isRecord(item) || !isRecord(item.entry)) continue;
-    const entry = item.entry;
-    if (
-      typeof entry.id !== "string" ||
-      typeof entry.namespace !== "string" ||
-      typeof entry.kind !== "string" ||
-      typeof entry.title !== "string" ||
-      typeof entry.content !== "string"
-    ) {
-      continue;
-    }
+    if (!isRecord(item)) continue;
+    const parsedEntry = parseEntryView(item.entry);
+    if (parsedEntry === null) continue;
     hits.push({
-      entry: {
-        id: entry.id,
-        namespace: entry.namespace as MemoryNamespace,
-        kind: entry.kind as MemoryKind,
-        title: entry.title,
-        content: entry.content,
-        ...(typeof entry.sourceRef === "string" || entry.sourceRef === null
-          ? { sourceRef: entry.sourceRef }
-          : {}),
-        ...(typeof entry.importance === "number" ? { importance: entry.importance } : {}),
-        updatedAt: typeof entry.updatedAt === "number" ? entry.updatedAt : 0,
-      },
+      entry: parsedEntry,
       score: typeof item.score === "number" ? item.score : 0,
       matchSource: typeof item.matchSource === "string" ? item.matchSource : "fts",
     });
@@ -552,6 +578,34 @@ export function make(options: MemoryDaemonClientOptions): MemoryDaemonClientServ
         return res.ok ? parseSearchOutcome(res.data) : EMPTY_SEARCH_OUTCOME;
       });
     }),
+    getById: Effect.fn("MemoryDaemonClient.getById")(function* (request) {
+      return yield* Effect.promise(async () => {
+        if (!configured) {
+          return { available: false, found: false, entry: null };
+        }
+        const token = await resolveTokenForScope(request.callerScope, readTimeoutMs);
+        if (token === null) {
+          return { available: false, found: false, entry: null };
+        }
+        const res = await requestJson(`/v1/memory/entries/${encodeURIComponent(request.id.trim())}`, {
+          method: "GET",
+          token,
+          timeoutMs: readTimeoutMs,
+        });
+        if (res.status === 404) {
+          return { available: true, found: false, entry: null };
+        }
+        if (!res.ok || !isRecord(res.data)) {
+          return { available: false, found: false, entry: null };
+        }
+        const entry = parseEntryView(res.data.entry);
+        return {
+          available: true,
+          found: entry !== null,
+          entry,
+        };
+      });
+    }),
     save: Effect.fn("MemoryDaemonClient.save")(function* (request) {
       const nowMs = yield* readNowMs;
       return yield* Effect.promise(async () => {
@@ -569,10 +623,12 @@ export function make(options: MemoryDaemonClientOptions): MemoryDaemonClientServ
           method: "POST",
           token,
           body: {
+            ...(request.id !== undefined ? { id: request.id } : {}),
             namespace: request.namespace,
             kind: request.kind,
             title: request.title,
             content: request.content,
+            ...(request.tags !== undefined ? { tags: request.tags } : {}),
             ...(request.sourceRef !== undefined ? { sourceRef: request.sourceRef } : {}),
             ...(request.importance !== undefined ? { importance: request.importance } : {}),
           },

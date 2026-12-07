@@ -25,14 +25,7 @@ import {
   type CordisPluginModule,
   type InstalledPluginDetails,
 } from "@prismux/cordis-kernel";
-import {
-  ObsidianImportCancelledError,
-  commitObsidianImportPlan,
-  planObsidianImport,
-  type ObsidianAgentCurator,
-  type ObsidianPlanProgressEvent,
-  type SqliteMemoryStore,
-} from "@prismux/memory-core";
+import type { SqliteMemoryStore } from "@prismux/memory-core";
 import {
   CHIEF_PROVIDER_KINDS,
   DEFAULT_CHIEF_SECRETARY_NAME,
@@ -57,10 +50,6 @@ import {
   type MemoryQueryRequest,
   type MemoryQueryResponse,
   type NetworkRoutePreference,
-  type ObsidianCuratedItem,
-  type ObsidianImportCommitResponse,
-  type ObsidianImportJobSnapshot,
-  type ObsidianImportPlanResponse,
   type OfficialPluginCatalog,
   type OfficialPluginCatalogEntry,
   type PrismuxPluginModule,
@@ -80,11 +69,6 @@ import type {
   SyncVaultPayload,
   WebDavSyncConfig,
 } from "@prismux/sync-vault";
-import {
-  createChiefObsidianAgentCurator,
-  formatProviderDisplay,
-  isSupportedObsidianCurationProvider,
-} from "../chief/ChiefObsidianCurator.js";
 import type { ChiefSessionManager } from "../chief/ChiefSessionManager.js";
 import type { ChiefThreadManager } from "../chief/ChiefThreadManager.js";
 import type { HandoffEngine } from "../handoff/HandoffEngine.js";
@@ -234,7 +218,6 @@ export interface DaemonBusinessContext {
   t3RpcClient?: CoreRpcClient;
   memoryStore?: SqliteMemoryStore;
   memoryDbPath?: string;
-  obsidianAgentCurator?: ObsidianAgentCurator;
   syncVault?: SyncVaultEngine;
   pluginHost?: CordisPluginHost;
   pluginInstaller?: CordisStreamingInstaller;
@@ -665,205 +648,20 @@ const DEFAULT_PLUGIN_LOGS_LIMIT = 50;
  * Coordinates real-data HTTP endpoints for Chief Supervisor, Memory Engine,
  * Sync Vault, and Cordis Plugin marketplace/runtime inside `apps/daemon`.
  */
-const OBSIDIAN_JOB_STATE_FILENAME = "obsidian-import-job.json" as const;
-
-function createEmptyObsidianProgress(): ObsidianPlanProgressEvent {
-  return {
-    active: false,
-    stage: "idle",
-    message: "",
-    scannedFiles: 0,
-    totalFiles: 0,
-    validNotes: 0,
-    currentBatch: 0,
-    totalBatches: 0,
-    curatedSoFar: 0,
-    startedAt: 0,
-    updatedAt: 0,
-  };
-}
-
-function createEmptyObsidianJob(): ObsidianImportJobSnapshot {
-  return {
-    ok: true,
-    jobId: null,
-    status: "idle",
-    vaultPath: "",
-    namespace: "private/chief",
-    useAgentCuration: true,
-    startedAt: 0,
-    updatedAt: 0,
-    completedAt: null,
-    progress: createEmptyObsidianProgress(),
-    plan: null,
-    error: null,
-    sessionId: null,
-  };
-}
-
 export class DaemonBusinessService {
   readonly syncConfigPath: string;
-  readonly obsidianJobPath: string;
   private readonly ctx: DaemonBusinessContext;
   private readonly pluginLogsById = new Map<string, PluginRuntimeLogRecord[]>();
   private pluginLogSeq = 0;
-  private obsidianPlanInFlight = false;
-  private obsidianPlanAbortController: AbortController | null = null;
-  private obsidianPlanJob: ObsidianImportJobSnapshot;
   private remoteCatalogCache: {
     readonly fetchedAt: number;
     readonly catalog: OfficialPluginCatalog | null;
     readonly sourceUsed?: string;
   } | null = null;
-  private obsidianPlanProgress: ObsidianPlanProgressEvent = createEmptyObsidianProgress();
-
-  getObsidianPlanProgress(trustedCallerScope: CallerScope): ObsidianPlanProgressEvent {
-    assertOwnerChief(trustedCallerScope, "/v1/memory/import-obsidian/progress");
-    return { ...this.obsidianPlanProgress };
-  }
-
-  getObsidianImportJob(trustedCallerScope: CallerScope): ObsidianImportJobSnapshot {
-    assertOwnerChief(trustedCallerScope, "/v1/memory/import-obsidian/job");
-    return {
-      ...this.obsidianPlanJob,
-      progress: { ...this.obsidianPlanProgress },
-    };
-  }
-
-  cancelObsidianImportJob(trustedCallerScope: CallerScope): ObsidianImportJobSnapshot {
-    assertOwnerChief(trustedCallerScope, "/v1/memory/import-obsidian/job/cancel");
-    if (this.obsidianPlanInFlight && this.obsidianPlanAbortController) {
-      this.obsidianPlanAbortController.abort(new ObsidianImportCancelledError());
-      const now = Date.now();
-      this.obsidianPlanProgress = {
-        ...this.obsidianPlanProgress,
-        active: false,
-        stage: "cancelled",
-        message: "正在取消 Obsidian 记忆导入任务…",
-        updatedAt: now,
-      };
-      this.obsidianPlanJob = {
-        ...this.obsidianPlanJob,
-        status: "cancelled",
-        updatedAt: now,
-        completedAt: now,
-        progress: { ...this.obsidianPlanProgress },
-        error: "已手动取消 Obsidian 记忆导入整理任务。",
-      };
-      this.persistObsidianJobState();
-    }
-    return this.getObsidianImportJob(trustedCallerScope);
-  }
-
-  clearObsidianImportJob(trustedCallerScope: CallerScope): ObsidianImportJobSnapshot {
-    assertOwnerChief(trustedCallerScope, "/v1/memory/import-obsidian/job");
-    if (this.obsidianPlanInFlight) {
-      throw new BusinessRouteError(
-        409,
-        "OBSIDIAN_PLAN_IN_PROGRESS",
-        "Obsidian 导入整理任务仍在后台运行，请先取消任务后再清空。",
-      );
-    }
-    this.obsidianPlanProgress = createEmptyObsidianProgress();
-    this.obsidianPlanJob = createEmptyObsidianJob();
-    try {
-      rmSync(this.obsidianJobPath, { force: true });
-    } catch {
-      // Ignore cleanup failure
-    }
-    return this.getObsidianImportJob(trustedCallerScope);
-  }
 
   constructor(ctx: DaemonBusinessContext) {
     this.ctx = ctx;
     this.syncConfigPath = join(resolve(ctx.dataDir), "sync-config.json");
-    this.obsidianJobPath = join(resolve(ctx.dataDir), "data", OBSIDIAN_JOB_STATE_FILENAME);
-    this.obsidianPlanJob = this.loadPersistedObsidianJobState();
-    this.obsidianPlanProgress = { ...this.obsidianPlanJob.progress };
-  }
-
-  private loadPersistedObsidianJobState(): ObsidianImportJobSnapshot {
-    if (!existsSync(this.obsidianJobPath)) {
-      return createEmptyObsidianJob();
-    }
-    try {
-      const parsed = JSON.parse(readFileSync(this.obsidianJobPath, "utf8")) as unknown;
-      if (!isPlainRecord(parsed)) {
-        return createEmptyObsidianJob();
-      }
-      const rawStatus = parsed["status"];
-      const wasRunning = rawStatus === "running";
-      const status =
-        rawStatus === "completed" || rawStatus === "failed" || rawStatus === "cancelled"
-          ? rawStatus
-          : wasRunning
-            ? "failed"
-            : "idle";
-      const progressRaw = isPlainRecord(parsed["progress"]) ? parsed["progress"] : null;
-      const progress: ObsidianPlanProgressEvent = progressRaw
-        ? {
-            active: false,
-            stage: wasRunning
-              ? "error"
-              : ((progressRaw["stage"] as ObsidianPlanProgressEvent["stage"]) ?? "idle"),
-            message: wasRunning
-              ? "后台服务重启导致上次扫描中断，请重新开始。"
-              : typeof progressRaw["message"] === "string"
-                ? progressRaw["message"]
-                : "",
-            scannedFiles: Number(progressRaw["scannedFiles"] ?? 0) || 0,
-            totalFiles: Number(progressRaw["totalFiles"] ?? 0) || 0,
-            validNotes: Number(progressRaw["validNotes"] ?? 0) || 0,
-            currentBatch: Number(progressRaw["currentBatch"] ?? 0) || 0,
-            totalBatches: Number(progressRaw["totalBatches"] ?? 0) || 0,
-            curatedSoFar: Number(progressRaw["curatedSoFar"] ?? 0) || 0,
-            startedAt: Number(progressRaw["startedAt"] ?? 0) || 0,
-            updatedAt: Number(progressRaw["updatedAt"] ?? 0) || 0,
-          }
-        : createEmptyObsidianProgress();
-      return {
-        ok: true,
-        jobId: typeof parsed["jobId"] === "string" ? parsed["jobId"] : null,
-        status,
-        vaultPath: typeof parsed["vaultPath"] === "string" ? parsed["vaultPath"] : "",
-        namespace:
-          typeof parsed["namespace"] === "string" && isValidMemoryNamespace(parsed["namespace"])
-            ? parsed["namespace"]
-            : "private/chief",
-        useAgentCuration: parsed["useAgentCuration"] !== false,
-        ...(typeof parsed["provider"] === "string" ? { provider: parsed["provider"] } : {}),
-        ...(typeof parsed["model"] === "string" ? { model: parsed["model"] } : {}),
-        startedAt: Number(parsed["startedAt"] ?? 0) || 0,
-        updatedAt: Number(parsed["updatedAt"] ?? 0) || 0,
-        completedAt:
-          typeof parsed["completedAt"] === "number" && Number.isFinite(parsed["completedAt"])
-            ? parsed["completedAt"]
-            : null,
-        progress,
-        plan: isPlainRecord(parsed["plan"])
-          ? (parsed["plan"] as unknown as ObsidianImportPlanResponse & { fallbackReason?: string })
-          : null,
-        error: wasRunning
-          ? "后台服务重启导致上次导入整理中断，请重新启动扫描。"
-          : typeof parsed["error"] === "string"
-            ? parsed["error"]
-            : null,
-        sessionId: typeof parsed["sessionId"] === "string" ? parsed["sessionId"] : null,
-      };
-    } catch {
-      return createEmptyObsidianJob();
-    }
-  }
-
-  private persistObsidianJobState(): void {
-    try {
-      writeJsonAtomic(this.obsidianJobPath, {
-        ...this.obsidianPlanJob,
-        progress: { ...this.obsidianPlanProgress },
-      });
-    } catch {
-      // Non-fatal job state persistence error
-    }
   }
 
   /**
@@ -1217,458 +1015,6 @@ export class DaemonBusinessService {
       ...(content !== undefined ? { content } : {}),
       ...(reset ? { reset: true } : {}),
     });
-  }
-
-  private parseObsidianPlanRequest(rawBody: unknown): {
-    vaultPath: string;
-    namespace: MemoryNamespace | undefined;
-    useAgentCuration: boolean;
-    provider: string | undefined;
-    model: string | undefined;
-    effectiveProvider: ChiefProviderKind;
-    defaultCuratorLabel: string | undefined;
-  } {
-    if (!isPlainRecord(rawBody)) {
-      throw new BusinessRouteError(400, "INVALID_PARAMS", "Request body must be a JSON object.");
-    }
-
-    const vaultPath = typeof rawBody["vaultPath"] === "string" ? rawBody["vaultPath"].trim() : "";
-    if (!vaultPath) {
-      throw new BusinessRouteError(400, "INVALID_PARAMS", "vaultPath is required.");
-    }
-
-    const rawNamespace =
-      typeof rawBody["namespace"] === "string" && rawBody["namespace"].trim().length > 0
-        ? rawBody["namespace"].trim()
-        : typeof rawBody["targetNamespace"] === "string" &&
-            rawBody["targetNamespace"].trim().length > 0
-          ? rawBody["targetNamespace"].trim()
-          : undefined;
-    let namespace: MemoryNamespace | undefined;
-    if (rawNamespace !== undefined) {
-      if (!isValidMemoryNamespace(rawNamespace)) {
-        throw new BusinessRouteError(
-          400,
-          "INVALID_NAMESPACE",
-          `Invalid namespace: "${rawNamespace}".`,
-        );
-      }
-      namespace = rawNamespace;
-    }
-
-    const useAgentCuration = rawBody["useAgentCuration"] !== false;
-    const provider =
-      typeof rawBody["provider"] === "string" && rawBody["provider"].trim().length > 0
-        ? rawBody["provider"].trim()
-        : undefined;
-    const model =
-      typeof rawBody["model"] === "string" && rawBody["model"].trim().length > 0
-        ? rawBody["model"].trim()
-        : undefined;
-
-    const slot = this.ctx.chiefManager
-      ? (() => {
-          try {
-            return this.ctx.chiefManager.getSlot();
-          } catch {
-            return null;
-          }
-        })()
-      : null;
-    const effectiveProvider =
-      normalizeChiefProviderKind(provider) ?? slot?.activeProvider ?? "claude-code";
-    const defaultCuratorLabel =
-      slot !== null || provider !== undefined
-        ? `${slot?.secretaryName ?? DEFAULT_CHIEF_SECRETARY_NAME} · ${formatProviderDisplay(effectiveProvider)}`
-        : undefined;
-
-    return {
-      vaultPath,
-      namespace,
-      useAgentCuration,
-      provider,
-      model,
-      effectiveProvider,
-      defaultCuratorLabel,
-    };
-  }
-
-  private async executeObsidianPlanJob(
-    parsed: ReturnType<DaemonBusinessService["parseObsidianPlanRequest"]>,
-    jobId: string,
-    abortController: AbortController,
-  ): Promise<ObsidianImportPlanResponse & { fallbackReason?: string }> {
-    let capturedSessionId: string | null = null;
-    const rawCurator =
-      this.ctx.obsidianAgentCurator ??
-      createChiefObsidianAgentCurator({
-        ...(this.ctx.chiefManager ? { chiefManager: this.ctx.chiefManager } : {}),
-        ...(this.ctx.chiefSessionManager ? { sessionManager: this.ctx.chiefSessionManager } : {}),
-        ...(this.ctx.policyGuard ? { policyGuard: this.ctx.policyGuard } : {}),
-      });
-
-    const agentCurator: ObsidianAgentCurator = async (input) => {
-      const res = await rawCurator(input);
-      if (res?.sessionId) {
-        capturedSessionId = res.sessionId;
-        this.obsidianPlanJob = {
-          ...this.obsidianPlanJob,
-          sessionId: res.sessionId,
-        };
-      }
-      return res;
-    };
-
-    try {
-      const plan = await planObsidianImport(
-        {
-          vaultPath: parsed.vaultPath,
-          ...(parsed.namespace !== undefined ? { namespace: parsed.namespace } : {}),
-          useAgentCuration: parsed.useAgentCuration,
-          ...(parsed.provider !== undefined ? { provider: parsed.provider } : {}),
-          ...(parsed.model !== undefined ? { model: parsed.model } : {}),
-        },
-        {
-          agentCurator,
-          agentTimeoutMs: 120_000,
-          jobId,
-          signal: abortController.signal,
-          ...(parsed.defaultCuratorLabel ? { curatorLabel: parsed.defaultCuratorLabel } : {}),
-          onProgress: (event) => {
-            this.obsidianPlanProgress = event;
-            this.obsidianPlanJob = {
-              ...this.obsidianPlanJob,
-              updatedAt: event.updatedAt,
-              progress: { ...event },
-            };
-          },
-        },
-      );
-
-      let finalPlan: ObsidianImportPlanResponse & { fallbackReason?: string } = plan;
-      if (parsed.useAgentCuration && plan.curationSource === "structured-fallback") {
-        const providerDisplay = formatProviderDisplay(parsed.effectiveProvider);
-        const existingCuratorWarning = plan.warnings.find(
-          (w) => w.includes("降级为本地结构化") || w.includes("平滑回退至本地结构化"),
-        );
-        const fallbackReason =
-          existingCuratorWarning ??
-          (isSupportedObsidianCurationProvider(parsed.effectiveProvider)
-            ? `主秘书引擎 ${providerDisplay} CLI/ACP 策展暂不可用或未返回有效结果，已自动降级为本地结构化语义提炼。`
-            : `当前主秘书引擎 ${providerDisplay} 暂不支持离线 CLI/ACP 策展通道，已自动降级为本地结构化语义提炼。`);
-        const warnings = plan.warnings.includes(fallbackReason)
-          ? plan.warnings
-          : [...plan.warnings, fallbackReason];
-        finalPlan = {
-          ...plan,
-          warnings,
-          fallbackReason,
-        };
-      }
-
-      // Ensure every Obsidian import job leaves a traceable, deletable record in ChiefSessionManager
-      if (this.ctx.chiefSessionManager) {
-        const vaultLeaf = parsed.vaultPath.split(/[\\/]/).filter(Boolean).pop() || parsed.vaultPath;
-        const trace = this.ctx.chiefSessionManager.upsertTraceSession({
-          scopeKey: `obsidian:job:${jobId}`,
-          callerScope: "owner_chief",
-          source: "obsidian_import",
-          title: `Obsidian 迁移 · ${vaultLeaf}`,
-          summary: `扫描 ${finalPlan.stats.scannedFiles} 篇笔记，提炼 ${finalPlan.items.length} 条候选记忆（${finalPlan.curationSource === "agent" ? "主秘书智能整理" : "本地结构化整理"}）。`,
-          provider: parsed.effectiveProvider,
-          ...(parsed.model ? { model: parsed.model } : {}),
-          workspacePath: parsed.vaultPath,
-          externalRefId: jobId,
-          status: "archived",
-          archiveReason: "completed",
-          ...(capturedSessionId
-            ? {
-                appendTurns: [
-                  {
-                    role: "system",
-                    content: `导入扫描已完成：共扫描 ${finalPlan.stats.scannedFiles} 篇，去重 ${finalPlan.stats.deduplicatedCount} 条，脱敏 ${finalPlan.stats.redactedSecretCount} 处，最终产出 ${finalPlan.items.length} 条候选记忆。`,
-                  },
-                ],
-              }
-            : {
-                turns: [
-                  {
-                    role: "user",
-                    content: `扫描 Obsidian 目录：${parsed.vaultPath}（目标空间：${parsed.namespace ?? "private/chief"}）`,
-                  },
-                  {
-                    role: "assistant",
-                    content: `扫描完成：共 ${finalPlan.stats.scannedFiles} 篇笔记，提炼 ${finalPlan.items.length} 条候选记忆。`,
-                  },
-                ],
-              }),
-        });
-        capturedSessionId = trace.id;
-      }
-
-      const now = Date.now();
-      this.obsidianPlanJob = {
-        ...this.obsidianPlanJob,
-        status: "completed",
-        updatedAt: now,
-        completedAt: now,
-        progress: { ...this.obsidianPlanProgress, active: false, stage: "done", updatedAt: now },
-        plan: finalPlan,
-        error: null,
-        sessionId: capturedSessionId,
-      };
-      this.persistObsidianJobState();
-      return finalPlan;
-    } catch (error: unknown) {
-      const now = Date.now();
-      if (abortController.signal.aborted || error instanceof ObsidianImportCancelledError) {
-        this.obsidianPlanProgress = {
-          ...this.obsidianPlanProgress,
-          active: false,
-          stage: "cancelled",
-          message: "已取消 Obsidian 记忆导入任务。",
-          updatedAt: now,
-        };
-        this.obsidianPlanJob = {
-          ...this.obsidianPlanJob,
-          status: "cancelled",
-          updatedAt: now,
-          completedAt: now,
-          progress: { ...this.obsidianPlanProgress },
-          error: "已手动取消 Obsidian 记忆导入整理任务。",
-          sessionId: capturedSessionId,
-        };
-        this.persistObsidianJobState();
-        throw new BusinessRouteError(
-          499,
-          "OBSIDIAN_PLAN_CANCELLED",
-          "已手动取消 Obsidian 记忆导入整理任务。",
-        );
-      }
-
-      const errCode =
-        isPlainRecord(error) && typeof error["code"] === "string" ? error["code"] : undefined;
-      const errMessage =
-        errCode === "ENOENT" || errCode === "ENOTDIR"
-          ? `Obsidian Vault 目录不存在或无法访问：${parsed.vaultPath}`
-          : error instanceof Error
-            ? error.message
-            : String(error);
-      this.obsidianPlanProgress = {
-        ...this.obsidianPlanProgress,
-        active: false,
-        stage: "error",
-        message: errMessage,
-        updatedAt: now,
-      };
-      this.obsidianPlanJob = {
-        ...this.obsidianPlanJob,
-        status: "failed",
-        updatedAt: now,
-        completedAt: now,
-        progress: { ...this.obsidianPlanProgress },
-        error: errMessage,
-        sessionId: capturedSessionId,
-      };
-      this.persistObsidianJobState();
-
-      if (errCode === "ENOENT" || errCode === "ENOTDIR") {
-        throw new BusinessRouteError(400, "VAULT_NOT_FOUND", errMessage);
-      }
-      throw new BusinessRouteError(400, "OBSIDIAN_PLAN_FAILED", errMessage);
-    } finally {
-      this.obsidianPlanInFlight = false;
-      if (this.obsidianPlanAbortController === abortController) {
-        this.obsidianPlanAbortController = null;
-      }
-    }
-  }
-
-  /**
-   * Starts Obsidian memory scanning & Agent curation in the daemon background so switching
-   * UI tabs/routes never interrupts the import or drops completed candidate plans.
-   */
-  startObsidianVaultImportPlan(
-    rawBody: unknown,
-    trustedCallerScope: CallerScope,
-  ): ObsidianImportJobSnapshot {
-    assertOwnerChief(trustedCallerScope, "/v1/memory/import-obsidian/plan/start");
-    if (this.obsidianPlanInFlight) {
-      throw new BusinessRouteError(
-        409,
-        "OBSIDIAN_PLAN_IN_PROGRESS",
-        "已有 Obsidian 导入整理任务正在后台执行，已自动续接进度。",
-        { job: this.getObsidianImportJob(trustedCallerScope) },
-      );
-    }
-    const parsed = this.parseObsidianPlanRequest(rawBody);
-    const now = Date.now();
-    const jobId = `obs-job-${now}-${randomUUID().slice(0, 8)}`;
-    const abortController = new AbortController();
-
-    this.obsidianPlanInFlight = true;
-    this.obsidianPlanAbortController = abortController;
-    this.obsidianPlanProgress = {
-      active: true,
-      stage: "scanning",
-      message: "后台任务已启动，正在扫描 Obsidian 笔记目录…",
-      scannedFiles: 0,
-      totalFiles: 0,
-      validNotes: 0,
-      currentBatch: 0,
-      totalBatches: 0,
-      curatedSoFar: 0,
-      startedAt: now,
-      updatedAt: now,
-    };
-    this.obsidianPlanJob = {
-      ok: true,
-      jobId,
-      status: "running",
-      vaultPath: parsed.vaultPath,
-      namespace: parsed.namespace ?? "private/chief",
-      useAgentCuration: parsed.useAgentCuration,
-      provider: parsed.effectiveProvider,
-      ...(parsed.model ? { model: parsed.model } : {}),
-      startedAt: now,
-      updatedAt: now,
-      completedAt: null,
-      progress: { ...this.obsidianPlanProgress },
-      plan: null,
-      error: null,
-      sessionId: null,
-    };
-    this.persistObsidianJobState();
-
-    // Detach execution from HTTP request lifecycle so switching views never aborts the job.
-    void this.executeObsidianPlanJob(parsed, jobId, abortController).catch(() => {
-      // Failure state is already captured inside `this.obsidianPlanJob` and persisted to disk.
-    });
-
-    return this.getObsidianImportJob(trustedCallerScope);
-  }
-
-  async planObsidianVaultImport(
-    rawBody: unknown,
-    trustedCallerScope: CallerScope,
-  ): Promise<ObsidianImportPlanResponse> {
-    assertOwnerChief(trustedCallerScope, "/v1/memory/import-obsidian/plan");
-    const parsed = this.parseObsidianPlanRequest(rawBody);
-
-    if (this.obsidianPlanInFlight) {
-      throw new BusinessRouteError(
-        409,
-        "OBSIDIAN_PLAN_IN_PROGRESS",
-        "已有 Obsidian 导入整理任务正在执行，请等待当前任务完成后再重试。",
-      );
-    }
-
-    const now = Date.now();
-    const jobId = `obs-job-${now}-${randomUUID().slice(0, 8)}`;
-    const abortController = new AbortController();
-    this.obsidianPlanInFlight = true;
-    this.obsidianPlanAbortController = abortController;
-    this.obsidianPlanProgress = {
-      active: true,
-      stage: "scanning",
-      message: "正在扫描本地 Obsidian Markdown 笔记…",
-      scannedFiles: 0,
-      totalFiles: 0,
-      validNotes: 0,
-      currentBatch: 0,
-      totalBatches: 0,
-      curatedSoFar: 0,
-      startedAt: now,
-      updatedAt: now,
-    };
-    this.obsidianPlanJob = {
-      ok: true,
-      jobId,
-      status: "running",
-      vaultPath: parsed.vaultPath,
-      namespace: parsed.namespace ?? "private/chief",
-      useAgentCuration: parsed.useAgentCuration,
-      provider: parsed.effectiveProvider,
-      ...(parsed.model ? { model: parsed.model } : {}),
-      startedAt: now,
-      updatedAt: now,
-      completedAt: null,
-      progress: { ...this.obsidianPlanProgress },
-      plan: null,
-      error: null,
-      sessionId: null,
-    };
-    this.persistObsidianJobState();
-
-    return this.executeObsidianPlanJob(parsed, jobId, abortController);
-  }
-
-  async commitObsidianVaultImport(
-    rawBody: unknown,
-    trustedCallerScope: CallerScope,
-  ): Promise<
-    ObsidianImportCommitResponse & {
-      namespace: MemoryNamespace;
-      namespaces: MemoryNamespace[];
-    }
-  > {
-    assertOwnerChief(trustedCallerScope, "/v1/memory/import-obsidian/commit");
-    if (!this.ctx.memoryStore) {
-      throw new BusinessRouteError(
-        503,
-        "MEMORY_UNAVAILABLE",
-        "SqliteMemoryStore is not configured.",
-      );
-    }
-    if (!isPlainRecord(rawBody) || !Array.isArray(rawBody["items"])) {
-      throw new BusinessRouteError(
-        400,
-        "INVALID_PARAMS",
-        "Request body must contain an 'items' array.",
-      );
-    }
-    const items = rawBody["items"] as ObsidianCuratedItem[];
-    const commitResult = await commitObsidianImportPlan(
-      this.ctx.memoryStore,
-      this.ctx.machineId ?? "prismux-local",
-      { items },
-    );
-
-    const committedNamespaces: MemoryNamespace[] = [];
-    for (const item of items) {
-      if (
-        item &&
-        item.selected !== false &&
-        typeof item.namespace === "string" &&
-        isValidMemoryNamespace(item.namespace) &&
-        !committedNamespaces.includes(item.namespace)
-      ) {
-        committedNamespaces.push(item.namespace);
-      }
-    }
-    const rawExplicitNs =
-      typeof rawBody["namespace"] === "string" && rawBody["namespace"].trim().length > 0
-        ? rawBody["namespace"].trim()
-        : typeof rawBody["targetNamespace"] === "string" &&
-            rawBody["targetNamespace"].trim().length > 0
-          ? rawBody["targetNamespace"].trim()
-          : undefined;
-    const explicitNs =
-      rawExplicitNs !== undefined && isValidMemoryNamespace(rawExplicitNs)
-        ? rawExplicitNs
-        : undefined;
-    const firstItemNs = items.find(
-      (item) =>
-        item && typeof item.namespace === "string" && isValidMemoryNamespace(item.namespace),
-    )?.namespace;
-    const primaryNamespace: MemoryNamespace =
-      committedNamespaces[0] ?? explicitNs ?? firstItemNs ?? "private/chief";
-
-    return {
-      ...commitResult,
-      namespace: primaryNamespace,
-      namespaces: committedNamespaces.length > 0 ? committedNamespaces : [primaryNamespace],
-    };
   }
 
   async getMemoryStats(trustedCallerScope: CallerScope): Promise<Record<string, unknown>> {
@@ -2322,6 +1668,7 @@ export class DaemonBusinessService {
             kind: entry.kind,
             title: entry.title,
             content: entry.content,
+            ...(entry.tags && entry.tags.length > 0 ? { tags: entry.tags } : {}),
             sourceRef: entry.sourceRef ?? null,
             importance: entry.importance,
             machineId: entry.machineId,
@@ -2643,12 +1990,16 @@ export class DaemonBusinessService {
               if (rec.deletedAt != null) {
                 await this.ctx.memoryStore.softDelete(rec.id, rec.deletedAt);
               } else {
+                const rawTags = Array.isArray(rec["tags"])
+                  ? rec["tags"].filter((t): t is string => typeof t === "string")
+                  : undefined;
                 await this.ctx.memoryStore.upsert({
                   id: rec.id,
                   namespace: rec.namespace,
                   kind: rec["kind"] as MemoryKind,
                   title: rec["title"],
                   content: rec["content"],
+                  ...(rawTags !== undefined ? { tags: rawTags } : {}),
                   sourceRef: typeof rec["sourceRef"] === "string" ? rec["sourceRef"] : null,
                   importance: typeof rec["importance"] === "number" ? rec["importance"] : 0.5,
                   machineId:

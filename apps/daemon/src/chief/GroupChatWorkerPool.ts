@@ -1,5 +1,6 @@
 import {
   DEFAULT_CHIEF_SECRETARY_NAME,
+  MEMORY_LIMITS,
   formatQqGroupNamespace,
   isAntigravityProvider,
   parseQqGroupScope,
@@ -12,13 +13,13 @@ import {
 import type { SqliteMemoryStore } from "@prismux/memory-core";
 import {
   formatProviderDisplay,
-  isSupportedObsidianCurationProvider,
-  resolveObsidianCuratorInvocation,
+  isSupportedHeadlessChiefProvider,
+  resolveHeadlessChiefInvocation,
   runHeadlessAcpSingleTurn,
   runSafeCliCapture,
-  type CuratorRunOutcome,
-  type ObsidianCuratorInvocation,
-} from "./ChiefObsidianCurator.js";
+  type HeadlessChiefInvocation,
+  type HeadlessChiefRunOutcome,
+} from "./ChiefHeadlessRunner.js";
 import type { ChiefSessionManager } from "./ChiefSessionManager.js";
 import type { ChiefThreadManager } from "./ChiefThreadManager.js";
 import type { QqGroupPolicyStore } from "./QqGroupPolicyStore.js";
@@ -29,7 +30,8 @@ const DEFAULT_MAX_GLOBAL_CONCURRENCY = 3;
 const DEFAULT_GROUP_REPLY_TIMEOUT_MS = 45_000;
 const MAX_GROUP_REPLY_CHARS = 1_200;
 const MAX_STRUCTURED_GROUP_REPLY_CHARS = 8_000;
-const MAX_MEMORY_SNIPPET_CHARS = 240;
+const MAX_MEMORY_SNIPPET_CHARS = 180;
+const MAX_GROUP_MEMORY_BLOCK_CHARS = 800;
 
 const SENSITIVE_OUTPUT_PATTERNS: ReadonlyArray<{
   readonly pattern: RegExp;
@@ -211,15 +213,15 @@ export interface GroupChatWorkerPoolOptions {
     prompt: string;
     model?: string;
     cwd: string;
-  }) => Promise<ObsidianCuratorInvocation | { readonly unsupportedReason: string }>;
+  }) => Promise<HeadlessChiefInvocation | { readonly unsupportedReason: string }>;
   readonly runCli?: (
-    invocation: ObsidianCuratorInvocation,
+    invocation: HeadlessChiefInvocation,
     signal: AbortSignal,
-  ) => Promise<CuratorRunOutcome>;
+  ) => Promise<HeadlessChiefRunOutcome>;
   readonly runAcp?: (
-    invocation: ObsidianCuratorInvocation,
+    invocation: HeadlessChiefInvocation,
     signal: AbortSignal,
-  ) => Promise<CuratorRunOutcome>;
+  ) => Promise<HeadlessChiefRunOutcome>;
 }
 
 /**
@@ -272,7 +274,7 @@ export class GroupChatWorkerPool {
     this.maxRebatchPerTurn = Math.max(0, options.maxRebatchPerTurn ?? 1);
     this.timeoutMs = Math.max(3_000, options.timeoutMs ?? DEFAULT_GROUP_REPLY_TIMEOUT_MS);
     this.resolveInvocation =
-      options.resolveInvocation ?? ((input) => resolveObsidianCuratorInvocation(input));
+      options.resolveInvocation ?? ((input) => resolveHeadlessChiefInvocation(input));
     this.runCli = options.runCli ?? runSafeCliCapture;
     this.runAcp = options.runAcp ?? runHeadlessAcpSingleTurn;
   }
@@ -514,7 +516,7 @@ export class GroupChatWorkerPool {
       if (
         fallbackProvider &&
         !isAntigravityProvider(fallbackProvider) &&
-        isSupportedObsidianCurationProvider(fallbackProvider)
+        isSupportedHeadlessChiefProvider(fallbackProvider)
       ) {
         effectiveProvider = fallbackProvider;
         effectiveModel = slot.qqGroupFallbackModel;
@@ -532,7 +534,7 @@ export class GroupChatWorkerPool {
     }
 
     const providerLabel = formatProviderDisplay(effectiveProvider);
-    if (!isSupportedObsidianCurationProvider(effectiveProvider)) {
+    if (!isSupportedHeadlessChiefProvider(effectiveProvider)) {
       return {
         ok: false,
         reply: "",
@@ -579,7 +581,7 @@ export class GroupChatWorkerPool {
             callerScope,
             query: searchQuery,
             namespaces: [lockedNamespace],
-            limit: 5,
+            limit: MEMORY_LIMITS.defaultRecallLimit,
           },
           callerScope,
         );
@@ -592,19 +594,25 @@ export class GroupChatWorkerPool {
             : (
                 await this.memoryStore.listEntries(callerScope, {
                   namespaces: [lockedNamespace],
-                  limit: 5,
+                  limit: MEMORY_LIMITS.defaultRecallLimit,
                 })
               ).filter((entry) => entry.namespace === lockedNamespace);
         if (finalEntries.length > 0) {
-          memoryHitsText = finalEntries
-            .map((entry) => {
-              const snippet = entry.content
-                .replace(/\s+/g, " ")
-                .trim()
-                .slice(0, MAX_MEMORY_SNIPPET_CHARS);
-              return `- ${entry.title}: ${snippet}`;
-            })
-            .join("\n");
+          const lines: string[] = [];
+          let usedChars = 0;
+          for (const entry of finalEntries) {
+            const snippet = entry.content
+              .replace(/\s+/g, " ")
+              .trim()
+              .slice(0, MAX_MEMORY_SNIPPET_CHARS);
+            const line = `- ${entry.title}: ${snippet}`;
+            if (lines.length > 0 && usedChars + line.length + 1 > MAX_GROUP_MEMORY_BLOCK_CHARS) {
+              break;
+            }
+            lines.push(line);
+            usedChars += line.length + 1;
+          }
+          memoryHitsText = lines.join("\n");
         }
       } catch {
         // Best-effort memory recall.
@@ -616,7 +624,7 @@ export class GroupChatWorkerPool {
             {
               callerScope: "owner_chief",
               query: searchQuery,
-              limit: 6,
+              limit: MEMORY_LIMITS.defaultRecallLimit,
             },
             "owner_chief",
           );
@@ -628,19 +636,24 @@ export class GroupChatWorkerPool {
               ? ownerEntries
               : await this.memoryStore.listEntries("owner_chief", {
                   namespaces: ["private/chief"],
-                  limit: 5,
+                  limit: MEMORY_LIMITS.defaultRecallLimit,
                 });
           if (fallbackOwnerEntries.length > 0) {
-            ownerMemoryHitsText = fallbackOwnerEntries
-              .slice(0, 6)
-              .map((entry) => {
-                const snippet = entry.content
-                  .replace(/\s+/g, " ")
-                  .trim()
-                  .slice(0, MAX_MEMORY_SNIPPET_CHARS);
-                return `- [${entry.namespace}] ${entry.title}: ${snippet}`;
-              })
-              .join("\n");
+            const lines: string[] = [];
+            let usedChars = 0;
+            for (const entry of fallbackOwnerEntries.slice(0, MEMORY_LIMITS.defaultRecallLimit)) {
+              const snippet = entry.content
+                .replace(/\s+/g, " ")
+                .trim()
+                .slice(0, MAX_MEMORY_SNIPPET_CHARS);
+              const line = `- [${entry.namespace}] ${entry.title}: ${snippet}`;
+              if (lines.length > 0 && usedChars + line.length + 1 > MAX_GROUP_MEMORY_BLOCK_CHARS) {
+                break;
+              }
+              lines.push(line);
+              usedChars += line.length + 1;
+            }
+            ownerMemoryHitsText = lines.join("\n");
           }
         } catch {
           // Best-effort owner memory recall.
@@ -758,7 +771,7 @@ export class GroupChatWorkerPool {
 
     const controller = externalController ?? new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
-    let outcome: CuratorRunOutcome;
+    let outcome: HeadlessChiefRunOutcome;
     try {
       // Tool-less headless execution: MCP is empty and permission requests are always refused.
       outcome =

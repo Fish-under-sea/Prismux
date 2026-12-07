@@ -122,7 +122,6 @@ vi.mock("../../components/ui/switch", () => ({
 
 import { resetSubscriptionWaiverStateCache } from "../SubscriptionRiskWaiverSection";
 import { ChiefIdentityAndAgentsMdSection } from "./ChiefIdentityAndAgentsMdSection";
-import { ObsidianAgentImportCard } from "./ObsidianAgentImportCard";
 import { PrismuxMemoryEngineSection } from "./PrismuxMemoryEngineSection";
 import {
   PrismuxMemorySyncSettingsPage,
@@ -474,9 +473,6 @@ describe("PrismuxMemorySyncSettingsPage React.memo render isolation", () => {
     expect((ChiefIdentityAndAgentsMdSection as unknown as { $$typeof?: symbol }).$$typeof).toBe(
       reactMemoSymbol,
     );
-    expect((ObsidianAgentImportCard as unknown as { $$typeof?: symbol }).$$typeof).toBe(
-      reactMemoSymbol,
-    );
     expect((PrismuxMemoryEngineSection as unknown as { $$typeof?: symbol }).$$typeof).toBe(
       reactMemoSymbol,
     );
@@ -615,7 +611,6 @@ describe("PrismuxMemorySyncSettingsPage React.memo render isolation", () => {
       identityAgentsMd: 0,
       sessions: 0,
       memory: 0,
-      obsidian: 0,
       sync: 0,
     };
 
@@ -673,7 +668,6 @@ describe("PrismuxMemorySyncSettingsPage React.memo render isolation", () => {
     );
     expect(renderCounts.identityAgentsMd).toBe(baseline.identityAgentsMd);
     expect(renderCounts.memory).toBe(baseline.memory);
-    expect(renderCounts.obsidian).toBe(baseline.obsidian);
     expect(renderCounts.sync).toBe(baseline.sync);
 
     // Clicking the blocked Antigravity option directly also routes straight to the waiver section
@@ -709,7 +703,6 @@ describe("PrismuxMemorySyncSettingsPage React.memo render isolation", () => {
     expect(renderCounts.chiefSlot).toBeGreaterThan(baseline.chiefSlot);
     expect(renderCounts.identityAgentsMd).toBe(baseline.identityAgentsMd);
     expect(renderCounts.memory).toBe(baseline.memory);
-    expect(renderCounts.obsidian).toBe(baseline.obsidian);
     expect(renderCounts.sync).toBe(baseline.sync);
     expect(requestJson.mock.calls.length).toBe(baselineRequests);
     expect(container.querySelector("[data-pmx-chief-provider-select]")?.textContent).toContain(
@@ -725,7 +718,6 @@ describe("PrismuxMemorySyncSettingsPage React.memo render isolation", () => {
     expect(renderCounts.chiefSlot).toBeGreaterThan(afterProviderChiefRenders);
     expect(renderCounts.identityAgentsMd).toBe(baseline.identityAgentsMd);
     expect(renderCounts.memory).toBe(baseline.memory);
-    expect(renderCounts.obsidian).toBe(baseline.obsidian);
     expect(renderCounts.sync).toBe(baseline.sync);
     expect(requestJson.mock.calls.length).toBe(baselineRequests);
     expect(container.querySelector("[data-pmx-chief-model-select]")?.textContent).toContain(
@@ -741,7 +733,6 @@ describe("PrismuxMemorySyncSettingsPage React.memo render isolation", () => {
     expect(renderCounts.chiefSlot).toBeGreaterThan(afterModelChiefRenders);
     expect(renderCounts.identityAgentsMd).toBe(baseline.identityAgentsMd);
     expect(renderCounts.memory).toBe(baseline.memory);
-    expect(renderCounts.obsidian).toBe(baseline.obsidian);
     expect(renderCounts.sync).toBe(baseline.sync);
     expect(requestJson.mock.calls.length).toBe(baselineRequests);
     expect(

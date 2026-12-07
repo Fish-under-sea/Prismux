@@ -27,12 +27,14 @@ describe("memoryScope", () => {
     });
   });
 
-  it("normalizes workspace root into workspace/<repoSlug>", () => {
+  it("normalizes workspace root into workspace/<repoSlug> and excludes chief-workspace", () => {
     expect(buildWorkspaceMemoryNamespace("D:\\Fish-code\\AGY\\Prismux")).toBe("workspace/prismux");
     expect(buildWorkspaceMemoryNamespace("/Users/dev/My Cool Repo/")).toBe(
       "workspace/my-cool-repo",
     );
     expect(buildWorkspaceMemoryNamespace(null, "Fallback App")).toBe("workspace/fallback-app");
+    expect(buildWorkspaceMemoryNamespace("C:\\Users\\Fish\\.prismux\\chief-workspace")).toBeNull();
+    expect(buildWorkspaceMemoryNamespace("/Users/alice/.prismux/chief-workspace/")).toBeNull();
   });
 });
 

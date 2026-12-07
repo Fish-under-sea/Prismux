@@ -8,6 +8,7 @@ import {
 } from "node:sqlite";
 import {
   MEMORY_KINDS,
+  MEMORY_LIMITS,
   formatQqGroupNamespace,
   isValidMemoryNamespace,
   parseQqGroupScope,
@@ -106,6 +107,51 @@ type ScopeClause =
       params: SQLInputValue[];
     };
 
+export function normalizeMemoryTags(raw?: readonly string[] | null): string[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const cleaned = item
+      .replace(/[\r\n\t\u0000-\u001f\u007f]+/g, " ")
+      .trim()
+      .replace(/^#+/, "")
+      .replace(/\s+/g, "-")
+      .slice(0, MEMORY_LIMITS.maxTagChars);
+    if (cleaned.length === 0) continue;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(cleaned);
+    if (out.length >= MEMORY_LIMITS.maxTagsPerEntry) {
+      break;
+    }
+  }
+  return out;
+}
+
+function parseTagsJson(raw: SQLOutputValue | undefined): string[] {
+  if (typeof raw !== "string" || raw.length === 0) {
+    return [];
+  }
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? normalizeMemoryTags(parsed as string[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function buildFtsContent(content: string, tags: readonly string[]): string {
+  if (tags.length === 0) {
+    return content;
+  }
+  return `${content}\n${tags.join(" ")}`;
+}
+
 function mapRowToMemoryEntry(row: DbRow): MemoryEntry {
   return {
     id: String(row.id),
@@ -113,6 +159,7 @@ function mapRowToMemoryEntry(row: DbRow): MemoryEntry {
     kind: String(row.kind) as MemoryKind,
     title: String(row.title),
     content: String(row.content),
+    tags: parseTagsJson(row.tags_json),
     sourceRef:
       row.source_ref === null || row.source_ref === undefined ? null : String(row.source_ref),
     importance: Number(row.importance),
@@ -161,6 +208,208 @@ function bm25ToPositiveScore(bm25Rank: number): number {
   // Logistic transform maps (-inf, +inf) monotonically into (0, 1) with stronger matches -> closer to 1.
   const clamped = Math.max(-50, Math.min(50, bm25Rank));
   return 1 / (1 + Math.exp(clamped));
+}
+
+const ENGLISH_STOP_WORDS = new Set([
+  "a",
+  "an",
+  "the",
+  "and",
+  "or",
+  "but",
+  "for",
+  "with",
+  "from",
+  "into",
+  "about",
+  "this",
+  "that",
+  "these",
+  "those",
+  "what",
+  "which",
+  "who",
+  "whom",
+  "where",
+  "when",
+  "why",
+  "how",
+  "is",
+  "are",
+  "was",
+  "were",
+  "be",
+  "been",
+  "being",
+  "have",
+  "has",
+  "had",
+  "do",
+  "does",
+  "did",
+  "will",
+  "would",
+  "shall",
+  "should",
+  "can",
+  "could",
+  "may",
+  "might",
+  "must",
+  "please",
+  "help",
+  "tell",
+  "show",
+  "give",
+  "check",
+  "our",
+  "your",
+  "their",
+  "you",
+  "we",
+  "they",
+  "it",
+  "its",
+  "of",
+  "in",
+  "on",
+  "at",
+  "to",
+  "by",
+  "as",
+  "of",
+  "work",
+  "works",
+]);
+
+const CJK_FILLER_SPLIT_RE =
+  /(?:帮我|请问|请帮我|麻烦|一下|看看|查一下|看一下|怎么|怎么样|什么|为什么|为何|如何|能不能|可以吗|可以|现在|目前|当前|今天|昨天|明天|这个|那个|这些|那些|以及|并且|还有|而且|如果|因为|所以|需要|想要|我想|我要|告诉我|说一下|聊一下|[的了呢吗吧啊呀哦嗯把被在是有和与对给要也都就很太还再又才])/gu;
+
+const QUERY_PUNCT_SPLIT_RE = /[\s,，。！？!?;；：:()（）【】[\]「」『』《》"“”'‘’|、\r\n\t]+/u;
+const CJK_CHAR_RE = /[\u3400-\u9fff\uf900-\ufaff]/u;
+const MAX_PRECISION_QUERY_TERMS = 8;
+
+function splitMixedScriptSegment(segment: string): string[] {
+  if (!CJK_CHAR_RE.test(segment)) {
+    return [segment];
+  }
+  const pieces = segment.match(
+    /[\u3400-\u9fff\uf900-\ufaff]+|[^\u3400-\u9fff\uf900-\ufaff]+/gu,
+  );
+  return pieces ? pieces.filter((p) => p.length > 0) : [segment];
+}
+
+/**
+ * Extracts concise, high-signal query terms from both explicit keyword searches
+ * (e.g. `C++`, `100%`, `AI`, `混合记忆引擎`) and natural-language Chinese/English prompts
+ * so recall stays small and precise without falling back to noisy filler-word matches.
+ */
+export function extractPrecisionQueryTerms(cleanedQuery: string): string[] {
+  const rawSegments = cleanedQuery
+    .split(QUERY_PUNCT_SPLIT_RE)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  if (rawSegments.length === 0) {
+    return [];
+  }
+
+  const expanded: string[] = [];
+  for (const segment of rawSegments) {
+    for (const part of splitMixedScriptSegment(segment)) {
+      if (CJK_CHAR_RE.test(part)) {
+        if ([...part].length <= 4) {
+          expanded.push(part);
+        } else {
+          const stripped = part
+            .split(CJK_FILLER_SPLIT_RE)
+            .map((s) => s.trim())
+            .filter((s) => [...s].length >= 2);
+          if (stripped.length > 0) {
+            expanded.push(...stripped);
+          } else {
+            expanded.push(part);
+          }
+        }
+      } else {
+        expanded.push(part);
+      }
+    }
+  }
+
+  const filtered = expanded.filter((term) => {
+    const lower = term.toLowerCase();
+    if (ENGLISH_STOP_WORDS.has(lower)) {
+      return false;
+    }
+    if (!CJK_CHAR_RE.test(term) && term.length === 1 && /^[a-z0-9]$/i.test(term)) {
+      return false;
+    }
+    return true;
+  });
+
+  const pool = filtered.length > 0 ? filtered : rawSegments;
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const term of pool) {
+    const key = term.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(term);
+  }
+
+  if (unique.length <= MAX_PRECISION_QUERY_TERMS) {
+    return unique;
+  }
+
+  // Keep the highest-signal longest terms in original order for long conversational prompts.
+  const ranked = unique
+    .map((term, index) => ({ term, index, len: [...term].length }))
+    .sort((a, b) => b.len - a.len || a.index - b.index)
+    .slice(0, MAX_PRECISION_QUERY_TERMS)
+    .sort((a, b) => a.index - b.index);
+  return ranked.map((item) => item.term);
+}
+
+function scorePrecisionHit(
+  entry: MemoryEntry,
+  baseScore: number,
+  terms: readonly string[],
+  nowMs: number,
+): { score: number; matchedCount: number; hasSpecificTitleHit: boolean } {
+  const titleLower = entry.title.toLowerCase();
+  const contentLower = entry.content.toLowerCase();
+  const tagsLower = (entry.tags ?? []).join(" ").toLowerCase();
+  let matchedCount = 0;
+  let titleHits = 0;
+  let hasSpecificTitleHit = false;
+
+  for (const term of terms) {
+    const needle = term.toLowerCase();
+    const inTitle = titleLower.includes(needle);
+    const inTags = tagsLower.length > 0 && tagsLower.includes(needle);
+    const inContent = contentLower.includes(needle);
+    if (inTitle || inTags || inContent) {
+      matchedCount += 1;
+      if (inTitle || inTags) {
+        titleHits += 1;
+        const codepoints = [...needle].length;
+        if (codepoints >= 3 || (CJK_CHAR_RE.test(needle) && codepoints >= 2)) {
+          hasSpecificTitleHit = true;
+        }
+      }
+    }
+  }
+
+  const coverage = terms.length > 0 ? matchedCount / terms.length : 1;
+  const titleBonus = terms.length > 0 ? (titleHits / terms.length) * 0.12 : 0;
+  const importanceBoost = Math.max(0, Math.min(1, entry.importance)) * 0.12;
+  const ageDays = Math.max(0, (nowMs - entry.updatedAt) / (24 * 60 * 60 * 1000));
+  const recencyBoost = (1 / (1 + ageDays / 30)) * 0.06;
+  const blended = Math.min(
+    1,
+    baseScore * 0.45 + coverage * 0.35 + titleBonus + importanceBoost + recencyBoost,
+  );
+  return { score: blended, matchedCount, hasSpecificTitleHit };
 }
 
 function runInTransaction<T>(db: DatabaseSync, fn: () => T): T {
@@ -265,6 +514,7 @@ export class SqliteMemoryStore implements MemoryStore {
           ),
           title TEXT NOT NULL,
           content TEXT NOT NULL,
+          tags_json TEXT NOT NULL DEFAULT '[]',
           source_ref TEXT,
           importance REAL NOT NULL DEFAULT 0.5,
           machine_id TEXT NOT NULL,
@@ -318,6 +568,15 @@ export class SqliteMemoryStore implements MemoryStore {
         CREATE INDEX IF NOT EXISTS idx_memory_recall_updated
           ON memory_recall_snapshots(updated_at DESC);
       `);
+
+      // Zero-loss automatic schema migration for existing memory.db files created before `tags_json`.
+      const columns = db.prepare("PRAGMA table_info(memory_entries)").all() as Array<{
+        name?: unknown;
+      }>;
+      const hasTagsColumn = columns.some((col) => col.name === "tags_json");
+      if (!hasTagsColumn) {
+        db.exec("ALTER TABLE memory_entries ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]';");
+      }
 
       this.vecEnabled = false;
       this.vecVersion = null;
@@ -447,8 +706,12 @@ export class SqliteMemoryStore implements MemoryStore {
     embedding?: Float32Array | number[],
   ): {
     input: MemoryUpsertInput;
+    cleanTitle: string;
+    cleanContent: string;
+    tags: string[] | undefined;
     importance: number;
     sourceRef: string | null;
+    dedupeBySourceRef: boolean;
     normalizedEmbedding: Float32Array | undefined;
   } {
     if (!isValidMemoryNamespace(input.namespace)) {
@@ -458,10 +721,20 @@ export class SqliteMemoryStore implements MemoryStore {
       throw new Error(`Invalid memory kind: "${input.kind}"`);
     }
 
-    const importance = input.importance ?? 0.5;
-    if (!Number.isFinite(importance)) {
-      throw new RangeError(`Invalid memory importance: ${String(importance)}`);
+    const rawImportance = input.importance ?? 0.5;
+    if (!Number.isFinite(rawImportance)) {
+      throw new RangeError(`Invalid memory importance: ${String(rawImportance)}`);
     }
+    const importance = Math.max(0, Math.min(1, rawImportance));
+
+    const cleanContent = input.content.replace(/\0/g, "").trim();
+    const rawTitle = input.title.replace(/[\r\n\t\0]+/g, " ").trim();
+    const cleanTitle =
+      rawTitle.length > 0
+        ? rawTitle
+        : cleanContent.replace(/\s+/g, " ").slice(0, 48) || "(无标题)";
+
+    const tags = input.tags !== undefined ? normalizeMemoryTags(input.tags) : undefined;
 
     const normalizedEmbedding =
       this.vecEnabled && embedding !== undefined
@@ -469,58 +742,102 @@ export class SqliteMemoryStore implements MemoryStore {
         : undefined;
 
     const sourceRef =
-      input.sourceRef === undefined || input.sourceRef === null || input.sourceRef.length === 0
+      input.sourceRef === undefined || input.sourceRef === null || input.sourceRef.trim().length === 0
         ? null
-        : input.sourceRef;
+        : input.sourceRef.trim();
 
-    return { input, importance, sourceRef, normalizedEmbedding };
+    return {
+      input,
+      cleanTitle,
+      cleanContent,
+      tags,
+      importance,
+      sourceRef,
+      dedupeBySourceRef: input.dedupeBySourceRef === true,
+      normalizedEmbedding,
+    };
   }
 
   private upsertSingleInTransaction(
     db: DatabaseSync,
     prepared: {
       input: MemoryUpsertInput;
+      cleanTitle: string;
+      cleanContent: string;
+      tags: string[] | undefined;
       importance: number;
       sourceRef: string | null;
+      dedupeBySourceRef: boolean;
       normalizedEmbedding: Float32Array | undefined;
     },
     now: number,
   ): MemoryEntry {
-    const { input, importance, sourceRef, normalizedEmbedding } = prepared;
+    const {
+      input,
+      cleanTitle,
+      cleanContent,
+      tags,
+      importance,
+      sourceRef,
+      dedupeBySourceRef,
+      normalizedEmbedding,
+    } = prepared;
     let existingRow: DbRow | undefined;
+    let matchedExactDuplicate = false;
 
-    if (input.id !== undefined && input.id.length > 0) {
+    if (input.id !== undefined && input.id.trim().length > 0) {
       existingRow = this.prepareCached(
         db,
-        "SELECT rowid, id, created_at, updated_at, deleted_at FROM memory_entries WHERE id = ? LIMIT 1",
-      ).get(input.id);
-    } else if (sourceRef !== null) {
+        "SELECT rowid, id, created_at, updated_at, deleted_at, tags_json, importance FROM memory_entries WHERE id = ? LIMIT 1",
+      ).get(input.id.trim());
+    } else if (dedupeBySourceRef && sourceRef !== null) {
       existingRow = this.prepareCached(
         db,
-        "SELECT rowid, id, created_at, updated_at, deleted_at FROM memory_entries WHERE namespace = ? AND source_ref = ? LIMIT 1",
+        "SELECT rowid, id, created_at, updated_at, deleted_at, tags_json, importance FROM memory_entries WHERE namespace = ? AND source_ref = ? AND deleted_at IS NULL LIMIT 1",
       ).get(input.namespace, sourceRef);
+    } else {
+      // Never reuse an existing ID merely because two distinct memories share a provenance
+      // `sourceRef` (e.g. `thread:<id>` or `manual-ui`). Only deduplicate exact active copies.
+      existingRow = this.prepareCached(
+        db,
+        "SELECT rowid, id, created_at, updated_at, deleted_at, tags_json, importance FROM memory_entries WHERE namespace = ? AND kind = ? AND title = ? AND content = ? AND deleted_at IS NULL LIMIT 1",
+      ).get(input.namespace, input.kind, cleanTitle, cleanContent);
+      matchedExactDuplicate = existingRow !== undefined;
     }
 
+    const explicitId = input.id?.trim();
     const id = existingRow
       ? String(existingRow.id)
-      : input.id && input.id.length > 0
-        ? input.id
+      : explicitId && explicitId.length > 0
+        ? explicitId
         : generateUlid(now);
     const createdAt = existingRow ? Number(existingRow.created_at) : now;
     const updatedAt = existingRow
       ? Math.max(now, Number(existingRow.updated_at ?? existingRow.created_at))
       : now;
 
+    const existingTags = existingRow ? parseTagsJson(existingRow.tags_json) : [];
+    const resolvedTags = matchedExactDuplicate
+      ? normalizeMemoryTags([...existingTags, ...(tags ?? [])])
+      : tags !== undefined
+        ? tags
+        : existingTags;
+    const resolvedImportance = matchedExactDuplicate
+      ? Math.max(importance, Number(existingRow?.importance ?? importance))
+      : importance;
+    const tagsJson = JSON.stringify(resolvedTags);
+
     const upsertedRow = this.prepareCached(
       db,
       `INSERT INTO memory_entries (
-          id, namespace, kind, title, content, source_ref, importance, machine_id, created_at, updated_at, deleted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+          id, namespace, kind, title, content, tags_json, source_ref, importance, machine_id, created_at, updated_at, deleted_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
         ON CONFLICT(id) DO UPDATE SET
           namespace = excluded.namespace,
           kind = excluded.kind,
           title = excluded.title,
           content = excluded.content,
+          tags_json = excluded.tags_json,
           source_ref = excluded.source_ref,
           importance = excluded.importance,
           machine_id = excluded.machine_id,
@@ -531,10 +848,11 @@ export class SqliteMemoryStore implements MemoryStore {
       id,
       input.namespace,
       input.kind,
-      input.title,
-      input.content,
+      cleanTitle,
+      cleanContent,
+      tagsJson,
       sourceRef,
-      importance,
+      resolvedImportance,
       input.machineId,
       createdAt,
       updatedAt,
@@ -545,7 +863,14 @@ export class SqliteMemoryStore implements MemoryStore {
     if (existingRow !== undefined) {
       this.deleteFtsEntry(db, id, entryRowid, existingRow.deleted_at === null);
     }
-    this.insertFtsEntry(db, entryRowid, id, input.namespace, input.title, input.content);
+    this.insertFtsEntry(
+      db,
+      entryRowid,
+      id,
+      input.namespace,
+      cleanTitle,
+      buildFtsContent(cleanContent, resolvedTags),
+    );
 
     if (this.vecEnabled) {
       if (existingRow !== undefined) {
@@ -569,10 +894,11 @@ export class SqliteMemoryStore implements MemoryStore {
       id,
       namespace: input.namespace,
       kind: input.kind,
-      title: input.title,
-      content: input.content,
+      title: cleanTitle,
+      content: cleanContent,
+      tags: resolvedTags,
       sourceRef,
-      importance,
+      importance: resolvedImportance,
       machineId: input.machineId,
       createdAt,
       updatedAt,
@@ -592,7 +918,7 @@ export class SqliteMemoryStore implements MemoryStore {
 
   /**
    * Atomically upserts a batch of memory entries inside a single SQLite transaction.
-   * Avoids per-row WAL fsync overhead during Obsidian vault imports and bulk restores.
+   * Avoids per-row WAL fsync overhead during bulk restores and sync merges.
    */
   async upsertBatch(
     items: ReadonlyArray<{
@@ -663,7 +989,7 @@ export class SqliteMemoryStore implements MemoryStore {
 
     const row = this.prepareCached(
       db,
-      `SELECT id, namespace, kind, title, content, source_ref, importance, machine_id, created_at, updated_at, deleted_at
+      `SELECT id, namespace, kind, title, content, tags_json, source_ref, importance, machine_id, created_at, updated_at, deleted_at
        FROM memory_entries m
        WHERE m.id = ? AND ${scopeClause.sql}
        LIMIT 1`,
@@ -706,7 +1032,7 @@ export class SqliteMemoryStore implements MemoryStore {
     for (let offset = 0; offset < uniqueIds.length; offset += SQLITE_IN_BATCH_SIZE) {
       const batch = uniqueIds.slice(offset, offset + SQLITE_IN_BATCH_SIZE);
       const placeholders = batch.map(() => "?").join(", ");
-      const sql = `SELECT id, namespace, kind, title, content, source_ref, importance, machine_id, created_at, updated_at, deleted_at
+      const sql = `SELECT id, namespace, kind, title, content, tags_json, source_ref, importance, machine_id, created_at, updated_at, deleted_at
          FROM memory_entries m
          WHERE m.id IN (${placeholders})
            AND ${scopeClause.sql}`;
@@ -839,7 +1165,7 @@ export class SqliteMemoryStore implements MemoryStore {
 
     const rows = this.prepareCached(
       db,
-      `SELECT id, namespace, kind, title, content, source_ref, importance, machine_id, created_at, updated_at, deleted_at
+      `SELECT id, namespace, kind, title, content, tags_json, source_ref, importance, machine_id, created_at, updated_at, deleted_at
        FROM memory_entries m
        WHERE ${scopeClause.sql}
          ${kindClause.sql}
@@ -1179,11 +1505,12 @@ export class SqliteMemoryStore implements MemoryStore {
     kindClause: { sql: string; params: SQLInputValue[] },
     candidateLimit: number,
   ): MemoryQueryHit[] {
-    const terms = cleanedQuery.split(/\s+/).filter((t) => t.length > 0);
+    const terms = extractPrecisionQueryTerms(cleanedQuery);
     if (terms.length === 0) {
       return [];
     }
 
+    const nowMs = Date.now();
     const trigramTerms: string[] = [];
     const shortTerms: string[] = [];
     for (const term of terms) {
@@ -1194,10 +1521,38 @@ export class SqliteMemoryStore implements MemoryStore {
       }
     }
 
+    const rankAndFilterFallback = (
+      rawHits: Array<{ entry: MemoryEntry; baseScore: number }>,
+      usedOrFallback: boolean,
+    ): MemoryQueryHit[] => {
+      const scored: MemoryQueryHit[] = [];
+      for (const item of rawHits) {
+        const res = scorePrecisionHit(item.entry, item.baseScore, terms, nowMs);
+        // Relevance gate for OR-fallback on multi-term prompts: drop noisy 1-term hits
+        // unless that term is a specific match in the entry's title or tags.
+        if (usedOrFallback && terms.length >= 3 && res.matchedCount < 2 && !res.hasSpecificTitleHit) {
+          continue;
+        }
+        scored.push({
+          entry: item.entry,
+          score: res.score,
+          matchSource: "fts",
+        });
+      }
+      scored.sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        if (b.entry.importance !== a.entry.importance) {
+          return b.entry.importance - a.entry.importance;
+        }
+        return b.entry.updatedAt - a.entry.updatedAt;
+      });
+      return scored;
+    };
+
     if (shortTerms.length === 0) {
       const quoted = trigramTerms.map(quoteFts5Term);
       const ftsSql = `SELECT
-         m.id, m.namespace, m.kind, m.title, m.content, m.source_ref,
+         m.id, m.namespace, m.kind, m.title, m.content, m.tags_json, m.source_ref,
          m.importance, m.machine_id, m.created_at, m.updated_at, m.deleted_at,
          bm25(memory_fts) AS bm25_rank
        FROM memory_fts
@@ -1211,16 +1566,20 @@ export class SqliteMemoryStore implements MemoryStore {
       const runFts = (matchExpr: string): DbRow[] =>
         ftsStmt.all(matchExpr, ...scopeClause.params, ...kindClause.params, candidateLimit);
 
+      let usedOrFallback = false;
       let rows = runFts(quoted.join(" AND "));
       if (rows.length === 0 && quoted.length > 1) {
+        usedOrFallback = true;
         rows = runFts(quoted.join(" OR "));
       }
 
-      return rows.map((row) => ({
-        entry: mapRowToMemoryEntry(row),
-        score: bm25ToPositiveScore(Number(row.bm25_rank)),
-        matchSource: "fts",
-      }));
+      return rankAndFilterFallback(
+        rows.map((row) => ({
+          entry: mapRowToMemoryEntry(row),
+          baseScore: bm25ToPositiveScore(Number(row.bm25_rank)),
+        })),
+        usedOrFallback,
+      );
     }
 
     // Hybrid mixed-length query (e.g. "AI 记忆检索", "Go 并发编程"):
@@ -1229,18 +1588,19 @@ export class SqliteMemoryStore implements MemoryStore {
     if (trigramTerms.length > 0) {
       const quotedLong = trigramTerms.map(quoteFts5Term);
       const shortPredicates = shortTerms.map(
-        () => "(m.title LIKE ? ESCAPE '\\' OR m.content LIKE ? ESCAPE '\\')",
+        () =>
+          "(m.title LIKE ? ESCAPE '\\' OR m.content LIKE ? ESCAPE '\\' OR m.tags_json LIKE ? ESCAPE '\\')",
       );
       const shortParams: SQLInputValue[] = [];
       for (const shortTerm of shortTerms) {
         const pattern = `%${escapeLikePattern(shortTerm)}%`;
-        shortParams.push(pattern, pattern);
+        shortParams.push(pattern, pattern, pattern);
       }
 
       const mixedRows = this.prepareCached(
         db,
         `SELECT
-           m.id, m.namespace, m.kind, m.title, m.content, m.source_ref,
+           m.id, m.namespace, m.kind, m.title, m.content, m.tags_json, m.source_ref,
            m.importance, m.machine_id, m.created_at, m.updated_at, m.deleted_at,
            bm25(memory_fts) AS bm25_rank
          FROM memory_fts
@@ -1260,22 +1620,25 @@ export class SqliteMemoryStore implements MemoryStore {
       );
 
       if (mixedRows.length > 0) {
-        return mixedRows.map((row) => ({
-          entry: mapRowToMemoryEntry(row),
-          score: bm25ToPositiveScore(Number(row.bm25_rank)),
-          matchSource: "fts",
-        }));
+        return rankAndFilterFallback(
+          mixedRows.map((row) => ({
+            entry: mapRowToMemoryEntry(row),
+            baseScore: bm25ToPositiveScore(Number(row.bm25_rank)),
+          })),
+          false,
+        );
       }
     }
 
     // Short-term fallback (< 3 Unicode codepoints): parameterized LIKE with ESCAPE '\'.
     const termPredicates = terms.map(
-      () => "(m.title LIKE ? ESCAPE '\\' OR m.content LIKE ? ESCAPE '\\')",
+      () =>
+        "(m.title LIKE ? ESCAPE '\\' OR m.content LIKE ? ESCAPE '\\' OR m.tags_json LIKE ? ESCAPE '\\')",
     );
     const termParams: SQLInputValue[] = [];
     for (const term of terms) {
       const pattern = `%${escapeLikePattern(term)}%`;
-      termParams.push(pattern, pattern);
+      termParams.push(pattern, pattern, pattern);
     }
 
     const runLike = (joiner: "AND" | "OR"): DbRow[] => {
@@ -1288,7 +1651,7 @@ export class SqliteMemoryStore implements MemoryStore {
       return this.prepareCached(
         db,
         `SELECT
-           m.id, m.namespace, m.kind, m.title, m.content, m.source_ref,
+           m.id, m.namespace, m.kind, m.title, m.content, m.tags_json, m.source_ref,
            m.importance, m.machine_id, m.created_at, m.updated_at, m.deleted_at,
            ${matchCountExpr} AS matched_terms
          FROM memory_entries m
@@ -1306,21 +1669,24 @@ export class SqliteMemoryStore implements MemoryStore {
       );
     };
 
+    let usedOrFallback = false;
     let rows = runLike("AND");
     if (rows.length === 0 && terms.length > 1) {
+      usedOrFallback = true;
       rows = runLike("OR");
     }
 
-    return rows.map((row) => {
-      const entry = mapRowToMemoryEntry(row);
-      const matched = Number(row.matched_terms ?? 1);
-      const termRatio = matched / terms.length;
-      return {
-        entry,
-        score: Math.min(1, termRatio * 0.8 + Math.max(0, Math.min(1, entry.importance)) * 0.2),
-        matchSource: "fts",
-      };
-    });
+    return rankAndFilterFallback(
+      rows.map((row) => {
+        const entry = mapRowToMemoryEntry(row);
+        const matched = Number(row.matched_terms ?? 1);
+        return {
+          entry,
+          baseScore: matched / terms.length,
+        };
+      }),
+      usedOrFallback,
+    );
   }
 
   private getVecRowCount(db: DatabaseSync): number {
@@ -1357,7 +1723,7 @@ export class SqliteMemoryStore implements MemoryStore {
     const knnStmt = this.prepareCached(
       db,
       `SELECT
-         m.id, m.namespace, m.kind, m.title, m.content, m.source_ref,
+         m.id, m.namespace, m.kind, m.title, m.content, m.tags_json, m.source_ref,
          m.importance, m.machine_id, m.created_at, m.updated_at, m.deleted_at,
          v.distance AS vec_distance
        FROM memory_vec v
@@ -1400,7 +1766,7 @@ export class SqliteMemoryStore implements MemoryStore {
         rows = this.prepareCached(
           db,
           `SELECT
-             m.id, m.namespace, m.kind, m.title, m.content, m.source_ref,
+             m.id, m.namespace, m.kind, m.title, m.content, m.tags_json, m.source_ref,
              m.importance, m.machine_id, m.created_at, m.updated_at, m.deleted_at,
              vec_distance_cosine(v.embedding, ?) AS vec_distance
            FROM memory_vec v

@@ -3093,7 +3093,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "on the computer that opened this page"]
+      "c": [
+        " ",
+        "on the computer that opened this page"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3105,7 +3108,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· whoever runs it gets this access"]
+      "c": [
+        " ",
+        "· whoever runs it gets this access"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Only approve a sign-in you just started.",
@@ -12423,7 +12429,6 @@
   "faa3bb26abb39c93": "Review guide failed",
   "b7df38b7d8792d78": "Open guide",
   "9e91e9a77b664e4e": "Could not start a review guide",
-  "70ece1ca9d5c13bb": "memory sync chief thread slot secretary sqlite obsidian webdav s3 github prismux e2ee encrypted",
   "fc7b51a6f2a86236": "Pick a thread to continue",
   "7543807a82fa9ccd": "Select an existing thread or create a new one to get started.",
   "9a7d2f935254da1f": "Add a project to start your first thread.",
@@ -12526,7 +12531,6 @@
   "6397cc4f75c376c9": "Memory",
   "b06b55ce45ba726f": "Sync",
   "aa14c0d7ac3a529f": "Chief Thread Slot",
-  "00e63bf7503a9cfd": "memory chief thread slot secretary agents.md sqlite wal fts5 sqlite-vec obsidian import memory & sync",
   "3b815be546c80a97": "chief secretary provider model reasoning effort dial agent oracle review agents.md",
   "fd82460d3178693f": "sync e2ee encrypted argon2id aead passphrase webdav s3 github sync matrix portable memory & sync",
   "59cf87e475f5462a": "Overnight Factory & Mail",
@@ -13248,5 +13252,6 @@
   "a02fc2287d97b4c8": "Move project down",
   "86685c6df0a1661f": "Move machine up",
   "8c09238dca69bfbb": "Move machine down",
-  "bc0b0a685cc57d4c": "Reset machine order"
+  "bc0b0a685cc57d4c": "Reset machine order",
+  "ebcf9666f6b34cb5": "memory chief thread slot secretary agents.md sqlite wal fts5 sqlite-vec memory & sync"
 }

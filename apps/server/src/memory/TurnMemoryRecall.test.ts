@@ -17,7 +17,7 @@ function makeClient(options: {
   const fullConfig: MemoryRuntimeConfig = {
     mcpToolsEnabled: options.config?.mcpToolsEnabled ?? true,
     autoRecallEnabled: options.config?.autoRecallEnabled ?? true,
-    maxRecallChars: options.config?.maxRecallChars ?? 2400,
+    maxRecallChars: options.config?.maxRecallChars ?? 1000,
   };
   return {
     isConfigured: () => options.configured ?? true,
@@ -74,7 +74,7 @@ describe("prepareTurnMemoryRecall", () => {
           '<memory-delta>\nPreviously recalled memories changed since session start.\n<updated id="m1" namespace="workspace/prismux" title="SQLite Memory">Uses single-file SQLite WAL + FTS5.</updated>\n</memory-delta>';
 
         const client = makeClient({
-          config: { autoRecallEnabled: true, maxRecallChars: 2400 },
+          config: { autoRecallEnabled: true, maxRecallChars: 1000 },
           onRecall: (req) => {
             seenRequests.push(req);
             callIndex += 1;
@@ -165,7 +165,8 @@ describe("prepareTurnMemoryRecall", () => {
         expect(turn1.injection?.baseline).toBe(true);
         expect(turn1.injection?.entries[0]?.name).toBe("SQLite Memory");
         expect(seenRequests[0]?.namespaces).toEqual(["workspace/prismux", "private/chief"]);
-        expect(seenRequests[0]?.maxBlockChars).toBe(2400);
+        expect(seenRequests[0]?.maxBlockChars).toBe(1000);
+        expect(seenRequests[0]?.limit).toBe(4);
 
         // Turn 2 (unchanged): 0 injected text, 0 UI noise
         const turn2 = yield* prepareTurnMemoryRecall({
@@ -307,5 +308,40 @@ describe("prepareTurnMemoryRecall", () => {
         expect(seen[0]?.namespaces).toEqual(["social/qq-group-555"]);
         expect(seen[0]?.sessionId).toBe("thread-qq-group:b2");
       }),
+  );
+
+  it.effect("routes Chief Secretary workspace strictly to private/chief (never workspace/chief-workspace)", () =>
+    Effect.gen(function* () {
+      const seen: Array<MemoryRecallRequest> = [];
+      const client = makeClient({
+        onRecall: (req) => {
+          seen.push(req);
+          return {
+            available: true,
+            fromCache: false,
+            memoriesBlock: "",
+            deltaBlock: null,
+            entries: [],
+            deltas: [],
+            degradedToFtsOnly: false,
+          };
+        },
+      });
+
+      yield* prepareTurnMemoryRecall({
+        memoryClient: client,
+        thread: ownerThread,
+        workspaceRoot: "C:\\Users\\Fish\\.prismux\\chief-workspace",
+        projectTitle: "区区的工作区",
+        contextBoundary: 0,
+        userText: "帮我查一下发版习惯",
+        nativeThreadHasTurns: false,
+        compact: false,
+        slashCommand: false,
+      });
+
+      expect(seen).toHaveLength(1);
+      expect(seen[0]?.namespaces).toEqual(["private/chief"]);
+    }),
   );
 });

@@ -982,7 +982,7 @@ describe("useComposerMenuItems — universal /btw, /compact, cross-provider /bro
         skillCategory: "builtin",
       },
       {
-        ...makeProviderSlashItem("custom-note", "Custom obsidian workflow (user)", claude),
+        ...makeProviderSlashItem("custom-note", "Custom markdown notes workflow (user)", claude),
         skillCategory: "personal",
       },
     ];
@@ -992,7 +992,7 @@ describe("useComposerMenuItems — universal /btw, /compact, cross-provider /bro
     expect(searchSlashCommandItems(items, "multi-agent").map((item) => item.id)).toEqual([
       "provider-slash-command:claudeAgent:deep-research",
     ]);
-    expect(searchSlashCommandItems(items, "obsidian").map((item) => item.id)).toEqual([
+    expect(searchSlashCommandItems(items, "markdown").map((item) => item.id)).toEqual([
       "provider-slash-command:claudeAgent:custom-note",
     ]);
   });

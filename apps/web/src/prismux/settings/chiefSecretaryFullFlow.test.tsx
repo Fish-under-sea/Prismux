@@ -150,7 +150,6 @@ import {
   ChiefIdentityAndAgentsMdSection,
   mergeChiefIdentityHeaderIntoDirtyAgentsMd,
 } from "./ChiefIdentityAndAgentsMdSection";
-import { ObsidianAgentImportCard, isValidObsidianTargetNamespace } from "./ObsidianAgentImportCard";
 import {
   MEMORY_KIND_OPTIONS,
   PrismuxMemoryEngineSection,
@@ -627,7 +626,7 @@ describe("Chief Secretary Full-Flow Audit Regressions (7 Dimensions)", () => {
     expect(claudeEffortSpec.stops.some((stop) => stop.value === "ultracode")).toBe(true);
   });
 
-  it("Dim 1: aligns daemonClient memory/obsidian/chief endpoints with Track A backend contracts", async () => {
+  it("Dim 1: aligns daemonClient memory/chief endpoints with Track A backend contracts", async () => {
     const calls: Array<{ url: string; method: string; body: Record<string, unknown> | null }> = [];
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -699,16 +698,6 @@ describe("Chief Secretary Full-Flow Audit Regressions (7 Dimensions)", () => {
       await client.deleteMemory("mem-abc-123");
       expect(calls[2]?.url).toContain("/v1/memory/entries/mem-abc-123");
       expect(calls[2]?.method).toBe("DELETE");
-
-      await client.importObsidian({
-        vaultPath: "D:\\Notes\\Vault",
-        namespace: "workspace/prismux",
-      });
-      expect(calls[3]?.url).toContain("/v1/memory/import-obsidian");
-      expect(calls[3]?.body).toEqual({
-        vaultPath: "D:\\Notes\\Vault",
-        targetNamespace: "workspace/prismux",
-      });
     } finally {
       if (prevUrl === undefined) {
         delete (globalThis as Record<string, unknown>).__PRISMUX_DAEMON_URL__;
@@ -1263,6 +1252,24 @@ describe("Chief Secretary Full-Flow Audit Regressions (7 Dimensions)", () => {
       sourceRef: "manual-ui",
     });
 
+    // Creating a second distinct memory via UI omits id and never overwrites the first manual memory
+    await act(async () => {
+      invokeClick(container.querySelector("[data-pmx-memory-add-toggle]"));
+    });
+    await act(async () => {
+      invokeChange(container.querySelector("[data-pmx-memory-create-title]"), "第二条独立记忆");
+      invokeChange(container.querySelector("[data-pmx-memory-create-content]"), "构建前清代理变量");
+    });
+    await act(async () => {
+      invokeClick(container.querySelector("[data-pmx-memory-create-submit]"));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(container.textContent).toContain("测试新增记忆");
+    expect(container.textContent).toContain("第二条独立记忆");
+    expect(upsertBodies[1]?.id).toBeUndefined();
+
     // Inline edit existing mem-2 sends valid kind + sourceRef
     await act(async () => {
       invokeClick(container.querySelector('[data-pmx-memory-edit-btn="mem-2"]'));
@@ -1273,7 +1280,7 @@ describe("Chief Secretary Full-Flow Audit Regressions (7 Dimensions)", () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(upsertBodies[1]).toMatchObject({
+    expect(upsertBodies[2]).toMatchObject({
       id: "mem-2",
       namespace: "workspace/prismux",
       kind: "fact",
@@ -1292,109 +1299,6 @@ describe("Chief Secretary Full-Flow Audit Regressions (7 Dimensions)", () => {
     });
     expect(deletedUrls).toEqual(["/v1/memory/entries/mem-1"]);
     expect(container.querySelector('[data-pmx-memory-hit-id="mem-1"]')).toBeNull();
-
-    await act(async () => {
-      root.unmount();
-    });
-  });
-
-  it("Dim 5: handles Obsidian non-CLI fallback warnings, avoids undefined namespace on commit, and propagates namespace overrides", async () => {
-    expect(isValidObsidianTargetNamespace("private/chief")).toBe(true);
-    expect(isValidObsidianTargetNamespace("bad/space")).toBe(false);
-
-    let committedBody: Record<string, unknown> | null = null;
-    const mockDaemon = {
-      requestJson: vi.fn(async (endpoint: string, init?: RequestInit) => {
-        if (endpoint === "/v1/memory/import-obsidian/plan") {
-          return {
-            ok: true,
-            vaultPath: "D:\\Vault",
-            defaultNamespace: "private/chief",
-            curationSource: "structured-fallback",
-            curatorLabel: "主秘书 · dsh",
-            warnings: ["DSH 引擎暂不支持无头策展，已自动切换为本地结构化脱敏整理。"],
-            items: [
-              {
-                id: "item-1",
-                title: "架构笔记",
-                summary: "采用单文件 SQLite",
-                kind: "decision",
-                namespace: "private/chief",
-                tags: ["arch"],
-                sourceFile: "arch.md",
-                selected: true,
-                curationSource: "structured-fallback",
-                redactedSecretCount: 1,
-              },
-            ],
-            stats: {
-              scannedFiles: 4,
-              curatedCount: 1,
-              deduplicatedCount: 2,
-              filteredNoiseCount: 1,
-              redactedSecretCount: 1,
-            },
-          };
-        }
-        if (endpoint === "/v1/memory/import-obsidian/commit") {
-          committedBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
-          // Simulate legacy backend response omitting `namespace`
-          return {
-            ok: true,
-            committedCount: 1,
-            skippedCount: 0,
-            redactedSecretCount: 1,
-            entryIds: ["entry-1"],
-          };
-        }
-        return { ok: true };
-      }),
-    };
-
-    const container = dom!.document.createElement("div");
-    dom!.document.body.appendChild(container);
-    const root = createRoot(container as unknown as Element);
-
-    await act(async () => {
-      root.render(
-        <GTProvider locale="zh" translations={{}}>
-          <ObsidianAgentImportCard
-            daemon={mockDaemon as never}
-            secretaryName="小棱"
-            activeProvider="dsh"
-            activeProviderLabel="DeepSeek Harness"
-            activeModel="deepseek-v4-pro"
-          />
-        </GTProvider>,
-      );
-      await Promise.resolve();
-    });
-
-    await act(async () => {
-      invokeChange(container.querySelector("[data-pmx-obsidian-vault-input]"), "D:\\Vault");
-    });
-    await act(async () => {
-      invokeClick(container.querySelector("[data-pmx-obsidian-plan-button]"));
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-
-    // Displays fallback notice & dedup count
-    expect(container.querySelector("[data-pmx-obsidian-fallback-notice]")?.textContent).toContain(
-      "DSH 引擎暂不支持无头策展",
-    );
-    expect(container.textContent).toContain("去重 2");
-
-    // Commit never prints "undefined" even when response lacks `namespace`
-    await act(async () => {
-      invokeClick(container.querySelector("[data-pmx-obsidian-commit-button]"));
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-
-    expect(committedBody).not.toBeNull();
-    expect(container.textContent).toContain("已写入 1 条结构化记忆至 private/chief");
-    expect(container.textContent).not.toContain("undefined");
 
     await act(async () => {
       root.unmount();

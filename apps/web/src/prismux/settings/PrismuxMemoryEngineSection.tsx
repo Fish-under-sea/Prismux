@@ -48,7 +48,6 @@ import {
   type PrismuxDaemonClient,
 } from "../daemonClient";
 import type { ActiveChiefSlotSnapshot } from "./ChiefIdentityAndAgentsMdSection";
-import { ObsidianAgentImportCard } from "./ObsidianAgentImportCard";
 
 type MemoryRetrievalModeValue = "fts5+sqlite-vec" | "fts5-only";
 export type MemoryDomainFilter = "all" | "chief" | "workspace" | "qq_group";
@@ -70,7 +69,7 @@ const MEMORY_KIND_LABELS: Readonly<Record<string, string>> = {
   episodic: "情景经验",
   handoff_note: "交接摘要",
   member_profile: "成员画像",
-  // Legacy / Obsidian curated display aliases for read compatibility
+  // Legacy display aliases for backward read compatibility with existing rows
   knowledge: "事实知识",
   decision: "架构决策",
   project: "项目脉络",
@@ -146,10 +145,10 @@ export interface MemoryRecallStatsView {
 export const DEFAULT_MEMORY_RUNTIME_CONFIG: MemoryRuntimeConfigView = {
   mcpToolsEnabled: true,
   autoRecallEnabled: true,
-  maxRecallChars: 2400,
+  maxRecallChars: 1000,
 };
 
-export const MEMORY_RECALL_BUDGET_OPTIONS: readonly number[] = [800, 1200, 1600, 2000, 2400];
+export const MEMORY_RECALL_BUDGET_OPTIONS: readonly number[] = [400, 800, 1000, 1400, 2000];
 
 export interface MemoryStatsView {
   readonly callerScope: string;
@@ -173,6 +172,7 @@ interface MemoryHitView {
   readonly title: string;
   readonly content: string;
   readonly tags: readonly string[];
+  readonly sourceRef: string | null;
   readonly score: number;
   readonly matchSource: string;
   readonly updatedAt: number | null;
@@ -181,15 +181,12 @@ interface MemoryHitView {
 export interface PrismuxMemoryEngineSectionProps {
   readonly daemon: Pick<PrismuxDaemonClient, "requestJson">;
   readonly refreshTick: number;
-  readonly secretaryName: string;
-  readonly activeProvider: string;
-  readonly activeProviderLabel: string;
-  readonly activeModel: string;
+  readonly secretaryName?: string;
+  readonly activeProvider?: string;
+  readonly activeProviderLabel?: string;
+  readonly activeModel?: string;
   readonly activeSlotRef?: RefObject<ActiveChiefSlotSnapshot> | undefined;
-  /** Whether to embed the Obsidian import card inside this section (false in 3-tab RC.2 layout). */
-  readonly includeObsidian?: boolean;
   readonly onRender?: (() => void) | undefined;
-  readonly onObsidianRender?: (() => void) | undefined;
   readonly onError?: (message: string) => void;
   readonly onStatus?: (message: string) => void;
 }
@@ -288,9 +285,9 @@ export function normalizeMemoryKind(raw: string): DaemonMemoryKind {
   }
 }
 
-function clampRecallBudgetChars(raw: unknown, fallback = 2400): number {
+function clampRecallBudgetChars(raw: unknown, fallback = 1000): number {
   if (typeof raw !== "number" || !Number.isFinite(raw)) return fallback;
-  return Math.max(400, Math.min(2400, Math.floor(raw)));
+  return Math.max(400, Math.min(2000, Math.floor(raw)));
 }
 
 export function parseMemoryRuntimeConfigResponse(
@@ -389,6 +386,10 @@ function parseMemorySearchHits(raw: unknown): {
       title: asString(entry.title).trim() || "(无标题)",
       content,
       tags: asStringArray(entry.tags),
+      sourceRef:
+        typeof entry.sourceRef === "string" && entry.sourceRef.trim().length > 0
+          ? entry.sourceRef.trim()
+          : null,
       score: asNumber(record.score, 0),
       matchSource: asString(record.matchSource, "fts"),
       updatedAt: asNullableNumber(entry.updatedAt ?? entry.createdAt),
@@ -409,14 +410,7 @@ function parseMemorySearchHits(raw: unknown): {
 export const PrismuxMemoryEngineSection = memo(function PrismuxMemoryEngineSection({
   daemon,
   refreshTick,
-  secretaryName,
-  activeProvider,
-  activeProviderLabel,
-  activeModel,
-  activeSlotRef,
-  includeObsidian = false,
   onRender,
-  onObsidianRender,
   onError,
   onStatus,
 }: PrismuxMemoryEngineSectionProps) {
@@ -735,7 +729,7 @@ export const PrismuxMemoryEngineSection = memo(function PrismuxMemoryEngineSecti
             title: editTitle.trim() || trimmedContent.slice(0, 32),
             content: trimmedContent,
             tags: parseTagsInput(editTags),
-            sourceRef: "manual-ui",
+            sourceRef: hit.sourceRef ?? "manual-ui",
           }),
         });
         setEditingId(null);
@@ -941,7 +935,7 @@ export const PrismuxMemoryEngineSection = memo(function PrismuxMemoryEngineSecti
               </span>
               <span
                 className="inline-flex items-center gap-1 text-[11px]"
-                title="内置 MCP 工具：prismux_memory_search / save / forget / context"
+                title="内置 MCP 工具：prismux_memory_search / get / save / forget / context"
               >
                 <CpuIcon
                   className={cn(
@@ -958,7 +952,7 @@ export const PrismuxMemoryEngineSection = memo(function PrismuxMemoryEngineSecti
                       : "text-muted-foreground",
                   )}
                 >
-                  {runtimeConfig.mcpToolsEnabled ? "MCP 4 工具就绪" : "MCP 工具已关闭"}
+                  {runtimeConfig.mcpToolsEnabled ? "MCP 5 工具就绪" : "MCP 工具已关闭"}
                 </span>
               </span>
               <span className="text-border" aria-hidden="true">
@@ -1149,7 +1143,7 @@ export const PrismuxMemoryEngineSection = memo(function PrismuxMemoryEngineSecti
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-medium text-foreground">手动录入长期记忆</span>
               <span className="text-[11px] text-muted-foreground">
-                自动写入本地单文件 SQLite 记忆库并立即生效
+                单条建议 1–3 句原子事实或偏好（≤ 1600 字），便于小预算精准召回
               </span>
             </div>
             <div className="grid gap-2 sm:grid-cols-2">
@@ -1214,28 +1208,33 @@ export const PrismuxMemoryEngineSection = memo(function PrismuxMemoryEngineSecti
               onChange={(event) => setCreateContent(event.target.value)}
               className="w-full resize-y rounded-lg border border-border/80 bg-background/70 px-3 py-2 text-xs leading-relaxed text-foreground outline-none transition-colors placeholder:text-muted-foreground/70 focus:border-primary/70 focus:ring-2 focus:ring-ring/40"
             />
-            <div className="flex justify-end gap-2">
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost"
-                disabled={savingCreate}
-                onClick={() => setCreateOpen(false)}
-              >
-                取消
-              </Button>
-              <Button
-                type="button"
-                size="xs"
-                data-pmx-memory-create-submit=""
-                disabled={savingCreate || createContent.trim().length === 0}
-                onClick={() => {
-                  void handleCreateMemory();
-                }}
-              >
-                <CheckIcon className="size-3" />
-                {savingCreate ? "写入中…" : "保存记忆"}
-              </Button>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-mono text-[10.5px] text-muted-foreground">
+                {createContent.trim().length} / 1600 字
+              </span>
+              <div className="flex justify-end gap-2">
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  disabled={savingCreate}
+                  onClick={() => setCreateOpen(false)}
+                >
+                  取消
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  data-pmx-memory-create-submit=""
+                  disabled={savingCreate || createContent.trim().length === 0}
+                  onClick={() => {
+                    void handleCreateMemory();
+                  }}
+                >
+                  <CheckIcon className="size-3" />
+                  {savingCreate ? "写入中…" : "保存记忆"}
+                </Button>
+              </div>
             </div>
           </div>
         ) : null}
@@ -1245,7 +1244,7 @@ export const PrismuxMemoryEngineSection = memo(function PrismuxMemoryEngineSecti
       <SettingsRow
         id="memory-mcp-tools"
         title="向对话智能体开放记忆 MCP 工具"
-        description="开启后向对话代理开放 prismux_memory_search / save / forget / context 四项内置工具；关闭后零工具注入。"
+        description="开启后向对话代理开放 prismux_memory_search / get / save / forget / context 五项内置工具（搜索返回精简摘要，按需再取全文）；关闭后零工具注入。"
         control={
           <Switch
             aria-label="向对话智能体开放记忆 MCP 工具"
@@ -1262,7 +1261,7 @@ export const PrismuxMemoryEngineSection = memo(function PrismuxMemoryEngineSecti
       <SettingsRow
         id="memory-auto-recall"
         title="新会话自动召回相关长期记忆"
-        description="新会话首轮自动检索本地记忆库并冻结注入上下文（保持 KV-Cache 前缀复用），后续轮次仅变更时追加增量。"
+        description="新会话首轮按小预算精准检索本地记忆库并冻结注入上下文（默认 ≤ 1000 字符，保持 KV-Cache 前缀复用），后续轮次仅变更时追加增量。"
         control={
           <div
             data-pmx-memory-autorecall-controls=""
@@ -1620,24 +1619,6 @@ export const PrismuxMemoryEngineSection = memo(function PrismuxMemoryEngineSecti
           ) : null}
         </div>
       </SettingsRow>
-
-      {includeObsidian ? (
-        <ObsidianAgentImportCard
-          daemon={daemon}
-          secretaryName={secretaryName}
-          activeProvider={activeProvider}
-          activeProviderLabel={activeProviderLabel}
-          activeModel={activeModel}
-          activeSlotRef={activeSlotRef}
-          onRender={onObsidianRender}
-          onCommitted={async () => {
-            const stats = await loadMemoryStats();
-            await executeSearchMemory({ statsOverride: stats, silentError: true });
-          }}
-          onError={onError}
-          onStatus={onStatus}
-        />
-      ) : null}
     </SettingsSection>
   );
 });

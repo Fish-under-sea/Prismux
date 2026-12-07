@@ -9,6 +9,7 @@ import {
 } from "@prismux/memory-core";
 import {
   MEMORY_KINDS,
+  MEMORY_LIMITS,
   isScopeAllowedForNamespace,
   isStrictQqGroupScope,
   isValidMemoryNamespace,
@@ -20,9 +21,9 @@ import {
 import type { PairingManager } from "../server/PairingManager.js";
 
 export const MEMORY_RUNTIME_CONFIG_FILENAME = "memory-runtime-config.json";
-export const MIN_MEMORY_RECALL_CHARS = 400;
-export const MAX_MEMORY_RECALL_CHARS = 2400;
-export const DEFAULT_MEMORY_RECALL_CHARS = 2400;
+export const MIN_MEMORY_RECALL_CHARS = MEMORY_LIMITS.minRecallChars;
+export const MAX_MEMORY_RECALL_CHARS = MEMORY_LIMITS.maxRecallChars;
+export const DEFAULT_MEMORY_RECALL_CHARS = MEMORY_LIMITS.defaultRecallChars;
 
 export interface MemoryRuntimeConfig {
   mcpToolsEnabled: boolean;
@@ -76,7 +77,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function clampRecallChars(value: unknown, fallback = DEFAULT_MEMORY_RECALL_CHARS): number {
+function clampRecallChars(value: unknown, fallback: number = DEFAULT_MEMORY_RECALL_CHARS): number {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     return fallback;
   }
@@ -189,6 +190,7 @@ export class MemoryHttpService {
     };
 
     this.config = next;
+    this.recallCache.setDefaultMaxBlockChars(next.maxRecallChars);
     this.persistConfig(next);
     return { ...next };
   }
@@ -274,8 +276,8 @@ export class MemoryHttpService {
 
     const limit =
       typeof rawBody["limit"] === "number" && Number.isFinite(rawBody["limit"])
-        ? Math.max(1, Math.min(32, Math.floor(rawBody["limit"])))
-        : 8;
+        ? Math.max(1, Math.min(20, Math.floor(rawBody["limit"])))
+        : MEMORY_LIMITS.defaultRecallLimit;
 
     const maxBlockChars = clampRecallChars(rawBody["maxBlockChars"], this.config.maxRecallChars);
 

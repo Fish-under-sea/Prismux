@@ -63,7 +63,9 @@ const testMcpClient = McpSchema.McpServerClient.of({
   getClient: Effect.die("unused"),
 });
 
-function makeOwnerScope(): McpInvocationContext.McpThreadInvocationScope {
+function makeOwnerScope(
+  providerSessionId = "session-owner",
+): McpInvocationContext.McpThreadInvocationScope {
   return {
     environmentId,
     capabilities: new Set(),
@@ -71,7 +73,7 @@ function makeOwnerScope(): McpInvocationContext.McpThreadInvocationScope {
     requestNamespace: `thread:${ownerThreadId}`,
     thread: {
       threadId: ownerThreadId,
-      providerSessionId: "session-owner",
+      providerSessionId,
       providerInstanceId,
     },
     client: undefined,
@@ -101,14 +103,16 @@ describe("MemoryToolkit MCP handlers & physical qq_group isolation", () => {
         const savedRequests: Array<MemoryDaemonClient.MemorySaveRequest> = [];
         const searchedRequests: Array<MemoryDaemonClient.MemorySearchRequest> = [];
         const forgottenRequests: Array<MemoryDaemonClient.MemoryForgetRequest> = [];
+        const fetchedIds: Array<MemoryDaemonClient.MemoryGetRequest> = [];
 
+        const longBody = "Single-file SQLite WAL + FTS5 + sqlite-vec ".repeat(12);
         const fakeMemoryClient = MemoryDaemonClient.MemoryDaemonClient.of({
           isConfigured: () => true,
           getConfig: () =>
             Effect.succeed({
               mcpToolsEnabled: true,
               autoRecallEnabled: true,
-              maxRecallChars: 2400,
+              maxRecallChars: 1000,
             }),
           isMcpToolsEnabled: () => Effect.succeed(true),
           recall: () =>
@@ -132,7 +136,8 @@ describe("MemoryToolkit MCP handlers & physical qq_group isolation", () => {
                     namespace: "workspace/prismux",
                     kind: "fact",
                     title: "Prismux SQLite",
-                    content: "Single-file SQLite WAL memory.db",
+                    content: longBody,
+                    tags: ["sqlite"],
                     updatedAt: 1700000000000,
                   },
                   score: 0.95,
@@ -143,11 +148,31 @@ describe("MemoryToolkit MCP handlers & physical qq_group isolation", () => {
               degradedToFtsOnly: false,
             });
           },
+          getById: (req) => {
+            fetchedIds.push(req);
+            return Effect.succeed({
+              available: true,
+              found: req.id === "mem-1",
+              entry:
+                req.id === "mem-1"
+                  ? {
+                      id: "mem-1",
+                      namespace: "workspace/prismux",
+                      kind: "fact",
+                      title: "Prismux SQLite",
+                      content: longBody,
+                      tags: ["sqlite"],
+                      importance: 0.9,
+                      updatedAt: 1700000000000,
+                    }
+                  : null,
+            });
+          },
           save: (req) => {
             savedRequests.push(req);
             return Effect.succeed({
               ok: true,
-              id: "mem-created-1",
+              id: req.id ?? `mem-created-${savedRequests.length}`,
               namespace: req.namespace,
               updatedAt: 1700000001000,
             });
@@ -219,7 +244,28 @@ describe("MemoryToolkit MCP handlers & physical qq_group isolation", () => {
           expect(savedRequests[0]?.callerScope).toBe("owner_chief");
           expect(savedRequests[0]?.namespace).toBe("workspace/prismux");
           expect(savedRequests[0]?.content).toContain("Why: User preference");
-          expect(savedRequests[0]?.content).toContain("#arch #sqlite");
+          expect(savedRequests[0]?.content).not.toContain("Tags:");
+          expect(savedRequests[0]?.tags).toEqual(["arch", "sqlite"]);
+          expect(savedRequests[0]?.id).toBeUndefined();
+
+          const updateRes = yield* mcp
+            .callTool({
+              name: "prismux_memory_save",
+              arguments: {
+                id: "mem-created-1",
+                title: "Architecture Decision v2",
+                content: "Keep zero telemetry and small recall.",
+                scope: "workspace",
+                kind: "preference",
+              },
+            })
+            .pipe(
+              Effect.provideService(McpInvocationContext.McpInvocationContext, makeOwnerScope()),
+              Effect.provideService(McpSchema.McpServerClient, testMcpClient),
+            );
+          expect(updateRes.isError).toBe(false);
+          expect(savedRequests[1]?.id).toBe("mem-created-1");
+          expect(savedRequests[1]?.importance).toBe(0.85);
 
           const searchRes = yield* mcp
             .callTool({
@@ -233,6 +279,28 @@ describe("MemoryToolkit MCP handlers & physical qq_group isolation", () => {
           expect(searchRes.isError).toBe(false);
           expect(searchedRequests[0]?.callerScope).toBe("owner_chief");
           expect(searchedRequests[0]?.namespaces).toEqual(["workspace/prismux", "private/chief"]);
+          const searchPayload = searchRes.structuredContent as {
+            hits: Array<{ content: string; truncated?: boolean; fullLength?: number }>;
+          };
+          expect(searchPayload.hits[0]?.truncated).toBe(true);
+          expect(searchPayload.hits[0]?.fullLength).toBe(longBody.length);
+          expect((searchPayload.hits[0]?.content.length ?? 999) <= 261).toBe(true);
+
+          const getRes = yield* mcp
+            .callTool({
+              name: "prismux_memory_get",
+              arguments: { id: "mem-1" },
+            })
+            .pipe(
+              Effect.provideService(McpInvocationContext.McpInvocationContext, makeOwnerScope()),
+              Effect.provideService(McpSchema.McpServerClient, testMcpClient),
+            );
+          expect(getRes.isError).toBe(false);
+          expect(fetchedIds[0]).toEqual({ id: "mem-1", callerScope: "owner_chief" });
+          expect(getRes.structuredContent).toMatchObject({
+            found: true,
+            entry: { id: "mem-1", content: longBody, tags: ["sqlite"] },
+          });
 
           const ctxRes = yield* mcp
             .callTool({
@@ -408,6 +476,7 @@ describe("MemoryToolkit MCP handlers & physical qq_group isolation", () => {
       Effect.scoped(
         Effect.gen(function* () {
           let enabled = true;
+          let activeProviderSessionId = "session-owner-enabled";
           const fakeMemoryClient = MemoryDaemonClient.MemoryDaemonClient.of({
             isConfigured: () => true,
             getConfig: () =>
@@ -453,7 +522,7 @@ describe("MemoryToolkit MCP handlers & physical qq_group isolation", () => {
               Layer.mergeAll(
                 Layer.succeed(MemoryDaemonClient.MemoryDaemonClient, fakeMemoryClient),
                 Layer.mock(McpSessionRegistry.McpSessionRegistry)({
-                  resolve: () => Effect.succeed(makeOwnerScope()),
+                  resolve: () => Effect.succeed(makeOwnerScope(activeProviderSessionId)),
                 }),
                 Layer.mock(ServerSettings.ServerSettingsService)({
                   getSettings: Effect.succeed({ linkedEnvironmentsEnabled: false } as never),
@@ -515,10 +584,11 @@ describe("MemoryToolkit MCP handlers & physical qq_group isolation", () => {
               return parsed.result.tools.map((t) => t.name).sort();
             });
 
-          // Enabled: full clients see all 4 memory tools; deferred clients see the 2 direct memory tools + tool_search
+          // Enabled: full clients see all 5 memory tools; deferred clients see the 2 direct memory tools + tool_search
           expect(yield* listTools(false)).toEqual([
             "prismux_memory_context",
             "prismux_memory_forget",
+            "prismux_memory_get",
             "prismux_memory_save",
             "prismux_memory_search",
           ]);
@@ -528,8 +598,9 @@ describe("MemoryToolkit MCP handlers & physical qq_group isolation", () => {
             "tool_search",
           ]);
 
-          // Disabled: 0 memory tools injected for BOTH deferred and non-deferred clients!
+          // Disabled on new sessions: 0 memory tools injected for BOTH deferred and non-deferred clients!
           enabled = false;
+          activeProviderSessionId = "session-owner-disabled";
           expect(yield* listTools(false)).toEqual([]);
           expect(yield* listTools(true)).toEqual(["tool_search"]);
         }),

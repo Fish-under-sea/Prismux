@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import type { HandoffResult, MemoryQueryResponse, ObsidianImportResult } from "@prismux/protocol";
+import type { HandoffResult, MemoryQueryResponse } from "@prismux/protocol";
 import { WebSocket } from "ws";
 import { PrismuxDaemon } from "../index.js";
 
@@ -101,10 +101,9 @@ after(async () => {
   }
 });
 
-test("daemon M2 integration: SQLite WAL persistence, physical qq_group REST/RPC isolation, Obsidian import, and Handoff/Dial/Approval loop", async () => {
+test("daemon M2 integration: SQLite WAL persistence, physical qq_group REST/RPC isolation, and Handoff/Dial/Approval loop", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "prismux-daemon-m2-data-"));
-  const vaultDir = mkdtempSync(join(tmpdir(), "prismux-daemon-m2-vault-"));
-  tempDirs.push(dataDir, vaultDir);
+  tempDirs.push(dataDir);
 
   const ownerToken = "owner-chief-token-001";
   const qqGroupToken = "qq-group-88888-token-001";
@@ -133,7 +132,7 @@ test("daemon M2 integration: SQLite WAL persistence, physical qq_group REST/RPC 
   assert.equal(existsSync(dbPath), true);
 
   // 1. Unauthenticated calls to M2 REST endpoints must all return 401
-  for (const endpoint of ["/v1/memory/query", "/v1/memory/upsert", "/v1/memory/import-obsidian"]) {
+  for (const endpoint of ["/v1/memory/query", "/v1/memory/upsert"]) {
     const res = await fetch(`${ready.httpUrl}${endpoint}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -254,7 +253,7 @@ test("daemon M2 integration: SQLite WAL persistence, physical qq_group REST/RPC 
     assert.equal(qqOwnRes.result.hits[0]?.entry.namespace, "social/qq-group-88888");
   }
 
-  // Restricted qq_group:88888 token receives 403 on unauthorized write or Obsidian import
+  // Restricted qq_group:88888 token receives 403 on unauthorized write
   const qqForbiddenWrite = await fetch(`${ready.httpUrl}/v1/memory/upsert`, {
     method: "POST",
     headers: {
@@ -286,75 +285,7 @@ test("daemon M2 integration: SQLite WAL persistence, physical qq_group REST/RPC 
     assert.equal(qqForbiddenRpcWrite.error.code, "forbidden");
   }
 
-  const qqForbiddenImport = await fetch(`${ready.httpUrl}/v1/memory/import-obsidian`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      Authorization: `Bearer ${qqGroupToken}`,
-    },
-    body: JSON.stringify({ vaultPath: vaultDir }),
-  });
-  assert.equal(qqForbiddenImport.status, 403);
-
-  // 4. Owner imports an Obsidian vault with frontmatter, wikilinks, and .obsidian ignored
-  mkdirSync(join(vaultDir, ".obsidian"), { recursive: true });
-  mkdirSync(join(vaultDir, "daily"), { recursive: true });
-  mkdirSync(join(vaultDir, "prismux"), { recursive: true });
-
-  writeFileSync(
-    join(vaultDir, ".obsidian", "workspace.md"),
-    "# Internal Config\nIGNORED_OBSIDIAN_TOKEN",
-    "utf8",
-  );
-  writeFileSync(
-    join(vaultDir, "daily", "2026-11-22.md"),
-    [
-      "---",
-      "title: Morning Chief Brief",
-      "kind: episodic",
-      "importance: 0.9",
-      "tags: [chief, daily]",
-      "---",
-      "Reviewed [[Architecture Spec|Prismux Architecture]] and OBSIDIAN_MORNING_MARKER.",
-    ].join("\n"),
-    "utf8",
-  );
-  writeFileSync(
-    join(vaultDir, "prismux", "design.md"),
-    "# Liquid Glass Notes\nConnected to [[WebWallGL]] with OBSIDIAN_DESIGN_MARKER.",
-    "utf8",
-  );
-
-  const importRes = await fetch(`${ready.httpUrl}/v1/memory/import-obsidian`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      Authorization: `Bearer ${ownerToken}`,
-    },
-    body: JSON.stringify({ vaultPath: vaultDir }),
-  });
-  assert.equal(importRes.status, 200);
-  const importResult = (await importRes.json()) as ObsidianImportResult;
-  assert.equal(importResult.scannedFiles, 2);
-  assert.equal(importResult.importedEntries, 2);
-
-  const ownerQueryObsidian = await fetch(`${ready.httpUrl}/v1/memory/query`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      Authorization: `Bearer ${ownerToken}`,
-    },
-    body: JSON.stringify({ query: "OBSIDIAN_MORNING_MARKER" }),
-  });
-  assert.equal(ownerQueryObsidian.status, 200);
-  const obsidianHits = (await ownerQueryObsidian.json()) as MemoryQueryResponse;
-  assert.equal(obsidianHits.hits.length, 1);
-  assert.equal(obsidianHits.hits[0]?.entry.namespace, "private/chief");
-  assert.ok(
-    obsidianHits.hits[0]?.entry.content.includes("Architecture Spec (Prismux Architecture)"),
-  );
-
-  // 5. Owner executes handoff.execute, dial.setMode, and hooks.decideApproval via WS RPC
+  // 4. Owner executes handoff.execute, dial.setMode, and hooks.decideApproval via WS RPC
   const ownerWs = await connectWs(ready.wsUrl, ownerToken);
   cleanups.push(() => closeWs(ownerWs));
 

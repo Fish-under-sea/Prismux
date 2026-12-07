@@ -32,12 +32,12 @@
    - 禁止实现脱离会话的重型项目看板（Task Board）、AgentTeam DAG、Skill Lens、Visual Companion 及自建重型会话归档后端；统一以五大原语替代（`PersistentPtyPool`、`HandoffEngine`、`CollectorAndGuard`、`LifecycleHookBus`、`WorktreeSandbox`）。
    - **保留并持续打磨**：原生轻量线程归档（`/settings/archived`）与 Orca 轻量「工作区板（`/workspace-board`）」及「任务（`/tasks`）」。
 3. **单文件 SQLite 记忆与物理隔离**
-   - 固定单文件 `~/.prismux/data/memory.db`（`SQLite WAL + FTS5 + sqlite-vec`），零 PostgreSQL/Qdrant/MinIO/Obsidian 客户端运行依赖（仅 `apps/daemon` 提供 Obsidian 导入接口）。
+   - 固定单文件 `~/.prismux/data/memory.db`（`SQLite WAL + FTS5 + sqlite-vec`），零 PostgreSQL/Qdrant/MinIO/Obsidian 客户端运行依赖；主记忆层坚持小而精准的原子化存储与小预算渐进式检索。
    - 查询层必须在传输层通过 `forwardIdentity` 覆写 `_callerScope`，**绝不信任模型自报参数**；`qq_group:<gid>` 物理锁定 `WHERE namespace = 'social/qq-group-' || :gid AND deleted_at IS NULL`。
 4. **原生 CLI 身份、Antigravity 合规（2026-12-01 第 6 条）与订阅风控护栏**
    - **严禁覆写上游 CLI 原生身份**：保持 Codex 原生 `codex_cli_rs`、Claude Code 原生入口、Antigravity 本机未修改官方 `agy` / `agy acp` / `agy -p` 通道；严禁私有端点（`cloudcode-pa`、`v1internal`）、窃读 `state.vscdb`/Keyring/Cookie、裸模型反代或多号池化；额度维持 15 分钟随机抖动缓存 + 懒刷新 + 不并发双开 `/credits`。
    - **Antigravity 三档分级边界**：
-     - **免签直通**：本人单人官方 `agy` + Google 第一方 Gemini 模型（桌面主秘书、跨代理/蜂群、本人唯一 5–13 位纯数字 QQ 白名单私聊、精确个人发件人白名单邮箱严禁 `*@domain`、带四层熔断的夜间工场、间隔 ≥ 15 分钟本机定时任务、Obsidian 策展）。
+     - **免签直通**：本人单人官方 `agy` + Google 第一方 Gemini 模型（桌面主秘书、跨代理/蜂群、本人唯一 5–13 位纯数字 QQ 白名单私聊、精确个人发件人白名单邮箱严禁 `*@domain`、带四层熔断的夜间工场、间隔 ≥ 15 分钟本机定时任务）。
      - **Switch A 默认锁定（HTTP 403）**：AGY 内置第三方模型（如 Claude）与辅助纯文本 JSON 生成，仅在用户于 `/settings/providers#subscription-risk-waiver` 签署统一免责并开启 Switch A 后解锁。
      - **永久硬锁（`AGY_MULTI_USER_FORBIDDEN`）**：QQ 群聊陪聊与外部 Webhook 永久禁调个人 AGY（须路由至非 AGY 的 `qqGroupFallbackProvider` / 本地引擎，未配则硬拦截）。
    - **统一鉴权探针与 Switch B**：`PrismuxProviderProbeService` 无侵入分类 `api_or_custom` / `local` / `subscription_oauth` / `unknown`，严禁将 CCS / Magpie / 自定义端点 / API Key / Cloud IAM / `unknown` 误判为 `subscription_oauth` 且零读凭据正文；外部个人订阅 OAuth（Claude Code / Codex）跨代理/蜂群默认 403（须签免责开 Switch B），`api_or_custom` 与 `local` 100% 免签直通。

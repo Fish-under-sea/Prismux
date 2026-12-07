@@ -189,7 +189,7 @@ const NEGATIVE_PROHIBITION_RE =
   /(?:不要再?|严禁|禁止|切勿|千万别|千万不要|避免|不可再?|不得再?|勿用|别再用?|绝不(?:能|要|允许)|\b(?:do\s+not|don'?t|never|avoid|forbid|must\s+not|should\s+not)\b)/i;
 
 const POSITIVE_ALTERNATIVE_RE =
-  /(?:改为|改用|改走|换成|替换为|替代(?:方案|为|使用)|优先(?:使用|采用|选择|走)|请使用|请采用|统一(?:使用|采用|走)|应当(?:使用|采用|走|保持)|应该(?:使用|采用|走|保持)|仅允许|只允许|仅保留|而是(?:使用|采用|走|改为)|请走|\b(?:instead|prefer|only\s+allow|replace\s+with|switch\s+to|always\s+use)\b)/i;
+  /(?:改为|改用|改走|换成|切换(?:到|至|为)|替换为|替代(?:方案|为|使用)|优先(?:使用|采用|选择|走)|请使用|请采用|统一(?:使用|采用|走)|应当(?:使用|采用|走|保持)|应该(?:使用|采用|走|保持)|仅允许|只允许|仅保留|而是(?:使用|采用|走|改为)|请走|\b(?:instead|prefer|only\s+allow|replace\s+with|switch\s+to|always\s+use)\b)/i;
 
 /**
  * Class 3: 机械格式脚手架
@@ -678,6 +678,7 @@ export class ChiefMemoryDreamEngine {
               kind: entry.kind,
               title: denoised.cleanedTitle,
               content: denoised.cleanedContent,
+              ...(entry.tags !== undefined ? { tags: entry.tags } : {}),
               sourceRef: entry.sourceRef,
               importance: entry.importance,
               machineId: entry.machineId,
@@ -738,12 +739,17 @@ export class ChiefMemoryDreamEngine {
               0.95,
               Math.max(anchor.importance, ...clusterMembers.map((m) => m.importance)) + 0.03,
             );
+            const mergedTags = [
+              ...(anchor.tags ?? []),
+              ...clusterMembers.flatMap((m) => m.tags ?? []),
+            ];
             await this.memoryStore.upsert({
               id: anchor.id,
               namespace: anchor.namespace,
               kind: anchor.kind,
               title: anchor.title,
               content: mergedContent,
+              ...(mergedTags.length > 0 ? { tags: mergedTags } : {}),
               sourceRef: anchor.sourceRef,
               importance: Math.round(nextImportance * 100) / 100,
               machineId: anchor.machineId,

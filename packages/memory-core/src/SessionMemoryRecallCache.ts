@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  MEMORY_LIMITS,
   isScopeAllowedForNamespace,
   type CallerScope,
   type MemoryEntry,
@@ -10,8 +11,8 @@ import {
 import { ForwardIdentityGuard, validateTrustedCallerScope } from "./CollectorAndGuard.js";
 import type { SqliteMemoryStore } from "./SqliteMemoryStore.js";
 
-const DEFAULT_CONTENT_PREVIEW_CHARS = 500;
-const DEFAULT_MAX_DELTA_CONTENT_CHARS = 240;
+const DEFAULT_CONTENT_PREVIEW_CHARS = MEMORY_LIMITS.recallPreviewChars;
+const DEFAULT_MAX_DELTA_CONTENT_CHARS = MEMORY_LIMITS.recallDeltaPreviewChars;
 const DEFAULT_QUERY_CACHE_MAX_SIZE = 256;
 const DEFAULT_QUERY_CACHE_TTL_SECONDS = 300;
 const QUERY_CACHE_SCOPE_SEP = "\u0000";
@@ -372,7 +373,7 @@ export class SessionMemoryRecallCache {
   private readonly identityGuard = new ForwardIdentityGuard();
   private readonly contentPreviewChars: number;
   private readonly maxDeltaContentChars: number;
-  private readonly defaultMaxBlockChars: number | undefined;
+  private defaultMaxBlockChars: number | undefined;
   private readonly maxInMemorySnapshots: number;
   private readonly cache = new Map<string, InternalSnapshotState>();
   private readonly generations = new Map<string, number>();
@@ -394,6 +395,13 @@ export class SessionMemoryRecallCache {
         ? Math.floor(options.maxBlockChars)
         : undefined;
     this.maxInMemorySnapshots = DEFAULT_MAX_IN_MEMORY_SNAPSHOTS;
+  }
+
+  setDefaultMaxBlockChars(maxBlockChars?: number): void {
+    this.defaultMaxBlockChars =
+      maxBlockChars !== undefined && Number.isFinite(maxBlockChars) && maxBlockChars > 0
+        ? Math.floor(maxBlockChars)
+        : undefined;
   }
 
   private putInMemoryCache(key: string, state: InternalSnapshotState): void {

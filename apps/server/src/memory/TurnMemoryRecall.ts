@@ -113,11 +113,11 @@ export const prepareTurnMemoryRecall = Effect.fn("memory.prepareTurnMemoryRecall
 
     const recalled = yield* input.memoryClient.recall({
       sessionId: buildRecallSessionId(input.thread.id, input.contextBoundary),
-      query: trimmedQuery.slice(0, 1000),
+      query: trimmedQuery.slice(0, 600),
       callerScope: identity.callerScope,
       namespaces,
       maxBlockChars: Math.min(MAX_MEMORY_RECALL_CHARS, config.maxRecallChars),
-      limit: 8,
+      limit: 4,
     });
 
     if (!recalled.available) {

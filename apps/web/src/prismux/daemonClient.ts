@@ -262,7 +262,9 @@ export interface DaemonMemoryUpsertRequest {
   kind: DaemonMemoryKind;
   title: string;
   content: string;
+  tags?: string[];
   sourceRef?: string | null;
+  dedupeBySourceRef?: boolean;
   importance?: number;
   machineId?: string;
   callerScope?: string;
@@ -283,125 +285,11 @@ export interface DaemonMemoryDeleteResponse {
   [key: string]: unknown;
 }
 
-export interface DaemonObsidianImportResponse {
-  ok: boolean;
-  imported?: number;
-  skipped?: number;
-  namespace?: string;
-  summary?: Record<string, unknown>;
-  [key: string]: unknown;
-}
-
-export type DaemonObsidianCuratedKind =
-  | "preference"
-  | "decision"
-  | "project"
-  | "knowledge"
-  | "experience";
-
-export type DaemonObsidianCurationSource = "agent" | "structured-fallback";
-
-export interface DaemonObsidianCuratedItemDto {
-  id: string;
-  title: string;
-  summary: string;
-  kind: DaemonObsidianCuratedKind;
-  namespace: string;
-  tags: string[];
-  sourceFile: string;
-  selected: boolean;
-  curationSource: DaemonObsidianCurationSource;
-  redactedSecrets?: number;
-  redactedSecretCount?: number;
-}
-
-export interface DaemonObsidianImportPlanStatsDto {
-  scannedFiles: number;
-  curatedCount: number;
-  dedupedCount?: number;
-  deduplicatedCount?: number;
-  skippedFiles?: number;
-  filteredNoiseCount: number;
-  redactedSecretCount: number;
-}
-
-export interface DaemonObsidianImportPlanResponse {
-  ok: boolean;
-  vaultPath: string;
-  namespace?: string;
-  defaultNamespace?: string;
-  curationSource: DaemonObsidianCurationSource;
-  curatorLabel?: string;
-  fallbackReason?: string;
-  warnings?: string[];
-  items: DaemonObsidianCuratedItemDto[];
-  stats: DaemonObsidianImportPlanStatsDto;
-}
-
-export interface DaemonObsidianImportCommitResponse {
-  ok: boolean;
-  committedCount: number;
-  skippedCount: number;
-  redactedSecretCount?: number;
-  entryIds: string[];
-  namespace?: string;
-  namespaces?: string[];
-  warnings?: string[];
-}
-
-export type DaemonObsidianImportJobStatus =
-  | "idle"
-  | "running"
-  | "completed"
-  | "failed"
-  | "cancelled";
-
-export interface DaemonObsidianImportJobProgressDto {
-  active: boolean;
-  stage:
-    | "idle"
-    | "scanning"
-    | "filtering"
-    | "curating"
-    | "deduplicating"
-    | "done"
-    | "error"
-    | "cancelled";
-  message: string;
-  scannedFiles: number;
-  totalFiles: number;
-  validNotes: number;
-  currentBatch: number;
-  totalBatches: number;
-  curatedSoFar: number;
-  startedAt: number;
-  updatedAt: number;
-}
-
-export interface DaemonObsidianImportJobResponse {
-  ok: boolean;
-  jobId: string | null;
-  status: DaemonObsidianImportJobStatus;
-  vaultPath: string;
-  namespace: string;
-  useAgentCuration: boolean;
-  provider?: string;
-  model?: string;
-  startedAt: number;
-  updatedAt: number;
-  completedAt: number | null;
-  progress: DaemonObsidianImportJobProgressDto;
-  plan: DaemonObsidianImportPlanResponse | null;
-  error: string | null;
-  sessionId?: string | null;
-}
-
 export type DaemonChiefSessionSource =
   | "chief_direct"
   | "qq_private"
   | "qq_group"
   | "email"
-  | "obsidian_import"
   | "overnight_factory"
   | "dispatch_task"
   | "chief_dream";
@@ -2139,50 +2027,6 @@ export class PrismuxDaemonClient {
       `/v1/memory/entries/${encodeURIComponent(id.trim())}`,
       {
         method: "DELETE",
-      },
-    );
-  }
-
-  importObsidian(payload: {
-    vaultPath: string;
-    targetNamespace?: string;
-    namespace?: string;
-    dryRun?: boolean;
-  }): Promise<DaemonObsidianImportResponse> {
-    const targetNamespace = (payload.targetNamespace ?? payload.namespace)?.trim();
-    return this.requestJson<DaemonObsidianImportResponse>("/v1/memory/import-obsidian", {
-      method: "POST",
-      body: JSON.stringify({
-        vaultPath: payload.vaultPath,
-        ...(targetNamespace ? { targetNamespace } : {}),
-        ...(payload.dryRun !== undefined ? { dryRun: payload.dryRun } : {}),
-      }),
-    });
-  }
-
-  planObsidianImport(payload: {
-    vaultPath: string;
-    namespace?: string;
-    useAgentCuration?: boolean;
-    provider?: string;
-    model?: string;
-    maxFiles?: number;
-  }): Promise<DaemonObsidianImportPlanResponse> {
-    return this.requestJson<DaemonObsidianImportPlanResponse>("/v1/memory/import-obsidian/plan", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
-  }
-
-  commitObsidianImport(payload: {
-    items: DaemonObsidianCuratedItemDto[];
-    namespace?: string;
-  }): Promise<DaemonObsidianImportCommitResponse> {
-    return this.requestJson<DaemonObsidianImportCommitResponse>(
-      "/v1/memory/import-obsidian/commit",
-      {
-        method: "POST",
-        body: JSON.stringify(payload),
       },
     );
   }

@@ -20,11 +20,7 @@ import {
   EncryptedPluginCredentialStore,
   type CordisPluginModule,
 } from "@prismux/cordis-kernel";
-import {
-  ObsidianVaultImporterImpl,
-  SessionMemoryRecallCache,
-  SqliteMemoryStore,
-} from "@prismux/memory-core";
+import { SessionMemoryRecallCache, SqliteMemoryStore } from "@prismux/memory-core";
 import {
   BRAND,
   DEFAULT_APP_VERSION,
@@ -103,7 +99,7 @@ export * from "./security/AntigravityPolicyStore.js";
 export * from "./workflows/OvernightCircuitBreaker.js";
 export * from "./workflows/OvernightFactory.js";
 export * from "./chief/ChiefMemoryDreamEngine.js";
-export * from "./chief/ChiefObsidianCurator.js";
+export * from "./chief/ChiefHeadlessRunner.js";
 export * from "./chief/ChiefSessionManager.js";
 export * from "./chief/ChiefThreadManager.js";
 export * from "./chief/CoreChiefBridgeClient.js";
@@ -282,7 +278,6 @@ export class PrismuxDaemon {
   readonly memoryStore: SqliteMemoryStore;
   readonly memoryRecallCache: SessionMemoryRecallCache;
   readonly memoryHttpService: MemoryHttpService;
-  readonly obsidianImporter: ObsidianVaultImporterImpl;
   readonly syncVault: SyncVaultEngine;
   readonly wallpaperService: WallpaperMediaService;
   readonly fontService: SystemFontService;
@@ -551,7 +546,6 @@ export class PrismuxDaemon {
     });
 
     this.memoryRecallCache = new SessionMemoryRecallCache(this.memoryStore);
-    this.obsidianImporter = new ObsidianVaultImporterImpl(this.memoryStore, this.machineId);
     this.handoffEngine = new HandoffEngine({
       onPersistHandoffNote: async (note) => {
         if (this.running) {
@@ -854,7 +848,6 @@ export class PrismuxDaemon {
       appUpdater: this.appUpdater,
       memoryStore: this.memoryStore,
       memoryHttpService: this.memoryHttpService,
-      obsidianImporter: this.obsidianImporter,
       handoffEngine: this.handoffEngine,
       hookBus: this.hookBus,
       coreSupervisor: this.coreSupervisor,

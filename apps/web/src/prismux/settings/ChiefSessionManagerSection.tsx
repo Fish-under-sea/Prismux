@@ -68,7 +68,6 @@ const SOURCE_META: Readonly<
   qq_private: { label: "QQ 私聊", variant: "success" },
   qq_group: { label: "QQ 群聊", variant: "warning" },
   email: { label: "邮件", variant: "info" },
-  obsidian_import: { label: "Obsidian", variant: "secondary" },
   overnight_factory: { label: "夜间工场", variant: "outline" },
   dispatch_task: { label: "任务派发", variant: "outline" },
   chief_dream: { label: "做梦", variant: "secondary" },
@@ -80,7 +79,6 @@ const ISOLATED_SOURCE_FILTERS: ReadonlyArray<{
 }> = [
   { value: "all", label: "全部" },
   { value: "qq_group", label: "QQ 群聊" },
-  { value: "obsidian_import", label: "Obsidian" },
   { value: "overnight_factory", label: "夜间工场" },
   { value: "dispatch_task", label: "任务派发" },
   { value: "chief_dream", label: "做梦" },
@@ -104,7 +102,6 @@ const ALL_SOURCE_FILTERS: ReadonlyArray<{
   { value: "all", label: "全部" },
   { value: "qq_group", label: "QQ 群聊" },
   { value: "email", label: "邮件" },
-  { value: "obsidian_import", label: "Obsidian" },
   { value: "overnight_factory", label: "夜间工场" },
   { value: "dispatch_task", label: "任务派发" },
   { value: "chief_dream", label: "做梦" },
@@ -1361,7 +1358,7 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
             <p className="mt-1 text-[11px] text-muted-foreground">
               {routingFilter === "chief_main_thread"
                 ? "主人 QQ 私聊与授权邮件在统一受理模式下会直接汇入主秘书主对话，留痕记录不计入后台归档池配额。"
-                : "主秘书主对话不在此处计算；QQ 群聊防注入沙箱、Obsidian 迁移、夜间工场 #factory 工单、任务派发、做梦整理及主线离线降级会话会在此统一复用与归档。"}
+                : "主秘书主对话不在此处计算；QQ 群聊防注入沙箱、夜间工场 #factory 工单、任务派发、做梦整理及主线离线降级会话会在此统一复用与归档。"}
             </p>
           </div>
         ) : (

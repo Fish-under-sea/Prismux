@@ -1525,7 +1525,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     targetId: "prismux-memory",
     searchTerms: [
       msg(
-        "memory chief thread slot secretary agents.md sqlite wal fts5 sqlite-vec obsidian import memory & sync",
+        "memory chief thread slot secretary agents.md sqlite wal fts5 sqlite-vec memory & sync",
       ),
       "秘书与记忆 主秘书与记忆",
     ],
