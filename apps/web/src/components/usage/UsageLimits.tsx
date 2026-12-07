@@ -27,6 +27,11 @@ import {
   useResetCredit,
 } from "./usageLimitsShared";
 import { formatResetsIn, resetCreditChoices } from "@prismux/core-shared/usageLimitsCopy";
+import {
+  formatOfficialAntigravityStatusNote,
+  mapOfficialAntigravityToUsageLimits,
+  useOfficialAntigravityQuota,
+} from "./useOfficialAntigravityQuota";
 
 export { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit };
 
@@ -221,21 +226,68 @@ export function UsageLimitsSection({
   selectedEnvironmentIds,
   hiddenProviders,
   now,
+  refreshSignal = 0,
 }: {
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
   readonly now: number;
+  readonly refreshSignal?: number;
 }) {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const hiddenDrivers = new Set<ServerProvider["driver"]>(
     [...hiddenProviders].map((provider) => PROVIDER_PRESENTATION[provider].driverKind),
   );
   const isVisible = (driver: ServerProvider["driver"]) => !hiddenDrivers.has(driver);
+  const antigravityVisible = isVisible("antigravity");
+  const hasAntigravityProvider = [...presentations].some(
+    ([id, presentation]) =>
+      (selectedEnvironmentIds === null || selectedEnvironmentIds.has(id)) &&
+      (presentation.serverConfig?.providers ?? []).some(
+        (provider) => provider.driver === "antigravity",
+      ),
+  );
+  const officialAgyQuota = useOfficialAntigravityQuota({
+    enabled: antigravityVisible && hasAntigravityProvider,
+    refreshSignal,
+  });
+  const mappedAgyLimits = mapOfficialAntigravityToUsageLimits(officialAgyQuota.snapshot);
+  const agyStatusNote = formatOfficialAntigravityStatusNote(
+    officialAgyQuota.snapshot,
+    officialAgyQuota.error,
+  );
   const selected = new Map(
     [...presentations].flatMap(([id, presentation]) => {
       if (selectedEnvironmentIds !== null && !selectedEnvironmentIds.has(id)) return [];
       const config = presentation.serverConfig;
-      if (hiddenDrivers.size === 0 || config === null) return [[id, presentation] as const];
+      if (config === null) return [[id, presentation] as const];
+      const nextProviders = config.providers
+        .filter((provider) => isVisible(provider.driver))
+        .map((provider) => {
+          if (provider.driver !== "antigravity") return provider;
+          // 优先注入 Daemon 安全官方 `agy` 缓存额度，消除误导性的 `Antigravity ACP does not expose quota...` 告警条。
+          if (mappedAgyLimits !== null) {
+            return {
+              ...provider,
+              usageLimits: mappedAgyLimits,
+            };
+          }
+          if (provider.usageLimits?.unavailable?.reason === "unsupported") {
+            return {
+              ...provider,
+              usageLimits: undefined,
+            };
+          }
+          return provider;
+        });
+      const nextSources =
+        hiddenDrivers.size === 0
+          ? config.usageLimitSources
+          : config.usageLimitSources?.flatMap((source) => {
+              const accounts = source.accounts.filter((account) => isVisible(account.driver));
+              return accounts.length === 0 && source.accounts.length > 0
+                ? []
+                : [{ ...source, accounts }];
+            });
       return [
         [
           id,
@@ -243,18 +295,64 @@ export function UsageLimitsSection({
             ...presentation,
             serverConfig: {
               ...config,
-              providers: config.providers.filter((provider) => isVisible(provider.driver)),
-              usageLimitSources: config.usageLimitSources?.flatMap((source) => {
-                const accounts = source.accounts.filter((account) => isVisible(account.driver));
-                return accounts.length === 0 && source.accounts.length > 0
-                  ? []
-                  : [{ ...source, accounts }];
-              }),
+              providers: nextProviders,
+              usageLimitSources: nextSources,
             },
           },
         ] as const,
       ];
     }),
   );
-  return <UsageLimitsPooled presentations={selected} now={now} />;
+  const gt = useGT();
+  const showOfficialAgyMeta =
+    antigravityVisible &&
+    hasAntigravityProvider &&
+    (mappedAgyLimits !== null || officialAgyQuota.loading || agyStatusNote !== null);
+  return (
+    <div className="flex flex-col gap-5">
+      <UsageLimitsPooled presentations={selected} now={now} />
+      {showOfficialAgyMeta ? (
+        <div
+          data-testid="usage-antigravity-official-cache-bar"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-foreground/[0.08] bg-foreground/[0.03] px-3.5 py-2.5 text-xs text-muted-foreground"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-medium text-foreground">
+              <T>Antigravity official cache</T>
+            </span>
+            {mappedAgyLimits !== null ? (
+              <>
+                <span aria-hidden>·</span>
+                <span className="tabular-nums">
+                  {officialAgyQuota.remainingCredits !== null
+                    ? gt("{credits} Credits remaining", {
+                        credits: officialAgyQuota.remainingCredits.toLocaleString(),
+                      })
+                    : gt("From official agy CLI (15m cached)")}
+                </span>
+                {officialAgyQuota.stale ? (
+                  <span className="rounded bg-foreground/[0.08] px-1.5 py-0.5 text-3xs text-foreground/80">
+                    <T>Refreshing…</T>
+                  </span>
+                ) : null}
+              </>
+            ) : officialAgyQuota.loading ? (
+              <span>
+                <T>Loading official agy quota cache…</T>
+              </span>
+            ) : agyStatusNote ? (
+              <span>{agyStatusNote}</span>
+            ) : null}
+          </div>
+          {officialAgyQuota.snapshot?.fetchedAtIso ? (
+            <span className="text-3xs text-muted-foreground/85 tabular-nums">
+              {gt("Cached {time}", {
+                time: new Date(officialAgyQuota.snapshot.fetchedAtIso).toLocaleTimeString(),
+              })}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
 }

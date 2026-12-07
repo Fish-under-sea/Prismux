@@ -56,6 +56,8 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { newCommandId, readCaller, resolveProjectId, unavailable } from "../../threadAccess.ts";
 import { ProjectToolkit } from "./tools.ts";
+import * as ChiefCompletionBridge from "../../../chief/ChiefCompletionBridge.ts";
+import { isChiefWorkspacePath } from "../../../chief/chiefWorkspace.ts";
 
 const isAboveCeilingError = Schema.is(OrchestratorRuntimeModeAboveCeilingError);
 
@@ -583,6 +585,56 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         );
         const thread = result.projection.thread;
         const run = result.projection.runs.find((run) => run.userMessageId === messageId);
+        // 若由主秘书工作区跨项目新建线程（含主秘书新起项目/工作区），将该线程永久纳入主秘书管辖（打 chief-managed 标签），
+        // 并在启动了 run 时自动登记完成追踪，确保任务完成后全渠道回执给主秘书。
+        if (caller !== undefined && thread.projectId !== caller.projectId) {
+          const bridgeOpt = yield* Effect.serviceOption(
+            ChiefCompletionBridge.ChiefCompletionBridge,
+          );
+          if (Option.isSome(bridgeOpt)) {
+            const callerProjectOpt = yield* Project.ProjectService.pipe(
+              Effect.flatMap((projects) =>
+                projects.getById(caller.projectId, { includeDeleted: true }),
+              ),
+              Effect.orElseSucceed(() => Option.none<ProjectRecord>()),
+            );
+            if (
+              Option.isSome(callerProjectOpt) &&
+              isChiefWorkspacePath(callerProjectOpt.value.workspaceRoot)
+            ) {
+              const targetProjectTitle =
+                project?.title ??
+                (yield* Project.ProjectService.pipe(
+                  Effect.flatMap((projects) =>
+                    projects.getById(thread.projectId, { includeDeleted: true }),
+                  ),
+                  Effect.orElseSucceed(() => Option.none<ProjectRecord>()),
+                  Effect.map((opt) => (Option.isSome(opt) ? opt.value.title : undefined)),
+                ));
+              yield* bridgeOpt.value
+                .registerManagedThread({
+                  threadId: thread.id,
+                  projectId: thread.projectId,
+                  ...(targetProjectTitle ? { projectTitle: targetProjectTitle } : {}),
+                  ...(thread.title ? { threadTitle: thread.title } : {}),
+                  parentThreadId: caller.id,
+                })
+                .pipe(Effect.ignore);
+              if (run !== undefined) {
+                yield* bridgeOpt.value
+                  .registerDelegatedRun({
+                    runId: run.id,
+                    threadId: thread.id,
+                    projectId: thread.projectId,
+                    ...(targetProjectTitle ? { projectTitle: targetProjectTitle } : {}),
+                    ...(thread.title ? { threadTitle: thread.title } : {}),
+                    parentThreadId: caller.id,
+                  })
+                  .pipe(Effect.ignore);
+              }
+            }
+          }
+        }
         return {
           threadId: thread.id,
           link: McpInvocationContext.threadLinkFor(scope, thread.id, thread.title),

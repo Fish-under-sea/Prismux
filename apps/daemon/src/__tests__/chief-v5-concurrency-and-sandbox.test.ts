@@ -1335,4 +1335,117 @@ describe("Chief v5 concurrency, Fast-Ack pushback, and QQ group anti-injection s
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("Cross-workspace QQ DM task receipt: handleSubagentSettled re-injects into Chief, deduplicates by runId, and falls back to direct QQ push when Chief is offline", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "prismux-chief-cw-receipt-"));
+    try {
+      const chiefManager = new ChiefThreadManager({ dataDir: dir });
+      await chiefManager.init();
+      const groupPool = {
+        enqueue: async () => ({ ok: true, reply: "" }),
+        getStats: () => ({ activeWorkers: 0, pendingMessages: 0, maxWorkers: 2 }),
+      } as unknown as GroupChatWorkerPool;
+
+      let bridgeOnline = true;
+      const coreBridge = new CoreChiefBridgeClient({
+        coreHttpUrl: "http://127.0.0.1:49995",
+        coreToken: "tok",
+        fetchImpl: async (url) => {
+          if (!bridgeOnline) {
+            throw new Error("bridge offline");
+          }
+          if (String(url).endsWith("/api/internal/chief/dispatch-turn")) {
+            return new Response(
+              JSON.stringify({
+                ok: true,
+                settled: true,
+                fastAck: false,
+                threadId: "th-chief-cw",
+                runId: "run-chief-summary",
+                replyText: "主人，OtherRepo 工作区的任务已经跑通啦！",
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          }
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        },
+      });
+
+      const pushedOutbounds: Array<Record<string, unknown>> = [];
+      const dispatcher = new ChiefIngressDispatcher({
+        chiefManager,
+        groupPool,
+        coreBridge,
+        onPushOwnerOutbound: async (payload) => {
+          pushedOutbounds.push(payload as unknown as Record<string, unknown>);
+          return { ok: true };
+        },
+      });
+
+      // 1. Cross-workspace settled -> Chief summarizes and pushes back to owner QQ DM
+      const first = await dispatcher.handleSubagentSettled({
+        kind: "cross_workspace_thread",
+        parentThreadId: "th-chief-cw",
+        childThreadId: "th-worker-b",
+        childProjectId: "proj-b",
+        childProjectTitle: "OtherRepo",
+        runId: "run-worker-100",
+        title: "修复导出脚本",
+        status: "completed",
+        summary: "已修复导出脚本并通过单测",
+        correlationId: "corr-cw-1",
+        source: "qq_private",
+        replyTarget: { kind: "qq_private", targetId: "1661715118" },
+      });
+      assert.equal(first.handled, true);
+      assert.equal(first.pushed, true);
+      assert.equal(pushedOutbounds.length, 1);
+      assert.match(String(pushedOutbounds[0]?.["message"]), /OtherRepo 工作区的任务已经跑通/);
+
+      // 2. Duplicate delivery for same runId is ignored
+      const dup = await dispatcher.handleSubagentSettled({
+        kind: "cross_workspace_thread",
+        runId: "run-worker-100",
+        status: "completed",
+        replyTarget: { kind: "qq_private", targetId: "1661715118" },
+      });
+      assert.equal(dup.pushed, false);
+      assert.equal(pushedOutbounds.length, 1);
+
+      // 3. When Chief bridge is offline, guaranteed direct fallback receipt pushes to owner QQ DM
+      bridgeOnline = false;
+      const fallback = await dispatcher.handleSubagentSettled({
+        kind: "cross_workspace_thread",
+        childThreadId: "th-worker-c",
+        childProjectTitle: "MobileApp",
+        runId: "run-worker-200",
+        title: "打包 APK",
+        status: "completed",
+        summary: "APK 构建完成",
+        replyTarget: { kind: "qq_private", targetId: "1661715118" },
+      });
+      assert.equal(fallback.handled, true);
+      assert.equal(fallback.pushed, true);
+      assert.equal(pushedOutbounds.length, 2);
+      assert.match(String(pushedOutbounds[1]?.["message"]), /MobileApp/);
+      assert.match(String(pushedOutbounds[1]?.["message"]), /APK 构建完成/);
+
+      // 4. Desktop-origin cross-workspace task STILL feeds back into Chief main thread without spamming QQ
+      bridgeOnline = true;
+      const desktopRes = await dispatcher.handleSubagentSettled({
+        kind: "cross_workspace_thread",
+        childThreadId: "th-worker-desktop",
+        childProjectTitle: "NewProject",
+        runId: "run-worker-300",
+        title: "初始化脚手架",
+        status: "completed",
+        summary: "脚手架初始化完成",
+        replyTarget: { kind: "desktop" },
+      });
+      assert.equal(desktopRes.handled, true);
+      assert.equal(pushedOutbounds.length, 2, "Desktop-origin receipt must not push to QQ");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

@@ -127,6 +127,8 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ChiefCompletionBridge from "../chief/ChiefCompletionBridge.ts";
+import { isChiefWorkspacePath } from "../chief/chiefWorkspace.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -1485,6 +1487,9 @@ const make = Effect.gen(function* () {
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
   const projects = yield* ProjectService.ProjectService;
+  const chiefCompletionBridgeOpt = yield* Effect.serviceOption(
+    ChiefCompletionBridge.ChiefCompletionBridge,
+  );
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -4377,6 +4382,49 @@ const make = Effect.gen(function* () {
                 ),
           ),
         );
+      // 若由主秘书工作区跨项目向其他工作区线程派发任务，自动向 ChiefCompletionBridge 登记完成追踪，
+      // 确保该跨工作区任务结束后全渠道回执给主秘书；若目标线程非用户手动创建，同步纳入主秘书管辖。
+      if (
+        parent !== undefined &&
+        Option.isSome(chiefCompletionBridgeOpt) &&
+        target.thread.projectId !== parent.thread.projectId
+      ) {
+        const callerProjectOpt = yield* projects
+          .getById(parent.thread.projectId, { includeDeleted: true })
+          .pipe(Effect.orElseSucceed(() => Option.none()));
+        if (
+          Option.isSome(callerProjectOpt) &&
+          isChiefWorkspacePath(callerProjectOpt.value.workspaceRoot)
+        ) {
+          const targetProjectOpt = yield* projects
+            .getById(target.thread.projectId, { includeDeleted: true })
+            .pipe(Effect.orElseSucceed(() => Option.none()));
+          const targetProjectTitle = Option.isSome(targetProjectOpt)
+            ? targetProjectOpt.value.title
+            : undefined;
+          if (target.thread.createdBy !== "user") {
+            yield* chiefCompletionBridgeOpt.value
+              .registerManagedThread({
+                threadId: input.threadId,
+                projectId: target.thread.projectId,
+                ...(targetProjectTitle ? { projectTitle: targetProjectTitle } : {}),
+                ...(target.thread.title ? { threadTitle: target.thread.title } : {}),
+                parentThreadId: parent.thread.id,
+              })
+              .pipe(Effect.ignore);
+          }
+          yield* chiefCompletionBridgeOpt.value
+            .registerDelegatedRun({
+              runId: result.run.id,
+              threadId: input.threadId,
+              projectId: target.thread.projectId,
+              ...(targetProjectTitle ? { projectTitle: targetProjectTitle } : {}),
+              ...(target.thread.title ? { threadTitle: target.thread.title } : {}),
+              parentThreadId: parent.thread.id,
+            })
+            .pipe(Effect.ignore);
+        }
+      }
       return {
         threadId: input.threadId,
         link: threadLinkFor(scope, input.threadId, target.thread.title),

@@ -2671,6 +2671,57 @@ html[data-pmx-theme="dark"] .pmx-step-card,
   border-color: color-mix(in srgb, var(--contrast-border) 80%, transparent);
 }
 
+/* Usage statistics modal cards & control pills: lifted warm slate in Dark mode and crisp single-pass glass
+ * inside AppRouteModal (`overlays` zone) so cards never look pitch-black or suffer nested backdrop blur. */
+.pmx-usage-card {
+  border-width: 1px;
+  background: color-mix(in srgb, var(--muted) 42%, var(--card));
+  border-color: color-mix(in srgb, var(--foreground) 10%, transparent);
+}
+
+html.dark .pmx-usage-card,
+html[data-pmx-theme="dark"] .pmx-usage-card,
+.dark .pmx-usage-card {
+  background: color-mix(in srgb, var(--muted) 76%, var(--card));
+  border-color: color-mix(in srgb, var(--foreground) 11%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--foreground) 5%, transparent);
+}
+
+html[data-pmx-glass="1"] .pmx-usage-card,
+html [data-pmx-glass="1"] .pmx-usage-card {
+  background: color-mix(
+    in srgb,
+    var(--pmx-card-bg, color-mix(in srgb, var(--muted) 72%, var(--card))) 82%,
+    color-mix(in srgb, var(--foreground) 5%, transparent)
+  );
+  border-color: var(--pmx-glass-border, color-mix(in srgb, var(--foreground) 12%, transparent));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--foreground) 7%, transparent);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.pmx-usage-control-pill {
+  border: 1px solid color-mix(in srgb, var(--foreground) 11%, transparent);
+  background: color-mix(in srgb, var(--muted) 55%, var(--card));
+}
+
+html.dark .pmx-usage-control-pill,
+html[data-pmx-theme="dark"] .pmx-usage-control-pill,
+.dark .pmx-usage-control-pill {
+  border-color: color-mix(in srgb, var(--foreground) 12%, transparent);
+  background: color-mix(in srgb, var(--muted) 80%, var(--card));
+}
+
+html[data-pmx-glass="1"] .pmx-usage-control-pill,
+html [data-pmx-glass="1"] .pmx-usage-control-pill {
+  border-color: var(--pmx-glass-border, color-mix(in srgb, var(--foreground) 13%, transparent));
+  background: color-mix(
+    in srgb,
+    var(--pmx-card-bg, var(--muted)) 72%,
+    color-mix(in srgb, var(--foreground) 6%, transparent)
+  );
+}
+
 /* Tool/command/file-change step cards sit inside SmoothDisclosure over the already-frosted
  * mainCanvas surface: keep a crisp translucent glass surface without per-card backdrop-filter
  * so expanding/collapsing rows stays 60-120 FPS without reallocating 4K blur render passes. */

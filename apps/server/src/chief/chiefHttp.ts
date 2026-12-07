@@ -42,6 +42,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as VcsDriver from "../vcs/VcsDriver.ts";
 import * as ChiefCompletionBridge from "./ChiefCompletionBridge.ts";
 import {
+  CHIEF_MANAGED_THREAD_TAG,
   formatChiefMainThreadTitle,
   formatChiefWorkspaceTitle,
   isChiefWorkspacePath,
@@ -1200,24 +1201,45 @@ const statusRoute = HttpRouter.add(
     const allActiveEntries = yield* threadManagement
       .listProjectThreads({ includeSubagents: true })
       .pipe(Effect.orElseSucceed(() => []));
+    const managedThreadIds = yield* completionBridge
+      .listManagedThreadIds()
+      .pipe(Effect.orElseSucceed(() => new Set<ThreadId>()));
 
-    const subagentEntries = allActiveEntries.filter((entry) => {
-      const isChildOfChief =
-        mainEntry !== undefined && entry.lineage.parentThreadId === mainEntry.id;
-      const isChiefProjectSubagent =
-        entry.projectId === project.id && entry.lineage.parentThreadId !== null;
-      return isChildOfChief || isChiefProjectSubagent;
-    });
-
-    const activeSubagents = yield* Effect.forEach(subagentEntries, (entry) =>
+    const activeSubagentsRaw = yield* Effect.forEach(allActiveEntries, (entry) =>
       Effect.gen(function* () {
+        if (mainEntry !== undefined && entry.id === mainEntry.id) return null;
+        const isChildOfChief =
+          mainEntry !== undefined && entry.lineage.parentThreadId === mainEntry.id;
+        const isChiefProjectSubagent =
+          entry.projectId === project.id && entry.lineage.parentThreadId !== null;
+        const isRuntimeManaged = managedThreadIds.has(entry.id);
         const shell = yield* threadManagement
           .getThreadShell(entry.id)
           .pipe(Effect.orElseSucceed(() => null));
+        if (shell?.archivedAt != null) return null;
+        const isPersistedManaged =
+          shell?.tags?.includes(CHIEF_MANAGED_THREAD_TAG) === true && shell.createdBy !== "user";
+        if (
+          !isChildOfChief &&
+          !isChiefProjectSubagent &&
+          !isRuntimeManaged &&
+          !isPersistedManaged
+        ) {
+          return null;
+        }
+        let displayTitle = entry.title;
+        if (entry.projectId !== project.id) {
+          const targetProjectOpt = yield* projectService
+            .getById(entry.projectId, { includeDeleted: true })
+            .pipe(Effect.orElseSucceed(() => Option.none()));
+          if (Option.isSome(targetProjectOpt) && targetProjectOpt.value.title.trim()) {
+            displayTitle = `[${targetProjectOpt.value.title.trim()}] ${entry.title}`;
+          }
+        }
         return {
           threadId: entry.id,
           projectId: entry.projectId,
-          title: entry.title,
+          title: displayTitle,
           status: shell?.activityRunStatus ?? shell?.status ?? "idle",
           provider: shell?.modelSelection.instanceId ?? "antigravity",
           model: shell?.modelSelection.model ?? "default",
@@ -1225,6 +1247,9 @@ const statusRoute = HttpRouter.add(
           updatedAt: DateTime.toEpochMillis(entry.updatedAt) || nowMs,
         };
       }),
+    );
+    const activeSubagents = activeSubagentsRaw.filter(
+      (item): item is NonNullable<typeof item> => item !== null,
     );
 
     const mainShell =

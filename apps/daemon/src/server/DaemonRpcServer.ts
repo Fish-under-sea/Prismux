@@ -2280,6 +2280,11 @@ export class DaemonRpcServer {
           rawDeliveryMode === "card"
             ? rawDeliveryMode
             : undefined;
+        const rawVoice = body["voice"] === true;
+        const rawVoiceText =
+          typeof body["voiceText"] === "string" && body["voiceText"].trim().length > 0
+            ? body["voiceText"].trim().slice(0, 800)
+            : undefined;
         const pushed = await this.onSendQqPrivateMessage(targetId, message, {
           ...(typeof body["correlationId"] === "string"
             ? { correlationId: body["correlationId"] }
@@ -2292,6 +2297,8 @@ export class DaemonRpcServer {
           ...(typeof body["forwardTitle"] === "string"
             ? { forwardTitle: body["forwardTitle"] }
             : {}),
+          ...(rawVoice ? { voice: true } : {}),
+          ...(rawVoiceText !== undefined ? { voiceText: rawVoiceText } : {}),
           ...(validatedAttachments.length > 0 ? { attachments: validatedAttachments } : {}),
           source: "chief_outbound",
         });
@@ -2356,6 +2363,11 @@ export class DaemonRpcServer {
           rawDeliveryMode === "card"
             ? rawDeliveryMode
             : undefined;
+        const rawVoice = body["voice"] === true;
+        const rawVoiceText =
+          typeof body["voiceText"] === "string" && body["voiceText"].trim().length > 0
+            ? body["voiceText"].trim().slice(0, 800)
+            : undefined;
         const pushed = await this.onSendQqGroupMessage(rawGroupId, message, {
           ...(typeof body["correlationId"] === "string"
             ? { correlationId: body["correlationId"] }
@@ -2369,6 +2381,8 @@ export class DaemonRpcServer {
           ...(typeof body["forwardTitle"] === "string"
             ? { forwardTitle: body["forwardTitle"] }
             : {}),
+          ...(rawVoice ? { voice: true } : {}),
+          ...(rawVoiceText !== undefined ? { voiceText: rawVoiceText } : {}),
           ...(validatedAttachments.length > 0 ? { attachments: validatedAttachments } : {}),
           ownerAuthorized: true,
           source: "chief_outbound",
@@ -2625,8 +2639,57 @@ export class DaemonRpcServer {
           `Scope "${trustedCallerScope}" is not permitted to access /v1/chief/subagent-settled.`,
         );
       }
-      await readJsonBody(req);
-      writeJsonResponse(res, 200, { ok: true });
+      const rawBody = await readJsonBody(req);
+      const body = isRecord(rawBody) ? rawBody : {};
+      const rawTarget = isRecord(body["replyTarget"]) ? body["replyTarget"] : null;
+      const replyTarget =
+        rawTarget !== null
+          ? {
+              kind:
+                rawTarget["kind"] === "qq_group" ||
+                rawTarget["kind"] === "email" ||
+                rawTarget["kind"] === "overnight_factory" ||
+                rawTarget["kind"] === "desktop"
+                  ? (rawTarget["kind"] as "qq_group" | "email" | "overnight_factory" | "desktop")
+                  : ("qq_private" as const),
+              targetId:
+                typeof rawTarget["targetId"] === "string" ? rawTarget["targetId"] : undefined,
+              messageId:
+                typeof rawTarget["messageId"] === "string" ? rawTarget["messageId"] : undefined,
+              senderId:
+                typeof rawTarget["senderId"] === "string" ? rawTarget["senderId"] : undefined,
+              groupName:
+                typeof rawTarget["groupName"] === "string" ? rawTarget["groupName"] : undefined,
+              recipient:
+                typeof rawTarget["recipient"] === "string" ? rawTarget["recipient"] : undefined,
+              subject: typeof rawTarget["subject"] === "string" ? rawTarget["subject"] : undefined,
+              inReplyTo:
+                typeof rawTarget["inReplyTo"] === "string" ? rawTarget["inReplyTo"] : undefined,
+            }
+          : undefined;
+      const result = this.chiefIngress
+        ? await this.chiefIngress.handleSubagentSettled({
+            kind: typeof body["kind"] === "string" ? body["kind"] : undefined,
+            parentThreadId:
+              typeof body["parentThreadId"] === "string" ? body["parentThreadId"] : undefined,
+            childThreadId:
+              typeof body["childThreadId"] === "string" ? body["childThreadId"] : undefined,
+            childProjectId:
+              typeof body["childProjectId"] === "string" ? body["childProjectId"] : undefined,
+            childProjectTitle:
+              typeof body["childProjectTitle"] === "string" ? body["childProjectTitle"] : undefined,
+            runId: typeof body["runId"] === "string" ? body["runId"] : undefined,
+            taskId: typeof body["taskId"] === "string" ? body["taskId"] : undefined,
+            title: typeof body["title"] === "string" ? body["title"] : null,
+            status: typeof body["status"] === "string" ? body["status"] : undefined,
+            summary: typeof body["summary"] === "string" ? body["summary"] : undefined,
+            correlationId:
+              typeof body["correlationId"] === "string" ? body["correlationId"] : undefined,
+            source: typeof body["source"] === "string" ? body["source"] : undefined,
+            replyTarget,
+          })
+        : { handled: true, pushed: false, detail: "Chief ingress unavailable." };
+      writeJsonResponse(res, 200, { ok: true, ...result });
       return true;
     }
 

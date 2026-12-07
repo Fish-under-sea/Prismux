@@ -272,6 +272,7 @@ export function UsagePage() {
   const chartView: UsageChartViewMode = preferences.chartView ?? "heatmap";
   const showingLimits = metric === "limits";
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [limitsRefreshSignal, setLimitsRefreshSignal] = useState(0);
   const [limitsNow, setLimitsNow] = useState(() => Date.now());
   const refreshingRef = useRef(false);
   const [priceDialog, setPriceDialog] = useState<{ readonly model?: string } | null>(null);
@@ -425,6 +426,7 @@ export function UsagePage() {
     if (showingLimits) {
       refreshingRef.current = true;
       setIsRefreshing(true);
+      setLimitsRefreshSignal((prev) => prev + 1);
       void refreshLimits().finally(() => {
         refreshingRef.current = false;
         setIsRefreshing(false);
@@ -571,10 +573,10 @@ export function UsagePage() {
         </header>
 
         <ScrollArea className="min-h-0 flex-1" observeContent>
-          <WorkspacePageContainer width="wide">
-            <div className="flex flex-col gap-4">
+          <WorkspacePageContainer width="full" className="gap-3.5 px-4 pt-3.5 pb-6 sm:px-5">
+            <div className="flex flex-col gap-3.5">
               {/* Second Row: Capsule Filter Strip (matching HTML shell) */}
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
                 {!showingLimits ? (
                   <>
                     <Menu>
@@ -582,7 +584,7 @@ export function UsagePage() {
                         render={
                           <button
                             type="button"
-                            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-foreground/[0.12] bg-card/80 px-2.5 text-xs font-medium text-foreground transition-colors hover:border-foreground/[0.2] hover:bg-foreground/[0.06]"
+                            className="pmx-usage-control-pill inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-foreground transition-colors hover:border-foreground/[0.2] hover:bg-foreground/[0.06]"
                           />
                         }
                         aria-label={gt("Usage period")}
@@ -651,7 +653,7 @@ export function UsagePage() {
                   <div
                     role="group"
                     aria-label={gt("Usage mode")}
-                    className="inline-flex h-8 items-center gap-0.5 rounded-lg border border-foreground/[0.12] bg-card/80 p-0.75"
+                    className="pmx-usage-control-pill inline-flex h-8 items-center gap-0.5 rounded-lg p-0.75"
                   >
                     <button
                       type="button"
@@ -692,7 +694,7 @@ export function UsagePage() {
               </div>
 
               {selectedEnvironments.length === 0 ? (
-                <div className="rounded-xl border border-foreground/[0.09] bg-card/75 px-5 py-10 text-center text-sm text-muted-foreground backdrop-blur-md">
+                <div className="pmx-step-card pmx-usage-card rounded-xl px-5 py-10 text-center text-sm text-muted-foreground">
                   {environments.length === 0
                     ? showingLimits
                       ? gt("Connect an environment to see limits.")
@@ -702,17 +704,18 @@ export function UsagePage() {
                       : gt("Select an environment to see usage.")}
                 </div>
               ) : showingLimits ? (
-                <div className="rounded-xl border border-foreground/[0.09] bg-card/75 p-5 backdrop-blur-md">
+                <div className="pmx-step-card pmx-usage-card rounded-xl p-4 sm:p-5">
                   <UsageLimitsSection
                     selectedEnvironmentIds={selectedEnvironmentIds}
                     hiddenProviders={hiddenProviders}
                     now={limitsNow}
+                    refreshSignal={limitsRefreshSignal}
                   />
                 </div>
               ) : shown === null ? (
                 <UsageSkeleton />
               ) : !canReadDiagnostics ? (
-                <div className="space-y-2 rounded-xl border border-foreground/[0.09] bg-card/75 py-12 text-center text-sm text-muted-foreground backdrop-blur-md">
+                <div className="pmx-step-card pmx-usage-card space-y-2 rounded-xl py-12 text-center text-sm text-muted-foreground">
                   {selectedEnvironments.map((environment) => (
                     <p key={environment.environmentId}>
                       {selectedEnvironments.length > 1
@@ -933,8 +936,8 @@ function UsageOverview({
         </p>
       ))}
 
-      {/* Unified dark/glass hero card: 4 KPI tabs in requested order + collapsible detail drawer + Heatmap/Trend switcher */}
-      <section className="overflow-hidden rounded-xl border border-foreground/[0.09] bg-card/75 shadow-xs backdrop-blur-md">
+      {/* Unified tri-mode hero card: 4 KPI tabs in requested order + collapsible detail drawer + Heatmap/Trend switcher */}
+      <section className="pmx-step-card pmx-usage-card overflow-hidden rounded-xl shadow-xs">
         {/* Top 4-column KPI header: 真实 token 消耗 | 缓存命中率 | 平均速度 | 总成本 */}
         <div className="relative border-b border-foreground/[0.08]">
           <div className="grid grid-cols-2 lg:grid-cols-4">
@@ -1396,7 +1399,7 @@ function UsageOverview({
       </section>
 
       {/* Secondary Breakdown Card (matching HTML dual-card shell) */}
-      <section className="flex flex-col gap-3.5 rounded-xl border border-foreground/[0.09] bg-card/75 p-5 shadow-xs backdrop-blur-md">
+      <section className="pmx-step-card pmx-usage-card flex flex-col gap-3.5 rounded-xl p-4 shadow-xs sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-sm font-semibold text-foreground">
             <T>Breakdown</T>
@@ -1404,7 +1407,7 @@ function UsageOverview({
           <div
             role="group"
             aria-label={gt("Usage breakdown")}
-            className="inline-flex h-8 items-center gap-0.5 rounded-lg border border-foreground/[0.12] bg-background/45 p-0.75"
+            className="pmx-usage-control-pill inline-flex h-8 items-center gap-0.5 rounded-lg p-0.75"
           >
             {(
               [
@@ -1750,7 +1753,7 @@ function UsageProviderPillBar({
     <div
       role="group"
       aria-label={gt("Provider filter")}
-      className="inline-flex h-8 items-center gap-0.5 rounded-lg border border-foreground/[0.12] bg-card/80 p-0.75"
+      className="pmx-usage-control-pill inline-flex h-8 items-center gap-0.5 rounded-lg p-0.75"
     >
       <button
         type="button"
@@ -1865,7 +1868,7 @@ function UsageEnvironmentFilter({
         render={
           <button
             type="button"
-            className="inline-flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-lg border border-foreground/[0.12] bg-card/80 px-2.5 text-xs font-medium text-foreground transition-colors hover:border-foreground/[0.2] hover:bg-foreground/[0.06]"
+            className="pmx-usage-control-pill inline-flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-foreground transition-colors hover:border-foreground/[0.2] hover:bg-foreground/[0.06]"
           />
         }
       >
@@ -2001,8 +2004,8 @@ function UsageEnvironmentFilter({
 
 function UsageSkeleton() {
   return (
-    <div className="flex flex-col gap-4">
-      <section className="overflow-hidden rounded-xl border border-foreground/[0.09] bg-card/75 backdrop-blur-md">
+    <div className="flex flex-col gap-3.5">
+      <section className="pmx-step-card pmx-usage-card overflow-hidden rounded-xl">
         <div className="grid grid-cols-2 border-b border-foreground/[0.08] lg:grid-cols-4">
           {[0, 1, 2, 3].map((slot) => (
             <div key={slot} className="flex flex-col gap-2 px-5 py-4">
@@ -2020,7 +2023,7 @@ function UsageSkeleton() {
         </div>
       </section>
 
-      <section className="flex flex-col gap-3 rounded-xl border border-foreground/[0.09] bg-card/75 p-5 backdrop-blur-md">
+      <section className="pmx-step-card pmx-usage-card flex flex-col gap-3 rounded-xl p-4 sm:p-5">
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-sm font-semibold text-foreground">
             <T>Breakdown</T>

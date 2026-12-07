@@ -625,6 +625,8 @@ export class QqPluginRuntime {
   private readonly rateLimiter: AntiRiskRateLimiter;
   private readonly stickerStore: StickerLibraryStore | null;
   private governance: QqGovernanceSettings;
+  private governanceMtimeMs: number | null = null;
+  private readonly initialPacingOverride?: Partial<GroupPacingConfig>;
   private readonly notifications: QqOwnerNotificationRecord[] = [];
   private readonly onOwnerNotification?: (
     record: QqOwnerNotificationRecord,
@@ -664,7 +666,9 @@ export class QqPluginRuntime {
     this.onOwnerNotification = options?.onOwnerNotification;
     this.randomFn = options?.randomFn ?? Math.random;
     this.ttsFetchFn = options?.ttsFetchFn;
+    this.initialPacingOverride = options?.pacingConfig;
     this.governance = loadPersistedGovernance(this.pluginDataDir);
+    this.governanceMtimeMs = this.readGovernanceFileMtimeMs();
     if (options?.pacingConfig) {
       this.governance = {
         ...this.governance,
@@ -1133,7 +1137,38 @@ export class QqPluginRuntime {
     return this.stickerStore;
   }
 
+  private readGovernanceFileMtimeMs(): number | null {
+    if (!this.pluginDataDir) return null;
+    const filePath = join(this.pluginDataDir, GOVERNANCE_CONFIG_FILENAME);
+    try {
+      return statSync(filePath).mtimeMs;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * 轻量 mtime 热重载：若 `group-governance.json` 在进程运行期间被外部修改（如更改 TTS mode / format / referenceId），
+   * 无需重启插件即自动同步最新配置。
+   */
+  private refreshGovernanceIfChanged(): void {
+    if (!this.pluginDataDir) return;
+    const currentMtime = this.readGovernanceFileMtimeMs();
+    if (currentMtime === null || currentMtime === this.governanceMtimeMs) return;
+    const reloaded = loadPersistedGovernance(this.pluginDataDir);
+    this.governance = this.initialPacingOverride
+      ? {
+          ...reloaded,
+          pacing: { ...reloaded.pacing, ...this.initialPacingOverride },
+        }
+      : reloaded;
+    this.pacingEngine.updateConfig(this.governance.pacing);
+    this.atmosphereGuard.updateConfig(this.governance.atmosphere);
+    this.governanceMtimeMs = currentMtime;
+  }
+
   getGovernance(): QqGovernanceSettings {
+    this.refreshGovernanceIfChanged();
     return {
       preset: this.governance.preset,
       pacing: this.pacingEngine.getConfig(),
@@ -1203,6 +1238,7 @@ export class QqPluginRuntime {
       tts: nextTts,
     };
     savePersistedGovernance(this.pluginDataDir, this.governance);
+    this.governanceMtimeMs = this.readGovernanceFileMtimeMs();
     return this.getGovernance();
   }
 
@@ -1233,6 +1269,7 @@ export class QqPluginRuntime {
     this.atmosphereGuard.updateConfig(merged.atmosphere);
     this.governance = merged;
     savePersistedGovernance(this.pluginDataDir, this.governance);
+    this.governanceMtimeMs = this.readGovernanceFileMtimeMs();
     return this.getGovernance();
   }
 
@@ -2063,6 +2100,8 @@ export class QqPluginRuntime {
     readonly atUserId?: string;
     readonly pokeTargetUserId?: string;
     readonly immediate?: boolean;
+    readonly voice?: boolean;
+    readonly voiceText?: string;
     readonly attachments?: ReadonlyArray<OutboundFileAttachment>;
   }): Promise<{
     ok: boolean;
@@ -2071,6 +2110,7 @@ export class QqPluginRuntime {
     deduplicated?: boolean;
     error?: string;
   }> {
+    this.refreshGovernanceIfChanged();
     const trimmed = input.rawText.trim();
     const attachmentsAllowed = input.allowAttachments === true || input.target.kind === "private";
     const explicitAttachments =
@@ -2188,31 +2228,55 @@ export class QqPluginRuntime {
     let cardCount = 0;
     const inlineAttachmentErrors: string[] = [];
 
-    // Optional TTS evaluation (private DM & group chat behave identically; zero LLM prompt overhead).
+    // Optional TTS evaluation (private DM & owner-authorized group chat behave identically; zero LLM prompt overhead).
+    // 群聊中主人的语音意图单独存储在 `grp:<gid>:owner`，避免异步主秘书回合期间被普通群友消息误抢或覆盖。
     const nowMs = Date.now();
-    const rawPendingIntent = this.pendingVoiceIntentByTarget.get(targetKey) ?? null;
-    const pendingIntent =
-      rawPendingIntent && nowMs - rawPendingIntent.requestedAtMs <= 5 * 60_000
-        ? rawPendingIntent
+    const ownerScopedVoiceKey =
+      input.target.kind === "group" && input.isOwnerAuthorized === true
+        ? `${targetKey}:owner`
         : null;
-    if (rawPendingIntent && !pendingIntent) {
-      this.pendingVoiceIntentByTarget.delete(targetKey);
+    const readValidPendingIntent = (key: string): InboundVoiceTriggerIntent | null => {
+      const raw = this.pendingVoiceIntentByTarget.get(key) ?? null;
+      if (!raw) return null;
+      if (nowMs - raw.requestedAtMs <= 5 * 60_000) return raw;
+      this.pendingVoiceIntentByTarget.delete(key);
+      return null;
+    };
+    let consumedVoiceIntentKey: string | null = null;
+    let pendingIntent: InboundVoiceTriggerIntent | null = null;
+    if (ownerScopedVoiceKey) {
+      pendingIntent = readValidPendingIntent(ownerScopedVoiceKey);
+      if (pendingIntent) consumedVoiceIntentKey = ownerScopedVoiceKey;
+    }
+    if (!pendingIntent) {
+      pendingIntent = readValidPendingIntent(targetKey);
+      if (pendingIntent) consumedVoiceIntentKey = targetKey;
     }
     const plainBubbleText = plan
       .filter((item): item is Extract<QqDeliveryItem, { kind: "text" }> => item.kind === "text")
       .map((item) => item.text)
       .join(" ")
       .trim();
-    const ttsDecision = shouldSynthesizeQqVoice({
-      config: this.governance.tts,
-      replyText: plainBubbleText || trimmed,
-      pendingIntentReason: pendingIntent?.reason ?? null,
-      lastVoiceSentAtMs: this.lastVoiceSentAtByTarget.get(targetKey) ?? null,
-      nowMs,
-    });
+    const audioExtRe = /\.(?:mp3|wav|ogg|opus|silk|amr|m4a|aac|flac)$/i;
+    const hasExplicitAudioAttachment =
+      explicitAttachments.some((att) => att.kind === "audio" || audioExtRe.test(att.path)) ||
+      plan.some((item) => item.kind === "attachment" && audioExtRe.test(item.path));
+    const voiceCooldownKey = ownerScopedVoiceKey ?? targetKey;
+    const ttsDecision =
+      hasExplicitAudioAttachment && input.voice !== true
+        ? { shouldSpeak: false, skipReason: "audio_attachment_present" as const }
+        : shouldSynthesizeQqVoice({
+            config: this.governance.tts,
+            replyText: plainBubbleText || trimmed,
+            pendingIntentReason: pendingIntent?.reason ?? null,
+            ...(input.voice === true ? { explicitVoice: true } : {}),
+            ...(input.voiceText ? { explicitVoiceText: input.voiceText } : {}),
+            lastVoiceSentAtMs: this.lastVoiceSentAtByTarget.get(voiceCooldownKey) ?? null,
+            nowMs,
+          });
     // Preserve pending `/voice` intent across system/approval notices; consume it on real replies.
-    if (pendingIntent && ttsDecision.skipReason !== "system_or_empty") {
-      this.pendingVoiceIntentByTarget.delete(targetKey);
+    if (pendingIntent && consumedVoiceIntentKey && ttsDecision.skipReason !== "system_or_empty") {
+      this.pendingVoiceIntentByTarget.delete(consumedVoiceIntentKey);
     }
 
     let synthesizedVoice: QqTtsSynthesisResult | null = null;
@@ -2423,7 +2487,7 @@ export class QqPluginRuntime {
 
       if (voiceDelivery.ok) {
         this.rateLimiter.recordSendSuccess();
-        this.lastVoiceSentAtByTarget.set(targetKey, Date.now());
+        this.lastVoiceSentAtByTarget.set(voiceCooldownKey, Date.now());
         sentCount += 1;
         this.controller
           .getLogBuffer()
@@ -2539,6 +2603,8 @@ export class QqPluginRuntime {
       readonly replyToMessageId?: string;
       readonly deliveryMode?: QqOutboundDeliveryMode;
       readonly forwardTitle?: string;
+      readonly voice?: boolean;
+      readonly voiceText?: string;
       readonly attachments?: ReadonlyArray<OutboundFileAttachment>;
     },
   ): Promise<{ ok: boolean; error?: string }> {
@@ -2563,6 +2629,8 @@ export class QqPluginRuntime {
         ...(options?.replyToMessageId ? { replyToMessageId: options.replyToMessageId } : {}),
         ...(options?.deliveryMode ? { deliveryMode: options.deliveryMode } : {}),
         ...(options?.forwardTitle ? { forwardTitle: options.forwardTitle } : {}),
+        ...(options?.voice === true ? { voice: true } : {}),
+        ...(options?.voiceText ? { voiceText: options.voiceText } : {}),
         immediate: options?.immediate,
         attachments: options?.attachments,
       });
@@ -2607,6 +2675,8 @@ export class QqPluginRuntime {
         ...(meta?.replyToMessageId ? { replyToMessageId: meta.replyToMessageId } : {}),
         ...(meta?.atUserId ? { atUserId: meta.atUserId } : {}),
         ...(meta?.atUserId ? { pokeTargetUserId: meta.atUserId } : {}),
+        ...(meta?.voice === true ? { voice: true } : {}),
+        ...(meta?.voiceText ? { voiceText: meta.voiceText } : {}),
         attachments: meta?.attachments,
       });
       if (res.sentCount > 0) {
@@ -3645,7 +3715,13 @@ export class QqPluginRuntime {
   ): void {
     const hasVoiceSeg =
       Array.isArray(segments) && segments.some((s) => s.type.toLowerCase() === "record");
-    const intent = detectInboundVoiceTriggerIntent(rawText, hasVoiceSeg);
+    const plainFromSegments =
+      Array.isArray(segments) && segments.length > 0 ? extractPlainTextFromSegments(segments) : "";
+    const intent =
+      detectInboundVoiceTriggerIntent(rawText, hasVoiceSeg) ??
+      (plainFromSegments && plainFromSegments !== rawText
+        ? detectInboundVoiceTriggerIntent(plainFromSegments, false)
+        : null);
     if (intent) {
       this.pendingVoiceIntentByTarget.set(targetKey, intent);
       if (this.pendingVoiceIntentByTarget.size > 200) {
@@ -3928,9 +4004,15 @@ export class QqPluginRuntime {
           // and advance the per-group sequence BEFORE routing so Stale-Cancel accurately measures
           // how many real group messages scrolled past while an LLM reply was generating!
           this.recordInboundEventCache(event, segments);
+          const inboundSenderIsOwner = isConfiguredOwnerSender(
+            String(event.user_id),
+            this.config.ownerQqId,
+          );
           const inboundVoiceTargetKey =
             event.message_type === "group" && event.group_id !== undefined
-              ? `grp:${String(event.group_id)}`
+              ? inboundSenderIsOwner
+                ? `grp:${String(event.group_id)}:owner`
+                : `grp:${String(event.group_id)}`
               : `dm:${String(event.user_id)}`;
           this.recordInboundVoiceIntent(inboundVoiceTargetKey, rawMessage, segments);
           if (event.message_type === "group" && event.group_id !== undefined) {
@@ -4070,9 +4152,12 @@ export class QqPluginRuntime {
 
   async handleInboundMessage(message: QqInboundMessage): Promise<QqRouteResult> {
     this.assertActive();
+    const inboundSenderIsOwner = isConfiguredOwnerSender(message.userId, this.config.ownerQqId);
     const inboundVoiceTargetKey =
       message.messageType === "group" && message.groupId
-        ? `grp:${message.groupId}`
+        ? inboundSenderIsOwner
+          ? `grp:${message.groupId}:owner`
+          : `grp:${message.groupId}`
         : `dm:${message.userId}`;
     this.recordInboundVoiceIntent(inboundVoiceTargetKey, message.rawMessage, message.segments);
     if (message.messageType === "group" && message.groupId && message.isLoopback !== true) {
@@ -4624,6 +4709,8 @@ export function applyWithOptions(
           ...(meta?.replyToMessageId ? { replyToMessageId: meta.replyToMessageId } : {}),
           ...(meta?.deliveryMode ? { deliveryMode: meta.deliveryMode } : {}),
           ...(meta?.forwardTitle ? { forwardTitle: meta.forwardTitle } : {}),
+          ...(meta?.voice === true ? { voice: true } : {}),
+          ...(meta?.voiceText ? { voiceText: meta.voiceText } : {}),
           ...(meta?.attachments && meta.attachments.length > 0
             ? { attachments: meta.attachments }
             : {}),

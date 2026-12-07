@@ -41,11 +41,13 @@ const OutboundFileAttachmentSchema = Schema.Struct({
 export const ChiefReplyChannelTool = Tool.make("prismux_chief_reply_channel", {
   ...shared,
   description:
-    "Send an owner-authorized reply, completion report, merged-forward chat record (`deliveryMode: 'forward'`), or non-sensitive local file/photo attachments (up to 8 files) to the owner's QQ DM, an authorized QQ group, or whitelisted email.",
+    "Send an owner-authorized reply, QQ native voice bubble via the user's configured QQ plugin TTS (`voice: true`), completion report, merged-forward chat record (`deliveryMode: 'forward'`), or non-sensitive local file/photo attachments (up to 8 files) to the owner's QQ DM, an authorized QQ group, or whitelisted email.",
   parameters: Schema.Struct({
     channel: Schema.Literals(["qq_private", "qq_group", "email"]),
     groupId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(32))),
     message: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(8_000))),
+    voice: Schema.optional(Schema.Boolean),
+    voiceText: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(800))),
     attachments: Schema.optional(
       Schema.Array(OutboundFileAttachmentSchema).check(Schema.isMaxLength(8)),
     ),

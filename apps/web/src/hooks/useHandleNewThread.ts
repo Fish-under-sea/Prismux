@@ -67,6 +67,9 @@ import {
 } from "../reasoningEffort";
 import { resolveNewThreadModelSelection } from "@prismux/core-shared/usageLimits";
 import { isIsolatedEphemeralDraftSession } from "../lib/ephemeralDraftIsolation";
+import { isChiefWorkspaceProject } from "../components/sidebar/sidebarWorkspaceGrouping";
+import { toastManager } from "../components/ui/toast";
+import { buildThreadRouteParams } from "../threadRoutes";
 
 export const LAST_USED_PROJECT_STORAGE_KEY = "prismux:last-used-project:v1";
 export const lastUsedProjectKeySchema = Schema.NullOr(Schema.String);
@@ -208,6 +211,42 @@ export function createNewThreadHandler(router: AnyRouter) {
         candidate.id === projectRef.projectId &&
         candidate.environmentId === projectRef.environmentId,
     );
+    // 秘书工作区仅维持唯一持久主会话：禁止任何手动新建会话路径，仅允许使用顶部「轮换」按钮。
+    if (project !== undefined && isChiefWorkspaceProject(project)) {
+      toastManager.add({
+        type: "info",
+        // oxlint-disable-next-line prismux/no-untranslated-copy -- Prismux Chief Workspace Chinese guidance toast
+        title: "秘书工作区仅维持唯一持久主会话",
+        // oxlint-disable-next-line prismux/no-untranslated-copy -- Prismux Chief Workspace Chinese guidance toast
+        description: "如需开启全新上下文，请点击主秘书顶部横幅中的「轮换」按钮。",
+      });
+      const existingChiefThread = readThreadShells()
+        .filter(
+          (candidate) =>
+            candidate.environmentId === project.environmentId &&
+            candidate.projectId === project.id &&
+            candidate.archivedAt === null,
+        )
+        .toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0];
+      if (existingChiefThread) {
+        const existingRef = scopeThreadRef(
+          existingChiefThread.environmentId,
+          existingChiefThread.id,
+        );
+        const alreadyOnChief =
+          currentRouteTarget?.kind === "server" &&
+          currentRouteTarget.threadRef.environmentId === existingRef.environmentId &&
+          currentRouteTarget.threadRef.threadId === existingRef.threadId;
+        if (!alreadyOnChief) {
+          void router.navigate({
+            to: "/$environmentId/$threadId",
+            params: buildThreadRouteParams(existingRef),
+            replace: options?.replace ?? false,
+          });
+        }
+      }
+      return Promise.resolve(null);
+    }
     const abandonedSinceRequest = () =>
       (!options?.forceNew && routeChangedSinceRequest()) ||
       (project !== undefined && readProject(projectRef) === null);
@@ -538,11 +577,14 @@ export function resolveDefaultProjectRef(
   const lastUsed = projects.find(
     (project) =>
       project.archivedAt == null &&
+      !isChiefWorkspaceProject(project) &&
       scopedProjectKey(scopeProjectRef(project.environmentId, project.id)) === lastUsedProjectKey,
   );
   if (lastUsed) return scopeProjectRef(lastUsed.environmentId, lastUsed.id);
   if (!fallbackReady) return null;
-  const liveProjects = projects.filter((project) => project.archivedAt == null);
+  const liveProjects = projects.filter(
+    (project) => project.archivedAt == null && !isChiefWorkspaceProject(project),
+  );
   const [firstProject] = orderItemsByPreferredIds({
     items: liveProjects,
     preferredIds: projectOrder,

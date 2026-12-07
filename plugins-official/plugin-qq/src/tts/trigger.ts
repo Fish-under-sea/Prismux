@@ -8,7 +8,7 @@ export interface InboundVoiceTriggerIntent {
 }
 
 const EXPLICIT_VOICE_COMMAND_RE =
-  /(?:^|\s)\/(?:voice|tts|speak)\b|(?:用语音|发语音|语音回复|语音发给我|转语音|读给我听|念给我听|说给我听|来段语音|发条语音)/i;
+  /(?:^|[\s,，。！？!?:：;；、()（）【】[\]])\/(?:voice|tts|speak)\b|(?:用语音|发语音|发个语音|语音回复|语音发给我|语音打个招呼|语音打招呼|语音说(?:一句|句话|一下|声)|语音来(?:一句|一段|个)|语音聊(?:两句|一下)|语音回(?:我|一下)|语音给(?:我|大家)|说句语音|转语音|读给我听|念给我听|说给我听|来段语音|给我来段语音|发条语音)/i;
 
 const NON_SPEECH_SYSTEM_REPLY_RE =
   /^\s*【[^】]{0,24}(?:权限审批请求|审批回执|错误|告警|安全护栏|系统通知|群公告)[^】]{0,20}】/;
@@ -65,6 +65,10 @@ export interface ShouldSynthesizeQqVoiceInput {
   readonly config: QqTtsConfig;
   readonly replyText: string;
   readonly pendingIntentReason?: Exclude<QqVoiceTriggerReason, "auto"> | null;
+  /** 显式要求通过当前配置的 QQ 插件 TTS 合成语音（如主秘书调用 `prismux_chief_reply_channel(voice: true)`）。 */
+  readonly explicitVoice?: boolean;
+  /** 可选：显式指定待朗读口语正文（优先于 `replyText`）。 */
+  readonly explicitVoiceText?: string;
   readonly lastVoiceSentAtMs?: number | null;
   readonly nowMs?: number;
 }
@@ -77,7 +81,7 @@ export interface ShouldSynthesizeQqVoiceDecision {
 }
 
 /**
- * 纯函数判定：当前出站回复是否应调用 TTS 合成语音条（群聊与私聊完全等价执行）。
+ * 纯函数判定：当前出站回复是否应调用 TTS 合成语音条（群聊与私聊对主人完全等价执行）。
  */
 export function shouldSynthesizeQqVoice(
   input: ShouldSynthesizeQqVoiceInput,
@@ -87,13 +91,18 @@ export function shouldSynthesizeQqVoice(
     return { shouldSpeak: false, skipReason: "disabled" };
   }
 
-  const trimmedRaw = input.replyText.trim();
-  if (!trimmedRaw || NON_SPEECH_SYSTEM_REPLY_RE.test(trimmedRaw)) {
+  const candidateRaw =
+    typeof input.explicitVoiceText === "string" && input.explicitVoiceText.trim().length > 0
+      ? input.explicitVoiceText.trim()
+      : input.replyText.trim();
+  if (!candidateRaw || (!input.explicitVoice && NON_SPEECH_SYSTEM_REPLY_RE.test(candidateRaw))) {
     return { shouldSpeak: false, skipReason: "system_or_empty" };
   }
 
   let matchedReason: QqVoiceTriggerReason | null = null;
-  if (input.pendingIntentReason === "command" && config.trigger.enableCommandTrigger) {
+  if (input.explicitVoice === true) {
+    matchedReason = "command";
+  } else if (input.pendingIntentReason === "command" && config.trigger.enableCommandTrigger) {
     matchedReason = "command";
   } else if (
     input.pendingIntentReason === "incoming_voice" &&
@@ -109,7 +118,7 @@ export function shouldSynthesizeQqVoice(
   }
 
   const nowMs = input.nowMs ?? Date.now();
-  // 显式口令不受自动冷却限制；自动语音与语音回应遵守冷却防止连续刷屏语音。
+  // 显式口令与显式 MCP 语音发送不受自动冷却限制；自动语音与语音回应遵守冷却防止连续刷屏语音。
   if (
     matchedReason !== "command" &&
     config.trigger.cooldownMs > 0 &&
@@ -119,7 +128,7 @@ export function shouldSynthesizeQqVoice(
     return { shouldSpeak: false, skipReason: "cooldown" };
   }
 
-  const speechText = extractSpeechText(trimmedRaw);
+  const speechText = extractSpeechText(candidateRaw);
   if (!speechText) {
     return { shouldSpeak: false, skipReason: "empty_after_clean" };
   }

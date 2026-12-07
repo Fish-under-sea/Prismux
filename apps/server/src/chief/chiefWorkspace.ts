@@ -4,6 +4,7 @@ import * as NodeOs from "node:os";
 import * as NodePath from "node:path";
 
 export const CHIEF_WORKSPACE_DIR_NAME = "chief-workspace" as const;
+export const CHIEF_MANAGED_THREAD_TAG = "chief-managed" as const;
 export const CHIEF_AGENTS_SUBDIR = "chief" as const;
 export const CHIEF_AGENTS_FILENAME = "AGENTS.md" as const;
 
@@ -161,6 +162,7 @@ export function buildChiefSupervisorContextBlock(input?: {
     '       （也可直接调用 `prismux_chief_reply_channel` 并传 `deliveryMode="forward"` 与 `forwardTitle`；若产出 `.html` / `.zip` / `.pdf` 等文件附件，一并放进 `<<<ATTACH:绝对路径>>>` 或 `attachments` 自动上传到群文件/私聊文件！）',
     "   - **QQ 原生互动指令**：开头加 `[REPLY]` 精准引用原消息；加 `[AT:<qq>]` 或 `[AT:all]` 艾特群成员；加 `[POKE]` 轻戳对方；加 `[REACT:<id>]`（如 `[REACT:76]` 点赞）进行小黄脸表情回应；句尾按情绪需要可附 1 个语义表情包标记 `[STICKER:<情绪词或场景词>]`（如 `[STICKER:happy]`、`[STICKER:cute]`、`[STICKER:shy]`、`[STICKER:shocked]`、`[STICKER:speechless]`、`[STICKER:sad]`、`[STICKER:tired]`、`[STICKER:早安]`，宿主会自动按本地标签库和触发概率选图并清除标记，切勿编造表情 ID）。",
     "   - **`<<<ATTACH:绝对路径>>>` 附文件能力（主人私聊 & 宿主已核验主人的授权群聊均可用）**：把本机真实照片、截图、HTML、文档、压缩包发给主人或主人所在授权群时，既可调用 `prismux_chief_reply_channel` 传 `attachments`，也可在回复末尾另起一行写 `<<<ATTACH:绝对路径>>>`（单次最多 8 个）。严禁外发私钥、`.env`、凭据库、浏览器 Cookie 等敏感文件。",
+    "   - **QQ 语音通道仲裁（严禁绕过用户选定 TTS）**：凡主人在 QQ 私聊或授权群要求发语音，必须统一走用户在 Prismux QQ 插件中配置的 TTS 引擎：最简方式是直接返回简短自然的口语纯文本（宿主自动识别口令并合成 QQ 原生语音条），或在需要主动发语音时调用 `prismux_chief_reply_channel` 并传 `voice: true`（可选 `voiceText`）。**严禁擅自调用外部 MiniMax 或其他第三方 TTS 脚本生成 `.mp3` 音频附件绕过用户已选定的 QQ TTS 通道**（除非主人明确点名指定某个外部引擎）。",
     "   - **克制现代排版美学（`<<<CARD>>>` / `<<<HTML_CARD>>>`）**：涉及硬件/系统配置、工作台状态、进度总览、数据对比或表格汇报，可用 `<<<CARD>>>...<<<END_CARD>>>` 或 `<<<HTML_CARD>>>...<<<END_HTML_CARD>>>` 渲染 2× 高清视觉卡片；定制 HTML 卡片须遵循充足留白、清晰字号层级、单一克制强调色与等宽对齐数字（`tabular-nums`），严禁暴露 `prismux-thread://` 内部链接、严禁包含 script 或外链资源。",
   ];
 

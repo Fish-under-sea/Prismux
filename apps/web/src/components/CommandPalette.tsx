@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@prismux/client-runtime/errors";
 import { decodeMsg, msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
+import { isChiefWorkspaceProject } from "./sidebar/sidebarWorkspaceGrouping";
 import { threadPullRequestLinkMode } from "@prismux/client-runtime/thread-pull-request-compatibility";
 import { visibleThreadPullRequests } from "@prismux/core-shared/threadPullRequests";
 
@@ -890,7 +891,9 @@ function OpenCommandPaletteDialog(props: {
           ? undefined
           : projectPickerEntries.find((entry) => entry.isPreferred);
       const projectItems = buildNewThreadInProjectItems({
-        projects: pickerProjects.filter((project) => !isScratch(project)),
+        projects: pickerProjects.filter(
+          (project) => !isScratch(project) && !isChiefWorkspaceProject(project),
+        ),
         currentProjectKey: currentEntry
           ? `${currentEntry.targetProject.environmentId}:${currentEntry.targetProject.id}`
           : null,

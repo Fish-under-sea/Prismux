@@ -443,4 +443,150 @@ describe("ChiefCompletionBridge Bug 4 resilience (Desktop approval, continuation
     expect(settledPosts).toHaveLength(1);
     expect(settledPosts[0]?.body["replyText"]).toBe("断连兜底回传成功！");
   });
+
+  it("tracks cross-workspace delegated runs (including restart continuations) and posts /v1/chief/subagent-settled with summary & QQ replyTarget", async () => {
+    const chiefThreadId = ThreadId.make("th-chief-origin");
+    const chiefRunId = RunId.make("run-chief-origin");
+    const workerThreadId = ThreadId.make("th-other-workspace");
+    const workerRun1 = RunId.make("run-other-1");
+    const workerRun2 = RunId.make("run-other-2");
+    const now = "2026-12-07T09:00:00.000Z";
+
+    const posted: Array<{ path: string; body: Record<string, unknown> }> = [];
+    const layer = makeBridgeLayer({
+      posted,
+      continuationPendingRunIds: new Set([workerRun1]),
+      messagesByRun: new Map([[workerRun2, "工作区 B 的编译和单测已全部跑绿，改动已落盘！"]]),
+    });
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const bridge = yield* ChiefCompletionBridge.ChiefCompletionBridge;
+        // 1. Chief receives QQ private turn -> remembers external replyTarget for chiefThreadId
+        yield* bridge.beginSyncWaitTurn({
+          runId: chiefRunId,
+          threadId: chiefThreadId,
+          correlationId: "corr-qq-dm-cw",
+          source: "qq_private",
+          replyTarget: { kind: "qq_private", targetId: "1661715118" },
+        });
+        yield* bridge.consumeAsyncTurn(chiefRunId);
+
+        // 2. Chief dispatches work to another project workspace -> inherits qq_private replyTarget
+        const registered = yield* bridge.registerDelegatedRun({
+          runId: workerRun1,
+          threadId: workerThreadId,
+          projectId: "proj-other-b",
+          projectTitle: "OtherRepo",
+          threadTitle: "修复构建脚本",
+          parentThreadId: chiefThreadId,
+        });
+        expect(registered).toBe(true);
+
+        // 3. First run interrupts into restart continuation -> must NOT prematurely emit failure
+        yield* bridge.handle({
+          id: EventId.make("ev-cw-1"),
+          type: "run.updated",
+          threadId: workerThreadId,
+          runId: workerRun1,
+          occurredAt: now,
+          payload: makeRun("run-other-1", "interrupted"),
+        } as OrchestrationV2DomainEvent);
+        expect(posted.filter((p) => p.path === "/v1/chief/subagent-settled")).toHaveLength(0);
+
+        // 4. Continuation run completes -> pushes /v1/chief/subagent-settled with summary & qq_private target
+        yield* bridge.handle({
+          id: EventId.make("ev-cw-2"),
+          type: "run.created",
+          threadId: workerThreadId,
+          runId: workerRun2,
+          occurredAt: now,
+          payload: makeRun("run-other-2", "running", { restartContinuationOfRunId: workerRun1 }),
+        } as OrchestrationV2DomainEvent);
+        yield* bridge.handle({
+          id: EventId.make("ev-cw-3"),
+          type: "run.updated",
+          threadId: workerThreadId,
+          runId: workerRun2,
+          occurredAt: now,
+          payload: makeRun("run-other-2", "completed", { restartContinuationOfRunId: workerRun1 }),
+        } as OrchestrationV2DomainEvent);
+      }).pipe(Effect.provide(layer)),
+    );
+
+    const subagentPosts = posted.filter((p) => p.path === "/v1/chief/subagent-settled");
+    expect(subagentPosts).toHaveLength(1);
+    expect(subagentPosts[0]?.body["kind"]).toBe("cross_workspace_thread");
+    expect(subagentPosts[0]?.body["childProjectTitle"]).toBe("OtherRepo");
+    expect(subagentPosts[0]?.body["summary"]).toBe("工作区 B 的编译和单测已全部跑绿，改动已落盘！");
+    expect((subagentPosts[0]?.body["replyTarget"] as { kind?: string })?.kind).toBe("qq_private");
+  });
+
+  it("auto-binds external QQ replyTarget onto Chief's automatic wakeup run after an app_owned subagent settles", async () => {
+    const chiefThreadId = ThreadId.make("th-chief-subagent-wakeup");
+    const firstRunId = RunId.make("run-chief-1");
+    const wakeupRunId = RunId.make("run-chief-wakeup-2");
+    const now = "2026-12-07T09:10:00.000Z";
+
+    const posted: Array<{ path: string; body: Record<string, unknown> }> = [];
+    const layer = makeBridgeLayer({
+      posted,
+      messagesByRun: new Map([[wakeupRunId, "子代理任务已完成，现向主人汇报最终结论！"]]),
+    });
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const bridge = yield* ChiefCompletionBridge.ChiefCompletionBridge;
+        yield* bridge.beginSyncWaitTurn({
+          runId: firstRunId,
+          threadId: chiefThreadId,
+          correlationId: "corr-sub-1",
+          source: "qq_private",
+          replyTarget: { kind: "qq_private", targetId: "1661715118" },
+        });
+        yield* bridge.consumeAsyncTurn(firstRunId);
+
+        // Subagent finishes later -> bridge remembers wakeup external target
+        yield* bridge.handle({
+          id: EventId.make("ev-sub-done"),
+          type: "subagent.updated",
+          threadId: chiefThreadId,
+          occurredAt: now,
+          payload: {
+            id: "sub-task-1",
+            threadId: chiefThreadId,
+            childThreadId: ThreadId.make("th-child-1"),
+            origin: "app_owned",
+            title: "异步重构子代理",
+            status: "completed",
+          },
+        } as unknown as OrchestrationV2DomainEvent);
+
+        // Orchestrator starts automatic wakeup run on Chief thread -> auto-inherits qq_private replyTarget!
+        yield* bridge.handle({
+          id: EventId.make("ev-wake-start"),
+          type: "run.created",
+          threadId: chiefThreadId,
+          runId: wakeupRunId,
+          occurredAt: now,
+          payload: makeRun("run-chief-wakeup-2", "running"),
+        } as OrchestrationV2DomainEvent);
+        yield* bridge.handle({
+          id: EventId.make("ev-wake-done"),
+          type: "run.updated",
+          threadId: chiefThreadId,
+          runId: wakeupRunId,
+          occurredAt: now,
+          payload: makeRun("run-chief-wakeup-2", "completed"),
+        } as OrchestrationV2DomainEvent);
+      }).pipe(Effect.provide(layer)),
+    );
+
+    const turnSettledPosts = posted.filter((p) => p.path === "/v1/chief/turn-settled");
+    expect(turnSettledPosts).toHaveLength(1);
+    expect(turnSettledPosts[0]?.body["replyText"]).toBe("子代理任务已完成，现向主人汇报最终结论！");
+    expect((turnSettledPosts[0]?.body["replyTarget"] as { kind?: string })?.kind).toBe(
+      "qq_private",
+    );
+  });
 });

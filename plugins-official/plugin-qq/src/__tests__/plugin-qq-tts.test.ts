@@ -959,3 +959,206 @@ test("QQ TTS auto-falls back to WAV on NERONET_RECORD_CONVERTER_MISSING, recover
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+test("Issue #32: Chinese punctuation before /voice, natural voice phrases, owner group voice bucket isolation, explicit voice override, audio-attachment dedup, and group-governance.json hot-reload", async () => {
+  // 1. Trigger regex coverage for Chinese punctuation & natural owner phrasing
+  for (const sample of [
+    "小悠，/voice 大家好",
+    "@小悠，/voice 测试一下！",
+    "[CQ:at,qq=99999]/voice 打个招呼",
+    "小悠，语音打个招呼",
+    "语音说一句早安",
+    "语音来一段自我介绍",
+    "语音聊两句吧",
+    "语音回我一下",
+    "给我来段语音",
+    "发个语音听听",
+  ]) {
+    const intent = detectInboundVoiceTriggerIntent(sample, false, 10_000);
+    assert.equal(intent?.reason, "command", `Expected voice trigger for: ${sample}`);
+  }
+
+  const dataDir = mkdtempSync(join(tmpdir(), "prismux-qq-issue32-"));
+  const port = await allocateFreePort();
+  const credentials = createMemoryCredentials();
+  const capturedActions: Array<Record<string, unknown>> = [];
+  const requestedTexts: string[] = [];
+  const requestedFormats: string[] = [];
+  const fakeWav = Buffer.from(
+    "RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00data\x04\x00\x00\x00",
+    "binary",
+  );
+  const fakeMp3 = Buffer.from([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x22]);
+
+  const mockFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    if (String(url) === "https://api.fish.audio/v1/tts") {
+      const parsed = JSON.parse(String(init?.body ?? "{}")) as { text?: string; format?: string };
+      requestedTexts.push(parsed.text ?? "");
+      requestedFormats.push(parsed.format ?? "wav");
+      return new Response(parsed.format === "mp3" ? fakeMp3 : fakeWav, {
+        status: 200,
+        headers: { "content-type": parsed.format === "mp3" ? "audio/mpeg" : "audio/wav" },
+      });
+    }
+    throw new Error(`Unexpected URL: ${String(url)}`);
+  }) as typeof fetch;
+
+  const server = new OneBotWsBridge(
+    {
+      mode: "reverse-ws",
+      wsUrl: `ws://127.0.0.1:${port}/onebot/v11/ws`,
+      ownerQqId: "10086",
+      authorizedGroups: ["555666"],
+      implementation: "neronet",
+    },
+    {
+      onRawFrame: (frame) => {
+        const obj = frame as Record<string, unknown>;
+        if (typeof obj["action"] !== "string") return;
+        capturedActions.push(obj);
+        const echo = typeof obj["echo"] === "string" ? obj["echo"] : undefined;
+        if (echo) {
+          server.sendAction({
+            status: "ok",
+            retcode: 0,
+            data: { message_id: 3201 },
+            echo,
+          } as never);
+        }
+      },
+    },
+  );
+  await server.connect();
+
+  const ctx: PluginContext = {
+    manifest,
+    realm: "daemon",
+    distribution: "managed",
+    dataDir,
+    credentials,
+    logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+    effect: () => undefined,
+  };
+
+  const runtime = applyWithOptions(ctx, {
+    pluginDataDir: dataDir,
+    autoAdoptRunning: false,
+    ttsFetchFn: mockFetch,
+    initialConfig: {
+      mode: "forward-ws",
+      wsUrl: `ws://127.0.0.1:${port}/onebot/v11/ws`,
+      ownerQqId: "10086",
+      authorizedGroups: ["555666"],
+      implementation: "neronet",
+    },
+  });
+
+  try {
+    await runtime.connectTransport();
+    await runtime.updateTtsConfig({
+      tts: {
+        mode: "fish_audio_free",
+        fishAudio: {
+          model: "s3-pro-free",
+          referenceId: "ref-issue32",
+          voiceLabel: "小悠",
+          format: "wav",
+        },
+        trigger: {
+          enableCommandTrigger: true,
+          replyToIncomingVoice: true,
+          autoVoiceForAllReplies: false,
+          alsoSendText: true,
+          maxChars: 240,
+          cooldownMs: 0,
+        },
+      },
+      apiKey: "fish_key_issue32",
+      apiKeyMode: "fish_audio_free",
+    });
+
+    // 2. Owner group voice intent (`grp:555666:owner`) MUST NOT be stolen by a non-owner peer reply during async Chief turn!
+    await runtime.handleInboundMessage({
+      messageType: "group",
+      groupId: "555666",
+      userId: "10086",
+      rawMessage: "小悠，/voice 大家好！",
+    });
+    capturedActions.length = 0;
+    requestedTexts.length = 0;
+
+    // Non-owner peer gets a normal text reply in the same group while owner's Chief turn is running
+    const peerReply = await runtime.sendGroupMessage("555666", "群友你好呀～", {
+      ownerAuthorized: false,
+    });
+    assert.equal(peerReply.ok, true);
+    assert.equal(
+      requestedTexts.length,
+      0,
+      "Non-owner group reply must NOT steal owner voice intent",
+    );
+
+    // Owner's async Chief reply finally lands with `ownerAuthorized: true` -> still synthesizes voice!
+    const ownerGroupReply = await runtime.sendGroupMessage("555666", "大家好呀，我是小悠！", {
+      ownerAuthorized: true,
+    });
+    assert.equal(ownerGroupReply.ok, true);
+    assert.equal(requestedTexts.length, 1);
+    assert.equal(requestedTexts[0], "大家好呀，我是小悠！");
+
+    // 3. Explicit MCP `voice: true` + `voiceText` uses user's configured QQ plugin TTS directly
+    requestedTexts.length = 0;
+    const explicitRes = await runtime.sendGroupMessage("555666", "展示文字卡片内容", {
+      ownerAuthorized: true,
+      voice: true,
+      voiceText: "主人好呀，这是通过配置好的统一语音通道发出的语音！",
+    });
+    assert.equal(explicitRes.ok, true);
+    assert.equal(requestedTexts.length, 1);
+    assert.equal(requestedTexts[0], "主人好呀，这是通过配置好的统一语音通道发出的语音！");
+
+    // 4. Existing audio attachment skips duplicate automatic TTS synthesis (no double voice bubbles)
+    const audioPath = join(dataDir, "voice-note.wav");
+    writeFileSync(audioPath, fakeWav);
+    await runtime.handleInboundMessage({
+      messageType: "private",
+      userId: "10086",
+      rawMessage: "/voice 听一下这段",
+    });
+    requestedTexts.length = 0;
+    const attachVoiceRes = await runtime.sendPrivateToOwner("附上音频啦", {
+      immediate: true,
+      attachments: [{ path: audioPath, name: "voice-note.wav", kind: "audio" }],
+    });
+    assert.equal(attachVoiceRes.ok, true);
+    assert.equal(
+      requestedTexts.length,
+      0,
+      "Auto TTS must be skipped when outbound already carries an audio attachment",
+    );
+
+    // 5. External modification of `group-governance.json` hot-reloads on next delivery without restart
+    const govPath = join(dataDir, "group-governance.json");
+    const currentGov = JSON.parse(readFileSync(govPath, "utf8")) as Record<string, unknown>;
+    const ttsObj = (currentGov["tts"] ?? {}) as Record<string, unknown>;
+    const fishObj = (ttsObj["fishAudio"] ?? {}) as Record<string, unknown>;
+    fishObj["format"] = "mp3";
+    ttsObj["fishAudio"] = fishObj;
+    currentGov["tts"] = ttsObj;
+    // Ensure mtime advances cleanly across filesystems with coarse timestamp resolution
+    await new Promise((r) => setTimeout(r, 25));
+    writeFileSync(govPath, JSON.stringify(currentGov, null, 2), "utf8");
+
+    requestedFormats.length = 0;
+    const hotReloadRes = await runtime.sendPrivateToOwner("热重载格式测试", {
+      immediate: true,
+      voice: true,
+    });
+    assert.equal(hotReloadRes.ok, true);
+    assert.equal(requestedFormats[0], "mp3");
+  } finally {
+    await runtime.dispose();
+    await server.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});

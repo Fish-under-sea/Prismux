@@ -249,6 +249,8 @@ export interface PluginQqGroupMessageMeta {
   readonly deliveryMode?: QqOutboundDeliveryMode;
   readonly forwardTitle?: string;
   readonly ownerAuthorized?: boolean;
+  readonly voice?: boolean;
+  readonly voiceText?: string;
   readonly attachments?: ReadonlyArray<OutboundFileAttachment>;
 }
 
@@ -259,6 +261,8 @@ export interface PluginQqPrivateMessageMeta {
   readonly replyToMessageId?: string;
   readonly deliveryMode?: QqOutboundDeliveryMode;
   readonly forwardTitle?: string;
+  readonly voice?: boolean;
+  readonly voiceText?: string;
   readonly attachments?: ReadonlyArray<OutboundFileAttachment>;
 }
 

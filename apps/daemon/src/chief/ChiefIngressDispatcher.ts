@@ -57,6 +57,22 @@ export interface ChiefTurnSettledPayload {
   readonly error?: string | undefined;
 }
 
+export interface ChiefSubagentSettledPayload {
+  readonly kind?: "cross_workspace_thread" | "app_owned_subagent" | string | undefined;
+  readonly parentThreadId?: string | undefined;
+  readonly childThreadId?: string | undefined;
+  readonly childProjectId?: string | undefined;
+  readonly childProjectTitle?: string | undefined;
+  readonly runId?: string | undefined;
+  readonly taskId?: string | undefined;
+  readonly title?: string | null | undefined;
+  readonly status?: string | undefined;
+  readonly summary?: string | undefined;
+  readonly correlationId?: string | undefined;
+  readonly source?: string | undefined;
+  readonly replyTarget?: CoreChiefDispatchTurnRequest["replyTarget"];
+}
+
 export interface ChiefApprovalRequestedPayload {
   readonly threadId: string;
   readonly runId?: string | undefined;
@@ -494,6 +510,7 @@ export class ChiefIngressDispatcher {
   private readonly repliedEmailIds = new Map<string, number>();
   private readonly pendingApprovals = new Map<string, ChiefPendingApprovalItem>();
   private readonly pendingUserInputs = new Map<string, ChiefPendingUserInputItem>();
+  private readonly settledSubagentDedup = new Map<string, number>();
   private nextApprovalCodeSeq = 101;
   private nextUserInputCodeSeq = 101;
   private ownerProcessing = false;
@@ -664,7 +681,7 @@ export class ChiefIngressDispatcher {
         ? `${request.senderName.trim()} (QQ:${request.senderId?.trim() || request.groupContext?.ownerQqId || "已核验"})`
         : `主人 (QQ:${request.senderId?.trim() || request.groupContext?.ownerQqId || "已核验"})`;
       const contextBlocks: string[] = [
-        `[宿主已核验主人群聊上下文] 所在群：${groupLabel} | 发言人：${senderDisplay}（is_owner=true） | 你的直接回复会自动发回该群；若结果较长/含代码/多步骤/绘图报告，请使用 <<<FORWARD:标题>>>...<<<NODE:发送者>>>...<<<END_FORWARD>>> 避免刷屏；需发本机非敏感照片或文件可用 <<<ATTACH:绝对路径>>> 或调用 prismux_chief_reply_channel(channel="qq_group", groupId="${parsedGroupId}")。`,
+        `[宿主已核验主人群聊上下文] 所在群：${groupLabel} | 发言人：${senderDisplay}（is_owner=true） | 你的直接回复会自动发回该群；若主人要求语音回复，请直接返回简短自然口语或调用 prismux_chief_reply_channel(channel="qq_group", groupId="${parsedGroupId}", voice=true)，走用户在 QQ 插件选定的统一 TTS，严禁擅自调用外部 MiniMax/第三方 TTS 发 mp3 附件；若结果较长/含代码/多步骤/绘图报告，请使用 <<<FORWARD:标题>>>...<<<NODE:发送者>>>...<<<END_FORWARD>>> 避免刷屏；需发本机非敏感照片或文件可用 <<<ATTACH:绝对路径>>> 或调用 prismux_chief_reply_channel(channel="qq_group", groupId="${parsedGroupId}")。`,
       ];
       if (
         request.groupContext?.recentGroupMessages &&
@@ -1207,6 +1224,212 @@ export class ChiefIngressDispatcher {
     }
 
     return { pushed: false, detail: "Unsupported reply target." };
+  }
+
+  /**
+   * Called by Daemon HTTP `POST /v1/chief/subagent-settled` when a cross-workspace thread task
+   * dispatched by Chief (via `prismux_thread_launch` / `prismux_thread_send`) or an app-owned
+   * subagent settles. For cross-workspace tasks originating from an external channel (e.g. QQ DM),
+   * injects the completion summary back into Chief so Chief reports back naturally — with direct
+   * outbound receipt fallback if Chief is unavailable.
+   */
+  async handleSubagentSettled(
+    payload: ChiefSubagentSettledPayload,
+  ): Promise<{ readonly handled: boolean; readonly pushed: boolean; readonly detail: string }> {
+    const dedupKey = (payload.runId || payload.taskId || payload.childThreadId || "").trim();
+    const now = Date.now();
+    for (const [k, ts] of this.settledSubagentDedup.entries()) {
+      if (now - ts > 30 * 60_000) this.settledSubagentDedup.delete(k);
+    }
+    if (dedupKey && this.settledSubagentDedup.has(dedupKey)) {
+      return { handled: true, pushed: false, detail: "Duplicate subagent-settled ignored." };
+    }
+    if (dedupKey) {
+      this.settledSubagentDedup.set(dedupKey, now);
+      if (this.settledSubagentDedup.size > 256) {
+        const oldest = this.settledSubagentDedup.keys().next().value;
+        if (oldest) this.settledSubagentDedup.delete(oldest);
+      }
+    }
+
+    // Native `app_owned` subagents already trigger an automatic parent-thread wakeup run inside
+    // OrchestratorV2 (whose `replyTarget` is bound by ChiefCompletionBridge). Only cross-workspace
+    // thread tasks need explicit daemon-side re-injection / receipt push here.
+    if (payload.kind !== "cross_workspace_thread") {
+      return {
+        handled: true,
+        pushed: false,
+        detail: "App-owned subagent settled; awaiting automatic parent wakeup turn.",
+      };
+    }
+
+    const target = payload.replyTarget ?? { kind: "desktop" as const };
+    const isExternalTarget = target.kind !== "desktop";
+
+    const statusLabel =
+      payload.status === "completed"
+        ? "已完成"
+        : payload.status === "failed"
+          ? "执行失败"
+          : payload.status === "cancelled" || payload.status === "interrupted"
+            ? "已中断/取消"
+            : payload.status || "已结束";
+    const projectLabel =
+      payload.childProjectTitle?.trim() || payload.childProjectId || "目标工作区";
+    const taskLabel = payload.title?.trim() || payload.childThreadId || "跨工作区任务";
+    const rawSummary = payload.summary?.trim() || "";
+    const compactSummary =
+      rawSummary.length > 1_200 ? `${rawSummary.slice(0, 1_197)}...` : rawSummary;
+
+    const pushDirectReceipt = async (message: string) => {
+      if (!isExternalTarget) {
+        return { ok: true };
+      }
+      if (!this.onPushOwnerOutbound) {
+        return { ok: false, error: "External outbound handler unavailable." };
+      }
+      if (target.kind === "qq_private") {
+        return this.onPushOwnerOutbound({
+          channel: "qq_private",
+          message,
+          targetId: target.targetId,
+          correlationId: payload.correlationId ?? dedupKey,
+          segmented: true,
+          source: "chief_cross_workspace_settled",
+        });
+      }
+      if (target.kind === "qq_group" && target.targetId) {
+        return this.onPushOwnerOutbound({
+          channel: "qq_group",
+          message,
+          targetId: target.targetId,
+          ...(target.messageId ? { replyToMessageId: target.messageId } : {}),
+          ...(target.senderId ? { atUserId: target.senderId } : {}),
+          deliveryMode: "auto",
+          ownerAuthorized: true,
+          correlationId: payload.correlationId ?? dedupKey,
+          segmented: true,
+          source: "chief_cross_workspace_settled",
+        });
+      }
+      if (target.kind === "email" || target.kind === "overnight_factory") {
+        return this.onPushOwnerOutbound({
+          channel: "email",
+          message,
+          recipient: target.recipient,
+          subject: target.subject ? `Re: ${target.subject}` : `任务完成回执：${taskLabel}`,
+          inReplyTo: target.inReplyTo,
+          correlationId: payload.correlationId ?? dedupKey,
+        });
+      }
+      return { ok: false, error: "Unsupported replyTarget kind." };
+    };
+
+    const buildFallbackReceiptText = () => {
+      const lines = [
+        `✅ 跨工作区任务回执（${projectLabel} · ${statusLabel}）`,
+        `任务：${taskLabel}`,
+        ...(compactSummary ? ["", compactSummary] : ["任务已结束，请在桌面端工作区查看详细记录。"]),
+      ];
+      return lines.join("\n");
+    };
+
+    // AGY 合规红线：若原通道为 QQ 群聊，必须使用非 AGY 的合规群聊引擎，绝不向群聊派发个人版 AGY。
+    const slot = this.chiefManager.getSlot();
+    let providerOverride: ReturnType<ChiefThreadManager["getSlot"]>["activeProvider"] | undefined;
+    let modelOverride: string | undefined;
+    if (target.kind === "qq_group" && isAntigravityProvider(slot.activeProvider)) {
+      const fallbackProvider = slot.qqGroupFallbackProvider;
+      if (fallbackProvider && !isAntigravityProvider(fallbackProvider)) {
+        providerOverride = fallbackProvider;
+        modelOverride = slot.qqGroupFallbackModel;
+      } else {
+        const direct = await pushDirectReceipt(buildFallbackReceiptText());
+        return {
+          handled: true,
+          pushed: direct.ok,
+          detail: direct.ok
+            ? "Pushed direct cross-workspace completion receipt to QQ group (AGY guard)."
+            : (direct.error ?? "Direct QQ group receipt push failed."),
+        };
+      }
+    }
+
+    if (!this.chiefManager.isEnabled() || !this.coreBridge?.isConfigured()) {
+      const direct = await pushDirectReceipt(buildFallbackReceiptText());
+      return {
+        handled: true,
+        pushed: direct.ok,
+        detail: direct.ok
+          ? "Pushed direct cross-workspace completion receipt (Chief bridge offline)."
+          : (direct.error ?? "Direct receipt push failed."),
+      };
+    }
+
+    const wakeupPrompt = [
+      `[系统完成通知 · 跨工作区派发任务${statusLabel}]`,
+      `工作区：${projectLabel}`,
+      `会话：${taskLabel}${payload.childThreadId ? ` (threadId=${payload.childThreadId})` : ""}`,
+      `状态：${statusLabel}`,
+      ...(compactSummary ? ["执行结果摘要：", compactSummary] : ["（目标线程未输出正文摘要）"]),
+      "",
+      "请结合以上跨工作区任务的真实结果，用简洁清晰的自然中文直接向主人汇报完成回执（不要重复触发新的派发，你的直接回复会自动推送回主人的原外部渠道）。",
+    ].join("\n");
+
+    const sourceKind: ChiefOwnerIngressItem["source"] =
+      target.kind === "desktop"
+        ? "desktop"
+        : target.kind === "qq_group"
+          ? "qq_group_owner"
+          : target.kind === "email"
+            ? "email"
+            : target.kind === "overnight_factory"
+              ? "overnight_factory"
+              : "qq_private";
+
+    try {
+      const res = await this.enqueueOwner({
+        priority: 1,
+        source: sourceKind,
+        text: wakeupPrompt,
+        correlationId: `${payload.correlationId ?? dedupKey}:cw-settled`,
+        senderLabel: `跨工作区回执 · ${projectLabel}`,
+        ...(target.kind === "qq_group" && target.targetId ? { groupId: target.targetId } : {}),
+        ...(providerOverride !== undefined ? { providerOverride } : {}),
+        ...(modelOverride !== undefined ? { modelOverride } : {}),
+        replyTarget: target,
+      });
+      if (res.ok && res.fastAck) {
+        // 超过 Fast-Ack 窗口后由 ChiefCompletionBridge 在主秘书汇总完成时经 /v1/chief/turn-settled 自动推送
+        return {
+          handled: true,
+          pushed: true,
+          detail:
+            "Chief wakeup turn running asynchronously; completion will push via turn-settled.",
+        };
+      }
+      if (res.ok && res.reply.trim().length > 0) {
+        const pushed = await pushDirectReceipt(res.reply.trim());
+        return {
+          handled: true,
+          pushed: pushed.ok,
+          detail: pushed.ok
+            ? "Chief summarized cross-workspace task and pushed receipt."
+            : (pushed.error ?? "Outbound push failed after Chief summary."),
+        };
+      }
+    } catch {
+      // Fall through to guaranteed direct receipt push below.
+    }
+
+    const fallbackPush = await pushDirectReceipt(buildFallbackReceiptText());
+    return {
+      handled: true,
+      pushed: fallbackPush.ok,
+      detail: fallbackPush.ok
+        ? "Pushed fallback direct cross-workspace completion receipt."
+        : (fallbackPush.error ?? "Fallback direct receipt push failed."),
+    };
   }
 
   /**

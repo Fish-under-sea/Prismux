@@ -33,6 +33,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { isChiefWorkspaceProject } from "../sidebar/sidebarWorkspaceGrouping";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -264,31 +265,57 @@ export const ChatHeader = memo(function ChatHeader({
         {activeProject ? (
           <>
             <WorkspaceBreadcrumbItem className="shrink">
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <button
-                      type="button"
-                      aria-label={gt("New thread in {project}", { project: activeProjectName })}
-                      onClick={onNewThreadInProject}
-                      className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              {isChiefWorkspaceProject(activeProject) ? (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <span
+                        data-testid="chat-header-chief-workspace-crumb"
+                        className="inline-flex min-w-0 max-w-full cursor-default items-center gap-1.5 rounded-sm text-muted-foreground"
+                      />
+                    }
+                  >
+                    <ProjectFavicon project={activeProject} className="size-3.5" />
+                    <MiddleTruncate
+                      data-slot="workspace-breadcrumb-text"
+                      value={activeProjectName ?? ""}
+                      showTitle={false}
+                      variant="cap-aligned"
                     />
-                  }
-                >
-                  <ProjectFavicon project={activeProject} className="size-3.5" />
-                  <MiddleTruncate
-                    data-slot="workspace-breadcrumb-text"
-                    value={activeProjectName ?? ""}
-                    showTitle={false}
-                    variant="cap-aligned"
-                  />
-                </TooltipTrigger>
-                <TooltipPopup side="top">
-                  <T>
-                    New thread in <Var>{activeProjectName}</Var>
-                  </T>
-                </TooltipPopup>
-              </Tooltip>
+                  </TooltipTrigger>
+                  <TooltipPopup side="top">
+                    <T>
+                      Chief Workspace keeps a single persistent session. Use Rotate to start fresh.
+                    </T>
+                  </TooltipPopup>
+                </Tooltip>
+              ) : (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        aria-label={gt("New thread in {project}", { project: activeProjectName })}
+                        onClick={onNewThreadInProject}
+                        className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      />
+                    }
+                  >
+                    <ProjectFavicon project={activeProject} className="size-3.5" />
+                    <MiddleTruncate
+                      data-slot="workspace-breadcrumb-text"
+                      value={activeProjectName ?? ""}
+                      showTitle={false}
+                      variant="cap-aligned"
+                    />
+                  </TooltipTrigger>
+                  <TooltipPopup side="top">
+                    <T>
+                      New thread in <Var>{activeProjectName}</Var>
+                    </T>
+                  </TooltipPopup>
+                </Tooltip>
+              )}
             </WorkspaceBreadcrumbItem>
             <WorkspaceBreadcrumbSeparator>
               <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>

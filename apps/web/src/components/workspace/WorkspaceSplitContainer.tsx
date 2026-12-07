@@ -1529,14 +1529,26 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
     readonly projectRef: ReturnType<typeof scopeProjectRef>;
     readonly fromScratch: boolean;
   } | null> => {
-    const firstOpenProject = projects.find((project) => project.archivedAt == null);
-    const direct =
+    const activeProject =
       activeEnvironmentId && activeProjectId
-        ? scopeProjectRef(activeEnvironmentId, activeProjectId)
-        : (defaultProjectRef ??
-          (firstOpenProject
-            ? scopeProjectRef(firstOpenProject.environmentId, firstOpenProject.id)
-            : null));
+        ? projects.find(
+            (project) =>
+              project.environmentId === activeEnvironmentId && project.id === activeProjectId,
+          )
+        : undefined;
+    const activeProjectEligible =
+      activeEnvironmentId &&
+      activeProjectId &&
+      !(activeProject && isChiefWorkspaceProject(activeProject));
+    const firstOpenProject = projects.find(
+      (project) => project.archivedAt == null && !isChiefWorkspaceProject(project),
+    );
+    const direct = activeProjectEligible
+      ? scopeProjectRef(activeEnvironmentId, activeProjectId)
+      : (defaultProjectRef ??
+        (firstOpenProject
+          ? scopeProjectRef(firstOpenProject.environmentId, firstOpenProject.id)
+          : null));
     if (direct) {
       return { projectRef: direct, fromScratch: false };
     }

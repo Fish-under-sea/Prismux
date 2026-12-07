@@ -52,13 +52,19 @@ export const layer = McpToolAccess.toLayer(ChiefChannelToolkit, {
     Effect.gen(function* () {
       yield* assertChiefSupervisorScope();
       const attachments = input.attachments ?? [];
+      const voiceText = input.voiceText?.trim() ?? "";
       const message =
         input.message?.trim() ||
-        (attachments.length > 0 ? `已附上 ${attachments.length} 个文件，请查收。` : "");
+        (input.voice === true && voiceText.length > 0
+          ? voiceText
+          : attachments.length > 0
+            ? `已附上 ${attachments.length} 个文件，请查收。`
+            : "");
       if (message.length === 0 && attachments.length === 0) {
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
-          message: 'Either "message" or non-empty "attachments" is required.',
+          message:
+            'Either "message", "voiceText" (with voice=true), or non-empty "attachments" is required.',
         });
       }
       if (input.channel === "qq_group") {
@@ -77,6 +83,8 @@ export const layer = McpToolAccess.toLayer(ChiefChannelToolkit, {
           channel: input.channel,
           ...(input.groupId !== undefined ? { groupId: input.groupId.trim() } : {}),
           message,
+          ...(input.voice !== undefined ? { voice: input.voice } : {}),
+          ...(voiceText.length > 0 ? { voiceText } : {}),
           ...(attachments.length > 0 ? { attachments } : {}),
           ...(input.deliveryMode !== undefined ? { deliveryMode: input.deliveryMode } : {}),
           ...(input.forwardTitle !== undefined ? { forwardTitle: input.forwardTitle } : {}),
@@ -89,7 +97,12 @@ export const layer = McpToolAccess.toLayer(ChiefChannelToolkit, {
           ...(input.inReplyTo !== undefined ? { inReplyTo: input.inReplyTo } : {}),
           ...(input.correlationId !== undefined ? { correlationId: input.correlationId } : {}),
         },
-        { timeoutMs: attachments.length > 0 || input.deliveryMode === "forward" ? 25_000 : 10_000 },
+        {
+          timeoutMs:
+            attachments.length > 0 || input.deliveryMode === "forward" || input.voice === true
+              ? 25_000
+              : 10_000,
+        },
       );
       const data = isRecord(res.data) ? res.data : {};
       if (!res.ok) {
