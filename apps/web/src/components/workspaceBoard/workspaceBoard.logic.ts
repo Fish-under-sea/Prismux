@@ -108,6 +108,14 @@ export interface WorkspaceBoardCardInput {
   readonly key: string;
   readonly environmentId: string;
   readonly threadId: string;
+  readonly workspaceId?: string | null | undefined;
+  readonly projectId?: string | null | undefined;
+  readonly workspaceKind?: "primary" | "worktree" | "logical" | "task_folder" | undefined;
+  readonly worktreePath?: string | null | undefined;
+  readonly isPrimaryWorkspace?: boolean | undefined;
+  readonly sessionCount?: number | undefined;
+  readonly latestThreadId?: string | null | undefined;
+  readonly latestThreadTitle?: string | null | undefined;
   readonly projectKey: string;
   readonly projectTitle: string;
   readonly environmentLabel: string | null;
@@ -197,11 +205,16 @@ export interface WorkspaceBoardCopy {
   readonly autoStatusBadge: string;
   readonly statusSectionLabel: string;
   readonly restoreAutoSyncAction: string;
+  readonly newSessionAction: string;
+  readonly sessionCountLabel: (count: number) => string;
+  readonly primaryWorkspaceBadge: string;
+  readonly logicalWorkspaceBadge: string;
   readonly deleteCardAction: string;
   readonly deleteCardConfirmPrompt: string;
   readonly deleteCardConfirmAction: string;
   readonly cancelAction: string;
   readonly deletingLabel: string;
+  readonly primaryProtectedDeleteHint: string;
   readonly chiefProtectedDeleteHint: string;
 }
 
@@ -242,12 +255,17 @@ const ZH_COPY: WorkspaceBoardCopy = {
   autoStatusBadge: "自动同步",
   statusSectionLabel: "主动更改状态",
   restoreAutoSyncAction: "恢复跟随真实状态自动同步",
-  deleteCardAction: "直接删除该会话",
-  deleteCardConfirmPrompt: "确认永久删除该会话及历史记录？",
+  newSessionAction: "在此工作区新建会话",
+  sessionCountLabel: (count) => (count === 0 ? "暂无会话" : `${count} 个会话`),
+  primaryWorkspaceBadge: "主工作区",
+  logicalWorkspaceBadge: "逻辑",
+  deleteCardAction: "删除工作区",
+  deleteCardConfirmPrompt: "确认永久删除该工作区及其内部会话记录？",
   deleteCardConfirmAction: "确认删除",
   cancelAction: "取消",
   deletingLabel: "正在删除…",
-  chiefProtectedDeleteHint: "主秘书核心会话受保护，不可删除",
+  primaryProtectedDeleteHint: "主工作区随项目保留，不可单独删除",
+  chiefProtectedDeleteHint: "主秘书工作区受保护，不可删除",
 };
 
 const EN_COPY: WorkspaceBoardCopy = {
@@ -287,12 +305,18 @@ const EN_COPY: WorkspaceBoardCopy = {
   autoStatusBadge: "Auto-synced",
   statusSectionLabel: "Change status",
   restoreAutoSyncAction: "Restore automatic status sync",
-  deleteCardAction: "Delete session",
-  deleteCardConfirmPrompt: "Permanently delete this session and its history?",
+  newSessionAction: "New session in workspace",
+  sessionCountLabel: (count) =>
+    count === 0 ? "No sessions" : count === 1 ? "1 session" : `${count} sessions`,
+  primaryWorkspaceBadge: "primary",
+  logicalWorkspaceBadge: "logical",
+  deleteCardAction: "Delete workspace",
+  deleteCardConfirmPrompt: "Permanently delete this workspace and its sessions?",
   deleteCardConfirmAction: "Delete",
   cancelAction: "Cancel",
   deletingLabel: "Deleting…",
-  chiefProtectedDeleteHint: "Chief secretary core session is protected",
+  primaryProtectedDeleteHint: "Primary workspace belongs to the project and cannot be deleted",
+  chiefProtectedDeleteHint: "Chief secretary workspace is protected",
 };
 
 export function getWorkspaceBoardCopy(locale: string | null | undefined): WorkspaceBoardCopy {
@@ -659,6 +683,15 @@ export function readWorkspaceBoardState(
   }
 }
 
+const workspaceBoardStateListeners = new Set<() => void>();
+
+export function subscribeWorkspaceBoardStateChange(listener: () => void): () => void {
+  workspaceBoardStateListeners.add(listener);
+  return () => {
+    workspaceBoardStateListeners.delete(listener);
+  };
+}
+
 export function writeWorkspaceBoardState(
   state: WorkspaceBoardPersistedState,
   storage: SidebarStorageLike | null = getDefaultStorage(),
@@ -666,6 +699,9 @@ export function writeWorkspaceBoardState(
   if (!storage) return;
   try {
     storage.setItem(WORKSPACE_BOARD_STORAGE_KEY, JSON.stringify(state));
+    for (const listener of workspaceBoardStateListeners) {
+      listener();
+    }
   } catch {
     // Ignore storage quota / private mode errors.
   }

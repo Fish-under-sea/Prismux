@@ -1,11 +1,18 @@
 import { scopeThreadRef, scopedThreadKey } from "@prismux/client-runtime/environment";
-import type { EnvironmentThreadShell } from "@prismux/client-runtime/state/models";
 import type {
-  EnvironmentId,
-  EnvironmentMachineKind,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ThreadId,
+  EnvironmentThreadShell,
+  EnvironmentWorkspace,
+} from "@prismux/client-runtime/state/models";
+import {
+  primaryWorkspaceId,
+  type EnvironmentId,
+  type EnvironmentMachineKind,
+  type ProjectId,
+  type ProviderDriverKind,
+  type ProviderInstanceId,
+  type ThreadId,
+  type WorkspaceId,
+  type WorkspaceKind,
 } from "@prismux/core-contracts";
 import { formatModelSlugName } from "@prismux/core-shared/model";
 import { msg } from "gt-react";
@@ -190,6 +197,10 @@ export interface SidebarWorkspaceGroup<
   TThread extends EnvironmentThreadShell = EnvironmentThreadShell,
 > {
   readonly workspaceKey: string;
+  readonly workspaceId: WorkspaceId | null;
+  readonly environmentId: EnvironmentId | null;
+  readonly projectId: ProjectId | null;
+  readonly kind: WorkspaceKind;
   readonly worktreePath: string | null;
   readonly branch: string | null;
   readonly title: string;
@@ -202,6 +213,19 @@ export interface SidebarWorkspaceGroup<
 
 const GENERIC_DEFAULT_BRANCHES = new Set(["main", "master", "develop", "dev", "head"]);
 const OPAQUE_WORKTREE_BASENAME_PATTERN = /^(?:prismux|t3)[-_][0-9a-f]{6,}$/i;
+const DEFAULT_PRIMARY_WORKSPACE_TITLES = new Set([
+  "primary",
+  "primary workspace",
+  "主工作区",
+  "默认工作区",
+]);
+
+function normalizeWorkspacePathForMatch(rawPath: string | null | undefined): string | null {
+  if (!rawPath) return null;
+  const cleaned = rawPath.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+  if (!cleaned) return null;
+  return cleaned.toLowerCase();
+}
 
 function extractPathBasename(rawPath: string): string {
   const cleaned = rawPath.trim().replace(/[\\/]+$/, "");
@@ -218,11 +242,17 @@ function extractBranchLeaf(branch: string): string {
 }
 
 export function resolveWorkspaceGroupKey(
-  thread: Pick<EnvironmentThreadShell, "worktreePath" | "branch">,
+  thread: Pick<EnvironmentThreadShell, "worktreePath" | "branch" | "workspaceId">,
 ): string {
-  const worktreeKey = thread.worktreePath?.trim() || PRIMARY_WORKTREE_SENTINEL;
-  const branchKey = thread.branch?.trim() || "";
-  return `${worktreeKey}\0${branchKey}`;
+  if (thread.workspaceId) {
+    return String(thread.workspaceId);
+  }
+  const worktreeKey = thread.worktreePath?.trim();
+  if (!worktreeKey) {
+    // Primary workspace is unique per project regardless of branch switches.
+    return PRIMARY_WORKTREE_SENTINEL;
+  }
+  return worktreeKey;
 }
 
 export function deriveWorkspaceCardTitle(input: {
@@ -230,7 +260,25 @@ export function deriveWorkspaceCardTitle(input: {
   readonly branch: string | null;
   readonly projectDisplayName: string;
   readonly threads: ReadonlyArray<Pick<EnvironmentThreadShell, "title">>;
+  readonly explicitTitle?: string | null | undefined;
+  readonly isPrimary?: boolean | undefined;
 }): string {
+  const explicit = input.explicitTitle?.trim();
+  const projectName = input.projectDisplayName.trim();
+  if (explicit) {
+    if (input.isPrimary) {
+      if (DEFAULT_PRIMARY_WORKSPACE_TITLES.has(explicit.toLowerCase())) {
+        return projectName || explicit;
+      }
+      return explicit;
+    }
+    return explicit;
+  }
+
+  if (input.isPrimary) {
+    if (projectName) return projectName;
+  }
+
   const trimmedWorktree = input.worktreePath?.trim() || null;
   const trimmedBranch = input.branch?.trim() || null;
   const branchLeaf = trimmedBranch ? extractBranchLeaf(trimmedBranch) : "";
@@ -249,11 +297,10 @@ export function deriveWorkspaceCardTitle(input: {
     if (hasFeatureBranch) {
       return branchLeaf;
     }
-  } else if (hasFeatureBranch) {
+  } else if (hasFeatureBranch && !input.isPrimary) {
     return branchLeaf;
   }
 
-  const projectName = input.projectDisplayName.trim();
   if (projectName) return projectName;
 
   const firstTitle = input.threads[0]?.title.trim();
@@ -265,6 +312,13 @@ function resolveThreadActivityMs(
 ): number {
   const iso = thread.latestRun?.completedAt ?? thread.updatedAt ?? thread.createdAt;
   const parsed = Date.parse(iso);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function resolveWorkspaceTimestampMs(
+  workspace: Pick<EnvironmentWorkspace, "updatedAt" | "createdAt">,
+): number {
+  const parsed = Date.parse(workspace.updatedAt || workspace.createdAt);
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
@@ -302,8 +356,13 @@ export function resolveWorkspaceStatus(
 }
 
 /**
- * Partitions a project's threads into Orca Workspace Cards keyed by
- * `(worktreePath ?? "__primary__", branch ?? "")`. Primary checkouts sort first.
+ * Partitions a project's threads into first-class Workspace Cards:
+ * - When persisted workspaces are provided, every non-archived workspace (including the
+ *   project's unique `primary` workspace and empty newly-created worktree/logical workspaces)
+ *   renders as a durable card.
+ * - Primary checkout threads (`worktreePath === null` with no logical workspace assignment)
+ *   ALWAYS coalesce into the single unique `primary` workspace card regardless of branch.
+ * - Primary workspace sorts first, followed by remaining workspaces by latest activity.
  */
 export function groupProjectThreadsByWorkspace<
   TThread extends EnvironmentThreadShell = EnvironmentThreadShell,
@@ -312,56 +371,176 @@ export function groupProjectThreadsByWorkspace<
   options: {
     readonly projectDisplayName: string;
     readonly activeThreadKey: string | null;
+    readonly activeWorkspaceKey?: string | null | undefined;
     readonly localLastVisitedAtById?: Readonly<Record<string, string | undefined>> | undefined;
+    readonly persistedWorkspaces?: readonly EnvironmentWorkspace[] | undefined;
+    readonly environmentId?: EnvironmentId | undefined;
+    readonly projectId?: ProjectId | undefined;
   },
 ): SidebarWorkspaceGroup<TThread>[] {
-  if (threads.length === 0) return [];
+  const activePersisted = (options.persistedWorkspaces ?? []).filter(
+    (workspace) => workspace.archivedAt === null,
+  );
+  if (threads.length === 0 && activePersisted.length === 0) return [];
 
-  const buckets = new Map<
-    string,
-    {
-      worktreePath: string | null;
-      branch: string | null;
-      threads: TThread[];
-      latestActivityMs: number;
-      firstOrder: number;
+  interface WorkspaceBucket {
+    workspaceKey: string;
+    workspaceId: WorkspaceId | null;
+    environmentId: EnvironmentId | null;
+    projectId: ProjectId | null;
+    kind: WorkspaceKind;
+    worktreePath: string | null;
+    branch: string | null;
+    explicitTitle: string | null;
+    threads: TThread[];
+    latestActivityMs: number;
+    latestBranchActivityMs: number;
+    firstOrder: number;
+  }
+
+  const buckets = new Map<string, WorkspaceBucket>();
+  const bucketByWorkspaceId = new Map<string, WorkspaceBucket>();
+  const bucketByWorktreePath = new Map<string, WorkspaceBucket>();
+  let primaryBucket: WorkspaceBucket | null = null;
+  let orderCursor = 0;
+
+  const registerBucket = (bucket: WorkspaceBucket) => {
+    buckets.set(bucket.workspaceKey, bucket);
+    if (bucket.workspaceId) {
+      bucketByWorkspaceId.set(String(bucket.workspaceId), bucket);
     }
-  >();
+    const normalizedPath = normalizeWorkspacePathForMatch(bucket.worktreePath);
+    if (normalizedPath && !bucketByWorktreePath.has(normalizedPath)) {
+      bucketByWorktreePath.set(normalizedPath, bucket);
+    }
+    if (bucket.kind === "primary" && primaryBucket === null) {
+      primaryBucket = bucket;
+    }
+  };
 
-  for (const [index, thread] of threads.entries()) {
-    const key = resolveWorkspaceGroupKey(thread);
+  for (const workspace of activePersisted) {
+    const isPrimary = workspace.kind === "primary";
+    // Collapse any accidental duplicate primary records into the single canonical primary bucket.
+    if (isPrimary && primaryBucket !== null) {
+      bucketByWorkspaceId.set(String(workspace.id), primaryBucket);
+      continue;
+    }
+    const scopedKey = `${workspace.environmentId}:${workspace.id}`;
+    const bucket: WorkspaceBucket = {
+      workspaceKey: scopedKey,
+      workspaceId: workspace.id,
+      environmentId: workspace.environmentId,
+      projectId: workspace.projectId,
+      kind: workspace.kind,
+      worktreePath: workspace.worktreePath?.trim() || null,
+      branch: workspace.branch?.trim() || null,
+      explicitTitle: workspace.title.trim() || null,
+      threads: [],
+      latestActivityMs: resolveWorkspaceTimestampMs(workspace),
+      latestBranchActivityMs: -1,
+      firstOrder: orderCursor++,
+    };
+    registerBucket(bucket);
+  }
+
+  const ensurePrimaryBucket = (fallbackThread?: TThread): WorkspaceBucket => {
+    if (primaryBucket) return primaryBucket;
+    const envId = options.environmentId ?? fallbackThread?.environmentId ?? null;
+    const projId = options.projectId ?? fallbackThread?.projectId ?? null;
+    const primaryId = projId ? primaryWorkspaceId(projId) : null;
+    const workspaceKey = envId && primaryId ? `${envId}:${primaryId}` : PRIMARY_WORKTREE_SENTINEL;
+    const bucket: WorkspaceBucket = {
+      workspaceKey,
+      workspaceId: primaryId,
+      environmentId: envId,
+      projectId: projId,
+      kind: "primary",
+      worktreePath: null,
+      branch: fallbackThread?.branch?.trim() || null,
+      explicitTitle: null,
+      threads: [],
+      latestActivityMs: 0,
+      latestBranchActivityMs: -1,
+      firstOrder: orderCursor++,
+    };
+    registerBucket(bucket);
+    return bucket;
+  };
+
+  for (const thread of threads) {
     const worktreePath = thread.worktreePath?.trim() || null;
+    const normalizedPath = normalizeWorkspacePathForMatch(worktreePath);
     const branch = thread.branch?.trim() || null;
     const activityMs = resolveThreadActivityMs(thread);
-    const existing = buckets.get(key);
-    if (existing) {
-      existing.threads.push(thread);
-      if (activityMs > existing.latestActivityMs) {
-        existing.latestActivityMs = activityMs;
+
+    let bucket: WorkspaceBucket | undefined;
+    if (thread.workspaceId) {
+      bucket = bucketByWorkspaceId.get(String(thread.workspaceId));
+    }
+    if (!bucket && normalizedPath) {
+      bucket = bucketByWorktreePath.get(normalizedPath);
+    }
+    if (!bucket && worktreePath === null) {
+      bucket = ensurePrimaryBucket(thread);
+    }
+    if (!bucket) {
+      const syntheticKey =
+        thread.workspaceId && thread.environmentId
+          ? `${thread.environmentId}:${thread.workspaceId}`
+          : resolveWorkspaceGroupKey(thread);
+      bucket = buckets.get(syntheticKey);
+      if (!bucket) {
+        bucket = {
+          workspaceKey: syntheticKey,
+          workspaceId: thread.workspaceId ?? null,
+          environmentId: thread.environmentId,
+          projectId: thread.projectId,
+          kind: worktreePath ? "worktree" : "primary",
+          worktreePath,
+          branch,
+          explicitTitle: null,
+          threads: [],
+          latestActivityMs: activityMs,
+          latestBranchActivityMs: -1,
+          firstOrder: orderCursor++,
+        };
+        registerBucket(bucket);
       }
-    } else {
-      buckets.set(key, {
-        worktreePath,
-        branch,
-        threads: [thread],
-        latestActivityMs: activityMs,
-        firstOrder: index,
-      });
+    }
+
+    bucket.threads.push(thread);
+    if (activityMs > bucket.latestActivityMs) {
+      bucket.latestActivityMs = activityMs;
+    }
+    if (branch && activityMs >= bucket.latestBranchActivityMs) {
+      // Keep the most recent branch visible on the workspace card subtitle (especially for primary).
+      if (bucket.kind === "primary" || !bucket.branch) {
+        bucket.branch = branch;
+        bucket.latestBranchActivityMs = activityMs;
+      }
     }
   }
 
   const localVisited = options.localLastVisitedAtById ?? {};
-  const entries = [...buckets.entries()].map(([workspaceKey, bucket]) => {
-    const isPrimary = bucket.worktreePath === null;
-    const isSelected =
+  const entries = [...buckets.values()].map((bucket) => {
+    const isPrimary = bucket.kind === "primary";
+    const isSelectedByThread =
       options.activeThreadKey !== null &&
       bucket.threads.some(
         (thread) =>
           scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) ===
           options.activeThreadKey,
       );
+    const isSelectedByWorkspace =
+      options.activeWorkspaceKey !== null &&
+      options.activeWorkspaceKey !== undefined &&
+      bucket.workspaceKey === options.activeWorkspaceKey;
     return {
-      workspaceKey,
+      workspaceKey: bucket.workspaceKey,
+      workspaceId: bucket.workspaceId,
+      environmentId: bucket.environmentId,
+      projectId: bucket.projectId,
+      kind: bucket.kind,
       worktreePath: bucket.worktreePath,
       branch: bucket.branch,
       title: deriveWorkspaceCardTitle({
@@ -369,9 +548,11 @@ export function groupProjectThreadsByWorkspace<
         branch: bucket.branch,
         projectDisplayName: options.projectDisplayName,
         threads: bucket.threads,
+        explicitTitle: bucket.explicitTitle,
+        isPrimary,
       }),
       isPrimary,
-      isSelected,
+      isSelected: isSelectedByThread || isSelectedByWorkspace,
       status: resolveWorkspaceStatus(bucket.threads, localVisited),
       threads: bucket.threads,
       latestActivityMs: bucket.latestActivityMs,
@@ -451,9 +632,11 @@ export function groupProjectFoldersByHost<
   TFolder extends {
     readonly group: {
       readonly environmentId: EnvironmentId;
+      readonly id?: ProjectId | undefined;
       readonly projectKey: string;
       readonly displayName: string;
     };
+    readonly collapsed?: boolean | undefined;
     readonly threads: readonly EnvironmentThreadShell[];
     readonly hiddenThreads?: readonly EnvironmentThreadShell[];
   },
@@ -462,6 +645,10 @@ export function groupProjectFoldersByHost<
   readonly hosts: readonly SidebarHostDescriptor[];
   readonly preferredHostOrder?: readonly string[] | undefined;
   readonly activeThreadKey: string | null;
+  readonly activeWorkspaceKey?: string | null | undefined;
+  readonly workspacesByProjectKey?:
+    | ReadonlyMap<string, readonly EnvironmentWorkspace[]>
+    | undefined;
   readonly localLastVisitedAtById?: Readonly<Record<string, string | undefined>> | undefined;
 }): SidebarHostGroup<TFolder>[] {
   if (input.folders.length === 0) return [];
@@ -491,32 +678,48 @@ export function groupProjectFoldersByHost<
 
   for (const folder of input.folders) {
     const envId = folder.group.environmentId;
-    const workspaces = groupProjectThreadsByWorkspace(folder.threads, {
+    const persistedWorkspaces = input.workspacesByProjectKey?.get(folder.group.projectKey);
+    const allWorkspaces = groupProjectThreadsByWorkspace(folder.threads, {
       projectDisplayName: folder.group.displayName,
       activeThreadKey: input.activeThreadKey,
+      activeWorkspaceKey: input.activeWorkspaceKey,
       localLastVisitedAtById: input.localLastVisitedAtById,
+      persistedWorkspaces,
+      environmentId: envId,
+      projectId: folder.group.id,
     });
-    // When a folder is collapsed, count workspaces across its hidden threads too so the host pill stays accurate.
+    // When a project folder is collapsed, only keep workspace cards that contain the active route
+    // thread or active draft workspace so collapsed folders remain compact.
+    const visibleWorkspaces =
+      folder.collapsed === true
+        ? allWorkspaces.filter((workspace) => workspace.threads.length > 0 || workspace.isSelected)
+        : allWorkspaces;
+
+    // When a folder is collapsed, count workspaces across its hidden threads & persisted records so the host pill stays accurate.
     const countSourceThreads =
       folder.hiddenThreads && folder.hiddenThreads.length > 0
         ? [...folder.threads, ...folder.hiddenThreads]
         : folder.threads;
     const folderWorkspaceCount =
       countSourceThreads.length === folder.threads.length
-        ? workspaces.length
+        ? allWorkspaces.length
         : groupProjectThreadsByWorkspace(countSourceThreads, {
             projectDisplayName: folder.group.displayName,
             activeThreadKey: input.activeThreadKey,
+            activeWorkspaceKey: input.activeWorkspaceKey,
             localLastVisitedAtById: input.localLastVisitedAtById,
+            persistedWorkspaces,
+            environmentId: envId,
+            projectId: folder.group.id,
           }).length;
 
     const existing = byEnv.get(envId);
     if (existing) {
-      existing.folders.push({ folder, workspaces });
+      existing.folders.push({ folder, workspaces: visibleWorkspaces });
       existing.workspaceCount += folderWorkspaceCount;
     } else {
       byEnv.set(envId, {
-        folders: [{ folder, workspaces }],
+        folders: [{ folder, workspaces: visibleWorkspaces }],
         workspaceCount: folderWorkspaceCount,
       });
     }

@@ -1,11 +1,16 @@
-import { presentThreadShell } from "@prismux/client-runtime/state/models";
+import {
+  presentThreadShell,
+  type EnvironmentWorkspace,
+} from "@prismux/client-runtime/state/models";
 import {
   EnvironmentId,
+  primaryWorkspaceId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
   ThreadId,
+  WorkspaceId,
   type OrchestrationV2ThreadShell,
 } from "@prismux/core-contracts";
 import {
@@ -93,7 +98,7 @@ function wrap(node: React.ReactNode, locale: "zh" | "en" = "zh"): string {
 }
 
 describe("Orca Compact Sidebar workspace & host grouping", () => {
-  it("groups project threads by (worktreePath ?? '__primary__', branch ?? '') with primary checkout first and selected workspace highlighted", () => {
+  it("coalesces all primary checkout branches into a single unique primary workspace card and keeps worktrees/empty persisted workspaces separate", () => {
     const worktreeNewest = makeShell({
       id: ThreadId.make("t-wt-1"),
       title: "Fix ACME-412: EU promo",
@@ -121,23 +126,32 @@ describe("Orca Compact Sidebar workspace & host grouping", () => {
       latestRunId: RunId.make("run-3"),
       status: "running",
     });
+    const primaryOlderBranch = makeShell({
+      id: ThreadId.make("t-primary-2"),
+      title: "Old main thread",
+      worktreePath: null,
+      branch: "main",
+      updatedAt: DateTime.makeUnsafe("2026-11-24T09:00:00.000Z"),
+      latestRunId: RunId.make("run-4"),
+      status: "completed",
+    });
 
     const workspaces = groupProjectThreadsByWorkspace(
-      [worktreeNewest, worktreeSibling, primaryWorking],
+      [worktreeNewest, worktreeSibling, primaryWorking, primaryOlderBranch],
       {
         projectDisplayName: "acme-web",
         activeThreadKey: `${LOCAL_ENV}:t-wt-2`,
       },
     );
 
+    // Must never split primary checkout into multiple [主工作区] cards when branches differ!
     expect(workspaces).toHaveLength(2);
-    // Primary checkout sorts first even when a worktree has newer activity.
     expect(workspaces[0]!.isPrimary).toBe(true);
-    expect(workspaces[0]!.title).toBe("checkout-flow-v2");
+    expect(workspaces[0]!.title).toBe("acme-web");
     expect(workspaces[0]!.branch).toBe("feature/checkout-flow-v2");
     expect(workspaces[0]!.status).toBe("working");
     expect(workspaces[0]!.isSelected).toBe(false);
-    expect(workspaces[0]!.threads.map((t) => t.id)).toEqual(["t-primary-1"]);
+    expect(workspaces[0]!.threads.map((t) => t.id)).toEqual(["t-primary-1", "t-primary-2"]);
 
     // Selected worktree groups both threads together and marks isSelected=true.
     expect(workspaces[1]!.isPrimary).toBe(false);
@@ -146,6 +160,52 @@ describe("Orca Compact Sidebar workspace & host grouping", () => {
     expect(workspaces[1]!.status).toBe("ready");
     expect(workspaces[1]!.isSelected).toBe(true);
     expect(workspaces[1]!.threads.map((t) => t.id)).toEqual(["t-wt-1", "t-wt-2"]);
+
+    // Empty persisted workspaces (primary + newly created logical/worktree) stay visible with custom titles.
+    const projId = ProjectId.make("proj-acme");
+    const persisted: EnvironmentWorkspace[] = [
+      {
+        environmentId: LOCAL_ENV,
+        id: primaryWorkspaceId(projId),
+        projectId: projId,
+        kind: "primary",
+        title: "主工作区",
+        worktreePath: null,
+        branch: "main",
+        pinnedAt: null,
+        archivedAt: null,
+        createdAt: "2026-11-24T08:00:00.000Z",
+        updatedAt: "2026-11-24T08:00:00.000Z",
+      },
+      {
+        environmentId: LOCAL_ENV,
+        id: WorkspaceId.make("ws-logical-11"),
+        projectId: projId,
+        kind: "logical",
+        title: "11",
+        worktreePath: null,
+        branch: null,
+        pinnedAt: null,
+        archivedAt: null,
+        createdAt: "2026-11-24T12:30:00.000Z",
+        updatedAt: "2026-11-24T12:30:00.000Z",
+      },
+    ];
+    const emptyPersistedCards = groupProjectThreadsByWorkspace([], {
+      projectDisplayName: "acme-web",
+      activeThreadKey: null,
+      activeWorkspaceKey: `${LOCAL_ENV}:ws-logical-11`,
+      persistedWorkspaces: persisted,
+      environmentId: LOCAL_ENV,
+      projectId: projId,
+    });
+    expect(emptyPersistedCards).toHaveLength(2);
+    expect(emptyPersistedCards[0]!.isPrimary).toBe(true);
+    expect(emptyPersistedCards[0]!.title).toBe("acme-web");
+    expect(emptyPersistedCards[1]!.isPrimary).toBe(false);
+    expect(emptyPersistedCards[1]!.kind).toBe("logical");
+    expect(emptyPersistedCards[1]!.title).toBe("11");
+    expect(emptyPersistedCards[1]!.isSelected).toBe(true);
   });
 
   it("groups project folders by host environmentId and sums workspace counts accurately", () => {

@@ -28,15 +28,25 @@ import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
 } from "./runtime.ts";
-import { createProject, deleteProject, updateProject } from "../operations/commands.ts";
+import {
+  createProject,
+  createWorkspace,
+  deleteProject,
+  deleteWorkspace,
+  updateProject,
+  updateWorkspace,
+} from "../operations/commands.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { createFileMetadataAtoms } from "./fileMetadata.ts";
 import { resolveWorkspaceFilePath } from "@prismux/core-shared/path";
 
 export type {
   CreateProjectInput,
+  CreateWorkspaceInput,
   DeleteProjectInput,
+  DeleteWorkspaceInput,
   UpdateProjectInput,
+  UpdateWorkspaceInput,
 } from "../operations/commands.ts";
 
 export type OptimisticProjectFile = {
@@ -188,6 +198,33 @@ export function createProjectEnvironmentAtoms<R, E>(
       execute: deleteProject,
       scheduler: projectScheduler,
       concurrency: projectConcurrency,
+    }),
+    createWorkspace: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:workspace:create",
+      execute: createWorkspace,
+      scheduler: projectScheduler,
+      concurrency: {
+        mode: "serial" as const,
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.projectId]),
+      },
+    }),
+    updateWorkspace: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:workspace:update",
+      execute: updateWorkspace,
+      scheduler: projectScheduler,
+      concurrency: {
+        mode: "serial" as const,
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.workspaceId]),
+      },
+    }),
+    deleteWorkspace: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:workspace:delete",
+      execute: deleteWorkspace,
+      scheduler: projectScheduler,
+      concurrency: {
+        mode: "serial" as const,
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.workspaceId]),
+      },
     }),
     // Finds or creates the environment's Scratch project and resolves once the
     // project is in the client store, since drafts key off its stored path.

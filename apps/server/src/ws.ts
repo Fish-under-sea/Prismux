@@ -87,6 +87,7 @@ import {
   ProjectSearchEntriesError,
   ProjectWriteFileError,
   ProjectMutationError,
+  WorkspaceMutationError,
   ProviderUploadFeedbackError,
   ProviderSetupError,
   RelayClientInstallFailedError,
@@ -179,6 +180,8 @@ import {
 } from "./orchestration-v2/WireProjection.ts";
 import { dedupeSnapshotBodies } from "@prismux/core-shared/orchestrationV2DedupedBodies";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
+import * as WorkspaceStore from "./orchestration-v2/WorkspaceStore.ts";
+import * as WorkspaceService from "./workspace/WorkspaceService.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
@@ -1147,6 +1150,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
     const projects = yield* ProjectStore.ProjectStoreV2;
+    const workspacesOpt = yield* Effect.serviceOption(WorkspaceStore.WorkspaceStoreV2);
     const projectService = yield* ProjectService.ProjectService;
     const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
     let subagentThreadIds = new Set<string>();
@@ -1179,6 +1183,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
             ...(threadIds === undefined ? {} : { threadIds }),
           }),
         listProjects: projects.listShells(),
+        ...(Option.isSome(workspacesOpt)
+          ? { listWorkspaces: workspacesOpt.value.listShells() }
+          : {}),
         latestSequence: applicationEvents.latestApplicationSequence,
         options: {
           omitIdleSubagents: input.omitIdleSubagents === true,
@@ -1220,6 +1227,31 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       });
     });
 
+    const workspaceItem = Effect.fn("ws.orchestrationV2.workspaceShellItem")(function* (
+      stored: Extract<ShellApplicationEvent, { readonly aggregateKind: "workspace" }>,
+    ) {
+      if (stored.type === "workspace.deleted" || Option.isNone(workspacesOpt)) {
+        return {
+          kind: "workspace.removed" as const,
+          sequence: stored.sequence,
+          workspaceId: stored.aggregateId,
+        };
+      }
+      const workspace = yield* workspacesOpt.value.getShell(stored.aggregateId);
+      return Option.match(workspace, {
+        onNone: () => ({
+          kind: "workspace.removed" as const,
+          sequence: stored.sequence,
+          workspaceId: stored.aggregateId,
+        }),
+        onSome: (value) => ({
+          kind: "workspace.updated" as const,
+          sequence: stored.sequence,
+          workspace: value,
+        }),
+      });
+    });
+
     const projectShellItems = Effect.fn("ws.orchestrationV2.projectShellItems")(function* (
       events: ReadonlyArray<ShellApplicationEvent>,
     ) {
@@ -1247,7 +1279,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         (stored) =>
           Effect.gen(function* () {
             if ("aggregateKind" in stored) {
-              return yield* projectItem(stored);
+              return stored.aggregateKind === "project"
+                ? yield* projectItem(stored)
+                : yield* workspaceItem(stored);
             }
             const threadId = stored.event.threadId;
             const shell =
@@ -1448,6 +1482,7 @@ export const layerWsRpc = (
       const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
       const projectStore = yield* ProjectStore.ProjectStoreV2;
       const projectService = yield* ProjectService.ProjectService;
+      const workspaceServiceOpt = yield* Effect.serviceOption(WorkspaceService.WorkspaceService);
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
       const scratchThreadPromotion = yield* ScratchThreadPromotion.ScratchThreadPromotion;
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
@@ -2222,6 +2257,9 @@ export const layerWsRpc = (
                             ? {}
                             : { reuseExistingThread: input.reuseExistingThread }),
                           projectId: input.projectId,
+                          ...(input.workspaceId === undefined
+                            ? {}
+                            : { workspaceId: input.workspaceId }),
                           title: input.title,
                           ...(input.generateTitle === undefined
                             ? {}
@@ -3080,6 +3118,28 @@ export const layerWsRpc = (
                 }),
             ),
           ),
+        [WS_METHODS.workspacesMutate]: (mutation) =>
+          Option.match(workspaceServiceOpt, {
+            onNone: () =>
+              Effect.fail(
+                new WorkspaceMutationError({
+                  commandId: mutation.commandId,
+                  message: "Workspace service is unavailable on this server.",
+                }),
+              ),
+            onSome: (workspaceService) =>
+              startup.enqueueCommand(workspaceService.mutate(mutation)).pipe(
+                Effect.mapError((cause) =>
+                  cause._tag === "WorkspaceMutationError"
+                    ? cause
+                    : new WorkspaceMutationError({
+                        commandId: mutation.commandId,
+                        message: cause.message,
+                        cause,
+                      }),
+                ),
+              ),
+          }),
         [WS_METHODS.shellOpenInEditor]: (input) => externalLauncher.launchEditor(input),
         [WS_METHODS.filesystemGetMetadata]: (input) => workspaceFileSystem.getMetadata(input),
         [WS_METHODS.filesystemBrowse]: (input) =>

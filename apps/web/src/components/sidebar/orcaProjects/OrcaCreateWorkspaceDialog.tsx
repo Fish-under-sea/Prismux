@@ -32,6 +32,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Switch } from "../../ui/switch";
 import { Textarea } from "../../ui/textarea";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
+import { isChiefWorkspaceGroup } from "../sidebarWorkspaceGrouping";
 import { OrcaAddProjectMenu, type OrcaEnvironmentOption } from "./OrcaAddProjectMenu";
 import {
   buildCreateWorkspacePayload,
@@ -154,7 +155,10 @@ export const OrcaCreateWorkspaceDialog = memo(function OrcaCreateWorkspaceDialog
   const selectionRef = useRef<{ start: number; end: number } | null>(null);
 
   const nonArchivedProjects = useMemo(
-    () => projects.filter((project) => !project.archived),
+    () =>
+      projects.filter(
+        (project) => !project.archived && !project.isScratch && !isChiefWorkspaceGroup(project),
+      ),
     [projects],
   );
 
@@ -191,7 +195,7 @@ export const OrcaCreateWorkspaceDialog = memo(function OrcaCreateWorkspaceDialog
   const [workspaceName, setWorkspaceName] = useState("");
   const [agentOptionId, setAgentOptionId] = useState<string>(DEFAULT_AGENT_SELECTION_VALUE);
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [envMode, setEnvMode] = useState<DraftThreadEnvMode>("local");
+  const [envMode, setEnvMode] = useState<DraftThreadEnvMode>("worktree");
   const [branch, setBranch] = useState("");
   const [initialPrompt, setInitialPrompt] = useState("");
   const [createMore, setCreateMore] = useState(false);
@@ -208,6 +212,7 @@ export const OrcaCreateWorkspaceDialog = memo(function OrcaCreateWorkspaceDialog
     setEnvironmentId(initialEnvironmentId);
     setWorkspaceName("");
     setAgentOptionId(DEFAULT_AGENT_SELECTION_VALUE);
+    setEnvMode("worktree");
     setBranch("");
     setInitialPrompt("");
     setErrorMessage(null);
@@ -334,7 +339,11 @@ export const OrcaCreateWorkspaceDialog = memo(function OrcaCreateWorkspaceDialog
       createMore,
     });
     if (!built.ok) {
-      setErrorMessage(copy.environmentUnavailable);
+      setErrorMessage(
+        built.reason === "missing-project"
+          ? copy.createWorkspaceEmptyProjectError
+          : copy.environmentUnavailable,
+      );
       return;
     }
     setErrorMessage(null);
@@ -431,24 +440,24 @@ export const OrcaCreateWorkspaceDialog = memo(function OrcaCreateWorkspaceDialog
                             ~
                           </span>
                           <span className="truncate text-xs font-medium">
-                            {copy.noProjectOption}
+                            {copy.noProjectSelectPlaceholder}
                           </span>
                         </span>
                       )}
                     </SelectValue>
                   </SelectTrigger>
                   <SelectPopup alignItemWithTrigger={false}>
-                    <SelectItem
-                      value={NO_PROJECT_SELECTION_VALUE}
-                      data-testid="orca-workspace-project-none"
-                    >
-                      <span className="inline-flex min-w-0 items-center gap-2">
-                        <span className="inline-flex size-4 shrink-0 items-center justify-center rounded-sm bg-muted font-mono text-[11px] text-muted-foreground">
-                          ~
+                    {nonArchivedProjects.length === 0 ? (
+                      <SelectItem
+                        value={NO_PROJECT_SELECTION_VALUE}
+                        data-testid="orca-workspace-project-none"
+                        disabled
+                      >
+                        <span className="truncate text-xs text-muted-foreground">
+                          {copy.noProjectSelectPlaceholder}
                         </span>
-                        <span className="truncate text-xs">{copy.noProjectOption}</span>
-                      </span>
-                    </SelectItem>
+                      </SelectItem>
+                    ) : null}
                     {nonArchivedProjects.map((project) => (
                       <SelectItem key={project.projectKey} value={project.projectKey}>
                         <span className="inline-flex min-w-0 items-center gap-2">
@@ -524,6 +533,15 @@ export const OrcaCreateWorkspaceDialog = memo(function OrcaCreateWorkspaceDialog
                 </Select>
               </div>
             </div>
+
+            {nonArchivedProjects.length === 0 ? (
+              <p
+                data-testid="orca-create-workspace-no-project-hint"
+                className="rounded-lg border border-border/60 bg-muted/25 px-3 py-2 text-xs text-muted-foreground"
+              >
+                {copy.createWorkspaceNoProjectHint}
+              </p>
+            ) : null}
 
             {/* Row 2: Workspace name [Optional] with `Aa` prefix & `☺` Emoji Picker */}
             <div className="min-w-0 space-y-1.5">
@@ -632,7 +650,58 @@ export const OrcaCreateWorkspaceDialog = memo(function OrcaCreateWorkspaceDialog
               </div>
             </div>
 
-            {/* Row 3: Agent [Optional] with official AgentBrandLogo + Settings shortcut to /settings/providers */}
+            {/* Row 3: Workspace mode (Primary form control — Isolated Git Worktree vs Logical workspace) */}
+            <div className="min-w-0 space-y-1.5">
+              <Label className="text-xs font-medium text-muted-foreground">
+                {copy.workspaceModeLabel}
+              </Label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  data-testid="orca-workspace-mode-worktree"
+                  aria-pressed={envMode === "worktree"}
+                  disabled={submitting}
+                  onClick={() => setEnvMode("worktree")}
+                  className={cn(
+                    "flex cursor-pointer flex-col items-start gap-1 rounded-lg border px-2.5 py-2 text-left transition-colors",
+                    envMode === "worktree"
+                      ? "border-primary/65 bg-primary/12 text-foreground"
+                      : "border-border/60 bg-background/40 text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                  )}
+                >
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium">
+                    <GitBranchIcon aria-hidden className="size-3.5 shrink-0" />
+                    <span>{copy.workspaceModeWorktree}</span>
+                  </span>
+                  <span className="text-[11px] leading-snug text-muted-foreground">
+                    {copy.workspaceModeWorktreeHint}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="orca-workspace-mode-local"
+                  aria-pressed={envMode === "local"}
+                  disabled={submitting}
+                  onClick={() => setEnvMode("local")}
+                  className={cn(
+                    "flex cursor-pointer flex-col items-start gap-1 rounded-lg border px-2.5 py-2 text-left transition-colors",
+                    envMode === "local"
+                      ? "border-primary/65 bg-primary/12 text-foreground"
+                      : "border-border/60 bg-background/40 text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                  )}
+                >
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium">
+                    <FolderIcon aria-hidden className="size-3.5 shrink-0" />
+                    <span>{copy.workspaceModeLocal}</span>
+                  </span>
+                  <span className="text-[11px] leading-snug text-muted-foreground">
+                    {copy.workspaceModeLocalHint}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {/* Row 4: Default Agent [Optional] with official AgentBrandLogo + Settings shortcut to /settings/providers */}
             <div className="min-w-0 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <Label className="text-xs font-medium text-muted-foreground">
@@ -903,45 +972,6 @@ export const OrcaCreateWorkspaceDialog = memo(function OrcaCreateWorkspaceDialog
                   data-testid="orca-create-workspace-advanced-panel"
                   className="space-y-3 rounded-lg border border-border/60 bg-muted/25 p-3"
                 >
-                  {/* Workspace mode */}
-                  <div className="space-y-1.5">
-                    <Label className="text-[11px] font-medium text-muted-foreground">
-                      {copy.workspaceModeLabel}
-                    </Label>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <button
-                        type="button"
-                        data-testid="orca-workspace-mode-local"
-                        aria-pressed={envMode === "local"}
-                        onClick={() => setEnvMode("local")}
-                        className={cn(
-                          "flex cursor-pointer items-center justify-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors",
-                          envMode === "local"
-                            ? "border-primary/60 bg-primary/12 text-foreground"
-                            : "border-border/60 bg-background/40 text-muted-foreground hover:bg-accent/50 hover:text-foreground",
-                        )}
-                      >
-                        <FolderIcon aria-hidden className="size-3.5" />
-                        <span>{copy.workspaceModeLocal}</span>
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="orca-workspace-mode-worktree"
-                        aria-pressed={envMode === "worktree"}
-                        onClick={() => setEnvMode("worktree")}
-                        className={cn(
-                          "flex cursor-pointer items-center justify-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors",
-                          envMode === "worktree"
-                            ? "border-primary/60 bg-primary/12 text-foreground"
-                            : "border-border/60 bg-background/40 text-muted-foreground hover:bg-accent/50 hover:text-foreground",
-                        )}
-                      >
-                        <GitBranchIcon aria-hidden className="size-3.5" />
-                        <span>{copy.workspaceModeWorktree}</span>
-                      </button>
-                    </div>
-                  </div>
-
                   {/* Branch */}
                   <div className="space-y-1.5">
                     <Label
@@ -1010,7 +1040,7 @@ export const OrcaCreateWorkspaceDialog = memo(function OrcaCreateWorkspaceDialog
               type="submit"
               size="sm"
               data-testid="orca-create-workspace-submit"
-              disabled={submitting || !effectiveEnvironmentId}
+              disabled={submitting || !effectiveEnvironmentId || !selectedProject}
               className="gap-1.5 px-3.5 font-medium"
             >
               {submitting ? <LoaderCircleIcon className="size-3.5 animate-spin" /> : null}

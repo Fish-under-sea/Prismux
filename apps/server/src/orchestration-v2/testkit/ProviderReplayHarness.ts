@@ -43,6 +43,7 @@ import * as IdAllocator from "@prismux/provider-core/server/IdAllocator";
 import * as Orchestrator from "../Orchestrator.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
 import * as ProjectStore from "../ProjectStore.ts";
+import * as WorkspaceStore from "../WorkspaceStore.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ProviderAuthService from "../../provider/ProviderAuthService.ts";
 import * as ProviderContinuationRequests from "@prismux/provider-core/server/ProviderContinuationRequests";
@@ -357,6 +358,7 @@ export function layerWithRegistry<Error>(
     EventStore.layer,
     layerProjectionStore,
     ProjectStore.layer,
+    WorkspaceStore.layer,
     CommandReceiptStore.layer,
     layerEffectOutboxProvided,
     TurnItemPositionStore.layer,

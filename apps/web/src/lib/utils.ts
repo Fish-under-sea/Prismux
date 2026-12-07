@@ -1,4 +1,4 @@
-import { MessageId, ProjectId, ThreadId } from "@prismux/core-contracts";
+import { MessageId, ProjectId, ThreadId, WorkspaceId } from "@prismux/core-contracts";
 import { isMacPlatform } from "@prismux/core-shared/keybindings";
 import { type CxOptions, cx } from "class-variance-authority";
 import * as Hex from "effect/encoding/Hex";
@@ -49,6 +49,8 @@ export function randomUUID(): string {
 }
 
 export const newProjectId = (): ProjectId => ProjectId.make(randomUUID());
+
+export const newWorkspaceId = (): WorkspaceId => WorkspaceId.make(`ws:${randomUUID()}`);
 
 export const newThreadId = (): ThreadId => ThreadId.make(randomUUID());
 

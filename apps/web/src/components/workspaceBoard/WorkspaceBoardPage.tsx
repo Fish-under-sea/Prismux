@@ -1,6 +1,15 @@
-import { scopeThreadRef, scopedThreadKey } from "@prismux/client-runtime/environment";
-import { threadRuntimeIsActive } from "@prismux/client-runtime/state/models";
-import type { EnvironmentId, ThreadId } from "@prismux/core-contracts";
+import { scopeProjectRef, scopeThreadRef } from "@prismux/client-runtime/environment";
+import {
+  threadRuntimeIsActive,
+  type EnvironmentThreadShell,
+} from "@prismux/client-runtime/state/models";
+import {
+  primaryWorkspaceId,
+  type EnvironmentId,
+  type ProjectId,
+  type ThreadId,
+  type WorkspaceId,
+} from "@prismux/core-contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
   CheckCircle2Icon,
@@ -9,9 +18,9 @@ import {
   CircleCheckBigIcon,
   CircleIcon,
   Columns3Icon,
-  FolderGit2Icon,
   GitBranchIcon,
   LockIcon,
+  MessageSquareIcon,
   MoreHorizontalIcon,
   PinIcon,
   PinOffIcon,
@@ -20,16 +29,20 @@ import {
   SearchIcon,
   Settings2Icon,
   SlidersHorizontalIcon,
+  SquarePenIcon,
   Trash2Icon,
   XIcon,
 } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useState, type DragEvent } from "react";
 
-import { useThreadActions } from "~/hooks/useThreadActions";
+import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { cn } from "~/lib/utils";
-import { useProjects, useVisibleThreadShells } from "~/state/entities";
+import { useProjects, useVisibleThreadShells, useWorkspaces } from "~/state/entities";
 import { useEnvironments } from "~/state/environments";
+import { projectEnvironment } from "~/state/projects";
+import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
+import { ProjectFavicon } from "../ProjectFavicon";
 import { pullRequestProjectKey } from "../pullRequest/PullRequestListFilters";
 import { useNavigateToMainApp } from "../sidebar/mainAppLocation";
 import { requestOpenCreateWorkspace } from "../sidebar/prismuxSidebarQuickNav.logic";
@@ -56,6 +69,7 @@ import {
   removeWorkspaceCardState,
   resetWorkspaceLaneOverrides,
   resolveWorkspaceBoardLaneDisplay,
+  subscribeWorkspaceBoardStateChange,
   unpinWorkspaceCard,
   useWorkspaceBoardCopy,
   WORKSPACE_BOARD_LANES,
@@ -99,9 +113,16 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
   const navigateToMainApp = useNavigateToMainApp();
   const topbarPortal = useWorkspaceTopbarPortal();
   const projects = useProjects();
+  const workspaces = useWorkspaces();
   const visibleThreads = useVisibleThreadShells();
   const { environments } = useEnvironments();
-  const { deleteThread, pinThread, unpinThread, settleThread, unsettleThread } = useThreadActions();
+  const handleNewThread = useNewThreadHandler();
+  const updateWorkspace = useAtomCommand(projectEnvironment.updateWorkspace, {
+    reportFailure: false,
+  });
+  const deleteWorkspace = useAtomCommand(projectEnvironment.deleteWorkspace, {
+    reportFailure: false,
+  });
 
   const [boardState, setBoardState] = useState<WorkspaceBoardPersistedState>(() =>
     readWorkspaceBoardState(),
@@ -115,6 +136,12 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
   const [draggingCardKey, setDraggingCardKey] = useState<string | null>(null);
   const [dragOverLane, setDragOverLane] = useState<WorkspaceBoardLaneId | null>(null);
   const [isDragOverPinTarget, setIsDragOverPinTarget] = useState(false);
+
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- subscribes to board lane override updates from sidebar Create Workspace flow
+  useEffect(
+    () => subscribeWorkspaceBoardStateChange(() => setBoardState(readWorkspaceBoardState())),
+    [],
+  );
 
   const updateBoardState = useCallback(
     (updater: (current: WorkspaceBoardPersistedState) => WorkspaceBoardPersistedState) => {
@@ -162,45 +189,114 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
   }, [projects]);
 
   const cardInputs = useMemo<readonly WorkspaceBoardCardInput[]>(() => {
-    const rows: WorkspaceBoardCardInput[] = [];
+    const DEFAULT_PRIMARY_TITLES = new Set([
+      "primary",
+      "primary workspace",
+      "主工作区",
+      "默认工作区",
+    ]);
+    const threadsByWorkspaceKey = new Map<string, EnvironmentThreadShell[]>();
     for (const thread of visibleThreads) {
-      // Keep top-level workspace threads on the board (subagents stay nested under parents).
+      // Keep top-level workspace sessions aggregated into their owning workspace card.
       if (thread.lineage.parentThreadId !== null) continue;
       if (thread.deletedAt !== null) continue;
+      const wsId = thread.workspaceId ?? primaryWorkspaceId(thread.projectId);
+      const wsKey = `${thread.environmentId}:${wsId}`;
+      const list = threadsByWorkspaceKey.get(wsKey);
+      if (list) list.push(thread);
+      else threadsByWorkspaceKey.set(wsKey, [thread]);
+    }
+
+    const rows: WorkspaceBoardCardInput[] = [];
+    for (const workspace of workspaces) {
+      if (workspace.archivedAt !== null) continue;
       const projectKey = pullRequestProjectKey({
-        environmentId: thread.environmentId,
-        id: thread.projectId,
+        environmentId: workspace.environmentId,
+        id: workspace.projectId,
       });
       const project = projectByKey.get(projectKey);
-      const ref = scopeThreadRef(thread.environmentId, thread.id);
+      if (!project || project.archivedAt !== null) continue;
+      const wsKey = `${workspace.environmentId}:${workspace.id}`;
+      const memberThreads = [...(threadsByWorkspaceKey.get(wsKey) ?? [])].sort((a, b) => {
+        const bMs = Date.parse(b.latestRun?.completedAt ?? b.updatedAt ?? b.createdAt) || 0;
+        const aMs = Date.parse(a.latestRun?.completedAt ?? a.updatedAt ?? a.createdAt) || 0;
+        return bMs - aMs;
+      });
+      const latestThread = memberThreads[0] ?? null;
+      const isPrimary = workspace.kind === "primary";
+      const rawTitle = workspace.title.trim();
+      const displayTitle =
+        isPrimary && (!rawTitle || DEFAULT_PRIMARY_TITLES.has(rawTitle.toLowerCase()))
+          ? project.title
+          : rawTitle || project.title;
+
+      const isRunning = memberThreads.some((thread) => threadRuntimeIsActive(thread.runtime));
+      const hasPendingApprovals = memberThreads.some((thread) => thread.hasPendingApprovals);
+      const hasPendingUserInput = memberThreads.some((thread) => thread.hasPendingUserInput);
+      const hasActionableProposedPlan = memberThreads.some(
+        (thread) => thread.hasActionableProposedPlan,
+      );
+      const hasPendingBackgroundTasks = memberThreads.some(
+        (thread) => thread.pendingBackgroundTasks.length > 0,
+      );
+      const pullRequestsCount = memberThreads.reduce(
+        (total, thread) => total + thread.pullRequests.length,
+        0,
+      );
+      const allThreadsSettled =
+        memberThreads.length > 0 &&
+        memberThreads.every(
+          (thread) =>
+            thread.archivedAt !== null ||
+            thread.settledOverride === "settled" ||
+            thread.settledAt !== null ||
+            (thread.latestRun?.status === "completed" && thread.settledOverride !== "active"),
+        );
+
+      const latestUpdatedAt =
+        latestThread &&
+        (Date.parse(latestThread.updatedAt) || 0) > (Date.parse(workspace.updatedAt) || 0)
+          ? latestThread.updatedAt
+          : workspace.updatedAt;
+
       rows.push({
-        key: scopedThreadKey(ref),
-        environmentId: thread.environmentId,
-        threadId: thread.id,
+        key: wsKey,
+        environmentId: workspace.environmentId,
+        threadId: latestThread?.id ?? workspace.id,
+        workspaceId: workspace.id,
+        projectId: workspace.projectId,
+        workspaceKind: workspace.kind,
+        worktreePath: workspace.worktreePath,
+        isPrimaryWorkspace: isPrimary,
+        sessionCount: memberThreads.length,
+        latestThreadId: latestThread?.id ?? null,
+        latestThreadTitle: latestThread?.title.trim() || null,
         projectKey,
-        projectTitle: project?.title ?? thread.projectId,
-        environmentLabel: environmentLabels.get(thread.environmentId) ?? null,
-        title: thread.title.trim() || (copy.isZh ? "未命名会话" : "Untitled workspace"),
-        branch: thread.branch,
-        modelName: thread.modelSelection.model ?? null,
-        updatedAt: thread.updatedAt,
-        archivedAt: thread.archivedAt,
-        settledOverride: thread.settledOverride,
-        settledAt: thread.settledAt,
-        pinnedAt: thread.pinnedAt,
-        isRunning: threadRuntimeIsActive(thread.runtime),
-        hasPendingApprovals: thread.hasPendingApprovals,
-        hasPendingUserInput: thread.hasPendingUserInput,
-        hasActionableProposedPlan: thread.hasActionableProposedPlan,
-        hasPendingBackgroundTasks: thread.pendingBackgroundTasks.length > 0,
-        pullRequestsCount: thread.pullRequests.length,
-        latestRunStatus: thread.latestRun?.status ?? null,
-        latestRunId: thread.latestRun?.runId ?? null,
+        projectTitle: project.title,
+        environmentLabel: environmentLabels.get(workspace.environmentId) ?? null,
+        title: displayTitle,
+        branch: workspace.branch ?? latestThread?.branch ?? null,
+        modelName: latestThread?.modelSelection.model ?? null,
+        updatedAt: latestUpdatedAt,
+        archivedAt: workspace.archivedAt ?? null,
+        settledOverride: allThreadsSettled ? "settled" : null,
+        settledAt: allThreadsSettled ? (latestThread?.settledAt ?? null) : null,
+        pinnedAt: workspace.pinnedAt ?? null,
+        isRunning,
+        hasPendingApprovals,
+        hasPendingUserInput,
+        hasActionableProposedPlan,
+        hasPendingBackgroundTasks,
+        pullRequestsCount,
+        latestRunStatus: allThreadsSettled
+          ? (latestThread?.latestRun?.status ?? "completed")
+          : (latestThread?.latestRun?.status ?? null),
+        latestRunId: latestThread?.latestRun?.runId ?? null,
         isProtectedChief: isChiefWorkspaceProject(project),
       });
     }
     return rows;
-  }, [copy.isZh, environmentLabels, projectByKey, visibleThreads]);
+  }, [environmentLabels, projectByKey, visibleThreads, workspaces]);
 
   const projection = useMemo(
     () => buildWorkspaceBoardProjection(cardInputs, boardState, filters),
@@ -208,24 +304,62 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
   );
 
   const filterProjectOptions = useMemo(() => {
-    const seen = new Map<string, string>();
+    const seen = new Map<string, (typeof projects)[number]>();
     for (const item of cardInputs) {
       if (!seen.has(item.projectKey)) {
-        seen.set(item.projectKey, item.projectTitle);
+        const proj = projectByKey.get(item.projectKey);
+        if (proj) seen.set(item.projectKey, proj);
       }
     }
-    return [...seen.entries()].map(([key, title]) => ({ key, title }));
-  }, [cardInputs]);
+    return [...seen.entries()].map(([key, project]) => ({
+      key,
+      title: project.title,
+      project,
+    }));
+  }, [cardInputs, projectByKey]);
 
   const activeFilterCount =
     (filters.projectKey ? 1 : 0) + (filters.pinnedOnly ? 1 : 0) + (filters.activeOnly ? 1 : 0);
 
   const handleOpenCard = (card: WorkspaceBoardCard) => {
-    const ref = scopeThreadRef(card.environmentId as EnvironmentId, card.threadId as ThreadId);
-    void navigate({
-      to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(ref),
-    });
+    if (card.latestThreadId) {
+      const ref = scopeThreadRef(
+        card.environmentId as EnvironmentId,
+        card.latestThreadId as ThreadId,
+      );
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(ref),
+      });
+      return;
+    }
+    if (card.projectId) {
+      void handleNewThread(
+        scopeProjectRef(card.environmentId as EnvironmentId, card.projectId as ProjectId),
+        {
+          workspaceId: (card.workspaceId ??
+            primaryWorkspaceId(card.projectId as ProjectId)) as WorkspaceId,
+          worktreePath: card.worktreePath ?? null,
+          branch: card.branch,
+          envMode: card.worktreePath ? "worktree" : "local",
+        },
+      );
+    }
+  };
+
+  const handleNewSessionInCard = (card: WorkspaceBoardCard) => {
+    if (!card.projectId) return;
+    void handleNewThread(
+      scopeProjectRef(card.environmentId as EnvironmentId, card.projectId as ProjectId),
+      {
+        workspaceId: (card.workspaceId ??
+          primaryWorkspaceId(card.projectId as ProjectId)) as WorkspaceId,
+        worktreePath: card.worktreePath ?? null,
+        branch: card.branch,
+        envMode: card.worktreePath ? "worktree" : "local",
+        forceNew: true,
+      },
+    );
   };
 
   const extractDraggedKey = (event: DragEvent): string | null => {
@@ -269,17 +403,8 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
       updateBoardState((current) =>
         moveWorkspaceCardToLane(current, card.key, targetLane, card.latestRunId ?? null),
       );
-      const ref = scopeThreadRef(card.environmentId as EnvironmentId, card.threadId as ThreadId);
-      if (targetLane === "done" && card.settledOverride !== "settled" && card.settledAt === null) {
-        void settleThread(ref);
-      } else if (
-        targetLane !== "done" &&
-        (card.settledOverride === "settled" || card.settledAt !== null)
-      ) {
-        void unsettleThread(ref);
-      }
     },
-    [settleThread, unsettleThread, updateBoardState],
+    [updateBoardState],
   );
 
   const handleSetCardPinned = useCallback(
@@ -287,22 +412,37 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
       updateBoardState((current) =>
         nextPinned ? pinWorkspaceCard(current, card.key) : unpinWorkspaceCard(current, card.key),
       );
-      const ref = scopeThreadRef(card.environmentId as EnvironmentId, card.threadId as ThreadId);
-      if (nextPinned && card.pinnedAt === null) {
-        void pinThread(ref);
-      } else if (!nextPinned && card.pinnedAt !== null) {
-        void unpinThread(ref);
+      if (card.workspaceId) {
+        void updateWorkspace({
+          environmentId: card.environmentId as EnvironmentId,
+          input: {
+            workspaceId: card.workspaceId as WorkspaceId,
+            pinned: nextPinned,
+          },
+        });
       }
     },
-    [pinThread, unpinThread, updateBoardState],
+    [updateBoardState, updateWorkspace],
   );
 
   const handleDeleteCard = useCallback(
     async (card: WorkspaceBoardCard) => {
-      if (card.isProtectedChief || deletingCardKey === card.key) return;
+      if (
+        card.isProtectedChief ||
+        card.isPrimaryWorkspace ||
+        !card.workspaceId ||
+        deletingCardKey === card.key
+      ) {
+        return;
+      }
       setDeletingCardKey(card.key);
-      const ref = scopeThreadRef(card.environmentId as EnvironmentId, card.threadId as ThreadId);
-      const result = await deleteThread(ref);
+      const result = await deleteWorkspace({
+        environmentId: card.environmentId as EnvironmentId,
+        input: {
+          workspaceId: card.workspaceId as WorkspaceId,
+          removeWorktree: card.workspaceKind === "worktree" && Boolean(card.worktreePath),
+        },
+      });
       setDeletingCardKey(null);
       if (result._tag === "Success") {
         setOpenCardControlKey(null);
@@ -310,7 +450,7 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
         updateBoardState((current) => removeWorkspaceCardState(current, card.key));
       }
     },
-    [deleteThread, deletingCardKey, updateBoardState],
+    [deleteWorkspace, deletingCardKey, updateBoardState],
   );
 
   const handlePinZoneDrop = (event: DragEvent<HTMLDivElement>) => {
@@ -506,7 +646,10 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
                                 : "text-muted-foreground hover:bg-accent hover:text-foreground",
                             )}
                           >
-                            <FolderGit2Icon className="size-3 shrink-0 opacity-75" />
+                            <ProjectFavicon
+                              project={project.project}
+                              className="size-3.5 shrink-0"
+                            />
                             <span className="truncate">{project.title}</span>
                           </button>
                         ))}
@@ -733,7 +876,12 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
                               size="icon-xs"
                               data-testid={`workspace-board-add-${lane.id}`}
                               aria-label={createTooltip}
-                              onClick={() => requestOpenCreateWorkspace()}
+                              onClick={() =>
+                                requestOpenCreateWorkspace({
+                                  ...(filters.projectKey ? { projectKey: filters.projectKey } : {}),
+                                  targetLane: lane.id,
+                                })
+                              }
                               className="size-6 rounded text-muted-foreground hover:bg-accent hover:text-foreground"
                             />
                           }
@@ -805,8 +953,26 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
                                       <span className="truncate text-[13px] font-semibold leading-snug text-foreground">
                                         {card.title}
                                       </span>
+                                      {card.isPrimaryWorkspace ? (
+                                        <span className="inline-flex h-4 shrink-0 items-center rounded bg-muted/85 px-1.5 text-[10px] leading-none font-medium text-muted-foreground">
+                                          {copy.primaryWorkspaceBadge}
+                                        </span>
+                                      ) : card.workspaceKind === "logical" ? (
+                                        <span className="inline-flex h-4 shrink-0 items-center rounded bg-muted/70 px-1.5 text-[10px] leading-none font-medium text-muted-foreground">
+                                          {copy.logicalWorkspaceBadge}
+                                        </span>
+                                      ) : null}
                                     </div>
                                     <div className="mt-0.5 flex items-center gap-1.5 text-[11px] font-normal text-muted-foreground">
+                                      {(() => {
+                                        const cardProject = projectByKey.get(card.projectKey);
+                                        return cardProject ? (
+                                          <ProjectFavicon
+                                            project={cardProject}
+                                            className="size-3 shrink-0"
+                                          />
+                                        ) : null;
+                                      })()}
                                       <span className="truncate">{card.projectTitle}</span>
                                       {boardState.showBranchBadge && card.branch ? (
                                         <span className="inline-flex max-w-[110px] items-center gap-0.5 truncate rounded bg-muted/70 px-1 py-px font-mono text-[10px]">
@@ -968,6 +1134,23 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
                                           ) : null}
 
                                           <div className="space-y-1.5 border-t border-border/50 pt-2">
+                                            {card.projectId && !card.isProtectedChief ? (
+                                              <Button
+                                                type="button"
+                                                variant="ghost"
+                                                size="xs"
+                                                data-testid={`workspace-board-new-session-${card.threadId}`}
+                                                onClick={() => {
+                                                  handleNewSessionInCard(card);
+                                                  setOpenCardControlKey(null);
+                                                }}
+                                                className="w-full justify-start gap-1.5 text-[11.5px] text-foreground/85 hover:text-foreground"
+                                              >
+                                                <SquarePenIcon className="size-3.5" />
+                                                <span>{copy.newSessionAction}</span>
+                                              </Button>
+                                            ) : null}
+
                                             <Button
                                               type="button"
                                               variant="ghost"
@@ -988,10 +1171,14 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
                                               </span>
                                             </Button>
 
-                                            {card.isProtectedChief ? (
+                                            {card.isProtectedChief || card.isPrimaryWorkspace ? (
                                               <div className="flex items-center gap-1.5 rounded-md bg-muted/55 px-2 py-1.5 text-[10.5px] text-muted-foreground">
                                                 <LockIcon className="size-3 shrink-0" />
-                                                <span>{copy.chiefProtectedDeleteHint}</span>
+                                                <span>
+                                                  {card.isProtectedChief
+                                                    ? copy.chiefProtectedDeleteHint
+                                                    : copy.primaryProtectedDeleteHint}
+                                                </span>
                                               </div>
                                             ) : isConfirmingDelete ? (
                                               <div className="space-y-1.5 rounded-lg border border-destructive/35 bg-destructive/8 p-2">
@@ -1044,16 +1231,25 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
 
                                 {!boardState.compactMode ? (
                                   <div className="flex items-center justify-between gap-2 text-[10.5px] font-normal text-muted-foreground">
-                                    <span className="truncate">
-                                      {card.isRunning
-                                        ? copy.statusRunning
-                                        : needsAttention
-                                          ? copy.statusNeedsAttention
-                                          : card.pullRequestsCount > 0
-                                            ? copy.statusReviewReady
-                                            : card.lane === "done"
-                                              ? formattedModel || copy.statusDone
-                                              : formattedModel || card.environmentLabel || ""}
+                                    <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+                                      <span className="inline-flex shrink-0 items-center gap-0.5 tabular-nums">
+                                        <MessageSquareIcon className="size-2.5 shrink-0 opacity-70" />
+                                        <span>
+                                          {copy.sessionCountLabel(card.sessionCount ?? 0)}
+                                        </span>
+                                      </span>
+                                      <span className="truncate opacity-80">
+                                        ·{" "}
+                                        {card.isRunning
+                                          ? copy.statusRunning
+                                          : needsAttention
+                                            ? copy.statusNeedsAttention
+                                            : card.pullRequestsCount > 0
+                                              ? copy.statusReviewReady
+                                              : card.lane === "done"
+                                                ? formattedModel || copy.statusDone
+                                                : formattedModel || card.environmentLabel || ""}
+                                      </span>
                                     </span>
                                     <span className="shrink-0 tabular-nums">
                                       {formatRelativeTaskTime(card.updatedAt, copy.isZh)}
@@ -1085,7 +1281,12 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
                               variant="secondary"
                               size="xs"
                               aria-label={createTooltip}
-                              onClick={() => requestOpenCreateWorkspace()}
+                              onClick={() =>
+                                requestOpenCreateWorkspace({
+                                  ...(filters.projectKey ? { projectKey: filters.projectKey } : {}),
+                                  targetLane: lane.id,
+                                })
+                              }
                               className="mt-2 h-7 w-full opacity-0 transition-opacity group-hover/lane:opacity-100 group-focus-within/lane:opacity-100"
                             />
                           }

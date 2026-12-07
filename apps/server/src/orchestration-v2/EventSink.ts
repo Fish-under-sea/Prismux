@@ -1,11 +1,15 @@
 import {
+  type ApplicationStoredEvent,
+  type ApplicationWorkspaceEvent,
   CommandId,
+  EventId,
   type OrchestrationV2Run,
   OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
   OrchestrationV2StoredEvent,
+  primaryWorkspaceId,
   ProviderThreadId,
   RunAttemptId,
   RunId,
@@ -13,6 +17,7 @@ import {
   NodeId,
   type ProjectId,
   ThreadId,
+  type WorkspaceId,
 } from "@prismux/core-contracts";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
@@ -29,7 +34,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 
 import { replayAndBufferProjectedLiveEvents } from "./LiveStreamBudget.ts";
-import type { UnsequencedProjectEvent } from "../persistence/OrchestrationEventStore.ts";
+import type {
+  UnsequencedProjectEvent,
+  UnsequencedWorkspaceEvent,
+} from "../persistence/OrchestrationEventStore.ts";
 import { projectStoredEventForWire } from "./WireProjection.ts";
 import { makeRunOutcomeRecorder, type RunOutcome } from "./RunMetrics.ts";
 
@@ -39,6 +47,7 @@ import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import * as WorkspaceStore from "./WorkspaceStore.ts";
 
 export class EventSinkWriteError extends Schema.TaggedError<EventSinkWriteError>()(
   "EventSinkWriteError",
@@ -250,6 +259,29 @@ export interface EventSinkV2Shape {
     readonly rejectedAt: DateTime.Utc;
     readonly error: string;
   }) => Effect.Effect<CommandReceiptStore.ProjectCommandReceiptV2, EventSinkV2Error>;
+  readonly commitWorkspaceCommand: (input: {
+    readonly commandId: CommandId;
+    readonly workspaceId: WorkspaceId;
+    readonly commandType: string;
+    readonly acceptedAt: DateTime.Utc;
+    readonly event: UnsequencedWorkspaceEvent;
+  }) => Effect.Effect<
+    {
+      readonly receipt: CommandReceiptStore.WorkspaceCommandReceiptV2;
+      readonly committed: boolean;
+    },
+    EventSinkV2Error
+  >;
+  readonly commitRejectedWorkspaceCommand: (input: {
+    readonly commandId: CommandId;
+    readonly workspaceId: WorkspaceId;
+    readonly commandType: string;
+    readonly rejectedAt: DateTime.Utc;
+    readonly error: string;
+  }) => Effect.Effect<CommandReceiptStore.WorkspaceCommandReceiptV2, EventSinkV2Error>;
+  readonly appendWorkspaceEvent: (
+    event: UnsequencedWorkspaceEvent,
+  ) => Effect.Effect<ApplicationWorkspaceEvent, EventSinkV2Error>;
   readonly stream: (input?: {
     readonly threadId?: ThreadId;
     readonly afterSequence?: number;
@@ -277,6 +309,7 @@ const layerBase: Layer.Layer<
   | EventStore.EventStoreV2
   | ProjectionStore.ProjectionStoreV2
   | ProjectStore.ProjectStoreV2
+  | WorkspaceStore.WorkspaceStoreV2
   | SqlClient.SqlClient
   | TurnItemPositionStore.TurnItemPositionStoreV2
   | ThreadViewers.ThreadViewers
@@ -290,6 +323,7 @@ const layerBase: Layer.Layer<
     const eventStore = yield* EventStore.EventStoreV2;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const projectStore = yield* ProjectStore.ProjectStoreV2;
+    const workspaceStore = yield* WorkspaceStore.WorkspaceStoreV2;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const liveEvents = yield* PubSub.unbounded<OrchestrationV2StoredEvent>();
     const liveEventsByType = new Map<
@@ -947,18 +981,138 @@ const layerBase: Layer.Layer<
               error: null,
             };
             if (!(yield* commandReceipts.insertIfAbsent(reserved))) {
-              return { receipt: yield* existingProjectReceipt(input.commandId), event: undefined };
+              return { receipt: yield* existingProjectReceipt(input.commandId), events: [] };
             }
             const event = yield* eventStore.appendProjectEvent(input.event);
             yield* projectStore.apply(event);
+            const events: Array<ApplicationStoredEvent> = [event];
+            if (event.type === "project.created") {
+              const primaryId = primaryWorkspaceId(event.payload.projectId);
+              const existingPrimary = yield* workspaceStore.get(primaryId, {
+                includeDeleted: true,
+              });
+              if (Option.isNone(existingPrimary) || existingPrimary.value.deletedAt !== null) {
+                const primaryEvent = yield* eventStore.appendWorkspaceEvent({
+                  eventId: EventId.make(`workspace:primary:${event.eventId}`),
+                  aggregateKind: "workspace",
+                  aggregateId: primaryId,
+                  type: "workspace.created",
+                  occurredAt: event.occurredAt,
+                  commandId: null,
+                  causationEventId: event.eventId,
+                  correlationId: event.commandId,
+                  metadata: event.metadata,
+                  payload: {
+                    workspaceId: primaryId,
+                    projectId: event.payload.projectId,
+                    kind: "primary",
+                    title: event.payload.title,
+                    hasCustomTitle: false,
+                    worktreePath: null,
+                    branch: null,
+                    baseRef: null,
+                    setupStatus: "ready",
+                    setupCompletedAt: event.payload.createdAt,
+                    taskFolderRoot: null,
+                    createdAt: event.payload.createdAt,
+                    updatedAt: event.payload.updatedAt,
+                  },
+                });
+                yield* workspaceStore.apply(primaryEvent);
+                events.push(primaryEvent);
+              }
+            } else {
+              yield* workspaceStore.applyProjectEvent(event);
+            }
             const receipt = { ...reserved, resultSequence: event.sequence };
             yield* commandReceipts.upsert(receipt);
-            return { receipt, event };
+            return { receipt, events };
           }),
           (result) =>
-            result.event === undefined ? Effect.void : eventStore.publishCommitted([result.event]),
+            result.events.length === 0 ? Effect.void : eventStore.publishCommitted(result.events),
         );
-        return { receipt: result.receipt, committed: result.event !== undefined };
+        return { receipt: result.receipt, committed: result.events.length > 0 };
+      },
+    );
+
+    const existingWorkspaceReceipt = (commandId: CommandId) =>
+      commandReceipts.getWorkspaceByCommandId(commandId).pipe(
+        Effect.flatMap(
+          Option.match({
+            onNone: () =>
+              Effect.fail(
+                `Command ${commandId} was already used by a non-workspace command.` as const,
+              ),
+            onSome: Effect.succeed,
+          }),
+        ),
+      );
+
+    const commitWorkspaceCommandEffect = Effect.fn(
+      "orchestrationV2.EventSink.commitWorkspaceCommand",
+    )(function* (input: Parameters<EventSinkV2Shape["commitWorkspaceCommand"]>[0]) {
+      const result = yield* commitThenPublish(
+        [],
+        Effect.gen(function* () {
+          const reserved: CommandReceiptStore.WorkspaceCommandReceiptV2 = {
+            commandId: input.commandId,
+            workspaceId: input.workspaceId,
+            commandType: input.commandType,
+            acceptedAt: input.acceptedAt,
+            resultSequence: 0,
+            status: "accepted",
+            error: null,
+          };
+          if (!(yield* commandReceipts.insertIfAbsent(reserved))) {
+            return {
+              receipt: yield* existingWorkspaceReceipt(input.commandId),
+              event: undefined,
+            };
+          }
+          const event = yield* eventStore.appendWorkspaceEvent(input.event);
+          yield* workspaceStore.apply(event);
+          const receipt = { ...reserved, resultSequence: event.sequence };
+          yield* commandReceipts.upsert(receipt);
+          return { receipt, event };
+        }),
+        (result) =>
+          result.event === undefined ? Effect.void : eventStore.publishCommitted([result.event]),
+      );
+      return { receipt: result.receipt, committed: result.event !== undefined };
+    });
+
+    const commitRejectedWorkspaceCommandEffect = Effect.fn(
+      "orchestrationV2.EventSink.commitRejectedWorkspaceCommand",
+    )(function* (input: Parameters<EventSinkV2Shape["commitRejectedWorkspaceCommand"]>[0]) {
+      return yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const receipt: CommandReceiptStore.WorkspaceCommandReceiptV2 = {
+            commandId: input.commandId,
+            workspaceId: input.workspaceId,
+            commandType: input.commandType,
+            acceptedAt: input.rejectedAt,
+            resultSequence: yield* eventStore.latestApplicationSequence,
+            status: "rejected",
+            error: input.error,
+          };
+          return (yield* commandReceipts.insertIfAbsent(receipt))
+            ? receipt
+            : yield* existingWorkspaceReceipt(input.commandId);
+        }),
+      );
+    });
+
+    const appendWorkspaceEventEffect = Effect.fn("orchestrationV2.EventSink.appendWorkspaceEvent")(
+      function* (event: UnsequencedWorkspaceEvent) {
+        return yield* commitThenPublish(
+          [],
+          Effect.gen(function* () {
+            const stored = yield* eventStore.appendWorkspaceEvent(event);
+            yield* workspaceStore.apply(stored);
+            return stored;
+          }),
+          (stored) => eventStore.publishCommitted([stored]),
+        );
       },
     );
 
@@ -1282,6 +1436,24 @@ const layerBase: Layer.Layer<
               new EventSinkWriteError({ commandId: input.commandId, eventCount: 0, cause }),
           ),
         ),
+      commitWorkspaceCommand: (input) =>
+        commitWorkspaceCommandEffect(input).pipe(
+          Effect.mapError(
+            (cause) =>
+              new EventSinkWriteError({ commandId: input.commandId, eventCount: 1, cause }),
+          ),
+        ),
+      commitRejectedWorkspaceCommand: (input) =>
+        commitRejectedWorkspaceCommandEffect(input).pipe(
+          Effect.mapError(
+            (cause) =>
+              new EventSinkWriteError({ commandId: input.commandId, eventCount: 0, cause }),
+          ),
+        ),
+      appendWorkspaceEvent: (event) =>
+        appendWorkspaceEventEffect(event).pipe(
+          Effect.mapError((cause) => new EventSinkWriteError({ eventCount: 1, cause })),
+        ),
       stream: (input) =>
         stream(input).pipe(
           Stream.mapError(
@@ -1331,6 +1503,7 @@ export const layer: Layer.Layer<
       CommandReceiptStore.layer,
       EffectOutbox.layer,
       ProjectStore.layer,
+      WorkspaceStore.layer,
       TurnItemPositionStore.layer,
       ThreadViewers.layer,
     ),

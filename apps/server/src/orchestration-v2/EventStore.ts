@@ -1,6 +1,7 @@
 import {
   type ApplicationProjectEvent,
   type ApplicationStoredEvent,
+  type ApplicationWorkspaceEvent,
   CommandId,
   OrchestrationV2DomainEvent,
   OrchestrationV2StoredEvent,
@@ -55,6 +56,9 @@ export interface EventStoreV2Shape {
   readonly appendProjectEvent: (
     event: OrchestrationEventStore.UnsequencedProjectEvent,
   ) => Effect.Effect<ApplicationProjectEvent, EventStoreV2Error>;
+  readonly appendWorkspaceEvent: (
+    event: OrchestrationEventStore.UnsequencedWorkspaceEvent,
+  ) => Effect.Effect<ApplicationWorkspaceEvent, EventStoreV2Error>;
   readonly read: (input?: {
     readonly afterSequence?: number;
     readonly throughSequence?: number;
@@ -121,6 +125,13 @@ const layerBase: Layer.Layer<EventStoreV2, never, OrchestrationEventStore.Orches
         appendProjectEvent: Effect.fn("EventStoreV2.appendProjectEvent")(function (event) {
           return applicationEvents
             .appendProjectEvent(event)
+            .pipe(
+              Effect.mapError((cause) => new EventStoreAppendEventsError({ eventCount: 1, cause })),
+            );
+        }),
+        appendWorkspaceEvent: Effect.fn("EventStoreV2.appendWorkspaceEvent")(function (event) {
+          return applicationEvents
+            .appendWorkspaceEvent(event)
             .pipe(
               Effect.mapError((cause) => new EventStoreAppendEventsError({ eventCount: 1, cause })),
             );

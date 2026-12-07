@@ -1538,6 +1538,9 @@ export function useComposerSend(input: ComposerSendInput) {
                 ? {
                     createThread: {
                       projectId: activeProject.id,
+                      ...(activeThread.workspaceId === undefined
+                        ? {}
+                        : { workspaceId: activeThread.workspaceId }),
                       title,
                       modelSelection: threadCreateModelSelection,
                       runtimeMode: effectiveRuntimeMode,

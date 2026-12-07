@@ -35,6 +35,7 @@ import {
   type ScopedProjectRef,
   type ScopedThreadRef,
   ThreadId,
+  WorkspaceId,
   SnapShotSource,
 } from "@prismux/core-contracts";
 import {
@@ -126,7 +127,7 @@ const isPreviewAnnotationPayload = Schema.is(PreviewAnnotationPayloadSchema);
 const isResponseContextRecord = Schema.is(ResponseContextRecord);
 
 export const COMPOSER_DRAFT_STORAGE_KEY = "prismux:composer-drafts:v1";
-const COMPOSER_DRAFT_STORAGE_VERSION = 9;
+const COMPOSER_DRAFT_STORAGE_VERSION = 10;
 const DraftThreadEnvModeSchema = Schema.Literals(["local", "worktree"]);
 export type DraftThreadEnvMode = typeof DraftThreadEnvModeSchema.Type;
 
@@ -424,6 +425,7 @@ const PersistedDraftThreadState = Schema.Struct({
   threadId: ThreadId,
   environmentId: Schema.String,
   projectId: ProjectId,
+  workspaceId: Schema.optionalKey(Schema.NullOr(WorkspaceId)),
   logicalProjectKey: Schema.optionalKey(Schema.String),
   environmentSelection: Schema.optionalKey(Schema.Literals(["auto", "manual"])),
   loadBalancedEnvironmentId: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -526,6 +528,7 @@ export interface DraftSessionState {
   threadId: ThreadId;
   environmentId: EnvironmentId;
   projectId: ProjectId;
+  workspaceId?: WorkspaceId | null;
   logicalProjectKey: string;
   environmentSelection?: "auto" | "manual";
   loadBalancedEnvironmentId?: EnvironmentId | null;
@@ -627,6 +630,7 @@ interface ComposerDraftStoreState {
     draftId: DraftId,
     options?: {
       threadId?: ThreadId;
+      workspaceId?: WorkspaceId | null;
       branch?: string | null;
       worktreePath?: string | null;
       createdAt?: string;
@@ -648,6 +652,7 @@ interface ComposerDraftStoreState {
     draftId: DraftId,
     options?: {
       threadId?: ThreadId;
+      workspaceId?: WorkspaceId | null;
       branch?: string | null;
       worktreePath?: string | null;
       createdAt?: string;
@@ -667,6 +672,7 @@ interface ComposerDraftStoreState {
   setDraftThreadContext: (
     threadRef: ComposerThreadTarget,
     options: {
+      workspaceId?: WorkspaceId | null;
       branch?: string | null;
       worktreePath?: string | null;
       projectRef?: ScopedProjectRef;
@@ -1824,6 +1830,7 @@ function createDraftThreadState(
   existingThread: DraftThreadState | undefined,
   options?: {
     threadId?: ThreadId;
+    workspaceId?: WorkspaceId | null;
     branch?: string | null;
     worktreePath?: string | null;
     createdAt?: string;
@@ -1847,6 +1854,12 @@ function createDraftThreadState(
         ? null
         : (existingThread?.worktreePath ?? null)
       : (options.worktreePath ?? null);
+  const nextWorkspaceId =
+    options?.workspaceId === undefined
+      ? projectChanged
+        ? null
+        : (existingThread?.workspaceId ?? null)
+      : (options.workspaceId ?? null);
   const nextBranch =
     options?.branch === undefined
       ? projectChanged
@@ -1876,6 +1889,7 @@ function createDraftThreadState(
     threadId,
     environmentId: projectRef.environmentId,
     projectId: projectRef.projectId,
+    ...(nextWorkspaceId !== null ? { workspaceId: nextWorkspaceId } : {}),
     logicalProjectKey,
     ...(environmentSelection ? { environmentSelection } : {}),
     ...(options?.loadBalancedEnvironmentId !== undefined
@@ -1954,6 +1968,7 @@ function draftThreadsEqual(left: DraftThreadState | undefined, right: DraftThrea
     left.threadId === right.threadId &&
     left.environmentId === right.environmentId &&
     left.projectId === right.projectId &&
+    (left.workspaceId ?? null) === (right.workspaceId ?? null) &&
     left.logicalProjectKey === right.logicalProjectKey &&
     left.environmentSelection === right.environmentSelection &&
     left.loadBalancedEnvironmentId === right.loadBalancedEnvironmentId &&
@@ -2107,6 +2122,10 @@ function normalizePersistedDraftThreads(
         threadId,
         environmentId: normalizedEnvironmentId,
         projectId: projectId as ProjectId,
+        ...(typeof candidateDraftThread.workspaceId === "string" &&
+        candidateDraftThread.workspaceId.trim().length > 0
+          ? { workspaceId: WorkspaceId.make(candidateDraftThread.workspaceId.trim()) }
+          : {}),
         logicalProjectKey:
           typeof candidateDraftThread.logicalProjectKey === "string" &&
           candidateDraftThread.logicalProjectKey.length > 0
@@ -2983,6 +3002,7 @@ function toHydratedDraftThreadState(
     threadId: persistedDraftThread.threadId,
     environmentId: persistedDraftThread.environmentId as EnvironmentId,
     projectId: persistedDraftThread.projectId,
+    ...(persistedDraftThread.workspaceId ? { workspaceId: persistedDraftThread.workspaceId } : {}),
     logicalProjectKey:
       persistedDraftThread.logicalProjectKey ??
       projectDraftKey(
@@ -3318,6 +3338,12 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                   ? null
                   : existing.worktreePath
                 : (options.worktreePath ?? null);
+            const nextWorkspaceId =
+              options.workspaceId === undefined
+                ? projectChanged
+                  ? null
+                  : (existing.workspaceId ?? null)
+                : (options.workspaceId ?? null);
             const nextBranch =
               options.branch === undefined
                 ? projectChanged
@@ -3350,6 +3376,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               threadId: existing.threadId,
               environmentId: nextProjectRef.environmentId,
               projectId: nextProjectRef.projectId,
+              ...(nextWorkspaceId !== null ? { workspaceId: nextWorkspaceId } : {}),
               logicalProjectKey: existing.logicalProjectKey,
               ...(environmentSelection ? { environmentSelection } : {}),
               loadBalancedEnvironmentId:

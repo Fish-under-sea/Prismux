@@ -1894,6 +1894,9 @@ export function threadShellFromProjection(
     creationSource: projection.thread.creationSource,
     id: projection.thread.id,
     projectId: projection.thread.projectId,
+    ...(projection.thread.workspaceId === undefined
+      ? {}
+      : { workspaceId: projection.thread.workspaceId }),
     title: projection.thread.title,
     providerInstanceId: projection.thread.providerInstanceId,
     modelSelection: projection.thread.modelSelection,
@@ -2208,6 +2211,9 @@ function shellFromState(input: {
     creationSource: input.state.thread.creationSource,
     id: input.state.thread.id,
     projectId: input.state.thread.projectId,
+    ...(input.state.thread.workspaceId === undefined
+      ? {}
+      : { workspaceId: input.state.thread.workspaceId }),
     title: input.state.thread.title,
     providerInstanceId: input.state.thread.providerInstanceId,
     modelSelection: input.state.thread.modelSelection,
@@ -2496,6 +2502,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               INSERT INTO orchestration_v2_projection_threads (
                 thread_id,
                 project_id,
+                workspace_id,
                 title,
                 default_provider,
                 provider_instance_id,
@@ -2511,6 +2518,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               VALUES (
                 ${event.payload.id},
                 ${event.payload.projectId},
+                ${event.payload.workspaceId ?? null},
                 ${event.payload.title},
                 ${event.payload.providerInstanceId},
                 ${event.payload.providerInstanceId},
@@ -2526,6 +2534,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               ON CONFLICT(thread_id)
               DO UPDATE SET
                 project_id = excluded.project_id,
+                workspace_id = excluded.workspace_id,
                 title = excluded.title,
                 default_provider = excluded.default_provider,
                 provider_instance_id = excluded.provider_instance_id,

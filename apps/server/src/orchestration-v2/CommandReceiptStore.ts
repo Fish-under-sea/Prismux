@@ -1,4 +1,10 @@
-import { CommandId, NonNegativeInt, ProjectId, ThreadId } from "@prismux/core-contracts";
+import {
+  CommandId,
+  NonNegativeInt,
+  ProjectId,
+  ThreadId,
+  WorkspaceId,
+} from "@prismux/core-contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -62,7 +68,18 @@ export const ProjectCommandReceiptV2 = Schema.Struct({
 });
 export type ProjectCommandReceiptV2 = typeof ProjectCommandReceiptV2.Type;
 
-type AnyCommandReceiptV2 = CommandReceiptV2 | ProjectCommandReceiptV2;
+export const WorkspaceCommandReceiptV2 = Schema.Struct({
+  commandId: CommandId,
+  workspaceId: WorkspaceId,
+  commandType: Schema.String,
+  acceptedAt: Schema.DateTimeUtc,
+  resultSequence: NonNegativeInt,
+  status: CommandReceiptV2Status,
+  error: Schema.NullOr(Schema.String),
+});
+export type WorkspaceCommandReceiptV2 = typeof WorkspaceCommandReceiptV2.Type;
+
+type AnyCommandReceiptV2 = CommandReceiptV2 | ProjectCommandReceiptV2 | WorkspaceCommandReceiptV2;
 
 export interface CommandReceiptStoreV2Shape {
   readonly insertIfAbsent: (
@@ -71,14 +88,18 @@ export interface CommandReceiptStoreV2Shape {
   readonly upsert: (
     receipt: AnyCommandReceiptV2,
   ) => Effect.Effect<void, CommandReceiptStoreV2Error>;
-  /** None for project command ids. */
+  /** None for project/workspace command ids. */
   readonly getByCommandId: (
     commandId: CommandId,
   ) => Effect.Effect<Option.Option<CommandReceiptV2>, CommandReceiptStoreV2Error>;
-  /** None for thread command ids. */
+  /** None for thread/workspace command ids. */
   readonly getProjectByCommandId: (
     commandId: CommandId,
   ) => Effect.Effect<Option.Option<ProjectCommandReceiptV2>, CommandReceiptStoreV2Error>;
+  /** None for project/thread command ids. */
+  readonly getWorkspaceByCommandId: (
+    commandId: CommandId,
+  ) => Effect.Effect<Option.Option<WorkspaceCommandReceiptV2>, CommandReceiptStoreV2Error>;
 }
 
 export class CommandReceiptStoreV2 extends Context.Service<
@@ -94,6 +115,12 @@ const decodeReceipt = Schema.decodeUnknownEffect(
 );
 const decodeProjectReceipt = Schema.decodeUnknownEffect(
   ProjectCommandReceiptV2.mapFields((fields) => ({
+    ...fields,
+    acceptedAt: Schema.DateTimeUtcFromString,
+  })),
+);
+const decodeWorkspaceReceipt = Schema.decodeUnknownEffect(
+  WorkspaceCommandReceiptV2.mapFields((fields) => ({
     ...fields,
     acceptedAt: Schema.DateTimeUtcFromString,
   })),
@@ -118,7 +145,9 @@ function toApplicationReceipt(
     commandId: receipt.commandId,
     ...("projectId" in receipt
       ? { aggregateKind: "project" as const, aggregateId: receipt.projectId }
-      : { aggregateKind: "thread" as const, aggregateId: receipt.threadId }),
+      : "workspaceId" in receipt
+        ? { aggregateKind: "workspace" as const, aggregateId: receipt.workspaceId }
+        : { aggregateKind: "thread" as const, aggregateId: receipt.threadId }),
     commandType: receipt.commandType,
     acceptedAt: DateTime.formatIso(receipt.acceptedAt),
     resultSequence: receipt.resultSequence,
@@ -184,6 +213,23 @@ const layerBase: Layer.Layer<
               : decodeProjectReceipt({
                   commandId: receipt.value.commandId,
                   projectId: receipt.value.aggregateId,
+                  commandType: receipt.value.commandType,
+                  acceptedAt: receipt.value.acceptedAt,
+                  resultSequence: receipt.value.resultSequence,
+                  status: receipt.value.status,
+                  error: receipt.value.error,
+                }).pipe(Effect.asSome),
+          ),
+          Effect.mapError((cause) => new CommandReceiptStoreReadError({ commandId, cause })),
+        ),
+      getWorkspaceByCommandId: (commandId) =>
+        receipts.getByCommandId({ commandId }).pipe(
+          Effect.flatMap((receipt) =>
+            Option.isNone(receipt) || receipt.value.aggregateKind !== "workspace"
+              ? Effect.succeedNone
+              : decodeWorkspaceReceipt({
+                  commandId: receipt.value.commandId,
+                  workspaceId: receipt.value.aggregateId,
                   commandType: receipt.value.commandType,
                   acceptedAt: receipt.value.acceptedAt,
                   resultSequence: receipt.value.resultSequence,

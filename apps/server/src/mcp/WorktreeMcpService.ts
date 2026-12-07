@@ -30,6 +30,7 @@ import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.t
 import * as ServerSettings from "../serverSettings.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
+import * as WorkspaceService from "../workspace/WorkspaceService.ts";
 import type { McpInvocationScope, McpThreadInvocationScope } from "./McpInvocationContext.ts";
 
 export class WorktreeMcpService extends Context.Service<
@@ -78,6 +79,7 @@ const make = Effect.gen(function* () {
   const setupScriptRunner = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
   const vcsStatusBroadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
   const taskFolders = yield* TaskFolders.TaskFolders;
+  const workspaceServiceOpt = yield* Effect.serviceOption(WorkspaceService.WorkspaceService);
 
   // Serialize handoffs per thread to avoid creating two worktrees and orphaning one.
   const handoffThreadsInFlight = new Set<string>();
@@ -348,6 +350,16 @@ const make = Effect.gen(function* () {
               `Thread '${scope.thread.threadId}' was archived while the worktree was being created; the handoff was rolled back.`,
             );
           }
+          const ensuredWorkspace = Option.isSome(workspaceServiceOpt)
+            ? yield* workspaceServiceOpt.value
+                .ensureForWorktree({
+                  projectId: project.id,
+                  worktreePath,
+                  branch: worktree.refName,
+                  taskFolderRoot: worktree.taskFolder,
+                })
+                .pipe(Effect.orElseSucceed(() => null))
+            : null;
           return yield* threadManagement
             .dispatch({
               type: "thread.metadata.update",
@@ -355,6 +367,7 @@ const make = Effect.gen(function* () {
               threadId: scope.thread.threadId,
               branch: worktree.refName,
               worktreePath,
+              ...(ensuredWorkspace !== null ? { workspaceId: ensuredWorkspace.id } : {}),
               expectedWorktreePath: null,
               // Binding detaches the session and ends the caller; a later send could lose the race.
               ...(input.continuationPrompt === undefined

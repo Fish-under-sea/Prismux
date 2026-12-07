@@ -110,13 +110,12 @@ describe("Sidebar shortcut label synchronization", () => {
     expect(searchBtn.element().textContent).not.toContain("⌘K");
   });
 
-  it("syncs OrcaProjectsHeader collapse-all and new-workspace tooltip badges with live keybindings", async () => {
+  it("syncs OrcaProjectsHeader collapse-all tooltip badge with live keybindings", async () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
     setTestKeybindings(
       mergeWithDefaultKeybindings(
         compileResolvedKeybindingsConfig([
           { key: "alt+c", command: "sidebar.collapseAllProjects", when: "!terminalFocus" },
-          { key: "alt+w", command: "chat.new", when: "!terminalFocus" },
         ]),
       ),
     );
@@ -145,18 +144,12 @@ describe("Sidebar shortcut label synchronization", () => {
                 onBrowseFolder={vi.fn()}
                 onOpenCloneDialog={vi.fn()}
                 onOpenCreateProjectDialog={vi.fn()}
-                onOpenCreateWorkspace={vi.fn()}
               />
             </SidebarProvider>
           </TooltipProvider>
         </GTProvider>
       </AppAtomRegistryProvider>,
     );
-
-    const newWorkspaceBtn = screen.getByTestId("prismux-sidebar-new-thread");
-    await userEvent.hover(newWorkspaceBtn);
-    await expect.element(page.getByText("Alt+W")).toBeVisible();
-    await userEvent.unhover(newWorkspaceBtn);
 
     const collapseAllBtn = screen.getByTestId("orca-projects-collapse-all");
     (collapseAllBtn.element() as HTMLElement).focus();
@@ -167,8 +160,6 @@ describe("Sidebar shortcut label synchronization", () => {
       mergeWithDefaultKeybindings(
         compileResolvedKeybindingsConfig([
           { key: "mod+shift+h", command: "sidebar.collapseAllProjects", when: "false" },
-          { key: "mod+n", command: "chat.new", when: "false" },
-          { key: "mod+shift+o", command: "chat.new", when: "false" },
         ]),
       ),
     );

@@ -30,6 +30,8 @@ import {
   type ThreadEnvMode,
   type UploadChatAttachment,
   type GuestMessageId,
+  type WorkspaceId,
+  type WorkspaceMutation,
 } from "@prismux/core-contracts";
 import { derivePendingBackgroundWork } from "@prismux/core-shared/orchestrationV2PendingBackgroundWork";
 import { visibleThreadPullRequests } from "@prismux/core-shared/threadPullRequests";
@@ -90,9 +92,34 @@ export interface DeleteProjectInput extends CommandMetadata {
   readonly force?: boolean;
 }
 
+export interface CreateWorkspaceInput extends CommandMetadata {
+  readonly workspaceId: WorkspaceId;
+  readonly projectId: ProjectId;
+  readonly kind: "worktree" | "logical";
+  readonly title?: string;
+  readonly baseRef?: string | null;
+  readonly branch?: string | null;
+  readonly worktreePath?: string | null;
+}
+
+export interface UpdateWorkspaceInput extends CommandMetadata {
+  readonly workspaceId: WorkspaceId;
+  readonly title?: string;
+  readonly branch?: string | null;
+  readonly pinned?: boolean;
+  readonly archived?: boolean;
+}
+
+export interface DeleteWorkspaceInput extends CommandMetadata {
+  readonly workspaceId: WorkspaceId;
+  readonly removeWorktree?: boolean;
+  readonly force?: boolean;
+}
+
 export interface CreateThreadInput extends CommandMetadata {
   readonly threadId: ThreadId;
   readonly projectId: ProjectId;
+  readonly workspaceId?: WorkspaceId | null;
   readonly title: string;
   readonly modelSelection: ModelSelection;
   readonly runtimeMode: RuntimeMode;
@@ -156,6 +183,7 @@ export interface UpdateThreadMetadataInput extends ThreadCommandInput {
   readonly modelSelection?: ModelSelection;
   readonly branch?: string | null;
   readonly worktreePath?: string | null;
+  readonly workspaceId?: WorkspaceId | null;
   readonly regenerateTitle?: boolean;
   readonly linkedPullRequest?: ThreadLinkedPullRequest | null;
   readonly expectedEmpty?: boolean;
@@ -172,6 +200,7 @@ export interface SetThreadInteractionModeInput extends ThreadCommandInput {
 interface StartThreadBootstrap {
   readonly createThread?: {
     readonly projectId: ProjectId;
+    readonly workspaceId?: WorkspaceId | null;
     readonly title: string;
     readonly modelSelection: ModelSelection;
     readonly runtimeMode: RuntimeMode;
@@ -499,6 +528,54 @@ export const deleteProject = Effect.fn("EnvironmentCommands.deleteProject")(func
   });
 });
 
+const mutateWorkspace = Effect.fn("EnvironmentCommands.mutateWorkspace")(function* (
+  mutation: WorkspaceMutation,
+) {
+  return yield* request(WS_METHODS.workspacesMutate, mutation);
+});
+
+export const createWorkspace = Effect.fn("EnvironmentCommands.createWorkspace")(function* (
+  input: CreateWorkspaceInput,
+) {
+  return yield* mutateWorkspace({
+    type: "workspace.create",
+    commandId: yield* allocateCommandId(input),
+    workspaceId: input.workspaceId,
+    projectId: input.projectId,
+    kind: input.kind,
+    ...(input.title === undefined ? {} : { title: input.title }),
+    ...(input.baseRef === undefined ? {} : { baseRef: input.baseRef }),
+    ...(input.branch === undefined ? {} : { branch: input.branch }),
+    ...(input.worktreePath === undefined ? {} : { worktreePath: input.worktreePath }),
+  });
+});
+
+export const updateWorkspace = Effect.fn("EnvironmentCommands.updateWorkspace")(function* (
+  input: UpdateWorkspaceInput,
+) {
+  return yield* mutateWorkspace({
+    type: "workspace.update",
+    commandId: yield* allocateCommandId(input),
+    workspaceId: input.workspaceId,
+    ...(input.title === undefined ? {} : { title: input.title }),
+    ...(input.branch === undefined ? {} : { branch: input.branch }),
+    ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
+    ...(input.archived === undefined ? {} : { archived: input.archived }),
+  });
+});
+
+export const deleteWorkspace = Effect.fn("EnvironmentCommands.deleteWorkspace")(function* (
+  input: DeleteWorkspaceInput,
+) {
+  return yield* mutateWorkspace({
+    type: "workspace.delete",
+    commandId: yield* allocateCommandId(input),
+    workspaceId: input.workspaceId,
+    ...(input.removeWorktree === undefined ? {} : { removeWorktree: input.removeWorktree }),
+    ...(input.force === undefined ? {} : { force: input.force }),
+  });
+});
+
 export const createThread = Effect.fn("EnvironmentCommands.createThread")(function* (
   input: CreateThreadInput,
 ) {
@@ -509,6 +586,7 @@ export const createThread = Effect.fn("EnvironmentCommands.createThread")(functi
     creationSource: input.creationSource ?? "web",
     threadId: input.threadId,
     projectId: input.projectId,
+    ...(input.workspaceId === undefined ? {} : { workspaceId: input.workspaceId }),
     title: input.title,
     modelSelection: input.modelSelection,
     runtimeMode: input.runtimeMode,
@@ -832,6 +910,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       threadId: input.threadId,
       ...(bootstrap === undefined ? { reuseExistingThread: true } : {}),
       projectId: thread.projectId,
+      ...(thread.workspaceId === undefined ? {} : { workspaceId: thread.workspaceId }),
       title: input.titleSeed ?? thread.title,
       generateTitle: input.titleSeed !== undefined,
       modelSelection: input.modelSelection ?? thread.modelSelection,

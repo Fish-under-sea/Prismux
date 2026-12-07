@@ -9,6 +9,8 @@ import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { dispatchPreviewAction, type PreviewAction } from "../components/preview/previewActionBus";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
+import { requestOpenCreateWorkspace } from "../components/sidebar/prismuxSidebarQuickNav.logic";
+import { isChiefWorkspaceGroup } from "../components/sidebar/sidebarWorkspaceGrouping";
 import { isBrowserSurfaceFocused } from "../lib/previewFocus";
 import { shouldCreateNewThreadInCurrentProject } from "../components/Sidebar.logic";
 import {
@@ -104,7 +106,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       settings: selectProjectGroupingSettings(getClientSettings()),
       primaryEnvironmentId: appAtomRegistry.get(primaryEnvironmentIdAtom),
       resolveEnvironmentLabel: () => null,
-    });
+    }).filter((group) => !isChiefWorkspaceGroup(group));
   const canOperatePreview = (environmentId: EnvironmentId) =>
     readEnvironmentScope(environmentId, AuthPreviewOperateScope);
 
@@ -138,6 +140,24 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
 
   return registerCommands(
     {
+      "workspace.new": (event) => {
+        claim(event);
+        const groups = readProjectGroups().filter((group) => !group.archived);
+        const { activeThread, activeDraftThread } = readThreadContext();
+        const activeRef = activeThread ?? activeDraftThread ?? null;
+        const matchedGroup = activeRef
+          ? groups.find((group) =>
+              group.memberProjectRefs.some(
+                (ref) =>
+                  ref.environmentId === activeRef.environmentId &&
+                  ref.projectId === activeRef.projectId,
+              ),
+            )
+          : undefined;
+        requestOpenCreateWorkspace(
+          matchedGroup ? { projectKey: matchedGroup.projectKey } : undefined,
+        );
+      },
       "chat.newLocal": startNewLocal,
       "chat.newWithoutProject": (event) => {
         const { activeThread, activeDraftThread } = readThreadContext();

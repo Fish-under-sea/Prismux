@@ -125,8 +125,8 @@ function makeSampleActivityItem(overrides: {
   });
 }
 
-describe("OrcaProjectsHeader (Figures 3, 4, 5, 8)", () => {
-  it("renders `∨ 项目`, default-hidden hover-revealed `↕` button, and all 4 right-side actions", () => {
+describe("OrcaProjectsHeader (tiered Project header: Add Project first, no top-level '+' button)", () => {
+  it("renders `∨ 项目`, default-hidden hover-revealed `↕` button, Add Project first, Filter & Bell, with no top '+' trigger", () => {
     const html = wrapWithProviders(
       <OrcaProjectsHeader
         projectsOpen
@@ -147,12 +147,11 @@ describe("OrcaProjectsHeader (Figures 3, 4, 5, 8)", () => {
         onBrowseFolder={vi.fn()}
         onOpenCloneDialog={vi.fn()}
         onOpenCreateProjectDialog={vi.fn()}
-        onOpenCreateWorkspace={vi.fn()}
       />,
       { locale: "zh" },
     );
 
-    // Figure 3 & 4: `∨ 项目` title & hover/focus-revealed `↕` button hidden by default
+    // `∨ 项目` title & hover/focus-revealed `↕` button hidden by default
     expect(html).toContain('data-sidebar-section-header="projects"');
     expect(html).toContain("group/sidebar-header");
     expect(html).toContain(">项目<");
@@ -163,17 +162,20 @@ describe("OrcaProjectsHeader (Figures 3, 4, 5, 8)", () => {
     expect(html).toContain("focus-within:w-6");
     expect(html).toContain('aria-label="展开所有项目"');
 
-    // Figure 5: Bell + dot + numeral 0
+    // Bell + dot + numeral 0
     expect(html).toContain('data-orca-activity-bell="true"');
     expect(html).toContain('data-testid="prismux-sidebar-inbox-badge"');
     expect(html).toContain(">0<");
     expect(html).toContain('aria-pressed="false"');
 
-    // Figures 6, 7, 8 triggers present
-    expect(html).toContain('data-testid="orca-projects-filter-menu-trigger"');
-    expect(html).toContain('data-testid="orca-add-project-menu-trigger"');
-    expect(html).toContain('data-orca-new-workspace-trigger="true"');
-    expect(html).toContain('aria-label="新工作区"');
+    // Add Project leads first; top-level '+' workspace/thread button is intentionally removed
+    const addProjectIdx = html.indexOf('data-testid="orca-add-project-menu-trigger"');
+    const filterIdx = html.indexOf('data-testid="orca-projects-filter-menu-trigger"');
+    const bellIdx = html.indexOf('data-orca-activity-bell="true"');
+    expect(addProjectIdx).toBeGreaterThan(-1);
+    expect(filterIdx).toBeGreaterThan(addProjectIdx);
+    expect(bellIdx).toBeGreaterThan(filterIdx);
+    expect(html).not.toContain('data-orca-new-workspace-trigger="true"');
   });
 
   it("renders active bell state, active filter count badge, and collapsed icon-rail variant", () => {
@@ -204,7 +206,6 @@ describe("OrcaProjectsHeader (Figures 3, 4, 5, 8)", () => {
         onBrowseFolder={vi.fn()}
         onOpenCloneDialog={vi.fn()}
         onOpenCreateProjectDialog={vi.fn()}
-        onOpenCreateWorkspace={vi.fn()}
       />,
       { locale: "zh" },
     );
@@ -236,12 +237,13 @@ describe("OrcaProjectsHeader (Figures 3, 4, 5, 8)", () => {
         onBrowseFolder={vi.fn()}
         onOpenCloneDialog={vi.fn()}
         onOpenCreateProjectDialog={vi.fn()}
-        onOpenCreateWorkspace={vi.fn()}
       />,
       { locale: "en", sidebarOpen: false },
     );
     expect(railHtml).toContain('data-rail-slot="true"');
     expect(railHtml).toContain('data-rail-dot="true"');
+    expect(railHtml).toContain('data-testid="orca-add-project-menu-trigger"');
+    expect(railHtml).not.toContain('data-orca-new-workspace-trigger="true"');
   });
 });
 
@@ -424,7 +426,7 @@ describe("Orca overlays liquid-glass contract & dialog/menu SSR safety", () => {
     expect(zh.createWorkspaceTitle).toBe("创建工作区");
     expect(zh.noProjectOption).toBe("无项目");
     expect(zh.runOnLabel).toBe("运行于");
-    expect(zh.createMoreLabel).toBe("创建更多");
-    expect(zh.createButtonLabel).toBe("创建");
+    expect(zh.createMoreLabel).toBe("继续创建更多");
+    expect(zh.createButtonLabel).toBe("创建工作区");
   });
 });

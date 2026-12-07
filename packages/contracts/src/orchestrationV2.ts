@@ -40,7 +40,9 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
   TurnItemId,
+  WorkspaceId,
 } from "./baseSchemas.ts";
+import { OrchestrationWorkspaceShell } from "./workspace.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
@@ -487,6 +489,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
   projectId: ProjectId,
+  workspaceId: Schema.optional(Schema.NullOr(WorkspaceId)),
   title: TrimmedNonEmptyString,
   providerInstanceId: ProviderInstanceId,
   modelSelection: ModelSelection,
@@ -2439,6 +2442,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
   projectId: ProjectId,
+  workspaceId: Schema.optional(Schema.NullOr(WorkspaceId)),
   title: Schema.String,
   providerInstanceId: ProviderInstanceId,
   modelSelection: ModelSelection,
@@ -2594,6 +2598,7 @@ export type OrchestrationV2ThreadShellSnapshot = typeof OrchestrationV2ThreadShe
 export const OrchestrationV2ShellSnapshot = Schema.Struct({
   ...OrchestrationV2ThreadShellSnapshot.fields,
   projects: Schema.Array(OrchestrationProjectShell),
+  workspaces: Schema.optional(Schema.Array(OrchestrationWorkspaceShell)),
   olderSettled: Schema.optionalKey(OrchestrationV2OlderSettledThreads),
 });
 export type OrchestrationV2ShellSnapshot = typeof OrchestrationV2ShellSnapshot.Type;
@@ -2639,6 +2644,16 @@ export const OrchestrationV2ShellStreamItem = Schema.Union([
     kind: Schema.Literal("project.removed"),
     sequence: NonNegativeInt,
     projectId: ProjectId,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("workspace.updated"),
+    sequence: NonNegativeInt,
+    workspace: OrchestrationWorkspaceShell,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("workspace.removed"),
+    sequence: NonNegativeInt,
+    workspaceId: WorkspaceId,
   }),
   Schema.Struct({
     kind: Schema.Literal("thread.updated"),
@@ -3361,6 +3376,7 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     projectId: ProjectId,
+    workspaceId: Schema.optional(Schema.NullOr(WorkspaceId)),
     title: TrimmedNonEmptyString,
     titleRenamed: Schema.optional(Schema.Boolean),
     modelSelection: ModelSelection,
@@ -3522,6 +3538,7 @@ export const OrchestrationV2Command = Schema.Union([
     regenerateTitle: Schema.optional(Schema.Boolean),
     branch: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
     worktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+    workspaceId: Schema.optional(Schema.NullOr(WorkspaceId)),
     expectedWorktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
     expectedBranch: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
     /** A message queued in the same commit, so a workspace change cannot settle the thread first. */
@@ -4213,6 +4230,7 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   threadId: Schema.optional(ThreadId),
   reuseExistingThread: Schema.optional(Schema.Boolean),
   projectId: ProjectId,
+  workspaceId: Schema.optional(Schema.NullOr(WorkspaceId)),
   title: TrimmedNonEmptyString,
   generateTitle: Schema.optional(Schema.Boolean),
   modelSelection: ModelSelection,

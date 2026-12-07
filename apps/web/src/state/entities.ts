@@ -3,12 +3,14 @@ import { msg } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentProject,
+  EnvironmentWorkspace,
   EnvironmentThread,
   EnvironmentThreadShell,
   EnvironmentThreadStructure,
   ThreadStructure,
   ThreadStructureVisibleTurnItem,
 } from "@prismux/client-runtime/state/shell";
+import type { ScopedWorkspaceRef } from "@prismux/client-runtime/state/workspaces";
 import {
   EMPTY_THREAD_HISTORY_META,
   type EnvironmentThreadStatus,
@@ -33,6 +35,7 @@ import type { ThreadCheckpointSummary } from "@prismux/client-runtime/state/thre
 import { Atom } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentProjects } from "./projects";
+import { environmentWorkspaces } from "./workspaces";
 import { environmentPresentations } from "./presentation";
 import { environmentServerConfigsAtom } from "./server";
 import {
@@ -48,6 +51,12 @@ const EMPTY_VISIBLE_TURN_ITEMS: ReadonlyArray<OrchestrationV2ProjectedTurnItem> 
 
 const EMPTY_PROJECT_ATOM = Atom.make<EnvironmentProject | null>(null).pipe(
   Atom.withLabel("web-project:empty"),
+);
+const EMPTY_WORKSPACES_ATOM = Atom.make<ReadonlyArray<EnvironmentWorkspace>>(
+  Object.freeze([]),
+).pipe(Atom.withLabel("web-workspaces:empty"));
+const EMPTY_WORKSPACE_ATOM = Atom.make<EnvironmentWorkspace | null>(null).pipe(
+  Atom.withLabel("web-workspace:empty"),
 );
 const EMPTY_THREAD_REFS_ATOM = Atom.make(EMPTY_THREAD_REFS).pipe(
   Atom.withLabel("web-thread-refs:empty"),
@@ -102,6 +111,24 @@ export function useEnvironmentThreadRefs(
 
 export function useProjects(): ReadonlyArray<EnvironmentProject> {
   return useAtomValue(environmentProjects.projectsAtom);
+}
+
+export function useWorkspaces(): ReadonlyArray<EnvironmentWorkspace> {
+  return useAtomValue(environmentWorkspaces.workspacesAtom);
+}
+
+export function useProjectWorkspaces(
+  ref: ScopedProjectRef | null,
+): ReadonlyArray<EnvironmentWorkspace> {
+  return useAtomValue(
+    ref === null ? EMPTY_WORKSPACES_ATOM : environmentWorkspaces.projectWorkspacesAtom(ref),
+  );
+}
+
+export function useWorkspace(ref: ScopedWorkspaceRef | null): EnvironmentWorkspace | null {
+  return useAtomValue(
+    ref === null ? EMPTY_WORKSPACE_ATOM : environmentWorkspaces.workspaceAtom(ref),
+  );
 }
 
 /** Providers are left out; read them with `useEnvironmentProviders()`. */
@@ -303,6 +330,41 @@ export function subscribeProject(
 
 export function readProjects(): ReadonlyArray<EnvironmentProject> {
   return appAtomRegistry.get(environmentProjects.projectsAtom);
+}
+
+export function readWorkspaces(): ReadonlyArray<EnvironmentWorkspace> {
+  return appAtomRegistry.get(environmentWorkspaces.workspacesAtom);
+}
+
+export function readProjectWorkspaces(ref: ScopedProjectRef): ReadonlyArray<EnvironmentWorkspace> {
+  return appAtomRegistry.get(environmentWorkspaces.projectWorkspacesAtom(ref));
+}
+
+export function readWorkspace(ref: ScopedWorkspaceRef): EnvironmentWorkspace | null {
+  return appAtomRegistry.get(environmentWorkspaces.workspaceAtom(ref));
+}
+
+export function waitForWorkspace(
+  ref: ScopedWorkspaceRef,
+  timeoutMs = 10_000,
+): Promise<EnvironmentWorkspace> {
+  const current = readWorkspace(ref);
+  if (current !== null) return Promise.resolve(current);
+  return new Promise((resolve, reject) => {
+    let unsubscribe: (() => void) | null = null;
+    const timeout = setTimeout(() => {
+      unsubscribe?.();
+      reject(new Error(m(msg("The workspace did not appear in the desktop app."))));
+    }, timeoutMs);
+    const finish = (workspace: EnvironmentWorkspace | null) => {
+      if (workspace === null) return;
+      clearTimeout(timeout);
+      unsubscribe?.();
+      resolve(workspace);
+    };
+    unsubscribe = appAtomRegistry.subscribe(environmentWorkspaces.workspaceAtom(ref), finish);
+    finish(readWorkspace(ref));
+  });
 }
 
 export function waitForProject(

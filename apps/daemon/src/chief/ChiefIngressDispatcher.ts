@@ -1274,9 +1274,8 @@ export class ChiefIngressDispatcher {
           : payload.status === "cancelled" || payload.status === "interrupted"
             ? "已中断/取消"
             : payload.status || "已结束";
-    const projectLabel =
-      payload.childProjectTitle?.trim() || payload.childProjectId || "目标工作区";
-    const taskLabel = payload.title?.trim() || payload.childThreadId || "跨工作区任务";
+    const projectLabel = payload.childProjectTitle?.trim() || payload.childProjectId || "目标项目";
+    const taskLabel = payload.title?.trim() || payload.childThreadId || "跨项目任务";
     const rawSummary = payload.summary?.trim() || "";
     const compactSummary =
       rawSummary.length > 1_200 ? `${rawSummary.slice(0, 1_197)}...` : rawSummary;
@@ -1367,13 +1366,13 @@ export class ChiefIngressDispatcher {
     }
 
     const wakeupPrompt = [
-      `[系统完成通知 · 跨工作区派发任务${statusLabel}]`,
-      `工作区：${projectLabel}`,
+      `[系统完成通知 · 跨项目工作区派发任务${statusLabel}]`,
+      `项目：${projectLabel}`,
       `会话：${taskLabel}${payload.childThreadId ? ` (threadId=${payload.childThreadId})` : ""}`,
       `状态：${statusLabel}`,
-      ...(compactSummary ? ["执行结果摘要：", compactSummary] : ["（目标线程未输出正文摘要）"]),
+      ...(compactSummary ? ["执行结果摘要：", compactSummary] : ["（目标会话未输出正文摘要）"]),
       "",
-      "请结合以上跨工作区任务的真实结果，用简洁清晰的自然中文直接向主人汇报完成回执（不要重复触发新的派发，你的直接回复会自动推送回主人的原外部渠道）。",
+      "请结合以上跨项目工作区任务的真实结果，用简洁清晰的自然中文直接向主人汇报完成回执（不要重复触发新的派发，你的直接回复会自动推送回主人的原外部渠道）。",
     ].join("\n");
 
     const sourceKind: ChiefOwnerIngressItem["source"] =

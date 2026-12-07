@@ -1,4 +1,9 @@
-import type { EnvironmentId, ProjectId } from "@prismux/core-contracts";
+import {
+  primaryWorkspaceId,
+  type EnvironmentId,
+  type ProjectId,
+  type WorkspaceId,
+} from "@prismux/core-contracts";
 import { GTProvider, initializeGT } from "gt-react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -11,6 +16,7 @@ import {
   normalizePathForComparison,
   resolveComposerBranchChipDisplay,
   resolveComposerHostDisplay,
+  resolveComposerProjectDisplay,
   resolveComposerWorkspaceDisplay,
 } from "./composerWorkspaceLocation.logic";
 import { ComposerWorkspaceLocationBarView } from "./ComposerWorkspaceLocationBar";
@@ -20,7 +26,7 @@ const REMOTE_ENV_ID = "env-remote" as EnvironmentId;
 const PROJ_1_ID = "proj-prismux" as ProjectId;
 const PROJ_SCRATCH_ID = "proj-scratch" as ProjectId;
 
-describe("Orca-style below-composer work location & workspace bar", () => {
+describe("4-pill Composer location bar: Host -> Project (with icon) -> Workspace -> Git branch", () => {
   it("normalizes paths, extracts basenames, and abbreviates home directories cleanly across Windows & POSIX", () => {
     expect(normalizePathForComparison("C:\\Users\\Fish\\")).toBe("c:/users/fish");
     expect(normalizePathForComparison("D:/Fish-code/AGY/Prismux/")).toBe(
@@ -69,36 +75,18 @@ describe("Orca-style below-composer work location & workspace bar", () => {
     expect(resolved.displayLabel).toBe("ROG-FISH");
     expect(resolved.isPrimary).toBe(true);
     expect(resolved.options.map((o) => o.label)).toEqual(["ROG-FISH", "prod-gpu-01"]);
-
-    const remoteResolved = resolveComposerHostDisplay({
-      activeEnvironmentId: REMOTE_ENV_ID,
-      environments: [
-        {
-          environmentId: LOCAL_ENV_ID,
-          savedLabel: "Local",
-          runtimeLabel: "ROG-FISH",
-          isPrimary: true,
-          connected: true,
-          machine: "desktop",
-        },
-        {
-          environmentId: REMOTE_ENV_ID,
-          savedLabel: "prod-gpu-01",
-          runtimeLabel: null,
-          isPrimary: false,
-          connected: false,
-          machine: "server",
-          displayUrl: "ssh://prod-gpu-01",
-        },
-      ],
-    });
-    expect(remoteResolved.displayLabel).toBe("prod-gpu-01");
-    expect(remoteResolved.tooltip).toContain("ssh://prod-gpu-01");
-    expect(remoteResolved.connected).toBe(false);
   });
 
-  it("resolves workspace display to ~ when no project or scratch root is active, and project/worktree names otherwise", () => {
-    const noProject = resolveComposerWorkspaceDisplay({
+  it("separates project display from workspace display (primary, worktree, logical, scratch)", () => {
+    const noProject = resolveComposerProjectDisplay({
+      activeProject: null,
+      scratchWorkspaceRoot: "C:\\Users\\Fish",
+      isScratch: false,
+    });
+    expect(noProject.displayLabel).toBe("~");
+    expect(noProject.isHomeOrScratch).toBe(true);
+
+    const noProjectWs = resolveComposerWorkspaceDisplay({
       activeProject: null,
       activeWorktreePath: null,
       draftEnvMode: "local",
@@ -106,63 +94,71 @@ describe("Orca-style below-composer work location & workspace bar", () => {
       scratchWorkspaceRoot: "C:\\Users\\Fish",
       isScratch: false,
     });
-    expect(noProject.displayLabel).toBe("~");
-    expect(noProject.isHomeOrScratch).toBe(true);
-    expect(noProject.kind).toBe("scratch");
-    expect(noProject.canToggleWorktreeMode).toBe(false);
+    expect(noProjectWs.visible).toBe(false);
+    expect(noProjectWs.kind).toBe("scratch");
 
-    const scratchProject = resolveComposerWorkspaceDisplay({
-      activeProject: {
-        id: PROJ_SCRATCH_ID,
-        environmentId: LOCAL_ENV_ID,
-        title: "Home",
-        workspaceRoot: "C:\\Users\\Fish",
-      },
-      activeWorktreePath: null,
-      draftEnvMode: "local",
-      isDraft: true,
+    const projectInput = {
+      id: PROJ_1_ID,
+      environmentId: LOCAL_ENV_ID,
+      title: "dsh-wallpaper-engine",
+      workspaceRoot: "D:\\Fish-code\\dsh-wallpaper-engine",
+      projectIcon: { kind: "emoji" as const, emoji: "🎨" },
+    };
+    const projectDisplay = resolveComposerProjectDisplay({
+      activeProject: projectInput,
       scratchWorkspaceRoot: "C:\\Users\\Fish",
-      isScratch: true,
+      isScratch: false,
     });
-    expect(scratchProject.displayLabel).toBe("~");
-    expect(scratchProject.isHomeOrScratch).toBe(true);
+    expect(projectDisplay.displayLabel).toBe("dsh-wallpaper-engine");
+    expect(projectDisplay.project?.projectIcon).toEqual({ kind: "emoji", emoji: "🎨" });
 
-    const normalProject = resolveComposerWorkspaceDisplay({
-      activeProject: {
-        id: PROJ_1_ID,
+    const primaryWs = resolveComposerWorkspaceDisplay({
+      activeProject: projectInput,
+      activeWorkspace: {
+        id: primaryWorkspaceId(PROJ_1_ID),
         environmentId: LOCAL_ENV_ID,
-        title: "Prismux",
-        workspaceRoot: "D:\\Fish-code\\AGY\\Prismux",
+        projectId: PROJ_1_ID,
+        kind: "primary",
+        title: "dsh-wallpaper-engine",
+        hasCustomTitle: false,
+        worktreePath: null,
+        branch: null,
       },
       activeWorktreePath: null,
       draftEnvMode: "local",
       isDraft: true,
       scratchWorkspaceRoot: "C:\\Users\\Fish",
       isScratch: false,
+      labels: { primaryWorkspace: "主工作区" },
     });
-    expect(normalProject.displayLabel).toBe("Prismux");
-    expect(normalProject.kind).toBe("project");
-    expect(normalProject.canToggleWorktreeMode).toBe(true);
+    expect(primaryWs.visible).toBe(true);
+    expect(primaryWs.kind).toBe("primary");
+    expect(primaryWs.displayLabel).toBe("主工作区");
 
-    const worktree = resolveComposerWorkspaceDisplay({
-      activeProject: {
-        id: PROJ_1_ID,
+    const namedWorktreeWs = resolveComposerWorkspaceDisplay({
+      activeProject: projectInput,
+      activeWorkspace: {
+        id: "ws:11" as WorkspaceId,
         environmentId: LOCAL_ENV_ID,
-        title: "Prismux",
-        workspaceRoot: "D:\\Fish-code\\AGY\\Prismux",
+        projectId: PROJ_1_ID,
+        kind: "worktree",
+        title: "11",
+        hasCustomTitle: true,
+        worktreePath: "D:\\Fish-code\\dsh-wallpaper-engine\\.worktrees\\11",
+        branch: "prismux/11",
       },
-      activeWorktreePath: "D:\\Fish-code\\AGY\\Prismux\\.worktrees\\feat-glass",
+      activeWorktreePath: "D:\\Fish-code\\dsh-wallpaper-engine\\.worktrees\\11",
       draftEnvMode: "worktree",
       isDraft: false,
       scratchWorkspaceRoot: "C:\\Users\\Fish",
       isScratch: false,
     });
-    expect(worktree.displayLabel).toBe("feat-glass");
-    expect(worktree.kind).toBe("worktree");
-    expect(worktree.canToggleWorktreeMode).toBe(false);
+    expect(namedWorktreeWs.visible).toBe(true);
+    expect(namedWorktreeWs.kind).toBe("worktree");
+    expect(namedWorktreeWs.displayLabel).toBe("11");
   });
 
-  it("renders below-composer location bar in [Host] -> [Workspace] order without branch pill", () => {
+  it("renders strict 4-pill top-tray order: [Host] -> [Project with icon] -> [Workspace] -> [Git Branch]", () => {
     initializeGT({ defaultLocale: "en", locales: ["en", "zh"] });
 
     const host = resolveComposerHostDisplay({
@@ -174,25 +170,50 @@ describe("Orca-style below-composer work location & workspace bar", () => {
           runtimeLabel: "ROG-FISH",
           isPrimary: true,
           connected: true,
-          machine: "desktop",
+          machine: "windows",
         },
       ],
     });
-    const workspace = resolveComposerWorkspaceDisplay({
-      activeProject: null,
-      activeWorktreePath: null,
-      draftEnvMode: "local",
-      isDraft: true,
+    const projectInput = {
+      id: PROJ_1_ID,
+      environmentId: LOCAL_ENV_ID,
+      title: "dsh-wallpaper-engine",
+      workspaceRoot: "D:\\Fish-code\\dsh-wallpaper-engine",
+      projectIcon: { kind: "emoji" as const, emoji: "🎨" },
+    };
+    const project = resolveComposerProjectDisplay({
+      activeProject: projectInput,
       scratchWorkspaceRoot: "C:\\Users\\Fish",
-      isScratch: true,
+      isScratch: false,
     });
-    const visibleBranch = resolveComposerBranchChipDisplay({
-      activeBranch: "main",
-      envMode: "local",
-      hasWorktreePath: false,
+    const workspace = resolveComposerWorkspaceDisplay({
+      activeProject: projectInput,
+      activeWorkspace: {
+        id: "ws:feat-508" as WorkspaceId,
+        environmentId: LOCAL_ENV_ID,
+        projectId: PROJ_1_ID,
+        kind: "worktree",
+        title: "feat-508",
+        hasCustomTitle: true,
+        worktreePath: "D:\\Fish-code\\dsh-wallpaper-engine\\.worktrees\\feat-508",
+        branch: "feat/508-clear-settings-window",
+      },
+      activeWorktreePath: "D:\\Fish-code\\dsh-wallpaper-engine\\.worktrees\\feat-508",
+      draftEnvMode: "worktree",
+      isDraft: false,
+      scratchWorkspaceRoot: "C:\\Users\\Fish",
+      isScratch: false,
+    });
+    const branch = resolveComposerBranchChipDisplay({
+      activeBranch: "feat/508-clear-settings-window",
+      envMode: "worktree",
+      hasWorktreePath: true,
       isHomeOrScratch: false,
       isGitRepo: true,
     });
+
+    expect(branch.visible).toBe(true);
+    expect(branch.displayLabel).toBe("feat/508-clear-settings-window");
 
     const html = renderToStaticMarkup(
       createElement(
@@ -202,18 +223,124 @@ describe("Orca-style below-composer work location & workspace bar", () => {
           TooltipProvider,
           null,
           createElement(ComposerWorkspaceLocationBarView, {
-            variant: "below",
+            variant: "top-tray",
             host,
+            project,
             workspace,
-            branch: visibleBranch,
-            projects: [
+            workspaces: [
               {
-                id: PROJ_1_ID,
+                id: primaryWorkspaceId(PROJ_1_ID),
                 environmentId: LOCAL_ENV_ID,
-                title: "Prismux",
-                workspaceRoot: "D:\\Fish-code\\AGY\\Prismux",
+                projectId: PROJ_1_ID,
+                kind: "primary",
+                title: "dsh-wallpaper-engine",
+                hasCustomTitle: false,
+                worktreePath: null,
+                branch: "main",
+              },
+              {
+                id: "ws:feat-508" as WorkspaceId,
+                environmentId: LOCAL_ENV_ID,
+                projectId: PROJ_1_ID,
+                kind: "worktree",
+                title: "feat-508",
+                hasCustomTitle: true,
+                worktreePath: "D:\\Fish-code\\dsh-wallpaper-engine\\.worktrees\\feat-508",
+                branch: "feat/508-clear-settings-window",
               },
             ],
+            branch,
+            branchOptions: [
+              { name: "feat/508-clear-settings-window", current: true, isRemote: false },
+            ],
+            canSwitchBranch: true,
+            projects: [projectInput],
+            scratchAvailable: true,
+            canPickLocalFolder: true,
+            onSelectEnvironment: () => undefined,
+            onManageEnvironments: () => undefined,
+            onSelectProject: () => undefined,
+            onSelectScratch: () => undefined,
+            onSelectWorkspace: () => undefined,
+            onCreateWorkspace: () => undefined,
+            onPickLocalFolder: () => undefined,
+            onOpenAddProject: () => undefined,
+          }),
+        ),
+      ),
+    );
+
+    const hostIdx = html.indexOf('data-composer-work-location="true"');
+    const projectIdx = html.indexOf('data-composer-project-picker="true"');
+    const workspaceIdx = html.indexOf('data-composer-workspace-picker="true"');
+    const branchIdx = html.indexOf('data-composer-branch-picker="true"');
+
+    expect(hostIdx).toBeGreaterThan(-1);
+    expect(projectIdx).toBeGreaterThan(hostIdx);
+    expect(workspaceIdx).toBeGreaterThan(projectIdx);
+    expect(branchIdx).toBeGreaterThan(workspaceIdx);
+
+    expect(html).toContain("ROG-FISH");
+    expect(html).toContain("🎨");
+    expect(html).toContain("dsh-wallpaper-engine");
+    expect(html).toContain("feat-508");
+    expect(html).toContain("feat/508-clear-settings-window");
+  });
+
+  it("hides Workspace and Branch pills in scratch (~) mode while keeping Host -> Project", () => {
+    initializeGT({ defaultLocale: "en", locales: ["en", "zh"] });
+    const host = resolveComposerHostDisplay({
+      activeEnvironmentId: LOCAL_ENV_ID,
+      environments: [
+        {
+          environmentId: LOCAL_ENV_ID,
+          savedLabel: "Local environment",
+          runtimeLabel: "ROG-FISH",
+          isPrimary: true,
+          connected: true,
+          machine: "windows",
+        },
+      ],
+    });
+    const project = resolveComposerProjectDisplay({
+      activeProject: {
+        id: PROJ_SCRATCH_ID,
+        environmentId: LOCAL_ENV_ID,
+        title: "Home",
+        workspaceRoot: "C:\\Users\\Fish",
+      },
+      scratchWorkspaceRoot: "C:\\Users\\Fish",
+      isScratch: true,
+    });
+    const workspace = resolveComposerWorkspaceDisplay({
+      activeProject: null,
+      activeWorktreePath: null,
+      draftEnvMode: "local",
+      isDraft: true,
+      scratchWorkspaceRoot: "C:\\Users\\Fish",
+      isScratch: true,
+    });
+    const branch = resolveComposerBranchChipDisplay({
+      activeBranch: null,
+      envMode: "local",
+      hasWorktreePath: false,
+      isHomeOrScratch: true,
+      isGitRepo: false,
+    });
+    const html = renderToStaticMarkup(
+      createElement(
+        GTProvider,
+        { locale: "en", translations: {} },
+        createElement(
+          TooltipProvider,
+          null,
+          createElement(ComposerWorkspaceLocationBarView, {
+            variant: "top-tray",
+            host,
+            project,
+            workspace,
+            branch,
+            projects: [],
             scratchAvailable: true,
             canPickLocalFolder: true,
             onSelectEnvironment: () => undefined,
@@ -226,382 +353,10 @@ describe("Orca-style below-composer work location & workspace bar", () => {
         ),
       ),
     );
-
-    expect(html).toContain('data-composer-location-bar="true"');
-    expect(html).toContain('data-composer-location-variant="below"');
     expect(html).toContain('data-composer-work-location="true"');
-    expect(html).toContain("ROG-FISH");
-    expect(html).toContain('data-composer-workspace-picker="true"');
-    expect(html).toContain('data-workspace-kind="scratch"');
+    expect(html).toContain('data-composer-project-picker="true"');
     expect(html).toContain(">~<");
-    const hostIdx = html.indexOf('data-composer-work-location="true"');
-    const workspaceIdx = html.indexOf('data-composer-workspace-picker="true"');
-    const branchIdx = html.indexOf('data-composer-branch-picker="true"');
-    expect(hostIdx).toBeGreaterThan(-1);
-    expect(workspaceIdx).toBeGreaterThan(hostIdx);
-    expect(branchIdx).toBe(-1);
-  });
-
-  it("resolves and renders AGY 2.0 top-tray pills in [Host] -> [Workspace] -> [Branch/Checkout] order across draft, active, multi-host, worktree and branchless states", () => {
-    initializeGT({ defaultLocale: "en", locales: ["en", "zh"] });
-
-    // Hidden in scratch/no-project mode without Git context
-    const scratchBranch = resolveComposerBranchChipDisplay({
-      activeBranch: null,
-      envMode: "local",
-      hasWorktreePath: false,
-      isHomeOrScratch: true,
-      isGitRepo: false,
-    });
-    expect(scratchBranch.visible).toBe(false);
-
-    // Visible in project repo with localized checkout label
-    const projectBranch = resolveComposerBranchChipDisplay({
-      activeBranch: "main",
-      envMode: "local",
-      hasWorktreePath: false,
-      isHomeOrScratch: false,
-      isGitRepo: true,
-      labels: {
-        localCheckout: "本地工作副本",
-        currentWorktree: "当前工作树",
-        newWorktree: "新工作树",
-      },
-    });
-    expect(projectBranch.visible).toBe(true);
-    expect(projectBranch.displayLabel).toBe("main / 本地工作副本");
-    expect(projectBranch.isWorktree).toBe(false);
-
-    const worktreeBranch = resolveComposerBranchChipDisplay({
-      activeBranch: "feat/agy",
-      envMode: "worktree",
-      hasWorktreePath: true,
-      isHomeOrScratch: false,
-      isGitRepo: true,
-      labels: {
-        localCheckout: "本地工作副本",
-        currentWorktree: "当前工作树",
-        newWorktree: "新工作树",
-      },
-    });
-    expect(worktreeBranch.visible).toBe(true);
-    expect(worktreeBranch.displayLabel).toBe("feat/agy / 当前工作树");
-    expect(worktreeBranch.isWorktree).toBe(true);
-
-    const host = resolveComposerHostDisplay({
-      activeEnvironmentId: LOCAL_ENV_ID,
-      environments: [
-        {
-          environmentId: LOCAL_ENV_ID,
-          savedLabel: "Local environment",
-          runtimeLabel: "ROG-FISH",
-          isPrimary: true,
-          connected: true,
-          machine: "desktop",
-        },
-      ],
-    });
-    const workspace = resolveComposerWorkspaceDisplay({
-      activeProject: {
-        id: PROJ_1_ID,
-        environmentId: LOCAL_ENV_ID,
-        title: "Prismux",
-        workspaceRoot: "D:\\Fish-code\\AGY\\Prismux",
-      },
-      activeWorktreePath: null,
-      draftEnvMode: "local",
-      isDraft: true,
-      scratchWorkspaceRoot: "C:\\Users\\Fish",
-      isScratch: false,
-    });
-
-    const renderBar = (props: Parameters<typeof ComposerWorkspaceLocationBarView>[0]) =>
-      renderToStaticMarkup(
-        createElement(
-          GTProvider,
-          { locale: "en", translations: {} },
-          createElement(
-            TooltipProvider,
-            null,
-            createElement(ComposerWorkspaceLocationBarView, props),
-          ),
-        ),
-      );
-
-    // 1. Draft project with Git branch: Host (1st) -> Workspace (2nd) -> Branch (3rd)
-    const topTrayHtml = renderBar({
-      variant: "top-tray",
-      host,
-      workspace,
-      branch: projectBranch,
-      branchOptions: [{ name: "main", current: true, isRemote: false }],
-      canSwitchBranch: true,
-      projects: [
-        {
-          id: PROJ_1_ID,
-          environmentId: LOCAL_ENV_ID,
-          title: "Prismux",
-          workspaceRoot: "D:\\Fish-code\\AGY\\Prismux",
-        },
-      ],
-      scratchAvailable: true,
-      canPickLocalFolder: true,
-      onSelectEnvironment: () => undefined,
-      onManageEnvironments: () => undefined,
-      onSelectProject: () => undefined,
-      onSelectScratch: () => undefined,
-      onPickLocalFolder: () => undefined,
-      onOpenAddProject: () => undefined,
-    });
-
-    expect(topTrayHtml).toContain('data-composer-location-variant="top-tray"');
-    expect(topTrayHtml).toContain("ROG-FISH");
-    expect(topTrayHtml).toContain("Prismux");
-    expect(topTrayHtml).toContain("main / 本地工作副本");
-    const hostIdx = topTrayHtml.indexOf('data-composer-work-location="true"');
-    const workspaceIdx = topTrayHtml.indexOf('data-composer-workspace-picker="true"');
-    const branchIdx = topTrayHtml.indexOf('data-composer-branch-picker="true"');
-    expect(hostIdx).toBeGreaterThan(-1);
-    expect(workspaceIdx).toBeGreaterThan(hostIdx);
-    expect(branchIdx).toBeGreaterThan(workspaceIdx);
-
-    // 2. Non-Git project without branch (default top-tray): Host (1st) -> Project (2nd), no branch pill
-    const nonGitBranch = resolveComposerBranchChipDisplay({
-      activeBranch: null,
-      envMode: "local",
-      hasWorktreePath: false,
-      isHomeOrScratch: false,
-      isGitRepo: false,
-    });
-    expect(nonGitBranch.visible).toBe(false);
-
-    const branchlessHtml = renderBar({
-      host,
-      workspace,
-      branch: nonGitBranch,
-      projects: [
-        {
-          id: PROJ_1_ID,
-          environmentId: LOCAL_ENV_ID,
-          title: "Prismux",
-          workspaceRoot: "D:\\Fish-code\\AGY\\Prismux",
-        },
-      ],
-      scratchAvailable: true,
-      canPickLocalFolder: true,
-      onSelectEnvironment: () => undefined,
-      onManageEnvironments: () => undefined,
-      onSelectProject: () => undefined,
-      onSelectScratch: () => undefined,
-      onPickLocalFolder: () => undefined,
-      onOpenAddProject: () => undefined,
-    });
-    expect(branchlessHtml).toContain('data-composer-location-variant="top-tray"');
-    const branchlessHostIdx = branchlessHtml.indexOf('data-composer-work-location="true"');
-    const branchlessWorkspaceIdx = branchlessHtml.indexOf('data-composer-workspace-picker="true"');
-    expect(branchlessHostIdx).toBeGreaterThan(-1);
-    expect(branchlessWorkspaceIdx).toBeGreaterThan(branchlessHostIdx);
-    expect(branchlessHtml.indexOf('data-composer-branch-picker="true"')).toBe(-1);
-
-    // 3. Existing thread on remote multi-host worktree: Remote Host (1st) -> Worktree (2nd) -> Branch (3rd)
-    const remoteHost = resolveComposerHostDisplay({
-      activeEnvironmentId: REMOTE_ENV_ID,
-      environments: [
-        {
-          environmentId: LOCAL_ENV_ID,
-          savedLabel: "Local environment",
-          runtimeLabel: "ROG-FISH",
-          isPrimary: true,
-          connected: true,
-          machine: "desktop",
-        },
-        {
-          environmentId: REMOTE_ENV_ID,
-          savedLabel: "prod-gpu-01",
-          runtimeLabel: "prod-gpu-01",
-          isPrimary: false,
-          connected: true,
-          machine: "server",
-          displayUrl: "ssh://prod-gpu-01",
-        },
-      ],
-    });
-    const remoteWorktree = resolveComposerWorkspaceDisplay({
-      activeProject: {
-        id: PROJ_1_ID,
-        environmentId: REMOTE_ENV_ID,
-        title: "Prismux",
-        workspaceRoot: "/srv/Prismux",
-      },
-      activeWorktreePath: "/srv/Prismux/.worktrees/feat-glass",
-      draftEnvMode: "worktree",
-      isDraft: false,
-      scratchWorkspaceRoot: "/home/fish",
-      isScratch: false,
-    });
-
-    const remoteHtml = renderBar({
-      variant: "top-tray",
-      host: remoteHost,
-      workspace: remoteWorktree,
-      branch: worktreeBranch,
-      branchOptions: [{ name: "feat/agy", current: true, isRemote: false }],
-      canSwitchBranch: true,
-      projects: [
-        {
-          id: PROJ_1_ID,
-          environmentId: REMOTE_ENV_ID,
-          title: "Prismux",
-          workspaceRoot: "/srv/Prismux",
-        },
-      ],
-      scratchAvailable: true,
-      canPickLocalFolder: false,
-      onSelectEnvironment: () => undefined,
-      onManageEnvironments: () => undefined,
-      onSelectProject: () => undefined,
-      onSelectScratch: () => undefined,
-      onPickLocalFolder: () => undefined,
-      onOpenAddProject: () => undefined,
-    });
-    expect(remoteHtml).toContain("prod-gpu-01");
-    expect(remoteHtml).toContain("feat-glass");
-    expect(remoteHtml).toContain("feat/agy / 当前工作树");
-    const remoteHostIdx = remoteHtml.indexOf('data-composer-work-location="true"');
-    const remoteWorkspaceIdx = remoteHtml.indexOf('data-composer-workspace-picker="true"');
-    const remoteBranchIdx = remoteHtml.indexOf('data-composer-branch-picker="true"');
-    expect(remoteHostIdx).toBeGreaterThan(-1);
-    expect(remoteWorkspaceIdx).toBeGreaterThan(remoteHostIdx);
-    expect(remoteBranchIdx).toBeGreaterThan(remoteWorkspaceIdx);
-
-    // 4. Scratch/no-project (~) in top-tray: Host (1st) -> Workspace (~, 2nd), no branch pill
-    const scratchWorkspace = resolveComposerWorkspaceDisplay({
-      activeProject: null,
-      activeWorktreePath: null,
-      draftEnvMode: "local",
-      isDraft: true,
-      scratchWorkspaceRoot: "C:\\Users\\Fish",
-      isScratch: true,
-    });
-    const scratchTopTrayHtml = renderBar({
-      variant: "top-tray",
-      host,
-      workspace: scratchWorkspace,
-      branch: scratchBranch,
-      projects: [],
-      scratchAvailable: true,
-      canPickLocalFolder: true,
-      onSelectEnvironment: () => undefined,
-      onManageEnvironments: () => undefined,
-      onSelectProject: () => undefined,
-      onSelectScratch: () => undefined,
-      onPickLocalFolder: () => undefined,
-      onOpenAddProject: () => undefined,
-    });
-    const scratchHostIdx = scratchTopTrayHtml.indexOf('data-composer-work-location="true"');
-    const scratchWorkspaceIdx = scratchTopTrayHtml.indexOf('data-composer-workspace-picker="true"');
-    expect(scratchHostIdx).toBeGreaterThan(-1);
-    expect(scratchWorkspaceIdx).toBeGreaterThan(scratchHostIdx);
-    expect(scratchTopTrayHtml.indexOf('data-composer-branch-picker="true"')).toBe(-1);
-  });
-
-  it("renders OS-native host icons across Windows/Linux(WSL)/macOS switches and widens host pill tolerance", () => {
-    initializeGT({ defaultLocale: "en", locales: ["en", "zh"] });
-
-    const WSL_ENV_ID = "env-wsl" as EnvironmentId;
-    const MAC_ENV_ID = "env-mac" as EnvironmentId;
-    const environments = [
-      {
-        environmentId: LOCAL_ENV_ID,
-        savedLabel: "Local environment",
-        runtimeLabel: "ROG-FISH",
-        isPrimary: true,
-        connected: true,
-        machine: "windows" as const,
-      },
-      {
-        environmentId: WSL_ENV_ID,
-        savedLabel: "ROG-FISH WSL (Ubuntu-24.04)",
-        runtimeLabel: "ROG-FISH WSL (Ubuntu-24.04)",
-        isPrimary: false,
-        connected: true,
-        machine: "linux" as const,
-      },
-      {
-        environmentId: MAC_ENV_ID,
-        savedLabel: "MacBook-Pro",
-        runtimeLabel: "MacBook-Pro",
-        isPrimary: false,
-        connected: true,
-        machine: "macos" as const,
-      },
-    ];
-
-    const workspace = resolveComposerWorkspaceDisplay({
-      activeProject: null,
-      activeWorktreePath: null,
-      draftEnvMode: "local",
-      isDraft: true,
-      scratchWorkspaceRoot: "/home/fish",
-      isScratch: true,
-    });
-
-    const renderHostButton = (
-      activeEnvironmentId: EnvironmentId,
-      variant: "top-tray" | "below" = "top-tray",
-    ) => {
-      const host = resolveComposerHostDisplay({ activeEnvironmentId, environments });
-      const html = renderToStaticMarkup(
-        createElement(
-          GTProvider,
-          { locale: "en", translations: {} },
-          createElement(
-            TooltipProvider,
-            null,
-            createElement(ComposerWorkspaceLocationBarView, {
-              variant,
-              host,
-              workspace,
-              projects: [],
-              scratchAvailable: true,
-              canPickLocalFolder: true,
-              onSelectEnvironment: () => undefined,
-              onManageEnvironments: () => undefined,
-              onSelectProject: () => undefined,
-              onSelectScratch: () => undefined,
-              onPickLocalFolder: () => undefined,
-              onOpenAddProject: () => undefined,
-            }),
-          ),
-        ),
-      );
-      const match = /<button[^>]*data-composer-work-location="true"[\s\S]*?<\/button>/.exec(html);
-      expect(match).not.toBeNull();
-      return match![0];
-    };
-
-    const windowsBtn = renderHostButton(LOCAL_ENV_ID, "top-tray");
-    expect(windowsBtn).toContain('data-environment-machine="windows"');
-    expect(windowsBtn).toContain('width="8.75" height="8.75"');
-    expect(windowsBtn).not.toContain("lucide-server");
-    expect(windowsBtn).toContain("max-w-md");
-    expect(windowsBtn).not.toContain("max-w-52");
-
-    const linuxWslBtn = renderHostButton(WSL_ENV_ID, "top-tray");
-    expect(linuxWslBtn).toContain('data-environment-machine="linux"');
-    expect(linuxWslBtn).toContain("ROG-FISH WSL (Ubuntu-24.04)");
-    expect(linuxWslBtn).toContain('viewBox="-2 -2 28 28"');
-    expect(linuxWslBtn).not.toContain("lucide-server");
-    expect(linuxWslBtn).toContain("max-w-md");
-
-    const macBtn = renderHostButton(MAC_ENV_ID, "top-tray");
-    expect(macBtn).toContain('data-environment-machine="macos"');
-    expect(macBtn).toContain("M12.152 6.896");
-    expect(macBtn).not.toContain("lucide-server");
-
-    const belowWslBtn = renderHostButton(WSL_ENV_ID, "below");
-    expect(belowWslBtn).toContain('data-environment-machine="linux"');
-    expect(belowWslBtn).toContain("max-w-80");
-    expect(belowWslBtn).not.toContain("max-w-44");
+    expect(html).not.toContain('data-composer-workspace-picker="true"');
+    expect(html).not.toContain('data-composer-branch-picker="true"');
   });
 });

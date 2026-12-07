@@ -76,11 +76,16 @@ export function useNewProject() {
   return async (input: {
     readonly environmentId: EnvironmentId;
     readonly name: string;
+    readonly parentDirectory?: string | null | undefined;
     readonly publishTo: NewProjectPublishTarget | null;
   }): Promise<boolean> => {
+    const trimmedParentDir = input.parentDirectory?.trim();
     const result = await createNew({
       environmentId: input.environmentId,
-      input: { name: input.name },
+      input: {
+        name: input.name,
+        ...(trimmedParentDir ? { parentDirectory: trimmedParentDir } : {}),
+      },
     });
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {

@@ -121,7 +121,10 @@ export class ManagedProjectFolders extends Context.Service<
     }) => Effect.Effect<Option.Option<string>, ScratchFolderError>;
     readonly namedProjectsRoot: string;
     /** Removes failed/cancelled creations' folders only while no project owns them. */
-    readonly createNamedProject: (input: { readonly name: string }) => Effect.Effect<
+    readonly createNamedProject: (input: {
+      readonly name: string;
+      readonly parentDirectory?: string | undefined;
+    }) => Effect.Effect<
       {
         readonly projectId: ProjectId;
         readonly workspaceRoot: string;
@@ -394,12 +397,17 @@ const make = Effect.gen(function* () {
 
   const claimNamedFolder = Effect.fn("ManagedProjectFolders.claimNamedFolder")(function* (
     name: string,
+    parentDirectory?: string,
   ) {
+    const targetParentRoot =
+      parentDirectory && parentDirectory.trim().length > 0
+        ? path.resolve(parentDirectory.trim())
+        : namedProjectsRoot;
     yield* fileSystem
-      .makeDirectory(namedProjectsRoot, { recursive: true })
+      .makeDirectory(targetParentRoot, { recursive: true })
       .pipe(
         Effect.mapError(
-          (cause) => new NamedProjectFolderError({ folder: namedProjectsRoot, cause }),
+          (cause) => new NamedProjectFolderError({ folder: targetParentRoot, cause }),
         ),
       );
     const folderName = newProjectFolderName(name);
@@ -410,7 +418,7 @@ const make = Effect.gen(function* () {
             ? Option.none()
             : Option.some(
                 path.join(
-                  namedProjectsRoot,
+                  targetParentRoot,
                   attempt === 1 ? folderName : `${folderName}-${attempt}`,
                 ),
               ),
@@ -419,7 +427,7 @@ const make = Effect.gen(function* () {
     );
     if (Option.isSome(claimed)) return claimed.value;
     return yield* new NamedProjectFolderError({
-      folder: path.join(namedProjectsRoot, folderName),
+      folder: path.join(targetParentRoot, folderName),
       cause: `Every folder name for "${folderName}" is taken.`,
     });
   });
@@ -471,7 +479,7 @@ const make = Effect.gen(function* () {
   const createNamedProject: ManagedProjectFolders["Service"]["createNamedProject"] = Effect.fn(
     "ManagedProjectFolders.createNamedProject",
   )(function* (input) {
-    const workspaceRoot = yield* claimNamedFolder(input.name);
+    const workspaceRoot = yield* claimNamedFolder(input.name, input.parentDirectory);
     const removeFolder = fileSystem.remove(workspaceRoot, { recursive: true }).pipe(Effect.ignore);
     const prepared = yield* Effect.all([
       scaffoldRepository(workspaceRoot, input.name).pipe(

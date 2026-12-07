@@ -5,6 +5,7 @@ import type {
   ModelSelection,
   ProjectId,
   ScopedProjectRef,
+  WorkspaceId,
 } from "@prismux/core-contracts";
 import type { ComposerThreadDraftState, DraftThreadEnvMode } from "../composerDraftStore";
 
@@ -16,16 +17,22 @@ type ComposerModelSelectionState = Pick<
 interface ThreadContextLike {
   environmentId: EnvironmentId;
   projectId: ProjectId;
+  workspaceId?: WorkspaceId | null | undefined;
+  worktreePath?: string | null | undefined;
+  branch?: string | null | undefined;
+  envMode?: DraftThreadEnvMode | undefined;
 }
 
 interface NewThreadHandler {
   (
     projectRef: ScopedProjectRef,
     options?: {
+      workspaceId?: WorkspaceId | null;
       branch?: string | null;
       worktreePath?: string | null;
       envMode?: DraftThreadEnvMode;
       startFromOrigin?: boolean;
+      forceNew?: boolean;
     },
   ): Promise<unknown>;
 }
@@ -109,6 +116,28 @@ export async function startNewThreadFromContext(
     return false;
   }
 
-  await context.handleNewThread(projectRef);
+  // Inherit the active workspace so Ctrl+N creates a new session inside the current workspace
+  // rather than silently jumping back to a different workspace.
+  const activeSource = context.activeThread ?? context.activeDraftThread ?? null;
+  const workspaceId = activeSource?.workspaceId ?? undefined;
+  const worktreePath = activeSource?.worktreePath ?? undefined;
+  const branch = activeSource?.branch ?? undefined;
+  const envMode =
+    activeSource?.envMode ??
+    (worktreePath !== undefined ? (worktreePath ? "worktree" : "local") : undefined);
+
+  const hasWorkspaceContext =
+    workspaceId !== undefined || worktreePath !== undefined || branch !== undefined;
+
+  if (hasWorkspaceContext) {
+    await context.handleNewThread(projectRef, {
+      ...(workspaceId !== undefined ? { workspaceId } : {}),
+      ...(worktreePath !== undefined ? { worktreePath } : {}),
+      ...(branch !== undefined ? { branch } : {}),
+      ...(envMode !== undefined ? { envMode } : {}),
+    });
+  } else {
+    await context.handleNewThread(projectRef);
+  }
   return true;
 }

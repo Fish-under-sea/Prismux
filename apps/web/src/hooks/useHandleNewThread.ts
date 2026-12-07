@@ -5,10 +5,14 @@ import {
 } from "@prismux/client-runtime/environment";
 import {
   DEFAULT_SERVER_SETTINGS,
+  primaryWorkspaceId,
   type ModelSelection,
   type ScopedProjectRef,
   type ThreadId,
+  type WorkspaceId,
 } from "@prismux/core-contracts";
+import { msg } from "gt-react";
+import { m } from "../i18n/messages";
 import { type AnyRouter, useRouter } from "@tanstack/react-router";
 import {
   composerDraftHasUserContent,
@@ -34,8 +38,10 @@ import {
 import {
   readProject,
   readProjects,
+  readProjectWorkspaces,
   readThreadShell,
   readThreadShells,
+  readWorkspace,
   useProjects,
   useQuietThreadShell,
 } from "../state/entities";
@@ -83,6 +89,7 @@ export function readLastUsedProjectKey(): string | null {
 }
 
 interface NewThreadWorkspaceOptions {
+  workspaceId?: WorkspaceId | null;
   branch?: string | null;
   worktreePath?: string | null;
   envMode?: DraftThreadEnvMode;
@@ -91,6 +98,7 @@ interface NewThreadWorkspaceOptions {
 
 function pickExplicitWorkspaceOptions(options: NewThreadWorkspaceOptions | undefined) {
   return {
+    ...(options?.workspaceId !== undefined ? { workspaceId: options.workspaceId } : {}),
     ...(options?.branch !== undefined ? { branch: options.branch } : {}),
     ...(options?.worktreePath !== undefined ? { worktreePath: options.worktreePath } : {}),
     ...(options?.envMode !== undefined ? { envMode: options.envMode } : {}),
@@ -113,6 +121,7 @@ export function createNewThreadHandler(router: AnyRouter) {
   return (
     projectRef: ScopedProjectRef,
     options?: {
+      workspaceId?: WorkspaceId | null;
       branch?: string | null;
       worktreePath?: string | null;
       envMode?: DraftThreadEnvMode;
@@ -128,6 +137,44 @@ export function createNewThreadHandler(router: AnyRouter) {
       modelSelection?: ModelSelection | null;
     },
   ): Promise<{ draftId: DraftId; threadId: ThreadId } | null> => {
+    const requestedWorkspace =
+      options?.workspaceId != null
+        ? readWorkspace({
+            environmentId: projectRef.environmentId,
+            workspaceId: options.workspaceId,
+          })
+        : null;
+    const matchedWorktreeWorkspace =
+      requestedWorkspace === null && options?.worktreePath
+        ? (readProjectWorkspaces(projectRef).find((ws) => {
+            if (!ws.worktreePath) return false;
+            const norm = (value: string) =>
+              value.trim().replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
+            return norm(ws.worktreePath) === norm(options.worktreePath!);
+          }) ?? null)
+        : null;
+    const effectiveWorkspace = requestedWorkspace ?? matchedWorktreeWorkspace;
+    const resolvedOptions =
+      effectiveWorkspace !== null
+        ? {
+            ...options,
+            workspaceId: effectiveWorkspace.id,
+            worktreePath: options?.worktreePath ?? effectiveWorkspace.worktreePath,
+            branch: options?.branch ?? effectiveWorkspace.branch,
+            envMode:
+              options?.envMode ??
+              (effectiveWorkspace.worktreePath !== null
+                ? ("worktree" as const)
+                : ("local" as const)),
+          }
+        : options?.workspaceId !== undefined
+          ? options
+          : options?.envMode === "worktree" && !options?.worktreePath
+            ? options
+            : {
+                ...options,
+                workspaceId: primaryWorkspaceId(projectRef.projectId),
+              };
     const hasSeedPrompt = options?.prompt !== undefined && options.prompt.trim().length > 0;
     const resolveEphemeralPatch = (
       existingDraft?: Pick<DraftThreadState, "ephemeral"> | null,
@@ -215,10 +262,12 @@ export function createNewThreadHandler(router: AnyRouter) {
     if (project !== undefined && isChiefWorkspaceProject(project)) {
       toastManager.add({
         type: "info",
-        // oxlint-disable-next-line prismux/no-untranslated-copy -- Prismux Chief Workspace Chinese guidance toast
-        title: "秘书工作区仅维持唯一持久主会话",
-        // oxlint-disable-next-line prismux/no-untranslated-copy -- Prismux Chief Workspace Chinese guidance toast
-        description: "如需开启全新上下文，请点击主秘书顶部横幅中的「轮换」按钮。",
+        title: m(msg("Chief Secretary workspace keeps a single persistent session")),
+        description: m(
+          msg(
+            "To start a fresh context, click the Rotate button in the Chief Secretary top banner.",
+          ),
+        ),
       });
       const existingChiefThread = readThreadShells()
         .filter(
@@ -339,10 +388,11 @@ export function createNewThreadHandler(router: AnyRouter) {
         ? { draftId: draft.draftId, threadId: draft.threadId }
         : null;
     };
-    const hasBranchOption = options?.branch !== undefined;
-    const hasWorktreePathOption = options?.worktreePath !== undefined;
-    const hasEnvModeOption = options?.envMode !== undefined;
-    const hasStartFromOriginOption = options?.startFromOrigin !== undefined;
+    const hasWorkspaceIdOption = resolvedOptions?.workspaceId !== undefined;
+    const hasBranchOption = resolvedOptions?.branch !== undefined;
+    const hasWorktreePathOption = resolvedOptions?.worktreePath !== undefined;
+    const hasEnvModeOption = resolvedOptions?.envMode !== undefined;
+    const hasStartFromOriginOption = resolvedOptions?.startFromOrigin !== undefined;
     const storedDraftThread = getDraftSessionByLogicalProjectKey(logicalProjectKey);
     const storedDraftThreadRef = storedDraftThread
       ? scopeThreadRef(storedDraftThread.environmentId, storedDraftThread.threadId)
@@ -373,10 +423,14 @@ export function createNewThreadHandler(router: AnyRouter) {
           currentRouteTarget?.kind === "draft" &&
           currentRouteTarget.draftId === emptyStoredDraftThread.draftId;
         const hasExplicitWorkspaceOption =
-          hasBranchOption || hasWorktreePathOption || hasEnvModeOption || hasStartFromOriginOption;
+          hasWorkspaceIdOption ||
+          hasBranchOption ||
+          hasWorktreePathOption ||
+          hasEnvModeOption ||
+          hasStartFromOriginOption;
         let workspaceContext: NewThreadWorkspaceOptions | null = null;
         if (hasExplicitWorkspaceOption) {
-          workspaceContext = pickExplicitWorkspaceOptions(options);
+          workspaceContext = pickExplicitWorkspaceOptions(resolvedOptions);
         } else if (!isDraftAlreadyOpen) {
           const defaultEnvMode = await resolveDefaultEnvMode();
           if (abandonedSinceRequest()) {
@@ -471,19 +525,23 @@ export function createNewThreadHandler(router: AnyRouter) {
       !composerDraftHasUserContent(getComposerDraft(currentRouteTarget.draftId))
     ) {
       if (
+        hasWorkspaceIdOption ||
         hasBranchOption ||
         hasWorktreePathOption ||
         hasEnvModeOption ||
         hasStartFromOriginOption
       ) {
-        setDraftThreadContext(currentRouteTarget.draftId, pickExplicitWorkspaceOptions(options));
+        setDraftThreadContext(
+          currentRouteTarget.draftId,
+          pickExplicitWorkspaceOptions(resolvedOptions),
+        );
       }
       setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, currentRouteTarget.draftId, {
         threadId: latestActiveDraftThread.threadId,
         createdAt: latestActiveDraftThread.createdAt,
         runtimeMode: latestActiveDraftThread.runtimeMode,
         interactionMode: latestActiveDraftThread.interactionMode,
-        ...pickExplicitWorkspaceOptions(options),
+        ...pickExplicitWorkspaceOptions(resolvedOptions),
         ...resolveEphemeralPatch(latestActiveDraftThread),
       });
       seedPrompt(currentRouteTarget.draftId);
@@ -497,7 +555,7 @@ export function createNewThreadHandler(router: AnyRouter) {
     const threadId = newThreadId();
     const createdAt = new Date().toISOString();
     return (async () => {
-      const initialEnvMode = options?.envMode ?? (await resolveDefaultEnvMode());
+      const initialEnvMode = resolvedOptions?.envMode ?? (await resolveDefaultEnvMode());
       if (abandonedSinceRequest()) {
         return resultIfAbandoned();
       }
@@ -516,7 +574,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           createdAt: racedDraft.createdAt,
           runtimeMode: racedDraft.runtimeMode,
           interactionMode: racedDraft.interactionMode,
-          ...pickExplicitWorkspaceOptions(options),
+          ...pickExplicitWorkspaceOptions(resolvedOptions),
           ...(racedHasContent ? {} : resolveEphemeralPatch(racedDraft)),
         });
         seedPrompt(racedDraft.draftId);
@@ -530,11 +588,14 @@ export function createNewThreadHandler(router: AnyRouter) {
       setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, draftId, {
         threadId,
         createdAt,
-        branch: options?.branch ?? null,
-        worktreePath: options?.worktreePath ?? null,
+        ...(resolvedOptions?.workspaceId !== undefined
+          ? { workspaceId: resolvedOptions.workspaceId }
+          : {}),
+        branch: resolvedOptions?.branch ?? null,
+        worktreePath: resolvedOptions?.worktreePath ?? null,
         envMode: initialEnvMode,
         startFromOrigin:
-          options?.startFromOrigin ??
+          resolvedOptions?.startFromOrigin ??
           resolveNewDraftStartFromOrigin({
             envMode: initialEnvMode,
             newWorktreesStartFromOrigin: projectSettings.settings.newWorktreesStartFromOrigin,

@@ -55,6 +55,7 @@ import {
   readEnvironmentSupportsAutoSettleOptOut,
   readEnvironmentThreadRefs,
   readProject,
+  readProjectWorkspaces,
   readThreadShell,
   readThreadShells,
 } from "../state/entities";
@@ -947,6 +948,29 @@ export function useThreadActions() {
       survivingThreads,
       threadRef.threadId,
     );
+    // First-class persisted workspaces own their worktree lifecycle; deleting a single
+    // session inside an active workspace must keep the workspace (and its worktree) intact.
+    if (orphanedWorktreePath !== null) {
+      const normalizedOrphan = orphanedWorktreePath
+        .trim()
+        .replaceAll("\\", "/")
+        .replace(/\/+$/, "")
+        .toLowerCase();
+      const ownsPersistedWorkspace = readProjectWorkspaces({
+        environmentId: threadRef.environmentId,
+        projectId: thread.projectId,
+      }).some(
+        (workspace) =>
+          workspace.kind !== "primary" &&
+          workspace.archivedAt == null &&
+          workspace.worktreePath !== null &&
+          workspace.worktreePath.trim().replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase() ===
+            normalizedOrphan,
+      );
+      if (ownsPersistedWorkspace) {
+        orphanedWorktreePath = null;
+      }
+    }
     // A shell that leaves idle subagent children out cannot prove nobody else uses the worktree,
     // so the server's list decides. A failed read keeps the worktree.
     if (orphanedWorktreePath !== null && environmentConfig?.shellThreadFamilies === true) {

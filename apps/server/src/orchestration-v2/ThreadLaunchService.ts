@@ -24,6 +24,8 @@ import {
   TaskFolderError,
   TextGenerationError,
   ThreadId,
+  primaryWorkspaceId,
+  type WorkspaceId,
 } from "@prismux/core-contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -65,7 +67,9 @@ import { makeProviderFailure } from "@prismux/provider-core/server/failure";
 import { randomUuidV4 } from "@prismux/provider-core/server/randomUuid";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import * as WorkspaceStore from "./WorkspaceStore.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
+import * as WorkspaceService from "../workspace/WorkspaceService.ts";
 
 // The agent waits for its branch name; a rate-limited provider would hold it for minutes.
 const BRANCH_NAME_TIMEOUT = "20 seconds";
@@ -101,6 +105,7 @@ export interface ThreadLaunchInput {
   readonly threadId?: ThreadId;
   readonly reuseExistingThread?: boolean;
   readonly projectId: ProjectId;
+  readonly workspaceId?: WorkspaceId | null;
   readonly title: string;
   readonly generateTitle?: boolean;
   /** The caller chose `title`, so a first message keeps it. */
@@ -292,6 +297,8 @@ const make = Effect.gen(function* () {
   const eventSink = yield* EventSink.EventSinkV2;
   const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const taskFolders = yield* TaskFolders.TaskFolders;
+  const workspaceStoreOpt = yield* Effect.serviceOption(WorkspaceStore.WorkspaceStoreV2);
+  const workspaceServiceOpt = yield* Effect.serviceOption(WorkspaceService.WorkspaceService);
   // A project-folder launch that names no branch records the folder's checkout, as the composer does.
   const launchBranch = (strategy: ThreadLaunchWorkspaceStrategy, workspaceRoot: string) =>
     strategy.type === "root" && strategy.branch === undefined
@@ -873,6 +880,20 @@ const make = Effect.gen(function* () {
       }
 
       // Do not rewrite reused worktrees; that could undo the original branch rename.
+      let boundWorkspaceId: WorkspaceId | null | undefined = undefined;
+      if (worktreePath !== null && Option.isSome(workspaceServiceOpt)) {
+        const ensured = yield* workspaceServiceOpt.value
+          .ensureForWorktree({
+            projectId: input.projectId,
+            worktreePath,
+            branch,
+            taskFolderRoot: createdTaskFolder,
+          })
+          .pipe(Effect.orElseSucceed(() => null));
+        if (ensured !== null) {
+          boundWorkspaceId = ensured.id;
+        }
+      }
       if (reused === undefined) {
         yield* threads
           .dispatch({
@@ -881,6 +902,7 @@ const make = Effect.gen(function* () {
             threadId,
             branch,
             worktreePath,
+            ...(boundWorkspaceId === undefined ? {} : { workspaceId: boundWorkspaceId }),
           })
           .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
       }
@@ -927,6 +949,14 @@ const make = Effect.gen(function* () {
           ),
           Effect.flatMap((renamed) =>
             Effect.gen(function* () {
+              if (Option.isSome(workspaceServiceOpt)) {
+                yield* workspaceServiceOpt.value
+                  .syncBranchByWorktreePath({
+                    worktreePath: worktreeCwd,
+                    branch: renamed.branch,
+                  })
+                  .pipe(Effect.ignoreCause({ log: true }));
+              }
               yield* threads
                 .dispatch({
                   type: "thread.metadata.update",
@@ -1006,8 +1036,33 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
       }
       yield* setupTracker.stageStatus(threadId, "setup-script", "running");
+      const existingWorkspaceForSetup =
+        worktreePath !== null && Option.isSome(workspaceStoreOpt)
+          ? yield* workspaceStoreOpt.value
+              .findActiveByWorktreePath(worktreePath, input.projectId)
+              .pipe(Effect.orElseSucceed(() => Option.none()))
+          : Option.none();
+      const setupAlreadyCompleted =
+        Option.isSome(existingWorkspaceForSetup) &&
+        existingWorkspaceForSetup.value.setupCompletedAt !== null;
+      const markWorkspaceSetupCompleted = (status: "ready" | "failed" = "ready") => {
+        const wsId = Option.isSome(existingWorkspaceForSetup)
+          ? existingWorkspaceForSetup.value.workspaceId
+          : boundWorkspaceId;
+        if (!wsId || Option.isNone(workspaceStoreOpt)) return Effect.void;
+        return DateTime.now.pipe(
+          Effect.flatMap((completedAt) =>
+            workspaceStoreOpt.value.markSetupCompleted({
+              workspaceId: wsId,
+              completedAt: DateTime.formatIso(completedAt),
+              status,
+            }),
+          ),
+          Effect.ignoreCause({ log: true }),
+        );
+      };
       const setup =
-        worktreePath === null
+        worktreePath === null || setupAlreadyCompleted
           ? ({ status: "no-script" } as const)
           : yield* setupScripts
               .runForThread({
@@ -1051,6 +1106,7 @@ const make = Effect.gen(function* () {
               completion.exitCode === 0 ? "done" : "failed",
               `exited with ${completion.exitCode ?? "no exit code"}`,
             );
+            yield* markWorkspaceSetupCompleted(completion.exitCode === 0 ? "ready" : "failed");
             if (completion.exitCode !== 0 && !setup.async)
               return yield* mapError(
                 input,
@@ -1077,9 +1133,13 @@ const make = Effect.gen(function* () {
           }
         } else {
           yield* setupTracker.stageStatus(threadId, "setup-script", "done");
+          yield* markWorkspaceSetupCompleted("ready");
         }
       } else {
         yield* setupTracker.stageStatus(threadId, "setup-script", "skipped");
+        if (worktreePath !== null && !setupAlreadyCompleted) {
+          yield* markWorkspaceSetupCompleted("ready");
+        }
       }
       // The agent must start on the branch name the thread will show.
       if (branchRename !== null) yield* Fiber.join(branchRename);
@@ -1423,6 +1483,19 @@ const make = Effect.gen(function* () {
         );
         const initialWorktreePath =
           workspaceStrategy.type === "existing_worktree" ? workspaceStrategy.worktreePath : null;
+        let resolvedWorkspaceId: WorkspaceId | null | undefined = input.workspaceId;
+        if (resolvedWorkspaceId === undefined) {
+          if (initialWorktreePath !== null && Option.isSome(workspaceStoreOpt)) {
+            const matchedWs = yield* workspaceStoreOpt.value
+              .findActiveByWorktreePath(initialWorktreePath, input.projectId)
+              .pipe(Effect.orElseSucceed(() => Option.none()));
+            if (Option.isSome(matchedWs)) {
+              resolvedWorkspaceId = matchedWs.value.workspaceId;
+            }
+          } else if (workspaceStrategy.type === "root") {
+            resolvedWorkspaceId = primaryWorkspaceId(input.projectId);
+          }
+        }
         const initialMessage =
           input.initialMessage === undefined
             ? undefined
@@ -1459,6 +1532,7 @@ const make = Effect.gen(function* () {
                 commandId: input.commandId,
                 threadId: candidateThreadId,
                 projectId: input.projectId,
+                ...(resolvedWorkspaceId === undefined ? {} : { workspaceId: resolvedWorkspaceId }),
                 title: input.title,
                 ...(input.titleRenamed === true ? { titleRenamed: true } : {}),
                 modelSelection: input.modelSelection,

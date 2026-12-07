@@ -4,6 +4,7 @@ import {
   NonNegativeInt,
   ProjectId,
   ThreadId,
+  WorkspaceId,
 } from "@prismux/core-contracts";
 import * as NodeSqliteClient from "@prismux/core-shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -21,8 +22,8 @@ import {
 
 export const OrchestrationCommandReceipt = Schema.Struct({
   commandId: CommandId,
-  aggregateKind: Schema.Literals(["project", "thread"]),
-  aggregateId: Schema.Union([ProjectId, ThreadId]),
+  aggregateKind: Schema.Literals(["project", "workspace", "thread"]),
+  aggregateId: Schema.Union([ProjectId, WorkspaceId, ThreadId]),
   commandType: Schema.String,
   acceptedAt: IsoDateTime,
   resultSequence: NonNegativeInt,

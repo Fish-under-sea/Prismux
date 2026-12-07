@@ -584,7 +584,14 @@ const make = Effect.gen(function* () {
     const rows = yield* sql<{ worktreePath: string }>`
       SELECT DISTINCT json_extract(payload_json, '$.worktreePath') AS "worktreePath"
       FROM orchestration_v2_projection_threads
-      WHERE json_extract(payload_json, '$.worktreePath') IS NOT NULL
+      WHERE deleted_at IS NULL
+        AND json_extract(payload_json, '$.worktreePath') IS NOT NULL
+      UNION
+      SELECT DISTINCT worktree_path AS "worktreePath"
+      FROM projection_workspaces
+      WHERE deleted_at IS NULL
+        AND worktree_path IS NOT NULL
+        AND trim(worktree_path) != ''
     `.pipe(NodeSqliteClient.readOnly);
     const referenced = new Set<string>();
     for (const row of rows) {
@@ -1375,6 +1382,29 @@ const make = Effect.gen(function* () {
         );
         if (!exists) return;
         if (deleted && !settings.worktreeOnDelete) return keep("no rules apply");
+        if (deleted) {
+          const normalizedKey = worktreePath
+            .trim()
+            .replaceAll("\\", "/")
+            .replace(/\/+$/, "")
+            .toLowerCase();
+          const activeWorkspaceRows = yield* sql<{ readonly workspace_id: string }>`
+            SELECT workspace_id
+            FROM projection_workspaces
+            WHERE deleted_at IS NULL
+              AND archived_at IS NULL
+              AND kind != 'primary'
+              AND worktree_path IS NOT NULL
+              AND lower(rtrim(replace(trim(worktree_path), '\\', '/'), '/')) = ${normalizedKey}
+            LIMIT 1
+          `.pipe(
+            NodeSqliteClient.readOnly,
+            Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly workspace_id: string }>),
+          );
+          if (activeWorkspaceRows.length > 0) {
+            return keep("workspace is still active");
+          }
+        }
         if (members.length > 1 && worktreeOwner(members) === undefined)
           return keep(`shared by ${members.length} threads`);
         if (project === undefined) return keep("project is unavailable");

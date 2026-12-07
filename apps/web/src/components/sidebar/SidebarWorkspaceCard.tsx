@@ -1,7 +1,9 @@
-import { FileTextIcon } from "lucide-react";
+import type { ContextMenuSource } from "@prismux/core-contracts";
+import { FileTextIcon, PlusIcon, SquarePenIcon } from "lucide-react";
 import { memo, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
+import { contextMenuSourceOf } from "../../contextMenuSource";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useOrcaProjectsCopy } from "./orcaProjects/orcaProjectsCopy";
 import type { SidebarWorkspaceGroup, SidebarWorkspaceStatus } from "./sidebarWorkspaceGrouping";
@@ -10,9 +12,16 @@ export interface SidebarWorkspaceCardProps {
   readonly workspace: Pick<
     SidebarWorkspaceGroup,
     "workspaceKey" | "title" | "branch" | "isPrimary" | "isSelected" | "status"
-  >;
+  > & {
+    readonly kind?: SidebarWorkspaceGroup["kind"] | undefined;
+  };
+  readonly isEmpty?: boolean | undefined;
   readonly onActivateWorkspace?: (() => void) | undefined;
+  readonly onNewSession?: (() => void) | undefined;
   readonly onOpenWorkspaceFiles?: (() => void) | undefined;
+  readonly onContextMenu?:
+    | ((position: { x: number; y: number }, source: ContextMenuSource) => void)
+    | undefined;
   readonly children: ReactNode;
 }
 
@@ -63,38 +72,54 @@ function WorkspaceStatusIndicator({ status }: { readonly status: SidebarWorkspac
 }
 
 /**
- * Orca-aligned compact Workspace Card grouping threads by `(worktreePath, branch)`:
- * - Selected workspace wraps header + branch + child rows in a subtle rounded outline
- *   (`rounded-xl border border-sidebar-border/80 bg-sidebar-row-active/45`)
- * - Unselected workspaces render with zero clutter borders for maximum vertical density
+ * Compact Workspace Card backed by a first-class persisted `Workspace`:
+ * hosts the in-workspace `+ 新建会话` button and workspace context menu.
  */
 export const SidebarWorkspaceCard = memo(function SidebarWorkspaceCard({
   workspace,
+  isEmpty = false,
   onActivateWorkspace,
+  onNewSession,
   onOpenWorkspaceFiles,
+  onContextMenu,
   children,
 }: SidebarWorkspaceCardProps) {
   const copy = useOrcaProjectsCopy();
+  const isLogical = !workspace.isPrimary && workspace.kind === "logical";
+  const newSessionLabel = copy.newSessionInWorkspaceTooltip(workspace.title);
 
   return (
     <li
       data-testid="sidebar-workspace-card"
       data-workspace-key={workspace.workspaceKey}
+      data-workspace-kind={workspace.kind ?? (workspace.isPrimary ? "primary" : "worktree")}
       data-workspace-selected={workspace.isSelected ? "true" : "false"}
       data-workspace-primary={workspace.isPrimary ? "true" : "false"}
-      className="list-none py-0.5"
+      className="group/workspace-card list-none py-0.5"
     >
       <div
         data-testid="sidebar-workspace-card-surface"
+        onContextMenu={
+          onContextMenu
+            ? (event) => {
+                // Only handle context menus on the card frame/header, not child thread rows.
+                const target = event.target as HTMLElement | null;
+                if (target?.closest("[data-sidebar-row]")) return;
+                event.preventDefault();
+                event.stopPropagation();
+                onContextMenu({ x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
+              }
+            : undefined
+        }
         className={cn(
           "rounded-xl px-2 py-1.5 transition-colors",
           workspace.isSelected
             ? "border border-sidebar-border/80 bg-sidebar-row-active/45"
-            : "border border-transparent",
+            : "border border-transparent hover:bg-sidebar-row-hover/35",
         )}
       >
         {/* Workspace header row (24px) */}
-        <div className="flex h-6 min-w-0 items-center gap-2">
+        <div className="flex h-6 min-w-0 items-center gap-1">
           <button
             type="button"
             data-testid="sidebar-workspace-header"
@@ -122,8 +147,44 @@ export const SidebarWorkspaceCard = memo(function SidebarWorkspaceCard({
               >
                 {copy.primaryWorkspaceBadge}
               </span>
+            ) : isLogical ? (
+              <span
+                data-testid="sidebar-workspace-logical-pill"
+                className="inline-flex h-4 shrink-0 items-center rounded bg-sidebar-control-surface/80 px-1.5 text-3xs leading-none font-medium text-sidebar-muted-foreground"
+              >
+                {copy.logicalWorkspaceBadge}
+              </span>
             ) : null}
           </button>
+
+          {onNewSession ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    data-testid="sidebar-workspace-new-session"
+                    aria-label={newSessionLabel}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onNewSession();
+                    }}
+                    className={cn(
+                      "inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-sidebar-muted-foreground outline-none transition-[opacity,background-color,color] duration-150 hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+                      isEmpty
+                        ? "opacity-75 group-hover/workspace-card:opacity-100"
+                        : "opacity-0 group-hover/workspace-card:opacity-100 group-focus-within/workspace-card:opacity-100 pointer-coarse:opacity-100",
+                    )}
+                  />
+                }
+              >
+                <SquarePenIcon aria-hidden className="size-3" />
+              </TooltipTrigger>
+              <TooltipPopup side="right" sideOffset={6}>
+                {newSessionLabel}
+              </TooltipPopup>
+            </Tooltip>
+          ) : null}
         </div>
 
         {/* Branch sub-row (20px, pl-5) + trailing doc icon */}
@@ -170,10 +231,24 @@ export const SidebarWorkspaceCard = memo(function SidebarWorkspaceCard({
           </div>
         ) : null}
 
-        {/* Child compact thread rows */}
+        {/* Child compact thread rows or empty-workspace quick start button */}
         <ul role="presentation" className="mt-0.5 flex flex-col gap-px">
           {children}
         </ul>
+        {isEmpty && onNewSession ? (
+          <button
+            type="button"
+            data-testid="sidebar-workspace-empty-new-session"
+            onClick={(event) => {
+              event.stopPropagation();
+              onNewSession();
+            }}
+            className="mt-0.5 flex h-6 w-full cursor-pointer items-center gap-1.5 rounded-md pl-5 pr-2 text-left text-2xs text-sidebar-muted-foreground/80 outline-none transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            <PlusIcon aria-hidden className="size-3 shrink-0" />
+            <span className="truncate">{copy.emptyWorkspaceNewSessionHint}</span>
+          </button>
+        ) : null}
       </div>
     </li>
   );

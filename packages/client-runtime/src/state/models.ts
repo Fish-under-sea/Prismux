@@ -5,6 +5,7 @@ import type {
   EnvironmentId,
   MessageId,
   OrchestrationProjectShell,
+  OrchestrationWorkspaceShell,
   OrchestrationV2ProviderGoal,
   OrchestrationV2RunStatus,
   OrchestrationV2ProviderFailureClass,
@@ -15,6 +16,7 @@ import type {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  WorkspaceId,
 } from "@prismux/core-contracts";
 import * as DateTime from "effect/DateTime";
 import { mFallback, msg } from "gt-i18n";
@@ -25,6 +27,10 @@ import { formatSubagentDisplayTitle } from "./subagentDisplay.ts";
 export interface EnvironmentProject extends OrchestrationProjectShell {
   readonly environmentId: EnvironmentId;
   readonly isScratch?: true;
+}
+
+export interface EnvironmentWorkspace extends OrchestrationWorkspaceShell {
+  readonly environmentId: EnvironmentId;
 }
 
 /**
@@ -150,6 +156,7 @@ export interface EnvironmentThreadShell {
   readonly environmentId: EnvironmentId;
   readonly id: ThreadId;
   readonly projectId: ProjectId;
+  readonly workspaceId?: WorkspaceId | null;
   readonly title: string;
   readonly providerInstanceId: ProviderInstanceId;
   readonly modelSelection: OrchestrationV2ThreadShell["modelSelection"];
@@ -267,6 +274,13 @@ export function scopeProject(
   return { ...project, environmentId };
 }
 
+export function scopeWorkspace(
+  environmentId: EnvironmentId,
+  workspace: OrchestrationWorkspaceShell,
+): EnvironmentWorkspace {
+  return { ...workspace, environmentId };
+}
+
 export type PendingSubagentRequest = "approval" | "user_input";
 
 export function presentThreadShell(
@@ -296,6 +310,7 @@ export function presentThreadShell(
     environmentId,
     id: thread.id,
     projectId: thread.projectId,
+    ...(thread.workspaceId === undefined ? {} : { workspaceId: thread.workspaceId }),
     title:
       thread.lineage.relationshipToParent === "subagent"
         ? formatSubagentDisplayTitle(thread.title)

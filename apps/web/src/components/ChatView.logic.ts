@@ -465,6 +465,7 @@ export function buildLocalDraftThread(
   return presentThreadShell(draftThread.environmentId, {
     id: threadId,
     projectId: draftThread.projectId,
+    ...(draftThread.workspaceId === undefined ? {} : { workspaceId: draftThread.workspaceId }),
     title: resolve(msg("New thread")),
     providerInstanceId: fallbackModelSelection.instanceId,
     modelSelection: fallbackModelSelection,

@@ -71,6 +71,7 @@ export interface OrcaProjectsCopy {
   readonly createWorkspaceTitle: string;
   readonly projectLabel: string;
   readonly noProjectOption: string;
+  readonly noProjectSelectPlaceholder: string;
   readonly runOnLabel: string;
   readonly workspaceNameLabel: string;
   readonly optionalTag: string;
@@ -86,7 +87,11 @@ export interface OrcaProjectsCopy {
   readonly advancedLabel: string;
   readonly workspaceModeLabel: string;
   readonly workspaceModeLocal: string;
+  readonly workspaceModeLocalHint: string;
   readonly workspaceModeWorktree: string;
+  readonly workspaceModeWorktreeHint: string;
+  readonly createWorkspaceNoProjectHint: string;
+  readonly createWorkspaceEmptyProjectError: string;
   readonly defaultBranchLabel: string;
   readonly defaultBranchPlaceholder: string;
   readonly initialPromptLabel: string;
@@ -97,12 +102,25 @@ export interface OrcaProjectsCopy {
   readonly markedAllReadToast: (count: number) => string;
   readonly clearedCompletedToast: (count: number) => string;
   readonly workspaceCreatedToast: (title: string) => string;
+  readonly workspaceRenamedToast: (title: string) => string;
+  readonly workspaceDeletedToast: (title: string) => string;
   readonly environmentUnavailable: string;
   readonly unreadBadge: string;
   readonly markReadAction: string;
   readonly primaryWorkspaceBadge: string;
+  readonly logicalWorkspaceBadge: string;
+  readonly worktreeWorkspaceBadge: string;
+  readonly newWorkspaceInProjectTooltip: (project: string) => string;
+  readonly newSessionInWorkspaceTooltip: (workspace: string) => string;
+  readonly emptyWorkspaceNewSessionHint: string;
   readonly openWorkspaceFilesTooltip: string;
   readonly toggleHostGroupTooltip: string;
+  readonly renameWorkspaceTitle: string;
+  readonly renameWorkspacePlaceholder: string;
+  readonly renameWorkspaceConfirm: string;
+  readonly deleteWorkspaceTitle: string;
+  readonly deleteWorkspaceConfirm: string;
+  readonly deleteWorkspaceDescription: (title: string, isWorktree: boolean) => string;
 }
 
 const ZH_COPY: OrcaProjectsCopy = {
@@ -180,42 +198,63 @@ const ZH_COPY: OrcaProjectsCopy = {
   folderPathPlaceholder: "D:\\Projects\\my-app",
   addFolderAction: "添加项目",
   cancel: "取消",
-  newWorkspaceTooltip: "新工作区",
+  newWorkspaceTooltip: "新建工作区",
   createWorkspaceTitle: "创建工作区",
   projectLabel: "项目",
   noProjectOption: "无项目",
+  noProjectSelectPlaceholder: "暂无项目（请先添加项目）",
   runOnLabel: "运行于",
   workspaceNameLabel: "工作区名称",
   optionalTag: "[可选]",
-  workspaceNamePlaceholder: "输入工作区名称...",
+  workspaceNamePlaceholder: "输入工作区名称（留空自动命名）...",
   addEmojiTooltip: "添加表情符号",
   emojiSearchPlaceholder: "搜索表情...",
-  agentLabel: "代理",
+  agentLabel: "默认代理（首条会话）",
   configureAgentsTooltip: "配置代理提供方",
   defaultAgentOption: "跟随项目默认代理",
   agentStatusUnavailable: "不可用",
   agentStatusLimited: "受限",
   agentStatusNotReady: "未就绪",
-  advancedLabel: "高级",
+  advancedLabel: "高级选项",
   workspaceModeLabel: "工作区模式",
-  workspaceModeLocal: "本地目录",
+  workspaceModeLocal: "逻辑工作区（共享主目录）",
+  workspaceModeLocalHint: "与主工作区共用代码目录，独立分组管理会话",
   workspaceModeWorktree: "独立 Git Worktree",
-  defaultBranchLabel: "默认分支",
+  workspaceModeWorktreeHint: "创建独立分支与隔离目录，多任务并行互不干扰",
+  createWorkspaceNoProjectHint: "请先通过右侧「添加项目」添加项目，再在项目下创建工作区。",
+  createWorkspaceEmptyProjectError: "请先选择一个所属项目。",
+  defaultBranchLabel: "基础分支",
   defaultBranchPlaceholder: "自动跟随项目默认分支（如 main）",
-  initialPromptLabel: "初始提示词",
-  initialPromptPlaceholder: "可选：创建后自动预填到输入框的任务说明...",
-  createMoreLabel: "创建更多",
-  createButtonLabel: "创建",
+  initialPromptLabel: "首条会话初始提示词",
+  initialPromptPlaceholder: "可选：创建工作区后自动预填到新会话输入框...",
+  createMoreLabel: "继续创建更多",
+  createButtonLabel: "创建工作区",
   creatingButtonLabel: "创建中...",
   markedAllReadToast: (count) => `已将 ${count} 条活动标记为已读`,
   clearedCompletedToast: (count) => `已清除 ${count} 条已完成会话`,
   workspaceCreatedToast: (title) => `已创建工作区「${title}」`,
+  workspaceRenamedToast: (title) => `工作区已重命名为「${title}」`,
+  workspaceDeletedToast: (title) => `已删除工作区「${title}」`,
   environmentUnavailable: "当前所选运行环境未连接，请先检查环境连接状态。",
   unreadBadge: "未读",
   markReadAction: "标记已读",
   primaryWorkspaceBadge: "主工作区",
+  logicalWorkspaceBadge: "逻辑",
+  worktreeWorkspaceBadge: "Worktree",
+  newWorkspaceInProjectTooltip: (project) => `在「${project}」中新建工作区`,
+  newSessionInWorkspaceTooltip: (workspace) => `在「${workspace}」中新建会话`,
+  emptyWorkspaceNewSessionHint: "新建会话",
   openWorkspaceFilesTooltip: "查看工作区文件与变更",
   toggleHostGroupTooltip: "折叠或展开宿主机分组",
+  renameWorkspaceTitle: "重命名工作区",
+  renameWorkspacePlaceholder: "输入新的工作区名称...",
+  renameWorkspaceConfirm: "保存名称",
+  deleteWorkspaceTitle: "删除工作区",
+  deleteWorkspaceConfirm: "删除工作区",
+  deleteWorkspaceDescription: (title, isWorktree) =>
+    isWorktree
+      ? `确定删除工作区「${title}」及其对应的 Git Worktree 目录和内部会话记录吗？此操作不可撤销。`
+      : `确定删除逻辑工作区「${title}」及其内部会话记录吗？不会删除项目代码目录。`,
 };
 
 const EN_COPY: OrcaProjectsCopy = {
@@ -299,13 +338,14 @@ const EN_COPY: OrcaProjectsCopy = {
   createWorkspaceTitle: "Create workspace",
   projectLabel: "Project",
   noProjectOption: "No project",
+  noProjectSelectPlaceholder: "No projects (add a project first)",
   runOnLabel: "Run on",
   workspaceNameLabel: "Workspace name",
   optionalTag: "[Optional]",
-  workspaceNamePlaceholder: "Enter workspace name…",
+  workspaceNamePlaceholder: "Enter workspace name (auto-named if blank)…",
   addEmojiTooltip: "Add emoji",
   emojiSearchPlaceholder: "Filter emojis…",
-  agentLabel: "Agent",
+  agentLabel: "Default agent (first session)",
   configureAgentsTooltip: "Configure agents",
   defaultAgentOption: "Use project default agent",
   agentStatusUnavailable: "Unavailable",
@@ -313,26 +353,47 @@ const EN_COPY: OrcaProjectsCopy = {
   agentStatusNotReady: "Not ready",
   advancedLabel: "Advanced",
   workspaceModeLabel: "Workspace mode",
-  workspaceModeLocal: "Local folder",
+  workspaceModeLocal: "Logical workspace (shared root)",
+  workspaceModeLocalHint: "Shares the primary directory while grouping sessions independently",
   workspaceModeWorktree: "Isolated Git worktree",
-  defaultBranchLabel: "Default branch",
+  workspaceModeWorktreeHint: "Creates a dedicated branch and folder for parallel work",
+  createWorkspaceNoProjectHint:
+    "Add a project first using the folder button to create a workspace.",
+  createWorkspaceEmptyProjectError: "Please select a project first.",
+  defaultBranchLabel: "Base branch",
   defaultBranchPlaceholder: "Follow project default branch (e.g. main)",
-  initialPromptLabel: "Initial prompt",
-  initialPromptPlaceholder: "Optional: prefill initial prompt in the composer…",
+  initialPromptLabel: "Initial session prompt",
+  initialPromptPlaceholder: "Optional: prefill initial prompt in the first session…",
   createMoreLabel: "Create more",
-  createButtonLabel: "Create",
+  createButtonLabel: "Create workspace",
   creatingButtonLabel: "Creating…",
   markedAllReadToast: (count) =>
     count === 1 ? "Marked 1 activity as read" : `Marked ${count} activities as read`,
   clearedCompletedToast: (count) =>
-    count === 1 ? "Cleared 1 completed thread" : `Cleared ${count} completed threads`,
+    count === 1 ? "Cleared 1 completed session" : `Cleared ${count} completed sessions`,
   workspaceCreatedToast: (title) => `Created workspace "${title}"`,
+  workspaceRenamedToast: (title) => `Renamed workspace to "${title}"`,
+  workspaceDeletedToast: (title) => `Deleted workspace "${title}"`,
   environmentUnavailable: "The selected environment is not connected.",
   unreadBadge: "Unread",
   markReadAction: "Mark as read",
   primaryWorkspaceBadge: "primary",
+  logicalWorkspaceBadge: "logical",
+  worktreeWorkspaceBadge: "worktree",
+  newWorkspaceInProjectTooltip: (project) => `New workspace in ${project}`,
+  newSessionInWorkspaceTooltip: (workspace) => `New session in ${workspace}`,
+  emptyWorkspaceNewSessionHint: "New session",
   openWorkspaceFilesTooltip: "Inspect workspace files",
   toggleHostGroupTooltip: "Toggle host group",
+  renameWorkspaceTitle: "Rename workspace",
+  renameWorkspacePlaceholder: "Enter a new workspace name…",
+  renameWorkspaceConfirm: "Save name",
+  deleteWorkspaceTitle: "Delete workspace",
+  deleteWorkspaceConfirm: "Delete workspace",
+  deleteWorkspaceDescription: (title, isWorktree) =>
+    isWorktree
+      ? `Delete workspace "${title}", its Git worktree directory, and its sessions? This cannot be undone.`
+      : `Delete logical workspace "${title}" and its sessions? Your project directory will not be deleted.`,
 };
 
 export function getOrcaProjectsCopy(locale: string | null | undefined): OrcaProjectsCopy {

@@ -220,8 +220,10 @@ export function matchCollapseAllProjectsShortcut(
 }
 
 /**
- * Matches the active keybinding for `chat.new` to open the Create Workspace dialog
- * (defaults to `Ctrl+N` / `Ctrl+Shift+O` on Windows/Linux and `Cmd+N` / `Cmd+Shift+O` on macOS).
+ * Matches the active keybinding for `workspace.new` to open the Create Workspace dialog
+ * (defaults to `Ctrl+Shift+W` on Windows/Linux and `Cmd+Shift+W` on macOS).
+ * Note: `chat.new` (`Ctrl+N`) is intentionally NOT intercepted here so it creates a new
+ * session directly inside the active project and workspace.
  */
 export function matchCreateWorkspaceShortcut(
   event: ShortcutKeyEventLike,
@@ -233,7 +235,7 @@ export function matchCreateWorkspaceShortcut(
     resolveShortcutCommand(event, keybindings, {
       platform,
       context: { terminalFocus: false, previewFocus: false },
-    }) === "chat.new"
+    }) === "workspace.new"
   );
 }
 
@@ -1199,6 +1201,7 @@ export interface CreateWorkspacePayload {
   readonly workspaceName: string | null;
   readonly agentOptionId: string | null;
   readonly envMode: DraftThreadEnvMode;
+  readonly workspaceKind: "worktree" | "logical";
   readonly branch: string | null;
   readonly initialPrompt: string | null;
   readonly createMore: boolean;
@@ -1206,7 +1209,7 @@ export interface CreateWorkspacePayload {
 
 export type BuildCreateWorkspacePayloadResult =
   | { readonly ok: true; readonly payload: CreateWorkspacePayload }
-  | { readonly ok: false; readonly reason: "missing-environment" };
+  | { readonly ok: false; readonly reason: "missing-environment" | "missing-project" };
 
 export function buildCreateWorkspacePayload(
   state: CreateWorkspaceFormState,
@@ -1217,6 +1220,9 @@ export function buildCreateWorkspacePayload(
   const isScratchProject =
     state.projectSelection === NO_PROJECT_SELECTION_VALUE ||
     state.projectSelection.trim().length === 0;
+  if (isScratchProject) {
+    return { ok: false, reason: "missing-project" };
+  }
   const trimmedName = state.workspaceName.trim();
   const trimmedBranch = state.branch.trim();
   const trimmedPrompt = state.initialPrompt.trim();
@@ -1224,16 +1230,19 @@ export function buildCreateWorkspacePayload(
     state.agentOptionId === DEFAULT_AGENT_SELECTION_VALUE || state.agentOptionId.trim().length === 0
       ? null
       : state.agentOptionId;
+  const workspaceKind: "worktree" | "logical" =
+    state.envMode === "worktree" ? "worktree" : "logical";
 
   return {
     ok: true,
     payload: {
-      isScratchProject,
-      projectKey: isScratchProject ? null : state.projectSelection,
+      isScratchProject: false,
+      projectKey: state.projectSelection,
       environmentId: state.environmentId,
       workspaceName: trimmedName.length > 0 ? trimmedName : null,
       agentOptionId,
       envMode: state.envMode,
+      workspaceKind,
       branch: trimmedBranch.length > 0 ? trimmedBranch : null,
       initialPrompt: trimmedPrompt.length > 0 ? trimmedPrompt : null,
       createMore: state.createMore,

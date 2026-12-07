@@ -1308,6 +1308,20 @@ export default function ChatView(props: ChatViewProps) {
         ? resolveProjectDefaultModelSelectionForDraft(activeProjectSettings, draftProviders)
         : activeProjectSettings.settings.defaultModelSelection;
   const handleNewThreadInActiveProject = () => {
+    if (!activeProjectRef) return;
+    const activeWsId = activeThread?.workspaceId ?? draftThread?.workspaceId ?? undefined;
+    const activeWtPath = activeThread?.worktreePath ?? draftThread?.worktreePath ?? undefined;
+    const activeBr = activeThread?.branch ?? draftThread?.branch ?? undefined;
+    if (activeWsId !== undefined || activeWtPath !== undefined) {
+      void handleNewThread(activeProjectRef, {
+        ...(activeWsId !== undefined ? { workspaceId: activeWsId } : {}),
+        ...(activeWtPath !== undefined ? { worktreePath: activeWtPath } : {}),
+        ...(activeBr !== undefined ? { branch: activeBr } : {}),
+        envMode: activeWtPath ? "worktree" : "local",
+        forceNew: true,
+      });
+      return;
+    }
     startNewThreadForProject(activeProjectRef, handleNewThread);
   };
   const handleNewThreadInActiveProjectStable = useStableCallback(handleNewThreadInActiveProject);
@@ -4998,6 +5012,7 @@ export default function ChatView(props: ChatViewProps) {
               isServerThread={isServerThread}
               activeThreadTitle={activeThread.title}
               activeThreadLinkOrigin={activeThreadShell?.linkOrigin?.label ?? null}
+              activeWorkspaceId={activeThread.workspaceId ?? draftThread?.workspaceId ?? null}
               activeProject={activeProject ?? null}
               parentThreadLink={headerParentThreadLink}
               onOpenThread={onOpenRelatedThreadStable}

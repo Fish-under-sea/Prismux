@@ -1,5 +1,5 @@
 import { useRef, type CSSProperties } from "react";
-import { T } from "gt-react";
+import { T, useGT } from "gt-react";
 import {
   FolderPlusIcon,
   MessageSquareDashedIcon,
@@ -29,6 +29,7 @@ import {
 } from "./workspace/WorkspaceTopbarPortalContext";
 
 export function NoActiveThreadState() {
+  const gt = useGT();
   const topbarPortal = useWorkspaceTopbarPortal();
   const welcomeLang = useWelcomeLanguage();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -186,12 +187,14 @@ export function NoActiveThreadState() {
                     className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none"
                   >
                     <PlusIcon className="size-4 shrink-0 opacity-75" />
-                    <span className="truncate">选择已有会话，或点击此处直接开始新对话…</span>
+                    <span className="truncate">
+                      {gt("Select an existing session, or click here to start a new one…")}
+                    </span>
                   </button>
                   <button
                     type="button"
                     onClick={handleQuickStart}
-                    aria-label="开始新对话"
+                    aria-label={gt("Start a new session")}
                     className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-foreground text-background transition-transform hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <SendHorizontalIcon className="size-3.5" />

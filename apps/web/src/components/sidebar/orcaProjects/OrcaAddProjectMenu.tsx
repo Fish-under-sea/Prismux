@@ -71,7 +71,7 @@ export interface OrcaAddProjectMenuProps {
   readonly triggerVariant?: "sidebar" | "compact";
   readonly align?: "start" | "center" | "end";
   readonly side?: "top" | "bottom" | "left" | "right";
-  readonly tooltipSide?: "top" | "bottom";
+  readonly tooltipSide?: "top" | "bottom" | "left" | "right";
   readonly triggerTestId?: string;
 }
 

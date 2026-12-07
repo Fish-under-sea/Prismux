@@ -4,11 +4,13 @@ import * as KeyedLock from "@prismux/core-shared/KeyedLock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
+import * as WorkspaceService from "../workspace/WorkspaceService.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
@@ -17,11 +19,23 @@ export const makeReconcile = Effect.gen(function* () {
   const git = yield* GitWorkflowService.GitWorkflowService;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const fs = yield* FileSystem.FileSystem;
+  const workspaceServiceOpt = yield* Effect.serviceOption(WorkspaceService.WorkspaceService);
   return Effect.fn("WorktreeBranchSync.reconcile")(function* (input: {
     readonly cwd: string;
     readonly refName: string | null;
   }) {
     if (input.refName === null) return;
+    if (Option.isSome(workspaceServiceOpt)) {
+      const current = yield* git.currentBranch(input.cwd).pipe(Effect.orElseSucceed(() => null));
+      if (current === input.refName) {
+        yield* workspaceServiceOpt.value
+          .syncBranchByWorktreePath({
+            worktreePath: input.cwd,
+            branch: input.refName,
+          })
+          .pipe(Effect.ignoreCause({ log: true }));
+      }
+    }
     const paths = yield* projections.getThreadWorktreePaths({ includeArchived: true });
     const matchingPaths = new Set<string>();
     for (const worktreePath of new Set(paths.map((thread) => thread.worktreePath))) {

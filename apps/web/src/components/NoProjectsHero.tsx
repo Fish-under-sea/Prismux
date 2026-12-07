@@ -83,7 +83,7 @@ export function NoProjectsHero() {
           },
           {
             id: "open-command-palette",
-            label: "搜索历史线程、项目或系统设置",
+            label: "搜索历史会话、项目或系统设置",
             prompt: "",
             action: () => openCommandPalette(),
           },
@@ -106,7 +106,7 @@ export function NoProjectsHero() {
           },
           {
             id: "open-command-palette",
-            label: "Search recent threads, projects, or settings",
+            label: "Search recent sessions, projects, or settings",
             prompt: "",
             action: () => openCommandPalette(),
           },
@@ -189,8 +189,8 @@ export function NoProjectsHero() {
                     <PlusIcon className="size-4 shrink-0 opacity-75" />
                     <span className="truncate">
                       {scratchTargetEnvironmentId !== null
-                        ? "点击直接开启新对话，或添加本地工作区…"
-                        : "添加本地项目以开始你的第一个会话…"}
+                        ? gt("Click to start a new session, or add a local project…")
+                        : gt("Add a local project to start your first session…")}
                     </span>
                   </button>
                   <button

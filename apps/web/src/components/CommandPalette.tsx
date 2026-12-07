@@ -3,6 +3,7 @@ import { decodeMsg, msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
 import { isChiefWorkspaceProject } from "./sidebar/sidebarWorkspaceGrouping";
+import { requestOpenCreateWorkspace } from "./sidebar/prismuxSidebarQuickNav.logic";
 import { threadPullRequestLinkMode } from "@prismux/client-runtime/thread-pull-request-compatibility";
 import { visibleThreadPullRequests } from "@prismux/core-shared/threadPullRequests";
 
@@ -1345,7 +1346,7 @@ function OpenCommandPaletteDialog(props: {
       actionItems.push({
         kind: "action",
         value: "action:new-thread",
-        searchTerms: ["new thread", "chat", "create", "draft"],
+        searchTerms: ["new thread", "new session", "chat", "create", "draft", "新建会话"],
         title: (
           <T>
             New thread in{" "}
@@ -1367,6 +1368,29 @@ function OpenCommandPaletteDialog(props: {
         },
       });
     }
+
+    const preferredWorkspaceProjectKey =
+      projectPickerEntries.find((entry) => entry.isPreferred)?.group.projectKey ?? null;
+    actionItems.push({
+      kind: "action",
+      value: "action:new-workspace",
+      searchTerms: [
+        "new workspace",
+        "create workspace",
+        "worktree",
+        "logical workspace",
+        "新建工作区",
+        "创建工作区",
+      ],
+      title: gt("New workspace"),
+      icon: <FolderGit2Icon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "workspace.new",
+      run: async () => {
+        requestOpenCreateWorkspace(
+          preferredWorkspaceProjectKey ? { projectKey: preferredWorkspaceProjectKey } : undefined,
+        );
+      },
+    });
 
     actionItems.push({
       kind: "submenu",

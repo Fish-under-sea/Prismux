@@ -1,7 +1,13 @@
 import type { EnvironmentThreadShell } from "@prismux/client-runtime/state/models";
 import { scopedThreadKey, scopeThreadRef } from "@prismux/client-runtime/environment";
 import type { ContextMenuSource } from "@prismux/core-contracts";
-import { ChevronDownIcon, GripVerticalIcon, NetworkIcon, SquarePenIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  FolderGit2Icon,
+  GripVerticalIcon,
+  NetworkIcon,
+  SquarePenIcon,
+} from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from "react";
 
@@ -15,6 +21,7 @@ import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { useOrcaProjectsCopy } from "./orcaProjects/orcaProjectsCopy";
 import {
   findWorkspaceListeningPorts,
   formatPortMicroBadgeLabel,
@@ -52,7 +59,8 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   collapsed: boolean;
   hiddenThreads: readonly EnvironmentThreadShell[];
   onToggle: (group: SidebarProjectSnapshot) => void;
-  onNewThread: (group: SidebarProjectSnapshot) => void;
+  onCreateWorkspace?: (group: SidebarProjectSnapshot) => void;
+  onNewThread?: (group: SidebarProjectSnapshot) => void;
   onContextMenu: (
     group: SidebarProjectSnapshot,
     position: { x: number; y: number },
@@ -69,6 +77,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
 }) {
   const gt = useGT();
   const m = useMessages();
+  const orcaCopy = useOrcaProjectsCopy();
   const { group, collapsed, hiddenThreads } = props;
   const rowId = sidebarFolderRowId(group.projectKey);
   const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
@@ -227,28 +236,53 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         />
       </button>
       {/* Sits over the count, which hides on hover or focus, and left of the chevron. */}
-      <span className="absolute inset-y-0 right-6 flex items-center opacity-0 focus-within:opacity-100 group-hover/project-folder:opacity-100 pointer-coarse:opacity-100">
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                data-sidebar-action-for={rowId}
-                size="icon-xs"
-                variant="ghost-muted"
-                aria-label={gt("New thread in {project}", { project: group.displayName })}
-                onClick={() => props.onNewThread(group)}
-              />
-            }
-          >
-            <SquarePenIcon aria-hidden />
-          </TooltipTrigger>
-          <TooltipPopup>
-            <T>
-              New thread in <Var>{group.displayName}</Var>
-            </T>
-          </TooltipPopup>
-        </Tooltip>
-      </span>
+      {props.onCreateWorkspace || props.onNewThread ? (
+        <span className="absolute inset-y-0 right-6 flex items-center opacity-0 focus-within:opacity-100 group-hover/project-folder:opacity-100 pointer-coarse:opacity-100">
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  data-sidebar-action-for={rowId}
+                  data-testid={
+                    props.onCreateWorkspace
+                      ? "sidebar-project-new-workspace"
+                      : "sidebar-project-new-thread"
+                  }
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={
+                    props.onCreateWorkspace
+                      ? orcaCopy.newWorkspaceInProjectTooltip(group.displayName)
+                      : gt("New thread in {project}", { project: group.displayName })
+                  }
+                  onClick={() => {
+                    if (props.onCreateWorkspace) {
+                      props.onCreateWorkspace(group);
+                    } else {
+                      props.onNewThread?.(group);
+                    }
+                  }}
+                />
+              }
+            >
+              {props.onCreateWorkspace ? (
+                <FolderGit2Icon aria-hidden />
+              ) : (
+                <SquarePenIcon aria-hidden />
+              )}
+            </TooltipTrigger>
+            <TooltipPopup>
+              {props.onCreateWorkspace ? (
+                orcaCopy.newWorkspaceInProjectTooltip(group.displayName)
+              ) : (
+                <T>
+                  New thread in <Var>{group.displayName}</Var>
+                </T>
+              )}
+            </TooltipPopup>
+          </Tooltip>
+        </span>
+      ) : null}
     </li>
   );
 });

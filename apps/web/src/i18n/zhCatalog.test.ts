@@ -816,4 +816,24 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
     expect(zhCatalog["561ce141b2c6267c"]).toBe("用量统计");
     expect(zhCatalog["25adc12314cdb81f"]).toBe("订阅限制");
   });
+
+  it("unifies Project -> Workspace -> Session Simplified Chinese glossary and workspace shortcut labels", () => {
+    expect(m(msg("Workspace: New"))).toBe("工作区：新建");
+    expect(m(msg("Chat: New"))).toBe("会话：新建");
+    expect(m(msg("Chat: New Local"))).toBe("会话：在当前工作区新建");
+    expect(m(msg("New workspace"))).toBe("新建工作区");
+    expect(m(msg("Primary workspace"))).toBe("主工作区");
+    expect(zhCatalog["db1fac633a1824c8"]).toBe("工作区列表");
+    expect(m(msg("Shared project directory"))).toBe("共享项目目录");
+    expect(m(msg("New session in workspace"))).toBe("在此工作区新建会话");
+    expect(m(msg("New session in primary workspace"))).toBe("在主工作区新建会话");
+    expect(m(msg("New session in {workspace}"), { workspace: "feat-auth" })).toBe(
+      "在「feat-auth」中新建会话",
+    );
+    expect(m(msg("Rename workspace"))).toBe("重命名工作区");
+    expect(m(msg("Delete workspace"))).toBe("删除工作区");
+    expect(m(msg("Chief Secretary workspace keeps a single persistent session"))).toBe(
+      "主秘书工作区仅保持单一持久化会话",
+    );
+  });
 });

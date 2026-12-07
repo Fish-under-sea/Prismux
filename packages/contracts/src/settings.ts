@@ -37,6 +37,7 @@ import {
 } from "./model.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { ProjectScript, type ProjectMutation } from "./project.ts";
+import type { WorkspaceMutation } from "./workspace.ts";
 import { DEFAULT_RUNTIME_MODE, RuntimeMode } from "./providerPolicy.ts";
 import { BrowserProfile, BrowserProfileId, DEFAULT_BROWSER_PROFILE_ID } from "./browserProfile.ts";
 import {
@@ -2227,6 +2228,12 @@ export function requiredScopesForProjectMutation(
     AuthOrchestrationOperateScope,
     ...requiredScopesForServerSettingsPatch({ defaultProjectScripts: mutation.scripts }),
   ];
+}
+
+export function requiredScopesForWorkspaceMutation(
+  _mutation: WorkspaceMutation,
+): ReadonlyArray<AuthEnvironmentScope> {
+  return [AuthOrchestrationOperateScope];
 }
 
 export const ClientSettingsPatch = Schema.Struct({

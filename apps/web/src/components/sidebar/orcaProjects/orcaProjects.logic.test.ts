@@ -191,28 +191,29 @@ describe("Orca sidebar global keyboard shortcuts", () => {
     ).toBe(false);
   });
 
-  it("matches Ctrl+N (Win/Linux) and Cmd+N (macOS) for Create Workspace", () => {
+  it("matches Ctrl+Shift+W (Win/Linux) and Cmd+Shift+W (macOS) for Create Workspace without hijacking Ctrl+N", () => {
+    expect(
+      matchCreateWorkspaceShortcut(
+        { key: "w", ctrlKey: true, metaKey: false, shiftKey: true, altKey: false },
+        "Win32",
+      ),
+    ).toBe(true);
+    expect(
+      matchCreateWorkspaceShortcut(
+        { key: "W", ctrlKey: false, metaKey: true, shiftKey: true, altKey: false },
+        "MacIntel",
+      ),
+    ).toBe(true);
+    // Ctrl+N belongs to chat.new (new session in current workspace), never Create Workspace.
     expect(
       matchCreateWorkspaceShortcut(
         { key: "n", ctrlKey: true, metaKey: false, shiftKey: false, altKey: false },
         "Win32",
       ),
-    ).toBe(true);
-    expect(
-      matchCreateWorkspaceShortcut(
-        { key: "N", ctrlKey: false, metaKey: true, shiftKey: false, altKey: false },
-        "MacIntel",
-      ),
-    ).toBe(true);
-    expect(
-      matchCreateWorkspaceShortcut(
-        { key: "n", ctrlKey: true, metaKey: false, shiftKey: true, altKey: false },
-        "Win32",
-      ),
     ).toBe(false);
     expect(
       matchCreateWorkspaceShortcut(
-        { key: "n", ctrlKey: false, metaKey: true, shiftKey: false, altKey: false },
+        { key: "w", ctrlKey: false, metaKey: true, shiftKey: true, altKey: false },
         "Win32",
       ),
     ).toBe(false);
@@ -281,7 +282,7 @@ describe("Orca sidebar global keyboard shortcuts", () => {
     );
   });
 
-  it("preempts global Ctrl+N and Ctrl+Shift+H in capture phase while yielding to editable fields and open palettes", () => {
+  it("handles Ctrl+Shift+W and Ctrl+Shift+H in capture phase without hijacking Ctrl+N while yielding to editable fields and open palettes", () => {
     const onToggleCollapseAllProjects = vi.fn();
     const onOpenCreateWorkspace = vi.fn();
     let paletteOpen = false;
@@ -326,13 +327,18 @@ describe("Orca sidebar global keyboard shortcuts", () => {
       };
     };
 
-    // Ctrl+N preempts global command-dialog and opens Create Workspace
+    // Ctrl+N is NOT intercepted here so chat.new creates a new session in the active workspace
     const ctrlN = makeEvent({ key: "n", ctrlKey: true });
-    expect(handler(ctrlN.event)).toBe(true);
+    expect(handler(ctrlN.event)).toBe(false);
+    expect(onOpenCreateWorkspace).not.toHaveBeenCalled();
+
+    // Ctrl+Shift+W opens Create Workspace
+    const ctrlShiftW = makeEvent({ key: "W", ctrlKey: true, shiftKey: true });
+    expect(handler(ctrlShiftW.event)).toBe(true);
     expect(onOpenCreateWorkspace).toHaveBeenCalledTimes(1);
-    expect(ctrlN.preventDefault).toHaveBeenCalledTimes(1);
-    expect(ctrlN.stopPropagation).toHaveBeenCalledTimes(1);
-    expect(ctrlN.stopImmediatePropagation).toHaveBeenCalledTimes(1);
+    expect(ctrlShiftW.preventDefault).toHaveBeenCalledTimes(1);
+    expect(ctrlShiftW.stopPropagation).toHaveBeenCalledTimes(1);
+    expect(ctrlShiftW.stopImmediatePropagation).toHaveBeenCalledTimes(1);
 
     // Ctrl+Shift+H toggles collapse/expand all projects and stops propagation
     const ctrlShiftH = makeEvent({ key: "H", ctrlKey: true, shiftKey: true });
@@ -343,32 +349,35 @@ describe("Orca sidebar global keyboard shortcuts", () => {
     expect(ctrlShiftH.stopImmediatePropagation).toHaveBeenCalledTimes(1);
 
     // Editable form input yields (returns false without preventing default)
-    const ctrlNInInput = makeEvent({
-      key: "n",
+    const ctrlShiftWInInput = makeEvent({
+      key: "W",
       ctrlKey: true,
+      shiftKey: true,
       target: { tagName: "INPUT" } as unknown as EventTarget,
     });
-    expect(handler(ctrlNInInput.event)).toBe(false);
-    expect(ctrlNInInput.preventDefault).not.toHaveBeenCalled();
+    expect(handler(ctrlShiftWInInput.event)).toBe(false);
+    expect(ctrlShiftWInInput.preventDefault).not.toHaveBeenCalled();
     expect(onOpenCreateWorkspace).toHaveBeenCalledTimes(1);
 
     // Terminal target yields
-    const ctrlNInTerminal = makeEvent({
-      key: "n",
+    const ctrlShiftWInTerminal = makeEvent({
+      key: "W",
       ctrlKey: true,
+      shiftKey: true,
       target: {
         tagName: "DIV",
         closest: (selector: string) =>
           selector.includes("data-terminal-owner") ? ({} as Element) : null,
       } as unknown as EventTarget,
     });
-    expect(handler(ctrlNInTerminal.event)).toBe(false);
-    expect(ctrlNInTerminal.preventDefault).not.toHaveBeenCalled();
+    expect(handler(ctrlShiftWInTerminal.event)).toBe(false);
+    expect(ctrlShiftWInTerminal.preventDefault).not.toHaveBeenCalled();
 
-    // Auto-focused main chat composer editor still allows Ctrl+N (so T3 chat.new cannot hijack it)
-    const ctrlNInComposer = makeEvent({
-      key: "n",
+    // Auto-focused main chat composer editor still allows Ctrl+Shift+W
+    const ctrlShiftWInComposer = makeEvent({
+      key: "W",
       ctrlKey: true,
+      shiftKey: true,
       target: {
         tagName: "DIV",
         isContentEditable: true,
@@ -376,22 +385,22 @@ describe("Orca sidebar global keyboard shortcuts", () => {
         closest: () => null,
       } as unknown as EventTarget,
     });
-    expect(handler(ctrlNInComposer.event)).toBe(true);
-    expect(ctrlNInComposer.preventDefault).toHaveBeenCalledTimes(1);
+    expect(handler(ctrlShiftWInComposer.event)).toBe(true);
+    expect(ctrlShiftWInComposer.preventDefault).toHaveBeenCalledTimes(1);
     expect(onOpenCreateWorkspace).toHaveBeenCalledTimes(2);
 
     // Open command palette yields
     paletteOpen = true;
-    const ctrlNInPalette = makeEvent({ key: "n", ctrlKey: true });
-    expect(handler(ctrlNInPalette.event)).toBe(false);
-    expect(ctrlNInPalette.preventDefault).not.toHaveBeenCalled();
+    const ctrlShiftWInPalette = makeEvent({ key: "W", ctrlKey: true, shiftKey: true });
+    expect(handler(ctrlShiftWInPalette.event)).toBe(false);
+    expect(ctrlShiftWInPalette.preventDefault).not.toHaveBeenCalled();
     paletteOpen = false;
 
     // Open model picker yields
     modelPickerOpen = true;
-    const ctrlNInModelPicker = makeEvent({ key: "n", ctrlKey: true });
-    expect(handler(ctrlNInModelPicker.event)).toBe(false);
-    expect(ctrlNInModelPicker.preventDefault).not.toHaveBeenCalled();
+    const ctrlShiftWInModelPicker = makeEvent({ key: "W", ctrlKey: true, shiftKey: true });
+    expect(handler(ctrlShiftWInModelPicker.event)).toBe(false);
+    expect(ctrlShiftWInModelPicker.preventDefault).not.toHaveBeenCalled();
     modelPickerOpen = false;
 
     // Unrelated shortcut returns false so other scopes run normally
@@ -412,7 +421,7 @@ describe("Orca sidebar global keyboard shortcuts", () => {
         },
         {
           key: "alt+w",
-          command: "chat.new",
+          command: "workspace.new",
           when: "!terminalFocus",
         },
       ]),
@@ -450,7 +459,7 @@ describe("Orca sidebar global keyboard shortcuts", () => {
 
     // Old defaults no longer fire after rebinding
     expect(fire({ key: "H", ctrlKey: true, shiftKey: true })).toBe(false);
-    expect(fire({ key: "n", ctrlKey: true })).toBe(false);
+    expect(fire({ key: "W", ctrlKey: true, shiftKey: true })).toBe(false);
     expect(onToggleCollapseAllProjects).not.toHaveBeenCalled();
     expect(onOpenCreateWorkspace).not.toHaveBeenCalled();
 
@@ -477,7 +486,7 @@ describe("Orca sidebar global keyboard shortcuts", () => {
     liveKeybindings = mergeWithDefaultKeybindings(
       compileResolvedKeybindingsConfig([
         { key: "mod+shift+h", command: "sidebar.collapseAllProjects", when: "false" },
-        { key: "mod+n", command: "chat.new", when: "false" },
+        { key: "mod+shift+w", command: "workspace.new", when: "false" },
         { key: "mod+shift+o", command: "chat.new", when: "false" },
       ]),
     );
@@ -759,7 +768,7 @@ describe("Orca Add Project validation & Create Workspace payload builder", () =>
     expect(validateNewProjectName("prismux-demo")).toEqual({ ok: true, name: "prismux-demo" });
   });
 
-  it("builds Create Workspace payloads for scratch (~) and real projects with optional fields", () => {
+  it("requires a real project and builds worktree/logical Create Workspace payloads", () => {
     expect(
       buildCreateWorkspacePayload({
         projectSelection: NO_PROJECT_SELECTION_VALUE,
@@ -785,14 +794,31 @@ describe("Orca Add Project validation & Create Workspace payload builder", () =>
         createMore: true,
       }),
     ).toEqual({
+      ok: false,
+      reason: "missing-project",
+    });
+
+    expect(
+      buildCreateWorkspacePayload({
+        projectSelection: "env-local:proj-1",
+        environmentId: "env-local",
+        workspaceName: "  🚀 Quick Spike  ",
+        agentOptionId: DEFAULT_AGENT_SELECTION_VALUE,
+        envMode: "local",
+        branch: "  ",
+        initialPrompt: "",
+        createMore: true,
+      }),
+    ).toEqual({
       ok: true,
       payload: {
-        isScratchProject: true,
-        projectKey: null,
+        isScratchProject: false,
+        projectKey: "env-local:proj-1",
         environmentId: "env-local",
         workspaceName: "🚀 Quick Spike",
         agentOptionId: null,
         envMode: "local",
+        workspaceKind: "logical",
         branch: null,
         initialPrompt: null,
         createMore: true,
@@ -819,6 +845,7 @@ describe("Orca Add Project validation & Create Workspace payload builder", () =>
         workspaceName: "Auth Refactor",
         agentOptionId: "claudeAgent:claude-opus-4-6",
         envMode: "worktree",
+        workspaceKind: "worktree",
         branch: "feat/auth",
         initialPrompt: "Inspect OAuth flow",
         createMore: false,

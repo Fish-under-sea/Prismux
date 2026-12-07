@@ -40,6 +40,7 @@ import { sortSettledThreads } from "@prismux/client-runtime/state/thread-sort";
 import {
   threadRuntimeCanArchive,
   type EnvironmentThreadShell,
+  type EnvironmentWorkspace,
 } from "@prismux/client-runtime/state/models";
 import {
   parseScopedThreadKey,
@@ -51,6 +52,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   DEFAULT_SERVER_SETTINGS,
+  primaryWorkspaceId,
   type ContextMenuSource,
   type EnvironmentId,
   ProjectId,
@@ -59,6 +61,7 @@ import {
   type ScopedProjectRef,
   type ScopedThreadRef,
   type ThreadId,
+  type WorkspaceId,
 } from "@prismux/core-contracts";
 import { canCreateProjectInEnvironment } from "@prismux/client-runtime/operations/projects";
 import {
@@ -109,7 +112,7 @@ import {
   threadTraversalDirectionFromCommand,
 } from "../keybindings";
 import { isModelPickerOpen } from "../modelPickerVisibility";
-import { isMacPlatform, newProjectId, newThreadId } from "~/lib/utils";
+import { isMacPlatform, newProjectId, newWorkspaceId } from "~/lib/utils";
 import { readLocalApi } from "../localApi";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
@@ -136,7 +139,6 @@ import {
 } from "../hooks/useThreadActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNewProject } from "../hooks/useNewProject";
-import { useScratchProject } from "../hooks/useScratchProject";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useProjectRemoval } from "../hooks/useProjectRemoval";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
@@ -163,6 +165,8 @@ import {
   useProjects,
   useServerConfigs,
   useQuietThreadShells,
+  useWorkspaces,
+  waitForWorkspace,
 } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -185,11 +189,7 @@ import {
   resolveActiveThreadRouteRef,
   resolveThreadRouteTarget,
 } from "../threadRoutes";
-import {
-  DEFAULT_INTERACTION_MODE,
-  DEFAULT_RUNTIME_MODE,
-  type SidebarThreadSummary,
-} from "../types";
+import { type SidebarThreadSummary } from "../types";
 import { cn } from "~/lib/utils";
 import {
   buildDraftActionMenuItems,
@@ -269,6 +269,7 @@ import {
   subscribeLocateActiveSidebarThread,
   subscribeOpenCreateWorkspace,
   writeSidebarProjectsSectionOpen,
+  type OpenCreateWorkspaceRequest,
 } from "./sidebar/prismuxSidebarQuickNav.logic";
 import { formatAgentBrandName, resolveProviderEntryDisplayName } from "../prismux/agentBrand";
 import { OrcaActivityView } from "./sidebar/orcaProjects/OrcaActivityView";
@@ -279,6 +280,10 @@ import {
   type OrcaEnvironmentOption,
 } from "./sidebar/orcaProjects/OrcaAddProjectMenu";
 import { OrcaCreateWorkspaceDialog } from "./sidebar/orcaProjects/OrcaCreateWorkspaceDialog";
+import {
+  OrcaDeleteWorkspaceDialog,
+  OrcaRenameWorkspaceDialog,
+} from "./sidebar/orcaProjects/OrcaWorkspaceActionDialogs";
 import { OrcaProjectsHeader } from "./sidebar/orcaProjects/OrcaProjectsHeader";
 import {
   areAllProjectsCollapsed,
@@ -359,11 +364,19 @@ import {
   computeAdjacentMoveTarget,
   computeSidebarDropPlacement,
   groupProjectFoldersByHost,
+  isChiefWorkspaceGroup,
   isChiefWorkspacePath,
   isChiefWorkspaceProject,
   type SidebarDropPlacement,
   type SidebarHostDescriptor,
+  type SidebarWorkspaceGroup,
 } from "./sidebar/sidebarWorkspaceGrouping";
+import {
+  isWorkspaceBoardLaneId,
+  moveWorkspaceCardToLane,
+  readWorkspaceBoardState,
+  writeWorkspaceBoardState,
+} from "./workspaceBoard/workspaceBoard.logic";
 import { useRightPanelStore } from "../rightPanelStore";
 import {
   SidebarDragBoundary,
@@ -1030,14 +1043,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectDisplayNameByKey,
   } = useSidebarLookups();
   const { environments: environmentPresentationsList } = useEnvironments();
+  const allWorkspaces = useWorkspaces();
   const createProject = useAtomCommand(projectEnvironment.create, { reportFailure: false });
+  const updateProject = useAtomCommand(projectEnvironment.update, { reportFailure: false });
+  const createWorkspaceCommand = useAtomCommand(projectEnvironment.createWorkspace, {
+    reportFailure: false,
+  });
+  const updateWorkspaceCommand = useAtomCommand(projectEnvironment.updateWorkspace, {
+    reportFailure: false,
+  });
+  const deleteWorkspaceCommand = useAtomCommand(projectEnvironment.deleteWorkspace, {
+    reportFailure: false,
+  });
   const startProjectClone = useAtomCommand(sourceControlEnvironment.startProjectClone, {
     reportFailure: false,
   });
-  const createThreadCommand = useAtomCommand(threadEnvironment.create, { reportFailure: false });
   const visitThreadCommand = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const createNewProject = useNewProject();
-  const { openScratchProject } = useScratchProject();
   const delegatedUnderParent = useDelegatedUnderParent();
   const router = useRouter();
   const { isMobile, setOpen, setOpenMobile, isIconRail, isTextHidden } = useSidebar();
@@ -1248,6 +1270,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     null,
   );
   const [createWorkspaceOpen, setCreateWorkspaceOpen] = useState(false);
+  const [createWorkspaceRequest, setCreateWorkspaceRequest] =
+    useState<OpenCreateWorkspaceRequest | null>(null);
+  const [renamingWorkspace, setRenamingWorkspace] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly workspaceId: WorkspaceId;
+    readonly title: string;
+  } | null>(null);
+  const [deletingWorkspace, setDeletingWorkspace] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly workspaceId: WorkspaceId;
+    readonly title: string;
+    readonly isWorktree: boolean;
+  } | null>(null);
   const connectedEnvironmentIds = useConnectedEnvironmentIds();
   const queuePendingFileDrop = useSidebarPendingFileDropStore((s) => s.queuePendingFileDrop);
   const clearPendingFileDrop = useSidebarPendingFileDropStore((s) => s.clearPendingFileDrop);
@@ -1502,8 +1537,132 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const { canRemoveProjectGroup, removeProjectGroup } = useProjectRemoval();
   const startThreadInProjectFolder = useStableCallback((group: SidebarProjectSnapshot) => {
     if (isMobile) setOpenMobile(false);
-    void handleNewThread(scopeProjectRef(group.environmentId, group.id));
+    void handleNewThread(scopeProjectRef(group.environmentId, group.id), {
+      workspaceId: primaryWorkspaceId(group.id),
+      worktreePath: null,
+      envMode: "local",
+      forceNew: true,
+    });
   });
+
+  const startThreadInWorkspace = useStableCallback(
+    (
+      group: SidebarProjectSnapshot,
+      workspace: SidebarWorkspaceGroup,
+      forceNew: boolean = false,
+    ) => {
+      if (isMobile) setOpenMobile(false);
+      const envId = workspace.environmentId ?? group.environmentId;
+      const projId = workspace.projectId ?? group.id;
+      void handleNewThread(scopeProjectRef(envId, projId), {
+        workspaceId: workspace.workspaceId ?? primaryWorkspaceId(projId),
+        worktreePath: workspace.worktreePath,
+        branch: workspace.branch,
+        envMode: workspace.worktreePath ? "worktree" : "local",
+        forceNew,
+      });
+    },
+  );
+
+  const handleWorkspaceCardContextMenu = useStableCallback(
+    (
+      group: SidebarProjectSnapshot,
+      workspace: SidebarWorkspaceGroup,
+      position: { x: number; y: number },
+      source: ContextMenuSource,
+    ) => {
+      const api = readLocalApi();
+      if (!api) return;
+      const envId = workspace.environmentId ?? group.environmentId;
+      const workspaceId = workspace.workspaceId;
+      const workspacePath = workspace.worktreePath ?? group.workspaceRoot;
+      const primaryThread = workspace.threads[0] ?? null;
+      const canOperate = readEnvironmentScope(envId, AuthOrchestrationOperateScope);
+      void (async () => {
+        const clicked = await settlePromise(() =>
+          api.contextMenu.show(
+            [
+              {
+                id: "new-session",
+                label: orcaCopy.isZh ? "在此工作区新建会话" : gt("New session in workspace"),
+              },
+              ...(workspaceId !== null
+                ? [
+                    {
+                      id: "rename-workspace",
+                      label: orcaCopy.isZh ? "重命名工作区" : gt("Rename workspace"),
+                      disabled: !canOperate,
+                    },
+                  ]
+                : []),
+              ...(primaryThread
+                ? [
+                    {
+                      id: "open-files",
+                      label: orcaCopy.openWorkspaceFilesTooltip,
+                    },
+                  ]
+                : []),
+              {
+                id: "copy-workspace-path",
+                label: orcaCopy.isZh ? "复制工作区路径" : gt("Copy workspace path"),
+              },
+              ...(workspaceId !== null
+                ? [
+                    {
+                      id: "delete-workspace",
+                      label: orcaCopy.isZh ? "删除工作区" : gt("Delete workspace"),
+                      icon: "trash",
+                      destructive: true,
+                      separatorBefore: true,
+                      disabled: workspace.isPrimary || !canOperate,
+                    },
+                  ]
+                : []),
+            ],
+            position,
+            source,
+          ),
+        );
+        if (clicked._tag === "Failure") return;
+        switch (clicked.value) {
+          case "new-session":
+            startThreadInWorkspace(group, workspace, true);
+            return;
+          case "rename-workspace":
+            if (workspaceId !== null) {
+              setRenamingWorkspace({
+                environmentId: envId,
+                workspaceId,
+                title: workspace.title,
+              });
+            }
+            return;
+          case "open-files":
+            if (primaryThread) {
+              const targetRef = scopeThreadRef(primaryThread.environmentId, primaryThread.id);
+              useRightPanelStore.getState().open(targetRef, "files");
+              void navigateToThread(targetRef);
+            }
+            return;
+          case "copy-workspace-path":
+            copyPathToClipboard(workspacePath, { path: workspacePath });
+            return;
+          case "delete-workspace":
+            if (workspaceId !== null && !workspace.isPrimary) {
+              setDeletingWorkspace({
+                environmentId: envId,
+                workspaceId,
+                title: workspace.title,
+                isWorktree: workspace.kind === "worktree" && workspace.worktreePath !== null,
+              });
+            }
+            return;
+        }
+      })();
+    },
+  );
+
   const handleProjectFolderContextMenu = useStableCallback(
     (
       group: SidebarProjectSnapshot,
@@ -1553,7 +1712,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             [
-              { id: "new-thread", label: gt("New thread") },
+              { id: "new-workspace", label: orcaCopy.newWorkspaceTooltip },
+              {
+                id: "new-thread",
+                label: orcaCopy.isZh
+                  ? "在主工作区新建会话"
+                  : gt("New session in primary workspace"),
+              },
               { id: "copy-path", label: gt("Copy path") },
               ...(canPinProject(group)
                 ? [
@@ -1584,6 +1749,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
         if (clicked._tag === "Failure") return;
         switch (clicked.value) {
+          case "new-workspace":
+            setCreateWorkspaceRequest({ projectKey: group.projectKey });
+            setCreateWorkspaceOpen(true);
+            return;
           case "new-thread":
             startThreadInProjectFolder(group);
             return;
@@ -3428,6 +3597,36 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     [orcaEnvironments, serverConfigs],
   );
 
+  const workspacesByProjectKey = useMemo(() => {
+    const byEnvProj = new Map<string, EnvironmentWorkspace[]>();
+    for (const workspace of allWorkspaces) {
+      if (workspace.archivedAt !== null) continue;
+      const key = `${workspace.environmentId}:${workspace.projectId}`;
+      const list = byEnvProj.get(key);
+      if (list) list.push(workspace);
+      else byEnvProj.set(key, [workspace]);
+    }
+    const result = new Map<string, readonly EnvironmentWorkspace[]>();
+    for (const group of projectGroups) {
+      const collected: EnvironmentWorkspace[] = [];
+      for (const ref of group.memberProjectRefs) {
+        const matched = byEnvProj.get(`${ref.environmentId}:${ref.projectId}`);
+        if (matched) collected.push(...matched);
+      }
+      if (collected.length > 0) {
+        result.set(group.projectKey, collected);
+      }
+    }
+    return result;
+  }, [allWorkspaces, projectGroups]);
+
+  const activeWorkspaceKey = useMemo(() => {
+    const active = newThreadContext.activeThread ?? newThreadContext.activeDraftThread ?? null;
+    if (!active) return null;
+    const workspaceId = active.workspaceId ?? primaryWorkspaceId(active.projectId);
+    return `${active.environmentId}:${workspaceId}`;
+  }, [newThreadContext.activeDraftThread, newThreadContext.activeThread]);
+
   const orcaHostGroups =
     useOrcaCompactTree && projectFolders !== null
       ? groupProjectFoldersByHost({
@@ -3435,6 +3634,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           hosts: sidebarHostDescriptors,
           preferredHostOrder: persistedHostOrder,
           activeThreadKey: routeRowThreadKey,
+          activeWorkspaceKey,
+          workspacesByProjectKey,
           localLastVisitedAtById,
         })
       : null;
@@ -3884,8 +4085,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         cwd,
       );
       if (existing) {
+        if (existing.archivedAt !== null) {
+          await updateProject({
+            environmentId: existing.environmentId,
+            input: { projectId: existing.id, archived: false },
+          });
+        }
         if (isMobile) setOpenMobile(false);
-        await handleNewThread(scopeProjectRef(existing.environmentId, existing.id));
+        await handleNewThread(scopeProjectRef(existing.environmentId, existing.id), {
+          workspaceId: primaryWorkspaceId(existing.id),
+          worktreePath: null,
+          envMode: "local",
+        });
         return true;
       }
       if (!readEnvironmentScope(input.environmentId, AuthOrchestrationOperateScope)) {
@@ -4033,30 +4244,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       readonly name: string;
       readonly parentDir: string | null;
     }): Promise<boolean> => {
-      const targetEnv =
-        orcaEnvironments.find((env) => env.environmentId === input.environmentId) ?? null;
-      const defaultRoot = targetEnv?.newProjectsRoot ?? null;
       const customParent = input.parentDir?.trim() ?? "";
-      if (defaultRoot && (!customParent || customParent === defaultRoot)) {
-        return createNewProject({
-          environmentId: input.environmentId,
-          name: input.name,
-          publishTo: null,
-        });
-      }
-      const sep = customParent.includes("\\") ? "\\" : "/";
-      const fullPath =
-        customParent.length > 0
-          ? `${customParent.replace(/[\\/]+$/, "")}${sep}${input.name}`
-          : input.name;
-      return addLocalFolderPathAsProject({
+      return createNewProject({
         environmentId: input.environmentId,
-        path: fullPath,
+        name: input.name,
+        parentDirectory: customParent.length > 0 ? customParent : null,
+        publishTo: null,
       });
     },
   );
 
-  const handleOpenCreateWorkspace = useStableCallback(() => {
+  const handleOpenCreateWorkspace = useStableCallback((request?: OpenCreateWorkspaceRequest) => {
+    setCreateWorkspaceRequest(request ?? null);
     setCreateWorkspaceOpen(true);
   });
 
@@ -4071,25 +4270,82 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       resolvedAgent: OrcaWorkspaceAgentOption | null,
     ): Promise<boolean> => {
       const targetEnvId = payload.environmentId as EnvironmentId;
-      let targetProjectRef: ScopedProjectRef | null = null;
-      let fallbackTitle = payload.workspaceName ?? "New Workspace";
+      const group =
+        projectGroups.find(
+          (candidate) =>
+            candidate.projectKey === payload.projectKey && !isChiefWorkspaceGroup(candidate),
+        ) ?? null;
+      if (!group) return false;
+      const memberOnEnv = group.memberProjects.find(
+        (member) => member.environmentId === targetEnvId,
+      );
+      const targetProjectRef: ScopedProjectRef = memberOnEnv
+        ? scopeProjectRef(memberOnEnv.environmentId, memberOnEnv.id)
+        : scopeProjectRef(group.environmentId, group.id);
 
-      if (payload.isScratchProject) {
-        const scratch = await openScratchProject(targetEnvId);
-        if (!scratch) return false;
-        targetProjectRef = scopeProjectRef(scratch.environmentId, scratch.id);
-        fallbackTitle = payload.workspaceName ?? scratch.title;
-      } else {
-        const group =
-          projectGroups.find((candidate) => candidate.projectKey === payload.projectKey) ?? null;
-        if (!group) return false;
-        const memberOnEnv = group.memberProjects.find(
-          (member) => member.environmentId === targetEnvId,
+      if (!readEnvironmentScope(targetProjectRef.environmentId, AuthOrchestrationOperateScope)) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt("Cannot create workspace"),
+            description: gt("This connection cannot create workspaces."),
+          }),
         );
-        targetProjectRef = memberOnEnv
-          ? scopeProjectRef(memberOnEnv.environmentId, memberOnEnv.id)
-          : scopeProjectRef(group.environmentId, group.id);
-        fallbackTitle = payload.workspaceName ?? group.displayName;
+        return false;
+      }
+
+      const workspaceId = newWorkspaceId();
+      const created = await createWorkspaceCommand({
+        environmentId: targetProjectRef.environmentId,
+        input: {
+          workspaceId,
+          projectId: targetProjectRef.projectId,
+          kind: payload.workspaceKind,
+          ...(payload.workspaceName ? { title: payload.workspaceName } : {}),
+          ...(payload.branch ? { baseRef: payload.branch } : {}),
+        },
+      });
+      if (created._tag === "Failure") {
+        if (!isAtomCommandInterrupted(created)) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt("Could not create workspace"),
+              description:
+                thrownErrorMessage(squashAtomCommandFailure(created), m) ??
+                gt("An error occurred."),
+            }),
+          );
+        }
+        return false;
+      }
+
+      const persistedWorkspace = await waitForWorkspace({
+        environmentId: targetProjectRef.environmentId,
+        workspaceId,
+      }).catch(() => null);
+
+      const resolvedTitle = persistedWorkspace?.title ?? payload.workspaceName ?? group.displayName;
+      const resolvedWorktreePath = persistedWorkspace?.worktreePath ?? null;
+      const resolvedBranch = persistedWorkspace?.branch ?? payload.branch ?? null;
+
+      // Expand target project folder so the new persisted workspace card is immediately visible.
+      setProjectExpanded(sidebarFolderExpansionKeys(group), true);
+
+      // If opened from a Workspace Board lane `+` button, assign the created workspace to that lane.
+      const requestedLane = createWorkspaceRequest?.targetLane;
+      if (requestedLane && isWorkspaceBoardLaneId(requestedLane)) {
+        const boardState = readWorkspaceBoardState();
+        const cardKey = `${targetProjectRef.environmentId}:${workspaceId}`;
+        writeWorkspaceBoardState(moveWorkspaceCardToLane(boardState, cardKey, requestedLane));
+      }
+
+      if (payload.createMore) {
+        toastManager.add({
+          type: "success",
+          title: orcaCopy.workspaceCreatedToast(resolvedTitle),
+        });
+        return true;
       }
 
       const explicitModelSelection =
@@ -4100,8 +4356,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             )
           : null;
 
-      // Custom workspace title or "Create more" batch flow materializes a named server thread directly.
-      if (payload.workspaceName !== null || payload.createMore) {
+      const opened = await handleNewThread(targetProjectRef, {
+        workspaceId,
+        worktreePath: resolvedWorktreePath,
+        branch: resolvedBranch,
+        envMode: resolvedWorktreePath ? "worktree" : "local",
+        forceNew: true,
+        ...(payload.initialPrompt ? { prompt: payload.initialPrompt } : {}),
+      });
+      if (opened && explicitModelSelection) {
         const targetServerConfig = serverConfigs.get(targetProjectRef.environmentId);
         const targetProviders = readEnvironmentProviders(targetProjectRef.environmentId) ?? [];
         const targetSettings = targetServerConfig?.settings ?? DEFAULT_SERVER_SETTINGS;
@@ -4109,97 +4372,91 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           targetSettings,
           targetProjectRef.projectId,
         ).settings.defaultReasoningEffort;
-        const resolvedCatalog = buildWorkspaceAgentOptions({
-          providers: targetProviders,
-          settings: targetSettings,
-          legacyModelPreferences,
-          projectId: targetProjectRef.projectId,
-        });
-        const effectiveDefaultAgent = resolvedCatalog.effectiveDefaultAgent;
-        const baseFallbackModelSelection =
-          explicitModelSelection ??
-          (effectiveDefaultAgent && effectiveDefaultAgent.model.length > 0
-            ? createModelSelection(
-                ProviderInstanceId.make(effectiveDefaultAgent.providerInstanceId),
-                effectiveDefaultAgent.model,
-              )
-            : createModelSelection(ProviderInstanceId.make("claudeAgent"), "claude-opus-4-6"));
-        const fallbackModelSelection = applyDefaultReasoningEffortToSelection(
-          baseFallbackModelSelection,
+        const withEffort = applyDefaultReasoningEffortToSelection(
+          explicitModelSelection,
           targetProviders,
           targetDefaultEffort,
         );
-
-        const threadId = newThreadId();
-        const created = await createThreadCommand({
-          environmentId: targetProjectRef.environmentId,
-          input: {
-            threadId,
-            projectId: targetProjectRef.projectId,
-            title: payload.workspaceName ?? fallbackTitle,
-            modelSelection: fallbackModelSelection,
-            runtimeMode: DEFAULT_RUNTIME_MODE,
-            interactionMode: DEFAULT_INTERACTION_MODE,
-            branch: payload.branch,
-            worktreePath: null,
-          },
-        });
-        if (created._tag === "Failure") {
-          if (!isAtomCommandInterrupted(created)) {
-            toastManager.add(
-              stackedThreadToast({
-                type: "error",
-                title: gt("Could not create thread"),
-                description:
-                  thrownErrorMessage(squashAtomCommandFailure(created), m) ??
-                  gt("An error occurred."),
-              }),
-            );
-          }
-          return false;
-        }
-        const createdThreadRef = scopeThreadRef(targetProjectRef.environmentId, threadId);
-        if (payload.initialPrompt) {
-          useComposerDraftStore.getState().setPrompt(createdThreadRef, payload.initialPrompt);
-        }
-        if (payload.createMore) {
-          toastManager.add({
-            type: "success",
-            title: orcaCopy.workspaceCreatedToast(payload.workspaceName ?? fallbackTitle),
-          });
-          return true;
-        }
-        if (isMobile) setOpenMobile(false);
-        void navigateToThread(createdThreadRef);
-        return true;
-      }
-
-      const opened = await handleNewThread(targetProjectRef, {
-        envMode: payload.envMode,
-        branch: payload.branch,
-        ...(payload.initialPrompt ? { prompt: payload.initialPrompt } : {}),
-      });
-      if (opened && explicitModelSelection) {
         useComposerDraftStore
           .getState()
-          .setModelSelection(opened.draftId, explicitModelSelection, { replaceOptions: true });
+          .setModelSelection(opened.draftId, withEffort, { replaceOptions: true });
       }
+      setCreateWorkspaceRequest(null);
       if (isMobile) setOpenMobile(false);
-      return opened !== null;
+      return true;
     },
   );
 
-  // Global Orca sidebar shortcuts: `sidebar.collapseAllProjects` & `chat.new` (Create workspace),
-  // dynamically resolved from live keybindings in the capture phase ahead of bubble-phase global commands
-  // so `chat.new` deterministically opens `OrcaCreateWorkspaceDialog` instead of T3's command-dialog,
-  // while still yielding when focus is in an editable field or when the command palette / model picker is open.
+  const handleRenameWorkspaceSubmit = useStableCallback(
+    async (nextTitle: string): Promise<boolean> => {
+      if (!renamingWorkspace) return false;
+      const result = await updateWorkspaceCommand({
+        environmentId: renamingWorkspace.environmentId,
+        input: {
+          workspaceId: renamingWorkspace.workspaceId,
+          title: nextTitle,
+        },
+      });
+      if (result._tag === "Failure") {
+        if (!isAtomCommandInterrupted(result)) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt("Could not rename workspace"),
+              description:
+                thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt("An error occurred."),
+            }),
+          );
+        }
+        return false;
+      }
+      toastManager.add({
+        type: "success",
+        title: orcaCopy.workspaceRenamedToast(nextTitle),
+      });
+      return true;
+    },
+  );
+
+  const handleDeleteWorkspaceConfirm = useStableCallback(async (): Promise<boolean> => {
+    if (!deletingWorkspace) return false;
+    const target = deletingWorkspace;
+    const result = await deleteWorkspaceCommand({
+      environmentId: target.environmentId,
+      input: {
+        workspaceId: target.workspaceId,
+        removeWorktree: target.isWorktree,
+      },
+    });
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt("Could not delete workspace"),
+            description:
+              thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt("An error occurred."),
+          }),
+        );
+      }
+      return false;
+    }
+    toastManager.add({
+      type: "success",
+      title: orcaCopy.workspaceDeletedToast(target.title),
+    });
+    return true;
+  });
+
+  // Global Orca sidebar shortcuts: `sidebar.collapseAllProjects` (`Ctrl+Shift+H`) & `workspace.new` (`Ctrl+Shift+W`).
+  // `chat.new` (`Ctrl+N`) is intentionally NOT intercepted so it creates a new session in the current workspace.
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- subscribes to capture-phase shortcut dispatcher for Orca sidebar shortcuts
   useEffect(() => {
     const onOrcaShortcutKeyDown = createOrcaSidebarShortcutHandler({
       isCommandPaletteOpen,
       isModelPickerOpen,
       onToggleCollapseAllProjects: handleToggleCollapseAllProjects,
-      onOpenCreateWorkspace: handleOpenCreateWorkspace,
+      onOpenCreateWorkspace: () => handleOpenCreateWorkspace(),
       getKeybindings: () => appAtomRegistry.get(primaryServerKeybindingsAtom),
     });
     return registerCommands(
@@ -4284,10 +4541,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     [handleOpenCreateWorkspace],
   );
 
+  const createWorkspaceProjectOptions = useMemo(
+    () =>
+      projectGroups.filter(
+        (group) => !group.archived && !group.isScratch && !isChiefWorkspaceGroup(group),
+      ),
+    [projectGroups],
+  );
+
   const defaultCreateWorkspaceProjectKey = useMemo(() => {
+    if (
+      createWorkspaceRequest?.projectKey &&
+      createWorkspaceProjectOptions.some(
+        (group) => group.projectKey === createWorkspaceRequest.projectKey,
+      )
+    ) {
+      return createWorkspaceRequest.projectKey;
+    }
     const activeThread = newThreadContext.activeThread ?? newThreadContext.activeDraftThread;
     if (activeThread) {
-      const matched = projectGroups.find((group) =>
+      const matched = createWorkspaceProjectOptions.find((group) =>
         group.memberProjectRefs.some(
           (ref) =>
             ref.environmentId === activeThread.environmentId &&
@@ -4297,7 +4570,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (matched) return matched.projectKey;
     }
     if (newThreadContext.defaultProjectRef) {
-      const matched = projectGroups.find((group) =>
+      const matched = createWorkspaceProjectOptions.find((group) =>
         group.memberProjectRefs.some(
           (ref) =>
             ref.environmentId === newThreadContext.defaultProjectRef?.environmentId &&
@@ -4306,12 +4579,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       );
       if (matched) return matched.projectKey;
     }
-    return projectGroups[0]?.projectKey ?? null;
+    return createWorkspaceProjectOptions[0]?.projectKey ?? null;
   }, [
+    createWorkspaceProjectOptions,
+    createWorkspaceRequest?.projectKey,
     newThreadContext.activeDraftThread,
     newThreadContext.activeThread,
     newThreadContext.defaultProjectRef,
-    projectGroups,
   ]);
 
   const cloneDialogEnv =
@@ -4410,7 +4684,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 onBrowseFolder={handleBrowseFolder}
                 onOpenCloneDialog={handleOpenCloneDialog}
                 onOpenCreateProjectDialog={handleOpenCreateProjectDialog}
-                onOpenCreateWorkspace={handleOpenCreateWorkspace}
               />
             </SidebarGroup>
           }
@@ -4451,7 +4724,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     : railCandidates;
                   if (railThreads.length === 0 && !activityViewActive) {
                     const railProjects = projectGroups.filter(
-                      (group) => !group.archived && !group.isScratch,
+                      (group) =>
+                        !group.archived && !group.isScratch && !isChiefWorkspaceGroup(group),
                     );
                     return railProjects.map((group) => (
                       <li key={`rail-project:${group.projectKey}`} className="list-none">
@@ -4889,6 +5163,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                           collapsed={folder.collapsed}
                                           hiddenThreads={folder.hiddenThreads}
                                           onToggle={toggleProjectFolder}
+                                          onCreateWorkspace={(targetGroup) =>
+                                            handleOpenCreateWorkspace({
+                                              projectKey: targetGroup.projectKey,
+                                            })
+                                          }
                                           onNewThread={startThreadInProjectFolder}
                                           onContextMenu={handleProjectFolderContextMenu}
                                           canReorder={canReorderProjectsInHost}
@@ -4916,17 +5195,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                           <SidebarWorkspaceCard
                                             key={`workspace:${folder.group.projectKey}:${workspace.workspaceKey}`}
                                             workspace={workspace}
-                                            onActivateWorkspace={
-                                              primaryThread
-                                                ? () => {
-                                                    void navigateToThread(
-                                                      scopeThreadRef(
-                                                        primaryThread.environmentId,
-                                                        primaryThread.id,
-                                                      ),
-                                                    );
-                                                  }
-                                                : undefined
+                                            isEmpty={workspace.threads.length === 0}
+                                            onActivateWorkspace={() => {
+                                              if (primaryThread) {
+                                                void navigateToThread(
+                                                  scopeThreadRef(
+                                                    primaryThread.environmentId,
+                                                    primaryThread.id,
+                                                  ),
+                                                );
+                                              } else {
+                                                startThreadInWorkspace(folder.group, workspace);
+                                              }
+                                            }}
+                                            onNewSession={() =>
+                                              startThreadInWorkspace(folder.group, workspace, true)
                                             }
                                             onOpenWorkspaceFiles={
                                               primaryThread
@@ -4941,6 +5224,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                                     void navigateToThread(targetRef);
                                                   }
                                                 : undefined
+                                            }
+                                            onContextMenu={(position, source) =>
+                                              handleWorkspaceCardContextMenu(
+                                                folder.group,
+                                                workspace,
+                                                position,
+                                                source,
+                                              )
                                             }
                                           >
                                             {workspace.threads.map((thread) =>
@@ -4967,6 +5258,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                       collapsed={folder.collapsed}
                                       hiddenThreads={folder.hiddenThreads}
                                       onToggle={toggleProjectFolder}
+                                      onCreateWorkspace={(targetGroup) =>
+                                        handleOpenCreateWorkspace({
+                                          projectKey: targetGroup.projectKey,
+                                        })
+                                      }
                                       onNewThread={startThreadInProjectFolder}
                                       onContextMenu={handleProjectFolderContextMenu}
                                       canReorder={canReorderFlatProjects}
@@ -5183,11 +5479,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         </SidebarContent>
         <SidebarChromeFooter />
 
-        {/* Orca Create Workspace (`Ctrl+N`) & Add Project liquid-glass dialogs */}
+        {/* Orca Create Workspace (`Ctrl+Shift+W`) & Add Project liquid-glass dialogs */}
         <OrcaCreateWorkspaceDialog
           open={createWorkspaceOpen}
-          onOpenChange={setCreateWorkspaceOpen}
-          projects={projectGroups}
+          onOpenChange={(nextOpen) => {
+            setCreateWorkspaceOpen(nextOpen);
+            if (!nextOpen) setCreateWorkspaceRequest(null);
+          }}
+          projects={createWorkspaceProjectOptions}
           defaultProjectKey={defaultCreateWorkspaceProjectKey}
           environments={orcaEnvironments}
           defaultEnvironmentId={effectiveAddProjectEnvId}
@@ -5200,6 +5499,25 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           onOpenCloneDialog={handleOpenCloneDialog}
           onOpenCreateProjectDialog={handleOpenCreateProjectDialog}
           onSubmit={handleSubmitCreateWorkspace}
+        />
+
+        <OrcaRenameWorkspaceDialog
+          open={renamingWorkspace !== null}
+          initialTitle={renamingWorkspace?.title ?? ""}
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) setRenamingWorkspace(null);
+          }}
+          onSubmit={handleRenameWorkspaceSubmit}
+        />
+
+        <OrcaDeleteWorkspaceDialog
+          open={deletingWorkspace !== null}
+          workspaceTitle={deletingWorkspace?.title ?? ""}
+          isWorktree={deletingWorkspace?.isWorktree ?? false}
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) setDeletingWorkspace(null);
+          }}
+          onConfirm={handleDeleteWorkspaceConfirm}
         />
 
         <OrcaCloneProjectDialog

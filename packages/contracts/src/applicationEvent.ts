@@ -10,11 +10,13 @@ import {
   ProjectId,
   ProviderItemId,
   TrimmedNonEmptyString,
+  WorkspaceId,
 } from "./baseSchemas.ts";
 import { RepositoryIdentity, ThreadEnvMode } from "./environment.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import type { OrchestrationV2StoredEvent } from "./orchestrationV2.ts";
 import { ProjectScript, ProjectTrackedFolders, StoredProjectIcon } from "./project.ts";
+import { WorkspaceKind, WorkspaceSetupStatus } from "./workspace.ts";
 
 export const OrchestrationClientOrigin = Schema.Struct({
   surface: Schema.optional(ClientSurface),
@@ -114,4 +116,88 @@ export const ApplicationProjectEvent = Schema.Union([
 ]);
 export type ApplicationProjectEvent = typeof ApplicationProjectEvent.Type;
 
-export type ApplicationStoredEvent = ApplicationProjectEvent | OrchestrationV2StoredEvent;
+export const ApplicationWorkspaceCreatedPayload = Schema.Struct({
+  workspaceId: WorkspaceId,
+  projectId: ProjectId,
+  kind: WorkspaceKind,
+  title: TrimmedNonEmptyString,
+  hasCustomTitle: Schema.optional(Schema.Boolean),
+  worktreePath: Schema.NullOr(TrimmedNonEmptyString),
+  branch: Schema.NullOr(TrimmedNonEmptyString),
+  baseRef: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  setupStatus: Schema.optional(WorkspaceSetupStatus),
+  setupCompletedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  taskFolderRoot: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type ApplicationWorkspaceCreatedPayload = typeof ApplicationWorkspaceCreatedPayload.Type;
+
+export const ApplicationWorkspaceUpdatedPayload = Schema.Struct({
+  workspaceId: WorkspaceId,
+  projectId: ProjectId,
+  title: Schema.optional(TrimmedNonEmptyString),
+  hasCustomTitle: Schema.optional(Schema.Boolean),
+  worktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  branch: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  baseRef: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  setupStatus: Schema.optional(WorkspaceSetupStatus),
+  setupCompletedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  taskFolderRoot: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  pinnedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  archivedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  updatedAt: IsoDateTime,
+});
+export type ApplicationWorkspaceUpdatedPayload = typeof ApplicationWorkspaceUpdatedPayload.Type;
+
+export const ApplicationWorkspaceDeletedPayload = Schema.Struct({
+  workspaceId: WorkspaceId,
+  projectId: ProjectId,
+  deletedAt: IsoDateTime,
+});
+export type ApplicationWorkspaceDeletedPayload = typeof ApplicationWorkspaceDeletedPayload.Type;
+
+const ApplicationWorkspaceEventBaseFields = {
+  sequence: NonNegativeInt,
+  eventId: EventId,
+  aggregateKind: Schema.Literal("workspace"),
+  aggregateId: WorkspaceId,
+  occurredAt: IsoDateTime,
+  commandId: Schema.NullOr(CommandId),
+  causationEventId: Schema.NullOr(EventId),
+  correlationId: Schema.NullOr(CommandId),
+  metadata: ApplicationEventMetadata,
+} as const;
+
+export const ApplicationWorkspaceCreatedEvent = Schema.Struct({
+  ...ApplicationWorkspaceEventBaseFields,
+  type: Schema.Literal("workspace.created"),
+  payload: ApplicationWorkspaceCreatedPayload,
+});
+export type ApplicationWorkspaceCreatedEvent = typeof ApplicationWorkspaceCreatedEvent.Type;
+
+export const ApplicationWorkspaceUpdatedEvent = Schema.Struct({
+  ...ApplicationWorkspaceEventBaseFields,
+  type: Schema.Literal("workspace.updated"),
+  payload: ApplicationWorkspaceUpdatedPayload,
+});
+export type ApplicationWorkspaceUpdatedEvent = typeof ApplicationWorkspaceUpdatedEvent.Type;
+
+export const ApplicationWorkspaceDeletedEvent = Schema.Struct({
+  ...ApplicationWorkspaceEventBaseFields,
+  type: Schema.Literal("workspace.deleted"),
+  payload: ApplicationWorkspaceDeletedPayload,
+});
+export type ApplicationWorkspaceDeletedEvent = typeof ApplicationWorkspaceDeletedEvent.Type;
+
+export const ApplicationWorkspaceEvent = Schema.Union([
+  ApplicationWorkspaceCreatedEvent,
+  ApplicationWorkspaceUpdatedEvent,
+  ApplicationWorkspaceDeletedEvent,
+]);
+export type ApplicationWorkspaceEvent = typeof ApplicationWorkspaceEvent.Type;
+
+export type ApplicationStoredEvent =
+  | ApplicationProjectEvent
+  | ApplicationWorkspaceEvent
+  | OrchestrationV2StoredEvent;

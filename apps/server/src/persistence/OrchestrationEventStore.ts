@@ -1,6 +1,7 @@
 import {
   ApplicationEventMetadata,
   ApplicationProjectEvent,
+  ApplicationWorkspaceEvent,
   type ApplicationStoredEvent,
   CommandId,
   EventId,
@@ -12,6 +13,7 @@ import {
   ProjectId,
   StoredProjectIcon,
   ThreadId,
+  WorkspaceId,
   type OrchestrationV2DomainEvent,
 } from "@prismux/core-contracts";
 import * as Context from "effect/Context";
@@ -43,12 +45,22 @@ export type UnsequencedProjectEvent = ApplicationProjectEvent extends infer Even
     : never
   : never;
 
+export type UnsequencedWorkspaceEvent = ApplicationWorkspaceEvent extends infer Event
+  ? Event extends ApplicationWorkspaceEvent
+    ? Omit<Event, "sequence">
+    : never
+  : never;
+
 export class OrchestrationEventStore extends Context.Service<
   OrchestrationEventStore,
   {
     readonly appendProjectEvent: (
       event: UnsequencedProjectEvent,
     ) => Effect.Effect<ApplicationProjectEvent, OrchestrationEventStoreError>;
+
+    readonly appendWorkspaceEvent: (
+      event: UnsequencedWorkspaceEvent,
+    ) => Effect.Effect<ApplicationWorkspaceEvent, OrchestrationEventStoreError>;
 
     readonly appendAgentEvents: (input: {
       readonly commandId?: CommandId;
@@ -125,12 +137,18 @@ export class OrchestrationEventStore extends Context.Service<
 
 const encodeProjectIcon = Schema.encodeSync(StoredProjectIcon);
 const decodeProjectEvent = Schema.decodeUnknownEffect(ApplicationProjectEvent);
+const decodeWorkspaceEvent = Schema.decodeUnknownEffect(ApplicationWorkspaceEvent);
 const UnknownFromJsonString = Schema.fromJsonString(Schema.Unknown);
 const EventMetadataFromJsonString = Schema.fromJsonString(ApplicationEventMetadata);
 const ProjectEventType = Schema.Literals([
   "project.created",
   "project.meta-updated",
   "project.deleted",
+]);
+const WorkspaceEventType = Schema.Literals([
+  "workspace.created",
+  "workspace.updated",
+  "workspace.deleted",
 ]);
 const ActorKind = Schema.Literals(["client", "server", "provider"]);
 
@@ -161,13 +179,40 @@ const ProjectEventPersistedRowSchema = Schema.Struct({
   metadata: EventMetadataFromJsonString,
 });
 
+const AppendWorkspaceEventRequestSchema = Schema.Struct({
+  eventId: EventId,
+  streamId: WorkspaceId,
+  type: WorkspaceEventType,
+  causationEventId: Schema.NullOr(EventId),
+  correlationId: Schema.NullOr(CommandId),
+  actorKind: ActorKind,
+  occurredAt: IsoDateTime,
+  commandId: Schema.NullOr(CommandId),
+  payloadJson: UnknownFromJsonString,
+  metadataJson: EventMetadataFromJsonString,
+});
+
+const WorkspaceEventPersistedRowSchema = Schema.Struct({
+  sequence: NonNegativeInt,
+  eventId: EventId,
+  type: WorkspaceEventType,
+  aggregateKind: Schema.Literal("workspace"),
+  aggregateId: WorkspaceId,
+  occurredAt: IsoDateTime,
+  commandId: Schema.NullOr(CommandId),
+  causationEventId: Schema.NullOr(EventId),
+  correlationId: Schema.NullOr(CommandId),
+  payload: UnknownFromJsonString,
+  metadata: EventMetadataFromJsonString,
+});
+
 const READ_PAGE_SIZE = 500;
 
 interface ApplicationEventRow {
   readonly sequence: number;
   readonly event_id: string;
   readonly command_id: string | null;
-  readonly aggregate_kind: "project" | "thread";
+  readonly aggregate_kind: "project" | "workspace" | "thread";
   readonly stream_id: string;
   readonly event_type: string;
   readonly occurred_at: string;
@@ -242,19 +287,42 @@ const rowToProjectEvent = Effect.fn("OrchestrationEventStore.rowToProjectEvent")
   });
 });
 
+const rowToWorkspaceEvent = Effect.fn("OrchestrationEventStore.rowToWorkspaceEvent")(function* (
+  row: ApplicationEventRow,
+) {
+  return yield* decodeWorkspaceEvent({
+    sequence: row.sequence,
+    eventId: row.event_id,
+    type: row.event_type,
+    aggregateKind: row.aggregate_kind,
+    aggregateId: row.stream_id,
+    occurredAt: row.occurred_at,
+    commandId: row.command_id,
+    causationEventId: row.causation_event_id,
+    correlationId: row.correlation_id,
+    payload: yield* decodeJson(row.payload_json),
+    metadata: yield* decodeJson(row.metadata_json),
+  });
+});
+
 function rowToApplicationStoredEvent(
   row: ApplicationEventRow,
 ): Effect.Effect<ApplicationStoredEvent, Schema.SchemaError> {
-  return row.aggregate_kind === "project" ? rowToProjectEvent(row) : rowToV2StoredEvent(row);
+  if (row.aggregate_kind === "project") return rowToProjectEvent(row);
+  if (row.aggregate_kind === "workspace") return rowToWorkspaceEvent(row);
+  return rowToV2StoredEvent(row);
 }
 
 const isKnownProjectEventType = Schema.is(ProjectEventType);
+const isKnownWorkspaceEventType = Schema.is(WorkspaceEventType);
 
 const keepReplayRow = (row: ApplicationEventRow, skipUnknownEventTypes?: boolean) =>
   skipUnknownEventTypes !== true ||
   (row.aggregate_kind === "project"
     ? isKnownProjectEventType(row.event_type)
-    : isKnownOrchestrationV2EventType(row.event_type))
+    : row.aggregate_kind === "workspace"
+      ? isKnownWorkspaceEventType(row.event_type)
+      : isKnownOrchestrationV2EventType(row.event_type))
     ? Effect.succeed(true)
     : Effect.logWarning("Skipping an application event row with an unknown event type", {
         aggregateKind: row.aggregate_kind,
@@ -262,7 +330,9 @@ const keepReplayRow = (row: ApplicationEventRow, skipUnknownEventTypes?: boolean
         eventTypeLength: row.event_type.length,
       }).pipe(Effect.as(false));
 
-function inferActorKind(event: UnsequencedProjectEvent): typeof ActorKind.Type {
+function inferActorKind(
+  event: Pick<UnsequencedProjectEvent | UnsequencedWorkspaceEvent, "commandId" | "metadata">,
+): typeof ActorKind.Type {
   if (event.commandId !== null && event.commandId.startsWith("provider:")) {
     return "provider";
   }
@@ -391,6 +461,90 @@ const makeEventStore = Effect.gen(function* () {
       ),
     );
 
+  const appendWorkspaceEventRow = SqlSchema.findOne({
+    Request: AppendWorkspaceEventRequestSchema,
+    Result: WorkspaceEventPersistedRowSchema,
+    execute: (request) =>
+      sql`
+        INSERT INTO orchestration_events (
+          event_id,
+          aggregate_kind,
+          stream_id,
+          stream_version,
+          event_type,
+          occurred_at,
+          command_id,
+          causation_event_id,
+          correlation_id,
+          actor_kind,
+          payload_json,
+          metadata_json,
+          application_event_version
+        )
+        VALUES (
+          ${request.eventId},
+          'workspace',
+          ${request.streamId},
+          COALESCE(
+            (
+              SELECT stream_version + 1
+              FROM orchestration_events
+              WHERE aggregate_kind = 'workspace'
+                AND stream_id = ${request.streamId}
+              ORDER BY stream_version DESC
+              LIMIT 1
+            ),
+            0
+          ),
+          ${request.type},
+          ${request.occurredAt},
+          ${request.commandId},
+          ${request.causationEventId},
+          ${request.correlationId},
+          ${request.actorKind},
+          ${request.payloadJson},
+          ${request.metadataJson},
+          2
+        )
+        RETURNING
+          sequence,
+          event_id AS "eventId",
+          event_type AS "type",
+          aggregate_kind AS "aggregateKind",
+          stream_id AS "aggregateId",
+          occurred_at AS "occurredAt",
+          command_id AS "commandId",
+          causation_event_id AS "causationEventId",
+          correlation_id AS "correlationId",
+          payload_json AS "payload",
+          metadata_json AS "metadata"
+      `,
+  });
+
+  const appendWorkspaceEvent: OrchestrationEventStore["Service"]["appendWorkspaceEvent"] = (
+    event,
+  ) =>
+    appendWorkspaceEventRow({
+      eventId: event.eventId,
+      streamId: event.aggregateId,
+      type: event.type,
+      causationEventId: event.causationEventId,
+      correlationId: event.correlationId,
+      actorKind: inferActorKind(event),
+      occurredAt: event.occurredAt,
+      commandId: event.commandId,
+      payloadJson: event.payload,
+      metadataJson: event.metadata,
+    }).pipe(
+      Effect.flatMap((row) => decodeWorkspaceEvent(row)),
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "OrchestrationEventStore.appendWorkspaceEvent:insert",
+          "OrchestrationEventStore.appendWorkspaceEvent:decode",
+        ),
+      ),
+    );
+
   const readApplicationRows = (input: {
     readonly afterSequence: number;
     readonly throughSequence?: number;
@@ -430,6 +584,7 @@ const makeEventStore = Effect.gen(function* () {
             input.onlyAgentEvents === true
               ? sql`application_event_version = 2 AND aggregate_kind = 'thread'`
               : sql`aggregate_kind = 'project'
+                    OR aggregate_kind = 'workspace'
                     OR (application_event_version = 2 AND aggregate_kind = 'thread')`
           }
         )
@@ -633,6 +788,7 @@ const makeEventStore = Effect.gen(function* () {
         AND sequence <= ${input.throughSequence}
         AND (
           aggregate_kind = 'project'
+          OR aggregate_kind = 'workspace'
           OR (application_event_version = 2 AND aggregate_kind = 'thread')
         )
     `.pipe(
@@ -670,6 +826,7 @@ const makeEventStore = Effect.gen(function* () {
     SELECT MAX(sequence) AS sequence
     FROM orchestration_events INDEXED BY idx_orchestration_events_application_high_water
     WHERE aggregate_kind = 'project'
+      OR aggregate_kind = 'workspace'
       OR (application_event_version = 2 AND aggregate_kind = 'thread')
   `.pipe(
     NodeSqliteClient.readOnly,
@@ -758,6 +915,7 @@ const makeEventStore = Effect.gen(function* () {
 
   return {
     appendProjectEvent,
+    appendWorkspaceEvent,
     appendAgentEvents,
     readAgentEvents,
     getAgentReplayStats,

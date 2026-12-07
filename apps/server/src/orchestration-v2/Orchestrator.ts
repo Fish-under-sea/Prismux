@@ -68,6 +68,7 @@ import {
   latestProviderTurnForAttempt,
   repositoryRewindCheckpoint,
   parseGoalCommand,
+  primaryWorkspaceId,
   orchestrationV2RunWorkStartedAt,
   ProviderInstanceId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -4047,6 +4048,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       creationSource: command.creationSource,
       id: command.threadId,
       projectId: command.projectId,
+      workspaceId:
+        command.workspaceId !== undefined
+          ? command.workspaceId
+          : command.worktreePath === null
+            ? primaryWorkspaceId(command.projectId)
+            : null,
       title: command.title,
       ...(command.titleRenamed === true ? { titleRenamed: true } : {}),
       providerInstanceId: command.modelSelection.instanceId,
@@ -5130,6 +5137,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 : {}),
             ...(command.branch === undefined ? {} : { branch: command.branch }),
             ...(command.worktreePath === undefined ? {} : { worktreePath: command.worktreePath }),
+            ...(command.workspaceId === undefined ? {} : { workspaceId: command.workspaceId }),
             ...(command.linkedPullRequest === undefined
               ? {}
               : {

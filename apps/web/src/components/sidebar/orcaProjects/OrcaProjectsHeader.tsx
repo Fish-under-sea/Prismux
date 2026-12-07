@@ -1,12 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@prismux/core-contracts";
-import {
-  BellIcon,
-  ChevronDownIcon,
-  ChevronsDownUpIcon,
-  ChevronsUpDownIcon,
-  PlusIcon,
-} from "lucide-react";
+import { BellIcon, ChevronDownIcon, ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
 import { memo } from "react";
 
 import { shortcutLabelsForCommand } from "../../../keybindings";
@@ -39,7 +33,6 @@ export interface OrcaProjectsHeaderProps {
   readonly onBrowseFolder: (environmentId: EnvironmentId | null) => void;
   readonly onOpenCloneDialog: (environmentId: EnvironmentId | null) => void;
   readonly onOpenCreateProjectDialog: (environmentId: EnvironmentId | null) => void;
-  readonly onOpenCreateWorkspace: () => void;
 }
 
 const BADGE_DOT_CLASS = {
@@ -91,7 +84,6 @@ export const OrcaProjectsHeader = memo(function OrcaProjectsHeader({
   onBrowseFolder,
   onOpenCloneDialog,
   onOpenCreateProjectDialog,
-  onOpenCreateWorkspace,
 }: OrcaProjectsHeaderProps) {
   const copy = useOrcaProjectsCopy();
   const { isMobile, isIconRail, isTextHidden } = useSidebar();
@@ -109,9 +101,6 @@ export const OrcaProjectsHeader = memo(function OrcaProjectsHeader({
     "sidebar.collapseAllProjects",
     { context: { terminalFocus: false, previewFocus: false } },
   );
-  const newWorkspaceShortcutLabels = shortcutLabelsForCommand(keybindings, "chat.new", {
-    context: { terminalFocus: false, previewFocus: false },
-  });
 
   const labelFadeClass = cn(
     "transition-opacity duration-[90ms] ease-out motion-reduce:transition-none",
@@ -165,32 +154,17 @@ export const OrcaProjectsHeader = memo(function OrcaProjectsHeader({
           </TooltipPopup>
         </Tooltip>
 
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <button
-                type="button"
-                data-testid="prismux-sidebar-new-thread"
-                data-orca-new-workspace-trigger="true"
-                aria-label={copy.newWorkspaceTooltip}
-                onClick={onOpenCreateWorkspace}
-                className="relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-sidebar-muted-foreground outline-none transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-              />
-            }
-          >
-            <PlusIcon
-              aria-hidden
-              className="size-4 text-(--sidebar-icon-color)"
-              strokeWidth={2.25}
-            />
-          </TooltipTrigger>
-          <TooltipPopup side="right" sideOffset={8}>
-            <span className="inline-flex items-center gap-1.5">
-              <span>{copy.newWorkspaceTooltip}</span>
-              <OrcaShortcutBadges labels={newWorkspaceShortcutLabels} />
-            </span>
-          </TooltipPopup>
-        </Tooltip>
+        <OrcaAddProjectMenu
+          environments={environments}
+          selectedEnvironmentId={selectedAddProjectEnvId}
+          onSelectEnvironmentId={onSelectAddProjectEnvId}
+          onBrowseFolder={onBrowseFolder}
+          onOpenCloneDialog={onOpenCloneDialog}
+          onOpenCreateProjectDialog={onOpenCreateProjectDialog}
+          align="start"
+          side="right"
+          tooltipSide="right"
+        />
       </div>
     );
   }
@@ -266,12 +240,35 @@ export const OrcaProjectsHeader = memo(function OrcaProjectsHeader({
         </Tooltip>
       </div>
 
-      {/* Right side: 4 Orca action controls (`🔔•N`, `🎛`, `📁+`, `+`) */}
+      {/* Right side: strict tiered project controls — Add Project (`📁+`) leads first, followed by Filter (`🎛`) & Activity Bell (`🔔•N`). No top-level `+` workspace/thread button here: creating a workspace lives on each Project row and creating a session lives on each Workspace card. */}
       <div
         className={cn("flex shrink-0 items-center gap-0.5", labelFadeClass)}
         data-sidebar-header-actions=""
       >
-        {/* 1. Agent Activity Bell (`🔔•N`, Figure 5) */}
+        {/* 1. Add Project Dropdown (`📁+`, primary top-level creation entry) */}
+        <OrcaAddProjectMenu
+          environments={environments}
+          selectedEnvironmentId={selectedAddProjectEnvId}
+          onSelectEnvironmentId={onSelectAddProjectEnvId}
+          onBrowseFolder={onBrowseFolder}
+          onOpenCloneDialog={onOpenCloneDialog}
+          onOpenCreateProjectDialog={onOpenCreateProjectDialog}
+          align="end"
+          side="bottom"
+          tooltipSide="bottom"
+        />
+
+        {/* 2. Filter & View Options Dropdown (`🎛`) */}
+        <OrcaFilterViewMenu
+          prefs={prefs}
+          onUpdatePrefs={onUpdatePrefs}
+          unreadCount={activityBadge.unreadCount}
+          completedCount={activityBadge.completedCount}
+          onMarkAllRead={onMarkAllRead}
+          onClearCompleted={onClearCompleted}
+        />
+
+        {/* 3. Agent Activity Bell (`🔔•N`) */}
         <Tooltip>
           <TooltipTrigger
             render={
@@ -308,54 +305,6 @@ export const OrcaProjectsHeader = memo(function OrcaProjectsHeader({
           </TooltipTrigger>
           <TooltipPopup side="bottom" sideOffset={6}>
             {bellTooltip}
-          </TooltipPopup>
-        </Tooltip>
-
-        {/* 2. Filter & View Options Dropdown (`🎛`, Figure 6) */}
-        <OrcaFilterViewMenu
-          prefs={prefs}
-          onUpdatePrefs={onUpdatePrefs}
-          unreadCount={activityBadge.unreadCount}
-          completedCount={activityBadge.completedCount}
-          onMarkAllRead={onMarkAllRead}
-          onClearCompleted={onClearCompleted}
-        />
-
-        {/* 3. Add Project Dropdown (`📁+`, Figure 7) */}
-        <OrcaAddProjectMenu
-          environments={environments}
-          selectedEnvironmentId={selectedAddProjectEnvId}
-          onSelectEnvironmentId={onSelectAddProjectEnvId}
-          onBrowseFolder={onBrowseFolder}
-          onOpenCloneDialog={onOpenCloneDialog}
-          onOpenCreateProjectDialog={onOpenCreateProjectDialog}
-          align="end"
-          side="bottom"
-          tooltipSide="bottom"
-        />
-
-        {/* 4. New Workspace (`+`, Figure 8 & Figure 9) */}
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <SidebarMenuButton
-                size="icon"
-                type="button"
-                data-testid="prismux-sidebar-new-thread"
-                data-orca-new-workspace-trigger="true"
-                aria-label={copy.newWorkspaceTooltip}
-                onClick={onOpenCreateWorkspace}
-                className="relative size-6.5 shrink-0 rounded-md p-0 text-sidebar-muted-foreground hover:text-sidebar-foreground"
-              />
-            }
-          >
-            <PlusIcon aria-hidden className="size-3.5" strokeWidth={2.25} />
-          </TooltipTrigger>
-          <TooltipPopup side="bottom" sideOffset={6}>
-            <span className="inline-flex items-center gap-1.5">
-              <span>{copy.newWorkspaceTooltip}</span>
-              <OrcaShortcutBadges labels={newWorkspaceShortcutLabels} />
-            </span>
           </TooltipPopup>
         </Tooltip>
       </div>

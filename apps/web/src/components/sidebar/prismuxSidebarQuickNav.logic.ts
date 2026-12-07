@@ -247,19 +247,26 @@ export function subscribeLocateActiveSidebarThread(listener: () => void): () => 
   };
 }
 
-/**
- * Lightweight event bus connecting the Orca Workspace Board lane `+` buttons to
- * `OrcaCreateWorkspaceDialog` mounted inside `Sidebar.tsx`.
- */
-const openCreateWorkspaceListeners = new Set<() => void>();
+export interface OpenCreateWorkspaceRequest {
+  readonly projectKey?: string | undefined;
+  readonly targetLane?: string | undefined;
+}
 
-export function requestOpenCreateWorkspace(): void {
+/**
+ * Lightweight event bus connecting project rows, ComposerWorkspaceLocationBar, CommandPalette,
+ * shortcuts, and Workspace Board lane `+` buttons to `OrcaCreateWorkspaceDialog` inside `Sidebar.tsx`.
+ */
+const openCreateWorkspaceListeners = new Set<(request?: OpenCreateWorkspaceRequest) => void>();
+
+export function requestOpenCreateWorkspace(request?: OpenCreateWorkspaceRequest): void {
   for (const listener of openCreateWorkspaceListeners) {
-    listener();
+    listener(request);
   }
 }
 
-export function subscribeOpenCreateWorkspace(listener: () => void): () => void {
+export function subscribeOpenCreateWorkspace(
+  listener: (request?: OpenCreateWorkspaceRequest) => void,
+): () => void {
   openCreateWorkspaceListeners.add(listener);
   return () => {
     openCreateWorkspaceListeners.delete(listener);

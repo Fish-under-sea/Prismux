@@ -1,8 +1,10 @@
 import {
   AuthOrchestrationOperateScope,
+  primaryWorkspaceId,
   type EnvironmentId,
   type ScopedThreadRef,
   type ThreadId,
+  type WorkspaceId,
 } from "@prismux/core-contracts";
 import { scopeThreadRef } from "@prismux/client-runtime/environment";
 import type { EnvironmentProject } from "@prismux/client-runtime/state/shell";
@@ -28,6 +30,7 @@ import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
 import { readLocalApi } from "~/localApi";
 import { threadEnvironment } from "../../state/threads";
+import { useWorkspace } from "../../state/entities";
 import { canShareWithGuestAtom } from "./guestShareAvailability";
 import { useAtomValue } from "@effect/atom-react";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -51,6 +54,7 @@ interface ChatHeaderProps {
   activeThreadId: ThreadId;
   activeThreadTitle: string;
   activeThreadLinkOrigin?: string | null | undefined;
+  activeWorkspaceId?: WorkspaceId | null | undefined;
   isServerThread: boolean;
   activeProject: EnvironmentProject | null;
   parentThreadLink: { threadId: ThreadId; title: string } | null;
@@ -76,6 +80,7 @@ export const ChatHeader = memo(function ChatHeader({
   activeThreadId,
   activeThreadTitle,
   activeThreadLinkOrigin,
+  activeWorkspaceId,
   isServerThread,
   activeProject,
   parentThreadLink,
@@ -86,8 +91,23 @@ export const ChatHeader = memo(function ChatHeader({
   onFindInThread,
 }: ChatHeaderProps) {
   const gt = useGT();
+  const isChiefProject = activeProject ? isChiefWorkspaceProject(activeProject) : false;
   const activeProjectName = activeProject?.isScratch ? gt("No project") : activeProject?.title;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
+  const resolvedWorkspaceRef =
+    activeProject && !activeProject.isScratch && !isChiefProject
+      ? {
+          environmentId: activeThreadEnvironmentId,
+          workspaceId: activeWorkspaceId ?? primaryWorkspaceId(activeProject.id),
+        }
+      : null;
+  const activeWorkspace = useWorkspace(resolvedWorkspaceRef);
+  const activeWorkspaceCrumbLabel =
+    activeWorkspace === null
+      ? null
+      : activeWorkspace.kind === "primary"
+        ? gt("Primary workspace")
+        : activeWorkspace.title;
   const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
   const [collapseParentTitle, setCollapseParentTitle] = useState(false);
@@ -152,14 +172,7 @@ export const ChatHeader = memo(function ChatHeader({
       document.fonts.removeEventListener("loadingdone", measure);
       stopObserving();
     };
-  }, [
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Title, font and rename changes resize the breadcrumb text without resizing the list, so it re-measures.
-    activeProjectName,
-    activeThreadTitle,
-    parentThreadLink,
-    interfaceFont,
-    isRenamingTitle,
-  ]);
+  }, [activeProjectName, activeThreadTitle, parentThreadLink, interfaceFont, isRenamingTitle]);
   const renameCommittedRef = useRef(false);
   const startRename = () => {
     if (
@@ -320,6 +333,42 @@ export const ChatHeader = memo(function ChatHeader({
             <WorkspaceBreadcrumbSeparator>
               <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
             </WorkspaceBreadcrumbSeparator>
+            {activeWorkspaceCrumbLabel ? (
+              <>
+                <WorkspaceBreadcrumbItem className="shrink">
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <button
+                          type="button"
+                          data-testid="chat-header-workspace-crumb"
+                          aria-label={gt("New session in {workspace}", {
+                            workspace: activeWorkspaceCrumbLabel,
+                          })}
+                          onClick={onNewThreadInProject}
+                          className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        />
+                      }
+                    >
+                      <MiddleTruncate
+                        data-slot="workspace-breadcrumb-text"
+                        value={activeWorkspaceCrumbLabel}
+                        showTitle={false}
+                        variant="cap-aligned"
+                      />
+                    </TooltipTrigger>
+                    <TooltipPopup side="top">
+                      {gt("New session in {workspace}", {
+                        workspace: activeWorkspaceCrumbLabel,
+                      })}
+                    </TooltipPopup>
+                  </Tooltip>
+                </WorkspaceBreadcrumbItem>
+                <WorkspaceBreadcrumbSeparator>
+                  <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
+                </WorkspaceBreadcrumbSeparator>
+              </>
+            ) : null}
           </>
         ) : null}
         {parentThreadLink ? (
@@ -356,6 +405,42 @@ export const ChatHeader = memo(function ChatHeader({
             <WorkspaceBreadcrumbSeparator>
               <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
             </WorkspaceBreadcrumbSeparator>
+            {activeWorkspaceCrumbLabel ? (
+              <>
+                <WorkspaceBreadcrumbItem className="shrink">
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <button
+                          type="button"
+                          data-testid="chat-header-workspace-crumb"
+                          aria-label={gt("New session in {workspace}", {
+                            workspace: activeWorkspaceCrumbLabel,
+                          })}
+                          onClick={onNewThreadInProject}
+                          className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        />
+                      }
+                    >
+                      <MiddleTruncate
+                        data-slot="workspace-breadcrumb-text"
+                        value={activeWorkspaceCrumbLabel}
+                        showTitle={false}
+                        variant="cap-aligned"
+                      />
+                    </TooltipTrigger>
+                    <TooltipPopup side="top">
+                      {gt("New session in {workspace}", {
+                        workspace: activeWorkspaceCrumbLabel,
+                      })}
+                    </TooltipPopup>
+                  </Tooltip>
+                </WorkspaceBreadcrumbItem>
+                <WorkspaceBreadcrumbSeparator>
+                  <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
+                </WorkspaceBreadcrumbSeparator>
+              </>
+            ) : null}
           </>
         ) : null}
         <WorkspaceBreadcrumbItem current className="min-w-10 flex-1">

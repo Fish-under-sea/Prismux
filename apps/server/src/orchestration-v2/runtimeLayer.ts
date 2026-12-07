@@ -37,6 +37,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import * as WorkspaceStore from "./WorkspaceStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@prismux/provider-core/server/ProviderContinuationRequests";
 import * as ProviderContinuationService from "./ProviderContinuationService.ts";
@@ -64,6 +65,7 @@ import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
+import * as WorkspaceService from "../workspace/WorkspaceService.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 
 export const layerEventInfrastructure = Layer.mergeAll(
@@ -92,6 +94,7 @@ const layerStores = Layer.mergeAll(
   layerEventStoreProvided,
   ProjectionStore.layer,
   ProjectStore.layer,
+  WorkspaceStore.layer,
   layerCommandReceiptStoreProvided,
   EffectOutbox.layer,
   TurnItemPositionStore.layer,
@@ -302,6 +305,18 @@ export const layerProjectSetupScriptRunner = ProjectSetupScriptRunner.layer.pipe
 const layerManagedProjectFoldersProvided = ManagedProjectFolders.layer.pipe(
   Layer.provide(layerProjectService),
 );
+export const layerWorkspaceService = WorkspaceService.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      ProjectStore.layer,
+      WorkspaceStore.layer,
+      layerEventSink,
+      IdAllocator.layer,
+      layerThreadManagementProvided,
+    ),
+  ),
+);
+
 const layerThreadLaunchProvided = ThreadLaunchService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -310,6 +325,8 @@ const layerThreadLaunchProvided = ThreadLaunchService.layer.pipe(
       layerThreadManagementProvided,
       layerCommandReceiptStoreProvided,
       layerEventSink,
+      WorkspaceStore.layer,
+      layerWorkspaceService,
       IdAllocator.layer,
     ).pipe(Layer.provideMerge(layerProjectService)),
   ),
@@ -415,7 +432,9 @@ export const layer = Layer.mergeAll(
 
 export const layerProduction = Layer.mergeAll(
   WorktreeBranchSync.layer.pipe(
-    Layer.provide(Layer.merge(layerThreadManagementProvided, ProjectionStore.layer)),
+    Layer.provide(
+      Layer.mergeAll(layerThreadManagementProvided, ProjectionStore.layer, layerWorkspaceService),
+    ),
   ),
   layer,
   layerManagedProjectFoldersProvided,
@@ -446,6 +465,8 @@ export const layerProduction = Layer.mergeAll(
       Layer.provide(Layer.merge(ProjectionStore.layer, UsageLedgerStore.layer)),
     ),
   ),
+  Layer.provideMerge(layerWorkspaceService),
+  Layer.provideMerge(WorkspaceStore.layer),
   Layer.provideMerge(layerProjectService),
   Layer.provide(Scheduler.layer),
   Layer.provideMerge(layerEventInfrastructure),

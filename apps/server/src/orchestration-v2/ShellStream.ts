@@ -1,6 +1,7 @@
 import type {
   ApplicationStoredEvent,
   OrchestrationProjectShell,
+  OrchestrationWorkspaceShell,
   OrchestrationV2OlderSettledCount,
   OrchestrationV2OlderSettledThreads,
   OrchestrationV2ShellSnapshot,
@@ -154,6 +155,10 @@ export const bufferShellLiveStream = <E, R>(
           return `project:${item.project.id}`;
         case "project.removed":
           return `project:${item.projectId}`;
+        case "workspace.updated":
+          return `workspace:${item.workspace.id}`;
+        case "workspace.removed":
+          return `workspace:${item.workspaceId}`;
         case "thread.updated":
           return `thread:${item.location}:${item.thread.id}`;
         case "thread.removed":
@@ -165,6 +170,7 @@ export const bufferShellLiveStream = <E, R>(
 
 function buildActiveShellSnapshot(input: {
   readonly projects: ReadonlyArray<OrchestrationProjectShell>;
+  readonly workspaces?: ReadonlyArray<OrchestrationWorkspaceShell>;
   readonly threads: OrchestrationV2ThreadShellSnapshot;
   readonly snapshotSequence: number;
 }): OrchestrationV2ShellSnapshot {
@@ -172,6 +178,7 @@ function buildActiveShellSnapshot(input: {
     schemaVersion: input.threads.schemaVersion,
     snapshotSequence: input.snapshotSequence,
     projects: input.projects,
+    ...(input.workspaces === undefined ? {} : { workspaces: input.workspaces }),
     threads: input.threads.threads,
     archivedThreads: [],
   };
@@ -510,13 +517,14 @@ function shellSubscriberThreadIds(
  * store's index decides which shells to read, so threads the trims drop are never built.
  */
 export const loadSubscriberShellSnapshot = Effect.fn("ShellStream.loadSubscriberShellSnapshot")(
-  function* <E1, E2, E3, E4, E5>(input: {
+  function* <E1, E2, E3, E4, E5, E6 = never>(input: {
     readonly sql: SqlClient.SqlClient;
     readonly listShellIndex: Effect.Effect<ReadonlyArray<ActiveShellIndexEntry>, E1>;
     readonly readThreads: (
       threadIds: ReadonlyArray<ThreadId> | undefined,
     ) => Effect.Effect<Effect.Effect<OrchestrationV2ThreadShellSnapshot, E3>, E2>;
     readonly listProjects: Effect.Effect<ReadonlyArray<OrchestrationProjectShell>, E4>;
+    readonly listWorkspaces?: Effect.Effect<ReadonlyArray<OrchestrationWorkspaceShell>, E6>;
     readonly latestSequence: Effect.Effect<number, E5>;
     readonly options: ShellSubscriberOptions;
   }) {
@@ -531,6 +539,8 @@ export const loadSubscriberShellSnapshot = Effect.fn("ShellStream.loadSubscriber
               index === null ? undefined : shellSubscriberThreadIds(index, input.options),
             ),
             projects: yield* input.listProjects,
+            workspaces:
+              input.listWorkspaces === undefined ? undefined : yield* input.listWorkspaces,
             snapshotSequence: yield* input.latestSequence,
           };
         }),
@@ -538,6 +548,7 @@ export const loadSubscriberShellSnapshot = Effect.fn("ShellStream.loadSubscriber
       .pipe(NodeSqliteClient.readOnly);
     const base = buildActiveShellSnapshot({
       projects: read.projects,
+      ...(read.workspaces === undefined ? {} : { workspaces: read.workspaces }),
       threads: yield* read.decodeThreads,
       snapshotSequence: read.snapshotSequence,
     });
@@ -559,10 +570,12 @@ export const loadShellSnapshotParts = Effect.fn("ShellStream.loadShellSnapshotPa
   E2,
   E3,
   E4,
+  E5 = never,
 >(input: {
   readonly sql: SqlClient.SqlClient;
   readonly readThreads: Effect.Effect<Effect.Effect<OrchestrationV2ThreadShellSnapshot, E2>, E1>;
   readonly listProjects: Effect.Effect<ReadonlyArray<OrchestrationProjectShell>, E3>;
+  readonly listWorkspaces?: Effect.Effect<ReadonlyArray<OrchestrationWorkspaceShell>, E5>;
   readonly latestSequence: Effect.Effect<number, E4>;
 }) {
   const read = yield* input.sql
@@ -570,12 +583,17 @@ export const loadShellSnapshotParts = Effect.fn("ShellStream.loadShellSnapshotPa
       Effect.all({
         decodeThreads: input.readThreads,
         projects: input.listProjects,
+        workspaces:
+          input.listWorkspaces === undefined
+            ? Effect.succeed<ReadonlyArray<OrchestrationWorkspaceShell> | undefined>(undefined)
+            : input.listWorkspaces,
         snapshotSequence: input.latestSequence,
       }),
     )
     .pipe(NodeSqliteClient.readOnly);
   return {
     projects: read.projects,
+    ...(read.workspaces === undefined ? {} : { workspaces: read.workspaces }),
     threads: yield* read.decodeThreads,
     snapshotSequence: read.snapshotSequence,
   };
@@ -625,6 +643,10 @@ export type ShellApplicationEvent =
       Extract<ApplicationStoredEvent, { readonly aggregateKind: "project" }>,
       "aggregateKind" | "aggregateId" | "type" | "sequence"
     >
+  | Pick<
+      Extract<ApplicationStoredEvent, { readonly aggregateKind: "workspace" }>,
+      "aggregateKind" | "aggregateId" | "type" | "sequence"
+    >
   | {
       readonly sequence: number;
       readonly event: Pick<OrchestrationV2StoredEvent["event"], "threadId">;
@@ -661,14 +683,23 @@ export function shouldPublishShellApplicationEvent(
 
 /** Shell updates refetch an aggregate; drop transcript bodies before retaining an event. */
 export function toShellApplicationEvent(stored: ApplicationStoredEvent): ShellApplicationEvent {
-  return "aggregateKind" in stored
-    ? {
-        aggregateKind: stored.aggregateKind,
+  if ("aggregateKind" in stored) {
+    if (stored.aggregateKind === "project") {
+      return {
+        aggregateKind: "project",
         aggregateId: stored.aggregateId,
         type: stored.type,
         sequence: stored.sequence,
-      }
-    : { sequence: stored.sequence, event: { threadId: stored.event.threadId } };
+      };
+    }
+    return {
+      aggregateKind: "workspace",
+      aggregateId: stored.aggregateId,
+      type: stored.type,
+      sequence: stored.sequence,
+    };
+  }
+  return { sequence: stored.sequence, event: { threadId: stored.event.threadId } };
 }
 
 export function coalesceShellApplicationEvents<A extends ShellApplicationEvent>(
@@ -678,7 +709,7 @@ export function coalesceShellApplicationEvents<A extends ShellApplicationEvent>(
   for (const stored of events) {
     const key =
       "aggregateKind" in stored
-        ? `project:${stored.aggregateId}`
+        ? `${stored.aggregateKind}:${stored.aggregateId}`
         : `thread:${stored.event.threadId}`;
     latestByAggregate.set(key, stored);
   }

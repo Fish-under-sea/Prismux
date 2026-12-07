@@ -640,7 +640,6 @@ describe("SidebarChrome Orca header order & footer utility cleanup", () => {
                   onBrowseFolder: vi.fn(),
                   onOpenCloneDialog: vi.fn(),
                   onOpenCreateProjectDialog: vi.fn(),
-                  onOpenCreateWorkspace: vi.fn(),
                 }),
                 createElement(SidebarRailMonogramButton, {
                   icon: createElement(ProjectMonogram, { text: "PX", color: "blue" }),
@@ -671,7 +670,8 @@ describe("SidebarChrome Orca header order & footer utility cleanup", () => {
     expect(fullRailHtml).toContain('aria-label="夜间工场与邮箱"');
     expect(fullRailHtml).not.toContain('aria-label="Prismux 手机端"');
     expect(fullRailHtml).toContain('aria-label="通知"');
-    expect(fullRailHtml).toContain('aria-label="新工作区"');
+    expect(fullRailHtml).toContain('aria-label="添加项目"');
+    expect(fullRailHtml).not.toContain('data-orca-new-workspace-trigger="true"');
     expect(fullRailHtml).toContain('aria-label="Prismux"');
     expect(fullRailHtml).toContain('data-sidebar-utility-item="locate"');
     expect(fullRailHtml).toContain('aria-label="定位当前会话"');
@@ -801,7 +801,6 @@ describe("SidebarChrome Orca header order & footer utility cleanup", () => {
                     onBrowseFolder: vi.fn(),
                     onOpenCloneDialog: vi.fn(),
                     onOpenCreateProjectDialog: vi.fn(),
-                    onOpenCreateWorkspace: vi.fn(),
                   }),
                   createElement(chromeMod.SidebarRailMonogramButton, {
                     icon: createElement(ProjectMonogram, { text: "PX", color: "blue" }),
@@ -860,7 +859,7 @@ describe("SidebarChrome Orca header order & footer utility cleanup", () => {
       expect(zhTexts).toContain("夜间工场与邮箱");
       expect(zhTexts).not.toContain("Prismux 手机端");
       expect(zhTexts).toContain("通知");
-      expect(zhTexts).toContain("新工作区");
+      expect(zhTexts).toContain("添加项目");
       expect(zhTexts).toContain("Prismux");
       expect(zhTexts).toContain("修复侧边栏 Prismux");
       expect(zhTexts).toContain("定位当前会话");
@@ -911,7 +910,7 @@ describe("SidebarChrome Orca header order & footer utility cleanup", () => {
       expect(enTexts).toContain("Overnight Factory");
       expect(enTexts).not.toContain("Prismux Mobile");
       expect(enTexts).toContain("Notifications");
-      expect(enTexts).toContain("New workspace");
+      expect(enTexts).toContain("Add project");
       expect(enTexts).toContain("Prismux");
       expect(enTexts).toContain("Locate current thread");
       expect(enTexts).toContain("Tasks");

@@ -1,4 +1,12 @@
-import type { EnvironmentId, EnvironmentMachineKind, ProjectId } from "@prismux/core-contracts";
+import type {
+  EnvironmentId,
+  EnvironmentMachineKind,
+  ProjectIconOverride,
+  ProjectId,
+  WorkspaceId,
+  WorkspaceKind,
+} from "@prismux/core-contracts";
+import { primaryWorkspaceId } from "@prismux/core-contracts";
 
 import { resolveEnvironmentOptionLabel, type EnvMode } from "../BranchToolbar.logic";
 import type { MessageResolver } from "../../i18n/messages";
@@ -19,6 +27,20 @@ export interface ComposerLocationProjectInput {
   readonly environmentId: EnvironmentId;
   readonly title: string;
   readonly workspaceRoot: string;
+  readonly faviconPath?: string | null | undefined;
+  readonly projectIcon?: ProjectIconOverride | null | undefined;
+  readonly archivedAt?: string | null | undefined;
+}
+
+export interface ComposerLocationWorkspaceInput {
+  readonly id: WorkspaceId;
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly kind: WorkspaceKind;
+  readonly title: string;
+  readonly hasCustomTitle?: boolean | undefined;
+  readonly worktreePath: string | null;
+  readonly branch: string | null;
   readonly archivedAt?: string | null | undefined;
 }
 
@@ -39,17 +61,33 @@ export interface ResolvedComposerHostDisplay {
   }[];
 }
 
-export type ComposerWorkspaceDisplayKind = "scratch" | "project" | "worktree" | "new-worktree";
+export interface ResolvedComposerProjectDisplay {
+  readonly project: ComposerLocationProjectInput | null;
+  readonly projectId: ProjectId | null;
+  readonly environmentId: EnvironmentId | null;
+  readonly displayLabel: string;
+  readonly fullPath: string;
+  readonly abbreviatedPath: string;
+  readonly isHomeOrScratch: boolean;
+}
+
+export type ComposerWorkspaceDisplayKind =
+  | "scratch"
+  | "primary"
+  | "worktree"
+  | "logical"
+  | "new-worktree";
 
 export interface ResolvedComposerWorkspaceDisplay {
+  readonly visible: boolean;
   readonly kind: ComposerWorkspaceDisplayKind;
+  readonly workspaceId: WorkspaceId | null;
   readonly displayLabel: string;
   readonly fullPath: string;
   readonly abbreviatedPath: string;
   readonly projectId: ProjectId | null;
   readonly environmentId: EnvironmentId | null;
   readonly isHomeOrScratch: boolean;
-  readonly canToggleWorktreeMode: boolean;
   readonly envMode: EnvMode;
 }
 
@@ -62,7 +100,6 @@ export interface ComposerBranchOption {
 export interface ResolvedComposerBranchChipDisplay {
   readonly visible: boolean;
   readonly branchName: string | null;
-  readonly checkoutLabel: string;
   readonly displayLabel: string;
   readonly tooltip: string;
   readonly isWorktree: boolean;
@@ -77,7 +114,6 @@ export function normalizePathForComparison(rawPath: string | null | undefined): 
   const trimmed = rawPath.trim();
   if (trimmed.length === 0) return "";
   const unified = trimmed.replaceAll("\\", "/");
-  // Keep root paths ("/" or "C:/") intact, strip trailing slashes elsewhere.
   if (unified === "/" || /^[a-zA-Z]:\/$/.test(unified)) {
     return /^[a-zA-Z]:\//.test(unified) ? unified.toLowerCase() : unified;
   }
@@ -95,7 +131,6 @@ export function extractPathBasename(rawPath: string | null | undefined): string 
   if (trimmed === "~") return "~";
   const withoutTrailing = trimmed.replace(/[\\/]+$/, "");
   if (withoutTrailing.length === 0) return "/";
-  // Drive root like "D:" -> "D:\"
   if (/^[a-zA-Z]:$/.test(withoutTrailing)) {
     return `${withoutTrailing}\\`;
   }
@@ -131,7 +166,6 @@ export function abbreviateWorkspacePath(
     }
   }
 
-  // Recognize common user home directories when no explicit homeRoot was supplied.
   const unixHomeMatch = /^(\/(?:Users|home)\/[^/]+)(\/.*)?$/.exec(trimmed);
   if (unixHomeMatch) {
     return unixHomeMatch[2] ? `~${unixHomeMatch[2]}` : "~";
@@ -146,9 +180,7 @@ export function abbreviateWorkspacePath(
 }
 
 /**
- * Resolves the work-location host label (e.g. `ROG-FISH`) and full selectable environment list.
- * Prefers the server's real runtime hostname (`serverConfig.environment.label`) over generic
- * saved placeholders like "Local environment".
+ * Resolves Pill 1: Machine environment / Host (e.g. `ROG-FISH`).
  */
 export function resolveComposerHostDisplay(input: {
   readonly activeEnvironmentId: EnvironmentId | null;
@@ -216,21 +248,14 @@ export function resolveComposerHostDisplay(input: {
 }
 
 /**
- * Resolves the current workspace / directory display for the Orca-style below-composer bar.
- * Falls back cleanly to `~` when there is no active project or when running in the scratch root.
+ * Resolves Pill 2: Project (always displays project name & icon; `~` in Scratch / No project mode).
  */
-export function resolveComposerWorkspaceDisplay(input: {
+export function resolveComposerProjectDisplay(input: {
   readonly activeProject: ComposerLocationProjectInput | null;
-  readonly activeWorktreePath: string | null;
-  readonly draftEnvMode: EnvMode | null;
-  readonly isDraft: boolean;
   readonly scratchWorkspaceRoot: string | null;
   readonly isScratch: boolean;
-}): ResolvedComposerWorkspaceDisplay {
-  const { activeProject, activeWorktreePath, draftEnvMode, isDraft, scratchWorkspaceRoot } = input;
-  const effectiveEnvMode: EnvMode =
-    activeWorktreePath !== null ? "worktree" : (draftEnvMode ?? "local");
-
+}): ResolvedComposerProjectDisplay {
+  const { activeProject, scratchWorkspaceRoot } = input;
   const projectMatchesScratch =
     activeProject !== null &&
     scratchWorkspaceRoot !== null &&
@@ -238,38 +263,16 @@ export function resolveComposerWorkspaceDisplay(input: {
       normalizePathForComparison(scratchWorkspaceRoot);
 
   const isHomeOrScratch = activeProject === null || input.isScratch || projectMatchesScratch;
-
   if (isHomeOrScratch) {
     const rawPath = activeProject?.workspaceRoot ?? scratchWorkspaceRoot ?? "~";
     return {
-      kind: "scratch",
+      project: null,
+      projectId: activeProject?.id ?? null,
+      environmentId: activeProject?.environmentId ?? null,
       displayLabel: "~",
       fullPath: rawPath,
       abbreviatedPath: abbreviateWorkspacePath(rawPath, scratchWorkspaceRoot),
-      projectId: activeProject?.id ?? null,
-      environmentId: activeProject?.environmentId ?? null,
       isHomeOrScratch: true,
-      canToggleWorktreeMode: false,
-      envMode: "local",
-    };
-  }
-
-  if (activeWorktreePath && activeWorktreePath.trim().length > 0) {
-    const worktreeName =
-      extractPathBasename(activeWorktreePath) ||
-      activeProject.title.trim() ||
-      extractPathBasename(activeProject.workspaceRoot) ||
-      "~";
-    return {
-      kind: "worktree",
-      displayLabel: worktreeName,
-      fullPath: activeWorktreePath,
-      abbreviatedPath: abbreviateWorkspacePath(activeWorktreePath, scratchWorkspaceRoot),
-      projectId: activeProject.id,
-      environmentId: activeProject.environmentId,
-      isHomeOrScratch: false,
-      canToggleWorktreeMode: isDraft,
-      envMode: "worktree",
     };
   }
 
@@ -281,21 +284,154 @@ export function resolveComposerWorkspaceDisplay(input: {
       : activeProject.title.trim() || extractPathBasename(projectRoot) || "~";
 
   return {
-    kind: effectiveEnvMode === "worktree" ? "new-worktree" : "project",
+    project: activeProject,
+    projectId: activeProject.id,
+    environmentId: activeProject.environmentId,
     displayLabel: label,
     fullPath: projectRoot,
     abbreviatedPath: abbreviated,
-    projectId: activeProject.id,
-    environmentId: activeProject.environmentId,
     isHomeOrScratch: abbreviated === "~",
-    canToggleWorktreeMode: isDraft,
-    envMode: effectiveEnvMode,
   };
 }
 
 /**
- * Resolves the AGY 2.0 top-tray branch/checkout pill (e.g. `main / 本地工作副本` or
- * `feat/agy / 当前工作树`). Hidden when running in scratch/no-project mode without a Git branch.
+ * Resolves Pill 3: Workspace inside the active project (`Primary workspace`, Worktree, or Logical workspace).
+ */
+export function resolveComposerWorkspaceDisplay(input: {
+  readonly activeProject: ComposerLocationProjectInput | null;
+  readonly activeWorkspace?: ComposerLocationWorkspaceInput | null | undefined;
+  readonly activeWorktreePath: string | null;
+  readonly draftEnvMode: EnvMode | null;
+  readonly isDraft: boolean;
+  readonly scratchWorkspaceRoot: string | null;
+  readonly isScratch: boolean;
+  readonly labels?: {
+    readonly primaryWorkspace?: string;
+    readonly newWorktree?: string;
+  };
+}): ResolvedComposerWorkspaceDisplay {
+  const primaryLabel = input.labels?.primaryWorkspace ?? "Primary workspace";
+  const newWorktreeLabel = input.labels?.newWorktree ?? "New worktree";
+  const projectDisplay = resolveComposerProjectDisplay({
+    activeProject: input.activeProject,
+    scratchWorkspaceRoot: input.scratchWorkspaceRoot,
+    isScratch: input.isScratch,
+  });
+
+  if (projectDisplay.isHomeOrScratch || input.activeProject === null) {
+    return {
+      visible: false,
+      kind: "scratch",
+      workspaceId: null,
+      displayLabel: "~",
+      fullPath: projectDisplay.fullPath,
+      abbreviatedPath: projectDisplay.abbreviatedPath,
+      projectId: projectDisplay.projectId,
+      environmentId: projectDisplay.environmentId,
+      isHomeOrScratch: true,
+      envMode: "local",
+    };
+  }
+
+  const ws = input.activeWorkspace ?? null;
+  if (ws !== null) {
+    const resolvedPath = ws.worktreePath ?? input.activeProject.workspaceRoot;
+    if (ws.kind === "primary") {
+      return {
+        visible: true,
+        kind: "primary",
+        workspaceId: ws.id,
+        displayLabel: ws.hasCustomTitle ? ws.title : primaryLabel,
+        fullPath: resolvedPath,
+        abbreviatedPath: abbreviateWorkspacePath(resolvedPath, input.scratchWorkspaceRoot),
+        projectId: input.activeProject.id,
+        environmentId: input.activeProject.environmentId,
+        isHomeOrScratch: false,
+        envMode: "local",
+      };
+    }
+    if (ws.kind === "logical") {
+      return {
+        visible: true,
+        kind: "logical",
+        workspaceId: ws.id,
+        displayLabel: ws.title,
+        fullPath: resolvedPath,
+        abbreviatedPath: abbreviateWorkspacePath(resolvedPath, input.scratchWorkspaceRoot),
+        projectId: input.activeProject.id,
+        environmentId: input.activeProject.environmentId,
+        isHomeOrScratch: false,
+        envMode: "local",
+      };
+    }
+    return {
+      visible: true,
+      kind: "worktree",
+      workspaceId: ws.id,
+      displayLabel: ws.title || extractPathBasename(resolvedPath) || primaryLabel,
+      fullPath: resolvedPath,
+      abbreviatedPath: abbreviateWorkspacePath(resolvedPath, input.scratchWorkspaceRoot),
+      projectId: input.activeProject.id,
+      environmentId: input.activeProject.environmentId,
+      isHomeOrScratch: false,
+      envMode: "worktree",
+    };
+  }
+
+  if (input.activeWorktreePath && input.activeWorktreePath.trim().length > 0) {
+    const worktreeName =
+      extractPathBasename(input.activeWorktreePath) ||
+      input.activeProject.title.trim() ||
+      extractPathBasename(input.activeProject.workspaceRoot) ||
+      primaryLabel;
+    return {
+      visible: true,
+      kind: "worktree",
+      workspaceId: null,
+      displayLabel: worktreeName,
+      fullPath: input.activeWorktreePath,
+      abbreviatedPath: abbreviateWorkspacePath(
+        input.activeWorktreePath,
+        input.scratchWorkspaceRoot,
+      ),
+      projectId: input.activeProject.id,
+      environmentId: input.activeProject.environmentId,
+      isHomeOrScratch: false,
+      envMode: "worktree",
+    };
+  }
+
+  if (input.isDraft && input.draftEnvMode === "worktree") {
+    return {
+      visible: true,
+      kind: "new-worktree",
+      workspaceId: null,
+      displayLabel: newWorktreeLabel,
+      fullPath: input.activeProject.workspaceRoot,
+      abbreviatedPath: projectDisplay.abbreviatedPath,
+      projectId: input.activeProject.id,
+      environmentId: input.activeProject.environmentId,
+      isHomeOrScratch: false,
+      envMode: "worktree",
+    };
+  }
+
+  return {
+    visible: true,
+    kind: "primary",
+    workspaceId: primaryWorkspaceId(input.activeProject.id),
+    displayLabel: primaryLabel,
+    fullPath: input.activeProject.workspaceRoot,
+    abbreviatedPath: projectDisplay.abbreviatedPath,
+    projectId: input.activeProject.id,
+    environmentId: input.activeProject.environmentId,
+    isHomeOrScratch: false,
+    envMode: "local",
+  };
+}
+
+/**
+ * Resolves Pill 4: Git branch pill (purely displays the branch name without mixing checkout/workspace copy).
  */
 export function resolveComposerBranchChipDisplay(input: {
   readonly activeBranch: string | null | undefined;
@@ -303,24 +439,11 @@ export function resolveComposerBranchChipDisplay(input: {
   readonly hasWorktreePath: boolean;
   readonly isHomeOrScratch: boolean;
   readonly isGitRepo: boolean;
-  readonly labels?: {
-    readonly localCheckout: string;
-    readonly currentWorktree: string;
-    readonly newWorktree: string;
-  };
+  readonly detachedHeadLabel?: string;
 }): ResolvedComposerBranchChipDisplay {
-  const localCheckout = input.labels?.localCheckout ?? "Local checkout";
-  const currentWorktree = input.labels?.currentWorktree ?? "Current worktree";
-  const newWorktree = input.labels?.newWorktree ?? "New worktree";
-
   const trimmedBranch = input.activeBranch?.trim() ?? "";
   const branchName = trimmedBranch.length > 0 ? trimmedBranch : null;
   const isWorktree = input.hasWorktreePath || input.envMode === "worktree";
-  const checkoutLabel = input.hasWorktreePath
-    ? currentWorktree
-    : input.envMode === "worktree"
-      ? newWorktree
-      : localCheckout;
 
   const visible =
     !input.isHomeOrScratch &&
@@ -329,14 +452,13 @@ export function resolveComposerBranchChipDisplay(input: {
       input.hasWorktreePath ||
       input.envMode === "worktree");
 
-  const displayLabel = branchName ? `${branchName} / ${checkoutLabel}` : checkoutLabel;
+  const displayLabel = branchName ?? input.detachedHeadLabel ?? "HEAD";
 
   return {
     visible,
     branchName,
-    checkoutLabel,
     displayLabel,
-    tooltip: displayLabel,
+    tooltip: branchName ?? displayLabel,
     isWorktree,
     envMode: isWorktree ? "worktree" : "local",
   };

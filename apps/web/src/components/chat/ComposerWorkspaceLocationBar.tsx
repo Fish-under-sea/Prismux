@@ -1,9 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeProjectRef } from "@prismux/client-runtime/environment";
+import { scopedProjectKey, scopeProjectRef } from "@prismux/client-runtime/environment";
 import {
   findProjectByPath,
   inferProjectTitleFromPath,
   isScratchProject,
+  resolveWorkspaceIdForThread,
 } from "@prismux/client-runtime/state/projects";
 import {
   deriveLogicalProjectKeyFromSettings,
@@ -18,9 +19,11 @@ import { thrownErrorMessage } from "@prismux/client-runtime/errors";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
+  primaryWorkspaceId,
   resolveEnvironmentMachineKind,
   type EnvironmentId,
   type ProjectId,
+  type WorkspaceId,
 } from "@prismux/core-contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
@@ -33,7 +36,9 @@ import {
   FolderOpenIcon,
   FolderPlusIcon,
   GitBranchIcon,
+  LayersIcon,
   MessageSquareDashedIcon,
+  PlusIcon,
   SettingsIcon,
 } from "lucide-react";
 import { memo, useState } from "react";
@@ -48,15 +53,17 @@ import { useThreadRouteTarget } from "~/hooks/useThreadRouteTarget";
 import { seedDraftModelSelection } from "~/lib/seedDraftModelSelection";
 import { cn, newProjectId } from "~/lib/utils";
 import { readLocalApi } from "~/localApi";
-import { useProjects, useQuietThreadShell } from "~/state/entities";
+import { useProjects, useProjectWorkspaces, useQuietThreadShell } from "~/state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { projectEnvironment } from "~/state/projects";
 import { useEnvironmentQuery } from "~/state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { chatGitStatusAtom, NO_CHAT_GIT_STATUS_ATOM, vcsEnvironment } from "~/state/vcs";
-import type { EnvMode } from "../BranchToolbar.logic";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
+import { ProjectFavicon } from "../ProjectFavicon";
+import { requestOpenCreateWorkspace } from "../sidebar/prismuxSidebarQuickNav.logic";
+import { isChiefWorkspaceProject } from "../sidebar/sidebarWorkspaceGrouping";
 import {
   Menu,
   MenuGroup,
@@ -74,11 +81,14 @@ import {
   abbreviateWorkspacePath,
   resolveComposerBranchChipDisplay,
   resolveComposerHostDisplay,
+  resolveComposerProjectDisplay,
   resolveComposerWorkspaceDisplay,
   type ComposerBranchOption,
   type ComposerLocationProjectInput,
+  type ComposerLocationWorkspaceInput,
   type ResolvedComposerBranchChipDisplay,
   type ResolvedComposerHostDisplay,
+  type ResolvedComposerProjectDisplay,
   type ResolvedComposerWorkspaceDisplay,
 } from "./composerWorkspaceLocation.logic";
 
@@ -94,7 +104,10 @@ const TOP_TRAY_PILL_BUTTON_CLASS =
 export interface ComposerWorkspaceLocationBarViewProps {
   readonly variant?: ComposerLocationBarVariant | undefined;
   readonly host: ResolvedComposerHostDisplay;
+  readonly project: ResolvedComposerProjectDisplay;
   readonly workspace: ResolvedComposerWorkspaceDisplay;
+  readonly workspaces?: readonly ComposerLocationWorkspaceInput[] | undefined;
+  readonly canCreateWorkspace?: boolean | undefined;
   readonly branch?: ResolvedComposerBranchChipDisplay | null | undefined;
   readonly branchOptions?: readonly ComposerBranchOption[] | undefined;
   readonly isLoadingBranches?: boolean | undefined;
@@ -108,7 +121,8 @@ export interface ComposerWorkspaceLocationBarViewProps {
   readonly onManageEnvironments: () => void;
   readonly onSelectProject: (project: ComposerLocationProjectInput) => void;
   readonly onSelectScratch: () => void;
-  readonly onChangeEnvMode?: ((mode: EnvMode) => void) | undefined;
+  readonly onSelectWorkspace?: ((workspace: ComposerLocationWorkspaceInput) => void) | undefined;
+  readonly onCreateWorkspace?: (() => void) | undefined;
   readonly onBranchMenuOpenChange?: ((open: boolean) => void) | undefined;
   readonly onSelectBranch?: ((branchName: string) => void) | undefined;
   readonly onCopyBranchName?: (() => void) | undefined;
@@ -117,12 +131,28 @@ export interface ComposerWorkspaceLocationBarViewProps {
   readonly onCopyWorkspacePath?: (() => void) | undefined;
 }
 
+function WorkspaceKindIcon(props: {
+  readonly kind: ResolvedComposerWorkspaceDisplay["kind"] | ComposerLocationWorkspaceInput["kind"];
+  readonly className?: string;
+}) {
+  if (props.kind === "worktree" || props.kind === "new-worktree" || props.kind === "task_folder") {
+    return <FolderGit2Icon aria-hidden="true" className={props.className} />;
+  }
+  if (props.kind === "logical") {
+    return <LayersIcon aria-hidden="true" className={props.className} />;
+  }
+  return <FolderIcon aria-hidden="true" className={props.className} />;
+}
+
 export function ComposerWorkspaceLocationBarView(props: ComposerWorkspaceLocationBarViewProps) {
   const gt = useGT();
   const {
     variant = "top-tray",
     host,
+    project,
     workspace,
+    workspaces = [],
+    canCreateWorkspace = true,
     branch = null,
     branchOptions = [],
     isLoadingBranches = false,
@@ -136,7 +166,8 @@ export function ComposerWorkspaceLocationBarView(props: ComposerWorkspaceLocatio
     onManageEnvironments,
     onSelectProject,
     onSelectScratch,
-    onChangeEnvMode,
+    onSelectWorkspace,
+    onCreateWorkspace,
     onBranchMenuOpenChange,
     onSelectBranch,
     onCopyBranchName,
@@ -148,14 +179,11 @@ export function ComposerWorkspaceLocationBarView(props: ComposerWorkspaceLocatio
   const isTopTray = variant === "top-tray";
   const buttonClassName = isTopTray ? TOP_TRAY_PILL_BUTTON_CLASS : FOOTER_META_BUTTON_CLASS;
 
-  const WorkspaceIcon =
-    workspace.kind === "worktree" || workspace.kind === "new-worktree"
-      ? FolderGit2Icon
-      : FolderIcon;
-
   const hostLabelById = new Map(host.options.map((env) => [env.environmentId, env.label] as const));
   const multiEnvironment = host.options.length > 1;
+  const primaryWorkspaceLabel = gt("Primary workspace");
 
+  // 1. 机器环境 (Host / Machine Environment)
   const hostMenuNode = (
     <Menu key="host">
       <Tooltip>
@@ -251,8 +279,9 @@ export function ComposerWorkspaceLocationBarView(props: ComposerWorkspaceLocatio
     </Menu>
   );
 
-  const workspaceMenuNode = (
-    <Menu key="workspace">
+  // 2. 项目 (Project with ProjectFavicon)
+  const projectMenuNode = (
+    <Menu key="project">
       <Tooltip>
         <TooltipTrigger
           render={
@@ -260,17 +289,22 @@ export function ComposerWorkspaceLocationBarView(props: ComposerWorkspaceLocatio
               render={
                 <button
                   type="button"
-                  data-composer-workspace-picker="true"
-                  data-workspace-kind={workspace.kind}
-                  aria-label={gt("Workspace") + `: ${workspace.displayLabel}`}
+                  data-composer-project-picker="true"
+                  data-project-id={project.projectId ?? ""}
+                  data-project-scratch={project.isHomeOrScratch ? "true" : "false"}
+                  aria-label={gt("Project") + `: ${project.displayLabel}`}
                   className={buttonClassName}
                 />
               }
             />
           }
         >
-          <WorkspaceIcon aria-hidden="true" className="size-3.5 shrink-0 opacity-75" />
-          <span className="min-w-0 truncate">{workspace.displayLabel}</span>
+          {project.project !== null ? (
+            <ProjectFavicon project={project.project} className="size-3.5 shrink-0" />
+          ) : (
+            <MessageSquareDashedIcon aria-hidden="true" className="size-3.5 shrink-0 opacity-75" />
+          )}
+          <span className="min-w-0 truncate">{project.displayLabel}</span>
           {isTopTray ? (
             <ChevronDownIcon aria-hidden="true" className="size-3 shrink-0 opacity-55" />
           ) : null}
@@ -281,77 +315,45 @@ export function ComposerWorkspaceLocationBarView(props: ComposerWorkspaceLocatio
           align="start"
           className="max-w-80 break-all"
         >
-          {workspace.isHomeOrScratch
-            ? `${workspace.fullPath} (${gt("No project")})`
-            : workspace.fullPath}
+          {project.isHomeOrScratch ? `${project.fullPath} (${gt("No project")})` : project.fullPath}
         </TooltipPopup>
       </Tooltip>
       <MenuPopup
         data-pmx-glass-zone="overlays"
-        data-composer-workspace-menu="true"
+        data-composer-project-menu="true"
         side="top"
         align="start"
         sideOffset={6}
         className="min-w-60 max-w-80"
       >
-        {workspace.canToggleWorktreeMode && onChangeEnvMode ? (
-          <>
-            <MenuGroup>
-              <MenuGroupLabel>
-                <T>Workspace</T>
-              </MenuGroupLabel>
-              <MenuRadioGroup
-                value={workspace.envMode}
-                onValueChange={(value) => {
-                  if (value === "local" || value === "worktree") {
-                    onChangeEnvMode(value);
-                  }
-                }}
-              >
-                <MenuRadioItem value="local" closeOnClick data-workspace-mode-option="local">
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <FolderIcon className="size-3.5 shrink-0" aria-hidden="true" />
-                    <span className="truncate">{gt("Current checkout")}</span>
-                  </span>
-                </MenuRadioItem>
-                <MenuRadioItem value="worktree" closeOnClick data-workspace-mode-option="worktree">
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <FolderGit2Icon className="size-3.5 shrink-0" aria-hidden="true" />
-                    <span className="truncate">{gt("New worktree")}</span>
-                  </span>
-                </MenuRadioItem>
-              </MenuRadioGroup>
-            </MenuGroup>
-            <MenuSeparator />
-          </>
-        ) : null}
-
         <MenuGroup>
           <MenuGroupLabel>
             <T>Projects</T>
           </MenuGroupLabel>
           <div className="max-h-56 overflow-y-auto">
-            {projects.map((project) => {
+            {projects.map((candidate) => {
               const isActive =
-                !workspace.isHomeOrScratch &&
-                workspace.projectId === project.id &&
-                workspace.environmentId === project.environmentId;
-              const envSuffix = multiEnvironment ? hostLabelById.get(project.environmentId) : null;
+                !project.isHomeOrScratch &&
+                project.projectId === candidate.id &&
+                project.environmentId === candidate.environmentId;
+              const envSuffix = multiEnvironment
+                ? hostLabelById.get(candidate.environmentId)
+                : null;
               return (
                 <MenuItem
-                  key={`${project.environmentId}:${project.id}`}
-                  data-workspace-project-option={project.id}
-                  onClick={() => onSelectProject(project)}
+                  key={`${candidate.environmentId}:${candidate.id}`}
+                  data-workspace-project-option={candidate.id}
+                  onClick={() => onSelectProject(candidate)}
                 >
-                  <FolderIcon className="size-3.5 shrink-0 opacity-80" aria-hidden="true" />
+                  <ProjectFavicon project={candidate} className="size-3.5 shrink-0" />
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate text-xs font-medium text-foreground">
-                      {project.title}
+                      {candidate.title}
                     </span>
                     <span className="truncate text-2xs text-muted-foreground">
                       {envSuffix
-                        ? `${envSuffix} · ${abbreviateWorkspacePath(project.workspaceRoot)}`
-                        : abbreviateWorkspacePath(project.workspaceRoot)}
+                        ? `${envSuffix} · ${abbreviateWorkspacePath(candidate.workspaceRoot)}`
+                        : abbreviateWorkspacePath(candidate.workspaceRoot)}
                     </span>
                   </span>
                   {isActive ? (
@@ -371,7 +373,7 @@ export function ComposerWorkspaceLocationBarView(props: ComposerWorkspaceLocatio
                   <span className="truncate">{gt("No project")}</span>
                   <span className="text-2xs font-mono text-muted-foreground">~</span>
                 </span>
-                {workspace.isHomeOrScratch ? (
+                {project.isHomeOrScratch ? (
                   <CheckIcon className="size-3.5 shrink-0 text-foreground" aria-hidden="true" />
                 ) : null}
               </MenuItem>
@@ -396,17 +398,130 @@ export function ComposerWorkspaceLocationBarView(props: ComposerWorkspaceLocatio
           <FolderPlusIcon className="size-3.5 shrink-0" aria-hidden="true" />
           <span className="min-w-0 flex-1 truncate">{gt("Add project")}</span>
         </MenuItem>
-
-        {onCopyWorkspacePath && workspace.fullPath && workspace.fullPath !== "~" ? (
-          <MenuItem data-workspace-copy-path="true" onClick={onCopyWorkspacePath}>
-            <CopyIcon className="size-3.5 shrink-0" aria-hidden="true" />
-            <span className="min-w-0 flex-1 truncate">{gt("Copy full path")}</span>
-          </MenuItem>
-        ) : null}
       </MenuPopup>
     </Menu>
   );
 
+  // 3. 工作区 (Workspace within the selected project)
+  const workspaceMenuNode = workspace.visible ? (
+    <Menu key="workspace">
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <MenuTrigger
+              render={
+                <button
+                  type="button"
+                  data-composer-workspace-picker="true"
+                  data-workspace-kind={workspace.kind}
+                  data-workspace-id={workspace.workspaceId ?? ""}
+                  aria-label={gt("Workspace") + `: ${workspace.displayLabel}`}
+                  className={buttonClassName}
+                />
+              }
+            />
+          }
+        >
+          <WorkspaceKindIcon kind={workspace.kind} className="size-3.5 shrink-0 opacity-75" />
+          <span className="min-w-0 truncate">{workspace.displayLabel}</span>
+          {isTopTray ? (
+            <ChevronDownIcon aria-hidden="true" className="size-3 shrink-0 opacity-55" />
+          ) : null}
+        </TooltipTrigger>
+        <TooltipPopup
+          data-pmx-glass-zone="overlays"
+          side="top"
+          align="start"
+          className="max-w-80 break-all"
+        >
+          {workspace.fullPath}
+        </TooltipPopup>
+      </Tooltip>
+      <MenuPopup
+        data-pmx-glass-zone="overlays"
+        data-composer-workspace-menu="true"
+        side="top"
+        align="start"
+        sideOffset={6}
+        className="min-w-60 max-w-80"
+      >
+        <MenuGroup>
+          <MenuGroupLabel>
+            <T>Workspaces</T>
+          </MenuGroupLabel>
+          <div className="max-h-56 overflow-y-auto">
+            {workspaces.length > 0 ? (
+              workspaces.map((candidate) => {
+                const isActive =
+                  workspace.workspaceId !== null && workspace.workspaceId === candidate.id;
+                const label =
+                  candidate.kind === "primary" && !candidate.hasCustomTitle
+                    ? primaryWorkspaceLabel
+                    : candidate.title;
+                const subtitle =
+                  candidate.branch ??
+                  (candidate.worktreePath
+                    ? abbreviateWorkspacePath(candidate.worktreePath)
+                    : candidate.kind === "logical"
+                      ? gt("Shared project directory")
+                      : null);
+                return (
+                  <MenuItem
+                    key={candidate.id}
+                    data-composer-workspace-option={candidate.id}
+                    onClick={() => onSelectWorkspace?.(candidate)}
+                  >
+                    <WorkspaceKindIcon
+                      kind={candidate.kind}
+                      className="size-3.5 shrink-0 opacity-80"
+                    />
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate text-xs font-medium text-foreground">{label}</span>
+                      {subtitle ? (
+                        <span className="truncate text-2xs font-mono text-muted-foreground">
+                          {subtitle}
+                        </span>
+                      ) : null}
+                    </span>
+                    {isActive ? (
+                      <CheckIcon className="size-3.5 shrink-0 text-foreground" aria-hidden="true" />
+                    ) : null}
+                  </MenuItem>
+                );
+              })
+            ) : (
+              <MenuItem disabled>
+                <WorkspaceKindIcon kind={workspace.kind} className="size-3.5 shrink-0 opacity-80" />
+                <span className="min-w-0 flex-1 truncate">{workspace.displayLabel}</span>
+                <CheckIcon className="size-3.5 shrink-0 text-foreground" aria-hidden="true" />
+              </MenuItem>
+            )}
+          </div>
+        </MenuGroup>
+
+        {(canCreateWorkspace && onCreateWorkspace) ||
+        (onCopyWorkspacePath && workspace.fullPath && workspace.fullPath !== "~") ? (
+          <MenuSeparator />
+        ) : null}
+
+        {canCreateWorkspace && onCreateWorkspace ? (
+          <MenuItem data-workspace-create-new="true" onClick={onCreateWorkspace}>
+            <PlusIcon className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 flex-1 truncate">{gt("New workspace")}</span>
+          </MenuItem>
+        ) : null}
+
+        {onCopyWorkspacePath && workspace.fullPath && workspace.fullPath !== "~" ? (
+          <MenuItem data-workspace-copy-path="true" onClick={onCopyWorkspacePath}>
+            <CopyIcon className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 flex-1 truncate">{gt("Copy workspace path")}</span>
+          </MenuItem>
+        ) : null}
+      </MenuPopup>
+    </Menu>
+  ) : null;
+
+  // 4. Git 分支 (Git Branch)
   const branchMenuNode =
     isTopTray && branch?.visible ? (
       <Menu key="branch" onOpenChange={onBranchMenuOpenChange}>
@@ -443,38 +558,6 @@ export function ComposerWorkspaceLocationBarView(props: ComposerWorkspaceLocatio
           sideOffset={6}
           className="min-w-56 max-w-80"
         >
-          {workspace.canToggleWorktreeMode && onChangeEnvMode ? (
-            <>
-              <MenuGroup>
-                <MenuGroupLabel>
-                  <T>Workspace</T>
-                </MenuGroupLabel>
-                <MenuRadioGroup
-                  value={workspace.envMode}
-                  onValueChange={(value) => {
-                    if (value === "local" || value === "worktree") {
-                      onChangeEnvMode(value);
-                    }
-                  }}
-                >
-                  <MenuRadioItem value="local" closeOnClick data-branch-mode-option="local">
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      <FolderIcon className="size-3.5 shrink-0" aria-hidden="true" />
-                      <span className="truncate">{gt("Local checkout")}</span>
-                    </span>
-                  </MenuRadioItem>
-                  <MenuRadioItem value="worktree" closeOnClick data-branch-mode-option="worktree">
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      <FolderGit2Icon className="size-3.5 shrink-0" aria-hidden="true" />
-                      <span className="truncate">{gt("New worktree")}</span>
-                    </span>
-                  </MenuRadioItem>
-                </MenuRadioGroup>
-              </MenuGroup>
-              <MenuSeparator />
-            </>
-          ) : null}
-
           <MenuGroup>
             <MenuGroupLabel>
               <T>Switch branch</T>
@@ -541,6 +624,7 @@ export function ComposerWorkspaceLocationBarView(props: ComposerWorkspaceLocatio
       className={cn("flex min-w-0 shrink items-center gap-1", className)}
     >
       {hostMenuNode}
+      {projectMenuNode}
       {workspaceMenuNode}
       {isTopTray ? branchMenuNode : null}
     </div>
@@ -564,6 +648,7 @@ export const ComposerWorkspaceLocationBar = memo(function ComposerWorkspaceLocat
   const { scratchEnvironmentId, scratchWorkspaceRootFor, openScratchProject, startScratchThread } =
     useScratchProject();
   const createProject = useAtomCommand(projectEnvironment.create, { reportFailure: false });
+  const updateProject = useAtomCommand(projectEnvironment.update, { reportFailure: false });
   const switchRef = useAtomCommand(vcsEnvironment.switchRef, { reportFailure: false });
   const [isPickingFolder, setIsPickingFolder] = useState(false);
   const [branchMenuOpen, setBranchMenuOpen] = useState(false);
@@ -599,8 +684,30 @@ export const ComposerWorkspaceLocationBar = memo(function ComposerWorkspaceLocat
         ) ?? null)
       : null;
 
+  const activeProjectRef =
+    activeProject !== null ? scopeProjectRef(activeProject.environmentId, activeProject.id) : null;
+  const projectWorkspaces = useProjectWorkspaces(activeProjectRef);
+  const activeProjectWorkspaces = projectWorkspaces.filter((ws) => ws.archivedAt == null);
+
   const activeWorktreePath: string | null =
     draftSession?.worktreePath ?? activeServerThread?.worktreePath ?? null;
+
+  const resolvedActiveWorkspaceId: WorkspaceId | null =
+    activeProject !== null
+      ? resolveWorkspaceIdForThread(
+          {
+            projectId: activeProject.id,
+            workspaceId: draftSession?.workspaceId ?? activeServerThread?.workspaceId ?? null,
+            worktreePath: activeWorktreePath,
+          },
+          activeProjectWorkspaces,
+        )
+      : null;
+
+  const activeWorkspace =
+    resolvedActiveWorkspaceId !== null
+      ? (activeProjectWorkspaces.find((ws) => ws.id === resolvedActiveWorkspaceId) ?? null)
+      : null;
 
   const activeEnvPresentation =
     activeEnvironmentId !== null
@@ -611,8 +718,10 @@ export const ComposerWorkspaceLocationBar = memo(function ComposerWorkspaceLocat
     scratchWorkspaceRootFor(activeEnvironmentId);
   const activeProjectIsScratch =
     activeProject !== null && isScratchProject(activeProject, activeScratchRoot);
+  const activeProjectIsChief = activeProject !== null && isChiefWorkspaceProject(activeProject);
 
-  const branchCwd = activeWorktreePath ?? activeProject?.workspaceRoot ?? null;
+  const branchCwd =
+    activeWorkspace?.worktreePath ?? activeWorktreePath ?? activeProject?.workspaceRoot ?? null;
   const gitStatus = useAtomValue(
     activeEnvironmentId !== null && branchCwd !== null && !activeProjectIsScratch
       ? chatGitStatusAtom(
@@ -652,31 +761,40 @@ export const ComposerWorkspaceLocationBar = memo(function ComposerWorkspaceLocat
     resolveMessage: m,
   });
 
+  const projectDisplay = resolveComposerProjectDisplay({
+    activeProject,
+    scratchWorkspaceRoot: activeScratchRoot,
+    isScratch: activeProjectIsScratch,
+  });
+
   const workspaceDisplay = resolveComposerWorkspaceDisplay({
     activeProject,
+    activeWorkspace,
     activeWorktreePath,
     draftEnvMode: draftSession?.envMode ?? null,
     isDraft: routeDraftId !== null,
     scratchWorkspaceRoot: activeScratchRoot,
     isScratch: activeProjectIsScratch,
+    labels: {
+      primaryWorkspace: gt("Primary workspace"),
+      newWorktree: gt("New worktree"),
+    },
   });
 
   const activeBranchName =
     gitStatus?.refName ??
+    activeWorkspace?.branch ??
     (routeDraftId !== null ? draftSession?.branch : activeServerThread?.branch) ??
     null;
 
   const branchDisplay = resolveComposerBranchChipDisplay({
     activeBranch: activeBranchName,
     envMode: workspaceDisplay.envMode,
-    hasWorktreePath: activeWorktreePath !== null && activeWorktreePath.trim().length > 0,
+    hasWorktreePath:
+      (activeWorkspace?.worktreePath ?? activeWorktreePath) !== null &&
+      (activeWorkspace?.worktreePath ?? activeWorktreePath ?? "").trim().length > 0,
     isHomeOrScratch: workspaceDisplay.isHomeOrScratch,
     isGitRepo: gitStatus?.isRepo === true,
-    labels: {
-      localCheckout: gt("Local checkout"),
-      currentWorktree: gt("Current worktree"),
-      newWorktree: gt("New worktree"),
-    },
   });
 
   const branchOptions: readonly ComposerBranchOption[] = (branchListQuery.data?.refs ?? []).map(
@@ -691,6 +809,7 @@ export const ComposerWorkspaceLocationBar = memo(function ComposerWorkspaceLocat
     .filter(
       (project) =>
         project.archivedAt == null &&
+        !isChiefWorkspaceProject(project) &&
         !isScratchProject(project, scratchWorkspaceRootFor(project.environmentId)),
     )
     .toSorted((a, b) => a.title.localeCompare(b.title));
@@ -712,16 +831,45 @@ export const ComposerWorkspaceLocationBar = memo(function ComposerWorkspaceLocat
           fullProject,
           projectGroupingSettings,
         );
-        setLogicalProjectDraftThreadId(logicalKey, projectRef, routeDraftId);
+        setLogicalProjectDraftThreadId(logicalKey, projectRef, routeDraftId, {
+          workspaceId: primaryWorkspaceId(project.id),
+          worktreePath: null,
+          envMode: "local",
+        });
         seedDraftModelSelection(routeDraftId, projectRef);
         return;
       }
     }
-    void handleNewThread(projectRef);
+    void handleNewThread(projectRef, { workspaceId: primaryWorkspaceId(project.id) });
+  };
+
+  const handleSelectWorkspace = (targetWorkspace: ComposerLocationWorkspaceInput) => {
+    const projectRef = scopeProjectRef(targetWorkspace.environmentId, targetWorkspace.projectId);
+    if (routeDraftId !== null) {
+      setDraftThreadContext(routeDraftId, {
+        projectRef,
+        workspaceId: targetWorkspace.id,
+        worktreePath: targetWorkspace.worktreePath,
+        branch: targetWorkspace.branch,
+        envMode: targetWorkspace.worktreePath !== null ? "worktree" : "local",
+      });
+      return;
+    }
+    void handleNewThread(projectRef, {
+      workspaceId: targetWorkspace.id,
+      forceNew: true,
+    });
+  };
+
+  const handleCreateWorkspace = () => {
+    if (!activeProject || activeProjectIsChief || activeProjectIsScratch) return;
+    requestOpenCreateWorkspace({
+      projectKey: scopedProjectKey(scopeProjectRef(activeProject.environmentId, activeProject.id)),
+    });
   };
 
   const handleSelectEnvironment = async (nextEnvironmentId: EnvironmentId) => {
-    if (activeProject && !activeProjectIsScratch) {
+    if (activeProject && !activeProjectIsScratch && !activeProjectIsChief) {
       const currentLogicalKey = deriveLogicalProjectKeyFromSettings(
         activeProject,
         projectGroupingSettings,
@@ -729,6 +877,7 @@ export const ComposerWorkspaceLocationBar = memo(function ComposerWorkspaceLocat
       const twin = allProjects.find(
         (candidate) =>
           candidate.archivedAt == null &&
+          !isChiefWorkspaceProject(candidate) &&
           candidate.environmentId === nextEnvironmentId &&
           deriveLogicalProjectKeyFromSettings(candidate, projectGroupingSettings) ===
             currentLogicalKey,
@@ -770,16 +919,8 @@ export const ComposerWorkspaceLocationBar = memo(function ComposerWorkspaceLocat
     await startScratchThread(targetScratchEnvId);
   };
 
-  const handleChangeEnvMode = (nextMode: EnvMode) => {
-    if (!routeDraftId) return;
-    setDraftThreadContext(routeDraftId, {
-      envMode: nextMode,
-      worktreePath: null,
-    });
-  };
-
   const handleSelectBranch = async (branchName: string) => {
-    if (routeDraftId !== null && workspaceDisplay.envMode === "worktree" && !activeWorktreePath) {
+    if (routeDraftId !== null && workspaceDisplay.envMode === "worktree" && !branchCwd) {
       setDraftThreadContext(routeDraftId, { branch: branchName });
       return;
     }
@@ -853,6 +994,13 @@ export const ComposerWorkspaceLocationBar = memo(function ComposerWorkspaceLocat
       pickedPath,
     );
     if (existing) {
+      // Re-picking an archived local project unarchives it automatically.
+      if (existing.archivedAt != null) {
+        await updateProject({
+          environmentId: existing.environmentId,
+          input: { projectId: existing.id, archived: false },
+        });
+      }
       switchToProject(existing);
       return;
     }
@@ -887,7 +1035,11 @@ export const ComposerWorkspaceLocationBar = memo(function ComposerWorkspaceLocat
       return;
     }
 
-    await settlePromise(() => handleNewThread(scopeProjectRef(targetEnvId, projectId)));
+    await settlePromise(() =>
+      handleNewThread(scopeProjectRef(targetEnvId, projectId), {
+        workspaceId: primaryWorkspaceId(projectId),
+      }),
+    );
   };
 
   const handleCopyWorkspacePath = () => {
@@ -914,14 +1066,14 @@ export const ComposerWorkspaceLocationBar = memo(function ComposerWorkspaceLocat
     <ComposerWorkspaceLocationBarView
       variant={variant}
       host={hostDisplay}
+      project={projectDisplay}
       workspace={workspaceDisplay}
+      workspaces={activeProjectWorkspaces}
+      canCreateWorkspace={!activeProjectIsChief && !activeProjectIsScratch}
       branch={branchDisplay}
       branchOptions={branchOptions}
       isLoadingBranches={branchMenuOpen && branchListQuery.isPending && !branchListQuery.data}
-      canSwitchBranch={
-        canWriteSourceControl ||
-        (routeDraftId !== null && workspaceDisplay.envMode === "worktree" && !activeWorktreePath)
-      }
+      canSwitchBranch={canWriteSourceControl}
       projects={nonArchivedProjects}
       scratchAvailable={targetScratchEnvId !== null}
       canPickLocalFolder={canPickLocalFolder}
@@ -937,7 +1089,8 @@ export const ComposerWorkspaceLocationBar = memo(function ComposerWorkspaceLocat
       onSelectScratch={() => {
         void handleSelectScratch();
       }}
-      onChangeEnvMode={routeDraftId !== null ? handleChangeEnvMode : undefined}
+      onSelectWorkspace={handleSelectWorkspace}
+      onCreateWorkspace={handleCreateWorkspace}
       onBranchMenuOpenChange={setBranchMenuOpen}
       onSelectBranch={(branchName) => {
         void handleSelectBranch(branchName);

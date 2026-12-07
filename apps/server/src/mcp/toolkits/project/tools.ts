@@ -15,6 +15,7 @@ import {
   ProjectCreatePayload,
   ProjectUpdatePayload,
   ProjectId,
+  WorkspaceId,
   OrchestratorMcpClientRequestId,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
@@ -105,6 +106,12 @@ const ThreadLaunchTool = Tool.make("prismux_thread_launch", {
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
+    workspaceId: Schema.optional(
+      WorkspaceId.annotate({
+        description:
+          "Optional target workspace inside the project (primary, worktree, or logical workspace).",
+      }),
+    ),
     scratch: Schema.optional(
       Schema.Boolean.annotate({
         description:

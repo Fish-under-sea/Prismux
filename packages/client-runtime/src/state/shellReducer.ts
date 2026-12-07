@@ -1,5 +1,6 @@
 import {
   OrchestrationProjectShell,
+  OrchestrationWorkspaceShell,
   OrchestrationV2ThreadShell,
   RepositoryIdentity,
   ThreadPullRequestLink,
@@ -10,6 +11,7 @@ import * as Schema from "effect/Schema";
 
 const sameThreadShell = Schema.toEquivalence(OrchestrationV2ThreadShell);
 const sameProjectShell = Schema.toEquivalence(OrchestrationProjectShell);
+const sameWorkspaceShell = Schema.toEquivalence(OrchestrationWorkspaceShell);
 const sameLinks = Schema.toEquivalence(Schema.UndefinedOr(Schema.Array(ThreadPullRequestLink)));
 const sameRepositoryIdentity = Schema.toEquivalence(
   Schema.UndefinedOr(Schema.NullOr(RepositoryIdentity)),
@@ -126,7 +128,25 @@ export function mergeShellSnapshotProjects(
   const unchanged =
     projects.length === previous.projects.length &&
     projects.every((project, index) => project === previous.projects[index]);
-  return { ...next, projects: unchanged ? previous.projects : projects };
+  let nextWorkspaces = next.workspaces;
+  if (next.workspaces !== undefined && previous.workspaces !== undefined) {
+    const prevWsById = new Map(
+      previous.workspaces.map((workspace) => [workspace.id, workspace] as const),
+    );
+    const mergedWs = next.workspaces.map((workspace) => {
+      const prior = prevWsById.get(workspace.id);
+      return prior !== undefined && sameWorkspaceShell(prior, workspace) ? prior : workspace;
+    });
+    const wsUnchanged =
+      mergedWs.length === previous.workspaces.length &&
+      mergedWs.every((workspace, index) => workspace === previous.workspaces![index]);
+    nextWorkspaces = wsUnchanged ? previous.workspaces : mergedWs;
+  }
+  return {
+    ...next,
+    projects: unchanged ? previous.projects : projects,
+    ...(nextWorkspaces === undefined ? {} : { workspaces: nextWorkspaces }),
+  };
 }
 
 export function applyShellStreamEvent(
@@ -153,6 +173,37 @@ export function applyShellStreamEvent(
       return {
         ...snapshot,
         projects: snapshot.projects.filter((project) => project.id !== event.projectId),
+        ...(snapshot.workspaces === undefined
+          ? {}
+          : {
+              workspaces: snapshot.workspaces.filter(
+                (workspace) => workspace.projectId !== event.projectId,
+              ),
+            }),
+        snapshotSequence: event.sequence,
+      };
+    case "workspace.updated": {
+      const currentWorkspaces = snapshot.workspaces ?? [];
+      const existing = currentWorkspaces.find((workspace) => workspace.id === event.workspace.id);
+      if (existing !== undefined && sameWorkspaceShell(existing, event.workspace)) {
+        return { ...snapshot, snapshotSequence: event.sequence };
+      }
+      return {
+        ...snapshot,
+        workspaces: upsertById(currentWorkspaces, event.workspace),
+        snapshotSequence: event.sequence,
+      };
+    }
+    case "workspace.removed":
+      return {
+        ...snapshot,
+        ...(snapshot.workspaces === undefined
+          ? {}
+          : {
+              workspaces: snapshot.workspaces.filter(
+                (workspace) => workspace.id !== event.workspaceId,
+              ),
+            }),
         snapshotSequence: event.sequence,
       };
     case "thread.updated": {
@@ -227,8 +278,10 @@ export function applyShellStreamEvents(
   // Avoid indexing the whole shell for the common single-event delivery.
   if (events.length === 1) return applyShellStreamEvent(snapshot, events[0]!);
   const projects = batchRows(snapshot.projects);
+  const workspaces = batchRows(snapshot.workspaces ?? []);
   const threads = batchRows(snapshot.threads);
   const archivedThreads = batchRows(snapshot.archivedThreads);
+  let workspacesTouched = snapshot.workspaces !== undefined;
   let sequence = snapshot.snapshotSequence;
   for (const event of events) {
     if (event.sequence <= sequence) continue;
@@ -238,6 +291,24 @@ export function applyShellStreamEvents(
         break;
       case "project.removed":
         projects.remove(event.projectId);
+        if (workspacesTouched) {
+          for (const ws of workspaces.finish()) {
+            if (ws.projectId === event.projectId) {
+              workspaces.remove(ws.id);
+            }
+          }
+        }
+        break;
+      case "workspace.updated": {
+        workspacesTouched = true;
+        const previous = workspaces.get(event.workspace.id);
+        if (previous !== undefined && sameWorkspaceShell(previous, event.workspace)) break;
+        workspaces.set(event.workspace);
+        break;
+      }
+      case "workspace.removed":
+        workspacesTouched = true;
+        workspaces.remove(event.workspaceId);
         break;
       case "thread.updated": {
         const id = event.thread.id;
@@ -266,6 +337,7 @@ export function applyShellStreamEvents(
     ...snapshot,
     snapshotSequence: sequence,
     projects: projects.finish(),
+    ...(workspacesTouched ? { workspaces: workspaces.finish() } : {}),
     threads: threads.finish(),
     archivedThreads: archivedThreads.finish(),
   };
