@@ -2725,7 +2725,7 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
       serverProjection: {
         thread: {
           activeProviderThreadId: "pt-active",
-        } as unknown as SessionProjectionLike["thread"],
+        } as unknown as NonNullable<SessionProjectionLike["thread"]>,
         providerThreads: [
           {
             id: "pt-active",
@@ -2808,7 +2808,9 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     // 4. Cross-provider handoff & freshContext boundary slicing excludes prior thread items
     const handoffBreakdown = deriveSessionContextBreakdown({
       serverProjection: {
-        thread: { activeProviderThreadId: "pt-new" } as unknown as SessionProjectionLike["thread"],
+        thread: { activeProviderThreadId: "pt-new" } as unknown as NonNullable<
+          SessionProjectionLike["thread"]
+        >,
         providerThreads: [
           {
             id: "pt-old",

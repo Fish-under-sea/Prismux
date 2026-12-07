@@ -1079,10 +1079,10 @@ export function deriveSessionContextBreakdown(input: {
   const { serverProjection = null, activeContextWindow = null, providerCategories } = input;
 
   const runs = serverProjection?.runs ?? [];
-  const rolledBackRunIds = new Set(
+  const rolledBackRunIds = new Set<string>(
     runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
   );
-  const freshContextRunIds = new Set(
+  const freshContextRunIds = new Set<string>(
     runs
       .filter((run) => run.status !== "rolled_back" && run.freshContext === true)
       .map((run) => run.id),

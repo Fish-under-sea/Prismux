@@ -224,7 +224,7 @@ export function ResetCredits({
 
 export function isUsageLimitProviderVisible(
   provider: {
-    readonly driver: ServerProvider["driver"];
+    readonly driver: string;
     readonly instanceId?: string | null | undefined;
     readonly displayName?: string | null | undefined;
     readonly acpRegistryAgentId?: string | null | undefined;
@@ -308,7 +308,8 @@ export function UsageLimitsSection({
                 isUsageLimitProviderVisible(
                   {
                     driver: account.driver,
-                    displayName: account.label,
+                    instanceId: account.id,
+                    displayName: source.label,
                   },
                   hiddenProviders,
                 ),
