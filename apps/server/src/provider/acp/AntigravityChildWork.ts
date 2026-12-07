@@ -13,7 +13,11 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
-import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
+import {
+  antigravityManagedPath,
+  antigravityManagedRuntimePath,
+  antigravityProfileRoot,
+} from "./AntigravityProfilePaths.ts";
 import { boundAntigravityToolText, isCutAntigravityToolText } from "./AntigravityToolText.ts";
 
 // Field numbers from the runtime's trajectory protos (exa.cortex_pb).
@@ -375,16 +379,9 @@ async function readChildTranscript(
   byteCap: number,
 ) {
   const expected = (
-    await antigravityManagedPath(
+    await antigravityManagedRuntimePath(
       profileRoot,
-      [
-        "antigravity-acp",
-        "brain",
-        child.conversationId,
-        ".system_generated",
-        "logs",
-        "transcript.jsonl",
-      ],
+      ["brain", child.conversationId, ".system_generated", "logs", "transcript.jsonl"],
       "file",
     )
   )?.path;
@@ -454,9 +451,9 @@ export const readAntigravityChildWork = Effect.fn("readAntigravityChildWork")(fu
       );
       if (record === undefined) {
         const databasePath = (
-          await antigravityManagedPath(
+          await antigravityManagedRuntimePath(
             profileRoot,
-            ["antigravity-acp", "conversations", `${input.rootSessionId}.db`],
+            ["conversations", `${input.rootSessionId}.db`],
             "file",
           )
         )?.path;
@@ -538,9 +535,10 @@ const decodeDetachedSubagent = Schema.decodeUnknownOption(
 
 /** A conversation's inbox. Throws past a bound or on a file it cannot read, so nothing is proven. */
 async function readInbox(profileRoot: string, conversationId: string) {
-  const directory = ["antigravity-acp", "brain", conversationId, ".system_generated", "messages"];
-  const inbox = await antigravityManagedPath(profileRoot, directory, "directory");
+  const relativeDir = ["brain", conversationId, ".system_generated", "messages"];
+  const inbox = await antigravityManagedRuntimePath(profileRoot, relativeDir, "directory");
   if (inbox === undefined) return [];
+  const directory = [inbox.subdir, ...relativeDir];
   // `read.json` is the runtime's read receipts, not a message.
   const names = (await NodeFSP.readdir(inbox.path)).filter(
     (name) => name.endsWith(".json") && name !== "read.json",
@@ -561,9 +559,9 @@ async function listDetachedChildIds(
   profileRoot: string,
   rootSessionId: string,
 ): Promise<ReadonlyArray<string> | undefined> {
-  const children = await antigravityManagedPath(
+  const children = await antigravityManagedRuntimePath(
     profileRoot,
-    ["antigravity-acp", "brain", rootSessionId, ".system_generated", "subagents"],
+    ["brain", rootSessionId, ".system_generated", "subagents"],
     "directory",
   );
   if (children === undefined) return undefined;
@@ -586,16 +584,9 @@ function detachedLaunchCall(message: ChildMessage, rootSessionId: string) {
 }
 
 async function readDetachedSubagent(profileRoot: string, rootSessionId: string, childId: string) {
-  const file = await antigravityManagedPath(
+  const file = await antigravityManagedRuntimePath(
     profileRoot,
-    [
-      "antigravity-acp",
-      "brain",
-      rootSessionId,
-      ".system_generated",
-      "subagents",
-      `${childId}.json`,
-    ],
+    ["brain", rootSessionId, ".system_generated", "subagents", `${childId}.json`],
     "file",
   );
   if (file === undefined || file.info.size > MAX_STEP_BYTES) return undefined;
@@ -672,9 +663,10 @@ async function hasUnreadWakingInboxMessage(
   profileRoot: string,
   sessionId: string,
 ): Promise<boolean> {
-  const directory = ["antigravity-acp", "brain", sessionId, ".system_generated", "messages"];
-  const inbox = await antigravityManagedPath(profileRoot, directory, "directory");
+  const relativeDir = ["brain", sessionId, ".system_generated", "messages"];
+  const inbox = await antigravityManagedRuntimePath(profileRoot, relativeDir, "directory");
   if (inbox === undefined) return false;
+  const directory = [inbox.subdir, ...relativeDir];
   const entries = await NodeFSP.readdir(inbox.path).catch(() => undefined);
   if (entries === undefined) return false;
   const messageNames = entries.filter((name) => name.endsWith(".json") && name !== "read.json");
@@ -712,9 +704,9 @@ async function readLastTranscriptLine(
   profileRoot: string,
   sessionId: string,
 ): Promise<Schema.Schema.Type<typeof TranscriptLine> | undefined> {
-  const transcript = await antigravityManagedPath(
+  const transcript = await antigravityManagedRuntimePath(
     profileRoot,
-    ["antigravity-acp", "brain", sessionId, ".system_generated", "logs", "transcript.jsonl"],
+    ["brain", sessionId, ".system_generated", "logs", "transcript.jsonl"],
     "file",
   );
   if (transcript === undefined) return undefined;
@@ -851,9 +843,9 @@ export const listAntigravityChildConversations = Effect.fn("listAntigravityChild
       }
 
       const rootDbPath = (
-        await antigravityManagedPath(
+        await antigravityManagedRuntimePath(
           profileRoot,
-          ["antigravity-acp", "conversations", `${input.rootSessionId}.db`],
+          ["conversations", `${input.rootSessionId}.db`],
           "file",
         )
       )?.path;
@@ -894,9 +886,9 @@ export const listAntigravityChildConversations = Effect.fn("listAntigravityChild
 
       const refs: Array<AntigravityChildConversationRef> = [];
       for (const conversationId of childIds) {
-        const dbFile = await antigravityManagedPath(
+        const dbFile = await antigravityManagedRuntimePath(
           profileRoot,
-          ["antigravity-acp", "conversations", `${conversationId}.db`],
+          ["conversations", `${conversationId}.db`],
           "file",
         );
         if (dbFile !== undefined) {

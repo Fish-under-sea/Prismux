@@ -386,7 +386,13 @@ export function SessionTokenUsagePopoverContent({
   ];
   const cacheHitPercent =
     display.cacheHitRate !== null && Number.isFinite(display.cacheHitRate)
-      ? Math.max(0, Math.min(100, display.cacheHitRate))
+      ? Math.max(
+          0,
+          Math.min(
+            100,
+            display.cacheHitRate <= 1 ? display.cacheHitRate * 100 : display.cacheHitRate,
+          ),
+        )
       : null;
   const cacheToneClass =
     cacheHitPercent === null
@@ -822,7 +828,10 @@ export function ComposerLiveTelemetryStripView(props: {
                 </span>
                 <span
                   className={cn(
-                    display.cacheHitRate !== null && display.cacheHitRate >= 60
+                    display.cacheHitRate !== null &&
+                      (display.cacheHitRate <= 1
+                        ? display.cacheHitRate * 100
+                        : display.cacheHitRate) >= 60
                       ? "text-emerald-700/90 dark:text-emerald-400/90"
                       : "text-foreground/80",
                   )}

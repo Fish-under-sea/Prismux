@@ -319,6 +319,17 @@ export function resolveTelemetryCanonicalProvider(input: {
   ) {
     return "dsh";
   }
+  if (
+    resolveAgentBrandId(rawDriver) === "antigravity" ||
+    resolveAgentBrandId(candidateInstanceId) === "antigravity" ||
+    resolveAgentBrandId(matchedStatus?.instanceId) === "antigravity" ||
+    resolveAgentBrandId(matchedStatus?.displayName) === "antigravity"
+  ) {
+    return "antigravity";
+  }
+  if (rawDriver.toLowerCase() === "acpregistry") {
+    return "acp";
+  }
 
   return normalizeUsageProviderKey(rawDriver || "unknown");
 }
@@ -359,19 +370,6 @@ export function deriveSessionTelemetryFromProjection(input: {
     }
     if (turn.status !== "running" && turn.status !== "pending" && counts.outputTokens > 0) {
       const extracted = extractTurnUsageDetail(turn);
-      const startedMs = parseTelemetryTimestampMs(turn.startedAt);
-      const completedMs = parseTelemetryTimestampMs(turn.completedAt);
-      const wallDurationMs =
-        startedMs !== null && completedMs !== null && completedMs > startedMs
-          ? completedMs - startedMs
-          : null;
-      const durationMs =
-        (extracted.modelDurationMs !== null && extracted.modelDurationMs > 0
-          ? extracted.modelDurationMs
-          : null) ??
-        wallDurationMs ??
-        readExplicitTurnDurationMs(turn);
-      const clampedTtftMs = clampTtftToDuration(extracted.ttftMs, durationMs);
       const latestStepTps =
         extracted.latestStepOutputTokens !== null && extracted.latestStepDecodeMs !== null
           ? computeOutputTps(
@@ -381,16 +379,31 @@ export function deriveSessionTelemetryFromProjection(input: {
               extracted.latestStepDecodeMs,
             )
           : null;
+      const authoritativeDurationMs =
+        extracted.modelDurationMs !== null && extracted.modelDurationMs > 0
+          ? extracted.modelDurationMs
+          : null;
+      const tpsOutputTokens =
+        extracted.decodeMs !== null
+          ? (extracted.decodedOutputTokens ?? counts.outputTokens)
+          : counts.outputTokens;
       const computed =
         latestStepTps ??
-        computeOutputTps(counts.outputTokens, durationMs, clampedTtftMs, extracted.decodeMs);
+        (extracted.decodeMs !== null
+          ? computeOutputTps(
+              tpsOutputTokens,
+              authoritativeDurationMs,
+              extracted.ttftMs,
+              extracted.decodeMs,
+              { allowDurationFallback: authoritativeDurationMs !== null },
+            )
+          : authoritativeDurationMs !== null
+            ? computeOutputTps(counts.outputTokens, authoritativeDurationMs, extracted.ttftMs, null)
+            : null);
       if (computed !== null) {
         latestTps = computed;
       }
-    } else if (
-      (turn.status === "running" || turn.status === "pending") &&
-      counts.outputTokens > 0
-    ) {
+    } else if (turn.status === "running" || turn.status === "pending") {
       const extracted = extractTurnUsageDetail(turn);
       const liveLatestStepTps =
         extracted.latestStepOutputTokens !== null && extracted.latestStepDecodeMs !== null
@@ -403,12 +416,13 @@ export function deriveSessionTelemetryFromProjection(input: {
           : null;
       const liveMeasuredTps =
         liveLatestStepTps ??
-        (extracted.decodeMs !== null
+        (counts.outputTokens > 0 && extracted.decodeMs !== null
           ? computeOutputTps(
-              counts.outputTokens,
+              extracted.decodedOutputTokens ?? counts.outputTokens,
               extracted.modelDurationMs,
               extracted.ttftMs,
               extracted.decodeMs,
+              { allowDurationFallback: false },
             )
           : null);
       if (liveMeasuredTps !== null) {
@@ -1175,9 +1189,17 @@ export function useSessionCallTelemetry(input: UseSessionCallTelemetryInput): vo
         continue;
       }
 
+      const turnProviderThread = (serverProjection?.providerThreads ?? []).find(
+        (pt) => pt.id === turn.providerThreadId,
+      );
+      const turnInstanceId =
+        turnProviderThread?.providerInstanceId ??
+        providerInstanceId ??
+        serverProjection?.thread?.modelSelection?.instanceId ??
+        undefined;
       const turnProvider = resolveTelemetryCanonicalProvider({
         provider,
-        providerInstanceId,
+        providerInstanceId: turnInstanceId,
         providerThreadId: turn.providerThreadId,
         serverProjection,
         providerStatuses,
@@ -1188,11 +1210,28 @@ export function useSessionCallTelemetry(input: UseSessionCallTelemetryInput): vo
         rawTurnModel && rawTurnModel !== "unknown"
           ? formatUsageModelDisplayName(rawTurnModel, providerStatuses, turnProvider)
           : "unknown";
-      const turnTps = computeOutputTps(counts.outputTokens, durationMs, ttftMs, counts.decodeMs);
+      // Honesty-first: never derive TPS from bare turn wall-clock (`completedAt - startedAt`),
+      // which includes tool execution and human approval waits. Require server `decodeMs` or pure `modelDurationMs`.
+      const turnTps =
+        counts.decodeMs !== null
+          ? computeOutputTps(
+              counts.decodedOutputTokens ?? counts.outputTokens,
+              counts.modelDurationMs,
+              counts.ttftMs,
+              counts.decodeMs,
+              {
+                allowDurationFallback:
+                  counts.modelDurationMs !== null && counts.modelDurationMs > 0,
+              },
+            )
+          : counts.modelDurationMs !== null && counts.modelDurationMs > 0
+            ? computeOutputTps(counts.outputTokens, counts.modelDurationMs, counts.ttftMs, null)
+            : null;
 
       const fingerprint = [
         turn.status,
         turnProvider,
+        turnInstanceId ?? "",
         formattedTurnModel,
         counts.uncachedInputTokens,
         counts.cachedInputTokens,
@@ -1218,6 +1257,7 @@ export function useSessionCallTelemetry(input: UseSessionCallTelemetryInput): vo
         turnId: turn.id,
         threadId,
         provider: turnProvider,
+        ...(turnInstanceId ? { providerInstanceId: turnInstanceId } : {}),
         model: formattedTurnModel,
         timestamp: startedMs ?? completedMs ?? now,
         turnStartedAt: startedMs,
@@ -1283,19 +1323,6 @@ export function useSessionCallTelemetry(input: UseSessionCallTelemetryInput): vo
             ? tracker.firstTokenAt - tracker.turnStartedAt
             : null))
         : latestCompletedTtftMs;
-    const streamingElapsedMs = tracker ? Math.max(0, now - tracker.turnStartedAt) : null;
-    const latestTurnHasToolItems =
-      derived.latestTurn !== null &&
-      (serverProjection?.turnItems ?? []).some(
-        (item) =>
-          item.providerTurnId === derived.latestTurn!.id &&
-          (item.type === "command_execution" ||
-            item.type === "file_change" ||
-            item.type === "file_search" ||
-            item.type === "web_search" ||
-            item.type === "dynamic_tool" ||
-            item.type === "subagent"),
-      );
     const latestStepStreamingTps =
       latestTurnExtracted.latestStepOutputTokens !== null &&
       latestTurnExtracted.latestStepDecodeMs !== null
@@ -1309,27 +1336,16 @@ export function useSessionCallTelemetry(input: UseSessionCallTelemetryInput): vo
     const authoritativeDecodeStreamingTps =
       latestTurnExtracted.outputTokens > 0 && latestTurnExtracted.decodeMs !== null
         ? computeOutputTps(
-            latestTurnExtracted.outputTokens,
+            latestTurnExtracted.decodedOutputTokens ?? latestTurnExtracted.outputTokens,
             latestTurnExtracted.modelDurationMs,
             latestTurnExtracted.ttftMs,
             latestTurnExtracted.decodeMs,
+            { allowDurationFallback: false },
           )
         : null;
-    // Only use wall-clock `(now - turnStartedAt) - liveTtftMs` on a pure single-step stream
-    // where THIS running turn itself reported live output tokens and has no tool execution pauses.
-    const singleStepWallStreamingTps =
-      tracker !== null &&
-      latestTurnExtracted.hasMeasuredTokens &&
-      latestTurnExtracted.outputTokens > 0 &&
-      !latestTurnHasToolItems &&
-      streamingElapsedMs !== null &&
-      streamingElapsedMs >= MIN_STREAMING_TPS_ELAPSED_MS
-        ? computeOutputTps(latestTurnExtracted.outputTokens, streamingElapsedMs, liveTtftMs, null)
-        : null;
+    // Honesty-first: never fabricate streaming TPS from client WS arrival time (`now - firstTokenAt`).
     const streamingTps =
-      tracker !== null
-        ? (latestStepStreamingTps ?? authoritativeDecodeStreamingTps ?? singleStepWallStreamingTps)
-        : null;
+      tracker !== null ? (latestStepStreamingTps ?? authoritativeDecodeStreamingTps) : null;
     let latestCompletedTps = derived.latestTps;
     if (
       streamingTps === null &&
@@ -1338,15 +1354,28 @@ export function useSessionCallTelemetry(input: UseSessionCallTelemetryInput): vo
       derived.latestTurn.status !== "pending" &&
       derived.latestTokens.outputTokens > 0
     ) {
-      latestCompletedTps =
-        latestStepStreamingTps ??
-        computeOutputTps(
-          derived.latestTokens.outputTokens,
-          latestTurnDurationMs,
-          latestCompletedTtftMs,
-          latestTurnExtracted.decodeMs,
-        ) ??
-        derived.latestTps;
+      const pureCompletedTps =
+        latestTurnExtracted.decodeMs !== null
+          ? computeOutputTps(
+              latestTurnExtracted.decodedOutputTokens ?? derived.latestTokens.outputTokens,
+              latestTurnExtracted.modelDurationMs,
+              latestTurnExtracted.ttftMs,
+              latestTurnExtracted.decodeMs,
+              {
+                allowDurationFallback:
+                  latestTurnExtracted.modelDurationMs !== null &&
+                  latestTurnExtracted.modelDurationMs > 0,
+              },
+            )
+          : latestTurnExtracted.modelDurationMs !== null && latestTurnExtracted.modelDurationMs > 0
+            ? computeOutputTps(
+                derived.latestTokens.outputTokens,
+                latestTurnExtracted.modelDurationMs,
+                latestTurnExtracted.ttftMs,
+                null,
+              )
+            : null;
+      latestCompletedTps = latestStepStreamingTps ?? pureCompletedTps ?? derived.latestTps;
     }
     const effectiveTps = streamingTps ?? latestCompletedTps;
 

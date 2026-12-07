@@ -78,6 +78,8 @@ const TurnTokenUsageCommonFields = {
   // Provider-reported server-side model timing (ms), when recorded in native logs.
   ttftMs: Schema.optional(NonNegativeFiniteNumber),
   decodeMs: Schema.optional(NonNegativeFiniteNumber),
+  // Output tokens strictly belonging to steps with valid decode windows when partial step coverage applies.
+  decodedOutputTokens: Schema.optional(NonNegativeInt),
   modelDurationMs: Schema.optional(NonNegativeFiniteNumber),
   // Latest single model step output & decode timing for responsive TPS without multi-step dilution.
   latestStepOutputTokens: Schema.optional(NonNegativeInt),

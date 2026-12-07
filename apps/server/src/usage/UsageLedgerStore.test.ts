@@ -102,7 +102,7 @@ describe("UsageLedgerStore", () => {
           },
         });
         assert.isNotNull(kimiLive);
-        assert.strictEqual(kimiLive!.provider, "dsh");
+        assert.strictEqual(kimiLive!.provider, "acp");
 
         yield* ledger.upsertRecords([dshLive!, kimiLive!]);
 
@@ -452,7 +452,391 @@ describe("UsageLedgerStore", () => {
     assert.strictEqual(mapDriverToUsageProvider("opencode"), "opencode");
     assert.strictEqual(mapDriverToUsageProvider("pi"), "pi");
     assert.strictEqual(mapDriverToUsageProvider("acpRegistry", "acp:deepseek-harness"), "dsh");
-    assert.strictEqual(mapDriverToUsageProvider("acpRegistry", "acp:kimi"), "dsh");
-    assert.strictEqual(mapDriverToUsageProvider("acpRegistry", "acp:gemini"), "dsh");
+    assert.strictEqual(mapDriverToUsageProvider("acpRegistry", "acp:claude-code-acp"), "claude");
+    assert.strictEqual(mapDriverToUsageProvider("acpRegistry", "acp:codex-acp"), "codex");
+    assert.strictEqual(
+      mapDriverToUsageProvider("acpRegistry", "acp:antigravity-acp"),
+      "antigravity",
+    );
+    assert.strictEqual(mapDriverToUsageProvider("acpRegistry", "acp:kimi"), "acp");
+    assert.strictEqual(mapDriverToUsageProvider("acpRegistry", "acp:gemini"), "acp");
   });
+
+  it.effect(
+    "Migration 110 repairs placeholder session_ids, remaps misrouted non-DSH ACP rows, prunes redundant live_turns, preserves deleted v1 history, and supports v2 authoritative overwrites",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const ts = Date.parse("2026-11-28T14:00:00Z");
+
+        // Run up to Migration 109 to simulate pre-upgrade statev2.sqlite
+        yield* runMigrations({ toMigrationInclusive: 109 });
+
+        // Seed provider_threads + provider_turns with real nativeThreadRef.nativeId and driver
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_provider_threads (
+            provider_thread_id, thread_id, provider, provider_session_id, status, updated_at, payload_json
+          ) VALUES
+            (
+              'pth-dsh-1', 'thread-dsh-1', 'acp:deepseek-harness', 'provider-session:dsh-bad', 'idle',
+              '2026-11-28T14:00:00.000Z',
+              ${JSON.stringify({
+                id: "pth-dsh-1",
+                driver: "acpRegistry",
+                providerInstanceId: "acp:deepseek-harness",
+                nativeThreadRef: {
+                  driver: "acpRegistry",
+                  nativeId: "dsh-native-1",
+                  strength: "strong",
+                },
+              })}
+            ),
+            (
+              'pth-gemini-1', 'thread-gemini-1', 'acp:gemini', 'provider-session:gemini-1', 'idle',
+              '2026-11-28T14:00:00.000Z',
+              ${JSON.stringify({
+                id: "pth-gemini-1",
+                driver: "acpRegistry",
+                providerInstanceId: "acp:gemini",
+                nativeThreadRef: {
+                  driver: "acpRegistry",
+                  nativeId: "gemini-native-1",
+                  strength: "strong",
+                },
+              })}
+            )
+        `;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_provider_turns (
+            provider_turn_id, thread_id, provider_thread_id, node_id, ordinal, status, started_at, completed_at, payload_json
+          ) VALUES
+            (
+              'turn-dsh-1', 'thread-dsh-1', 'pth-dsh-1', 'node-1', 1, 'completed',
+              '2026-11-28T13:58:00.000Z', '2026-11-28T14:00:00.000Z',
+              ${JSON.stringify({
+                id: "turn-dsh-1",
+                turnTokenUsage: { inputTokens: 1000, outputTokens: 200, decodeMs: 2500 },
+              })}
+            ),
+            (
+              'turn-gemini-1', 'thread-gemini-1', 'pth-gemini-1', 'node-2', 1, 'completed',
+              '2026-11-28T13:59:00.000Z', '2026-11-28T14:00:00.000Z',
+              ${JSON.stringify({
+                id: "turn-gemini-1",
+                model: "gemini-2.5-pro",
+                turnTokenUsage: { inputTokens: 2000, outputTokens: 300, decodeMs: 3000 },
+              })}
+            )
+        `;
+
+        // Seed pre-110 ledger rows:
+        // 1) DSH live_turn with bad provider-session:... session_id (matches granular scan below)
+        // 2) DSH granular scan row for dsh-native-1 with corrupted v1 reasoning_tokens & impossible ttft > duration
+        // 3) Gemini live_turn misrouted to provider='dsh' with unknown model
+        // 4) Deleted-session v1 historical row that must survive untouched
+        yield* sql`
+          INSERT INTO usage_ledger_records (
+            provider, record_key, source_origin, session_id, thread_id, provider_instance_id,
+            source_dir, timestamp_ms, model, uncached_input_tokens, cached_input_tokens,
+            cache_creation_tokens, cache_creation_1h_tokens, output_tokens, reasoning_tokens,
+            ttft_ms, duration_ms, first_seen_at_ms, updated_at_ms
+          ) VALUES
+            (
+              'dsh', 'live:acp:deepseek-harness:turn-dsh-1', 'live_turn',
+              'provider-session:dsh-bad', 'thread-dsh-1', 'acp:deepseek-harness',
+              'ledger://acp:deepseek-harness', ${ts}, 'group/glm', 200, 800, 0, 0, 200, 0,
+              500, 12000, ${ts}, ${ts}
+            ),
+            (
+              'dsh', 'dsh:dsh-native-1:step-1', 'scan',
+              'dsh-native-1', NULL, NULL,
+              '/dsh/sessions', ${ts - 30_000}, 'group/glm', 200, 800, 0, 0, 200, 99,
+              5000, 1000, ${ts}, ${ts}
+            ),
+            (
+              'dsh', 'live:acp:gemini:turn-gemini-1', 'live_turn',
+              'provider-session:gemini-1', 'thread-gemini-1', 'acp:gemini',
+              'ledger://acp:gemini', ${ts}, 'unknown', 500, 1500, 0, 0, 300, 0,
+              400, 4000, ${ts}, ${ts}
+            ),
+            (
+              'dsh', 'dsh:deleted-sess:step-1', 'scan',
+              'deleted-sess', NULL, NULL,
+              '/dsh/sessions', ${ts - 60_000}, 'deepseek-chat', 1000, 4000, 0, 0, 500, 0,
+              300, 3000, ${ts}, ${ts}
+            )
+        `;
+
+        // Apply Migration 110
+        yield* runMigrations();
+        const ledger = yield* UsageLedgerStore;
+
+        const after110 = yield* ledger.queryWindow({
+          sinceMs: ts - 120_000,
+          untilMs: ts + 60_000,
+        });
+        // Redundant DSH live_turn was pruned; 3 rows remain: dsh-native-1 scan, gemini-native-1 acp, deleted-sess v1
+        assert.strictEqual(after110.length, 3);
+
+        const geminiRow = after110.find((r) => r.provider === "acp");
+        assert.isDefined(geminiRow);
+        assert.strictEqual(geminiRow!.sessionId, "gemini-native-1");
+        assert.strictEqual(geminiRow!.model, "gemini-2.5-pro");
+        assert.strictEqual(geminiRow!.decodeMs, 3000);
+        assert.strictEqual(geminiRow!.turnStartedAtMs, Date.parse("2026-11-28T13:59:00.000Z"));
+
+        const dshScanRow = after110.find((r) => r.recordKey === "dsh:dsh-native-1:step-1");
+        assert.isDefined(dshScanRow);
+        // Impossible ttft_ms > duration_ms was cleared cleanly
+        assert.isNull(dshScanRow!.ttftMs);
+        assert.isNull(dshScanRow!.durationMs);
+        assert.strictEqual(dshScanRow!.recordVersion, 1);
+
+        const deletedRow = after110.find((r) => r.sessionId === "deleted-sess");
+        assert.isDefined(deletedRow);
+        assert.strictEqual(deletedRow!.outputTokens, 500);
+
+        // Now a repaired v2 scanner re-parses dsh-native-1 with reasoningTokens=0 and real decodeMs=2500
+        yield* ledger.upsertRecords([
+          {
+            provider: "dsh",
+            recordKey: "dsh:dsh-native-1:step-1",
+            sourceOrigin: "scan",
+            sessionId: "dsh-native-1",
+            sourceDir: "/dsh/sessions",
+            timestampMs: ts - 30_000,
+            model: "group/glm",
+            uncachedInputTokens: 200,
+            cachedInputTokens: 800,
+            cacheCreationTokens: 0,
+            outputTokens: 200,
+            reasoningTokens: 0,
+            ttftMs: 400,
+            durationMs: 2900,
+            decodeMs: 2500,
+            recordVersion: 2,
+          },
+        ]);
+
+        const afterV2 = yield* ledger.queryWindow({
+          sinceMs: ts - 120_000,
+          untilMs: ts + 60_000,
+        });
+        const repairedDsh = afterV2.find((r) => r.recordKey === "dsh:dsh-native-1:step-1");
+        assert.isDefined(repairedDsh);
+        // v2 authoritatively overwrote v1's bogus reasoning_tokens=99 -> 0 and restored real timing!
+        assert.strictEqual(repairedDsh!.reasoningTokens, 0);
+        assert.strictEqual(repairedDsh!.decodeMs, 2500);
+        assert.strictEqual(repairedDsh!.ttftMs, 400);
+        assert.strictEqual(repairedDsh!.durationMs, 2900);
+        assert.strictEqual(repairedDsh!.recordVersion, 2);
+
+        // A late v1 cache backfill write must NEVER downgrade the v2 row
+        yield* ledger.upsertRecords([
+          {
+            provider: "dsh",
+            recordKey: "dsh:dsh-native-1:step-1",
+            sourceOrigin: "cache_backfill",
+            sessionId: "dsh-native-1",
+            sourceDir: "/dsh/sessions",
+            timestampMs: ts - 30_000,
+            model: "group/glm",
+            uncachedInputTokens: 200,
+            cachedInputTokens: 800,
+            cacheCreationTokens: 0,
+            outputTokens: 200,
+            reasoningTokens: 99,
+            ttftMs: 9999,
+            durationMs: 9999,
+            recordVersion: 1,
+          },
+        ]);
+        const afterDowngradeAttempt = yield* ledger.queryWindow({
+          sinceMs: ts - 120_000,
+          untilMs: ts + 60_000,
+        });
+        const stillV2 = afterDowngradeAttempt.find(
+          (r) => r.recordKey === "dsh:dsh-native-1:step-1",
+        );
+        assert.strictEqual(stillV2!.reasoningTokens, 0);
+        assert.strictEqual(stillV2!.decodeMs, 2500);
+        assert.strictEqual(stillV2!.recordVersion, 2);
+      }).pipe(
+        Effect.provide(
+          usageLedgerLayer.pipe(
+            Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+          ),
+        ),
+      ),
+  );
+
+  it.effect(
+    "UsageService deduplicates long 120s DSH live_turn via turnStartedAtMs + two-pass history and shows non-DSH ACP without DSH enabled",
+    () =>
+      Effect.gen(function* () {
+        const tempRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "pmx-acp-dedup-"));
+        try {
+          const ts = Date.parse("2026-11-28T15:00:00Z");
+          const sqliteLayer = NodeSqliteClient.layer({
+            filename: NodePath.join(tempRoot, "statev2.sqlite"),
+          });
+          const ledgerLayer = usageLedgerLayer.pipe(Layer.provideMerge(sqliteLayer));
+          const testLayer = Layer.mergeAll(
+            ServerConfig.layerTest(tempRoot, { prefix: "pmx-acp-svc-" }),
+            ServerSettings.layerTest({
+              ...DEFAULT_SERVER_SETTINGS,
+              providerInstances: {
+                // Only Gemini ACP is enabled (DSH is NOT enabled), plus verify DSH historical double-count guard
+                [ProviderInstanceId.make("acp-gemini")]: {
+                  driver: "acpRegistry",
+                  enabled: true,
+                  config: {
+                    source: "local",
+                    agentId: "gemini",
+                    commandPath: "gemini",
+                  },
+                },
+                [ProviderInstanceId.make("acp-deepseek-harness")]: {
+                  driver: "acpRegistry",
+                  enabled: true,
+                  config: {
+                    source: "local",
+                    agentId: "deepseek-harness",
+                    commandPath: "dsh",
+                  },
+                  environment: [
+                    {
+                      name: "DSH_HOME",
+                      value: NodePath.join(tempRoot, ".dsh-empty"),
+                      sensitive: false,
+                    },
+                  ],
+                },
+              },
+            }),
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make((request) =>
+                Effect.succeed(
+                  HttpClientResponse.fromWeb(request, new Response("{}", { status: 404 })),
+                ),
+              ),
+            ),
+            Layer.mock(AntigravityUsage.AntigravityUsage)({
+              scan: () => Effect.succeed([]),
+              awaitPersisted: Effect.void,
+            }),
+            Layer.mock(CodexUsageHistory.CodexUsageHistory)({
+              resolve: () => Effect.succeed(new Map()),
+            }),
+            ledgerLayer,
+          ).pipe(Layer.provideMerge(NodeServices.layer));
+
+          const window = {
+            sinceDay: UsageDay.make("2026-11-28"),
+            untilDay: UsageDay.make("2026-11-28"),
+            timeZone: "UTC",
+          };
+
+          yield* Effect.gen(function* () {
+            const ledger = yield* UsageLedgerStore;
+            // Seed a deleted DSH session's 2 granular steps spanning 120s AND a degraded live_turn
+            // whose sessionId didn't match (empty/placeholder) and whose modelDurationMs is only 12s,
+            // while turnStartedAtMs covers the full 120s wall span AND model is a JSON 2-tuple.
+            yield* ledger.upsertRecords([
+              {
+                provider: "dsh",
+                recordKey: "dsh:deleted-long:step-1",
+                sourceOrigin: "scan",
+                sessionId: "deleted-long",
+                sourceDir: "/deleted/.dsh/sessions",
+                timestampMs: ts - 110_000,
+                model: "group/glm",
+                uncachedInputTokens: 500,
+                cachedInputTokens: 2000,
+                cacheCreationTokens: 0,
+                outputTokens: 300,
+                reasoningTokens: 0,
+                ttftMs: 500,
+                durationMs: 6000,
+                decodeMs: 5500,
+              },
+              {
+                provider: "dsh",
+                recordKey: "dsh:deleted-long:step-2",
+                sourceOrigin: "scan",
+                sessionId: "deleted-long",
+                sourceDir: "/deleted/.dsh/sessions",
+                timestampMs: ts - 2_000,
+                model: "group/glm",
+                uncachedInputTokens: 500,
+                cachedInputTokens: 2500,
+                cacheCreationTokens: 0,
+                outputTokens: 200,
+                reasoningTokens: 0,
+                ttftMs: 400,
+                durationMs: 6000,
+                decodeMs: 5600,
+              },
+              {
+                provider: "dsh",
+                recordKey: "live:acp-deepseek-harness:turn-long-1",
+                sourceOrigin: "live_turn",
+                sessionId: "provider-session:unmatched",
+                providerInstanceId: "acp-deepseek-harness",
+                sourceDir: "ledger://acp-deepseek-harness",
+                timestampMs: ts,
+                model: '["magpie","group/glm"]',
+                uncachedInputTokens: 1000,
+                cachedInputTokens: 4500,
+                cacheCreationTokens: 0,
+                outputTokens: 500,
+                reasoningTokens: 0,
+                ttftMs: 500,
+                durationMs: 12_000,
+                turnStartedAtMs: ts - 120_000,
+              },
+              {
+                provider: "acp",
+                recordKey: "live:acp:gemini:turn-gem-1",
+                sourceOrigin: "live_turn",
+                sessionId: "gem-sess-1",
+                providerInstanceId: "acp:gemini",
+                sourceDir: "ledger://acp:gemini",
+                timestampMs: ts,
+                model: "gemini-2.5-pro",
+                uncachedInputTokens: 1000,
+                cachedInputTokens: 500,
+                cacheCreationTokens: 0,
+                outputTokens: 250,
+                reasoningTokens: 0,
+                ttftMs: 300,
+                durationMs: 4_000,
+                decodeMs: null,
+                turnStartedAtMs: ts - 4_000,
+              },
+            ]);
+
+            const service = yield* UsageService.make;
+            const summary = yield* service.readSummary(window);
+
+            // DSH live_turn must be deduplicated against the deleted granular steps (500 output total, NOT 1000!)
+            const dshBuckets = summary.buckets.filter((b) => b.provider === "dsh");
+            const dshOutput = dshBuckets.reduce((sum, b) => sum + b.totals.outputTokens, 0);
+            assert.strictEqual(dshOutput, 500);
+
+            // Non-DSH ACP (Gemini) appears under provider="acp" with providerInstanceId preserved and honest tps=null (no decodeMs)
+            const acpBuckets = summary.buckets.filter((b) => b.provider === "acp");
+            assert.strictEqual(acpBuckets.length, 1);
+            assert.strictEqual(acpBuckets[0]!.totals.outputTokens, 250);
+            const geminiLog = summary.callLogs?.find((log) => log.provider === "acp");
+            assert.isDefined(geminiLog);
+            assert.strictEqual(geminiLog!.providerInstanceId, "acp:gemini");
+            assert.isNull(geminiLog!.tps);
+          }).pipe(Effect.provide(testLayer));
+        } finally {
+          NodeFS.rmSync(tempRoot, { recursive: true, force: true });
+        }
+      }),
+  );
 });

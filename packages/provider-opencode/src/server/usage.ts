@@ -59,7 +59,21 @@ function parseOpenCodeMessage(
   const timestampMs = timeRecord.created ?? fallback.timestampMs;
   if (!model || typeof timestampMs !== "number" || !Number.isFinite(timestampMs)) return null;
   const completedMs = timeRecord.completed;
+  const finishReason = text(message.finish).trim().toLowerCase();
+  const hasToolParts =
+    finishReason === "tool-calls" ||
+    finishReason === "tool_calls" ||
+    message.hasToolPart === true ||
+    message.hasToolPart === 1 ||
+    (Array.isArray(message.content) &&
+      message.content.some((item) => {
+        const partType = text(object(item).type).trim().toLowerCase();
+        return partType === "tool" || partType === "tool-call" || partType === "tool_call";
+      }));
+  // OpenCode writes `time.completed` after tool execution finishes, so tool-calling steps'
+  // `completed - created` includes arbitrary tool wall time and must not be exposed as pure model duration.
   const durationMs =
+    !hasToolParts &&
     typeof completedMs === "number" &&
     Number.isFinite(completedMs) &&
     completedMs > timestampMs &&
@@ -319,6 +333,27 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
         // Filter and project in SQLite: user diffs and assistant bodies can be hundreds of MB.
         const validAssistant = `CASE WHEN typeof(data) = 'text' AND json_valid(data)
           THEN json_type(data, '$.role') IS NULL OR data ->> '$.role' = 'assistant' END`;
+        const partColumns =
+          table === "message" && tables.has("part") ? yield* columnsOf("part") : null;
+        const hasPartToolCheck =
+          partColumns !== null && partColumns.has("message_id") && partColumns.has("data");
+        const hasToolPartExpr =
+          table === "session_message"
+            ? `CASE WHEN json_type(data, '$.content') = 'array'
+                THEN EXISTS (
+                  SELECT 1 FROM json_each(data, '$.content')
+                  WHERE json_extract(value, '$.type') IN ('tool', 'tool-call', 'tool_call')
+                )
+                ELSE 0 END`
+            : hasPartToolCheck
+              ? `EXISTS (
+                  SELECT 1 FROM part
+                  WHERE part.message_id = message.id
+                    AND typeof(part.data) = 'text'
+                    AND json_valid(part.data)
+                    AND part.data ->> '$.type' = 'tool'
+                )`
+              : "0";
         // Omit per-page spans; the enclosing scan records row and page counts.
         for (let start = 0; start < misses.length; start += MESSAGE_PAGE_SIZE) {
           const page = misses.slice(start, start + MESSAGE_PAGE_SIZE);
@@ -335,7 +370,8 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
                  'tokens', data -> '$.tokens', 'cost', data -> '$.cost',
                  'model', data -> '$.model', 'modelID', data -> '$.modelID',
                  'providerID', data -> '$.providerID',
-                 'time', data -> '$.time', 'id', data -> '$.id', 'sessionID', data -> '$.sessionID'
+                 'time', data -> '$.time', 'id', data -> '$.id', 'sessionID', data -> '$.sessionID',
+                 'finish', data -> '$.finish', 'hasToolPart', ${hasToolPartExpr}
                ) AS data
                FROM ${table}
                WHERE rowid IN (${page.map(() => "?").join(", ")}) AND ${validAssistant}

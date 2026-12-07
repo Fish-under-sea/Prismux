@@ -22,8 +22,13 @@ export const ClaudeScanState = Schema.Struct({
   pendingRequestStartedAtMs: Schema.mutableKey(Schema.NullOr(Schema.Finite)),
   activeDedupeKey: Schema.mutableKey(Schema.NullOr(Schema.String)),
   activeStartedAtMs: Schema.mutableKey(Schema.NullOr(Schema.Finite)),
+  pendingRequestIds: Schema.mutableKey(
+    Schema.optionalKey(Schema.Record(Schema.String, Schema.Finite)),
+  ),
 });
 export type ClaudeScanState = typeof ClaudeScanState.Type;
+
+const MAX_PENDING_CLAUDE_REQUEST_IDS = 32;
 
 export function initialClaudeScanState(): ClaudeScanState {
   return {
@@ -74,11 +79,55 @@ function cacheCreation1h(usage: Record<string, unknown>): { cacheCreation1hToken
   return tokens > 0 ? { cacheCreation1hTokens: tokens } : {};
 }
 
+function claudeThinkingTokens(usage: Record<string, unknown>, outputTokens: number): number {
+  const details = usage["output_tokens_details"];
+  if (typeof details === "object" && details !== null) {
+    const detailsRecord = details as Record<string, unknown>;
+    const thinking = tokenCount(detailsRecord["thinking_tokens"]);
+    if (thinking > 0) return Math.min(outputTokens, thinking);
+    const reasoning = tokenCount(detailsRecord["reasoning_tokens"]);
+    if (reasoning > 0) return Math.min(outputTokens, reasoning);
+  }
+  const direct = tokenCount(usage["thinking_tokens"] ?? usage["reasoning_tokens"]);
+  return direct > 0 ? Math.min(outputTokens, direct) : 0;
+}
+
+function recordPendingClaudeRequest(
+  state: ClaudeScanState,
+  requestId: string | null,
+  timestampMs: number,
+): void {
+  state.pendingRequestStartedAtMs = timestampMs;
+  if (requestId === null || requestId.length === 0) return;
+  const next: Record<string, number> = {
+    ...(state.pendingRequestIds ?? {}),
+    [requestId]: timestampMs,
+  };
+  const keys = Object.keys(next);
+  if (keys.length > MAX_PENDING_CLAUDE_REQUEST_IDS) {
+    const oldestKey = keys[0];
+    if (oldestKey !== undefined) {
+      delete next[oldestKey];
+    }
+  }
+  state.pendingRequestIds = next;
+}
+
 function parseClaudeRecord(parsed: unknown, state?: ClaudeScanState): readonly UsageRecord[] {
   if (typeof parsed !== "object" || parsed === null) return [];
 
   const record = parsed as Record<string, unknown>;
   const recordType = record["type"];
+  if (recordType === "api-request") {
+    if (state !== undefined) {
+      const requestTimestampMs = parseTimestampMs(record["timestamp"]);
+      if (requestTimestampMs !== null) {
+        const apiReqId = typeof record["id"] === "string" ? record["id"] : null;
+        recordPendingClaudeRequest(state, apiReqId, requestTimestampMs);
+      }
+    }
+    return [];
+  }
   if (recordType === "api-request-shape" || recordType === "user") {
     if (state !== undefined) {
       const requestTimestampMs = parseTimestampMs(record["timestamp"]);
@@ -126,8 +175,22 @@ function parseClaudeRecord(parsed: unknown, state?: ClaudeScanState): readonly U
 
   let inferredDurationMs: number | null = null;
   if (state !== undefined) {
+    const requestRef = typeof record["requestRef"] === "string" ? record["requestRef"] : null;
+    const matchedByRef =
+      requestRef !== null && state.pendingRequestIds !== undefined
+        ? state.pendingRequestIds[requestRef]
+        : undefined;
     let startedAtMs: number | null;
-    if (
+    if (matchedByRef !== undefined) {
+      startedAtMs = matchedByRef;
+      if (dedupeKey !== null) {
+        state.activeDedupeKey = dedupeKey;
+        state.activeStartedAtMs = startedAtMs;
+      }
+      if (state.pendingRequestStartedAtMs === matchedByRef) {
+        state.pendingRequestStartedAtMs = null;
+      }
+    } else if (
       dedupeKey !== null &&
       dedupeKey === state.activeDedupeKey &&
       state.activeStartedAtMs !== null
@@ -151,6 +214,7 @@ function parseClaudeRecord(parsed: unknown, state?: ClaudeScanState): readonly U
   const resolvedDurationMs = explicitDurationMs ?? inferredDurationMs;
 
   const cost = record["costUSD"];
+  const outputTokens = tokenCount(usageRecord["output_tokens"]);
 
   const executor: UsageRecord = {
     provider: "claude",
@@ -161,9 +225,8 @@ function parseClaudeRecord(parsed: unknown, state?: ClaudeScanState): readonly U
       uncachedInputTokens: tokenCount(usageRecord["input_tokens"]),
       cachedInputTokens: tokenCount(usageRecord["cache_read_input_tokens"]),
       cacheCreationTokens: tokenCount(usageRecord["cache_creation_input_tokens"]),
-      outputTokens: tokenCount(usageRecord["output_tokens"]),
-      // Anthropic folds thinking tokens into output and does not break them out.
-      reasoningTokens: 0,
+      outputTokens,
+      reasoningTokens: claudeThinkingTokens(usageRecord, outputTokens),
     },
     ...cacheCreation1h(usageRecord),
     reportedCostUsd: typeof cost === "number" && Number.isFinite(cost) ? cost : null,
@@ -187,6 +250,7 @@ function parseClaudeRecord(parsed: unknown, state?: ClaudeScanState): readonly U
     const advisorModel = typeof advisor["model"] === "string" ? advisor["model"] : "";
     if (advisorModel.length === 0 || advisorModel === CLAUDE_SYNTHETIC_MODEL) continue;
 
+    const advisorOutputTokens = tokenCount(advisor["output_tokens"]);
     records.push({
       provider: "claude",
       timestampMs,
@@ -196,8 +260,8 @@ function parseClaudeRecord(parsed: unknown, state?: ClaudeScanState): readonly U
         uncachedInputTokens: tokenCount(advisor["input_tokens"]),
         cachedInputTokens: tokenCount(advisor["cache_read_input_tokens"]),
         cacheCreationTokens: tokenCount(advisor["cache_creation_input_tokens"]),
-        outputTokens: tokenCount(advisor["output_tokens"]),
-        reasoningTokens: 0,
+        outputTokens: advisorOutputTokens,
+        reasoningTokens: claudeThinkingTokens(advisor, advisorOutputTokens),
       },
       ...cacheCreation1h(advisor),
       reportedCostUsd: null,
@@ -211,6 +275,8 @@ function parseClaudeRecord(parsed: unknown, state?: ClaudeScanState): readonly U
 export const claudeUsageFormat: TranscriptUsageFormat<ClaudeScanState> = {
   selectFields: {
     type: true,
+    id: true,
+    requestRef: true,
     timestamp: true,
     requestId: true,
     sessionId: true,
@@ -235,7 +301,13 @@ export const claudeUsageFormat: TranscriptUsageFormat<ClaudeScanState> = {
       time_to_first_token_ms: true,
     },
   },
-  usageMarkers: ['"usage"', '"api-request-shape"', '"type":"user"', '"type": "user"'],
+  usageMarkers: [
+    '"usage"',
+    '"api-request"',
+    '"api-request-shape"',
+    '"type":"user"',
+    '"type": "user"',
+  ],
   parseLine: (line, state) => parseClaudeLine(line, state),
   parseProjected: (projected, state) => parseClaudeRecord(projected, state),
   state: { initial: initialClaudeScanState, schema: ClaudeScanState },

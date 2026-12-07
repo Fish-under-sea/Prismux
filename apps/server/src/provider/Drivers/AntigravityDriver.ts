@@ -531,12 +531,14 @@ export const AntigravityDriver: ProviderDriver<
       ),
     );
     const defaultModel = currentCatalog.pipe(Effect.map((catalog) => catalog?.defaultChatModel));
+    const runtimeProfileDirectory = processEnvironment.GEMINI_HOME?.trim() || localGeminiHome;
     const orchestrationAdapter = yield* makeAntigravityAdapterV2({
       instanceId,
       selfInvocation,
       makeRuntime,
       withProcess: authFlow.withProcess,
       defaultModel,
+      profileDirectory: runtimeProfileDirectory,
       supportsNativeGoals: provider.snapshot.getSnapshot.pipe(
         Effect.map(
           (snapshot) => snapshot.slashCommands?.some((command) => command.name === "goal") === true,
@@ -689,10 +691,15 @@ export const AntigravityDriver: ProviderDriver<
           Effect.timeout("10 seconds"),
           Effect.catchCause(() =>
             Effect.sync(() => {
-              const envHome =
-                processEnv.ANTIGRAVITY_HOME?.trim() ||
-                NodePath.join(NodeOS.homedir(), ".gemini", "antigravity");
-              deleteAntigravityLocalSession(envHome, sessionId);
+              const candidateHomes = [
+                processEnvironment.ANTIGRAVITY_HOME?.trim(),
+                path.join(runtimeProfileDirectory, "antigravity-cli"),
+                path.join(runtimeProfileDirectory, "antigravity-acp"),
+                path.join(runtimeProfileDirectory, "antigravity"),
+              ].filter((entry): entry is string => Boolean(entry));
+              for (const envHome of new Set(candidateHomes)) {
+                deleteAntigravityLocalSession(envHome, sessionId);
+              }
             }),
           ),
         ),

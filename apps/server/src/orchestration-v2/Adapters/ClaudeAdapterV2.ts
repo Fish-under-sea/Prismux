@@ -328,6 +328,38 @@ function claudeMessageInputTokens(usage: {
   );
 }
 
+function claudeThinkingOutputTokens(
+  usage: {
+    readonly output_tokens_details?:
+      | {
+          readonly thinking_tokens?: number | null | undefined;
+          readonly reasoning_tokens?: number | null | undefined;
+        }
+      | null
+      | undefined;
+    readonly thinking_tokens?: number | null | undefined;
+    readonly reasoning_tokens?: number | null | undefined;
+  },
+  outputTokens: number,
+): number {
+  const details = usage.output_tokens_details;
+  const raw =
+    optionalClaudeUsageTokenCount(details?.thinking_tokens) ??
+    optionalClaudeUsageTokenCount(details?.reasoning_tokens) ??
+    optionalClaudeUsageTokenCount(usage.thinking_tokens) ??
+    optionalClaudeUsageTokenCount(usage.reasoning_tokens) ??
+    0;
+  return Math.min(outputTokens, raw);
+}
+
+interface ClaudeCumulativeTurnTotals {
+  readonly inputTokens: number;
+  readonly cachedInputTokens: number;
+  readonly cacheCreationTokens: number;
+  readonly outputTokens: number;
+  readonly reasoningOutputTokens: number;
+}
+
 export function claudeProviderTurnTokenUsage(
   usage: {
     readonly input_tokens?: number | null | undefined;
@@ -335,17 +367,35 @@ export function claudeProviderTurnTokenUsage(
     readonly cache_read_input_tokens?: number | null | undefined;
     readonly cache_creation?: ClaudeCacheCreation | null | undefined;
     readonly output_tokens?: number | null | undefined;
+    readonly output_tokens_details?:
+      | {
+          readonly thinking_tokens?: number | null | undefined;
+          readonly reasoning_tokens?: number | null | undefined;
+        }
+      | null
+      | undefined;
+    readonly thinking_tokens?: number | null | undefined;
+    readonly reasoning_tokens?: number | null | undefined;
   },
   maxTokens: number | null,
   updatedAt: string,
   autoCompactWindow = "",
   requestedAt?: DateTime.Utc,
   timing?: TurnStepTimingSummary,
+  cumulativeTotals?: ClaudeCumulativeTurnTotals,
 ) {
-  const inputTokens = claudeMessageInputTokens(usage);
-  const outputTokens = optionalClaudeUsageTokenCount(usage.output_tokens) ?? 0;
-  const cachedInputTokens = optionalClaudeUsageTokenCount(usage.cache_read_input_tokens) ?? 0;
-  const cacheCreationTokens = optionalClaudeUsageTokenCount(usage.cache_creation_input_tokens) ?? 0;
+  const stepInputTokens = claudeMessageInputTokens(usage);
+  const stepOutputTokens = optionalClaudeUsageTokenCount(usage.output_tokens) ?? 0;
+  const stepCachedInputTokens = optionalClaudeUsageTokenCount(usage.cache_read_input_tokens) ?? 0;
+  const stepCacheCreationTokens =
+    optionalClaudeUsageTokenCount(usage.cache_creation_input_tokens) ?? 0;
+  const stepReasoningOutputTokens = claudeThinkingOutputTokens(usage, stepOutputTokens);
+  const inputTokens = cumulativeTotals?.inputTokens ?? stepInputTokens;
+  const outputTokens = cumulativeTotals?.outputTokens ?? stepOutputTokens;
+  const cachedInputTokens = cumulativeTotals?.cachedInputTokens ?? stepCachedInputTokens;
+  const cacheCreationTokens = cumulativeTotals?.cacheCreationTokens ?? stepCacheCreationTokens;
+  const reasoningOutputTokens =
+    cumulativeTotals?.reasoningOutputTokens ?? stepReasoningOutputTokens;
   const promptCacheTtlMs = claudePromptCacheTtlMs(usage.cache_creation);
   // The cache lifetime starts with the request, not when its response ends.
   const promptCacheExpiresAt =
@@ -353,13 +403,14 @@ export function claudeProviderTurnTokenUsage(
       ? undefined
       : DateTime.formatIso(DateTime.add(requestedAt, { milliseconds: promptCacheTtlMs }));
   return {
-    usedTokens: inputTokens + outputTokens,
+    // Always single-step context window footprint (Invariant 2), while token totals match cumulative stepTiming (Invariant 3).
+    usedTokens: stepInputTokens + stepOutputTokens,
     maxTokens,
     inputTokens,
     cachedInputTokens,
     ...(cacheCreationTokens > 0 ? { cacheCreationTokens } : {}),
     outputTokens,
-    reasoningOutputTokens: 0,
+    reasoningOutputTokens,
     ...(timing === undefined ? {} : toLiveTurnTimingFields(timing)),
     ...(promptCacheTtlMs === undefined ? {} : { promptCacheTtlMs }),
     ...claudeAutoCompactThreshold(autoCompactWindow, maxTokens),
@@ -378,8 +429,23 @@ function mergeClaudeStreamUsage(
     readonly cache_creation_input_tokens?: number | null | undefined;
     readonly cache_read_input_tokens?: number | null | undefined;
     readonly output_tokens?: number | null | undefined;
+    readonly output_tokens_details?:
+      | {
+          readonly thinking_tokens?: number | null | undefined;
+          readonly reasoning_tokens?: number | null | undefined;
+        }
+      | null
+      | undefined;
+    readonly thinking_tokens?: number | null | undefined;
+    readonly reasoning_tokens?: number | null | undefined;
   },
 ): ClaudeMessageUsage {
+  const mergedThinking =
+    optionalClaudeUsageTokenCount(delta.output_tokens_details?.thinking_tokens) ??
+    optionalClaudeUsageTokenCount(current.output_tokens_details?.thinking_tokens);
+  const mergedReasoning =
+    optionalClaudeUsageTokenCount(delta.output_tokens_details?.reasoning_tokens) ??
+    optionalClaudeUsageTokenCount(current.output_tokens_details?.reasoning_tokens);
   return {
     ...current,
     input_tokens:
@@ -398,6 +464,14 @@ function mergeClaudeStreamUsage(
       optionalClaudeUsageTokenCount(delta.output_tokens) ??
       optionalClaudeUsageTokenCount(current.output_tokens) ??
       0,
+    ...(mergedThinking !== undefined || mergedReasoning !== undefined
+      ? {
+          output_tokens_details: {
+            ...(mergedThinking === undefined ? {} : { thinking_tokens: mergedThinking }),
+            ...(mergedReasoning === undefined ? {} : { reasoning_tokens: mergedReasoning }),
+          },
+        }
+      : {}),
   };
 }
 export const CLAUDE_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(CLAUDE_PROVIDER);
@@ -5227,8 +5301,10 @@ interface ActiveClaudeTurnContext {
   streamUsage: {
     readonly messageId: string;
     requestedAt?: DateTime.Utc;
+    explicitTtftMs?: number;
     usage: ClaudeMessageUsage | null;
   } | null;
+  readonly cumulativeStepUsageByMessageId: Map<string, ClaudeCumulativeTurnTotals>;
   readonly stepTiming: TurnStepTimingTracker;
   compactionTokens: number | undefined;
   readonly toolCalls: Map<string, ActiveClaudeToolCall>;
@@ -6570,6 +6646,47 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           // arrives after generation, so it leaves the cache expiry unknown.
           if (requestStarted && context.streamUsage !== null) context.streamUsage.requestedAt = now;
           const maxTokens = claudeContextWindow(context.input.modelSelection);
+          let cumulativeTotals: ClaudeCumulativeTurnTotals | undefined;
+          if (typeof usage !== "number") {
+            const stepInput = claudeMessageInputTokens(usage);
+            if (stepInput <= 0) return;
+            context.compactionTokens = undefined;
+            const stepOutput = optionalClaudeUsageTokenCount(usage.output_tokens) ?? 0;
+            const stepCached = optionalClaudeUsageTokenCount(usage.cache_read_input_tokens) ?? 0;
+            const stepCacheCreation =
+              optionalClaudeUsageTokenCount(usage.cache_creation_input_tokens) ?? 0;
+            const stepReasoning = claudeThinkingOutputTokens(usage, stepOutput);
+            const msgKey =
+              context.streamUsage?.messageId ??
+              `anon:${context.cumulativeStepUsageByMessageId.size}`;
+            const prev = context.cumulativeStepUsageByMessageId.get(msgKey);
+            context.cumulativeStepUsageByMessageId.set(msgKey, {
+              inputTokens: Math.max(prev?.inputTokens ?? 0, stepInput),
+              cachedInputTokens: Math.max(prev?.cachedInputTokens ?? 0, stepCached),
+              cacheCreationTokens: Math.max(prev?.cacheCreationTokens ?? 0, stepCacheCreation),
+              outputTokens: Math.max(prev?.outputTokens ?? 0, stepOutput),
+              reasoningOutputTokens: Math.max(prev?.reasoningOutputTokens ?? 0, stepReasoning),
+            });
+            let sumInput = 0;
+            let sumCached = 0;
+            let sumCacheCreation = 0;
+            let sumOutput = 0;
+            let sumReasoning = 0;
+            for (const entry of context.cumulativeStepUsageByMessageId.values()) {
+              sumInput += entry.inputTokens;
+              sumCached += entry.cachedInputTokens;
+              sumCacheCreation += entry.cacheCreationTokens;
+              sumOutput += entry.outputTokens;
+              sumReasoning += entry.reasoningOutputTokens;
+            }
+            cumulativeTotals = {
+              inputTokens: sumInput,
+              cachedInputTokens: sumCached,
+              cacheCreationTokens: sumCacheCreation,
+              outputTokens: sumOutput,
+              reasoningOutputTokens: sumReasoning,
+            };
+          }
           const tokenUsage =
             typeof usage === "number"
               ? {
@@ -6585,11 +6702,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   context.autoCompactWindow,
                   context.streamUsage?.requestedAt,
                   context.stepTiming.summarize(),
+                  cumulativeTotals,
                 );
-          if (typeof usage !== "number") {
-            if (claudeMessageInputTokens(usage) <= 0) return;
-            context.compactionTokens = undefined;
-          }
           yield* emitProviderEvent({
             type: "provider_turn.updated",
             driver: CLAUDE_PROVIDER,
@@ -11153,6 +11267,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 message.status === "requesting") ||
               (lifecycle?.state === "started" && lifecycle.uuid === context.promptUuid)
             ) {
+              context.stepTiming.startStep(yield* Clock.currentTimeMillis);
               const since = yield* DateTime.now;
               context.unansweredRequestSince = since;
               yield* failUnansweredRequest(context, since).pipe(
@@ -11204,8 +11319,22 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               reasoning.streamBlocks.clear();
               context.assistant.streamBlocks.clear();
               const usage: ClaudeMessageUsage = event.message.usage ?? {};
-              context.streamUsage = { messageId: event.message.id, usage };
-              context.stepTiming.startStep(yield* Clock.currentTimeMillis, event.message.id);
+              const rawEventTtft =
+                Reflect.get(event.message, "ttft_ms") ?? Reflect.get(event, "ttft_ms");
+              const explicitTtftMs =
+                typeof rawEventTtft === "number" &&
+                Number.isFinite(rawEventTtft) &&
+                rawEventTtft > 0
+                  ? Math.round(rawEventTtft)
+                  : undefined;
+              context.streamUsage = {
+                messageId: event.message.id,
+                usage,
+                ...(explicitTtftMs === undefined ? {} : { explicitTtftMs }),
+              };
+              context.stepTiming.startStep(yield* Clock.currentTimeMillis, event.message.id, {
+                ...(explicitTtftMs === undefined ? {} : { explicitTtftMs }),
+              });
               yield* emitContextUsage(context, usage, true);
             } else if (event.type === "message_delta") {
               const usage: typeof event.usage | null | undefined = event.usage;
@@ -11218,7 +11347,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   context.stepTiming.completeStep(
                     stepOutputTokens,
                     yield* Clock.currentTimeMillis,
-                    { stepId: stream.messageId, keepOpen: true },
+                    {
+                      stepId: stream.messageId,
+                      keepOpen: true,
+                      ...(stream.explicitTtftMs === undefined
+                        ? {}
+                        : { explicitTtftMs: stream.explicitTtftMs }),
+                    },
                   );
                 }
                 yield* emitContextUsage(context, stream.usage);
@@ -14008,6 +14143,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 blocks: new Map(),
               },
               streamUsage: null,
+              cumulativeStepUsageByMessageId: new Map(),
               stepTiming: createTurnStepTimingTracker(),
               compactionTokens: undefined,
               toolCalls: new Map(),
@@ -14135,7 +14271,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     Effect.andThen(
                       Effect.uninterruptibleMask((restore) =>
                         restore(querySession.query.offer(userMessage, commitOffer)).pipe(
-                          Effect.tap(() => Effect.sync(commitOffer)),
+                          Effect.tap(() =>
+                            Clock.currentTimeMillis.pipe(
+                              Effect.tap((nowMs) =>
+                                Effect.sync(() => {
+                                  commitOffer();
+                                  context.stepTiming.startStep(nowMs);
+                                }),
+                              ),
+                            ),
+                          ),
                         ),
                       ),
                     ),

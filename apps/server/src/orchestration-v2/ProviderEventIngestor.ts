@@ -930,20 +930,25 @@ export const layer: Layer.Layer<
                   )
                     return;
                   const key = `${input.providerInstanceId}:${providerTurn.id}`;
-                  if (completedTurnAnalytics.has(key)) return;
-                  completedTurnAnalytics.add(key);
-                  if (completedTurnAnalytics.size > 4096) {
-                    const oldest = completedTurnAnalytics.values().next().value;
-                    if (oldest !== undefined) completedTurnAnalytics.delete(oldest);
+                  const alreadyTrackedAnalytics = completedTurnAnalytics.has(key);
+                  if (!alreadyTrackedAnalytics) {
+                    completedTurnAnalytics.add(key);
+                    if (completedTurnAnalytics.size > 4096) {
+                      const oldest = completedTurnAnalytics.values().next().value;
+                      if (oldest !== undefined) completedTurnAnalytics.delete(oldest);
+                    }
+                    yield* analytics.turnCompleted({
+                      driver: input.event.driver,
+                      providerTurn,
+                      ...(input.analyticsContext === undefined
+                        ? {}
+                        : { context: input.analyticsContext }),
+                    });
                   }
-                  yield* analytics.turnCompleted({
-                    driver: input.event.driver,
-                    providerTurn,
-                    ...(input.analyticsContext === undefined
-                      ? {}
-                      : { context: input.analyticsContext }),
-                  });
-                  if (Option.isSome(usageLedgerOption)) {
+                  if (
+                    Option.isSome(usageLedgerOption) &&
+                    providerTurn.turnTokenUsage !== undefined
+                  ) {
                     const catalogLookup = yield* readCatalogLookup;
                     const usageProvider = mapDriverToUsageProvider(
                       input.event.driver,
@@ -951,19 +956,22 @@ export const layer: Layer.Layer<
                     );
                     const modelHint =
                       providerTurn.turnTokenUsage?.models?.find((m) => m.trim().length > 0) ??
+                      providerTurn.model ??
                       input.analyticsContext?.modelSelection.model;
                     const fallbackTimestampMs = yield* Clock.currentTimeMillis;
                     const ledgerThreadId = input.event.threadId ?? input.threadId;
-                    const nativeSessionId = yield* projections
-                      .getThreadRecords(ledgerThreadId, ["providerThreads"])
-                      .pipe(
-                        Effect.map(
-                          ({ providerThreads }) =>
-                            providerThreads.find((pt) => pt.id === providerTurn.providerThreadId)
-                              ?.nativeThreadRef?.nativeId ?? null,
-                        ),
-                        Effect.orElseSucceed(() => null),
-                      );
+                    const nativeSessionId =
+                      providerTurn.nativeThreadRef?.nativeId ??
+                      (yield* projections
+                        .getThreadRecords(ledgerThreadId, ["providerThreads"])
+                        .pipe(
+                          Effect.map(
+                            ({ providerThreads }) =>
+                              providerThreads.find((pt) => pt.id === providerTurn.providerThreadId)
+                                ?.nativeThreadRef?.nativeId ?? null,
+                          ),
+                          Effect.orElseSucceed(() => null),
+                        ));
                     const ledgerRecord = buildLiveTurnLedgerRecord({
                       driver: input.event.driver,
                       providerInstanceId: input.providerInstanceId,

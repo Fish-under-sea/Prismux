@@ -11,7 +11,7 @@ export interface AntigravityUsageCandidate {
   readonly modelQuality: number;
   readonly keys: readonly string[];
   readonly timestampQuality: number;
-  /** 2 = direct gen_metadata duration fields (f11/f12), 1 = step timestamps, 0 = none. */
+  /** 3 = native gen_metadata f11/f12, 2 = step linked via explicit genIdx, 1 = step timestamps, 0 = none. */
   readonly timingQuality: number;
 }
 
@@ -63,7 +63,7 @@ const STEP_DATA_KEYS = new Set([1, 6, 7, 8, 9, 20, 24, 28]);
 const USAGE_KEYS = new Set([1, 2, 3, 4, 5, 7, 9, 10, 11, 12]);
 const RETRY_KEYS = new Set([2]);
 const STEP_MODEL_KEYS = new Set([1, 8, 12]);
-const STEP_REF_KEYS = new Set([3]);
+const STEP_REF_KEYS = new Set([2, 3]);
 const TIMESTAMP_KEYS = new Set([1, 2]);
 const GEN_F9_KEYS = new Set([4]);
 const TRAJ_ROOT_KEYS = new Set([2]);
@@ -243,6 +243,7 @@ function metadata(bytes, step, stepType) {
 
   let timestampMs = null;
   let ttftMs = null;
+  let decodeMs = null;
   let durationMs = null;
   let genIdx = null;
 
@@ -260,6 +261,14 @@ function metadata(bytes, step, stepType) {
     ) {
       ttftMs = firstTokenAtMs - startedAtMs;
     }
+    if (
+      firstTokenAtMs !== null &&
+      streamEndAtMs !== null &&
+      streamEndAtMs > firstTokenAtMs &&
+      streamEndAtMs - firstTokenAtMs <= MAX_CALL_DURATION_MS
+    ) {
+      decodeMs = streamEndAtMs - firstTokenAtMs;
+    }
     const endForDuration = streamEndAtMs ?? completedAtMs;
     if (
       startedAtMs !== null &&
@@ -270,10 +279,14 @@ function metadata(bytes, step, stepType) {
       durationMs = endForDuration - startedAtMs;
     }
     const stepRef = safeNested(data, 20, STEP_REF_KEYS);
-    if (stepRef !== null && stepRef.has(3)) {
-      const linkedIdx = stepRef.get(3)?.[0];
-      if (typeof linkedIdx === "number" && Number.isSafeInteger(linkedIdx) && linkedIdx >= 0) {
-        genIdx = linkedIdx;
+    if (stepRef !== null) {
+      if (stepRef.has(3)) {
+        const linkedIdx = stepRef.get(3)?.[0];
+        if (typeof linkedIdx === "number" && Number.isSafeInteger(linkedIdx) && linkedIdx >= 0) {
+          genIdx = linkedIdx;
+        }
+      } else if (stepRef.has(2) || stepType === PLANNER_RESPONSE_STEP_TYPE) {
+        genIdx = 0;
       }
     }
   } else {
@@ -281,13 +294,12 @@ function metadata(bytes, step, stepType) {
     const rawTtftMs = protobufDurationMs(safeNested(data, 11));
     const rawDecodeMs = protobufDurationMs(safeNested(data, 12));
     ttftMs = rawTtftMs;
+    decodeMs = rawDecodeMs !== null && rawDecodeMs > 0 ? rawDecodeMs : null;
     if (rawTtftMs !== null && rawDecodeMs !== null) {
       const total = rawTtftMs + rawDecodeMs;
       durationMs = total > 0 && total <= MAX_CALL_DURATION_MS ? total : null;
-    } else if (rawDecodeMs !== null && rawDecodeMs > 0) {
-      durationMs = rawDecodeMs;
-    } else if (rawTtftMs !== null && rawTtftMs > 0) {
-      durationMs = rawTtftMs;
+    } else {
+      durationMs = null;
     }
   }
 
@@ -296,6 +308,7 @@ function metadata(bytes, step, stepType) {
     modelId: numberAt(model, step ? 1 : 3) || (primaryUsage === undefined ? 0 : primaryUsage.modelId),
     timestampMs,
     ttftMs,
+    decodeMs,
     durationMs,
     hasPrimaryUsage: primaryUsage !== undefined,
     genIdx,
@@ -327,6 +340,7 @@ function usageCandidates(sessionId, generations, steps, trajectoryTimestamp, fal
       linkedStepByGenIdx.set(entry.genIdx, entry);
     }
   }
+  const hasExplicitStepGenRefs = steps.some((item) => item.entry.genIdx !== null);
   const sources = [
     ["step", steps],
     ["generation", generations],
@@ -340,13 +354,24 @@ function usageCandidates(sessionId, generations, steps, trajectoryTimestamp, fal
       for (let usageIndex = 0; usageIndex < usages.length; usageIndex += 1) {
         const usage = usages[usageIndex];
         const modelId = usage.modelId || entry.modelId;
-        const generation = source === "step" ? generationModels.get(idx) : undefined;
+        const linkedGeneration =
+          source === "step" && entry.genIdx !== null
+            ? generationModels.get(entry.genIdx)
+            : undefined;
+        let legacyModelFallbackGen;
+        if (source === "step" && !hasExplicitStepGenRefs && entry.genIdx === null) {
+          const candidate = generationModels.get(idx);
+          if (candidate !== undefined && candidate.usages.length === 0) {
+            legacyModelFallbackGen = candidate;
+          }
+        }
+        const modelSourceGen = linkedGeneration ?? legacyModelFallbackGen;
         const matches = (m) => modelId === 0 || m.modelId === modelId;
         const model =
           matches(entry) && entry.model
             ? entry.model
-            : generation && matches(generation)
-              ? generation.model
+            : modelSourceGen && matches(modelSourceGen)
+              ? modelSourceGen.model
               : "";
         const outputTokens = Math.max(usage.outputField3, usage.reasoningField9 + usage.outputField10);
         const totals = {
@@ -379,23 +404,50 @@ function usageCandidates(sessionId, generations, steps, trajectoryTimestamp, fal
               ? 1
               : 0;
         let resolvedTtftMs = null;
+        let resolvedDecodeMs = null;
         let resolvedDurationMs = null;
         let timingQuality = 0;
         if (isPrimary) {
           if (source === "generation") {
-            const hasDirectGenTiming = entry.ttftMs !== null || entry.durationMs !== null;
-            resolvedTtftMs = entry.ttftMs ?? linkedStep?.ttftMs ?? null;
-            resolvedDurationMs = entry.durationMs ?? linkedStep?.durationMs ?? null;
-            if (hasDirectGenTiming) timingQuality = 2;
-            else if (resolvedTtftMs !== null || resolvedDurationMs !== null) timingQuality = 1;
-          } else {
             const hasDirectGenTiming =
-              generation !== undefined &&
-              (generation.ttftMs !== null || generation.durationMs !== null);
-            resolvedTtftMs = generation?.ttftMs ?? entry.ttftMs ?? null;
-            resolvedDurationMs = generation?.durationMs ?? entry.durationMs ?? null;
-            if (hasDirectGenTiming) timingQuality = 2;
-            else if (resolvedTtftMs !== null || resolvedDurationMs !== null) timingQuality = 1;
+              entry.ttftMs !== null || entry.decodeMs !== null || entry.durationMs !== null;
+            if (hasDirectGenTiming) {
+              resolvedTtftMs = entry.ttftMs;
+              resolvedDecodeMs = entry.decodeMs;
+              resolvedDurationMs = entry.durationMs;
+              timingQuality = 3;
+            } else if (
+              linkedStep !== undefined &&
+              (linkedStep.ttftMs !== null ||
+                linkedStep.decodeMs !== null ||
+                linkedStep.durationMs !== null)
+            ) {
+              resolvedTtftMs = linkedStep.ttftMs;
+              resolvedDecodeMs = linkedStep.decodeMs;
+              resolvedDurationMs = linkedStep.durationMs;
+              timingQuality = 1;
+            }
+          } else {
+            const hasLinkedGenTiming =
+              linkedGeneration !== undefined &&
+              (linkedGeneration.ttftMs !== null ||
+                linkedGeneration.decodeMs !== null ||
+                linkedGeneration.durationMs !== null);
+            if (hasLinkedGenTiming) {
+              resolvedTtftMs = linkedGeneration.ttftMs;
+              resolvedDecodeMs = linkedGeneration.decodeMs;
+              resolvedDurationMs = linkedGeneration.durationMs;
+              timingQuality = 2;
+            } else if (
+              entry.ttftMs !== null ||
+              entry.decodeMs !== null ||
+              entry.durationMs !== null
+            ) {
+              resolvedTtftMs = entry.ttftMs;
+              resolvedDecodeMs = entry.decodeMs;
+              resolvedDurationMs = entry.durationMs;
+              timingQuality = 1;
+            }
           }
         }
         const record = {
@@ -408,6 +460,9 @@ function usageCandidates(sessionId, generations, steps, trajectoryTimestamp, fal
           speed: "standard",
           dedupeKey: keys[0] ?? ("antigravity:" + sessionId + ":" + source + ":" + index + ":" + usageIndex),
           ...(resolvedTtftMs !== null ? { ttftMs: resolvedTtftMs } : {}),
+          ...(resolvedDecodeMs !== null && resolvedDecodeMs > 0
+            ? { decodeMs: resolvedDecodeMs }
+            : {}),
           ...(resolvedDurationMs !== null && resolvedDurationMs > 0
             ? { durationMs: resolvedDurationMs }
             : {}),

@@ -89,6 +89,11 @@ export const PROVIDER_PRESENTATION: Readonly<Record<UsageProviderKind, UsageProv
       driverKind: ProviderDriverKind.make("acpRegistry"),
       acpRegistryAgentId: "dsh",
     },
+    acp: {
+      label: CANONICAL_PROVIDER_DISPLAY_NAMES.acp,
+      color: "#14b8a6",
+      driverKind: ProviderDriverKind.make("acpRegistry"),
+    },
   };
 
 export const PROVIDER_ORDER = Object.keys(PROVIDER_PRESENTATION) as UsageProviderKind[];
@@ -110,10 +115,20 @@ export const LEGACY_USAGE_PROVIDER_KINDS: ReadonlySet<UsageProviderKind> = new S
   "muse",
 ]);
 
+function isAntigravityProviderEntry(entry: ProviderInstanceEntry): boolean {
+  return (
+    resolveAgentBrandId(entry.driverKind) === "antigravity" ||
+    resolveAgentBrandId(entry.acpRegistryAgentId) === "antigravity" ||
+    resolveAgentBrandId(entry.instanceId) === "antigravity" ||
+    resolveAgentBrandId(entry.displayName) === "antigravity"
+  );
+}
+
 function mapConfiguredEntryToUsageProviderKind(
   entry: ProviderInstanceEntry,
 ): UsageProviderKind | null {
   if (isDshProviderEntry(entry)) return "dsh";
+  if (isAntigravityProviderEntry(entry)) return "antigravity";
   switch (entry.driverKind) {
     case "codex":
       return "codex";
@@ -125,6 +140,8 @@ function mapConfiguredEntryToUsageProviderKind(
       return "opencode";
     case "pi":
       return "pi";
+    case "acpRegistry":
+      return "acp";
     default:
       return null;
   }
@@ -224,11 +241,22 @@ function findConfiguredDshEntry(
   return pickPreferredEntry(entries.filter(isDshProviderEntry));
 }
 
+function findConfiguredAcpRegistryEntries(
+  entries?: ReadonlyArray<ProviderInstanceEntry>,
+): ReadonlyArray<ProviderInstanceEntry> {
+  if (!entries || entries.length === 0) return [];
+  return entries.filter(
+    (entry) =>
+      entry.driverKind === "acpRegistry" &&
+      !isDshProviderEntry(entry) &&
+      !isAntigravityProviderEntry(entry),
+  );
+}
+
 function findConfiguredAcpRegistryEntry(
   entries?: ReadonlyArray<ProviderInstanceEntry>,
 ): ProviderInstanceEntry | undefined {
-  if (!entries || entries.length === 0) return undefined;
-  return pickPreferredEntry(entries.filter((entry) => entry.driverKind === "acpRegistry"));
+  return pickPreferredEntry(findConfiguredAcpRegistryEntries(entries));
 }
 
 export function resolveUsageProviderDisplay(
@@ -249,20 +277,27 @@ export function resolveUsageProviderDisplay(
     };
   }
 
-  if (lowered === "acpregistry" || lowered === "acp-registry" || lowered === "acp_registry") {
-    const acpEntry = findConfiguredAcpRegistryEntry(entries);
-    if (acpEntry) {
-      const entryIsDsh = isDshProviderEntry(acpEntry);
+  if (
+    lowered === "acp" ||
+    lowered === "acpregistry" ||
+    lowered === "acp-registry" ||
+    lowered === "acp_registry"
+  ) {
+    const nonDshAcpEntries = findConfiguredAcpRegistryEntries(entries);
+    const enabledNonDshAcp = nonDshAcpEntries.filter((entry) => entry.enabled);
+    const pool = enabledNonDshAcp.length > 0 ? enabledNonDshAcp : nonDshAcpEntries;
+    const acpEntry = pool.length === 1 ? pool[0] : findConfiguredAcpRegistryEntry(entries);
+    if (acpEntry && (lowered !== "acp" || pool.length === 1)) {
       return {
         label: resolveProviderEntryDisplayName(acpEntry),
         driverKind: ProviderDriverKind.make("acpRegistry"),
-        acpRegistryAgentId: acpEntry.acpRegistryAgentId ?? (entryIsDsh ? "dsh" : undefined),
+        ...(acpEntry.acpRegistryAgentId ? { acpRegistryAgentId: acpEntry.acpRegistryAgentId } : {}),
         ...(acpEntry.acpRegistryIconUrl ? { acpRegistryIconUrl: acpEntry.acpRegistryIconUrl } : {}),
         instanceId: acpEntry.instanceId,
       };
     }
     return {
-      label: fallbackAcpLabel?.trim() || formatAgentBrandName("acpRegistry"),
+      label: fallbackAcpLabel?.trim() || PROVIDER_PRESENTATION.acp.label,
       driverKind: ProviderDriverKind.make("acpRegistry"),
     };
   }

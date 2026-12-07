@@ -12,7 +12,7 @@ import { GUARD_LENGTH, type CachedFile, type ScanCache } from "./usageTranscript
 
 export type { CachedFile, ScanCache };
 
-export const USAGE_SCAN_CACHE_VERSION = 17 as const;
+export const USAGE_SCAN_CACHE_VERSION = 18 as const;
 const SPEED_COMPATIBLE_SINCE_VERSION = 4;
 
 /**
@@ -20,8 +20,9 @@ const SPEED_COMPATIBLE_SINCE_VERSION = 4;
  * replace it, dropping saved usage for deleted transcripts. Separate files keep
  * the newer one; older files are removed once it is saved.
  */
-export const SCAN_CACHE_FILE_NAME = "usage-scan-cache-v17.json";
+export const SCAN_CACHE_FILE_NAME = "usage-scan-cache-v18.json";
 export const LEGACY_SCAN_CACHE_FILE_NAMES = [
+  "usage-scan-cache-v17.json",
   "usage-scan-cache-v16.json",
   "usage-scan-cache-v15.json",
   "usage-scan-cache-v14.json",
@@ -56,6 +57,7 @@ type SerializedRecord = readonly [
   cacheCreation1hTokens?: number,
   ttftMs?: number | null,
   durationMs?: number | null,
+  decodeMs?: number | null,
 ];
 
 interface SerializedFile {
@@ -100,7 +102,10 @@ function intern(table: string[], index: Map<string, number>, value: string): num
 
 function serializeFile(entry: CachedFile, tables: InternTables): SerializedFile {
   const serializeRecord = (record: UsageRecord): SerializedRecord => {
-    const hasTiming = record.ttftMs !== undefined || record.durationMs !== undefined;
+    const hasTiming =
+      record.ttftMs !== undefined ||
+      record.durationMs !== undefined ||
+      record.decodeMs !== undefined;
     return [
       record.timestampMs,
       intern(tables.models, tables.modelIndex, record.model),
@@ -122,6 +127,7 @@ function serializeFile(entry: CachedFile, tables: InternTables): SerializedFile 
             record.cacheCreation1hTokens ?? 0,
             record.ttftMs ?? null,
             record.durationMs ?? null,
+            ...(record.decodeMs !== undefined ? ([record.decodeMs] as const) : ([] as const)),
           ] as const)
         : record.cacheCreation1hTokens !== undefined
           ? ([record.unresolvedServiceTierTurnId ?? null, record.cacheCreation1hTokens] as const)
@@ -222,6 +228,7 @@ export function decodeScanCache(
         cacheCreation1h = 0,
         rawTtftMs,
         rawDurationMs,
+        rawDecodeMs,
       ] = row as SerializedRecord;
       const speed = typeof speedIndex === "number" ? SPEEDS[speedIndex] : undefined;
 
@@ -239,6 +246,8 @@ export function decodeScanCache(
           (typeof rawDurationMs !== "number" ||
             !Number.isFinite(rawDurationMs) ||
             rawDurationMs <= 0)) ||
+        (rawDecodeMs != null &&
+          (typeof rawDecodeMs !== "number" || !Number.isFinite(rawDecodeMs) || rawDecodeMs <= 0)) ||
         (rateModelIndex != null && rateModel === undefined) ||
         !Number.isFinite(uncached) ||
         !Number.isFinite(cached) ||
@@ -275,6 +284,7 @@ export function decodeScanCache(
           : {}),
         ...(typeof rawTtftMs === "number" ? { ttftMs: rawTtftMs } : {}),
         ...(typeof rawDurationMs === "number" ? { durationMs: rawDurationMs } : {}),
+        ...(typeof rawDecodeMs === "number" ? { decodeMs: rawDecodeMs } : {}),
         dedupeKey:
           typeof dedupeKey !== "string"
             ? null
@@ -322,12 +332,17 @@ export function decodeScanCache(
     // v13 adds Claude 1-hour cache writes; v14 uses Codex request ledgers.
     // v15 repairs skipped Codex requests whose counters rewound; clean v14 entries stay served.
     // v17 keys Grok turns by time, restoring turns previously dropped as repeats.
+    // v18 adds decodeMs, Claude api-request/thinking_tokens, Codex function_call_output step anchors,
+    // and Pi message.timestamp duration — triggering one clean re-parse for still-on-disk files
+    // while retaining deleted transcripts' saved records untouched.
     const legacy =
-      (entry.p === "claude" && version < 13) ||
+      (entry.p === "claude" && version < 18) ||
+      (entry.p === "pi" && version < 18) ||
       (entry.p === "grok" && version < 17) ||
       (format.state !== undefined &&
         (version < 6 ||
-          (entry.p === "codex" && (version < 14 || (version < 15 && malformedRecords > 0)))));
+          (entry.p === "codex" &&
+            (version < 14 || (version < 15 && malformedRecords > 0) || version < 18))));
     // A corrupt state disqualifies the entry: resuming with it would attach
     // appended usage to the wrong model or replay fork-copied history.
     if (!legacy && !isValidState.get(entry.p)?.(entry.cs)) continue;

@@ -28,7 +28,11 @@ import {
   speedCostSegments,
   tokenTypeSegments,
 } from "./usageBreakdown";
-import { PROVIDER_PRESENTATION, useConfiguredUsageProviders } from "./usageProviders";
+import {
+  PROVIDER_PRESENTATION,
+  resolveUsageProviderDisplay,
+  useConfiguredUsageProviders,
+} from "./usageProviders";
 
 export interface UsageChartWindow {
   readonly days: readonly string[];
@@ -64,8 +68,9 @@ export function UsageModelDialog({
   );
   const providers = [model.provider];
   const presentation = PROVIDER_PRESENTATION[model.provider];
-  const { getLabel } = useConfiguredUsageProviders();
-  const providerLabel = getLabel(model.provider);
+  const { entries: configuredEntries } = useConfiguredUsageProviders();
+  const resolvedProvider = resolveUsageProviderDisplay(model.provider, configuredEntries);
+  const providerLabel = resolvedProvider.label;
   const costUnknown = isModelCostUnknown(model);
   const hitRate = cacheHitRate(model);
   const perMillion = costPerMillionTokens(model);
@@ -88,7 +93,10 @@ export function UsageModelDialog({
         <DialogHeader>
           <div className="flex items-center gap-2">
             <ProviderInstanceIcon
-              driverKind={presentation.driverKind}
+              driverKind={resolvedProvider.driverKind ?? presentation.driverKind}
+              acpRegistryAgentId={resolvedProvider.acpRegistryAgentId}
+              acpRegistryIconUrl={resolvedProvider.acpRegistryIconUrl}
+              instanceId={resolvedProvider.instanceId}
               displayName={providerLabel}
               iconClassName="size-5"
             />

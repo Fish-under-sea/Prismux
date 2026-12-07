@@ -218,8 +218,16 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
     options.settings.source === "local" ? `local:${options.instanceId}` : registryAgentId;
   const isDevin = registryAgentId === "devin";
   const isAntigravityCli =
-    options.settings.source === "local" &&
-    /^agy(\.exe|\.cmd)?$/i.test(options.settings.commandPath.split(/[\\/]/).pop() ?? "");
+    registryAgentId === "antigravity" ||
+    registryAgentId === "antigravity-acp" ||
+    registryAgentId === "agy" ||
+    (options.settings.source === "local" &&
+      /^agy(\.exe|\.cmd)?$/i.test(options.settings.commandPath.split(/[\\/]/).pop() ?? ""));
+  const isGemini =
+    registryAgentId === "gemini" ||
+    registryAgentId === "gemini-cli" ||
+    (options.settings.source === "local" &&
+      /^gemini(\.exe|\.cmd)?$/i.test(options.settings.commandPath.split(/[\\/]/).pop() ?? ""));
   const isOpenCode =
     registryAgentId === "opencode" ||
     registryAgentId === "opencode-v2" ||
@@ -346,8 +354,9 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
       : isOpenCode
         ? { extractElicitationForm: extractOpenCodeElicitationForm }
         : {}),
-    // glm-acp-agent is the one agent whose per-turn usage a live probe has verified.
-    ...(isGlm ? { reportsPerTurnPromptUsage: true } : {}),
+    // Per-turn prompt usage verified for GLM, Gemini CLI, and Antigravity ACP.
+    ...(isGlm || isGemini || isAntigravityCli ? { reportsPerTurnPromptUsage: true } : {}),
+    ...(isGemini || isAntigravityCli ? { geminiPromptUsage: true } : {}),
     watchTurnUsage: ({ sessionId, cwd }) => {
       if (!isDshRuntime) return Effect.undefined;
       return Effect.sync(() => {

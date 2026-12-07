@@ -8,7 +8,11 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { protoFields } from "./AntigravityChildWork.ts";
-import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
+import {
+  ANTIGRAVITY_RUNTIME_DATA_SUBDIRS,
+  antigravityManagedRuntimePath,
+  antigravityProfileRoot,
+} from "./AntigravityProfilePaths.ts";
 
 const isNativeSessionId = Schema.is(Schema.String.check(Schema.isUUID(4)));
 const decodeSessionMetadata = Schema.decodeEffect(
@@ -57,17 +61,18 @@ function decodeTrajectoryOwnership(blob: Uint8Array):
 async function readDatabaseWorkspacePaths(
   profileDirectory: string,
   sessionId: string,
-): Promise<ReadonlyArray<string> | undefined> {
+): Promise<
+  { readonly subdir: string; readonly workspacePaths: ReadonlyArray<string> } | undefined
+> {
   const profileRoot = await antigravityProfileRoot(profileDirectory);
   if (profileRoot === undefined) return undefined;
-  const databasePath = (
-    await antigravityManagedPath(
-      profileRoot,
-      ["antigravity-acp", "conversations", `${sessionId}.db`],
-      "file",
-    )
-  )?.path;
-  if (databasePath === undefined) return undefined;
+  const resolvedDb = await antigravityManagedRuntimePath(
+    profileRoot,
+    ["conversations", `${sessionId}.db`],
+    "file",
+  );
+  if (resolvedDb === undefined) return undefined;
+  const databasePath = resolvedDb.path;
 
   let database: NodeSqlite.DatabaseSync | undefined;
   try {
@@ -94,7 +99,10 @@ async function readDatabaseWorkspacePaths(
     ) {
       return undefined;
     }
-    return metadata.workspaceUris.map((uri) => NodeURL.fileURLToPath(uri));
+    return {
+      subdir: resolvedDb.subdir,
+      workspacePaths: metadata.workspaceUris.map((uri) => NodeURL.fileURLToPath(uri)),
+    };
   } catch {
     return undefined;
   } finally {
@@ -127,30 +135,41 @@ export const removeAntigravitySessionFiles = Effect.fn("removeAntigravitySession
     }
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const acpDirectory = path.join(input.profileDirectory, "antigravity-acp");
-    const base = path.join(acpDirectory, "conversations", sessionId);
-
-    if (yield* fs.exists(`${base}.meta`)) {
-      const metadata = yield* fs
-        .readFileString(`${base}.meta`)
-        .pipe(Effect.flatMap(decodeSessionMetadata));
-      if (metadata.cwd !== input.cwd) {
-        return;
+    let acpDirectory = path.join(input.profileDirectory, "antigravity-acp");
+    let base = path.join(acpDirectory, "conversations", sessionId);
+    let matchedMeta = false;
+    for (const subdir of ANTIGRAVITY_RUNTIME_DATA_SUBDIRS) {
+      const candidateDir = path.join(input.profileDirectory, subdir);
+      const candidateBase = path.join(candidateDir, "conversations", sessionId);
+      if (yield* fs.exists(`${candidateBase}.meta`)) {
+        const metadata = yield* fs
+          .readFileString(`${candidateBase}.meta`)
+          .pipe(Effect.flatMap(decodeSessionMetadata));
+        if (metadata.cwd !== input.cwd) {
+          return;
+        }
+        acpDirectory = candidateDir;
+        base = candidateBase;
+        matchedMeta = true;
+        break;
       }
-    } else {
+    }
+    if (!matchedMeta) {
       // Antigravity CLI 1.5+ writes no `.meta` sidecar; workspace URIs live in the session DB.
-      const workspacePaths = yield* Effect.promise(() =>
+      const resolved = yield* Effect.promise(() =>
         readDatabaseWorkspacePaths(input.profileDirectory, sessionId),
       );
-      if (workspacePaths === undefined || workspacePaths.length === 0) {
+      if (resolved === undefined || resolved.workspacePaths.length === 0) {
         return;
       }
       const cwdKey = yield* pathKey(fs, path, input.cwd);
-      for (const workspacePath of workspacePaths) {
+      for (const workspacePath of resolved.workspacePaths) {
         if ((yield* pathKey(fs, path, workspacePath)) !== cwdKey) {
           return;
         }
       }
+      acpDirectory = path.join(input.profileDirectory, resolved.subdir);
+      base = path.join(acpDirectory, "conversations", sessionId);
     }
 
     for (const suffix of [".db", ".db-wal", ".db-shm", ".db-journal", ".meta"]) {

@@ -37,6 +37,7 @@ const Entry = Schema.Union([
         ...Model,
         role: Schema.Literal("assistant"),
         responseModel: Schema.optional(Schema.NonEmptyString),
+        timestamp: Schema.optional(Schema.Union([Schema.Finite, Schema.String])),
         usage: Usage,
       }),
       Schema.Struct({ role: Schema.Literal("toolResult"), usage: Usage }),
@@ -85,6 +86,25 @@ function parseRecord(parsed: unknown, state: typeof PiScanState.Type): readonly 
   const reportedCostUsd =
     typeof cost === "number" && Number.isFinite(cost) && cost > 0 ? cost : null;
   if (totalTokens(totals) === 0 && reportedCostUsd === null) return [];
+  // Pi writes assistant message entries right when the model finishes streaming (before tool execution).
+  // `message.timestamp` records when the model message started, so `entry.timestamp - message.timestamp`
+  // is pure pre-tool step latency.
+  let durationMs: number | undefined;
+  if (entry.type === "message" && entry.message.role === "assistant") {
+    const rawMsgTs = entry.message.timestamp;
+    const msgTs =
+      typeof rawMsgTs === "number" && Number.isFinite(rawMsgTs) && rawMsgTs > 0
+        ? rawMsgTs
+        : typeof rawMsgTs === "string"
+          ? parseTimestampMs(rawMsgTs)
+          : null;
+    if (msgTs !== null) {
+      const diff = timestampMs - msgTs;
+      if (diff > 0 && diff <= 10 * 60 * 1000) {
+        durationMs = Math.round(diff);
+      }
+    }
+  }
   return [
     {
       provider: "pi",
@@ -97,6 +117,7 @@ function parseRecord(parsed: unknown, state: typeof PiScanState.Type): readonly 
       speed: "standard",
       // Forks preserve IDs/timestamps; short random IDs need timestamp/model to avoid cross-session collisions.
       dedupeKey: JSON.stringify(["pi", entry.id, entry.timestamp, model]),
+      ...(durationMs !== undefined ? { durationMs } : {}),
     },
   ];
 }
@@ -109,7 +130,14 @@ export const piUsageFormat: TranscriptUsageFormat<typeof PiScanState.Type> = {
     provider: true,
     model: true,
     usage: true,
-    message: { role: true, provider: true, model: true, responseModel: true, usage: true },
+    message: {
+      role: true,
+      provider: true,
+      model: true,
+      responseModel: true,
+      timestamp: true,
+      usage: true,
+    },
   },
   usageMarkers: ['"usage"', '"session"'],
   parseLine: (line, state) => {

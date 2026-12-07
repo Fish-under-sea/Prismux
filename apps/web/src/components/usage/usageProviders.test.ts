@@ -2,6 +2,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@prismux/core-contracts"
 import { describe, expect, it } from "vite-plus/test";
 
 import type { ProviderInstanceEntry } from "../../providerInstances";
+import { isUsageLimitProviderVisible } from "./UsageLimits";
 import {
   ACTIVE_USAGE_PROVIDER_ORDER,
   LEGACY_USAGE_PROVIDER_KINDS,
@@ -65,10 +66,24 @@ describe("DSH & legacy acpRegistry provider resolution", () => {
     expect(fallback.acpRegistryAgentId).toBe("dsh");
   });
 
-  it("resolves legacy acpRegistry logs to configured instance name or friendly fallback without leaking raw acpRegistry", () => {
-    const withCustom = resolveUsageProviderDisplay("acpRegistry", [customDshEntry]);
-    expect(withCustom.label).toBe("DeepSeek Studio");
-    expect(withCustom.acpRegistryAgentId).toBe("dsh");
+  it("excludes DSH from non-DSH ACP fallback and resolves non-DSH ACP instances cleanly", () => {
+    const geminiEntry: ProviderInstanceEntry = {
+      ...customDshEntry,
+      instanceId: ProviderInstanceId.make("acp-gemini"),
+      displayName: "Gemini CLI",
+      hasCustomDisplayName: false,
+      acpRegistryAgentId: "gemini",
+    };
+
+    // With only DSH configured, generic acpRegistry / acp must NOT mis-select DSH
+    const withoutNonDsh = resolveUsageProviderDisplay("acpRegistry", [customDshEntry]);
+    expect(withoutNonDsh.label).not.toBe("DeepSeek Studio");
+    expect(withoutNonDsh.acpRegistryAgentId).toBeUndefined();
+
+    // With Gemini configured alongside DSH, `acp` resolves Gemini cleanly without touching DSH
+    const withGemini = resolveUsageProviderDisplay("acp", [customDshEntry, geminiEntry]);
+    expect(withGemini.label).toBe("Gemini CLI");
+    expect(withGemini.acpRegistryAgentId).toBe("gemini");
 
     expect(resolveUsageProviderLabel("acpRegistry", [], "ACP Agent")).toBe("ACP Agent");
     expect(resolveUsageProviderLabel("acpRegistry", [])).not.toBe("acpRegistry");
@@ -181,5 +196,69 @@ describe("resolveVisibleUsageProviders (dynamic active provider filter)", () => 
     });
     expect(visible).toEqual(["antigravity"]);
     expect(visible).not.toContain("opencode");
+  });
+
+  it("shows non-DSH ACP bucket independently of DSH and prevents hiddenProviders dsh/acp collision in UsageLimits", () => {
+    const gemini = makeEntry("acp-gemini", "acpRegistry", "Gemini CLI", {
+      acpRegistryAgentId: "gemini",
+    });
+    const disabledDsh = makeEntry("acpRegistry-dsh", "acpRegistry", "DeepSeek Harness", {
+      acpRegistryAgentId: "dsh",
+      enabled: false,
+    });
+    const visible = resolveVisibleUsageProviders({
+      configuredEntries: [gemini, disabledDsh],
+    });
+    expect(visible).toEqual(["acp"]);
+    expect(visible).not.toContain("dsh");
+
+    // Hiding `dsh` must NOT hide non-DSH ACP (`gemini`) limits, and vice versa
+    const hideDsh = new Set<"dsh">(["dsh"]);
+    expect(
+      isUsageLimitProviderVisible(
+        {
+          driver: "acpRegistry",
+          instanceId: "acpRegistry-dsh",
+          displayName: "DeepSeek Harness",
+          acpRegistryAgentId: "dsh",
+        },
+        hideDsh,
+      ),
+    ).toBe(false);
+    expect(
+      isUsageLimitProviderVisible(
+        {
+          driver: "acpRegistry",
+          instanceId: "acp-gemini",
+          displayName: "Gemini CLI",
+          acpRegistryAgentId: "gemini",
+        },
+        hideDsh,
+      ),
+    ).toBe(true);
+
+    const hideAcp = new Set<"acp">(["acp"]);
+    expect(
+      isUsageLimitProviderVisible(
+        {
+          driver: "acpRegistry",
+          instanceId: "acpRegistry-dsh",
+          displayName: "DeepSeek Harness",
+          acpRegistryAgentId: "dsh",
+        },
+        hideAcp,
+      ),
+    ).toBe(true);
+    expect(
+      isUsageLimitProviderVisible(
+        {
+          driver: "acpRegistry",
+          instanceId: "acp-gemini",
+          displayName: "Gemini CLI",
+          acpRegistryAgentId: "gemini",
+        },
+        hideAcp,
+      ),
+    ).toBe(false);
   });
 });

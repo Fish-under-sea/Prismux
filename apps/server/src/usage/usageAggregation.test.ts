@@ -538,4 +538,71 @@ describe("UsageCallLog aggregation and telemetry math", () => {
     expect(callLogs[0]?.tps).toBeNull();
     expect(callLogs[0]?.cacheHitRate).toBeCloseTo(1000 / 1110, 4);
   });
+
+  it("prefers authoritative decodeMs for TPS and withholds TPS when duration includes non-decode time", () => {
+    // Explicit decodeMs takes priority even when durationMs is absent (e.g. Antigravity f12-only)
+    expect(computeUsageOutputTps(200, null, null, 2_000)).toBe(100);
+    // Explicit decodeMs below threshold or absurd returns null without falling back to wall durationMs
+    expect(computeUsageOutputTps(200, 10_000, 500, 20)).toBeNull();
+    // Wall-clock duration with allowDurationFallback: false returns null
+    expect(
+      computeUsageOutputTps(200, 10_000, 500, null, { allowDurationFallback: false }),
+    ).toBeNull();
+
+    const t = Date.parse("2026-08-07T08:00:00.000Z");
+    const result = aggregate([
+      {
+        ...record({
+          provider: "acp",
+          model: "gemini-2.5-pro",
+          timestampMs: t,
+          dedupeKey: "acp:wall-only",
+          ttftMs: 400,
+          durationMs: 12_000,
+          totals: {
+            uncachedInputTokens: 100,
+            cachedInputTokens: 0,
+            cacheCreationTokens: 0,
+            outputTokens: 300,
+            reasoningTokens: 80,
+          },
+        }),
+        providerInstanceId: "acp:gemini",
+        durationIncludesNonDecode: true,
+      } as UsageRecord,
+      record({
+        provider: "antigravity",
+        model: "gemini-3-pro",
+        timestampMs: t + 1_000,
+        dedupeKey: "ag:decode-only",
+        decodeMs: 2_500,
+        totals: {
+          uncachedInputTokens: 100,
+          cachedInputTokens: 900,
+          cacheCreationTokens: 0,
+          outputTokens: 250,
+          reasoningTokens: 50,
+        },
+      }),
+    ]);
+
+    expect(result.callLogs).toHaveLength(2);
+    const agLog = result.callLogs[0];
+    expect(agLog).toMatchObject({
+      provider: "antigravity",
+      decodeMs: 2_500,
+      durationMs: null,
+      tps: 100,
+      reasoningTokens: 50,
+    });
+    const acpLog = result.callLogs[1];
+    expect(acpLog).toMatchObject({
+      provider: "acp",
+      providerInstanceId: "acp:gemini",
+      durationMs: 12_000,
+      decodeMs: null,
+      tps: null,
+      reasoningTokens: 80,
+    });
+  });
 });

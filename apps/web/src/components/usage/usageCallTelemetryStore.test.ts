@@ -357,7 +357,7 @@ describe("usageCallTelemetryStore", () => {
       expect(reloaded[0]?.ttftMs).toBe(8_430);
       expect(reloaded[0]?.durationMs).toBe(8_430);
       expect(reloaded[0]?.model).toBe("group/deepseek");
-      expect(reloaded[0]?.provider).toBe("acpRegistry");
+      expect(reloaded[0]?.provider).toBe("acp");
     } finally {
       Object.defineProperty(globalThis, "localStorage", {
         configurable: true,
@@ -611,7 +611,8 @@ describe("usageCallTelemetryStore", () => {
       );
       expect(pagedHtml).toContain('data-testid="usage-call-logs-pagination"');
       expect(pagedHtml).toContain(`1–${CALL_LOGS_PAGE_SIZE} / ${manyLogs.length}`);
-      expect(pagedHtml.match(/aria-expanded="false"/g)).toHaveLength(CALL_LOGS_PAGE_SIZE);
+      const tbodyHtml = pagedHtml.split("<tbody")[1] ?? "";
+      expect(tbodyHtml.match(/aria-expanded="false"/g)).toHaveLength(CALL_LOGS_PAGE_SIZE);
     } finally {
       vi.useRealTimers();
       Object.defineProperty(globalThis, "localStorage", {
@@ -862,5 +863,118 @@ describe("usageCallTelemetryStore", () => {
     expect(mergedById[0]?.cachedInputTokens).toBe(99_000);
     expect(mergedById[0]?.totalTokens).toBe(100_500);
     expect(mergedById[0]?.cacheHitRate).toBeCloseTo(0.99, 5);
+  });
+
+  it("honors explicit tps: null without bare-wall fabrication, preserves decodeMs/providerInstanceId, and suppresses long multi-step live turns in mergeUsageCallLogs", () => {
+    // 1. Backend explicit `tps: null` (e.g. live_turn without decodeMs) must stay null, never recomputed from durationMs
+    const backendNoDecode = normalizeBackendUsageCallLog({
+      id: "ledger:live-no-decode",
+      timestamp: 2_000_000,
+      provider: "acp",
+      providerInstanceId: "acp-gemini",
+      model: "gemini-2.5-pro",
+      ttftMs: 400,
+      durationMs: 45_000,
+      tps: null,
+      inputTokens: 1_000,
+      cachedInputTokens: 4_000,
+      outputTokens: 300,
+    });
+    expect(backendNoDecode.provider).toBe("acp");
+    expect(backendNoDecode.providerInstanceId).toBe("acp-gemini");
+    expect(backendNoDecode.tps).toBeNull();
+
+    // 2. Live record with explicit tps: null and decodeMs preserves exact values across storage reload
+    const storageMap = new Map<string, string>();
+    const previousStorage = globalThis.localStorage;
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: (key: string) => storageMap.get(key) ?? null,
+        setItem: (key: string, value: string) => storageMap.set(key, value),
+        removeItem: (key: string) => storageMap.delete(key),
+      },
+    });
+    try {
+      const liveNoTps = recordModelCallTelemetry({
+        id: "turn:no-tps-1",
+        timestamp: 3_000_000,
+        provider: "acpRegistry",
+        providerInstanceId: "acp-gemini",
+        model: "gemini-2.5-pro",
+        durationMs: 60_000,
+        tps: null,
+        inputTokens: 500,
+        outputTokens: 200,
+      });
+      expect(liveNoTps.provider).toBe("acp");
+      expect(liveNoTps.providerInstanceId).toBe("acp-gemini");
+      expect(liveNoTps.tps).toBeNull();
+
+      const liveWithDecode = recordModelCallTelemetry({
+        id: "turn:decoded-1",
+        timestamp: 3_005_000,
+        provider: "dsh",
+        model: "group/deepseek",
+        decodeMs: 2_500,
+        durationMs: 12_000,
+        inputTokens: 800,
+        outputTokens: 250,
+      });
+      expect(liveWithDecode.decodeMs).toBe(2_500);
+      expect(liveWithDecode.tps).toBeCloseTo(100, 4);
+
+      flushUsageCallLogsPersistence();
+      const reloaded = reloadUsageCallLogsFromStorage();
+      const reloadedNoTps = reloaded.find((r) => r.id === "turn:no-tps-1");
+      const reloadedDecoded = reloaded.find((r) => r.id === "turn:decoded-1");
+      expect(reloadedNoTps?.tps).toBeNull();
+      expect(reloadedNoTps?.providerInstanceId).toBe("acp-gemini");
+      expect(reloadedDecoded?.decodeMs).toBe(2_500);
+      expect(reloadedDecoded?.tps).toBeCloseTo(100, 4);
+    } finally {
+      Object.defineProperty(globalThis, "localStorage", {
+        configurable: true,
+        value: previousStorage,
+      });
+    }
+
+    // 3. Long 120s multi-step live turn anchored at startedMs is suppressed by granular backend steps spanning [startedMs, startedMs+120s]
+    const liveLongTurn = recordModelCallTelemetry({
+      id: "turn:dsh-120s-live",
+      timestamp: 4_000_000, // startedMs
+      provider: "dsh",
+      model: "group/deepseek",
+      durationMs: 120_000,
+      decodeMs: 4_000,
+      inputTokens: 2_000,
+      outputTokens: 400,
+    });
+    const mergedLong = mergeUsageCallLogs(
+      [liveLongTurn],
+      [
+        {
+          id: "dsh:sess-1:step-1",
+          timestamp: 4_030_000, // +30s (> old +15s winEnd!)
+          provider: "dsh",
+          model: "group/deepseek",
+          decodeMs: 2_000,
+          durationMs: 3_000,
+          inputTokens: 1_000,
+          outputTokens: 200,
+        },
+        {
+          id: "dsh:sess-1:step-2",
+          timestamp: 4_110_000, // +110s
+          provider: "dsh",
+          model: "group/deepseek",
+          decodeMs: 2_000,
+          durationMs: 3_000,
+          inputTokens: 1_000,
+          outputTokens: 200,
+        },
+      ],
+    );
+    expect(mergedLong.map((r) => r.id)).toEqual(["dsh:sess-1:step-2", "dsh:sess-1:step-1"]);
   });
 });

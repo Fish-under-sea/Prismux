@@ -13,7 +13,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { antigravityManagedPath, antigravityProfileRoot } from "../acp/AntigravityProfilePaths.ts";
+import {
+  ANTIGRAVITY_RUNTIME_DATA_SUBDIRS,
+  antigravityManagedPath,
+  antigravityManagedRuntimePath,
+  antigravityProfileRoot,
+} from "../acp/AntigravityProfilePaths.ts";
 import {
   ANTIGRAVITY_MODEL_IDS,
   type AntigravityModelVoteBucket,
@@ -43,7 +48,7 @@ const STEP_DATA_KEYS: ReadonlySet<number> = new Set([1, 6, 7, 8, 9, 20, 24, 28])
 const USAGE_KEYS: ReadonlySet<number> = new Set([1, 2, 3, 4, 5, 7, 9, 10, 11, 12]);
 const RETRY_KEYS: ReadonlySet<number> = new Set([2]);
 const STEP_MODEL_KEYS: ReadonlySet<number> = new Set([1, 8, 12]);
-const STEP_REF_KEYS: ReadonlySet<number> = new Set([3]);
+const STEP_REF_KEYS: ReadonlySet<number> = new Set([2, 3]);
 const TIMESTAMP_KEYS: ReadonlySet<number> = new Set([1, 2]);
 const GEN_F9_KEYS: ReadonlySet<number> = new Set([4]);
 const TRAJ_ROOT_KEYS: ReadonlySet<number> = new Set([2]);
@@ -224,9 +229,10 @@ interface Metadata {
   modelId: number;
   timestampMs: number | null;
   ttftMs: number | null;
+  decodeMs: number | null;
   durationMs: number | null;
   hasPrimaryUsage: boolean;
-  /** For `steps` rows, the linked `gen_metadata.idx` encoded in `metadata.f20.f3`. */
+  /** For `steps` rows, the linked `gen_metadata.idx` encoded in `metadata.f20.f3` (proto3 default 0). */
   genIdx: number | null;
   /** For `steps` rows, `steps.step_type` when the column exists. */
   stepType: number | null;
@@ -258,6 +264,7 @@ function metadata(bytes: Uint8Array, step: boolean, stepType: number | null = nu
 
   let timestampMs: number | null;
   let ttftMs: number | null = null;
+  let decodeMs: number | null = null;
   let durationMs: number | null = null;
   let genIdx: number | null = null;
 
@@ -275,6 +282,14 @@ function metadata(bytes: Uint8Array, step: boolean, stepType: number | null = nu
     ) {
       ttftMs = firstTokenAtMs - startedAtMs;
     }
+    if (
+      firstTokenAtMs !== null &&
+      streamEndAtMs !== null &&
+      streamEndAtMs > firstTokenAtMs &&
+      streamEndAtMs - firstTokenAtMs <= MAX_CALL_DURATION_MS
+    ) {
+      decodeMs = streamEndAtMs - firstTokenAtMs;
+    }
     const endForDuration = streamEndAtMs ?? completedAtMs;
     if (
       startedAtMs !== null &&
@@ -285,26 +300,31 @@ function metadata(bytes: Uint8Array, step: boolean, stepType: number | null = nu
       durationMs = endForDuration - startedAtMs;
     }
     const stepRef = safeNested(data, 20, STEP_REF_KEYS);
-    if (stepRef !== null && stepRef.has(3)) {
-      const linkedIdx = stepRef.get(3)?.[0];
-      if (typeof linkedIdx === "number" && Number.isSafeInteger(linkedIdx) && linkedIdx >= 0) {
-        genIdx = linkedIdx;
+    if (stepRef !== null) {
+      if (stepRef.has(3)) {
+        const linkedIdx = stepRef.get(3)?.[0];
+        if (typeof linkedIdx === "number" && Number.isSafeInteger(linkedIdx) && linkedIdx >= 0) {
+          genIdx = linkedIdx;
+        }
+      } else if (stepRef.has(2) || stepType === PLANNER_RESPONSE_STEP_TYPE) {
+        // Proto3 omits default varint value 0 (`f20.f3 = 0` for GEN 0).
+        genIdx = 0;
       }
     }
   } else {
     timestampMs = timestamp(nested(nested(data, 9, GEN_F9_KEYS), 4, TIMESTAMP_KEYS));
     // Antigravity `gen_metadata.data -> f1` stores `google.protobuf.Duration` TTFT at field 11
-    // and post-TTFT streaming/decode duration at field 12.
+    // and post-TTFT streaming/decode duration at field 12. Keep `decodeMs` distinct so single-missing
+    // f11 or f12 never fabricates `durationMs = ttftMs` or subtracts TTFT from raw `f12`.
     const rawTtftMs = protobufDurationMs(safeNested(data, 11));
     const rawDecodeMs = protobufDurationMs(safeNested(data, 12));
     ttftMs = rawTtftMs;
+    decodeMs = rawDecodeMs !== null && rawDecodeMs > 0 ? rawDecodeMs : null;
     if (rawTtftMs !== null && rawDecodeMs !== null) {
       const total = rawTtftMs + rawDecodeMs;
       durationMs = total > 0 && total <= MAX_CALL_DURATION_MS ? total : null;
-    } else if (rawDecodeMs !== null && rawDecodeMs > 0) {
-      durationMs = rawDecodeMs;
-    } else if (rawTtftMs !== null && rawTtftMs > 0) {
-      durationMs = rawTtftMs;
+    } else {
+      durationMs = null;
     }
   }
 
@@ -314,6 +334,7 @@ function metadata(bytes: Uint8Array, step: boolean, stepType: number | null = nu
       numberAt(model, step ? 1 : 3) || (primaryUsage === undefined ? 0 : primaryUsage.modelId),
     timestampMs,
     ttftMs,
+    decodeMs,
     durationMs,
     hasPrimaryUsage: primaryUsage !== undefined,
     genIdx,
@@ -366,6 +387,7 @@ function usageCandidates(
       linkedStepByGenIdx.set(entry.genIdx, entry);
     }
   }
+  const hasExplicitStepGenRefs = steps.some(({ entry }) => entry.genIdx !== null);
   for (const [source, entries] of [
     ["step", steps],
     ["generation", generations],
@@ -374,14 +396,29 @@ function usageCandidates(
       const linkedStep = source === "generation" ? linkedStepByGenIdx.get(idx) : undefined;
       for (const [usageIndex, usage] of entry.usages.entries()) {
         const modelId = usage.modelId || entry.modelId;
-        const generation = source === "step" ? generationModels.get(idx) : undefined;
+        const linkedGeneration =
+          source === "step" && entry.genIdx !== null
+            ? generationModels.get(entry.genIdx)
+            : undefined;
+        // Legacy synthetic DBs without `f20` references and usage-less `gen_metadata` rows
+        // still map model name by index, but NEVER borrow timing across mismatched `steps.idx`.
+        const legacyModelFallbackGen =
+          source === "step" && !hasExplicitStepGenRefs && entry.genIdx === null
+            ? (() => {
+                const candidate = generationModels.get(idx);
+                return candidate !== undefined && candidate.usages.length === 0
+                  ? candidate
+                  : undefined;
+              })()
+            : undefined;
+        const modelSourceGen = linkedGeneration ?? legacyModelFallbackGen;
         // A retry can use a different model than its enclosing generation or step.
         const matches = (m: Metadata) => modelId === 0 || m.modelId === modelId;
         const model =
           matches(entry) && entry.model
             ? entry.model
-            : generation && matches(generation)
-              ? generation.model
+            : modelSourceGen && matches(modelSourceGen)
+              ? modelSourceGen.model
               : "";
         const outputTokens = Math.max(
           usage.outputField3,
@@ -416,23 +453,50 @@ function usageCandidates(
               ? 1
               : 0;
         let resolvedTtftMs: number | null = null;
+        let resolvedDecodeMs: number | null = null;
         let resolvedDurationMs: number | null = null;
         let timingQuality = 0;
         if (isPrimary) {
           if (source === "generation") {
-            const hasDirectGenTiming = entry.ttftMs !== null || entry.durationMs !== null;
-            resolvedTtftMs = entry.ttftMs ?? linkedStep?.ttftMs ?? null;
-            resolvedDurationMs = entry.durationMs ?? linkedStep?.durationMs ?? null;
-            if (hasDirectGenTiming) timingQuality = 2;
-            else if (resolvedTtftMs !== null || resolvedDurationMs !== null) timingQuality = 1;
-          } else {
             const hasDirectGenTiming =
-              generation !== undefined &&
-              (generation.ttftMs !== null || generation.durationMs !== null);
-            resolvedTtftMs = generation?.ttftMs ?? entry.ttftMs ?? null;
-            resolvedDurationMs = generation?.durationMs ?? entry.durationMs ?? null;
-            if (hasDirectGenTiming) timingQuality = 2;
-            else if (resolvedTtftMs !== null || resolvedDurationMs !== null) timingQuality = 1;
+              entry.ttftMs !== null || entry.decodeMs !== null || entry.durationMs !== null;
+            if (hasDirectGenTiming) {
+              resolvedTtftMs = entry.ttftMs;
+              resolvedDecodeMs = entry.decodeMs;
+              resolvedDurationMs = entry.durationMs;
+              timingQuality = 3;
+            } else if (
+              linkedStep !== undefined &&
+              (linkedStep.ttftMs !== null ||
+                linkedStep.decodeMs !== null ||
+                linkedStep.durationMs !== null)
+            ) {
+              resolvedTtftMs = linkedStep.ttftMs;
+              resolvedDecodeMs = linkedStep.decodeMs;
+              resolvedDurationMs = linkedStep.durationMs;
+              timingQuality = 1;
+            }
+          } else {
+            const hasLinkedGenTiming =
+              linkedGeneration !== undefined &&
+              (linkedGeneration.ttftMs !== null ||
+                linkedGeneration.decodeMs !== null ||
+                linkedGeneration.durationMs !== null);
+            if (hasLinkedGenTiming) {
+              resolvedTtftMs = linkedGeneration.ttftMs;
+              resolvedDecodeMs = linkedGeneration.decodeMs;
+              resolvedDurationMs = linkedGeneration.durationMs;
+              timingQuality = 2;
+            } else if (
+              entry.ttftMs !== null ||
+              entry.decodeMs !== null ||
+              entry.durationMs !== null
+            ) {
+              resolvedTtftMs = entry.ttftMs;
+              resolvedDecodeMs = entry.decodeMs;
+              resolvedDurationMs = entry.durationMs;
+              timingQuality = 1;
+            }
           }
         }
         const record: UsageRecord = {
@@ -445,6 +509,9 @@ function usageCandidates(
           speed: "standard",
           dedupeKey: keys[0] ?? `antigravity:${sessionId}:${source}:${index}:${usageIndex}`,
           ...(resolvedTtftMs !== null ? { ttftMs: resolvedTtftMs } : {}),
+          ...(resolvedDecodeMs !== null && resolvedDecodeMs > 0
+            ? { decodeMs: resolvedDecodeMs }
+            : {}),
           ...(resolvedDurationMs !== null && resolvedDurationMs > 0
             ? { durationMs: resolvedDurationMs }
             : {}),
@@ -616,7 +683,7 @@ const ANTIGRAVITY_UNION_YIELD_INTERVAL = 4_096;
 // Slack preserves databases whose file mtime lags behind internal generation/trajectory timestamps.
 const ANTIGRAVITY_MTIME_SLACK_MS = 24 * 60 * 60 * 1000;
 
-export const ANTIGRAVITY_DISK_CACHE_VERSION = 2;
+export const ANTIGRAVITY_DISK_CACHE_VERSION = 3;
 
 export interface CachedDatabase {
   readonly fingerprint: string;
@@ -744,6 +811,7 @@ export function serializeAntigravityUsageCache(cache: ReadonlyMap<string, Cached
         compactKeys,
         cand.timestampQuality,
         cand.timingQuality,
+        r.decodeMs ?? null,
       ];
     });
     const serializedModels: Array<[number, string | null]> = [];
@@ -848,6 +916,7 @@ export function hydrateAntigravityUsageCache(
         keys,
         timestampQuality,
         timingQuality,
+        decodeMs = null,
       ] = row;
       if (
         typeof timestampMs !== "number" ||
@@ -861,6 +930,7 @@ export function hydrateAntigravityUsageCache(
         (dedupeKey !== 0 && dedupeKey !== null && typeof dedupeKey !== "string") ||
         (ttftMs !== null && typeof ttftMs !== "number") ||
         (durationMs !== null && typeof durationMs !== "number") ||
+        (decodeMs !== null && typeof decodeMs !== "number") ||
         typeof modelId !== "number" ||
         typeof modelQuality !== "number" ||
         !Array.isArray(keys) ||
@@ -896,6 +966,7 @@ export function hydrateAntigravityUsageCache(
           speed: "standard",
           dedupeKey: restoredDedupeKey,
           ...(ttftMs !== null ? { ttftMs } : {}),
+          ...(decodeMs !== null && decodeMs > 0 ? { decodeMs } : {}),
           ...(durationMs !== null && durationMs > 0 ? { durationMs } : {}),
         },
         modelId,
@@ -1249,16 +1320,27 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
           ? source
           : target;
     const fallbackTiming = bestTiming === source ? target : source;
-    const mergedTtftMs = bestTiming.record.ttftMs ?? fallbackTiming.record.ttftMs;
-    const mergedDurationMs = bestTiming.record.durationMs ?? fallbackTiming.record.durationMs;
+    const timingSource =
+      bestTiming.timingQuality > 0
+        ? bestTiming.record
+        : fallbackTiming.timingQuality > 0
+          ? fallbackTiming.record
+          : bestTiming.record;
+    const {
+      ttftMs: _dropTtft,
+      decodeMs: _dropDecode,
+      durationMs: _dropDuration,
+      ...baseRecord
+    } = first.record;
     const x = target.record.totals;
     const y = source.record.totals;
     target.record = {
-      ...first.record,
+      ...baseRecord,
       model: bestModel.record.model,
       timestampMs: bestTime.record.timestampMs,
-      ...(mergedTtftMs !== undefined ? { ttftMs: mergedTtftMs } : {}),
-      ...(mergedDurationMs !== undefined ? { durationMs: mergedDurationMs } : {}),
+      ...(timingSource.ttftMs !== undefined ? { ttftMs: timingSource.ttftMs } : {}),
+      ...(timingSource.decodeMs !== undefined ? { decodeMs: timingSource.decodeMs } : {}),
+      ...(timingSource.durationMs !== undefined ? { durationMs: timingSource.durationMs } : {}),
       totals: {
         uncachedInputTokens: Math.max(x.uncachedInputTokens, y.uncachedInputTokens),
         cachedInputTokens: Math.max(x.cachedInputTokens, y.cachedInputTokens),
@@ -1364,11 +1446,14 @@ interface MergedAntigravityStep {
 }
 
 const ANTIGRAVITY_NATIVE_SESSION_ID = /^[\w-]+$/;
-const ANTIGRAVITY_CONVERSATION_SEGMENTS = ["antigravity-acp", "conversations"] as const;
 const ANTIGRAVITY_MIN_STEP_DECODE_MS = 50;
 const ANTIGRAVITY_MAX_PLAUSIBLE_DECODE_TPS = 2_000;
+const ANTIGRAVITY_MIN_PARTIAL_DECODE_TOKENS = 20;
+const ANTIGRAVITY_MIN_PARTIAL_DECODE_COVERAGE = 0.5;
 const ANTIGRAVITY_DEFAULT_SETTLE_WAIT_MS = 200;
 const ANTIGRAVITY_SETTLE_POLL_MS = 50;
+const ANTIGRAVITY_BASELINE_READ_RETRIES = 3;
+const ANTIGRAVITY_BASELINE_RETRY_DELAY_MS = 30;
 
 function isPlausibleAntigravityDecodeWindow(outputTokens: number, decodeMs: number): boolean {
   if (!Number.isFinite(decodeMs) || decodeMs < ANTIGRAVITY_MIN_STEP_DECODE_MS) return false;
@@ -1377,18 +1462,20 @@ function isPlausibleAntigravityDecodeWindow(outputTokens: number, decodeMs: numb
 }
 
 function extractAntigravityStepDecodeMs(step: MergedAntigravityStep): number | undefined {
-  const { record, timingQuality } = step;
+  const { record } = step;
   const outputTokens = record.totals.outputTokens;
-  if (outputTokens <= 0 || record.durationMs === undefined || record.durationMs <= 0) {
-    return undefined;
-  }
+  if (outputTokens <= 0) return undefined;
   let candidateDecodeMs: number | undefined;
-  if (record.ttftMs !== undefined && record.ttftMs >= 0) {
+  if (record.decodeMs !== undefined && record.decodeMs > 0) {
+    candidateDecodeMs = record.decodeMs;
+  } else if (
+    record.durationMs !== undefined &&
+    record.durationMs > 0 &&
+    record.ttftMs !== undefined &&
+    record.ttftMs >= 0
+  ) {
     const diff = record.durationMs - record.ttftMs;
     if (diff > 0) candidateDecodeMs = diff;
-  } else if (timingQuality === 2) {
-    // `gen_metadata` with f12 (decode) present and f11 (TTFT) absent stores raw decodeMs in durationMs.
-    candidateDecodeMs = record.durationMs;
   }
   if (candidateDecodeMs === undefined) return undefined;
   return isPlausibleAntigravityDecodeWindow(outputTokens, candidateDecodeMs)
@@ -1445,16 +1532,27 @@ function mergeSingleAntigravityDatabase(
           ? source
           : target;
     const fallbackTiming = bestTiming === source ? target : source;
-    const mergedTtftMs = bestTiming.record.ttftMs ?? fallbackTiming.record.ttftMs;
-    const mergedDurationMs = bestTiming.record.durationMs ?? fallbackTiming.record.durationMs;
+    const timingSource =
+      bestTiming.timingQuality > 0
+        ? bestTiming.record
+        : fallbackTiming.timingQuality > 0
+          ? fallbackTiming.record
+          : bestTiming.record;
+    const {
+      ttftMs: _dropTtft,
+      decodeMs: _dropDecode,
+      durationMs: _dropDuration,
+      ...baseRecord
+    } = first.record;
     const x = target.record.totals;
     const y = source.record.totals;
     target.record = {
-      ...first.record,
+      ...baseRecord,
       model: bestModel.record.model,
       timestampMs: bestTime.record.timestampMs,
-      ...(mergedTtftMs !== undefined ? { ttftMs: mergedTtftMs } : {}),
-      ...(mergedDurationMs !== undefined ? { durationMs: mergedDurationMs } : {}),
+      ...(timingSource.ttftMs !== undefined ? { ttftMs: timingSource.ttftMs } : {}),
+      ...(timingSource.decodeMs !== undefined ? { decodeMs: timingSource.decodeMs } : {}),
+      ...(timingSource.durationMs !== undefined ? { durationMs: timingSource.durationMs } : {}),
       totals: {
         uncachedInputTokens: Math.max(x.uncachedInputTokens, y.uncachedInputTokens),
         cachedInputTokens: Math.max(x.cachedInputTokens, y.cachedInputTokens),
@@ -1565,6 +1663,36 @@ export const readAntigravityConversationUsage = Effect.fn("readAntigravityConver
   },
 );
 
+/**
+ * Read-only granular UsageRecord extraction for a single Antigravity conversation `.db`
+ * (used by `NativeSessionCleanupService` to flush historical records to SQLite before deletion).
+ */
+export async function readAntigravitySingleSessionUsageRecordsAsync(
+  profileDirectory: string,
+  sessionId: string,
+): Promise<
+  { readonly sourceDir: string; readonly records: ReadonlyArray<UsageRecord> } | undefined
+> {
+  if (!ANTIGRAVITY_NATIVE_SESSION_ID.test(sessionId)) return undefined;
+  const root = await antigravityProfileRoot(profileDirectory);
+  if (root === undefined) return undefined;
+  const db = await antigravityManagedRuntimePath(
+    root,
+    ["conversations", `${sessionId}.db`],
+    "file",
+  );
+  if (db === undefined) return undefined;
+  try {
+    const decoded = readAntigravityDatabaseDirect(db.path, sessionId, db.info.mtimeMs);
+    if (decoded === null || decoded.candidates.length === 0) return undefined;
+    const merged = mergeSingleAntigravityDatabase(decoded);
+    const records = merged.map((step) => withRateModel(step.record));
+    return records.length > 0 ? { sourceDir: NodePath.dirname(db.path), records } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export interface AntigravityTurnLiveTokenUsage {
   readonly contextUsedTokens?: number;
   readonly inputTokens?: number;
@@ -1574,6 +1702,7 @@ export interface AntigravityTurnLiveTokenUsage {
   readonly reasoningOutputTokens?: number;
   readonly ttftMs?: number;
   readonly decodeMs?: number;
+  readonly decodedOutputTokens?: number;
   readonly durationMs?: number;
   readonly latestStepOutputTokens?: number;
   readonly latestStepDecodeMs?: number;
@@ -1609,11 +1738,20 @@ export async function makeAntigravityTurnUsageWatcher(
   const root = await antigravityProfileRoot(input.profileDirectory);
   if (root === undefined) return undefined;
 
-  const segments = [...ANTIGRAVITY_CONVERSATION_SEGMENTS, `${input.sessionId}.db`] as const;
+  const relativeSegments = ["conversations", `${input.sessionId}.db`] as const;
+  let lockedSubdir: (typeof ANTIGRAVITY_RUNTIME_DATA_SUBDIRS)[number] | undefined;
+  let baselineIdentity: NodeFS.Stats | undefined;
+
   const resolveVerifiedDb = async (): Promise<
     { readonly path: string; readonly info: NodeFS.Stats } | undefined
   > => {
-    const db = await antigravityManagedPath(root, segments, "file");
+    const db =
+      lockedSubdir !== undefined
+        ? await antigravityManagedPath(root, [lockedSubdir, ...relativeSegments], "file")
+        : await antigravityManagedRuntimePath(root, relativeSegments, "file").then((hit) => {
+            if (hit !== undefined) lockedSubdir = hit.subdir;
+            return hit;
+          });
     if (db === undefined) return undefined;
     if (
       baselineIdentity !== undefined &&
@@ -1624,27 +1762,35 @@ export async function makeAntigravityTurnUsageWatcher(
     return db;
   };
 
-  let baselineIdentity: NodeFS.Stats | undefined;
   const baselineKeys = new Set<string>();
-  const initialDb = await antigravityManagedPath(root, segments, "file");
+  const initialDb = await resolveVerifiedDb();
   if (initialDb !== undefined) {
     baselineIdentity = initialDb.info;
-    try {
-      const initialData = readAntigravityDatabaseDirect(initialDb.path, input.sessionId, 0);
-      if (initialData !== null) {
-        for (const step of mergeSingleAntigravityDatabase(initialData)) {
-          for (const key of step.keys) baselineKeys.add(key);
+    // Brief SQLITE_BUSY retry so a transient mid-write before turn start does not drop the baseline
+    // and accidentally bill previous turns into the new turn.
+    for (let attempt = 0; attempt < ANTIGRAVITY_BASELINE_READ_RETRIES; attempt += 1) {
+      try {
+        const initialData = readAntigravityDatabaseDirect(initialDb.path, input.sessionId, 0);
+        if (initialData !== null) {
+          for (const step of mergeSingleAntigravityDatabase(initialData)) {
+            for (const key of step.keys) baselineKeys.add(key);
+          }
+        }
+        break;
+      } catch {
+        if (attempt + 1 < ANTIGRAVITY_BASELINE_READ_RETRIES) {
+          await NodeTimersPromises.setTimeout(ANTIGRAVITY_BASELINE_RETRY_DELAY_MS * (attempt + 1));
         }
       }
-    } catch {
-      // If the DB is transiently mid-write before turn start, continue cleanly with empty baseline.
     }
   } else {
-    // Reject symlinks or non-file entries occupying the expected DB path.
-    const existingEntry = await NodeFSP.lstat(NodePath.join(root, ...segments)).catch(
-      () => undefined,
-    );
-    if (existingEntry !== undefined) return undefined;
+    // Reject symlinks or non-file entries occupying any expected conversation DB path.
+    for (const subdir of ANTIGRAVITY_RUNTIME_DATA_SUBDIRS) {
+      const existingEntry = await NodeFSP.lstat(
+        NodePath.join(root, subdir, ...relativeSegments),
+      ).catch(() => undefined);
+      if (existingEntry !== undefined) return undefined;
+    }
   }
 
   let cachedDbPath: string | null = initialDb?.path ?? null;
@@ -1718,6 +1864,7 @@ export async function makeAntigravityTurnUsageWatcher(
     let modelDurationSum = 0;
     let hasModelDuration = false;
     let decodeSum = 0;
+    let decodedOutputTokensSum = 0;
     let outputStepsCount = 0;
     let decodedOutputStepsCount = 0;
     let ttftSum = 0;
@@ -1746,6 +1893,7 @@ export async function makeAntigravityTurnUsageWatcher(
         const stepDecodeMs = extractAntigravityStepDecodeMs(step);
         if (stepDecodeMs !== undefined) {
           decodeSum += stepDecodeMs;
+          decodedOutputTokensSum += t.outputTokens;
           decodedOutputStepsCount += 1;
           latestStepOutputTokens = t.outputTokens;
           latestStepDecodeMs = stepDecodeMs;
@@ -1774,8 +1922,16 @@ export async function makeAntigravityTurnUsageWatcher(
     const modelDurationMs = hasModelDuration
       ? Math.max(0, Math.round(modelDurationSum))
       : undefined;
+    const hasFullDecodeCoverage =
+      outputStepsCount > 0 && decodedOutputStepsCount === outputStepsCount;
+    const hasQualifiedPartialDecodeCoverage =
+      !hasFullDecodeCoverage &&
+      decodedOutputStepsCount > 0 &&
+      decodedOutputTokensSum >= ANTIGRAVITY_MIN_PARTIAL_DECODE_TOKENS &&
+      outputTokens > 0 &&
+      decodedOutputTokensSum / outputTokens >= ANTIGRAVITY_MIN_PARTIAL_DECODE_COVERAGE;
     const rawAggregatedDecodeMs =
-      outputStepsCount > 0 && decodedOutputStepsCount === outputStepsCount
+      hasFullDecodeCoverage || hasQualifiedPartialDecodeCoverage
         ? Math.max(0, Math.round(decodeSum))
         : undefined;
     const clampedAggregatedDecodeMs =
@@ -1784,11 +1940,18 @@ export async function makeAntigravityTurnUsageWatcher(
         : modelDurationMs === undefined
           ? rawAggregatedDecodeMs
           : Math.min(rawAggregatedDecodeMs, modelDurationMs);
+    const pairedDecodedTokens = hasFullDecodeCoverage
+      ? outputTokens
+      : hasQualifiedPartialDecodeCoverage
+        ? decodedOutputTokensSum
+        : 0;
     const decodeMs =
       clampedAggregatedDecodeMs !== undefined &&
-      isPlausibleAntigravityDecodeWindow(outputTokens, clampedAggregatedDecodeMs)
+      isPlausibleAntigravityDecodeWindow(pairedDecodedTokens, clampedAggregatedDecodeMs)
         ? clampedAggregatedDecodeMs
         : undefined;
+    const decodedOutputTokens =
+      decodeMs !== undefined && pairedDecodedTokens > 0 ? pairedDecodedTokens : undefined;
     const rawAvgTtftMs = ttftCount > 0 ? Math.max(0, Math.round(ttftSum / ttftCount)) : undefined;
     const ttftMs =
       rawAvgTtftMs === undefined
@@ -1809,6 +1972,7 @@ export async function makeAntigravityTurnUsageWatcher(
       ...(models.length > 0 ? { models } : {}),
       ...(ttftMs !== undefined ? { ttftMs } : {}),
       ...(decodeMs !== undefined ? { decodeMs } : {}),
+      ...(decodedOutputTokens !== undefined ? { decodedOutputTokens } : {}),
       ...(modelDurationMs !== undefined ? { modelDurationMs } : {}),
       ...(latestStepOutputTokens !== undefined && latestStepDecodeMs !== undefined
         ? { latestStepOutputTokens, latestStepDecodeMs }
@@ -1824,6 +1988,7 @@ export async function makeAntigravityTurnUsageWatcher(
       reasoningOutputTokens: clampedReasoning,
       ...(ttftMs !== undefined ? { ttftMs } : {}),
       ...(decodeMs !== undefined ? { decodeMs } : {}),
+      ...(decodedOutputTokens !== undefined ? { decodedOutputTokens } : {}),
       ...(modelDurationMs !== undefined ? { durationMs: modelDurationMs } : {}),
       ...(latestStepOutputTokens !== undefined && latestStepDecodeMs !== undefined
         ? { latestStepOutputTokens, latestStepDecodeMs }

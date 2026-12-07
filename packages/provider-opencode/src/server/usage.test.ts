@@ -715,6 +715,81 @@ describe("readOpenCodeUsage", () => {
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect(
+    "omits tool-polluted durationMs on tool-calling assistant messages while keeping pure text durationMs",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "usage-reader-tools-test-",
+        });
+        const db = yield* openDatabase(path.join(dir, "opencode.db"));
+        yield* db.unsafe(
+          "CREATE TABLE message (id TEXT, session_id TEXT, data TEXT, time_created INTEGER)",
+        );
+        yield* db.unsafe("CREATE TABLE part (id TEXT, message_id TEXT, data TEXT)");
+        const base = 1780000000000;
+        yield* db.unsafe(
+          "INSERT INTO message (id, session_id, data, time_created) VALUES (?, ?, ?, ?)",
+          [
+            "msg-pure",
+            "sess-1",
+            JSON.stringify({
+              role: "assistant",
+              modelID: "claude-sonnet-4-5",
+              finish: "stop",
+              time: { created: base, completed: base + 2_500 },
+              tokens: { input: 500, output: 120, reasoning: 0, cache: { read: 0, write: 0 } },
+            }),
+            base,
+          ],
+        );
+        yield* db.unsafe(
+          "INSERT INTO message (id, session_id, data, time_created) VALUES (?, ?, ?, ?)",
+          [
+            "msg-tool-finish",
+            "sess-1",
+            JSON.stringify({
+              role: "assistant",
+              modelID: "claude-sonnet-4-5",
+              finish: "tool-calls",
+              time: { created: base + 5_000, completed: base + 35_000 },
+              tokens: { input: 600, output: 80, reasoning: 0, cache: { read: 0, write: 0 } },
+            }),
+            base + 5_000,
+          ],
+        );
+        yield* db.unsafe(
+          "INSERT INTO message (id, session_id, data, time_created) VALUES (?, ?, ?, ?)",
+          [
+            "msg-tool-part",
+            "sess-1",
+            JSON.stringify({
+              role: "assistant",
+              modelID: "claude-sonnet-4-5",
+              time: { created: base + 40_000, completed: base + 65_000 },
+              tokens: { input: 700, output: 60, reasoning: 0, cache: { read: 0, write: 0 } },
+            }),
+            base + 40_000,
+          ],
+        );
+        yield* db.unsafe("INSERT INTO part (id, message_id, data) VALUES (?, ?, ?)", [
+          "prt-1",
+          "msg-tool-part",
+          JSON.stringify({ type: "tool", tool: "bash" }),
+        ]);
+
+        const result = yield* readOpenCodeUsage(dir, base - 1000);
+        const byKey = new Map(
+          result.files.flatMap((file) => file.records).map((record) => [record.dedupeKey, record]),
+        );
+        assert.strictEqual(byKey.get("opencode:msg-pure")?.durationMs, 2_500);
+        assert.isUndefined(byKey.get("opencode:msg-tool-finish")?.durationMs);
+        assert.isUndefined(byKey.get("opencode:msg-tool-part")?.durationMs);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });
 import * as NodeSqlite from "node:sqlite";
 

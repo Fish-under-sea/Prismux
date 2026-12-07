@@ -53,6 +53,7 @@ import {
   formatCompactPopoverTokens,
   formatIntegerTokens,
   getPublishedSessionDetailCount,
+  splitPromptInputTokens,
   getSessionTelemetryDetail,
   MAX_PUBLISHED_SESSION_DETAILS,
   mergeTimeIntervals,
@@ -433,9 +434,34 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     // 20s turn - 8s merged tool overlap = 12s model call time
     expect(detail.modelCallDurationMs).toBe(12_000);
     expect(detail.avgTtftMs).toBe(2_000);
-    // Generation window = 12s model call time (20s wall - 8s merged tool overlap) - 2s TTFT = 10s -> 1500 / 10 = 150 tok/s
-    expect(detail.sessionTps).toBeCloseTo(1500 / 10, 4);
-    expect(detail.latestRequestTps).toBeCloseTo(1500 / 10, 4);
+    // Honesty-first: without authoritative server `decodeMs` or `modelDurationMs`,
+    // never fabricate TPS from client WS arrival time or bare wall clock.
+    expect(detail.sessionTps).toBeNull();
+    expect(detail.latestRequestTps).toBeNull();
+    // With authoritative server `decodeMs: 10_000`, TPS computes exact 150 tok/s.
+    const detailWithServerDecode = deriveSessionTelemetryDetail({
+      threadId: "thread-single-decoded",
+      serverProjection: {
+        ...projection,
+        providerTurns: [
+          {
+            ...turn1,
+            turnTokenUsage: {
+              ...turn1.turnTokenUsage!,
+              decodeMs: 10_000,
+              modelDurationMs: 12_000,
+              ttftMs: 2_000,
+            },
+          },
+        ],
+      },
+      activeContextWindow: contextWindow,
+      providerStatuses: TEST_PROVIDERS,
+      activeProvider: "claudeAgent",
+      activeModel: "claude-sonnet-4-6",
+    });
+    expect(detailWithServerDecode.sessionTps).toBeCloseTo(1500 / 10, 4);
+    expect(detailWithServerDecode.latestRequestTps).toBeCloseTo(1500 / 10, 4);
     expect(detail.textOutputTokens).toBe(1_000);
     expect(detail.reasoningOutputTokens).toBe(500);
     // Uncached input includes cache creation (15,000 + 5,000 = 20,000), cached = 80,000, output = 1,500
@@ -1172,7 +1198,7 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
           } as unknown as ServerProvider,
         ],
       }),
-    ).toBe("acpRegistry");
+    ).toBe("acp");
     expect(
       resolveTelemetryCanonicalProvider({
         provider: "claudeAgent",
@@ -1273,7 +1299,9 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
       .filter((c) => c.group !== "free")
       .reduce((acc, c) => acc + c.tokens, 0);
     expect(activeTranscriptSum).toBe(64_000);
-    expect(transcriptBreakdown.categories.some((c) => c.key === "system")).toBe(true);
+    // Honesty-first: unattributed gap goes into `unaccounted` rather than fabricating `system`.
+    expect(transcriptBreakdown.categories.some((c) => c.key === "system")).toBe(false);
+    expect(transcriptBreakdown.categories.some((c) => c.key === "unaccounted")).toBe(true);
     expect(transcriptBreakdown.categories.some((c) => c.key === "tools")).toBe(true);
     expect(transcriptBreakdown.categories.some((c) => c.key === "reasoning")).toBe(true);
     expect(transcriptBreakdown.categories.some((c) => c.key === "messages")).toBe(true);
@@ -1284,7 +1312,8 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     expect(
       transcriptBreakdown.summary.systemTokens +
         transcriptBreakdown.summary.conversationTokens +
-        transcriptBreakdown.summary.toolTokens,
+        transcriptBreakdown.summary.toolTokens +
+        transcriptBreakdown.summary.unaccountedTokens,
     ).toBe(64_000);
 
     // 2b. Deduped wire turnItems (`textOmitted: true` / `outputOmitted: true`) MUST recover real
@@ -1356,7 +1385,8 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     expect(
       omittedWireBreakdown.summary.systemTokens +
         omittedWireBreakdown.summary.conversationTokens +
-        omittedWireBreakdown.summary.toolTokens,
+        omittedWireBreakdown.summary.toolTokens +
+        omittedWireBreakdown.summary.unaccountedTokens,
     ).toBe(15_100);
 
     // 3. Bare total-only fallback honestly renders only "已用上下文" + "剩余空间".
@@ -2629,5 +2659,260 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
       { threadId: "thread-agy-live", detail: detailStepping },
     );
     expect(display.contextPercent).toBeCloseTo(21.7261, 2);
+  });
+
+  it("aligns Issue #33 invariants: zero false compactions, honest unaccounted breakdown, handoff/freshContext slicing, paired decodedOutputTokens, strict inclusive split, and 94% cache bar width", () => {
+    initializeGT({ defaultLocale: "zh", locales: ["en", "zh"] });
+    const zhCopy = getSessionTelemetryCopy("zh");
+    const enCopy = getSessionTelemetryCopy("en");
+
+    // 1. Strict inclusive splitPromptInputTokens clamping
+    expect(splitPromptInputTokens(100, 120, 10)).toEqual({
+      uncached: 0,
+      cached: 100,
+      cacheCreate: 0,
+    });
+    expect(splitPromptInputTokens(1_000, 700, 200)).toEqual({
+      uncached: 100,
+      cached: 700,
+      cacheCreate: 200,
+    });
+
+    // 2. Zero-compaction multi-tool thread NEVER reports false compactions from cumulative turnTokenUsage.inputTokens
+    const multiToolTurns = [
+      makeProviderTurn({
+        id: "t-big-5-step" as OrchestrationV2ProviderTurn["id"],
+        providerThreadId: "pt-active" as OrchestrationV2ProviderTurn["providerThreadId"],
+        turnTokenUsage: {
+          usageScope: "main_agent",
+          hasSubagents: false,
+          usageStatus: "complete",
+          inputTokens: 500_000, // 5 steps x 100k cumulative!
+          cachedInputTokens: 450_000,
+          cacheCreationTokens: 0,
+          outputTokens: 1_200,
+        },
+        tokenUsage: {
+          usedTokens: 100_000,
+          maxTokens: 200_000,
+          inputTokens: 500_000,
+          outputTokens: 1_200,
+          updatedAt: "2026-12-07T00:01:00.000Z",
+        },
+      }),
+      makeProviderTurn({
+        id: "t-small-1-step" as OrchestrationV2ProviderTurn["id"],
+        providerThreadId: "pt-active" as OrchestrationV2ProviderTurn["providerThreadId"],
+        turnTokenUsage: {
+          usageScope: "main_agent",
+          hasSubagents: false,
+          usageStatus: "complete",
+          inputTokens: 115_000, // 1 step — smaller than 500k cumulative, but single-step context GREW 100k -> 115k!
+          cachedInputTokens: 100_000,
+          cacheCreationTokens: 0,
+          outputTokens: 250,
+        },
+        tokenUsage: {
+          usedTokens: 115_000,
+          maxTokens: 200_000,
+          inputTokens: 115_000,
+          outputTokens: 250,
+          updatedAt: "2026-12-07T00:02:00.000Z",
+        },
+      }),
+    ];
+    const zeroCompactionBreakdown = deriveSessionContextBreakdown({
+      serverProjection: {
+        thread: {
+          activeProviderThreadId: "pt-active",
+        } as unknown as SessionProjectionLike["thread"],
+        providerThreads: [
+          {
+            id: "pt-active",
+            driver: "acpRegistry",
+          } as unknown as NonNullable<SessionProjectionLike["providerThreads"]>[number],
+        ],
+        runs: [makeRun("run-1", 1), makeRun("run-2", 2)],
+        providerTurns: multiToolTurns,
+        turnItems: [
+          {
+            id: "u1",
+            runId: "run-1",
+            providerThreadId: "pt-active",
+            type: "user_message",
+            messageId: "m1",
+            text: "Run all checks.",
+            attachments: [],
+          } as unknown as OrchestrationV2TurnItem,
+        ],
+        messages: [],
+      },
+      activeContextWindow: { usedTokens: 115_000, maxTokens: 200_000 } as ContextWindowSnapshot,
+    });
+    expect(zeroCompactionBreakdown.compactionCount).toBe(0);
+    // Unaccounted gap is honestly categorized under `unaccounted` (never dumped into `system` or inflated by measuredOutputTokens)
+    expect(zeroCompactionBreakdown.summary.systemTokens).toBe(0);
+    expect(zeroCompactionBreakdown.summary.unaccountedTokens).toBeGreaterThan(100_000);
+    expect(zeroCompactionBreakdown.summary.conversationTokens).toBeLessThan(100);
+
+    // 3. ContextWindowVialPopover renders dynamic `未归类` / `Unattributed` summary item when unaccountedTokens > 0
+    const breakdownDisplay = resolveComposerTelemetryDisplay(
+      null,
+      { usedTokens: 115_000, maxTokens: 200_000 } as ContextWindowSnapshot,
+      {
+        threadId: "thread-unaccounted",
+        detail: {
+          ...deriveSessionTelemetryDetail({
+            threadId: "thread-unaccounted",
+            serverProjection: {
+              runs: [makeRun("run-1", 1)],
+              providerTurns: multiToolTurns,
+              turnItems: [
+                {
+                  id: "u1",
+                  runId: "run-1",
+                  type: "user_message",
+                  messageId: "m1",
+                  text: "Run all checks.",
+                  attachments: [],
+                } as unknown as OrchestrationV2TurnItem,
+              ],
+              messages: [],
+            },
+            activeContextWindow: {
+              usedTokens: 115_000,
+              maxTokens: 200_000,
+            } as ContextWindowSnapshot,
+          }),
+          contextBreakdown: zeroCompactionBreakdown,
+        },
+      },
+    );
+    const zhContextHtml = renderToStaticMarkup(
+      createElement(SessionContextWindowPopoverContent, {
+        display: breakdownDisplay,
+        copy: zhCopy,
+      }),
+    );
+    expect(zhContextHtml).toContain('data-context-summary-unaccounted="true"');
+    expect(zhContextHtml).toContain("未归类");
+    expect(zhContextHtml).toContain("未归类 / 系统与协议开销");
+    const enContextHtml = renderToStaticMarkup(
+      createElement(SessionContextWindowPopoverContent, {
+        display: breakdownDisplay,
+        copy: enCopy,
+      }),
+    );
+    expect(enContextHtml).toContain("Unattributed / system &amp; protocol");
+
+    // 4. Cross-provider handoff & freshContext boundary slicing excludes prior thread items
+    const handoffBreakdown = deriveSessionContextBreakdown({
+      serverProjection: {
+        thread: { activeProviderThreadId: "pt-new" } as unknown as SessionProjectionLike["thread"],
+        providerThreads: [
+          {
+            id: "pt-old",
+            driver: "claudeAgent",
+          } as unknown as NonNullable<SessionProjectionLike["providerThreads"]>[number],
+          {
+            id: "pt-new",
+            driver: "codex",
+          } as unknown as NonNullable<SessionProjectionLike["providerThreads"]>[number],
+        ],
+        runs: [
+          makeRun("run-1", 1),
+          { ...makeRun("run-2", 2), freshContext: true } as OrchestrationV2Run,
+        ],
+        providerTurns: [],
+        turnItems: [
+          {
+            id: "old-u",
+            runId: "run-1",
+            providerThreadId: "pt-old",
+            type: "user_message",
+            messageId: "m-old",
+            text: "Very long prior provider text. ".repeat(500),
+            attachments: [],
+          } as unknown as OrchestrationV2TurnItem,
+          {
+            id: "ho-1",
+            runId: "run-2",
+            providerThreadId: "pt-new",
+            type: "handoff",
+            toProviderThreadId: "pt-new",
+            summary: "Concise handoff summary",
+          } as unknown as OrchestrationV2TurnItem,
+          {
+            id: "new-u",
+            runId: "run-2",
+            providerThreadId: "pt-new",
+            type: "user_message",
+            messageId: "m-new",
+            text: "Continue task.",
+            attachments: [],
+          } as unknown as OrchestrationV2TurnItem,
+        ],
+        messages: [
+          {
+            id: "m-stale",
+            runId: "run-1",
+            role: "assistant",
+            text: "Stale message before switch ".repeat(500),
+          } as unknown as NonNullable<SessionProjectionLike["messages"]>[number],
+        ],
+      },
+      activeContextWindow: { usedTokens: 20_000, maxTokens: 200_000 } as ContextWindowSnapshot,
+    });
+    // Old provider items and stale messages must NOT bloat conversationTokens
+    expect(handoffBreakdown.summary.conversationTokens).toBeLessThan(100);
+    expect(handoffBreakdown.summary.systemTokens).toBe(0);
+    expect(handoffBreakdown.summary.unaccountedTokens).toBeGreaterThan(19_900);
+
+    // 5. Paired `decodedOutputTokens / decodeMs` computes exact partial-coverage TPS (200 / 2s = 100, NOT 300 / 2s = 150)
+    const pairedDetail = deriveSessionTelemetryDetail({
+      threadId: "thread-paired-decode",
+      serverProjection: {
+        runs: [makeRun("run-p1", 1)],
+        providerTurns: [
+          makeProviderTurn({
+            id: "turn-paired" as OrchestrationV2ProviderTurn["id"],
+            turnTokenUsage: {
+              usageScope: "main_agent",
+              hasSubagents: false,
+              usageStatus: "complete",
+              inputTokens: 10_000,
+              cachedInputTokens: 9_400,
+              cacheCreationTokens: 0,
+              outputTokens: 300,
+              decodedOutputTokens: 200,
+              decodeMs: 2_000,
+              modelDurationMs: 5_000,
+              ttftMs: 500,
+            },
+          }),
+        ],
+        turnItems: [],
+        messages: [],
+      },
+      activeContextWindow: null,
+    });
+    expect(pairedDetail.sessionTps).toBeCloseTo(100, 4);
+    expect(pairedDetail.latestRequestTps).toBeCloseTo(100, 4);
+    expect(pairedDetail.cacheHitRate).toBeCloseTo(0.94, 4);
+
+    // 6. ComposerLiveTelemetryStrip renders 94% width emerald bar (NOT 0.94%!) for cacheHitRate = 0.94
+    const display94 = resolveComposerTelemetryDisplay(null, null, {
+      threadId: "thread-paired-decode",
+      detail: pairedDetail,
+    });
+    const tokensPopoverHtml = renderToStaticMarkup(
+      createElement(SessionTokenUsagePopoverContent, {
+        display: display94,
+        copy: zhCopy,
+      }),
+    );
+    expect(tokensPopoverHtml).toContain("width:94%");
+    expect(tokensPopoverHtml).toContain("bg-emerald-500");
+    expect(tokensPopoverHtml).not.toContain("width:0.94%");
   });
 });

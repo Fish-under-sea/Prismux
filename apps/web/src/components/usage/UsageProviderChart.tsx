@@ -17,6 +17,7 @@ import type { ProviderInstanceEntry } from "../../providerInstances";
 import {
   PROVIDER_ORDER,
   PROVIDER_PRESENTATION,
+  resolveUsageProviderDisplay,
   useConfiguredUsageProviders,
 } from "./usageProviders";
 import { observeResize } from "~/lib/observeResize";
@@ -236,7 +237,7 @@ function UsageChartTooltip({
   label,
   column,
   providers,
-  getProviderLabel,
+  providerEntries,
   loadingProviders,
   format,
 }: {
@@ -244,7 +245,7 @@ function UsageChartTooltip({
   readonly label: string;
   readonly column: DayColumn | undefined;
   readonly providers: readonly UsageProviderKind[];
-  readonly getProviderLabel: (provider: UsageProviderKind) => string;
+  readonly providerEntries: ReadonlyArray<ProviderInstanceEntry>;
   readonly loadingProviders: ReadonlySet<UsageProviderKind>;
   readonly format: (value: number) => string;
 }) {
@@ -260,17 +261,20 @@ function UsageChartTooltip({
     >
       <div className="mb-1 text-muted-foreground">{label}</div>
       {providers.map((provider) => {
-        const { driverKind } = PROVIDER_PRESENTATION[provider];
-        const providerLabel = getProviderLabel(provider);
+        const resolved = resolveUsageProviderDisplay(provider, providerEntries);
+        const driverKind = resolved.driverKind ?? PROVIDER_PRESENTATION[provider].driverKind;
         return (
           <div key={provider} className="flex items-center justify-between gap-3">
             <span className="flex items-center gap-1.5 text-muted-foreground">
               <ProviderInstanceIcon
                 driverKind={driverKind}
-                displayName={providerLabel}
+                acpRegistryAgentId={resolved.acpRegistryAgentId}
+                acpRegistryIconUrl={resolved.acpRegistryIconUrl}
+                instanceId={resolved.instanceId}
+                displayName={resolved.label}
                 iconClassName="size-3"
               />
-              {providerLabel}
+              {resolved.label}
             </span>
             <span
               className={cn(
@@ -300,7 +304,7 @@ function UsageChartPlot({
   columns,
   stepX,
   providers,
-  getProviderLabel,
+  providerEntries,
   loadingProviders,
   format,
   formatTooltipPeriod,
@@ -310,7 +314,7 @@ function UsageChartPlot({
   readonly columns: readonly DayColumn[];
   readonly stepX: number;
   readonly providers: readonly UsageProviderKind[];
-  readonly getProviderLabel: (provider: UsageProviderKind) => string;
+  readonly providerEntries: ReadonlyArray<ProviderInstanceEntry>;
   readonly loadingProviders: ReadonlySet<UsageProviderKind>;
   readonly format: (value: number) => string;
   readonly formatTooltipPeriod: (period: string) => string;
@@ -411,7 +415,7 @@ function UsageChartPlot({
           label={formatTooltipPeriod(hoveredPeriod)}
           column={columns[hoverIndex]}
           providers={providers}
-          getProviderLabel={getProviderLabel}
+          providerEntries={providerEntries}
           loadingProviders={loadingProviders}
           format={format}
         />
@@ -439,7 +443,11 @@ export function UsageProviderChart({
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
-  const { getLabel, orderProviders } = useConfiguredUsageProviders({
+  const {
+    entries: configuredEntries,
+    getLabel,
+    orderProviders,
+  } = useConfiguredUsageProviders({
     providerEntries,
     providerOrder,
   });
@@ -495,7 +503,7 @@ export function UsageProviderChart({
           columns={columns}
           stepX={stepX}
           providers={displayProviders}
-          getProviderLabel={getLabel}
+          providerEntries={configuredEntries}
           loadingProviders={loadingProviders}
           format={format}
           formatTooltipPeriod={formatTooltipPeriod}

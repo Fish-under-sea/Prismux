@@ -247,6 +247,7 @@ export const OrchestrationV2ProviderTurnTokenUsage = Schema.Struct({
   reasoningOutputTokens: Schema.optional(NonNegativeInt),
   ttftMs: Schema.optional(NonNegativeFiniteNumber),
   decodeMs: Schema.optional(NonNegativeFiniteNumber),
+  decodedOutputTokens: Schema.optional(NonNegativeInt),
   durationMs: Schema.optional(NonNegativeFiniteNumber),
   latestStepOutputTokens: Schema.optional(NonNegativeInt),
   latestStepDecodeMs: Schema.optional(NonNegativeFiniteNumber),

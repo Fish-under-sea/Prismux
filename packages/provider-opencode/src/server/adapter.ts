@@ -2589,6 +2589,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             admissionAbortController: null,
           };
           state.activeTurn = turn;
+          turn.stepTiming.startStep(yield* Clock.currentTimeMillis);
           state.providerTurns.set(String(providerTurnId), providerTurn);
           yield* emitProviderEvent({
             type: "node.updated",
@@ -2781,6 +2782,13 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             if (!turn.isRoot) yield* projectChildUserPart(state, turn, part);
             return;
           }
+          if (part.type === "step-start") {
+            if (!turn.parts.has(part.id)) {
+              turn.parts.set(part.id, part);
+              turn.stepTiming.startStep(yield* Clock.currentTimeMillis);
+            }
+            return;
+          }
           if (part.type === "step-finish") {
             const usage = turn.usage;
             const ownership = usage.assistantOwnershipByMessageId.get(part.messageID);
@@ -2806,7 +2814,11 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           }
           if (part.type === "tool") {
             turn.toolNamesByCallId.set(part.callID, part.tool);
-            if (part.state.status === "completed" || part.state.status === "error") {
+            if (part.state.status === "pending") {
+              turn.stepTiming.recordTokenDelta(yield* Clock.currentTimeMillis);
+            } else if (part.state.status === "running") {
+              turn.stepTiming.finishActiveStep(yield* Clock.currentTimeMillis);
+            } else if (part.state.status === "completed" || part.state.status === "error") {
               turn.stepTiming.startStep(yield* Clock.currentTimeMillis);
             }
           } else {
@@ -2834,21 +2846,21 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         const handlePartDelta = Effect.fnUntraced(function* (
           event: Extract<OpenCodeEvent, { type: "message.part.delta" }>,
         ) {
-          if (event.properties.field !== "text") return;
           const state = threads.get(event.properties.sessionID);
           const turn = state?.activeTurn;
-          const current = turn?.parts.get(event.properties.partID);
-          if (
-            state === undefined ||
-            turn === null ||
-            turn === undefined ||
-            current === undefined ||
-            (current.type !== "text" && current.type !== "reasoning")
-          ) {
+          if (state === undefined || turn === null || turn === undefined || turn.finalized) {
             return;
           }
-          if (event.properties.delta.length > 0) {
+          if (
+            event.properties.delta.length > 0 &&
+            state.messageRoles.get(event.properties.messageID) !== "user"
+          ) {
             turn.stepTiming.recordTokenDelta(yield* Clock.currentTimeMillis);
+          }
+          if (event.properties.field !== "text") return;
+          const current = turn.parts.get(event.properties.partID);
+          if (current === undefined || (current.type !== "text" && current.type !== "reasoning")) {
+            return;
           }
           const updated = { ...current, text: current.text + event.properties.delta };
           turn.parts.set(updated.id, updated);
@@ -3883,6 +3895,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   : // @effect-diagnostics-next-line abortControllerInEffect:off - Turn interruption owns prompt admission cancellation.
                     new AbortController(),
               };
+              turn.stepTiming.startStep(yield* Clock.currentTimeMillis);
               if (turn.admissionMessageId !== null)
                 turn.usage.promptMessageIds.add(turn.admissionMessageId);
               const admissionSettled = turn.admissionSettled;

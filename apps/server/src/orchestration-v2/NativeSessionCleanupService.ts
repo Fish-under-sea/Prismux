@@ -1,5 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// @effect-diagnostics nodeBuiltinImport:off processEnvInEffect:off
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import type { ProviderInstanceId, ThreadId } from "@prismux/core-contracts";
 import {
@@ -13,9 +14,14 @@ import * as Option from "effect/Option";
 
 import * as ServerConfig from "../config.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import { readAntigravitySingleSessionUsageRecordsAsync } from "../provider/Drivers/antigravityUsageReader.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { loadCatalogDisplayNamesFromDir } from "../usage/usageCatalogDisplayNames.ts";
-import { UsageLedgerStore, type UsageLedgerWriteRecord } from "../usage/UsageLedgerStore.ts";
+import {
+  CURRENT_USAGE_LEDGER_RECORD_VERSION,
+  UsageLedgerStore,
+  type UsageLedgerWriteRecord,
+} from "../usage/UsageLedgerStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 export interface DeleteNativeSessionInput {
@@ -134,6 +140,46 @@ export const layer = Layer.effect(
                     speed: record.speed,
                     ttftMs: record.ttftMs ?? null,
                     durationMs: record.durationMs ?? null,
+                    decodeMs: record.decodeMs ?? null,
+                    recordVersion: CURRENT_USAGE_LEDGER_RECORD_VERSION,
+                  }),
+                );
+                yield* ledger.upsertRecords(writeBatch);
+              }
+            } else if (instance.driverKind === "antigravity") {
+              const geminiHome =
+                process.env["GEMINI_HOME"]?.trim() || NodePath.join(NodeOS.homedir(), ".gemini");
+              const agSession = yield* Effect.promise(() =>
+                readAntigravitySingleSessionUsageRecordsAsync(geminiHome, nativeSessionId),
+              );
+              if (agSession !== undefined && agSession.records.length > 0) {
+                const writeBatch: Array<UsageLedgerWriteRecord> = agSession.records.map(
+                  (record, idx) => ({
+                    provider: record.provider,
+                    recordKey:
+                      record.dedupeKey ??
+                      `${record.provider}\0${record.sessionId}\0${record.timestampMs}\0${record.model}\0${record.totals.uncachedInputTokens}:${record.totals.cachedInputTokens}:${record.totals.cacheCreationTokens}:${record.totals.outputTokens}:${record.totals.reasoningTokens}#${idx + 1}`,
+                    sourceOrigin: "scan",
+                    sessionId: record.sessionId,
+                    threadId: input.threadId,
+                    providerInstanceId: input.providerInstanceId,
+                    sourceDir: agSession.sourceDir,
+                    timestampMs: record.timestampMs,
+                    model: record.model,
+                    rateModel: record.rateModel ?? null,
+                    catalogDisplayName: catalogLookup?.get(record.provider, record.model) ?? null,
+                    uncachedInputTokens: record.totals.uncachedInputTokens,
+                    cachedInputTokens: record.totals.cachedInputTokens,
+                    cacheCreationTokens: record.totals.cacheCreationTokens,
+                    cacheCreation1hTokens: record.cacheCreation1hTokens ?? 0,
+                    outputTokens: record.totals.outputTokens,
+                    reasoningTokens: record.totals.reasoningTokens,
+                    reportedCostUsd: record.reportedCostUsd,
+                    speed: record.speed,
+                    ttftMs: record.ttftMs ?? null,
+                    durationMs: record.durationMs ?? null,
+                    decodeMs: record.decodeMs ?? null,
+                    recordVersion: CURRENT_USAGE_LEDGER_RECORD_VERSION,
                   }),
                 );
                 yield* ledger.upsertRecords(writeBatch);

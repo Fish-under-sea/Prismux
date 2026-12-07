@@ -1021,5 +1021,69 @@ describe("parseCodexLine", () => {
       expect(explicit?.ttftMs).toBe(520);
       expect(explicit?.durationMs).toBe(3520);
     });
+
+    it("anchors step 2+ duration on function_call_output and preserves lastTurnContextAtMs across id-less token_usage_record", () => {
+      const state = initialCodexScanState();
+      parseCodexLine(sessionMeta, state);
+      parseCodexLine(
+        JSON.stringify({
+          type: "turn_context",
+          timestamp: "2026-08-01T06:00:00.000Z",
+          payload: { model: "gpt-5.4" },
+        }),
+        state,
+      );
+      // Id-less token_usage_record should NOT consume lastTurnContextAtMs before token_count arrives
+      expect(
+        parseCodexRecords(
+          JSON.stringify({
+            type: "token_usage_record",
+            timestamp: "2026-08-01T06:00:02.000Z",
+            payload: { usage: counters(500, 80) },
+          }),
+          state,
+        ),
+      ).toEqual([]);
+      const step1 = parseCodexLine(
+        JSON.stringify({
+          type: "event_msg",
+          timestamp: "2026-08-01T06:00:03.000Z",
+          payload: {
+            type: "token_count",
+            info: {
+              total_token_usage: counters(500, 80),
+              last_token_usage: counters(500, 80),
+            },
+          },
+        }),
+        state,
+      );
+      expect(step1?.durationMs).toBe(3000);
+
+      // Tool output finishes at +15s; step 2 completes at +18.5s -> durationMs = 3500ms (excludes 12s tool execution!)
+      parseCodexLine(
+        JSON.stringify({
+          type: "response_item",
+          timestamp: "2026-08-01T06:00:15.000Z",
+          payload: { type: "function_call_output", call_id: "call_1", output: "done" },
+        }),
+        state,
+      );
+      const step2 = parseCodexLine(
+        JSON.stringify({
+          type: "event_msg",
+          timestamp: "2026-08-01T06:00:18.500Z",
+          payload: {
+            type: "token_count",
+            info: {
+              total_token_usage: counters(1100, 200),
+              last_token_usage: counters(600, 120),
+            },
+          },
+        }),
+        state,
+      );
+      expect(step2?.durationMs).toBe(3500);
+    });
   });
 });

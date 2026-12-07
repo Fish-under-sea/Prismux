@@ -117,6 +117,7 @@ import Migration0106 from "./Migrations/106_WorktreePathKeyIndex.ts";
 import Migration0107 from "./Migrations/107_DeferredSlashCommandIndex.ts";
 import Migration0108 from "./Migrations/108_UsageLedger.ts";
 import Migration0109 from "./Migrations/109_Workspaces.ts";
+import Migration0110 from "./Migrations/110_UsageLedgerRepairAndTiming.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -229,6 +230,7 @@ const migrationEntries = [
   [107, "DeferredSlashCommandIndex", Migration0107],
   [108, "UsageLedger", Migration0108],
   [109, "Workspaces", Migration0109],
+  [110, "UsageLedgerRepairAndTiming", Migration0110],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

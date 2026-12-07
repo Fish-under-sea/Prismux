@@ -441,7 +441,7 @@ export function UsageCallLogsSection({
               pagedLogs.map((log) => {
                 const isExpanded = expandedId === log.id;
                 const providerInfo = resolveUsageProviderDisplay(
-                  log.provider,
+                  log.providerInstanceId ?? log.provider,
                   configuredEntries,
                   fallbackAcpLabel,
                 );

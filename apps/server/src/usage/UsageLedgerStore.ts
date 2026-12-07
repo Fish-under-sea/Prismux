@@ -1,9 +1,10 @@
-import type {
-  ModelSelection,
-  OrchestrationV2ProviderTurn,
-  TurnTokenUsage,
-  UsageProviderKind,
-  UsageSpeedKind,
+import {
+  resolveUsageProviderKind,
+  type ModelSelection,
+  type OrchestrationV2ProviderTurn,
+  type TurnTokenUsage,
+  type UsageProviderKind,
+  type UsageSpeedKind,
 } from "@prismux/core-contracts";
 import type { UsageRecord } from "@prismux/provider-core/server/usage";
 import * as Clock from "effect/Clock";
@@ -40,12 +41,16 @@ export interface UsageLedgerWriteRecord {
   readonly speed?: UsageSpeedKind | null;
   readonly ttftMs?: number | null;
   readonly durationMs?: number | null;
+  readonly decodeMs?: number | null;
+  readonly turnStartedAtMs?: number | null;
+  readonly recordVersion?: number;
 }
 
 export interface UsageLedgerRecordRow extends UsageLedgerWriteRecord {
   readonly cacheCreation1hTokens: number;
   readonly firstSeenAtMs: number;
   readonly updatedAtMs: number;
+  readonly recordVersion: number;
 }
 
 export interface UsageLedgerSourceRow {
@@ -79,8 +84,11 @@ interface SqlUsageLedgerRecordRow {
   readonly speed: string | null;
   readonly ttft_ms: number | null;
   readonly duration_ms: number | null;
+  readonly decode_ms: number | null;
+  readonly turn_started_at_ms: number | null;
   readonly first_seen_at_ms: number;
   readonly updated_at_ms: number;
+  readonly record_version: number;
 }
 
 interface SqlUsageLedgerSourceRow {
@@ -114,6 +122,7 @@ const VALID_USAGE_PROVIDERS: ReadonlySet<UsageProviderKind> = new Set<UsageProvi
   "pi",
   "muse",
   "dsh",
+  "acp",
 ]);
 
 const VALID_SPEEDS: ReadonlySet<UsageSpeedKind> = new Set<UsageSpeedKind>([
@@ -129,13 +138,15 @@ const VALID_ORIGINS: ReadonlySet<UsageLedgerOrigin> = new Set<UsageLedgerOrigin>
   "cache_backfill",
 ]);
 
+export const CURRENT_USAGE_LEDGER_RECORD_VERSION = 2 as const;
+
 const AGY_PLACEHOLDER_REPAIR_META_KEY = "agy_placeholder_repair_v1";
-// 500 rows × 23 bind params = 11,500 params (well under SQLite's 32,766 variable limit).
-const UPSERT_RECORDS_BATCH_SIZE = 500;
+// 400 rows × 26 bind params = 10,400 params (well under SQLite's 32,766 variable limit).
+const UPSERT_RECORDS_BATCH_SIZE = 400;
 const UPSERT_SOURCES_BATCH_SIZE = 200;
 const REPAIR_IN_BATCH_SIZE = 500;
 
-const UPSERT_RECORD_ROW_PLACEHOLDERS = `(${Array.from({ length: 23 }, () => "?").join(",")})`;
+const UPSERT_RECORD_ROW_PLACEHOLDERS = `(${Array.from({ length: 26 }, () => "?").join(",")})`;
 const UPSERT_SOURCE_ROW_PLACEHOLDERS = `(${Array.from({ length: 6 }, () => "?").join(",")})`;
 
 const UPSERT_RECORDS_SQL_PREFIX = `
@@ -161,8 +172,11 @@ const UPSERT_RECORDS_SQL_PREFIX = `
     speed,
     ttft_ms,
     duration_ms,
+    decode_ms,
+    turn_started_at_ms,
     first_seen_at_ms,
-    updated_at_ms
+    updated_at_ms,
+    record_version
   ) VALUES `;
 
 const UPSERT_RECORDS_SQL_SUFFIX = `
@@ -175,6 +189,17 @@ const UPSERT_RECORDS_SQL_SUFFIX = `
       ELSE usage_ledger_records.source_origin
     END,
     session_id = CASE
+      WHEN length(excluded.session_id) > 0
+        AND excluded.session_id NOT LIKE 'provider-session:%'
+        AND (
+          length(usage_ledger_records.session_id) = 0
+          OR usage_ledger_records.session_id LIKE 'provider-session:%'
+          OR (
+            usage_ledger_records.thread_id IS NOT NULL
+            AND usage_ledger_records.session_id = usage_ledger_records.thread_id
+          )
+        )
+        THEN excluded.session_id
       WHEN length(usage_ledger_records.session_id) > 0
         THEN usage_ledger_records.session_id
       ELSE excluded.session_id
@@ -190,51 +215,121 @@ const UPSERT_RECORDS_SQL_SUFFIX = `
         THEN usage_ledger_records.source_dir
       ELSE excluded.source_dir
     END,
-    timestamp_ms = MIN(usage_ledger_records.timestamp_ms, excluded.timestamp_ms),
+    timestamp_ms = CASE
+      WHEN excluded.record_version > usage_ledger_records.record_version
+        THEN excluded.timestamp_ms
+      WHEN excluded.record_version < usage_ledger_records.record_version
+        THEN usage_ledger_records.timestamp_ms
+      ELSE MIN(usage_ledger_records.timestamp_ms, excluded.timestamp_ms)
+    END,
     model = CASE
+      WHEN excluded.record_version > usage_ledger_records.record_version
+        AND excluded.model != 'unknown'
+        AND excluded.model NOT LIKE 'antigravity-model-%'
+        THEN excluded.model
       WHEN (usage_ledger_records.model = 'unknown' OR usage_ledger_records.model LIKE 'antigravity-model-%')
         AND excluded.model != 'unknown'
         AND excluded.model NOT LIKE 'antigravity-model-%'
         THEN excluded.model
       ELSE usage_ledger_records.model
     END,
-    rate_model = COALESCE(excluded.rate_model, usage_ledger_records.rate_model),
+    rate_model = CASE
+      WHEN excluded.record_version > usage_ledger_records.record_version
+        THEN excluded.rate_model
+      WHEN excluded.record_version < usage_ledger_records.record_version
+        THEN usage_ledger_records.rate_model
+      ELSE COALESCE(excluded.rate_model, usage_ledger_records.rate_model)
+    END,
     catalog_display_name = COALESCE(
       usage_ledger_records.catalog_display_name,
       excluded.catalog_display_name
     ),
-    uncached_input_tokens = MAX(
-      usage_ledger_records.uncached_input_tokens,
-      excluded.uncached_input_tokens
-    ),
-    cached_input_tokens = MAX(
-      usage_ledger_records.cached_input_tokens,
-      excluded.cached_input_tokens
-    ),
-    cache_creation_tokens = MAX(
-      usage_ledger_records.cache_creation_tokens,
-      excluded.cache_creation_tokens
-    ),
-    cache_creation_1h_tokens = MAX(
-      usage_ledger_records.cache_creation_1h_tokens,
-      excluded.cache_creation_1h_tokens
-    ),
-    output_tokens = MAX(usage_ledger_records.output_tokens, excluded.output_tokens),
-    reasoning_tokens = MAX(
-      usage_ledger_records.reasoning_tokens,
-      excluded.reasoning_tokens
-    ),
+    uncached_input_tokens = CASE
+      WHEN excluded.record_version > usage_ledger_records.record_version
+        THEN excluded.uncached_input_tokens
+      WHEN excluded.record_version < usage_ledger_records.record_version
+        THEN usage_ledger_records.uncached_input_tokens
+      ELSE MAX(usage_ledger_records.uncached_input_tokens, excluded.uncached_input_tokens)
+    END,
+    cached_input_tokens = CASE
+      WHEN excluded.record_version > usage_ledger_records.record_version
+        THEN excluded.cached_input_tokens
+      WHEN excluded.record_version < usage_ledger_records.record_version
+        THEN usage_ledger_records.cached_input_tokens
+      ELSE MAX(usage_ledger_records.cached_input_tokens, excluded.cached_input_tokens)
+    END,
+    cache_creation_tokens = CASE
+      WHEN excluded.record_version > usage_ledger_records.record_version
+        THEN excluded.cache_creation_tokens
+      WHEN excluded.record_version < usage_ledger_records.record_version
+        THEN usage_ledger_records.cache_creation_tokens
+      ELSE MAX(usage_ledger_records.cache_creation_tokens, excluded.cache_creation_tokens)
+    END,
+    cache_creation_1h_tokens = CASE
+      WHEN excluded.record_version > usage_ledger_records.record_version
+        THEN excluded.cache_creation_1h_tokens
+      WHEN excluded.record_version < usage_ledger_records.record_version
+        THEN usage_ledger_records.cache_creation_1h_tokens
+      ELSE MAX(usage_ledger_records.cache_creation_1h_tokens, excluded.cache_creation_1h_tokens)
+    END,
+    output_tokens = CASE
+      WHEN excluded.record_version > usage_ledger_records.record_version
+        THEN excluded.output_tokens
+      WHEN excluded.record_version < usage_ledger_records.record_version
+        THEN usage_ledger_records.output_tokens
+      ELSE MAX(usage_ledger_records.output_tokens, excluded.output_tokens)
+    END,
+    reasoning_tokens = CASE
+      WHEN excluded.record_version > usage_ledger_records.record_version
+        THEN excluded.reasoning_tokens
+      WHEN excluded.record_version < usage_ledger_records.record_version
+        THEN usage_ledger_records.reasoning_tokens
+      ELSE MAX(usage_ledger_records.reasoning_tokens, excluded.reasoning_tokens)
+    END,
     reported_cost_usd = CASE
+      WHEN excluded.record_version > usage_ledger_records.record_version
+        THEN excluded.reported_cost_usd
+      WHEN excluded.record_version < usage_ledger_records.record_version
+        THEN usage_ledger_records.reported_cost_usd
       WHEN usage_ledger_records.reported_cost_usd IS NULL THEN excluded.reported_cost_usd
       WHEN excluded.reported_cost_usd IS NULL THEN usage_ledger_records.reported_cost_usd
       ELSE MAX(usage_ledger_records.reported_cost_usd, excluded.reported_cost_usd)
     END,
     speed = CASE
+      WHEN excluded.record_version > usage_ledger_records.record_version
+        THEN COALESCE(excluded.speed, usage_ledger_records.speed)
+      WHEN excluded.record_version < usage_ledger_records.record_version
+        THEN usage_ledger_records.speed
       WHEN excluded.speed IS NOT NULL AND excluded.speed != 'standard' THEN excluded.speed
       ELSE COALESCE(usage_ledger_records.speed, excluded.speed)
     END,
-    ttft_ms = COALESCE(excluded.ttft_ms, usage_ledger_records.ttft_ms),
-    duration_ms = COALESCE(excluded.duration_ms, usage_ledger_records.duration_ms),
+    ttft_ms = CASE
+      WHEN excluded.record_version > usage_ledger_records.record_version
+        THEN excluded.ttft_ms
+      WHEN excluded.record_version < usage_ledger_records.record_version
+        THEN usage_ledger_records.ttft_ms
+      ELSE COALESCE(excluded.ttft_ms, usage_ledger_records.ttft_ms)
+    END,
+    duration_ms = CASE
+      WHEN excluded.record_version > usage_ledger_records.record_version
+        THEN excluded.duration_ms
+      WHEN excluded.record_version < usage_ledger_records.record_version
+        THEN usage_ledger_records.duration_ms
+      ELSE COALESCE(excluded.duration_ms, usage_ledger_records.duration_ms)
+    END,
+    decode_ms = CASE
+      WHEN excluded.record_version > usage_ledger_records.record_version
+        THEN excluded.decode_ms
+      WHEN excluded.record_version < usage_ledger_records.record_version
+        THEN usage_ledger_records.decode_ms
+      ELSE COALESCE(excluded.decode_ms, usage_ledger_records.decode_ms)
+    END,
+    turn_started_at_ms = CASE
+      WHEN excluded.record_version >= usage_ledger_records.record_version
+        THEN COALESCE(excluded.turn_started_at_ms, usage_ledger_records.turn_started_at_ms)
+      ELSE usage_ledger_records.turn_started_at_ms
+    END,
+    record_version = MAX(usage_ledger_records.record_version, excluded.record_version),
     updated_at_ms = excluded.updated_at_ms`;
 
 function buildUpsertRecordsSql(rowCount: number): string {
@@ -289,36 +384,17 @@ function toFiniteNullableNumber(value: number | undefined | null): number | null
 }
 
 /**
- * Maps any server provider driver kind / instanceId to a schema-valid `UsageProviderKind`
- * (keeping `USAGE_CONTRACT_VERSION = 6` 100% backward compatible while retaining exact
- * `provider_instance_id` and `model` in the persistent ledger for all ACP Registry agents).
+ * Maps any server provider driver kind / instanceId / ACP agentId to a schema-valid
+ * `UsageProviderKind` (keeping `USAGE_CONTRACT_VERSION = 6` 100% backward compatible while
+ * routing non-DSH ACP Registry agents cleanly into `"acp"` and retaining exact
+ * `provider_instance_id` and `model` in the persistent ledger).
  */
 export function mapDriverToUsageProvider(
   driver: string,
   providerInstanceId?: string,
+  agentId?: string,
 ): UsageProviderKind {
-  const normalizedDriver = driver.trim().toLowerCase();
-  if (normalizedDriver === "claudeagent" || normalizedDriver === "claude") return "claude";
-  if (normalizedDriver === "codex") return "codex";
-  if (normalizedDriver === "antigravity" || normalizedDriver === "agy") return "antigravity";
-  if (normalizedDriver === "opencode") return "opencode";
-  if (normalizedDriver === "pi") return "pi";
-  if (normalizedDriver === "cursor") return "cursor";
-  if (normalizedDriver === "grok") return "grok";
-  if (normalizedDriver === "muse") return "muse";
-  if (normalizedDriver === "dsh") return "dsh";
-
-  const instanceLower = (providerInstanceId ?? "").trim().toLowerCase();
-  if (instanceLower.startsWith("claude")) return "claude";
-  if (instanceLower.startsWith("codex")) return "codex";
-  if (instanceLower.startsWith("antigravity") || instanceLower === "agy") return "antigravity";
-  if (instanceLower.startsWith("opencode")) return "opencode";
-  if (instanceLower.startsWith("pi:") || instanceLower === "pi") return "pi";
-  if (instanceLower.startsWith("cursor")) return "cursor";
-  if (instanceLower.startsWith("grok")) return "grok";
-  if (instanceLower.startsWith("muse")) return "muse";
-  // ACP Registry agents (dsh / deepseek-harness / kimi / gemini / glm / qwen / etc.)
-  return "dsh";
+  return resolveUsageProviderKind({ driver, providerInstanceId, agentId });
 }
 
 function normalizeModelForLedger(provider: UsageProviderKind, rawModel: string): string {
@@ -374,7 +450,8 @@ export function buildLiveTurnLedgerRecord(input: {
   readonly providerTurn: Pick<
     OrchestrationV2ProviderTurn,
     "id" | "startedAt" | "completedAt" | "turnTokenUsage"
-  >;
+  > &
+    Partial<Pick<OrchestrationV2ProviderTurn, "nativeThreadRef" | "model">>;
   readonly modelSelection?: Pick<ModelSelection, "instanceId" | "model"> | undefined;
   readonly catalogDisplayName?: string | null | undefined;
   readonly sourceDir?: string | undefined;
@@ -396,6 +473,7 @@ export function buildLiveTurnLedgerRecord(input: {
 
   const rawModel =
     usage.models?.find((m) => m.trim().length > 0)?.trim() ??
+    input.providerTurn.model?.trim() ??
     input.modelSelection?.model?.trim() ??
     "unknown";
   const model = normalizeModelForLedger(provider, rawModel);
@@ -409,7 +487,8 @@ export function buildLiveTurnLedgerRecord(input: {
   const timestampMs = completedMs ?? startedMs ?? input.fallbackTimestampMs ?? 0;
 
   const ttftMs = toFiniteNullableNumber(usage.ttftMs);
-  const decodeMs = toFiniteNullableNumber(usage.decodeMs);
+  const rawDecodeMs = toFiniteNullableNumber(usage.decodeMs);
+  const decodeMs = rawDecodeMs !== null && rawDecodeMs > 0 ? rawDecodeMs : null;
   const durationMs =
     toFiniteNullableNumber(usage.modelDurationMs) ??
     (decodeMs !== null ? decodeMs + (ttftMs ?? 0) : null) ??
@@ -419,6 +498,7 @@ export function buildLiveTurnLedgerRecord(input: {
 
   const sessionId =
     (input.nativeSessionId ?? "").trim() ||
+    (input.providerTurn.nativeThreadRef?.nativeId ?? "").trim() ||
     (input.providerSessionId ?? "").trim() ||
     (input.threadId ?? "").trim();
   const instanceId = input.providerInstanceId.trim() || provider;
@@ -447,21 +527,32 @@ export function buildLiveTurnLedgerRecord(input: {
     speed: "standard",
     ttftMs,
     durationMs,
+    decodeMs,
+    turnStartedAtMs: startedMs !== undefined ? Math.trunc(startedMs) : null,
+    recordVersion: CURRENT_USAGE_LEDGER_RECORD_VERSION,
   };
 }
 
 /**
  * Converts a `UsageLedgerRecordRow` back into a `UsageRecord` accepted by `UsageAggregator`.
  */
-export function ledgerRowToUsageRecord(
-  row: UsageLedgerRecordRow,
-): UsageRecord & { readonly catalogDisplayName?: string } {
+export function ledgerRowToUsageRecord(row: UsageLedgerRecordRow): UsageRecord & {
+  readonly catalogDisplayName?: string;
+  readonly providerInstanceId?: string;
+  readonly durationIncludesNonDecode?: boolean;
+} {
+  const hasDecodeMs =
+    row.decodeMs !== null &&
+    row.decodeMs !== undefined &&
+    Number.isFinite(row.decodeMs) &&
+    row.decodeMs > 0;
   return {
     provider: row.provider,
     timestampMs: row.timestampMs,
     model: row.model,
     ...(row.rateModel ? { rateModel: row.rateModel } : {}),
     ...(row.catalogDisplayName ? { catalogDisplayName: row.catalogDisplayName } : {}),
+    ...(row.providerInstanceId ? { providerInstanceId: row.providerInstanceId } : {}),
     sessionId: row.sessionId,
     totals: {
       uncachedInputTokens: row.uncachedInputTokens,
@@ -475,8 +566,12 @@ export function ledgerRowToUsageRecord(
     speed: row.speed ?? "standard",
     dedupeKey: row.recordKey,
     ...(row.ttftMs !== null && row.ttftMs !== undefined ? { ttftMs: row.ttftMs } : {}),
+    ...(hasDecodeMs ? { decodeMs: row.decodeMs } : {}),
     ...(row.durationMs !== null && row.durationMs !== undefined
       ? { durationMs: row.durationMs }
+      : {}),
+    ...(row.sourceOrigin === "live_turn" && !hasDecodeMs
+      ? { durationIncludesNonDecode: true }
       : {}),
   };
 }
@@ -513,8 +608,14 @@ function decodeSqlRecordRow(row: SqlUsageLedgerRecordRow): UsageLedgerRecordRow 
     speed,
     ttftMs: toFiniteNullableNumber(row.ttft_ms),
     durationMs: toFiniteNullableNumber(row.duration_ms),
+    decodeMs: toFiniteNullableNumber(row.decode_ms),
+    turnStartedAtMs: toFiniteNullableNumber(row.turn_started_at_ms),
     firstSeenAtMs: row.first_seen_at_ms,
     updatedAtMs: row.updated_at_ms,
+    recordVersion:
+      typeof row.record_version === "number" && Number.isFinite(row.record_version)
+        ? Math.trunc(row.record_version)
+        : 1,
   };
 }
 
@@ -552,11 +653,34 @@ function buildRecordFromProviderTurnSqlRow(
     (typeof providerThreadPayload?.providerInstanceId === "string" &&
       providerThreadPayload.providerInstanceId.trim()) ||
     (typeof modelSelection?.instanceId === "string" && modelSelection.instanceId.trim()) ||
-    (row.provider ?? "dsh");
-  const driver = (row.provider ?? instanceId).trim() || "dsh";
+    (row.provider ?? "acp");
+  const driver =
+    (typeof providerThreadPayload?.driver === "string" && providerThreadPayload.driver.trim()) ||
+    (typeof (turnPayload.nativeThreadRef as { readonly driver?: unknown } | null | undefined)
+      ?.driver === "string" &&
+      (turnPayload.nativeThreadRef as { readonly driver: string }).driver.trim()) ||
+    (typeof (
+      providerThreadPayload?.nativeThreadRef as { readonly driver?: unknown } | null | undefined
+    )?.driver === "string" &&
+      (providerThreadPayload!.nativeThreadRef as { readonly driver: string }).driver.trim()) ||
+    (row.provider ?? instanceId).trim() ||
+    "acp";
   const provider = mapDriverToUsageProvider(driver, instanceId);
 
+  const turnNativeId =
+    typeof (turnPayload.nativeThreadRef as { readonly nativeId?: unknown } | null | undefined)
+      ?.nativeId === "string"
+      ? (turnPayload.nativeThreadRef as { readonly nativeId: string }).nativeId.trim()
+      : "";
+  const threadNativeId =
+    typeof (
+      providerThreadPayload?.nativeThreadRef as { readonly nativeId?: unknown } | null | undefined
+    )?.nativeId === "string"
+      ? (providerThreadPayload!.nativeThreadRef as { readonly nativeId: string }).nativeId.trim()
+      : "";
   const sessionId =
+    turnNativeId ||
+    threadNativeId ||
     (typeof providerThreadPayload?.nativeSessionId === "string" &&
       providerThreadPayload.nativeSessionId.trim()) ||
     (row.provider_session_id?.trim() ?? "") ||
@@ -564,15 +688,24 @@ function buildRecordFromProviderTurnSqlRow(
 
   const rawModel =
     usage.models?.find((m) => m.trim().length > 0)?.trim() ??
-    (typeof modelSelection?.model === "string" ? modelSelection.model.trim() : "") ??
+    (typeof turnPayload.model === "string" && turnPayload.model.trim().length > 0
+      ? turnPayload.model.trim()
+      : undefined) ??
+    (typeof modelSelection?.model === "string" && modelSelection.model.trim().length > 0
+      ? modelSelection.model.trim()
+      : undefined) ??
     "unknown";
   const model = normalizeModelForLedger(provider, rawModel || "unknown");
 
   const startedMs = parseIsoToMillis(row.started_at);
   const completedMs = parseIsoToMillis(row.completed_at);
   const timestampMs = completedMs ?? startedMs ?? fallbackTimestampMs;
+  const ttftMs = toFiniteNullableNumber(usage.ttftMs);
+  const rawDecodeMs = toFiniteNullableNumber(usage.decodeMs);
+  const decodeMs = rawDecodeMs !== null && rawDecodeMs > 0 ? rawDecodeMs : null;
   const durationMs =
     toFiniteNullableNumber(usage.modelDurationMs) ??
+    (decodeMs !== null ? decodeMs + (ttftMs ?? 0) : null) ??
     (completedMs !== null && startedMs !== null && completedMs >= startedMs
       ? completedMs - startedMs
       : null);
@@ -607,8 +740,11 @@ function buildRecordFromProviderTurnSqlRow(
     reasoningTokens: reasoning,
     reportedCostUsd: null,
     speed: "standard",
-    ttftMs: toFiniteNullableNumber(usage.ttftMs),
+    ttftMs,
     durationMs,
+    decodeMs,
+    turnStartedAtMs: startedMs !== null ? Math.trunc(startedMs) : null,
+    recordVersion: CURRENT_USAGE_LEDGER_RECORD_VERSION,
   };
 }
 
@@ -632,6 +768,11 @@ export class UsageLedgerStore extends Context.Service<
       threadId: string,
       catalogLookup?: CatalogDisplayNameLookup,
     ) => Effect.Effect<number>;
+    readonly pruneStaleSessionRecords: (input: {
+      readonly provider: UsageProviderKind;
+      readonly sessionIds: ReadonlyArray<string>;
+      readonly minRecordVersion: number;
+    }) => Effect.Effect<number>;
     readonly getMeta: (key: string) => Effect.Effect<string | null>;
     readonly setMeta: (key: string, value: string) => Effect.Effect<void>;
   }
@@ -666,11 +807,30 @@ export const make = Effect.gen(function* () {
           speed TEXT,
           ttft_ms REAL,
           duration_ms REAL,
+          decode_ms REAL,
+          turn_started_at_ms INTEGER,
           first_seen_at_ms INTEGER NOT NULL,
           updated_at_ms INTEGER NOT NULL,
+          record_version INTEGER NOT NULL DEFAULT 1,
           PRIMARY KEY (provider, record_key)
         ) WITHOUT ROWID
       `;
+      const existingColumns = yield* sql<{ readonly name: string }>`
+        PRAGMA table_info(usage_ledger_records)
+      `;
+      const columnNames = new Set(existingColumns.map((column) => column.name));
+      if (!columnNames.has("decode_ms")) {
+        yield* sql`ALTER TABLE usage_ledger_records ADD COLUMN decode_ms REAL`;
+      }
+      if (!columnNames.has("turn_started_at_ms")) {
+        yield* sql`ALTER TABLE usage_ledger_records ADD COLUMN turn_started_at_ms INTEGER`;
+      }
+      if (!columnNames.has("record_version")) {
+        yield* sql`
+          ALTER TABLE usage_ledger_records
+          ADD COLUMN record_version INTEGER NOT NULL DEFAULT 1
+        `;
+      }
       yield* sql`
         CREATE INDEX IF NOT EXISTS idx_usage_ledger_records_ts_provider
         ON usage_ledger_records (timestamp_ms, provider)
@@ -716,7 +876,7 @@ export const make = Effect.gen(function* () {
         for (let offset = 0; offset < records.length; offset += UPSERT_RECORDS_BATCH_SIZE) {
           const end = Math.min(records.length, offset + UPSERT_RECORDS_BATCH_SIZE);
           const count = end - offset;
-          const params = new Array<string | number | null>(count * 23);
+          const params = new Array<string | number | null>(count * 26);
           let p = 0;
           for (let i = offset; i < end; i += 1) {
             const record = records[i]!;
@@ -724,6 +884,16 @@ export const make = Effect.gen(function* () {
             const rateModel = record.rateModel?.trim() || null;
             const catalogDisplayName = record.catalogDisplayName?.trim() || null;
             const speed = record.speed ?? "standard";
+            const rawDecodeMs = toFiniteNullableNumber(record.decodeMs);
+            const decodeMs = rawDecodeMs !== null && rawDecodeMs > 0 ? rawDecodeMs : null;
+            const rawTurnStarted = toFiniteNullableNumber(record.turnStartedAtMs);
+            const turnStartedAtMs = rawTurnStarted !== null ? Math.trunc(rawTurnStarted) : null;
+            const recordVersion =
+              typeof record.recordVersion === "number" &&
+              Number.isFinite(record.recordVersion) &&
+              record.recordVersion >= 1
+                ? Math.trunc(record.recordVersion)
+                : CURRENT_USAGE_LEDGER_RECORD_VERSION;
             params[p++] = record.provider;
             params[p++] = record.recordKey;
             params[p++] = record.sourceOrigin;
@@ -745,8 +915,11 @@ export const make = Effect.gen(function* () {
             params[p++] = speed;
             params[p++] = toFiniteNullableNumber(record.ttftMs);
             params[p++] = toFiniteNullableNumber(record.durationMs);
+            params[p++] = decodeMs;
+            params[p++] = turnStartedAtMs;
             params[p++] = now;
             params[p++] = now;
+            params[p++] = recordVersion;
           }
           const statement =
             count === UPSERT_RECORDS_BATCH_SIZE
@@ -850,8 +1023,11 @@ export const make = Effect.gen(function* () {
         r.speed,
         r.ttft_ms,
         r.duration_ms,
+        r.decode_ms,
+        r.turn_started_at_ms,
         r.first_seen_at_ms,
-        r.updated_at_ms
+        r.updated_at_ms,
+        r.record_version
       FROM usage_ledger_records r
       WHERE r.timestamp_ms >= ${Math.trunc(input.sinceMs)}
         AND r.timestamp_ms < ${Math.trunc(input.untilMs)}
@@ -1038,6 +1214,43 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const pruneStaleSessionRecords = Effect.fn("UsageLedgerStore.pruneStaleSessionRecords")(
+    function* (input: {
+      readonly provider: UsageProviderKind;
+      readonly sessionIds: ReadonlyArray<string>;
+      readonly minRecordVersion: number;
+    }) {
+      const uniqueSessions = [...new Set(input.sessionIds.map((id) => id.trim()).filter(Boolean))];
+      if (uniqueSessions.length === 0) return 0;
+      yield* ensureTables;
+      const minVersion = Math.max(1, Math.trunc(input.minRecordVersion));
+      let removed = 0;
+      yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            for (let offset = 0; offset < uniqueSessions.length; offset += REPAIR_IN_BATCH_SIZE) {
+              const slice = uniqueSessions.slice(offset, offset + REPAIR_IN_BATCH_SIZE);
+              const placeholders = slice.map(() => "?").join(",");
+              const countRows = yield* sql.unsafe<{ readonly cnt: number }>(
+                `SELECT COUNT(*) AS cnt FROM usage_ledger_records WHERE provider = ? AND source_origin IN ('scan', 'cache_backfill') AND record_version < ? AND session_id IN (${placeholders})`,
+                [input.provider, minVersion, ...slice],
+              );
+              const toDelete = countRows[0]?.cnt ?? 0;
+              if (toDelete > 0) {
+                yield* sql.unsafe(
+                  `DELETE FROM usage_ledger_records WHERE provider = ? AND source_origin IN ('scan', 'cache_backfill') AND record_version < ? AND session_id IN (${placeholders})`,
+                  [input.provider, minVersion, ...slice],
+                );
+                removed += toDelete;
+              }
+            }
+          }),
+        )
+        .pipe(Effect.ignoreCause);
+      return removed;
+    },
+  );
+
   return {
     upsertRecords,
     upsertSources,
@@ -1046,6 +1259,7 @@ export const make = Effect.gen(function* () {
     repairAntigravityPlaceholders,
     backfillFromProviderTurns,
     flushThreadProviderTurns,
+    pruneStaleSessionRecords,
     getMeta,
     setMeta,
   } as const;

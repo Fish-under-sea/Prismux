@@ -2549,8 +2549,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           tokenUsage === undefined
             ? undefined
             : {
-                ...tokenUsage,
-                ...toLiveTurnTimingFields(timingSummary),
+                ...buildPiLiveTokenUsage(turn, tokenUsage.usedTokens, completedAt),
+                maxTokens: tokenUsage.maxTokens,
               };
         yield* emit({
           type: "provider_turn.updated",
@@ -2810,9 +2810,14 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             }
             const delta = event["assistantMessageEvent"];
             const deltaType = recordString(delta, "type");
-            if (deltaType === "text_delta" || deltaType === "thinking_delta") {
+            if (
+              deltaType === "text_delta" ||
+              deltaType === "thinking_delta" ||
+              deltaType === "toolcall_start" ||
+              deltaType === "toolcall_delta"
+            ) {
               const deltaText = recordString(delta, "delta") ?? "";
-              if (deltaText.length > 0) {
+              if (deltaType === "toolcall_start" || deltaText.length > 0) {
                 turn.stepTiming.recordTokenDelta(
                   yield* Clock.currentTimeMillis,
                   String(turn.messageOrdinal),

@@ -2877,20 +2877,51 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         case "session.reasoning.ended": {
           const data = event.data;
           if ("delta" in data && data.delta.length > 0) {
-            turn.stepTiming.recordTokenDelta(yield* Clock.currentTimeMillis);
+            const nowMs =
+              typeof event.created === "number" &&
+              Number.isFinite(event.created) &&
+              event.created > 0
+                ? Math.round(event.created)
+                : yield* Clock.currentTimeMillis;
+            turn.stepTiming.recordTokenDelta(nowMs, data.assistantMessageID);
           }
           const kind = event.type.startsWith("session.text.") ? "text" : "reasoning";
           return yield* emitText(state, turn, data, kind, (text) =>
             "delta" in data ? text + data.delta : "text" in data ? data.text : text,
           );
         }
-        case "session.tool.input.started":
+        case "session.tool.input.started": {
+          const nowMs =
+            typeof event.created === "number" && Number.isFinite(event.created) && event.created > 0
+              ? Math.round(event.created)
+              : yield* Clock.currentTimeMillis;
+          turn.stepTiming.recordTokenDelta(nowMs, event.data.assistantMessageID);
           turn.closingText = undefined;
           if (event.data.name === "question") return;
           if (event.data.name === "subagent") return yield* startCall(state, turn, event.data.id);
           turn.tools.set(event.data.id, { name: event.data.name, input: {} });
           turn.startedAt.set(event.data.id, yield* DateTime.now);
           return yield* emitTool(state, turn, event.data.id, "running");
+        }
+        case "session.tool.input.delta":
+          if (event.data.delta.length > 0) {
+            const nowMs =
+              typeof event.created === "number" &&
+              Number.isFinite(event.created) &&
+              event.created > 0
+                ? Math.round(event.created)
+                : yield* Clock.currentTimeMillis;
+            turn.stepTiming.recordTokenDelta(nowMs, event.data.assistantMessageID);
+          }
+          return;
+        case "session.tool.input.ended": {
+          const nowMs =
+            typeof event.created === "number" && Number.isFinite(event.created) && event.created > 0
+              ? Math.round(event.created)
+              : yield* Clock.currentTimeMillis;
+          turn.stepTiming.recordTokenDelta(nowMs, event.data.assistantMessageID);
+          return;
+        }
         case "session.tool.called": {
           const call = state.calls.get(event.data.id);
           if (call !== undefined) {
@@ -3009,11 +3040,33 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           return yield* emitCompaction(state, turn, "completed", event.data.text);
         case "session.compaction.failed":
           return yield* emitCompaction(state, turn, "failed");
-        case "session.step.started":
+        case "session.step.started": {
           turn.startedSteps += 1;
           turn.models.add(`${event.data.model.providerID}/${event.data.model.id}`);
-          turn.stepTiming.startStep(yield* Clock.currentTimeMillis);
+          const fallbackNowMs = yield* Clock.currentTimeMillis;
+          const startedAtMs =
+            typeof event.data.started === "number" &&
+            Number.isFinite(event.data.started) &&
+            event.data.started > 0
+              ? Math.round(event.data.started)
+              : typeof event.created === "number" &&
+                  Number.isFinite(event.created) &&
+                  event.created > 0
+                ? Math.round(event.created)
+                : fallbackNowMs;
+          turn.stepTiming.startStep(startedAtMs, event.data.assistantMessageID, {
+            forceStartedAtMs: true,
+          });
           return;
+        }
+        case "session.step.streamed": {
+          const streamedAtMs =
+            typeof event.created === "number" && Number.isFinite(event.created) && event.created > 0
+              ? Math.round(event.created)
+              : yield* Clock.currentTimeMillis;
+          turn.stepTiming.finishActiveStep(streamedAtMs, event.data.assistantMessageID);
+          return;
+        }
         case "session.step.ended":
         case "session.step.failed": {
           const tokens = event.data.tokens;
@@ -3025,13 +3078,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           turn.usage.cacheWrite += tokens.cache.write;
           turn.usage.output += tokens.output + tokens.reasoning;
           turn.usage.reasoning += tokens.reasoning;
-          turn.stepTiming.completeStep(
-            tokens.output + tokens.reasoning,
-            yield* Clock.currentTimeMillis,
-            turn.providerTurn.startedAt !== null
+          const endedAtMs =
+            typeof event.created === "number" && Number.isFinite(event.created) && event.created > 0
+              ? Math.round(event.created)
+              : yield* Clock.currentTimeMillis;
+          turn.stepTiming.completeStep(tokens.output + tokens.reasoning, endedAtMs, {
+            stepId: event.data.assistantMessageID,
+            ...(turn.providerTurn.startedAt !== null
               ? { fallbackStartedAtMs: DateTime.toEpochMillis(turn.providerTurn.startedAt) }
-              : undefined,
-          );
+              : {}),
+          });
           const now = yield* DateTime.now;
           const window = windowOf(turn.input.runtimePolicy.cwd, turn.input.modelSelection.model);
           const reportedModel = [...turn.models].at(-1);

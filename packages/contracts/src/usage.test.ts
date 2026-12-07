@@ -20,10 +20,11 @@ describe("usage provider kinds", () => {
     expect(ACTIVE_USAGE_PROVIDER_KINDS).not.toContain("muse");
   });
 
-  it("keeps legacy upstream provider literals decodable for historical usage data", () => {
+  it("keeps legacy upstream provider literals and generic acp decodable while keeping active default list lean", () => {
     expect(decodeUsageProviderKind("grok")).toBe("grok");
     expect(decodeUsageProviderKind("cursor")).toBe("cursor");
     expect(decodeUsageProviderKind("muse")).toBe("muse");
+    expect(decodeUsageProviderKind("acp")).toBe("acp");
     for (const provider of ACTIVE_USAGE_PROVIDER_KINDS) {
       expect(decodeUsageProviderKind(provider)).toBe(provider);
     }

@@ -179,7 +179,7 @@ describe("dshSessionUsage", () => {
       expect(dshRateModel("deepseek/deepseek-chat")).toBe("deepseek/deepseek-chat");
     });
 
-    it("estimates reasoning tokens conservatively when omitted and clamps explicit values", () => {
+    it("keeps omitted reasoning tokens honestly at 0 and clamps explicit upstream values", () => {
       expect(estimateDshReasoningTokens(100, 42, [])).toBe(42);
       expect(estimateDshReasoningTokens(100, 250, [])).toBe(100);
       expect(
@@ -189,20 +189,19 @@ describe("dshSessionUsage", () => {
         estimateDshReasoningTokens(100, undefined, [
           { type: "reasoning", text: "Thinking deeply..." },
         ]),
-      ).toBe(100);
-
-      const estimated = estimateDshReasoningTokens(100, undefined, [
-        { type: "reasoning", text: "a".repeat(75) },
-        { type: "text", text: "b".repeat(25) },
-      ]);
-      expect(estimated).toBe(75);
-
-      const withToolCall = estimateDshReasoningTokens(82, undefined, [
-        { type: "reasoning", text: "a".repeat(73) },
-        { type: "tool-call", name: "pwsh", arguments: "b".repeat(84) },
-      ]);
-      expect(withToolCall).toBeGreaterThan(0);
-      expect(withToolCall).toBeLessThan(82);
+      ).toBe(0);
+      expect(
+        estimateDshReasoningTokens(100, undefined, [
+          { type: "reasoning", text: "a".repeat(75) },
+          { type: "text", text: "b".repeat(25) },
+        ]),
+      ).toBe(0);
+      expect(
+        estimateDshReasoningTokens(82, undefined, [
+          { type: "reasoning", text: "a".repeat(73) },
+          { type: "tool-call", name: "pwsh", arguments: "b".repeat(84) },
+        ]),
+      ).toBe(0);
     });
 
     it("extracts first non-empty token delta timestamps across compact and raw stream shapes", () => {
@@ -350,9 +349,10 @@ describe("dshSessionUsage", () => {
       expect(midTurn?.usage.cachedInputTokens).toBe(50000);
       expect(midTurn?.usage.cacheCreationTokens).toBe(1200);
       expect(midTurn?.usage.outputTokens).toBe(80);
-      expect(midTurn?.usage.reasoningTokens).toBe(48); // 60 / (60 + 4 + 36) = 0.6 -> 48
+      expect(midTurn?.usage.reasoningTokens).toBe(0); // omitted upstream: never fabricated via char ratio
       expect(midTurn?.usage.ttftMs).toBe(1000);
       expect(midTurn?.usage.decodeMs).toBe(2000);
+      expect(midTurn?.usage.decodedOutputTokens).toBe(80);
       expect(midTurn?.usage.modelDurationMs).toBe(3000);
 
       // Step 2 of turn 2: text answer (real DSH example: 357 uncached + 51200 cacheRead + 189 output = 51746)
@@ -405,9 +405,10 @@ describe("dshSessionUsage", () => {
       expect(final?.usage.cachedInputTokens).toBe(101200);
       expect(final?.usage.cacheCreationTokens).toBe(1200);
       expect(final?.usage.outputTokens).toBe(269); // 80 + 189
-      expect(final?.usage.reasoningTokens).toBe(48); // step 2 had 0 reasoning
+      expect(final?.usage.reasoningTokens).toBe(0); // neither step reported explicit reasoningTokens
       expect(final?.usage.ttftMs).toBe(1500); // avg(1000, 2000)
       expect(final?.usage.decodeMs).toBe(4000); // 2000 + 2000
+      expect(final?.usage.decodedOutputTokens).toBe(269);
       expect(final?.usage.modelDurationMs).toBe(7000); // 3000 + 4000
       expect(final?.liveTokenUsage).toEqual({
         contextUsedTokens: 51746,
@@ -415,9 +416,10 @@ describe("dshSessionUsage", () => {
         cachedInputTokens: 101200,
         cacheCreationTokens: 1200,
         outputTokens: 269,
-        reasoningOutputTokens: 48,
+        reasoningOutputTokens: 0,
         ttftMs: 1500,
         decodeMs: 4000,
+        decodedOutputTokens: 269,
         durationMs: 7000,
         latestStepOutputTokens: 189,
         latestStepDecodeMs: 2000,
@@ -701,13 +703,18 @@ describe("dshSessionUsage", () => {
         ]),
       );
 
+      // Turn B: step 1 genuinely streams 170 tokens over 292ms (70.2% coverage >= 50%), while
+      // step 2 is a 0ms buffered flush (72 tokens). Emit paired decodeMs=292 + decodedOutputTokens=170
+      // so TPS uses 170 / 0.292s instead of inflating to 242 / 0.292s.
       const finalB = await watcherB.collectFinal();
       expect(finalB).toBeDefined();
       expect(finalB?.usage.outputTokens).toBe(242);
       expect(finalB?.usage.ttftMs).toBe(3_537);
       expect(finalB?.usage.modelDurationMs).toBe(7_365);
-      expect(finalB?.usage.decodeMs).toBeUndefined();
-      expect(finalB?.liveTokenUsage.decodeMs).toBeUndefined();
+      expect(finalB?.usage.decodeMs).toBe(292);
+      expect(finalB?.usage.decodedOutputTokens).toBe(170);
+      expect(finalB?.liveTokenUsage.decodeMs).toBe(292);
+      expect(finalB?.liveTokenUsage.decodedOutputTokens).toBe(170);
     });
 
     it("rejects buffered >2000 tok/s tool-call bursts and isolates committed decodeMs from retried attempts", async () => {
@@ -1021,6 +1028,7 @@ describe("dshSessionUsage", () => {
         speed: "standard",
         dedupeKey: "dsh:sess-fresh:2",
         ttftMs: 1000,
+        decodeMs: 3000,
         durationMs: 4000,
       });
 
@@ -1915,6 +1923,95 @@ describe("dshSessionUsage", () => {
       expect(rescuedIds.has("sess-active")).toBe(true);
       expect(rescuedIds.has("sess-archived-nested")).toBe(true);
       expect(rescuedIds.has("sess-archived-flat")).toBe(true);
+    });
+
+    it("emits decodeMs and explicit reasoning details in /usage scan while withholding timing on buffered burst steps", async () => {
+      const root = createTempDir("dsh-burst-");
+      const sessionDir = NodePath.join(root, "sessions", "proj-burst", "sess-burst");
+      NodeFS.mkdirSync(sessionDir, { recursive: true });
+      const filePath = NodePath.join(sessionDir, "session.jsonl.zstd");
+      const base = 1_760_000_000_000;
+      NodeFS.writeFileSync(
+        filePath,
+        compressFrame([
+          { type: "session", version: 4, id: "sess-burst", createdAt: base - 100 },
+          // Step 1: clean streaming step with explicit outputTokensDetails.reasoningTokens
+          { seq: 1, type: "step/start", time: base, data: { turn: 1, step: 1 } },
+          {
+            seq: 2,
+            type: "assistant/message",
+            time: base + 4_000,
+            data: {
+              turn: 1,
+              step: 1,
+              usage: {
+                inputTokens: 1000,
+                outputTokens: 200,
+                totalTokens: 1200,
+                outputTokensDetails: { reasoningTokens: 75 },
+              },
+              message: {
+                source: { provider: "magpie", model: "group/deepseek" },
+                content: [{ type: "text", text: "clean response" }],
+              },
+              stream: [
+                {
+                  type: "text-chunks",
+                  time0: base + 1_000,
+                  index: 0,
+                  dt: [500, 500],
+                  texts: ["clean ", "res", "ponse"],
+                },
+              ],
+            },
+          },
+          // Step 2: buffered burst (500 tokens flushed in 2ms right at the end -> >250k tok/s if exposed)
+          { seq: 3, type: "step/start", time: base + 10_000, data: { turn: 1, step: 2 } },
+          {
+            seq: 4,
+            type: "assistant/message",
+            time: base + 15_000,
+            data: {
+              turn: 1,
+              step: 2,
+              usage: {
+                inputTokens: 1200,
+                outputTokens: 500,
+                totalTokens: 1700,
+              },
+              message: {
+                source: { provider: "magpie", model: "group/deepseek" },
+                content: [{ type: "text", text: "buffered burst" }],
+              },
+              stream: [
+                {
+                  type: "text-chunks",
+                  time0: base + 14_998,
+                  index: 0,
+                  dt: [1],
+                  texts: ["buffered ", "burst"],
+                },
+              ],
+            },
+          },
+        ]),
+      );
+
+      const scan = await scanDshUsageFiles({
+        dshHome: root,
+        sinceMs: base - 10_000,
+        cache: makeDshUsageFileCache(),
+      });
+      const records = scan.files.flatMap((file) => file.records);
+      expect(records).toHaveLength(2);
+      const [cleanStep, burstStep] = records;
+      expect(cleanStep?.totals.reasoningTokens).toBe(75);
+      expect(cleanStep?.ttftMs).toBe(1000);
+      expect(cleanStep?.decodeMs).toBe(3000);
+      expect(cleanStep?.durationMs).toBe(4000);
+      expect(burstStep?.totals.reasoningTokens).toBe(0);
+      expect(burstStep?.decodeMs).toBeUndefined();
+      expect(burstStep?.durationMs).toBeUndefined();
     });
   });
 });

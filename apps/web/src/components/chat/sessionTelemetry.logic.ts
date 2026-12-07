@@ -20,7 +20,7 @@ export type TelemetryPopoverId = "stats" | "tokens" | "context";
 export type ContextRingTone = "unknown" | "normal" | "warning" | "compact" | "overflow";
 export type ContextBarTone = "unknown" | "normal" | "warning" | "critical";
 export type TelemetryMetricScope = "session" | "none";
-export type ContextBreakdownGroup = "system" | "conversation" | "tools" | "free";
+export type ContextBreakdownGroup = "system" | "conversation" | "tools" | "unaccounted" | "free";
 export type ContextBreakdownSource =
   | "provider-categories"
   | "transcript-estimate"
@@ -52,6 +52,7 @@ export interface ContextBreakdownSummary {
   readonly systemTokens: number;
   readonly conversationTokens: number;
   readonly toolTokens: number;
+  readonly unaccountedTokens: number;
 }
 
 export interface ContextVialTick {
@@ -86,6 +87,7 @@ export const CONTEXT_BREAKDOWN_COLORS: Readonly<Record<string, string>> = {
   uncached_input: "#f97316",
   output: "#10b981",
   memory: "#2dd4bf",
+  unaccounted: "#64748b",
   used: "#f59e0b",
 };
 
@@ -702,6 +704,7 @@ export interface ExtractedTurnUsageDetail {
   readonly hasMeasuredTokens: boolean;
   readonly ttftMs: number | null;
   readonly decodeMs: number | null;
+  readonly decodedOutputTokens: number | null;
   readonly modelDurationMs: number | null;
   readonly latestStepOutputTokens: number | null;
   readonly latestStepDecodeMs: number | null;
@@ -716,10 +719,8 @@ function posFiniteNullable(value: number | null | undefined): number | null {
 }
 
 /**
- * Splits canonical inclusive `inputTokens` into `(uncached, cached, cacheCreate)` without
- * double-counting cached reads/writes. Also guards against external/legacy exclusive
- * payloads where `rawInput > 0 && rawInput < cached + cacheCreate` so uncached tokens are
- * preserved rather than clamped to 0 (which would fabricate 100% cache hit).
+ * Splits canonical inclusive `inputTokens` into disjoint `(uncached, cached, cacheCreate)`
+ * subsets using strict inclusive clamping (`cached + cacheCreate <= inputTokens`).
  */
 export function splitPromptInputTokens(
   rawInput: number,
@@ -729,17 +730,15 @@ export function splitPromptInputTokens(
   const safeInput = nonNegInt(rawInput);
   const safeCached = nonNegInt(cached);
   const safeCreate = nonNegInt(cacheCreate);
-  const cacheTotal = safeCached + safeCreate;
   if (safeInput === 0) {
     return { uncached: 0, cached: safeCached, cacheCreate: safeCreate };
   }
-  if (cacheTotal > 0 && safeInput < cacheTotal) {
-    return { uncached: safeInput, cached: safeCached, cacheCreate: safeCreate };
-  }
+  const clampedCached = Math.min(safeCached, safeInput);
+  const clampedCreate = Math.min(safeCreate, Math.max(0, safeInput - clampedCached));
   return {
-    uncached: Math.max(0, safeInput - cacheTotal),
-    cached: safeCached,
-    cacheCreate: safeCreate,
+    uncached: Math.max(0, safeInput - clampedCached - clampedCreate),
+    cached: clampedCached,
+    cacheCreate: clampedCreate,
   };
 }
 
@@ -763,6 +762,7 @@ export function extractTurnUsageDetail(
       hasMeasuredTokens: false,
       ttftMs: null,
       decodeMs: null,
+      decodedOutputTokens: null,
       modelDurationMs: null,
       latestStepOutputTokens: null,
       latestStepDecodeMs: null,
@@ -793,6 +793,9 @@ export function extractTurnUsageDetail(
     modelDurationMs,
   );
   const decodeMs = posFiniteNullable(usableFinalUsage?.decodeMs ?? liveUsage?.decodeMs);
+  const decodedOutputTokens = posFiniteNullable(
+    usableFinalUsage?.decodedOutputTokens ?? liveUsage?.decodedOutputTokens,
+  );
   const latestStepOutputTokens = posFiniteNullable(
     usableFinalUsage?.latestStepOutputTokens ?? liveUsage?.latestStepOutputTokens,
   );
@@ -831,6 +834,7 @@ export function extractTurnUsageDetail(
         hasMeasuredTokens: true,
         ttftMs,
         decodeMs,
+        decodedOutputTokens,
         modelDurationMs,
         latestStepOutputTokens,
         latestStepDecodeMs,
@@ -861,6 +865,7 @@ export function extractTurnUsageDetail(
           hasMeasuredTokens: true,
           ttftMs,
           decodeMs,
+          decodedOutputTokens,
           modelDurationMs,
           latestStepOutputTokens,
           latestStepDecodeMs,
@@ -882,6 +887,7 @@ export function extractTurnUsageDetail(
     hasMeasuredTokens: false,
     ttftMs,
     decodeMs,
+    decodedOutputTokens,
     modelDurationMs,
     latestStepOutputTokens,
     latestStepDecodeMs,
@@ -931,6 +937,9 @@ function normalizeBreakdownCategoryKey(
   const src = (rawKey || label || "").trim().toLowerCase();
   if (!src) return `category-${index}`;
   if (src === "free" || src.includes("remain") || src.includes("剩余")) return "free";
+  if (src === "unaccounted" || src.includes("unattributed") || src.includes("未归类")) {
+    return "unaccounted";
+  }
   if (src === "system-prompt" || src.includes("system prompt")) return "system-prompt";
   if (src.includes("system")) return "system";
   if (src.includes("mcp")) return "mcp";
@@ -947,6 +956,7 @@ function normalizeBreakdownCategoryKey(
 
 function classifyBreakdownGroup(key: string, label: string): ContextBreakdownGroup {
   if (key === "free") return "free";
+  if (key === "unaccounted") return "unaccounted";
   const normalized = `${key} ${label}`.toLowerCase();
   if (/system|skill|rule|plugin|prompt|cached_context|memory/.test(normalized)) {
     return "system";
@@ -1027,6 +1037,7 @@ function extractProviderContextCategories(
         rec.group === "system" ||
         rec.group === "conversation" ||
         rec.group === "tools" ||
+        rec.group === "unaccounted" ||
         rec.group === "free"
           ? rec.group
           : undefined,
@@ -1043,13 +1054,17 @@ function summarizeContextCategories(
   let systemTokens = 0;
   let conversationTokens = 0;
   let toolTokens = 0;
+  let unaccountedTokens = 0;
   for (const category of categories) {
     if (category.group === "system") systemTokens += category.tokens;
     else if (category.group === "tools") toolTokens += category.tokens;
     else if (category.group === "conversation") conversationTokens += category.tokens;
+    else if (category.group === "unaccounted") unaccountedTokens += category.tokens;
   }
-  return { systemTokens, conversationTokens, toolTokens };
+  return { systemTokens, conversationTokens, toolTokens, unaccountedTokens };
 }
+
+const EXPLICIT_COMPACTION_DRIVERS = new Set<string>(["claudeAgent", "codex", "opencode", "pi"]);
 
 /**
  * Derives an honest context breakdown from provider categories, active post-compaction
@@ -1067,33 +1082,105 @@ export function deriveSessionContextBreakdown(input: {
   const rolledBackRunIds = new Set(
     runs.filter((run) => run.status === "rolled_back").map((run) => run.id),
   );
+  const freshContextRunIds = new Set(
+    runs
+      .filter((run) => run.status !== "rolled_back" && run.freshContext === true)
+      .map((run) => run.id),
+  );
+  const lastFreshContextRunId = (() => {
+    for (let i = runs.length - 1; i >= 0; i -= 1) {
+      const run = runs[i]!;
+      if (run.status !== "rolled_back" && run.freshContext === true) return run.id;
+    }
+    return null;
+  })();
+
+  const activeProviderThreadId = serverProjection?.thread?.activeProviderThreadId ?? null;
+  const providerThreads = serverProjection?.providerThreads ?? [];
+  const activeProviderDriver =
+    activeProviderThreadId !== null
+      ? (providerThreads.find((pt) => pt.id === activeProviderThreadId)?.driver ?? null)
+      : (providerThreads.at(-1)?.driver ?? null);
+
   const rawTurnItems =
     serverProjection?.turnItems && serverProjection.turnItems.length > 0
       ? serverProjection.turnItems
       : (serverProjection?.visibleTurnItems ?? []).map((entry) => entry.item);
 
-  // 1. Count real compactions (completed compaction turn items + sharp turn-over-turn drops).
+  const scopedTurnItems =
+    activeProviderThreadId === null
+      ? rawTurnItems
+      : rawTurnItems.filter((item) => {
+          if (item.type === "handoff") {
+            const targetId = (item as { readonly toProviderThreadId?: string | null })
+              .toProviderThreadId;
+            return (
+              targetId === activeProviderThreadId ||
+              item.providerThreadId === activeProviderThreadId
+            );
+          }
+          return (
+            item.providerThreadId === null ||
+            item.providerThreadId === undefined ||
+            item.providerThreadId === activeProviderThreadId
+          );
+        });
+
+  // 1. Count real compactions and locate active context window boundaries (compaction / handoff / freshContext).
   let explicitCompactions = 0;
   let lastCompletedCompactionIdx = -1;
-  for (let i = 0; i < rawTurnItems.length; i += 1) {
-    const item = rawTurnItems[i]!;
+  let lastHandoffToActiveIdx = -1;
+  let firstItemIdxOfLastFreshContextRun = -1;
+  for (let i = 0; i < scopedTurnItems.length; i += 1) {
+    const item = scopedTurnItems[i]!;
     if (item.runId !== null && rolledBackRunIds.has(item.runId)) continue;
     if (item.type === "compaction" && item.status === "completed") {
       explicitCompactions += 1;
       lastCompletedCompactionIdx = i;
     }
+    if (item.type === "handoff") {
+      const targetId = (item as { readonly toProviderThreadId?: string | null }).toProviderThreadId;
+      if (activeProviderThreadId === null || targetId === activeProviderThreadId) {
+        lastHandoffToActiveIdx = i;
+      }
+    }
+    if (
+      lastFreshContextRunId !== null &&
+      firstItemIdxOfLastFreshContextRun < 0 &&
+      item.runId === lastFreshContextRunId
+    ) {
+      firstItemIdxOfLastFreshContextRun = i;
+    }
   }
 
+  // Only run sharp-drop heuristic for drivers that do NOT emit explicit compaction events,
+  // strictly reading single-step `tokenUsage.usedTokens` (never cumulative `turnTokenUsage.inputTokens`)
+  // within the active provider thread and resetting across provider switches or `freshContext` runs.
   let detectedDrops = 0;
-  let prevTurnUsed = 0;
-  for (const turn of serverProjection?.providerTurns ?? []) {
-    const used =
-      nonNegInt(turn.tokenUsage?.usedTokens) || nonNegInt(turn.turnTokenUsage?.inputTokens);
-    if (used <= 0) continue;
-    if (prevTurnUsed > 0 && used < prevTurnUsed * 0.72 && prevTurnUsed - used > 30_000) {
-      detectedDrops += 1;
+  if (activeProviderDriver === null || !EXPLICIT_COMPACTION_DRIVERS.has(activeProviderDriver)) {
+    let prevTurnUsed = 0;
+    let prevProviderThreadId: string | null = null;
+    for (const turn of serverProjection?.providerTurns ?? []) {
+      if (isDroppedProviderTurn(turn)) continue;
+      if (activeProviderThreadId !== null && turn.providerThreadId !== activeProviderThreadId) {
+        continue;
+      }
+      const turnRunId = (turn as { readonly runId?: string | null }).runId ?? null;
+      if (turnRunId !== null && rolledBackRunIds.has(turnRunId)) continue;
+      if (
+        (prevProviderThreadId !== null && turn.providerThreadId !== prevProviderThreadId) ||
+        (turnRunId !== null && freshContextRunIds.has(turnRunId))
+      ) {
+        prevTurnUsed = 0;
+      }
+      prevProviderThreadId = turn.providerThreadId;
+      const used = nonNegInt(turn.tokenUsage?.usedTokens);
+      if (used <= 0) continue;
+      if (prevTurnUsed > 0 && used < prevTurnUsed * 0.72 && prevTurnUsed - used > 30_000) {
+        detectedDrops += 1;
+      }
+      prevTurnUsed = used;
     }
-    prevTurnUsed = used;
   }
 
   const compactionCount =
@@ -1210,14 +1297,18 @@ export function deriveSessionContextBreakdown(input: {
       remainingPercent,
       compactionCount,
       source: "empty",
-      summary: { systemTokens: 0, conversationTokens: 0, toolTokens: 0 },
+      summary: { systemTokens: 0, conversationTokens: 0, toolTokens: 0, unaccountedTokens: 0 },
       categories,
     };
   }
 
-  // Path 2: Honest decomposition from real active post-compaction transcript items
-  const activeItems =
-    lastCompletedCompactionIdx >= 0 ? rawTurnItems.slice(lastCompletedCompactionIdx) : rawTurnItems;
+  // Path 2: Honest decomposition from real active post-boundary transcript items
+  const sliceStartIdx = Math.max(
+    lastCompletedCompactionIdx,
+    lastHandoffToActiveIdx,
+    firstItemIdxOfLastFreshContextRun,
+  );
+  const activeItems = sliceStartIdx >= 0 ? scopedTurnItems.slice(sliceStartIdx) : scopedTurnItems;
   const messageTextById = new Map<string, string>();
   for (const msg of serverProjection?.messages ?? []) {
     if (msg.id && typeof msg.text === "string" && msg.text.length > 0) {
@@ -1296,7 +1387,7 @@ export function deriveSessionContextBreakdown(input: {
       }
       case "handoff": {
         if (typeof raw.summary === "string")
-          systemNoticeEst += estimateContextTextTokens(raw.summary);
+          conversationEst += estimateContextTextTokens(raw.summary);
         break;
       }
       case "system_notice": {
@@ -1377,9 +1468,13 @@ export function deriveSessionContextBreakdown(input: {
     }
   }
 
-  // Include projection.messages not already counted via turnItems (only when uncompacted so we don't recount compacted msgs).
-  if (lastCompletedCompactionIdx < 0) {
+  // Include projection.messages not already counted via turnItems ONLY when no compaction/handoff/
+  // freshContext boundary or multi-provider switch happened, so stale prior-context messages are never recounted.
+  if (sliceStartIdx < 0 && providerThreads.length <= 1) {
     for (const msg of serverProjection?.messages ?? []) {
+      if (msg.runId !== null && msg.runId !== undefined && rolledBackRunIds.has(msg.runId)) {
+        continue;
+      }
       if (msg.id && seenMessageIds.has(msg.id)) continue;
       if (typeof msg.text === "string" && msg.text.length > 0) {
         conversationEst += estimateContextTextTokens(msg.text);
@@ -1387,8 +1482,7 @@ export function deriveSessionContextBreakdown(input: {
     }
   }
 
-  // Reconcile wire-omitted tool results & measured assistant output tokens so omitted payloads
-  // never collapse into "对话 2 · 工具 14" while dumping the remainder into "系统与指令".
+  // Account conservatively for wire-omitted tool results without inflating conversation from cumulative output.
   if (omittedToolResultCount > 0) {
     const remainingBudget = Math.max(
       0,
@@ -1400,27 +1494,6 @@ export function deriveSessionContextBreakdown(input: {
     );
     toolsEst += omittedToolResultCount * conservativePerOmitted;
   }
-  if (lastCompletedCompactionIdx < 0) {
-    let measuredOutputTokens = 0;
-    for (const turn of serverProjection?.providerTurns ?? []) {
-      measuredOutputTokens += nonNegInt(
-        turn.turnTokenUsage?.outputTokens ?? turn.tokenUsage?.outputTokens,
-      );
-    }
-    if (measuredOutputTokens === 0) {
-      measuredOutputTokens = nonNegInt(
-        activeContextWindow?.lastOutputTokens ?? activeContextWindow?.outputTokens,
-      );
-    }
-    const observedDialogueTokens = conversationEst + reasoningEst;
-    if (measuredOutputTokens > observedDialogueTokens && observedDialogueTokens < usedTokens) {
-      const cappedTarget = Math.min(
-        measuredOutputTokens,
-        Math.max(observedDialogueTokens, Math.round(usedTokens * 0.75)),
-      );
-      conversationEst += Math.max(0, cappedTarget - observedDialogueTokens);
-    }
-  }
 
   const transcriptTotal = conversationEst + reasoningEst + toolsEst + systemNoticeEst;
   if (transcriptTotal > 0) {
@@ -1431,63 +1504,43 @@ export function deriveSessionContextBreakdown(input: {
       readonly weight: number;
     }> = [];
 
+    if (systemNoticeEst > 0) {
+      rawBuckets.push({
+        key: "system",
+        label: "system",
+        group: "system",
+        weight: systemNoticeEst,
+      });
+    }
     if (transcriptTotal < usedTokens) {
-      const systemOverhead = systemNoticeEst + (usedTokens - transcriptTotal);
-      if (systemOverhead > 0) {
+      const unaccountedOverhead = usedTokens - transcriptTotal;
+      if (unaccountedOverhead > 0) {
         rawBuckets.push({
-          key: "system",
-          label: "system",
-          group: "system",
-          weight: systemOverhead,
+          key: "unaccounted",
+          label: "unaccounted",
+          group: "unaccounted",
+          weight: unaccountedOverhead,
         });
       }
-      if (toolsEst > 0) {
-        rawBuckets.push({ key: "tools", label: "tools", group: "tools", weight: toolsEst });
-      }
-      if (reasoningEst > 0) {
-        rawBuckets.push({
-          key: "reasoning",
-          label: "reasoning",
-          group: "conversation",
-          weight: reasoningEst,
-        });
-      }
-      if (conversationEst > 0) {
-        rawBuckets.push({
-          key: "messages",
-          label: "messages",
-          group: "conversation",
-          weight: conversationEst,
-        });
-      }
-    } else {
-      if (systemNoticeEst > 0) {
-        rawBuckets.push({
-          key: "system",
-          label: "system",
-          group: "system",
-          weight: systemNoticeEst,
-        });
-      }
-      if (toolsEst > 0) {
-        rawBuckets.push({ key: "tools", label: "tools", group: "tools", weight: toolsEst });
-      }
-      if (reasoningEst > 0) {
-        rawBuckets.push({
-          key: "reasoning",
-          label: "reasoning",
-          group: "conversation",
-          weight: reasoningEst,
-        });
-      }
-      if (conversationEst > 0) {
-        rawBuckets.push({
-          key: "messages",
-          label: "messages",
-          group: "conversation",
-          weight: conversationEst,
-        });
-      }
+    }
+    if (toolsEst > 0) {
+      rawBuckets.push({ key: "tools", label: "tools", group: "tools", weight: toolsEst });
+    }
+    if (reasoningEst > 0) {
+      rawBuckets.push({
+        key: "reasoning",
+        label: "reasoning",
+        group: "conversation",
+        weight: reasoningEst,
+      });
+    }
+    if (conversationEst > 0) {
+      rawBuckets.push({
+        key: "messages",
+        label: "messages",
+        group: "conversation",
+        weight: conversationEst,
+      });
     }
 
     const apportioned = apportionTokensLargestRemainder(
@@ -2190,60 +2243,79 @@ export function deriveSessionTelemetryDetail(
     }
 
     if (turn.status !== "running" && turn.status !== "pending" && extracted.outputTokens > 0) {
-      const effectiveGenMs = resolveEffectiveDecodeDurationMs(
-        extracted.outputTokens,
-        durationMs,
-        ttftMs,
-        extracted.decodeMs,
-      );
+      const latestStepTps =
+        extracted.latestStepOutputTokens !== null && extracted.latestStepDecodeMs !== null
+          ? computeOutputTps(
+              extracted.latestStepOutputTokens,
+              null,
+              null,
+              extracted.latestStepDecodeMs,
+            )
+          : null;
+      const hasAuthoritativeModelTiming =
+        extracted.decodeMs !== null ||
+        (extracted.modelDurationMs !== null && extracted.modelDurationMs > 0);
+      const tpsOutputTokens =
+        extracted.decodeMs !== null
+          ? (extracted.decodedOutputTokens ?? extracted.outputTokens)
+          : extracted.outputTokens;
+      const effectiveGenMs = hasAuthoritativeModelTiming
+        ? resolveEffectiveDecodeDurationMs(
+            tpsOutputTokens,
+            extracted.modelDurationMs,
+            extracted.ttftMs,
+            extracted.decodeMs,
+            {
+              allowDurationFallback:
+                extracted.modelDurationMs !== null && extracted.modelDurationMs > 0,
+            },
+          )
+        : null;
       if (effectiveGenMs !== null) {
-        const turnTps = extracted.outputTokens / (effectiveGenMs / 1_000);
+        const turnTps = tpsOutputTokens / (effectiveGenMs / 1_000);
         if (Number.isFinite(turnTps) && turnTps > 0) {
-          const latestStepTps =
-            extracted.latestStepOutputTokens !== null && extracted.latestStepDecodeMs !== null
-              ? computeOutputTps(
-                  extracted.latestStepOutputTokens,
-                  null,
-                  null,
-                  extracted.latestStepDecodeMs,
-                )
-              : null;
           latestRequestTps = latestStepTps ?? turnTps;
           tpsSum += turnTps;
           tpsSampleCount += 1;
-          timedOutputSum += extracted.outputTokens;
+          timedOutputSum += tpsOutputTokens;
           timedGenMsSum += effectiveGenMs;
         }
+      } else if (latestStepTps !== null) {
+        latestRequestTps = latestStepTps;
       }
-    } else if (
-      (turn.status === "running" || turn.status === "pending") &&
-      extracted.outputTokens > 0 &&
-      extracted.decodeMs !== null
-    ) {
-      const liveGenMs = resolveEffectiveDecodeDurationMs(
-        extracted.outputTokens,
-        extracted.modelDurationMs,
-        extracted.ttftMs,
-        extracted.decodeMs,
-      );
-      if (liveGenMs !== null) {
-        const liveTurnTps = extracted.outputTokens / (liveGenMs / 1_000);
-        if (Number.isFinite(liveTurnTps) && liveTurnTps > 0) {
-          const latestStepTps =
-            extracted.latestStepOutputTokens !== null && extracted.latestStepDecodeMs !== null
-              ? computeOutputTps(
-                  extracted.latestStepOutputTokens,
-                  null,
-                  null,
-                  extracted.latestStepDecodeMs,
-                )
-              : null;
-          latestRequestTps = latestStepTps ?? liveTurnTps;
-          tpsSum += liveTurnTps;
-          tpsSampleCount += 1;
-          timedOutputSum += extracted.outputTokens;
-          timedGenMsSum += liveGenMs;
+    } else if (turn.status === "running" || turn.status === "pending") {
+      const latestStepTps =
+        extracted.latestStepOutputTokens !== null && extracted.latestStepDecodeMs !== null
+          ? computeOutputTps(
+              extracted.latestStepOutputTokens,
+              null,
+              null,
+              extracted.latestStepDecodeMs,
+            )
+          : null;
+      if (extracted.outputTokens > 0 && extracted.decodeMs !== null) {
+        const pairedLiveOutput = extracted.decodedOutputTokens ?? extracted.outputTokens;
+        const liveGenMs = resolveEffectiveDecodeDurationMs(
+          pairedLiveOutput,
+          extracted.modelDurationMs,
+          extracted.ttftMs,
+          extracted.decodeMs,
+          { allowDurationFallback: false },
+        );
+        if (liveGenMs !== null) {
+          const liveTurnTps = pairedLiveOutput / (liveGenMs / 1_000);
+          if (Number.isFinite(liveTurnTps) && liveTurnTps > 0) {
+            latestRequestTps = latestStepTps ?? liveTurnTps;
+            tpsSum += liveTurnTps;
+            tpsSampleCount += 1;
+            timedOutputSum += pairedLiveOutput;
+            timedGenMsSum += liveGenMs;
+          }
+        } else if (latestStepTps !== null) {
+          latestRequestTps = latestStepTps;
         }
+      } else if (latestStepTps !== null) {
+        latestRequestTps = latestStepTps;
       }
     }
   }

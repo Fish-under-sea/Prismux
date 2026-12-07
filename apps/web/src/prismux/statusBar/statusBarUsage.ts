@@ -204,6 +204,11 @@ export function normalizeUsageProviderKind(raw: string): UsageProviderKind | str
     case "gemini-cli":
     case "gemini_cli":
       return "gemini";
+    case "acp":
+    case "acpregistry":
+    case "acp-registry":
+    case "acp_registry":
+      return "acp";
     default:
       if (/^(?:antigravity|agy)(?:[-_:\s].*)?$/i.test(lower)) {
         return "antigravity";

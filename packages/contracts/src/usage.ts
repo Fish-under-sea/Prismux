@@ -1,6 +1,12 @@
 import * as Schema from "effect/Schema";
 
 import { ForwardCompatibleArray, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  normalizeKnownCanonicalHarnessId,
+  resolveCanonicalHarnessIdFromDriver,
+  resolveCanonicalHarnessIdFromInstanceId,
+  type KnownCanonicalHarnessId,
+} from "./harnessIdentity.ts";
 
 /** Bump for incompatible UsageSummary changes; skipped unknown array variants need no bump. */
 export const USAGE_CONTRACT_VERSION = 6 as const;
@@ -17,6 +23,7 @@ export const UsageProviderKind = Schema.Literals([
   "pi",
   "muse",
   "dsh",
+  "acp",
 ]);
 export type UsageProviderKind = typeof UsageProviderKind.Type;
 
@@ -34,6 +41,88 @@ export const ACTIVE_USAGE_PROVIDER_KINDS = [
   "dsh",
 ] as const satisfies ReadonlyArray<UsageProviderKind>;
 export type ActiveUsageProviderKind = (typeof ACTIVE_USAGE_PROVIDER_KINDS)[number];
+
+function canonicalHarnessToUsageProvider(
+  harness: KnownCanonicalHarnessId | undefined,
+): UsageProviderKind | undefined {
+  switch (harness) {
+    case "claude-code":
+      return "claude";
+    case "codex":
+      return "codex";
+    case "antigravity":
+      return "antigravity";
+    case "dsh":
+      return "dsh";
+    case "opencode":
+      return "opencode";
+    case "pi":
+      return "pi";
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * Canonical single-source-of-truth mapping from Prismux driver / instanceId / ACP agentId
+ * into a schema-valid `UsageProviderKind`:
+ * - Built-in drivers and ACP wrappers of native families (`claude-code-acp`, `codex-acp`,
+ *   `antigravity-acp`, `opencode-acp`, `pi-acp`) resolve to their native family.
+ * - DeepSeek Harness (`dsh` / `deepseek-harness`) resolves to `"dsh"`.
+ * - All other ACP Registry agents (Gemini CLI, Kimi, GLM, Qwen, Devin, Copilot, etc.)
+ *   resolve to `"acp"` instead of polluting `"dsh"`.
+ */
+export function resolveUsageProviderKind(input: {
+  readonly driver?: string | null | undefined;
+  readonly providerInstanceId?: string | null | undefined;
+  readonly agentId?: string | null | undefined;
+}): UsageProviderKind {
+  const normalizedDriver = (input.driver ?? "").trim().toLowerCase();
+  const fromDriver = canonicalHarnessToUsageProvider(
+    resolveCanonicalHarnessIdFromDriver(normalizedDriver),
+  );
+  if (fromDriver !== undefined) return fromDriver;
+  if (normalizedDriver === "claude") return "claude";
+  if (normalizedDriver === "agy") return "antigravity";
+  if (normalizedDriver === "cursor") return "cursor";
+  if (normalizedDriver === "grok") return "grok";
+  if (normalizedDriver === "muse") return "muse";
+  if (normalizedDriver === "dsh") return "dsh";
+  if (normalizedDriver === "acp") return "acp";
+
+  const agentLower = (input.agentId ?? "").trim().toLowerCase();
+  if (agentLower.length > 0) {
+    const fromAgent = canonicalHarnessToUsageProvider(normalizeKnownCanonicalHarnessId(agentLower));
+    if (fromAgent !== undefined) return fromAgent;
+    if (agentLower === "dsh" || agentLower.includes("deepseek")) return "dsh";
+  }
+
+  const instanceLower = (input.providerInstanceId ?? "").trim().toLowerCase();
+  if (instanceLower.length > 0) {
+    const colonNormalized = instanceLower.replaceAll(":", "-");
+    const fromInstance = canonicalHarnessToUsageProvider(
+      resolveCanonicalHarnessIdFromInstanceId(colonNormalized),
+    );
+    if (fromInstance !== undefined) return fromInstance;
+    if (instanceLower.startsWith("claude")) return "claude";
+    if (instanceLower.startsWith("codex")) return "codex";
+    if (instanceLower.startsWith("antigravity") || instanceLower === "agy") return "antigravity";
+    if (instanceLower.startsWith("opencode")) return "opencode";
+    if (instanceLower.startsWith("pi:") || instanceLower === "pi") return "pi";
+    if (instanceLower.startsWith("cursor")) return "cursor";
+    if (instanceLower.startsWith("grok")) return "grok";
+    if (instanceLower.startsWith("muse")) return "muse";
+    if (
+      instanceLower === "dsh" ||
+      instanceLower.includes("deepseek") ||
+      /(?:^|[:\-_])dsh(?:$|[:\-_])/u.test(instanceLower)
+    ) {
+      return "dsh";
+    }
+  }
+
+  return "acp";
+}
 
 const USAGE_DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -175,15 +264,18 @@ export const UsageCallLog = Schema.Struct({
   id: TrimmedNonEmptyString,
   timestamp: TrimmedNonEmptyString,
   provider: UsageProviderKind,
+  providerInstanceId: Schema.optional(TrimmedNonEmptyString),
   model: TrimmedNonEmptyString,
   threadId: Schema.optional(TrimmedNonEmptyString),
   ttftMs: Schema.NullOr(Schema.Number),
+  decodeMs: Schema.optional(Schema.NullOr(Schema.Number)),
   durationMs: Schema.NullOr(Schema.Number),
   tps: Schema.NullOr(Schema.Number),
   inputTokens: NonNegativeInt,
   cachedInputTokens: NonNegativeInt,
   cacheCreationTokens: NonNegativeInt,
   outputTokens: NonNegativeInt,
+  reasoningTokens: Schema.optional(NonNegativeInt),
   cacheHitRate: Schema.NullOr(Schema.Number),
   costUsd: Schema.optional(Schema.Number),
   speed: Schema.optional(UsageSpeedKind),

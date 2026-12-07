@@ -329,4 +329,51 @@ describe("Claude cache write pricing", () => {
     expect(explicit?.ttftMs).toBe(420);
     expect(explicit?.durationMs).toBe(2420);
   });
+
+  it("pairs api-request by requestRef and extracts output_tokens_details.thinking_tokens", () => {
+    const state = initialClaudeScanState();
+    // User line arrived earlier; api-request is the real API call start.
+    expect(
+      parseClaudeLine(
+        JSON.stringify({
+          type: "user",
+          timestamp: "2026-11-11T14:00:00.000Z",
+          sessionId: "sess-api-req",
+        }),
+        state,
+      ),
+    ).toEqual([]);
+    expect(
+      parseClaudeLine(
+        JSON.stringify({
+          type: "api-request",
+          id: "req_abc123",
+          timestamp: "2026-11-11T14:00:05.000Z",
+          sessionId: "sess-api-req",
+        }),
+        state,
+      ),
+    ).toEqual([]);
+    const [assistant] = parseClaudeLine(
+      JSON.stringify({
+        type: "assistant",
+        requestRef: "req_abc123",
+        timestamp: "2026-11-11T14:00:08.250Z",
+        sessionId: "sess-api-req",
+        message: {
+          id: "msg_api_req",
+          model: "claude-opus-4-6",
+          usage: {
+            input_tokens: 1000,
+            output_tokens: 240,
+            output_tokens_details: { thinking_tokens: 95 },
+          },
+        },
+      }),
+      state,
+    );
+    expect(assistant?.durationMs).toBe(3250);
+    expect(assistant?.totals.reasoningTokens).toBe(95);
+    expect(assistant?.totals.outputTokens).toBe(240);
+  });
 });

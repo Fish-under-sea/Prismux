@@ -280,6 +280,14 @@ function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly Usag
     return [];
   }
 
+  if (record["type"] === "response_item" && payloadType === "function_call_output") {
+    const toolResultAtMs = parseTimestampMs(record["timestamp"]);
+    if (toolResultAtMs !== null) {
+      state.lastTurnContextAtMs = toolResultAtMs;
+    }
+    return [];
+  }
+
   // Request ledgers include spending that context snapshots can omit.
   if (record["type"] === "token_usage_record") {
     const timestampMs = parseTimestampMs(record["timestamp"]);
@@ -297,9 +305,16 @@ function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly Usag
       ["durationMs", "duration_ms", "elapsed_ms", "latency_ms"],
       false,
     );
-    const attribution = codexAttribution(state, timestampMs, ttftMs, explicitDurationMs);
     const responseId = payloadRecord["response_id"];
-    if (typeof responseId === "string" && responseId.length > 0) {
+    const hasResponseId = typeof responseId === "string" && responseId.length > 0;
+    const attribution = codexAttribution(
+      state,
+      timestampMs,
+      ttftMs,
+      explicitDurationMs,
+      hasResponseId,
+    );
+    if (hasResponseId) {
       const pending = state.unreportedRequests ?? [];
       state.requestLedgerActive = true;
       for (const request of pending) {
@@ -486,6 +501,7 @@ function codexAttribution(
   timestampMs: number,
   ttftMs?: number,
   explicitDurationMs?: number,
+  consumeAnchor = true,
 ): CodexRequestAttribution {
   let durationMs = explicitDurationMs;
   if (durationMs === undefined && state.lastTurnContextAtMs !== undefined) {
@@ -494,7 +510,9 @@ function codexAttribution(
       durationMs = elapsed;
     }
   }
-  delete state.lastTurnContextAtMs;
+  if (consumeAnchor) {
+    delete state.lastTurnContextAtMs;
+  }
   return {
     timestampMs,
     model: state.model,
@@ -602,6 +620,7 @@ export const codexUsageFormat: TranscriptUsageFormat<CodexScanState> = {
     '"token_count"',
     '"token_usage_record"',
     '"turn_context"',
+    '"function_call_output"',
     '"thread_settings_applied"',
     '"session_meta"',
   ],

@@ -48,7 +48,9 @@ import type {
 } from "@prismux/provider-core/server/usage";
 import { BUNDLED_LITELLM_RATES_DOCUMENT } from "./bundledLitellmRates.ts";
 import {
+  CURRENT_USAGE_LEDGER_RECORD_VERSION,
   ledgerRowToUsageRecord,
+  mapDriverToUsageProvider,
   UsageLedgerStore,
   type UsageLedgerOrigin,
   type UsageLedgerSourceRow,
@@ -184,16 +186,9 @@ function usageProviderKindForSettingsInstance(
       const config = instance.config;
       const agentId =
         typeof config === "object" && config !== null && "agentId" in config
-          ? String((config as { readonly agentId?: unknown }).agentId ?? "").toLowerCase()
-          : "";
-      if (
-        agentId === "dsh" ||
-        agentId.includes("deepseek") ||
-        instanceId.toLowerCase().includes("dsh")
-      ) {
-        return "dsh";
-      }
-      return null;
+          ? String((config as { readonly agentId?: unknown }).agentId ?? "")
+          : undefined;
+      return mapDriverToUsageProvider(instance.driver, instanceId, agentId);
     }
     default:
       return null;
@@ -201,10 +196,23 @@ function usageProviderKindForSettingsInstance(
 }
 
 function normalizeCoverageModelKey(model: string): string {
-  const trimmed = model.trim().toLowerCase();
+  let trimmed = model.trim();
   if (!trimmed) return "";
-  const slashIdx = trimmed.lastIndexOf("/");
-  return slashIdx >= 0 ? trimmed.slice(slashIdx + 1) : trimmed;
+  // Unwrap DSH JSON 2-tuple slugs like `["magpie","group/glm"]` before stripping namespace prefix.
+  if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (Array.isArray(parsed) && parsed.length >= 2 && typeof parsed[1] === "string") {
+        const inner = parsed[1].trim();
+        if (inner.length > 0) trimmed = inner;
+      }
+    } catch {
+      // Keep literal form when not valid JSON.
+    }
+  }
+  const lower = trimmed.toLowerCase();
+  const slashIdx = lower.lastIndexOf("/");
+  return slashIdx >= 0 ? lower.slice(slashIdx + 1) : lower;
 }
 
 const transcriptReaders = BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
@@ -1049,6 +1057,8 @@ export const make = Effect.gen(function* () {
       speed: record.speed,
       ttftMs: record.ttftMs ?? null,
       durationMs: record.durationMs ?? null,
+      decodeMs: record.decodeMs ?? null,
+      recordVersion: sourceOrigin === "cache_backfill" ? 1 : CURRENT_USAGE_LEDGER_RECORD_VERSION,
     };
   };
 
@@ -1410,6 +1420,7 @@ export const make = Effect.gen(function* () {
       if (kind !== null) allowedLedgerProviders.add(kind);
     }
     const ledgerWriteBatch: Array<UsageLedgerWriteRecord> = [];
+    const reparsedSingleFileScanSessions = new Map<UsageProviderKind, Set<string>>();
     const pendingSyncedLedgerFiles: Array<readonly [string, SyncedLedgerFileSnapshot]> = [];
     const ledgerSourceBatch: Array<UsageLedgerSourceRow> = [];
     const sourceSessionSets: Array<Set<string>> = [];
@@ -1533,6 +1544,18 @@ export const make = Effect.gen(function* () {
                   catalogLookup,
                 }),
               );
+              if (
+                sourceOrigin === "scan" &&
+                (record.provider === "antigravity" || record.provider === "dsh") &&
+                record.sessionId.length > 0
+              ) {
+                let sessions = reparsedSingleFileScanSessions.get(record.provider);
+                if (sessions === undefined) {
+                  sessions = new Set<string>();
+                  reparsedSingleFileScanSessions.set(record.provider, sessions);
+                }
+                sessions.add(record.sessionId);
+              }
             }
           }
           if (aggregator.add(usageRecord, dir)) {
@@ -1606,6 +1629,13 @@ export const make = Effect.gen(function* () {
             for (const [key, snapshot] of pendingSyncedLedgerFiles) {
               syncedLedgerFiles.set(key, snapshot);
             }
+            for (const [providerKind, sessionIds] of reparsedSingleFileScanSessions) {
+              yield* ledger.pruneStaleSessionRecords({
+                provider: providerKind,
+                sessionIds: [...sessionIds],
+                minRecordVersion: CURRENT_USAGE_LEDGER_RECORD_VERSION,
+              });
+            }
           }
         }
         if (ledgerSourceBatch.length > 0) {
@@ -1617,6 +1647,34 @@ export const make = Effect.gen(function* () {
         untilMs: windowEndMs,
       });
       if (ledgerRows.length > 0) {
+        // Pass 1: seed granular session & per-model step indexes from persisted history
+        // (including deleted sessions) so degraded `live_turn` rows can never double-count them.
+        for (const row of ledgerRows) {
+          if (row.sourceOrigin === "live_turn") continue;
+          const lk = `${row.provider}\0${row.recordKey}`;
+          if (aggregatedLedgerKeys.has(lk)) continue;
+          if (row.sessionId.length > 0) {
+            liveGranularSessions.add(`${row.provider}\0${row.sessionId}`);
+          }
+          if (row.outputTokens > 0) {
+            const stepSample = {
+              timestampMs: row.timestampMs,
+              outputTokens: row.outputTokens,
+            };
+            const modelKeys = new Set<string>([
+              normalizeCoverageModelKey(row.model),
+              ...(row.rateModel ? [normalizeCoverageModelKey(row.rateModel)] : []),
+            ]);
+            for (const mk of modelKeys) {
+              if (!mk) continue;
+              const key = `${row.provider}\0${mk}`;
+              const list = granularStepsByProviderModel.get(key);
+              if (list === undefined) granularStepsByProviderModel.set(key, [stepSample]);
+              else list.push(stepSample);
+            }
+          }
+        }
+
         let savedSourcesByKey: Map<string, UsageLedgerSourceRow> | undefined;
         const dirtySourceIndices = new Set<number>();
         let ledgerMerged = 0;
@@ -1641,7 +1699,11 @@ export const make = Effect.gen(function* () {
               const coverageKey = `${row.provider}\0${normalizeCoverageModelKey(row.model)}`;
               const steps = granularStepsByProviderModel.get(coverageKey);
               if (steps !== undefined && steps.length > 0) {
-                const winStart = row.timestampMs - Math.max(row.durationMs ?? 0, 15_000) - 5_000;
+                const winStart =
+                  Math.min(
+                    row.turnStartedAtMs ?? Infinity,
+                    row.timestampMs - Math.max(row.durationMs ?? 0, 15_000),
+                  ) - 5_000;
                 const winEnd = row.timestampMs + 15_000;
                 let coveredOutput = 0;
                 let coveredCount = 0;

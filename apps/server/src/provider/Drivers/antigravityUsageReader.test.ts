@@ -1256,4 +1256,191 @@ describe("readAntigravityUsage", () => {
         assert.deepStrictEqual(final!.models, ["gemini-4-hydrogen"]);
       }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect(
+    "restores Proto3 default genIdx=0, never cross-borrows timing via steps.idx, keeps f11/f12 single-missing atomic, and supports antigravity-cli watcher paths",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* tempDir;
+        const tsProto = (sec: number, nanos = 0) => [
+          ...protoNumber(1, sec),
+          ...(nanos > 0 ? protoNumber(2, nanos) : []),
+        ];
+        const durProto = (sec: number, nanos = 0) => [
+          ...(sec > 0 ? protoNumber(1, sec) : []),
+          ...(nanos > 0 ? protoNumber(2, nanos) : []),
+        ];
+
+        const dbPath = path.join(dir, "proto3-and-single-missing.db");
+        yield* seedDatabase(dbPath, (db) =>
+          Effect.gen(function* () {
+            yield* db.exec("CREATE TABLE gen_metadata (idx INTEGER, data BLOB)");
+            yield* db.exec("CREATE TABLE steps (idx INTEGER, step_type INTEGER, metadata BLOB)");
+            // GEN 0: has both f11=2s and f12=4s, linked by STEP 1 via f20={f2:1} (proto3 omits f3=0!)
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              0,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoText(19, "Gemini 3 Pro"),
+                  ...protoBytes(4, [
+                    ...protoNumber(2, 1_000),
+                    ...protoNumber(3, 400),
+                    ...protoText(11, "gen0-key"),
+                  ]),
+                  ...protoBytes(11, durProto(2, 0)),
+                  ...protoBytes(12, durProto(4, 0)),
+                ]),
+              ),
+            ]);
+            // GEN 1: ONLY f11=3s present (f12 missing -> must NOT fake durationMs=3000!)
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              1,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoText(19, "Gemini 3 Pro"),
+                  ...protoBytes(4, [
+                    ...protoNumber(2, 2_000),
+                    ...protoNumber(3, 500),
+                    ...protoText(11, "gen1-f11-only"),
+                  ]),
+                  ...protoBytes(11, durProto(3, 0)),
+                ]),
+              ),
+            ]);
+            // GEN 2: ONLY f12=2.5s present (f11 missing -> decodeMs=2500, durationMs=undefined!)
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              2,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoText(19, "Gemini 3 Pro"),
+                  ...protoBytes(4, [
+                    ...protoNumber(2, 3_000),
+                    ...protoNumber(3, 250),
+                    ...protoText(11, "gen2-f12-only"),
+                  ]),
+                  ...protoBytes(12, durProto(2, 500_000_000)),
+                ]),
+              ),
+            ]);
+            // STEP 1 (idx=1 != genIdx=0!): has f20={f2: 1} (omits proto3 default f3=0!) + step timestamp
+            // Notice idx=1 collides with GEN 1 if code wrongly looks up generationModels.get(steps.idx)!
+            yield* db.run("INSERT INTO steps VALUES (?, ?, ?)", [
+              1,
+              15,
+              new Uint8Array([
+                ...protoBytes(1, tsProto(1_795_500_000)),
+                ...protoBytes(6, tsProto(1_795_500_001)),
+                ...protoBytes(7, tsProto(1_795_500_005)),
+                ...protoBytes(8, tsProto(1_795_500_005)),
+                ...protoBytes(9, [
+                  ...protoNumber(2, 1_000),
+                  ...protoNumber(3, 400),
+                  ...protoText(11, "gen0-key"),
+                ]),
+                ...protoBytes(20, protoNumber(2, 1)),
+              ]),
+            ]);
+            // STEP 5 (idx=5, f20.f3=1): linked to GEN 1 (f11-only), step has noisy 99s wall timestamps.
+            // Native GEN 1 timingQuality=3 must win atomically over step timingQuality=1 (no leaking 99s durationMs!).
+            yield* db.run("INSERT INTO steps VALUES (?, ?, ?)", [
+              5,
+              15,
+              new Uint8Array([
+                ...protoBytes(1, tsProto(1_795_500_100)),
+                ...protoBytes(6, tsProto(1_795_500_101)),
+                ...protoBytes(8, tsProto(1_795_500_199)),
+                ...protoBytes(9, [
+                  ...protoNumber(2, 2_000),
+                  ...protoNumber(3, 500),
+                  ...protoText(11, "gen1-f11-only"),
+                ]),
+                ...protoBytes(20, [...protoNumber(2, 1), ...protoNumber(3, 1)]),
+              ]),
+            ]);
+            // STEP 9 (idx=9, f20.f3=2): linked to GEN 2 (f12-only)
+            yield* db.run("INSERT INTO steps VALUES (?, ?, ?)", [
+              9,
+              15,
+              new Uint8Array([
+                ...protoBytes(1, tsProto(1_795_500_200)),
+                ...protoBytes(8, tsProto(1_795_500_210)),
+                ...protoBytes(9, [
+                  ...protoNumber(2, 3_000),
+                  ...protoNumber(3, 250),
+                  ...protoText(11, "gen2-f12-only"),
+                ]),
+                ...protoBytes(20, [...protoNumber(2, 1), ...protoNumber(3, 2)]),
+              ]),
+            ]);
+          }),
+        );
+
+        // Verify parity between direct reader and worker pool reader
+        const direct = readAntigravityDatabaseDirect(dbPath, "proto3-and-single-missing", 0);
+        assert.isNotNull(direct);
+        const result = yield* readAntigravityUsage(dir, 0);
+        assert.deepStrictEqual(result.errors, []);
+        const list = records(result);
+        assert.strictEqual(list.length, 3);
+
+        const rec0 = list.find((item) => item.dedupeKey === "antigravity:11:gen0-key");
+        assert.isDefined(rec0);
+        // GEN 0 received STEP 1's timestamp via Proto3 default genIdx=0 AND kept GEN 0's own f11/f12 (not GEN 1's!)
+        assert.strictEqual(rec0?.timestampMs, 1_795_500_005_000);
+        assert.strictEqual(rec0?.ttftMs, 2_000);
+        assert.strictEqual(rec0?.decodeMs, 4_000);
+        assert.strictEqual(rec0?.durationMs, 6_000);
+
+        const rec1 = list.find((item) => item.dedupeKey === "antigravity:11:gen1-f11-only");
+        assert.isDefined(rec1);
+        assert.strictEqual(rec1?.ttftMs, 3_000);
+        assert.isUndefined(rec1?.decodeMs);
+        assert.isUndefined(rec1?.durationMs);
+
+        const rec2 = list.find((item) => item.dedupeKey === "antigravity:11:gen2-f12-only");
+        assert.isDefined(rec2);
+        assert.isUndefined(rec2?.ttftMs);
+        assert.strictEqual(rec2?.decodeMs, 2_500);
+        assert.isUndefined(rec2?.durationMs);
+
+        // Verify watcher finds official `antigravity-cli/conversations/<sessionId>.db` under profileDirectory
+        const cliProfileDir = path.join(dir, "gemini-cli-profile");
+        const cliConvDir = path.join(cliProfileDir, "antigravity-cli", "conversations");
+        yield* fs.makeDirectory(cliConvDir, { recursive: true });
+        yield* fs.copyFile(dbPath, path.join(cliConvDir, "cli-sess-1.db"));
+        const cliWatcher = yield* Effect.promise(() =>
+          makeAntigravityTurnUsageWatcher({
+            profileDirectory: cliProfileDir,
+            sessionId: "cli-sess-1",
+            settleWaitMs: 0,
+          }),
+        );
+        assert.isDefined(cliWatcher);
+        // Baseline absorbed the 3 existing steps; adding a 4th step reports only the delta
+        yield* seedDatabase(path.join(cliConvDir, "cli-sess-1.db"), (db) =>
+          db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+            3,
+            new Uint8Array(
+              protoBytes(1, [
+                ...protoText(19, "Gemini 3 Pro"),
+                ...protoBytes(4, [
+                  ...protoNumber(2, 500),
+                  ...protoNumber(3, 150),
+                  ...protoText(11, "cli-turn-new"),
+                ]),
+                ...protoBytes(11, durProto(1, 0)),
+                ...protoBytes(12, durProto(2, 0)),
+              ]),
+            ),
+          ]),
+        );
+        const cliFinal = yield* cliWatcher!.collectFinal();
+        assert.isDefined(cliFinal);
+        assert.strictEqual(cliFinal!.usage.outputTokens, 150);
+        assert.strictEqual(cliFinal!.usage.decodeMs, 2_000);
+        assert.strictEqual(cliFinal!.usage.decodedOutputTokens, 150);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

@@ -2806,6 +2806,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             runningCompactionItemIds: new Set(),
             runningWebSearchItems: new Map(),
           };
+          context.stepTiming.startStep(yield* Clock.currentTimeMillis);
           const nativeThreadId = input.turnInput.providerThread.nativeThreadRef?.nativeId;
           const continuation =
             nativeThreadId == null ? undefined : capacityContinuations.get(nativeThreadId);
@@ -3509,6 +3510,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               runningCompactionItemIds: new Set(),
               runningWebSearchItems: new Map(),
             };
+            activeContext.stepTiming.startStep(yield* Clock.currentTimeMillis);
             beginTurnTokenUsage(activeContext);
             endSessionApprovalsOnModeChange(activeContext);
             yield* Ref.update(activeTurns, (current) => {
@@ -7848,6 +7850,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             runningCompactionItemIds: new Set(),
             runningWebSearchItems: new Map(),
           };
+          context.stepTiming.startStep(yield* Clock.currentTimeMillis);
           const providerTurn = {
             id: context.providerTurnId,
             providerThreadId: turnInput.providerThread.id,

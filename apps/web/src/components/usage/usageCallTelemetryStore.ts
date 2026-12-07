@@ -17,11 +17,14 @@ export interface UsageCallLogRecord {
   /** Epoch milliseconds when the model call started (or completed when transcript has a single timestamp). */
   readonly timestamp: number;
   readonly provider: string;
+  readonly providerInstanceId?: string | undefined;
   readonly model: string;
   readonly threadId?: string | undefined;
   readonly turnId?: string | undefined;
   /** Real time-to-first-token in milliseconds, or null when unavailable. */
   readonly ttftMs: number | null;
+  /** Real post-TTFT decode duration in milliseconds, or null when unavailable. */
+  readonly decodeMs?: number | null | undefined;
   /** Real total call duration in milliseconds, or null when unavailable. */
   readonly durationMs: number | null;
   /** Real output generation throughput in tokens/second, or null when unavailable. */
@@ -51,6 +54,7 @@ export interface BackendUsageCallLogLike {
   readonly id: string;
   readonly timestamp: number | string;
   readonly provider: string;
+  readonly providerInstanceId?: string | null | undefined;
   readonly model: string;
   readonly threadId?: string | null | undefined;
   readonly turnId?: string | null | undefined;
@@ -79,6 +83,7 @@ export interface RecordModelCallTelemetryInput {
   readonly id?: string | undefined;
   readonly timestamp?: number | undefined;
   readonly provider: string;
+  readonly providerInstanceId?: string | undefined;
   readonly model: string;
   readonly threadId?: string | undefined;
   readonly turnId?: string | undefined;
@@ -375,6 +380,7 @@ export function resolveEffectiveDecodeDurationMs(
   durationMs: number | null | undefined,
   ttftMs?: number | null | undefined,
   decodeMs?: number | null | undefined,
+  options?: { readonly allowDurationFallback?: boolean | undefined },
 ): number | null {
   const out = nonNegativeFinite(outputTokens);
   if (out <= 0) return null;
@@ -390,6 +396,7 @@ export function resolveEffectiveDecodeDurationMs(
       return explicitDecode;
     }
   }
+  if (options?.allowDurationFallback === false) return null;
   if (dur === null || dur < MIN_USAGE_DURATION_MS) return null;
   const ttft = positiveOrZeroNullable(ttftMs);
   if (ttft !== null && dur > ttft) {
@@ -417,9 +424,10 @@ export function computeOutputTps(
   durationMs: number | null | undefined,
   ttftMs?: number | null | undefined,
   decodeMs?: number | null | undefined,
+  options?: { readonly allowDurationFallback?: boolean | undefined },
 ): number | null {
   const out = nonNegativeFinite(outputTokens);
-  const effectiveMs = resolveEffectiveDecodeDurationMs(out, durationMs, ttftMs, decodeMs);
+  const effectiveMs = resolveEffectiveDecodeDurationMs(out, durationMs, ttftMs, decodeMs, options);
   if (effectiveMs === null) return null;
   const tps = out / (effectiveMs / 1000);
   return Number.isFinite(tps) && tps > 0 ? tps : null;
@@ -427,7 +435,8 @@ export function computeOutputTps(
 
 /**
  * Accepts an explicit/persisted `tps` only when `<= MAX_POST_TTFT_TPS`; otherwise self-heals
- * by recomputing from real `outputTokens` and guarded timing windows.
+ * by recomputing from real `outputTokens` and guarded timing windows. When `respectExplicitNull`
+ * is enabled and `rawTps === null`, honors the authoritative null without inventing a rate.
  */
 export function sanitizeOutputTps(
   rawTps: number | null | undefined,
@@ -435,12 +444,19 @@ export function sanitizeOutputTps(
   durationMs: number | null | undefined,
   ttftMs?: number | null | undefined,
   decodeMs?: number | null | undefined,
+  options?: {
+    readonly respectExplicitNull?: boolean | undefined;
+    readonly allowDurationFallback?: boolean | undefined;
+  },
 ): number | null {
+  if (rawTps === null && options?.respectExplicitNull === true) {
+    return null;
+  }
   const candidate = positiveNullable(rawTps);
   if (candidate !== null && candidate <= MAX_POST_TTFT_TPS) {
     return candidate;
   }
-  return computeOutputTps(outputTokens, durationMs, ttftMs, decodeMs);
+  return computeOutputTps(outputTokens, durationMs, ttftMs, decodeMs, options);
 }
 
 export function formatTtft(ms: number | null | undefined): string {
@@ -510,6 +526,14 @@ export function normalizeUsageProviderKey(provider: string | null | undefined): 
   ) {
     return "dsh";
   }
+  if (
+    lowered === "acp" ||
+    lowered === "acpregistry" ||
+    lowered === "acp-registry" ||
+    lowered === "acp_registry"
+  ) {
+    return "acp";
+  }
   return trimmed;
 }
 
@@ -566,17 +590,27 @@ function loadFromStorage(): readonly UsageCallLogRecord[] {
       if (!isValidPersistedRecord(item)) continue;
       const durationMs = positiveOrZeroNullable(item.durationMs);
       const ttftMs = clampTtftToDuration(item.ttftMs, durationMs);
+      const decodeMs = positiveNullable(item.decodeMs);
       const outputTokens = nonNegativeFinite(item.outputTokens);
+      const providerInstanceId =
+        typeof item.providerInstanceId === "string" && item.providerInstanceId.trim().length > 0
+          ? item.providerInstanceId.trim()
+          : undefined;
       valid.push({
         id: item.id,
         timestamp: item.timestamp,
         provider: normalizeUsageProviderKey(item.provider),
+        ...(providerInstanceId !== undefined ? { providerInstanceId } : {}),
         model: unwrapUsageModelSlug(item.model) || item.model,
         threadId: typeof item.threadId === "string" ? item.threadId : undefined,
         turnId: typeof item.turnId === "string" ? item.turnId : undefined,
         ttftMs,
+        ...(decodeMs !== null ? { decodeMs } : {}),
         durationMs,
-        tps: sanitizeOutputTps(item.tps, outputTokens, durationMs, ttftMs),
+        tps: sanitizeOutputTps(item.tps, outputTokens, durationMs, ttftMs, decodeMs, {
+          respectExplicitNull: item.tps === null,
+          allowDurationFallback: item.tps !== null,
+        }),
         inputTokens: nonNegativeFinite(item.inputTokens),
         cachedInputTokens: nonNegativeFinite(item.cachedInputTokens),
         cacheCreationTokens: nonNegativeFinite(item.cacheCreationTokens),
@@ -771,12 +805,17 @@ export function recordModelCallTelemetry(input: RecordModelCallTelemetryInput): 
   const computedTotal = inputTokens + cachedInputTokens + cacheCreationTokens + outputTokens;
   const totalTokens = Math.max(nonNegativeFinite(input.totalTokens), computedTotal);
 
+  const decodeMs = positiveNullable(input.decodeMs);
   const derivedTps = sanitizeOutputTps(
     input.tps,
     outputTokens,
     derivedDurationMs,
     derivedTtftMs,
-    input.decodeMs,
+    decodeMs,
+    {
+      respectExplicitNull: input.tps === null,
+      allowDurationFallback: input.tps !== null,
+    },
   );
 
   const derivedCacheHitRate =
@@ -787,15 +826,18 @@ export function recordModelCallTelemetry(input: RecordModelCallTelemetryInput): 
   const resolvedId =
     input.id?.trim() ||
     (input.turnId ? `turn:${input.turnId}` : `call:${timestamp}:${++seqCounter}`);
+  const providerInstanceId = input.providerInstanceId?.trim() || undefined;
 
   const record: UsageCallLogRecord = {
     id: resolvedId,
     timestamp,
     provider: normalizeUsageProviderKey(input.provider),
+    ...(providerInstanceId !== undefined ? { providerInstanceId } : {}),
     model: unwrapUsageModelSlug(input.model) || "unknown",
     threadId: input.threadId,
     turnId: input.turnId,
     ttftMs: derivedTtftMs,
+    ...(decodeMs !== null ? { decodeMs } : {}),
     durationMs: derivedDurationMs,
     tps: derivedTps,
     inputTokens,
@@ -1028,20 +1070,31 @@ export function normalizeBackendUsageCallLog(raw: BackendUsageCallLogLike): Usag
   const ttftMs = clampTtftToDuration(raw.ttftMs ?? raw.ttft_ms, durationMs);
   const decodeMs = positiveNullable(raw.decodeMs ?? raw.decode_ms);
   const rawTps = raw.tps ?? raw.tokensPerSecond ?? raw.tokens_per_second;
-  const tps = sanitizeOutputTps(rawTps, outputTokens, durationMs, ttftMs, decodeMs);
+  const hasExplicitNullTps =
+    raw.tps === null && raw.tokensPerSecond === undefined && raw.tokens_per_second === undefined;
+  const tps = sanitizeOutputTps(rawTps, outputTokens, durationMs, ttftMs, decodeMs, {
+    respectExplicitNull: hasExplicitNullTps,
+    allowDurationFallback: !hasExplicitNullTps,
+  });
   const cacheHitRate =
     raw.cacheHitRate !== undefined && raw.cacheHitRate !== null
       ? normalizeCacheHitRateValue(raw.cacheHitRate)
       : computeCacheHitRate(inputTokens, cachedInputTokens, cacheCreationTokens);
+  const providerInstanceId =
+    typeof raw.providerInstanceId === "string" && raw.providerInstanceId.trim().length > 0
+      ? raw.providerInstanceId.trim()
+      : undefined;
 
   return {
     id: raw.id,
     timestamp,
     provider: normalizeUsageProviderKey(raw.provider),
+    ...(providerInstanceId !== undefined ? { providerInstanceId } : {}),
     model: unwrapUsageModelSlug(raw.model) || raw.model,
     threadId: raw.threadId ?? undefined,
     turnId: raw.turnId ?? undefined,
     ttftMs,
+    ...(decodeMs !== null ? { decodeMs } : {}),
     durationMs,
     tps,
     inputTokens,
@@ -1204,20 +1257,30 @@ export function mergeUsageCallLogs(
       const existing = byId.get(normalized.id);
       if (existing) {
         const mergedDurationMs = existing.durationMs ?? normalized.durationMs;
+        const mergedDecodeMs = existing.decodeMs ?? normalized.decodeMs ?? null;
         const mergedTtftMs = clampTtftToDuration(
           existing.ttftMs ?? normalized.ttftMs,
           mergedDurationMs,
         );
         const mergedChannels = mergeUsageTokenChannels(existing, normalized);
+        const rawMergedTps = existing.tps ?? normalized.tps;
         const mergedTps = sanitizeOutputTps(
-          existing.tps ?? normalized.tps,
+          rawMergedTps,
           mergedChannels.outputTokens,
           mergedDurationMs,
           mergedTtftMs,
+          mergedDecodeMs,
+          {
+            respectExplicitNull: rawMergedTps === null && mergedDecodeMs === null,
+            allowDurationFallback: rawMergedTps !== null && mergedDecodeMs === null,
+          },
         );
+        const mergedInstanceId = existing.providerInstanceId ?? normalized.providerInstanceId;
         byId.set(normalized.id, {
           ...normalized,
+          ...(mergedInstanceId !== undefined ? { providerInstanceId: mergedInstanceId } : {}),
           ttftMs: mergedTtftMs,
+          ...(mergedDecodeMs !== null ? { decodeMs: mergedDecodeMs } : {}),
           durationMs: mergedDurationMs,
           tps: mergedTps,
           inputTokens: mergedChannels.inputTokens,
@@ -1254,20 +1317,30 @@ export function mergeUsageCallLogs(
       if (matchedKey !== null) {
         const live = byId.get(matchedKey)!;
         const mergedDurationMs = live.durationMs ?? normalized.durationMs;
+        const mergedDecodeMs = live.decodeMs ?? normalized.decodeMs ?? null;
         const mergedTtftMs = clampTtftToDuration(
           live.ttftMs ?? normalized.ttftMs,
           mergedDurationMs,
         );
         const mergedChannels = mergeUsageTokenChannels(live, normalized);
+        const rawMergedTps = live.tps ?? normalized.tps;
         const mergedTps = sanitizeOutputTps(
-          live.tps ?? normalized.tps,
+          rawMergedTps,
           mergedChannels.outputTokens,
           mergedDurationMs,
           mergedTtftMs,
+          mergedDecodeMs,
+          {
+            respectExplicitNull: rawMergedTps === null && mergedDecodeMs === null,
+            allowDurationFallback: rawMergedTps !== null && mergedDecodeMs === null,
+          },
         );
+        const mergedInstanceId = live.providerInstanceId ?? normalized.providerInstanceId;
         byId.set(matchedKey, {
           ...live,
+          ...(mergedInstanceId !== undefined ? { providerInstanceId: mergedInstanceId } : {}),
           ttftMs: mergedTtftMs,
+          ...(mergedDecodeMs !== null ? { decodeMs: mergedDecodeMs } : {}),
           durationMs: mergedDurationMs,
           tps: mergedTps,
           inputTokens: mergedChannels.inputTokens,
@@ -1292,8 +1365,9 @@ export function mergeUsageCallLogs(
           ? backendStepsByProviderModel.get(`${record.provider}\0${modelSlug}`)
           : undefined) ?? backendStepsByProvider.get(record.provider);
       if (!steps || steps.length === 0) continue;
-      const winStart = record.timestamp - Math.max(record.durationMs ?? 0, 15_000) - 5_000;
-      const winEnd = record.timestamp + 15_000;
+      const spanMs = Math.max(record.durationMs ?? 0, 15_000);
+      const winStart = record.timestamp - spanMs - 5_000;
+      const winEnd = record.timestamp + spanMs + 15_000;
       let coveredOutput = 0;
       let coveredCount = 0;
       for (const step of steps) {

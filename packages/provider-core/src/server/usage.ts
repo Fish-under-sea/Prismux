@@ -26,6 +26,8 @@ export interface UsageRecord {
   readonly dedupeKey: string | null;
   /** Real time-to-first-token in milliseconds, when recorded by provider history. */
   readonly ttftMs?: number;
+  /** Real post-TTFT decode duration in milliseconds, when measured cleanly without tool waits or burst flushes. */
+  readonly decodeMs?: number;
   /** Real total call duration in milliseconds, when recorded by provider history. */
   readonly durationMs?: number;
 }

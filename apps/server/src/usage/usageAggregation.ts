@@ -21,7 +21,9 @@ export const DEFAULT_MAX_USAGE_CALL_LOGS = 500;
 
 export interface UsageRecordTiming {
   readonly ttftMs?: number | null | undefined;
+  readonly decodeMs?: number | null | undefined;
   readonly durationMs?: number | null | undefined;
+  readonly durationIncludesNonDecode?: boolean | undefined;
 }
 
 /**
@@ -50,17 +52,34 @@ const MIN_POST_TTFT_DECODE_MS = 50;
 const MAX_POST_TTFT_TPS = 2_000;
 
 /**
- * Computes real output throughput (`tok/s`) using post-TTFT generation duration when
- * `durationMs > ttftMs`, falling back to full `durationMs` when the post-TTFT window is a
- * micro-burst (e.g. buffered thinking/tool-call packet), or `null` whenever real timing or
- * output tokens are unavailable.
+ * Computes real output throughput (`tok/s`):
+ * 1. When authoritative `decodeMs` is present, uses `outputTokens / (decodeMs / 1000)` exclusively
+ *    (returning `null` if invalid/micro-burst rather than fabricating from wall-clock `durationMs`).
+ * 2. Otherwise (for single-step transcript records with pure step `durationMs`), uses post-TTFT
+ *    generation duration when `durationMs > ttftMs`, falling back to full `durationMs` unless
+ *    `options.allowDurationFallback === false` (e.g. wall-clock `live_turn` rows).
  */
 export function computeUsageOutputTps(
   outputTokens: number,
   durationMs: number | null | undefined,
   ttftMs?: number | null | undefined,
+  decodeMs?: number | null | undefined,
+  options?: { readonly allowDurationFallback?: boolean },
 ): number | null {
   if (!Number.isFinite(outputTokens) || outputTokens <= 0) return null;
+  if (decodeMs !== null && decodeMs !== undefined) {
+    if (!Number.isFinite(decodeMs) || decodeMs < MIN_POST_TTFT_DECODE_MS) {
+      return null;
+    }
+    const decodeTps = outputTokens / (decodeMs / 1000);
+    if (!Number.isFinite(decodeTps) || decodeTps <= 0 || decodeTps > MAX_POST_TTFT_TPS) {
+      return null;
+    }
+    return Math.round(decodeTps * 100) / 100;
+  }
+  if (options?.allowDurationFallback === false) {
+    return null;
+  }
   if (
     typeof durationMs !== "number" ||
     !Number.isFinite(durationMs) ||
@@ -87,13 +106,23 @@ export function computeUsageOutputTps(
 function readOptionalTiming(
   record: UsageRecord,
   explicit?: UsageRecordTiming,
-): { readonly ttftMs: number | null; readonly durationMs: number | null } {
+): {
+  readonly ttftMs: number | null;
+  readonly decodeMs: number | null;
+  readonly durationMs: number | null;
+  readonly durationIncludesNonDecode: boolean;
+} {
   const extended = record as UsageRecord & UsageRecordTiming;
   const rawTtft = explicit?.ttftMs ?? extended.ttftMs;
+  const rawDecode = explicit?.decodeMs ?? extended.decodeMs;
   const rawDuration = explicit?.durationMs ?? extended.durationMs;
   const durationMs =
     typeof rawDuration === "number" && Number.isFinite(rawDuration) && rawDuration > 0
       ? Math.round(rawDuration * 100) / 100
+      : null;
+  const decodeMs =
+    typeof rawDecode === "number" && Number.isFinite(rawDecode) && rawDecode > 0
+      ? Math.round(rawDecode * 100) / 100
       : null;
   const rawNormalizedTtft =
     typeof rawTtft === "number" && Number.isFinite(rawTtft) && rawTtft >= 0
@@ -105,7 +134,9 @@ function readOptionalTiming(
       : durationMs === null
         ? rawNormalizedTtft
         : Math.min(rawNormalizedTtft, durationMs);
-  return { ttftMs, durationMs };
+  const durationIncludesNonDecode =
+    explicit?.durationIncludesNonDecode === true || extended.durationIncludesNonDecode === true;
+  return { ttftMs, decodeMs, durationMs, durationIncludesNonDecode };
 }
 
 export function buildUsageCallLog(input: {
@@ -115,31 +146,43 @@ export function buildUsageCallLog(input: {
   readonly timing?: UsageRecordTiming | undefined;
 }): UsageCallLog {
   const { record, id, costUsd, timing } = input;
-  const { ttftMs, durationMs } = readOptionalTiming(record, timing);
+  const { ttftMs, decodeMs, durationMs, durationIncludesNonDecode } = readOptionalTiming(
+    record,
+    timing,
+  );
   const inputTokens = Math.max(0, Math.trunc(record.totals.uncachedInputTokens));
   const cachedInputTokens = Math.max(0, Math.trunc(record.totals.cachedInputTokens));
   const cacheCreationTokens = Math.max(0, Math.trunc(record.totals.cacheCreationTokens));
   const outputTokens = Math.max(0, Math.trunc(record.totals.outputTokens));
-  const tps = computeUsageOutputTps(outputTokens, durationMs, ttftMs);
+  const reasoningTokens = Math.max(0, Math.trunc(record.totals.reasoningTokens));
+  const tps = computeUsageOutputTps(outputTokens, durationMs, ttftMs, decodeMs, {
+    allowDurationFallback: !durationIncludesNonDecode,
+  });
   const cacheHitRate = computeUsageCacheHitRate(
     inputTokens,
     cachedInputTokens,
     cacheCreationTokens,
   );
   const threadId = record.sessionId.trim();
+  const providerInstanceId = (
+    record as UsageRecord & { readonly providerInstanceId?: string | null }
+  ).providerInstanceId?.trim();
   return {
     id,
     timestamp: new Date(record.timestampMs).toISOString(),
     provider: record.provider,
     model: record.model,
+    ...(providerInstanceId && providerInstanceId.length > 0 ? { providerInstanceId } : {}),
     ...(threadId.length > 0 ? { threadId } : {}),
     ttftMs,
+    decodeMs,
     durationMs,
     tps,
     inputTokens,
     cachedInputTokens,
     cacheCreationTokens,
     outputTokens,
+    ...(reasoningTokens > 0 ? { reasoningTokens } : {}),
     cacheHitRate,
     costUsd: roundUsd(costUsd),
     speed: record.speed,
@@ -308,6 +351,12 @@ export function mergeUsageCopies(held: UsageRecord, copy: UsageRecord): UsageRec
       : copy.ttftMs === undefined
         ? held.ttftMs
         : Math.min(held.ttftMs, copy.ttftMs);
+  const decodeMs =
+    held.decodeMs === undefined
+      ? copy.decodeMs
+      : copy.decodeMs === undefined
+        ? held.decodeMs
+        : Math.max(held.decodeMs, copy.decodeMs);
   const durationMs =
     held.durationMs === undefined
       ? copy.durationMs
@@ -323,6 +372,7 @@ export function mergeUsageCopies(held: UsageRecord, copy: UsageRecord): UsageRec
     (copy.cacheCreation1hTokens ?? 0) <= (held.cacheCreation1hTokens ?? 0) &&
     reportedCostUsd === held.reportedCostUsd &&
     ttftMs === held.ttftMs &&
+    decodeMs === held.decodeMs &&
     durationMs === held.durationMs
   ) {
     return held;
@@ -335,6 +385,7 @@ export function mergeUsageCopies(held: UsageRecord, copy: UsageRecord): UsageRec
     ...held,
     ...(cacheCreation1hTokens > 0 ? { cacheCreation1hTokens } : {}),
     ...(ttftMs !== undefined ? { ttftMs } : {}),
+    ...(decodeMs !== undefined ? { decodeMs } : {}),
     ...(durationMs !== undefined ? { durationMs } : {}),
     totals: {
       uncachedInputTokens: Math.max(a.uncachedInputTokens, b.uncachedInputTokens),
@@ -359,10 +410,12 @@ function smallestGrokCopy(held: UsageRecord, copy: UsageRecord): UsageRecord {
       ? (held.reportedCostUsd ?? copy.reportedCostUsd)
       : Math.min(held.reportedCostUsd, copy.reportedCostUsd);
   const ttftMs = held.ttftMs ?? copy.ttftMs;
+  const decodeMs = held.decodeMs ?? copy.decodeMs;
   const durationMs = held.durationMs ?? copy.durationMs;
   return {
     ...held,
     ...(ttftMs !== undefined ? { ttftMs } : {}),
+    ...(decodeMs !== undefined ? { decodeMs } : {}),
     ...(durationMs !== undefined ? { durationMs } : {}),
     totals: {
       uncachedInputTokens: Math.min(a.uncachedInputTokens, b.uncachedInputTokens),
@@ -399,7 +452,12 @@ function mergeRecordTiming(
   if (held === undefined) return incoming;
   return {
     ttftMs: held.ttftMs ?? incoming.ttftMs,
+    decodeMs: held.decodeMs ?? incoming.decodeMs,
     durationMs: held.durationMs ?? incoming.durationMs,
+    durationIncludesNonDecode:
+      held.durationIncludesNonDecode === true && incoming.durationIncludesNonDecode === true
+        ? true
+        : undefined,
   };
 }
 

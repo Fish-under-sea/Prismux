@@ -34,8 +34,11 @@ const FINAL_SETTLE_POLL_INTERVAL_MS = 40;
 const MIN_STEP_DECODE_MS = 50;
 const MAX_PLAUSIBLE_DECODE_TPS = 2_000;
 const MAX_SINGLE_PACKET_OUTPUT_TOKENS = 20;
-export const DSH_USAGE_DISK_CACHE_SCHEMA_VERSION = 1 as const;
-export const DSH_USAGE_DISK_CACHE_FILE_NAME = "dsh-usage-cache-v1.json";
+const MIN_PARTIAL_DECODE_TOKENS = 20;
+const MIN_PARTIAL_DECODE_COVERAGE = 0.5;
+export const DSH_USAGE_DISK_CACHE_SCHEMA_VERSION = 2 as const;
+export const DSH_USAGE_DISK_CACHE_FILE_NAME = "dsh-usage-cache-v2.json";
+const LEGACY_DSH_USAGE_DISK_CACHE_FILE_NAME = "dsh-usage-cache-v1.json";
 const zstdDecompressAsync = NodeUtil.promisify(NodeZlib.zstdDecompress);
 
 /** Byte range occupied by one structurally complete RFC 8878 Zstandard frame. */
@@ -880,70 +883,64 @@ export function formatDshModelId(source: unknown, fallbackSelection?: unknown): 
 }
 
 /**
- * Resolves reasoning tokens: uses explicit `usage.reasoningTokens` (clamped `<= outputTokens`),
- * or estimates conservatively from reasoning vs total block char share when omitted.
+ * Extracts explicit upstream reasoning tokens (`<= outputTokens`), checking both direct fields
+ * (`reasoningTokens` / `reasoning_tokens` / `thinkingTokens` / `thinking_tokens`) and nested
+ * details (`completionTokensDetails` / `outputTokensDetails`). Never fabricates reasoning tokens
+ * via uncalibrated UTF-16 character ratios when the provider did not report them.
+ */
+export function extractDshExplicitReasoningTokens(
+  outputTokens: number,
+  usage: Record<string, unknown> | undefined,
+): number {
+  const clampedOutput = Math.max(0, Math.trunc(outputTokens));
+  if (clampedOutput === 0 || usage === undefined) return 0;
+
+  const candidates: Array<unknown> = [
+    usage.reasoningTokens,
+    usage.reasoning_tokens,
+    usage.thinkingTokens,
+    usage.thinking_tokens,
+  ];
+  for (const detailsKey of [
+    "completionTokensDetails",
+    "completion_tokens_details",
+    "outputTokensDetails",
+    "output_tokens_details",
+  ] as const) {
+    const details = asRecord(usage[detailsKey]);
+    if (details !== undefined) {
+      candidates.push(
+        details.reasoningTokens,
+        details.reasoning_tokens,
+        details.thinkingTokens,
+        details.thinking_tokens,
+      );
+    }
+  }
+  for (const candidate of candidates) {
+    const explicit = asFiniteNumber(candidate);
+    if (explicit !== undefined && explicit >= 0) {
+      return Math.min(clampedOutput, Math.trunc(explicit));
+    }
+  }
+  return 0;
+}
+
+/**
+ * Legacy helper retained for call-site compatibility: strictly honors explicit upstream
+ * reasoning tokens and returns `0` when omitted (zero character-ratio fabrication).
  */
 export function estimateDshReasoningTokens(
   outputTokens: number,
   explicitReasoningTokens: unknown,
-  contentBlocks: unknown,
+  _contentBlocks?: unknown,
 ): number {
   const clampedOutput = Math.max(0, Math.trunc(outputTokens));
   const explicit = asFiniteNumber(explicitReasoningTokens);
   if (explicit !== undefined && explicit >= 0) {
     return Math.min(clampedOutput, Math.trunc(explicit));
   }
-  if (clampedOutput === 0 || !Array.isArray(contentBlocks)) {
-    return 0;
-  }
-
-  let reasoningChars = 0;
-  let otherChars = 0;
-
-  for (const rawBlock of contentBlocks) {
-    const block = asRecord(rawBlock);
-    if (block === undefined) continue;
-    const blockType = block.type;
-    if (blockType === "reasoning") {
-      const text =
-        typeof block.text === "string"
-          ? block.text
-          : typeof block.reasoning === "string"
-            ? block.reasoning
-            : "";
-      reasoningChars += text.trim().length;
-    } else if (blockType === "text") {
-      const text = typeof block.text === "string" ? block.text : "";
-      otherChars += text.trim().length;
-    } else if (blockType === "tool-call") {
-      const nameLen = typeof block.name === "string" ? block.name.trim().length : 0;
-      let argsLen = 0;
-      if (typeof block.arguments === "string") {
-        argsLen = block.arguments.trim().length;
-      } else if (block.arguments !== undefined && block.arguments !== null) {
-        try {
-          argsLen = JSON.stringify(block.arguments).length;
-        } catch {
-          argsLen = 0;
-        }
-      }
-      otherChars += nameLen + argsLen;
-    }
-  }
-
-  if (reasoningChars === 0) {
-    return 0;
-  }
-  if (otherChars === 0) {
-    return clampedOutput;
-  }
-
-  const totalChars = reasoningChars + otherChars;
-  const rawEstimate = Math.round(clampedOutput * (reasoningChars / totalChars));
-  if (clampedOutput === 1) {
-    return rawEstimate >= 1 ? 1 : 0;
-  }
-  return Math.max(1, Math.min(clampedOutput - 1, rawEstimate));
+  return 0;
 }
 
 interface DshStreamTiming {
@@ -1077,6 +1074,7 @@ interface ParsedDshAssistantStep {
   readonly ttftMs: number | undefined;
   readonly decodeMs: number | undefined;
   readonly modelDurationMs: number | undefined;
+  readonly isBufferedTokenBurst: boolean;
 }
 
 export interface DshContextInjectionEvent extends TrackedContextInjectionPayload {
@@ -1687,11 +1685,7 @@ function parseDshSessionRecords(
           }
         }
       }
-      const reasoningTokens = estimateDshReasoningTokens(
-        outputTokens,
-        usage.reasoningTokens,
-        message?.content,
-      );
+      const reasoningTokens = extractDshExplicitReasoningTokens(outputTokens, usage);
       const model = formatDshModelId(message?.source, currentModel);
 
       const stepStartMs = matchedStep?.startTime;
@@ -1753,6 +1747,7 @@ function parseDshSessionRecords(
         ttftMs,
         decodeMs,
         modelDurationMs,
+        isBufferedTokenBurst,
       });
     }
   }
@@ -1782,6 +1777,7 @@ export interface DshLiveTokenUsage {
   readonly reasoningOutputTokens: number;
   readonly ttftMs?: number;
   readonly decodeMs?: number;
+  readonly decodedOutputTokens?: number;
   readonly durationMs?: number;
   readonly latestStepOutputTokens?: number;
   readonly latestStepDecodeMs?: number;
@@ -2226,6 +2222,7 @@ export function makeDshTurnUsageWatcher(input: MakeDshTurnUsageWatcherInput): Ds
     let modelDurationSum = 0;
     let hasModelDuration = false;
     let decodeSum = 0;
+    let decodedOutputTokensSum = 0;
     let outputStepsCount = 0;
     let decodedOutputStepsCount = 0;
     let ttftSum = 0;
@@ -2248,6 +2245,7 @@ export function makeDshTurnUsageWatcher(input: MakeDshTurnUsageWatcherInput): Ds
         outputStepsCount += 1;
         if (step.decodeMs !== undefined) {
           decodeSum += step.decodeMs;
+          decodedOutputTokensSum += step.outputTokens;
           decodedOutputStepsCount += 1;
           latestStepOutputTokens = step.outputTokens;
           latestStepDecodeMs = step.decodeMs;
@@ -2275,11 +2273,16 @@ export function makeDshTurnUsageWatcher(input: MakeDshTurnUsageWatcherInput): Ds
     const modelDurationMs = hasModelDuration
       ? Math.max(0, Math.round(modelDurationSum))
       : undefined;
-    // Only emit an aggregated turn decodeMs when EVERY output-producing step recorded a
-    // plausible decode window; otherwise outputTokens summed across all steps would be
-    // divided by only a subset of steps' decode time.
+    const hasFullDecodeCoverage =
+      outputStepsCount > 0 && decodedOutputStepsCount === outputStepsCount;
+    const hasQualifiedPartialDecodeCoverage =
+      !hasFullDecodeCoverage &&
+      decodedOutputStepsCount > 0 &&
+      decodedOutputTokensSum >= MIN_PARTIAL_DECODE_TOKENS &&
+      outputTokens > 0 &&
+      decodedOutputTokensSum / outputTokens >= MIN_PARTIAL_DECODE_COVERAGE;
     const rawAggregatedDecodeMs =
-      outputStepsCount > 0 && decodedOutputStepsCount === outputStepsCount
+      hasFullDecodeCoverage || hasQualifiedPartialDecodeCoverage
         ? Math.max(0, Math.round(decodeSum))
         : undefined;
     const clampedAggregatedDecodeMs =
@@ -2288,11 +2291,18 @@ export function makeDshTurnUsageWatcher(input: MakeDshTurnUsageWatcherInput): Ds
         : modelDurationMs === undefined
           ? rawAggregatedDecodeMs
           : Math.min(rawAggregatedDecodeMs, modelDurationMs);
+    const pairedDecodedTokens = hasFullDecodeCoverage
+      ? outputTokens
+      : hasQualifiedPartialDecodeCoverage
+        ? decodedOutputTokensSum
+        : 0;
     const decodeMs =
       clampedAggregatedDecodeMs !== undefined &&
-      isPlausibleDecodeWindow(outputTokens, clampedAggregatedDecodeMs)
+      isPlausibleDecodeWindow(pairedDecodedTokens, clampedAggregatedDecodeMs)
         ? clampedAggregatedDecodeMs
         : undefined;
+    const decodedOutputTokens =
+      decodeMs !== undefined && pairedDecodedTokens > 0 ? pairedDecodedTokens : undefined;
     const rawAvgTtftMs = ttftCount > 0 ? Math.max(0, Math.round(ttftSum / ttftCount)) : undefined;
     const ttftMs =
       rawAvgTtftMs === undefined
@@ -2320,6 +2330,7 @@ export function makeDshTurnUsageWatcher(input: MakeDshTurnUsageWatcherInput): Ds
       ...(models.length > 0 ? { models } : {}),
       ...(ttftMs !== undefined ? { ttftMs } : {}),
       ...(decodeMs !== undefined ? { decodeMs } : {}),
+      ...(decodedOutputTokens !== undefined ? { decodedOutputTokens } : {}),
       ...(modelDurationMs !== undefined ? { modelDurationMs } : {}),
       ...(latestStepOutputTokens !== undefined && latestStepDecodeMs !== undefined
         ? { latestStepOutputTokens, latestStepDecodeMs }
@@ -2335,6 +2346,7 @@ export function makeDshTurnUsageWatcher(input: MakeDshTurnUsageWatcherInput): Ds
       reasoningOutputTokens: clampedReasoning,
       ...(ttftMs !== undefined ? { ttftMs } : {}),
       ...(decodeMs !== undefined ? { decodeMs } : {}),
+      ...(decodedOutputTokens !== undefined ? { decodedOutputTokens } : {}),
       ...(modelDurationMs !== undefined ? { durationMs: modelDurationMs } : {}),
       ...(latestStepOutputTokens !== undefined && latestStepDecodeMs !== undefined
         ? { latestStepOutputTokens, latestStepDecodeMs }
@@ -2686,7 +2698,10 @@ function isValidPersistedUsageRecord(value: unknown): value is UsageRecord {
   );
 }
 
-async function loadPersistedDshUsageCacheAsync(cachePath: string): Promise<{
+async function loadPersistedDshUsageCacheAsync(
+  cachePath: string,
+  expectedSchemaVersion: number = DSH_USAGE_DISK_CACHE_SCHEMA_VERSION,
+): Promise<{
   readonly valid: boolean;
   readonly entries: ReadonlyArray<PersistedDshUsageDiskCacheEntry>;
 }> {
@@ -2705,7 +2720,7 @@ async function loadPersistedDshUsageCacheAsync(cachePath: string): Promise<{
   const doc = asRecord(parsed);
   if (
     doc === undefined ||
-    doc.schemaVersion !== DSH_USAGE_DISK_CACHE_SCHEMA_VERSION ||
+    doc.schemaVersion !== expectedSchemaVersion ||
     !Array.isArray(doc.entries)
   ) {
     return { valid: false, entries: [] };
@@ -2824,6 +2839,13 @@ async function parseDshUsageFileRecordsAsync(
     if (totalTokens(totals) === 0) continue;
     const model = step.model ?? "unknown";
     const rateModel = dshRateModel(model);
+    const hasRejectedDecodeBurst =
+      step.isBufferedTokenBurst ||
+      (step.decodeMs === undefined &&
+        step.ttftMs !== undefined &&
+        step.modelDurationMs !== undefined &&
+        step.modelDurationMs >= step.ttftMs &&
+        !isPlausibleDecodeWindow(step.outputTokens, step.modelDurationMs - step.ttftMs));
     records.push({
       provider: "dsh",
       timestampMs: step.timestampMs,
@@ -2835,7 +2857,8 @@ async function parseDshUsageFileRecordsAsync(
       speed: "standard",
       dedupeKey: `dsh:${sessionId}:${step.seq}`,
       ...(step.ttftMs !== undefined ? { ttftMs: step.ttftMs } : {}),
-      ...(step.modelDurationMs !== undefined && step.modelDurationMs > 0
+      ...(step.decodeMs !== undefined && step.decodeMs > 0 ? { decodeMs: step.decodeMs } : {}),
+      ...(!hasRejectedDecodeBurst && step.modelDurationMs !== undefined && step.modelDurationMs > 0
         ? { durationMs: step.modelDurationMs }
         : {}),
     });
@@ -2845,9 +2868,9 @@ async function parseDshUsageFileRecordsAsync(
 }
 
 /**
- * Read-only loader returning all cached DSH usage file entries from `dsh-usage-cache-v1.json`
- * (including sessions whose files were later deleted from disk), used by Prismux's persistent
- * usage ledger backfill to rescue historical records without mutating the disk cache.
+ * Read-only loader returning all cached DSH usage file entries from `dsh-usage-cache-v2.json`
+ * (plus any rescued entries from legacy `dsh-usage-cache-v1.json` for sessions already deleted
+ * from disk), used by Prismux's persistent usage ledger backfill without mutating disk caches.
  */
 export async function readPersistedDshUsageCacheFilesAsync(
   cachePath?: string,
@@ -2857,12 +2880,32 @@ export async function readPersistedDshUsageCacheFilesAsync(
       ? cachePath.trim()
       : resolveDefaultDshUsageCachePath();
   if (resolvedPath === undefined) return [];
-  const loaded = await loadPersistedDshUsageCacheAsync(resolvedPath);
-  if (!loaded.valid) return [];
-  return loaded.entries.map((entry) => ({
-    path: entry.filePath,
-    records: entry.records,
-  }));
+  const loaded = await loadPersistedDshUsageCacheAsync(
+    resolvedPath,
+    DSH_USAGE_DISK_CACHE_SCHEMA_VERSION,
+  );
+  const byPath = new Map<string, DshUsageScannedFile>();
+  if (loaded.valid) {
+    for (const entry of loaded.entries) {
+      byPath.set(entry.filePath, { path: entry.filePath, records: entry.records });
+    }
+  }
+  // Rescue legacy v1 cache entries when upgrading from v1 -> v2 so deleted sessions never vanish.
+  const legacyPath = NodePath.join(
+    NodePath.dirname(resolvedPath),
+    LEGACY_DSH_USAGE_DISK_CACHE_FILE_NAME,
+  );
+  if (legacyPath !== resolvedPath) {
+    const legacyLoaded = await loadPersistedDshUsageCacheAsync(legacyPath, 1);
+    if (legacyLoaded.valid) {
+      for (const entry of legacyLoaded.entries) {
+        if (!byPath.has(entry.filePath)) {
+          byPath.set(entry.filePath, { path: entry.filePath, records: entry.records });
+        }
+      }
+    }
+  }
+  return [...byPath.values()];
 }
 
 interface DshSessionScanTarget {

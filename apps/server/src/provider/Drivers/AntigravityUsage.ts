@@ -194,6 +194,7 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+      roots.push(path.join(directories.profile, "antigravity-cli"));
       roots.push(path.join(directories.profile, "antigravity-acp"));
     }
     const conversationDirs = new Set<string>();

@@ -4,10 +4,12 @@ import {
   type OrchestrationV2GetNativeChildWorkInput,
   type OrchestrationV2GetNativeChildWorkResult,
 } from "@prismux/core-contracts";
+import * as HostProcess from "@prismux/core-shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import * as ServerConfig from "../config.ts";
@@ -35,6 +37,8 @@ const make = Effect.gen(function* () {
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const digest = yield* Digest.Digest;
   const path = yield* Path.Path;
+  const hostHomeOption = yield* Effect.serviceOption(HostProcess.HomeDirectory);
+  const hostEnvOption = yield* Effect.serviceOption(HostProcess.Environment);
 
   const getNativeChildWork = Effect.fn("NativeChildWorkQuery.getNativeChildWork")(
     function* (input: OrchestrationV2GetNativeChildWorkInput) {
@@ -97,19 +101,35 @@ const make = Effect.gen(function* () {
         stateDir,
         subagent.providerInstanceId,
       ).pipe(Effect.provideService(Digest.Digest, digest), Effect.provideService(Path.Path, path));
-      const children = yield* readAntigravityChildWork({
-        profileDirectory: directories.profile,
-        rootSessionId,
-        nativeTaskId,
-        launch: { title: subagent.title, prompt: subagent.prompt },
-        // Only batches from the same agent session can share its records.
-        siblings: others.flatMap((other) => {
-          const id = other.nativeTaskRef?.nativeId;
-          return id && sessionOf(other.runId) === rootSessionId
-            ? [{ nativeTaskId: id, title: other.title, prompt: other.prompt }]
-            : [];
-        }),
-      });
+      const candidateProfiles: Array<string> = [directories.profile];
+      const geminiEnv = Option.getOrUndefined(hostEnvOption)?.["GEMINI_HOME"]?.trim();
+      if (geminiEnv && geminiEnv.length > 0 && !candidateProfiles.includes(geminiEnv)) {
+        candidateProfiles.push(geminiEnv);
+      }
+      const hostHome = Option.getOrUndefined(hostHomeOption);
+      if (hostHome) {
+        const localGemini = path.join(hostHome, ".gemini");
+        if (!candidateProfiles.includes(localGemini)) {
+          candidateProfiles.push(localGemini);
+        }
+      }
+      let children: OrchestrationV2GetNativeChildWorkResult["children"] = [];
+      for (const profileDirectory of candidateProfiles) {
+        children = yield* readAntigravityChildWork({
+          profileDirectory,
+          rootSessionId,
+          nativeTaskId,
+          launch: { title: subagent.title, prompt: subagent.prompt },
+          // Only batches from the same agent session can share its records.
+          siblings: others.flatMap((other) => {
+            const id = other.nativeTaskRef?.nativeId;
+            return id && sessionOf(other.runId) === rootSessionId
+              ? [{ nativeTaskId: id, title: other.title, prompt: other.prompt }]
+              : [];
+          }),
+        });
+        if (children.length > 0) break;
+      }
       return { children };
     },
     (effect, input) =>

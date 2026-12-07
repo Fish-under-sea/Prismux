@@ -2,7 +2,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import type { UsageProviderKind } from "@prismux/core-contracts";
+import { resolveUsageProviderKind, type UsageProviderKind } from "@prismux/core-contracts";
 
 export interface CatalogDisplayNameLookup {
   readonly get: (provider: UsageProviderKind | string, model: string) => string | undefined;
@@ -13,22 +13,13 @@ function mapCachedProviderToUsageProvider(
   driver: string | undefined,
   instanceId: string | undefined,
 ): UsageProviderKind | undefined {
-  const normalizedDriver = driver?.trim().toLowerCase() ?? "";
-  const normalizedInstance = instanceId?.trim().toLowerCase() ?? "";
-  if (normalizedDriver === "codex") return "codex";
-  if (normalizedDriver === "claudeagent" || normalizedDriver === "claude") return "claude";
-  if (normalizedDriver === "antigravity") return "antigravity";
-  if (normalizedDriver === "opencode") return "opencode";
-  if (normalizedDriver === "pi") return "pi";
-  if (
-    normalizedDriver === "acpregistry" &&
-    (normalizedInstance === "dsh" ||
-      normalizedInstance.includes("deepseek") ||
-      normalizedInstance.includes("dsh"))
-  ) {
-    return "dsh";
-  }
-  return undefined;
+  const normalizedDriver = driver?.trim() ?? "";
+  const normalizedInstance = instanceId?.trim() ?? "";
+  if (normalizedDriver.length === 0 && normalizedInstance.length === 0) return undefined;
+  return resolveUsageProviderKind({
+    driver: normalizedDriver,
+    providerInstanceId: normalizedInstance,
+  });
 }
 
 function extractSlugVariants(slug: string): ReadonlyArray<string> {

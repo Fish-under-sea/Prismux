@@ -233,7 +233,10 @@ function intern(table, index, value) {
 
 function serializeFile(entry, tables) {
   const serializeRecord = (record) => {
-    const hasTiming = record.ttftMs !== undefined || record.durationMs !== undefined;
+    const hasTiming =
+      record.ttftMs !== undefined ||
+      record.durationMs !== undefined ||
+      record.decodeMs !== undefined;
     const row = [
       record.timestampMs,
       intern(tables.models, tables.modelIndex, record.model),
@@ -257,6 +260,9 @@ function serializeFile(entry, tables) {
         record.ttftMs ?? null,
         record.durationMs ?? null,
       );
+      if (record.decodeMs !== undefined) {
+        row.push(record.decodeMs);
+      }
     } else if (record.cacheCreation1hTokens !== undefined) {
       row.push(record.unresolvedServiceTierTurnId ?? null, record.cacheCreation1hTokens);
     } else if (record.unresolvedServiceTierTurnId !== undefined) {

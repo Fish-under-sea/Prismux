@@ -1,6 +1,7 @@
 import {
   type EnvironmentId,
   ProviderConsumeResetCreditInput,
+  resolveUsageProviderKind,
   ServerProvider,
   ServerProviderResetCredits,
   ServerProviderUsageWindow,
@@ -18,7 +19,7 @@ import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
-import { PROVIDER_PRESENTATION } from "./usageProviders";
+import { resolveAgentBrandId } from "../../prismux/agentBrand";
 import {
   PaceIcon,
   ResetCreditDialog,
@@ -221,6 +222,30 @@ export function ResetCredits({
   );
 }
 
+export function isUsageLimitProviderVisible(
+  provider: {
+    readonly driver: ServerProvider["driver"];
+    readonly instanceId?: string | null | undefined;
+    readonly displayName?: string | null | undefined;
+    readonly acpRegistryAgentId?: string | null | undefined;
+  },
+  hiddenProviders: ReadonlySet<UsageProviderKind>,
+): boolean {
+  if (hiddenProviders.size === 0) return true;
+  const isDsh =
+    resolveAgentBrandId(provider.acpRegistryAgentId) === "dsh" ||
+    resolveAgentBrandId(provider.instanceId) === "dsh" ||
+    resolveAgentBrandId(provider.displayName) === "dsh";
+  const kind = isDsh
+    ? "dsh"
+    : resolveUsageProviderKind({
+        driver: provider.driver,
+        providerInstanceId: provider.instanceId ?? undefined,
+        agentId: provider.acpRegistryAgentId ?? undefined,
+      });
+  return !hiddenProviders.has(kind);
+}
+
 /** Advance now only on explicit refresh to avoid page repaints from ticking. */
 export function UsageLimitsSection({
   selectedEnvironmentIds,
@@ -234,10 +259,6 @@ export function UsageLimitsSection({
   readonly refreshSignal?: number;
 }) {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
-  const hiddenDrivers = new Set<ServerProvider["driver"]>(
-    [...hiddenProviders].map((provider) => PROVIDER_PRESENTATION[provider].driverKind),
-  );
-  const isVisible = (driver: ServerProvider["driver"]) => !hiddenDrivers.has(driver);
   const antigravityVisible = !hiddenProviders.has("antigravity");
   const hasAntigravityProvider = [...presentations].some(
     ([id, presentation]) =>
@@ -261,7 +282,7 @@ export function UsageLimitsSection({
       const config = presentation.serverConfig;
       if (config === null) return [[id, presentation] as const];
       const nextProviders = config.providers
-        .filter((provider) => isVisible(provider.driver))
+        .filter((provider) => isUsageLimitProviderVisible(provider, hiddenProviders))
         .map((provider) => {
           if (provider.driver !== "antigravity") return provider;
           // 优先注入 Daemon 安全官方 `agy` 缓存额度，消除误导性的 `Antigravity ACP does not expose quota...` 告警条。
@@ -280,10 +301,18 @@ export function UsageLimitsSection({
           return provider;
         });
       const nextSources =
-        hiddenDrivers.size === 0
+        hiddenProviders.size === 0
           ? config.usageLimitSources
           : config.usageLimitSources?.flatMap((source) => {
-              const accounts = source.accounts.filter((account) => isVisible(account.driver));
+              const accounts = source.accounts.filter((account) =>
+                isUsageLimitProviderVisible(
+                  {
+                    driver: account.driver,
+                    displayName: account.label,
+                  },
+                  hiddenProviders,
+                ),
+              );
               return accounts.length === 0 && source.accounts.length > 0
                 ? []
                 : [{ ...source, accounts }];

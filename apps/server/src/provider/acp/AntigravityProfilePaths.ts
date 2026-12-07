@@ -35,3 +35,33 @@ export async function antigravityManagedPath(
 
 export const antigravityProfileRoot = (profileDirectory: string) =>
   NodeFSP.realpath(profileDirectory).catch(() => undefined);
+
+/**
+ * Candidate runtime subdirectories beneath `GEMINI_HOME` / `profileDirectory`.
+ * Official `agy` / `agy acp` writes conversations and brain logs under `antigravity-cli/`,
+ * while legacy / managed Prismux profiles use `antigravity-acp/`.
+ * Strictly scoped to `conversations/` and `brain/` — never reads credentials, cookies, or `state.vscdb`.
+ */
+export const ANTIGRAVITY_RUNTIME_DATA_SUBDIRS = ["antigravity-cli", "antigravity-acp"] as const;
+export type AntigravityRuntimeDataSubdir = (typeof ANTIGRAVITY_RUNTIME_DATA_SUBDIRS)[number];
+
+export async function antigravityManagedRuntimePath(
+  profileRoot: string,
+  relativeSegments: ReadonlyArray<string>,
+  kind: "file" | "directory",
+): Promise<
+  | {
+      readonly subdir: AntigravityRuntimeDataSubdir;
+      readonly path: string;
+      readonly info: NodeFS.Stats;
+    }
+  | undefined
+> {
+  for (const subdir of ANTIGRAVITY_RUNTIME_DATA_SUBDIRS) {
+    const resolved = await antigravityManagedPath(profileRoot, [subdir, ...relativeSegments], kind);
+    if (resolved !== undefined) {
+      return { subdir, ...resolved };
+    }
+  }
+  return undefined;
+}

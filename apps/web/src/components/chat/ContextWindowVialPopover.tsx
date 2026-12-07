@@ -899,6 +899,17 @@ export function ContextWindowVialPopover({
                   {copy.contextSummaryTools}{" "}
                   {formatContextBreakdownTokens(contextBreakdown.summary.toolTokens)}
                 </span>
+                {contextBreakdown.summary.unaccountedTokens > 0 ? (
+                  <>
+                    <span aria-hidden="true" className="opacity-50">
+                      ·
+                    </span>
+                    <span data-context-summary-unaccounted="true">
+                      {copy.contextSummaryUnaccounted}{" "}
+                      {formatContextBreakdownTokens(contextBreakdown.summary.unaccountedTokens)}
+                    </span>
+                  </>
+                ) : null}
               </>
             ) : (
               <span>

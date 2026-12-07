@@ -78,6 +78,10 @@ import {
   buildContextInjectionTurnItem,
   type TrackedContextInjectionPayload,
 } from "@prismux/provider-core/server/contextInjectionTracker";
+import {
+  createTurnStepTimingTracker,
+  type TurnStepTimingTracker,
+} from "@prismux/provider-core/server/turnStepTiming";
 import * as ProviderHost from "@prismux/provider-core/server/ProviderHost";
 import { makeAcpMcpOverAcpBridge, type AcpMcpOverAcpBridge } from "./mcpOverAcpBridge.ts";
 import { mcpToolPresentation } from "@prismux/provider-core/server/mcpToolPresentation";
@@ -387,7 +391,18 @@ export function acpPerTurnPromptUsage(
     return { usageScope: "main_agent", usageStatus: "unavailable", hasSubagents };
   }
   const inputTokens = resolveAcpPromptInputTokens(usage, geminiUsage);
-  const outputTokens = usage.outputTokens;
+  const rawOutputTokens = Math.max(0, usage.outputTokens);
+  const rawThoughtTokens =
+    usage.thoughtTokens == null ? undefined : Math.max(0, usage.thoughtTokens);
+  const totalTokens = usage.totalTokens;
+  const outputExcludesThought =
+    rawThoughtTokens !== undefined &&
+    rawThoughtTokens > 0 &&
+    Number.isFinite(totalTokens) &&
+    totalTokens > 0 &&
+    Math.abs(totalTokens - (inputTokens + rawOutputTokens + rawThoughtTokens)) <
+      Math.abs(totalTokens - (inputTokens + rawOutputTokens));
+  const outputTokens = outputExcludesThought ? rawOutputTokens + rawThoughtTokens : rawOutputTokens;
   // TurnTokenUsage contract: input includes cache read + write and reasoning
   // is a subset of output, so clamp counters that exceed their parent and
   // drop the ones the agent left unset. Cache writes are capped at whatever
@@ -399,7 +414,7 @@ export function acpPerTurnPromptUsage(
     usage.cachedWriteTokens,
     inputTokens - (cachedInputTokens ?? 0),
   );
-  const reasoningTokens = clampSubset(usage.thoughtTokens, outputTokens);
+  const reasoningTokens = clampSubset(rawThoughtTokens, outputTokens);
   return {
     usageScope: "main_agent",
     usageStatus: terminalStatus === "completed" ? "complete" : "partial",
@@ -421,6 +436,7 @@ export interface AcpTurnLiveTokenUsage {
   readonly reasoningOutputTokens?: number;
   readonly ttftMs?: number;
   readonly decodeMs?: number;
+  readonly decodedOutputTokens?: number;
   readonly durationMs?: number;
   readonly latestStepOutputTokens?: number;
   readonly latestStepDecodeMs?: number;
@@ -483,6 +499,8 @@ function extractAcpUsageUpdateCounters(
     "input_tokens",
     "promptTokens",
     "prompt_tokens",
+    "promptTokenCount",
+    "prompt_token_count",
   ]);
   const promptTokensDetails =
     typeof candidate.promptTokensDetails === "object" && candidate.promptTokensDetails !== null
@@ -523,20 +541,32 @@ function extractAcpUsageUpdateCounters(
     "output_tokens",
     "completionTokens",
     "completion_tokens",
+    "candidatesTokenCount",
+    "candidates_token_count",
   ]);
   const rawThought = readUsageCounter(candidate, [
     "thoughtTokens",
+    "thoughtsTokenCount",
+    "thoughts_token_count",
+    "thinkingTokens",
+    "thinking_tokens",
     "reasoningTokens",
     "reasoningOutputTokens",
     "reasoning_tokens",
   ]);
-  const rawTotal = readUsageCounter(candidate, ["totalTokens", "total_tokens"]);
+  const rawTotal = readUsageCounter(candidate, [
+    "totalTokens",
+    "total_tokens",
+    "totalTokenCount",
+    "total_token_count",
+  ]);
 
   const hasDirectional =
     (rawInput ?? 0) > 0 ||
     (rawCachedRead ?? 0) > 0 ||
     (rawCachedWrite ?? 0) > 0 ||
-    (rawOutput ?? 0) > 0;
+    (rawOutput ?? 0) > 0 ||
+    (rawThought ?? 0) > 0;
   if (!hasDirectional) return undefined;
 
   const inputTokens = resolveAcpPromptInputTokens(
@@ -550,7 +580,15 @@ function extractAcpUsageUpdateCounters(
     },
     geminiUsage,
   );
-  const outputTokens = rawOutput ?? 0;
+  const baseOutput = rawOutput ?? 0;
+  const outputExcludesThought =
+    rawThought !== undefined &&
+    rawThought > 0 &&
+    rawTotal !== undefined &&
+    rawTotal > 0 &&
+    Math.abs(rawTotal - (inputTokens + baseOutput + rawThought)) <
+      Math.abs(rawTotal - (inputTokens + baseOutput));
+  const outputTokens = outputExcludesThought ? baseOutput + rawThought : baseOutput;
   const cachedInputTokens =
     rawCachedRead === undefined ? undefined : Math.min(rawCachedRead, inputTokens);
   const cacheCreationTokens =
@@ -656,6 +694,11 @@ export function buildAcpProviderTurnTokenUsage(input: {
       : {}),
     ...(live?.decodeMs !== undefined && Number.isFinite(live.decodeMs) && live.decodeMs >= 0
       ? { decodeMs: live.decodeMs }
+      : {}),
+    ...(live?.decodedOutputTokens !== undefined &&
+    Number.isFinite(live.decodedOutputTokens) &&
+    live.decodedOutputTokens >= 0
+      ? { decodedOutputTokens: Math.trunc(live.decodedOutputTokens) }
       : {}),
     ...(live?.durationMs !== undefined && Number.isFinite(live.durationMs) && live.durationMs >= 0
       ? { durationMs: live.durationMs }
@@ -2260,6 +2303,8 @@ interface ActiveAcpTurn {
   readonly promptStarted: Deferred.Deferred<void, never>;
   promptUsage: EffectAcpSchema.Usage | undefined;
   turnUsageWatcher: AcpTurnUsageWatcher | undefined;
+  readonly stepTiming: TurnStepTimingTracker;
+  hadToolCalls: boolean;
   observedTurnUsage: AcpTurnUsageSample | undefined;
   liveTokenUsage: OrchestrationV2ProviderTurnTokenUsage | undefined;
   lastEmittedWatcherUsageFingerprint: string | undefined;
@@ -6649,6 +6694,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               ) {
                 const updatedAt = DateTime.formatIso(yield* DateTime.now);
                 const previousLive = context.liveTokenUsage;
+                const trackerSummary = context.stepTiming.summarize();
                 const mergedCounters: AcpTurnLiveTokenUsage = {
                   ...usageUpdateCounters,
                   // Preserve positive cache counters observed earlier in the same turn when a
@@ -6667,6 +6713,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   previousLive?.cacheCreationTokens !== undefined &&
                   previousLive.cacheCreationTokens > 0
                     ? { cacheCreationTokens: previousLive.cacheCreationTokens }
+                    : {}),
+                  ...(trackerSummary.ttftMs !== undefined ? { ttftMs: trackerSummary.ttftMs } : {}),
+                  ...(trackerSummary.decodeMs !== undefined
+                    ? { decodeMs: trackerSummary.decodeMs }
+                    : {}),
+                  ...(trackerSummary.decodedOutputTokens !== undefined
+                    ? { decodedOutputTokens: trackerSummary.decodedOutputTokens }
+                    : {}),
+                  ...(trackerSummary.modelDurationMs !== undefined
+                    ? { durationMs: trackerSummary.modelDurationMs }
                     : {}),
                 };
                 const rootLiveUsage = buildAcpProviderTurnTokenUsage({
@@ -6724,10 +6780,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     contextUsage: stateEvent.usage,
                     sample: effectiveSample,
                     updatedAt,
+                    preferSampleContextUsed: true,
                   });
                   if (liveTokenUsage !== undefined) {
                     context.liveTokenUsage = liveTokenUsage;
-                    effectiveContextUsage = enrichAcpContextUsage(stateEvent.usage, liveTokenUsage);
+                    const hasStepContextUsed =
+                      effectiveSample.liveTokenUsage?.contextUsedTokens !== undefined &&
+                      effectiveSample.liveTokenUsage.contextUsedTokens > 0;
+                    effectiveContextUsage = enrichAcpContextUsage(
+                      stateEvent.usage,
+                      liveTokenUsage,
+                      { updateUsedTokens: hasStepContextUsed },
+                    );
                     const reportedModel =
                       effectiveSample.models?.at(-1) ?? effectiveSample.usage?.models?.at(-1);
                     context.lastEmittedWatcherUsageFingerprint = watcherUsageFingerprint(
@@ -7110,6 +7174,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             case "agent_message_chunk": {
               const text = acpContentBlockDisplayText(update.content);
               if (text !== undefined) {
+                if (context.turnUsageWatcher === undefined && text.length > 0) {
+                  context.stepTiming.recordTokenDelta(yield* Clock.currentTimeMillis);
+                }
                 const startsNewAssistantSegment = context.assistant.current === null;
                 if (context.pendingInjectedReport.size > 0) {
                   const reportedTaskIds = [...context.pendingInjectedReport];
@@ -7129,6 +7196,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             case "agent_thought_chunk": {
               const text = acpContentBlockDisplayText(update.content);
               if (text !== undefined) {
+                if (context.turnUsageWatcher === undefined && text.length > 0) {
+                  context.stepTiming.recordTokenDelta(yield* Clock.currentTimeMillis);
+                }
                 yield* appendText(context, "reasoning", text, update.messageId);
               }
               break;
@@ -7277,7 +7347,31 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               const parsed = parseSessionUpdateEvent(notification);
               for (const event of parsed.events) {
                 if (event._tag === "ToolCallUpdated") {
+                  const incomingToolStatus = toolStatus(event.toolCall.status);
+                  if (context.turnUsageWatcher === undefined) {
+                    if (
+                      incomingToolStatus === "pending" ||
+                      incomingToolStatus === "running" ||
+                      incomingToolStatus === "waiting"
+                    ) {
+                      context.hadToolCalls = true;
+                      context.stepTiming.finishActiveStep(yield* Clock.currentTimeMillis);
+                    }
+                  }
                   yield* emitTool(context, event.toolCall, undefined, event.rawPayload);
+                  if (
+                    context.turnUsageWatcher === undefined &&
+                    (incomingToolStatus === "completed" || incomingToolStatus === "failed")
+                  ) {
+                    context.hadToolCalls = true;
+                    const anyForegroundToolActive = [...context.tools.values()].some((tool) => {
+                      const st = toolStatus(tool.status);
+                      return st === "pending" || st === "running" || st === "waiting";
+                    });
+                    if (!anyForegroundToolActive) {
+                      context.stepTiming.startStep(yield* Clock.currentTimeMillis);
+                    }
+                  }
                 } else if (event._tag === "PlanUpdated") {
                   yield* emitPlan(context, event.payload, update.sessionUpdate !== "plan");
                 } else if (event._tag === "NoticeReceived") {
@@ -7314,6 +7408,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           generation: number,
           transportRequestId: string,
         ) {
+          if (context.turnUsageWatcher === undefined) {
+            context.hadToolCalls = true;
+            context.stepTiming.finishActiveStep(yield* Clock.currentTimeMillis);
+          }
           yield* closeTextStreams(context);
           const parsed = parsePermissionRequest(params);
           const approvalOptions = flavor.approvalOptions?.(params);
@@ -9595,6 +9693,25 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     context.observedTurnUsage.models.length > 0
                   ? context.observedTurnUsage.models
                   : undefined;
+            const trackerTiming =
+              context.turnUsageWatcher === undefined ? context.stepTiming.summarize() : undefined;
+            const resolvedTtftMs = observedAvailable?.ttftMs ?? trackerTiming?.ttftMs;
+            const resolvedDecodeMs =
+              observedOutputMatchesMapped && observedAvailable?.decodeMs !== undefined
+                ? observedAvailable.decodeMs
+                : trackerTiming?.decodeMs;
+            const resolvedDecodedOutputTokens =
+              observedOutputMatchesMapped && observedAvailable?.decodeMs !== undefined
+                ? observedAvailable.decodedOutputTokens
+                : trackerTiming?.decodedOutputTokens;
+            const resolvedModelDurationMs =
+              observedOutputMatchesMapped && observedAvailable?.modelDurationMs !== undefined
+                ? observedAvailable.modelDurationMs
+                : trackerTiming?.modelDurationMs;
+            const resolvedLatestOutput =
+              observedAvailable?.latestStepOutputTokens ?? trackerTiming?.latestStepOutputTokens;
+            const resolvedLatestDecodeMs =
+              observedAvailable?.latestStepDecodeMs ?? trackerTiming?.latestStepDecodeMs;
             const mapped =
               rawMapped.usageStatus === "unavailable"
                 ? rawMapped
@@ -9607,21 +9724,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     ...(resolvedReasoning === undefined
                       ? {}
                       : { reasoningTokens: resolvedReasoning }),
-                    ...(observedAvailable?.ttftMs === undefined
+                    ...(resolvedTtftMs === undefined ? {} : { ttftMs: resolvedTtftMs }),
+                    ...(resolvedDecodeMs === undefined ? {} : { decodeMs: resolvedDecodeMs }),
+                    ...(resolvedDecodedOutputTokens === undefined
                       ? {}
-                      : { ttftMs: observedAvailable.ttftMs }),
-                    ...(observedOutputMatchesMapped && observedAvailable?.decodeMs !== undefined
-                      ? { decodeMs: observedAvailable.decodeMs }
-                      : {}),
-                    ...(observedOutputMatchesMapped &&
-                    observedAvailable?.modelDurationMs !== undefined
-                      ? { modelDurationMs: observedAvailable.modelDurationMs }
-                      : {}),
-                    ...(observedAvailable?.latestStepOutputTokens !== undefined &&
-                    observedAvailable.latestStepDecodeMs !== undefined
+                      : { decodedOutputTokens: resolvedDecodedOutputTokens }),
+                    ...(resolvedModelDurationMs === undefined
+                      ? {}
+                      : { modelDurationMs: resolvedModelDurationMs }),
+                    ...(resolvedLatestOutput !== undefined && resolvedLatestDecodeMs !== undefined
                       ? {
-                          latestStepOutputTokens: observedAvailable.latestStepOutputTokens,
-                          latestStepDecodeMs: observedAvailable.latestStepDecodeMs,
+                          latestStepOutputTokens: resolvedLatestOutput,
+                          latestStepDecodeMs: resolvedLatestDecodeMs,
                         }
                       : {}),
                     ...(mergedModels === undefined ? {} : { models: mergedModels }),
@@ -10064,6 +10178,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               .pipe(Effect.catchCause(() => Effect.undefined));
             if (nativeSubagentUsage !== undefined) {
               context.nativeSubagentUsage = nativeSubagentUsage;
+            }
+          }
+          if (context.turnUsageWatcher === undefined) {
+            const settleMs = DateTime.toEpochMillis(now);
+            const promptOut = context.promptUsage?.outputTokens ?? 0;
+            if (!context.hadToolCalls && promptOut > 0) {
+              context.stepTiming.completeStep(promptOut, settleMs);
+            } else {
+              // Multi-step ACP turns without per-step usage splits must never feed aggregate
+              // outputTokens into the final step's decodeMs; preserve step-averaged TTFT & pure modelDurationMs.
+              context.stepTiming.finishActiveStep(settleMs);
             }
           }
           const turn = providerTurnPayload(context, settledStatus, now);
@@ -10997,6 +11122,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               promptStarted,
               promptUsage: undefined,
               turnUsageWatcher,
+              stepTiming: createTurnStepTimingTracker(),
+              hadToolCalls: false,
               observedTurnUsage: undefined,
               liveTokenUsage: undefined,
               lastEmittedWatcherUsageFingerprint: undefined,
@@ -11187,6 +11314,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               released: context.foregroundIdle,
             };
             context.promptSentAt = yield* Clock.currentTimeMillis;
+            if (context.turnUsageWatcher === undefined) {
+              context.stepTiming.startStep(context.promptSentAt);
+            }
             if (promptInactivityTimeoutMillis !== undefined) {
               context.inactivityWatchdog = yield* watchPromptInactivity(
                 context,
@@ -11375,6 +11505,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   context.promptSettledStatus = null;
                   context.backgroundFinalizeGeneration += 1;
                   context.promptSentAt = yield* Clock.currentTimeMillis;
+                  if (context.turnUsageWatcher === undefined) {
+                    context.stepTiming.startStep(context.promptSentAt);
+                  }
                   context.lastProgressAt = context.promptSentAt;
                   const watchdog = context.inactivityWatchdog;
                   context.inactivityWatchdog = undefined;
