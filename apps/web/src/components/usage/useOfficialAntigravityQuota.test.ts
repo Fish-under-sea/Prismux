@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, ProjectId } from "@prismux/core-contracts";
 import type { EnvironmentProject } from "@prismux/client-runtime/state/shell";
 

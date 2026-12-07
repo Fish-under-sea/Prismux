@@ -238,7 +238,7 @@ export function UsageLimitsSection({
     [...hiddenProviders].map((provider) => PROVIDER_PRESENTATION[provider].driverKind),
   );
   const isVisible = (driver: ServerProvider["driver"]) => !hiddenDrivers.has(driver);
-  const antigravityVisible = isVisible("antigravity");
+  const antigravityVisible = !hiddenProviders.has("antigravity");
   const hasAntigravityProvider = [...presentations].some(
     ([id, presentation]) =>
       (selectedEnvironmentIds === null || selectedEnvironmentIds.has(id)) &&
