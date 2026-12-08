@@ -1,45 +1,27 @@
-import { useCallback, useId, useMemo, useState, type CSSProperties } from "react";
+import { useCallback, useId, useState, type CSSProperties } from "react";
 
 import { cn } from "~/lib/utils";
-import { ContextTreemapView } from "./ContextTreemapView";
 import type { SessionTelemetryCopy } from "./sessionTelemetry.copy";
 import {
   computeContextVialTicks,
   formatContextBreakdownTokens,
   type ContextBarTone,
-  type ContextBreakdownBucketKey,
   type ContextBreakdownCategory,
-  type ContextBreakdownDetailItem,
   type ResolvedTelemetryDisplay,
 } from "./sessionTelemetry.logic";
 import "./ContextWindowVialPopover.css";
 
-export type ContextGaugeViewMode = "treemap" | "vial" | "bar";
+export type ContextGaugeViewMode = "vial" | "bar";
 
 const CONTEXT_GAUGE_STYLE_STORAGE_KEY = "prismux.contextGaugeStyle";
-const DEFAULT_VISIBLE_DETAIL_ITEMS = 8;
-
-const FILTERABLE_BUCKETS: ReadonlyArray<ContextBreakdownBucketKey> = [
-  "system_prompt",
-  "mcp",
-  "skills",
-  "memory",
-  "tools",
-  "messages",
-];
-
-function isFilterableBucketKey(key: string): key is ContextBreakdownBucketKey {
-  return (FILTERABLE_BUCKETS as ReadonlyArray<string>).includes(key);
-}
 
 function readStoredContextGaugeMode(): ContextGaugeViewMode {
   try {
-    if (typeof window === "undefined" || !window.localStorage) return "treemap";
+    if (typeof window === "undefined" || !window.localStorage) return "vial";
     const stored = window.localStorage.getItem(CONTEXT_GAUGE_STYLE_STORAGE_KEY);
-    if (stored === "vial" || stored === "bar" || stored === "treemap") return stored;
-    return "treemap";
+    return stored === "bar" ? "bar" : "vial";
   } catch {
-    return "treemap";
+    return "vial";
   }
 }
 
@@ -51,25 +33,6 @@ function writeStoredContextGaugeMode(mode: ContextGaugeViewMode): void {
   } catch {
     // Ignore storage quota or sandbox restrictions
   }
-}
-
-function TreemapModeIcon({ className }: { readonly className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.45"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className={className}
-    >
-      <rect x="2" y="2.5" width="7" height="11" rx="1.4" />
-      <rect x="10.5" y="2.5" width="3.5" height="5" rx="1.2" />
-      <rect x="10.5" y="9" width="3.5" height="4.5" rx="1.2" />
-    </svg>
-  );
 }
 
 function MinimalBarModeIcon({ className }: { readonly className?: string }) {
@@ -691,136 +654,6 @@ export function ContextMinimalVerticalBar({
   );
 }
 
-function resolveHealthBadge(
-  tone: ContextBarTone,
-  copy: SessionTelemetryCopy,
-): {
-  readonly label: string;
-  readonly className: string;
-} {
-  switch (tone) {
-    case "normal":
-      return {
-        label: copy.contextHealthHealthy,
-        className:
-          "border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:border-emerald-400/30 dark:bg-emerald-400/14 dark:text-emerald-300",
-      };
-    case "warning":
-      return {
-        label: copy.contextHealthElevated,
-        className:
-          "border-amber-500/35 bg-amber-500/12 text-amber-700 dark:border-amber-400/30 dark:bg-amber-400/14 dark:text-amber-300",
-      };
-    case "critical":
-      return {
-        label: copy.contextHealthCritical,
-        className:
-          "border-rose-500/35 bg-rose-500/12 text-rose-700 dark:border-rose-400/30 dark:bg-rose-400/14 dark:text-rose-300",
-      };
-    default:
-      return {
-        label: copy.contextHealthUnknown,
-        className:
-          "border-border/75 bg-foreground/6 text-muted-foreground dark:border-white/14 dark:bg-white/8",
-      };
-  }
-}
-
-function ContextDetailItemsSection({
-  items,
-  expanded,
-  onToggleExpand,
-  copy,
-  compact = false,
-}: {
-  readonly items: readonly ContextBreakdownDetailItem[];
-  readonly expanded: boolean;
-  readonly onToggleExpand: () => void;
-  readonly copy: SessionTelemetryCopy;
-  readonly compact?: boolean | undefined;
-}) {
-  if (items.length === 0) return null;
-  const maxItemTokens = items[0]?.tokens ?? 1;
-  const visibleItems = expanded ? items : items.slice(0, DEFAULT_VISIBLE_DETAIL_ITEMS);
-  const hasOverflow = items.length > DEFAULT_VISIBLE_DETAIL_ITEMS;
-
-  return (
-    <div
-      data-context-detail-items="true"
-      className={cn(
-        "flex flex-col gap-1 border-t border-border/60 pt-2 dark:border-white/10",
-        compact ? "mt-1.5" : "mt-2",
-      )}
-    >
-      <div className="flex items-center justify-between gap-2 px-1">
-        <span className="text-2xs font-semibold tracking-wide text-muted-foreground">
-          {copy.contextItemsHeading}
-        </span>
-        <span className="text-2xs tabular-nums text-muted-foreground/80">{items.length}</span>
-      </div>
-      <div className="flex max-h-[168px] flex-col gap-0.5 overflow-y-auto pr-0.5">
-        {visibleItems.map((item) => {
-          const barWidthPct = Math.max(4, Math.min(100, (item.tokens / maxItemTokens) * 100));
-          return (
-            <div
-              key={item.id}
-              data-context-detail-item={item.id}
-              data-context-detail-bucket={item.bucket}
-              title={
-                item.path
-                  ? `${item.path} · ${formatContextBreakdownTokens(item.tokens)}`
-                  : item.label
-              }
-              className="flex min-h-6 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs hover:bg-foreground/5 dark:hover:bg-white/6"
-            >
-              <span
-                aria-hidden="true"
-                className="size-1.5 shrink-0 rounded-full"
-                style={{ backgroundColor: item.color }}
-              />
-              <span className="min-w-0 flex-1 truncate text-foreground">
-                {item.path && item.path !== item.label ? item.path : item.label}
-              </span>
-              {item.badge ? (
-                <span className="shrink-0 rounded bg-foreground/[0.07] px-1 py-0.25 text-[10px] leading-4 font-medium text-muted-foreground dark:bg-white/[0.08]">
-                  {item.badge}
-                </span>
-              ) : null}
-              {item.count && item.count > 1 ? (
-                <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground/85">
-                  ×{item.count}
-                </span>
-              ) : null}
-              <span
-                aria-hidden="true"
-                className="hidden h-1.5 w-10 shrink-0 overflow-hidden rounded-full bg-foreground/10 sm:inline-block dark:bg-white/10"
-              >
-                <span
-                  className="block h-full rounded-full"
-                  style={{ width: `${barWidthPct.toFixed(0)}%`, backgroundColor: item.color }}
-                />
-              </span>
-              <span className="min-w-11 shrink-0 text-right text-2xs font-medium tabular-nums text-muted-foreground">
-                {formatContextBreakdownTokens(item.tokens)}
-              </span>
-            </div>
-          );
-        })}
-      </div>
-      {hasOverflow ? (
-        <button
-          type="button"
-          data-context-detail-expand="true"
-          onClick={onToggleExpand}
-          className="mt-0.5 self-start rounded-md px-1.5 py-0.5 text-2xs font-medium text-muted-foreground transition-colors hover:bg-foreground/6 hover:text-foreground dark:hover:bg-white/8"
-        >
-          {expanded ? copy.contextCollapseItems : copy.formatContextExpandItems(items.length)}
-        </button>
-      ) : null}
-    </div>
-  );
-}
-
 export function ContextWindowVialPopover({
   display,
   copy,
@@ -832,28 +665,13 @@ export function ContextWindowVialPopover({
   const [gaugeMode, setGaugeMode] = useState<ContextGaugeViewMode>(() =>
     readStoredContextGaugeMode(),
   );
-  const [selectedBucket, setSelectedBucket] = useState<ContextBreakdownBucketKey | "all">("all");
-  const [itemsExpanded, setItemsExpanded] = useState(false);
-
-  const handleSelectGaugeMode = useCallback((mode: ContextGaugeViewMode) => {
-    setGaugeMode(mode);
-    writeStoredContextGaugeMode(mode);
-  }, []);
-
   const handleToggleGaugeMode = useCallback(() => {
     setGaugeMode((prev) => {
-      const next: ContextGaugeViewMode = prev === "vial" ? "bar" : prev === "bar" ? "vial" : "vial";
+      const next: ContextGaugeViewMode = prev === "vial" ? "bar" : "vial";
       writeStoredContextGaugeMode(next);
       return next;
     });
   }, []);
-
-  const handleSelectBucket = useCallback((key: string) => {
-    if (!isFilterableBucketKey(key)) return;
-    setSelectedBucket((prev) => (prev === key ? "all" : key));
-    setItemsExpanded(false);
-  }, []);
-
   const { contextBreakdown } = display;
 
   const effectivePercent =
@@ -871,39 +689,16 @@ export function ContextWindowVialPopover({
 
   const usedTokens = display.contextUsedTokens ?? contextBreakdown.usedTokens;
   const maxTokens = display.contextMaxTokens ?? contextBreakdown.maxTokens;
-  const remainingTokens = contextBreakdown.remainingTokens;
   const usedFormatted = usedTokens !== null ? formatContextBreakdownTokens(usedTokens) : "0";
   const maxFormatted =
     maxTokens !== null ? formatContextBreakdownTokens(maxTokens) : EMPTY_METRIC_DASH;
   const ratioText = `${usedFormatted} / ${maxFormatted}`;
 
   const pal = VIAL_PALETTES[display.contextBarTone];
-  const healthBadge = resolveHealthBadge(display.contextBarTone, copy);
   const activeCategories = contextBreakdown.categories.filter(
     (cat) => cat.group !== "free" && cat.tokens > 0,
   );
   const activeTotalTokens = activeCategories.reduce((acc, cat) => acc + cat.tokens, 0);
-
-  const availableFilterBuckets = useMemo(() => {
-    const present = new Set<ContextBreakdownBucketKey>();
-    for (const cat of activeCategories) {
-      if (isFilterableBucketKey(cat.key)) present.add(cat.key);
-    }
-    for (const item of contextBreakdown.items) {
-      present.add(item.bucket);
-    }
-    return FILTERABLE_BUCKETS.filter((bucket) => present.has(bucket));
-  }, [activeCategories, contextBreakdown.items]);
-
-  const effectiveFilter =
-    selectedBucket !== "all" && availableFilterBuckets.includes(selectedBucket)
-      ? selectedBucket
-      : "all";
-
-  const filteredItems = useMemo(() => {
-    if (effectiveFilter === "all") return contextBreakdown.items;
-    return contextBreakdown.items.filter((item) => item.bucket === effectiveFilter);
-  }, [contextBreakdown.items, effectiveFilter]);
 
   const windowTurnsBadgeText = copy.formatContextWindowTurnsBadge(
     contextBreakdown.activeWindowTurnCount,
@@ -915,392 +710,6 @@ export function ContextWindowVialPopover({
     copy.formatContextCompactionBadge(display.compactionCount, display.rounds);
   const hasBreakdownData = contextBreakdown.categories.length > 0;
   const hasUsedSummary = contextBreakdown.source !== "empty" && activeTotalTokens > 0;
-  const cacheHitRateText =
-    typeof display.cacheHitRate === "number" && Number.isFinite(display.cacheHitRate)
-      ? `${Math.round(display.cacheHitRate * 100)}%`
-      : null;
-
-  const modeSwitcher = (
-    <div
-      data-context-mode-switcher="true"
-      role="group"
-      aria-label={copy.contextWindowTitle}
-      className="inline-flex shrink-0 items-center rounded-lg border border-border/70 bg-background/55 p-0.5 dark:border-white/12 dark:bg-white/[0.05]"
-    >
-      {(
-        [
-          {
-            mode: "treemap",
-            label: copy.contextModeTreemap,
-            icon: <TreemapModeIcon className="size-3" />,
-          },
-          {
-            mode: "vial",
-            label: copy.contextModeVial,
-            icon: <LiquidVialModeIcon className="size-3" />,
-          },
-          {
-            mode: "bar",
-            label: copy.contextModeBar,
-            icon: <MinimalBarModeIcon className="size-3" />,
-          },
-        ] as const
-      ).map((option) => {
-        const active = gaugeMode === option.mode;
-        return (
-          <button
-            key={option.mode}
-            type="button"
-            data-context-mode-button={option.mode}
-            aria-pressed={active}
-            onClick={() => handleSelectGaugeMode(option.mode)}
-            title={option.label}
-            className={cn(
-              "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-2xs font-medium transition-colors focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none",
-              active
-                ? "bg-foreground/12 text-foreground shadow-xs dark:bg-white/16"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {option.icon}
-            <span className="hidden sm:inline">{option.label}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
-
-  const stackedBar = (
-    <div
-      role="progressbar"
-      aria-label={copy.contextBreakdownTitle}
-      aria-valuenow={Math.round(clampedBarPercent)}
-      aria-valuemin={0}
-      aria-valuemax={100}
-      data-context-bar-tone={display.contextBarTone}
-      data-context-stacked-bar="true"
-      className="flex h-2 w-full gap-0.5 overflow-hidden rounded-full bg-foreground/12 dark:bg-white/12"
-    >
-      {activeCategories.map((cat) => {
-        const rawSharePct =
-          cat.percent !== null
-            ? Math.max(0, Math.min(100, cat.percent))
-            : activeTotalTokens > 0
-              ? (cat.tokens / activeTotalTokens) * clampedBarPercent
-              : 0;
-        const isHighlighted = highlightedKey === cat.key;
-        const isDimmed = highlightedKey !== null && highlightedKey !== "free" && !isHighlighted;
-        return (
-          <span
-            key={cat.key}
-            data-context-bar-slice={cat.key}
-            data-highlighted={isHighlighted ? "true" : "false"}
-            onPointerEnter={() => setHighlightedKey(cat.key)}
-            onPointerLeave={() => setHighlightedKey(null)}
-            className={cn(
-              "h-full first:rounded-l-full last:rounded-r-full transition-[opacity,filter] duration-150 motion-reduce:transition-none",
-              isHighlighted && "brightness-125",
-              isDimmed && "opacity-45",
-            )}
-            style={{
-              width: `${rawSharePct.toFixed(2)}%`,
-              minWidth: rawSharePct > 0 ? "3px" : undefined,
-              backgroundColor: cat.color,
-            }}
-          />
-        );
-      })}
-    </div>
-  );
-
-  const summaryLine = (
-    <div
-      data-context-breakdown-summary="true"
-      className="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground tabular-nums"
-    >
-      {hasUsedSummary ? (
-        <>
-          <span>
-            {copy.contextSummarySystem}{" "}
-            {formatContextBreakdownTokens(contextBreakdown.summary.systemTokens)}
-          </span>
-          <span aria-hidden="true" className="opacity-50">
-            ·
-          </span>
-          <span>
-            {copy.contextSummaryConversation}{" "}
-            {formatContextBreakdownTokens(contextBreakdown.summary.conversationTokens)}
-          </span>
-          <span aria-hidden="true" className="opacity-50">
-            ·
-          </span>
-          <span>
-            {copy.contextSummaryTools}{" "}
-            {formatContextBreakdownTokens(contextBreakdown.summary.toolTokens)}
-          </span>
-          {contextBreakdown.summary.unaccountedTokens > 0 ? (
-            <>
-              <span aria-hidden="true" className="opacity-50">
-                ·
-              </span>
-              <span data-context-summary-unaccounted="true">
-                {copy.contextSummaryUnaccounted}{" "}
-                {formatContextBreakdownTokens(contextBreakdown.summary.unaccountedTokens)}
-              </span>
-            </>
-          ) : null}
-        </>
-      ) : (
-        <span>
-          {`${copy.contextSummarySystem} ${EMPTY_METRIC_DASH} · ${copy.contextSummaryConversation} ${EMPTY_METRIC_DASH} · ${copy.contextSummaryTools} ${EMPTY_METRIC_DASH}`}
-        </span>
-      )}
-    </div>
-  );
-
-  const categoryRows = (
-    <div data-context-breakdown-rows="true" className="mt-2 flex flex-col gap-0.5 overflow-y-auto">
-      {hasBreakdownData ? (
-        contextBreakdown.categories.map((cat) => {
-          const isFree = cat.group === "free";
-          const isHighlighted = highlightedKey === cat.key;
-          const isFilterable =
-            isFilterableBucketKey(cat.key) &&
-            contextBreakdown.items.some((i) => i.bucket === cat.key);
-          const pctText = cat.percent !== null ? `${cat.percent.toFixed(1)}%` : EMPTY_METRIC_DASH;
-          return (
-            <div
-              key={cat.key}
-              data-context-category-row={cat.key}
-              data-highlighted={isHighlighted ? "true" : "false"}
-              onPointerEnter={() => setHighlightedKey(cat.key)}
-              onPointerLeave={() => setHighlightedKey(null)}
-              onClick={isFilterable ? () => handleSelectBucket(cat.key) : undefined}
-              className={cn(
-                "flex min-h-6 items-center gap-2 rounded-md px-1.5 text-xs leading-6 tabular-nums transition-colors duration-100 motion-reduce:transition-none",
-                isFilterable && "cursor-pointer",
-                isHighlighted
-                  ? "bg-foreground/7 dark:bg-white/8"
-                  : "hover:bg-foreground/5 dark:hover:bg-white/6",
-              )}
-            >
-              <span
-                aria-hidden="true"
-                className={cn(
-                  "size-2 shrink-0 rounded-xs",
-                  isFree && "bg-foreground/25 dark:bg-white/25",
-                )}
-                style={isFree ? undefined : { backgroundColor: cat.color }}
-              />
-              <span
-                className={cn(
-                  "min-w-0 flex-1 truncate",
-                  isFree ? "text-muted-foreground" : "text-foreground",
-                )}
-              >
-                {copy.formatContextCategoryLabel(cat.key, cat.label)}
-              </span>
-              <span className="shrink-0 text-xs text-muted-foreground">
-                {formatContextBreakdownTokens(cat.tokens)}
-              </span>
-              <span className="min-w-11 shrink-0 text-right text-xs font-semibold text-foreground">
-                {pctText}
-              </span>
-            </div>
-          );
-        })
-      ) : (
-        <div
-          data-context-breakdown-empty="true"
-          className="py-4 text-center text-xs text-muted-foreground"
-        >
-          {copy.contextWaitingData}
-        </div>
-      )}
-    </div>
-  );
-
-  const footerNote = contextBreakdown.hasFullHistorySummary ? (
-    <div
-      data-context-estimated-note="true"
-      className="mt-1.5 px-1.5 text-2xs text-muted-foreground/80"
-    >
-      {copy.contextFullHistoryFootnote}
-    </div>
-  ) : contextBreakdown.source === "transcript-estimate" ? (
-    <div
-      data-context-estimated-note="true"
-      className="mt-1.5 px-1.5 text-2xs text-muted-foreground/80"
-    >
-      {copy.contextEstimatedFootnote}
-    </div>
-  ) : null;
-
-  if (gaugeMode === "treemap") {
-    return (
-      <div
-        data-telemetry-popover="context"
-        data-context-gauge-mode="treemap"
-        aria-label={copy.contextWindowTitle}
-        className="flex flex-col gap-2.5 p-3.5 text-popover-foreground"
-      >
-        {/* Top Summary Header: Title + Health Badge + Used/Max + Mode Switcher */}
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex min-w-0 flex-col gap-1">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-sm font-semibold tracking-tight text-foreground">
-                {copy.contextBreakdownTitle}
-              </span>
-              <span
-                data-context-health-badge={display.contextBarTone}
-                className={cn(
-                  "inline-flex items-center rounded-full border px-1.5 py-0.25 text-[10px] leading-4 font-semibold",
-                  healthBadge.className,
-                )}
-              >
-                {healthBadge.label}
-              </span>
-              <span
-                data-context-vial-percent="true"
-                className={cn("text-sm font-bold tabular-nums tracking-tight", pal.textClass)}
-              >
-                {pctReadoutText}
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-2xs tabular-nums text-muted-foreground">
-              <span data-context-vial-ratio="true" className="font-medium text-foreground/85">
-                {ratioText}
-              </span>
-              {remainingTokens !== null ? (
-                <>
-                  <span aria-hidden="true" className="opacity-50">
-                    ·
-                  </span>
-                  <span>
-                    {copy.formatContextRemainingInline(
-                      formatContextBreakdownTokens(remainingTokens),
-                    )}
-                  </span>
-                </>
-              ) : null}
-              {cacheHitRateText ? (
-                <>
-                  <span aria-hidden="true" className="opacity-50">
-                    ·
-                  </span>
-                  <span data-context-cache-hit="true">
-                    {copy.formatCacheHitInline(cacheHitRateText)}
-                  </span>
-                </>
-              ) : null}
-            </div>
-          </div>
-          {modeSwitcher}
-        </div>
-
-        {/* Full-History Turns & Compaction Metadata Strip */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span
-            data-context-compaction-badge="true"
-            data-compaction-count={display.compactionCount}
-            className={cn(
-              "inline-flex items-center tabular-nums",
-              display.compactionCount > 0
-                ? "rounded-full border border-border/75 bg-foreground/6 px-2 py-0.5 text-2xs font-medium text-foreground dark:border-white/14 dark:bg-white/8"
-                : "text-2xs text-muted-foreground",
-            )}
-          >
-            {compactionBadgeText}
-          </span>
-          {maxTokens !== null ? (
-            <span className="text-[10px] text-muted-foreground/80">
-              {copy.contextAutoCompactLabel} 80%
-            </span>
-          ) : null}
-        </div>
-
-        {/* Interactive Squarified Treemap + Synchronized Horizontal Stacked Bar */}
-        <div className="flex flex-col gap-2">
-          <ContextTreemapView
-            categories={contextBreakdown.categories}
-            tone={display.contextBarTone}
-            maxTokens={maxTokens}
-            highlightedCategoryKey={highlightedKey}
-            selectedFilterKey={effectiveFilter === "all" ? null : effectiveFilter}
-            onHoverCategory={setHighlightedKey}
-            onSelectCategory={handleSelectBucket}
-            copy={copy}
-          />
-          {stackedBar}
-        </div>
-
-        {/* Filterable Breakdown Card */}
-        <div
-          data-context-breakdown-column="true"
-          className="flex min-w-0 flex-col rounded-xl border border-border/70 bg-foreground/3 p-2.5 dark:border-white/10 dark:bg-white/4"
-        >
-          {/* Category Filter Pills (shown when detailed items exist across >= 1 bucket) */}
-          {availableFilterBuckets.length > 0 && contextBreakdown.items.length > 0 ? (
-            <div
-              data-context-filter-tabs="true"
-              className="mb-1.5 flex flex-wrap items-center gap-1"
-            >
-              <button
-                type="button"
-                data-context-filter-tab="all"
-                aria-pressed={effectiveFilter === "all"}
-                onClick={() => {
-                  setSelectedBucket("all");
-                  setItemsExpanded(false);
-                }}
-                className={cn(
-                  "rounded-md px-2 py-0.5 text-2xs font-medium transition-colors",
-                  effectiveFilter === "all"
-                    ? "bg-foreground/14 text-foreground dark:bg-white/16"
-                    : "text-muted-foreground hover:bg-foreground/6 hover:text-foreground dark:hover:bg-white/8",
-                )}
-              >
-                {copy.contextFilterAll}
-              </button>
-              {availableFilterBuckets.map((bucket) => {
-                const isActive = effectiveFilter === bucket;
-                return (
-                  <button
-                    key={bucket}
-                    type="button"
-                    data-context-filter-tab={bucket}
-                    aria-pressed={isActive}
-                    onClick={() => handleSelectBucket(bucket)}
-                    className={cn(
-                      "rounded-md px-2 py-0.5 text-2xs font-medium transition-colors",
-                      isActive
-                        ? "bg-foreground/14 text-foreground dark:bg-white/16"
-                        : "text-muted-foreground hover:bg-foreground/6 hover:text-foreground dark:hover:bg-white/8",
-                    )}
-                  >
-                    {copy.formatContextCategoryLabel(bucket, bucket)}
-                  </button>
-                );
-              })}
-            </div>
-          ) : null}
-
-          {summaryLine}
-
-          {effectiveFilter === "all" ? categoryRows : null}
-
-          <ContextDetailItemsSection
-            items={filteredItems}
-            expanded={itemsExpanded}
-            onToggleExpand={() => setItemsExpanded((prev) => !prev)}
-            copy={copy}
-          />
-
-          {footerNote}
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div
@@ -1383,8 +792,8 @@ export function ContextWindowVialPopover({
           data-context-breakdown-column="true"
           className="flex min-w-0 flex-col rounded-xl border border-border/70 bg-foreground/3 p-3 dark:border-white/10 dark:bg-white/4"
         >
-          {/* Header + Inline Readout (bar mode) + Mode Switch + Compaction Badge */}
-          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 pb-2">
+          {/* Header + Inline Readout (bar mode) + Compaction Badge */}
+          <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 pb-2">
             <div className="flex min-w-0 items-baseline gap-1.5">
               <span className="truncate text-sm font-semibold tracking-tight text-foreground">
                 {copy.contextBreakdownTitle}
@@ -1412,43 +821,182 @@ export function ContextWindowVialPopover({
                 </span>
               ) : null}
             </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              <span
-                data-context-compaction-badge="true"
-                data-compaction-count={display.compactionCount}
-                className={cn(
-                  "shrink-0 tabular-nums",
-                  display.compactionCount > 0
-                    ? "rounded-full border border-border/75 bg-foreground/6 px-2 py-0.5 text-2xs font-medium text-foreground dark:border-white/14 dark:bg-white/8"
-                    : "text-xs text-muted-foreground",
-                )}
-              >
-                {compactionBadgeText}
-              </span>
-              <button
-                type="button"
-                data-context-mode-button="treemap"
-                onClick={() => handleSelectGaugeMode("treemap")}
-                title={copy.contextModeTreemap}
-                aria-label={copy.contextModeTreemap}
-                className="inline-flex size-5 items-center justify-center rounded border border-border/60 bg-background/55 text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground dark:border-white/12 dark:bg-white/[0.06] dark:hover:bg-white/14"
-              >
-                <TreemapModeIcon className="size-3" />
-              </button>
-            </div>
+            <span
+              data-context-compaction-badge="true"
+              data-compaction-count={display.compactionCount}
+              className={cn(
+                "shrink-0 tabular-nums",
+                display.compactionCount > 0
+                  ? "rounded-full border border-border/75 bg-foreground/6 px-2 py-0.5 text-2xs font-medium text-foreground dark:border-white/14 dark:bg-white/8"
+                  : "text-xs text-muted-foreground",
+              )}
+            >
+              {compactionBadgeText}
+            </span>
           </div>
 
-          {stackedBar}
-          {summaryLine}
-          {categoryRows}
-          <ContextDetailItemsSection
-            items={filteredItems}
-            expanded={itemsExpanded}
-            onToggleExpand={() => setItemsExpanded((prev) => !prev)}
-            copy={copy}
-            compact
-          />
-          {footerNote}
+          {/* Multi-segment horizontal stacked bar */}
+          <div
+            role="progressbar"
+            aria-label={copy.contextBreakdownTitle}
+            aria-valuenow={Math.round(clampedBarPercent)}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            data-context-bar-tone={display.contextBarTone}
+            data-context-stacked-bar="true"
+            className="flex h-2 w-full gap-0.5 overflow-hidden rounded-full bg-foreground/12 dark:bg-white/12"
+          >
+            {activeCategories.map((cat) => {
+              const rawSharePct =
+                cat.percent !== null
+                  ? Math.max(0, Math.min(100, cat.percent))
+                  : activeTotalTokens > 0
+                    ? (cat.tokens / activeTotalTokens) * clampedBarPercent
+                    : 0;
+              const isHighlighted = highlightedKey === cat.key;
+              const isDimmed =
+                highlightedKey !== null && highlightedKey !== "free" && !isHighlighted;
+              return (
+                <span
+                  key={cat.key}
+                  data-context-bar-slice={cat.key}
+                  data-highlighted={isHighlighted ? "true" : "false"}
+                  onPointerEnter={() => setHighlightedKey(cat.key)}
+                  onPointerLeave={() => setHighlightedKey(null)}
+                  className={cn(
+                    "h-full first:rounded-l-full last:rounded-r-full transition-[opacity,filter] duration-150 motion-reduce:transition-none",
+                    isHighlighted && "brightness-125",
+                    isDimmed && "opacity-45",
+                  )}
+                  style={{
+                    width: `${rawSharePct.toFixed(2)}%`,
+                    minWidth: rawSharePct > 0 ? "3px" : undefined,
+                    backgroundColor: cat.color,
+                  }}
+                />
+              );
+            })}
+          </div>
+
+          {/* Grouped one-line summary */}
+          <div
+            data-context-breakdown-summary="true"
+            className="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground tabular-nums"
+          >
+            {hasUsedSummary ? (
+              <>
+                <span>
+                  {copy.contextSummarySystem}{" "}
+                  {formatContextBreakdownTokens(contextBreakdown.summary.systemTokens)}
+                </span>
+                <span aria-hidden="true" className="opacity-50">
+                  ·
+                </span>
+                <span>
+                  {copy.contextSummaryConversation}{" "}
+                  {formatContextBreakdownTokens(contextBreakdown.summary.conversationTokens)}
+                </span>
+                <span aria-hidden="true" className="opacity-50">
+                  ·
+                </span>
+                <span>
+                  {copy.contextSummaryTools}{" "}
+                  {formatContextBreakdownTokens(contextBreakdown.summary.toolTokens)}
+                </span>
+                {contextBreakdown.summary.unaccountedTokens > 0 ? (
+                  <>
+                    <span aria-hidden="true" className="opacity-50">
+                      ·
+                    </span>
+                    <span data-context-summary-unaccounted="true">
+                      {copy.contextSummaryUnaccounted}{" "}
+                      {formatContextBreakdownTokens(contextBreakdown.summary.unaccountedTokens)}
+                    </span>
+                  </>
+                ) : null}
+              </>
+            ) : (
+              <span>
+                {`${copy.contextSummarySystem} ${EMPTY_METRIC_DASH} · ${copy.contextSummaryConversation} ${EMPTY_METRIC_DASH} · ${copy.contextSummaryTools} ${EMPTY_METRIC_DASH}`}
+              </span>
+            )}
+          </div>
+
+          {/* Category breakdown rows */}
+          <div
+            data-context-breakdown-rows="true"
+            className="mt-2 flex flex-col gap-0.5 overflow-y-auto"
+          >
+            {hasBreakdownData ? (
+              contextBreakdown.categories.map((cat) => {
+                const isFree = cat.group === "free";
+                const isHighlighted = highlightedKey === cat.key;
+                const pctText =
+                  cat.percent !== null ? `${cat.percent.toFixed(1)}%` : EMPTY_METRIC_DASH;
+                return (
+                  <div
+                    key={cat.key}
+                    data-context-category-row={cat.key}
+                    data-highlighted={isHighlighted ? "true" : "false"}
+                    onPointerEnter={() => setHighlightedKey(cat.key)}
+                    onPointerLeave={() => setHighlightedKey(null)}
+                    className={cn(
+                      "flex min-h-6 items-center gap-2 rounded-md px-1.5 text-xs leading-6 tabular-nums transition-colors duration-100 motion-reduce:transition-none",
+                      isHighlighted
+                        ? "bg-foreground/7 dark:bg-white/8"
+                        : "hover:bg-foreground/5 dark:hover:bg-white/6",
+                    )}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "size-2 shrink-0 rounded-xs",
+                        isFree && "bg-foreground/25 dark:bg-white/25",
+                      )}
+                      style={isFree ? undefined : { backgroundColor: cat.color }}
+                    />
+                    <span
+                      className={cn(
+                        "min-w-0 flex-1 truncate",
+                        isFree ? "text-muted-foreground" : "text-foreground",
+                      )}
+                    >
+                      {copy.formatContextCategoryLabel(cat.key, cat.label)}
+                    </span>
+                    <span className="shrink-0 text-xs text-muted-foreground">
+                      {formatContextBreakdownTokens(cat.tokens)}
+                    </span>
+                    <span className="min-w-11 shrink-0 text-right text-xs font-semibold text-foreground">
+                      {pctText}
+                    </span>
+                  </div>
+                );
+              })
+            ) : (
+              <div
+                data-context-breakdown-empty="true"
+                className="py-4 text-center text-xs text-muted-foreground"
+              >
+                {copy.contextWaitingData}
+              </div>
+            )}
+          </div>
+
+          {contextBreakdown.hasFullHistorySummary ? (
+            <div
+              data-context-estimated-note="true"
+              className="mt-1.5 px-1.5 text-2xs text-muted-foreground/80"
+            >
+              {copy.contextFullHistoryFootnote}
+            </div>
+          ) : contextBreakdown.source === "transcript-estimate" ? (
+            <div
+              data-context-estimated-note="true"
+              className="mt-1.5 px-1.5 text-2xs text-muted-foreground/80"
+            >
+              {copy.contextEstimatedFootnote}
+            </div>
+          ) : null}
         </div>
       </div>
     </div>

@@ -40,7 +40,6 @@ import {
   shouldWrapComposerTelemetryRow,
   transitionTelemetryPopover,
 } from "./ComposerLiveTelemetryStrip";
-import { computeSquarifiedTreemap } from "./ContextTreemapView";
 import { ContextLiquidVial } from "./ContextWindowVialPopover";
 import { getSessionTelemetryCopy } from "./sessionTelemetry.copy";
 import {
@@ -345,14 +344,14 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     expect(tokensHtml).not.toContain("data-telemetry-global-usage");
     expect(tokensHtml).not.toContain("data-telemetry-open-usage");
 
-    // Popover 3 empty state (default treemap + 3-mode switcher + breakdown panel)
+    // Popover 3 empty state (compact vial + breakdown panel)
     const contextHtml = renderToStaticMarkup(
       createElement(SessionContextWindowPopoverContent, { display, copy: zhCopy }),
     );
     expect(contextHtml).toContain('aria-label="上下文窗口"');
     expect(contextHtml).toContain("上下文拆解");
-    expect(contextHtml).toContain('data-context-treemap="true"');
-    expect(contextHtml).toContain('data-context-mode-switcher="true"');
+    expect(contextHtml).toContain('data-context-vial="true"');
+    expect(contextHtml).toContain('data-context-gauge-toggle="true"');
     expect(contextHtml).toContain("0 / —");
     expect(contextHtml).toContain("等待会话上下文数据…");
     expect(contextHtml).not.toContain('data-context-model-footnote="true"');
@@ -499,12 +498,11 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     expect(contextHtml).toContain("上下文拆解");
     expect(contextHtml).toContain("25.9%");
     expect(contextHtml).toContain("132.4k / 512.0k");
-    expect(contextHtml).toContain('data-context-treemap="true"');
-    expect(contextHtml).toContain('data-context-health-badge="normal"');
+    expect(contextHtml).toContain('data-context-vial="true"');
+    expect(contextHtml).toContain('data-context-gauge-toggle="true"');
     expect(contextHtml).toContain("剩余空间");
     expect(contextHtml).toContain('data-context-bar-tone="normal"');
     expect(contextHtml).toContain('data-context-vial-tone="normal"');
-    expect(contextHtml).toContain('data-context-mode-switcher="true"');
     expect(contextHtml).not.toContain('data-context-model-footnote="true"');
     expect(contextHtml).not.toContain("采样模型");
     expect(contextHtml).not.toContain("主控入口");
@@ -659,8 +657,8 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     const contextHtml = renderToStaticMarkup(
       createElement(SessionContextWindowPopoverContent, { display, copy: zhCopy }),
     );
-    expect(contextHtml).toContain('data-context-treemap="true"');
-    expect(contextHtml).toContain('data-context-mode-switcher="true"');
+    expect(contextHtml).toContain('data-context-vial="true"');
+    expect(contextHtml).toContain('data-context-gauge-toggle="true"');
     expect(contextHtml).not.toContain('data-context-model-footnote="true"');
     expect(contextHtml).not.toContain('data-telemetry-multi-model-note="true"');
     expect(contextHtml).not.toContain("采样模型");
@@ -1455,7 +1453,7 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     expect(vialHtml).toContain("已压缩 2 次");
     expect(vialHtml).toContain("系统提示");
     expect(vialHtml).toContain("剩余空间");
-    expect(vialHtml).toContain('data-context-treemap="true"');
+    expect(vialHtml).toContain('data-context-vial="true"');
     expect(vialHtml).toContain('data-context-vial-tone="warning"');
     expect(vialHtml).not.toContain("#1a1625");
     expect(vialHtml).not.toContain("#261e3e");
@@ -3060,14 +3058,7 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
       breakdown.categories.filter((c) => c.group !== "free").reduce((acc, c) => acc + c.tokens, 0),
     ).toBe(60_000);
 
-    // Squarified treemap preserves total area (~10,000 square pct units) and puts free space last
-    const tiles = computeSquarifiedTreemap(breakdown.categories, 100, 100);
-    expect(tiles.length).toBe(breakdown.categories.length);
-    const areaSum = tiles.reduce((acc, tile) => acc + tile.w * tile.h, 0);
-    expect(areaSum).toBeCloseTo(10_000, 1);
-    expect(tiles.at(-1)?.isFree).toBe(true);
-
-    // Render Popover 3 in default treemap mode with filter pills & detail items
+    // Render Popover 3 in compact default vial mode with all 8 categorized breakdown rows
     const zhCopy = getSessionTelemetryCopy("zh");
     const display = resolveComposerTelemetryDisplay(
       null,
@@ -3092,13 +3083,18 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     const html = renderToStaticMarkup(
       createElement(SessionContextWindowPopoverContent, { display, copy: zhCopy }),
     );
-    expect(html).toContain('data-context-treemap="true"');
-    expect(html).toContain('data-context-filter-tabs="true"');
-    expect(html).toContain('data-context-detail-items="true"');
-    expect(html).toContain("AGENTS.md");
-    expect(html).toContain("sqlite-memory");
+    expect(html).toContain('data-context-vial="true"');
+    expect(html).toContain('data-context-gauge-mode="vial"');
+    expect(html).toContain('data-context-gauge-toggle="true"');
+    expect(html).toContain("系统提示词");
+    expect(html).toContain("MCP 工具");
+    expect(html).toContain("技能定义");
+    expect(html).toContain("记忆上下文");
+    expect(html).toContain("工具调用与结果");
+    expect(html).toContain("会话内容");
+    expect(html).toContain("未归类 / 系统与协议开销");
+    expect(html).toContain("剩余空间");
     expect(html).toContain("当前窗口 15 轮 · 已压缩 1 次 · 共 29 轮");
-    expect(html).toContain("缓存命中 86%");
     expect(html).toContain("已基于完整会话历史与未裁剪负载汇总");
   });
 });

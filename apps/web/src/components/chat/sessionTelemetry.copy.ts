@@ -35,25 +35,11 @@ export interface SessionTelemetryCopy {
   readonly contextWaitingData: string;
   readonly contextEstimatedFootnote: string;
   readonly contextFullHistoryFootnote: string;
-  readonly contextHealthHealthy: string;
-  readonly contextHealthElevated: string;
-  readonly contextHealthCritical: string;
-  readonly contextHealthUnknown: string;
-  readonly contextModeTreemap: string;
-  readonly contextModeVial: string;
-  readonly contextModeBar: string;
-  readonly contextFilterAll: string;
-  readonly contextItemsHeading: string;
-  readonly contextFreeSpaceLabel: string;
-  readonly contextAutoCompactLabel: string;
-  readonly formatContextRemainingInline: (tokensText: string) => string;
   readonly formatContextWindowTurnsBadge: (
     activeWindowTurns: number | null,
     fullHistoryTurns: number | null,
     compactionCount: number,
   ) => string;
-  readonly formatContextExpandItems: (totalCount: number) => string;
-  readonly contextCollapseItems: string;
   readonly sampledModel: string;
   readonly primaryEntrypoint: string;
   readonly multipleModelsSampled: string;
@@ -247,18 +233,6 @@ const ZH_COPY: SessionTelemetryCopy = {
   contextWaitingData: "等待会话上下文数据…",
   contextEstimatedFootnote: "拆解按当前活跃上下文内容估算",
   contextFullHistoryFootnote: "已基于完整会话历史与未裁剪负载汇总",
-  contextHealthHealthy: "健康",
-  contextHealthElevated: "偏高",
-  contextHealthCritical: "临界",
-  contextHealthUnknown: "待测量",
-  contextModeTreemap: "树图",
-  contextModeVial: "试管",
-  contextModeBar: "极简",
-  contextFilterAll: "全部",
-  contextItemsHeading: "上下文明细",
-  contextFreeSpaceLabel: "剩余空间",
-  contextAutoCompactLabel: "自动压缩线",
-  formatContextRemainingInline: (tokensText) => `剩余 ${tokensText}`,
   formatContextWindowTurnsBadge: (activeWindowTurns, fullHistoryTurns, compactionCount) => {
     const parts: string[] = [];
     if (activeWindowTurns !== null && activeWindowTurns > 0) {
@@ -276,8 +250,6 @@ const ZH_COPY: SessionTelemetryCopy = {
     }
     return parts.join(" · ");
   },
-  formatContextExpandItems: (totalCount) => `展开全部 ${totalCount} 项`,
-  contextCollapseItems: "收起明细",
   sampledModel: "采样模型",
   primaryEntrypoint: "主控入口",
   multipleModelsSampled: "当前会话采样了多个模型",
@@ -330,18 +302,6 @@ const EN_COPY: SessionTelemetryCopy = {
   contextWaitingData: "Waiting for context data…",
   contextEstimatedFootnote: "Breakdown estimated from active transcript",
   contextFullHistoryFootnote: "Aggregated from full thread history & unstripped payloads",
-  contextHealthHealthy: "Healthy",
-  contextHealthElevated: "Elevated",
-  contextHealthCritical: "Critical",
-  contextHealthUnknown: "Pending",
-  contextModeTreemap: "Treemap",
-  contextModeVial: "Vial",
-  contextModeBar: "Bar",
-  contextFilterAll: "All",
-  contextItemsHeading: "Breakdown items",
-  contextFreeSpaceLabel: "Remaining",
-  contextAutoCompactLabel: "Auto-compact",
-  formatContextRemainingInline: (tokensText) => `${tokensText} left`,
   formatContextWindowTurnsBadge: (activeWindowTurns, fullHistoryTurns, compactionCount) => {
     const parts: string[] = [];
     if (activeWindowTurns !== null && activeWindowTurns > 0) {
@@ -359,8 +319,6 @@ const EN_COPY: SessionTelemetryCopy = {
     }
     return parts.join(" · ");
   },
-  formatContextExpandItems: (totalCount) => `Show all ${totalCount} items`,
-  contextCollapseItems: "Show fewer",
   sampledModel: "Sampled model",
   primaryEntrypoint: "Primary entrypoint",
   multipleModelsSampled: "Multiple models sampled in this session",

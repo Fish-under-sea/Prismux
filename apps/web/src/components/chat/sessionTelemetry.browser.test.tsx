@@ -209,32 +209,31 @@ describe("ComposerLiveTelemetryStrip 3 independent popovers (browser)", () => {
 
     const contextPopup = document.querySelector<HTMLElement>('[data-telemetry-popover="context"]')!;
     expect(contextPopup.getAttribute("aria-label")).toBe("上下文窗口");
-    expect(contextPopup.getAttribute("data-context-gauge-mode")).toBe("treemap");
-    expect(contextPopup.querySelector('[data-context-treemap="true"]')).toBeTruthy();
+    expect(contextPopup.getAttribute("data-context-gauge-mode")).toBe("vial");
+    expect(contextPopup.querySelector('[data-context-vial="true"]')).toBeTruthy();
     expect(contextPopup.querySelector('[data-context-stacked-bar="true"]')).toBeTruthy();
     expect(contextPopup.textContent).toContain("上下文拆解");
     expect(contextPopup.textContent).toContain("25.9%");
     expect(contextPopup.textContent).toContain("132.4k / 512.0k");
+    expect(contextPopup.textContent).toContain("128k");
+    expect(contextPopup.textContent).toContain("256k");
+    expect(contextPopup.textContent).toContain("384k");
     expect(contextPopup.textContent).toContain("剩余空间");
     expect(contextPopup.querySelector('[data-context-model-footnote="true"]')).toBeNull();
     expect(contextPopup.textContent).not.toContain("采样模型");
     expect(contextPopup.textContent).not.toContain("主控入口");
     expect(contextPopup.textContent).not.toContain("当前会话采样了多个模型");
 
-    // Hover a breakdown row in treemap mode and verify highlight propagates to treemap tile & stacked bar
-    const activeRowTreemap =
+    // Hover a breakdown row in vial mode and verify highlight propagates to vial stratum & stacked bar
+    const activeRow =
       contextPopup.querySelector<HTMLElement>('[data-context-category-row="messages"]') ??
       contextPopup.querySelector<HTMLElement>('[data-context-category-row="used"]');
-    expect(activeRowTreemap).toBeTruthy();
-    const activeCategoryKey = activeRowTreemap!.getAttribute("data-context-category-row")!;
-    await userEvent.hover(activeRowTreemap!);
+    expect(activeRow).toBeTruthy();
+    const activeCategoryKey = activeRow!.getAttribute("data-context-category-row")!;
+    await userEvent.hover(activeRow!);
     await expect
-      .poll(() =>
-        contextPopup
-          .querySelector(`[data-context-treemap-tile="${activeCategoryKey}"]`)
-          ?.getAttribute("data-highlighted"),
-      )
-      .toBe("true");
+      .poll(() => contextPopup.querySelector(`[data-context-vial-stratum="${activeCategoryKey}"]`))
+      .toBeTruthy();
     await expect
       .poll(() =>
         contextPopup
@@ -242,32 +241,10 @@ describe("ComposerLiveTelemetryStrip 3 independent popovers (browser)", () => {
           ?.getAttribute("data-highlighted"),
       )
       .toBe("true");
-    await userEvent.unhover(activeRowTreemap!);
-
-    // Switch to vial mode via 3-mode switcher and verify borosilicate glass vial + ticks + stratum hover
-    window.localStorage.removeItem("prismux.contextGaugeStyle");
-    const vialModeBtn = contextPopup.querySelector<HTMLButtonElement>(
-      '[data-context-mode-button="vial"]',
-    )!;
-    expect(vialModeBtn).toBeTruthy();
-    await userEvent.click(vialModeBtn);
-    await expect.poll(() => contextPopup.querySelector('[data-context-vial="true"]')).toBeTruthy();
-    expect(contextPopup.getAttribute("data-context-gauge-mode")).toBe("vial");
-    expect(window.localStorage.getItem("prismux.contextGaugeStyle")).toBe("vial");
-    expect(contextPopup.textContent).toContain("128k");
-    expect(contextPopup.textContent).toContain("256k");
-    expect(contextPopup.textContent).toContain("384k");
-
-    const activeRow =
-      contextPopup.querySelector<HTMLElement>('[data-context-category-row="messages"]') ??
-      contextPopup.querySelector<HTMLElement>('[data-context-category-row="used"]');
-    await userEvent.hover(activeRow!);
-    await expect
-      .poll(() => contextPopup.querySelector(`[data-context-vial-stratum="${activeCategoryKey}"]`))
-      .toBeTruthy();
     await userEvent.unhover(activeRow!);
 
     // Click the compact gauge toggle button to switch from test-tube to ultra-slim minimalist left rail and back
+    window.localStorage.removeItem("prismux.contextGaugeStyle");
     const leftColVial = contextPopup.querySelector<HTMLElement>(
       '[data-context-vial-column="true"]',
     )!;
