@@ -13,6 +13,7 @@ import {
   useComposerDraftStore,
   type DraftThreadEnvMode,
 } from "../composerDraftStore";
+import { threadHasUsedTerminal } from "../state/terminalSessions";
 import type { ThreadRouteTarget } from "../threadRoutes";
 
 export function isEphemeralNewSessionDraft(draftId: DraftId): boolean {
@@ -54,7 +55,12 @@ export function destroyEphemeralNewSessionIfUnused(draftId: DraftId): boolean {
   const composerDraft = draftStore.getComposerDraft(draftId);
   const promotedRedirect = draftStore.getPromotedDraftRedirect(draftId);
 
-  if (promotedRedirect || session?.promotedTo || composerDraftHasUserContent(composerDraft)) {
+  if (
+    promotedRedirect ||
+    session?.promotedTo ||
+    composerDraftHasUserContent(composerDraft) ||
+    (session && threadHasUsedTerminal(session.environmentId, session.threadId))
+  ) {
     return false;
   }
 
@@ -140,6 +146,7 @@ export function reclaimUnusedPlaceholderSessions(options?: {
     if (!session || session.promotedTo) continue;
     if (latestDraftStore.getPromotedDraftRedirect(draftId)) continue;
     if (composerDraftHasUserContent(latestDraftStore.getComposerDraft(draftId))) continue;
+    if (threadHasUsedTerminal(session.environmentId, session.threadId)) continue;
     latestDraftStore.clearDraftThread(draftId);
     purged.add(draftId);
   }

@@ -8,12 +8,15 @@ import {
   DEFAULT_PRS_QUERY,
   formatRelativeTaskTime,
   getTasksViewCopy,
+  groupTaskRowsByProject,
   normalizeSelectedTaskProjectKeys,
   parseTasksQuery,
   readSelectedTaskProjectKeys,
   resolveTasksEmptyState,
+  shouldRenderTaskProjectGroups,
   TASKS_SELECTED_PROJECTS_STORAGE_KEY,
   writeSelectedTaskProjectKeys,
+  type TaskProjectGroupMeta,
 } from "./tasksView.logic";
 
 function createMemoryStorage(): SidebarStorageLike & { readonly data: Map<string, string> } {
@@ -188,5 +191,84 @@ describe("Orca-aligned Tasks view pure logic", () => {
     expect(formatRelativeTaskTime("2026-11-24T09:00:00.000Z", false, now)).toBe("3h ago");
     expect(formatRelativeTaskTime("2026-11-21T12:00:00.000Z", false, now)).toBe("3d ago");
     expect(formatRelativeTaskTime(null, true, now)).toBe("—");
+  });
+
+  it("groups multi-project issues/PRs by project while omitting projects with zero rows", () => {
+    const projectsByKey = new Map<string, TaskProjectGroupMeta>([
+      [
+        "env:wallpaper",
+        {
+          projectKey: "env:wallpaper",
+          title: "dsh-wallpaper-engine",
+          repoSlug: "elysia395/dsh-wallpaper-engine",
+          environmentLabel: "Local",
+        },
+      ],
+      [
+        "env:dsh-fish",
+        {
+          projectKey: "env:dsh-fish",
+          title: "dsh-fish",
+          repoSlug: "Fish-under-sea/dsh-fish",
+          environmentLabel: "Local",
+        },
+      ],
+      [
+        "env:empty-project",
+        {
+          projectKey: "env:empty-project",
+          title: "FISH-Dock",
+          repoSlug: "Fish-under-sea/FISH-Dock",
+          environmentLabel: "Local",
+        },
+      ],
+    ]);
+
+    const rows = [
+      { id: "#518", projectKey: "env:wallpaper", repo: "elysia395/dsh-wallpaper-engine" },
+      { id: "#517", projectKey: "env:wallpaper", repo: "elysia395/dsh-wallpaper-engine" },
+      { id: "#2", projectKey: "env:dsh-fish", repo: "Fish-under-sea/dsh-fish" },
+      { id: "#442", projectKey: "env:wallpaper", repo: "elysia395/dsh-wallpaper-engine" },
+    ];
+
+    const grouped = groupTaskRowsByProject({
+      rows,
+      projectsByKey,
+      getRowProjectKey: (row) => row.projectKey,
+      getRowRepoSlug: (row) => row.repo,
+    });
+
+    // Empty project `FISH-Dock` must NOT produce an empty section.
+    expect(grouped.map((g) => g.title)).toEqual(["dsh-wallpaper-engine", "dsh-fish"]);
+    expect(grouped[0]?.rows.map((r) => r.id)).toEqual(["#518", "#517", "#442"]);
+    expect(grouped[1]?.rows.map((r) => r.id)).toEqual(["#2"]);
+
+    // Fallback when a row's projectKey is not in projectsByKey groups cleanly by repoSlug.
+    const fallbackGrouped = groupTaskRowsByProject({
+      rows: [{ id: "#9", projectKey: "env:unknown", repo: "owner/orphan-repo" }],
+      projectsByKey,
+      getRowProjectKey: (row) => row.projectKey,
+      getRowRepoSlug: (row) => row.repo,
+    });
+    expect(fallbackGrouped).toHaveLength(1);
+    expect(fallbackGrouped[0]?.title).toBe("orphan-repo");
+    expect(fallbackGrouped[0]?.repoSlug).toBe("owner/orphan-repo");
+
+    // Empty rows produce zero groups.
+    expect(
+      groupTaskRowsByProject({
+        rows: [],
+        projectsByKey,
+        getRowProjectKey: () => "",
+        getRowRepoSlug: () => "",
+      }),
+    ).toEqual([]);
+
+    // Grouping display gate: enabled for multi-project selection (with >= 1 non-empty group) or >1 groups.
+    expect(shouldRenderTaskProjectGroups({ selectedProjectCount: 1, groupCount: 1 })).toBe(false);
+    expect(shouldRenderTaskProjectGroups({ selectedProjectCount: 3, groupCount: 2 })).toBe(true);
+    expect(shouldRenderTaskProjectGroups({ selectedProjectCount: 3, groupCount: 1 })).toBe(true);
+    expect(shouldRenderTaskProjectGroups({ selectedProjectCount: 1, groupCount: 2 })).toBe(true);
+    expect(shouldRenderTaskProjectGroups({ selectedProjectCount: 3, groupCount: 0 })).toBe(false);
   });
 });

@@ -217,6 +217,7 @@ export interface WorkspaceTabsStore extends WorkspaceTabsStateData {
   openTab: (input: OpenWorkspaceTabInput, targetPaneId?: string) => string;
   closeTab: (tabId: string, paneId?: string) => void;
   activateTab: (paneId: string, tabId: string) => void;
+  deactivatePaneActiveTab: (paneId?: string) => void;
   focusPane: (paneId: string) => void;
   splitPane: (
     paneId: string,
@@ -2326,6 +2327,24 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
             }).state;
           }
           return activatedState;
+        });
+      },
+
+      deactivatePaneActiveTab(paneId) {
+        set((current) => {
+          const targetPaneId = paneId ?? current.primaryPaneId;
+          const pane = current.panes[targetPaneId];
+          if (!pane || pane.activeTabId === null) return current;
+          return {
+            ...current,
+            panes: {
+              ...current.panes,
+              [targetPaneId]: {
+                ...pane,
+                activeTabId: null,
+              },
+            },
+          };
         });
       },
 

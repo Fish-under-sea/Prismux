@@ -3330,4 +3330,50 @@ it.layer(
       ]);
     }),
   );
+
+  it.effect("tracks hasUserInput only on non-reply writes and publishes metadata upsert", () =>
+    Effect.gen(function* () {
+      const { manager } = yield* createManager(5);
+      const metadataEvents: Array<Parameters<Parameters<typeof manager.subscribeMetadata>[0]>[0]> =
+        [];
+      const unsubscribeMeta = yield* manager.subscribeMetadata((event) =>
+        Effect.sync(() => {
+          metadataEvents.push(event);
+        }),
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(unsubscribeMeta));
+
+      yield* manager.open(openInput());
+      const initialUpserts = metadataEvents.filter(
+        (event) => event.type === "upsert" && event.terminal.threadId === "thread-1",
+      );
+      const initialLatest = initialUpserts.at(-1);
+      expect(initialLatest?.type === "upsert" && initialLatest.terminal.hasUserInput).toBe(false);
+
+      // Terminal query replies must not mark the terminal as used by the user.
+      yield* manager.write({
+        threadId: "thread-1",
+        terminalId: DEFAULT_TERMINAL_ID,
+        data: "\u001b[1;1R",
+        reply: true,
+      });
+      const afterReplyUpserts = metadataEvents.filter(
+        (event) => event.type === "upsert" && event.terminal.threadId === "thread-1",
+      );
+      expect(afterReplyUpserts).toHaveLength(initialUpserts.length);
+
+      // Real user input marks hasUserInput=true and triggers a metadata upsert.
+      yield* manager.write({
+        threadId: "thread-1",
+        terminalId: DEFAULT_TERMINAL_ID,
+        data: "ls\r",
+      });
+      const afterUserUpserts = metadataEvents.filter(
+        (event) => event.type === "upsert" && event.terminal.threadId === "thread-1",
+      );
+      expect(afterUserUpserts.length).toBeGreaterThan(initialUpserts.length);
+      const latest = afterUserUpserts.at(-1);
+      expect(latest?.type === "upsert" && latest.terminal.hasUserInput).toBe(true);
+    }),
+  );
 });

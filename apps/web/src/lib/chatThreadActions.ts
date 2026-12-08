@@ -33,6 +33,7 @@ interface NewThreadHandler {
       envMode?: DraftThreadEnvMode;
       startFromOrigin?: boolean;
       forceNew?: boolean;
+      ephemeral?: boolean;
     },
   ): Promise<unknown>;
 }
@@ -135,9 +136,10 @@ export async function startNewThreadFromContext(
       ...(worktreePath !== undefined ? { worktreePath } : {}),
       ...(branch !== undefined ? { branch } : {}),
       ...(envMode !== undefined ? { envMode } : {}),
+      ephemeral: true,
     });
   } else {
-    await context.handleNewThread(projectRef);
+    await context.handleNewThread(projectRef, { ephemeral: true });
   }
   return true;
 }

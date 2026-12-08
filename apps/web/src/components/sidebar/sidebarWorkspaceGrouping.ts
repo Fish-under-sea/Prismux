@@ -43,11 +43,20 @@ export function computeSidebarDropPlacement(
 }
 
 export function canDropSidebarProject(
-  dragged: { readonly projectKey: string; readonly environmentId: string },
-  target: { readonly projectKey: string; readonly environmentId: string },
+  dragged: {
+    readonly projectKey: string;
+    readonly environmentId: string;
+    readonly pinned?: boolean | undefined;
+  },
+  target: {
+    readonly projectKey: string;
+    readonly environmentId: string;
+    readonly pinned?: boolean | undefined;
+  },
   hostGrouped: boolean,
 ): boolean {
   if (!dragged.projectKey || !target.projectKey) return false;
+  if (dragged.pinned === true || target.pinned === true) return false;
   if (dragged.projectKey === target.projectKey) return false;
   if (hostGrouped && dragged.environmentId !== target.environmentId) return false;
   return true;

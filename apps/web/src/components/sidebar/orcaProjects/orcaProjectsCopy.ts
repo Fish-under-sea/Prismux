@@ -121,6 +121,12 @@ export interface OrcaProjectsCopy {
   readonly deleteWorkspaceTitle: string;
   readonly deleteWorkspaceConfirm: string;
   readonly deleteWorkspaceDescription: (title: string, isWorktree: boolean) => string;
+  readonly cloneRunningTooltip: string;
+  readonly cloneFailedTooltip: string;
+  readonly cloneCancelledTooltip: string;
+  readonly cloneRunningBadge: string;
+  readonly cloneFailedBadge: string;
+  readonly cloneCancelledBadge: string;
 }
 
 const ZH_COPY: OrcaProjectsCopy = {
@@ -255,6 +261,12 @@ const ZH_COPY: OrcaProjectsCopy = {
     isWorktree
       ? `确定删除工作区「${title}」及其对应的 Git Worktree 目录和内部会话记录吗？此操作不可撤销。`
       : `确定删除逻辑工作区「${title}」及其内部会话记录吗？不会删除项目代码目录。`,
+  cloneRunningTooltip: "正在克隆 Git 仓库…",
+  cloneFailedTooltip: "克隆失败",
+  cloneCancelledTooltip: "克隆已取消",
+  cloneRunningBadge: "克隆中",
+  cloneFailedBadge: "克隆失败",
+  cloneCancelledBadge: "已取消",
 };
 
 const EN_COPY: OrcaProjectsCopy = {
@@ -394,6 +406,12 @@ const EN_COPY: OrcaProjectsCopy = {
     isWorktree
       ? `Delete workspace "${title}", its Git worktree directory, and its sessions? This cannot be undone.`
       : `Delete logical workspace "${title}" and its sessions? Your project directory will not be deleted.`,
+  cloneRunningTooltip: "Cloning Git repository...",
+  cloneFailedTooltip: "Clone failed",
+  cloneCancelledTooltip: "Clone cancelled",
+  cloneRunningBadge: "Cloning",
+  cloneFailedBadge: "Failed",
+  cloneCancelledBadge: "Cancelled",
 };
 
 export function getOrcaProjectsCopy(locale: string | null | undefined): OrcaProjectsCopy {

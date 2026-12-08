@@ -1319,6 +1319,7 @@ export default function ChatView(props: ChatViewProps) {
         ...(activeBr !== undefined ? { branch: activeBr } : {}),
         envMode: activeWtPath ? "worktree" : "local",
         forceNew: true,
+        ephemeral: true,
       });
       return;
     }

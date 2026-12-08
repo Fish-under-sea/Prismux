@@ -614,5 +614,87 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
         expect(totalFsCalls).toBeLessThanOrEqual(210);
       }),
     );
+
+    it.effect(
+      "resolves app/src-tauri/tauri.conf.json icon instead of falling through to README language buttons",
+      () =>
+        Effect.gen(function* () {
+          const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+          const path = yield* Path.Path;
+          const cwd = yield* makeTempDir;
+
+          yield* writeTextFile(
+            cwd,
+            "README.md",
+            [
+              '<p><a href="README.md"><img src="assets/readme/key-zh-zh-light-v242.png" alt="中文" height="40"></a></p>',
+              '<img src="assets/readme/hero-zh-light-v242.png" alt="Hero">',
+            ].join("\n"),
+          );
+          yield* writeTextFile(cwd, "assets/readme/key-zh-zh-light-v242.png", "zh-btn");
+          yield* writeTextFile(cwd, "assets/readme/hero-zh-light-v242.png", "hero");
+          yield* writeTextFile(
+            cwd,
+            "app/src-tauri/tauri.conf.json",
+            JSON.stringify({
+              bundle: { icon: ["icons/FISH-Dock-Windows.ico", "icons/fish-dock.png"] },
+            }),
+          );
+          yield* writeTextFile(cwd, "app/src-tauri/icons/FISH-Dock-Windows.ico", "ico");
+          yield* writeTextFile(cwd, "app/src-tauri/icons/fish-dock.png", "png");
+
+          expect(yield* resolver.resolvePath(cwd)).toBe(
+            path.join(cwd, "app", "src-tauri", "icons", "fish-dock.png"),
+          );
+        }),
+    );
+
+    it.effect(
+      "resolves assets/brand icons cleanly and ignores README pixel chrome buttons/banners",
+      () =>
+        Effect.gen(function* () {
+          const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+          const path = yield* Path.Path;
+
+          // 1. Plugin repo with canonical assets/brand/icon.png beats README chrome
+          const brandCwd = yield* makeTempDir;
+          yield* writeTextFile(
+            brandCwd,
+            "README.md",
+            '<p><img src="assets/readme/key-zh-zh-light.png" alt="中文"></p>',
+          );
+          yield* writeTextFile(brandCwd, "assets/readme/key-zh-zh-light.png", "zh-btn");
+          yield* writeTextFile(brandCwd, "assets/brand/icon.png", "brand-icon");
+          expect(yield* resolver.resolvePath(brandCwd)).toBe(
+            path.join(brandCwd, "assets", "brand", "icon.png"),
+          );
+
+          // 2. Repo with only README chrome (language keys, hero banners, stats, section headers, QQ QR) returns null rather than grabbing "中文"
+          const chromeOnlyCwd = yield* makeTempDir;
+          yield* writeTextFile(
+            chromeOnlyCwd,
+            "README.md",
+            [
+              '<img src="assets/readme/key-zh-zh-light.png" alt="中文">',
+              '<img src="assets/readme/key-en-zh-light.png" alt="English">',
+              '<img src="assets/readme/config-hero-zh-light.png" alt="Hero">',
+              '<img src="assets/readme/config-stat-version-zh-light.png" alt="Version">',
+              '<img src="assets/readme/section-intro-light.png" alt="Intro">',
+              '<img src="assets/readme/join-qq-light.jpg" alt="QQ">',
+            ].join("\n"),
+          );
+          yield* writeTextFile(chromeOnlyCwd, "assets/readme/key-zh-zh-light.png", "zh-btn");
+          yield* writeTextFile(chromeOnlyCwd, "assets/readme/key-en-zh-light.png", "en-btn");
+          yield* writeTextFile(chromeOnlyCwd, "assets/readme/config-hero-zh-light.png", "hero");
+          yield* writeTextFile(
+            chromeOnlyCwd,
+            "assets/readme/config-stat-version-zh-light.png",
+            "stat",
+          );
+          yield* writeTextFile(chromeOnlyCwd, "assets/readme/section-intro-light.png", "sec");
+          yield* writeTextFile(chromeOnlyCwd, "assets/readme/join-qq-light.jpg", "qq");
+          expect(yield* resolver.resolvePath(chromeOnlyCwd)).toBeNull();
+        }),
+    );
   });
 });

@@ -49,6 +49,7 @@ import { useDebouncedValue } from "~/state/queries";
 import { IssueDetailPanel } from "../issue/IssueDetailPanel";
 import { IssueGlyph, IssueStateGlyph } from "../issue/issuePresentation";
 import { issueFilterProjects, issueListTargets } from "../issue/issuesSearch.logic";
+import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { PullRequestDetailPanel } from "../pullRequest/PullRequestDetailPanel";
 import { pullRequestProjectKey } from "../pullRequest/PullRequestListFilters";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
@@ -74,12 +75,16 @@ import {
   DEFAULT_ISSUES_QUERY,
   DEFAULT_PRS_QUERY,
   formatRelativeTaskTime,
+  groupTaskRowsByProject,
   normalizeSelectedTaskProjectKeys,
   parseTasksQuery,
   readSelectedTaskProjectKeys,
   resolveTasksEmptyState,
+  shouldRenderTaskProjectGroups,
   useTasksViewCopy,
   writeSelectedTaskProjectKeys,
+  type TaskProjectGroup,
+  type TaskProjectGroupMeta,
   type TasksInvolvementFilter,
   type TasksItemStateFilter,
   type TasksSortOrder,
@@ -177,6 +182,54 @@ function PresetChip({
     >
       {label}
     </button>
+  );
+}
+
+function TaskProjectGroupHeader({
+  group,
+  project,
+  showEnvironmentLabel,
+}: {
+  readonly group: Pick<
+    TaskProjectGroup<unknown>,
+    "key" | "title" | "repoSlug" | "environmentLabel" | "rows"
+  >;
+  readonly project: ProjectFaviconProject | null;
+  readonly showEnvironmentLabel: boolean;
+}) {
+  const showRepoSlug =
+    group.repoSlug !== null &&
+    group.repoSlug.trim().toLowerCase() !== group.title.trim().toLowerCase();
+  return (
+    <header
+      data-testid={`tasks-project-group-header-${group.key}`}
+      className="flex min-w-[660px] items-center justify-between gap-2.5 border-b border-border/60 bg-muted/55 px-3.5 py-2"
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        <span aria-hidden="true" className="h-3.5 w-1 shrink-0 rounded-full bg-primary/75" />
+        {project ? (
+          <ProjectFavicon project={project} className="size-3.5 shrink-0" />
+        ) : (
+          <FolderGit2Icon aria-hidden="true" className="size-3.5 shrink-0 text-primary/80" />
+        )}
+        <span className="truncate text-xs font-semibold tracking-tight text-foreground">
+          {group.title}
+        </span>
+        {showRepoSlug ? (
+          <span className="truncate font-mono text-[11px] font-normal text-muted-foreground">
+            {group.repoSlug}
+          </span>
+        ) : null}
+        {showEnvironmentLabel && group.environmentLabel ? (
+          <span className="shrink-0 rounded-full border border-border/60 bg-background/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+            {group.environmentLabel}
+          </span>
+        ) : null}
+      </div>
+      <span className="inline-flex shrink-0 items-center rounded-full border border-border/65 bg-background/80 px-2 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
+        {group.rows.length}
+      </span>
+    </header>
   );
 }
 
@@ -298,6 +351,32 @@ export const TasksPage = memo(function TasksPage() {
       activeProjects.filter((project) => selectedProjectKeySet.has(pullRequestProjectKey(project))),
     [activeProjects, selectedProjectKeySet],
   );
+
+  const activeProjectByKey = useMemo(
+    () =>
+      new Map(activeProjects.map((project) => [pullRequestProjectKey(project), project] as const)),
+    [activeProjects],
+  );
+
+  const selectedProjectMetaByKey = useMemo(() => {
+    const map = new Map<string, TaskProjectGroupMeta>();
+    for (const project of activeProjects) {
+      const key = pullRequestProjectKey(project);
+      const repoSlug =
+        project.repositoryIdentity?.displayName?.trim() ||
+        project.repositoryIdentity?.canonicalKey?.trim() ||
+        null;
+      map.set(key, {
+        projectKey: key,
+        title: project.title,
+        repoSlug,
+        environmentLabel: environmentLabels.get(project.environmentId) ?? null,
+      });
+    }
+    return map;
+  }, [activeProjects, environmentLabels]);
+
+  const hasMultipleEnvironments = environments.length > 1;
 
   const updateProjectSelection = (nextKeys: readonly string[]) => {
     setPersistedProjectKeys(nextKeys);
@@ -696,12 +775,231 @@ export const TasksPage = memo(function TasksPage() {
     setActiveRawQuery(applyTasksQueryPatch(activeRawQuery, mode, patch));
   };
 
+  const issueProjectGroups = useMemo(
+    () =>
+      groupTaskRowsByProject({
+        rows: issueRows,
+        projectsByKey: selectedProjectMetaByKey,
+        getRowProjectKey: (row) =>
+          pullRequestProjectKey({ environmentId: row.environmentId, id: row.projectId }),
+        getRowRepoSlug: (row) => row.scope,
+      }),
+    [issueRows, selectedProjectMetaByKey],
+  );
+
+  const prProjectGroups = useMemo(
+    () =>
+      groupTaskRowsByProject({
+        rows: prRows,
+        projectsByKey: selectedProjectMetaByKey,
+        getRowProjectKey: (row) =>
+          pullRequestProjectKey({ environmentId: row.environmentId, id: row.projectId }),
+        getRowRepoSlug: (row) => row.repository,
+      }),
+    [prRows, selectedProjectMetaByKey],
+  );
+
+  const showIssueProjectGroups = shouldRenderTaskProjectGroups({
+    selectedProjectCount: selectedProjects.length,
+    groupCount: issueProjectGroups.length,
+  });
+
+  const showPrProjectGroups = shouldRenderTaskProjectGroups({
+    selectedProjectCount: selectedProjects.length,
+    groupCount: prProjectGroups.length,
+  });
+
   const activeResultCount =
     tabMode === "projects"
       ? activeProjects.length
       : tabMode === "prs"
         ? prRows.length
         : issueRows.length;
+
+  const renderIssueRow = (entry: EnvironmentIssueEntry) => {
+    const rowKey = `issue:${entry.environmentId}:${entry.projectId}:${entry.scope}:${entry.key}`;
+    const isOpen = entry.state.category === "open";
+    const isSelected = selectedDetail?.rowKey === rowKey;
+    return (
+      <div
+        key={rowKey}
+        data-selected={isSelected ? "true" : "false"}
+        onClick={() => handleOpenIssueRow(entry)}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            handleOpenIssueRow(entry);
+          }
+        }}
+        className={cn(
+          "grid min-h-12 min-w-[660px] cursor-pointer items-center gap-3 px-3.5 py-2 text-xs transition-colors focus-visible:bg-accent/65 focus-visible:outline-none",
+          isSelected ? "bg-primary/10 ring-1 ring-inset ring-primary/30" : "hover:bg-accent/55",
+          tableGridClass,
+        )}
+      >
+        <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium text-muted-foreground">
+          <IssueStateGlyph state={entry.state} />
+          <span className="truncate">{entry.displayKey}</span>
+        </span>
+        <div className="min-w-0">
+          <div className="truncate text-[13px] font-semibold leading-snug text-foreground">
+            {entry.title}
+          </div>
+          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] font-normal text-muted-foreground">
+            <span className="truncate font-mono">{entry.scope}</span>
+            {entry.labels.slice(0, 3).map((label) => (
+              <PullRequestLabelChip key={label.name} label={label} />
+            ))}
+          </div>
+        </div>
+        <div className="flex items-center gap-1.5 overflow-hidden">
+          {entry.assignees.length > 0 ? (
+            <span className="flex items-center -space-x-1">
+              {entry.assignees.slice(0, 3).map((assignee) => (
+                <PullRequestActorAvatar
+                  key={assignee.login}
+                  actor={assignee}
+                  className="ring-1 ring-background"
+                />
+              ))}
+            </span>
+          ) : (
+            <span className="text-[11px] text-placeholder">{copy.unassignedLabel}</span>
+          )}
+        </div>
+        <div>
+          <span
+            className={cn(
+              "inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium",
+              isOpen
+                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                : "bg-violet-500/15 text-violet-700 dark:text-violet-300",
+            )}
+          >
+            {isOpen ? copy.statusOpen : copy.statusClosed}
+          </span>
+        </div>
+        <span className="text-[11px] text-muted-foreground tabular-nums">
+          {formatRelativeTaskTime(entry.updatedAt, copy.isZh)}
+        </span>
+        <div className="flex justify-end">
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={(event) => {
+              event.stopPropagation();
+              handleOpenIssueRow(entry);
+            }}
+          >
+            {copy.openDetailAction}
+          </Button>
+        </div>
+      </div>
+    );
+  };
+
+  const renderPrRow = (entry: EnvironmentPullRequestEntry) => {
+    const rowKey = `pr:${entry.environmentId}:${entry.projectId}:${entry.repository}:${entry.number}`;
+    const isMerged = entry.state === "merged";
+    const isOpen = entry.state === "open";
+    const isSelected = selectedDetail?.rowKey === rowKey;
+    return (
+      <div
+        key={rowKey}
+        data-selected={isSelected ? "true" : "false"}
+        onClick={() => handleOpenPrRow(entry)}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            handleOpenPrRow(entry);
+          }
+        }}
+        className={cn(
+          "grid min-h-12 min-w-[660px] cursor-pointer items-center gap-3 px-3.5 py-2 text-xs transition-colors focus-visible:bg-accent/65 focus-visible:outline-none",
+          isSelected ? "bg-primary/10 ring-1 ring-inset ring-primary/30" : "hover:bg-accent/55",
+          tableGridClass,
+        )}
+      >
+        <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium text-muted-foreground">
+          {isMerged ? (
+            <PullRequestGlyph.merged className="size-3.5 shrink-0 text-violet-500" />
+          ) : (
+            <PullRequestGlyph.pullRequest
+              className={cn("size-3.5 shrink-0", isOpen ? "text-emerald-500" : "text-rose-500")}
+            />
+          )}
+          <span>#{entry.number}</span>
+        </span>
+        <div className="min-w-0">
+          <div className="truncate text-[13px] font-semibold leading-snug text-foreground">
+            {entry.title}
+          </div>
+          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] font-normal text-muted-foreground">
+            <span className="truncate font-mono">{entry.repository}</span>
+            <span className="inline-flex items-center gap-0.5 truncate font-mono opacity-80">
+              <GitBranchIcon className="size-3 shrink-0" />
+              {entry.headBranch}
+            </span>
+          </div>
+        </div>
+        <div className="flex items-center gap-1.5 overflow-hidden">
+          {entry.author ? (
+            <>
+              <PullRequestActorAvatar actor={entry.author} />
+              <span className="truncate text-[11px] text-muted-foreground">
+                {entry.author.login}
+              </span>
+            </>
+          ) : (
+            <span className="text-[11px] text-placeholder">—</span>
+          )}
+        </div>
+        <div>
+          <span
+            className={cn(
+              "inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium",
+              isMerged
+                ? "bg-violet-500/15 text-violet-700 dark:text-violet-300"
+                : entry.isDraft
+                  ? "bg-muted text-muted-foreground"
+                  : isOpen
+                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                    : "bg-rose-500/15 text-rose-700 dark:text-rose-300",
+            )}
+          >
+            {isMerged
+              ? copy.statusMerged
+              : entry.isDraft
+                ? copy.statusDraft
+                : isOpen
+                  ? copy.statusOpen
+                  : copy.statusClosed}
+          </span>
+        </div>
+        <span className="text-[11px] text-muted-foreground tabular-nums">
+          {formatRelativeTaskTime(entry.updatedAt, copy.isZh)}
+        </span>
+        <div className="flex justify-end">
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={(event) => {
+              event.stopPropagation();
+              handleOpenPrRow(entry);
+            }}
+          >
+            {copy.openDetailAction}
+          </Button>
+        </div>
+      </div>
+    );
+  };
 
   return (
     <SidebarInset className="h-dvh min-w-0 flex-1 overflow-hidden">
@@ -1493,206 +1791,74 @@ export const TasksPage = memo(function TasksPage() {
 
                       {/* Real GitHub Issues Rows */}
                       {tabMode === "issues" && issueRows.length > 0 ? (
-                        <div className="divide-y divide-border/40">
-                          {issueRows.map((entry) => {
-                            const rowKey = `issue:${entry.environmentId}:${entry.projectId}:${entry.scope}:${entry.key}`;
-                            const isOpen = entry.state.category === "open";
-                            const isSelected = selectedDetail?.rowKey === rowKey;
-                            return (
-                              <div
-                                key={rowKey}
-                                data-selected={isSelected ? "true" : "false"}
-                                onClick={() => handleOpenIssueRow(entry)}
-                                role="button"
-                                tabIndex={0}
-                                onKeyDown={(event) => {
-                                  if (event.key === "Enter" || event.key === " ") {
-                                    event.preventDefault();
-                                    handleOpenIssueRow(entry);
-                                  }
-                                }}
-                                className={cn(
-                                  "grid min-h-12 min-w-[660px] cursor-pointer items-center gap-3 px-3 py-2 text-xs transition-colors focus-visible:bg-accent/65 focus-visible:outline-none",
-                                  isSelected
-                                    ? "bg-primary/10 ring-1 ring-inset ring-primary/30"
-                                    : "hover:bg-accent/55",
-                                  tableGridClass,
-                                )}
+                        showIssueProjectGroups ? (
+                          <div
+                            data-testid="tasks-issue-project-groups"
+                            className="flex flex-col gap-3.5 bg-muted/20 pb-3.5 pt-2.5"
+                          >
+                            {issueProjectGroups.map((group) => (
+                              <section
+                                key={group.key}
+                                data-testid={`tasks-project-group-${group.key}`}
+                                aria-label={group.title}
+                                className="border-y border-border/75 bg-card/85 shadow-2xs"
                               >
-                                <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium text-muted-foreground">
-                                  <IssueStateGlyph state={entry.state} />
-                                  <span className="truncate">{entry.displayKey}</span>
-                                </span>
-                                <div className="min-w-0">
-                                  <div className="truncate text-[13px] font-semibold leading-snug text-foreground">
-                                    {entry.title}
-                                  </div>
-                                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] font-normal text-muted-foreground">
-                                    <span className="truncate font-mono">{entry.scope}</span>
-                                    {entry.labels.slice(0, 3).map((label) => (
-                                      <PullRequestLabelChip key={label.name} label={label} />
-                                    ))}
-                                  </div>
+                                <TaskProjectGroupHeader
+                                  group={group}
+                                  project={
+                                    group.projectKey
+                                      ? (activeProjectByKey.get(group.projectKey) ?? null)
+                                      : null
+                                  }
+                                  showEnvironmentLabel={hasMultipleEnvironments}
+                                />
+                                <div className="divide-y divide-border/40">
+                                  {group.rows.map((entry) => renderIssueRow(entry))}
                                 </div>
-                                <div className="flex items-center gap-1.5 overflow-hidden">
-                                  {entry.assignees.length > 0 ? (
-                                    <span className="flex items-center -space-x-1">
-                                      {entry.assignees.slice(0, 3).map((assignee) => (
-                                        <PullRequestActorAvatar
-                                          key={assignee.login}
-                                          actor={assignee}
-                                          className="ring-1 ring-background"
-                                        />
-                                      ))}
-                                    </span>
-                                  ) : (
-                                    <span className="text-[11px] text-placeholder">
-                                      {copy.unassignedLabel}
-                                    </span>
-                                  )}
-                                </div>
-                                <div>
-                                  <span
-                                    className={cn(
-                                      "inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium",
-                                      isOpen
-                                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                                        : "bg-violet-500/15 text-violet-700 dark:text-violet-300",
-                                    )}
-                                  >
-                                    {isOpen ? copy.statusOpen : copy.statusClosed}
-                                  </span>
-                                </div>
-                                <span className="text-[11px] text-muted-foreground tabular-nums">
-                                  {formatRelativeTaskTime(entry.updatedAt, copy.isZh)}
-                                </span>
-                                <div className="flex justify-end">
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="xs"
-                                    onClick={(event) => {
-                                      event.stopPropagation();
-                                      handleOpenIssueRow(entry);
-                                    }}
-                                  >
-                                    {copy.openDetailAction}
-                                  </Button>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
+                              </section>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="divide-y divide-border/40">
+                            {issueRows.map((entry) => renderIssueRow(entry))}
+                          </div>
+                        )
                       ) : null}
 
                       {/* Real GitHub Pull Request Rows */}
                       {tabMode === "prs" && prRows.length > 0 ? (
-                        <div className="divide-y divide-border/40">
-                          {prRows.map((entry) => {
-                            const rowKey = `pr:${entry.environmentId}:${entry.projectId}:${entry.repository}:${entry.number}`;
-                            const isMerged = entry.state === "merged";
-                            const isOpen = entry.state === "open";
-                            const isSelected = selectedDetail?.rowKey === rowKey;
-                            return (
-                              <div
-                                key={rowKey}
-                                data-selected={isSelected ? "true" : "false"}
-                                onClick={() => handleOpenPrRow(entry)}
-                                role="button"
-                                tabIndex={0}
-                                onKeyDown={(event) => {
-                                  if (event.key === "Enter" || event.key === " ") {
-                                    event.preventDefault();
-                                    handleOpenPrRow(entry);
-                                  }
-                                }}
-                                className={cn(
-                                  "grid min-h-12 min-w-[660px] cursor-pointer items-center gap-3 px-3 py-2 text-xs transition-colors focus-visible:bg-accent/65 focus-visible:outline-none",
-                                  isSelected
-                                    ? "bg-primary/10 ring-1 ring-inset ring-primary/30"
-                                    : "hover:bg-accent/55",
-                                  tableGridClass,
-                                )}
+                        showPrProjectGroups ? (
+                          <div
+                            data-testid="tasks-pr-project-groups"
+                            className="flex flex-col gap-3.5 bg-muted/20 pb-3.5 pt-2.5"
+                          >
+                            {prProjectGroups.map((group) => (
+                              <section
+                                key={group.key}
+                                data-testid={`tasks-project-group-${group.key}`}
+                                aria-label={group.title}
+                                className="border-y border-border/75 bg-card/85 shadow-2xs"
                               >
-                                <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium text-muted-foreground">
-                                  {isMerged ? (
-                                    <PullRequestGlyph.merged className="size-3.5 shrink-0 text-violet-500" />
-                                  ) : (
-                                    <PullRequestGlyph.pullRequest
-                                      className={cn(
-                                        "size-3.5 shrink-0",
-                                        isOpen ? "text-emerald-500" : "text-rose-500",
-                                      )}
-                                    />
-                                  )}
-                                  <span>#{entry.number}</span>
-                                </span>
-                                <div className="min-w-0">
-                                  <div className="truncate text-[13px] font-semibold leading-snug text-foreground">
-                                    {entry.title}
-                                  </div>
-                                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] font-normal text-muted-foreground">
-                                    <span className="truncate font-mono">{entry.repository}</span>
-                                    <span className="inline-flex items-center gap-0.5 truncate font-mono opacity-80">
-                                      <GitBranchIcon className="size-3 shrink-0" />
-                                      {entry.headBranch}
-                                    </span>
-                                  </div>
+                                <TaskProjectGroupHeader
+                                  group={group}
+                                  project={
+                                    group.projectKey
+                                      ? (activeProjectByKey.get(group.projectKey) ?? null)
+                                      : null
+                                  }
+                                  showEnvironmentLabel={hasMultipleEnvironments}
+                                />
+                                <div className="divide-y divide-border/40">
+                                  {group.rows.map((entry) => renderPrRow(entry))}
                                 </div>
-                                <div className="flex items-center gap-1.5 overflow-hidden">
-                                  {entry.author ? (
-                                    <>
-                                      <PullRequestActorAvatar actor={entry.author} />
-                                      <span className="truncate text-[11px] text-muted-foreground">
-                                        {entry.author.login}
-                                      </span>
-                                    </>
-                                  ) : (
-                                    <span className="text-[11px] text-placeholder">—</span>
-                                  )}
-                                </div>
-                                <div>
-                                  <span
-                                    className={cn(
-                                      "inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium",
-                                      isMerged
-                                        ? "bg-violet-500/15 text-violet-700 dark:text-violet-300"
-                                        : entry.isDraft
-                                          ? "bg-muted text-muted-foreground"
-                                          : isOpen
-                                            ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                                            : "bg-rose-500/15 text-rose-700 dark:text-rose-300",
-                                    )}
-                                  >
-                                    {isMerged
-                                      ? copy.statusMerged
-                                      : entry.isDraft
-                                        ? copy.statusDraft
-                                        : isOpen
-                                          ? copy.statusOpen
-                                          : copy.statusClosed}
-                                  </span>
-                                </div>
-                                <span className="text-[11px] text-muted-foreground tabular-nums">
-                                  {formatRelativeTaskTime(entry.updatedAt, copy.isZh)}
-                                </span>
-                                <div className="flex justify-end">
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="xs"
-                                    onClick={(event) => {
-                                      event.stopPropagation();
-                                      handleOpenPrRow(entry);
-                                    }}
-                                  >
-                                    {copy.openDetailAction}
-                                  </Button>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
+                              </section>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="divide-y divide-border/40">
+                            {prRows.map((entry) => renderPrRow(entry))}
+                          </div>
+                        )
                       ) : null}
                     </div>
                   </div>

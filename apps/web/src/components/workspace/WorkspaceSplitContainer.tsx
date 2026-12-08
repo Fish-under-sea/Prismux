@@ -1199,6 +1199,7 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
       : `draft:${shownTarget.draftId}`
     : null;
   const lastSyncedRouteKeyRef = useRef<string | null>(null);
+  const lastAwaitingConversationRouteKeyRef = useRef<string | null>(null);
   const pendingDraftTabBindingRef = useRef<PendingDraftTabBinding | null>(null);
 
   // Deduplicate any legacy persisted duplicate unused draft/agent tabs on mount.
@@ -1373,18 +1374,31 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
     lastSyncedRouteKeyRef.current = routeKey;
     if (shownTarget.kind === "server") {
       // Switching to any existing server conversation immediately reclaims all untouched placeholder new sessions & tabs.
+      lastAwaitingConversationRouteKeyRef.current = null;
       reclaimUnusedPlaceholderSessions();
     } else if (routeDraftAwaitsConversation) {
-      // Auto-created ephemeral new sessions (startup/fallback) stay completely out of the top tab bar
+      // Ephemeral / workspace new sessions stay completely out of the top tab bar
       // until an actual conversation is created/promoted ("未产生对话不创建标签页").
-      useWorkspaceTabsStore.getState().purgeEphemeralDraftTabs({
+      lastAwaitingConversationRouteKeyRef.current = routeKey;
+      const storeSnapshot = useWorkspaceTabsStore.getState();
+      const primaryActiveTabId =
+        storeSnapshot.panes[storeSnapshot.primaryPaneId]?.activeTabId ?? null;
+      const preserveRestoredToolTab =
+        isRouteChanged && consumeStartupPreservedToolTabId(primaryActiveTabId);
+      storeSnapshot.purgeEphemeralDraftTabs({
         draftIds: [shownTarget.draftId],
         lookup: getLiveComposerDraftStateLookup(),
       });
+      if (isRouteChanged && !preserveRestoredToolTab) {
+        useWorkspaceTabsStore.getState().deactivatePaneActiveTab(storeSnapshot.primaryPaneId);
+      }
       return;
     } else {
       purgeAllEphemeralNewSessions({ excludeDraftIds: [shownTarget.draftId] });
     }
+    const promotedFromAwaitingConversation =
+      lastAwaitingConversationRouteKeyRef.current === routeKey;
+    lastAwaitingConversationRouteKeyRef.current = null;
     const { applied: pendingBinding, shouldClear } = resolvePendingDraftBindingForSync({
       shownTarget,
       routeKey,
@@ -1438,7 +1452,7 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
           ? shownTarget.threadRef.threadId
           : (routeDraftSession?.threadId ?? null),
       ...(shownTarget.kind === "draft" ? { ephemeral: routeDraftAwaitsConversation } : {}),
-      activate: isRouteChanged && !preserveRestoredToolTab,
+      activate: (isRouteChanged && !preserveRestoredToolTab) || promotedFromAwaitingConversation,
       reuseUnusedDraftTabId,
       draftLookup,
     });

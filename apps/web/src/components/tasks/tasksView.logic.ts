@@ -568,3 +568,75 @@ export function formatRelativeTaskTime(
   const diffYr = Math.floor(diffDay / 365);
   return isZh ? `${diffYr} 年前` : `${diffYr}y ago`;
 }
+
+export interface TaskProjectGroupMeta {
+  readonly projectKey: string;
+  readonly title: string;
+  readonly repoSlug: string | null;
+  readonly environmentLabel?: string | null | undefined;
+}
+
+export interface TaskProjectGroup<TRow> {
+  readonly key: string;
+  readonly projectKey: string | null;
+  readonly title: string;
+  readonly repoSlug: string | null;
+  readonly environmentLabel: string | null;
+  readonly rows: readonly TRow[];
+}
+
+/**
+ * Groups Issue / PR rows by project while omitting projects that have zero matching rows
+ * (never leaving empty placeholder sections). Preserves the order of first appearance so
+ * the most recently active project stays on top, and preserves row order within each project.
+ */
+export function groupTaskRowsByProject<TRow>(input: {
+  readonly rows: readonly TRow[];
+  readonly projectsByKey: ReadonlyMap<string, TaskProjectGroupMeta>;
+  readonly getRowProjectKey: (row: TRow) => string;
+  readonly getRowRepoSlug: (row: TRow) => string;
+}): readonly TaskProjectGroup<TRow>[] {
+  if (input.rows.length === 0) return [];
+  const buckets = new Map<
+    string,
+    {
+      readonly key: string;
+      readonly projectKey: string | null;
+      readonly title: string;
+      readonly repoSlug: string | null;
+      readonly environmentLabel: string | null;
+      readonly rows: TRow[];
+    }
+  >();
+
+  for (const row of input.rows) {
+    const rawProjectKey = input.getRowProjectKey(row);
+    const rawRepoSlug = input.getRowRepoSlug(row).trim();
+    const meta = input.projectsByKey.get(rawProjectKey);
+    const groupKey = meta ? meta.projectKey : `repo:${rawRepoSlug.toLowerCase() || rawProjectKey}`;
+    const existing = buckets.get(groupKey);
+    if (existing) {
+      existing.rows.push(row);
+      continue;
+    }
+    const repoSlug = meta?.repoSlug ?? (rawRepoSlug || null);
+    const fallbackTitle = rawRepoSlug ? (rawRepoSlug.split("/").at(-1) ?? rawRepoSlug) : groupKey;
+    buckets.set(groupKey, {
+      key: groupKey,
+      projectKey: meta?.projectKey ?? null,
+      title: meta?.title || fallbackTitle,
+      repoSlug,
+      environmentLabel: meta?.environmentLabel ?? null,
+      rows: [row],
+    });
+  }
+
+  return [...buckets.values()];
+}
+
+export function shouldRenderTaskProjectGroups(input: {
+  readonly selectedProjectCount: number;
+  readonly groupCount: number;
+}): boolean {
+  return input.groupCount > 1 || (input.selectedProjectCount > 1 && input.groupCount > 0);
+}

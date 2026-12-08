@@ -324,6 +324,7 @@ interface TerminalSessionState {
   unsubscribeData: (() => void) | null;
   unsubscribeExit: (() => void) | null;
   hasRunningSubprocess: boolean;
+  hasUserInput: boolean;
   childCommandLabel: string | null;
   runtimeEnv: Record<string, string> | null;
   stopOnSettle: boolean;
@@ -439,6 +440,7 @@ function summary(session: TerminalSessionState): TerminalSummary {
     exitCode: session.exitCode,
     exitSignal: session.exitSignal,
     hasRunningSubprocess: session.hasRunningSubprocess,
+    hasUserInput: session.hasUserInput,
     label: terminalWireLabel(session),
     updatedAt: session.updatedAt,
   };
@@ -2888,6 +2890,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       session.exitCode = null;
       session.exitSignal = null;
       session.hasRunningSubprocess = false;
+      if (eventType === "started") {
+        session.hasUserInput = false;
+      }
       session.childCommandLabel = null;
       session.pendingProcessEvents = [];
       session.pendingProcessEventIndex = 0;
@@ -3347,6 +3352,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         unsubscribeData: null,
         unsubscribeExit: null,
         hasRunningSubprocess: false,
+        hasUserInput: false,
         childCommandLabel: null,
         runtimeEnv: normalizedRuntimeEnv(input.env),
         stopOnSettle: input.stopOnSettle ?? false,
@@ -3830,7 +3836,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       if (input.reply && !acceptsQueryReply(toSessionKey(input.threadId, terminalId), viewerId)) {
         return;
       }
+      const isUserInput = !input.reply && input.data.length > 0;
+      const becameUsed = isUserInput && !session.hasUserInput;
       session.inputCount += 1;
+      if (becameUsed) {
+        session.hasUserInput = true;
+      }
       yield* Effect.try({
         try: () => process.write(PtyAdapter.ptyInput(input.data, input.binary)),
         catch: (cause) =>
@@ -3841,6 +3852,17 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             cause,
           }),
       });
+      if (becameUsed) {
+        const eventStamp = advanceEventSequence(session);
+        yield* publishEvent({
+          type: "activity",
+          threadId: input.threadId,
+          terminalId,
+          sequence: eventStamp.sequence,
+          hasRunningSubprocess: session.hasRunningSubprocess,
+          label: terminalWireLabel(session),
+        });
+      }
     },
   );
 

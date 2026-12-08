@@ -420,10 +420,13 @@ export function resolveThreadSwitchTimeline<T extends readonly unknown[]>(input:
 
 export function startNewThreadForProject(
   projectRef: ScopedProjectRef | null,
-  handleNewThread: (projectRef: ScopedProjectRef) => Promise<unknown>,
+  handleNewThread: (
+    projectRef: ScopedProjectRef,
+    options?: { readonly ephemeral?: boolean },
+  ) => Promise<unknown>,
 ): boolean {
   if (projectRef === null) return false;
-  void handleNewThread(projectRef);
+  void handleNewThread(projectRef, { ephemeral: true });
 
   return true;
 }

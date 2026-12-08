@@ -7,6 +7,7 @@ import { AsyncResult, AtomRegistry } from "effect/reactivity";
 
 import {
   attachedTerminalSessionAtom,
+  isTerminalSummaryUsed,
   knownTerminalSessionsAtom,
   selectKnownTerminalSessions,
 } from "./terminalSessions";
@@ -158,5 +159,44 @@ describe("attachedTerminalSessionAtom", () => {
 
     AtomRegistry.make().get(atom);
     expect(attachCalls).toEqual([{ environmentId: environmentA, input }]);
+  });
+});
+
+describe("isTerminalSummaryUsed", () => {
+  it("treats freshly opened idle terminals without user input or running subprocess as unused", () => {
+    expect(
+      isTerminalSummaryUsed(
+        summary(threadA, "terminal-idle", {
+          hasRunningSubprocess: false,
+          hasUserInput: false,
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isTerminalSummaryUsed(
+        summary(threadA, "terminal-legacy-idle", {
+          hasRunningSubprocess: false,
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it("treats terminals with user input or running subprocesses as used", () => {
+    expect(
+      isTerminalSummaryUsed(
+        summary(threadA, "terminal-typed", {
+          hasRunningSubprocess: false,
+          hasUserInput: true,
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isTerminalSummaryUsed(
+        summary(threadA, "terminal-running", {
+          hasRunningSubprocess: true,
+          hasUserInput: false,
+        }),
+      ),
+    ).toBe(true);
   });
 });

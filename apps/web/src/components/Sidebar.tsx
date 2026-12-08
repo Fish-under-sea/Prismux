@@ -1221,7 +1221,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const groups = projectGroupsRef.current;
       const draggedGroup = groups.find((entry) => entry.projectKey === draggedProjectKey);
       const targetGroup = groups.find((entry) => entry.projectKey === targetProjectKey);
-      if (!draggedGroup || !targetGroup || draggedProjectKey === targetProjectKey) return;
+      if (
+        !draggedGroup ||
+        !targetGroup ||
+        draggedGroup.pinned ||
+        targetGroup.pinned ||
+        draggedProjectKey === targetProjectKey
+      ) {
+        return;
+      }
       const visibleOrderKeys = groups.flatMap(projectOrderKeysOfGroup);
       const visibleSet = new Set(visibleOrderKeys);
       const fullCurrentOrder = [
@@ -1544,6 +1552,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       worktreePath: null,
       envMode: "local",
       forceNew: true,
+      ephemeral: true,
     });
   });
 
@@ -1562,6 +1571,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         branch: workspace.branch,
         envMode: workspace.worktreePath ? "worktree" : "local",
         forceNew,
+        ephemeral: true,
       });
     },
   );
@@ -1678,24 +1688,28 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const api = readLocalApi();
       if (!api) return;
       void (async () => {
-        const siblingGroups = useOrcaCompactTree
-          ? projectGroupsRef.current.filter(
-              (entry) =>
-                entry.environmentId === group.environmentId &&
-                !isChiefWorkspacePath(entry.workspaceRoot) &&
-                !(
-                  entry.memberProjects.length > 0 &&
-                  entry.memberProjects.every((member) => isChiefWorkspaceProject(member))
-                ),
-            )
-          : projectGroupsRef.current.filter(
-              (entry) =>
-                !isChiefWorkspacePath(entry.workspaceRoot) &&
-                !(
-                  entry.memberProjects.length > 0 &&
-                  entry.memberProjects.every((member) => isChiefWorkspaceProject(member))
-                ),
-            );
+        const siblingGroups = group.pinned
+          ? []
+          : useOrcaCompactTree
+            ? projectGroupsRef.current.filter(
+                (entry) =>
+                  !entry.pinned &&
+                  entry.environmentId === group.environmentId &&
+                  !isChiefWorkspacePath(entry.workspaceRoot) &&
+                  !(
+                    entry.memberProjects.length > 0 &&
+                    entry.memberProjects.every((member) => isChiefWorkspaceProject(member))
+                  ),
+              )
+            : projectGroupsRef.current.filter(
+                (entry) =>
+                  !entry.pinned &&
+                  !isChiefWorkspacePath(entry.workspaceRoot) &&
+                  !(
+                    entry.memberProjects.length > 0 &&
+                    entry.memberProjects.every((member) => isChiefWorkspaceProject(member))
+                  ),
+              );
         const siblingKeys = siblingGroups.map((entry) => entry.projectKey);
         const moveUpTarget = computeAdjacentMoveTarget(siblingKeys, group.projectKey, "up");
         const moveDownTarget = computeAdjacentMoveTarget(siblingKeys, group.projectKey, "down");
@@ -3397,6 +3411,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 worktreePath: thread.worktreePath,
                 envMode: thread.worktreePath ? "worktree" : "local",
                 startFromOrigin: false,
+                ephemeral: true,
               }),
             );
             if (result._tag === "Failure") {
@@ -3806,6 +3821,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const handleProjectDragStart = useStableCallback(
     (group: SidebarProjectSnapshot, event: ReactDragEvent<HTMLElement>) => {
+      if (group.pinned) {
+        event.preventDefault();
+        return;
+      }
       const next: SidebarOrderDragState = {
         kind: "project",
         projectKey: group.projectKey,
@@ -4130,6 +4149,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           workspaceId: primaryWorkspaceId(existing.id),
           worktreePath: null,
           envMode: "local",
+          ephemeral: true,
         });
         return true;
       }
@@ -4168,7 +4188,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         return false;
       }
       if (isMobile) setOpenMobile(false);
-      await handleNewThread(scopeProjectRef(input.environmentId, projectId));
+      await handleNewThread(scopeProjectRef(input.environmentId, projectId), {
+        ephemeral: true,
+      });
       return true;
     },
   );
@@ -4274,7 +4296,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const projectRef = scopeProjectRef(input.environmentId, result.value.projectId);
       await waitForProject(projectRef, 3_000).catch(() => null);
       if (isMobile) setOpenMobile(false);
-      void handleNewThread(projectRef);
+      void handleNewThread(projectRef, { ephemeral: true });
       return true;
     },
   );
@@ -4403,6 +4425,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         branch: resolvedBranch,
         envMode: resolvedWorktreePath ? "worktree" : "local",
         forceNew: true,
+        ephemeral: true,
         ...(payload.initialPrompt ? { prompt: payload.initialPrompt } : {}),
       });
       if (opened && explicitModelSelection) {
@@ -5160,7 +5183,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                     const isHostCollapsed = collapsedHostEnvIds.has(
                                       hostGroup.environmentId,
                                     );
-                                    const canReorderProjectsInHost = hostGroup.folders.length > 1;
+                                    const unpinnedProjectsInHost = hostGroup.folders.filter(
+                                      ({ folder }) => !folder.group.pinned,
+                                    ).length;
+                                    const canReorderProjectsInHost = unpinnedProjectsInHost > 1;
                                     items.push(
                                       <SidebarHostGroupCapsule
                                         key={`host-group:${hostGroup.environmentId}`}
@@ -5204,6 +5230,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                           collapsed={folder.collapsed}
                                           hiddenThreads={folder.hiddenThreads}
                                           onToggle={toggleProjectFolder}
+                                          onUnpin={
+                                            canPinProject(folder.group)
+                                              ? (targetGroup) =>
+                                                  setProjectGroupPinned(targetGroup, false)
+                                              : undefined
+                                          }
                                           onCreateWorkspace={(targetGroup) =>
                                             handleOpenCreateWorkspace({
                                               projectKey: targetGroup.projectKey,
@@ -5211,7 +5243,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                           }
                                           onNewThread={startThreadInProjectFolder}
                                           onContextMenu={handleProjectFolderContextMenu}
-                                          canReorder={canReorderProjectsInHost}
+                                          canReorder={
+                                            !folder.group.pinned && canReorderProjectsInHost
+                                          }
                                           isDragging={
                                             sidebarOrderDrag?.kind === "project" &&
                                             sidebarOrderDrag.projectKey === folder.group.projectKey
@@ -5290,7 +5324,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   }
                                   continue;
                                 }
-                                const canReorderFlatProjects = projectFolders.length > 1;
+                                const unpinnedFlatProjects = projectFolders.filter(
+                                  (folder) => !folder.group.pinned,
+                                ).length;
+                                const canReorderFlatProjects = unpinnedFlatProjects > 1;
                                 for (const folder of projectFolders) {
                                   items.push(
                                     <SidebarProjectFolderHeader
@@ -5299,6 +5336,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                       collapsed={folder.collapsed}
                                       hiddenThreads={folder.hiddenThreads}
                                       onToggle={toggleProjectFolder}
+                                      onUnpin={
+                                        canPinProject(folder.group)
+                                          ? (targetGroup) =>
+                                              setProjectGroupPinned(targetGroup, false)
+                                          : undefined
+                                      }
                                       onCreateWorkspace={(targetGroup) =>
                                         handleOpenCreateWorkspace({
                                           projectKey: targetGroup.projectKey,
@@ -5306,7 +5349,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                       }
                                       onNewThread={startThreadInProjectFolder}
                                       onContextMenu={handleProjectFolderContextMenu}
-                                      canReorder={canReorderFlatProjects}
+                                      canReorder={!folder.group.pinned && canReorderFlatProjects}
                                       isDragging={
                                         sidebarOrderDrag?.kind === "project" &&
                                         sidebarOrderDrag.projectKey === folder.group.projectKey

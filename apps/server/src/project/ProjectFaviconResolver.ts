@@ -135,6 +135,14 @@ const FAVICON_CANDIDATES = [
   "src/app/favicon.ico",
   "src/app/icon.svg",
   "src/app/icon.png",
+  "assets/brand/icon.svg",
+  "assets/brand/icon.png",
+  "assets/brand/icon.webp",
+  "assets/brand/icon.ico",
+  "assets/brand/logo.svg",
+  "assets/brand/logo.png",
+  "assets/brand/logo.webp",
+  "assets/brand/logo.ico",
   "assets/icon.svg",
   "assets/icon.png",
   "assets/icon.webp",
@@ -212,7 +220,15 @@ const ROOT_MANIFEST_FILES = [
   "public/manifest.json",
 ] as const;
 
-const MONOREPO_FIXED_SUBDIRS = ["client", "frontend", "web", "desktop", "site", "docs"] as const;
+const MONOREPO_FIXED_SUBDIRS = [
+  "app",
+  "client",
+  "frontend",
+  "web",
+  "desktop",
+  "site",
+  "docs",
+] as const;
 const MONOREPO_GROUP_DIRS = ["apps", "packages"] as const;
 
 const SHALLOW_SCAN_ROOT_DIRS = ["assets", "icons", "brand", "logo"] as const;
@@ -257,6 +273,7 @@ const README_ALLOWED_IMAGE_EXTENSIONS = new Set([
 ]);
 
 const SHALLOW_ICON_BASENAME_RE = /(?:favicon|app[-_]?icon|icon|logo|brand)/i;
+const SHALLOW_BRAND_DIR_SEGMENT_RE = /(?:^|\/)(?:brand|logo|icons)(?:$|\/)/i;
 const SHALLOW_EXCLUDED_BASENAME_RE =
   /(?:screenshot|preview|demo|badge|shield|banner|social[-_]?card|og[-_]?image)/i;
 const LIKELY_FILE_EXTENSION_RE =
@@ -273,10 +290,12 @@ const EXTERNAL_OR_DATA_URL_RE = /^(?:https?:|data:|mailto:|javascript:|\/\/)/i;
 const README_IMAGE_TOKEN_RE = /!\[([^\]]*)\]\(([^)\r\n]+)\)|<img\b([^<>]*)>/gi;
 const HTML_IMG_SRC_RE = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')/i;
 const HTML_IMG_ALT_RE = /\balt\s*=\s*(?:"([^"]*)"|'([^']*)')/i;
-const README_EXCLUDED_SRC_RE = /(?:badge|shield|screenshot|preview|demo)/i;
-const README_EXCLUDED_ALT_RE = /\b(?:badge|shield|screenshot|preview)\b|build\s+status|coverage/i;
+const README_EXCLUDED_SRC_RE =
+  /(?:badge|shield|screenshot|preview|demo|(?:^|[/\\_-])(?:key|stat|section|button|btn|divider|spacer|qr|qrcode|join-qq)(?:$|[/\\._-])|(?:^|[/\\])(?:config-)?hero-(?:zh|en)-(?:light|dark))/i;
+const README_EXCLUDED_ALT_RE =
+  /\b(?:badge|shield|screenshot|preview)\b|build\s+status|coverage|^(?:中文|简体中文|繁體中文|english|日本語|한국어|zh|en)$/i;
 const README_DEMO_ALT_RE = /\bdemo\b/i;
-const README_BRAND_HINT_RE = /\b(?:logo|icon|brand)\b/i;
+const README_BRAND_HINT_RE = /\b(?:logo|icon|brand|mascot)\b/i;
 
 export class ProjectFaviconResolutionError extends Schema.TaggedError<ProjectFaviconResolutionError>()(
   "ProjectFaviconResolutionError",
@@ -574,7 +593,8 @@ function extractTauriConfigIconHrefs(rawJson: string): ReadonlyArray<string> {
 }
 
 function extractReadmeLocalImageHrefs(readmeText: string): ReadonlyArray<string> {
-  const results: Array<string> = [];
+  const brandPreferred: Array<string> = [];
+  const generic: Array<string> = [];
   const seen = new Set<string>();
 
   for (const match of readmeText.matchAll(README_IMAGE_TOKEN_RE)) {
@@ -621,11 +641,15 @@ function extractReadmeLocalImageHrefs(readmeText: string): ReadonlyArray<string>
     }
     if (!seen.has(cleaned)) {
       seen.add(cleaned);
-      results.push(cleaned);
+      if (README_BRAND_HINT_RE.test(altText) || README_BRAND_HINT_RE.test(cleaned)) {
+        brandPreferred.push(cleaned);
+      } else {
+        generic.push(cleaned);
+      }
     }
   }
 
-  return results;
+  return [...brandPreferred, ...generic];
 }
 
 export const optionOnNotFound = <A, R>(
@@ -982,6 +1006,7 @@ export const make = Effect.gen(function* () {
     rootEntriesLower: ReadonlySet<string> | null,
   ): Effect.fn.Return<string | null, ProjectFaviconResolutionError> {
     interface ShallowMatch {
+      readonly matchRank: number;
       readonly extRank: number;
       readonly depth: number;
       readonly relativePath: string;
@@ -1007,6 +1032,8 @@ export const make = Effect.gen(function* () {
       const childDirs: Array<string> = [];
       const limitedEntries = entries.slice(0, MAX_DIR_ENTRIES_PER_SCAN);
 
+      const inDedicatedBrandDir = SHALLOW_BRAND_DIR_SEGMENT_RE.test(toPosixPath(relDir));
+
       for (const entry of limitedEntries) {
         const lowerName = entry.toLowerCase();
         if (EXCLUDED_SCAN_DIRS.has(lowerName)) continue;
@@ -1017,8 +1044,13 @@ export const make = Effect.gen(function* () {
 
         if (extRank !== undefined) {
           const base = baseNameWithoutExtension(entry);
-          if (SHALLOW_ICON_BASENAME_RE.test(base) && !SHALLOW_EXCLUDED_BASENAME_RE.test(base)) {
+          const basenameMatched = SHALLOW_ICON_BASENAME_RE.test(base);
+          if (
+            (basenameMatched || inDedicatedBrandDir) &&
+            !SHALLOW_EXCLUDED_BASENAME_RE.test(base)
+          ) {
             matches.push({
+              matchRank: basenameMatched ? 0 : 1,
               extRank,
               depth,
               relativePath: toPosixPath(childRel),
@@ -1055,7 +1087,10 @@ export const make = Effect.gen(function* () {
 
     matches.sort(
       (a, b) =>
-        a.extRank - b.extRank || a.depth - b.depth || a.relativePath.localeCompare(b.relativePath),
+        a.matchRank - b.matchRank ||
+        a.extRank - b.extRank ||
+        a.depth - b.depth ||
+        a.relativePath.localeCompare(b.relativePath),
     );
 
     for (const match of matches) {

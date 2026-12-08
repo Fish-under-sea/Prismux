@@ -197,8 +197,12 @@ export function resolveSplitRouteOwnership(input: {
     }
   }
 
-  // No pane's active tab matches `shownTarget` (e.g. route navigation in-flight or both panes
-  // switched to other tabs) -> never mirror stale `primaryContent` onto the wrong pane!
+  // No pane's active tab matches `shownTarget`: if the primary pane intentionally cleared its
+  // active tab for an unregistered ephemeral draft ("未产生对话不创建标签页"), keep hosting it there
+  // instead of blanking out the split stage; otherwise never mirror stale content onto another pane.
+  if (shownTarget.kind === "draft" && primaryActiveTab === null) {
+    return { routeOwnerPaneId: primaryPaneId, ownerShowsRoute: true };
+  }
   return { routeOwnerPaneId: null, ownerShowsRoute: false };
 }
 

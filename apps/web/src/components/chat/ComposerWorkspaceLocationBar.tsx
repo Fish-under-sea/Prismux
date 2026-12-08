@@ -886,7 +886,10 @@ export const ComposerWorkspaceLocationBar = memo(function ComposerWorkspaceLocat
         return;
       }
     }
-    void handleNewThread(projectRef, { workspaceId: primaryWorkspaceId(project.id) });
+    void handleNewThread(projectRef, {
+      workspaceId: primaryWorkspaceId(project.id),
+      ephemeral: true,
+    });
   };
 
   const handleSelectWorkspace = (targetWorkspace: ComposerLocationWorkspaceInput) => {
@@ -904,6 +907,7 @@ export const ComposerWorkspaceLocationBar = memo(function ComposerWorkspaceLocat
     void handleNewThread(projectRef, {
       workspaceId: targetWorkspace.id,
       forceNew: true,
+      ephemeral: true,
     });
   };
 
@@ -1084,6 +1088,7 @@ export const ComposerWorkspaceLocationBar = memo(function ComposerWorkspaceLocat
     await settlePromise(() =>
       handleNewThread(scopeProjectRef(targetEnvId, projectId), {
         workspaceId: primaryWorkspaceId(projectId),
+        ephemeral: true,
       }),
     );
   };

@@ -2772,4 +2772,24 @@ describe("tabGroups.logic & workspaceTabsStore tab groups", () => {
     });
     expect(input.kind).toBe("thread");
   });
+
+  it("deactivates primary pane activeTabId without removing open tabs when showing an unregistered workspace draft", () => {
+    const store = useWorkspaceTabsStore.getState();
+    const t1 = store.openTab({
+      kind: "thread",
+      title: "区区 · 持久主对话",
+      environmentId: ENV_LOCAL,
+      threadId: THREAD_A,
+    });
+    expect(useWorkspaceTabsStore.getState().panes[DEFAULT_PRIMARY_PANE_ID]?.activeTabId).toBe(t1);
+
+    store.deactivatePaneActiveTab(DEFAULT_PRIMARY_PANE_ID);
+    const after = useWorkspaceTabsStore.getState();
+    expect(after.panes[DEFAULT_PRIMARY_PANE_ID]?.tabIds).toEqual([t1]);
+    expect(after.panes[DEFAULT_PRIMARY_PANE_ID]?.activeTabId).toBeNull();
+
+    // Clicking the tab back restores activeTabId cleanly
+    store.activateTab(DEFAULT_PRIMARY_PANE_ID, t1);
+    expect(useWorkspaceTabsStore.getState().panes[DEFAULT_PRIMARY_PANE_ID]?.activeTabId).toBe(t1);
+  });
 });

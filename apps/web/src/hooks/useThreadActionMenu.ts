@@ -220,6 +220,7 @@ export function useThreadActionMenu(input: {
               worktreePath: thread.worktreePath,
               envMode: thread.worktreePath ? "worktree" : "local",
               startFromOrigin: false,
+              ephemeral: true,
             }),
           );
           if (result._tag === "Failure") {

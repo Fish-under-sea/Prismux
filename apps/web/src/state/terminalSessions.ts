@@ -22,6 +22,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { formatEnvironmentQueryError } from "./query";
 import { terminalEnvironment } from "./terminal";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentAtomList, environmentIdsKey } from "./environmentAtomList";
 import {
   environmentSession,
@@ -281,17 +282,36 @@ export function useThreadRunningTerminalIds(input: {
   return selectRunningSubprocessTerminalIds(sessions ?? []);
 }
 
+/** Whether a terminal has been actively used (user input sent or subprocess running). */
+export function isTerminalSummaryUsed(
+  summary: Pick<TerminalSummary, "hasRunningSubprocess" | "hasUserInput">,
+): boolean {
+  return summary.hasRunningSubprocess || summary.hasUserInput === true;
+}
+
+/** Synchronously checks cached terminal metadata to see whether a thread has any actively used terminal. */
+export function threadHasUsedTerminal(environmentId: EnvironmentId, threadId: ThreadId): boolean {
+  const metadata = appAtomRegistry.get(
+    terminalEnvironment.metadata({ environmentId, input: null }),
+  );
+  if (metadata._tag !== "Success") return false;
+  const summaries = terminalMetadataIndex(metadata.value).byThreadId.get(threadId);
+  return summaries !== undefined && summaries.some(isTerminalSummaryUsed);
+}
+
 // A string so status updates that keep every label notify no one.
 const terminalLabelsFamily = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
     const metadata = get(terminalEnvironment.metadata({ environmentId, input: null }));
     if (metadata._tag !== "Success") return "[]";
-    return JSON.stringify(
-      Array.from(terminalMetadataIndex(metadata.value).byThreadId, ([threadId, summaries]) => [
-        threadId,
-        summaries[0]!.label,
-      ]),
-    );
+    const entries: Array<[string, string]> = [];
+    for (const [threadId, summaries] of terminalMetadataIndex(metadata.value).byThreadId) {
+      const used = summaries.find(isTerminalSummaryUsed);
+      if (used) {
+        entries.push([threadId, used.label]);
+      }
+    }
+    return JSON.stringify(entries);
   }).pipe(Atom.withLabel(`web-terminal-labels:${environmentId}`)),
 );
 const terminalLabelsListAtom = environmentAtomList("web-terminal-labels", terminalLabelsFamily);

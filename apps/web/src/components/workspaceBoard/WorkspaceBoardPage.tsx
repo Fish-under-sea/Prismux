@@ -359,6 +359,7 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
           worktreePath: card.worktreePath ?? null,
           branch: card.branch,
           envMode: card.worktreePath ? "worktree" : "local",
+          ephemeral: true,
         },
       );
     }
@@ -375,6 +376,7 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
         branch: card.branch,
         envMode: card.worktreePath ? "worktree" : "local",
         forceNew: true,
+        ephemeral: true,
       },
     );
   };

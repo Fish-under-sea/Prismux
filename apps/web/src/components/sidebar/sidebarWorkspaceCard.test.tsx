@@ -27,7 +27,9 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { makeThreadFixture } from "../../test-fixtures";
 import { TooltipProvider } from "../ui/tooltip";
+import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { SidebarHostGroupCapsule } from "./SidebarHostGroupCapsule";
+import { SidebarProjectFolderHeader } from "./SidebarProjectFolderHeader";
 import { SidebarThreadRow, type SidebarProviderEntry } from "./SidebarThreadRow";
 import { SidebarWorkspaceCard } from "./SidebarWorkspaceCard";
 import {
@@ -583,6 +585,20 @@ describe("Orca Compact Sidebar UI components & Split Anything HTML5 drag bridge"
         false,
       ),
     ).toBe(true);
+    expect(
+      canDropSidebarProject(
+        { projectKey: "a", environmentId: LOCAL_ENV, pinned: true },
+        { projectKey: "b", environmentId: LOCAL_ENV, pinned: false },
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      canDropSidebarProject(
+        { projectKey: "a", environmentId: LOCAL_ENV, pinned: false },
+        { projectKey: "b", environmentId: LOCAL_ENV, pinned: true },
+        true,
+      ),
+    ).toBe(false);
     expect(canDropSidebarHost(LOCAL_ENV, REMOTE_ENV)).toBe(true);
     expect(canDropSidebarHost(LOCAL_ENV, LOCAL_ENV)).toBe(false);
     expect(computeAdjacentMoveTarget(["a", "b", "c"], "b", "up")).toEqual({
@@ -639,5 +655,77 @@ describe("Orca Compact Sidebar UI components & Split Anything HTML5 drag bridge"
     expect(chiefHtml).toContain('data-sidebar-pinned-top="true"');
     expect(chiefHtml).toContain('draggable="false"');
     expect(chiefHtml).toContain(">区区的工作区<");
+
+    // Pinned project folder always renders a clickable unpin icon on the left and disables dragging.
+    const makeProjectGroup = (overrides: Partial<SidebarProjectSnapshot>): SidebarProjectSnapshot =>
+      ({
+        id: ProjectId.make("proj-1"),
+        environmentId: LOCAL_ENV,
+        projectKey: "proj-pinned",
+        title: "FISH-Dock",
+        displayName: "FISH-Dock",
+        workspaceRoot: "D:/Fish-code/FISH-Dock",
+        faviconPath: null,
+        projectIcon: { kind: "emoji", emoji: "🐟" },
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: "2026-12-08T00:00:00.000Z",
+        updatedAt: "2026-12-08T00:00:00.000Z",
+        archivedAt: null,
+        pinnedAt: "2026-12-08T00:00:00.000Z",
+        groupedProjectCount: 1,
+        environmentPresence: "local-only",
+        allRemoteMembersAreDesktopLocal: false,
+        allRemoteMembersAreWsl: false,
+        memberProjects: [],
+        memberProjectRefs: [],
+        remoteEnvironmentLabels: [],
+        pinned: true,
+        archived: false,
+        ...overrides,
+      }) as SidebarProjectSnapshot;
+
+    const pinnedFolderHtml = wrap(
+      <ul>
+        <SidebarProjectFolderHeader
+          group={makeProjectGroup({ projectKey: "proj-pinned", pinned: true })}
+          collapsed
+          hiddenThreads={[]}
+          onToggle={vi.fn()}
+          onUnpin={vi.fn()}
+          onContextMenu={vi.fn()}
+          canReorder
+          dropIndicator="before"
+        />
+      </ul>,
+      "zh",
+    );
+    expect(pinnedFolderHtml).toContain('data-sidebar-pinned="true"');
+    expect(pinnedFolderHtml).toContain('data-sidebar-reorderable="false"');
+    expect(pinnedFolderHtml).toContain('draggable="false"');
+    expect(pinnedFolderHtml).toContain('data-testid="sidebar-project-pin-button-proj-pinned"');
+    expect(pinnedFolderHtml).not.toContain('data-testid="sidebar-project-drag-handle-proj-pinned"');
+    expect(pinnedFolderHtml).not.toContain('data-testid="sidebar-project-drop-indicator-before"');
+
+    // Unpinned project folder keeps hover drag handle when reorderable and hides pin icon.
+    const unpinnedFolderHtml = wrap(
+      <ul>
+        <SidebarProjectFolderHeader
+          group={makeProjectGroup({ projectKey: "proj-free", pinned: false, pinnedAt: null })}
+          collapsed
+          hiddenThreads={[]}
+          onToggle={vi.fn()}
+          onUnpin={vi.fn()}
+          onContextMenu={vi.fn()}
+          canReorder
+        />
+      </ul>,
+      "zh",
+    );
+    expect(unpinnedFolderHtml).toContain('data-sidebar-pinned="false"');
+    expect(unpinnedFolderHtml).toContain('data-sidebar-reorderable="true"');
+    expect(unpinnedFolderHtml).toContain('draggable="true"');
+    expect(unpinnedFolderHtml).toContain('data-testid="sidebar-project-drag-handle-proj-free"');
+    expect(unpinnedFolderHtml).not.toContain('data-testid="sidebar-project-pin-button-proj-free"');
   });
 });
