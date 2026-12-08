@@ -40,6 +40,8 @@ import {
   shouldWrapComposerTelemetryRow,
   transitionTelemetryPopover,
 } from "./ComposerLiveTelemetryStrip";
+import { computeSquarifiedTreemap } from "./ContextTreemapView";
+import { ContextLiquidVial } from "./ContextWindowVialPopover";
 import { getSessionTelemetryCopy } from "./sessionTelemetry.copy";
 import {
   allocateRoundedPercentages,
@@ -343,16 +345,16 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     expect(tokensHtml).not.toContain("data-telemetry-global-usage");
     expect(tokensHtml).not.toContain("data-telemetry-open-usage");
 
-    // Popover 3 empty state (liquid vial + breakdown panel)
+    // Popover 3 empty state (default treemap + 3-mode switcher + breakdown panel)
     const contextHtml = renderToStaticMarkup(
       createElement(SessionContextWindowPopoverContent, { display, copy: zhCopy }),
     );
     expect(contextHtml).toContain('aria-label="上下文窗口"');
     expect(contextHtml).toContain("上下文拆解");
-    expect(contextHtml).toContain('data-context-vial="true"');
+    expect(contextHtml).toContain('data-context-treemap="true"');
+    expect(contextHtml).toContain('data-context-mode-switcher="true"');
     expect(contextHtml).toContain("0 / —");
     expect(contextHtml).toContain("等待会话上下文数据…");
-    expect(contextHtml).toContain('data-context-gauge-toggle="true"');
     expect(contextHtml).not.toContain('data-context-model-footnote="true"');
     expect(contextHtml).not.toContain("采样模型");
     expect(contextHtml).not.toContain("主控入口");
@@ -497,17 +499,30 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     expect(contextHtml).toContain("上下文拆解");
     expect(contextHtml).toContain("25.9%");
     expect(contextHtml).toContain("132.4k / 512.0k");
-    expect(contextHtml).toContain("128k");
-    expect(contextHtml).toContain("256k");
-    expect(contextHtml).toContain("384k");
+    expect(contextHtml).toContain('data-context-treemap="true"');
+    expect(contextHtml).toContain('data-context-health-badge="normal"');
     expect(contextHtml).toContain("剩余空间");
     expect(contextHtml).toContain('data-context-bar-tone="normal"');
     expect(contextHtml).toContain('data-context-vial-tone="normal"');
-    expect(contextHtml).toContain('data-context-gauge-toggle="true"');
+    expect(contextHtml).toContain('data-context-mode-switcher="true"');
     expect(contextHtml).not.toContain('data-context-model-footnote="true"');
     expect(contextHtml).not.toContain("采样模型");
     expect(contextHtml).not.toContain("主控入口");
     expect(contextHtml).not.toContain("当前会话采样了多个模型");
+
+    // Preserved liquid vial graduation ticks (25% / 50% / 75% of 512k)
+    const vialSvgHtml = renderToStaticMarkup(
+      createElement(ContextLiquidVial, {
+        percent: display.contextPercent,
+        tone: display.contextBarTone,
+        maxTokens: display.contextMaxTokens,
+        categories: display.contextBreakdown.categories,
+        highlightedCategoryKey: null,
+      }),
+    );
+    expect(vialSvgHtml).toContain("128k");
+    expect(vialSvgHtml).toContain("256k");
+    expect(vialSvgHtml).toContain("384k");
   });
 
   it("aggregates multi-model distribution, Donut chart, subagent tokens, and multi-model notice accurately", () => {
@@ -644,8 +659,8 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     const contextHtml = renderToStaticMarkup(
       createElement(SessionContextWindowPopoverContent, { display, copy: zhCopy }),
     );
-    expect(contextHtml).toContain('data-context-vial="true"');
-    expect(contextHtml).toContain('data-context-gauge-toggle="true"');
+    expect(contextHtml).toContain('data-context-treemap="true"');
+    expect(contextHtml).toContain('data-context-mode-switcher="true"');
     expect(contextHtml).not.toContain('data-context-model-footnote="true"');
     expect(contextHtml).not.toContain('data-telemetry-multi-model-note="true"');
     expect(contextHtml).not.toContain("采样模型");
@@ -1300,11 +1315,13 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
       .reduce((acc, c) => acc + c.tokens, 0);
     expect(activeTranscriptSum).toBe(64_000);
     // Honesty-first: unattributed gap goes into `unaccounted` rather than fabricating `system`.
-    expect(transcriptBreakdown.categories.some((c) => c.key === "system")).toBe(false);
+    expect(
+      transcriptBreakdown.categories.some((c) => c.key === "system" || c.key === "system_prompt"),
+    ).toBe(false);
     expect(transcriptBreakdown.categories.some((c) => c.key === "unaccounted")).toBe(true);
     expect(transcriptBreakdown.categories.some((c) => c.key === "tools")).toBe(true);
-    expect(transcriptBreakdown.categories.some((c) => c.key === "reasoning")).toBe(true);
     expect(transcriptBreakdown.categories.some((c) => c.key === "messages")).toBe(true);
+    expect(transcriptBreakdown.items.some((item) => item.id === "messages:reasoning")).toBe(true);
     expect(transcriptBreakdown.categories.some((c) => c.key === "free")).toBe(true);
     // MUST NEVER fabricate unreported fine-grained categories like MCP or Skills!
     expect(transcriptBreakdown.categories.some((c) => c.key === "mcp")).toBe(false);
@@ -1436,15 +1453,26 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     expect(vialHtml).toContain("62.1%");
     expect(vialHtml).toContain("318.1k / 512.0k");
     expect(vialHtml).toContain("已压缩 2 次");
-    expect(vialHtml).toContain("128k");
-    expect(vialHtml).toContain("256k");
-    expect(vialHtml).toContain("384k");
     expect(vialHtml).toContain("系统提示");
     expect(vialHtml).toContain("剩余空间");
+    expect(vialHtml).toContain('data-context-treemap="true"');
     expect(vialHtml).toContain('data-context-vial-tone="warning"');
     expect(vialHtml).not.toContain("#1a1625");
     expect(vialHtml).not.toContain("#261e3e");
     expect(vialHtml).not.toContain("196, 172, 255");
+
+    const warningVialSvg = renderToStaticMarkup(
+      createElement(ContextLiquidVial, {
+        percent: warningDisplay.contextPercent,
+        tone: warningDisplay.contextBarTone,
+        maxTokens: warningDisplay.contextMaxTokens,
+        categories: warningDisplay.contextBreakdown.categories,
+        highlightedCategoryKey: null,
+      }),
+    );
+    expect(warningVialSvg).toContain("128k");
+    expect(warningVialSvg).toContain("256k");
+    expect(warningVialSvg).toContain("384k");
 
     // 6. Color-coded inline status pill (Fig 5): BOTH ring stroke & text shift color by occupancy tier!
     const renderPill = (pct: number | null) =>
@@ -2916,5 +2944,161 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     expect(tokensPopoverHtml).toContain("width:94%");
     expect(tokensPopoverHtml).toContain("bg-emerald-500");
     expect(tokensPopoverHtml).not.toContain("width:0.94%");
+  });
+
+  it("merges full-history server contextBreakdownSummary with live incremental items, excludes short system_notice, and renders Magpie/Claude Code treemap with filter tabs (Issue #35)", () => {
+    const breakdown = deriveSessionContextBreakdown({
+      serverProjection: {
+        thread: { activeProviderThreadId: "pt-1" } as unknown as NonNullable<
+          SessionProjectionLike["thread"]
+        >,
+        runs: [
+          { id: "run-1", status: "completed" },
+        ] as unknown as ReadonlyArray<OrchestrationV2Run>,
+        contextBreakdownSummary: {
+          activeProviderThreadId: "pt-1" as never,
+          activeBoundaryOrdinal: 1,
+          lastIncludedOrdinal: 50,
+          lastIncludedItemId: "item-50" as never,
+          activeWindowTurnCount: 14,
+          fullHistoryTurnCount: 28,
+          compactionCount: 1,
+          categories: [
+            { bucket: "system_prompt", estimatedTokens: 4_200, itemCount: 2 },
+            { bucket: "mcp", estimatedTokens: 2_800, itemCount: 3 },
+            { bucket: "skills", estimatedTokens: 1_500, itemCount: 2 },
+            { bucket: "memory", estimatedTokens: 1_900, itemCount: 2 },
+            { bucket: "tools", estimatedTokens: 18_600, itemCount: 12 },
+            { bucket: "messages", estimatedTokens: 21_000, itemCount: 28 },
+          ],
+          items: [
+            {
+              id: "system_prompt:file:agents.md",
+              bucket: "system_prompt",
+              label: "AGENTS.md",
+              path: "AGENTS.md",
+              badge: "project",
+              estimatedTokens: 3_000,
+            },
+            {
+              id: "memory:project/prismux",
+              bucket: "memory",
+              label: "project/prismux",
+              badge: "sqlite-memory",
+              estimatedTokens: 1_900,
+            },
+            {
+              id: "mcp:server:github",
+              bucket: "mcp",
+              label: "github",
+              badge: "mcp",
+              estimatedTokens: 2_800,
+            },
+            {
+              id: "skills:catalog",
+              bucket: "skills",
+              label: "Skill catalog (12)",
+              badge: "skills",
+              count: 12,
+              estimatedTokens: 1_500,
+            },
+          ],
+        },
+        turnItems: [
+          // Already covered by server summary (ordinal <= 50) — must NOT double-count!
+          {
+            id: "item-40",
+            runId: "run-1",
+            providerThreadId: "pt-1",
+            ordinal: 40,
+            type: "user_message",
+            text: "Old message already in summary ".repeat(400),
+          } as unknown as OrchestrationV2TurnItem,
+          // Short system_notice (ordinal 51) — must NEVER create bogus "系统 8"!
+          {
+            id: "item-51",
+            runId: "run-1",
+            providerThreadId: "pt-1",
+            ordinal: 51,
+            type: "system_notice",
+            message: "Model switched",
+          } as unknown as OrchestrationV2TurnItem,
+          // Live incremental user turn (ordinal 52 > 50) — merged cleanly!
+          {
+            id: "item-52",
+            runId: "run-1",
+            providerThreadId: "pt-1",
+            ordinal: 52,
+            type: "user_message",
+            text: "Live incremental prompt ".repeat(100),
+          } as unknown as OrchestrationV2TurnItem,
+        ],
+        messages: [],
+      },
+      activeContextWindow: {
+        usedTokens: 60_000,
+        maxTokens: 200_000,
+      } as ContextWindowSnapshot,
+    });
+
+    expect(breakdown.hasFullHistorySummary).toBe(true);
+    expect(breakdown.activeWindowTurnCount).toBe(15);
+    expect(breakdown.fullHistoryTurnCount).toBe(29);
+    expect(breakdown.compactionCount).toBe(1);
+    const activeKeys = breakdown.categories.filter((c) => c.group !== "free").map((c) => c.key);
+    expect(activeKeys).toEqual([
+      "system_prompt",
+      "mcp",
+      "skills",
+      "memory",
+      "tools",
+      "messages",
+      "unaccounted",
+    ]);
+    // Exact sum invariant
+    expect(
+      breakdown.categories.filter((c) => c.group !== "free").reduce((acc, c) => acc + c.tokens, 0),
+    ).toBe(60_000);
+
+    // Squarified treemap preserves total area (~10,000 square pct units) and puts free space last
+    const tiles = computeSquarifiedTreemap(breakdown.categories, 100, 100);
+    expect(tiles.length).toBe(breakdown.categories.length);
+    const areaSum = tiles.reduce((acc, tile) => acc + tile.w * tile.h, 0);
+    expect(areaSum).toBeCloseTo(10_000, 1);
+    expect(tiles.at(-1)?.isFree).toBe(true);
+
+    // Render Popover 3 in default treemap mode with filter pills & detail items
+    const zhCopy = getSessionTelemetryCopy("zh");
+    const display = resolveComposerTelemetryDisplay(
+      null,
+      { usedTokens: 60_000, maxTokens: 200_000 } as ContextWindowSnapshot,
+      {
+        threadId: "thread-issue-35",
+        detail: {
+          ...deriveSessionTelemetryDetail({
+            threadId: "thread-issue-35",
+            serverProjection: null,
+            activeContextWindow: {
+              usedTokens: 60_000,
+              maxTokens: 200_000,
+            } as ContextWindowSnapshot,
+          }),
+          cacheHitRate: 0.86,
+          compactionCount: breakdown.compactionCount,
+          contextBreakdown: breakdown,
+        },
+      },
+    );
+    const html = renderToStaticMarkup(
+      createElement(SessionContextWindowPopoverContent, { display, copy: zhCopy }),
+    );
+    expect(html).toContain('data-context-treemap="true"');
+    expect(html).toContain('data-context-filter-tabs="true"');
+    expect(html).toContain('data-context-detail-items="true"');
+    expect(html).toContain("AGENTS.md");
+    expect(html).toContain("sqlite-memory");
+    expect(html).toContain("当前窗口 15 轮 · 已压缩 1 次 · 共 29 轮");
+    expect(html).toContain("缓存命中 86%");
+    expect(html).toContain("已基于完整会话历史与未裁剪负载汇总");
   });
 });

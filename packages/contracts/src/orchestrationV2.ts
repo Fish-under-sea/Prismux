@@ -1888,6 +1888,9 @@ export const OrchestrationV2ContextInjectionSourceKind = Schema.Literals([
   "skill-catalog",
   "time-context",
   "prismux-instructions",
+  "memory",
+  "mcp",
+  "system-prompt",
   "other",
 ]);
 export type OrchestrationV2ContextInjectionSourceKind =
@@ -2376,6 +2379,50 @@ export const OrchestrationV2DomainEvent = Schema.Union([
 ]);
 export type OrchestrationV2DomainEvent = typeof OrchestrationV2DomainEvent.Type;
 
+export const OrchestrationV2ContextBreakdownBucketKey = Schema.Literals([
+  "system_prompt",
+  "mcp",
+  "skills",
+  "memory",
+  "tools",
+  "messages",
+]);
+export type OrchestrationV2ContextBreakdownBucketKey =
+  typeof OrchestrationV2ContextBreakdownBucketKey.Type;
+
+export const OrchestrationV2ContextBreakdownItem = Schema.Struct({
+  id: Schema.String,
+  bucket: OrchestrationV2ContextBreakdownBucketKey,
+  label: Schema.String,
+  path: Schema.optional(Schema.NullOr(Schema.String)),
+  badge: Schema.optional(Schema.NullOr(Schema.String)),
+  count: Schema.optional(Schema.Int),
+  estimatedTokens: Schema.Int,
+});
+export type OrchestrationV2ContextBreakdownItem = typeof OrchestrationV2ContextBreakdownItem.Type;
+
+export const OrchestrationV2ContextBreakdownCategorySummary = Schema.Struct({
+  bucket: OrchestrationV2ContextBreakdownBucketKey,
+  estimatedTokens: Schema.Int,
+  itemCount: Schema.Int,
+});
+export type OrchestrationV2ContextBreakdownCategorySummary =
+  typeof OrchestrationV2ContextBreakdownCategorySummary.Type;
+
+export const OrchestrationV2ContextBreakdownSummary = Schema.Struct({
+  activeProviderThreadId: Schema.NullOr(ProviderThreadId),
+  activeBoundaryOrdinal: Schema.Int,
+  lastIncludedOrdinal: Schema.Int,
+  lastIncludedItemId: Schema.NullOr(TurnItemId),
+  activeWindowTurnCount: Schema.Int,
+  fullHistoryTurnCount: Schema.Int,
+  compactionCount: Schema.Int,
+  categories: Schema.Array(OrchestrationV2ContextBreakdownCategorySummary),
+  items: Schema.Array(OrchestrationV2ContextBreakdownItem),
+});
+export type OrchestrationV2ContextBreakdownSummary =
+  typeof OrchestrationV2ContextBreakdownSummary.Type;
+
 export const OrchestrationV2ThreadProjection = Schema.Struct({
   thread: OrchestrationV2AppThread,
   runs: Schema.Array(OrchestrationV2Run),
@@ -2400,6 +2447,7 @@ export const OrchestrationV2ThreadProjection = Schema.Struct({
       item: ForwardCompatibleUnion(OrchestrationV2TurnItem.members, "type"),
     })),
   ),
+  contextBreakdownSummary: Schema.optional(OrchestrationV2ContextBreakdownSummary),
   updatedAt: Schema.DateTimeUtc,
 });
 export type OrchestrationV2ThreadProjection = typeof OrchestrationV2ThreadProjection.Type;

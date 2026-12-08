@@ -493,7 +493,7 @@ effectIt.effect("Turn 1 注入冻结 <memories> 并写入可观测 context_injec
     const payload = memoryTurnItemEvents[0]!.payload;
     expect(payload.type).toBe("context_injection");
     if (payload.type === "context_injection") {
-      expect(payload.sourceKind).toBe("runtime-context");
+      expect(payload.sourceKind).toBe("memory");
       expect(payload.form).toBe("catalog");
       expect(payload.label).toBe("长期记忆召回（1 条）");
       expect(payload.baseline).toBe(true);

@@ -45,6 +45,12 @@ export interface ContextInjectionSkillEntry {
   readonly path?: string | undefined;
 }
 
+export interface ContextInjectionMcpServerEntry {
+  readonly name: string;
+  readonly status?: string | undefined;
+  readonly toolNames?: ReadonlyArray<string> | undefined;
+}
+
 export interface ContextInjectionFs {
   readonly isDirectory: (dirPath: string) => boolean;
   readonly isFile: (filePath: string) => boolean;
@@ -115,6 +121,7 @@ export interface TrackedContextInjectionInput {
   readonly interactionMode?: string | null | undefined;
   readonly model?: string | null | undefined;
   readonly discoveredSkills?: ReadonlyArray<ContextInjectionSkillEntry> | undefined;
+  readonly discoveredMcpServers?: ReadonlyArray<ContextInjectionMcpServerEntry> | undefined;
   readonly extraInstructionPaths?: ReadonlyArray<string> | undefined;
   readonly prismuxInstructions?: string | null | undefined;
   readonly includeTimeContext?: boolean | undefined;
@@ -857,6 +864,51 @@ function truncateUtf8(text: string, maxBytes: number): string {
     .replace(/\uFFFD$/u, "");
 }
 
+function normalizeDiscoveredMcpServers(
+  discovered: ReadonlyArray<ContextInjectionMcpServerEntry> | undefined,
+): ReadonlyArray<OrchestrationV2ContextInjectionCatalogEntry> {
+  if (!discovered || discovered.length === 0) return [];
+  const byName = new Map<
+    string,
+    { readonly name: string; readonly status?: string; readonly toolNames: Set<string> }
+  >();
+  for (const server of discovered) {
+    const name = server.name.trim();
+    if (name.length === 0) continue;
+    const key = name.toLowerCase();
+    const existing = byName.get(key);
+    const toolNames = existing?.toolNames ?? new Set<string>();
+    for (const tool of server.toolNames ?? []) {
+      const trimmed = tool.trim();
+      if (trimmed.length > 0) toolNames.add(trimmed);
+    }
+    byName.set(key, {
+      name: existing?.name ?? name,
+      ...(server.status?.trim()
+        ? { status: server.status.trim() }
+        : existing?.status
+          ? { status: existing.status }
+          : {}),
+      toolNames,
+    });
+  }
+  return [...byName.values()]
+    .toSorted((left, right) => compareCodepoints(left.name, right.name))
+    .slice(0, MAX_SKILL_CATALOG_ENTRIES)
+    .map((entry) => {
+      const sortedTools = [...entry.toolNames].toSorted(compareCodepoints);
+      const parts: string[] = [];
+      if (entry.status) parts.push(entry.status);
+      if (sortedTools.length > 0) {
+        parts.push(`${sortedTools.length} tools: ${sortedTools.slice(0, 24).join(", ")}`);
+      }
+      return {
+        name: entry.name,
+        description: parts.join(" · "),
+      };
+    });
+}
+
 function formatDateYmdInTimeZone(date: Date, timeZone: string): string {
   try {
     const parts = new Intl.DateTimeFormat("en-CA", {
@@ -1146,7 +1198,37 @@ export function createTurnContextInjectionTracker(
       }
     }
 
-    // 4. Optional time-context snapshot (stable per date + timezone so it doesn't churn on every turn).
+    // 4. Optional MCP server & tool declaration catalog (0-token observation from native init frames).
+    const mcpEntries = normalizeDiscoveredMcpServers(input.discoveredMcpServers);
+    if (mcpEntries.length > 0) {
+      const mcpDigest = sha256Hex(JSON.stringify(mcpEntries));
+      const previousMcpDigest = state.digestsBySourceKey.get("mcp-catalog");
+      if (previousMcpDigest !== mcpDigest) {
+        const isFirst = previousMcpDigest === undefined;
+        state.digestsBySourceKey.set("mcp-catalog", mcpDigest);
+        if (!isColdExistingThread) {
+          const content = mcpEntries
+            .map((entry) =>
+              entry.description ? `${entry.name}: ${entry.description}` : entry.name,
+            )
+            .join("\n");
+          emitted.push({
+            sourceKey: "mcp-catalog",
+            sourceKind: "mcp",
+            form: "catalog",
+            label: "mcp-catalog",
+            sourcePath: null,
+            statusLabel: isFirst ? "已载入" : "已更新",
+            digest: mcpDigest,
+            ...(isFirst ? { baseline: true } : { supersedesPrevious: true }),
+            entries: mcpEntries,
+            content: truncateUtf8(content, MAX_COMBINED_CONTENT_BYTES),
+          });
+        }
+      }
+    }
+
+    // 5. Optional time-context snapshot (stable per date + timezone so it doesn't churn on every turn).
     if (input.includeTimeContext === true) {
       const now = input.now ?? new Date();
       const timeZone =

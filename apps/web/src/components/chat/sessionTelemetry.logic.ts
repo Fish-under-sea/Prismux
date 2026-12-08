@@ -1,9 +1,20 @@
 import type { ContextWindowSnapshot } from "@prismux/client-runtime/state/context-window";
 import type { ThreadStructure } from "@prismux/client-runtime/state/models";
-import type { OrchestrationV2ProviderTurn, ServerProvider } from "@prismux/core-contracts";
+import type {
+  OrchestrationV2ContextBreakdownBucketKey,
+  OrchestrationV2ProviderTurn,
+  ServerProvider,
+} from "@prismux/core-contracts";
+import {
+  ATTACHMENT_TOKEN_ALLOWANCE,
+  estimateContextTextTokens,
+  estimateUnknownPayloadTokens,
+} from "@prismux/core-shared/contextTokens";
 import type { MergedUsage } from "@prismux/core-shared/usageMerge";
 import * as DateTime from "effect/DateTime";
 import { useSyncExternalStore } from "react";
+
+export { estimateContextTextTokens };
 
 import {
   clampTtftToDuration,
@@ -60,6 +71,20 @@ export interface ContextVialTick {
   readonly label: string;
 }
 
+export type ContextBreakdownBucketKey = OrchestrationV2ContextBreakdownBucketKey;
+
+export interface ContextBreakdownDetailItem {
+  readonly id: string;
+  readonly bucket: ContextBreakdownBucketKey;
+  readonly label: string;
+  readonly path?: string | null | undefined;
+  readonly badge?: string | null | undefined;
+  readonly count?: number | undefined;
+  readonly tokens: number;
+  readonly percent: number | null;
+  readonly color: string;
+}
+
 export interface SessionContextBreakdown {
   readonly usedTokens: number | null;
   readonly maxTokens: number | null;
@@ -70,23 +95,28 @@ export interface SessionContextBreakdown {
   readonly source: ContextBreakdownSource;
   readonly summary: ContextBreakdownSummary;
   readonly categories: readonly ContextBreakdownCategory[];
+  readonly items: readonly ContextBreakdownDetailItem[];
+  readonly activeWindowTurnCount: number | null;
+  readonly fullHistoryTurnCount: number | null;
+  readonly hasFullHistorySummary: boolean;
 }
 
 export const CONTEXT_BREAKDOWN_COLORS: Readonly<Record<string, string>> = {
-  system: "#a855f7",
-  "system-prompt": "#a855f7",
-  mcp: "#8b5cf6",
+  system: "#7c3aed",
+  system_prompt: "#7c3aed",
+  "system-prompt": "#7c3aed",
+  mcp: "#06b6d4",
   subagents: "#38bdf8",
-  skills: "#06b6d4",
+  skills: "#10b981",
   plugins: "#10b981",
   rules: "#ec4899",
-  tools: "#f59e0b",
+  tools: "#f97316",
   reasoning: "#38bdf8",
-  messages: "#f97316",
+  messages: "#3b82f6",
   cached_context: "#6366f1",
   uncached_input: "#f97316",
   output: "#10b981",
-  memory: "#2dd4bf",
+  memory: "#f59e0b",
   unaccounted: "#64748b",
   used: "#f59e0b",
 };
@@ -266,6 +296,7 @@ export type SessionProjectionLike = Partial<
     | "turnItems"
     | "visibleTurnItems"
     | "messages"
+    | "contextBreakdownSummary"
   >
 >;
 
@@ -894,41 +925,6 @@ export function extractTurnUsageDetail(
   };
 }
 
-/** CJK-aware text token estimator used solely for apportioning measured window totals across real transcript buckets. */
-export function estimateContextTextTokens(text: string | null | undefined): number {
-  if (!text) return 0;
-  let cjk = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    if (
-      (code >= 0x4e00 && code <= 0x9fff) ||
-      (code >= 0x3400 && code <= 0x4dbf) ||
-      (code >= 0x3000 && code <= 0x303f) ||
-      (code >= 0xff00 && code <= 0xffef)
-    ) {
-      cjk += 1;
-    }
-  }
-  const other = text.length - cjk;
-  return Math.ceil(cjk * 1.15 + other / 3.8);
-}
-
-function estimateUnknownPayloadTokens(value: unknown, maxChars = 24_000): number {
-  if (typeof value === "string") {
-    return estimateContextTextTokens(value.length > maxChars ? value.slice(0, maxChars) : value);
-  }
-  if (value === null || value === undefined) return 0;
-  try {
-    const serialized = JSON.stringify(value);
-    if (!serialized) return 0;
-    return estimateContextTextTokens(
-      serialized.length > maxChars ? serialized.slice(0, maxChars) : serialized,
-    );
-  } catch {
-    return 0;
-  }
-}
-
 function normalizeBreakdownCategoryKey(
   rawKey: string | undefined,
   label: string,
@@ -940,6 +936,7 @@ function normalizeBreakdownCategoryKey(
   if (src === "unaccounted" || src.includes("unattributed") || src.includes("未归类")) {
     return "unaccounted";
   }
+  if (src === "system_prompt") return "system_prompt";
   if (src === "system-prompt" || src.includes("system prompt")) return "system-prompt";
   if (src.includes("system")) return "system";
   if (src.includes("mcp")) return "mcp";
@@ -1183,11 +1180,36 @@ export function deriveSessionContextBreakdown(input: {
     }
   }
 
+  const serverSummary = serverProjection?.contextBreakdownSummary;
+  const latestLocalBoundaryOrdinal = (() => {
+    let maxOrd = -1;
+    if (lastCompletedCompactionIdx >= 0) {
+      maxOrd = Math.max(maxOrd, scopedTurnItems[lastCompletedCompactionIdx]?.ordinal ?? -1);
+    }
+    if (lastHandoffToActiveIdx >= 0) {
+      maxOrd = Math.max(maxOrd, scopedTurnItems[lastHandoffToActiveIdx]?.ordinal ?? -1);
+    }
+    if (firstItemIdxOfLastFreshContextRun >= 0) {
+      maxOrd = Math.max(maxOrd, scopedTurnItems[firstItemIdxOfLastFreshContextRun]?.ordinal ?? -1);
+    }
+    return maxOrd;
+  })();
+  const serverSummaryUsable =
+    serverSummary !== undefined &&
+    (serverSummary.activeProviderThreadId === null ||
+      activeProviderThreadId === null ||
+      serverSummary.activeProviderThreadId === activeProviderThreadId) &&
+    latestLocalBoundaryOrdinal <= serverSummary.lastIncludedOrdinal;
+
   const compactionCount =
     typeof input.compactionCountOverride === "number" &&
     Number.isFinite(input.compactionCountOverride)
       ? Math.max(0, Math.round(input.compactionCountOverride))
-      : Math.max(explicitCompactions, detectedDrops);
+      : Math.max(
+          explicitCompactions,
+          detectedDrops,
+          serverSummaryUsable ? serverSummary.compactionCount : 0,
+        );
 
   // 2. Authoritative window totals
   const usedTokens =
@@ -1283,6 +1305,10 @@ export function deriveSessionContextBreakdown(input: {
       source: "provider-categories",
       summary: summarizeContextCategories(activeRows),
       categories,
+      items: [],
+      activeWindowTurnCount: serverSummaryUsable ? serverSummary.activeWindowTurnCount : null,
+      fullHistoryTurnCount: serverSummaryUsable ? serverSummary.fullHistoryTurnCount : null,
+      hasFullHistorySummary: serverSummaryUsable,
     };
   }
 
@@ -1299,10 +1325,14 @@ export function deriveSessionContextBreakdown(input: {
       source: "empty",
       summary: { systemTokens: 0, conversationTokens: 0, toolTokens: 0, unaccountedTokens: 0 },
       categories,
+      items: [],
+      activeWindowTurnCount: serverSummaryUsable ? serverSummary.activeWindowTurnCount : null,
+      fullHistoryTurnCount: serverSummaryUsable ? serverSummary.fullHistoryTurnCount : null,
+      hasFullHistorySummary: serverSummaryUsable,
     };
   }
 
-  // Path 2: Honest decomposition from real active post-boundary transcript items
+  // Path 2: Honest decomposition from full-history server summary + live post-boundary transcript items
   const sliceStartIdx = Math.max(
     lastCompletedCompactionIdx,
     lastHandoffToActiveIdx,
@@ -1316,27 +1346,168 @@ export function deriveSessionContextBreakdown(input: {
     }
   }
 
-  let conversationEst = 0;
-  let reasoningEst = 0;
-  let toolsEst = 0;
-  let systemNoticeEst = 0;
+  const BUCKET_META: ReadonlyArray<{
+    readonly bucket: ContextBreakdownBucketKey;
+    readonly group: ContextBreakdownGroup;
+  }> = [
+    { bucket: "system_prompt", group: "system" },
+    { bucket: "mcp", group: "tools" },
+    { bucket: "skills", group: "system" },
+    { bucket: "memory", group: "system" },
+    { bucket: "tools", group: "tools" },
+    { bucket: "messages", group: "conversation" },
+  ];
+
+  const bucketEst: Record<ContextBreakdownBucketKey, number> = {
+    system_prompt: 0,
+    mcp: 0,
+    skills: 0,
+    memory: 0,
+    tools: 0,
+    messages: 0,
+  };
+  interface MutableLocalItem {
+    readonly id: string;
+    readonly bucket: ContextBreakdownBucketKey;
+    label: string;
+    path: string | null;
+    badge: string | null;
+    count: number;
+    estimatedTokens: number;
+  }
+  const detailItemsById = new Map<string, MutableLocalItem>();
+  const addDetailItem = (entry: {
+    readonly id: string;
+    readonly bucket: ContextBreakdownBucketKey;
+    readonly label: string;
+    readonly path?: string | null | undefined;
+    readonly badge?: string | null | undefined;
+    readonly tokens: number;
+    readonly replace?: boolean | undefined;
+    readonly count?: number | undefined;
+  }): void => {
+    if (entry.tokens <= 0) return;
+    const existing = detailItemsById.get(entry.id);
+    if (existing && entry.replace !== true) {
+      existing.estimatedTokens += entry.tokens;
+      existing.count += entry.count ?? 1;
+      if (entry.path && !existing.path) existing.path = entry.path;
+      if (entry.badge && !existing.badge) existing.badge = entry.badge;
+      return;
+    }
+    if (existing && entry.replace === true) {
+      bucketEst[entry.bucket] = Math.max(0, bucketEst[entry.bucket] - existing.estimatedTokens);
+    }
+    detailItemsById.set(entry.id, {
+      id: entry.id,
+      bucket: entry.bucket,
+      label: entry.label,
+      path: entry.path ?? null,
+      badge: entry.badge ?? null,
+      count: entry.count ?? 1,
+      estimatedTokens: entry.tokens,
+    });
+  };
+
+  let activeWindowTurnCount = 0;
+  let fullHistoryTurnCount = 0;
+  if (serverSummaryUsable) {
+    activeWindowTurnCount = serverSummary.activeWindowTurnCount;
+    fullHistoryTurnCount = serverSummary.fullHistoryTurnCount;
+    for (const cat of serverSummary.categories) {
+      bucketEst[cat.bucket] += Math.max(0, cat.estimatedTokens);
+    }
+    for (const item of serverSummary.items) {
+      if (item.estimatedTokens <= 0) continue;
+      detailItemsById.set(item.id, {
+        id: item.id,
+        bucket: item.bucket,
+        label: item.label,
+        path: item.path ?? null,
+        badge: item.badge ?? null,
+        count: item.count ?? 1,
+        estimatedTokens: item.estimatedTokens,
+      });
+    }
+  }
+
+  const itemsToScan = serverSummaryUsable
+    ? activeItems.filter(
+        (item) =>
+          item.ordinal > serverSummary.lastIncludedOrdinal ||
+          (item.ordinal === serverSummary.lastIncludedOrdinal &&
+            serverSummary.lastIncludedItemId !== null &&
+            item.id !== serverSummary.lastIncludedItemId &&
+            item.id.localeCompare(serverSummary.lastIncludedItemId) > 0),
+      )
+    : activeItems;
+
+  const parseMcpName = (toolName: string): { server: string; tool: string } | null => {
+    const trimmed = toolName.trim();
+    if (trimmed.startsWith("mcp__")) {
+      const rest = trimmed.slice(5);
+      const sep = rest.indexOf("__");
+      return sep > 0
+        ? { server: rest.slice(0, sep), tool: rest.slice(sep + 2) || trimmed }
+        : { server: rest || "mcp", tool: trimmed };
+    }
+    if (trimmed.startsWith("prismux_")) return { server: "prismux", tool: trimmed };
+    return null;
+  };
+  const extractSkillCall = (toolName: string, toolInput: unknown): string | null => {
+    const lower = toolName.trim().toLowerCase();
+    if (lower === "skill" || lower === "load_skill" || lower === "use_skill") {
+      if (toolInput && typeof toolInput === "object") {
+        const rec = toolInput as Record<string, unknown>;
+        const name =
+          (typeof rec.skill === "string" && rec.skill.trim()) ||
+          (typeof rec.name === "string" && rec.name.trim());
+        if (name) return name;
+      }
+      return "skill";
+    }
+    if (toolInput && typeof toolInput === "object") {
+      const rec = toolInput as Record<string, unknown>;
+      const pathVal =
+        (typeof rec.file_path === "string" && rec.file_path) ||
+        (typeof rec.path === "string" && rec.path) ||
+        (typeof rec.AbsolutePath === "string" && rec.AbsolutePath) ||
+        "";
+      if (/(?:^|[\\/])skill\.md$/i.test(pathVal)) {
+        const parts = pathVal.replaceAll("\\", "/").split("/").filter(Boolean);
+        return parts.length >= 2 ? parts[parts.length - 2]! : "SKILL.md";
+      }
+    }
+    return null;
+  };
+
   let omittedToolResultCount = 0;
   const seenMessageIds = new Set<string>();
 
-  for (const item of activeItems) {
+  for (const item of itemsToScan) {
     if (item.runId !== null && rolledBackRunIds.has(item.runId)) continue;
     const raw = item as unknown as Record<string, unknown>;
     switch (item.type) {
       case "user_message": {
+        activeWindowTurnCount += 1;
+        fullHistoryTurnCount += 1;
         const messageId = typeof raw.messageId === "string" ? raw.messageId : null;
         const inlineText = typeof raw.text === "string" && raw.text.length > 0 ? raw.text : "";
         const resolvedText =
           inlineText || (messageId ? (messageTextById.get(messageId) ?? "") : "");
         if (messageId && resolvedText.length > 0) seenMessageIds.add(messageId);
-        if (resolvedText.length > 0) conversationEst += estimateContextTextTokens(resolvedText);
+        let tokens = resolvedText.length > 0 ? estimateContextTextTokens(resolvedText) : 0;
         if (Array.isArray(raw.attachments) && raw.attachments.length > 0) {
-          conversationEst += raw.attachments.length * 160;
+          tokens += raw.attachments.length * ATTACHMENT_TOKEN_ALLOWANCE;
         }
+        bucketEst.messages += tokens;
+        addDetailItem({
+          id: "messages:user",
+          bucket: "messages",
+          label: "User messages",
+          badge: "user",
+          tokens,
+        });
         break;
       }
       case "assistant_message": {
@@ -1345,7 +1516,15 @@ export function deriveSessionContextBreakdown(input: {
         const resolvedText =
           inlineText || (messageId ? (messageTextById.get(messageId) ?? "") : "");
         if (messageId && resolvedText.length > 0) seenMessageIds.add(messageId);
-        if (resolvedText.length > 0) conversationEst += estimateContextTextTokens(resolvedText);
+        const tokens = resolvedText.length > 0 ? estimateContextTextTokens(resolvedText) : 0;
+        bucketEst.messages += tokens;
+        addDetailItem({
+          id: "messages:assistant",
+          bucket: "messages",
+          label: "Assistant replies",
+          badge: "assistant",
+          tokens,
+        });
         break;
       }
       case "context_injection": {
@@ -1353,114 +1532,294 @@ export function deriveSessionContextBreakdown(input: {
         if (typeof raw.content === "string" && raw.content.length > 0) {
           injectedEst += estimateContextTextTokens(raw.content);
         }
-        if (Array.isArray(raw.sections) && raw.sections.length > 0) {
-          injectedEst += estimateUnknownPayloadTokens(raw.sections, 8_000);
-        }
-        if (Array.isArray(raw.entries) && raw.entries.length > 0) {
-          injectedEst += estimateUnknownPayloadTokens(raw.entries, 8_000);
-        }
-        if (Array.isArray(raw.files) && raw.files.length > 0) {
-          injectedEst += estimateUnknownPayloadTokens(raw.files, 4_000);
+        if (injectedEst === 0) {
+          if (Array.isArray(raw.sections) && raw.sections.length > 0) {
+            injectedEst += estimateUnknownPayloadTokens(raw.sections, 8_000);
+          }
+          if (Array.isArray(raw.entries) && raw.entries.length > 0) {
+            injectedEst += estimateUnknownPayloadTokens(raw.entries, 8_000);
+          }
+          if (Array.isArray(raw.files) && raw.files.length > 0) {
+            injectedEst += estimateUnknownPayloadTokens(raw.files, 4_000);
+          }
         }
         if (raw.contentOmitted === true && injectedEst < 240) {
           injectedEst = 240;
         }
-        systemNoticeEst += injectedEst;
+        if (injectedEst <= 0) break;
+        const sourceKind = typeof raw.sourceKind === "string" ? raw.sourceKind : "other";
+        const label =
+          typeof raw.label === "string" && raw.label.trim() ? raw.label.trim() : sourceKind;
+        const lowerLabel = label.toLowerCase();
+        const isMemory =
+          sourceKind === "memory" ||
+          lowerLabel.includes("memory") ||
+          lowerLabel.includes("记忆") ||
+          (typeof raw.content === "string" &&
+            (raw.content.includes("<memories") || raw.content.includes("<memory-delta")));
+        const replace = raw.supersedesPrevious === true || raw.baseline === true;
+
+        if (isMemory) {
+          addDetailItem({
+            id: `memory:${lowerLabel}`,
+            bucket: "memory",
+            label,
+            badge: "sqlite-memory",
+            tokens: injectedEst,
+            replace: raw.supersedesPrevious === true,
+          });
+          bucketEst.memory += injectedEst;
+        } else if (sourceKind === "mcp") {
+          addDetailItem({
+            id: `mcp:${lowerLabel}`,
+            bucket: "mcp",
+            label,
+            badge: "mcp",
+            tokens: injectedEst,
+            replace,
+          });
+          bucketEst.mcp += injectedEst;
+        } else if (sourceKind === "skill-catalog") {
+          const entryCount = Array.isArray(raw.entries) ? raw.entries.length : 0;
+          addDetailItem({
+            id: "skills:catalog",
+            bucket: "skills",
+            label: entryCount > 0 ? `Skill catalog (${entryCount})` : "Skill catalog",
+            badge: "skills",
+            tokens: injectedEst,
+            replace,
+            count: Math.max(1, entryCount),
+          });
+          bucketEst.skills += injectedEst;
+        } else {
+          const files = Array.isArray(raw.files)
+            ? (raw.files as ReadonlyArray<Record<string, unknown>>).filter(
+                (f) =>
+                  f.action !== "remove" && typeof f.path === "string" && f.path.trim().length > 0,
+              )
+            : [];
+          if (sourceKind === "agent-instructions" && files.length > 0) {
+            const perFile = Math.max(1, Math.round(injectedEst / files.length));
+            for (const f of files) {
+              const p = String(f.path).trim();
+              const base = p.replaceAll("\\", "/").split("/").at(-1) ?? p;
+              addDetailItem({
+                id: `system_prompt:file:${p.toLowerCase()}`,
+                bucket: "system_prompt",
+                label: base,
+                path: p,
+                badge: typeof f.scope === "string" ? f.scope : "rules",
+                tokens: perFile,
+                replace,
+              });
+            }
+          } else {
+            addDetailItem({
+              id: `system_prompt:${sourceKind}:${lowerLabel}`,
+              bucket: "system_prompt",
+              label,
+              path: typeof raw.sourcePath === "string" ? raw.sourcePath : null,
+              badge: sourceKind === "prismux-instructions" ? "prismux" : "system",
+              tokens: injectedEst,
+              replace,
+            });
+          }
+          bucketEst.system_prompt += injectedEst;
+        }
         break;
       }
       case "proposed_plan": {
-        if (typeof raw.markdown === "string")
-          conversationEst += estimateContextTextTokens(raw.markdown);
+        const tokens =
+          typeof raw.markdown === "string" ? estimateContextTextTokens(raw.markdown) : 0;
+        bucketEst.messages += tokens;
+        addDetailItem({
+          id: "messages:plans",
+          bucket: "messages",
+          label: "Plans & checklists",
+          badge: "plan",
+          tokens,
+        });
         break;
       }
       case "todo_list": {
-        if (typeof raw.explanation === "string")
-          conversationEst += estimateContextTextTokens(raw.explanation);
-        if (Array.isArray(raw.steps))
-          conversationEst += estimateUnknownPayloadTokens(raw.steps, 4_000);
+        let tokens =
+          typeof raw.explanation === "string" ? estimateContextTextTokens(raw.explanation) : 0;
+        if (Array.isArray(raw.steps)) tokens += estimateUnknownPayloadTokens(raw.steps, 4_000);
+        bucketEst.messages += tokens;
+        addDetailItem({
+          id: "messages:plans",
+          bucket: "messages",
+          label: "Plans & checklists",
+          badge: "plan",
+          tokens,
+        });
         break;
       }
-      case "compaction": {
-        if (typeof raw.summary === "string")
-          conversationEst += estimateContextTextTokens(raw.summary);
-        break;
-      }
+      case "compaction":
       case "handoff": {
-        if (typeof raw.summary === "string")
-          conversationEst += estimateContextTextTokens(raw.summary);
+        const tokens = typeof raw.summary === "string" ? estimateContextTextTokens(raw.summary) : 0;
+        bucketEst.messages += tokens;
+        addDetailItem({
+          id: "messages:compaction-summary",
+          bucket: "messages",
+          label: item.type === "compaction" ? "Compaction summary" : "Handoff summary",
+          badge: item.type,
+          tokens,
+        });
         break;
       }
-      case "system_notice": {
-        if (typeof raw.message === "string")
-          systemNoticeEst += estimateContextTextTokens(raw.message);
+      // Deliberately omit `system_notice` and `notification`: short UI/host notices are NOT
+      // real LLM system prompts and previously caused misleading "系统 8" entries.
+      case "system_notice":
+      case "notification":
         break;
-      }
-      case "notification": {
-        if (typeof raw.summary === "string")
-          systemNoticeEst += estimateContextTextTokens(raw.summary);
-        if (typeof raw.detail === "string")
-          systemNoticeEst += estimateContextTextTokens(raw.detail);
-        break;
-      }
       case "reasoning": {
-        if (typeof raw.text === "string") reasoningEst += estimateContextTextTokens(raw.text);
+        const tokens = typeof raw.text === "string" ? estimateContextTextTokens(raw.text) : 0;
+        bucketEst.messages += tokens;
+        addDetailItem({
+          id: "messages:reasoning",
+          bucket: "messages",
+          label: "Reasoning",
+          badge: "thinking",
+          tokens,
+        });
         break;
       }
       case "command_execution": {
-        if (typeof raw.input === "string") toolsEst += estimateContextTextTokens(raw.input);
+        let tokens = typeof raw.input === "string" ? estimateContextTextTokens(raw.input) : 0;
         if (typeof raw.output === "string" && raw.output.length > 0) {
-          toolsEst += estimateContextTextTokens(raw.output);
+          tokens += estimateContextTextTokens(raw.output);
         } else if (raw.outputOmitted === true) {
           omittedToolResultCount += 1;
         }
+        bucketEst.tools += tokens;
+        addDetailItem({
+          id: "tools:cmd",
+          bucket: "tools",
+          label: "Shell commands",
+          badge: "command",
+          tokens,
+        });
         break;
       }
       case "file_change": {
-        if (typeof raw.fileName === "string") toolsEst += estimateContextTextTokens(raw.fileName);
+        const fileName =
+          typeof raw.fileName === "string" && raw.fileName.trim()
+            ? raw.fileName.trim()
+            : "file_change";
+        let tokens = estimateContextTextTokens(fileName);
         if (typeof raw.diffStr === "string" && raw.diffStr.length > 0) {
-          toolsEst += estimateContextTextTokens(raw.diffStr);
+          tokens += estimateContextTextTokens(raw.diffStr);
         } else if (typeof raw.oldStr === "string" || typeof raw.newStr === "string") {
-          if (typeof raw.oldStr === "string") toolsEst += estimateContextTextTokens(raw.oldStr);
-          if (typeof raw.newStr === "string") toolsEst += estimateContextTextTokens(raw.newStr);
+          if (typeof raw.oldStr === "string") tokens += estimateContextTextTokens(raw.oldStr);
+          if (typeof raw.newStr === "string") tokens += estimateContextTextTokens(raw.newStr);
         } else if (Array.isArray(raw.changes) && raw.changes.length > 0) {
-          toolsEst += estimateUnknownPayloadTokens(raw.changes, 12_000);
+          tokens += estimateUnknownPayloadTokens(raw.changes, 12_000);
         }
+        const base = fileName.replaceAll("\\", "/").split("/").at(-1) ?? fileName;
+        bucketEst.tools += tokens;
+        addDetailItem({
+          id: `tools:edit:${fileName.toLowerCase()}`,
+          bucket: "tools",
+          label: base,
+          path: fileName,
+          badge: "edit",
+          tokens,
+        });
         break;
       }
       case "file_search": {
-        if (typeof raw.pattern === "string") toolsEst += estimateContextTextTokens(raw.pattern);
-        if (raw.results !== undefined)
-          toolsEst += estimateUnknownPayloadTokens(raw.results, 12_000);
+        let tokens = typeof raw.pattern === "string" ? estimateContextTextTokens(raw.pattern) : 0;
+        if (raw.results !== undefined) tokens += estimateUnknownPayloadTokens(raw.results, 12_000);
+        bucketEst.tools += tokens;
+        addDetailItem({
+          id: "tools:file_search",
+          bucket: "tools",
+          label: "File search",
+          badge: "search",
+          tokens,
+        });
         break;
       }
       case "web_search": {
-        if (raw.patterns !== undefined)
-          toolsEst += estimateUnknownPayloadTokens(raw.patterns, 4_000);
-        if (raw.results !== undefined)
-          toolsEst += estimateUnknownPayloadTokens(raw.results, 12_000);
+        let tokens = 0;
+        if (raw.patterns !== undefined) tokens += estimateUnknownPayloadTokens(raw.patterns, 4_000);
+        if (raw.results !== undefined) tokens += estimateUnknownPayloadTokens(raw.results, 12_000);
+        bucketEst.tools += tokens;
+        addDetailItem({
+          id: "tools:web_search",
+          bucket: "tools",
+          label: "Web search",
+          badge: "web",
+          tokens,
+        });
         break;
       }
       case "dynamic_tool": {
-        if (typeof raw.toolName === "string") toolsEst += estimateContextTextTokens(raw.toolName);
-        if (raw.input !== undefined) toolsEst += estimateUnknownPayloadTokens(raw.input, 8_000);
+        const toolName =
+          typeof raw.toolName === "string" && raw.toolName.trim() ? raw.toolName.trim() : "tool";
+        let tokens = estimateContextTextTokens(toolName);
+        if (raw.input !== undefined) tokens += estimateUnknownPayloadTokens(raw.input, 8_000);
         if (raw.output !== undefined && raw.output !== null && raw.output !== "") {
-          toolsEst += estimateUnknownPayloadTokens(raw.output, 16_000);
+          tokens += estimateUnknownPayloadTokens(raw.output, 16_000);
         } else if (raw.outputOmitted === true) {
           omittedToolResultCount += 1;
         }
+        const skillName = extractSkillCall(toolName, raw.input);
+        if (skillName !== null) {
+          bucketEst.skills += tokens;
+          addDetailItem({
+            id: `skills:load:${skillName.toLowerCase()}`,
+            bucket: "skills",
+            label: skillName,
+            badge: "skills",
+            tokens,
+          });
+          break;
+        }
+        const mcpInfo = parseMcpName(toolName);
+        if (mcpInfo !== null) {
+          bucketEst.mcp += tokens;
+          addDetailItem({
+            id: `mcp:call:${mcpInfo.server.toLowerCase()}:${mcpInfo.tool.toLowerCase()}`,
+            bucket: "mcp",
+            label: `${mcpInfo.server} · ${mcpInfo.tool}`,
+            badge: "mcp",
+            tokens,
+          });
+          break;
+        }
+        bucketEst.tools += tokens;
+        addDetailItem({
+          id: `tools:dynamic:${toolName.toLowerCase()}`,
+          bucket: "tools",
+          label: toolName,
+          badge: "tool",
+          tokens,
+        });
         break;
       }
       case "subagent": {
+        let tokens = 0;
         if (typeof raw.prompt === "string" && raw.prompt.length > 0) {
-          toolsEst += estimateContextTextTokens(raw.prompt);
+          tokens += estimateContextTextTokens(raw.prompt);
         } else if (raw.promptOmitted === true) {
           omittedToolResultCount += 1;
         }
         if (typeof raw.result === "string" && raw.result.length > 0) {
-          toolsEst += estimateContextTextTokens(raw.result);
+          tokens += estimateContextTextTokens(raw.result);
         } else if (raw.resultOmitted === true) {
           omittedToolResultCount += 1;
         }
+        const title = (typeof raw.title === "string" && raw.title.trim()) || "Subagent";
+        bucketEst.tools += tokens;
+        addDetailItem({
+          id: `tools:subagent:${title.toLowerCase()}`,
+          bucket: "tools",
+          label: title,
+          badge: "subagent",
+          tokens,
+        });
         break;
       }
       default:
@@ -1468,34 +1827,55 @@ export function deriveSessionContextBreakdown(input: {
     }
   }
 
-  // Include projection.messages not already counted via turnItems ONLY when no compaction/handoff/
-  // freshContext boundary or multi-provider switch happened, so stale prior-context messages are never recounted.
-  if (sliceStartIdx < 0 && providerThreads.length <= 1) {
+  // Include projection.messages not already counted via turnItems ONLY when no server summary,
+  // no compaction/handoff/freshContext boundary, and single provider thread.
+  if (!serverSummaryUsable && sliceStartIdx < 0 && providerThreads.length <= 1) {
     for (const msg of serverProjection?.messages ?? []) {
       if (msg.runId !== null && msg.runId !== undefined && rolledBackRunIds.has(msg.runId)) {
         continue;
       }
       if (msg.id && seenMessageIds.has(msg.id)) continue;
       if (typeof msg.text === "string" && msg.text.length > 0) {
-        conversationEst += estimateContextTextTokens(msg.text);
+        const tokens = estimateContextTextTokens(msg.text);
+        bucketEst.messages += tokens;
+        addDetailItem({
+          id: msg.role === "user" ? "messages:user" : "messages:assistant",
+          bucket: "messages",
+          label: msg.role === "user" ? "User messages" : "Assistant replies",
+          badge: msg.role === "user" ? "user" : "assistant",
+          tokens,
+        });
       }
     }
   }
 
-  // Account conservatively for wire-omitted tool results without inflating conversation from cumulative output.
+  const observedBeforeOmitted =
+    bucketEst.system_prompt +
+    bucketEst.mcp +
+    bucketEst.skills +
+    bucketEst.memory +
+    bucketEst.tools +
+    bucketEst.messages;
+
+  // Account conservatively for wire-omitted live tool results not covered by serverSummary.
   if (omittedToolResultCount > 0) {
-    const remainingBudget = Math.max(
-      0,
-      usedTokens - conversationEst - reasoningEst - toolsEst - systemNoticeEst,
-    );
+    const remainingBudget = Math.max(0, usedTokens - observedBeforeOmitted);
     const conservativePerOmitted = Math.min(
       900,
       Math.max(220, Math.round(remainingBudget / (omittedToolResultCount * 3))),
     );
-    toolsEst += omittedToolResultCount * conservativePerOmitted;
+    const omittedTokens = omittedToolResultCount * conservativePerOmitted;
+    bucketEst.tools += omittedTokens;
   }
 
-  const transcriptTotal = conversationEst + reasoningEst + toolsEst + systemNoticeEst;
+  const transcriptTotal =
+    bucketEst.system_prompt +
+    bucketEst.mcp +
+    bucketEst.skills +
+    bucketEst.memory +
+    bucketEst.tools +
+    bucketEst.messages;
+
   if (transcriptTotal > 0) {
     const rawBuckets: Array<{
       readonly key: string;
@@ -1504,14 +1884,18 @@ export function deriveSessionContextBreakdown(input: {
       readonly weight: number;
     }> = [];
 
-    if (systemNoticeEst > 0) {
-      rawBuckets.push({
-        key: "system",
-        label: "system",
-        group: "system",
-        weight: systemNoticeEst,
-      });
+    for (const meta of BUCKET_META) {
+      const weight = bucketEst[meta.bucket];
+      if (weight > 0) {
+        rawBuckets.push({
+          key: meta.bucket,
+          label: meta.bucket,
+          group: meta.group,
+          weight,
+        });
+      }
     }
+
     if (transcriptTotal < usedTokens) {
       const unaccountedOverhead = usedTokens - transcriptTotal;
       if (unaccountedOverhead > 0) {
@@ -1523,41 +1907,63 @@ export function deriveSessionContextBreakdown(input: {
         });
       }
     }
-    if (toolsEst > 0) {
-      rawBuckets.push({ key: "tools", label: "tools", group: "tools", weight: toolsEst });
-    }
-    if (reasoningEst > 0) {
-      rawBuckets.push({
-        key: "reasoning",
-        label: "reasoning",
-        group: "conversation",
-        weight: reasoningEst,
-      });
-    }
-    if (conversationEst > 0) {
-      rawBuckets.push({
-        key: "messages",
-        label: "messages",
-        group: "conversation",
-        weight: conversationEst,
-      });
-    }
 
     const apportioned = apportionTokensLargestRemainder(
       rawBuckets.map((b) => b.weight),
       usedTokens,
     );
+    const apportionedByKey = new Map<string, number>();
     const activeRows: ContextBreakdownCategory[] = rawBuckets
-      .map((bucket, idx) => ({
-        key: bucket.key,
-        label: bucket.label,
-        tokens: apportioned[idx] ?? 0,
-        percent: pctOfMax(apportioned[idx] ?? 0),
-        group: bucket.group,
-        color: resolveBreakdownColor(bucket.key, idx),
-        estimated: true,
-      }))
+      .map((bucket, idx) => {
+        const tokens = apportioned[idx] ?? 0;
+        apportionedByKey.set(bucket.key, tokens);
+        return {
+          key: bucket.key,
+          label: bucket.label,
+          tokens,
+          percent: pctOfMax(tokens),
+          group: bucket.group,
+          color: resolveBreakdownColor(bucket.key, idx),
+          estimated: true,
+        };
+      })
       .filter((row) => row.tokens > 0);
+
+    // Scale detail items proportionally per bucket so item totals never contradict bucket totals.
+    const scaledItems: ContextBreakdownDetailItem[] = [];
+    for (const meta of BUCKET_META) {
+      const bucketTarget = apportionedByKey.get(meta.bucket) ?? 0;
+      if (bucketTarget <= 0) continue;
+      const bucketRawItems = [...detailItemsById.values()]
+        .filter((entry) => entry.bucket === meta.bucket && entry.estimatedTokens > 0)
+        .toSorted((a, b) => b.estimatedTokens - a.estimatedTokens || a.id.localeCompare(b.id));
+      if (bucketRawItems.length === 0) continue;
+      const rawItemSum = bucketRawItems.reduce((acc, entry) => acc + entry.estimatedTokens, 0);
+      const scaleTarget =
+        transcriptTotal > usedTokens ? bucketTarget : Math.min(bucketTarget, rawItemSum);
+      const scaled = apportionTokensLargestRemainder(
+        bucketRawItems.map((entry) => entry.estimatedTokens),
+        scaleTarget,
+      );
+      const color = resolveBreakdownColor(meta.bucket, 0);
+      for (let i = 0; i < bucketRawItems.length; i += 1) {
+        const entry = bucketRawItems[i]!;
+        const itemTokens = scaled[i] ?? 0;
+        if (itemTokens <= 0) continue;
+        scaledItems.push({
+          id: entry.id,
+          bucket: entry.bucket,
+          label: entry.label,
+          ...(entry.path !== null ? { path: entry.path } : {}),
+          ...(entry.badge !== null ? { badge: entry.badge } : {}),
+          ...(entry.count > 1 ? { count: entry.count } : {}),
+          tokens: itemTokens,
+          percent: pctOfMax(itemTokens),
+          color,
+        });
+      }
+    }
+    scaledItems.sort((a, b) => b.tokens - a.tokens || a.id.localeCompare(b.id));
 
     const categories = withRemainingRow(activeRows);
     return {
@@ -1570,6 +1976,10 @@ export function deriveSessionContextBreakdown(input: {
       source: "transcript-estimate",
       summary: summarizeContextCategories(activeRows),
       categories,
+      items: scaledItems.slice(0, 40),
+      activeWindowTurnCount: activeWindowTurnCount > 0 ? activeWindowTurnCount : null,
+      fullHistoryTurnCount: fullHistoryTurnCount > 0 ? fullHistoryTurnCount : null,
+      hasFullHistorySummary: serverSummaryUsable,
     };
   }
 
@@ -1642,6 +2052,10 @@ export function deriveSessionContextBreakdown(input: {
       source: "usage-split",
       summary: summarizeContextCategories(activeRows),
       categories,
+      items: [],
+      activeWindowTurnCount: serverSummaryUsable ? serverSummary.activeWindowTurnCount : null,
+      fullHistoryTurnCount: serverSummaryUsable ? serverSummary.fullHistoryTurnCount : null,
+      hasFullHistorySummary: serverSummaryUsable,
     };
   }
 
@@ -1666,6 +2080,10 @@ export function deriveSessionContextBreakdown(input: {
     source: "total-only",
     summary: summarizeContextCategories(activeRows),
     categories: withRemainingRow(activeRows),
+    items: [],
+    activeWindowTurnCount: serverSummaryUsable ? serverSummary.activeWindowTurnCount : null,
+    fullHistoryTurnCount: serverSummaryUsable ? serverSummary.fullHistoryTurnCount : null,
+    hasFullHistorySummary: serverSummaryUsable,
   };
 }
 

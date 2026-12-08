@@ -7,6 +7,10 @@
       "types": "./src/chiefExtremeRiskGuard.ts",
       "import": "./src/chiefExtremeRiskGuard.ts"
     },
+    "./contextTokens": {
+      "types": "./src/contextTokens.ts",
+      "import": "./src/contextTokens.ts"
+    },
     "./approvalGuide": {
       "types": "./src/approvalGuide.ts",
       "import": "./src/approvalGuide.ts"

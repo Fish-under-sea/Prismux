@@ -2308,7 +2308,7 @@ export const layer: Layer.Layer<
                             completedAt: injectedAt,
                             updatedAt: injectedAt,
                             type: "context_injection",
-                            sourceKind: "runtime-context",
+                            sourceKind: "memory",
                             form: "catalog",
                             label: injected.label,
                             statusLabel: injected.statusLabel,
@@ -2330,6 +2330,62 @@ export const layer: Layer.Layer<
                                 providerInstanceId: run.providerInstanceId,
                                 occurredAt: injectedAt,
                                 payload: memoryTurnItem,
+                              },
+                            ],
+                          });
+                        }),
+                      ]),
+                  ...(chiefSupervisorContext === ""
+                    ? []
+                    : [
+                        Effect.gen(function* () {
+                          const injectedAt = yield* DateTime.now;
+                          const chiefTurnItemId = idAllocator.derive.runSignalTurnItem({
+                            runId: run.id,
+                            signal: "chief-supervisor-context",
+                          });
+                          const chiefTurnItem: OrchestrationV2TurnItem = {
+                            id: chiefTurnItemId,
+                            threadId: projection.thread.id,
+                            runId: run.id,
+                            nodeId: rootNode.id,
+                            providerThreadId: runningProviderThread.id,
+                            providerTurnId: null,
+                            nativeItemRef: null,
+                            parentItemId: null,
+                            ordinal: yield* turnItemPositions.allocate({
+                              threadId: projection.thread.id,
+                              turnItemId: chiefTurnItemId,
+                              runId: run.id,
+                              runOrdinal: run.ordinal,
+                              placement: "run_start",
+                            }),
+                            status: "completed",
+                            title: "chief-supervisor-context",
+                            startedAt: injectedAt,
+                            completedAt: injectedAt,
+                            updatedAt: injectedAt,
+                            type: "context_injection",
+                            sourceKind: "prismux-instructions",
+                            form: "instructions",
+                            label: "chief-supervisor-context",
+                            statusLabel: "已载入",
+                            baseline: true,
+                            content: chiefSupervisorContext,
+                          };
+                          yield* eventSink.write({
+                            events: [
+                              {
+                                id: yield* idAllocator.allocate.event({
+                                  threadId: projection.thread.id,
+                                }),
+                                type: "turn-item.updated",
+                                threadId: projection.thread.id,
+                                runId: run.id,
+                                nodeId: rootNode.id,
+                                providerInstanceId: run.providerInstanceId,
+                                occurredAt: injectedAt,
+                                payload: chiefTurnItem,
                               },
                             ],
                           });

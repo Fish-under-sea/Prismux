@@ -1,0 +1,265 @@
+import { ProviderThreadId, TurnItemId } from "@prismux/core-contracts";
+import { describe, expect, it } from "vite-plus/test";
+import {
+  buildContextBreakdownSummaryFromItems,
+  type RawContextTurnItemRow,
+} from "./contextBreakdownSummary.ts";
+
+describe("buildContextBreakdownSummaryFromItems", () => {
+  it("classifies 6 explicit buckets, excludes short system_notice/notification, and preserves full unstripped payloads across 15+ turns", () => {
+    const activePt = ProviderThreadId.make("pt:active");
+    const items: RawContextTurnItemRow[] = [];
+    let ordinal = 1;
+
+    // 1. Agent instructions (AGENTS.md + CLAUDE.md)
+    items.push({
+      id: "item:instructions",
+      runId: "run:1",
+      providerThreadId: activePt,
+      ordinal: ordinal++,
+      type: "context_injection",
+      status: "completed",
+      payload: {
+        sourceKind: "agent-instructions",
+        label: "agent-instructions",
+        baseline: true,
+        files: [
+          { action: "set", scope: "project", path: "AGENTS.md" },
+          { action: "set", scope: "global", path: "~/.claude/CLAUDE.md" },
+        ],
+        content: "A".repeat(4000),
+      },
+    });
+
+    // 2. MCP server catalog + MCP dynamic_tool call
+    items.push({
+      id: "item:mcp-catalog",
+      runId: "run:1",
+      providerThreadId: activePt,
+      ordinal: ordinal++,
+      type: "context_injection",
+      status: "completed",
+      payload: {
+        sourceKind: "mcp",
+        label: "mcp-catalog",
+        baseline: true,
+        entries: [
+          { name: "github", description: "connected · 12 tools: get_issue, list_prs" },
+          { name: "prismux", description: "connected · 5 tools: prismux_thread_launch" },
+        ],
+        content: "github: connected · 12 tools\nprismux: connected · 5 tools",
+      },
+    });
+
+    // 3. Skill catalog + SKILL.md read
+    items.push({
+      id: "item:skill-catalog",
+      runId: "run:1",
+      providerThreadId: activePt,
+      ordinal: ordinal++,
+      type: "context_injection",
+      status: "completed",
+      payload: {
+        sourceKind: "skill-catalog",
+        label: "skill-catalog",
+        baseline: true,
+        entries: [
+          { name: "brainstorming", description: "Design exploration" },
+          { name: "tdd", description: "Test driven development" },
+        ],
+        content: "brainstorming: Design exploration\ntdd: Test driven development",
+      },
+    });
+
+    // 4. SQLite memory injection (both new sourceKind="memory" and legacy runtime-context label)
+    items.push({
+      id: "item:memory",
+      runId: "run:1",
+      providerThreadId: activePt,
+      ordinal: ordinal++,
+      type: "context_injection",
+      status: "completed",
+      payload: {
+        sourceKind: "memory",
+        label: "长期记忆召回",
+        entries: [{ name: "project/prismux", description: "纯本地 SQLite 混合记忆架构约束" }],
+        content: "<memories>纯本地 SQLite 混合记忆架构约束</memories>",
+      },
+    });
+
+    // 5. Short system_notice that used to cause bogus "系统 8" — MUST NOT be counted!
+    items.push({
+      id: "item:notice",
+      runId: "run:1",
+      providerThreadId: activePt,
+      ordinal: ordinal++,
+      type: "system_notice",
+      status: "completed",
+      payload: { message: "Switched model" },
+    });
+
+    // 6. 15 turns (exceeds THREAD_HISTORY_PAGE_POLICY.maxUserTurns = 10!) with large unstripped outputs
+    for (let turn = 1; turn <= 15; turn += 1) {
+      items.push({
+        id: `item:user:${turn}`,
+        runId: `run:${turn}`,
+        providerThreadId: activePt,
+        ordinal: ordinal++,
+        type: "user_message",
+        status: "completed",
+        payload: { text: `User turn ${turn} `.repeat(30) },
+      });
+      items.push({
+        id: `item:cmd:${turn}`,
+        runId: `run:${turn}`,
+        providerThreadId: activePt,
+        ordinal: ordinal++,
+        type: "command_execution",
+        status: "completed",
+        payload: { input: "git status", output: `modified: file-${turn}.ts\n`.repeat(50) },
+      });
+      items.push({
+        id: `item:mcp-call:${turn}`,
+        runId: `run:${turn}`,
+        providerThreadId: activePt,
+        ordinal: ordinal++,
+        type: "dynamic_tool",
+        status: "completed",
+        payload: {
+          toolName: "mcp__github__get_issue",
+          input: { number: turn },
+          output: `Issue body ${turn} `.repeat(40),
+        },
+      });
+      items.push({
+        id: `item:assistant:${turn}`,
+        runId: `run:${turn}`,
+        providerThreadId: activePt,
+        ordinal: ordinal++,
+        type: "assistant_message",
+        status: "completed",
+        payload: { text: `Assistant response for turn ${turn} `.repeat(40) },
+      });
+    }
+
+    const summary = buildContextBreakdownSummaryFromItems({
+      activeProviderThreadId: activePt,
+      runs: Array.from({ length: 15 }, (_, idx) => ({ id: `run:${idx + 1}`, status: "completed" })),
+      items,
+    });
+
+    expect(summary.fullHistoryTurnCount).toBe(15);
+    expect(summary.activeWindowTurnCount).toBe(15);
+    expect(summary.compactionCount).toBe(0);
+    expect(summary.lastIncludedItemId).toBe(TurnItemId.make("item:assistant:15"));
+
+    const byBucket = new Map(summary.categories.map((c) => [c.bucket, c]));
+    expect(byBucket.get("system_prompt")?.estimatedTokens).toBeGreaterThan(900);
+    expect(byBucket.get("mcp")?.estimatedTokens).toBeGreaterThan(200);
+    expect(byBucket.get("skills")?.estimatedTokens).toBeGreaterThan(0);
+    expect(byBucket.get("memory")?.estimatedTokens).toBeGreaterThan(0);
+    expect(byBucket.get("tools")?.estimatedTokens).toBeGreaterThan(1000);
+    expect(byBucket.get("messages")?.estimatedTokens).toBeGreaterThan(1000);
+    // Notice must not appear anywhere
+    expect(summary.items.some((item) => item.label.includes("Switched model"))).toBe(false);
+    // File instruction paths & badges are preserved
+    expect(
+      summary.items.some((item) => item.path === "AGENTS.md" && item.badge === "project"),
+    ).toBe(true);
+    expect(
+      summary.items.some((item) => item.bucket === "memory" && item.badge === "sqlite-memory"),
+    ).toBe(true);
+    expect(summary.items.length).toBeLessThanOrEqual(40);
+  });
+
+  it("resets active window at the latest completed compaction while preserving fullHistoryTurnCount and compactionCount", () => {
+    const activePt = ProviderThreadId.make("pt:compacted");
+    const items: RawContextTurnItemRow[] = [
+      {
+        id: "item:u1",
+        runId: "run:1",
+        providerThreadId: activePt,
+        ordinal: 1,
+        type: "user_message",
+        status: "completed",
+        payload: { text: "Old huge message ".repeat(500) },
+      },
+      {
+        id: "item:compact",
+        runId: "run:2",
+        providerThreadId: activePt,
+        ordinal: 2,
+        type: "compaction",
+        status: "completed",
+        payload: { summary: "Compact summary of turn 1" },
+      },
+      {
+        id: "item:u2",
+        runId: "run:3",
+        providerThreadId: activePt,
+        ordinal: 3,
+        type: "user_message",
+        status: "completed",
+        payload: { text: "Post-compaction question" },
+      },
+    ];
+
+    const summary = buildContextBreakdownSummaryFromItems({
+      activeProviderThreadId: activePt,
+      runs: [
+        { id: "run:1", status: "completed" },
+        { id: "run:2", status: "completed" },
+        { id: "run:3", status: "completed" },
+      ],
+      items,
+    });
+
+    expect(summary.compactionCount).toBe(1);
+    expect(summary.fullHistoryTurnCount).toBe(2);
+    expect(summary.activeWindowTurnCount).toBe(1);
+    expect(summary.activeBoundaryOrdinal).toBe(2);
+    const messagesBucket = summary.categories.find((c) => c.bucket === "messages");
+    // Old huge message (>2000 tokens) was before compaction so active window stays small
+    expect(messagesBucket?.estimatedTokens).toBeLessThan(100);
+  });
+
+  it("excludes rolled_back runs and classifies legacy runtime-context memory recall into memory bucket", () => {
+    const activePt = ProviderThreadId.make("pt:legacy");
+    const items: RawContextTurnItemRow[] = [
+      {
+        id: "item:legacy-mem",
+        runId: "run:1",
+        providerThreadId: activePt,
+        ordinal: 1,
+        type: "context_injection",
+        status: "completed",
+        payload: {
+          sourceKind: "runtime-context",
+          label: "记忆召回",
+          content: "<memories>Legacy recalled memory block</memories>",
+        },
+      },
+      {
+        id: "item:rolled-back",
+        runId: "run:2",
+        providerThreadId: activePt,
+        ordinal: 2,
+        type: "user_message",
+        status: "completed",
+        payload: { text: "Rolled back prompt ".repeat(400) },
+      },
+    ];
+
+    const summary = buildContextBreakdownSummaryFromItems({
+      activeProviderThreadId: activePt,
+      runs: [
+        { id: "run:1", status: "completed" },
+        { id: "run:2", status: "rolled_back" },
+      ],
+      items,
+    });
+
+    expect(summary.fullHistoryTurnCount).toBe(0);
+    expect(summary.categories.map((c) => c.bucket)).toEqual(["memory"]);
+  });
+});

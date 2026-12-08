@@ -2,6 +2,7 @@ import type { ProjectThreadAwarenessV2Input } from "@prismux/core-shared/agentAw
 import { applyOrchestrationV2ThreadVisit, pendingGuestMessageCount } from "@prismux/core-contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
+import { computeThreadContextBreakdownSummarySql } from "./contextBreakdownSummary.ts";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@prismux/core-shared/nodeSqliteClient";
 import { makeThreadFind } from "./ThreadFind.ts";
@@ -7056,6 +7057,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         .withTransaction(
           Effect.gen(function* () {
             const projection = yield* getThreadProjection(threadId);
+            const summary = yield* computeThreadContextBreakdownSummarySql(sql, projection);
+            const hasSummaryData =
+              summary.categories.length > 0 ||
+              summary.compactionCount > 0 ||
+              summary.fullHistoryTurnCount > 0;
+            const enrichedProjection = hasSummaryData
+              ? { ...projection, contextBreakdownSummary: summary }
+              : projection;
             const rows = yield* sql<{ readonly snapshot_sequence: number | null }>`
             SELECT MAX(sequence) AS snapshot_sequence
             FROM orchestration_events
@@ -7066,7 +7075,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             return {
               schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
               snapshotSequence: rows[0]?.snapshot_sequence ?? 0,
-              projection,
+              projection: enrichedProjection,
             };
           }),
         )
@@ -8256,7 +8265,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   AND item.thread_id = ${threadId}
               `,
             )).filter((item) => !retainedIds.has(item.id));
-            const windowProjection =
+            const windowProjectionBase =
               pendingCards.length === 0
                 ? projection
                 : {
@@ -8266,6 +8275,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                         left.ordinal - right.ordinal || left.id.localeCompare(right.id),
                     ),
                   };
+            const summary = yield* computeThreadContextBreakdownSummarySql(
+              sql,
+              windowProjectionBase,
+            );
+            const hasSummaryData =
+              summary.categories.length > 0 ||
+              summary.compactionCount > 0 ||
+              summary.fullHistoryTurnCount > 0;
+            const windowProjection = hasSummaryData
+              ? { ...windowProjectionBase, contextBreakdownSummary: summary }
+              : windowProjectionBase;
             const rows = yield* sql<{ readonly snapshot_sequence: number | null }>`
               SELECT MAX(sequence) AS snapshot_sequence
               FROM orchestration_events

@@ -17,6 +17,14 @@
   --pmx-vial-stratum-fill: rgba(255, 255, 255, 0.3);
   --pmx-vial-stratum-stroke: rgba(255, 255, 255, 0.85);
   --pmx-context-free-swatch: rgba(15, 23, 42, 0.22);
+  --pmx-treemap-tile-base: rgba(255, 255, 255, 0.78);
+  --pmx-treemap-free-hatch: repeating-linear-gradient(
+    -45deg,
+    rgba(15, 23, 42, 0.045) 0px,
+    rgba(15, 23, 42, 0.045) 4px,
+    transparent 4px,
+    transparent 8px
+  );
 }
 
 :is(html.dark, .dark, html[data-pmx-theme="dark"], [data-pmx-theme="dark"])
@@ -35,6 +43,22 @@
   --pmx-vial-stratum-fill: rgba(255, 255, 255, 0.28);
   --pmx-vial-stratum-stroke: rgba(255, 255, 255, 0.85);
   --pmx-context-free-swatch: rgba(255, 255, 255, 0.24);
+  --pmx-treemap-tile-base: rgba(15, 18, 25, 0.78);
+  --pmx-treemap-free-hatch: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 255, 255, 0.055) 0px,
+    rgba(255, 255, 255, 0.055) 4px,
+    transparent 4px,
+    transparent 8px
+  );
+}
+
+[data-telemetry-popover="context"][data-context-gauge-mode="treemap"] {
+  width: 496px;
+}
+
+.pmx-treemap-free-tile {
+  background-image: var(--pmx-treemap-free-hatch);
 }
 
 [data-telemetry-popover="context"][data-context-gauge-mode="bar"] {

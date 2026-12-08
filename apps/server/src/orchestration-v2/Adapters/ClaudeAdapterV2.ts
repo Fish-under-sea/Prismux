@@ -15,6 +15,7 @@ import {
   buildContextInjectionTurnItem,
   createTurnContextInjectionTracker,
   mergeContextInjectionSkills,
+  type ContextInjectionMcpServerEntry,
   type ContextInjectionSkillEntry,
   type TrackedContextInjectionPayload,
 } from "@prismux/provider-core/server/contextInjectionTracker";
@@ -5884,6 +5885,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   const hostHomeDir = yield* HostProcess.HomeDirectory;
   const contextInjectionTracker = createTurnContextInjectionTracker();
   const sdkInitSkillsByNativeThread = new Map<string, ReadonlyArray<ContextInjectionSkillEntry>>();
+  const sdkInitMcpServersByNativeThread = new Map<
+    string,
+    ReadonlyArray<ContextInjectionMcpServerEntry>
+  >();
   const customHome =
     adapterOptions.settings.homePath.trim().length > 0 ||
     adapterOptions.environment.CLAUDE_CONFIG_DIR !== hostEnvironment.CLAUDE_CONFIG_DIR;
@@ -7421,6 +7426,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             context.localSkills,
             sdkInitSkillsByNativeThread.get(context.nativeThreadId),
           );
+          const discoveredMcpServers = sdkInitMcpServersByNativeThread.get(context.nativeThreadId);
           const observed = contextInjectionTracker.observeTurn({
             providerThreadId: String(context.input.providerThread.id),
             agent: "claude",
@@ -7435,6 +7441,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             alreadyHasTurns:
               context.input.providerTurnOrdinal > 1 || context.input.nativeThreadHasTurns === true,
             ...(discoveredSkills.length > 0 ? { discoveredSkills } : {}),
+            ...(discoveredMcpServers && discoveredMcpServers.length > 0
+              ? { discoveredMcpServers }
+              : {}),
           });
           if (observed.length === 0) return;
           const timestamp = occurredAt ?? (yield* DateTime.now);
@@ -13830,14 +13839,60 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     context.claudeCodeVersion = message.claude_code_version;
                   }
                   let sdkInitSkills: ReadonlyArray<ContextInjectionSkillEntry> | undefined;
+                  let sdkInitMcpServers: ReadonlyArray<ContextInjectionMcpServerEntry> | undefined;
                   if (message.type === "system" && message.subtype === "init") {
                     // Recorded frames from older CLIs can omit the list.
-                    context.checkMcpSignIns = (message.mcp_servers ?? []).some(
+                    const rawMcpServers = message.mcp_servers ?? [];
+                    context.checkMcpSignIns = rawMcpServers.some(
                       (server) =>
                         (server.status === "pending" || server.status === "needs-auth") &&
                         // claude.ai connectors the user never connected need a sign-in too.
                         !server.name.startsWith("claude.ai "),
                     );
+                    const toolsByMcpServer = new Map<string, Array<string>>();
+                    const rawTools = (message as { readonly tools?: unknown }).tools;
+                    if (Array.isArray(rawTools)) {
+                      for (const toolEntry of rawTools) {
+                        const toolName =
+                          typeof toolEntry === "string"
+                            ? toolEntry.trim()
+                            : typeof toolEntry === "object" &&
+                                toolEntry !== null &&
+                                typeof (toolEntry as { readonly name?: unknown }).name === "string"
+                              ? (toolEntry as { readonly name: string }).name.trim()
+                              : "";
+                        if (!toolName.startsWith("mcp__")) continue;
+                        const rest = toolName.slice("mcp__".length);
+                        const sepIdx = rest.indexOf("__");
+                        const serverName = sepIdx > 0 ? rest.slice(0, sepIdx) : rest;
+                        const bareTool = sepIdx > 0 ? rest.slice(sepIdx + 2) : toolName;
+                        if (serverName.length === 0) continue;
+                        const list = toolsByMcpServer.get(serverName) ?? [];
+                        list.push(bareTool);
+                        toolsByMcpServer.set(serverName, list);
+                      }
+                    }
+                    const mcpEntries: Array<ContextInjectionMcpServerEntry> = [];
+                    const seenMcpNames = new Set<string>();
+                    for (const server of rawMcpServers) {
+                      const name = server.name.trim();
+                      if (name.length === 0) continue;
+                      seenMcpNames.add(name);
+                      const toolNames = toolsByMcpServer.get(name);
+                      mcpEntries.push({
+                        name,
+                        status: server.status,
+                        ...(toolNames && toolNames.length > 0 ? { toolNames } : {}),
+                      });
+                    }
+                    for (const [serverName, toolNames] of toolsByMcpServer.entries()) {
+                      if (seenMcpNames.has(serverName)) continue;
+                      mcpEntries.push({ name: serverName, toolNames });
+                    }
+                    if (mcpEntries.length > 0) {
+                      sdkInitMcpServers = mcpEntries;
+                      sdkInitMcpServersByNativeThread.set(context.nativeThreadId, mcpEntries);
+                    }
                     const rawSkills = (message as { readonly skills?: unknown }).skills;
                     if (Array.isArray(rawSkills) && rawSkills.length > 0) {
                       const extracted: Array<ContextInjectionSkillEntry> = [];
@@ -13875,6 +13930,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     if (sdkInitSkills !== undefined) {
                       sdkInitSkillsByNativeThread.set(message.session_id, sdkInitSkills);
                     }
+                    if (sdkInitMcpServers !== undefined) {
+                      sdkInitMcpServersByNativeThread.set(message.session_id, sdkInitMcpServers);
+                    }
                   }
                   if (
                     message.type === "system" &&
@@ -13901,7 +13959,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     }
                   }
                   const emitInitContextInjections =
-                    sdkInitSkills === undefined
+                    sdkInitSkills === undefined && sdkInitMcpServers === undefined
                       ? Effect.void
                       : Effect.gen(function* () {
                           const current = yield* Ref.get(activeTurn);
