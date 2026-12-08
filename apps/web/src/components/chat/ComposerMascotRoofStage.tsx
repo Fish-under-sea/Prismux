@@ -1,8 +1,11 @@
 import type { OrchestrationV2RunStatus, ServerProvider } from "@prismux/core-contracts";
-import { useGT } from "gt-react";
+import { useGT, useLocale } from "gt-react";
+import { CheckIcon, MoonStarIcon, RotateCcwIcon, SparklesIcon } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
+import { getActiveLocale } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
+import { readLocalApi } from "../../localApi";
 import { useOptionalPrismuxRuntime } from "../../prismux/PrismuxRuntimeProvider";
 import { PRISMUX_PLUGINS_CHANGED_EVENT } from "../../prismux/settings/plugins/SettingsPluginSidebarFooter";
 import {
@@ -22,7 +25,10 @@ import {
   type MascotFsmState,
 } from "./composerMascotFsm";
 import {
+  MASCOT_EASTER_EGG_COOLDOWN_MS,
+  MASCOT_EASTER_EGG_URL,
   normalizeMascotOverrideHarnessId,
+  recordMascotEasterTap,
   resolveComposerMascotHarness,
   resolveEffectiveMascotSelection,
   resolveMascotAtlasTarget,
@@ -253,6 +259,17 @@ async function loadPluginAtlasImage(
   return request;
 }
 
+function openMascotEasterUrlSafely(url: string): void {
+  const api = readLocalApi();
+  if (api?.shell?.openExternal) {
+    void api.shell.openExternal(url).catch(() => {
+      window.open(url, "_blank", "noopener,noreferrer");
+    });
+    return;
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
 function getStatusLabel(state: MascotFsmState, gt: ReturnType<typeof useGT>): string {
   switch (state) {
     case "working":
@@ -289,6 +306,8 @@ export function ComposerMascotRoofStage({
   hidden,
 }: ComposerMascotRoofStageProps) {
   const gt = useGT();
+  const locale = useLocale();
+  const isZh = (locale ?? getActiveLocale() ?? "en").toLowerCase().startsWith("zh");
   const runtime = useOptionalPrismuxRuntime();
   const daemon = runtime?.daemon ?? null;
 
@@ -327,6 +346,7 @@ export function ComposerMascotRoofStage({
   const [errorActive, setErrorActive] = useState(false);
   const [switchHopActive, setSwitchHopActive] = useState(false);
   const [showHarnessBadge, setShowHarnessBadge] = useState(false);
+  const [easterEggActive, setEasterEggActive] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [dragRatio, setDragRatio] = useState<number | null>(null);
 
@@ -338,6 +358,9 @@ export function ComposerMascotRoofStage({
   const previousHarnessIdRef = useRef<string | null>(null);
   const lastHandledRunRef = useRef<string | null>(null);
   const petTimerRef = useRef<number | null>(null);
+  const easterTimerRef = useRef<number | null>(null);
+  const easterTapTimestampsRef = useRef<readonly number[]>([]);
+  const lastEasterTriggeredAtRef = useRef<number>(0);
   const dragStateRef = useRef<{
     readonly pointerId: number;
     readonly startClientX: number;
@@ -689,12 +712,16 @@ export function ComposerMascotRoofStage({
     }
   };
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- clears pending pet-active timer on unmount
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- clears pending pet and easter-egg timers on unmount
   useEffect(() => {
     return () => {
       if (petTimerRef.current !== null) {
         window.clearTimeout(petTimerRef.current);
         petTimerRef.current = null;
+      }
+      if (easterTimerRef.current !== null) {
+        window.clearTimeout(easterTimerRef.current);
+        easterTimerRef.current = null;
       }
     };
   }, []);
@@ -726,6 +753,26 @@ export function ComposerMascotRoofStage({
       petTimerRef.current = null;
       setPetActive(false);
     }, MASCOT_PET_DURATION_MS);
+
+    // 连续点击 5 次伴宠触发「FX 简单!」彩蛋跳转（与欢迎页 5 连点杂鱼彩蛋一致）
+    const nowMs = Date.now();
+    const tap = recordMascotEasterTap(easterTapTimestampsRef.current, nowMs);
+    easterTapTimestampsRef.current = tap.timestamps;
+    if (
+      tap.triggered &&
+      nowMs - lastEasterTriggeredAtRef.current >= MASCOT_EASTER_EGG_COOLDOWN_MS
+    ) {
+      lastEasterTriggeredAtRef.current = nowMs;
+      setEasterEggActive(true);
+      if (easterTimerRef.current !== null) {
+        window.clearTimeout(easterTimerRef.current);
+      }
+      easterTimerRef.current = window.setTimeout(() => {
+        easterTimerRef.current = null;
+        setEasterEggActive(false);
+      }, 2_600);
+      openMascotEasterUrlSafely(MASCOT_EASTER_EGG_URL);
+    }
   };
 
   const handlePointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
@@ -798,13 +845,23 @@ export function ComposerMascotRoofStage({
           height: `${displaySizePx}px`,
         }}
       >
-        {(showHarnessBadge || petActive) && !hasTopDrawerOverlap ? (
+        {(showHarnessBadge || petActive || easterEggActive) && !hasTopDrawerOverlap ? (
           <div
             role="status"
             aria-live="polite"
-            className="pointer-events-none absolute bottom-full left-1/2 mb-1 -translate-x-1/2 whitespace-nowrap rounded-full border border-border/70 bg-popover/90 px-2 py-0.5 text-3xs font-medium text-popover-foreground shadow-sm backdrop-blur-md"
+            data-composer-mascot-easter={easterEggActive ? "fx-simple" : undefined}
+            className={cn(
+              "pointer-events-none absolute bottom-full left-1/2 mb-1 -translate-x-1/2 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-3xs font-medium shadow-sm backdrop-blur-md",
+              easterEggActive
+                ? "border-primary/60 bg-primary/18 text-foreground"
+                : "border-border/70 bg-popover/90 text-popover-foreground",
+            )}
           >
-            {activeHarnessLabel} · {statusLabel}
+            {easterEggActive
+              ? isZh
+                ? "✨ 嘀！正在打开「FX 简单!」…"
+                : "✨ Boop! Opening FX Simple…"
+              : `${activeHarnessLabel} · ${statusLabel}`}
           </div>
         ) : null}
 
@@ -874,39 +931,57 @@ export function ComposerMascotRoofStage({
             role="menu"
             data-slot="menu-popup"
             data-pmx-glass-zone="overlays"
-            aria-label={gt("Mascot settings")}
+            aria-label={isZh ? "伴宠设置" : gt("Mascot settings")}
             className={cn(
-              "pointer-events-auto absolute bottom-full z-30 mb-2 w-64 rounded-xl border border-border/80 bg-popover/95 p-2.5 text-xs text-popover-foreground shadow-lg backdrop-blur-md",
+              "pointer-events-auto absolute bottom-full z-30 mb-2 w-[278px] rounded-2xl border border-border/80 bg-popover/95 p-3 text-xs text-popover-foreground shadow-xl backdrop-blur-xl",
               menuAlignClass,
             )}
           >
-            <div className="mb-2 flex items-center justify-between gap-2 border-b border-border/60 pb-1.5">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <span className="truncate font-semibold">{activeHarnessLabel}</span>
+            {/* Header identity strip */}
+            <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-border/55 pb-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <span
+                  aria-hidden="true"
+                  className="size-2.5 shrink-0 rounded-full ring-2 ring-background/70"
+                  style={{
+                    backgroundColor: targetAtlasEntry?.accentColor ?? "var(--color-primary)",
+                    boxShadow: targetAtlasEntry?.accentColor
+                      ? `0 0 8px ${targetAtlasEntry.accentColor}80`
+                      : undefined,
+                  }}
+                />
+                <span className="truncate text-[13px] font-semibold tracking-tight text-foreground">
+                  {activeHarnessLabel}
+                </span>
                 <span
                   className={cn(
-                    "shrink-0 rounded-full border px-1.5 py-0.5 text-3xs leading-none",
+                    "shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-medium leading-none",
                     isMascotOverridden
-                      ? "border-primary/50 bg-primary/15 text-foreground"
-                      : "border-border/60 text-muted-foreground",
+                      ? "border-primary/50 bg-primary/15 text-primary"
+                      : "border-border/70 bg-muted/60 text-muted-foreground",
                   )}
                 >
-                  {isMascotOverridden ? gt("Pinned") : gt("Auto")}
+                  {isMascotOverridden ? (isZh ? "固定" : "Pinned") : isZh ? "自动" : "Auto"}
                 </span>
               </div>
-              <span className="shrink-0 text-3xs text-muted-foreground">
-                {readyCount} {gt("ready")}
+              <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                {isZh ? `${readyCount} 款模型` : `${readyCount} models`}
               </span>
             </div>
 
-            <div className="space-y-2">
-              <div className="space-y-1">
-                <div className="flex items-center justify-between text-3xs text-muted-foreground">
-                  <span>{gt("Companion")}</span>
-                  <span>
+            <div className="space-y-3">
+              {/* Section 1: Model Companion Selector */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[10.5px] text-muted-foreground">
+                  <span className="font-medium">{isZh ? "像素伴宠" : "Companion"}</span>
+                  <span className="truncate opacity-85">
                     {isMascotOverridden
-                      ? `${gt("Model")}: ${detectedHarnessLabel}`
-                      : gt("Following Model")}
+                      ? isZh
+                        ? `当前模型 · ${detectedHarnessLabel}`
+                        : `Active · ${detectedHarnessLabel}`
+                      : isZh
+                        ? "自动跟随当前模型"
+                        : "Following model"}
                   </span>
                 </div>
                 <button
@@ -918,20 +993,38 @@ export function ComposerMascotRoofStage({
                     void persistConfigPatch({ overrideHarnessId: null });
                   }}
                   className={cn(
-                    "flex w-full items-center justify-between gap-2 rounded-md border px-2 py-1 text-left text-2xs transition-colors",
+                    "flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-left text-[11.5px] transition-all",
                     !isMascotOverridden
-                      ? "border-primary/60 bg-primary/15 text-foreground"
-                      : "border-border/60 bg-transparent text-muted-foreground hover:text-foreground",
+                      ? "border-primary/65 bg-primary/14 text-foreground shadow-2xs"
+                      : "border-border/60 bg-muted/30 text-muted-foreground hover:border-border hover:bg-accent/60 hover:text-foreground",
                   )}
                 >
-                  <span className="truncate font-medium">{gt("Auto · Follow Model")}</span>
-                  <span className="shrink-0 text-3xs opacity-80">{detectedHarnessLabel}</span>
+                  <span className="flex min-w-0 items-center gap-1.5 font-medium">
+                    <SparklesIcon
+                      aria-hidden="true"
+                      className={cn(
+                        "size-3.5 shrink-0",
+                        !isMascotOverridden ? "text-primary" : "text-muted-foreground",
+                      )}
+                    />
+                    <span className="truncate">
+                      {isZh ? "自动 · 跟随模型" : "Auto · Follow Model"}
+                    </span>
+                  </span>
+                  <span className="flex shrink-0 items-center gap-1 text-[10.5px] opacity-85">
+                    <span>{detectedHarnessLabel}</span>
+                    {!isMascotOverridden ? (
+                      <CheckIcon aria-hidden="true" className="size-3 text-primary" />
+                    ) : null}
+                  </span>
                 </button>
-                <div className="grid grid-cols-3 gap-1">
+                <div className="grid grid-cols-3 gap-1.5">
                   {readyMascots.map((entry) => {
                     const label = resolveMascotDisplayLabel(entry.harnessId, catalog);
                     const isPinnedTarget =
                       isMascotOverridden && activeHarnessId === entry.harnessId;
+                    const isCurrentAutoTarget =
+                      !isMascotOverridden && activeHarnessId === entry.harnessId;
                     return (
                       <button
                         key={entry.harnessId}
@@ -944,10 +1037,12 @@ export function ComposerMascotRoofStage({
                           void persistConfigPatch({ overrideHarnessId: entry.harnessId });
                         }}
                         className={cn(
-                          "flex min-w-0 items-center gap-1 rounded-md border px-1.5 py-1 text-2xs transition-colors",
+                          "flex min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] transition-all",
                           isPinnedTarget
-                            ? "border-primary/60 bg-primary/15 text-foreground"
-                            : "border-border/60 bg-transparent text-muted-foreground hover:border-border hover:text-foreground",
+                            ? "border-primary/65 bg-primary/15 font-semibold text-foreground shadow-2xs"
+                            : isCurrentAutoTarget
+                              ? "border-primary/35 bg-primary/8 font-medium text-foreground hover:border-primary/55 hover:bg-primary/14"
+                              : "border-border/55 bg-muted/25 text-muted-foreground hover:border-border hover:bg-accent/65 hover:text-foreground",
                         )}
                       >
                         <span
@@ -962,64 +1057,72 @@ export function ComposerMascotRoofStage({
                 </div>
               </div>
 
-              <div className="space-y-1">
-                <div className="text-3xs text-muted-foreground">{gt("Posture")}</div>
-                <div className="grid grid-cols-2 gap-1">
-                  <button
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={config.mode === "peek-first"}
-                    onClick={() => void persistConfigPatch({ mode: "peek-first" })}
-                    className={cn(
-                      "rounded-md border px-2 py-1 text-2xs transition-colors",
-                      config.mode === "peek-first"
-                        ? "border-primary/60 bg-primary/15 text-foreground"
-                        : "border-border/60 bg-transparent text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {gt("Peek first")}
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={config.mode === "full"}
-                    onClick={() => void persistConfigPatch({ mode: "full" })}
-                    className={cn(
-                      "rounded-md border px-2 py-1 text-2xs transition-colors",
-                      config.mode === "full"
-                        ? "border-primary/60 bg-primary/15 text-foreground"
-                        : "border-border/60 bg-transparent text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {gt("Always stand")}
-                  </button>
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <div className="text-3xs text-muted-foreground">{gt("Size")}</div>
-                <div className="grid grid-cols-3 gap-1">
-                  {VALID_MASCOT_SIZES.map((size) => (
+              {/* Section 2: Posture & Size Segmented Controls */}
+              <div className="grid grid-cols-1 gap-2">
+                <div className="space-y-1">
+                  <div className="text-[10.5px] font-medium text-muted-foreground">
+                    {isZh ? "栖息姿态" : "Posture"}
+                  </div>
+                  <div className="grid grid-cols-2 gap-1 rounded-xl border border-border/55 bg-muted/35 p-0.5">
                     <button
-                      key={size}
                       type="button"
                       role="menuitemradio"
-                      aria-checked={config.sizePx === size}
-                      onClick={() => void persistConfigPatch({ sizePx: size })}
+                      aria-checked={config.mode === "peek-first"}
+                      onClick={() => void persistConfigPatch({ mode: "peek-first" })}
                       className={cn(
-                        "rounded-md border px-1.5 py-1 font-mono text-2xs transition-colors",
-                        config.sizePx === size
-                          ? "border-primary/60 bg-primary/15 text-foreground"
-                          : "border-border/60 bg-transparent text-muted-foreground hover:text-foreground",
+                        "cursor-pointer rounded-lg border border-transparent px-2 py-1 text-[11px] font-medium transition-all",
+                        config.mode === "peek-first"
+                          ? "border-primary/55 bg-primary/15 text-foreground shadow-2xs"
+                          : "text-muted-foreground hover:text-foreground",
                       )}
                     >
-                      {size}px
+                      {isZh ? "探头优先" : "Peek first"}
                     </button>
-                  ))}
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={config.mode === "full"}
+                      onClick={() => void persistConfigPatch({ mode: "full" })}
+                      className={cn(
+                        "cursor-pointer rounded-lg border border-transparent px-2 py-1 text-[11px] font-medium transition-all",
+                        config.mode === "full"
+                          ? "border-primary/55 bg-primary/15 text-foreground shadow-2xs"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {isZh ? "常驻站立" : "Always stand"}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="text-[10.5px] font-medium text-muted-foreground">
+                    {isZh ? "体型尺寸" : "Size"}
+                  </div>
+                  <div className="grid grid-cols-3 gap-1 rounded-xl border border-border/55 bg-muted/35 p-0.5">
+                    {VALID_MASCOT_SIZES.map((size) => (
+                      <button
+                        key={size}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={config.sizePx === size}
+                        onClick={() => void persistConfigPatch({ sizePx: size })}
+                        className={cn(
+                          "cursor-pointer rounded-lg border border-transparent px-1.5 py-1 font-mono text-[11px] font-medium transition-all tabular-nums",
+                          config.sizePx === size
+                            ? "border-primary/55 bg-primary/15 text-foreground shadow-2xs"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {size}px
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-1 border-t border-border/60 pt-1.5">
+              {/* Footer Quick Actions */}
+              <div className="flex items-center justify-between gap-1.5 border-t border-border/55 pt-2">
                 <button
                   type="button"
                   role="menuitem"
@@ -1027,9 +1130,10 @@ export function ComposerMascotRoofStage({
                     setMenuOpen(false);
                     void persistConfigPatch({ positionXRatio: MASCOT_DEFAULT_POSITION_RATIO });
                   }}
-                  className="rounded-md px-1.5 py-1 text-2xs text-muted-foreground hover:bg-accent hover:text-foreground"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground"
                 >
-                  {gt("Reset spot")}
+                  <RotateCcwIcon aria-hidden="true" className="size-3" />
+                  <span>{isZh ? "重置位置" : "Reset spot"}</span>
                 </button>
                 <button
                   type="button"
@@ -1039,9 +1143,10 @@ export function ComposerMascotRoofStage({
                     setPetActive(false);
                     setIsSleeping(true);
                   }}
-                  className="rounded-md px-1.5 py-1 text-2xs text-muted-foreground hover:bg-accent hover:text-foreground"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground"
                 >
-                  {gt("Rest")}
+                  <MoonStarIcon aria-hidden="true" className="size-3" />
+                  <span>{isZh ? "去休息" : "Rest"}</span>
                 </button>
               </div>
             </div>

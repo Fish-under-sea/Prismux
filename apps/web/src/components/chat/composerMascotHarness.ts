@@ -43,7 +43,7 @@ function formatFallbackHarnessLabel(harnessId: string): string {
     .join(" ");
 }
 
-const MODEL_MASCOT_DISPLAY_NAMES = {
+export const MODEL_MASCOT_DISPLAY_NAMES = {
   "claude-code": "Claude",
   antigravity: "Gemini",
   dsh: "DeepSeek",
@@ -51,9 +51,47 @@ const MODEL_MASCOT_DISPLAY_NAMES = {
   grokbuild: "Grok",
   zcode: "GLM",
   qoder: "Qwen",
-  codex: "Codex",
+  codex: "GPT",
   pi: "Pi",
 } as const;
+
+export const MASCOT_EASTER_EGG_URL =
+  "https://www.bilibili.com/toy/fx-simple/index.html?spm_id_from=333.40216.59038633039872.0" as const;
+export const MASCOT_EASTER_EGG_TAP_THRESHOLD = 5;
+export const MASCOT_EASTER_EGG_TAP_WINDOW_MS = 2_200;
+export const MASCOT_EASTER_EGG_COOLDOWN_MS = 1_500;
+
+export interface MascotEasterTapResult {
+  readonly timestamps: readonly number[];
+  readonly triggered: boolean;
+}
+
+/**
+ * Pure rolling-window rapid-tap detector for the mascot FX Simple easter egg
+ * (mirrors the 5-tap welcome logo easter egg while guarding against duplicate triggers).
+ */
+export function recordMascotEasterTap(
+  previousTimestamps: readonly number[],
+  nowMs: number,
+  threshold: number = MASCOT_EASTER_EGG_TAP_THRESHOLD,
+  windowMs: number = MASCOT_EASTER_EGG_TAP_WINDOW_MS,
+): MascotEasterTapResult {
+  const cutoff = nowMs - windowMs;
+  const active = previousTimestamps.filter((ts) => ts >= cutoff && ts <= nowMs);
+  active.push(nowMs);
+  if (active.length >= threshold) {
+    return { timestamps: [], triggered: true };
+  }
+  return { timestamps: active, triggered: false };
+}
+
+function resolveKnownModelMascotLabel(harnessId: string): string | null {
+  const normalized = normalizeKnownCanonicalHarnessId(harnessId) ?? harnessId.trim().toLowerCase();
+  if (Object.prototype.hasOwnProperty.call(MODEL_MASCOT_DISPLAY_NAMES, normalized)) {
+    return MODEL_MASCOT_DISPLAY_NAMES[normalized as keyof typeof MODEL_MASCOT_DISPLAY_NAMES];
+  }
+  return null;
+}
 
 /**
  * Maps an active Composer model slug/name (e.g. `claude-sonnet-4-6`, `gemini-2.5-pro`,
@@ -143,14 +181,15 @@ export function resolveComposerMascotHarness(
     if (known) {
       return {
         harnessId: known,
-        displayLabel: CANONICAL_HARNESS_DISPLAY_NAMES[known],
+        displayLabel: resolveKnownModelMascotLabel(known) ?? CANONICAL_HARNESS_DISPLAY_NAMES[known],
         source: "canonical",
       };
     }
     const normalizedSlug = rawCanonical.toLowerCase();
     return {
       harnessId: normalizedSlug,
-      displayLabel: formatFallbackHarnessLabel(normalizedSlug),
+      displayLabel:
+        resolveKnownModelMascotLabel(normalizedSlug) ?? formatFallbackHarnessLabel(normalizedSlug),
       source: "canonical",
     };
   }
@@ -160,7 +199,8 @@ export function resolveComposerMascotHarness(
   if (fromDriver) {
     return {
       harnessId: fromDriver,
-      displayLabel: CANONICAL_HARNESS_DISPLAY_NAMES[fromDriver],
+      displayLabel:
+        resolveKnownModelMascotLabel(fromDriver) ?? CANONICAL_HARNESS_DISPLAY_NAMES[fromDriver],
       source: "driver",
     };
   }
@@ -170,7 +210,8 @@ export function resolveComposerMascotHarness(
   if (fromInstance) {
     return {
       harnessId: fromInstance,
-      displayLabel: CANONICAL_HARNESS_DISPLAY_NAMES[fromInstance],
+      displayLabel:
+        resolveKnownModelMascotLabel(fromInstance) ?? CANONICAL_HARNESS_DISPLAY_NAMES[fromInstance],
       source: "instance",
     };
   }
@@ -186,6 +227,10 @@ export function resolveMascotDisplayLabel(
   harnessId: string,
   catalogEntries?: ReadonlyArray<MascotCatalogEntry>,
 ): string {
+  const modelLabel = resolveKnownModelMascotLabel(harnessId);
+  if (modelLabel) {
+    return modelLabel;
+  }
   const known = normalizeKnownCanonicalHarnessId(harnessId);
   if (known) {
     return CANONICAL_HARNESS_DISPLAY_NAMES[known];

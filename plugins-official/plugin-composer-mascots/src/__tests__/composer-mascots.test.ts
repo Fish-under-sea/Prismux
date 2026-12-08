@@ -92,6 +92,26 @@ NodeTest.test(
       NodeAssert.deepEqual(status.pendingHarnesses, []);
       NodeAssert.equal(status.config.overrideHarnessId, null);
 
+      const manifestData = routes.get("GET /plugins/composer-mascots/manifest")!() as {
+        ok: boolean;
+        mascots: Array<{ harnessId: string; displayName: string }>;
+      };
+      NodeAssert.equal(manifestData.ok, true);
+      NodeAssert.deepEqual(
+        manifestData.mascots.map((m) => [m.harnessId, m.displayName]),
+        [
+          ["claude-code", "Claude"],
+          ["antigravity", "Gemini"],
+          ["codex", "GPT"],
+          ["dsh", "DeepSeek"],
+          ["pi", "Pi"],
+          ["zcode", "GLM"],
+          ["qoder", "Qwen"],
+          ["grokbuild", "Grok"],
+          ["minimax", "MiniMax"],
+        ],
+      );
+
       for (const id of [
         "claude-code",
         "antigravity",

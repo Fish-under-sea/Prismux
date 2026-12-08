@@ -22,25 +22,25 @@
   "mascots": [
     {
       "harnessId": "claude-code",
-      "displayName": "Claude Code",
+      "displayName": "Claude",
       "accentColor": "#D97757",
       "atlasFile": "claude-code.png"
     },
     {
       "harnessId": "antigravity",
-      "displayName": "Antigravity",
+      "displayName": "Gemini",
       "accentColor": "#5B8CFF",
       "atlasFile": "antigravity.png"
     },
     {
       "harnessId": "codex",
-      "displayName": "Codex",
+      "displayName": "GPT",
       "accentColor": "#10A37F",
       "atlasFile": "codex.png"
     },
     {
       "harnessId": "dsh",
-      "displayName": "DSH",
+      "displayName": "DeepSeek",
       "accentColor": "#3B82F6",
       "atlasFile": "dsh.png"
     },
@@ -52,19 +52,19 @@
     },
     {
       "harnessId": "zcode",
-      "displayName": "ZCode",
+      "displayName": "GLM",
       "accentColor": "#06B6D4",
       "atlasFile": "zcode.png"
     },
     {
       "harnessId": "qoder",
-      "displayName": "Qoder",
+      "displayName": "Qwen",
       "accentColor": "#22C55E",
       "atlasFile": "qoder.png"
     },
     {
       "harnessId": "grokbuild",
-      "displayName": "Grok Build",
+      "displayName": "Grok",
       "accentColor": "#F97316",
       "atlasFile": "grokbuild.png"
     },
