@@ -1,6 +1,6 @@
 {
   "id": "qq",
-  "version": "0.4.7-rc.5",
+  "version": "0.4.7-rc.6",
   "icon": "assets/icon.png",
   "realms": ["daemon", "ui"],
   "permissions": [
