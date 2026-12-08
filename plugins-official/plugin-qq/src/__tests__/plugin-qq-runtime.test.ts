@@ -56,6 +56,7 @@ import {
   QqRuntimeController,
   readNeroNetMetadataAndSecrets,
   redactSensitiveLogText,
+  resolveNeutralWslCwd,
   resolveWinNodePathForNeroNet,
   shellQuotePosix,
   toWslMountPath,
@@ -375,6 +376,12 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
     assert.ok(qrScript.startsWith("export DISPLAY=:99\n"));
     assert.ok(qrScript.includes("${WORKDIR}/runtime/effective-display"));
     assert.ok(qrScript.includes("if command -v import"));
+
+    // 5. Neutral WSL cwd must never point inside resources/prismux-daemon (prevents wslhost.exe NSIS lock)
+    const neutralCwd = resolveNeutralWslCwd();
+    assert.ok(neutralCwd.length > 0);
+    assert.ok(existsSync(neutralCwd));
+    assert.ok(!neutralCwd.toLowerCase().includes("prismux-daemon"));
   });
 
   test("executes WSL bash syntax checks and HOME/WORKDIR refusal guards when WSL is available", async (t) => {

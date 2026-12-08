@@ -137,3 +137,41 @@ describe("PrismuxDaemonService window listener lifecycle", () => {
       }),
   );
 });
+
+describe("PrismuxDaemonService packaged CWD and env isolation", () => {
+  it("uses user homeDirectory instead of install resources directory when packaged", () => {
+    const cwd = PrismuxDaemonService.resolvePrismuxDaemonCwd({
+      isPackaged: true,
+      homeDirectory: "C:\\Users\\Tester",
+      entryPath:
+        "C:\\Users\\Tester\\AppData\\Local\\Programs\\Prismux\\resources\\prismux-daemon\\cli.js",
+      dirname: (p) => p.slice(0, p.lastIndexOf("\\")),
+    });
+    assert.equal(cwd, "C:\\Users\\Tester");
+  });
+
+  it("keeps entry directory as cwd in unpackaged dev mode", () => {
+    const cwd = PrismuxDaemonService.resolvePrismuxDaemonCwd({
+      isPackaged: false,
+      homeDirectory: "/home/tester",
+      entryPath: "/repo/apps/daemon/dist/cli.js",
+      dirname: (p) => p.slice(0, p.lastIndexOf("/")),
+    });
+    assert.equal(cwd, "/repo/apps/daemon/dist");
+  });
+
+  it("forwards PRISMUX_RESOURCES_PATH when resourcesPath is provided", () => {
+    const env = PrismuxDaemonService.buildPrismuxDaemonChildEnv({
+      hostEnv: { PATH: "/usr/bin" },
+      catalogPath:
+        "C:\\Users\\Tester\\AppData\\Local\\Programs\\Prismux\\resources\\prismux-daemon\\catalog\\official.json",
+      mainPid: 4242,
+      resourcesPath: "C:\\Users\\Tester\\AppData\\Local\\Programs\\Prismux\\resources",
+    });
+    assert.equal(
+      env["PRISMUX_RESOURCES_PATH"],
+      "C:\\Users\\Tester\\AppData\\Local\\Programs\\Prismux\\resources",
+    );
+    assert.equal(env["ELECTRON_RUN_AS_NODE"], "1");
+  });
+});

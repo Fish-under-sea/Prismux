@@ -90,6 +90,15 @@ if (process.argv.includes("--version")) {
   Electron.app.exit(0);
 }
 
+// 打包态在 Windows 上主动将主进程工作目录切出安装目录，避免子进程继承安装目录句柄阻塞 NSIS 覆盖升级。
+if (Electron.app.isPackaged && process.platform === "win32") {
+  try {
+    process.chdir(NodeOS.homedir());
+  } catch {
+    // Keep default working directory if user home is inaccessible.
+  }
+}
+
 runPrismuxStartupUpgradeMigration();
 
 const layerDesktopEnvironment = Layer.unwrap(

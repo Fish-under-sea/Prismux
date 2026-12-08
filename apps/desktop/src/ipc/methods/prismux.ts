@@ -4,6 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import {
@@ -82,6 +83,7 @@ function stopScopedResourceMonitorProcesses(
       "powershell.exe",
       ["-NoProfile", "-NonInteractive", "-Command", psScript],
       {
+        cwd: NodeOS.tmpdir(),
         env: { ...process.env, PRISMUX_APP_ROOT: normalizedRoot },
         timeout: RESOURCE_MONITOR_STOP_TIMEOUT_MS,
         windowsHide: true,
@@ -673,6 +675,7 @@ export const installPrismuxDownloadedUpdate = DesktopIpc.makeIpcMethod({
       }),
       spawnInstaller: (filePath, args) => {
         const child = NodeChildProcess.spawn(filePath, [...args], {
+          cwd: NodePath.dirname(filePath),
           detached: true,
           stdio: "ignore",
         });

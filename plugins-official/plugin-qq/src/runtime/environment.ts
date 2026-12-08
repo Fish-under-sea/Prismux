@@ -10,7 +10,7 @@ import type {
   WslDependencyReport,
   WslDistroInfo,
 } from "./types.js";
-import { execWslBashScript } from "./wslExec.js";
+import { execWslBashScript, resolveNeutralWslCwd } from "./wslExec.js";
 import { parseNeroNetStatusProbePayload } from "./winLaunch.js";
 
 const execFileAsync = promisify(execFile);
@@ -177,6 +177,7 @@ export async function listWslDistros(): Promise<{
   }
   try {
     const { stdout } = await execFileAsync("wsl.exe", ["-l", "-v"], {
+      cwd: resolveNeutralWslCwd(),
       windowsHide: true,
       encoding: "buffer",
       timeout: 8_000,

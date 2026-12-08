@@ -1,5 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - Tests use Node's glob matcher to verify electron-builder exclusions.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -2341,5 +2343,78 @@ it.effect(
         "; Restore PRISMUX_INSTALL_DIR since customAppRunningMessages clears it on exit.",
       );
       assert.isAbove(restoreIdx, -1);
+
+      // 64-bit Sysnative PowerShell resolution + PSModulePath sanitization + PEB CurrentDirectory lock clearance:
+      // Prevents detached wslhost.exe / helper processes holding $INSTDIR\resources\prismux-daemon CWD handles
+      // from causing NSIS CopyFiles (SHFileOperationW) to fail with 0x7C and pop up the retry dialog.
+      assert.include(script, "!macro PmxResolvePowerShellPath");
+      assert.include(
+        script,
+        "System::Call 'kernel32::SetEnvironmentVariable(t \"PSModulePath\", p 0)'",
+      );
+      assert.include(script, "$WINDIR\\Sysnative\\WindowsPowerShell\\v1.0\\powershell.exe");
+      assert.include(script, "NtQueryInformationProcess");
+      assert.include(script, "ReadProcessMemory");
+      assert.include(script, "GetProcessCwd");
+      assert.include(script, "Stop-PmxCwdHolders");
+      assert.include(script, "Test-PathInsideInstDir");
+      assert.include(script, "$$stubbornDirs");
+      assert.include(script, "'wslrelay'");
+
+      // Materialize pmx-lock-helper.ps1 and verify zero syntax errors under Windows PowerShell 5.1 on win32.
+      const helperLines: string[] = [];
+      let inHelper = false;
+      for (const line of script.split(/\r?\n/)) {
+        if (/^\s*FileOpen \$R9 "\$PLUGINSDIR\\pmx-lock-helper\.ps1" w/.test(line)) {
+          inHelper = true;
+          continue;
+        }
+        if (inHelper && /^\s*FileClose \$R9/.test(line)) {
+          break;
+        }
+        const match = line.match(/FileWriteUTF16LE \$R9 `(.+)\$\\r\$\\n`/);
+        if (inHelper && match?.[1] !== undefined) {
+          helperLines.push(match[1].replace(/\$\$/g, "$"));
+        }
+      }
+      assert.isAbove(helperLines.length, 200);
+      if (process.platform === "win32") {
+        const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "prismux-nsis-ps-" });
+        const helperFile = NodePath.join(tempDir, "pmx-lock-helper.ps1");
+        yield* fs.writeFile(
+          helperFile,
+          Buffer.from(`\ufeff${helperLines.join("\r\n")}`, "utf16le"),
+        );
+        const winPs = NodePath.join(
+          process.env["SystemRoot"] ?? "C:\\Windows",
+          "System32",
+          "WindowsPowerShell",
+          "v1.0",
+          "powershell.exe",
+        );
+        const cleanEnv: NodeJS.ProcessEnv = { ...process.env };
+        delete cleanEnv["PSModulePath"];
+        const parsed = NodeChildProcess.spawnSync(
+          winPs,
+          [
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            `$t=$null;$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile($env:PMX_PS_CHECK,[ref]$t,[ref]$e);if($e.Count -gt 0){$e|ForEach-Object{[Console]::Error.WriteLine($_.Extent.StartLineNumber.ToString()+':'+$_.Message)};exit 1}`,
+          ],
+          {
+            cwd: NodeOS.tmpdir(),
+            env: { ...cleanEnv, PMX_PS_CHECK: helperFile },
+            encoding: "utf8",
+          },
+        );
+        assert.equal(
+          parsed.status,
+          0,
+          `pmx-lock-helper.ps1 failed Windows PowerShell 5.1 syntax check: ${parsed.stderr}`,
+        );
+      }
     }).pipe(Effect.provide(NodeServices.layer)),
 );

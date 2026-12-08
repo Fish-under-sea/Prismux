@@ -103,10 +103,29 @@ export function normalizeCoreHttpUrl(rawUrl: string): string {
   }
 }
 
+export function resolvePrismuxDaemonCwd(input: {
+  readonly isPackaged: boolean;
+  readonly homeDirectory?: string | undefined;
+  readonly entryPath: string;
+  readonly dirname: (path: string) => string;
+}): string {
+  // 打包态严禁将工作目录设为安装目录（如 resources\prismux-daemon），
+  // 否则守护进程派生的脱离式子进程（如 WSL wslhost.exe）会长期持有该子目录句柄，
+  // 导致 Windows NSIS 覆盖安装时 CopyFiles (SHFileOperationW) 返回 0x7C 失败。
+  if (input.isPackaged) {
+    const home = input.homeDirectory?.trim();
+    if (home && home.length > 0) {
+      return home;
+    }
+  }
+  return input.dirname(input.entryPath);
+}
+
 export function buildPrismuxDaemonChildEnv(input: {
   readonly hostEnv: NodeJS.ProcessEnv;
   readonly catalogPath: string;
   readonly mainPid: number;
+  readonly resourcesPath?: string | undefined;
   readonly coreServerPid?: number | undefined;
   readonly coreHttpUrl?: string | undefined;
   readonly coreWsUrl?: string | undefined;
@@ -122,11 +141,15 @@ export function buildPrismuxDaemonChildEnv(input: {
     input.coreServerPid > 0
       ? input.coreServerPid
       : undefined;
+  const trimmedResourcesPath = input.resourcesPath?.trim();
   return {
     ...input.hostEnv,
     ELECTRON_RUN_AS_NODE: "1",
     PRISMUX_CATALOG_PATH: input.catalogPath,
     PRISMUX_MAIN_PID: String(input.mainPid),
+    ...(trimmedResourcesPath && trimmedResourcesPath.length > 0
+      ? { PRISMUX_RESOURCES_PATH: trimmedResourcesPath }
+      : {}),
     ...(validCorePid !== undefined ? { PRISMUX_CORE_SERVER_PID: String(validCorePid) } : {}),
     ...(normalizedHttpUrl
       ? {
@@ -725,15 +748,23 @@ const make = Effect.gen(function* () {
           hostEnv,
           catalogPath,
           mainPid: process.pid,
+          resourcesPath: environment.isPackaged ? environment.resourcesPath : undefined,
           coreServerPid: initialCorePid,
           coreHttpUrl: normalizedCoreHttpUrl,
           coreWsUrl: normalizedCoreUrl,
         });
 
+        const daemonCwd = resolvePrismuxDaemonCwd({
+          isPackaged: environment.isPackaged,
+          homeDirectory: environment.homeDirectory,
+          entryPath,
+          dirname: environment.path.dirname,
+        });
+
         const child = yield* Effect.try({
           try: () =>
             NodeChildProcess.spawn(executablePath, args, {
-              cwd: environment.path.dirname(entryPath),
+              cwd: daemonCwd,
               env: childEnv,
               stdio: ["ignore", "pipe", "pipe"],
               windowsHide: true,

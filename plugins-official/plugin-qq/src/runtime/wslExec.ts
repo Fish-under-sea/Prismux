@@ -1,4 +1,13 @@
 import * as NodeChildProcess from "node:child_process";
+import * as NodeOS from "node:os";
+
+/**
+ * 返回独立于 Prismux 安装目录的中性工作目录，避免 `wsl.exe` / 脱离式 `wslhost.exe`
+ * 继承 `$INSTDIR\resources\prismux-daemon` 目录句柄从而阻塞 Windows NSIS 覆盖升级。
+ */
+export function resolveNeutralWslCwd(): string {
+  return NodeOS.tmpdir() || NodeOS.homedir();
+}
 
 export interface WslBashCommandOptions {
   readonly distro: string;
@@ -127,6 +136,7 @@ export function spawnWslBashScript(
 ): NodeChildProcess.ChildProcess {
   const args = buildWslBashArgs(options);
   const child = NodeChildProcess.spawn("wsl.exe", args, {
+    cwd: resolveNeutralWslCwd(),
     windowsHide: true,
     stdio: ["pipe", "pipe", "pipe"],
   });
@@ -151,6 +161,7 @@ export function spawnWslStdioPipe(options: {
     "wsl.exe",
     ["-d", distro, "--exec", "bash", "-c", options.script],
     {
+      cwd: resolveNeutralWslCwd(),
       windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
     },
@@ -175,6 +186,7 @@ export async function execWslBashScript(
 
   return new Promise<ExecWslBashResult>((resolveExec, rejectExec) => {
     const child = NodeChildProcess.spawn("wsl.exe", args, {
+      cwd: resolveNeutralWslCwd(),
       windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
     });
