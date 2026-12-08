@@ -29,8 +29,8 @@ export interface SessionTelemetryCopy {
   readonly contextWindowTitle: string;
   readonly contextBreakdownTitle: string;
   readonly contextSummarySystem: string;
+  readonly contextSummaryNative: string;
   readonly contextSummaryConversation: string;
-  readonly contextSummaryTools: string;
   readonly contextWaitingData: string;
   readonly contextEstimatedFootnote: string;
   readonly contextFullHistoryFootnote: string;
@@ -224,8 +224,8 @@ const ZH_COPY: SessionTelemetryCopy = {
   contextWindowTitle: "上下文窗口",
   contextBreakdownTitle: "上下文拆解",
   contextSummarySystem: "系统",
+  contextSummaryNative: "原生",
   contextSummaryConversation: "对话",
-  contextSummaryTools: "工具",
   contextWaitingData: "等待会话上下文数据…",
   contextEstimatedFootnote: "拆解按当前活跃上下文内容估算",
   contextFullHistoryFootnote: "已基于完整会话历史与未裁剪负载汇总",
@@ -292,8 +292,8 @@ const EN_COPY: SessionTelemetryCopy = {
   contextWindowTitle: "Context window",
   contextBreakdownTitle: "Context breakdown",
   contextSummarySystem: "System",
+  contextSummaryNative: "Native",
   contextSummaryConversation: "Chat",
-  contextSummaryTools: "Tools",
   contextWaitingData: "Waiting for context data…",
   contextEstimatedFootnote: "Breakdown estimated from active transcript",
   contextFullHistoryFootnote: "Aggregated from full thread history & unstripped payloads",

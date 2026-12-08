@@ -1232,7 +1232,10 @@ function parseDshRequestHeaderToolInjections(
   const seq = asFiniteNumber(rec.seq) ?? index;
   const timestampMs = asFiniteNumber(rec.time);
   const mcpRawTools: Array<unknown> = [];
-  const mcpByServer = new Map<string, Array<string>>();
+  const mcpByServer = new Map<
+    string,
+    { readonly names: Array<string>; readonly rawTools: Array<unknown> }
+  >();
   const builtinRawTools: Array<unknown> = [];
   const builtinNames: Array<string> = [];
 
@@ -1243,9 +1246,10 @@ function parseDshRequestHeaderToolInjections(
     const mcpInfo = parseDshMcpToolServer(toolName);
     if (mcpInfo !== null) {
       mcpRawTools.push(rawTool);
-      const list = mcpByServer.get(mcpInfo.server) ?? [];
-      list.push(mcpInfo.tool);
-      mcpByServer.set(mcpInfo.server, list);
+      const bucket = mcpByServer.get(mcpInfo.server) ?? { names: [], rawTools: [] };
+      bucket.names.push(mcpInfo.tool);
+      bucket.rawTools.push(rawTool);
+      mcpByServer.set(mcpInfo.server, bucket);
     } else {
       builtinRawTools.push(rawTool);
       builtinNames.push(toolName);
@@ -1256,11 +1260,13 @@ function parseDshRequestHeaderToolInjections(
   if (mcpRawTools.length > 0) {
     const entries: Array<OrchestrationV2ContextInjectionCatalogEntry> = [...mcpByServer.entries()]
       .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([server, tools]) => {
-        const sorted = [...new Set(tools)].toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      .map(([server, bucket]) => {
+        const sorted = [...new Set(bucket.names)].toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+        const serverTokens = estimateContextTextTokens(JSON.stringify(bucket.rawTools));
         return {
           name: server,
           description: `${sorted.length} tools: ${sorted.slice(0, 24).join(", ")}`,
+          estimatedTokens: serverTokens,
         };
       });
     const estimatedTokens = estimateContextTextTokens(JSON.stringify(mcpRawTools));

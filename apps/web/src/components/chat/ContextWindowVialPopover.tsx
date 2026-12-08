@@ -885,28 +885,28 @@ export function ContextWindowVialPopover({
           >
             {hasUsedSummary ? (
               <>
-                <span>
+                <span data-context-summary-system="true">
                   {copy.contextSummarySystem}{" "}
                   {formatContextBreakdownTokens(contextBreakdown.summary.systemTokens)}
                 </span>
                 <span aria-hidden="true" className="opacity-50">
                   ·
                 </span>
-                <span>
-                  {copy.contextSummaryConversation}{" "}
-                  {formatContextBreakdownTokens(contextBreakdown.summary.conversationTokens)}
+                <span data-context-summary-native="true">
+                  {copy.contextSummaryNative}{" "}
+                  {formatContextBreakdownTokens(contextBreakdown.summary.nativeTokens)}
                 </span>
                 <span aria-hidden="true" className="opacity-50">
                   ·
                 </span>
-                <span>
-                  {copy.contextSummaryTools}{" "}
-                  {formatContextBreakdownTokens(contextBreakdown.summary.toolTokens)}
+                <span data-context-summary-conversation="true">
+                  {copy.contextSummaryConversation}{" "}
+                  {formatContextBreakdownTokens(contextBreakdown.summary.conversationTokens)}
                 </span>
               </>
             ) : (
               <span>
-                {`${copy.contextSummarySystem} ${EMPTY_METRIC_DASH} · ${copy.contextSummaryConversation} ${EMPTY_METRIC_DASH} · ${copy.contextSummaryTools} ${EMPTY_METRIC_DASH}`}
+                {`${copy.contextSummarySystem} ${EMPTY_METRIC_DASH} · ${copy.contextSummaryNative} ${EMPTY_METRIC_DASH} · ${copy.contextSummaryConversation} ${EMPTY_METRIC_DASH}`}
               </span>
             )}
           </div>

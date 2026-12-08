@@ -61,9 +61,12 @@ export interface ContextBreakdownCategory {
 }
 
 export interface ContextBreakdownSummary {
+  /** Tokens occupied by Prismux itself (Prismux instructions, Prismux MCP tools, SQLite memory recall). */
   readonly systemTokens: number;
+  /** Tokens occupied by the native agent harness (base prompt, AGENTS.md/CLAUDE.md, skills, external MCP, built-in tools & tool executions). */
+  readonly nativeTokens: number;
+  /** Tokens in conversation messages (user, assistant, reasoning, plans, compaction/handoff summaries). */
   readonly conversationTokens: number;
-  readonly toolTokens: number;
 }
 
 export interface ContextVialTick {
@@ -1039,18 +1042,116 @@ function extractProviderContextCategories(
   return parsed;
 }
 
+function isPrismuxOriginDetailItem(item: {
+  readonly id: string;
+  readonly bucket: ContextBreakdownBucketKey;
+  readonly label: string;
+  readonly badge?: string | null | undefined;
+}): boolean {
+  if (item.bucket === "system_prompt") {
+    return item.badge === "prismux" || item.id.includes("prismux-instructions");
+  }
+  if (item.bucket === "mcp") {
+    const idLower = item.id.toLowerCase();
+    const labelLower = item.label.toLowerCase();
+    return (
+      idLower === "mcp:server:prismux" ||
+      idLower.startsWith("mcp:call:prismux:") ||
+      labelLower === "prismux" ||
+      labelLower.startsWith("prismux ·")
+    );
+  }
+  if (item.bucket === "memory") {
+    return item.badge === "sqlite-memory";
+  }
+  return false;
+}
+
 function summarizeContextCategories(
   categories: readonly ContextBreakdownCategory[],
 ): ContextBreakdownSummary {
   let systemTokens = 0;
+  let nativeTokens = 0;
   let conversationTokens = 0;
-  let toolTokens = 0;
   for (const category of categories) {
-    if (category.group === "system") systemTokens += category.tokens;
-    else if (category.group === "tools") toolTokens += category.tokens;
-    else if (category.group === "conversation") conversationTokens += category.tokens;
+    if (category.group === "free") continue;
+    if (category.group === "conversation") {
+      conversationTokens += category.tokens;
+    } else if (
+      category.key.toLowerCase().includes("prismux") ||
+      category.label.toLowerCase().includes("prismux")
+    ) {
+      systemTokens += category.tokens;
+    } else {
+      nativeTokens += category.tokens;
+    }
   }
-  return { systemTokens, conversationTokens, toolTokens };
+  return { systemTokens, nativeTokens, conversationTokens };
+}
+
+function summarizeTranscriptOriginBreakdown(
+  apportionedByKey: ReadonlyMap<string, number>,
+  detailItemsById: ReadonlyMap<
+    string,
+    {
+      readonly id: string;
+      readonly bucket: ContextBreakdownBucketKey;
+      readonly label: string;
+      readonly badge: string | null;
+      readonly estimatedTokens: number;
+    }
+  >,
+): ContextBreakdownSummary {
+  let systemTokens = 0;
+  let nativeTokens = 0;
+  let conversationTokens = 0;
+
+  for (const [key, bucketTokens] of apportionedByKey.entries()) {
+    if (bucketTokens <= 0) continue;
+    if (key === "messages") {
+      conversationTokens += bucketTokens;
+      continue;
+    }
+    if (key === "skills" || key === "tools") {
+      nativeTokens += bucketTokens;
+      continue;
+    }
+    if (key === "system_prompt" || key === "mcp" || key === "memory") {
+      let prismuxWeight = 0;
+      let nativeWeight = 0;
+      for (const entry of detailItemsById.values()) {
+        if (entry.bucket !== key || entry.estimatedTokens <= 0) continue;
+        if (isPrismuxOriginDetailItem(entry)) {
+          prismuxWeight += entry.estimatedTokens;
+        } else {
+          nativeWeight += entry.estimatedTokens;
+        }
+      }
+      if (prismuxWeight <= 0) {
+        nativeTokens += bucketTokens;
+      } else if (nativeWeight <= 0) {
+        // If `system_prompt` received harness baseline fill beyond recorded items, keep only the
+        // Prismux items' share in `systemTokens` and route unattributed harness fill to `nativeTokens`.
+        if (key === "system_prompt" && bucketTokens > prismuxWeight * 1.35) {
+          systemTokens += prismuxWeight;
+          nativeTokens += bucketTokens - prismuxWeight;
+        } else {
+          systemTokens += bucketTokens;
+        }
+      } else {
+        const [prismuxShare, nativeShare] = apportionTokensLargestRemainder(
+          [prismuxWeight, nativeWeight],
+          bucketTokens,
+        );
+        systemTokens += prismuxShare ?? 0;
+        nativeTokens += nativeShare ?? 0;
+      }
+      continue;
+    }
+    nativeTokens += bucketTokens;
+  }
+
+  return { systemTokens, nativeTokens, conversationTokens };
 }
 
 const EXPLICIT_COMPACTION_DRIVERS = new Set<string>(["claudeAgent", "codex", "opencode", "pi"]);
@@ -1315,7 +1416,7 @@ export function deriveSessionContextBreakdown(input: {
       remainingPercent,
       compactionCount,
       source: "empty",
-      summary: { systemTokens: 0, conversationTokens: 0, toolTokens: 0 },
+      summary: { systemTokens: 0, nativeTokens: 0, conversationTokens: 0 },
       categories,
       items: [],
       activeWindowTurnCount: serverSummaryUsable ? serverSummary.activeWindowTurnCount : null,
@@ -1570,14 +1671,65 @@ export function deriveSessionContextBreakdown(input: {
           });
           bucketEst.memory += injectedEst;
         } else if (sourceKind === "mcp") {
-          addDetailItem({
-            id: `mcp:${lowerLabel}`,
-            bucket: "mcp",
-            label,
-            badge: "mcp",
-            tokens: injectedEst,
-            replace,
-          });
+          const entries = Array.isArray(raw.entries) ? raw.entries : [];
+          const validServers: Array<{ readonly name: string; readonly weight: number }> = [];
+          for (const entry of entries) {
+            if (!entry || typeof entry !== "object") continue;
+            const rec = entry as Record<string, unknown>;
+            const serverName =
+              typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : "";
+            if (!serverName) continue;
+            const explicitEst =
+              typeof rec.estimatedTokens === "number" &&
+              Number.isFinite(rec.estimatedTokens) &&
+              rec.estimatedTokens > 0
+                ? Math.round(rec.estimatedTokens)
+                : 0;
+            const desc = typeof rec.description === "string" ? rec.description : "";
+            const toolCountMatch = /(\d+)\s+tools?\b/i.exec(desc);
+            const weight =
+              explicitEst > 0
+                ? explicitEst
+                : toolCountMatch
+                  ? Math.max(1, Number.parseInt(toolCountMatch[1]!, 10))
+                  : Math.max(
+                      1,
+                      estimateContextTextTokens(desc ? `${serverName}: ${desc}` : serverName),
+                    );
+            validServers.push({ name: serverName, weight });
+          }
+          if (validServers.length > 0) {
+            const totalWeight = validServers.reduce((sum, entry) => sum + entry.weight, 0);
+            let distributed = 0;
+            for (let idx = 0; idx < validServers.length; idx += 1) {
+              const server = validServers[idx]!;
+              const share =
+                idx === validServers.length - 1
+                  ? Math.max(1, injectedEst - distributed)
+                  : Math.max(
+                      1,
+                      Math.round((injectedEst * server.weight) / Math.max(1, totalWeight)),
+                    );
+              distributed += share;
+              addDetailItem({
+                id: `mcp:server:${server.name.toLowerCase()}`,
+                bucket: "mcp",
+                label: server.name,
+                badge: "mcp",
+                tokens: share,
+                replace,
+              });
+            }
+          } else {
+            addDetailItem({
+              id: `mcp:${lowerLabel}`,
+              bucket: "mcp",
+              label,
+              badge: "mcp",
+              tokens: injectedEst,
+              replace,
+            });
+          }
           bucketEst.mcp += injectedEst;
         } else if (sourceKind === "tool-definitions") {
           const entryCount = Array.isArray(raw.entries) ? raw.entries.length : 0;
@@ -1638,6 +1790,45 @@ export function deriveSessionContextBreakdown(input: {
           }
           bucketEst.memory += injectedEst;
         } else {
+          if (sourceKind === "runtime-context" && Array.isArray(raw.sections)) {
+            const sections = raw.sections as ReadonlyArray<Record<string, unknown>>;
+            const prismuxSec = sections.find(
+              (s) =>
+                s.name === "prismux-instructions" &&
+                typeof s.text === "string" &&
+                s.text.trim().length > 0,
+            );
+            if (prismuxSec) {
+              const prismuxEst = Math.min(
+                injectedEst,
+                estimateContextTextTokens(String(prismuxSec.text)),
+              );
+              const nativeEst = Math.max(0, injectedEst - prismuxEst);
+              if (prismuxEst > 0) {
+                addDetailItem({
+                  id: "system_prompt:prismux-instructions:runtime",
+                  bucket: "system_prompt",
+                  label: "prismux-instructions",
+                  badge: "prismux",
+                  tokens: prismuxEst,
+                  replace,
+                });
+              }
+              if (nativeEst > 0) {
+                addDetailItem({
+                  id: `system_prompt:${sourceKind}:${lowerLabel}`,
+                  bucket: "system_prompt",
+                  label,
+                  path: typeof raw.sourcePath === "string" ? raw.sourcePath : null,
+                  badge: "runtime",
+                  tokens: nativeEst,
+                  replace,
+                });
+              }
+              bucketEst.system_prompt += injectedEst;
+              break;
+            }
+          }
           addDetailItem({
             id: `system_prompt:${sourceKind}:${lowerLabel}`,
             bucket: "system_prompt",
@@ -2023,7 +2214,7 @@ export function deriveSessionContextBreakdown(input: {
       remainingPercent,
       compactionCount,
       source: "transcript-estimate",
-      summary: summarizeContextCategories(activeRows),
+      summary: summarizeTranscriptOriginBreakdown(apportionedByKey, detailItemsById),
       categories,
       items: scaledItems.slice(0, 40),
       activeWindowTurnCount: activeWindowTurnCount > 0 ? activeWindowTurnCount : null,

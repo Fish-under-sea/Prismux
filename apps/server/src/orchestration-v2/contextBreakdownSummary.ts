@@ -465,14 +465,23 @@ export function buildContextBreakdownSummaryFromItems(input: {
             const rec = entry as Record<string, unknown>;
             const serverName = asNonEmptyString(rec.name);
             if (!serverName) continue;
+            const explicitEst =
+              typeof rec.estimatedTokens === "number" &&
+              Number.isFinite(rec.estimatedTokens) &&
+              rec.estimatedTokens > 0
+                ? Math.round(rec.estimatedTokens)
+                : 0;
             const desc = typeof rec.description === "string" ? rec.description : "";
             const toolCountMatch = /(\d+)\s+tools?\b/i.exec(desc);
-            const weight = toolCountMatch
-              ? Math.max(1, Number.parseInt(toolCountMatch[1]!, 10))
-              : Math.max(
-                  1,
-                  estimateContextTextTokens(desc ? `${serverName}: ${desc}` : serverName),
-                );
+            const weight =
+              explicitEst > 0
+                ? explicitEst
+                : toolCountMatch
+                  ? Math.max(1, Number.parseInt(toolCountMatch[1]!, 10))
+                  : Math.max(
+                      1,
+                      estimateContextTextTokens(desc ? `${serverName}: ${desc}` : serverName),
+                    );
             validServers.push({ name: serverName, weight });
           }
           if (validServers.length > 0) {
@@ -575,6 +584,44 @@ export function buildContextBreakdownSummaryFromItems(input: {
         }
 
         // System prompt / Prismux wrapper instructions / runtime-context / time-context
+        if (sourceKind === "runtime-context" && Array.isArray(raw.sections)) {
+          const sections = raw.sections as ReadonlyArray<Record<string, unknown>>;
+          const prismuxSec = sections.find(
+            (s) =>
+              s.name === "prismux-instructions" &&
+              typeof s.text === "string" &&
+              s.text.trim().length > 0,
+          );
+          if (prismuxSec) {
+            const prismuxEst = Math.min(
+              totalEst,
+              estimateContextTextTokens(String(prismuxSec.text)),
+            );
+            const nativeEst = Math.max(0, totalEst - prismuxEst);
+            if (prismuxEst > 0) {
+              upsertItem({
+                id: "system_prompt:prismux-instructions:runtime",
+                bucket: "system_prompt",
+                label: "prismux-instructions",
+                badge: "prismux",
+                tokens: prismuxEst,
+                replace,
+              });
+            }
+            if (nativeEst > 0) {
+              upsertItem({
+                id: `system_prompt:${sourceKind}:${label.toLowerCase()}`,
+                bucket: "system_prompt",
+                label,
+                path: asNonEmptyString(raw.sourcePath),
+                badge: "runtime",
+                tokens: nativeEst,
+                replace,
+              });
+            }
+            break;
+          }
+        }
         {
           const badge =
             sourceKind === "prismux-instructions"

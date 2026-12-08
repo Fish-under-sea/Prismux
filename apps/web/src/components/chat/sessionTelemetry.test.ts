@@ -1323,8 +1323,8 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     expect(transcriptBreakdown.categories.some((c) => c.key === "skills")).toBe(false);
     expect(
       transcriptBreakdown.summary.systemTokens +
-        transcriptBreakdown.summary.conversationTokens +
-        transcriptBreakdown.summary.toolTokens,
+        transcriptBreakdown.summary.nativeTokens +
+        transcriptBreakdown.summary.conversationTokens,
     ).toBe(64_000);
 
     // 2b. Deduped wire turnItems (`textOmitted: true` / `outputOmitted: true`) MUST recover real
@@ -1392,11 +1392,11 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     });
     expect(omittedWireBreakdown.source).toBe("transcript-estimate");
     expect(omittedWireBreakdown.summary.conversationTokens).toBeGreaterThan(500);
-    expect(omittedWireBreakdown.summary.toolTokens).toBeGreaterThan(200);
+    expect(omittedWireBreakdown.summary.nativeTokens).toBeGreaterThan(200);
     expect(
       omittedWireBreakdown.summary.systemTokens +
-        omittedWireBreakdown.summary.conversationTokens +
-        omittedWireBreakdown.summary.toolTokens,
+        omittedWireBreakdown.summary.nativeTokens +
+        omittedWireBreakdown.summary.conversationTokens,
     ).toBe(15_100);
 
     // 3. Bare total-only fallback honestly renders only "已用上下文" + "剩余空间".
@@ -2776,8 +2776,8 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     expect(zeroCompactionBreakdown.summary.conversationTokens).toBeLessThan(100);
     expect(
       zeroCompactionBreakdown.summary.systemTokens +
-        zeroCompactionBreakdown.summary.conversationTokens +
-        zeroCompactionBreakdown.summary.toolTokens,
+        zeroCompactionBreakdown.summary.nativeTokens +
+        zeroCompactionBreakdown.summary.conversationTokens,
     ).toBe(115_000);
 
     // 3. ContextWindowVialPopover NEVER renders `未归类` / `Unattributed`
@@ -2894,8 +2894,8 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     expect(handoffBreakdown.categories.some((c) => c.key === "unaccounted")).toBe(false);
     expect(
       handoffBreakdown.summary.systemTokens +
-        handoffBreakdown.summary.conversationTokens +
-        handoffBreakdown.summary.toolTokens,
+        handoffBreakdown.summary.nativeTokens +
+        handoffBreakdown.summary.conversationTokens,
     ).toBe(20_000);
 
     // 5. Paired `decodedOutputTokens / decodeMs` computes exact partial-coverage TPS (200 / 2s = 100, NOT 300 / 2s = 150)
@@ -3088,7 +3088,127 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     expect(html).toContain("会话内容");
     expect(html).not.toContain("未归类");
     expect(html).toContain("剩余空间");
+    expect(html).toContain('data-context-summary-system="true"');
+    expect(html).toContain('data-context-summary-native="true"');
+    expect(html).toContain('data-context-summary-conversation="true"');
+    expect(html).toContain("系统 ");
+    expect(html).toContain("原生 ");
+    expect(html).toContain("对话 ");
     expect(html).toContain("当前窗口 15 轮 · 已压缩 1 次 · 共 29 轮");
     expect(html).toContain("已基于完整会话历史与未裁剪负载汇总");
+
+    // Verify exact 3-way origin attribution: Prismux (`系统`) vs Native Harness (`原生`) vs Chat (`对话`)
+    const originBreakdown = deriveSessionContextBreakdown({
+      serverProjection: {
+        thread: { activeProviderThreadId: "pt-origin" } as unknown as NonNullable<
+          SessionProjectionLike["thread"]
+        >,
+        runs: [
+          { id: "run-1", status: "completed" },
+        ] as unknown as ReadonlyArray<OrchestrationV2Run>,
+        turnItems: [
+          {
+            id: "ci-sys",
+            runId: "run-1",
+            providerThreadId: "pt-origin",
+            ordinal: 1,
+            type: "context_injection",
+            sourceKind: "system-prompt",
+            label: "system-prompt",
+            estimatedTokens: 900,
+          } as unknown as OrchestrationV2TurnItem,
+          {
+            id: "ci-pmx",
+            runId: "run-1",
+            providerThreadId: "pt-origin",
+            ordinal: 2,
+            type: "context_injection",
+            sourceKind: "prismux-instructions",
+            label: "prismux-instructions",
+            estimatedTokens: 1_100,
+          } as unknown as OrchestrationV2TurnItem,
+          {
+            id: "ci-mcp",
+            runId: "run-1",
+            providerThreadId: "pt-origin",
+            ordinal: 3,
+            type: "context_injection",
+            sourceKind: "mcp",
+            label: "mcp-tools",
+            entries: [
+              { name: "prismux", description: "10 tools", estimatedTokens: 2_000 },
+              { name: "magpie-image", description: "4 tools", estimatedTokens: 1_400 },
+            ],
+            estimatedTokens: 3_400,
+          } as unknown as OrchestrationV2TurnItem,
+          {
+            id: "ci-tools",
+            runId: "run-1",
+            providerThreadId: "pt-origin",
+            ordinal: 4,
+            type: "context_injection",
+            sourceKind: "tool-definitions",
+            label: "tool-definitions (27)",
+            estimatedTokens: 5_600,
+          } as unknown as OrchestrationV2TurnItem,
+          {
+            id: "ci-mem-agents",
+            runId: "run-1",
+            providerThreadId: "pt-origin",
+            ordinal: 5,
+            type: "context_injection",
+            sourceKind: "agent-instructions",
+            label: "AGENTS.md",
+            files: [{ action: "set", path: "AGENTS.md", scope: "project" }],
+            estimatedTokens: 2_200,
+          } as unknown as OrchestrationV2TurnItem,
+          {
+            id: "ci-mem-sqlite",
+            runId: "run-1",
+            providerThreadId: "pt-origin",
+            ordinal: 6,
+            type: "context_injection",
+            sourceKind: "memory",
+            label: "长期记忆召回",
+            estimatedTokens: 400,
+          } as unknown as OrchestrationV2TurnItem,
+          {
+            id: "ci-skills",
+            runId: "run-1",
+            providerThreadId: "pt-origin",
+            ordinal: 7,
+            type: "context_injection",
+            sourceKind: "skill-catalog",
+            label: "skill-catalog",
+            estimatedTokens: 1_200,
+          } as unknown as OrchestrationV2TurnItem,
+          {
+            id: "u-origin",
+            runId: "run-1",
+            providerThreadId: "pt-origin",
+            ordinal: 8,
+            type: "user_message",
+            text: "A".repeat(800),
+            attachments: [],
+          } as unknown as OrchestrationV2TurnItem,
+        ],
+        messages: [],
+      },
+      activeContextWindow: {
+        usedTokens: 15_000,
+        maxTokens: 1_000_000,
+      } as ContextWindowSnapshot,
+    });
+    // Prismux = 1100 (prismux-instructions) + 2000 (prismux MCP) + 400 (sqlite memory) = 3500
+    expect(originBreakdown.summary.systemTokens).toBe(3_500);
+    // Native = 900 (system) + 1400 (magpie-image MCP) + 5600 (tools) + 2200 (AGENTS.md) + 1200 (skills) = 11300
+    expect(originBreakdown.summary.nativeTokens).toBe(11_300);
+    // Conversation = 200 (800 chars / 4)
+    expect(originBreakdown.summary.conversationTokens).toBe(200);
+    expect(
+      originBreakdown.summary.systemTokens +
+        originBreakdown.summary.nativeTokens +
+        originBreakdown.summary.conversationTokens,
+    ).toBe(15_000);
   });
 });

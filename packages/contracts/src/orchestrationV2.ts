@@ -1924,6 +1924,7 @@ export type OrchestrationV2ContextInjectionSection =
 export const OrchestrationV2ContextInjectionCatalogEntry = Schema.Struct({
   name: TrimmedNonEmptyString,
   description: Schema.String,
+  estimatedTokens: Schema.optional(Schema.Number),
 });
 export type OrchestrationV2ContextInjectionCatalogEntry =
   typeof OrchestrationV2ContextInjectionCatalogEntry.Type;
