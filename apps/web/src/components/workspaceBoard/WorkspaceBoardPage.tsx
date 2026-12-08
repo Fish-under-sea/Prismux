@@ -1109,7 +1109,7 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
                                                       "flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1.5 text-left text-[11.5px] font-medium transition-colors",
                                                       active
                                                         ? "border-primary/60 bg-primary/14 text-primary"
-                                                        : "border-border/60 bg-background/50 text-foreground/85 hover:border-border hover:bg-accent",
+                                                        : "border-border/60 bg-card text-foreground/85 hover:border-border hover:bg-accent",
                                                     )}
                                                   >
                                                     <LaneStatusIcon

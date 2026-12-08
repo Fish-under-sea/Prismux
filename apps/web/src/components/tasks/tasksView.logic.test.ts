@@ -10,6 +10,7 @@ import {
   getTasksViewCopy,
   groupTaskRowsByProject,
   normalizeSelectedTaskProjectKeys,
+  orderProjectsBySidebarHosts,
   parseTasksQuery,
   readSelectedTaskProjectKeys,
   resolveTasksEmptyState,
@@ -270,5 +271,102 @@ describe("Orca-aligned Tasks view pure logic", () => {
     expect(shouldRenderTaskProjectGroups({ selectedProjectCount: 3, groupCount: 1 })).toBe(true);
     expect(shouldRenderTaskProjectGroups({ selectedProjectCount: 1, groupCount: 2 })).toBe(true);
     expect(shouldRenderTaskProjectGroups({ selectedProjectCount: 3, groupCount: 0 })).toBe(false);
+  });
+
+  it("orders Issue/PR project groups and multi-host project lists strictly by Sidebar order", () => {
+    const projectsByKey = new Map<string, TaskProjectGroupMeta>([
+      [
+        "env:wallpaper",
+        {
+          projectKey: "env:wallpaper",
+          title: "maomao-wallpaper-engine",
+          repoSlug: "elysia395/dsh-wallpaper-engine",
+          environmentLabel: "ROG-FISH",
+        },
+      ],
+      [
+        "env:fish-dock",
+        {
+          projectKey: "env:fish-dock",
+          title: "FISH-Dock",
+          repoSlug: "Fish-under-sea/FISH-Dock",
+          environmentLabel: "ROG-FISH",
+        },
+      ],
+      [
+        "env:dsh-fish",
+        {
+          projectKey: "env:dsh-fish",
+          title: "dsh-fish",
+          repoSlug: "Fish-under-sea/dsh-fish",
+          environmentLabel: "ROG-FISH",
+        },
+      ],
+    ]);
+
+    // Even when `dsh-fish` has the newest row first, groups MUST follow Sidebar order
+    // (`maomao-wallpaper-engine` -> `dsh-fish`, omitting empty `FISH-Dock`).
+    const rows = [
+      { id: "#2", projectKey: "env:dsh-fish", repo: "Fish-under-sea/dsh-fish" },
+      { id: "#517", projectKey: "env:wallpaper", repo: "elysia395/dsh-wallpaper-engine" },
+      { id: "#518", projectKey: "env:wallpaper", repo: "elysia395/dsh-wallpaper-engine" },
+      { id: "#9", projectKey: "env:orphan", repo: "owner/orphan-repo" },
+    ];
+    const grouped = groupTaskRowsByProject({
+      rows,
+      projectsByKey,
+      projectOrderKeys: ["env:wallpaper", "env:fish-dock", "env:dsh-fish"],
+      getRowProjectKey: (row) => row.projectKey,
+      getRowRepoSlug: (row) => row.repo,
+    });
+    expect(grouped.map((g) => g.title)).toEqual([
+      "maomao-wallpaper-engine",
+      "dsh-fish",
+      "orphan-repo",
+    ]);
+    expect(grouped[0]?.rows.map((r) => r.id)).toEqual(["#517", "#518"]);
+    expect(grouped[1]?.rows.map((r) => r.id)).toEqual(["#2"]);
+
+    // Multi-host ordering respects Sidebar's preferredHostOrder, then primaryEnvironmentId,
+    // preserving each host's internal pinned/manual project order.
+    const multiHostOrdered = orderProjectsBySidebarHosts({
+      projects: [
+        { id: "remote-1", environmentId: "ssh-1" },
+        { id: "local-pinned", environmentId: "local" },
+        { id: "remote-2", environmentId: "ssh-1" },
+        { id: "local-second", environmentId: "local" },
+      ],
+      preferredHostOrder: ["ssh-1", "local"],
+      primaryEnvironmentId: "local",
+      environments: [
+        { environmentId: "local", label: "Local", isConnected: true },
+        { environmentId: "ssh-1", label: "SSH Box", isConnected: true },
+      ],
+    });
+    expect(multiHostOrdered.map((p) => p.id)).toEqual([
+      "remote-1",
+      "remote-2",
+      "local-pinned",
+      "local-second",
+    ]);
+
+    const defaultPrimaryFirst = orderProjectsBySidebarHosts({
+      projects: [
+        { id: "remote-1", environmentId: "ssh-1" },
+        { id: "local-pinned", environmentId: "local" },
+        { id: "local-second", environmentId: "local" },
+      ],
+      preferredHostOrder: [],
+      primaryEnvironmentId: "local",
+      environments: [
+        { environmentId: "ssh-1", label: "A-Remote", isConnected: true },
+        { environmentId: "local", label: "Z-Local", isConnected: true },
+      ],
+    });
+    expect(defaultPrimaryFirst.map((p) => p.id)).toEqual([
+      "local-pinned",
+      "local-second",
+      "remote-1",
+    ]);
   });
 });

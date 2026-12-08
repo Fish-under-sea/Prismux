@@ -586,13 +586,95 @@ export interface TaskProjectGroup<TRow> {
 }
 
 /**
+ * Stably groups sidebar-ordered projects by the Sidebar's visual host order
+ * (`preferredHostOrder` → primary host → connected → environments list order / label),
+ * keeping projects inside each host in their exact Sidebar order (pinned first, then
+ * manual/configured project order).
+ */
+export function orderProjectsBySidebarHosts<
+  TProject extends { readonly environmentId: string },
+>(input: {
+  readonly projects: readonly TProject[];
+  readonly preferredHostOrder: readonly string[];
+  readonly primaryEnvironmentId: string | null;
+  readonly environments: ReadonlyArray<{
+    readonly environmentId: string;
+    readonly label: string;
+    readonly isConnected?: boolean | undefined;
+  }>;
+}): readonly TProject[] {
+  if (input.projects.length <= 1) return [...input.projects];
+
+  const preferredIndex = new Map<string, number>();
+  for (const [index, hostId] of input.preferredHostOrder.entries()) {
+    if (hostId && !preferredIndex.has(hostId)) {
+      preferredIndex.set(hostId, index);
+    }
+  }
+  const envInfo = new Map(
+    input.environments.map((env, index) => [
+      env.environmentId,
+      {
+        index,
+        label: env.label,
+        isPrimary:
+          input.primaryEnvironmentId !== null && env.environmentId === input.primaryEnvironmentId,
+        isConnected: env.isConnected ?? true,
+      },
+    ]),
+  );
+
+  const byHost = new Map<string, TProject[]>();
+  for (const project of input.projects) {
+    const bucket = byHost.get(project.environmentId);
+    if (bucket) {
+      bucket.push(project);
+    } else {
+      byHost.set(project.environmentId, [project]);
+    }
+  }
+  if (byHost.size <= 1) return [...input.projects];
+
+  const sortedHostIds = [...byHost.keys()].toSorted((leftId, rightId) => {
+    const leftPref = preferredIndex.get(leftId);
+    const rightPref = preferredIndex.get(rightId);
+    if (leftPref !== undefined || rightPref !== undefined) {
+      if (leftPref === undefined) return 1;
+      if (rightPref === undefined) return -1;
+      if (leftPref !== rightPref) return leftPref - rightPref;
+    }
+    const leftEnv = envInfo.get(leftId);
+    const rightEnv = envInfo.get(rightId);
+    const leftPrimary = leftEnv?.isPrimary ?? false;
+    const rightPrimary = rightEnv?.isPrimary ?? false;
+    if (leftPrimary !== rightPrimary) return leftPrimary ? -1 : 1;
+    const leftConnected = leftEnv?.isConnected ?? true;
+    const rightConnected = rightEnv?.isConnected ?? true;
+    if (leftConnected !== rightConnected) return leftConnected ? -1 : 1;
+    const leftIdx = leftEnv?.index ?? Number.MAX_SAFE_INTEGER;
+    const rightIdx = rightEnv?.index ?? Number.MAX_SAFE_INTEGER;
+    if (leftIdx !== rightIdx) return leftIdx - rightIdx;
+    return (leftEnv?.label ?? leftId).localeCompare(rightEnv?.label ?? rightId);
+  });
+
+  const ordered: TProject[] = [];
+  for (const hostId of sortedHostIds) {
+    const bucket = byHost.get(hostId);
+    if (bucket) ordered.push(...bucket);
+  }
+  return ordered;
+}
+
+/**
  * Groups Issue / PR rows by project while omitting projects that have zero matching rows
- * (never leaving empty placeholder sections). Preserves the order of first appearance so
- * the most recently active project stays on top, and preserves row order within each project.
+ * (never leaving empty placeholder sections). When `projectOrderKeys` is provided, orders
+ * non-empty project groups strictly by Sidebar project order while preserving row order
+ * within each project; unknown fallback groups remain at the end in appearance order.
  */
 export function groupTaskRowsByProject<TRow>(input: {
   readonly rows: readonly TRow[];
   readonly projectsByKey: ReadonlyMap<string, TaskProjectGroupMeta>;
+  readonly projectOrderKeys?: readonly string[] | undefined;
   readonly getRowProjectKey: (row: TRow) => string;
   readonly getRowRepoSlug: (row: TRow) => string;
 }): readonly TaskProjectGroup<TRow>[] {
@@ -631,7 +713,29 @@ export function groupTaskRowsByProject<TRow>(input: {
     });
   }
 
-  return [...buckets.values()];
+  const groups = [...buckets.values()];
+  if (!input.projectOrderKeys || input.projectOrderKeys.length === 0 || groups.length <= 1) {
+    return groups;
+  }
+
+  const orderIndexByKey = new Map<string, number>();
+  for (const [index, key] of input.projectOrderKeys.entries()) {
+    if (!orderIndexByKey.has(key)) {
+      orderIndexByKey.set(key, index);
+    }
+  }
+
+  return groups
+    .map((group, originalIndex) => ({
+      group,
+      originalIndex,
+      rank:
+        group.projectKey !== null
+          ? (orderIndexByKey.get(group.projectKey) ?? Number.MAX_SAFE_INTEGER)
+          : Number.MAX_SAFE_INTEGER,
+    }))
+    .toSorted((left, right) => left.rank - right.rank || left.originalIndex - right.originalIndex)
+    .map((entry) => entry.group);
 }
 
 export function shouldRenderTaskProjectGroups(input: {

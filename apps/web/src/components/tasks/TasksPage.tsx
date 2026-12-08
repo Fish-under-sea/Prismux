@@ -3,6 +3,7 @@ import {
   holdIssuePages,
   type EnvironmentIssueEntry,
 } from "@prismux/client-runtime/issue-list";
+import { sortProjectsByGroupOrder } from "@prismux/client-runtime/state/project-grouping";
 import { isScratchProject } from "@prismux/client-runtime/state/projects";
 import type {
   EnvironmentId,
@@ -38,14 +39,16 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { openCommandPalette } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
 import { useScratchProject } from "~/hooks/useScratchProject";
+import { useSidebarProjectGroups } from "~/hooks/useSidebarProjectGroups";
 import { isTerminalFocused } from "~/lib/terminalFocus";
 import { cn } from "~/lib/utils";
 import { readLocalApi } from "~/localApi";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
-import { useEnvironments } from "~/state/environments";
+import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { useIssueList } from "~/state/issues";
 import { usePullRequestHostList } from "~/state/pullRequests";
 import { useDebouncedValue } from "~/state/queries";
+import { useUiStateStore } from "~/uiStateStore";
 import { IssueDetailPanel } from "../issue/IssueDetailPanel";
 import { IssueGlyph, IssueStateGlyph } from "../issue/issuePresentation";
 import { issueFilterProjects, issueListTargets } from "../issue/issuesSearch.logic";
@@ -77,6 +80,7 @@ import {
   formatRelativeTaskTime,
   groupTaskRowsByProject,
   normalizeSelectedTaskProjectKeys,
+  orderProjectsBySidebarHosts,
   parseTasksQuery,
   readSelectedTaskProjectKeys,
   resolveTasksEmptyState,
@@ -221,12 +225,12 @@ function TaskProjectGroupHeader({
           </span>
         ) : null}
         {showEnvironmentLabel && group.environmentLabel ? (
-          <span className="shrink-0 rounded-full border border-border/60 bg-background/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+          <span className="shrink-0 rounded-full border border-border/60 bg-card px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
             {group.environmentLabel}
           </span>
         ) : null}
       </div>
-      <span className="inline-flex shrink-0 items-center rounded-full border border-border/65 bg-background/80 px-2 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
+      <span className="inline-flex shrink-0 items-center rounded-full border border-border/65 bg-card px-2 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
         {group.rows.length}
       </span>
     </header>
@@ -242,7 +246,10 @@ export const TasksPage = memo(function TasksPage() {
   const navigateToMainApp = useNavigateToMainApp();
   const topbarPortal = useWorkspaceTopbarPortal();
   const { environments } = useEnvironments();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const projects = useProjects();
+  const sidebarProjectGroups = useSidebarProjectGroups();
+  const persistedHostOrder = useUiStateStore((store) => store.hostOrder);
   const visibleThreads = useVisibleThreadShells();
   const { scratchWorkspaceRootFor } = useScratchProject();
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -318,16 +325,32 @@ export const TasksPage = memo(function TasksPage() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [closeInlineDetail, filterPopoverOpen, navigateToMainApp, projectPickerOpen, selectedDetail]);
 
-  const activeProjects = useMemo(
-    () =>
-      projects.filter(
-        (project) =>
-          project.archivedAt === null &&
-          !isChiefWorkspaceProject(project) &&
-          !isScratchProject(project, scratchWorkspaceRootFor(project.environmentId)),
-      ),
-    [projects, scratchWorkspaceRootFor],
-  );
+  const activeProjects = useMemo(() => {
+    const filtered = projects.filter(
+      (project) =>
+        project.archivedAt === null &&
+        !isChiefWorkspaceProject(project) &&
+        !isScratchProject(project, scratchWorkspaceRootFor(project.environmentId)),
+    );
+    const bySidebarGroupOrder = sortProjectsByGroupOrder(filtered, sidebarProjectGroups);
+    return orderProjectsBySidebarHosts({
+      projects: bySidebarGroupOrder,
+      preferredHostOrder: persistedHostOrder,
+      primaryEnvironmentId,
+      environments: environments.map((env) => ({
+        environmentId: env.environmentId,
+        label: env.label,
+        isConnected: env.connection.phase === "connected",
+      })),
+    });
+  }, [
+    environments,
+    persistedHostOrder,
+    primaryEnvironmentId,
+    projects,
+    scratchWorkspaceRootFor,
+    sidebarProjectGroups,
+  ]);
 
   const environmentLabels = useMemo(
     () => new Map(environments.map((env) => [env.environmentId, env.label] as const)),
@@ -780,11 +803,12 @@ export const TasksPage = memo(function TasksPage() {
       groupTaskRowsByProject({
         rows: issueRows,
         projectsByKey: selectedProjectMetaByKey,
+        projectOrderKeys: availableProjectKeys,
         getRowProjectKey: (row) =>
           pullRequestProjectKey({ environmentId: row.environmentId, id: row.projectId }),
         getRowRepoSlug: (row) => row.scope,
       }),
-    [issueRows, selectedProjectMetaByKey],
+    [availableProjectKeys, issueRows, selectedProjectMetaByKey],
   );
 
   const prProjectGroups = useMemo(
@@ -792,11 +816,12 @@ export const TasksPage = memo(function TasksPage() {
       groupTaskRowsByProject({
         rows: prRows,
         projectsByKey: selectedProjectMetaByKey,
+        projectOrderKeys: availableProjectKeys,
         getRowProjectKey: (row) =>
           pullRequestProjectKey({ environmentId: row.environmentId, id: row.projectId }),
         getRowRepoSlug: (row) => row.repository,
       }),
-    [prRows, selectedProjectMetaByKey],
+    [availableProjectKeys, prRows, selectedProjectMetaByKey],
   );
 
   const showIssueProjectGroups = shouldRenderTaskProjectGroups({
