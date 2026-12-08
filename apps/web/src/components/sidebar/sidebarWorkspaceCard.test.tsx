@@ -35,6 +35,7 @@ import { SidebarWorkspaceCard } from "./SidebarWorkspaceCard";
 import {
   canDropSidebarHost,
   canDropSidebarProject,
+  canReorderSidebarProject,
   computeAdjacentMoveTarget,
   computeSidebarDropPlacement,
   dispatchSidebarSplitDragEvent,
@@ -291,6 +292,116 @@ describe("Orca Compact Sidebar workspace & host grouping", () => {
     expect(grouped[1]!.label).toBe("mac-mini");
     expect(grouped[1]!.hostname).toBe("mac-mini.local");
     expect(grouped[1]!.workspaceCount).toBe(3);
+  });
+
+  it("collapses all workspace cards completely when a project folder is collapsed, even with an active thread or active draft workspace", () => {
+    const projId = ProjectId.make("proj-dshpet");
+    const activeThread = makeShell({
+      id: ThreadId.make("t-active-1"),
+      projectId: projId,
+      branch: "main",
+      worktreePath: null,
+    });
+    const worktreeThread = makeShell({
+      id: ThreadId.make("t-wt-2"),
+      projectId: projId,
+      branch: "feat/collapse",
+      worktreePath: "/wt/collapse",
+    });
+    const persistedPrimary: EnvironmentWorkspace = {
+      environmentId: LOCAL_ENV,
+      id: primaryWorkspaceId(projId),
+      projectId: projId,
+      kind: "primary",
+      title: "主工作区",
+      worktreePath: null,
+      branch: "main",
+      pinnedAt: null,
+      archivedAt: null,
+      createdAt: "2026-12-08T00:00:00.000Z",
+      updatedAt: "2026-12-08T00:00:00.000Z",
+    };
+    const hosts: SidebarHostDescriptor[] = [
+      {
+        environmentId: LOCAL_ENV,
+        label: "本地 Windows",
+        hostname: "ROG-FISH",
+        machine: "windows",
+        isPrimary: true,
+        isConnected: true,
+      },
+    ];
+
+    // Case 1: Active empty/draft session selected in the primary workspace (exact screenshot repro)
+    const collapsedWithActiveDraft = groupProjectFoldersByHost({
+      folders: [
+        {
+          group: {
+            environmentId: LOCAL_ENV,
+            id: projId,
+            projectKey: `${LOCAL_ENV}:${projId}`,
+            displayName: "dshpet-dshwe",
+          },
+          collapsed: true,
+          threads: [],
+          hiddenThreads: [],
+        },
+      ],
+      hosts,
+      activeThreadKey: null,
+      activeWorkspaceKey: `${LOCAL_ENV}:${primaryWorkspaceId(projId)}`,
+      workspacesByProjectKey: new Map([[`${LOCAL_ENV}:${projId}`, [persistedPrimary]]]),
+    });
+    expect(collapsedWithActiveDraft).toHaveLength(1);
+    expect(collapsedWithActiveDraft[0]!.folders[0]!.workspaces).toEqual([]);
+    expect(collapsedWithActiveDraft[0]!.workspaceCount).toBe(1);
+
+    // Case 2: Active real thread inside the collapsed project (both hiddenThreads and even if active thread present)
+    const collapsedWithActiveThread = groupProjectFoldersByHost({
+      folders: [
+        {
+          group: {
+            environmentId: LOCAL_ENV,
+            id: projId,
+            projectKey: `${LOCAL_ENV}:${projId}`,
+            displayName: "dshpet-dshwe",
+          },
+          collapsed: true,
+          threads: [],
+          hiddenThreads: [activeThread, worktreeThread],
+        },
+      ],
+      hosts,
+      activeThreadKey: `${LOCAL_ENV}:${activeThread.id}`,
+      activeWorkspaceKey: `${LOCAL_ENV}:${primaryWorkspaceId(projId)}`,
+      workspacesByProjectKey: new Map([[`${LOCAL_ENV}:${projId}`, [persistedPrimary]]]),
+    });
+    expect(collapsedWithActiveThread).toHaveLength(1);
+    expect(collapsedWithActiveThread[0]!.folders[0]!.workspaces).toEqual([]);
+    expect(collapsedWithActiveThread[0]!.workspaceCount).toBe(2);
+
+    // Case 3: Expanded folder still displays all workspace cards normally
+    const expandedWithActiveDraft = groupProjectFoldersByHost({
+      folders: [
+        {
+          group: {
+            environmentId: LOCAL_ENV,
+            id: projId,
+            projectKey: `${LOCAL_ENV}:${projId}`,
+            displayName: "dshpet-dshwe",
+          },
+          collapsed: false,
+          threads: [],
+          hiddenThreads: [],
+        },
+      ],
+      hosts,
+      activeThreadKey: null,
+      activeWorkspaceKey: `${LOCAL_ENV}:${primaryWorkspaceId(projId)}`,
+      workspacesByProjectKey: new Map([[`${LOCAL_ENV}:${projId}`, [persistedPrimary]]]),
+    });
+    expect(expandedWithActiveDraft[0]!.folders[0]!.workspaces).toHaveLength(1);
+    expect(expandedWithActiveDraft[0]!.folders[0]!.workspaces[0]!.isSelected).toBe(true);
   });
 
   it("normalizes model short names cleanly and never leaks raw lowercase slugs", () => {
@@ -599,6 +710,26 @@ describe("Orca Compact Sidebar UI components & Split Anything HTML5 drag bridge"
         true,
       ),
     ).toBe(false);
+    // Multiple pinned projects can reorder strictly within the pinned zone on the same host.
+    expect(
+      canDropSidebarProject(
+        { projectKey: "pin-a", environmentId: LOCAL_ENV, pinned: true },
+        { projectKey: "pin-b", environmentId: LOCAL_ENV, pinned: true },
+        true,
+      ),
+    ).toBe(true);
+    expect(
+      canDropSidebarProject(
+        { projectKey: "pin-a", environmentId: LOCAL_ENV, pinned: true },
+        { projectKey: "pin-remote", environmentId: REMOTE_ENV, pinned: true },
+        true,
+      ),
+    ).toBe(false);
+    // Single pinned project is locked; 2+ pinned projects are bounded-draggable; all unpinned projects stay draggable.
+    expect(canReorderSidebarProject({ pinned: true, pinnedCount: 1 })).toBe(false);
+    expect(canReorderSidebarProject({ pinned: true, pinnedCount: 2 })).toBe(true);
+    expect(canReorderSidebarProject({ pinned: false, pinnedCount: 0 })).toBe(true);
+    expect(canReorderSidebarProject({ pinned: false, pinnedCount: 1 })).toBe(true);
     expect(canDropSidebarHost(LOCAL_ENV, REMOTE_ENV)).toBe(true);
     expect(canDropSidebarHost(LOCAL_ENV, LOCAL_ENV)).toBe(false);
     expect(computeAdjacentMoveTarget(["a", "b", "c"], "b", "up")).toEqual({
@@ -685,7 +816,8 @@ describe("Orca Compact Sidebar UI components & Split Anything HTML5 drag bridge"
         ...overrides,
       }) as SidebarProjectSnapshot;
 
-    const pinnedFolderHtml = wrap(
+    // Single pinned project folder renders clickable unpin icon on the left and stays non-draggable.
+    const singlePinnedFolderHtml = wrap(
       <ul>
         <SidebarProjectFolderHeader
           group={makeProjectGroup({ projectKey: "proj-pinned", pinned: true })}
@@ -694,20 +826,52 @@ describe("Orca Compact Sidebar UI components & Split Anything HTML5 drag bridge"
           onToggle={vi.fn()}
           onUnpin={vi.fn()}
           onContextMenu={vi.fn()}
-          canReorder
+          canReorder={false}
           dropIndicator="before"
         />
       </ul>,
       "zh",
     );
-    expect(pinnedFolderHtml).toContain('data-sidebar-pinned="true"');
-    expect(pinnedFolderHtml).toContain('data-sidebar-reorderable="false"');
-    expect(pinnedFolderHtml).toContain('draggable="false"');
-    expect(pinnedFolderHtml).toContain('data-testid="sidebar-project-pin-button-proj-pinned"');
-    expect(pinnedFolderHtml).not.toContain('data-testid="sidebar-project-drag-handle-proj-pinned"');
-    expect(pinnedFolderHtml).not.toContain('data-testid="sidebar-project-drop-indicator-before"');
+    expect(singlePinnedFolderHtml).toContain('data-sidebar-pinned="true"');
+    expect(singlePinnedFolderHtml).toContain('data-sidebar-reorderable="false"');
+    expect(singlePinnedFolderHtml).toContain('draggable="false"');
+    expect(singlePinnedFolderHtml).toContain(
+      'data-testid="sidebar-project-pin-button-proj-pinned"',
+    );
+    expect(singlePinnedFolderHtml).not.toContain(
+      'data-testid="sidebar-project-drag-handle-proj-pinned"',
+    );
+    expect(singlePinnedFolderHtml).not.toContain(
+      'data-testid="sidebar-project-drop-indicator-before"',
+    );
 
-    // Unpinned project folder keeps hover drag handle when reorderable and hides pin icon.
+    // Multiple pinned projects keep clickable unpin icon AND allow bounded drag with drop indicator & drag state.
+    const multiPinnedFolderHtml = wrap(
+      <ul>
+        <SidebarProjectFolderHeader
+          group={makeProjectGroup({ projectKey: "proj-pinned-2", pinned: true })}
+          collapsed
+          hiddenThreads={[]}
+          onToggle={vi.fn()}
+          onUnpin={vi.fn()}
+          onContextMenu={vi.fn()}
+          canReorder
+          isDragging
+          dropIndicator="before"
+        />
+      </ul>,
+      "zh",
+    );
+    expect(multiPinnedFolderHtml).toContain('data-sidebar-pinned="true"');
+    expect(multiPinnedFolderHtml).toContain('data-sidebar-reorderable="true"');
+    expect(multiPinnedFolderHtml).toContain('data-sidebar-dragging="true"');
+    expect(multiPinnedFolderHtml).toContain('draggable="true"');
+    expect(multiPinnedFolderHtml).toContain(
+      'data-testid="sidebar-project-pin-button-proj-pinned-2"',
+    );
+    expect(multiPinnedFolderHtml).toContain('data-testid="sidebar-project-drop-indicator-before"');
+
+    // Unpinned project folder always keeps hover drag handle (preserving leading alignment gap) and drag state.
     const unpinnedFolderHtml = wrap(
       <ul>
         <SidebarProjectFolderHeader
@@ -727,5 +891,23 @@ describe("Orca Compact Sidebar UI components & Split Anything HTML5 drag bridge"
     expect(unpinnedFolderHtml).toContain('draggable="true"');
     expect(unpinnedFolderHtml).toContain('data-testid="sidebar-project-drag-handle-proj-free"');
     expect(unpinnedFolderHtml).not.toContain('data-testid="sidebar-project-pin-button-proj-free"');
+
+    // Even if rendered with canReorder=false, an unpinned row preserves the leading alignment spacer.
+    const unpinnedLockedFallbackHtml = wrap(
+      <ul>
+        <SidebarProjectFolderHeader
+          group={makeProjectGroup({ projectKey: "proj-spacer", pinned: false, pinnedAt: null })}
+          collapsed
+          hiddenThreads={[]}
+          onToggle={vi.fn()}
+          onContextMenu={vi.fn()}
+          canReorder={false}
+        />
+      </ul>,
+      "zh",
+    );
+    expect(unpinnedLockedFallbackHtml).toContain(
+      'data-testid="sidebar-project-leading-spacer-proj-spacer"',
+    );
   });
 });

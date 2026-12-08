@@ -42,6 +42,17 @@ export function computeSidebarDropPlacement(
   return clientY >= rectTop + rectHeight / 2 ? "after" : "before";
 }
 
+export function canReorderSidebarProject(input: {
+  readonly pinned: boolean;
+  readonly pinnedCount: number;
+}): boolean {
+  // Single pinned project stays locked in place; 2+ pinned projects can reorder strictly
+  // within the pinned zone. Unpinned projects always remain draggable (preserving their
+  // leading grip slot, alignment gap, and drag feedback), while drops onto pinned projects
+  // remain blocked by `canDropSidebarProject`.
+  return input.pinned ? input.pinnedCount > 1 : true;
+}
+
 export function canDropSidebarProject(
   dragged: {
     readonly projectKey: string;
@@ -56,7 +67,7 @@ export function canDropSidebarProject(
   hostGrouped: boolean,
 ): boolean {
   if (!dragged.projectKey || !target.projectKey) return false;
-  if (dragged.pinned === true || target.pinned === true) return false;
+  if (Boolean(dragged.pinned) !== Boolean(target.pinned)) return false;
   if (dragged.projectKey === target.projectKey) return false;
   if (hostGrouped && dragged.environmentId !== target.environmentId) return false;
   return true;
@@ -673,12 +684,10 @@ export function groupProjectFoldersByHost<
       environmentId: envId,
       projectId: folder.group.id,
     });
-    // When a project folder is collapsed, only keep workspace cards that contain the active route
-    // thread or active draft workspace so collapsed folders remain compact.
-    const visibleWorkspaces =
-      folder.collapsed === true
-        ? allWorkspaces.filter((workspace) => workspace.threads.length > 0 || workspace.isSelected)
-        : allWorkspaces;
+    // When a project folder is collapsed, fold away ALL workspace cards completely
+    // (even if the active route thread or active draft workspace belongs to this project)
+    // so opening a session never prevents collapsing its project.
+    const visibleWorkspaces = folder.collapsed === true ? [] : allWorkspaces;
 
     // When a folder is collapsed, count workspaces across its hidden threads & persisted records so the host pill stays accurate.
     const countSourceThreads =

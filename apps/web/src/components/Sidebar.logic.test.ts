@@ -35,6 +35,7 @@ import {
   type SidebarSection,
   resolveSidebarDropVerb,
   groupSidebarThreadsByProject,
+  partitionProjectFolderThreads,
   resolveSidebarFolderDot,
   sidebarFolderExpansionKeys,
   withoutRemovedCheckout,
@@ -1651,6 +1652,22 @@ describe("sidebarFolderExpansionKeys", () => {
     expect(resolveProjectExpanded({}, keys)).toBe(true);
     expect(resolveProjectExpanded({ [cwdKey]: false }, keys)).toBe(false);
     expect(resolveProjectExpanded({ [keys[0]!]: true, [cwdKey]: false }, keys)).toBe(true);
+  });
+});
+
+describe("partitionProjectFolderThreads", () => {
+  it("folds all threads (including the active open session) into hiddenThreads when collapsed", () => {
+    const t1 = { id: "t-active" };
+    const t2 = { id: "t-second" };
+
+    const collapsed = partitionProjectFolderThreads([t1, t2], true);
+    expect(collapsed.threads).toEqual([]);
+    expect(collapsed.hiddenThreads).toEqual([t1, t2]);
+
+    const expanded = partitionProjectFolderThreads([t1, t2], false);
+    expect(expanded.threads).toEqual([t1, t2]);
+    expect(expanded.hiddenThreads).toEqual([]);
+    expect(collapsed.threads).toBe(expanded.hiddenThreads);
   });
 });
 

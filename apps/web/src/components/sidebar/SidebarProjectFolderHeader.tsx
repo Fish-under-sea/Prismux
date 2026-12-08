@@ -130,9 +130,9 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
       )
     : null;
   const isPinned = group.pinned === true;
-  const canReorder = !isPinned && props.canReorder === true;
-  const isDragging = !isPinned && props.isDragging === true;
-  const dropIndicator = isPinned ? null : (props.dropIndicator ?? null);
+  const canReorder = props.canReorder === true;
+  const isDragging = canReorder && props.isDragging === true;
+  const dropIndicator = canReorder ? (props.dropIndicator ?? null) : null;
   const dragHandlers = canReorder
     ? {
         draggable: true,
@@ -153,6 +153,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
       data-sidebar-project-key={group.projectKey}
       data-sidebar-pinned={isPinned ? "true" : "false"}
       data-sidebar-reorderable={canReorder ? "true" : "false"}
+      data-sidebar-dragging={isDragging ? "true" : undefined}
       data-sidebar-drop-indicator={dropIndicator ?? undefined}
       className="group/project-folder relative mt-1.5 list-none first:mt-0.5"
     >
@@ -161,12 +162,12 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           aria-hidden="true"
           data-testid={`sidebar-project-drop-indicator-${dropIndicator}`}
           className={cn(
-            "pointer-events-none absolute inset-x-1 z-20 flex items-center",
+            "pointer-events-none absolute inset-x-1 z-20 flex items-center animate-in fade-in duration-100",
             dropIndicator === "before" ? "-top-1" : "-bottom-1",
           )}
         >
-          <span className="size-1.5 shrink-0 rounded-full bg-primary shadow-xs" />
-          <span className="h-0.5 flex-1 rounded-full bg-primary shadow-xs" />
+          <span className="size-2 shrink-0 rounded-full bg-primary ring-2 ring-primary/25 shadow-xs" />
+          <span className="h-0.5 flex-1 rounded-full bg-primary shadow-[0_0_8px_var(--pmx-accent,var(--color-primary))]" />
         </span>
       ) : null}
       <button
@@ -183,9 +184,12 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           );
         }}
         className={cn(
-          "flex h-7 w-full cursor-pointer items-center gap-2 rounded-(--control-radius) px-2 text-left outline-none transition-[background-color,opacity] duration-150 hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          "flex h-7 w-full cursor-pointer items-center gap-2 rounded-(--control-radius) px-2 text-left outline-none transition-[background-color,border-color,box-shadow,transform,scale,opacity] duration-150 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           canReorder && "cursor-grab active:cursor-grabbing",
-          isDragging && "opacity-45",
+          isDragging &&
+            "scale-[0.98] bg-sidebar-row-active/55 opacity-50 ring-1 ring-primary/45 shadow-xs",
+          dropIndicator === "before" && "translate-y-[1px]",
+          dropIndicator === "after" && "-translate-y-[1px]",
         )}
         {...dragHandlers}
       >
@@ -194,6 +198,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             <span
               role="button"
               tabIndex={0}
+              draggable={false}
               data-testid={`sidebar-project-pin-button-${group.projectKey}`}
               aria-label={gt("Unpin project")}
               title={gt("Unpin project")}
@@ -239,9 +244,18 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           <GripVerticalIcon
             aria-hidden
             data-testid={`sidebar-project-drag-handle-${group.projectKey}`}
-            className="-ml-1 size-3 shrink-0 text-sidebar-muted-foreground/45 opacity-0 transition-opacity duration-150 group-hover/project-folder:opacity-100 group-focus-within/project-folder:opacity-100"
+            className={cn(
+              "-ml-1 size-3 shrink-0 text-sidebar-muted-foreground/50 opacity-0 transition-[opacity,color] duration-150 group-hover/project-folder:opacity-100 group-focus-within/project-folder:opacity-100",
+              isDragging && "text-primary opacity-100",
+            )}
           />
-        ) : null}
+        ) : (
+          <span
+            aria-hidden
+            data-testid={`sidebar-project-leading-spacer-${group.projectKey}`}
+            className="-ml-1 inline-flex size-3 shrink-0"
+          />
+        )}
         <ProjectFavicon project={group} className="size-3.5 shrink-0" />
         <span className="min-w-0 flex-1 truncate text-sm font-semibold text-sidebar-foreground/95">
           {group.displayName}

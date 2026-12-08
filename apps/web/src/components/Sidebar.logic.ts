@@ -1083,6 +1083,27 @@ export function sidebarFolderExpansionKeys(group: {
   ];
 }
 
+const EMPTY_PROJECT_FOLDER_THREADS: readonly never[] = Object.freeze([]);
+
+/**
+ * Splits a project folder's active threads into visible vs. hidden lists for the
+ * sidebar tree. When a project folder is collapsed, ALL threads (including the
+ * currently open route thread) fold into `hiddenThreads` so opening a session
+ * never blocks collapsing its project, while folder badge counts, status dots,
+ * and "Locate current thread" remain accurate.
+ */
+export function partitionProjectFolderThreads<TThread>(
+  threads: readonly TThread[],
+  collapsed: boolean,
+): {
+  readonly threads: readonly TThread[];
+  readonly hiddenThreads: readonly TThread[];
+} {
+  return collapsed
+    ? { threads: EMPTY_PROJECT_FOLDER_THREADS, hiddenThreads: threads }
+    : { threads, hiddenThreads: EMPTY_PROJECT_FOLDER_THREADS };
+}
+
 /**
  * Boring sidebar folders. Folders follow `groups` order and threads keep their
  * input order. A project with no threads gets a folder only when `keepEmpty` says so.
