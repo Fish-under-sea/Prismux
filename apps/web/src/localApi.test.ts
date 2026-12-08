@@ -89,14 +89,24 @@ describe("LocalApi", () => {
       const api = createLocalApi();
 
       const destructiveResult = await api.contextMenu.show([
-        { id: "remove-project", label: "移除项目", destructive: false },
+        { id: "remove-project", label: "移除项目", icon: "folder-minus", destructive: false },
         { id: "delete-project", label: "删除项目", icon: "trash", destructive: true },
       ]);
       expect(destructiveResult).toBe("delete-project");
       expect(showContextMenuFallbackMock).toHaveBeenCalledTimes(1);
       expect(nativeShowMock).not.toHaveBeenCalled();
 
-      const normalResult = await api.contextMenu.show([{ id: "copy-path", label: "复制路径" }]);
+      // Icon-bearing menus on Windows also use the liquid-glass DOM menu so icons render consistently.
+      showContextMenuFallbackMock.mockResolvedValueOnce("copy-path");
+      const iconResult = await api.contextMenu.show([
+        { id: "copy-path", label: "复制路径", icon: "copy" },
+      ]);
+      expect(iconResult).toBe("copy-path");
+      expect(showContextMenuFallbackMock).toHaveBeenCalledTimes(2);
+      expect(nativeShowMock).not.toHaveBeenCalled();
+
+      // Pure text-only non-destructive menus keep using native desktop bridge.
+      const normalResult = await api.contextMenu.show([{ id: "plain", label: "纯文本项" }]);
       expect(normalResult).toBe("remove-project");
       expect(nativeShowMock).toHaveBeenCalledTimes(1);
     } finally {

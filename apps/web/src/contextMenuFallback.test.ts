@@ -157,6 +157,10 @@ class FakeDocument {
     return new FakeElement(tagName);
   }
 
+  createElementNS(_namespace: string, tagName: string) {
+    return new FakeElement(tagName);
+  }
+
   addEventListener(type: string, listener: FakeListener) {
     const existing = this.listeners.get(type) ?? [];
     existing.push(listener);
@@ -273,5 +277,42 @@ describe("showContextMenuFallback", () => {
 
     expect(button?.textContent).toBe("In 1 hour3:00 PM");
     expect(button?.attributes.get("aria-label")).toBe("In 1 hour, 3:00 PM");
+  });
+
+  it("renders newly added vector icons, aligns mixed menus with icon placeholders, and sets overlays glass attributes", () => {
+    void showContextMenuFallback([
+      { id: "new-workspace", label: "新建工作区", icon: "folder-plus" },
+      { id: "move-up", label: "上移项目", icon: "arrow-up" },
+      { id: "move-down", label: "下移项目", icon: "arrow-down" },
+      { id: "remove-project", label: "移除项目", icon: "folder-minus" },
+      { id: "plain-item", label: "无图标兜底项" },
+      { id: "unknown-icon", label: "未知图标兜底项", icon: "non-existent-icon" },
+      { id: "delete-project", label: "删除项目", icon: "trash", destructive: true },
+    ]);
+
+    const menu = (document as unknown as FakeDocument).body.children[0];
+    expect(menu?.dataset.slot).toBe("menu-popup");
+    expect(menu?.dataset.pmxGlassZone).toBe("overlays");
+
+    for (const label of ["新建工作区", "上移项目", "下移项目", "移除项目", "删除项目"]) {
+      const btn = findButton(label);
+      expect(btn?.children[0]?.tagName).toBe("svg");
+    }
+    for (const label of ["无图标兜底项", "未知图标兜底项"]) {
+      const btn = findButton(label);
+      expect(btn?.children[0]?.tagName).toBe("span");
+      expect(btn?.children[0]?.dataset.contextMenuIconPlaceholder).toBe("true");
+    }
+  });
+
+  it("does not insert placeholder slots in purely text-only menus", () => {
+    void showContextMenuFallback([
+      { id: "a", label: "Option A" },
+      { id: "b", label: "Option B" },
+    ]);
+    const btn = findButton("Option A");
+    expect(btn?.children[0]?.tagName).toBe("span");
+    expect(btn?.children[0]?.dataset.contextMenuIconPlaceholder).toBeUndefined();
+    expect(btn?.children[0]?.textContent).toBe("Option A");
   });
 });

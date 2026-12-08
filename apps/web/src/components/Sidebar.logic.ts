@@ -632,12 +632,14 @@ export function buildBulkTitleRegenerationContextMenuItem(input: {
     return {
       id: "regenerate-title",
       label: m(msg("Regenerating… ({count})", { count: input.supportedCount })),
+      icon: "refresh-cw",
       disabled: true,
     };
   }
   return {
     id: "regenerate-title",
     label: m(msg("Regenerate titles ({count})", { count: input.actionableCount })),
+    icon: "refresh-cw",
   };
 }
 
@@ -645,7 +647,11 @@ export function buildBulkUnpinContextMenuItem(input: {
   pinnedCount: number;
 }): ContextMenuItem<"unpin"> | null {
   if (input.pinnedCount === 0) return null;
-  return { id: "unpin", label: m(msg("Unpin ({count})", { count: input.pinnedCount })) };
+  return {
+    id: "unpin",
+    label: m(msg("Unpin ({count})", { count: input.pinnedCount })),
+    icon: "pin-off",
+  };
 }
 
 export interface ThreadStatusPill {

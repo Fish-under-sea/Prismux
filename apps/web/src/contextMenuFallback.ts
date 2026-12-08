@@ -167,6 +167,43 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
     { tag: "line", attrs: { x1: "10", x2: "10", y1: "11", y2: "17" } },
     { tag: "line", attrs: { x1: "14", x2: "14", y1: "11", y2: "17" } },
   ],
+  "arrow-up": [
+    { tag: "path", attrs: { d: "m5 12 7-7 7 7" } },
+    { tag: "path", attrs: { d: "M12 19V5" } },
+  ],
+  "arrow-down": [
+    { tag: "path", attrs: { d: "M12 5v14" } },
+    { tag: "path", attrs: { d: "m19 12-7 7-7-7" } },
+  ],
+  "folder-minus": [
+    { tag: "path", attrs: { d: "M9 13h6" } },
+    {
+      tag: "path",
+      attrs: {
+        d: "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z",
+      },
+    },
+  ],
+  "external-link": [
+    { tag: "path", attrs: { d: "M15 3h6v6" } },
+    { tag: "path", attrs: { d: "M10 14 21 3" } },
+    { tag: "path", attrs: { d: "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" } },
+  ],
+  "archive-restore": [
+    { tag: "rect", attrs: { width: "20", height: "5", x: "2", y: "3", rx: "1" } },
+    { tag: "path", attrs: { d: "M4 8v11a2 2 0 0 0 2 2h2" } },
+    { tag: "path", attrs: { d: "M20 8v11a2 2 0 0 1-2 2h-2" } },
+    { tag: "path", attrs: { d: "m9 15 3-3 3 3" } },
+    { tag: "path", attrs: { d: "M12 12v9" } },
+  ],
+  "rotate-ccw": [
+    { tag: "path", attrs: { d: "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" } },
+    { tag: "path", attrs: { d: "M3 3v5h5" } },
+  ],
+  "at-sign": [
+    { tag: "circle", attrs: { cx: "12", cy: "12", r: "4" } },
+    { tag: "path", attrs: { d: "M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8" } },
+  ],
 };
 
 function createIconElement(name: string, tone: "neutral" | "destructive"): SVGSVGElement | null {
@@ -390,11 +427,13 @@ export function showContextMenuFallback<T extends string>(
 
       const menu = document.createElement("div");
       menu.className =
-        "dropdown-glass fixed z-[10000] min-w-32 max-w-sm overflow-hidden rounded-lg bg-clip-padding text-popover-foreground outline-none";
+        "dropdown-glass fixed z-[10000] min-w-32 max-w-sm overflow-hidden rounded-lg bg-clip-padding text-popover-foreground shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)] outline-none [-webkit-app-region:no-drag]";
       menu.style.cssText =
         "position:fixed;z-index:10000;min-width:8rem;max-width:24rem;overflow:hidden;border-radius:var(--radius-lg);background-clip:padding-box;color:var(--contrast-popover-foreground);outline:none;pointer-events:auto;";
       menu.style.left = `${preferredLeft}px`;
       menu.style.top = `${preferredTop}px`;
+      menu.dataset.slot = "menu-popup";
+      menu.dataset.pmxGlassZone = "overlays";
       menu.dataset.level = String(level);
       menu.dataset.contextMenu = "true";
       menu.setAttribute("role", "menu");
@@ -406,6 +445,22 @@ export function showContextMenuFallback<T extends string>(
         "max-h-[calc(100vh-0.5rem)] min-w-0 max-w-sm overflow-y-auto overflow-x-hidden p-1";
       inner.style.cssText =
         "max-height:calc(100vh - 0.5rem);min-width:0;max-width:24rem;overflow-x:hidden;overflow-y:auto;padding:0.25rem;";
+
+      // 当同一菜单层级中任意项带图标或勾选槽时，其余项自动保留等宽占位槽，防止文字左缘错位。
+      const hasLeadingSlot = entries.some(
+        (entry) =>
+          entry.header !== true &&
+          (typeof entry.checked === "boolean" ||
+            (typeof entry.icon === "string" && entry.icon in ICON_PATHS)),
+      );
+      const createLeadingSpacer = () => {
+        const spacer = document.createElement("span");
+        spacer.className = "size-4.5 shrink-0 sm:size-4";
+        spacer.style.cssText = "display:inline-block;width:1rem;height:1rem;flex-shrink:0;";
+        spacer.dataset.contextMenuIconPlaceholder = "true";
+        spacer.setAttribute("aria-hidden", "true");
+        return spacer;
+      };
 
       for (const item of entries) {
         if (item.separatorBefore === true && inner.children.length > 0) {
@@ -462,17 +517,17 @@ export function showContextMenuFallback<T extends string>(
           if (check) {
             button.appendChild(check);
           } else {
-            const spacer = document.createElement("span");
-            spacer.className = "size-4.5 shrink-0 sm:size-4";
-            spacer.style.cssText = "display:inline-block;width:1rem;height:1rem;flex-shrink:0;";
-            spacer.setAttribute("aria-hidden", "true");
-            button.appendChild(spacer);
+            button.appendChild(createLeadingSpacer());
           }
         } else if (typeof item.icon === "string") {
           const icon = createIconElement(item.icon, isLeafDestructive ? "destructive" : "neutral");
           if (icon) {
             button.appendChild(icon);
+          } else if (hasLeadingSlot) {
+            button.appendChild(createLeadingSpacer());
           }
+        } else if (hasLeadingSlot) {
+          button.appendChild(createLeadingSpacer());
         }
 
         const label = document.createElement("span");

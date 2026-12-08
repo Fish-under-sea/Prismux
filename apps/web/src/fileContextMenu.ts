@@ -85,6 +85,7 @@ function buildFileContextMenuItems(input: {
     items.push({
       id: "open-with",
       label: input.resolve(msg("Open with")),
+      icon: "external-link",
       children: editorIds.map((editorId) => ({
         id: `editor:${editorId}` as FileContextMenuAction,
         label: EDITOR_LABEL_BY_ID.get(editorId) ?? editorId,

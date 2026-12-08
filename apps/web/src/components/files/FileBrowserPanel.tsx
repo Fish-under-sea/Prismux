@@ -275,8 +275,8 @@ export default function FileBrowserPanel({
         const clicked = await api.contextMenu.show(
           [
             ...fileMenuItems,
-            { id: "copy-mention", label: gt("Copy mention") },
-            { id: "add-to-chat", label: gt("Add to chat") },
+            { id: "copy-mention", label: gt("Copy mention"), icon: "at-sign" },
+            { id: "add-to-chat", label: gt("Add to chat"), icon: "message-square-plus" },
           ],
           position,
         );

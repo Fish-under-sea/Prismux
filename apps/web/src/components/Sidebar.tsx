@@ -1587,12 +1587,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               {
                 id: "new-session",
                 label: orcaCopy.isZh ? "在此工作区新建会话" : gt("New session in workspace"),
+                icon: "message-square-plus",
               },
               ...(workspaceId !== null
                 ? [
                     {
                       id: "rename-workspace",
                       label: orcaCopy.isZh ? "重命名工作区" : gt("Rename workspace"),
+                      icon: "pencil",
                       disabled: !canOperate,
                     },
                   ]
@@ -1602,12 +1604,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     {
                       id: "open-files",
                       label: orcaCopy.openWorkspaceFilesTooltip,
+                      icon: "folder-tree",
                     },
                   ]
                 : []),
               {
                 id: "copy-workspace-path",
                 label: orcaCopy.isZh ? "复制工作区路径" : gt("Copy workspace path"),
+                icon: "copy",
               },
               ...(workspaceId !== null
                 ? [
@@ -1701,12 +1705,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 {
                   id: "move-up",
                   label: orcaCopy.isZh ? "上移项目" : gt("Move project up"),
+                  icon: "arrow-up",
                   disabled: moveUpTarget === null,
                   separatorBefore: true,
                 },
                 {
                   id: "move-down",
                   label: orcaCopy.isZh ? "下移项目" : gt("Move project down"),
+                  icon: "arrow-down",
                   disabled: moveDownTarget === null,
                 },
               ]
@@ -1714,14 +1720,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             [
-              { id: "new-workspace", label: orcaCopy.newWorkspaceTooltip },
+              { id: "new-workspace", label: orcaCopy.newWorkspaceTooltip, icon: "folder-plus" },
               {
                 id: "new-thread",
                 label: orcaCopy.isZh
                   ? "在主工作区新建会话"
                   : gt("New session in primary workspace"),
+                icon: "message-square-plus",
               },
-              { id: "copy-path", label: gt("Copy path") },
+              { id: "copy-path", label: gt("Copy path"), icon: "copy" },
               ...(canPinProject(group)
                 ? [
                     group.pinned
@@ -1739,6 +1746,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               {
                 id: "remove-project",
                 label: gt("Remove project"),
+                icon: "folder-minus",
                 destructive: false,
                 separatorBefore: true,
                 disabled: !canRemoveProjectGroup(group),
@@ -2783,6 +2791,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             {
               id: "settle",
               label: gt("Settle ({count})", { count }),
+              icon: "circle-check",
               disabled: settlingThreads.length === 0 || !canOperateThreads(settlingThreads),
             },
             ...(canSnoozeSelection
@@ -2790,6 +2799,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   {
                     id: "snooze",
                     label: gt("Snooze ({count})", { count }),
+                    icon: "clock",
                     disabled: !canOperateThreads(selectedThreads),
                     children: [
                       ...snoozePresets.map((preset) => ({
@@ -2818,11 +2828,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   },
                 ]
               : []),
-            { id: "mark-unread", label: gt("Mark unread ({count})", { count }) },
+            {
+              id: "mark-unread",
+              label: gt("Mark unread ({count})", { count }),
+              icon: "mail-open",
+            },
             {
               id: "delete",
               label: gt("Delete ({count})", { count }),
+              icon: "trash",
               destructive: true,
+              separatorBefore: true,
               disabled: !canOperateThreads(selectedThreads),
             },
           ],
@@ -3674,11 +3690,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               {
                 id: "move-host-up",
                 label: orcaCopy.isZh ? "上移机器分组" : gt("Move machine up"),
+                icon: "arrow-up",
                 disabled: moveUpTarget === null,
               },
               {
                 id: "move-host-down",
                 label: orcaCopy.isZh ? "下移机器分组" : gt("Move machine down"),
+                icon: "arrow-down",
                 disabled: moveDownTarget === null,
               },
               ...(persistedHostOrder.length > 0
@@ -3686,6 +3704,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     {
                       id: "reset-host-order",
                       label: orcaCopy.isZh ? "恢复默认机器顺序" : gt("Reset machine order"),
+                      icon: "rotate-ccw",
                       separatorBefore: true,
                     },
                   ]

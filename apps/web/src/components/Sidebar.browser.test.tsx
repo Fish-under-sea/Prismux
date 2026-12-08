@@ -534,21 +534,34 @@ describe("sidebar project folder context menu remove project", () => {
     const writableItems = show.mock.lastCall?.[0] as Array<Record<string, unknown>>;
     const settingsIdx = writableItems.findIndex((item) => item.id === "project-settings");
     const removeIdx = writableItems.findIndex((item) => item.id === "remove-project");
+    const deleteIdx = writableItems.findIndex((item) => item.id === "delete-project");
     expect(settingsIdx).toBeGreaterThan(-1);
     expect(removeIdx).toBe(settingsIdx + 1);
+    expect(deleteIdx).toBe(removeIdx + 1);
+    // Every project folder context menu item must carry a vector icon for strict left-edge alignment.
+    for (const item of writableItems) {
+      expect(typeof item.icon).toBe("string");
+      expect((item.icon as string).length).toBeGreaterThan(0);
+    }
     expect(writableItems[removeIdx]).toMatchObject({
       id: "remove-project",
       label: "Remove project",
+      icon: "folder-minus",
+      destructive: false,
+      separatorBefore: true,
+      disabled: false,
+    });
+    expect(writableItems[deleteIdx]).toMatchObject({
+      id: "delete-project",
       icon: "trash",
       destructive: true,
-      separatorBefore: true,
       disabled: false,
     });
     // Choosing "remove-project" opens the shared SSOT destructive confirmation dialog
     await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
     expect(confirm.mock.lastCall?.[1]).toEqual({ variant: "destructive" });
 
-    // Read-only environment disables Remove project automatically
+    // Read-only environment disables Remove project & Delete project automatically
     vi.mocked(useEnvironmentsWithScope).mockReturnValue(new Set());
     vi.mocked(readEnvironmentScope).mockReturnValue(false);
     await screen.rerender(tree());
@@ -556,10 +569,90 @@ describe("sidebar project folder context menu remove project", () => {
     await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(2));
     const readOnlyItems = show.mock.lastCall?.[0] as Array<Record<string, unknown>>;
     const readOnlyRemove = readOnlyItems.find((item) => item.id === "remove-project");
+    const readOnlyDelete = readOnlyItems.find((item) => item.id === "delete-project");
     expect(readOnlyRemove).toMatchObject({
       id: "remove-project",
+      icon: "folder-minus",
+      destructive: false,
+      disabled: true,
+    });
+    expect(readOnlyDelete).toMatchObject({
+      id: "delete-project",
+      icon: "trash",
       destructive: true,
       disabled: true,
+    });
+  });
+
+  it("includes leading vector icons on every workspace card context menu item", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    stack.defer(() => {
+      vi.mocked(readLocalApi).mockReset();
+      vi.mocked(useServerConfigs).mockReset();
+      vi.mocked(useEnvironmentsWithScope).mockReset();
+      vi.mocked(readEnvironmentScope).mockReset();
+    });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: false,
+    });
+
+    const activeProject = project("alpha");
+    const activeThread = threadShell(activeProject.id, 0);
+    const threadRef = { environmentId: activeProject.environmentId, threadId: activeThread.id };
+    const show = vi.fn().mockResolvedValue(null);
+    vi.mocked(readLocalApi).mockReturnValue({
+      contextMenu: { show },
+      dialogs: { confirm: vi.fn().mockResolvedValue(false) },
+    } as unknown as LocalApi);
+    vi.mocked(useServerConfigs).mockReturnValue(new Map());
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([activeThread]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: {
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+      },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: threadRef,
+    });
+    vi.mocked(useEnvironmentsWithScope).mockReturnValue(new Set([activeProject.environmentId]));
+    vi.mocked(readEnvironmentScope).mockReturnValue(true);
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    const workspaceHeader = screen.container.querySelector<HTMLElement>(
+      '[data-testid="sidebar-workspace-header"]',
+    );
+    expect(workspaceHeader).not.toBeNull();
+    await userEvent.click(workspaceHeader!, { button: "right" });
+    await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(1));
+
+    const workspaceItems = show.mock.lastCall?.[0] as Array<Record<string, unknown>>;
+    expect(workspaceItems.length).toBeGreaterThanOrEqual(3);
+    for (const item of workspaceItems) {
+      expect(typeof item.icon).toBe("string");
+      expect((item.icon as string).length).toBeGreaterThan(0);
+    }
+    expect(workspaceItems.find((item) => item.id === "new-session")).toMatchObject({
+      icon: "message-square-plus",
+    });
+    expect(workspaceItems.find((item) => item.id === "open-files")).toMatchObject({
+      icon: "folder-tree",
+    });
+    expect(workspaceItems.find((item) => item.id === "copy-workspace-path")).toMatchObject({
+      icon: "copy",
     });
   });
 });

@@ -28,6 +28,14 @@ function hasDestructiveMenuItem<T extends string>(items: readonly ContextMenuIte
   );
 }
 
+function hasIconMenuItem<T extends string>(items: readonly ContextMenuItem<T>[]): boolean {
+  return items.some(
+    (item) =>
+      (typeof item.icon === "string" && item.icon.trim().length > 0) ||
+      (Array.isArray(item.children) && hasIconMenuItem(item.children)),
+  );
+}
+
 export function createLocalApi(): LocalApi {
   return {
     dialogs: {
@@ -68,12 +76,12 @@ export function createLocalApi(): LocalApi {
         position?: { x: number; y: number },
         source?: ContextMenuSource,
       ): Promise<T | null> => {
-        // Win32 native HMENU cannot render red text for destructive entries (e.g. "删除项目").
-        // Use the liquid-glass DOM context menu on Windows whenever a menu contains destructive items
-        // so dangerous actions are unmistakably rendered in red by default.
+        // Win32 native HMENU cannot render red text for destructive entries or unified vector icons.
+        // Use the liquid-glass DOM context menu on Windows whenever a menu contains destructive or
+        // icon-bearing items so sidebar/file/PR menus render consistently with aligned icons.
         if (
           window.desktopBridge &&
-          !(isWindowsDesktopRenderer() && hasDestructiveMenuItem(items))
+          !(isWindowsDesktopRenderer() && (hasDestructiveMenuItem(items) || hasIconMenuItem(items)))
         ) {
           return window.desktopBridge.showContextMenu(items, position, source) as Promise<T | null>;
         }
