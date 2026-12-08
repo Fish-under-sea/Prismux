@@ -12,6 +12,7 @@ import {
   ATTACHMENT_TOKEN_ALLOWANCE,
   estimateContextTextTokens,
   estimateUnknownPayloadTokens,
+  isSyntheticHostToolItem,
 } from "@prismux/core-shared/contextTokens";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -169,6 +170,13 @@ function extractCommandGroupLabel(commandInput: string): string {
 }
 
 function estimateContextInjectionTokens(raw: Record<string, unknown>): number {
+  if (
+    typeof raw.estimatedTokens === "number" &&
+    Number.isFinite(raw.estimatedTokens) &&
+    raw.estimatedTokens > 0
+  ) {
+    return Math.round(raw.estimatedTokens);
+  }
   let est = 0;
   if (typeof raw.content === "string" && raw.content.length > 0) {
     est += estimateContextTextTokens(
@@ -302,11 +310,22 @@ export function buildContextBreakdownSummaryFromItems(input: {
   let activeWindowTurnCount = 0;
   let lastIncludedOrdinal = activeBoundaryOrdinal;
   let lastIncludedItemId: TurnItemId | null = null;
+  let encounteredStreamingItem = false;
 
   for (const item of items) {
     if (item.ordinal < activeBoundaryOrdinal) continue;
     if (item.runId !== null && rolledBackRunIds.has(item.runId)) continue;
     if (!isItemInActiveProviderThread(item, activeProviderThreadId)) continue;
+
+    // Stop advancing the immutable completed baseline once any in-progress / streaming item
+    // is reached so the frontend live incremental scan re-reads final streaming text & outputs.
+    if (item.status === "in_progress" || item.status === "running" || item.status === "pending") {
+      encounteredStreamingItem = true;
+      continue;
+    }
+    if (encounteredStreamingItem) {
+      continue;
+    }
 
     if (item.ordinal >= lastIncludedOrdinal) {
       lastIncludedOrdinal = item.ordinal;
@@ -438,22 +457,40 @@ export function buildContextBreakdownSummaryFromItems(input: {
 
         if (sourceKind === "mcp") {
           const entries = Array.isArray(raw.entries) ? raw.entries : [];
-          if (entries.length > 0) {
-            for (const entry of entries) {
-              const rec = entry as Record<string, unknown>;
-              const serverName = asNonEmptyString(rec.name);
-              if (!serverName) continue;
-              const desc = typeof rec.description === "string" ? rec.description : "";
-              const entryEst = Math.max(
-                1,
-                estimateContextTextTokens(desc ? `${serverName}: ${desc}` : serverName),
-              );
+          const validServers: Array<{
+            readonly name: string;
+            readonly weight: number;
+          }> = [];
+          for (const entry of entries) {
+            const rec = entry as Record<string, unknown>;
+            const serverName = asNonEmptyString(rec.name);
+            if (!serverName) continue;
+            const desc = typeof rec.description === "string" ? rec.description : "";
+            const toolCountMatch = /(\d+)\s+tools?\b/i.exec(desc);
+            const weight = toolCountMatch
+              ? Math.max(1, Number.parseInt(toolCountMatch[1]!, 10))
+              : Math.max(
+                  1,
+                  estimateContextTextTokens(desc ? `${serverName}: ${desc}` : serverName),
+                );
+            validServers.push({ name: serverName, weight });
+          }
+          if (validServers.length > 0) {
+            const totalWeight = validServers.reduce((sum, entry) => sum + entry.weight, 0);
+            let distributed = 0;
+            for (let idx = 0; idx < validServers.length; idx += 1) {
+              const server = validServers[idx]!;
+              const share =
+                idx === validServers.length - 1
+                  ? Math.max(1, totalEst - distributed)
+                  : Math.max(1, Math.round((totalEst * server.weight) / Math.max(1, totalWeight)));
+              distributed += share;
               upsertItem({
-                id: `mcp:server:${serverName.toLowerCase()}`,
+                id: `mcp:server:${server.name.toLowerCase()}`,
                 bucket: "mcp",
-                label: serverName,
+                label: server.name,
                 badge: "mcp",
-                tokens: entryEst,
+                tokens: share,
                 replace,
               });
             }
@@ -467,6 +504,20 @@ export function buildContextBreakdownSummaryFromItems(input: {
               replace,
             });
           }
+          break;
+        }
+
+        if (sourceKind === "tool-definitions") {
+          const entries = Array.isArray(raw.entries) ? raw.entries : [];
+          upsertItem({
+            id: "tools:definitions",
+            bucket: "tools",
+            label: entries.length > 0 ? `Tool definitions (${entries.length})` : label,
+            badge: "schema",
+            tokens: totalEst,
+            replace,
+            incrementCount: Math.max(1, entries.length),
+          });
           break;
         }
 
@@ -484,30 +535,47 @@ export function buildContextBreakdownSummaryFromItems(input: {
           break;
         }
 
-        // System prompt / instructions / rules / runtime-context / time-context
-        const files = Array.isArray(raw.files)
-          ? (raw.files as ReadonlyArray<Record<string, unknown>>).filter(
-              (f) =>
-                f.action !== "remove" && typeof f.path === "string" && f.path.trim().length > 0,
-            )
-          : [];
-        if (sourceKind === "agent-instructions" && files.length > 0) {
-          const perFile = Math.max(1, Math.round(totalEst / files.length));
-          for (const file of files) {
-            const filePath = String(file.path).trim();
-            const scope = asNonEmptyString(file.scope) ?? "rules";
-            const baseName = filePath.replaceAll("\\", "/").split("/").at(-1) ?? filePath;
+        // Project & global agent instruction files (AGENTS.md / CLAUDE.md / GEMINI.md / rules)
+        // belong to the `memory` bucket (matching Magpie & Claude Code `/context` classification).
+        if (sourceKind === "agent-instructions") {
+          const files = Array.isArray(raw.files)
+            ? (raw.files as ReadonlyArray<Record<string, unknown>>).filter(
+                (f) =>
+                  f.action !== "remove" && typeof f.path === "string" && f.path.trim().length > 0,
+              )
+            : [];
+          if (files.length > 0) {
+            const perFile = Math.max(1, Math.round(totalEst / files.length));
+            for (const file of files) {
+              const filePath = String(file.path).trim();
+              const scope = asNonEmptyString(file.scope) ?? "rules";
+              const baseName = filePath.replaceAll("\\", "/").split("/").at(-1) ?? filePath;
+              upsertItem({
+                id: `memory:file:${filePath.toLowerCase()}`,
+                bucket: "memory",
+                label: baseName,
+                path: filePath,
+                badge: scope,
+                tokens: perFile,
+                replace,
+              });
+            }
+          } else {
             upsertItem({
-              id: `system_prompt:file:${filePath.toLowerCase()}`,
-              bucket: "system_prompt",
-              label: baseName,
-              path: filePath,
-              badge: scope,
-              tokens: perFile,
+              id: `memory:instructions:${label.toLowerCase()}`,
+              bucket: "memory",
+              label,
+              path: asNonEmptyString(raw.sourcePath),
+              badge: "rules",
+              tokens: totalEst,
               replace,
             });
           }
-        } else {
+          break;
+        }
+
+        // System prompt / Prismux wrapper instructions / runtime-context / time-context
+        {
           const badge =
             sourceKind === "prismux-instructions"
               ? "prismux"
@@ -529,6 +597,16 @@ export function buildContextBreakdownSummaryFromItems(input: {
         break;
       }
       case "command_execution": {
+        if (
+          isSyntheticHostToolItem({
+            id: item.id,
+            type: item.type,
+            input: raw.input,
+            title: raw.title,
+          })
+        ) {
+          break;
+        }
         const cmdInput = typeof raw.input === "string" ? raw.input : "";
         const cmdOutput = typeof raw.output === "string" ? raw.output : "";
         const tokens =

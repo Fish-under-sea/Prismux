@@ -5889,6 +5889,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     string,
     ReadonlyArray<ContextInjectionMcpServerEntry>
   >();
+  const sdkInitBuiltinToolsByNativeThread = new Map<string, ReadonlyArray<string>>();
   const customHome =
     adapterOptions.settings.homePath.trim().length > 0 ||
     adapterOptions.environment.CLAUDE_CONFIG_DIR !== hostEnvironment.CLAUDE_CONFIG_DIR;
@@ -7427,6 +7428,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             sdkInitSkillsByNativeThread.get(context.nativeThreadId),
           );
           const discoveredMcpServers = sdkInitMcpServersByNativeThread.get(context.nativeThreadId);
+          const discoveredTools = sdkInitBuiltinToolsByNativeThread.get(context.nativeThreadId);
           const observed = contextInjectionTracker.observeTurn({
             providerThreadId: String(context.input.providerThread.id),
             agent: "claude",
@@ -7444,6 +7446,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(discoveredMcpServers && discoveredMcpServers.length > 0
               ? { discoveredMcpServers }
               : {}),
+            ...(discoveredTools && discoveredTools.length > 0 ? { discoveredTools } : {}),
           });
           if (observed.length === 0) return;
           const timestamp = occurredAt ?? (yield* DateTime.now);
@@ -13840,6 +13843,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   }
                   let sdkInitSkills: ReadonlyArray<ContextInjectionSkillEntry> | undefined;
                   let sdkInitMcpServers: ReadonlyArray<ContextInjectionMcpServerEntry> | undefined;
+                  let sdkInitBuiltinTools: ReadonlyArray<string> | undefined;
                   if (message.type === "system" && message.subtype === "init") {
                     // Recorded frames from older CLIs can omit the list.
                     const rawMcpServers = message.mcp_servers ?? [];
@@ -13850,6 +13854,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                         !server.name.startsWith("claude.ai "),
                     );
                     const toolsByMcpServer = new Map<string, Array<string>>();
+                    const builtinTools: Array<string> = [];
                     const rawTools = (message as { readonly tools?: unknown }).tools;
                     if (Array.isArray(rawTools)) {
                       for (const toolEntry of rawTools) {
@@ -13861,7 +13866,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                                 typeof (toolEntry as { readonly name?: unknown }).name === "string"
                               ? (toolEntry as { readonly name: string }).name.trim()
                               : "";
-                        if (!toolName.startsWith("mcp__")) continue;
+                        if (toolName.length === 0) continue;
+                        if (!toolName.startsWith("mcp__")) {
+                          builtinTools.push(toolName);
+                          continue;
+                        }
                         const rest = toolName.slice("mcp__".length);
                         const sepIdx = rest.indexOf("__");
                         const serverName = sepIdx > 0 ? rest.slice(0, sepIdx) : rest;
@@ -13871,6 +13880,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                         list.push(bareTool);
                         toolsByMcpServer.set(serverName, list);
                       }
+                    }
+                    if (builtinTools.length > 0) {
+                      sdkInitBuiltinTools = builtinTools;
+                      sdkInitBuiltinToolsByNativeThread.set(context.nativeThreadId, builtinTools);
                     }
                     const mcpEntries: Array<ContextInjectionMcpServerEntry> = [];
                     const seenMcpNames = new Set<string>();
@@ -13932,6 +13945,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     }
                     if (sdkInitMcpServers !== undefined) {
                       sdkInitMcpServersByNativeThread.set(message.session_id, sdkInitMcpServers);
+                    }
+                    if (sdkInitBuiltinTools !== undefined) {
+                      sdkInitBuiltinToolsByNativeThread.set(
+                        message.session_id,
+                        sdkInitBuiltinTools,
+                      );
                     }
                   }
                   if (

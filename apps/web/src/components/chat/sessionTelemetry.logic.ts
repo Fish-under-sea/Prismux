@@ -9,6 +9,7 @@ import {
   ATTACHMENT_TOKEN_ALLOWANCE,
   estimateContextTextTokens,
   estimateUnknownPayloadTokens,
+  isSyntheticHostToolItem,
 } from "@prismux/core-shared/contextTokens";
 import type { MergedUsage } from "@prismux/core-shared/usageMerge";
 import * as DateTime from "effect/DateTime";
@@ -31,7 +32,7 @@ export type TelemetryPopoverId = "stats" | "tokens" | "context";
 export type ContextRingTone = "unknown" | "normal" | "warning" | "compact" | "overflow";
 export type ContextBarTone = "unknown" | "normal" | "warning" | "critical";
 export type TelemetryMetricScope = "session" | "none";
-export type ContextBreakdownGroup = "system" | "conversation" | "tools" | "unaccounted" | "free";
+export type ContextBreakdownGroup = "system" | "conversation" | "tools" | "free";
 export type ContextBreakdownSource =
   | "provider-categories"
   | "transcript-estimate"
@@ -63,7 +64,6 @@ export interface ContextBreakdownSummary {
   readonly systemTokens: number;
   readonly conversationTokens: number;
   readonly toolTokens: number;
-  readonly unaccountedTokens: number;
 }
 
 export interface ContextVialTick {
@@ -117,7 +117,6 @@ export const CONTEXT_BREAKDOWN_COLORS: Readonly<Record<string, string>> = {
   uncached_input: "#f97316",
   output: "#10b981",
   memory: "#f59e0b",
-  unaccounted: "#64748b",
   used: "#f59e0b",
 };
 
@@ -933,9 +932,6 @@ function normalizeBreakdownCategoryKey(
   const src = (rawKey || label || "").trim().toLowerCase();
   if (!src) return `category-${index}`;
   if (src === "free" || src.includes("remain") || src.includes("剩余")) return "free";
-  if (src === "unaccounted" || src.includes("unattributed") || src.includes("未归类")) {
-    return "unaccounted";
-  }
   if (src === "system_prompt") return "system_prompt";
   if (src === "system-prompt" || src.includes("system prompt")) return "system-prompt";
   if (src.includes("system")) return "system";
@@ -953,7 +949,6 @@ function normalizeBreakdownCategoryKey(
 
 function classifyBreakdownGroup(key: string, label: string): ContextBreakdownGroup {
   if (key === "free") return "free";
-  if (key === "unaccounted") return "unaccounted";
   const normalized = `${key} ${label}`.toLowerCase();
   if (/system|skill|rule|plugin|prompt|cached_context|memory/.test(normalized)) {
     return "system";
@@ -1034,7 +1029,6 @@ function extractProviderContextCategories(
         rec.group === "system" ||
         rec.group === "conversation" ||
         rec.group === "tools" ||
-        rec.group === "unaccounted" ||
         rec.group === "free"
           ? rec.group
           : undefined,
@@ -1051,14 +1045,12 @@ function summarizeContextCategories(
   let systemTokens = 0;
   let conversationTokens = 0;
   let toolTokens = 0;
-  let unaccountedTokens = 0;
   for (const category of categories) {
     if (category.group === "system") systemTokens += category.tokens;
     else if (category.group === "tools") toolTokens += category.tokens;
     else if (category.group === "conversation") conversationTokens += category.tokens;
-    else if (category.group === "unaccounted") unaccountedTokens += category.tokens;
   }
-  return { systemTokens, conversationTokens, toolTokens, unaccountedTokens };
+  return { systemTokens, conversationTokens, toolTokens };
 }
 
 const EXPLICIT_COMPACTION_DRIVERS = new Set<string>(["claudeAgent", "codex", "opencode", "pi"]);
@@ -1323,7 +1315,7 @@ export function deriveSessionContextBreakdown(input: {
       remainingPercent,
       compactionCount,
       source: "empty",
-      summary: { systemTokens: 0, conversationTokens: 0, toolTokens: 0, unaccountedTokens: 0 },
+      summary: { systemTokens: 0, conversationTokens: 0, toolTokens: 0 },
       categories,
       items: [],
       activeWindowTurnCount: serverSummaryUsable ? serverSummary.activeWindowTurnCount : null,
@@ -1529,22 +1521,30 @@ export function deriveSessionContextBreakdown(input: {
       }
       case "context_injection": {
         let injectedEst = 0;
-        if (typeof raw.content === "string" && raw.content.length > 0) {
-          injectedEst += estimateContextTextTokens(raw.content);
-        }
-        if (injectedEst === 0) {
-          if (Array.isArray(raw.sections) && raw.sections.length > 0) {
-            injectedEst += estimateUnknownPayloadTokens(raw.sections, 8_000);
+        if (
+          typeof raw.estimatedTokens === "number" &&
+          Number.isFinite(raw.estimatedTokens) &&
+          raw.estimatedTokens > 0
+        ) {
+          injectedEst = Math.round(raw.estimatedTokens);
+        } else {
+          if (typeof raw.content === "string" && raw.content.length > 0) {
+            injectedEst += estimateContextTextTokens(raw.content);
           }
-          if (Array.isArray(raw.entries) && raw.entries.length > 0) {
-            injectedEst += estimateUnknownPayloadTokens(raw.entries, 8_000);
+          if (injectedEst === 0) {
+            if (Array.isArray(raw.sections) && raw.sections.length > 0) {
+              injectedEst += estimateUnknownPayloadTokens(raw.sections, 8_000);
+            }
+            if (Array.isArray(raw.entries) && raw.entries.length > 0) {
+              injectedEst += estimateUnknownPayloadTokens(raw.entries, 8_000);
+            }
+            if (Array.isArray(raw.files) && raw.files.length > 0) {
+              injectedEst += estimateUnknownPayloadTokens(raw.files, 4_000);
+            }
           }
-          if (Array.isArray(raw.files) && raw.files.length > 0) {
-            injectedEst += estimateUnknownPayloadTokens(raw.files, 4_000);
+          if (raw.contentOmitted === true && injectedEst < 240) {
+            injectedEst = 240;
           }
-        }
-        if (raw.contentOmitted === true && injectedEst < 240) {
-          injectedEst = 240;
         }
         if (injectedEst <= 0) break;
         const sourceKind = typeof raw.sourceKind === "string" ? raw.sourceKind : "other";
@@ -1579,6 +1579,18 @@ export function deriveSessionContextBreakdown(input: {
             replace,
           });
           bucketEst.mcp += injectedEst;
+        } else if (sourceKind === "tool-definitions") {
+          const entryCount = Array.isArray(raw.entries) ? raw.entries.length : 0;
+          addDetailItem({
+            id: "tools:definitions",
+            bucket: "tools",
+            label: entryCount > 0 ? `Tool definitions (${entryCount})` : label,
+            badge: "schema",
+            tokens: injectedEst,
+            replace,
+            count: Math.max(1, entryCount),
+          });
+          bucketEst.tools += injectedEst;
         } else if (sourceKind === "skill-catalog") {
           const entryCount = Array.isArray(raw.entries) ? raw.entries.length : 0;
           addDetailItem({
@@ -1591,21 +1603,21 @@ export function deriveSessionContextBreakdown(input: {
             count: Math.max(1, entryCount),
           });
           bucketEst.skills += injectedEst;
-        } else {
+        } else if (sourceKind === "agent-instructions") {
           const files = Array.isArray(raw.files)
             ? (raw.files as ReadonlyArray<Record<string, unknown>>).filter(
                 (f) =>
                   f.action !== "remove" && typeof f.path === "string" && f.path.trim().length > 0,
               )
             : [];
-          if (sourceKind === "agent-instructions" && files.length > 0) {
+          if (files.length > 0) {
             const perFile = Math.max(1, Math.round(injectedEst / files.length));
             for (const f of files) {
               const p = String(f.path).trim();
               const base = p.replaceAll("\\", "/").split("/").at(-1) ?? p;
               addDetailItem({
-                id: `system_prompt:file:${p.toLowerCase()}`,
-                bucket: "system_prompt",
+                id: `memory:file:${p.toLowerCase()}`,
+                bucket: "memory",
                 label: base,
                 path: p,
                 badge: typeof f.scope === "string" ? f.scope : "rules",
@@ -1615,15 +1627,26 @@ export function deriveSessionContextBreakdown(input: {
             }
           } else {
             addDetailItem({
-              id: `system_prompt:${sourceKind}:${lowerLabel}`,
-              bucket: "system_prompt",
+              id: `memory:instructions:${lowerLabel}`,
+              bucket: "memory",
               label,
               path: typeof raw.sourcePath === "string" ? raw.sourcePath : null,
-              badge: sourceKind === "prismux-instructions" ? "prismux" : "system",
+              badge: "rules",
               tokens: injectedEst,
               replace,
             });
           }
+          bucketEst.memory += injectedEst;
+        } else {
+          addDetailItem({
+            id: `system_prompt:${sourceKind}:${lowerLabel}`,
+            bucket: "system_prompt",
+            label,
+            path: typeof raw.sourcePath === "string" ? raw.sourcePath : null,
+            badge: sourceKind === "prismux-instructions" ? "prismux" : "system",
+            tokens: injectedEst,
+            replace,
+          });
           bucketEst.system_prompt += injectedEst;
         }
         break;
@@ -1686,6 +1709,16 @@ export function deriveSessionContextBreakdown(input: {
         break;
       }
       case "command_execution": {
+        if (
+          isSyntheticHostToolItem({
+            id: item.id,
+            type: item.type,
+            input: raw.input,
+            title: raw.title,
+          })
+        ) {
+          break;
+        }
         let tokens = typeof raw.input === "string" ? estimateContextTextTokens(raw.input) : 0;
         if (typeof raw.output === "string" && raw.output.length > 0) {
           tokens += estimateContextTextTokens(raw.output);
@@ -1877,6 +1910,34 @@ export function deriveSessionContextBreakdown(input: {
     bucketEst.messages;
 
   if (transcriptTotal > 0) {
+    // When an external/legacy session did not expose native system prompt or tool schema payloads
+    // (`transcriptTotal < 78%` of authoritative `usedTokens`), attribute only the unexposed static
+    // harness baseline into `system_prompt` / `tools` before proportional reconciliation so
+    // accurately measured `memory` / `skills` / `messages` are never over-inflated.
+    if (transcriptTotal < usedTokens * 0.78) {
+      let remainingGap = usedTokens - transcriptTotal;
+      const hasObservedExplicitSystemPrompt = [...detailItemsById.keys()].some(
+        (id) =>
+          id.startsWith("system_prompt:system-prompt:") ||
+          id.startsWith("system_prompt:prismux-instructions:"),
+      );
+      const hasObservedToolDefinitions = detailItemsById.has("tools:definitions");
+
+      if (!hasObservedExplicitSystemPrompt && remainingGap > 0) {
+        const basePromptFill = Math.min(
+          remainingGap,
+          Math.min(2_000, Math.max(900, Math.round(remainingGap * 0.15))),
+        );
+        bucketEst.system_prompt += basePromptFill;
+        remainingGap -= basePromptFill;
+      }
+      if (!hasObservedToolDefinitions && remainingGap > 0) {
+        const maxToolSchemaFill = activeWindowTurnCount <= 2 ? 10_500 : 6_500;
+        const toolSchemaFill = Math.min(remainingGap, maxToolSchemaFill);
+        bucketEst.tools += toolSchemaFill;
+      }
+    }
+
     const rawBuckets: Array<{
       readonly key: string;
       readonly label: string;
@@ -1892,18 +1953,6 @@ export function deriveSessionContextBreakdown(input: {
           label: meta.bucket,
           group: meta.group,
           weight,
-        });
-      }
-    }
-
-    if (transcriptTotal < usedTokens) {
-      const unaccountedOverhead = usedTokens - transcriptTotal;
-      if (unaccountedOverhead > 0) {
-        rawBuckets.push({
-          key: "unaccounted",
-          label: "unaccounted",
-          group: "unaccounted",
-          weight: unaccountedOverhead,
         });
       }
     }

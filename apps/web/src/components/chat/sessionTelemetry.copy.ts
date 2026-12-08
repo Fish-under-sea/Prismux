@@ -31,7 +31,6 @@ export interface SessionTelemetryCopy {
   readonly contextSummarySystem: string;
   readonly contextSummaryConversation: string;
   readonly contextSummaryTools: string;
-  readonly contextSummaryUnaccounted: string;
   readonly contextWaitingData: string;
   readonly contextEstimatedFootnote: string;
   readonly contextFullHistoryFootnote: string;
@@ -121,7 +120,7 @@ const ZH_CONTEXT_CATEGORY_LABELS: Readonly<Record<string, string>> = {
   Plugins: "插件",
   rules: "规则",
   Rules: "规则",
-  tools: "工具调用与结果",
+  tools: "工具定义与调用",
   Tools: "工具声明",
   "Tool Outputs": "工具输出",
   reasoning: "思考过程",
@@ -134,7 +133,6 @@ const ZH_CONTEXT_CATEGORY_LABELS: Readonly<Record<string, string>> = {
   output: "模型输出",
   used: "已用上下文",
   memory: "记忆上下文",
-  unaccounted: "未归类 / 系统与协议开销",
   Media: "图像媒体",
   Files: "引用文件",
   Other: "其他上下文",
@@ -151,7 +149,7 @@ const EN_CONTEXT_CATEGORY_LABELS: Readonly<Record<string, string>> = {
   skills: "Skills",
   plugins: "Plugins",
   rules: "Rules",
-  tools: "Tool calls & outputs",
+  tools: "Tools & definitions",
   reasoning: "Reasoning",
   messages: "Messages",
   cached_context: "Cached context",
@@ -159,7 +157,6 @@ const EN_CONTEXT_CATEGORY_LABELS: Readonly<Record<string, string>> = {
   output: "Model output",
   used: "Used context",
   memory: "Memory context",
-  unaccounted: "Unattributed / system & protocol",
   free: "Remaining",
 };
 
@@ -229,7 +226,6 @@ const ZH_COPY: SessionTelemetryCopy = {
   contextSummarySystem: "系统",
   contextSummaryConversation: "对话",
   contextSummaryTools: "工具",
-  contextSummaryUnaccounted: "未归类",
   contextWaitingData: "等待会话上下文数据…",
   contextEstimatedFootnote: "拆解按当前活跃上下文内容估算",
   contextFullHistoryFootnote: "已基于完整会话历史与未裁剪负载汇总",
@@ -298,7 +294,6 @@ const EN_COPY: SessionTelemetryCopy = {
   contextSummarySystem: "System",
   contextSummaryConversation: "Chat",
   contextSummaryTools: "Tools",
-  contextSummaryUnaccounted: "Unattributed",
   contextWaitingData: "Waiting for context data…",
   contextEstimatedFootnote: "Breakdown estimated from active transcript",
   contextFullHistoryFootnote: "Aggregated from full thread history & unstripped payloads",

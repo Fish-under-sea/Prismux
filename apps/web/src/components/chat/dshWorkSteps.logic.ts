@@ -190,6 +190,10 @@ export type ContextInjectionSourceKind =
   | "skill-catalog"
   | "time-context"
   | "prismux-instructions"
+  | "memory"
+  | "mcp"
+  | "system-prompt"
+  | "tool-definitions"
   | "other";
 
 export type ContextInjectionForm = "instructions" | "catalog" | "snapshot" | "notice";
@@ -239,6 +243,10 @@ const VALID_CONTEXT_SOURCE_KINDS = new Set<string>([
   "skill-catalog",
   "time-context",
   "prismux-instructions",
+  "memory",
+  "mcp",
+  "system-prompt",
+  "tool-definitions",
   "other",
 ]);
 
@@ -270,10 +278,17 @@ function inferContextAction(statusLabel: string | null): "set" | "replace" | "re
 }
 
 function inferContextForm(sourceKind: ContextInjectionSourceKind): ContextInjectionForm {
-  if (sourceKind === "agent-instructions" || sourceKind === "prismux-instructions") {
+  if (
+    sourceKind === "agent-instructions" ||
+    sourceKind === "prismux-instructions" ||
+    sourceKind === "system-prompt" ||
+    sourceKind === "memory"
+  ) {
     return "instructions";
   }
-  if (sourceKind === "skill-catalog") return "catalog";
+  if (sourceKind === "skill-catalog" || sourceKind === "mcp" || sourceKind === "tool-definitions") {
+    return "catalog";
+  }
   if (sourceKind === "runtime-context" || sourceKind === "time-context") return "snapshot";
   return "notice";
 }

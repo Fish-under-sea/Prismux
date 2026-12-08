@@ -1891,6 +1891,7 @@ export const OrchestrationV2ContextInjectionSourceKind = Schema.Literals([
   "memory",
   "mcp",
   "system-prompt",
+  "tool-definitions",
   "other",
 ]);
 export type OrchestrationV2ContextInjectionSourceKind =
@@ -1945,6 +1946,8 @@ export const OrchestrationV2TurnItem = Schema.Union([
     content: Schema.optional(Schema.NullOr(Schema.String)),
     /** Set on the wire when content was withheld; fetch it with getTurnItem. */
     contentOmitted: Schema.optional(Schema.Boolean),
+    /** Precomputed token footprint from full native schema/text payload (survives wire slimming). */
+    estimatedTokens: Schema.optional(Schema.Number),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -2917,6 +2920,8 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     content: Schema.optional(Schema.NullOr(Schema.String)),
     /** Set on the wire when content was withheld; fetch it with getTurnItem. */
     contentOmitted: Schema.optional(Schema.Boolean),
+    /** Precomputed token footprint from full native schema/text payload (survives wire slimming). */
+    estimatedTokens: Schema.optional(Schema.Number),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,

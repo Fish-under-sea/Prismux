@@ -19,6 +19,10 @@ import type {
   ThreadId,
   TurnItemId,
 } from "@prismux/core-contracts";
+import {
+  ESTIMATED_TOKENS_PER_BUILTIN_TOOL_SCHEMA,
+  ESTIMATED_TOKENS_PER_MCP_TOOL_SCHEMA,
+} from "@prismux/core-shared/contextTokens";
 import * as HostProcess from "@prismux/core-shared/HostProcess";
 import type * as DateTime from "effect/DateTime";
 
@@ -122,6 +126,7 @@ export interface TrackedContextInjectionInput {
   readonly model?: string | null | undefined;
   readonly discoveredSkills?: ReadonlyArray<ContextInjectionSkillEntry> | undefined;
   readonly discoveredMcpServers?: ReadonlyArray<ContextInjectionMcpServerEntry> | undefined;
+  readonly discoveredTools?: ReadonlyArray<string> | undefined;
   readonly extraInstructionPaths?: ReadonlyArray<string> | undefined;
   readonly prismuxInstructions?: string | null | undefined;
   readonly includeTimeContext?: boolean | undefined;
@@ -149,6 +154,7 @@ export interface TrackedContextInjectionPayload {
   readonly sections?: ReadonlyArray<OrchestrationV2ContextInjectionSection> | undefined;
   readonly entries?: ReadonlyArray<OrchestrationV2ContextInjectionCatalogEntry> | undefined;
   readonly content: string | null;
+  readonly estimatedTokens?: number | undefined;
 }
 
 export type ContextInjectionTurnItem = Extract<
@@ -1212,6 +1218,14 @@ export function createTurnContextInjectionTracker(
               entry.description ? `${entry.name}: ${entry.description}` : entry.name,
             )
             .join("\n");
+          const totalMcpToolCount = (input.discoveredMcpServers ?? []).reduce((sum, server) => {
+            const count = server.toolNames?.filter((t) => t.trim().length > 0).length ?? 0;
+            return sum + Math.max(1, count);
+          }, 0);
+          const estimatedMcpTokens =
+            totalMcpToolCount > 0
+              ? totalMcpToolCount * ESTIMATED_TOKENS_PER_MCP_TOOL_SCHEMA
+              : undefined;
           emitted.push({
             sourceKey: "mcp-catalog",
             sourceKind: "mcp",
@@ -1223,6 +1237,40 @@ export function createTurnContextInjectionTracker(
             ...(isFirst ? { baseline: true } : { supersedesPrevious: true }),
             entries: mcpEntries,
             content: truncateUtf8(content, MAX_COMBINED_CONTENT_BYTES),
+            ...(estimatedMcpTokens !== undefined ? { estimatedTokens: estimatedMcpTokens } : {}),
+          });
+        }
+      }
+    }
+
+    // 4b. Optional built-in tool definition catalog (0-token observation from native init frames).
+    const normalizedBuiltinTools = [
+      ...new Set(
+        (input.discoveredTools ?? []).map((tool) => tool.trim()).filter((tool) => tool.length > 0),
+      ),
+    ]
+      .toSorted(compareCodepoints)
+      .slice(0, MAX_SKILL_CATALOG_ENTRIES);
+    if (normalizedBuiltinTools.length > 0) {
+      const toolsDigest = sha256Hex(JSON.stringify(normalizedBuiltinTools));
+      const previousToolsDigest = state.digestsBySourceKey.get("tool-definitions");
+      if (previousToolsDigest !== toolsDigest) {
+        const isFirst = previousToolsDigest === undefined;
+        state.digestsBySourceKey.set("tool-definitions", toolsDigest);
+        if (!isColdExistingThread) {
+          emitted.push({
+            sourceKey: "tool-definitions",
+            sourceKind: "tool-definitions",
+            form: "catalog",
+            label: `tool-definitions (${normalizedBuiltinTools.length})`,
+            sourcePath: null,
+            statusLabel: isFirst ? "已载入" : "已更新",
+            digest: toolsDigest,
+            ...(isFirst ? { baseline: true } : { supersedesPrevious: true }),
+            entries: normalizedBuiltinTools.map((name) => ({ name, description: "" })),
+            content: null,
+            estimatedTokens:
+              normalizedBuiltinTools.length * ESTIMATED_TOKENS_PER_BUILTIN_TOOL_SCHEMA,
           });
         }
       }
@@ -1319,5 +1367,6 @@ export function buildContextInjectionTurnItem(input: {
     ...(payload.sections === undefined ? {} : { sections: payload.sections }),
     ...(payload.entries === undefined ? {} : { entries: payload.entries }),
     content: payload.content,
+    ...(payload.estimatedTokens === undefined ? {} : { estimatedTokens: payload.estimatedTokens }),
   };
 }

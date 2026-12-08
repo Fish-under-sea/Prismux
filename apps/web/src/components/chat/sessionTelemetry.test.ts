@@ -1312,11 +1312,8 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
       .filter((c) => c.group !== "free")
       .reduce((acc, c) => acc + c.tokens, 0);
     expect(activeTranscriptSum).toBe(64_000);
-    // Honesty-first: unattributed gap goes into `unaccounted` rather than fabricating `system`.
-    expect(
-      transcriptBreakdown.categories.some((c) => c.key === "system" || c.key === "system_prompt"),
-    ).toBe(false);
-    expect(transcriptBreakdown.categories.some((c) => c.key === "unaccounted")).toBe(true);
+    // No "unaccounted" bucket is ever emitted; all used tokens reconcile cleanly across real buckets.
+    expect(transcriptBreakdown.categories.some((c) => c.key === "unaccounted")).toBe(false);
     expect(transcriptBreakdown.categories.some((c) => c.key === "tools")).toBe(true);
     expect(transcriptBreakdown.categories.some((c) => c.key === "messages")).toBe(true);
     expect(transcriptBreakdown.items.some((item) => item.id === "messages:reasoning")).toBe(true);
@@ -1327,8 +1324,7 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     expect(
       transcriptBreakdown.summary.systemTokens +
         transcriptBreakdown.summary.conversationTokens +
-        transcriptBreakdown.summary.toolTokens +
-        transcriptBreakdown.summary.unaccountedTokens,
+        transcriptBreakdown.summary.toolTokens,
     ).toBe(64_000);
 
     // 2b. Deduped wire turnItems (`textOmitted: true` / `outputOmitted: true`) MUST recover real
@@ -1400,8 +1396,7 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     expect(
       omittedWireBreakdown.summary.systemTokens +
         omittedWireBreakdown.summary.conversationTokens +
-        omittedWireBreakdown.summary.toolTokens +
-        omittedWireBreakdown.summary.unaccountedTokens,
+        omittedWireBreakdown.summary.toolTokens,
     ).toBe(15_100);
 
     // 3. Bare total-only fallback honestly renders only "已用上下文" + "剩余空间".
@@ -2776,20 +2771,24 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
       activeContextWindow: { usedTokens: 115_000, maxTokens: 200_000 } as ContextWindowSnapshot,
     });
     expect(zeroCompactionBreakdown.compactionCount).toBe(0);
-    // Unaccounted gap is honestly categorized under `unaccounted` (never dumped into `system` or inflated by measuredOutputTokens)
-    expect(zeroCompactionBreakdown.summary.systemTokens).toBe(0);
-    expect(zeroCompactionBreakdown.summary.unaccountedTokens).toBeGreaterThan(100_000);
+    // Zero `unaccounted` bucket; tiny 1-message turn never inflates `conversationTokens`, and sum === usedTokens
+    expect(zeroCompactionBreakdown.categories.some((c) => c.key === "unaccounted")).toBe(false);
     expect(zeroCompactionBreakdown.summary.conversationTokens).toBeLessThan(100);
+    expect(
+      zeroCompactionBreakdown.summary.systemTokens +
+        zeroCompactionBreakdown.summary.conversationTokens +
+        zeroCompactionBreakdown.summary.toolTokens,
+    ).toBe(115_000);
 
-    // 3. ContextWindowVialPopover renders dynamic `未归类` / `Unattributed` summary item when unaccountedTokens > 0
+    // 3. ContextWindowVialPopover NEVER renders `未归类` / `Unattributed`
     const breakdownDisplay = resolveComposerTelemetryDisplay(
       null,
       { usedTokens: 115_000, maxTokens: 200_000 } as ContextWindowSnapshot,
       {
-        threadId: "thread-unaccounted",
+        threadId: "thread-clean-buckets",
         detail: {
           ...deriveSessionTelemetryDetail({
-            threadId: "thread-unaccounted",
+            threadId: "thread-clean-buckets",
             serverProjection: {
               runs: [makeRun("run-1", 1)],
               providerTurns: multiToolTurns,
@@ -2820,16 +2819,15 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
         copy: zhCopy,
       }),
     );
-    expect(zhContextHtml).toContain('data-context-summary-unaccounted="true"');
-    expect(zhContextHtml).toContain("未归类");
-    expect(zhContextHtml).toContain("未归类 / 系统与协议开销");
+    expect(zhContextHtml).not.toContain('data-context-summary-unaccounted="true"');
+    expect(zhContextHtml).not.toContain("未归类");
     const enContextHtml = renderToStaticMarkup(
       createElement(SessionContextWindowPopoverContent, {
         display: breakdownDisplay,
         copy: enCopy,
       }),
     );
-    expect(enContextHtml).toContain("Unattributed / system &amp; protocol");
+    expect(enContextHtml).not.toContain("Unattributed");
 
     // 4. Cross-provider handoff & freshContext boundary slicing excludes prior thread items
     const handoffBreakdown = deriveSessionContextBreakdown({
@@ -2891,10 +2889,14 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
       },
       activeContextWindow: { usedTokens: 20_000, maxTokens: 200_000 } as ContextWindowSnapshot,
     });
-    // Old provider items and stale messages must NOT bloat conversationTokens
+    // Old provider items and stale messages must NOT bloat conversationTokens, and zero `unaccounted` bucket
     expect(handoffBreakdown.summary.conversationTokens).toBeLessThan(100);
-    expect(handoffBreakdown.summary.systemTokens).toBe(0);
-    expect(handoffBreakdown.summary.unaccountedTokens).toBeGreaterThan(19_900);
+    expect(handoffBreakdown.categories.some((c) => c.key === "unaccounted")).toBe(false);
+    expect(
+      handoffBreakdown.summary.systemTokens +
+        handoffBreakdown.summary.conversationTokens +
+        handoffBreakdown.summary.toolTokens,
+    ).toBe(20_000);
 
     // 5. Paired `decodedOutputTokens / decodeMs` computes exact partial-coverage TPS (200 / 2s = 100, NOT 300 / 2s = 150)
     const pairedDetail = deriveSessionTelemetryDetail({
@@ -3044,15 +3046,7 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     expect(breakdown.fullHistoryTurnCount).toBe(29);
     expect(breakdown.compactionCount).toBe(1);
     const activeKeys = breakdown.categories.filter((c) => c.group !== "free").map((c) => c.key);
-    expect(activeKeys).toEqual([
-      "system_prompt",
-      "mcp",
-      "skills",
-      "memory",
-      "tools",
-      "messages",
-      "unaccounted",
-    ]);
+    expect(activeKeys).toEqual(["system_prompt", "mcp", "skills", "memory", "tools", "messages"]);
     // Exact sum invariant
     expect(
       breakdown.categories.filter((c) => c.group !== "free").reduce((acc, c) => acc + c.tokens, 0),
@@ -3090,9 +3084,9 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     expect(html).toContain("MCP 工具");
     expect(html).toContain("技能定义");
     expect(html).toContain("记忆上下文");
-    expect(html).toContain("工具调用与结果");
+    expect(html).toContain("工具定义与调用");
     expect(html).toContain("会话内容");
-    expect(html).toContain("未归类 / 系统与协议开销");
+    expect(html).not.toContain("未归类");
     expect(html).toContain("剩余空间");
     expect(html).toContain("当前窗口 15 轮 · 已压缩 1 次 · 共 29 轮");
     expect(html).toContain("已基于完整会话历史与未裁剪负载汇总");

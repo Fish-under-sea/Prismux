@@ -1282,6 +1282,126 @@ describe("dshSessionUsage", () => {
       ]);
     });
 
+    it("extracts system/message, Prismux XML wrappers, and request/header.tools split into mcp & tool-definitions with calibrated estimatedTokens", () => {
+      const root = createTempDir("prismux-dsh-ctx-full-");
+      const cwd = "D:\\Fish-code\\dsh-wallpaper-engine";
+      const sessionId = "sess-ctx-full";
+      const sessionDir = NodePath.join(root, "sessions", encodeDshProjectKey(cwd), sessionId);
+      NodeFS.mkdirSync(sessionDir, { recursive: true });
+      const filePath = NodePath.join(sessionDir, "session.v4.jsonl.zstd");
+
+      const frame = compressFrame([
+        { type: "session", version: 4, id: sessionId, createdAt: 1_796_723_150_917 },
+        {
+          seq: 9,
+          type: "system/message",
+          time: 1_796_723_151_436,
+          data: {
+            turn: 1,
+            step: 1,
+            message: {
+              role: "system",
+              content: [
+                {
+                  type: "text",
+                  text: "You are an AI agent powered by DeepSeek Harness. ".repeat(75),
+                },
+              ],
+            },
+          },
+        },
+        {
+          seq: 10,
+          type: "user/message",
+          time: 1_796_723_151_436,
+          data: {
+            id: "msg-user-wrapped",
+            role: "user",
+            source: { kind: "user" },
+            content: [
+              {
+                type: "text",
+                text: "<prismux_instructions>\n## Prismux mode\nFollow rules.\n</prismux_instructions>\n\n<user_request>\ntest\n</user_request><runtime_info>Running in Prismux.</runtime_info>\n\n<task_progress>Use update_steps.</task_progress>",
+              },
+            ],
+          },
+        },
+        {
+          seq: 14,
+          type: "request/header",
+          time: 1_796_723_151_439,
+          data: {
+            header: {
+              tools: [
+                {
+                  name: "pwsh",
+                  description: "Run PowerShell command",
+                  inputSchema: { type: "object", properties: { command: { type: "string" } } },
+                },
+                {
+                  name: "read",
+                  description: "Read a file",
+                  inputSchema: { type: "object", properties: { path: { type: "string" } } },
+                },
+                {
+                  name: "mcp__prismux__delegate_task",
+                  description: "Delegate to another agent",
+                  inputSchema: { type: "object", properties: { task: { type: "string" } } },
+                },
+                {
+                  name: "mcp__magpie-image__generate_image",
+                  description: "Generate image",
+                  inputSchema: { type: "object", properties: { prompt: { type: "string" } } },
+                },
+              ],
+            },
+          },
+        },
+      ]);
+      NodeFS.writeFileSync(filePath, frame);
+
+      const watcher = makeDshTurnUsageWatcher({
+        dshHome: root,
+        sessionId,
+        cwd,
+        settleWaitMs: 0,
+      });
+      // Since baselineSeq starts at 14 on an already-written file, test fresh turn appending after empty session
+      NodeFS.writeFileSync(
+        filePath,
+        compressFrame([
+          { type: "session", version: 4, id: sessionId, createdAt: 1_796_723_150_917 },
+        ]),
+      );
+      const liveWatcher = makeDshTurnUsageWatcher({
+        dshHome: root,
+        sessionId,
+        cwd,
+        settleWaitMs: 0,
+      });
+      expect(watcher.baselineSeq).toBe(14);
+      NodeFS.writeFileSync(filePath, frame);
+      const injections = liveWatcher.readContextInjections();
+      expect(injections.map((i) => i.sourceKind)).toEqual([
+        "system-prompt",
+        "prismux-instructions",
+        "mcp",
+        "tool-definitions",
+      ]);
+      const sys = injections.find((i) => i.sourceKind === "system-prompt")!;
+      const wrapper = injections.find((i) => i.sourceKind === "prismux-instructions")!;
+      const mcp = injections.find((i) => i.sourceKind === "mcp")!;
+      const toolDefs = injections.find((i) => i.sourceKind === "tool-definitions")!;
+      expect(sys.estimatedTokens).toBeGreaterThan(800);
+      expect(wrapper.content).toContain("<prismux_instructions>");
+      expect(wrapper.content).toContain("<task_progress>");
+      expect(wrapper.content).not.toContain("<user_request>");
+      expect(mcp.entries?.map((e) => e.name)).toEqual(["magpie-image", "prismux"]);
+      expect(mcp.estimatedTokens).toBeGreaterThan(50);
+      expect(toolDefs.entries?.map((e) => e.name)).toEqual(["pwsh", "read"]);
+      expect(toolDefs.estimatedTokens).toBeGreaterThan(40);
+    });
+
     it("produces canonical order-independent skill-catalog digests when DSH logs reordered skills across turns", () => {
       const root = createTempDir("prismux-dsh-ctx-canonical-");
       const cwd = "D:/Proj/DshCanonical";

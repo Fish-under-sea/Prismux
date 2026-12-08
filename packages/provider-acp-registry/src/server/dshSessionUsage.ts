@@ -15,6 +15,7 @@ import type {
   OrchestrationV2ContextInjectionSourceKind,
   TurnTokenUsage,
 } from "@prismux/core-contracts";
+import { estimateContextTextTokens } from "@prismux/core-shared/contextTokens";
 import * as HostProcess from "@prismux/core-shared/HostProcess";
 import {
   mergeContextInjectionSkills,
@@ -1120,6 +1121,198 @@ interface ParsedDshSessionLog {
 }
 
 const DSH_MAX_SKILL_CATALOG_ENTRIES = 200;
+const DSH_PRISMUX_WRAPPER_TAG_RE =
+  /<(prismux_instructions|runtime_info|task_progress)>[\s\S]*?<\/\1>/gi;
+
+function parseDshMcpToolServer(
+  toolName: string,
+): { readonly server: string; readonly tool: string } | null {
+  const trimmed = toolName.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("mcp__")) {
+    const rest = trimmed.slice("mcp__".length);
+    const sepIdx = rest.indexOf("__");
+    if (sepIdx > 0) {
+      return {
+        server: rest.slice(0, sepIdx),
+        tool: rest.slice(sepIdx + 2) || trimmed,
+      };
+    }
+    return { server: rest || "mcp", tool: trimmed };
+  }
+  if (trimmed.startsWith("prismux_")) {
+    return { server: "prismux", tool: trimmed };
+  }
+  const colonIdx = trimmed.indexOf(":");
+  if (colonIdx > 0 && colonIdx < trimmed.length - 1 && !trimmed.includes(" ")) {
+    const prefix = trimmed.slice(0, colonIdx);
+    if (
+      /^[a-z0-9._-]+$/i.test(prefix) &&
+      !["http", "https", "file"].includes(prefix.toLowerCase())
+    ) {
+      return { server: prefix, tool: trimmed.slice(colonIdx + 1) };
+    }
+  }
+  return null;
+}
+
+function parseDshSystemMessageInjection(
+  rec: Record<string, unknown>,
+  index: number,
+): DshContextInjectionEvent | undefined {
+  const data = asRecord(rec.data);
+  if (data === undefined) return undefined;
+  const content = extractDshMessageContentText(data);
+  if (content === null || content.length === 0) return undefined;
+  const seq = asFiniteNumber(rec.seq) ?? index;
+  const timestampMs = asFiniteNumber(rec.time);
+  const digest = sha256Hex(content);
+  return {
+    seq,
+    ...(timestampMs === undefined ? {} : { timestampMs }),
+    nativeId: `dsh-ctx:${seq}:system-prompt`,
+    sourceKey: "system-prompt",
+    sourceKind: "system-prompt",
+    form: "instructions",
+    label: "system-prompt",
+    sourcePath: null,
+    statusLabel: "已载入",
+    digest,
+    baseline: true,
+    content,
+    estimatedTokens: estimateContextTextTokens(content),
+  };
+}
+
+function extractDshPrismuxWrapperInjection(
+  rec: Record<string, unknown>,
+  index: number,
+): DshContextInjectionEvent | undefined {
+  const data = asRecord(rec.data);
+  if (data === undefined) return undefined;
+  const content = extractDshMessageContentText(data);
+  if (content === null || content.length === 0) return undefined;
+  const matches = content.match(DSH_PRISMUX_WRAPPER_TAG_RE);
+  if (!matches || matches.length === 0) return undefined;
+  const combined = matches
+    .map((block) => block.trim())
+    .filter(Boolean)
+    .join("\n\n");
+  if (combined.length === 0) return undefined;
+  const seq = asFiniteNumber(rec.seq) ?? index;
+  const timestampMs = asFiniteNumber(rec.time);
+  const messageId = asTrimmedString(data.id);
+  const digest = sha256Hex(combined);
+  return {
+    seq,
+    ...(timestampMs === undefined ? {} : { timestampMs }),
+    nativeId: `dsh-ctx:${messageId ?? seq}:prismux-instructions`,
+    sourceKey: "prismux-instructions",
+    sourceKind: "prismux-instructions",
+    form: "instructions",
+    label: "prismux-instructions",
+    sourcePath: null,
+    statusLabel: "已载入",
+    digest,
+    baseline: true,
+    content: combined,
+    estimatedTokens: estimateContextTextTokens(combined),
+  };
+}
+
+function parseDshRequestHeaderToolInjections(
+  rec: Record<string, unknown>,
+  index: number,
+): ReadonlyArray<DshContextInjectionEvent> {
+  const data = asRecord(rec.data);
+  const header = asRecord(data?.header);
+  const rawTools = header?.tools;
+  if (!Array.isArray(rawTools) || rawTools.length === 0) return [];
+
+  const seq = asFiniteNumber(rec.seq) ?? index;
+  const timestampMs = asFiniteNumber(rec.time);
+  const mcpRawTools: Array<unknown> = [];
+  const mcpByServer = new Map<string, Array<string>>();
+  const builtinRawTools: Array<unknown> = [];
+  const builtinNames: Array<string> = [];
+
+  for (const rawTool of rawTools) {
+    const toolObj = asRecord(rawTool);
+    const toolName = asTrimmedString(toolObj?.name) ?? asTrimmedString(rawTool);
+    if (toolName === undefined) continue;
+    const mcpInfo = parseDshMcpToolServer(toolName);
+    if (mcpInfo !== null) {
+      mcpRawTools.push(rawTool);
+      const list = mcpByServer.get(mcpInfo.server) ?? [];
+      list.push(mcpInfo.tool);
+      mcpByServer.set(mcpInfo.server, list);
+    } else {
+      builtinRawTools.push(rawTool);
+      builtinNames.push(toolName);
+    }
+  }
+
+  const emitted: Array<DshContextInjectionEvent> = [];
+  if (mcpRawTools.length > 0) {
+    const entries: Array<OrchestrationV2ContextInjectionCatalogEntry> = [...mcpByServer.entries()]
+      .toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([server, tools]) => {
+        const sorted = [...new Set(tools)].toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+        return {
+          name: server,
+          description: `${sorted.length} tools: ${sorted.slice(0, 24).join(", ")}`,
+        };
+      });
+    const estimatedTokens = estimateContextTextTokens(JSON.stringify(mcpRawTools));
+    const digest = sha256Hex(JSON.stringify(["mcp-tools", entries, estimatedTokens]));
+    emitted.push({
+      seq,
+      ...(timestampMs === undefined ? {} : { timestampMs }),
+      nativeId: `dsh-ctx:${seq}:mcp-tools`,
+      sourceKey: "mcp-tools",
+      sourceKind: "mcp",
+      form: "catalog",
+      label: "mcp-tools",
+      sourcePath: null,
+      statusLabel: "已载入",
+      digest,
+      baseline: true,
+      entries,
+      content: null,
+      estimatedTokens,
+    });
+  }
+
+  if (builtinRawTools.length > 0) {
+    const sortedNames = [...new Set(builtinNames)]
+      .toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+      .slice(0, DSH_MAX_SKILL_CATALOG_ENTRIES);
+    const entries: Array<OrchestrationV2ContextInjectionCatalogEntry> = sortedNames.map((name) => ({
+      name,
+      description: "",
+    }));
+    const estimatedTokens = estimateContextTextTokens(JSON.stringify(builtinRawTools));
+    const digest = sha256Hex(JSON.stringify(["tool-definitions", sortedNames, estimatedTokens]));
+    emitted.push({
+      seq,
+      ...(timestampMs === undefined ? {} : { timestampMs }),
+      nativeId: `dsh-ctx:${seq}:tool-definitions`,
+      sourceKey: "tool-definitions",
+      sourceKind: "tool-definitions",
+      form: "catalog",
+      label: `tool-definitions (${sortedNames.length})`,
+      sourcePath: null,
+      statusLabel: "已载入",
+      digest,
+      baseline: true,
+      entries,
+      content: null,
+      estimatedTokens,
+    });
+  }
+
+  return emitted;
+}
 
 function sha256Hex(value: string): string {
   return NodeCrypto.createHash("sha256").update(value, "utf8").digest("hex");
@@ -1484,6 +1677,38 @@ function parseDshSessionRecords(
       }
     }
 
+    if (type === "system/message") {
+      if (
+        options?.skipSeededPrefix &&
+        isSeeded &&
+        lastEndSeedIndex !== -1 &&
+        index <= lastEndSeedIndex
+      ) {
+        continue;
+      }
+      const parsedSystem = parseDshSystemMessageInjection(rec, index);
+      if (parsedSystem !== undefined) {
+        contextInjections.push(parsedSystem);
+      }
+      continue;
+    }
+
+    if (type === "request/header") {
+      if (
+        options?.skipSeededPrefix &&
+        isSeeded &&
+        lastEndSeedIndex !== -1 &&
+        index <= lastEndSeedIndex
+      ) {
+        continue;
+      }
+      const parsedToolDefs = parseDshRequestHeaderToolInjections(rec, index);
+      for (const toolDef of parsedToolDefs) {
+        contextInjections.push(toolDef);
+      }
+      continue;
+    }
+
     if (type === "user/message") {
       if (
         options?.skipSeededPrefix &&
@@ -1496,6 +1721,11 @@ function parseDshSessionRecords(
       const parsedInjection = parseDshContextInjectionRecord(rec, index);
       if (parsedInjection !== undefined) {
         contextInjections.push(parsedInjection);
+      } else {
+        const wrapperInjection = extractDshPrismuxWrapperInjection(rec, index);
+        if (wrapperInjection !== undefined) {
+          contextInjections.push(wrapperInjection);
+        }
       }
       continue;
     }

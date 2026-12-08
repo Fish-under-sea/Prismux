@@ -11,7 +11,23 @@ describe("buildContextBreakdownSummaryFromItems", () => {
     const items: RawContextTurnItemRow[] = [];
     let ordinal = 1;
 
-    // 1. Agent instructions (AGENTS.md + CLAUDE.md)
+    // 0. Base system prompt + Prismux wrapper instructions
+    items.push({
+      id: "item:system-prompt",
+      runId: "run:1",
+      providerThreadId: activePt,
+      ordinal: ordinal++,
+      type: "context_injection",
+      status: "completed",
+      payload: {
+        sourceKind: "system-prompt",
+        label: "system-prompt",
+        baseline: true,
+        content: "You are an AI coding agent. ".repeat(160),
+      },
+    });
+
+    // 1. Agent instructions (AGENTS.md + CLAUDE.md) -> belongs to `memory` bucket (Magpie / Claude Code parity)
     items.push({
       id: "item:instructions",
       runId: "run:1",
@@ -28,6 +44,42 @@ describe("buildContextBreakdownSummaryFromItems", () => {
           { action: "set", scope: "global", path: "~/.claude/CLAUDE.md" },
         ],
         content: "A".repeat(4000),
+      },
+    });
+
+    // 1b. Built-in tool schema definitions -> belongs to `tools` bucket
+    items.push({
+      id: "item:tool-defs",
+      runId: "run:1",
+      providerThreadId: activePt,
+      ordinal: ordinal++,
+      type: "context_injection",
+      status: "completed",
+      payload: {
+        sourceKind: "tool-definitions",
+        label: "tool-definitions (27)",
+        baseline: true,
+        entries: [
+          { name: "pwsh", description: "" },
+          { name: "read", description: "" },
+        ],
+        content: null,
+        estimatedTokens: 5560,
+      },
+    });
+
+    // 1c. Synthetic host placeholder `Preparing workspace` -> MUST NOT pollute `tools` bucket
+    items.push({
+      id: "turn-item:provider:acpRegistry:native-item:workspace-preparation%3Arun%3A1",
+      runId: "run:1",
+      providerThreadId: activePt,
+      ordinal: ordinal++,
+      type: "command_execution",
+      status: "completed",
+      payload: {
+        title: "Workspace ready",
+        input: "Preparing workspace",
+        output: "Workspace preparation completed.",
       },
     });
 
@@ -157,7 +209,15 @@ describe("buildContextBreakdownSummaryFromItems", () => {
     expect(byBucket.get("system_prompt")?.estimatedTokens).toBeGreaterThan(900);
     expect(byBucket.get("mcp")?.estimatedTokens).toBeGreaterThan(200);
     expect(byBucket.get("skills")?.estimatedTokens).toBeGreaterThan(0);
-    expect(byBucket.get("memory")?.estimatedTokens).toBeGreaterThan(0);
+    // AGENTS.md + CLAUDE.md + SQLite memory all land in `memory` bucket
+    expect(byBucket.get("memory")?.estimatedTokens).toBeGreaterThan(950);
+    expect(
+      summary.items.some((i) => i.id === "memory:file:agents.md" && i.bucket === "memory"),
+    ).toBe(true);
+    expect(
+      summary.items.some((i) => i.id === "tools:definitions" && i.estimatedTokens === 5560),
+    ).toBe(true);
+    expect(summary.items.some((i) => i.id.includes("preparing"))).toBe(false);
     expect(byBucket.get("tools")?.estimatedTokens).toBeGreaterThan(1000);
     expect(byBucket.get("messages")?.estimatedTokens).toBeGreaterThan(1000);
     // Notice must not appear anywhere
