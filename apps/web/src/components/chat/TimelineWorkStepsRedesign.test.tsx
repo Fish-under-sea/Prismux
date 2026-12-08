@@ -683,7 +683,9 @@ describe("1:1 DSH NEXT Thinking & Command/Tool hierarchy & disclosure guarantees
     const rawDetail =
       "**Inspecting settings schema**\nChecking how client settings decode defaults.";
     const translatedDetail = "检查设置模式\n正在核对客户端设置如何解码默认值。";
-    const defaultTextModelKey = `${DEFAULT_SERVER_SETTINGS.textGenerationModelSelection.instanceId}:${DEFAULT_SERVER_SETTINGS.textGenerationModelSelection.model}`;
+    const defaultTextModelKey = DEFAULT_SERVER_SETTINGS.textGenerationModelSelection
+      ? `${DEFAULT_SERVER_SETTINGS.textGenerationModelSelection.instanceId}:${DEFAULT_SERVER_SETTINGS.textGenerationModelSelection.model}`
+      : "text_model:unconfigured";
     const cacheKey = makeReasoningTranslationCacheKey({
       provider: "text_model",
       modelKey: defaultTextModelKey,

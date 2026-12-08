@@ -12,6 +12,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { ModelSelection } from "./modelSelection.ts";
 import { SourceControlProviderKind } from "./sourceControl.ts";
 
 export const PullRequestInvolvement = Schema.Literals(["all", "reviewing", "authored"]);
@@ -456,6 +457,13 @@ export const PullRequestRef = Schema.Struct({
   number: PositiveInt,
 });
 export type PullRequestRef = typeof PullRequestRef.Type;
+
+export const PullRequestGenerateReviewGuideInput = Schema.Struct({
+  ...PullRequestRef.fields,
+  threadId: Schema.optional(ThreadId),
+  modelSelection: Schema.optional(ModelSelection),
+});
+export type PullRequestGenerateReviewGuideInput = typeof PullRequestGenerateReviewGuideInput.Type;
 
 /** `query` asks the host for matches past the first page of candidates. */
 export const PullRequestReviewerCandidatesInput = Schema.Struct({

@@ -476,9 +476,17 @@ export const make = Effect.fn("ReasoningTranslation.make")(function* (
     let executeTranslation: Effect.Effect<string, ReasoningTranslationError>;
 
     if (request.provider === "text_model") {
-      // Engine A: dedicated reasoning translation model override, falling back to textGenerationModelSelection.
+      // Engine A: dedicated reasoning translation model override, falling back to standalone textGenerationModelSelection.
       const modelSelection =
         settings.reasoningTranslationModelSelection ?? settings.textGenerationModelSelection;
+      if (modelSelection === null) {
+        return yield* new ReasoningTranslationError({
+          status: 400,
+          code: "PROVIDER_NOT_CONFIGURED",
+          detail:
+            "未配置独立文本生成模型。请在「设置 → 智能体配置 → 默认模型与策略 → 文本生成」添加一个独立模型 API，或在思考翻译卡片中指定专用模型。",
+        });
+      }
       modelKey = `${modelSelection.instanceId}:${modelSelection.model}`;
       cacheFingerprint = modelKey;
       executeTranslation = withTimeout(

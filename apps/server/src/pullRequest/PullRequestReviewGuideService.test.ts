@@ -12,6 +12,7 @@ import * as Queue from "effect/Queue";
 import * as Tracer from "effect/Tracer";
 import {
   ProjectId,
+  ProviderInstanceId,
   GitCommandError,
   type PullRequestActivity,
   type PullRequestDetail,
@@ -162,6 +163,7 @@ const makeLayer = (input: {
   readonly currentHead?: Ref.Ref<string>;
   readonly identity?: typeof ACME_APP & { readonly origin?: RepositoryOrigin };
   readonly locator?: typeof ACME_APP.locator;
+  readonly settingsOverrides?: Parameters<typeof ServerSettings.layerTest>[0];
 }) =>
   PullRequestReviewGuideService.layer.pipe(
     Layer.provide(
@@ -214,7 +216,16 @@ const makeLayer = (input: {
         generateReviewGuide: input.generate,
       } as unknown as TextGeneration.TextGeneration["Service"]),
     ),
-    Layer.provide(ServerSettings.layerTest({ reviewGuidesEnabled: input.enabled ?? true })),
+    Layer.provide(
+      ServerSettings.layerTest({
+        reviewGuidesEnabled: input.enabled ?? true,
+        defaultModelSelection: {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-6-astra",
+        },
+        ...input.settingsOverrides,
+      }),
+    ),
     Layer.provide(ServerConfig.layerTest(input.root, { prefix: "t3-review-guide-config-" })),
   );
 
@@ -247,7 +258,9 @@ const watchRuns = Effect.gen(function* () {
   return {
     generate: (
       service: PullRequestReviewGuideService.PullRequestReviewGuideService["Service"],
-      input: PullRequestRef,
+      input: Parameters<
+        PullRequestReviewGuideService.PullRequestReviewGuideService["Service"]["generate"]
+      >[0],
     ) => service.generate(input).pipe(Effect.withTracer(tracer)),
     settled: (
       service: PullRequestReviewGuideService.PullRequestReviewGuideService["Service"],
@@ -619,5 +632,50 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
       const result = yield* Effect.flip(service.generate(reference));
       assert.include(result.message, "in another repository");
     }),
+  );
+
+  it.effect(
+    "uses the active non-investigating session model with inline diff instead of falling back to codex",
+    () =>
+      Effect.gen(function* () {
+        const repositories = yield* makeRepositories;
+        const stored = yield* Deferred.make<void>();
+        const dshInstanceId = ProviderInstanceId.make("dsh");
+        const dshSelection = { instanceId: dshInstanceId, model: "deepseek-chat" };
+        let captured:
+          | Parameters<TextGeneration.TextGeneration["Service"]["generateReviewGuide"]>[0]
+          | undefined;
+        const context = yield* Layer.build(
+          makeLayer({
+            ...repositories,
+            stored,
+            settingsOverrides: {
+              providerInstances: {
+                [dshInstanceId]: {
+                  driver: "opencode",
+                  enabled: true,
+                  config: {},
+                },
+              },
+              defaultModelSelection: dshSelection,
+            },
+            generate: (input) => {
+              captured = input;
+              return Effect.succeed({ stops: [] });
+            },
+          }),
+        );
+        const service = Context.get(
+          context,
+          PullRequestReviewGuideService.PullRequestReviewGuideService,
+        );
+        const runs = yield* watchRuns;
+        yield* runs.generate(service, { ...reference, modelSelection: dshSelection });
+        const result = yield* runs.settled(service, reference);
+        assert.notStrictEqual(result.run?._tag, "Failed", JSON.stringify(result.run));
+        assert.deepStrictEqual(captured?.modelSelection, dshSelection);
+        assert.isTrue(captured?.allowWithoutInvestigation);
+        assert.include(captured?.diffPatch ?? "", "feature.txt");
+      }),
   );
 });

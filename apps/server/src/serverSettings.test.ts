@@ -413,20 +413,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
   it.effect("deep merges nested settings updates without dropping siblings", () =>
     Effect.gen(function* () {
       const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const tgId = ProviderInstanceId.make("tg-openai");
 
       yield* serverSettings.updateSettings({
         observability: { otlpTracesUrl: "http://localhost:4318/v1/traces" },
+        textGenerators: {
+          [tgId]: {
+            kind: "openaiCompatible",
+            baseUrl: "https://api.example.com/v1",
+            apiKey: "sk-test",
+            enabled: true,
+          },
+        },
         textGenerationModelSelection: {
-          instanceId: ProviderInstanceId.make("codex"),
-          model: DEFAULT_SERVER_SETTINGS.textGenerationModelSelection.model,
-          options: createModelSelection(
-            ProviderInstanceId.make("codex"),
-            DEFAULT_SERVER_SETTINGS.textGenerationModelSelection.model,
-            [
-              { id: "reasoningEffort", value: "high" },
-              { id: "fastMode", value: true },
-            ],
-          ).options!,
+          instanceId: tgId,
+          model: "gpt-4o-mini",
+          options: createModelSelection(tgId, "gpt-4o-mini", [
+            { id: "reasoningEffort", value: "high" },
+            { id: "fastMode", value: true },
+          ]).options!,
         },
       });
 
@@ -441,14 +446,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.equal(next.observability.otlpMetricsUrl, "http://localhost:4318/v1/metrics");
       assert.deepEqual(
         next.textGenerationModelSelection,
-        createModelSelection(
-          ProviderInstanceId.make("codex"),
-          DEFAULT_SERVER_SETTINGS.textGenerationModelSelection.model,
-          [
-            { id: "reasoningEffort", value: "high" },
-            { id: "fastMode", value: false },
-          ],
-        ),
+        createModelSelection(tgId, "gpt-4o-mini", [
+          { id: "reasoningEffort", value: "high" },
+          { id: "fastMode", value: false },
+        ]),
       );
     }).pipe(Effect.provide(layerServerSettings())),
   );
@@ -650,7 +651,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         });
         assert.isUndefined(afterCodexDelete.providerInstances[codexId]);
         assert.deepEqual(afterCodexDelete.hiddenDefaultProviderInstances, [codexId]);
-        assert.notEqual(afterCodexDelete.textGenerationModelSelection.instanceId, codexId);
+        assert.isNull(afterCodexDelete.textGenerationModelSelection);
 
         // Verify raw settings.json on disk persists both removals (no resurrection on reload).
         const persistedRaw = JSON.parse(yield* fs.readFileString(config.settingsPath)) as {
@@ -743,24 +744,39 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
   it.effect("preserves model when switching providers via textGenerationModelSelection", () =>
     Effect.gen(function* () {
       const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const anthropicTg = ProviderInstanceId.make("tg-anthropic");
+      const openaiTg = ProviderInstanceId.make("tg-openai");
+      const textGenerators = {
+        [anthropicTg]: {
+          kind: "anthropic" as const,
+          baseUrl: "https://api.anthropic.com",
+          apiKey: "sk-ant",
+          enabled: true,
+        },
+        [openaiTg]: {
+          kind: "openaiCompatible" as const,
+          baseUrl: "https://api.openai.com/v1",
+          apiKey: "sk-oai",
+          enabled: true,
+        },
+      };
 
       yield* serverSettings.updateSettings({
+        textGenerators,
         textGenerationModelSelection: {
-          instanceId: ProviderInstanceId.make("claudeAgent"),
+          instanceId: anthropicTg,
           model: "claude-sonnet-4-6",
-          options: createModelSelection(
-            ProviderInstanceId.make("claudeAgent"),
-            "claude-sonnet-4-6",
-            [{ id: "effort", value: "high" }],
-          ).options!,
+          options: createModelSelection(anthropicTg, "claude-sonnet-4-6", [
+            { id: "effort", value: "high" },
+          ]).options!,
         },
       });
 
       const next = yield* serverSettings.updateSettings({
         textGenerationModelSelection: {
-          instanceId: ProviderInstanceId.make("codex"),
-          model: "gpt-5.4",
-          options: createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.4", [
+          instanceId: openaiTg,
+          model: "gpt-5.4-mini",
+          options: createModelSelection(openaiTg, "gpt-5.4-mini", [
             { id: "reasoningEffort", value: "high" },
           ]).options!,
         },
@@ -768,9 +784,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
 
       assert.deepEqual(
         next.textGenerationModelSelection,
-        createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.4", [
-          { id: "reasoningEffort", value: "high" },
-        ]),
+        createModelSelection(openaiTg, "gpt-5.4-mini", [{ id: "reasoningEffort", value: "high" }]),
       );
     }).pipe(Effect.provide(layerServerSettings())),
   );
@@ -794,70 +808,53 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
               config: { customModels: ["openai/gpt-5.5"] },
             },
           },
-          textGenerationModelSelection: {
+          defaultModelSelection: {
             instanceId,
             model: "openai/gpt-5.5",
           },
         });
 
-        assert.deepEqual(next.textGenerationModelSelection, {
+        assert.deepEqual(next.defaultModelSelection, {
           instanceId,
           model: "openai/gpt-5.5",
         });
       }).pipe(Effect.provide(layerServerSettings())),
   );
 
-  it.effect.each(["codex"])(
-    "falls back to enabled instance %s after disabling the selection",
-    (fallbackId) =>
+  it.effect(
+    "clears effective textGenerationModelSelection to null when its standalone generator is disabled, and restores it when re-enabled",
+    () =>
       Effect.scoped(
         Effect.gen(function* () {
           const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
           const serverConfig = yield* ServerConfig.ServerConfig;
           const fileSystem = yield* FileSystem.FileSystem;
-          const writerId = ProviderInstanceId.make("writer");
-          const fallbackInstanceId = ProviderInstanceId.make(fallbackId);
-          const selection = { instanceId: writerId, model: "claude-sonnet-4-6" };
-          const providerInstances = {
-            [ProviderInstanceId.make("claudeAgent")]: {
-              driver: ProviderDriverKind.make("claudeAgent"),
-              enabled: false,
-            },
-            [fallbackInstanceId]: {
-              driver: ProviderDriverKind.make("codex"),
+          const generatorId = ProviderInstanceId.make("tg-openrouter");
+          const selection = { instanceId: generatorId, model: "openai/gpt-4o-mini" };
+          const textGenerators = {
+            [generatorId]: {
+              kind: "openaiCompatible" as const,
+              baseUrl: "https://openrouter.ai/api/v1",
+              apiKey: "sk-test",
               enabled: true,
-              config: {},
-            },
-            [writerId]: {
-              driver: ProviderDriverKind.make("claudeAgent"),
-              enabled: true,
-              config: {},
             },
           };
 
           yield* serverSettings.updateSettings({
-            providerInstances,
+            textGenerators,
             textGenerationModelSelection: selection,
           });
           const changes = yield* serverSettings.subscribeChanges;
 
           const next = yield* serverSettings.updateSettings({
-            providerInstances: {
-              ...providerInstances,
-              [writerId]: { ...providerInstances[writerId]!, enabled: false },
+            textGenerators: {
+              [generatorId]: { ...textGenerators[generatorId]!, enabled: false },
             },
           });
-          const fallbackSelection = {
-            instanceId: fallbackInstanceId,
-            model: DEFAULT_SERVER_SETTINGS.textGenerationModelSelection.model,
-          };
-          assert.deepEqual(next.textGenerationModelSelection, fallbackSelection);
-          assert.deepEqual(
-            (yield* serverSettings.getSettings).textGenerationModelSelection,
-            fallbackSelection,
-          );
+          assert.isNull(next.textGenerationModelSelection);
+          assert.isNull((yield* serverSettings.getSettings).textGenerationModelSelection);
           const change = Option.getOrUndefined(yield* Stream.runHead(changes));
-          assert.deepEqual(change?.textGenerationModelSelection, fallbackSelection);
+          assert.isNull(change?.textGenerationModelSelection);
 
           const persisted = yield* fileSystem
             .readFileString(serverConfig.settingsPath)
@@ -866,70 +863,50 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             );
           assert.deepEqual(persisted.textGenerationModelSelection, selection);
 
-          const restored = yield* serverSettings.updateSettings({ providerInstances });
+          const restored = yield* serverSettings.updateSettings({ textGenerators });
           assert.deepEqual(restored.textGenerationModelSelection, selection);
         }),
       ).pipe(Effect.provide(layerServerSettings())),
   );
 
-  it.effect("skips explicitly disabled default instances when choosing a fallback", () =>
-    Effect.gen(function* () {
-      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
-      const next = yield* serverSettings.updateSettings({
-        providerInstances: {
-          [ProviderInstanceId.make("codex")]: {
-            driver: ProviderDriverKind.make("codex"),
-            enabled: false,
-            config: {},
+  it.effect(
+    "migrates legacy persisted coding-agent textGenerationModelSelection (e.g. codex) cleanly to null without resetting other settings",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+        yield* fs.writeFileString(
+          config.settingsPath,
+          JSON.stringify({
+            responseStreamingMode: "turn",
+            textGenerationModelSelection: {
+              instanceId: "codex",
+              model: "gpt-6-luna",
+              options: [{ id: "reasoningEffort", value: "low" }],
+            },
+          }),
+        );
+
+        const loaded = yield* serverSettings.getSettings;
+        assert.equal(loaded.responseStreamingMode, "turn");
+        assert.isNull(loaded.textGenerationModelSelection);
+        // Never falls back to any coding agent even when codex is explicitly disabled.
+        const afterDisable = yield* serverSettings.updateSettings({
+          providerInstances: {
+            [ProviderInstanceId.make("codex")]: {
+              driver: ProviderDriverKind.make("codex"),
+              enabled: false,
+              config: {},
+            },
           },
-        },
-      });
-
-      assert.equal(next.textGenerationModelSelection.instanceId, "claudeAgent");
-      assert.equal(next.textGenerationModelSelection.model, "claude-haiku-5-5");
-    }).pipe(Effect.provide(layerServerSettings())),
-  );
-
-  // A backend behind a custom model may refuse the built-in default.
-  it.effect("falls back to the thread default when it is a custom model on that instance", () =>
-    Effect.gen(function* () {
-      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
-      const claude = ProviderInstanceId.make("claudeAgent");
-      const providerInstances = {
-        [ProviderInstanceId.make("codex")]: {
-          driver: ProviderDriverKind.make("codex"),
-          enabled: false,
-          config: {},
-        },
-        [claude]: {
-          driver: ProviderDriverKind.make("claudeAgent"),
-          config: { customModels: ["z-ai/glm-5.3-flash"] },
-        },
-      };
-
-      const custom = yield* serverSettings.updateSettings({
-        providerInstances,
-        defaultModelSelection: {
-          instanceId: claude,
-          model: "z-ai/glm-5.3-flash",
-          options: [{ id: "thinking", value: false }],
-        },
-      });
-      assert.deepEqual(custom.textGenerationModelSelection, {
-        instanceId: claude,
-        model: "z-ai/glm-5.3-flash",
-        options: [{ id: "thinking", value: false }],
-      });
-
-      const builtIn = yield* serverSettings.updateSettings({
-        defaultModelSelection: { instanceId: claude, model: "claude-fable-5-1" },
-      });
-      assert.equal(builtIn.textGenerationModelSelection.model, "claude-haiku-5-5");
-    }).pipe(Effect.provide(layerServerSettings())),
+        });
+        assert.isNull(afterDisable.textGenerationModelSelection);
+      }).pipe(Effect.provide(layerServerSettings())),
   );
 
   it.effect(
-    "preserves the source control writer selection when its provider instance is disabled",
+    "keeps legacy sourceControlWriterModelSelection on disk for decode compatibility while routing source control writing to session/default models",
     () =>
       Effect.gen(function* () {
         const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
@@ -940,6 +917,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           instanceId,
           model: "gpt-5.4-mini",
         };
+        const sessionModel = {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "claude-sonnet-4-6",
+        };
 
         yield* serverSettings.updateSettings({
           providerInstances: {
@@ -949,6 +930,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
               config: {},
             },
           },
+          defaultModelSelection: sessionModel,
           sourceControlWriterModelSelection,
         });
 
@@ -965,7 +947,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         assert.deepEqual(next.sourceControlWriterModelSelection, sourceControlWriterModelSelection);
         assert.deepEqual(
           ServerSettingsModule.resolveSourceControlWriterModelSelection(next, undefined, null),
-          next.textGenerationModelSelection,
+          sessionModel,
         );
         assert.deepEqual(
           (yield* serverSettings.getSettings).sourceControlWriterModelSelection,
@@ -989,7 +971,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         });
         assert.deepEqual(
           ServerSettingsModule.resolveSourceControlWriterModelSelection(restored, undefined, null),
-          sourceControlWriterModelSelection,
+          sessionModel,
         );
       }).pipe(Effect.provide(layerServerSettings())),
   );
@@ -2532,8 +2514,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         const service = yield* ServerSettingsModule.ServerSettingsService;
         const config = yield* ServerConfig.ServerConfig;
         const fs = yield* FileSystem.FileSystem;
+        const tgId = ProviderInstanceId.make("tg-managed");
         const selection = {
-          ...DEFAULT_SERVER_SETTINGS.textGenerationModelSelection,
+          instanceId: tgId,
           model: "managed",
         };
         const chosenModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-mini" };
@@ -2541,6 +2524,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           config.settingsPath,
           JSON.stringify({
             storageCleanup: { logsAfterDays: 30, browserArtifactsAfterDays: 7 },
+            textGenerators: {
+              [tgId]: {
+                kind: "openaiCompatible",
+                baseUrl: "https://api.example.com/v1",
+                apiKey: "sk-test",
+                enabled: true,
+              },
+            },
             textGenerationModelSelection: selection,
           }),
         );
@@ -2570,7 +2561,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
                 value: { ...DEFAULT_SERVER_SETTINGS.storageCleanup, logsAfterDays: 30 },
                 locked: false,
               },
-              "textGenerationModelSelection.model": { value: "managed", locked: false },
+              textGenerationModelSelection: {
+                value: { instanceId: "tg-managed", model: "managed-default" },
+                locked: false,
+              },
               defaultModelSelection: {
                 value: { instanceId: "codex", model: "gpt-managed" },
                 locked: false,
@@ -2664,22 +2658,33 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
     it.effect("accepts a project override that brings the locked value inside a new setting", () =>
       Effect.gen(function* () {
         const service = yield* ServerSettingsModule.ServerSettingsService;
-        const projectId = ProjectId.make("project-text-generation");
-        const selection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-locked" };
+        const projectId = ProjectId.make("project-writing-style");
 
         yield* service.updateSettings({
-          projectSettingsOverrides: { [projectId]: { textGenerationModelSelection: selection } },
+          projectSettingsOverrides: {
+            [projectId]: {
+              sourceControlWritingStyle: {
+                mode: "conventional_commits",
+                customInstructions: "Keep subjects crisp",
+                followChangeRequestTemplates: true,
+              },
+            },
+          },
         });
 
         const project = (yield* service.getSettings).projectSettingsOverrides[projectId];
-        assert.equal(project?.textGenerationModelSelection?.model, "gpt-locked");
+        assert.equal(project?.sourceControlWritingStyle?.mode, "conventional_commits");
+        assert.equal(project?.sourceControlWritingStyle?.customInstructions, "Keep subjects crisp");
       }).pipe(
         Effect.provide(
           layerServerSettings({
             schemaVersion: 1,
             organization: "Example Corp",
             settings: {
-              "textGenerationModelSelection.model": { value: "gpt-locked", locked: true },
+              "sourceControlWritingStyle.mode": {
+                value: "conventional_commits",
+                locked: true,
+              },
             },
           }),
         ),
@@ -2809,8 +2814,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         const settings = yield* service.getSettings;
         // Never deleted: the instance stays for its threads, and the registry shows it unavailable.
         assert.equal(settings.providerInstances[cursorId]?.driver, cursor);
-        // Built-in text generation does not fall back onto a disallowed driver either.
-        assert.equal(settings.textGenerationModelSelection.instanceId, "claudeAgent");
+        // Built-in text generation never falls back to a coding agent or disallowed driver.
+        assert.isNull(settings.textGenerationModelSelection);
 
         const rejected = yield* service
           .updateProviderInstance({

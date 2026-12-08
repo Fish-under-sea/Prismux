@@ -258,7 +258,7 @@ describe("ReasoningTranslationSettingsCard (Simplified Chinese i18n & A+B+C UI)"
     expect(followGlobalHtml).toContain('data-slot="reasoning-translation-text-model-panel"');
     expect(followGlobalHtml).toContain("翻译模型选择");
     expect(followGlobalHtml).toContain("跟随全局文本生成模型");
-    expect(followGlobalHtml).toContain("当前跟随全局文本生成模型：");
+    expect(followGlobalHtml).toContain("尚未配置独立文本生成器 API");
     expect(followGlobalHtml).toContain("配置文本生成模型 →");
     expect(followGlobalHtml).toContain("测试翻译");
 

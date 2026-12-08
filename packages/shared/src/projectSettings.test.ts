@@ -148,42 +148,56 @@ describe("resolveProjectSettings", () => {
     },
   );
 
-  it("moves text generation off an instance the project turned off", () => {
+  it("clears textGenerationModelSelection to null when its standalone generator is disabled or non-standalone", () => {
     const codex = ProviderInstanceId.make("codex");
-    const settings = {
+    const tgId = ProviderInstanceId.make("tg-openai");
+    const nonStandaloneSettings = {
       ...DEFAULT_SERVER_SETTINGS,
       textGenerationModelSelection: createModelSelection(codex, "gpt-5"),
       projectSettingsOverrides: {
         [projectId]: { providerInstances: { [codex]: { enabled: false } } },
       },
     };
+    // Coding agents are never silently used as textGenerationModelSelection fallback.
     expect(
-      resolveProjectSettings(settings, projectId).settings.textGenerationModelSelection.instanceId,
-    ).toBe(ProviderInstanceId.make("claudeAgent"));
+      resolveProjectSettings(nonStandaloneSettings, projectId).settings
+        .textGenerationModelSelection,
+    ).toBeNull();
     expect(
-      resolveProjectSettings(settings, otherProjectId).settings.textGenerationModelSelection,
-    ).toEqual(settings.textGenerationModelSelection);
-  });
+      resolveProjectSettings(nonStandaloneSettings, otherProjectId).settings
+        .textGenerationModelSelection,
+    ).toBeNull();
 
-  it("falls back to a configured instance when every built-in one is off for the project", () => {
-    const codex = ProviderInstanceId.make("codex");
-    const codexWork = ProviderInstanceId.make("codex_work");
-    const settings = {
+    const enabledStandaloneSettings = {
       ...DEFAULT_SERVER_SETTINGS,
-      textGenerationModelSelection: createModelSelection(codex, "gpt-5"),
-      providerInstances: { [codexWork]: { driver: ProviderDriverKind.make("codex"), config: {} } },
-      projectSettingsOverrides: {
-        [projectId]: {
-          providerInstances: {
-            [codex]: { enabled: false },
-            [ProviderInstanceId.make("claudeAgent")]: { enabled: false },
-          },
+      textGenerators: {
+        [tgId]: {
+          kind: "openaiCompatible" as const,
+          baseUrl: "https://api.example.com/v1",
+          apiKey: "sk-test",
+          enabled: true,
+        },
+      },
+      textGenerationModelSelection: createModelSelection(tgId, "gpt-4o-mini"),
+    };
+    expect(
+      resolveProjectSettings(enabledStandaloneSettings, projectId).settings
+        .textGenerationModelSelection,
+    ).toEqual(createModelSelection(tgId, "gpt-4o-mini"));
+
+    const disabledStandaloneSettings = {
+      ...enabledStandaloneSettings,
+      textGenerators: {
+        [tgId]: {
+          ...enabledStandaloneSettings.textGenerators[tgId]!,
+          enabled: false,
         },
       },
     };
     expect(
-      resolveProjectSettings(settings, projectId).settings.textGenerationModelSelection.instanceId,
-    ).toBe(codexWork);
+      resolveProjectSettings(disabledStandaloneSettings, projectId).settings
+        .textGenerationModelSelection,
+    ).toBeNull();
   });
 });
 

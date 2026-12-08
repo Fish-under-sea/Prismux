@@ -973,7 +973,20 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("Text generation model"),
     to: "/settings/providers",
     scope: "project-defaults",
-    searchTerms: [msg("generated thread titles source control content default provider")],
+    searchTerms: [
+      msg(
+        "generated thread titles voice transcript cleanup reasoning translation standalone api headless",
+      ),
+    ],
+  },
+  {
+    id: "thread-title-auto-refresh",
+    title: msg("Auto-refresh thread title"),
+    to: "/settings/providers",
+    scope: "project-defaults",
+    searchTerms: [
+      msg("auto refresh regenerate thread title turns interval conversation rename periodic"),
+    ],
   },
   {
     id: "thread-title-instructions",
@@ -1330,31 +1343,11 @@ export const SETTINGS_SEARCH_ITEMS = [
     environmentOnly: true,
   },
   {
-    id: "source-control-writer-model",
-    title: msg("Source control writer model"),
-    to: "/settings/source-control",
-    searchTerms: [
-      msg("override generated commit change request pr titles descriptions branch bookmark"),
-    ],
-    environmentOnly: true,
-    scope: "project-defaults",
-  },
-  {
     id: "review-guides",
     title: msg("Review guides (beta)"),
     to: "/settings/source-control",
     searchTerms: [msg("pull request pr guided review guide tour beta experimental")],
     environmentOnly: true,
-  },
-  {
-    id: "review-guide-model",
-    title: msg("Review guide model"),
-    to: "/settings/source-control",
-    // Hidden until review guides are on, so a search lands on the switch that shows it.
-    targetId: "review-guides",
-    searchTerms: [msg("pull request pr guided review guide brief maintainer")],
-    environmentOnly: true,
-    scope: "project-defaults",
   },
   {
     id: "review-guide-instructions",

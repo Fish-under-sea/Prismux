@@ -1,17 +1,6 @@
-import { useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
-import {
-  type ProviderInstanceId,
-  type ServerSettings,
-  type SourceControlWritingStyleMode,
-  textGeneratorForSelection,
-} from "@prismux/core-contracts";
+import type { ServerSettings, SourceControlWritingStyleMode } from "@prismux/core-contracts";
 import { DEFAULT_UNIFIED_SETTINGS } from "@prismux/core-contracts/settings";
-import { createModelSelection, pickModelSelection } from "@prismux/core-shared/model";
-import {
-  resolveReviewGuideModelSelection,
-  resolveSourceControlWriterModelSelection,
-} from "@prismux/core-shared/serverSettings";
 import { msg, T, useGT, useMessages } from "gt-react";
 
 import {
@@ -19,37 +8,12 @@ import {
   useScopedSettingsMixed,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
-import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import { useSettingsScope } from "./SettingsScopeContext";
-import { providerInstanceEntriesFor, type ProviderInstanceEntry } from "../../providerInstances";
-import {
-  AgyWaiverRequiredBadge,
-  SUBSCRIPTION_WAIVER_ANCHOR_ID,
-  isAntigravityControlledAutomationAllowed,
-  resolveAntigravityComplianceBlock,
-  useSubscriptionWaiverState,
-} from "../../prismux/SubscriptionRiskWaiverSection";
-import { useTextGenerationTargets } from "../../textGenerators";
-import {
-  getTextGenerationModelOptionsByInstance,
-  resolveAppModelSelectionState,
-  selectsPlanAgent,
-} from "../../modelSelection";
-import { useEnvironmentProviders } from "../../state/environments";
-import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
-import { ProviderModelPicker } from "../chat/ProviderModelPicker";
-import { TraitsPicker } from "../chat/TraitsPicker";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
-import { toastManager } from "../ui/toast";
 import { Button } from "../ui/button";
-import {
-  SETTINGS_PICKER_TRIGGER_CLASSNAME,
-  SettingResetButton,
-  SettingsRow,
-  SettingsSection,
-} from "./settingsLayout";
+import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { useSearchableSetting } from "./settingsSearch";
 
@@ -82,15 +46,7 @@ export function SourceControlWritingSettingsSection() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const mixedReviewGuidesEnabled = useScopedSettingsMixed(["reviewGuidesEnabled"]);
-  const navigate = useNavigate();
-  const { environment, connectedEnvironments, targets, target } = useSettingsScope();
-  const environmentId = environment?.environmentId ?? null;
-  const hasServerTargets = connectedEnvironments.length > 0;
-  const providersByEnvironment = useEnvironmentProviders();
-  const serverProviders =
-    (environment?.serverConfig
-      ? providersByEnvironment.get(environment.environmentId)
-      : undefined) ?? EMPTY_SERVER_PROVIDERS;
+  const { targets } = useSettingsScope();
   const styleFieldMixed = (field: keyof ServerSettings["sourceControlWritingStyle"]) => {
     const first = targets[0];
     return (
@@ -106,8 +62,6 @@ export function SourceControlWritingSettingsSection() {
   const instructionsMixed = styleFieldMixed("customInstructions");
   const templatesMixed = styleFieldMixed("followChangeRequestTemplates");
   const writingStyleMixed = modeMixed || instructionsMixed;
-  const mixedWriterModel = useScopedSettingsMixed(["sourceControlWriterModelSelection"]);
-  const mixedReviewGuideModel = useScopedSettingsMixed(["reviewGuideModelSelection"]);
   const mixedReviewGuideInstructions = useScopedSettingsMixed(["reviewGuideInstructions"]);
   const reviewGuideInstructionsEdited = useRef(false);
   const scopeKey = targets.map((target) => `${target.environmentId}:${target.projectId}`).join(",");
@@ -121,122 +75,6 @@ export function SourceControlWritingSettingsSection() {
     style.mode !== defaults.mode ||
     style.customInstructions !== defaults.customInstructions;
 
-  const waiver = useSubscriptionWaiverState();
-  const allowAntigravityTextGeneration = isAntigravityControlledAutomationAllowed(waiver);
-  const textGenerationEligibility = { allowAntigravityTextGeneration } as const;
-  const openSubscriptionWaiver = () => {
-    void navigate({
-      to: "/settings/providers",
-      hash: SUBSCRIPTION_WAIVER_ANCHOR_ID,
-    });
-  };
-  const getProviderComplianceBlock = (entry: ProviderInstanceEntry) =>
-    resolveAntigravityComplianceBlock({
-      entry,
-      waiver,
-      mode: "controlled",
-      onOpenWaiver: openSubscriptionWaiver,
-    });
-
-  const textGenerationProviders = serverProviders.filter(
-    (provider) => provider.supportsTextGeneration !== false,
-  );
-  const instanceEntries = providerInstanceEntriesFor(
-    textGenerationProviders,
-    settings,
-    target?.projectId ?? null,
-  );
-  // Text generators may write source control text, but never review guides.
-  const writerTargets = useTextGenerationTargets({
-    environmentId,
-    settings,
-    providers: textGenerationProviders,
-    projectId: target?.projectId ?? null,
-    selections: [settings.sourceControlWriterModelSelection, settings.textGenerationModelSelection],
-  });
-  const writerEntries = writerTargets.entries;
-  const projectEnabledInstanceIds = new Set(
-    writerEntries
-      .filter((entry) => entry.enabled && entry.isAvailable)
-      .map((entry) => entry.instanceId),
-  );
-  const projectEffectiveTextGenerationProviders = writerTargets.providers.filter((provider) =>
-    projectEnabledInstanceIds.has(provider.instanceId),
-  );
-  const defaultModelSelection = resolveAppModelSelectionState(
-    settings,
-    projectEffectiveTextGenerationProviders,
-    textGenerationEligibility,
-  );
-  const usesDedicatedModel = settings.sourceControlWriterModelSelection !== null;
-  const activeSelection = resolveAppModelSelectionState(
-    {
-      ...settings,
-      textGenerationModelSelection: resolveSourceControlWriterModelSelection(
-        settings,
-        projectEffectiveTextGenerationProviders,
-        target?.projectId ?? null,
-      ),
-    },
-    projectEffectiveTextGenerationProviders,
-    textGenerationEligibility,
-  );
-  const canEnableDedicatedModel = writerEntries.some(
-    (entry) =>
-      entry.instanceId === defaultModelSelection.instanceId && entry.enabled && entry.isAvailable,
-  );
-  // Include AGY models in the picker map so unsigned AGY renders grayed out with the red waiver overlay.
-  const modelOptionsByInstance = getTextGenerationModelOptionsByInstance(
-    settings,
-    projectEffectiveTextGenerationProviders,
-    activeSelection.instanceId,
-    activeSelection.model,
-    { allowAntigravityTextGeneration: true },
-  );
-  const writerModelDisabledReason = useScopedModelDisabledReason(settings, writerEntries, true);
-  const writerInstanceEntry = writerEntries.find(
-    (entry) => entry.instanceId === activeSelection.instanceId,
-  );
-  const writerComplianceBlock = writerInstanceEntry
-    ? getProviderComplianceBlock(writerInstanceEntry)
-    : null;
-  const usesReviewGuideModel = settings.reviewGuideModelSelection !== null;
-  // Resolve against agents this project can use, so the fallback never lands on one it turned off.
-  const projectAgentProviders = textGenerationProviders.filter((provider) =>
-    instanceEntries.some(
-      (entry) => entry.instanceId === provider.instanceId && entry.enabled && entry.isAvailable,
-    ),
-  );
-  const reviewGuideSelection = resolveAppModelSelectionState(
-    {
-      ...settings,
-      textGenerationModelSelection: resolveReviewGuideModelSelection(
-        settings,
-        projectAgentProviders,
-        target?.projectId ?? null,
-      ),
-    },
-    projectAgentProviders,
-    textGenerationEligibility,
-  );
-  const reviewGuideModelOptionsByInstance = getTextGenerationModelOptionsByInstance(
-    settings,
-    projectAgentProviders,
-    reviewGuideSelection.instanceId,
-    reviewGuideSelection.model,
-    { allowAntigravityTextGeneration: true },
-  );
-  const canEnableReviewGuideModel = instanceEntries.some(
-    (entry) =>
-      entry.instanceId === reviewGuideSelection.instanceId && entry.enabled && entry.isAvailable,
-  );
-  const reviewGuideInstanceEntry = instanceEntries.find(
-    (entry) => entry.instanceId === reviewGuideSelection.instanceId,
-  );
-  const reviewGuideComplianceBlock = reviewGuideInstanceEntry
-    ? getProviderComplianceBlock(reviewGuideInstanceEntry)
-    : null;
-
   return (
     <SettingsSection id="source-control-text-generation" title={gt("Commits & pull requests")}>
       <SettingsRow
@@ -244,7 +82,9 @@ export function SourceControlWritingSettingsSection() {
         settingKeys={["sourceControlWritingStyle"]}
         mixed={writingStyleMixed}
         {...setting("source-control-writing-style")}
-        description={messages(MODE_OPTIONS[style.mode].description)}
+        description={`${messages(MODE_OPTIONS[style.mode].description)} ${gt(
+          "Commit messages, pull request titles and descriptions, worktree branch names, and PR review guides are always generated by the active session model.",
+        )}`}
         resetAction={
           isSourceControlWritingStyleDirty ? (
             <SettingResetButton
@@ -366,7 +206,7 @@ export function SourceControlWritingSettingsSection() {
         mixed={mixedReviewGuidesEnabled}
         {...setting("review-guides")}
         description={gt(
-          "Add a Guide tab to pull requests. An agent explains the changes and points out decisions that need review.",
+          "Add a Guide tab to pull requests. The active session model explains the changes and highlights decisions that need review.",
         )}
         control={
           <Switch
@@ -379,182 +219,53 @@ export function SourceControlWritingSettingsSection() {
       />
 
       {settings.reviewGuidesEnabled || mixedReviewGuidesEnabled ? (
-        <>
-          <SettingsRow
-            serverScoped
-            settingKeys={["reviewGuideModelSelection"]}
-            {...setting("review-guide-model")}
-            description={gt(
-              "Must be a coding agent: it reads the pull request over many steps. Off uses the writer model, or Codex or Claude if that model is a text generator.",
-            )}
-            control={
-              !hasServerTargets ? (
-                <span className="text-sm text-muted-foreground">
-                  <T>Connect an environment to choose its review guide model.</T>
-                </span>
-              ) : (
-                <div className="flex flex-wrap items-center justify-end gap-2">
-                  {(usesReviewGuideModel || mixedReviewGuideModel) && canEnableReviewGuideModel ? (
-                    <ProviderModelPicker
-                      environmentId={environmentId}
-                      activeInstanceId={reviewGuideSelection.instanceId}
-                      model={reviewGuideSelection.model}
-                      lockedProvider={null}
-                      instanceEntries={instanceEntries}
-                      modelOptionsByInstance={reviewGuideModelOptionsByInstance}
-                      triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                      triggerAriaLabel={gt("Review guide model")}
-                      {...(mixedReviewGuideModel ? { triggerLabel: gt("Mixed") } : {})}
-                      getModelDisabledReason={writerModelDisabledReason}
-                      getProviderComplianceBlock={getProviderComplianceBlock}
-                      onInstanceModelChange={(instanceId, model) => {
-                        const targetEntry = instanceEntries.find(
-                          (entry) => entry.instanceId === instanceId,
-                        );
-                        const complianceBlock = targetEntry
-                          ? getProviderComplianceBlock(targetEntry)
-                          : null;
-                        if (complianceBlock) {
-                          complianceBlock.onOpenWaiver();
-                          return;
-                        }
-                        const reason = writerModelDisabledReason(instanceId, model);
-                        if (reason) {
-                          toastManager.add({
-                            type: "error",
-                            title: gt("Review guide model not saved"),
-                            description: reason,
-                          });
-                          return;
-                        }
-                        updateSettings({
-                          reviewGuideModelSelection: pickModelSelection(
-                            mixedReviewGuideModel ? null : reviewGuideSelection,
-                            instanceId,
-                            model,
-                          ),
-                        });
-                      }}
-                    />
-                  ) : null}
-                  {usesReviewGuideModel && reviewGuideComplianceBlock ? (
-                    <AgyWaiverRequiredBadge
-                      label={reviewGuideComplianceBlock.badgeText}
-                      title={reviewGuideComplianceBlock.tooltip}
-                      onClick={reviewGuideComplianceBlock.onOpenWaiver}
-                    />
-                  ) : null}
-                  {usesReviewGuideModel &&
-                  canEnableReviewGuideModel &&
-                  !mixedReviewGuideModel &&
-                  reviewGuideInstanceEntry ? (
-                    <TraitsPicker
-                      provider={reviewGuideInstanceEntry.driverKind}
-                      models={reviewGuideInstanceEntry.models}
-                      model={reviewGuideSelection.model}
-                      modelOptions={reviewGuideSelection.options ?? []}
-                      allowPromptInjectedEffort={false}
-                      includePlanAgent={selectsPlanAgent(reviewGuideSelection.options)}
-                      triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                      onModelOptionsChange={(options) =>
-                        updateSettings({
-                          reviewGuideModelSelection: createModelSelection(
-                            reviewGuideSelection.instanceId,
-                            reviewGuideSelection.model,
-                            options,
-                          ),
-                        })
-                      }
-                    />
-                  ) : null}
-                  <Switch
-                    mixed={mixedReviewGuideModel}
-                    checked={mixedReviewGuideModel ? false : usesReviewGuideModel}
-                    disabled={!usesReviewGuideModel && !canEnableReviewGuideModel}
-                    onCheckedChange={(checked) => {
-                      if (!checked) {
-                        updateSettings({ reviewGuideModelSelection: null });
-                        return;
-                      }
-                      const seed = textGeneratorForSelection(settings, activeSelection.instanceId)
-                        ? reviewGuideSelection
-                        : activeSelection;
-                      const reason = writerModelDisabledReason(seed.instanceId, seed.model);
-                      if (reason) {
-                        toastManager.add({
-                          type: "error",
-                          title: gt("Review guide model not saved"),
-                          description: reason,
-                        });
-                        return;
-                      }
-                      updateSettings({
-                        reviewGuideModelSelection: createModelSelection(
-                          seed.instanceId,
-                          seed.model,
-                          seed.options,
-                        ),
-                      });
-                    }}
-                    aria-label={gt("Use a separate review guide model")}
-                  />
-                </div>
-              )
-            }
-          />
-
-          <SettingsRow
-            serverScoped
-            settingKeys={["reviewGuideInstructions"]}
-            {...setting("review-guide-instructions")}
-            description={gt(
-              "Your preferences for review guides: what to show first, dwell on, or skip. The guide's format and coverage stay the same.",
-            )}
-            resetAction={
-              mixedReviewGuideInstructions || settings.reviewGuideInstructions !== "" ? (
-                <SettingResetButton
-                  ariaLabel={gt("Reset review guide instructions to default")}
-                  onClick={() => updateSettings({ reviewGuideInstructions: "" })}
-                />
-              ) : null
-            }
-          >
-            <div className="mt-3 max-w-2xl pb-3.5">
-              <Textarea
-                key={`${scopeKey}:${mixedReviewGuideInstructions}:${settings.reviewGuideInstructions}`}
-                aria-label={gt("Review guide instructions")}
-                onChange={() => {
-                  reviewGuideInstructionsEdited.current = true;
-                }}
-                rows={4}
-                defaultValue={mixedReviewGuideInstructions ? "" : settings.reviewGuideInstructions}
-                placeholder={
-                  mixedReviewGuideInstructions
-                    ? gt("Mixed. Enter instructions to apply to all selected targets.")
-                    : gt(
-                        "Show service interfaces before implementations. Skip test files unless they change behavior. Keep summaries to two sentences.",
-                      )
-                }
-                onBlur={(event) => {
-                  const value = event.target.value.trim();
-                  if (
-                    reviewGuideInstructionsEdited.current &&
-                    (mixedReviewGuideInstructions || value !== settings.reviewGuideInstructions)
-                  )
-                    updateSettings({ reviewGuideInstructions: value });
-                  reviewGuideInstructionsEdited.current = false;
-                }}
+        <SettingsRow
+          serverScoped
+          settingKeys={["reviewGuideInstructions"]}
+          {...setting("review-guide-instructions")}
+          description={gt(
+            "Your preferences for review guides: what to show first, dwell on, or skip. The guide's format and coverage stay the same.",
+          )}
+          resetAction={
+            mixedReviewGuideInstructions || settings.reviewGuideInstructions !== "" ? (
+              <SettingResetButton
+                ariaLabel={gt("Reset review guide instructions to default")}
+                onClick={() => updateSettings({ reviewGuideInstructions: "" })}
               />
-            </div>
-          </SettingsRow>
-        </>
+            ) : null
+          }
+        >
+          <div className="mt-3 max-w-2xl pb-3.5">
+            <Textarea
+              key={`${scopeKey}:${mixedReviewGuideInstructions}:${settings.reviewGuideInstructions}`}
+              aria-label={gt("Review guide instructions")}
+              onChange={() => {
+                reviewGuideInstructionsEdited.current = true;
+              }}
+              rows={4}
+              defaultValue={mixedReviewGuideInstructions ? "" : settings.reviewGuideInstructions}
+              placeholder={
+                mixedReviewGuideInstructions
+                  ? gt("Mixed. Enter instructions to apply to all selected targets.")
+                  : gt(
+                      "Show service interfaces before implementations. Skip test files unless they change behavior. Keep summaries to two sentences.",
+                    )
+              }
+              onBlur={(event) => {
+                const value = event.target.value.trim();
+                if (
+                  reviewGuideInstructionsEdited.current &&
+                  (mixedReviewGuideInstructions || value !== settings.reviewGuideInstructions)
+                )
+                  updateSettings({ reviewGuideInstructions: value });
+                reviewGuideInstructionsEdited.current = false;
+              }}
+            />
+          </div>
+        </SettingsRow>
       ) : null}
-      <AdvancedSettings
-        targetIds={[
-          setting("follow-change-request-templates").id,
-          setting("source-control-writer-model").id,
-        ]}
-      >
+
+      <AdvancedSettings targetIds={[setting("follow-change-request-templates").id]}>
         <SettingsRow
           serverScoped
           settingKeys={["sourceControlWritingStyle"]}
@@ -589,143 +300,6 @@ export function SourceControlWritingSettingsSection() {
               }
               aria-label={gt("Follow pull request templates")}
             />
-          }
-        />
-
-        <SettingsRow
-          serverScoped
-          settingKeys={["sourceControlWriterModelSelection"]}
-          {...setting("source-control-writer-model")}
-          description={gt(
-            "Model for commit messages, pull request text, and branch or bookmark names. When disabled, use the text generation model configured for this environment.",
-          )}
-          control={
-            !hasServerTargets ? (
-              <span className="text-sm text-muted-foreground">
-                <T>Connect an environment to choose its source control writer model.</T>
-              </span>
-            ) : (
-              <div className="flex flex-wrap items-center justify-end gap-2">
-                {usesDedicatedModel && !canEnableDedicatedModel ? (
-                  <span className="text-sm text-muted-foreground">
-                    <T>No text generation providers available.</T>
-                  </span>
-                ) : null}
-                {usesDedicatedModel && canEnableDedicatedModel ? (
-                  <ProviderModelPicker
-                    environmentId={environmentId}
-                    activeInstanceId={activeSelection.instanceId}
-                    model={activeSelection.model}
-                    lockedProvider={null}
-                    instanceEntries={writerEntries}
-                    modelOptionsByInstance={modelOptionsByInstance}
-                    triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                    triggerAriaLabel={gt("Source control writer model")}
-                    {...(mixedWriterModel ? { triggerLabel: gt("Mixed") } : {})}
-                    {...(environmentId
-                      ? {
-                          onOpenProviderSetup: (instanceId: ProviderInstanceId) => {
-                            void navigate({
-                              to: "/settings/providers",
-                              search: { environmentId, instanceId },
-                            });
-                          },
-                        }
-                      : {})}
-                    getModelDisabledReason={writerModelDisabledReason}
-                    getProviderComplianceBlock={getProviderComplianceBlock}
-                    onInstanceModelChange={(instanceId, model) => {
-                      const targetEntry = writerEntries.find(
-                        (entry) => entry.instanceId === instanceId,
-                      );
-                      const complianceBlock = targetEntry
-                        ? getProviderComplianceBlock(targetEntry)
-                        : null;
-                      if (complianceBlock) {
-                        complianceBlock.onOpenWaiver();
-                        return;
-                      }
-                      const reason = writerModelDisabledReason(instanceId, model);
-                      if (reason) {
-                        toastManager.add({
-                          type: "error",
-                          title: gt("Source control writer model not saved"),
-                          description: reason,
-                        });
-                        return;
-                      }
-                      updateSettings({
-                        sourceControlWriterModelSelection: pickModelSelection(
-                          mixedWriterModel ? null : activeSelection,
-                          instanceId,
-                          model,
-                        ),
-                      });
-                    }}
-                  />
-                ) : null}
-                {usesDedicatedModel && writerComplianceBlock ? (
-                  <AgyWaiverRequiredBadge
-                    label={writerComplianceBlock.badgeText}
-                    title={writerComplianceBlock.tooltip}
-                    onClick={writerComplianceBlock.onOpenWaiver}
-                  />
-                ) : null}
-                {usesDedicatedModel &&
-                canEnableDedicatedModel &&
-                !mixedWriterModel &&
-                writerInstanceEntry ? (
-                  <TraitsPicker
-                    provider={writerInstanceEntry.driverKind}
-                    models={writerInstanceEntry.models}
-                    model={activeSelection.model}
-                    modelOptions={activeSelection.options ?? []}
-                    allowPromptInjectedEffort={false}
-                    includePlanAgent={selectsPlanAgent(activeSelection.options)}
-                    triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-                    onModelOptionsChange={(options) =>
-                      updateSettings({
-                        sourceControlWriterModelSelection: createModelSelection(
-                          activeSelection.instanceId,
-                          activeSelection.model,
-                          options,
-                        ),
-                      })
-                    }
-                  />
-                ) : null}
-                <Switch
-                  checked={usesDedicatedModel}
-                  disabled={!usesDedicatedModel && !canEnableDedicatedModel}
-                  onCheckedChange={(checked) => {
-                    if (checked) {
-                      const reason = writerModelDisabledReason(
-                        defaultModelSelection.instanceId,
-                        defaultModelSelection.model,
-                      );
-                      if (reason) {
-                        toastManager.add({
-                          type: "error",
-                          title: gt("Writer model not saved"),
-                          description: reason,
-                        });
-                        return;
-                      }
-                    }
-                    updateSettings({
-                      sourceControlWriterModelSelection: checked
-                        ? createModelSelection(
-                            defaultModelSelection.instanceId,
-                            defaultModelSelection.model,
-                            defaultModelSelection.options,
-                          )
-                        : null,
-                    });
-                  }}
-                  aria-label={gt("Use a separate source control writer model")}
-                />
-              </div>
-            )
           }
         />
       </AdvancedSettings>

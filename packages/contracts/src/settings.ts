@@ -29,12 +29,7 @@ import { SecretProviderId, SecretProviderSlug } from "./secretReference.ts";
 import { containsSecretReference, SettingsSecretValue } from "./settingsSecretValue.ts";
 import { EnvironmentMachineKind, ThreadEnvMode, WorktreeSubmodules } from "./environment.ts";
 import { KeybindingShortcut } from "./keybindings.ts";
-import {
-  CustomModelSetting,
-  DEFAULT_TEXT_GENERATION_MODEL,
-  DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
-  ProviderOptionSelections,
-} from "./model.ts";
+import { CustomModelSetting, ProviderOptionSelections } from "./model.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { ProjectScript, type ProjectMutation } from "./project.ts";
 import type { WorkspaceMutation } from "./workspace.ts";
@@ -96,6 +91,15 @@ export const SidebarAutoSettleAfterDays = Schema.Number.check(
   Schema.isBetween({
     minimum: MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
     maximum: MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
+  }),
+);
+export const MIN_THREAD_TITLE_AUTO_REFRESH_INTERVAL_TURNS = 1;
+export const MAX_THREAD_TITLE_AUTO_REFRESH_INTERVAL_TURNS = 20;
+export const DEFAULT_THREAD_TITLE_AUTO_REFRESH_INTERVAL_TURNS = 3;
+export const ThreadTitleAutoRefreshIntervalTurns = Schema.Int.check(
+  Schema.isBetween({
+    minimum: MIN_THREAD_TITLE_AUTO_REFRESH_INTERVAL_TURNS,
+    maximum: MAX_THREAD_TITLE_AUTO_REFRESH_INTERVAL_TURNS,
   }),
 );
 export type SidebarAutoSettleAfterDays = typeof SidebarAutoSettleAfterDays.Type;
@@ -1286,6 +1290,8 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "enableAgentBrowserAccess",
   "enableAgentDeviceAccess",
   "textGenerationModelSelection",
+  "threadTitleAutoRefreshEnabled",
+  "threadTitleAutoRefreshIntervalTurns",
   "threadTitleInstructions",
   "sourceControlWriterModelSelection",
   "reviewGuideModelSelection",
@@ -1324,7 +1330,9 @@ export const ProjectSettingsOverrides = Schema.Struct({
   defaultProjectScripts: Schema.optionalKey(Schema.Array(ProjectScript)),
   enableAgentBrowserAccess: Schema.optionalKey(Schema.Boolean),
   enableAgentDeviceAccess: Schema.optionalKey(Schema.Boolean),
-  textGenerationModelSelection: Schema.optionalKey(ModelSelection),
+  textGenerationModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  threadTitleAutoRefreshEnabled: Schema.optionalKey(Schema.Boolean),
+  threadTitleAutoRefreshIntervalTurns: Schema.optionalKey(ThreadTitleAutoRefreshIntervalTurns),
   threadTitleInstructions: Schema.optionalKey(TrimmedString),
   sourceControlWriterModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   reviewGuideModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
@@ -1367,6 +1375,7 @@ const NULLABLE_PROJECT_SETTINGS_OVERRIDES: ReadonlySet<ProjectScopedServerSettin
   }[ProjectScopedServerSettingKey]
 >([
   "defaultModelSelection",
+  "textGenerationModelSelection",
   "sourceControlWriterModelSelection",
   "reviewGuideModelSelection",
   "pullRequestMergeMethod",
@@ -1653,19 +1662,16 @@ export const ServerSettings = Schema.Struct({
   addProjectBaseDirectory: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** Clones default to `<addProjectBaseDirectory>/<host>/<owner>/<repo>`, like ghq. */
   ghqCloneLayout: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  textGenerationModelSelection: ModelSelection.pipe(
-    Schema.withDecodingDefault(
-      Effect.succeed({
-        instanceId: ProviderInstanceId.make("codex"),
-        model: DEFAULT_TEXT_GENERATION_MODEL,
-        options: [
-          {
-            id: "reasoningEffort",
-            value: DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
-          },
-        ],
-      }),
-    ),
+  // 独立无头 API 文本生成模型（默认 null，严禁默认回退到任何 Coding Agent CLI）。
+  textGenerationModelSelection: Schema.NullOr(ModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  // 关闭时仅在首条消息生成一次标题；开启后每完成可调 N 轮正常对话自动重生成标题（首轮不双调）。
+  threadTitleAutoRefreshEnabled: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
+  threadTitleAutoRefreshIntervalTurns: ThreadTitleAutoRefreshIntervalTurns.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_THREAD_TITLE_AUTO_REFRESH_INTERVAL_TURNS)),
   ),
   threadTitleInstructions: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   branchNamingMode: BranchNamingMode.pipe(
@@ -1832,6 +1838,12 @@ export const textGeneratorForSelection = (
   Object.hasOwn(settings.textGenerators, instanceId)
     ? settings.textGenerators[instanceId]
     : undefined;
+
+/** Whether a selection points to an enabled standalone HTTP API text generator. */
+export const isStandaloneTextGeneratorEnabled = (
+  settings: Pick<ServerSettings, "textGenerators">,
+  instanceId: ProviderInstanceId,
+): boolean => textGeneratorForSelection(settings, instanceId)?.enabled === true;
 
 /** Whether a text generation selection can run: an enabled text generator or provider instance. */
 export const resolveTextGenerationSelectionEnabled = (
@@ -2116,7 +2128,9 @@ export const ServerSettingsPatch = Schema.Struct({
   worktreeSubmodules: Schema.optionalKey(Schema.NullOr(WorktreeSubmodules)),
   addProjectBaseDirectory: Schema.optionalKey(TrimmedString),
   ghqCloneLayout: Schema.optionalKey(Schema.Boolean),
-  textGenerationModelSelection: Schema.optionalKey(ModelSelectionPatch),
+  textGenerationModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelectionPatch)),
+  threadTitleAutoRefreshEnabled: Schema.optionalKey(Schema.Boolean),
+  threadTitleAutoRefreshIntervalTurns: Schema.optionalKey(ThreadTitleAutoRefreshIntervalTurns),
   threadTitleInstructions: Schema.optionalKey(TrimmedString),
   branchNamingMode: Schema.optionalKey(BranchNamingMode),
   branchNamePrefix: Schema.optionalKey(TrimmedString),

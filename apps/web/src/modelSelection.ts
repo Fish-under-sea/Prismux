@@ -638,19 +638,18 @@ export function resolveAppModelSelectionState(
   providers: ReadonlyArray<ServerProvider>,
   eligibility?: TextGenerationEligibilityOptions,
 ): ModelSelection {
-  const selection = settings.textGenerationModelSelection ?? {
-    instanceId: DEFAULT_TEXT_GENERATION_INSTANCE_ID,
-    model: DEFAULT_TEXT_GENERATION_MODEL,
-  };
+  const selection = settings.textGenerationModelSelection;
   const supportedProviders = resolveTextGenerationProviders(providers, eligibility);
   const entries = orderedBrandedProviderInstanceEntries(supportedProviders, settings);
-  const selectedEntry = entries.find(
-    (entry) => entry.instanceId === selection.instanceId && entry.enabled && entry.isAvailable,
-  );
+  const selectedEntry = selection
+    ? entries.find(
+        (entry) => entry.instanceId === selection.instanceId && entry.enabled && entry.isAvailable,
+      )
+    : undefined;
   const entry =
     selectedEntry ?? entries.find((candidate) => candidate.enabled && candidate.isAvailable);
   if (entry) {
-    const selectedModel = selectedEntry ? selection.model : null;
+    const selectedModel = selectedEntry && selection ? selection.model : null;
     // Use the cheap generation default; the catalog default is the expensive chat flagship.
     const options = getTextGenerationModelOptionsForInstance(settings, entry);
     const model =
@@ -672,8 +671,8 @@ export function resolveAppModelSelectionState(
       provider,
       model,
       models: entry.models,
-      modelOptions: selectedEntry ? selection.options : undefined,
-      includePlanAgent: selectsPlanAgent(selection.options),
+      modelOptions: selectedEntry ? selection?.options : undefined,
+      includePlanAgent: selectsPlanAgent(selection?.options),
     });
 
     return createModelSelection(entry.instanceId, model, modelOptionsForDispatch);

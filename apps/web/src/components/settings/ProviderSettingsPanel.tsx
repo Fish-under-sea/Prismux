@@ -367,6 +367,7 @@ export const PROVIDERS_TAB_HASH_ANCHORS = {
     "text-generation",
     "text-generation-model",
     "text-generators",
+    "thread-title-auto-refresh",
     "thread-title-instructions",
     "default-launch-mode",
     "provider-updates",
@@ -913,15 +914,9 @@ export function EnvironmentProviderSettings({
         normalizedNext.enabled === false && resolveProviderInstanceEnabled(previous);
       const shouldClearTextGen =
         isDisabling &&
-        resolveAppModelSelectionState(settings, serverProviders, {
-          allowAntigravityTextGeneration,
-        }).instanceId === instanceId &&
+        settings.textGenerationModelSelection?.instanceId === instanceId &&
         readEnvironmentScope(environmentId, AuthSettingsWriteScope);
-      return persistInstance(
-        instanceId,
-        normalizedNext,
-        shouldClearTextGen ? DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection : undefined,
-      );
+      return persistInstance(instanceId, normalizedNext, shouldClearTextGen ? null : undefined);
     },
   );
 
@@ -951,9 +946,7 @@ export function EnvironmentProviderSettings({
     setIsDeletingProvider(true);
     try {
       const shouldClearTextGen =
-        resolveAppModelSelectionState(settings, serverProviders, {
-          allowAntigravityTextGeneration,
-        }).instanceId === target.instanceId &&
+        settings.textGenerationModelSelection?.instanceId === target.instanceId &&
         readEnvironmentScope(environmentId, AuthSettingsWriteScope);
       const mutation = buildProviderRemovalMutation({
         instanceId: target.instanceId,
@@ -961,7 +954,7 @@ export function EnvironmentProviderSettings({
       });
       const updateResult = shouldClearTextGen
         ? await persistProviderInstance(mutation, {
-            textGenerationModelSelection: DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection,
+            textGenerationModelSelection: null,
           })
         : await persistProviderInstance(mutation);
       if (updateResult._tag === "Failure") {

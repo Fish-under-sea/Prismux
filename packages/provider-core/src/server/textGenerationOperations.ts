@@ -193,7 +193,9 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
       operation: "generateReviewGuide",
       cwd: input.cwd,
       modelSelection: input.modelSelection,
-      investigate: { timeoutMs: INVESTIGATION_TIMEOUT_MS },
+      ...(input.allowWithoutInvestigation === true
+        ? {}
+        : { investigate: { timeoutMs: INVESTIGATION_TIMEOUT_MS } }),
       ...buildReviewGuidePrompt(input),
     });
   });

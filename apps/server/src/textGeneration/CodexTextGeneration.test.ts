@@ -849,32 +849,20 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         projectId,
       })
       .pipe(Effect.exit);
-    if (primaryState === "disabled, fallback disabled for project") {
-      expect(Exit.isFailure(generated)).toBe(true);
-      expect(calls).toEqual([]);
+    if (primaryState === "ready" || primaryState === "pending" || primaryState === "exhausted") {
+      expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
+      expect(calls).toEqual([selection]);
       return;
     }
-    expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
-    expect(calls).toEqual([
-      primaryState === "ready" ||
-      primaryState === "pending" ||
-      primaryState === "not installed, fallback disabled for project" ||
-      primaryState === "signed out, fallback failed"
-        ? selection
-        : primaryState === "not installed, fallback model cannot generate text" ||
-            primaryState === "disabled, thread default model cannot generate text"
-          ? {
-              instanceId: fallback,
-              model:
-                DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[ProviderDriverKind.make("claudeAgent")],
-            }
-          : threadDefault,
-    ]);
+    // Never silently fall back across coding agents when the selected provider is disabled,
+    // uninstalled, signed out, or incapable of text generation.
+    expect(Exit.isFailure(generated)).toBe(true);
+    expect(calls).toEqual([]);
   }),
 );
 
 it.effect(
-  "a review guide aimed at a text generator falls back to an agent that can read the checkout",
+  "a review guide aimed at a standalone text generator is rejected rather than silently rerouting to another agent",
   () =>
     Effect.gen(function* () {
       const claude = ProviderInstanceId.make("claudeAgent");
@@ -950,13 +938,10 @@ it.effect(
         settledReview: "",
         modelSelection: { instanceId: ProviderInstanceId.make("openrouter"), model: "some/model" },
       };
-      yield* (yield* serviceWith([instance])).generateReviewGuide(input);
-      expect(calls.map((selection) => selection.instanceId)).toEqual([claude]);
-
-      // With no agent ready, it says what is missing instead of looking up a provider by that id.
-      const failure = yield* Effect.flip((yield* serviceWith([])).generateReviewGuide(input));
-      expect(failure.detail).toMatch(
-        /^Review guides need a coding agent that can read the checkout/,
+      const failure = yield* Effect.flip(
+        (yield* serviceWith([instance])).generateReviewGuide(input),
       );
+      expect(failure.detail).toContain("active session model");
+      expect(calls).toEqual([]);
     }),
 );

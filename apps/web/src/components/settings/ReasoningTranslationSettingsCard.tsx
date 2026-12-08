@@ -260,7 +260,9 @@ type ReasoningTranslationSettingsSlice = Pick<
   | "reasoningTranslationLocalModelMirror"
   | "reasoningTranslationOfficialApi"
   | "textGenerationModelSelection"
->;
+> & {
+  readonly textGenerators?: UnifiedSettings["textGenerators"] | undefined;
+};
 
 interface DedicatedReasoningModelPickerProps {
   readonly settings: UnifiedSettings;
@@ -286,15 +288,11 @@ function DedicatedReasoningModelPicker({ settings, onSelect }: DedicatedReasonin
       mode: "controlled",
       onOpenWaiver: openSubscriptionWaiver,
     });
-  const providersByEnvironment = useEnvironmentProviders();
-  const providers =
-    (environment?.serverConfig
-      ? providersByEnvironment.get(environment.environmentId)
-      : undefined) ?? EMPTY_SERVER_PROVIDERS;
+  // Reasoning translation in text_model mode strictly uses standalone HTTP API text generators.
   const targets = useTextGenerationTargets({
     environmentId: environment?.environmentId ?? null,
     settings,
-    providers: providers.filter((provider) => provider.supportsTextGeneration !== false),
+    providers: EMPTY_SERVER_PROVIDERS,
     projectId: null,
     selections: [
       settings.reasoningTranslationModelSelection,
@@ -759,11 +757,16 @@ export function ReasoningTranslationSettingsCardView({
   );
   const progressPercent = Math.max(0, Math.min(100, Math.round(localStatus?.progressPercent ?? 0)));
   const usesDedicatedModel = settings.reasoningTranslationModelSelection !== null;
-  const globalProviderLabel = resolveConfiguredProviderDisplayName({
-    instanceId: settings.textGenerationModelSelection.instanceId,
-    providerInstances: providerEntries,
-  });
-  const globalModelSummary = `${globalProviderLabel} / ${settings.textGenerationModelSelection.model}`;
+  const globalSelection = settings.textGenerationModelSelection;
+  const globalModelSummary = globalSelection
+    ? `${resolveConfiguredProviderDisplayName({
+        instanceId: globalSelection.instanceId,
+        providerInstances: providerEntries,
+      })} / ${globalSelection.model}`
+    : null;
+  const firstStandaloneGeneratorEntry = Object.entries(settings.textGenerators ?? {}).find(
+    ([, cfg]) => cfg.enabled,
+  );
 
   return (
     <SettingsRow
@@ -984,9 +987,13 @@ export function ReasoningTranslationSettingsCardView({
               <p className="text-2xs text-muted-foreground">
                 {usesDedicatedModel
                   ? gt("Pinned to a dedicated model exclusively for reasoning translation.")
-                  : gt("Currently following global text generation model: {model}", {
-                      model: globalModelSummary,
-                    })}
+                  : globalModelSummary
+                    ? gt("Currently following global text generation model: {model}", {
+                        model: globalModelSummary,
+                      })
+                    : gt(
+                        "No standalone text generator API is configured yet. Add one in Settings → Agents → Defaults & policies → Text generation.",
+                      )}
               </p>
             </div>
             <Select
@@ -995,11 +1002,26 @@ export function ReasoningTranslationSettingsCardView({
                 if (value === "follow_global") {
                   onUpdateSettings({ reasoningTranslationModelSelection: null });
                 } else if (value === "dedicated") {
+                  const seed =
+                    globalSelection ??
+                    (firstStandaloneGeneratorEntry
+                      ? createModelSelection(firstStandaloneGeneratorEntry[0] as never, "", [])
+                      : null);
+                  if (!seed) {
+                    toastManager.add({
+                      type: "error",
+                      title: gt("No standalone text generator configured"),
+                      description: gt(
+                        "Add a standalone model API in Settings → Agents → Defaults & policies → Text generation first.",
+                      ),
+                    });
+                    return;
+                  }
                   onUpdateSettings({
                     reasoningTranslationModelSelection: createModelSelection(
-                      settings.textGenerationModelSelection.instanceId,
-                      settings.textGenerationModelSelection.model,
-                      settings.textGenerationModelSelection.options,
+                      seed.instanceId,
+                      seed.model,
+                      seed.options,
                     ),
                   });
                 }

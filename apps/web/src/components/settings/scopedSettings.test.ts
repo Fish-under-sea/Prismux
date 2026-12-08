@@ -942,19 +942,33 @@ it("routes legacy model preference keys exclusively to the selected environment"
 describe("model selection patches at project scope", () => {
   const codex = ProviderInstanceId.make("codex");
   const claude = ProviderInstanceId.make("claudeAgent");
+  const tgOpenAi = ProviderInstanceId.make("tg-openai");
   const saved = {
     instanceId: codex,
     model: "gpt-5.6",
     options: [{ id: "reasoningEffort", value: "high" }],
   };
+  const savedTextGen = {
+    instanceId: tgOpenAi,
+    model: "gpt-5.6",
+    options: [{ id: "reasoningEffort", value: "high" }],
+  };
   const customized = environment("Server", {
     settings: {
+      textGenerators: {
+        [tgOpenAi]: {
+          kind: "openaiCompatible",
+          baseUrl: "https://api.openai.com/v1",
+          apiKey: "sk-test",
+          enabled: true,
+        },
+      },
       projectSettingsOverrides: {
         [projectId]: {
           defaultModelSelection: saved,
           sourceControlWriterModelSelection: saved,
           reviewGuideModelSelection: saved,
-          textGenerationModelSelection: saved,
+          textGenerationModelSelection: savedTextGen,
         },
       },
     },
@@ -966,13 +980,13 @@ describe("model selection patches at project scope", () => {
       defaultModelSelection: { instanceId: claude, model: "claude-opus-4-8" },
       sourceControlWriterModelSelection: { instanceId: codex, model: "gpt-5.6-mini" },
       reviewGuideModelSelection: { instanceId: codex, model: "gpt-5.6-mini" },
-      textGenerationModelSelection: { instanceId: claude, model: "claude-sonnet-4-6" },
+      textGenerationModelSelection: { instanceId: tgOpenAi, model: "gpt-5.6-mini" },
     });
     expect(plan.serverWrites[0]?.patch.projectSettingsOverrides?.[projectId]).toEqual({
       defaultModelSelection: { instanceId: claude, model: "claude-opus-4-8" },
       sourceControlWriterModelSelection: { instanceId: codex, model: "gpt-5.6-mini" },
       reviewGuideModelSelection: { instanceId: codex, model: "gpt-5.6-mini" },
-      textGenerationModelSelection: { instanceId: claude, model: "claude-sonnet-4-6" },
+      textGenerationModelSelection: { instanceId: tgOpenAi, model: "gpt-5.6-mini" },
     });
   });
 
@@ -983,7 +997,7 @@ describe("model selection patches at project scope", () => {
     expect(
       modelPlan.serverWrites[0]?.patch.projectSettingsOverrides?.[projectId]
         ?.textGenerationModelSelection,
-    ).toEqual({ instanceId: codex, model: "gpt-5.6-mini" });
+    ).toEqual({ instanceId: tgOpenAi, model: "gpt-5.6-mini" });
 
     const options = [{ id: "reasoningEffort", value: "low" }];
     const optionsPlan = planScopedSettingsPatch(checkout, [customized], {
@@ -992,7 +1006,7 @@ describe("model selection patches at project scope", () => {
     expect(
       optionsPlan.serverWrites[0]?.patch.projectSettingsOverrides?.[projectId]
         ?.textGenerationModelSelection,
-    ).toEqual({ ...saved, options });
+    ).toEqual({ ...savedTextGen, options });
   });
 });
 

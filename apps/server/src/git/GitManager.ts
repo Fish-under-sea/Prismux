@@ -124,6 +124,12 @@ export type GitBranchPullRequest = NonNullable<VcsStatusResult["pr"]> & {
 };
 
 interface SourceControlTextGenerationSettings {
+  readonly modelSelection: ModelSelection | null;
+  readonly projectId: ProjectId | null;
+  readonly style: SourceControlWritingStyleSettings;
+}
+
+interface ResolvedSourceControlTextGenerationSettings {
   readonly modelSelection: ModelSelection;
   readonly projectId: ProjectId | null;
   readonly style: SourceControlWritingStyleSettings;
@@ -1006,9 +1012,30 @@ export const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => []),
       );
 
-  const resolveStylePolicy = Effect.fn("GitManager.resolveStylePolicy")(function* (
+  const requireSourceControlModelSelection = Effect.fn(
+    "GitManager.requireSourceControlModelSelection",
+  )(function* (
     cwd: string,
     settings: SourceControlTextGenerationSettings,
+  ): Effect.fn.Return<ResolvedSourceControlTextGenerationSettings, GitManagerError> {
+    if (settings.modelSelection === null) {
+      return yield* new GitManagerError({
+        operation: "runStackedAction",
+        cwd,
+        detail:
+          "No active session model or default chat model is configured to generate commit/PR text. Choose a default model in Settings → Agents.",
+      });
+    }
+    return {
+      modelSelection: settings.modelSelection,
+      projectId: settings.projectId,
+      style: settings.style,
+    };
+  });
+
+  const resolveStylePolicy = Effect.fn("GitManager.resolveStylePolicy")(function* (
+    cwd: string,
+    settings: ResolvedSourceControlTextGenerationSettings,
   ) {
     switch (settings.style.mode) {
       case "conventional_commits":
@@ -2551,7 +2578,8 @@ export const make = Effect.gen(function* () {
         };
       }
 
-      const policy = yield* resolveStylePolicy(input.cwd, input.settings);
+      const resolvedSettings = yield* requireSourceControlModelSelection(input.cwd, input.settings);
+      const policy = yield* resolveStylePolicy(input.cwd, resolvedSettings);
 
       const generated = yield* textGeneration
         .generateCommitMessage({
@@ -2561,8 +2589,8 @@ export const make = Effect.gen(function* () {
           stagedPatch: limitContext(context.stagedPatch, 50_000),
           ...(input.includeBranch ? { includeBranch: true } : {}),
           ...(policy ? { policy } : {}),
-          modelSelection: input.settings.modelSelection,
-          projectId: input.settings.projectId,
+          modelSelection: resolvedSettings.modelSelection,
+          projectId: resolvedSettings.projectId,
         })
         .pipe(
           Effect.map((result) =>
@@ -2897,11 +2925,13 @@ export const make = Effect.gen(function* () {
             phase: "pr",
             label: `Generating ${terms.shortLabel} content...`,
           });
+          const resolvedSettings = yield* requireSourceControlModelSelection(cwd, settings);
           const baseRangeRef = yield* resolveBaseRangeRef(cwd, baseRef);
           const rangeContext = yield* gitCore.readRangeContext(cwd, baseRangeRef);
-          const policy = yield* resolveStylePolicy(cwd, settings);
+          const policy = yield* resolveStylePolicy(cwd, resolvedSettings);
           const changeRequestTemplate =
-            settings.style.followChangeRequestTemplates && provider.readChangeRequestTemplate
+            resolvedSettings.style.followChangeRequestTemplates &&
+            provider.readChangeRequestTemplate
               ? Option.getOrUndefined(
                   yield* provider.readChangeRequestTemplate({ cwd, treeish: baseRangeRef }),
                 )
@@ -2918,8 +2948,8 @@ export const make = Effect.gen(function* () {
             ...(changeRequestTemplate ? { changeRequestTemplate } : {}),
             ...(threadContext ? { threadContext } : {}),
             ...(policy ? { policy } : {}),
-            modelSelection: settings.modelSelection,
-            projectId: settings.projectId,
+            modelSelection: resolvedSettings.modelSelection,
+            projectId: resolvedSettings.projectId,
           });
         }),
     );
@@ -4146,34 +4176,44 @@ export const make = Effect.gen(function* () {
         let commitMessageForStep = input.commitMessage;
         let preResolvedCommitSuggestion: CommitAndBranchSuggestion | undefined = undefined;
 
-        const textGenerationSettings = yield* projectSettingsFor(input).pipe(
-          Effect.flatMap(({ settings, projectId }) =>
-            settings.sourceControlWriterModelSelection === null
-              ? Effect.succeed({
-                  modelSelection: settings.textGenerationModelSelection,
-                  projectId,
-                  style: settings.sourceControlWritingStyle,
-                })
-              : providerRegistry.getProviders.pipe(
-                  Effect.map((providers) => ({
-                    modelSelection: ServerSettings.resolveSourceControlWriterModelSelection(
-                      settings,
-                      providers,
-                      projectId,
-                    ),
-                    projectId,
-                    style: settings.sourceControlWritingStyle,
-                  })),
-                ),
-          ),
-          Effect.mapError(
-            (cause) =>
-              new GitManagerError({
-                operation: "runStackedAction",
-                cwd: input.cwd,
-                detail: "Failed to get server settings.",
-                cause,
-              }),
+        const textGenerationSettings = yield* Effect.gen(function* () {
+          const { settings, projectId } = yield* projectSettingsFor(input);
+          const threadModelSelection =
+            input.threadId === undefined
+              ? null
+              : yield* threads.getThreadShell(input.threadId).pipe(
+                  Effect.map((thread) => thread?.modelSelection ?? null),
+                  Effect.orElseSucceed(() => null),
+                );
+          const providers =
+            threadModelSelection === null && input.modelSelection === undefined
+              ? yield* providerRegistry.getProviders
+              : undefined;
+          // Git 提交信息与 PR 标题/描述统一交由当前会话模型处理，不再回退至独立文本生成模型。
+          // modelSelection 可为 null（如纯 push 或手写 commitMessage 时不阻断），仅在实际需要 AI 生成时校验。
+          const modelSelection = ServerSettings.resolveSourceControlWriterModelSelection(
+            settings,
+            providers,
+            projectId,
+            {
+              threadModelSelection: threadModelSelection ?? input.modelSelection ?? null,
+            },
+          );
+          return {
+            modelSelection,
+            projectId,
+            style: settings.sourceControlWritingStyle,
+          };
+        }).pipe(
+          Effect.mapError((cause) =>
+            Schema.is(GitManagerError)(cause)
+              ? cause
+              : new GitManagerError({
+                  operation: "runStackedAction",
+                  cwd: input.cwd,
+                  detail: "Failed to resolve session model settings.",
+                  cause,
+                }),
           ),
         );
 

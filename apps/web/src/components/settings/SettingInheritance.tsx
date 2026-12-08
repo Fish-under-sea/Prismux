@@ -65,13 +65,11 @@ function formatValue(
         ? resolve(msg("Never"))
         : key === "defaultModelSelection"
           ? resolve(msg("Automatic"))
-          : key === "sourceControlWriterModelSelection"
-            ? resolve(msg("Text generation model"))
-            : key === "reviewGuideModelSelection"
-              ? resolve(msg("Source control writer model"))
-              : key === "defaultThreadEnvMode" || key === "worktreeSubmodules"
-                ? resolve(msg("Inherit"))
-                : resolve(msg("Not set"));
+          : key === "sourceControlWriterModelSelection" || key === "reviewGuideModelSelection"
+            ? resolve(msg("Session model"))
+            : key === "defaultThreadEnvMode" || key === "worktreeSubmodules"
+              ? resolve(msg("Inherit"))
+              : resolve(msg("Not set"));
   }
   if (typeof value === "boolean") {
     return value
@@ -79,6 +77,9 @@ function formatValue(
       : resolve(msg("Off", { $context: "setting value" }));
   }
   if (typeof value === "number") {
+    if (key === "threadTitleAutoRefreshIntervalTurns") {
+      return resolve(msg("Every {count} turns", { count: value }));
+    }
     return key === "sidebarAutoSettleAfterDays"
       ? resolve(msg("{count, plural, one {{count} day} other {{count} days}}", { count: value }))
       : String(value);

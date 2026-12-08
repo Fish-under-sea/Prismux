@@ -13,6 +13,7 @@ import {
   runRanAfter,
   usageLimitBlockedRun,
 } from "@prismux/core-shared/orchestrationV2ThreadError";
+import { resolveProjectSettings } from "@prismux/core-shared/projectSettings";
 import { threadIssueKeysEqual } from "@prismux/core-contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@prismux/source-control-definitions/registry";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
@@ -16816,6 +16817,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (thread.titleRenamed === true) return;
     // Deduplicate against an already in-flight title generation request.
     if (thread.titleRegeneration !== null && thread.titleRegeneration !== undefined) return;
+    const effectiveSettings = resolveProjectSettings(
+      yield* serverSettings.getSettings,
+      thread.projectId,
+    ).settings;
+    // 随对话自动刷新标题开关关闭时：仅首次消息生成一次标题，不再在对话结束后自动重写。
+    if (effectiveSettings.threadTitleAutoRefreshEnabled !== true) return;
     const userMessage = projection.messages.find((message) => message.id === run.userMessageId);
     if (
       userMessage === undefined ||
@@ -16834,6 +16841,44 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         message.text.trim().length > 0,
     );
     if (!hasCompletedAssistantReply) return;
+    // 统计已完成正常对话轮次：第 1 轮因发消息时已触发 initial 标题生成，绝不在首轮结束时双调；
+    // 之后严格按配置的刷新间隔（默认每 3 轮，范围 1–20 轮）触发自动刷新。
+    const completedNormalTurns = projection.runs.filter((candidate) => {
+      if (
+        candidate.ordinal > run.ordinal ||
+        candidate.status !== "completed" ||
+        candidate.delegatedTaskId !== undefined
+      ) {
+        return false;
+      }
+      const candidateUser = projection.messages.find((msg) => msg.id === candidate.userMessageId);
+      if (
+        candidateUser === undefined ||
+        isNativeMaintenanceCommand(candidateUser) ||
+        candidateUser.idleCompaction !== undefined ||
+        candidateUser.delegatedCompletion !== undefined ||
+        candidateUser.notification !== undefined
+      ) {
+        return false;
+      }
+      return projection.messages.some(
+        (msg) =>
+          msg.role === "assistant" &&
+          !msg.streaming &&
+          msg.runId === candidate.id &&
+          msg.text.trim().length > 0,
+      );
+    }).length;
+    const refreshInterval = Math.max(
+      1,
+      Math.min(20, Math.floor(effectiveSettings.threadTitleAutoRefreshIntervalTurns)),
+    );
+    if (
+      completedNormalTurns < Math.max(2, refreshInterval) ||
+      completedNormalTurns % refreshInterval !== 0
+    ) {
+      return;
+    }
     // Debounce bursts: if another turn is already queued or running, wait for it to finish.
     const hasQueuedOrActiveRun = projection.runs.some(
       (candidate) =>

@@ -592,14 +592,11 @@ function CleanupModelRow() {
       onOpenWaiver: openSubscriptionWaiver,
     });
   const providersByEnvironment = useEnvironmentProviders();
-  const providers =
-    (environment?.serverConfig
-      ? providersByEnvironment.get(environment.environmentId)
-      : undefined) ?? EMPTY_SERVER_PROVIDERS;
+  // Voice transcript cleanup is strictly standalone HTTP API text generators (never coding agents).
   const targets = useTextGenerationTargets({
     environmentId: environment?.environmentId ?? null,
     settings,
-    providers: providers.filter((provider) => provider.supportsTextGeneration !== false),
+    providers: EMPTY_SERVER_PROVIDERS,
     projectId: null,
     selections: [
       settings.speechPostProcessingModelSelection,
@@ -710,17 +707,21 @@ function CleanupModelRow() {
             <Switch
               checked={dedicated}
               disabled={!dedicated && !hasProvider}
-              onCheckedChange={(checked) =>
+              onCheckedChange={(checked) => {
+                if (!checked) {
+                  updateSettings({ speechPostProcessingModelSelection: null });
+                  return;
+                }
+                const seed = settings.textGenerationModelSelection ?? selection;
+                if (!seed.instanceId || !seed.model) return;
                 updateSettings({
-                  speechPostProcessingModelSelection: checked
-                    ? createModelSelection(
-                        settings.textGenerationModelSelection.instanceId,
-                        settings.textGenerationModelSelection.model,
-                        settings.textGenerationModelSelection.options,
-                      )
-                    : null,
-                })
-              }
+                  speechPostProcessingModelSelection: createModelSelection(
+                    seed.instanceId,
+                    seed.model,
+                    seed.options,
+                  ),
+                });
+              }}
               aria-label={gt("Use a separate cleanup model")}
             />
           </div>

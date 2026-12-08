@@ -47,7 +47,10 @@ import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeConte
 import { scopedIdleCompaction } from "./scopedSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
-import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
+import {
+  ThreadTitleAutoRefreshSettings,
+  ThreadTitleInstructionsSettings,
+} from "./ThreadTitleInstructionsSettings";
 import {
   TextGeneratorsController,
   type TextGeneratorsEnvironmentProps,
@@ -425,6 +428,12 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.defaultReasoningEffort !== DEFAULT_UNIFIED_SETTINGS.defaultReasoningEffort
       ? [gt("Default reasoning effort")]
       : []),
+    ...(settings.threadTitleAutoRefreshEnabled !==
+      DEFAULT_UNIFIED_SETTINGS.threadTitleAutoRefreshEnabled ||
+    settings.threadTitleAutoRefreshIntervalTurns !==
+      DEFAULT_UNIFIED_SETTINGS.threadTitleAutoRefreshIntervalTurns
+      ? [gt("Auto-refresh thread title")]
+      : []),
     ...(settings.threadTitleInstructions !== DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions
       ? [gt("Thread title instructions")]
       : []),
@@ -547,6 +556,9 @@ export function useSettingsRestore(onRestored?: () => void) {
       minimizeOnClose: DEFAULT_UNIFIED_SETTINGS.minimizeOnClose,
       textGenerationModelSelection: DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection,
       defaultReasoningEffort: DEFAULT_UNIFIED_SETTINGS.defaultReasoningEffort,
+      threadTitleAutoRefreshEnabled: DEFAULT_UNIFIED_SETTINGS.threadTitleAutoRefreshEnabled,
+      threadTitleAutoRefreshIntervalTurns:
+        DEFAULT_UNIFIED_SETTINGS.threadTitleAutoRefreshIntervalTurns,
       threadTitleInstructions: DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions,
       fontFamilySans: DEFAULT_UNIFIED_SETTINGS.fontFamilySans,
       fontFamilyComposer: DEFAULT_UNIFIED_SETTINGS.fontFamilyComposer,
@@ -2166,9 +2178,11 @@ function ScopedTextGenerationSettingsSection({
         {...setting("text-generation-model")}
         description={
           hasTextGenerationProvider
-            ? gt("For thread titles and other generated text. Source control has its own setting.")
+            ? gt(
+                "Headless HTTP API model used only for thread titles, voice transcript cleanup, and text-model reasoning translation. Commit messages, PR content, branch naming, and review guides always use the active session model.",
+              )
             : gt(
-                "Add a model API to write thread titles, commit messages, and other short text without starting a coding agent.",
+                "Add a standalone model API for thread titles (falls back to the active session model when unset), voice transcript cleanup, and text-model reasoning translation—without starting any coding agent.",
               )
         }
         status={
@@ -2289,7 +2303,13 @@ function ScopedTextGenerationSettingsSection({
             {parts.generatorRows}
           </SettingsSearchTarget>
         ) : null}
-        <AdvancedSettings targetIds={[setting("thread-title-instructions").id]}>
+        <AdvancedSettings
+          targetIds={[
+            setting("thread-title-auto-refresh").id,
+            setting("thread-title-instructions").id,
+          ]}
+        >
+          <ThreadTitleAutoRefreshSettings />
           <ThreadTitleInstructionsSettings />
         </AdvancedSettings>
       </SettingsSection>

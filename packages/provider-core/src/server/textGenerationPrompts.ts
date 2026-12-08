@@ -154,6 +154,10 @@ export interface ReviewGuidePromptInput {
   settledReview: string;
   instructions?: string | undefined;
   stack?: ReadonlyArray<ReviewGuideStackLayer> | undefined;
+  commitSummary?: string | undefined;
+  diffSummary?: string | undefined;
+  diffPatch?: string | undefined;
+  allowWithoutInvestigation?: boolean | undefined;
 }
 
 function reviewGuideStack(
@@ -197,16 +201,48 @@ function reviewGuidePreferences(instructions: string | undefined): string[] {
 export function buildReviewGuidePrompt(input: ReviewGuidePromptInput) {
   const base = input.baseCommit;
   const range = `${base}...HEAD`;
+  const inlineDiffMode = input.allowWithoutInvestigation === true;
+  const introLines = inlineDiffMode
+    ? [
+        `You prepare a guided tour of change request #${input.number} for a maintainer deciding whether it should land.`,
+        `It is measured against \`${input.baseBranch}\` at commit ${base}; only the range ${range} belongs to it.`,
+        "",
+        "Review agents have already read every line and reported bugs. Do not hunt for bugs or nitpick naming or placement. The maintainer wants intent and judgment: what this changes, how it is put together, and the few calls only they can make. The reader walks numbered stops through the diff.",
+        "",
+        'Use the supplied commits, diff stat, and diff patch below directly without running tools or modifying files. Line numbers you return are NEW-side numbers (the + side of the hunk headers) unless an excerpt says side "old".',
+      ]
+    : [
+        `You prepare a guided tour of change request #${input.number} for a maintainer deciding whether it should land.`,
+        `Its head is checked out in the current directory. It is measured against \`${input.baseBranch}\` at commit ${base}; only the range ${range} belongs to it.`,
+        "",
+        "Review agents have already read every line and reported bugs. Do not hunt for bugs or nitpick naming or placement. The maintainer wants intent and judgment: what this changes, how it is put together, and the few calls only they can make. The reader walks numbered stops through the diff.",
+        "",
+        "Investigate before you answer, read-only. Change nothing. Start from:",
+        `- git diff --stat ${range}`,
+        `- git log --oneline ${base}..HEAD`,
+        `Then read the parts of the diff that carry the design (contracts, services, public surfaces, migrations, dependencies) with git diff ${range} -- <path>, and read surrounding code where you need it. Skim tests, fixtures, generated files and lockfiles. You must place every changed file, not read every line. Line numbers you return are NEW-side numbers (the + side of the hunk headers, which equal line numbers in the checked-out file) unless an excerpt says side "old".`,
+      ];
+  const inlineDiffSections = inlineDiffMode
+    ? [
+        "",
+        "Commits:",
+        "<pr_commits>",
+        limitSection(input.commitSummary?.trim() || "(none)", 12_000),
+        "</pr_commits>",
+        "",
+        "Diff stat:",
+        "<pr_diff_stat>",
+        limitSection(input.diffSummary?.trim() || "(none)", 12_000),
+        "</pr_diff_stat>",
+        "",
+        "Diff patch:",
+        "<pr_diff>",
+        limitSection(input.diffPatch?.trim() || "(none)", 60_000),
+        "</pr_diff>",
+      ]
+    : [];
   const prompt = [
-    `You prepare a guided tour of change request #${input.number} for a maintainer deciding whether it should land.`,
-    `Its head is checked out in the current directory. It is measured against \`${input.baseBranch}\` at commit ${base}; only the range ${range} belongs to it.`,
-    "",
-    "Review agents have already read every line and reported bugs. Do not hunt for bugs or nitpick naming or placement. The maintainer wants intent and judgment: what this changes, how it is put together, and the few calls only they can make. The reader walks numbered stops through the diff.",
-    "",
-    "Investigate before you answer, read-only. Change nothing. Start from:",
-    `- git diff --stat ${range}`,
-    `- git log --oneline ${base}..HEAD`,
-    `Then read the parts of the diff that carry the design (contracts, services, public surfaces, migrations, dependencies) with git diff ${range} -- <path>, and read surrounding code where you need it. Skim tests, fixtures, generated files and lockfiles. You must place every changed file, not read every line. Line numbers you return are NEW-side numbers (the + side of the hunk headers, which equal line numbers in the checked-out file) unless an excerpt says side "old".`,
+    ...introLines,
     "",
     "Return a JSON object with one key, stops: the tour.",
     '- order: stops are read in order; each builds on the ones before (contract or data shape first, then the service that implements it, then its callers and UI). One stop for a trivial change, usually 2 to 6, at most 8. A first context-only stop with no excerpts is allowed when the "why" needs it. A test that proves the change\'s main behavior belongs next to the code it proves. The last stops may group the mechanical rest (renames and churn repeated across files, snapshots, fixtures, lockfiles, docs); the reader trusts you to have checked them, so their summary says what you checked and what pattern holds.',
@@ -233,6 +269,7 @@ export function buildReviewGuidePrompt(input: ReviewGuidePromptInput) {
     "<settled_review>",
     limitSection(input.settledReview.trim() || "(nothing)", 8_000),
     "</settled_review>",
+    ...inlineDiffSections,
     ...reviewGuideStack(input.number, input.stack),
     ...reviewGuidePreferences(input.instructions),
   ].join("\n");

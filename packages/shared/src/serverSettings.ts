@@ -64,9 +64,6 @@ export function isModelSelectionProviderEnabled(
 const TEXT_GENERATION_FALLBACK_DRIVERS = [
   "codex",
   "claudeAgent",
-  "cursor",
-  "grok",
-  "muse",
   "pi",
   "opencode",
   "antigravity",
@@ -133,45 +130,149 @@ function isTextGenerationTargetUsable(
   );
 }
 
+/**
+ * Returns the configured standalone HTTP API text generator selection only when it points to an
+ * enabled entry in `settings.textGenerators`. Never falls back to a coding agent CLI.
+ */
+export function resolveStandaloneTextGenerationModelSelection(
+  settings: Pick<ServerSettings, "textGenerators" | "textGenerationModelSelection">,
+): ModelSelection | null {
+  const selection = settings.textGenerationModelSelection;
+  if (selection === null) return null;
+  const generator = textGeneratorForSelection(settings, selection.instanceId);
+  return generator?.enabled === true ? selection : null;
+}
+
+/**
+ * Resolves the active session model hierarchy used by session-owned tasks (commit message,
+ * PR content, worktree branch naming, PR review guide, and thread titles when no standalone
+ * text generator is configured).
+ * Order:
+ * 1. Active thread model (`threadModelSelection`)
+ * 2. Project default chat model (`projectSettings.defaultModelSelection`)
+ * 3. Environment default / fallback chat model (`settings.defaultModelSelection` / `fallbackModelSelection`)
+ * 4. Automatic fallback when chat default is "Automatic" (`null`): first enabled, available
+ *    coding-agent session provider in `settings.providerOrder` (never standalone text generators
+ *    and never hardcoded `codex`).
+ */
+export function resolveSessionFallbackModelSelection(input: {
+  readonly threadModelSelection?: ModelSelection | null | undefined;
+  readonly projectSettings?: Pick<ServerSettings, "defaultModelSelection"> | undefined;
+  readonly settings: Pick<
+    ServerSettings,
+    | "defaultModelSelection"
+    | "fallbackModelSelection"
+    | "providerInstances"
+    | "providerOrder"
+    | "projectSettingsOverrides"
+    | "textGenerators"
+  >;
+  readonly providers?: ReadonlyArray<ServerProvider> | undefined;
+  readonly projectId?: ProjectId | null | undefined;
+}): ModelSelection | null {
+  const explicit =
+    input.threadModelSelection ??
+    input.projectSettings?.defaultModelSelection ??
+    input.settings.defaultModelSelection ??
+    input.settings.fallbackModelSelection ??
+    null;
+  if (explicit !== null) return explicit;
+  const providers = input.providers;
+  if (!providers || providers.length === 0) return null;
+  const orderIndex = new Map(
+    (input.settings.providerOrder ?? []).map((id, idx) => [id, idx] as const),
+  );
+  const candidates = providers
+    .filter(
+      (provider) =>
+        textGeneratorForSelection(input.settings, provider.instanceId) === undefined &&
+        provider.enabled &&
+        resolveProjectProviderInstanceEnabled(
+          input.settings,
+          input.projectId ?? null,
+          provider.instanceId,
+        ) &&
+        isProviderAvailable(provider) &&
+        isProviderTextGenerationCapable(provider),
+    )
+    .toSorted((left, right) => {
+      const leftRank = orderIndex.get(left.instanceId) ?? Number.MAX_SAFE_INTEGER;
+      const rightRank = orderIndex.get(right.instanceId) ?? Number.MAX_SAFE_INTEGER;
+      return leftRank - rightRank;
+    });
+  for (const provider of candidates) {
+    const model =
+      provider.models.find((m) => m.isDefault && m.supportsTextGeneration !== false)?.slug ??
+      provider.models.find((m) => m.supportsTextGeneration !== false)?.slug ??
+      DEFAULT_MODEL_BY_PROVIDER[provider.driver];
+    if (model) {
+      return createModelSelection(provider.instanceId, model);
+    }
+  }
+  return null;
+}
+
+/**
+ * Source control writing (commit messages, PR title/body, branch naming) is handled by the active
+ * session model hierarchy rather than falling back to standalone text generators.
+ */
 export function resolveSourceControlWriterModelSelection(
   settings: ServerSettings,
   providers: ReadonlyArray<ServerProvider> | undefined,
   projectId: ProjectId | null,
-): ModelSelection {
-  const selection = settings.sourceControlWriterModelSelection;
-  return selection &&
-    resolveTextGenerationSelectionEnabled(settings, projectId, selection.instanceId) &&
-    isTextGenerationTargetUsable(settings, providers, selection.instanceId)
-    ? selection
-    : settings.textGenerationModelSelection;
+  options?: {
+    readonly threadModelSelection?: ModelSelection | null | undefined;
+    readonly fallbackSettings?: ServerSettings;
+  },
+): ModelSelection | null {
+  return resolveSessionFallbackModelSelection({
+    threadModelSelection: options?.threadModelSelection,
+    projectSettings: settings,
+    settings: options?.fallbackSettings ?? settings,
+    providers,
+    projectId,
+  });
 }
 
+/**
+ * Pull request review guides are handled by the active session model hierarchy (falling back to
+ * project/global default session model) rather than standalone text generators.
+ */
 export function resolveReviewGuideModelSelection(
   settings: ServerSettings,
   providers: ReadonlyArray<ServerProvider> | undefined,
   projectId: ProjectId | null,
-): ModelSelection {
-  const selection = settings.reviewGuideModelSelection;
-  // Text generators cannot investigate a checkout, so they never write review guides.
-  return selection &&
-    textGeneratorForSelection(settings, selection.instanceId) === undefined &&
-    resolveProjectProviderInstanceEnabled(settings, projectId, selection.instanceId) &&
-    isTextGenerationTargetUsable(settings, providers, selection.instanceId)
-    ? selection
-    : resolveSourceControlWriterModelSelection(settings, providers, projectId);
+  options?: {
+    readonly threadModelSelection?: ModelSelection | null | undefined;
+    readonly fallbackSettings?: ServerSettings;
+  },
+): ModelSelection | null {
+  return resolveSessionFallbackModelSelection({
+    threadModelSelection: options?.threadModelSelection,
+    projectSettings: settings,
+    settings: options?.fallbackSettings ?? settings,
+    providers,
+    projectId,
+  });
 }
 
-/** Transcript cleanup follows the text generation model unless its own usable model is set. */
+/**
+ * Transcript cleanup uses its own standalone override when set and enabled, otherwise falls back
+ * to the global standalone HTTP API text generation model (never silently to coding agents).
+ */
 export function resolveSpeechPostProcessingModelSelection(
   settings: ServerSettings,
   providers?: ReadonlyArray<ServerProvider>,
-): ModelSelection {
+): ModelSelection | null {
   const selection = settings.speechPostProcessingModelSelection;
-  return selection &&
-    isModelSelectionProviderEnabled(settings, selection) &&
+  if (
+    selection &&
+    textGeneratorForSelection(settings, selection.instanceId)?.enabled === true &&
     isTextGenerationTargetUsable(settings, providers, selection.instanceId)
-    ? selection
-    : settings.textGenerationModelSelection;
+  ) {
+    return selection;
+  }
+  return resolveStandaloneTextGenerationModelSelection(settings);
 }
 
 export interface PersistedServerObservabilitySettings {
@@ -668,16 +769,28 @@ export function applyServerSettingsPatch(
     providerHealthRefreshInterval: resolvedBackgroundActivity.providerHealthRefreshInterval,
     backgroundActivityProfile: resolvedBackgroundActivity.profile,
   };
-  if (!selectionPatch) {
+  if (selectionPatch === undefined) {
     return nextWithReplacements;
   }
+  if (selectionPatch === null) {
+    return {
+      ...nextWithReplacements,
+      textGenerationModelSelection: null,
+    };
+  }
 
-  const instanceId = selectionPatch.instanceId ?? current.textGenerationModelSelection.instanceId;
-  const model = selectionPatch.model ?? current.textGenerationModelSelection.model;
+  const instanceId = selectionPatch.instanceId ?? current.textGenerationModelSelection?.instanceId;
+  const model = selectionPatch.model ?? current.textGenerationModelSelection?.model;
+  if (instanceId === undefined || model === undefined) {
+    return {
+      ...nextWithReplacements,
+      textGenerationModelSelection: current.textGenerationModelSelection,
+    };
+  }
   const options = shouldReplaceTextGenerationModelSelection(selectionPatch)
     ? selectionPatch.options
     : mergeModelSelectionOptionsById({
-        current: current.textGenerationModelSelection.options,
+        current: current.textGenerationModelSelection?.options,
         patch: selectionPatch.options,
       });
 

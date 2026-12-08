@@ -95,6 +95,11 @@ export interface ReviewGuideGenerationInput {
   settledReview: string;
   instructions?: string | undefined;
   stack?: ReadonlyArray<ReviewGuideStackLayer> | undefined;
+  /** Optional inline diff context used when the active session driver does not support read-only repo investigation. */
+  commitSummary?: string | undefined;
+  diffSummary?: string | undefined;
+  diffPatch?: string | undefined;
+  allowWithoutInvestigation?: boolean | undefined;
   modelSelection: ModelSelection;
   projectId?: ProjectId | null | undefined;
 }

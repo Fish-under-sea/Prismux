@@ -115,7 +115,7 @@ export const make = Effect.gen(function* () {
         Effect.fail(
           new TextGenerationError({
             operation: request.operation,
-            detail: `${label} is off. Turn it on in Settings → Providers.`,
+            detail: `${label} is off. Turn it on in Settings → Agents → Defaults & policies → Text generation.`,
           }),
         )) satisfies TextGenerationOperations.Runner;
     }

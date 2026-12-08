@@ -43,22 +43,32 @@ export function filterSharedServerPatch(
   sourceSettings = settings,
   targetIsSource = false,
 ): ServerSettingsPatch {
-  const instanceId =
-    patch.textGenerationModelSelection?.instanceId ??
-    sourceSettings?.textGenerationModelSelection.instanceId;
-  if (
-    !targetIsSource &&
-    patch.textGenerationModelSelection &&
-    (!settings ||
+  const selectionPatch = patch.textGenerationModelSelection;
+  if (!targetIsSource && selectionPatch !== undefined && selectionPatch !== null) {
+    const instanceId =
+      selectionPatch.instanceId ?? sourceSettings?.textGenerationModelSelection?.instanceId;
+    const targetCurrent = settings?.textGenerationModelSelection;
+    const mergedInstanceId = selectionPatch.instanceId ?? targetCurrent?.instanceId;
+    const mergedModel = selectionPatch.model ?? targetCurrent?.model;
+    const mergedSelection =
+      mergedInstanceId !== undefined && mergedModel !== undefined
+        ? {
+            ...(targetCurrent ?? {}),
+            ...selectionPatch,
+            instanceId: mergedInstanceId,
+            model: mergedModel,
+          }
+        : null;
+    if (
+      !settings ||
       (instanceId !== undefined &&
         (sourceSettings?.providerInstances[instanceId]?.driver ?? instanceId) !==
           (settings.providerInstances[instanceId]?.driver ?? instanceId)) ||
-      !isModelSelectionProviderEnabled(settings, {
-        ...settings.textGenerationModelSelection,
-        ...patch.textGenerationModelSelection,
-      }))
-  ) {
-    patch = Struct.omit(patch, ["textGenerationModelSelection"]);
+      mergedSelection === null ||
+      !isModelSelectionProviderEnabled(settings, mergedSelection)
+    ) {
+      patch = Struct.omit(patch, ["textGenerationModelSelection"]);
+    }
   }
   return settings ? patch : Struct.omit(patch, ["continueThreadsAfterServerUpdate"]);
 }

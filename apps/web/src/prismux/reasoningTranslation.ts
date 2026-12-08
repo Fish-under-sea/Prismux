@@ -147,7 +147,7 @@ export function resolveReasoningTranslationModelKey(
     const selection =
       serverSettings.reasoningTranslationModelSelection ??
       serverSettings.textGenerationModelSelection;
-    return `${selection.instanceId}:${selection.model}`;
+    return selection ? `${selection.instanceId}:${selection.model}` : "text_model:unconfigured";
   }
   const official = serverSettings.reasoningTranslationOfficialApi;
   const detail = official.model.trim() || official.endpoint.trim();

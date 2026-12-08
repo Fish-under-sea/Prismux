@@ -29,6 +29,7 @@ import type {
   GitActionProgressEvent,
   GitPreparePullRequestThreadInput,
   ModelSelection,
+  ServerProvider,
 } from "@prismux/core-contracts";
 
 import {
@@ -642,8 +643,43 @@ function preparePullRequestThread(
   return manager.preparePullRequestThread(input);
 }
 
+function makeMockServerProviders(): ReadonlyArray<ServerProvider> {
+  const checkedAt = "2026-09-27T00:00:00.000Z";
+  return [
+    {
+      instanceId: ProviderInstanceId.make("codex"),
+      driver: ProviderDriverKind.make("codex"),
+      label: "Codex",
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt,
+      models: [{ slug: "gpt-5.4-mini", name: "GPT-5.4 Mini", isCustom: false, isDefault: true }],
+      capabilities: { sessionModelSwitch: "in-session" },
+    },
+    {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      label: "Claude Code",
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt,
+      models: [
+        { slug: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", isCustom: false, isDefault: true },
+      ],
+      capabilities: { sessionModelSwitch: "in-session" },
+    },
+  ];
+}
+
 function makeManager(input?: {
   providerScenario?: FakeProviderScenario;
+  providers?: ReadonlyArray<ServerProvider>;
   pullRequests?: Partial<PullRequestService.PullRequestService["Service"]>;
   sourceControlProvider?: SourceControlProvider["Service"];
   textGeneration?: Partial<FakeGitTextGeneration>;
@@ -755,7 +791,7 @@ function makeManager(input?: {
     Layer.succeed(TextGeneration.TextGeneration, textGeneration),
     Layer.mock(PullRequestService.PullRequestService)(input?.pullRequests ?? {}),
     Layer.mock(ProviderRegistry.ProviderRegistry)({
-      getProviders: Effect.succeed([]),
+      getProviders: Effect.succeed(input?.providers ?? makeMockServerProviders()),
     }),
     Layer.succeed(
       ProjectSetupScriptRunner.ProjectSetupScriptRunner,
@@ -3726,7 +3762,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
       const { manager } = yield* makeManager({
         serverSettings: {
-          textGenerationModelSelection: {
+          defaultModelSelection: {
             instanceId: ProviderInstanceId.make("claudeAgent"),
             model: "claude-sonnet-4-5",
           },
@@ -3791,44 +3827,64 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("falls back when the dedicated source control writer is unavailable", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("prismux-git-manager-");
-      yield* initRepo(repoDir);
-      NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "hello\nworld\n");
-      const missingInstanceId = ProviderInstanceId.make("missing_writer");
-      let generatedModelSelection:
-        | TextGeneration.CommitMessageGenerationInput["modelSelection"]
-        | undefined;
+  it.effect(
+    "uses active session/default model instead of legacy sourceControlWriterModelSelection or standalone textGenerationModelSelection",
+    () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("prismux-git-manager-");
+        yield* initRepo(repoDir);
+        NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "hello\nworld\n");
+        const missingInstanceId = ProviderInstanceId.make("missing_writer");
+        const standaloneId = ProviderInstanceId.make("tg-openai");
+        const sessionModel: ModelSelection = {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "claude-sonnet-4-6",
+        };
+        let generatedModelSelection:
+          | TextGeneration.CommitMessageGenerationInput["modelSelection"]
+          | undefined;
 
-      const { manager } = yield* makeManager({
-        serverSettings: {
-          providerInstances: {
-            [missingInstanceId]: {
-              driver: ProviderDriverKind.make("missing-driver"),
-              config: {},
+        const { manager } = yield* makeManager({
+          serverSettings: {
+            providerInstances: {
+              [missingInstanceId]: {
+                driver: ProviderDriverKind.make("missing-driver"),
+                config: {},
+              },
+            },
+            textGenerators: {
+              [standaloneId]: {
+                kind: "openaiCompatible",
+                baseUrl: "https://api.example.com/v1",
+                apiKey: "sk-test",
+                enabled: true,
+              },
+            },
+            textGenerationModelSelection: {
+              instanceId: standaloneId,
+              model: "gpt-4o-mini",
+            },
+            sourceControlWriterModelSelection: {
+              instanceId: missingInstanceId,
+              model: "missing-model",
+            },
+            defaultModelSelection: sessionModel,
+          },
+          textGeneration: {
+            generateCommitMessage: (input) => {
+              generatedModelSelection = input.modelSelection;
+              return Effect.succeed({ subject: "Use the active session writer", body: "" });
             },
           },
-          sourceControlWriterModelSelection: {
-            instanceId: missingInstanceId,
-            model: "missing-model",
-          },
-        },
-        textGeneration: {
-          generateCommitMessage: (input) => {
-            generatedModelSelection = input.modelSelection;
-            return Effect.succeed({ subject: "Use the available writer", body: "" });
-          },
-        },
-      });
+        });
 
-      yield* runStackedAction(manager, {
-        cwd: repoDir,
-        action: "commit",
-      });
+        yield* runStackedAction(manager, {
+          cwd: repoDir,
+          action: "commit",
+        });
 
-      expect(generatedModelSelection).toEqual(DEFAULT_SERVER_SETTINGS.textGenerationModelSelection);
-    }),
+        expect(generatedModelSelection).toEqual(sessionModel);
+      }),
   );
 
   it.effect("uses an explicit project's provider settings for generated commit text", () =>
@@ -3837,7 +3893,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* initRepo(repoDir);
       NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "hello\nproject\n");
       const projectId = ProjectId.make("project:git-action-settings");
-      const disabledInstanceId = DEFAULT_SERVER_SETTINGS.textGenerationModelSelection.instanceId;
+      const disabledInstanceId = ProviderInstanceId.make("codex");
       let generatedModelSelection:
         | TextGeneration.CommitMessageGenerationInput["modelSelection"]
         | undefined;
@@ -3869,98 +3925,110 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("prefers a V2-native thread's project settings over an explicit project", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("prismux-git-manager-");
-      yield* initRepo(repoDir);
-      NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "hello\nproject\n");
-      const projectId = ProjectId.make("project:git-settings");
-      const threadId = ThreadId.make("thread:git-settings");
-      const projectModel: ModelSelection = {
-        instanceId: ProviderInstanceId.make("codex"),
-        model: "gpt-project-writer",
-      };
-      const providerInstanceId = ProviderInstanceId.make("codex");
-      const createdAt = DateTime.makeUnsafe("2026-09-27T00:00:00.000Z");
-      let generatedModelSelection:
-        | TextGeneration.CommitMessageGenerationInput["modelSelection"]
-        | undefined;
+  it.effect(
+    "prefers the V2-native thread's active modelSelection over project defaults for commit text",
+    () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("prismux-git-manager-");
+        yield* initRepo(repoDir);
+        NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "hello\nproject\n");
+        const projectId = ProjectId.make("project:git-settings");
+        const threadId = ThreadId.make("thread:git-settings");
+        const threadModel: ModelSelection = {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-5",
+        };
+        const projectDefaultModel: ModelSelection = {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-project-writer",
+        };
+        const providerInstanceId = ProviderInstanceId.make("codex");
+        const createdAt = DateTime.makeUnsafe("2026-09-27T00:00:00.000Z");
+        let generatedModelSelection:
+          | TextGeneration.CommitMessageGenerationInput["modelSelection"]
+          | undefined;
 
-      const { manager } = yield* makeManager({
-        serverSettings: {
-          projectSettingsOverrides: { [projectId]: { textGenerationModelSelection: projectModel } },
-        },
-        textGeneration: {
-          generateCommitMessage: (input) => {
-            generatedModelSelection = input.modelSelection;
-            return Effect.succeed({ subject: "Use the project writer", body: "" });
+        const { manager } = yield* makeManager({
+          serverSettings: {
+            projectSettingsOverrides: {
+              [projectId]: { defaultModelSelection: projectDefaultModel },
+            },
           },
-        },
-        seed: Effect.gen(function* () {
-          yield* (yield* ProjectStore.ProjectStoreV2).apply({
-            sequence: 1,
-            eventId: EventId.make("event:git-settings:project"),
-            aggregateKind: "project",
-            aggregateId: projectId,
-            occurredAt: DateTime.formatIso(createdAt),
-            commandId: null,
-            causationEventId: null,
-            correlationId: null,
-            metadata: {},
-            type: "project.created",
-            payload: {
-              projectId,
-              title: "Git settings",
-              workspaceRoot: "/elsewhere",
-              defaultModelSelection: null,
-              scripts: [],
-              createdAt: DateTime.formatIso(createdAt),
-              updatedAt: DateTime.formatIso(createdAt),
+          textGeneration: {
+            generateCommitMessage: (input) => {
+              generatedModelSelection = input.modelSelection;
+              return Effect.succeed({ subject: "Use the thread session model", body: "" });
             },
-          });
-          yield* (yield* ProjectionStore.ProjectionStoreV2).apply({
-            id: EventId.make("event:git-settings:thread"),
-            type: "thread.created",
-            threadId,
-            providerInstanceId,
-            occurredAt: createdAt,
-            payload: {
-              createdBy: "user",
-              creationSource: "web",
-              id: threadId,
-              projectId,
-              title: "Git settings",
+          },
+          seed: Effect.gen(function* () {
+            yield* (yield* ProjectStore.ProjectStoreV2).apply({
+              sequence: 1,
+              eventId: EventId.make("event:git-settings:project"),
+              aggregateKind: "project",
+              aggregateId: projectId,
+              occurredAt: DateTime.formatIso(createdAt),
+              commandId: null,
+              causationEventId: null,
+              correlationId: null,
+              metadata: {},
+              type: "project.created",
+              payload: {
+                projectId,
+                title: "Git settings",
+                workspaceRoot: "/elsewhere",
+                defaultModelSelection: null,
+                scripts: [],
+                createdAt: DateTime.formatIso(createdAt),
+                updatedAt: DateTime.formatIso(createdAt),
+              },
+            });
+            yield* (yield* ProjectionStore.ProjectionStoreV2).apply({
+              id: EventId.make("event:git-settings:thread"),
+              type: "thread.created",
+              threadId,
               providerInstanceId,
-              modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
-              runtimeMode: "full-access",
-              interactionMode: "default",
-              branch: null,
-              worktreePath: repoDir,
-              activeProviderThreadId: null,
-              lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-              forkedFrom: null,
-              createdAt,
-              updatedAt: createdAt,
-              archivedAt: null,
-              settledOverride: null,
-              settledAt: null,
-              lastVisitedAt: null,
-              deletedAt: null,
-            },
-          });
-        }),
-      });
+              occurredAt: createdAt,
+              payload: {
+                createdBy: "user",
+                creationSource: "web",
+                id: threadId,
+                projectId,
+                title: "Git settings",
+                providerInstanceId,
+                modelSelection: threadModel,
+                runtimeMode: "full-access",
+                interactionMode: "default",
+                branch: null,
+                worktreePath: repoDir,
+                activeProviderThreadId: null,
+                lineage: {
+                  parentThreadId: null,
+                  relationshipToParent: null,
+                  rootThreadId: threadId,
+                },
+                forkedFrom: null,
+                createdAt,
+                updatedAt: createdAt,
+                archivedAt: null,
+                settledOverride: null,
+                settledAt: null,
+                lastVisitedAt: null,
+                deletedAt: null,
+              },
+            });
+          }),
+        });
 
-      yield* manager.runStackedAction({
-        actionId: "test-action-id",
-        cwd: repoDir,
-        action: "commit",
-        threadId,
-        projectId: ProjectId.make("project:other"),
-      });
+        yield* manager.runStackedAction({
+          actionId: "test-action-id",
+          cwd: repoDir,
+          action: "commit",
+          threadId,
+          projectId: ProjectId.make("project:other"),
+        });
 
-      expect(generatedModelSelection).toEqual(projectModel);
-    }),
+        expect(generatedModelSelection).toEqual(threadModel);
+      }),
   );
 
   it.effect.each([undefined, ["README.md"]])(

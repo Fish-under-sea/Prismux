@@ -9,6 +9,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   SourceControlProviderKind,
+  type ModelSelection,
   type ProjectId,
   type ScopedThreadRef,
   type ThreadId,
@@ -165,7 +166,11 @@ interface GitActionsControlProps extends GitActionsViewProps {
   /** Picks the environment and where toasts and links open. */
   threadRef: ScopedThreadRef | null;
   /** The work the actions belong to: its settings apply, and a created pull request links to it. */
-  owner?: { readonly threadId?: ThreadId; readonly projectId?: ProjectId };
+  owner?: {
+    readonly threadId?: ThreadId;
+    readonly projectId?: ProjectId;
+    readonly modelSelection?: ModelSelection;
+  };
   /** Absent when no thread's branch follows this folder; a new branch then needs no thread. */
   branchFollower?: GitActionsBranchFollower;
   /** Hides the action and changes rows until there is something to commit, push, or review. */
@@ -1254,6 +1259,7 @@ function CheckoutGitActionsControl({
       ...(filePaths ? { filePaths } : {}),
       ...(owner?.threadId ? { threadId: owner.threadId } : {}),
       ...(owner?.projectId ? { projectId: owner.projectId } : {}),
+      ...(owner?.modelSelection ? { modelSelection: owner.modelSelection } : {}),
     });
 
     if (result._tag === "Failure") {
@@ -2077,6 +2083,22 @@ export default function ThreadGitActionsControl({
   );
   const activeServerThread =
     activeServerThreadShell ?? activeServerThreadProjection?.projection.thread ?? null;
+  const activeDraftModelSelection = useComposerDraftStore((store) => {
+    if (activeServerThread) return null;
+    const key = draftId
+      ? draftId
+      : activeThreadRef
+        ? `${activeThreadRef.environmentId}:${activeThreadRef.threadId}`
+        : null;
+    const draft = key ? store.draftsByThreadKey[key] : undefined;
+    const provider = draft?.activeProvider ?? store.stickyActiveProvider;
+    if (!provider) return null;
+    return (
+      draft?.modelSelectionByProvider?.[provider] ??
+      store.stickyModelSelectionByProvider?.[provider] ??
+      null
+    );
+  });
   const isLocalDraftThread = activeDraftThread !== null && activeServerThread === null;
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const changesBaseRef = useDiffPanelStore((state) =>
@@ -2180,6 +2202,9 @@ export default function ThreadGitActionsControl({
       owner={{
         ...(activeServerThread ? { threadId: activeServerThread.id } : {}),
         ...(activeDraftThread ? { projectId: activeDraftThread.projectId } : {}),
+        ...(!activeServerThread && activeDraftModelSelection
+          ? { modelSelection: activeDraftModelSelection }
+          : {}),
       }}
       branchFollower={{
         canFollow: () =>

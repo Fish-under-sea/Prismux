@@ -58,8 +58,6 @@ import { fromJsonStringPretty, fromLenientJson } from "@prismux/core-shared/sche
 import {
   applyServerSettingsPatch,
   deriveLegacyProjectOverrides,
-  fallbackTextGenerationModelSelection,
-  isModelSelectionProviderEnabled,
 } from "@prismux/core-shared/serverSettings";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
@@ -871,64 +869,64 @@ function migrateLegacyProviderSettings(
 
 const ACP_REGISTRY_DRIVER = ProviderDriverKind.make("acpRegistry");
 
-function selectionSupportsTextGeneration(
-  settings: ServerSettings,
-  selection: ModelSelection,
-): boolean {
-  return settings.providerInstances[selection.instanceId]?.driver !== ACP_REGISTRY_DRIVER;
-}
-
 type DriverAllowed = (driver: ProviderDriverKind) => boolean;
 const anyDriver: DriverAllowed = () => true;
 
-function isHiddenDefaultProviderInstance(
-  settings: ServerSettings,
-  instanceId: ProviderInstanceId,
-): boolean {
-  return (
-    !Object.hasOwn(settings.providerInstances, instanceId) &&
-    settings.hiddenDefaultProviderInstances.includes(instanceId)
-  );
-}
-
+/**
+ * 文本生成模型严格限定为已启用的独立无头 HTTP API 文本生成器（settings.textGenerators）。
+ * 若未配置、被禁用、或历史残留指向 Coding Agent（如 codex），有效值一律归 null，绝不回退偷调任何 Agent CLI。
+ */
 function resolveTextGenerationProvider(
   settings: ServerSettings,
-  isDriverAllowed: DriverAllowed = anyDriver,
+  _isDriverAllowed: DriverAllowed = anyDriver,
 ): ServerSettings {
   const selection = settings.textGenerationModelSelection;
+  if (selection === null) return settings;
   const textGenerator = textGeneratorForSelection(settings, selection.instanceId);
-  if (textGenerator !== undefined) {
-    return textGenerator.enabled
-      ? settings
-      : fallbackTextGenerationProvider(settings, isDriverAllowed);
+  if (textGenerator?.enabled === true) {
+    return settings;
   }
-  return !isHiddenDefaultProviderInstance(settings, selection.instanceId) &&
-    isModelSelectionProviderEnabled(settings, selection) &&
-    selectionSupportsTextGeneration(settings, selection) &&
-    isDriverAllowed(
-      settings.providerInstances[selection.instanceId]?.driver ??
-        ProviderDriverKind.make(selection.instanceId),
-    )
-    ? settings
-    : fallbackTextGenerationProvider(settings, isDriverAllowed);
+  return { ...settings, textGenerationModelSelection: null };
 }
 
-function fallbackTextGenerationProvider(
-  settings: ServerSettings,
-  isDriverAllowed: DriverAllowed,
-): ServerSettings {
-  const fallback = fallbackTextGenerationModelSelection(
-    settings.providerInstances,
-    (instanceId, driver) =>
-      // A default instance id can be configured with another driver.
-      !isHiddenDefaultProviderInstance(settings, instanceId) &&
-      isDriverAllowed(settings.providerInstances[instanceId]?.driver ?? driver) &&
-      resolveProviderInstanceEnabled(
-        settings.providerInstances[instanceId] ?? { driver, config: {} },
-      ),
-    { defaultModelSelection: settings.defaultModelSelection },
-  );
-  return fallback === null ? settings : { ...settings, textGenerationModelSelection: fallback };
+function migrateLegacyNonStandaloneTextGeneration(settings: ServerSettings): ServerSettings {
+  let changed = false;
+  let nextTextGen = settings.textGenerationModelSelection;
+  if (
+    nextTextGen !== null &&
+    textGeneratorForSelection(settings, nextTextGen.instanceId) === undefined
+  ) {
+    nextTextGen = null;
+    changed = true;
+  }
+  let nextProjectOverrides = settings.projectSettingsOverrides;
+  let overridesChanged = false;
+  const updatedOverrides: Record<ProjectId, ProjectSettingsOverrides> = {};
+  for (const [projectId, override] of Object.entries(settings.projectSettingsOverrides)) {
+    const projectTextGen = override.textGenerationModelSelection;
+    if (
+      projectTextGen !== undefined &&
+      projectTextGen !== null &&
+      textGeneratorForSelection(settings, projectTextGen.instanceId) === undefined
+    ) {
+      const { textGenerationModelSelection: _dropped, ...rest } = override;
+      updatedOverrides[projectId as ProjectId] = rest;
+      overridesChanged = true;
+    } else {
+      updatedOverrides[projectId as ProjectId] = override;
+    }
+  }
+  if (overridesChanged) {
+    nextProjectOverrides = updatedOverrides;
+    changed = true;
+  }
+  return changed
+    ? {
+        ...settings,
+        textGenerationModelSelection: nextTextGen,
+        projectSettingsOverrides: nextProjectOverrides,
+      }
+    : settings;
 }
 
 const ATOMIC_SETTINGS_KEYS: ReadonlySet<string> = new Set([
@@ -1278,7 +1276,9 @@ const make = Effect.gen(function* () {
         ? settings
         : migrateLegacyProviderSettings(settings, legacyProviders, providerHistory),
     );
-    const healed = settingsFileTrusted ? autoHealDshProviderInstanceConfig(loaded) : loaded;
+    const healed = settingsFileTrusted
+      ? migrateLegacyNonStandaloneTextGeneration(autoHealDshProviderInstanceConfig(loaded))
+      : loaded;
     const folded = settingsFileTrusted
       ? foldLegacyProjectSettings(healed, legacyProjectRows)
       : healed;

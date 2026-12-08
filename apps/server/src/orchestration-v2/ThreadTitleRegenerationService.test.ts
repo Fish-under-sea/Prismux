@@ -55,6 +55,7 @@ const adapter = {
 function makeHarness(
   options: {
     readonly generateTitle?: TextGeneration.TextGeneration["Service"]["generateThreadTitle"];
+    readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
   } = {},
 ) {
   const layerDatabase = SqlitePersistence.layerMemory;
@@ -62,9 +63,13 @@ function makeHarness(
   const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
     { name: "thread-title-regeneration" },
     layerRegistry,
-    { databaseLayer: layerDatabase, runEffectWorker: false },
+    {
+      databaseLayer: layerDatabase,
+      runEffectWorker: false,
+      ...(options.serverSettings ? { serverSettingsOverrides: options.serverSettings } : {}),
+    },
   );
-  const layerServerSettings = ServerSettings.layerTest({});
+  const layerServerSettings = ServerSettings.layerTest(options.serverSettings ?? {});
   const layerThreadManagement = ThreadManagement.layer.pipe(
     Layer.provide(layerOrchestrator),
     Layer.provide(layerServerSettings),
@@ -979,14 +984,123 @@ describe("ThreadTitleRegenerationService", () => {
   );
 
   it.effect(
-    "automatically regenerates thread title after each completed normal turn and strictly blocks when titleRenamed is true",
+    "skips auto title regeneration when threadTitleAutoRefreshEnabled is off (default), and refreshes every N turns starting from turn >= 2 when enabled while honoring titleRenamed lock",
     () =>
       Effect.gen(function* () {
+        // Part A: default setting (threadTitleAutoRefreshEnabled: false) never auto-regenerates after turns.
+        const offHarness = makeHarness({
+          generateTitle: () => Effect.succeed({ title: "不应该触发的自动标题" }),
+        });
+        yield* Effect.gen(function* () {
+          const outbox = yield* EffectOutbox.EffectOutboxV2;
+          const eventSink = yield* EventSink.EventSinkV2;
+          const threadId = yield* createThread({
+            command: "command:auto-title-off:create",
+            thread: "thread:auto-title-off",
+          });
+          const now = yield* DateTime.now;
+          const runId = RunId.make("run:auto-title-off:1");
+          const userMessageId = MessageId.make(`${runId}:user`);
+          const providerThreadId = ProviderThreadId.make(`${threadId}:provider`);
+          const runPayload = {
+            id: runId,
+            threadId,
+            ordinal: 1,
+            providerInstanceId: modelSelection.instanceId,
+            modelSelection,
+            providerThreadId,
+            userMessageId,
+            rootNodeId: null,
+            activeAttemptId: null,
+            status: "completed" as const,
+            requestedAt: now,
+            startedAt: now,
+            completedAt: now,
+            checkpointId: null,
+            contextHandoffId: null,
+          };
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make(`${runId}:created`),
+                type: "run.created",
+                threadId,
+                runId,
+                occurredAt: now,
+                payload: { ...runPayload, status: "running", completedAt: null },
+              },
+              {
+                id: EventId.make(`${runId}:user`),
+                type: "message.updated",
+                threadId,
+                runId,
+                occurredAt: now,
+                payload: {
+                  id: userMessageId,
+                  threadId,
+                  runId,
+                  nodeId: null,
+                  role: "user",
+                  text: "Simple test message",
+                  attachments: [],
+                  streaming: false,
+                  createdBy: "user",
+                  creationSource: "web",
+                  createdAt: now,
+                  updatedAt: now,
+                },
+              },
+              {
+                id: EventId.make(`${runId}:assistant`),
+                type: "message.updated",
+                threadId,
+                runId,
+                occurredAt: now,
+                payload: {
+                  id: MessageId.make(`${runId}:assistant`),
+                  threadId,
+                  runId,
+                  nodeId: null,
+                  role: "assistant",
+                  text: "Done.",
+                  attachments: [],
+                  streaming: false,
+                  createdBy: "agent",
+                  creationSource: "server",
+                  createdAt: now,
+                  updatedAt: now,
+                },
+              },
+              {
+                id: EventId.make(`${runId}:completed`),
+                type: "run.updated",
+                threadId,
+                runId,
+                occurredAt: now,
+                payload: runPayload,
+              },
+            ],
+          });
+          assert.deepEqual(
+            yield* outbox.listByCommandId(CommandId.make(`command:auto-title-regenerate:${runId}`)),
+            [],
+          );
+        }).pipe(Effect.provide(offHarness.layer));
+
+        // Part B: enabled with interval = 2 -> turn 1 skipped (no initial double-fire!), /compact skipped,
+        // turn 2 triggers auto-refresh, and manual rename permanently locks turn 4.
+        const observedSelections: Array<unknown> = [];
         const harness = makeHarness({
-          generateTitle: ({ previousTitle }) =>
-            Effect.succeed({
-              title: previousTitle === "Seed title" ? "首轮总结标题" : "二轮更新标题",
-            }),
+          serverSettings: {
+            threadTitleAutoRefreshEnabled: true,
+            threadTitleAutoRefreshIntervalTurns: 2,
+          },
+          generateTitle: ({ modelSelection: usedSelection, previousTitle }) => {
+            observedSelections.push(usedSelection);
+            return Effect.succeed({
+              title: previousTitle === "Seed title" ? "二轮刷新标题" : "后续刷新标题",
+            });
+          },
         });
         yield* Effect.gen(function* () {
           const threads = yield* ThreadManagement.ThreadManagementService;
@@ -1116,7 +1230,7 @@ describe("ThreadTitleRegenerationService", () => {
             thread: "thread:auto-title",
           });
 
-          // Turn 1 completes -> auto-regeneration enqueued and executed
+          // Turn 1 completes -> NEVER double-fires right after initial title generation!
           const run1 = RunId.make("run:auto-title:1");
           const autoCmd1 = CommandId.make(`command:auto-title-regenerate:${run1}`);
           yield* completeTurn({
@@ -1126,15 +1240,8 @@ describe("ThreadTitleRegenerationService", () => {
             user: "Fix OAuth login callback timeout",
             assistant: "I updated the OAuth callback handler timeout.",
           });
-          yield* waitForRegenEffect(threadId, autoCmd1);
-          yield* titleRegeneration.execute({
-            threadId,
-            requestId: autoCmd1,
-            kind: { type: "regenerate" },
-          });
-          assert.equal((yield* threads.getThreadProjection(threadId)).thread.title, "首轮总结标题");
 
-          // Maintenance turn (/compact) completes -> skipped (verified once subsequent Turn 2 drains)
+          // Maintenance turn (/compact) completes -> skipped
           const compactRun = RunId.make("run:auto-title:compact");
           const compactCmd = CommandId.make(`command:auto-title-regenerate:${compactRun}`);
           yield* completeTurn({
@@ -1145,7 +1252,7 @@ describe("ThreadTitleRegenerationService", () => {
             assistant: "Context compacted.",
           });
 
-          // Turn 2 completes -> auto-regeneration fires again to keep title fresh
+          // Turn 2 completes (2nd normal turn % interval 2 === 0) -> triggers auto-refresh!
           const run2 = RunId.make("run:auto-title:2");
           const autoCmd2 = CommandId.make(`command:auto-title-regenerate:${run2}`);
           yield* completeTurn({
@@ -1156,13 +1263,16 @@ describe("ThreadTitleRegenerationService", () => {
             assistant: "Added exponential backoff retries for OAuth token refresh.",
           });
           yield* waitForRegenEffect(threadId, autoCmd2);
+          assert.deepEqual(yield* outbox.listByCommandId(autoCmd1), []);
           assert.deepEqual(yield* outbox.listByCommandId(compactCmd), []);
           yield* titleRegeneration.execute({
             threadId,
             requestId: autoCmd2,
             kind: { type: "regenerate" },
           });
-          assert.equal((yield* threads.getThreadProjection(threadId)).thread.title, "二轮更新标题");
+          assert.equal((yield* threads.getThreadProjection(threadId)).thread.title, "二轮刷新标题");
+          // With no standalone text generator configured, falls back to the thread's own session model.
+          assert.deepEqual(observedSelections, [modelSelection]);
 
           // User manually renames thread -> sets titleRenamed: true and locks permanently
           yield* threads.dispatch({
@@ -1175,32 +1285,47 @@ describe("ThreadTitleRegenerationService", () => {
           assert.equal(renamed.thread.title, "主人自定义的固定标题");
           assert.equal(renamed.thread.titleRenamed, true);
 
-          // Turn 4 completes after manual rename -> STRICTLY BLOCKED (0 effects, title preserved)
+          // Turn 3 + Turn 4 complete after manual rename -> STRICTLY BLOCKED (0 effects, title preserved)
+          const run3 = RunId.make("run:auto-title:3");
+          yield* completeTurn({
+            threadId,
+            runId: run3,
+            ordinal: 4,
+            user: "Inspect WAL journal mode",
+            assistant: "WAL mode is active.",
+          });
           const run4 = RunId.make("run:auto-title:4");
           const autoCmd4 = CommandId.make(`command:auto-title-regenerate:${run4}`);
           yield* completeTurn({
             threadId,
             runId: run4,
-            ordinal: 4,
+            ordinal: 5,
             user: "Switch topic to SQLite WAL tuning",
             assistant: "Updated SQLite WAL checkpoint settings.",
           });
 
-          // Complete a control turn on a second unlocked thread to guarantee the event stream drained run4
+          // Complete 2 control turns on a second unlocked thread to guarantee the event stream drained run4
           const controlThreadId = yield* createThread({
             command: "command:auto-title:control:create",
             thread: "thread:auto-title:control",
           });
-          const controlRun = RunId.make("run:auto-title:control:1");
-          const controlCmd = CommandId.make(`command:auto-title-regenerate:${controlRun}`);
           yield* completeTurn({
             threadId: controlThreadId,
-            runId: controlRun,
+            runId: RunId.make("run:auto-title:control:1"),
             ordinal: 1,
+            user: "Check SQLite WAL settings",
+            assistant: "Checked.",
+          });
+          const controlRun2 = RunId.make("run:auto-title:control:2");
+          const controlCmd2 = CommandId.make(`command:auto-title-regenerate:${controlRun2}`);
+          yield* completeTurn({
+            threadId: controlThreadId,
+            runId: controlRun2,
+            ordinal: 2,
             user: "Verify SQLite WAL checkpoint metrics",
             assistant: "Checkpoint metrics look healthy.",
           });
-          yield* waitForRegenEffect(controlThreadId, controlCmd);
+          yield* waitForRegenEffect(controlThreadId, controlCmd2);
 
           assert.deepEqual(yield* outbox.listByCommandId(autoCmd4), []);
           const afterLockedTurn = yield* threads.getThreadProjection(threadId);

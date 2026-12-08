@@ -9,10 +9,13 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import {
   PullRequestOperationError,
+  type ModelSelection,
   type PullRequestDetail,
+  type PullRequestGenerateReviewGuideInput,
   type PullRequestRef,
   type PullRequestReviewGuide,
   type PullRequestReviewGuideResult,
@@ -26,6 +29,7 @@ import { resolveProjectSettings } from "@prismux/core-shared/projectSettings";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 
 import * as ServerConfig from "../config.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as PullRequestReviewGuides from "../persistence/PullRequestReviewGuides.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -33,12 +37,14 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { PATCH_RENDER_PREFIX_ARGS } from "../vcs/GitVcsDriverCore.ts";
+import { listLinkedPullRequestThreads } from "./linkedThreads.ts";
 import * as PullRequestService from "./PullRequestService.ts";
 import { ownPullRequestRepositories, pullRequestSyncKey } from "./pullRequestSyncKey.ts";
 import { reviewGuideInputFromPullRequest } from "./pullRequestReviewGuideInput.ts";
 import { normalizeReviewGuide, parseReviewGuideChange } from "./pullRequestReviewGuideNormalize.ts";
 
 const COMMIT_HASH_PATTERN = /^[0-9a-f]{7,64}$/;
+const INVESTIGATING_REVIEW_GUIDE_DRIVERS = new Set(["codex", "claudeAgent"]);
 
 export class PullRequestReviewGuideService extends Context.Service<
   PullRequestReviewGuideService,
@@ -47,7 +53,7 @@ export class PullRequestReviewGuideService extends Context.Service<
       input: PullRequestRef,
     ) => Effect.Effect<PullRequestReviewGuideResult, PullRequestService.PullRequestError>;
     readonly generate: (
-      input: PullRequestRef,
+      input: PullRequestGenerateReviewGuideInput,
     ) => Effect.Effect<
       PullRequestReviewGuideResult & { readonly started: boolean },
       PullRequestService.PullRequestError
@@ -71,6 +77,8 @@ const make = Effect.gen(function* () {
   const git = yield* GitVcsDriver.GitVcsDriver;
   const fileSystem = yield* FileSystem.FileSystem;
   const config = yield* ServerConfig.ServerConfig;
+  const threadsOpt = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
+  const sqlOpt = yield* Effect.serviceOption(SqlClient.SqlClient);
   const serviceScope = yield* Effect.scope;
   const runs = yield* Ref.make<ReadonlyMap<string, PullRequestReviewGuideRun>>(new Map());
   let runCounter = 0;
@@ -350,8 +358,71 @@ const make = Effect.gen(function* () {
     return parseReviewGuideChange(nameOnly, patch);
   });
 
+  const readInlineDiffForNonInvestigatingDriver = Effect.fn(
+    "PullRequestReviewGuideService.readInlineDiffForNonInvestigatingDriver",
+  )(function* (cwd: string, baseCommit: string) {
+    const range = `${baseCommit}...HEAD`;
+    const runGit = (args: ReadonlyArray<string>) =>
+      git
+        .execute({
+          operation: "PullRequestReviewGuideService.inlineDiff",
+          cwd,
+          args,
+          timeoutMs: 60_000,
+          maxOutputBytes: 4 * 1024 * 1024,
+        })
+        .pipe(
+          Effect.map((result) => result.stdout),
+          Effect.orElseSucceed(() => ""),
+        );
+    const [commitSummary, diffSummary, diffPatch] = yield* Effect.all(
+      [
+        runGit(["log", "--oneline", `${baseCommit}..HEAD`]),
+        runGit(["-c", "core.quotePath=false", "diff", "--stat", range]),
+        runGit([
+          "-c",
+          "core.quotePath=false",
+          "diff",
+          ...PATCH_RENDER_PREFIX_ARGS,
+          "--no-color",
+          "--no-ext-diff",
+          "--no-textconv",
+          range,
+        ]),
+      ],
+      { concurrency: "unbounded" },
+    );
+    return { commitSummary, diffSummary, diffPatch };
+  });
+
+  const resolveLinkedThreadModelSelection = Effect.fn(
+    "PullRequestReviewGuideService.resolveLinkedThreadModelSelection",
+  )(function* (input: PullRequestGenerateReviewGuideInput, key: ThreadPullRequestKey) {
+    if (Option.isNone(threadsOpt)) return input.modelSelection ?? null;
+    const threads = threadsOpt.value;
+    if (input.threadId !== undefined) {
+      const shell = yield* threads
+        .getThreadShell(input.threadId)
+        .pipe(Effect.orElseSucceed(() => undefined));
+      if (shell?.modelSelection) return shell.modelSelection;
+    }
+    if (Option.isSome(sqlOpt)) {
+      const linked = yield* listLinkedPullRequestThreads(key).pipe(
+        Effect.provideService(SqlClient.SqlClient, sqlOpt.value),
+        Effect.orElseSucceed(() => ({ threads: [] as ReadonlyArray<{ readonly id: string }> })),
+      );
+      for (const candidate of linked.threads) {
+        const shell = yield* threads
+          .getThreadShell(candidate.id as never)
+          .pipe(Effect.orElseSucceed(() => undefined));
+        if (shell?.modelSelection) return shell.modelSelection;
+      }
+    }
+    return input.modelSelection ?? null;
+  });
+
   const write = Effect.fn("PullRequestReviewGuideService.write")(function* (
-    input: PullRequestRef,
+    input: PullRequestGenerateReviewGuideInput,
     key: ThreadPullRequestKey,
     workspaceRoot: string,
     locator: RepositoryIdentity["locator"],
@@ -360,21 +431,40 @@ const make = Effect.gen(function* () {
     runId: string,
     owns: Effect.Effect<boolean>,
   ) {
-    const [activity, settings, providers, stack] = yield* Effect.all(
+    const [activity, settings, providers, stack, threadModelSelection] = yield* Effect.all(
       [
         pullRequests.activity(input),
         serverSettings.getSettings,
         providerRegistry.getProviders,
         pullRequests.stack(input).pipe(Effect.orElseSucceed(() => null)),
+        resolveLinkedThreadModelSelection(input, key),
       ],
       { concurrency: "unbounded" },
     );
     const projectSettings = resolveProjectSettings(settings, input.projectId).settings;
-    const modelSelection = ServerSettings.resolveReviewGuideModelSelection(
+    // PR 审查指南统一交由当前/关联会话模型处理（无关联会话时回退项目/全局默认会话模型），绝不走独立文本生成模型。
+    const modelSelection: ModelSelection | null = ServerSettings.resolveReviewGuideModelSelection(
       projectSettings,
       providers,
       input.projectId,
+      { threadModelSelection, fallbackSettings: settings },
     );
+    if (modelSelection === null) {
+      return yield* new PullRequestOperationError({
+        operation: "generateReviewGuide",
+        detail:
+          "No active session model or default chat model is configured to write review guides. Choose a default model in Settings → Agents.",
+      });
+    }
+    const targetProvider = providers.find(
+      (provider) => provider.instanceId === modelSelection.instanceId,
+    );
+    const targetDriver =
+      targetProvider?.driver ??
+      settings.providerInstances[modelSelection.instanceId]?.driver ??
+      modelSelection.instanceId;
+    const allowWithoutInvestigation = !INVESTIGATING_REVIEW_GUIDE_DRIVERS.has(String(targetDriver));
+
     const { generated, change } = yield* checkoutHead(
       workspaceRoot,
       locator,
@@ -384,20 +474,33 @@ const make = Effect.gen(function* () {
       runId,
     ).pipe(
       Effect.flatMap((checkout) =>
-        Effect.all(
-          {
-            generated: textGeneration.generateReviewGuide({
-              ...reviewGuideInputFromPullRequest(detail, activity, checkout.baseCommit),
-              cwd: checkout.path,
-              modelSelection,
-              projectId: input.projectId,
-              instructions: projectSettings.reviewGuideInstructions,
-              stack: checkout.stack,
-            }),
-            change: readChange(checkout.path, checkout.baseCommit),
-          },
-          { concurrency: "unbounded" },
-        ),
+        Effect.gen(function* () {
+          const inlineDiff = allowWithoutInvestigation
+            ? yield* readInlineDiffForNonInvestigatingDriver(checkout.path, checkout.baseCommit)
+            : undefined;
+          return yield* Effect.all(
+            {
+              generated: textGeneration.generateReviewGuide({
+                ...reviewGuideInputFromPullRequest(detail, activity, checkout.baseCommit),
+                cwd: checkout.path,
+                modelSelection,
+                projectId: input.projectId,
+                instructions: projectSettings.reviewGuideInstructions,
+                stack: checkout.stack,
+                ...(inlineDiff
+                  ? {
+                      allowWithoutInvestigation: true,
+                      commitSummary: inlineDiff.commitSummary,
+                      diffSummary: inlineDiff.diffSummary,
+                      diffPatch: inlineDiff.diffPatch,
+                    }
+                  : {}),
+              }),
+              change: readChange(checkout.path, checkout.baseCommit),
+            },
+            { concurrency: "unbounded" },
+          );
+        }),
       ),
       Effect.scoped,
     );

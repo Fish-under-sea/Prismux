@@ -6,8 +6,8 @@ import {
   type ProjectId,
   type ProjectScopedServerSettingKey,
   type ProjectSettingsOverrides,
+  isStandaloneTextGeneratorEnabled,
   resolveProjectProviderInstanceEnabled,
-  resolveTextGenerationSelectionEnabled,
   type ResolvedServerSettings,
   type ServerSettings,
   type PrismuxProjectFile,
@@ -16,7 +16,6 @@ import {
 } from "@prismux/core-contracts";
 import { readCustomModelEntries } from "./model.ts";
 import { normalizeProjectPathForComparison } from "./path.ts";
-import { fallbackTextGenerationModelSelection } from "./serverSettings.ts";
 
 export type ProjectSettingSource = "environment" | "project" | "prismux.json";
 
@@ -126,6 +125,17 @@ function resolveProjectOverrides(
           ...stored,
         };
   if (Object.keys(overrides).length === 0) {
+    const textGeneration = settings.textGenerationModelSelection;
+    if (
+      textGeneration !== null &&
+      !isStandaloneTextGeneratorEnabled(settings, textGeneration.instanceId)
+    ) {
+      return {
+        settings: { ...settings, textGenerationModelSelection: null },
+        sources: ENVIRONMENT_SOURCES,
+        overrides: EMPTY_OVERRIDES,
+      };
+    }
     return { settings, sources: ENVIRONMENT_SOURCES, overrides: EMPTY_OVERRIDES };
   }
   const sources: Record<ProjectScopedServerSettingKey, ProjectSettingSource> = {
@@ -141,11 +151,13 @@ function resolveProjectOverrides(
       (key === "textGenerationModelSelection" || key === "defaultModelSelection") &&
       value !== undefined &&
       value !== null &&
-      !(
-        key === "textGenerationModelSelection"
-          ? resolveTextGenerationSelectionEnabled
-          : resolveProjectProviderInstanceEnabled
-      )(settings, projectId, (value as ModelSelection).instanceId)
+      !(key === "textGenerationModelSelection"
+        ? isStandaloneTextGeneratorEnabled(settings, (value as ModelSelection).instanceId)
+        : resolveProjectProviderInstanceEnabled(
+            settings,
+            projectId,
+            (value as ModelSelection).instanceId,
+          ))
     ) {
       continue;
     }
@@ -167,14 +179,14 @@ function resolveProjectOverrides(
     effective[key] = value;
     sources[key] = "project";
   }
-  const textGeneration = effective.textGenerationModelSelection as ModelSelection;
-  if (!resolveTextGenerationSelectionEnabled(settings, projectId, textGeneration.instanceId)) {
-    const fallback = fallbackTextGenerationModelSelection(
-      settings.providerInstances,
-      (instanceId) => resolveProjectProviderInstanceEnabled(settings, projectId, instanceId),
-      { defaultModelSelection: effective.defaultModelSelection as ModelSelection | null },
-    );
-    if (fallback !== null) effective.textGenerationModelSelection = fallback;
+  // Text generation is strictly standalone HTTP API generators; if disabled or absent, clear to null
+  // instead of silently falling back to a coding agent CLI.
+  const textGeneration = effective.textGenerationModelSelection as ModelSelection | null;
+  if (
+    textGeneration !== null &&
+    !isStandaloneTextGeneratorEnabled(settings, textGeneration.instanceId)
+  ) {
+    effective.textGenerationModelSelection = null;
   }
   return { settings: effective as ServerSettings, sources, overrides };
 }

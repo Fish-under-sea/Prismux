@@ -39,6 +39,14 @@ const make = Effect.gen(function* () {
         const instructions =
           (mode === "custom" ? customInstructions.trim() : "") ||
           DEFAULT_SPEECH_POST_PROCESSING_PROMPT;
+        const modelSelection = resolveSpeechPostProcessingModelSelection(settings, providers);
+        if (modelSelection === null) {
+          return yield* new SpeechOperationError({
+            operation: "post-processing",
+            cause:
+              "No standalone text generator API is configured for voice transcript cleanup. Add one in Settings → Agents → Defaults & policies → Text generation.",
+          });
+        }
         // Providers run in a working directory; cleanup must not read a checkout.
         const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "prismux-voice-cleanup-" });
         const generated = yield* textGeneration.generateTranscriptionPostProcessing({
@@ -49,7 +57,7 @@ const make = Effect.gen(function* () {
             input.draft,
             input.options.speechCorrectionWord,
           ),
-          modelSelection: resolveSpeechPostProcessingModelSelection(settings, providers),
+          modelSelection,
         });
         const text = generated.transcription.trim();
         return {

@@ -325,12 +325,21 @@ describe("Engine A: ReasoningTranslation text_model", () => {
           model: "claude-haiku-4-5",
         });
 
-        // Null override falls back cleanly to textGenerationModelSelection.
+        // Null override falls back cleanly to standalone textGenerationModelSelection.
         const fallbackCaptured: Array<TextGeneration.ReasoningTranslationGenerationInput> = [];
+        const tgId = ProviderInstanceId.make("tg-openai");
         const fallbackService = yield* buildService({
           settings: {
+            textGenerators: {
+              [tgId]: {
+                kind: "openaiCompatible",
+                baseUrl: "https://api.example.com/v1",
+                apiKey: "sk-test",
+                enabled: true,
+              },
+            },
             textGenerationModelSelection: {
-              instanceId: ProviderInstanceId.make("codex"),
+              instanceId: tgId,
               model: "gpt-5.4-mini",
             },
             reasoningTranslationModelSelection: null,
@@ -347,11 +356,27 @@ describe("Engine A: ReasoningTranslation text_model", () => {
           provider: "text_model",
           text: "Fallback to global text generation model.",
         });
-        expect(fallbackResult.modelKey).toBe("codex:gpt-5.4-mini");
+        expect(fallbackResult.modelKey).toBe("tg-openai:gpt-5.4-mini");
         expect(fallbackCaptured[0]?.modelSelection).toMatchObject({
-          instanceId: ProviderInstanceId.make("codex"),
+          instanceId: tgId,
           model: "gpt-5.4-mini",
         });
+
+        // When neither dedicated nor global standalone text generator is configured, returns 400 PROVIDER_NOT_CONFIGURED.
+        const unconfiguredService = yield* buildService({
+          settings: {
+            textGenerationModelSelection: null,
+            reasoningTranslationModelSelection: null,
+          },
+        });
+        const unconfiguredErr = yield* unconfiguredService
+          .translate({
+            provider: "text_model",
+            text: "Unconfigured text model error check.",
+          })
+          .pipe(Effect.flip);
+        expect(unconfiguredErr.status).toBe(400);
+        expect(unconfiguredErr.code).toBe("PROVIDER_NOT_CONFIGURED");
 
         // Unsigned Antigravity subscription OAuth account remains blocked with HTTP 403.
         const blockedService = yield* buildService({
@@ -387,10 +412,19 @@ describe("Engine A: ReasoningTranslation text_model", () => {
   it.live("caches text_model translations with LRU eviction and enforces timeout", () =>
     Effect.gen(function* () {
       let counter = 0;
+      const tgId = ProviderInstanceId.make("tg-anthropic-cache");
       const service = yield* buildService({
         settings: {
+          textGenerators: {
+            [tgId]: {
+              kind: "anthropic",
+              baseUrl: "https://api.anthropic.com",
+              apiKey: "sk-test",
+              enabled: true,
+            },
+          },
           textGenerationModelSelection: {
-            instanceId: ProviderInstanceId.make("claudeAgent"),
+            instanceId: tgId,
             model: "claude-haiku-4-5",
           },
         },
@@ -433,10 +467,19 @@ describe("Engine A: ReasoningTranslation text_model", () => {
   it.effect("skips upstream requests for whitespace-only or already-Chinese reasoning", () =>
     Effect.gen(function* () {
       let called = 0;
+      const tgId = ProviderInstanceId.make("tg-anthropic-skip");
       const service = yield* buildService({
         settings: {
+          textGenerators: {
+            [tgId]: {
+              kind: "anthropic",
+              baseUrl: "https://api.anthropic.com",
+              apiKey: "sk-test",
+              enabled: true,
+            },
+          },
           textGenerationModelSelection: {
-            instanceId: ProviderInstanceId.make("claudeAgent"),
+            instanceId: tgId,
             model: "claude-haiku-4-5",
           },
         },

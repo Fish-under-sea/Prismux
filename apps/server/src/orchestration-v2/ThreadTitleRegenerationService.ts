@@ -1,4 +1,5 @@
 import { resolveProjectSettings } from "@prismux/core-shared/projectSettings";
+import { resolveStandaloneTextGenerationModelSelection } from "@prismux/core-shared/serverSettings";
 import { isAttachmentOnlyBootstrapPrompt } from "@prismux/core-shared/composerContextReferences";
 import {
   CommandId,
@@ -22,6 +23,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import * as ServerSettings from "../serverSettings.ts";
+import { ANTIGRAVITY_WAIVER_REQUIRED_DETAIL } from "../textGeneration/AntigravityTextGeneration.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import type { OrchestratorV2Error } from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -213,22 +215,38 @@ const make = Effect.gen(function* () {
         yield* serverSettings.getSettings,
         projection.thread.projectId,
       ).settings;
+      // 优先使用已启用的独立无头 API 文本生成器；未配置时直接交由当前会话自身模型接管，绝不跨代理偷调。
+      const standaloneModelSelection = resolveStandaloneTextGenerationModelSelection(settings);
+      const effectiveModelSelection = standaloneModelSelection ?? projection.thread.modelSelection;
       // Storage cleanup removes worktrees but keeps the path; CLIs cannot spawn in a missing cwd.
       const worktreePath = projection.thread.worktreePath;
       const worktreeExists =
         worktreePath !== null &&
         (yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => false)));
-      const result = yield* textGeneration.generateThreadTitle({
-        cwd: worktreeExists ? worktreePath : project.value.workspaceRoot,
-        message: context.message,
-        projectTitle: project.value.title,
-        attachments: context.attachments,
-        ...(input.kind.type === "regenerate" ? { previousTitle: projection.thread.title } : {}),
-        ...(inherited === undefined ? {} : { forkSource: inherited }),
-        instructions: settings.threadTitleInstructions,
-        modelSelection: settings.textGenerationModelSelection,
-        projectId: projection.thread.projectId,
-      });
+      const result = yield* textGeneration
+        .generateThreadTitle({
+          cwd: worktreeExists ? worktreePath : project.value.workspaceRoot,
+          message: context.message,
+          projectTitle: project.value.title,
+          attachments: context.attachments,
+          ...(input.kind.type === "regenerate" ? { previousTitle: projection.thread.title } : {}),
+          ...(inherited === undefined ? {} : { forkSource: inherited }),
+          instructions: settings.threadTitleInstructions,
+          modelSelection: effectiveModelSelection,
+          projectId: projection.thread.projectId,
+        })
+        .pipe(
+          Effect.catchIf(
+            (error) =>
+              input.kind.type === "initial" &&
+              standaloneModelSelection === null &&
+              isTextGenerationError(error) &&
+              error.detail.includes(ANTIGRAVITY_WAIVER_REQUIRED_DETAIL),
+            // 未配置独立文本生成器且当前会话为未签署 Switch A 的 Antigravity 时：
+            // 初始标题安静保留种子标题（不阻塞聊天、不跨代理偷调 Codex）。
+            () => Effect.succeed({ title: "New thread" }),
+          ),
+        );
       const generatedTitle = result.title.trim();
       return generatedTitle === "New thread" ||
         (input.kind.type === "regenerate" && generatedTitle === projection.thread.title.trim())

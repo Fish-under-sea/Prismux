@@ -1,4 +1,4 @@
-import type { EnvironmentId, PullRequestRef } from "@prismux/core-contracts";
+import type { EnvironmentId, PullRequestRef, ThreadId } from "@prismux/core-contracts";
 import { squashAtomCommandFailure } from "@prismux/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-react";
@@ -18,10 +18,12 @@ export function useReviewGuideWriter({
   environmentId,
   reference,
   title,
+  threadId,
 }: {
   environmentId: EnvironmentId;
   reference: PullRequestRef;
   title: string | null;
+  threadId?: ThreadId | undefined;
 }) {
   const query = useEnvironmentQuery(
     pullRequestEnvironment.reviewGuide({ environmentId, input: reference }),
@@ -48,7 +50,13 @@ export function useReviewGuideWriter({
       previousFailedAt: data?.run?._tag === "Failed" ? data.run.failedAt : null,
       since: Date.now(),
     });
-    const result = await generate({ environmentId, input: reference });
+    const result = await generate({
+      environmentId,
+      input: {
+        ...reference,
+        ...(threadId !== undefined ? { threadId } : {}),
+      },
+    });
     setStarting(false);
     if (result._tag === "Failure") {
       useGuideRunStore.getState().settle(guideRunKey(environmentId, reference));
@@ -57,7 +65,7 @@ export function useReviewGuideWriter({
         title: m(msg("Could not start a review guide")),
         description: readableFailure(
           squashAtomCommandFailure(result),
-          m(msg("Check the review guide model in Settings → Source control & issues.")),
+          m(msg("Check your active session model or default chat model in Settings → Agents.")),
         ),
       });
     }

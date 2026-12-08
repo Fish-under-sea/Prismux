@@ -102,8 +102,9 @@ export function pickRecommendedTextGeneratorModel(
 export function shouldAutoSelectTextGeneratorModel(
   settings: Pick<ServerSettings, "textGenerators" | "textGenerationModelSelection">,
 ): boolean {
-  const currentId = settings.textGenerationModelSelection.instanceId;
-  const currentGenerator = settings.textGenerators[currentId];
+  const current = settings.textGenerationModelSelection;
+  if (current === null) return true;
+  const currentGenerator = settings.textGenerators[current.instanceId];
   return currentGenerator?.enabled !== true;
 }
 
@@ -276,8 +277,8 @@ export function TextGeneratorsController({
             </AlertDialogTitle>
             <AlertDialogDescription>
               <T>
-                This deletes the API key stored on <Var>{environmentLabel}</Var>. Anything set to
-                use this generator falls back to the text generation model.
+                This deletes the API key stored on <Var>{environmentLabel}</Var>. Thread titles will
+                fall back to the active session model when no standalone text generator is selected.
               </T>
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -313,7 +314,7 @@ export function TextGeneratorsSettings(props: TextGeneratorsEnvironmentProps) {
             <SettingsRow
               title={gt("No text generators yet")}
               description={gt(
-                "Add a model API to write thread titles, commit messages, and other short text without starting a coding agent.",
+                "Add a standalone model API for thread titles, voice transcript cleanup, and text-model reasoning translation—without starting any coding agent.",
               )}
             />
           ) : null}
@@ -326,14 +327,13 @@ export function TextGeneratorsSettings(props: TextGeneratorsEnvironmentProps) {
 
 const STEPS = [msg("Connect", { $context: "wizard step" }), msg("Use it")] as const;
 
-/** Text tasks a generator can write, in the order the settings pages show them. */
+/** Text tasks a standalone API generator can handle, matching the settings scope. */
 const TASKS = [
-  { key: "textGenerationModelSelection", label: msg("Thread titles and other generated text") },
   {
-    key: "sourceControlWriterModelSelection",
-    label: msg("Commit messages, pull requests, and branch names"),
+    key: "textGenerationModelSelection",
+    label: msg("Thread titles, voice cleanup, and reasoning translation (default)"),
   },
-  { key: "speechPostProcessingModelSelection", label: msg("Voice transcript cleanup") },
+  { key: "speechPostProcessingModelSelection", label: msg("Voice transcript cleanup (override)") },
 ] as const;
 
 /**
@@ -435,7 +435,7 @@ function TextGeneratorWizard({
               : gt("Add a text generator")
           }
           description={gt(
-            "Writes thread titles, commit messages, and other short text without starting a coding agent. Your API key is stored on this environment.",
+            "Headless HTTP API for thread titles, voice transcript cleanup, and text-model reasoning translation without starting a coding agent. Your API key is stored on this environment.",
           )}
         >
           <WizardSteps
@@ -618,7 +618,7 @@ function TextGeneratorWizard({
 /** One text task's model, saved as it changes, with every text generation target to pick from. */
 function TextGenerationTaskPicker({
   environmentId,
-  providers,
+  providers: _providers,
   settingKey,
   label,
 }: {
@@ -627,6 +627,7 @@ function TextGenerationTaskPicker({
   readonly settingKey: (typeof TASKS)[number]["key"];
   readonly label: string;
 }) {
+  const gt = useGT();
   const navigate = useNavigate();
   const settings = useEnvironmentSettings(environmentId);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
@@ -648,29 +649,34 @@ function TextGenerationTaskPicker({
           onOpenWaiver: openSubscriptionWaiver,
         });
   const own = settings[settingKey];
-  // Source control and voice follow the text generation model until they get their own.
-  const selection = own ?? settings.textGenerationModelSelection;
-  // Text generation is strictly standalone API text generators (no coding agents).
-  const eligibleProviders = isPrimaryTextGenTask
-    ? NO_CODING_AGENT_PROVIDERS
-    : providers.filter((provider) => provider.supportsTextGeneration !== false);
+  const rawSelection = own ?? settings.textGenerationModelSelection;
+  // All standalone text generator tasks strictly use standalone HTTP API generators (never coding agents).
   const targets = useTextGenerationTargets({
     environmentId,
     settings,
-    providers: eligibleProviders,
+    providers: NO_CODING_AGENT_PROVIDERS,
     projectId: null,
-    selections: [selection],
+    selections: [rawSelection],
   });
+  const firstAvailableEntry = targets.entries.find((entry) => entry.enabled && entry.isAvailable);
+  const firstAvailableModel = firstAvailableEntry?.models[0]?.slug ?? "";
+  const selection =
+    rawSelection ??
+    (firstAvailableEntry
+      ? pickModelSelection(null, firstAvailableEntry.instanceId, firstAvailableModel)
+      : null);
   // Only a text generator's model can be tried cheaply; agents start a whole session.
-  const testable = Object.hasOwn(settings.textGenerators, selection.instanceId);
-  const testKey = `${selection.instanceId}:${selection.model}`;
+  const testable =
+    selection !== null && Object.hasOwn(settings.textGenerators, selection.instanceId);
+  const testKey = selection ? `${selection.instanceId}:${selection.model}` : "";
   const [testing, setTesting] = useState(false);
   const [result, setResult] = useState<{
     readonly key: string;
     readonly error: string | null;
   } | null>(null);
-  const shown = result?.key === testKey ? result : null;
+  const shown = result?.key === testKey && testKey.length > 0 ? result : null;
   const test = async () => {
+    if (!selection) return;
     setTesting(true);
     const error = await testTextGeneratorModel(
       environmentId,
@@ -688,44 +694,48 @@ function TextGenerationTaskPicker({
           <span role="alert" className="text-xs text-destructive">
             {shown.error}
           </span>
-        ) : shown ? (
+        ) : shown && selection ? (
           <span role="status" className="text-xs text-muted-foreground">
             <T>
               <Var>{selection.model}</Var> answered. It works.
             </T>
           </span>
-        ) : own === null ? (
+        ) : own === null && !isPrimaryTextGenTask ? (
           <span className="text-xs text-muted-foreground">
             <T>Follows the text generation model</T>
           </span>
         ) : null}
       </div>
       <div className="justify-self-end">
-        <ProviderModelPicker
-          environmentId={environmentId}
-          activeInstanceId={selection.instanceId}
-          model={selection.model}
-          lockedProvider={null}
-          instanceEntries={targets.entries}
-          modelOptionsByInstance={getTextGenerationModelOptionsByInstance(
-            settings,
-            targets.providers,
-            selection.instanceId,
-            selection.model,
-            { allowAntigravityTextGeneration: true },
-          )}
-          getProviderComplianceBlock={getProviderComplianceBlock}
-          triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
-          onInstanceModelChange={(instanceId, model) => {
-            const targetEntry = targets.entries.find((entry) => entry.instanceId === instanceId);
-            const complianceBlock = targetEntry ? getProviderComplianceBlock(targetEntry) : null;
-            if (complianceBlock) {
-              complianceBlock.onOpenWaiver();
-              return;
-            }
-            updateSettings({ [settingKey]: pickModelSelection(selection, instanceId, model) });
-          }}
-        />
+        {selection ? (
+          <ProviderModelPicker
+            environmentId={environmentId}
+            activeInstanceId={selection.instanceId}
+            model={selection.model}
+            lockedProvider={null}
+            instanceEntries={targets.entries}
+            modelOptionsByInstance={getTextGenerationModelOptionsByInstance(
+              settings,
+              targets.providers,
+              selection.instanceId,
+              selection.model,
+              { allowAntigravityTextGeneration: false },
+            )}
+            getProviderComplianceBlock={getProviderComplianceBlock}
+            triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+            onInstanceModelChange={(instanceId, model) => {
+              const targetEntry = targets.entries.find((entry) => entry.instanceId === instanceId);
+              const complianceBlock = targetEntry ? getProviderComplianceBlock(targetEntry) : null;
+              if (complianceBlock) {
+                complianceBlock.onOpenWaiver();
+                return;
+              }
+              updateSettings({ [settingKey]: pickModelSelection(selection, instanceId, model) });
+            }}
+          />
+        ) : (
+          <span className="text-xs text-muted-foreground">{gt("Not configured")}</span>
+        )}
       </div>
       <div className="justify-self-end">
         {testable ? (

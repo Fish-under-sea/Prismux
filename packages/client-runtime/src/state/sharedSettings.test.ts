@@ -15,7 +15,7 @@ describe("filterSharedServerPatch", () => {
   });
 
   it.each([true, false])(
-    "resets a disabled default provider only on the originating environment (%s)",
+    "shares clearing textGenerationModelSelection to null across environments while filtering disabled provider selections (%s)",
     (targetIsSource) => {
       const settings = {
         ...DEFAULT_SERVER_SETTINGS,
@@ -32,18 +32,31 @@ describe("filterSharedServerPatch", () => {
           model: "claude-opus-4-6",
         },
       };
-      const patch = {
-        textGenerationModelSelection: DEFAULT_SERVER_SETTINGS.textGenerationModelSelection,
+      const disabledPatch = {
+        textGenerationModelSelection: {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-6-luna",
+        },
         continueThreadsAfterServerUpdate: true,
         sidebarAutoSettleAfterDays: 7,
       };
-      expect(filterSharedServerPatch(patch, settings, settings, targetIsSource)).toEqual({
+      expect(filterSharedServerPatch(disabledPatch, settings, settings, targetIsSource)).toEqual({
         ...(targetIsSource
-          ? { textGenerationModelSelection: DEFAULT_SERVER_SETTINGS.textGenerationModelSelection }
+          ? { textGenerationModelSelection: disabledPatch.textGenerationModelSelection }
           : {}),
         continueThreadsAfterServerUpdate: true,
         sidebarAutoSettleAfterDays: 7,
       });
+
+      // Clearing to null (the built-in default) is always valid on both source and remote targets.
+      const clearPatch = {
+        textGenerationModelSelection: DEFAULT_SERVER_SETTINGS.textGenerationModelSelection,
+        continueThreadsAfterServerUpdate: true,
+        sidebarAutoSettleAfterDays: 7,
+      };
+      expect(filterSharedServerPatch(clearPatch, settings, settings, targetIsSource)).toEqual(
+        clearPatch,
+      );
     },
   );
 

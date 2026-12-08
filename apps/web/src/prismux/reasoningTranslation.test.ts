@@ -528,10 +528,21 @@ describe("A/B/C model keys, error hints, and local NMT / test HTTP helpers", () 
       `local_nmt:${LOCAL_NMT_MODEL_ID}`,
     );
 
-    // text_model falls back to textGenerationModelSelection when reasoningTranslationModelSelection is null
+    // text_model resolves unconfigured marker when neither dedicated nor global text generator is configured
     expect(resolveReasoningTranslationModelKey("text_model", DEFAULT_SERVER_SETTINGS)).toBe(
-      `${DEFAULT_SERVER_SETTINGS.textGenerationModelSelection.instanceId}:${DEFAULT_SERVER_SETTINGS.textGenerationModelSelection.model}`,
+      "text_model:unconfigured",
     );
+
+    // text_model falls back to textGenerationModelSelection when configured
+    expect(
+      resolveReasoningTranslationModelKey("text_model", {
+        ...DEFAULT_SERVER_SETTINGS,
+        textGenerationModelSelection: {
+          instanceId: ProviderInstanceId.make("tg-openai"),
+          model: "gpt-4o-mini",
+        },
+      }),
+    ).toBe("tg-openai:gpt-4o-mini");
 
     // text_model prefers dedicated reasoningTranslationModelSelection when set
     expect(

@@ -441,11 +441,13 @@ describe("serverSettings helpers", () => {
     expect(settings.sourceControlWriterModelSelection).toBe(sourceControlWriterModelSelection);
   });
 
-  it("routes every text task but review guides to a text generator, until it is turned off", () => {
+  it("routes speech cleanup strictly to standalone text generators while session-owned source control tasks never fall back to text generators", () => {
     const generatorId = ProviderInstanceId.make("openrouter");
     const selection = createModelSelection(generatorId, "openai/gpt-5-mini");
+    const sessionModel = createModelSelection(ProviderInstanceId.make("dsh"), "deepseek-v4");
     const settings = (enabled: boolean) => ({
       ...DEFAULT_SERVER_SETTINGS,
+      defaultModelSelection: sessionModel,
       textGenerators: {
         [generatorId]: {
           kind: "openaiCompatible" as const,
@@ -454,104 +456,47 @@ describe("serverSettings helpers", () => {
           enabled,
         },
       },
+      textGenerationModelSelection: selection,
       sourceControlWriterModelSelection: selection,
       reviewGuideModelSelection: selection,
       speechPostProcessingModelSelection: selection,
     });
-    // A text generator has no provider snapshot; an empty list must not read as unusable.
     const on = settings(true);
-    expect(resolveSourceControlWriterModelSelection(on, [], null)).toBe(selection);
+    // Commit/PR/branch & review guide always use the session model hierarchy, never standalone text generators.
+    expect(resolveSourceControlWriterModelSelection(on, [], null)).toBe(sessionModel);
+    expect(resolveReviewGuideModelSelection(on, [], null)).toBe(sessionModel);
+    // Speech cleanup uses the enabled standalone text generator.
     expect(resolveSpeechPostProcessingModelSelection(on, [])).toBe(selection);
-    expect(resolveReviewGuideModelSelection(on, [], null)).toBe(selection);
-    expect(
-      resolveReviewGuideModelSelection(
-        { ...on, sourceControlWriterModelSelection: null },
-        [],
-        null,
-      ),
-    ).toBe(on.textGenerationModelSelection);
 
+    // When the standalone text generator is disabled, speech cleanup resolves to null (never silently to codex).
     const off = settings(false);
-    expect(resolveSourceControlWriterModelSelection(off, [], null)).toBe(
-      off.textGenerationModelSelection,
-    );
-    expect(resolveSpeechPostProcessingModelSelection(off, [])).toBe(
-      off.textGenerationModelSelection,
-    );
+    expect(resolveSpeechPostProcessingModelSelection(off, [])).toBeNull();
   });
 
-  it("falls back from a writer provider a project turned off, keeping it for other projects", () => {
-    const instanceId = ProviderInstanceId.make("codex_writer");
+  it("resolves source control writer and review guide from active thread model before project/global defaults", () => {
     const projectId = ProjectId.make("project-a");
-    const sourceControlWriterModelSelection = createModelSelection(instanceId, "gpt-5.4-mini");
+    const threadModel = createModelSelection(ProviderInstanceId.make("dsh"), "deepseek-v4");
+    const defaultModel = createModelSelection(
+      ProviderInstanceId.make("claudeAgent"),
+      "claude-sonnet-4-6",
+    );
     const settings = {
       ...DEFAULT_SERVER_SETTINGS,
-      providerInstances: {
-        [instanceId]: { driver: ProviderDriverKind.make("codex"), enabled: true, config: {} },
-      },
-      projectSettingsOverrides: {
-        [projectId]: { providerInstances: { [instanceId]: { enabled: false } } },
-      },
-      sourceControlWriterModelSelection,
+      defaultModelSelection: defaultModel,
     };
-    const provider = {
-      instanceId,
-      driver: ProviderDriverKind.make("codex"),
-      enabled: true,
-      installed: true,
-      version: null,
-      status: "ready",
-      auth: { status: "authenticated" },
-      checkedAt: "2026-07-27T00:00:00.000Z",
-      availability: "available",
-      models: [],
-      slashCommands: [],
-      skills: [],
-    } satisfies ServerProvider;
 
-    expect(resolveSourceControlWriterModelSelection(settings, [provider], projectId)).toBe(
-      settings.textGenerationModelSelection,
-    );
-    expect(resolveSourceControlWriterModelSelection(settings, [provider], null)).toBe(
-      sourceControlWriterModelSelection,
-    );
-  });
-
-  it("keeps a writer on an instance the project turned on while the machine has it off", () => {
-    const instanceId = ProviderInstanceId.make("codex_writer");
-    const projectId = ProjectId.make("project-a");
-    const sourceControlWriterModelSelection = createModelSelection(instanceId, "gpt-5.4-mini");
-    const settings = {
-      ...DEFAULT_SERVER_SETTINGS,
-      providerInstances: {
-        [instanceId]: { driver: ProviderDriverKind.make("codex"), enabled: false, config: {} },
-      },
-      projectSettingsOverrides: {
-        [projectId]: { providerInstances: { [instanceId]: { enabled: true } } },
-      },
-      sourceControlWriterModelSelection,
-    };
-    const provider = {
-      instanceId,
-      driver: ProviderDriverKind.make("codex"),
-      enabled: true,
-      installed: true,
-      version: null,
-      status: "ready",
-      auth: { status: "authenticated" },
-      checkedAt: "2026-07-27T00:00:00.000Z",
-      availability: "available",
-      models: [],
-      slashCommands: [],
-      skills: [],
-    } satisfies ServerProvider;
-
-    expect(resolveSourceControlWriterModelSelection(settings, [provider], projectId)).toBe(
-      sourceControlWriterModelSelection,
-    );
-    expect(resolveSourceControlWriterModelSelection(settings, [provider], null)).toBe(
-      settings.textGenerationModelSelection,
-    );
+    expect(
+      resolveSourceControlWriterModelSelection(settings, [], projectId, {
+        threadModelSelection: threadModel,
+      }),
+    ).toBe(threadModel);
+    expect(resolveSourceControlWriterModelSelection(settings, [], projectId)).toBe(defaultModel);
+    expect(
+      resolveReviewGuideModelSelection(settings, [], projectId, {
+        threadModelSelection: threadModel,
+      }),
+    ).toBe(threadModel);
+    expect(resolveReviewGuideModelSelection(settings, [], projectId)).toBe(defaultModel);
   });
 
   it("replaces providerInstances maps so omitted instance fields are cleared", () => {
@@ -1070,40 +1015,48 @@ describe("synchronized model preferences", () => {
 });
 
 describe("resolveSpeechPostProcessingModelSelection", () => {
-  it("follows the text generation model until a usable cleanup model is set", () => {
-    const textGeneration = createModelSelection(ProviderInstanceId.make("codex"), "gpt-6-luna");
-    const cleanup = createModelSelection(ProviderInstanceId.make("claudeAgent"), "claude-haiku", [
+  it("uses standalone cleanup model when enabled, otherwise falls back to global standalone text generator or null", () => {
+    const tgGlobal = ProviderInstanceId.make("tg-global");
+    const tgCleanup = ProviderInstanceId.make("tg-cleanup");
+    const textGeneration = createModelSelection(tgGlobal, "gpt-4o-mini");
+    const cleanup = createModelSelection(tgCleanup, "claude-haiku", [
       { id: "effort", value: "low" },
     ]);
-    const base = { ...DEFAULT_SERVER_SETTINGS, textGenerationModelSelection: textGeneration };
+    const base = {
+      ...DEFAULT_SERVER_SETTINGS,
+      textGenerators: {
+        [tgGlobal]: {
+          kind: "openaiCompatible" as const,
+          baseUrl: "https://api.example.com/v1",
+          apiKey: "sk-1",
+          enabled: true,
+        },
+        [tgCleanup]: {
+          kind: "anthropic" as const,
+          baseUrl: "https://api.anthropic.com/v1",
+          apiKey: "sk-2",
+          enabled: true,
+        },
+      },
+      textGenerationModelSelection: textGeneration,
+    };
     expect(resolveSpeechPostProcessingModelSelection(base)).toBe(textGeneration);
     const pinned = applyServerSettingsPatch(base, { speechPostProcessingModelSelection: cleanup });
     expect(resolveSpeechPostProcessingModelSelection(pinned)).toEqual(cleanup);
     expect(
       resolveSpeechPostProcessingModelSelection({
         ...pinned,
-        providerInstances: {
-          [ProviderInstanceId.make("claudeAgent")]: {
-            driver: ProviderDriverKind.make("claudeAgent"),
-            enabled: false,
-            config: {},
-          },
+        textGenerators: {
+          ...pinned.textGenerators,
+          [tgCleanup]: { ...pinned.textGenerators[tgCleanup]!, enabled: false },
         },
       }),
-    ).toBe(textGeneration);
-    expect(
-      resolveSpeechPostProcessingModelSelection(pinned, [
-        {
-          instanceId: "claudeAgent",
-          enabled: true,
-          installed: true,
-          supportsTextGeneration: false,
-        },
-      ] as never),
     ).toBe(textGeneration);
     expect(
       applyServerSettingsPatch(pinned, { speechPostProcessingModelSelection: null })
         .speechPostProcessingModelSelection,
     ).toBeNull();
+    // With no standalone generators configured, never falls back to a coding agent.
+    expect(resolveSpeechPostProcessingModelSelection(DEFAULT_SERVER_SETTINGS)).toBeNull();
   });
 });

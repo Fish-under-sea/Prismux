@@ -953,6 +953,9 @@ export function PullRequestDetailPanel({
     environmentId,
     reference,
     title: detail?.title ?? null,
+    ...(attachTarget !== null && typeof attachTarget !== "string"
+      ? { threadId: attachTarget.threadId }
+      : {}),
   });
   const writeGuide = () => {
     void guideWriter.write();

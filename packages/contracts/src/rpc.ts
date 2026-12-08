@@ -246,6 +246,7 @@ import {
   PullRequestListStatsResult,
   PullRequestFilterOptions,
   PullRequestFilterOptionsInput,
+  PullRequestGenerateReviewGuideInput,
   PullRequestOperationError,
   PullRequestReactionInput,
   PullRequestRef,
@@ -1265,7 +1266,7 @@ const WsPullRequestsReviewGuideRpc = Rpc.make(WS_METHODS.pullRequestsReviewGuide
 });
 
 const WsPullRequestsGenerateReviewGuideRpc = Rpc.make(WS_METHODS.pullRequestsGenerateReviewGuide, {
-  payload: PullRequestRef,
+  payload: PullRequestGenerateReviewGuideInput,
   success: PullRequestReviewGuideResult,
   error: PullRequestRpcError,
 });
