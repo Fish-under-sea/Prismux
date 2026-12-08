@@ -26,7 +26,6 @@ import {
 import { type EnvironmentThreadSearchMatch } from "@prismux/client-runtime/state/thread-search";
 import {
   formatWorkingDurationLabel,
-  resolveThreadProviderStack,
   threadRuntimeCanArchive,
 } from "@prismux/client-runtime/state/models";
 import { scopeThreadRef, scopedThreadKey } from "@prismux/client-runtime/environment";
@@ -259,61 +258,30 @@ function SidebarProviderStack(props: {
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   activeBreathing?: boolean;
 }) {
-  const stack = resolveThreadProviderStack(props.thread);
-  const currentInstanceId = stack[stack.length - 1]!;
+  const currentInstanceId =
+    props.thread.runtime?.providerInstanceId ?? props.thread.modelSelection.instanceId;
   const currentEntry = props.providerEntryByInstanceId.get(currentInstanceId) ?? null;
   if (currentEntry === null) return null;
   const showInstanceBadge = shouldShowInstanceBadge(
     currentEntry,
     props.providerEntryByInstanceId.values(),
   );
-  const current = (
-    <ProviderInstanceIcon
-      driverKind={currentEntry.driverKind}
-      displayName={currentEntry.displayName}
-      instanceId={currentEntry.instanceId}
-      accentColor={currentEntry.accentColor}
-      acpRegistryAgentId={currentEntry.acpRegistryAgentId}
-      acpRegistryIconUrl={currentEntry.acpRegistryIconUrl}
-      acpCommandPath={currentEntry.acpCommandPath}
-      model={props.thread.modelSelection.model}
-      showBadge={showInstanceBadge}
-      size="compact"
-      iconClassName="opacity-92 text-sidebar-foreground/90"
-    />
-  );
   const breathingAttr = props.activeBreathing ? "1" : "0";
-  if (stack.length === 1) {
-    return (
-      <span data-agent-logo-breathing={breathingAttr} className="inline-flex shrink-0 items-center">
-        {current}
-      </span>
-    );
-  }
   return (
-    <span className="inline-flex shrink-0 items-center gap-1.5">
-      {stack.slice(0, -1).map((instanceId) => {
-        const entry = props.providerEntryByInstanceId.get(instanceId);
-        if (entry === undefined) return null;
-        return (
-          <ProviderInstanceIcon
-            key={instanceId}
-            driverKind={entry.driverKind}
-            displayName={entry.displayName}
-            instanceId={entry.instanceId}
-            acpRegistryAgentId={entry.acpRegistryAgentId}
-            acpRegistryIconUrl={entry.acpRegistryIconUrl}
-            acpCommandPath={entry.acpCommandPath}
-            iconClassName="size-3 opacity-65"
-          />
-        );
-      })}
-      <span
-        data-agent-logo-breathing={breathingAttr}
-        className="relative z-10 inline-flex items-center"
-      >
-        {current}
-      </span>
+    <span data-agent-logo-breathing={breathingAttr} className="inline-flex shrink-0 items-center">
+      <ProviderInstanceIcon
+        driverKind={currentEntry.driverKind}
+        displayName={currentEntry.displayName}
+        instanceId={currentEntry.instanceId}
+        accentColor={currentEntry.accentColor}
+        acpRegistryAgentId={currentEntry.acpRegistryAgentId}
+        acpRegistryIconUrl={currentEntry.acpRegistryIconUrl}
+        acpCommandPath={currentEntry.acpCommandPath}
+        model={props.thread.modelSelection.model}
+        showBadge={showInstanceBadge}
+        size="compact"
+        iconClassName="opacity-92 text-sidebar-foreground/90"
+      />
     </span>
   );
 }

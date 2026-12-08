@@ -7,6 +7,7 @@ import {
   BanIcon,
   BotIcon,
   ChevronDownIcon,
+  Loader2Icon,
   MailIcon,
   MessageSquareIcon,
   RotateCwIcon,
@@ -14,6 +15,7 @@ import {
   ShieldAlertIcon,
   ShieldCheckIcon,
   SparklesIcon,
+  Trash2Icon,
   UsersIcon,
 } from "lucide-react";
 import { memo, useCallback, useEffect, useState } from "react";
@@ -26,7 +28,13 @@ import { cn } from "../lib/utils";
 import { AgentBrandLogo } from "./agentBrand";
 import { prismuxDaemonClient } from "./daemonClient";
 import { ContinuityDisclosure } from "./motion/ContinuityMotion";
-import { CHIEF_SLOT_UPDATED_EVENT, type ChiefSlotBroadcastDetail } from "./PrismuxChiefStatusPill";
+import {
+  CHIEF_SLOT_UPDATED_EVENT,
+  CHIEF_SUBAGENTS_UPDATED_EVENT,
+  emitChiefSubagentsUpdated,
+  type ChiefSlotBroadcastDetail,
+  type ChiefSubagentsBroadcastDetail,
+} from "./PrismuxChiefStatusPill";
 import { useOptionalPrismuxRuntime } from "./PrismuxRuntimeProvider";
 
 export const PRISMUX_QQ_CONFIG_UPDATED_EVENT = "prismux:qq-config-updated";
@@ -91,6 +99,9 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
   const [state, setState] = useState<ChiefBannerState | null>(null);
   const [dashboardOpen, setDashboardOpen] = useState(false);
   const [rotating, setRotating] = useState(false);
+  const [deletingSubagentIds, setDeletingSubagentIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
 
   const loadStatus = useCallback(async () => {
     if (runtime && !runtime.daemonInfo.ready) return;
@@ -219,12 +230,38 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
     const onQqUpdated = () => {
       void loadStatus();
     };
+    const onSubagentsUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<ChiefSubagentsBroadcastDetail | undefined>).detail;
+      if (detail?.activeSubagents !== undefined) {
+        setState((prev) =>
+          prev
+            ? {
+                ...prev,
+                activeSubagents: detail.activeSubagents!,
+              }
+            : prev,
+        );
+      } else if (detail?.deletedThreadId) {
+        setState((prev) =>
+          prev
+            ? {
+                ...prev,
+                activeSubagents: prev.activeSubagents.filter(
+                  (item) => item.threadId !== detail.deletedThreadId,
+                ),
+              }
+            : prev,
+        );
+      }
+      void loadStatus();
+    };
     const onWindowFocus = () => {
       if (document.visibilityState === "visible") {
         void loadStatus();
       }
     };
     window.addEventListener(CHIEF_SLOT_UPDATED_EVENT, onChiefUpdated);
+    window.addEventListener(CHIEF_SUBAGENTS_UPDATED_EVENT, onSubagentsUpdated);
     window.addEventListener(PRISMUX_QQ_CONFIG_UPDATED_EVENT, onQqUpdated);
     window.addEventListener(PRISMUX_OVERNIGHT_CONFIG_UPDATED_EVENT, onQqUpdated);
     window.addEventListener("focus", onWindowFocus);
@@ -235,6 +272,7 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
     }, 20_000);
     return () => {
       window.removeEventListener(CHIEF_SLOT_UPDATED_EVENT, onChiefUpdated);
+      window.removeEventListener(CHIEF_SUBAGENTS_UPDATED_EVENT, onSubagentsUpdated);
       window.removeEventListener(PRISMUX_QQ_CONFIG_UPDATED_EVENT, onQqUpdated);
       window.removeEventListener(PRISMUX_OVERNIGHT_CONFIG_UPDATED_EVENT, onQqUpdated);
       window.removeEventListener("focus", onWindowFocus);
@@ -276,6 +314,49 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
       });
     } finally {
       setRotating(false);
+    }
+  };
+
+  const handleDeleteSubagent = async (sub: ChiefSubagentItem) => {
+    if (deletingSubagentIds.has(sub.threadId)) return;
+    setDeletingSubagentIds((prev) => {
+      const next = new Set(prev);
+      next.add(sub.threadId);
+      return next;
+    });
+    try {
+      const res = await prismuxDaemonClient.requestJson<{
+        ok?: boolean;
+        activeSubagents?: ChiefSubagentItem[];
+        error?: string;
+      }>(`/v1/chief/subagents/${encodeURIComponent(sub.threadId)}`, {
+        method: "DELETE",
+      });
+      if (res && res.ok === false) {
+        throw new Error(res.error || "删除子代理失败");
+      }
+      const nextSubagents = Array.isArray(res?.activeSubagents)
+        ? res.activeSubagents
+        : (state?.activeSubagents.filter((item) => item.threadId !== sub.threadId) ?? []);
+      setState((prev) => (prev ? { ...prev, activeSubagents: nextSubagents } : prev));
+      emitChiefSubagentsUpdated({
+        deletedThreadId: sub.threadId,
+        activeSubagents: nextSubagents,
+      });
+      void loadStatus();
+    } catch (err) {
+      toastManager.add({
+        type: "error",
+        title: "删除子代理失败",
+        description: err instanceof Error ? err.message : "请确认 Prismux Daemon 在线",
+      });
+    } finally {
+      setDeletingSubagentIds((prev) => {
+        if (!prev.has(sub.threadId)) return prev;
+        const next = new Set(prev);
+        next.delete(sub.threadId);
+        return next;
+      });
     }
   };
 
@@ -602,23 +683,66 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
                 </div>
                 {state && state.activeSubagents.length > 0 ? (
                   <div className="flex max-h-20 flex-col gap-1 overflow-auto">
-                    {state.activeSubagents.map((sub) => (
-                      <button
-                        key={sub.threadId}
-                        type="button"
-                        onClick={() => {
-                          if (onNavigateToThread) {
-                            onNavigateToThread(
-                              scopeThreadRef(environmentId, sub.threadId as ThreadId),
-                            );
-                          }
-                        }}
-                        className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-border/50 bg-background/60 px-2 py-1 text-left text-[11px] text-foreground transition-colors hover:border-primary/45 hover:bg-primary/8"
-                      >
-                        <span className="size-1.5 shrink-0 rounded-full bg-primary animate-pulse" />
-                        <span className="min-w-0 flex-1 truncate">{sub.title}</span>
-                      </button>
-                    ))}
+                    {state.activeSubagents.map((sub) => {
+                      const isDeleting = deletingSubagentIds.has(sub.threadId);
+                      const isRunning =
+                        sub.status === "running" ||
+                        sub.status === "starting" ||
+                        sub.status === "preparing" ||
+                        sub.status === "queued" ||
+                        sub.status === "waiting";
+                      return (
+                        <div
+                          key={sub.threadId}
+                          className={cn(
+                            "group/banner-subagent flex items-center gap-1 rounded-lg border border-border/50 bg-background/60 px-2 py-1 text-[11px] text-foreground transition-colors hover:border-primary/45 hover:bg-primary/8",
+                            isDeleting && "opacity-60",
+                          )}
+                        >
+                          <button
+                            type="button"
+                            disabled={isDeleting}
+                            onClick={() => {
+                              if (onNavigateToThread) {
+                                onNavigateToThread(
+                                  scopeThreadRef(environmentId, sub.threadId as ThreadId),
+                                );
+                              }
+                            }}
+                            className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left outline-none disabled:cursor-wait"
+                          >
+                            <span
+                              className={cn(
+                                "size-1.5 shrink-0 rounded-full",
+                                isRunning
+                                  ? "bg-primary animate-pulse motion-reduce:animate-none"
+                                  : "bg-success/85",
+                              )}
+                            />
+                            <span className="min-w-0 flex-1 truncate">{sub.title}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isDeleting}
+                            data-testid="chief-banner-subagent-delete"
+                            data-subagent-thread-id={sub.threadId}
+                            aria-label={`删除子代理 ${sub.title}`}
+                            title={`删除子代理「${sub.title}」`}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              void handleDeleteSubagent(sub);
+                            }}
+                            className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground opacity-70 transition-colors outline-none hover:bg-destructive/15 hover:text-destructive hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-wait"
+                          >
+                            {isDeleting ? (
+                              <Loader2Icon className="size-3 animate-spin" />
+                            ) : (
+                              <Trash2Icon className="size-3" />
+                            )}
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 ) : (
                   <p className="text-[11px] leading-relaxed text-muted-foreground">

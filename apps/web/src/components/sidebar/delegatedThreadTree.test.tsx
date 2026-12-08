@@ -1821,4 +1821,116 @@ describe("DelegatedSubthreadTree & SidebarThreadRow SSR rendering", () => {
     expect(html).not.toContain(">AR<");
     expect(html).not.toContain('data-acp-brand-monogram="AR"');
   });
+
+  it("renders only the primary active agent icon on orca-compact rows even when providerInstanceHistory has multiple providers and delegated subagents exist", () => {
+    const parentId = ThreadId.make("parent-primary-icon-only");
+    const agyId = ProviderInstanceId.make("antigravity");
+    const dshId = ProviderInstanceId.make("acp-dsh");
+    const dualProviderMap = new Map<string, SidebarProviderEntry>([
+      [
+        agyId,
+        {
+          instanceId: agyId,
+          driverKind: ProviderDriverKind.make("antigravity"),
+          enabled: true,
+          displayName: "Antigravity",
+          models: [],
+        },
+      ],
+      [
+        dshId,
+        {
+          instanceId: dshId,
+          driverKind: ProviderDriverKind.make("acpRegistry"),
+          acpRegistryAgentId: "dsh",
+          enabled: true,
+          displayName: "DSH",
+          models: [],
+        },
+      ],
+    ]);
+
+    const parentThread = makeShell({
+      id: parentId,
+      title: "test111111",
+      providerInstanceId: dshId,
+      modelSelection: { instanceId: dshId, model: "deepseek-v4" },
+      providerInstanceHistory: [agyId, dshId],
+      latestRunId: RunId.make("run-parent-primary"),
+      status: "completed",
+    });
+    const delegatedChild = makeShell({
+      id: ThreadId.make("child-primary-icon-only"),
+      title: "Subagent work",
+      creationSource: "mcp",
+      providerInstanceId: agyId,
+      modelSelection: { instanceId: agyId, model: "gemini-3-flash" },
+      latestRunId: RunId.make("run-child-primary"),
+      status: "completed",
+      lineage: {
+        rootThreadId: parentId,
+        parentThreadId: parentId,
+        relationshipToParent: "subagent",
+      },
+    });
+
+    const html = wrap(
+      <ul>
+        <SidebarThreadRow
+          thread={parentThread}
+          variant="orca-compact"
+          inWorkspaceCard
+          variantAction="settle"
+          settlementSupported
+          snoozeSupported={false}
+          pinningSupported={false}
+          isPinned={false}
+          dropVerb={null}
+          dragOverPinned={false}
+          sweepAction={null}
+          snoozeWakeLabelText={null}
+          wokeAt={null}
+          isActive={false}
+          isRouteThread={false}
+          readOpensPullRequestsInRightPanel={() => true}
+          jumpLabel={null}
+          environmentLabel="Local"
+          environmentMachine="desktop"
+          project={null}
+          projectDisplayName="Prismux"
+          providerEntryByInstanceId={dualProviderMap}
+          timestampFormat="24-hour"
+          onThreadClick={vi.fn()}
+          onThreadActivate={vi.fn()}
+          onStartRename={vi.fn()}
+          onRenameTitleChange={vi.fn()}
+          onCommitRename={vi.fn()}
+          onCancelRename={vi.fn()}
+          isRenaming={false}
+          renamingTitle=""
+          onContextMenu={vi.fn()}
+          onSettle={vi.fn()}
+          onActionSweepStart={vi.fn()}
+          onUnsettle={vi.fn()}
+          onSnooze={vi.fn()}
+          onUnsnooze={vi.fn()}
+          onUnpin={vi.fn()}
+          onAcknowledgeWoke={vi.fn()}
+          delegatedChildren={[delegatedChild]}
+          delegatedTreeExpanded={false}
+          delegatedTreeHasRunning={false}
+          onToggleDelegatedTree={vi.fn()}
+        />
+      </ul>,
+      "zh",
+    );
+
+    // Must render exactly the single active primary provider icon (DSH fish) and never stack historical icons (Antigravity) into the 14px leading slot.
+    expect(html).toContain('data-dsh-brand-icon="true"');
+    expect(html).not.toContain("opacity-65");
+    const dshMatches = html.match(/data-dsh-brand-icon="true"/g) ?? [];
+    expect(dshMatches).toHaveLength(1);
+    const breathingMatches = html.match(/data-agent-logo-breathing="0"/g) ?? [];
+    expect(breathingMatches).toHaveLength(1);
+  });
 });

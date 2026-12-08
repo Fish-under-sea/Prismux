@@ -31,6 +31,28 @@ export interface ChiefSlotBroadcastDetail {
 }
 
 export const CHIEF_SLOT_UPDATED_EVENT = "prismux:chief-slot-updated";
+export const CHIEF_SUBAGENTS_UPDATED_EVENT = "prismux:chief-subagents-updated";
+
+export interface ChiefSubagentsBroadcastDetail {
+  readonly deletedThreadId?: string;
+  readonly activeSubagents?: ReadonlyArray<{
+    readonly threadId: string;
+    readonly title: string;
+    readonly status: string;
+    readonly provider?: string;
+    readonly channel?: string;
+  }>;
+}
+
+export function emitChiefSubagentsUpdated(detail: ChiefSubagentsBroadcastDetail = {}): void {
+  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+    window.dispatchEvent(
+      new CustomEvent<ChiefSubagentsBroadcastDetail>(CHIEF_SUBAGENTS_UPDATED_EVENT, {
+        detail,
+      }),
+    );
+  }
+}
 
 let lastKnownChiefSlot: ChiefSlotBroadcastDetail | null = null;
 

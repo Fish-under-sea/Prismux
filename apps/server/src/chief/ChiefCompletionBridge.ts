@@ -139,6 +139,7 @@ export interface ChiefCompletionBridgeService {
   readonly consumeAsyncTurn: (runId: RunId) => Effect.Effect<ChiefPendingTurnRegistration | null>;
   readonly registerDelegatedRun: (input: ChiefDelegatedRunRegistration) => Effect.Effect<boolean>;
   readonly registerManagedThread: (input: ChiefManagedThreadRegistration) => Effect.Effect<void>;
+  readonly unregisterManagedThread: (threadId: ThreadId) => Effect.Effect<void>;
   readonly listManagedThreadIds: () => Effect.Effect<ReadonlySet<ThreadId>>;
   readonly publishPublicStatus: (input: {
     readonly id: string;
@@ -703,6 +704,25 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const unregisterManagedThread: ChiefCompletionBridgeService["unregisterManagedThread"] = (
+    threadId,
+  ) =>
+    Effect.sync(() => {
+      managedThreads.delete(threadId);
+      lastExternalReplyTargetByThread.delete(threadId);
+      pendingSubagentWakeupByThread.delete(threadId);
+      for (const [runId, entry] of delegatedRuns.entries()) {
+        if (entry.threadId === threadId) {
+          delegatedRuns.delete(runId);
+        }
+      }
+      for (const [runId, entry] of pendingTurns.entries()) {
+        if (entry.threadId === threadId) {
+          pendingTurns.delete(runId);
+        }
+      }
+    });
+
   const listManagedThreadIds: ChiefCompletionBridgeService["listManagedThreadIds"] = () =>
     Effect.sync(() => new Set<ThreadId>(managedThreads.keys()));
 
@@ -776,6 +796,11 @@ const make = Effect.gen(function* () {
 
   const handle: ChiefCompletionBridgeService["handle"] = Effect.fnUntraced(
     function* (event) {
+      if (event.type === "thread.deleted") {
+        yield* unregisterManagedThread(event.threadId);
+        return;
+      }
+
       if (event.type === "run.created") {
         const now = yield* Clock.currentTimeMillis;
         resolveOrInheritPendingForRun(event.payload, now);
@@ -1056,7 +1081,8 @@ const make = Effect.gen(function* () {
             event.type !== "run.created" &&
             event.type !== "run.updated" &&
             event.type !== "subagent.updated" &&
-            event.type !== "turn-item.updated"
+            event.type !== "turn-item.updated" &&
+            event.type !== "thread.deleted"
           ) {
             return Effect.void;
           }
@@ -1080,6 +1106,7 @@ const make = Effect.gen(function* () {
     consumeAsyncTurn,
     registerDelegatedRun,
     registerManagedThread,
+    unregisterManagedThread,
     listManagedThreadIds,
     publishPublicStatus,
     listPublicStatuses,

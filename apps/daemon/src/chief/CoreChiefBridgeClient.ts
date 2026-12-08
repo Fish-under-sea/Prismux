@@ -178,6 +178,16 @@ export interface CoreChiefUserInputRespondResponse {
   readonly error?: string;
 }
 
+export interface CoreChiefDeleteSubagentResponse {
+  readonly ok: boolean;
+  readonly status?: number;
+  readonly threadId?: string;
+  readonly deleted?: boolean;
+  readonly alreadyDeleted?: boolean;
+  readonly deletedThreadIds?: readonly string[];
+  readonly error?: string;
+}
+
 /**
  * Derives a loopback HTTP base URL from either an explicit HTTP health/base URL or a WS URL.
  */
@@ -433,6 +443,36 @@ export class CoreChiefBridgeClient {
       return { ok: false, error: res.error ?? `HTTP ${res.status || "unreachable"}` };
     }
     return { ok: true };
+  }
+
+  async deleteSubagent(threadId: string): Promise<CoreChiefDeleteSubagentResponse> {
+    const trimmed = threadId.trim();
+    if (!trimmed) {
+      return { ok: false, status: 400, error: "threadId is required." };
+    }
+    const res = await this.requestJson(
+      "POST",
+      "/api/internal/chief/delete-subagent",
+      { threadId: trimmed },
+      15_000,
+    );
+    const data = (res.data ?? {}) as Partial<CoreChiefDeleteSubagentResponse>;
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status || 502,
+        error: data.error ?? res.error ?? `HTTP ${res.status || "unreachable"}`,
+      };
+    }
+    return {
+      ok: data.ok !== false,
+      status: res.status || 200,
+      threadId: data.threadId ?? trimmed,
+      deleted: data.deleted !== false,
+      alreadyDeleted: data.alreadyDeleted === true,
+      ...(Array.isArray(data.deletedThreadIds) ? { deletedThreadIds: data.deletedThreadIds } : {}),
+      ...(data.error !== undefined ? { error: data.error } : {}),
+    };
   }
 
   private async requestJson(

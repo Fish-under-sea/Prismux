@@ -231,6 +231,7 @@ describe("ChiefCompletionBridge Bug 4 resilience (Desktop approval, continuation
       Layer.provide(
         Layer.mock(Orchestrator.OrchestratorV2)({
           streamDomainEvents: Stream.empty,
+          dispatch: () => Effect.void as never,
           restartContinuationPending: (run) =>
             Effect.succeed(opts.continuationPendingRunIds?.has(run.id) === true),
         }),
@@ -588,5 +589,51 @@ describe("ChiefCompletionBridge Bug 4 resilience (Desktop approval, continuation
     expect((turnSettledPosts[0]?.body["replyTarget"] as { kind?: string })?.kind).toBe(
       "qq_private",
     );
+  });
+
+  it("clears managed subagent tracking on unregisterManagedThread and thread.deleted events", async () => {
+    const chiefThreadId = ThreadId.make("th-chief-cleanup-main");
+    const subA = ThreadId.make("th-chief-sub-a");
+    const subB = ThreadId.make("th-chief-sub-b");
+    const now = "2026-12-08T11:00:00.000Z";
+    const layer = makeBridgeLayer({ posted: [] });
+
+    const remainingIds = await Effect.runPromise(
+      Effect.gen(function* () {
+        const bridge = yield* ChiefCompletionBridge.ChiefCompletionBridge;
+        yield* bridge.registerManagedThread({
+          threadId: subA,
+          projectId: "proj-other",
+          threadTitle: "DSH 小弟冒泡打招呼",
+          parentThreadId: chiefThreadId,
+        });
+        yield* bridge.registerManagedThread({
+          threadId: subB,
+          projectId: "proj-other",
+          threadTitle: "Codex 审查子代理",
+          parentThreadId: chiefThreadId,
+        });
+        const before = yield* bridge.listManagedThreadIds();
+        expect(before.has(subA)).toBe(true);
+        expect(before.has(subB)).toBe(true);
+
+        yield* bridge.unregisterManagedThread(subA);
+        const afterUnregister = yield* bridge.listManagedThreadIds();
+        expect(afterUnregister.has(subA)).toBe(false);
+        expect(afterUnregister.has(subB)).toBe(true);
+
+        yield* bridge.handle({
+          id: EventId.make("ev-sub-b-deleted"),
+          type: "thread.deleted",
+          threadId: subB,
+          occurredAt: now,
+          payload: { id: subB },
+        } as unknown as OrchestrationV2DomainEvent);
+
+        return yield* bridge.listManagedThreadIds();
+      }).pipe(Effect.provide(layer)),
+    );
+
+    expect(remainingIds.size).toBe(0);
   });
 });

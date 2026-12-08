@@ -1,6 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import {
+  isChiefSubagentRunning,
+  requestDeleteChiefSubagent,
   SidebarChiefWorkspaceCapsule,
   type ChiefStatusSnapshotLite,
 } from "./SidebarChiefWorkspaceCapsule";
@@ -65,6 +67,30 @@ describe("SidebarChiefWorkspaceCapsule & chief workspace path helpers", () => {
     expect(expandedHtml).toContain('data-testid="sidebar-chief-main-thread-trigger"');
     expect(expandedHtml).toContain("兰度若 · 持久主会话");
     expect(expandedHtml).toContain('data-testid="sidebar-chief-active-subagents"');
+    expect(expandedHtml).toContain('data-testid="sidebar-chief-subagent-row"');
+    expect(expandedHtml).toContain('data-testid="sidebar-chief-subagent-trigger"');
+    expect(expandedHtml).toContain('data-testid="sidebar-chief-subagent-delete"');
+    expect(expandedHtml).toContain('data-subagent-thread-id="sub-1"');
+    expect(expandedHtml).toContain('aria-label="删除子代理 修复登录竞态"');
+    expect(expandedHtml).toContain('data-subagent-thread-id="sub-2"');
+    expect(expandedHtml).toContain('aria-label="删除子代理 补单测"');
+
+    // Idle subagent should keep a steady dot rather than forcing a spinning busy indicator on the main row
+    const idleSubagentHtml = renderToStaticMarkup(
+      <SidebarChiefWorkspaceCapsule
+        activeThreadId="thread-chief-1"
+        onNavigateToThread={() => undefined}
+        initialStatusOverride={{
+          ...snapshot,
+          activeSubagents: [
+            { threadId: "sub-idle", title: "DSH 小弟冒泡打招呼", status: "idle", provider: "dsh" },
+          ],
+        }}
+        initialExpanded={true}
+      />,
+    );
+    expect(idleSubagentHtml).toContain('data-subagent-thread-id="sub-idle"');
+    expect(idleSubagentHtml).not.toContain("animate-pulse");
 
     const disabledHtml = renderToStaticMarkup(
       <SidebarChiefWorkspaceCapsule
@@ -74,5 +100,36 @@ describe("SidebarChiefWorkspaceCapsule & chief workspace path helpers", () => {
       />,
     );
     expect(disabledHtml).toBe("");
+  });
+
+  it("calls DELETE /v1/chief/subagents/:threadId via requestDeleteChiefSubagent and returns updated subagents", async () => {
+    expect(isChiefSubagentRunning("running")).toBe(true);
+    expect(isChiefSubagentRunning("queued")).toBe(true);
+    expect(isChiefSubagentRunning("idle")).toBe(false);
+    expect(isChiefSubagentRunning("completed")).toBe(false);
+
+    const requestJson = vi.fn(async () => ({
+      ok: true,
+      deleted: true,
+      activeSubagents: [
+        { threadId: "sub-2", title: "补单测", status: "running", provider: "codex" },
+      ],
+    }));
+
+    const remaining = await requestDeleteChiefSubagent({
+      daemon: { requestJson: requestJson as never },
+      threadId: "sub/special 1",
+      currentSubagents: [
+        { threadId: "sub/special 1", title: "DSH 小弟冒泡打招呼", status: "idle", provider: "dsh" },
+        { threadId: "sub-2", title: "补单测", status: "running", provider: "codex" },
+      ],
+    });
+
+    expect(requestJson).toHaveBeenCalledWith("/v1/chief/subagents/sub%2Fspecial%201", {
+      method: "DELETE",
+    });
+    expect(remaining).toEqual([
+      { threadId: "sub-2", title: "补单测", status: "running", provider: "codex" },
+    ]);
   });
 });

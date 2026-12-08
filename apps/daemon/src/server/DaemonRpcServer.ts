@@ -2013,6 +2013,68 @@ export class DaemonRpcServer {
       return true;
     }
 
+    const chiefSubagentDeleteMatch = /^\/v1\/chief\/subagents\/([^/]+)$/.exec(pathname);
+    if (method === "DELETE" && chiefSubagentDeleteMatch?.[1]) {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to delete chief subagents.`,
+        );
+      }
+      let targetThreadId: string;
+      try {
+        targetThreadId = decodeURIComponent(chiefSubagentDeleteMatch[1]).trim();
+      } catch {
+        throw new BusinessRouteError(400, "INVALID_PARAMS", "Malformed subagent threadId.");
+      }
+      if (!targetThreadId) {
+        throw new BusinessRouteError(400, "INVALID_PARAMS", "Subagent threadId is required.");
+      }
+      const slot = this.chiefManager.getSlot();
+      if (slot.serverThreadId && targetThreadId === slot.serverThreadId) {
+        throw new BusinessRouteError(
+          400,
+          "CANNOT_DELETE_CHIEF_MAIN_THREAD",
+          "主秘书持久主会话不可作为子代理删除。",
+        );
+      }
+      if (!this.coreChiefBridge?.isConfigured()) {
+        writeJsonResponse(res, 503, {
+          ok: false,
+          error: "核心编排服务端未连接，暂无法删除主秘书子代理。",
+        });
+        return true;
+      }
+      const result = await this.coreChiefBridge.deleteSubagent(targetThreadId);
+      if (!result.ok) {
+        const statusCode =
+          result.status === 400 || result.status === 403 || result.status === 404
+            ? result.status
+            : 502;
+        writeJsonResponse(res, statusCode, {
+          ok: false,
+          threadId: targetThreadId,
+          error: result.error ?? "删除主秘书子代理失败。",
+        });
+        return true;
+      }
+      const serverStatus = await this.coreChiefBridge.getStatus().catch(() => null);
+      writeJsonResponse(res, 200, {
+        ok: true,
+        threadId: targetThreadId,
+        deleted: result.deleted !== false,
+        alreadyDeleted: result.alreadyDeleted === true,
+        ...(result.deletedThreadIds !== undefined
+          ? { deletedThreadIds: result.deletedThreadIds }
+          : {}),
+        ...(serverStatus?.ok ? { activeSubagents: serverStatus.activeSubagents } : {}),
+      });
+      return true;
+    }
+
     if (method === "GET" && pathname === "/v1/chief/queue") {
       const trustedCallerScope = this.authenticateHttpRequest(req, res);
       if (trustedCallerScope === null) return true;

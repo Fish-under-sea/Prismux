@@ -1,21 +1,58 @@
 /* oxlint-disable prismux/no-untranslated-copy -- Prismux v5 Chief Secretary unified workspace capsule */
 import { scopeThreadRef } from "@prismux/client-runtime/environment";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@prismux/core-contracts";
-import { Loader2Icon, RefreshCwIcon } from "lucide-react";
+import { Loader2Icon, RefreshCwIcon, Trash2Icon } from "lucide-react";
 import { memo, useCallback, useEffect, useState } from "react";
 
 import { cn } from "~/lib/utils";
+import { toastManager } from "../ui/toast";
 import { ChiefSecretaryAvatar } from "../../prismux/ChiefSecretaryAvatar";
 import { prismuxDaemonClient, type PrismuxDaemonClient } from "../../prismux/daemonClient";
 import { ContinuityDisclosure } from "../../prismux/motion/ContinuityMotion";
 import {
   CHIEF_SLOT_UPDATED_EVENT,
+  CHIEF_SUBAGENTS_UPDATED_EVENT,
+  emitChiefSubagentsUpdated,
   type ChiefSlotBroadcastDetail,
+  type ChiefSubagentsBroadcastDetail,
 } from "../../prismux/PrismuxChiefStatusPill";
 import { useOptionalPrismuxRuntime } from "../../prismux/PrismuxRuntimeProvider";
 import { formatChiefWorkspaceCapsuleTitle } from "./sidebarWorkspaceGrouping";
 
 export const CHIEF_SIDEBAR_EXPANDED_STORAGE_KEY = "prismux:sidebar:chief-expanded" as const;
+
+const CHIEF_SUBAGENT_RUNNING_STATUSES = new Set([
+  "queued",
+  "preparing",
+  "starting",
+  "running",
+  "waiting",
+]);
+
+export function isChiefSubagentRunning(status: string | undefined): boolean {
+  return typeof status === "string" && CHIEF_SUBAGENT_RUNNING_STATUSES.has(status.toLowerCase());
+}
+
+export async function requestDeleteChiefSubagent(input: {
+  readonly daemon: Pick<PrismuxDaemonClient, "requestJson">;
+  readonly threadId: string;
+  readonly currentSubagents: ChiefStatusSnapshotLite["activeSubagents"];
+}): Promise<ChiefStatusSnapshotLite["activeSubagents"]> {
+  const res = await input.daemon.requestJson<{
+    ok?: boolean;
+    deleted?: boolean;
+    activeSubagents?: ChiefStatusSnapshotLite["activeSubagents"];
+    error?: string;
+  }>(`/v1/chief/subagents/${encodeURIComponent(input.threadId)}`, {
+    method: "DELETE",
+  });
+  if (res && res.ok === false) {
+    throw new Error(res.error || "删除子代理失败");
+  }
+  return Array.isArray(res?.activeSubagents)
+    ? res.activeSubagents
+    : input.currentSubagents.filter((item) => item.threadId !== input.threadId);
+}
 
 export interface ChiefStatusSnapshotLite {
   readonly enabled?: boolean;
@@ -152,6 +189,9 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
   );
   const [opening, setOpening] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [deletingSubagentIds, setDeletingSubagentIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
 
   const fetchStatus = useCallback(
     async (manual = false) => {
@@ -201,7 +241,33 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
     const handleQqUpdated = () => {
       void fetchStatus();
     };
+    const handleSubagentsUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<ChiefSubagentsBroadcastDetail | undefined>).detail;
+      if (detail?.activeSubagents !== undefined) {
+        setStatus((prev) =>
+          prev
+            ? {
+                ...prev,
+                activeSubagents: detail.activeSubagents!,
+              }
+            : prev,
+        );
+      } else if (detail?.deletedThreadId) {
+        setStatus((prev) =>
+          prev
+            ? {
+                ...prev,
+                activeSubagents: prev.activeSubagents.filter(
+                  (item) => item.threadId !== detail.deletedThreadId,
+                ),
+              }
+            : prev,
+        );
+      }
+      void fetchStatus();
+    };
     window.addEventListener(CHIEF_SLOT_UPDATED_EVENT, handleChiefUpdated);
+    window.addEventListener(CHIEF_SUBAGENTS_UPDATED_EVENT, handleSubagentsUpdated);
     window.addEventListener("prismux:qq-config-updated", handleQqUpdated);
     const timer = window.setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
@@ -209,6 +275,7 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
     }, 25_000);
     return () => {
       window.removeEventListener(CHIEF_SLOT_UPDATED_EVENT, handleChiefUpdated);
+      window.removeEventListener(CHIEF_SUBAGENTS_UPDATED_EVENT, handleSubagentsUpdated);
       window.removeEventListener("prismux:qq-config-updated", handleQqUpdated);
       window.clearInterval(timer);
     };
@@ -221,8 +288,10 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
     Boolean(status?.serverThreadId) &&
     activeThreadId === status?.serverThreadId;
   const activeSubagentCount = status?.activeSubagents.length ?? 0;
+  const hasRunningSubagent =
+    status?.activeSubagents.some((sub) => isChiefSubagentRunning(sub.status)) ?? false;
   const totalThreadCount = 1 + activeSubagentCount;
-  const isBusy = status?.channelSummary?.mainThreadBusy === true || activeSubagentCount > 0;
+  const isBusy = status?.channelSummary?.mainThreadBusy === true || hasRunningSubagent;
   const subtitleParts: string[] = [];
   if (status?.model) {
     subtitleParts.push(status.model);
@@ -292,6 +361,58 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
       }
     } finally {
       setOpening(false);
+    }
+  };
+
+  const handleDeleteSubagent = async (sub: ChiefStatusSnapshotLite["activeSubagents"][number]) => {
+    if (deletingSubagentIds.has(sub.threadId)) return;
+    setDeletingSubagentIds((prev) => {
+      const next = new Set(prev);
+      next.add(sub.threadId);
+      return next;
+    });
+    try {
+      const nextSubagents = await requestDeleteChiefSubagent({
+        daemon,
+        threadId: sub.threadId,
+        currentSubagents: status?.activeSubagents ?? [],
+      });
+      setStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              activeSubagents: nextSubagents,
+            }
+          : prev,
+      );
+      emitChiefSubagentsUpdated({
+        deletedThreadId: sub.threadId,
+        activeSubagents: nextSubagents,
+      });
+      if (activeThreadId === sub.threadId) {
+        const envId = (status?.serverEnvironmentId ?? primaryEnvironmentId) as
+          | EnvironmentId
+          | undefined;
+        if (envId && status?.serverThreadId) {
+          onNavigateToThread(scopeThreadRef(envId, status.serverThreadId as ThreadId));
+        }
+      }
+      if (initialStatusOverride === undefined) {
+        void fetchStatus();
+      }
+    } catch (err) {
+      toastManager.add({
+        type: "error",
+        title: "删除子代理失败",
+        description: err instanceof Error ? err.message : "请确认 Prismux Daemon 在线",
+      });
+    } finally {
+      setDeletingSubagentIds((prev) => {
+        if (!prev.has(sub.threadId)) return prev;
+        const next = new Set(prev);
+        next.delete(sub.threadId);
+        return next;
+      });
     }
   };
 
@@ -438,34 +559,86 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
               <div data-testid="sidebar-chief-active-subagents" className="mt-1 space-y-0.5 pl-3">
                 {status.activeSubagents.map((sub) => {
                   const subActive = activeThreadId === sub.threadId;
+                  const subRunning = isChiefSubagentRunning(sub.status);
+                  const isDeleting = deletingSubagentIds.has(sub.threadId);
                   const envId = (status.serverEnvironmentId ?? primaryEnvironmentId) as
                     | EnvironmentId
                     | undefined;
                   return (
-                    <button
+                    <div
                       key={sub.threadId}
-                      type="button"
-                      tabIndex={expanded ? 0 : -1}
-                      onClick={() => {
-                        if (envId) {
-                          onNavigateToThread(scopeThreadRef(envId, sub.threadId as ThreadId));
-                        }
-                      }}
+                      data-testid="sidebar-chief-subagent-row"
+                      data-subagent-thread-id={sub.threadId}
                       className={cn(
-                        "flex w-full cursor-pointer items-center gap-2 rounded-md border px-2 py-1 text-left text-[11px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                        "group/chief-subagent relative flex w-full items-center gap-1 rounded-md border px-2 py-1 text-[11px] transition-colors",
                         subActive
                           ? "border-primary/35 bg-primary/12 font-medium text-foreground"
                           : "border-transparent text-sidebar-muted-foreground hover:border-sidebar-border/50 hover:bg-sidebar-control-surface/45 hover:text-sidebar-foreground",
+                        isDeleting && "opacity-60",
                       )}
                     >
-                      <span className="size-1.5 shrink-0 rounded-full bg-primary animate-pulse" />
-                      <span className="min-w-0 flex-1 truncate">{sub.title}</span>
-                      {sub.provider ? (
-                        <span className="shrink-0 font-mono text-[9.5px] opacity-65">
-                          {sub.provider}
-                        </span>
-                      ) : null}
-                    </button>
+                      <button
+                        type="button"
+                        tabIndex={expanded ? 0 : -1}
+                        disabled={isDeleting}
+                        data-testid="sidebar-chief-subagent-trigger"
+                        onClick={() => {
+                          if (envId) {
+                            onNavigateToThread(scopeThreadRef(envId, sub.threadId as ThreadId));
+                          }
+                        }}
+                        className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-wait"
+                      >
+                        <span
+                          className={cn(
+                            "size-1.5 shrink-0 rounded-full",
+                            subRunning
+                              ? "bg-primary animate-pulse motion-reduce:animate-none"
+                              : "bg-success/85",
+                          )}
+                        />
+                        <span className="min-w-0 flex-1 truncate">{sub.title}</span>
+                      </button>
+                      <span className="relative ml-auto flex h-4 min-w-4 shrink-0 items-center justify-end">
+                        {sub.provider ? (
+                          <span
+                            className={cn(
+                              "shrink-0 font-mono text-[9.5px] opacity-65 transition-opacity",
+                              isDeleting
+                                ? "opacity-0"
+                                : "group-hover/chief-subagent:opacity-0 group-focus-within/chief-subagent:opacity-0",
+                            )}
+                          >
+                            {sub.provider}
+                          </span>
+                        ) : null}
+                        <button
+                          type="button"
+                          tabIndex={expanded ? 0 : -1}
+                          disabled={isDeleting}
+                          data-testid="sidebar-chief-subagent-delete"
+                          data-subagent-thread-id={sub.threadId}
+                          aria-label={`删除子代理 ${sub.title}`}
+                          title={`删除子代理「${sub.title}」`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void handleDeleteSubagent(sub);
+                          }}
+                          className={cn(
+                            "absolute right-0 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-sidebar-muted-foreground transition-opacity outline-none hover:bg-destructive/15 hover:text-destructive focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-wait",
+                            isDeleting
+                              ? "pointer-events-auto opacity-100"
+                              : "pointer-events-none opacity-0 group-hover/chief-subagent:pointer-events-auto group-hover/chief-subagent:opacity-100 group-focus-within/chief-subagent:pointer-events-auto group-focus-within/chief-subagent:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100",
+                          )}
+                        >
+                          {isDeleting ? (
+                            <Loader2Icon className="size-3 animate-spin" />
+                          ) : (
+                            <Trash2Icon className="size-3" />
+                          )}
+                        </button>
+                      </span>
+                    </div>
                   );
                 })}
               </div>

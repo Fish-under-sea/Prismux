@@ -1666,6 +1666,7 @@ const deleteThreadRoute = HttpRouter.add(
     const request = yield* HttpServerRequest.HttpServerRequest;
     const random = yield* SecureRandom.SecureRandom;
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+    const completionBridge = yield* ChiefCompletionBridge.ChiefCompletionBridge;
 
     const rawBody = yield* request.json.pipe(Effect.orElseSucceed(() => ({})));
     const body = isRecord(rawBody) ? rawBody : {};
@@ -1677,16 +1678,187 @@ const deleteThreadRoute = HttpRouter.add(
       );
     }
 
+    const targetThreadId = ThreadId.make(threadId);
     yield* threadManagement
       .dispatch({
         type: "thread.delete",
         commandId: CommandId.make(`chief:delete-thread:${yield* random.uuidV4()}`),
-        threadId: ThreadId.make(threadId),
+        threadId: targetThreadId,
       })
       .pipe(Effect.ignore);
+    yield* completionBridge.unregisterManagedThread(targetThreadId).pipe(Effect.ignore);
 
     return HttpServerResponse.jsonUnsafe(
       { ok: true, threadId },
+      { status: 200, headers: NO_STORE },
+    );
+  }).pipe(
+    Effect.catch((error) =>
+      Effect.succeed(
+        HttpServerResponse.jsonUnsafe(
+          {
+            ok: false,
+            error: formatChiefError(error),
+          },
+          { status: 500, headers: NO_STORE },
+        ),
+      ),
+    ),
+  ),
+);
+
+const deleteSubagentRoute = HttpRouter.add(
+  "POST",
+  "/api/internal/chief/delete-subagent",
+  Effect.gen(function* () {
+    yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const random = yield* SecureRandom.SecureRandom;
+    const projectService = yield* ProjectService.ProjectService;
+    const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+    const completionBridge = yield* ChiefCompletionBridge.ChiefCompletionBridge;
+
+    const rawBody = yield* request.json.pipe(Effect.orElseSucceed(() => ({})));
+    const body = isRecord(rawBody) ? rawBody : {};
+    const rawThreadId = readOptionalString(body, "threadId");
+    if (!rawThreadId) {
+      return HttpServerResponse.jsonUnsafe(
+        { ok: false, error: 'Field "threadId" is required.' },
+        { status: 400, headers: NO_STORE },
+      );
+    }
+    const targetThreadId = ThreadId.make(rawThreadId);
+
+    const workspaceRoot = resolveChiefWorkspaceRoot();
+    const projectOpt = yield* projectService
+      .getByWorkspaceRoot(workspaceRoot)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    const chiefProjectId = Option.isSome(projectOpt) ? projectOpt.value.id : null;
+    const chiefThreads =
+      chiefProjectId !== null
+        ? yield* threadManagement
+            .listProjectThreads({ projectId: chiefProjectId, includeSubagents: true })
+            .pipe(Effect.orElseSucceed(() => []))
+        : [];
+    const mainEntry = chiefThreads.find((entry) => entry.lineage.parentThreadId === null);
+
+    if (mainEntry !== undefined && mainEntry.id === targetThreadId) {
+      return HttpServerResponse.jsonUnsafe(
+        { ok: false, error: "主秘书持久主会话不可作为子代理删除。" },
+        { status: 400, headers: NO_STORE },
+      );
+    }
+
+    const shell = yield* threadManagement
+      .getThreadShell(targetThreadId)
+      .pipe(Effect.orElseSucceed(() => null));
+    if (shell === null || shell.deletedAt !== null) {
+      yield* completionBridge.unregisterManagedThread(targetThreadId).pipe(Effect.ignore);
+      return HttpServerResponse.jsonUnsafe(
+        {
+          ok: true,
+          threadId: rawThreadId,
+          deleted: true,
+          alreadyDeleted: true,
+          deletedThreadIds: [],
+        },
+        { status: 200, headers: NO_STORE },
+      );
+    }
+
+    const managedThreadIds = yield* completionBridge
+      .listManagedThreadIds()
+      .pipe(Effect.orElseSucceed(() => new Set<ThreadId>()));
+    const isChildOfChief = mainEntry !== undefined && shell.lineage.parentThreadId === mainEntry.id;
+    const isChiefProjectSubagent =
+      chiefProjectId !== null &&
+      shell.projectId === chiefProjectId &&
+      shell.lineage.parentThreadId !== null;
+    const isRuntimeManaged = managedThreadIds.has(targetThreadId);
+    const isPersistedManaged =
+      shell.tags?.includes(CHIEF_MANAGED_THREAD_TAG) === true && shell.createdBy !== "user";
+
+    if (!isChildOfChief && !isChiefProjectSubagent && !isRuntimeManaged && !isPersistedManaged) {
+      return HttpServerResponse.jsonUnsafe(
+        { ok: false, error: "目标会话不属于主秘书子代理，拒绝删除。" },
+        { status: 403, headers: NO_STORE },
+      );
+    }
+
+    // Collect descendant subagent threads (children first) so deleting a delegated worker
+    // never leaves orphaned nested subagents behind.
+    const allActiveEntries = yield* threadManagement
+      .listProjectThreads({ includeSubagents: true })
+      .pipe(Effect.orElseSucceed(() => []));
+    const childrenByParent = new Map<ThreadId, Array<(typeof allActiveEntries)[number]>>();
+    for (const entry of allActiveEntries) {
+      const parentId = entry.lineage.parentThreadId;
+      if (parentId === null) continue;
+      const bucket = childrenByParent.get(parentId);
+      if (bucket) {
+        bucket.push(entry);
+      } else {
+        childrenByParent.set(parentId, [entry]);
+      }
+    }
+
+    const bfsOrder: Array<{ readonly id: ThreadId; readonly projectId: ProjectId }> = [
+      { id: targetThreadId, projectId: shell.projectId },
+    ];
+    const visited = new Set<ThreadId>([targetThreadId]);
+    for (let index = 0; index < bfsOrder.length; index += 1) {
+      const current = bfsOrder[index]!;
+      for (const child of childrenByParent.get(current.id) ?? []) {
+        if (visited.has(child.id)) continue;
+        visited.add(child.id);
+        bfsOrder.push({ id: child.id, projectId: child.projectId });
+      }
+    }
+
+    const deletedThreadIds: Array<string> = [];
+    for (const item of bfsOrder.toReversed()) {
+      yield* threadManagement
+        .interruptThread({
+          projectId: item.projectId,
+          commandId: CommandId.make(`chief:delete-subagent-interrupt:${yield* random.uuidV4()}`),
+          threadId: item.id,
+          reason: "主人手动删除主秘书子代理。",
+        })
+        .pipe(Effect.ignore);
+
+      const records = yield* threadManagement
+        .getThreadRecords(item.id, ["runs"])
+        .pipe(Effect.orElseSucceed(() => null));
+      for (const queued of records?.runs.filter((run) => run.status === "queued") ?? []) {
+        yield* threadManagement
+          .dispatch({
+            type: "queued-run.cancel",
+            commandId: CommandId.make(`chief:delete-subagent-cancel:${yield* random.uuidV4()}`),
+            threadId: item.id,
+            runId: queued.id,
+          })
+          .pipe(Effect.ignore);
+      }
+
+      yield* threadManagement
+        .dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make(`chief:delete-subagent:${yield* random.uuidV4()}`),
+          threadId: item.id,
+        })
+        .pipe(Effect.ignore);
+      yield* completionBridge.unregisterManagedThread(item.id).pipe(Effect.ignore);
+      deletedThreadIds.push(item.id);
+    }
+
+    return HttpServerResponse.jsonUnsafe(
+      {
+        ok: true,
+        threadId: rawThreadId,
+        deleted: true,
+        alreadyDeleted: false,
+        deletedThreadIds,
+      },
       { status: 200, headers: NO_STORE },
     );
   }).pipe(
@@ -1840,4 +2012,5 @@ export const layer = Layer.mergeAll(
   approvalRespondRoute,
   userInputRespondRoute,
   deleteThreadRoute,
+  deleteSubagentRoute,
 );
