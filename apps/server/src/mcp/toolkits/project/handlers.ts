@@ -640,6 +640,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           threadId: thread.id,
           link: McpInvocationContext.threadLinkFor(scope, thread.id, thread.title),
           projectId: thread.projectId,
+          workspaceId: thread.workspaceId ?? null,
           modelSelection: thread.modelSelection,
           runId: run?.id ?? null,
           status: run?.status ?? null,
@@ -788,6 +789,19 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 code: "invalid_request",
                 message:
                   '"No project" is the built-in scratch project and cannot be deleted through MCP. The user can remove it in Settings.',
+              });
+            }
+            const existingProject = yield* projects
+              .getById(input.projectId)
+              .pipe(Effect.orElseSucceed(() => Option.none()));
+            if (
+              String(input.projectId).startsWith("chief-ws-") ||
+              (Option.isSome(existingProject) &&
+                isChiefWorkspacePath(existingProject.value.workspaceRoot))
+            ) {
+              return yield* new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: "秘书专属工作区受系统保护，禁止通过 MCP 删除。",
               });
             }
             const clones = yield* ProjectCloneTracker.ProjectCloneTracker;

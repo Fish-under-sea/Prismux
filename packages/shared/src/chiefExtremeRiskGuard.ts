@@ -1,3 +1,5 @@
+import { isChiefWorkspacePath } from "./chiefWorkspacePath.ts";
+
 export type ChiefExtremeRiskCategory =
   | "destructive_delete"
   | "irreversible_git"
@@ -26,12 +28,7 @@ export interface ChiefExtremeRiskInput {
  * identifying Prismux's dedicated Chief Secretary workspace directory (`chief-workspace`).
  */
 export function isChiefWorkspaceCwd(cwd: string | null | undefined): boolean {
-  if (typeof cwd !== "string") return false;
-  const normalized = cwd.trim().replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
-  if (normalized.length === 0) return false;
-  return (
-    normalized.endsWith("/.prismux/chief-workspace") || normalized.endsWith("/chief-workspace")
-  );
+  return isChiefWorkspacePath(cwd);
 }
 
 /**

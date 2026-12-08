@@ -2206,7 +2206,6 @@ export function requiredScopesForServerSettingsPatch(
     if (key === "requireConnectDeviceApproval" || key === "enablePreviewTunnel") {
       changesAccess = true;
     } else if (
-      key === "providers" ||
       key === "providerInstances" ||
       key === "hiddenDefaultProviderInstances" ||
       key === "usageLimitSources" ||

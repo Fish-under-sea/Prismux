@@ -13,13 +13,11 @@ import {
   DesktopThemeSchema,
   EDITORS,
   EditorId,
-  PickedThemeFileSchema,
   PickFolderOptionsSchema,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   REMOTE_CAPABLE_EDITOR_IDS,
   SystemSettingsPaneSchema,
   type DesktopEnvironmentBootstrap,
-  type PickedThemeFile,
 } from "@prismux/core-contracts";
 import { PROJECT_FAVICON_EXTENSIONS } from "@prismux/core-shared/projectFavicon";
 import { resolveEditorCommand } from "@prismux/core-shared/editor";
@@ -545,54 +543,6 @@ export const syncHtmlFullscreen = DesktopIpc.makeIpcMethod({
       state.leaving = window.isFullScreen();
       window.setFullScreen(false);
     }
-  }),
-});
-
-const PICKED_THEME_FILE_MAX_BYTES = 256 * 1024;
-
-export const pickThemeFiles = DesktopIpc.makeIpcMethod({
-  channel: IpcChannels.PICK_THEME_FILES_CHANNEL,
-  payload: Schema.Undefined,
-  result: Schema.NullOr(Schema.Array(PickedThemeFileSchema)),
-  handler: Effect.fn("desktop.ipc.window.pickThemeFiles")(function* () {
-    const dialog = yield* ElectronDialog.ElectronDialog;
-    const electronWindow = yield* ElectronWindow.ElectronWindow;
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const extensionsDir = path.join(yield* HostProcess.HomeDirectory, ".vscode", "extensions");
-    const defaultPath = yield* fileSystem
-      .exists(extensionsDir)
-      .pipe(Effect.orElseSucceed(() => false));
-    const paths = yield* dialog.pickFiles({
-      owner: yield* electronWindow.focusedMainOrFirst,
-      defaultPath: defaultPath ? Option.some(extensionsDir) : Option.none(),
-      filters: [{ name: "JSON", extensions: ["json"] }],
-      multiple: true,
-    });
-    if (paths.length === 0) {
-      return null;
-    }
-    return yield* Effect.forEach(paths, (filePath) => {
-      const name = path.basename(filePath);
-      return Effect.gen(function* () {
-        const info = yield* fileSystem.stat(filePath);
-        const size = Number(info.size);
-        if (size > PICKED_THEME_FILE_MAX_BYTES) {
-          return { name, size, text: "" } satisfies PickedThemeFile;
-        }
-        const text = yield* fileSystem.readFileString(filePath);
-        return { name, size, text } satisfies PickedThemeFile;
-      }).pipe(Effect.orElseSucceed((): PickedThemeFile => ({ name, size: 0, text: "" })));
-    });
-  }),
-});
-
-export const checkSystemPermission = DesktopIpc.makeIpcMethod({
-  channel: IpcChannels.CHECK_SYSTEM_PERMISSION_CHANNEL,
-  payload: SystemSettingsPaneSchema,
-  result: Schema.Boolean,
-  handler: Effect.fn("desktop.ipc.window.checkSystemPermission")(function* () {
-    return false;
   }),
 });
 

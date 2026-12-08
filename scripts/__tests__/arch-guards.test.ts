@@ -1209,4 +1209,146 @@ NodeTest.describe("Architecture Governance Guards", () => {
       },
     );
   });
+
+  NodeTest.describe("Cross-layer consistency & regression guards (Issues #35/#36/#37)", () => {
+    NodeTest.it(
+      "DEFAULT_SERVER_SETTINGS.textGenerationModelSelection defaults to null and never hardcodes a coding agent CLI",
+      () => {
+        const settingsSource = stripCommentsPreservingStrings(
+          NodeFS.readFileSync(
+            NodePath.resolve(REPO_ROOT, "packages/contracts/src/settings.ts"),
+            "utf8",
+          ),
+        );
+        NodeAssert.match(
+          settingsSource,
+          /textGenerationModelSelection:\s*Schema\.NullOr\(ModelSelection\)\.pipe\(\s*Schema\.withDecodingDefault\(Effect\.succeed\(null\)\)/,
+          "textGenerationModelSelection must default to null (never a hardcoded coding agent CLI such as codex)",
+        );
+        const textGenSource = stripCommentsPreservingStrings(
+          NodeFS.readFileSync(
+            NodePath.resolve(REPO_ROOT, "apps/server/src/textGeneration/TextGeneration.ts"),
+            "utf8",
+          ),
+        );
+        NodeAssert.equal(
+          /\bFALLBACK_ORDER\b/.test(textGenSource),
+          false,
+          "TextGeneration.ts must not reintroduce silent cross-agent FALLBACK_ORDER loops",
+        );
+      },
+    );
+
+    NodeTest.it(
+      "Chief workspace deletion is unconditionally hard-blocked in ProjectService and MCP regardless of deleteFolderOnDisk",
+      () => {
+        const projectServiceSource = stripCommentsPreservingStrings(
+          NodeFS.readFileSync(
+            NodePath.resolve(REPO_ROOT, "apps/server/src/project/ProjectService.ts"),
+            "utf8",
+          ),
+        );
+        const deleteBody = extractFunctionBody(
+          projectServiceSource,
+          /\bconst\s+deleteProject\b[\s\S]*?function\*\s*\([^)]*\)\s*\{/,
+        );
+        const chiefCheckIdx = deleteBody.indexOf("isChiefWorkspacePath(");
+        const diskCheckIdx = deleteBody.indexOf("deleteFolderOnDisk");
+        NodeAssert.ok(
+          chiefCheckIdx >= 0,
+          "ProjectService.deleteProject must explicitly guard Chief workspace via isChiefWorkspacePath()",
+        );
+        NodeAssert.ok(
+          diskCheckIdx >= 0 && chiefCheckIdx < diskCheckIdx,
+          "ProjectService.deleteProject must reject Chief workspace BEFORE checking deleteFolderOnDisk",
+        );
+
+        const mcpHandlersSource = stripCommentsPreservingStrings(
+          NodeFS.readFileSync(
+            NodePath.resolve(REPO_ROOT, "apps/server/src/mcp/toolkits/project/handlers.ts"),
+            "utf8",
+          ),
+        );
+        const deleteBranchIdx = mcpHandlersSource.indexOf('input.action === "delete"');
+        NodeAssert.ok(deleteBranchIdx >= 0, "Expected delete branch in MCP project handlers");
+        const deleteBranchSlice = mcpHandlersSource.slice(deleteBranchIdx, deleteBranchIdx + 1200);
+        NodeAssert.ok(
+          deleteBranchSlice.includes("isScratchProject") &&
+            deleteBranchSlice.includes("isChiefWorkspacePath"),
+          "MCP prismux_project delete handler must block BOTH Scratch and Chief workspace projects",
+        );
+      },
+    );
+
+    NodeTest.it(
+      "WorkspaceBoardPage and ScheduledTasksSettings exclude BOTH Chief workspace and Scratch projects",
+      () => {
+        for (const relPath of [
+          "apps/web/src/components/workspaceBoard/WorkspaceBoardPage.tsx",
+          "apps/web/src/components/settings/ScheduledTasksSettings.tsx",
+        ]) {
+          const source = stripCommentsPreservingStrings(
+            NodeFS.readFileSync(NodePath.resolve(REPO_ROOT, relPath), "utf8"),
+          );
+          NodeAssert.ok(
+            source.includes("isChiefWorkspaceProject(") && source.includes("isScratchProject("),
+            `${relPath} must exclude both Chief workspace and Scratch projects`,
+          );
+        }
+      },
+    );
+
+    NodeTest.it(
+      "purged dead orphans, dead IPC channels, and obsolete locale orphan keys remain absent",
+      () => {
+        for (const deletedPath of [
+          "apps/web/src/prismux/providers/ProviderCliVersionBadge.tsx",
+          "apps/web/src/prismux/providers/ProviderCliVersionBadge.test.tsx",
+          "apps/web/src/appearanceContrast.ts",
+        ]) {
+          NodeAssert.equal(
+            NodeFS.existsSync(NodePath.resolve(REPO_ROOT, deletedPath)),
+            false,
+            `Purged dead orphan "${deletedPath}" must remain deleted`,
+          );
+        }
+
+        const channelsSource = NodeFS.readFileSync(
+          NodePath.resolve(REPO_ROOT, "apps/desktop/src/ipc/channels.ts"),
+          "utf8",
+        );
+        for (const deadChannel of ["PICK_THEME_FILES_CHANNEL", "CHECK_SYSTEM_PERMISSION_CHANNEL"]) {
+          NodeAssert.equal(
+            channelsSource.includes(deadChannel),
+            false,
+            `Purged zero-caller IPC channel "${deadChannel}" must remain removed`,
+          );
+        }
+
+        const translationsDir = NodePath.resolve(REPO_ROOT, "apps/web/src/i18n/translations");
+        const enKeys = new Set(
+          Object.keys(
+            JSON.parse(
+              NodeFS.readFileSync(NodePath.join(translationsDir, "en.json"), "utf8"),
+            ) as Record<string, unknown>,
+          ),
+        );
+        const localeOrphans: string[] = [];
+        for (const file of NodeFS.readdirSync(translationsDir).filter((f) => f.endsWith(".json"))) {
+          const data = JSON.parse(
+            NodeFS.readFileSync(NodePath.join(translationsDir, file), "utf8"),
+          ) as Record<string, unknown>;
+          const extras = Object.keys(data).filter((key) => !enKeys.has(key));
+          if (extras.length > 0) {
+            localeOrphans.push(`${file}: ${extras.length} orphan keys`);
+          }
+        }
+        NodeAssert.deepEqual(
+          localeOrphans,
+          [],
+          `Detected obsolete orphan locale keys not present in en.json:\n${localeOrphans.join("\n")}`,
+        );
+      },
+    );
+  });
 });

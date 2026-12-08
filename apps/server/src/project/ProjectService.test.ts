@@ -1225,3 +1225,35 @@ it.effect(
       }
     }).pipe(Effect.provide(layerProjectServiceDependencies)),
 );
+
+it.effect(
+  "hard-blocks deleting Chief workspace even when deleteFolderOnDisk is false or force is true (Issue #37 P0)",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectService.make;
+      const config = yield* ServerConfig.ServerConfig;
+      const chiefCases = [
+        { id: "project:protect-chief-nodisk", path: `${config.baseDir}/chief-workspace` },
+        { id: "chief-ws-local", path: "/work/custom-chief-root" },
+      ];
+      for (const entry of chiefCases) {
+        const projectId = ProjectId.make(entry.id);
+        yield* service.create({
+          commandId: CommandId.make(`command:${entry.id}:create`),
+          projectId,
+          title: "秘书的工作区",
+          workspaceRoot: entry.path,
+        });
+        const failure = yield* service
+          .delete({
+            commandId: CommandId.make(`command:${entry.id}:delete`),
+            projectId,
+            deleteFolderOnDisk: false,
+            force: true,
+          })
+          .pipe(Effect.flip);
+        assert.instanceOf(failure, ProjectService.ProjectInvalidError);
+        assert.isNull(Option.getOrThrow(yield* service.getById(projectId)).deletedAt);
+      }
+    }).pipe(Effect.provide(layerProjectServiceDependencies)),
+);

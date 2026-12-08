@@ -148,6 +148,7 @@ const ThreadLaunchTool = Tool.make("prismux_thread_launch", {
     threadId: ThreadId,
     link: Schema.optional(Schema.String),
     projectId: ProjectId,
+    workspaceId: Schema.optional(Schema.NullOr(WorkspaceId)),
     modelSelection: ModelSelection,
     runId: Schema.NullOr(RunId),
     status: Schema.NullOr(OrchestrationV2RunStatus),

@@ -77,8 +77,10 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import {
   useEnvironment,
   useEnvironmentHttpBaseUrl,
+  useEnvironments,
   type EnvironmentPresentation,
 } from "../../state/environments";
+import { isScratchProject } from "@prismux/client-runtime/state/projects";
 import {
   useProjects,
   useQuietThreadShell,
@@ -1842,12 +1844,20 @@ function ScheduledTaskEditorForm({
     messages,
   );
   const allProjects = useProjects();
+  const { environments: allEnvironments } = useEnvironments();
+  const scratchRootByEnv = new Map(
+    allEnvironments.map(
+      (env) => [env.environmentId, env.serverConfig?.scratchWorkspaceRoot ?? null] as const,
+    ),
+  );
   const projectsOn = (id: EnvironmentId) =>
     allProjects.filter(
       (project) =>
         project.environmentId === id &&
         matchesScheduledTaskScope(scope, id, project.id) &&
-        (!isChiefWorkspaceProject(project) || project.id === task?.projectId),
+        ((!isChiefWorkspaceProject(project) &&
+          !isScratchProject(project, scratchRootByEnv.get(id) ?? null)) ||
+          project.id === task?.projectId),
     );
   const scopedProjects = projectsOn(environmentId);
   const settings = useEnvironmentSettings(environmentId);

@@ -3561,11 +3561,7 @@ export class DaemonRpcServer {
       return true;
     }
 
-    if (
-      method === "POST" &&
-      (pathname === "/v1/resources/host-metrics" ||
-        pathname === "/v1/system/resources/host-metrics")
-    ) {
+    if (method === "POST" && pathname === "/v1/resources/host-metrics") {
       const trustedCallerScope = this.authenticateHttpRequest(req, res);
       if (trustedCallerScope === null) return true;
       if (trustedCallerScope !== "owner_chief") {

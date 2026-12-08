@@ -2,8 +2,12 @@
 import * as NodeFs from "node:fs";
 import * as NodeOs from "node:os";
 import * as NodePath from "node:path";
+import {
+  CHIEF_WORKSPACE_DIR_NAME,
+  isChiefWorkspacePath as isChiefWorkspacePathPure,
+} from "@prismux/core-shared/chiefWorkspacePath";
 
-export const CHIEF_WORKSPACE_DIR_NAME = "chief-workspace" as const;
+export { CHIEF_WORKSPACE_DIR_NAME };
 export const CHIEF_MANAGED_THREAD_TAG = "chief-managed" as const;
 export const CHIEF_AGENTS_SUBDIR = "chief" as const;
 export const CHIEF_AGENTS_FILENAME = "AGENTS.md" as const;
@@ -47,11 +51,7 @@ export function isChiefWorkspacePath(
   const normalizedTarget = normalizeComparablePath(workspaceRoot);
   if (normalizedTarget.length === 0) return false;
   const expected = normalizeComparablePath(resolveChiefWorkspaceRoot(explicitHome));
-  if (normalizedTarget === expected) return true;
-  return (
-    normalizedTarget.endsWith(`/.prismux/${CHIEF_WORKSPACE_DIR_NAME}`) ||
-    normalizedTarget.endsWith(`/${CHIEF_WORKSPACE_DIR_NAME}`)
-  );
+  return isChiefWorkspacePathPure(normalizedTarget, expected);
 }
 
 /**

@@ -911,6 +911,17 @@ export const make = Effect.gen(function* () {
       }
 
       const isFirstDelete = existing.value.deletedAt === null;
+      // P0 防护：无论 deleteFolderOnDisk 是否开启、是否传 force，均彻底禁止删除主秘书专属工作区项目。
+      if (
+        isFirstDelete &&
+        (String(projectId).startsWith("chief-ws-") ||
+          isChiefWorkspacePath(existing.value.workspaceRoot, serverConfig.baseDir))
+      ) {
+        return yield* new ProjectInvalidError({
+          projectId,
+          detail: "秘书专属工作区受系统保护，禁止删除。",
+        });
+      }
       const validatedFolderToDelete =
         isFirstDelete && input.deleteFolderOnDisk === true
           ? yield* assertSafeProjectFolderForDeletion(projectId, existing.value.workspaceRoot)

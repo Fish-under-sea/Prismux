@@ -1,4 +1,5 @@
 import { scopeProjectRef, scopeThreadRef } from "@prismux/client-runtime/environment";
+import { isScratchProject } from "@prismux/client-runtime/state/projects";
 import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
@@ -179,6 +180,15 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
     () => new Map(environments.map((env) => [env.environmentId, env.label] as const)),
     [environments],
   );
+  const scratchRootByEnv = useMemo(
+    () =>
+      new Map(
+        environments.map(
+          (env) => [env.environmentId, env.serverConfig?.scratchWorkspaceRoot ?? null] as const,
+        ),
+      ),
+    [environments],
+  );
 
   const projectByKey = useMemo(() => {
     const map = new Map<string, (typeof projects)[number]>();
@@ -215,7 +225,14 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
         id: workspace.projectId,
       });
       const project = projectByKey.get(projectKey);
-      if (!project || project.archivedAt !== null || isChiefWorkspaceProject(project)) continue;
+      if (
+        !project ||
+        project.archivedAt !== null ||
+        isChiefWorkspaceProject(project) ||
+        isScratchProject(project, scratchRootByEnv.get(workspace.environmentId) ?? null)
+      ) {
+        continue;
+      }
       const wsKey = `${workspace.environmentId}:${workspace.id}`;
       const memberThreads = [...(threadsByWorkspaceKey.get(wsKey) ?? [])].sort((a, b) => {
         const bMs = Date.parse(b.latestRun?.completedAt ?? b.updatedAt ?? b.createdAt) || 0;
@@ -292,11 +309,11 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
           ? (latestThread?.latestRun?.status ?? "completed")
           : (latestThread?.latestRun?.status ?? null),
         latestRunId: latestThread?.latestRun?.runId ?? null,
-        isProtectedChief: isChiefWorkspaceProject(project),
+        isProtectedChief: false,
       });
     }
     return rows;
-  }, [environmentLabels, projectByKey, visibleThreads, workspaces]);
+  }, [environmentLabels, projectByKey, scratchRootByEnv, visibleThreads, workspaces]);
 
   const projection = useMemo(
     () => buildWorkspaceBoardProjection(cardInputs, boardState, filters),

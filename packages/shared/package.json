@@ -7,6 +7,10 @@
       "types": "./src/chiefExtremeRiskGuard.ts",
       "import": "./src/chiefExtremeRiskGuard.ts"
     },
+    "./chiefWorkspacePath": {
+      "types": "./src/chiefWorkspacePath.ts",
+      "import": "./src/chiefWorkspacePath.ts"
+    },
     "./contextTokens": {
       "types": "./src/contextTokens.ts",
       "import": "./src/contextTokens.ts"
