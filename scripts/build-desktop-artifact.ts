@@ -4966,7 +4966,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     private: true,
     packageManager: rootPackageJson.packageManager,
     description:
-      "Prismux — 你的纯本地 SuperAgent 24h Loop 编排工作台：原生驱动 Claude / Codex / AGY / DSH / OpenCode / Pi，长期记忆、零遥测、高颜值。",
+      "你的纯本地 SuperAgent 24h Loop 编排工作台——原生驱动 Claude / Codex / AGY / DSH / OpenCode / Pi。",
     license: "MIT",
     homepage: "https://github.com/Fish-under-sea/Prismux",
     author: "Prismux",

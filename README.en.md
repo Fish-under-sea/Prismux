@@ -8,7 +8,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/hero-en-dark.png">
-  <img src="assets/readme/hero-en-light.png" alt="Prismux — Local-First, Zero-Telemetry 24/7 Loop DSH-Style SuperAgent Workbench" width="1448">
+  <img src="assets/readme/hero-en-light.png" alt="Prismux — Your Local-First SuperAgent 24h Loop Orchestration Workbench" width="1448">
 </picture>
 
 <p>
@@ -27,8 +27,8 @@
   <img src="https://img.shields.io/badge/Release-v0.4.6--RC.1-f08a5d?style=flat-square&amp;labelColor=5a544a" alt="Release Prismux v0.4.6-RC.1">
 </p>
 
-<p><strong>Prismux · Your Local-First 24/7 Loop SuperAgent Workbench</strong><br>
-Natively driving <strong>Claude Code / Codex / Antigravity / DeepSeek Harness (<code>dsh</code>) / OpenCode / <code>Pi</code></strong> &amp; Google Gemini CLI—<strong>durable memory, zero telemetry, crafted visuals</strong>.<br>
+<p><strong>Prismux · Your Local-First SuperAgent 24h Loop Workbench</strong><br>
+Natively driving <strong>Claude / Codex / AGY / DSH / OpenCode / Pi</strong>.<br>
 Uniting a <strong>24/7 persistent Chief Secretary, QQ / Email remote loops &amp; Overnight Factory, single-file SQLite memory, a durable usage ledger</strong>, and a <strong>0-Token Liquid Glass shell</strong>, Prismux turns scattered coding CLIs into an always-on personal SuperAgent hub.</p>
 
 <p>
@@ -49,7 +49,7 @@ Uniting a <strong>24/7 persistent Chief Secretary, QQ / Email remote loops &amp;
 
 <h2 id="intro"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/section-intro-en-dark.png"><img src="assets/readme/section-intro-en-light.png" alt="INTRO · Overview" width="100%"></picture></h2>
 
-**Prismux** is a **local-first, zero-telemetry 24/7 Loop SuperAgent workbench inspired by DSH**, built for developers who run multiple coding agents around the clock. Powered by a first-party **Electron 44 + Effect + TypeScript + React 19** runtime, a **24/7 local daemon**, an isolated **0-Token visual shell**, and an **on-demand dual-realm plugin kernel**, Prismux transforms isolated CLI tools into a continuous, interruptible, cross-channel personal SuperAgent hub:
+**Prismux** is your **100% local SuperAgent 24h Loop orchestration workbench**—natively driving **Claude / Codex / AGY / DSH / OpenCode / Pi** (with official Google Gemini CLI support). Powered by a first-party **Electron 44 + Effect + TypeScript + React 19** runtime, a **24/7 local daemon**, an isolated **0-Token visual shell**, and an **on-demand dual-realm plugin kernel**, Prismux transforms isolated CLI tools into a continuous, interruptible, cross-channel personal SuperAgent hub:
 
 - **24/7 Loop SuperAgent Core**: Anchored by a persistent **Chief Secretary** (with custom circular avatar sync across sidebar, tabs &amp; QQBOT) unifying desktop threads, **single-owner QQ DM**, **whitelisted Email (Agent Mail / IMAP / Gmail)**, and a **4-layer circuit-broken Overnight Factory**—supporting live interjections, bidirectional remote approvals, scheduled runs, and an auto-dismissing live task checklist.
 - **6+1 Native Agent Matrix &amp; Zero Telemetry**: Run **Claude Code, Codex, Antigravity, DeepSeek Harness (`dsh`), OpenCode, `Pi`, and official Google Gemini CLI** side by side while preserving every upstream CLI identity and prompt cache; zero silent telemetry, zero cloud account lock-in (LAN / Tailscale QR pairing only), and offline in-app Privacy Policy &amp; Open-Source Licenses pages.
@@ -420,4 +420,4 @@ Prismux stands on the shoulders of many outstanding open-source projects and dev
 
 Prismux core source code and README layout tooling are licensed under the **MIT License** (see [`LICENSE`](LICENSE)); the bundled pixel font `Jersey20-Regular.ttf` is licensed under [SIL Open Font License 1.1](assets/readme/OFL-Jersey20.txt); all third-party libraries and historical open-source attributions are preserved in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). You can also inspect the offline Privacy Policy (`/settings/privacy-policy`) and full third-party license inventory (`/settings/open-source-licenses`) directly in **Settings → About &amp; Updates**.
 
-<p align="center"><sub>Prismux v0.4.6-rc.1 · Electron 44 + TypeScript + React 19 · DSH-Style 24/7 Loop SuperAgent Workbench · Zero Telemetry · 8-Zone Liquid Glass · 2 Optional Official Plugins</sub></p>
+<p align="center"><sub>Prismux v0.4.6-rc.1 · Electron 44 + TypeScript + React 19 · Local-First SuperAgent 24h Loop Workbench · 2 Optional Official Plugins</sub></p>

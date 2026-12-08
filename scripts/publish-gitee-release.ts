@@ -1070,7 +1070,7 @@ export async function publishGiteeRelease(options: {
     const createPayload = encodeFormBody({
       name: REPO,
       description:
-        "你的纯本地 SuperAgent 24h Loop 编排工作台——原生驱动 Claude / Codex / AGY / DSH / OpenCode / Pi，长期记忆、零遥测、高颜值。",
+        "你的纯本地 SuperAgent 24h Loop 编排工作台——原生驱动 Claude / Codex / AGY / DSH / OpenCode / Pi。",
       private: "false",
     });
     const created = await requestHttps("https://gitee.com/api/v5/user/repos", {

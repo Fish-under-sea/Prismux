@@ -2,6 +2,7 @@
   "id": "/",
   "name": "Prismux",
   "short_name": "Prismux",
+  "description": "你的纯本地 SuperAgent 24h Loop 编排工作台——原生驱动 Claude / Codex / AGY / DSH / OpenCode / Pi。",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

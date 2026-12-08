@@ -744,6 +744,10 @@ export function PrismuxUpdatesSettingsPage({
                   {runtimeVersion ? `v${runtimeVersion}` : "版本探测中"}
                 </span>
               </div>
+              <p className="text-xs text-foreground/85">
+                你的纯本地 SuperAgent 24h Loop 编排工作台——原生驱动 Claude / Codex / AGY / DSH /
+                OpenCode / Pi。
+              </p>
               <p className="text-xs text-muted-foreground">{heroSubtitle}</p>
             </div>
           </div>

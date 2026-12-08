@@ -8,7 +8,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/readme/hero-zh-dark.png">
-  <img src="assets/readme/hero-zh-light.png" alt="Prismux — 类 DSH SuperAgent 架构的纯本地 24h Loop AI 超级工作台" width="1448">
+  <img src="assets/readme/hero-zh-light.png" alt="Prismux — 你的纯本地 SuperAgent 24h Loop 编排工作台" width="1448">
 </picture>
 
 <p>
@@ -28,7 +28,7 @@
 </p>
 
 <p><strong>Prismux · 你的纯本地 SuperAgent 24h Loop 编排工作台</strong><br>
-原生驱动 <strong>Claude Code / Codex / Antigravity / DeepSeek Harness（<code>dsh</code>）/ OpenCode / <code>Pi</code></strong> 与 Google Gemini CLI——<strong>长期记忆、零遥测、高颜值</strong>。<br>
+原生驱动 <strong>Claude / Codex / AGY / DSH / OpenCode / Pi</strong>。<br>
 围绕 <strong>24 小时持久主秘书、QQ / 邮箱远程闭环与夜间工场、单文件 SQLite 记忆、全景用量账本</strong> 与 <strong>0 Token 液态玻璃视觉壳</strong>，把碎片化的 Coding CLI 升级为全天候运转的个人 SuperAgent 中枢。</p>
 
 <p>
@@ -49,7 +49,7 @@
 
 <h2 id="intro"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/section-intro-zh-dark.png"><img src="assets/readme/section-intro-zh-light.png" alt="INTRO · 简介" width="100%"></picture></h2>
 
-**Prismux** 是一套面向重度 AI 开发者打造的**类 DSH SuperAgent 架构纯本地 24h Loop 工作台**。它由第一方 **Electron 44 + Effect + TypeScript + React 19** 桌面端、**24 小时本地守护进程**、**0 Token 液态玻璃视觉壳** 与 **按需双域插件内核** 组成——不只是一个多模型壳子，而是一座可全天候运转、可随时插话接管、数据 100% 留驻本机的个人超级智能体中枢：
+**Prismux** 是你的**纯本地 SuperAgent 24h Loop 编排工作台**——原生驱动 **Claude / Codex / AGY / DSH / OpenCode / Pi**（同时兼容官方 Google Gemini CLI）。它由第一方 **Electron 44 + Effect + TypeScript + React 19** 桌面端、**24 小时本地守护进程**、**0 Token 液态玻璃视觉壳** 与 **按需双域插件内核** 组成——不只是一个多模型壳子，而是一座可全天候运转、可随时插话接管、数据 100% 留驻本机的个人超级智能体中枢：
 
 - **24h Loop SuperAgent 闭环**：以持久化 **主秘书（Chief Secretary）** 为统一大脑（支持自定义圆形头像全端联动），打通桌面会话、**个人 QQ 私聊**、**白名单邮箱（Agent 邮箱 / IMAP / Gmail）** 与带四层防死循环熔断的 **夜间自动工场**；支持排队与即时插话、跨端高危审批与询问回传、定时任务调度，以及完成态自动回收的实时任务进度面板。
 - **6+1 原生代理矩阵与纯本地零遥测**：同台并行 **Claude Code、Codex、Antigravity、DeepSeek Harness（`dsh`）、OpenCode、`Pi` 与官方 Google Gemini CLI**，完整保留上游原生 CLI 身份与 Prompt Cache；全栈零静默遥测、零云端账号绑定，手机远控仅走局域网 / Tailscale 纯二维码配对，内置离线可读的隐私政策与开源许可中心。
@@ -420,4 +420,4 @@ Prismux 站在众多优秀开源项目与前沿工具社区的肩膀之上，谨
 
 Prismux 本仓核心代码与排版工具链遵循 **MIT License**（见仓库根 [`LICENSE`](LICENSE)）；随视觉资产分发的像素字体 `Jersey20-Regular.ttf` 遵循 [SIL Open Font License 1.1](assets/readme/OFL-Jersey20.txt)；所有开源基础与参考组件均在 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 中严格保留各自原始许可证与版权归属声明。软件内亦可通过 **设置 → 关于与更新** 离线查阅隐私政策（`/settings/privacy-policy`）与完整第三方开源许可清单（`/settings/open-source-licenses`）。
 
-<p align="center"><sub>Prismux v0.4.6-rc.1 · Electron 44 + TypeScript + React 19 · 类 DSH SuperAgent 24h Loop 工作台 · 纯本地零遥测 · 8 分区液态玻璃 · 2 款按需官方插件</sub></p>
+<p align="center"><sub>Prismux v0.4.6-rc.1 · Electron 44 + TypeScript + React 19 · 纯本地 SuperAgent 24h Loop 编排工作台 · 2 款按需官方插件</sub></p>
