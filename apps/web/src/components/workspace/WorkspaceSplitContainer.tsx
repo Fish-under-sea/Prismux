@@ -3163,8 +3163,8 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
             splitDockMaximized ? "hidden" : "flex-1",
           )}
         >
-          {isSplitWorkspace ? <SplitArenaHeaderBar /> : null}
           {renderNode(layout, ROOT_SPLIT_PANE_EDGES)}
+          {isSplitWorkspace ? <SplitArenaHeaderBar /> : null}
         </div>
 
         {/* Keep TanStack Router <Outlet /> mounted without leaking into any split pane when no pane owns shownTarget. */}

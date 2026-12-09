@@ -219,156 +219,178 @@ function SplitArenaHeaderBarInner({
 
   return (
     <div
-      data-split-arena-header="1"
-      className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border/50 bg-background/75 px-3 text-xs backdrop-blur-md"
+      data-split-arena-dock="1"
+      data-pmx-glass-zone="shellFrame"
+      className="shrink-0 bg-sidebar px-2 py-1.5 [[data-pmx-glass='1']_&]:bg-transparent"
     >
-      <div className="flex min-w-0 items-center gap-2">
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/15 px-2 py-0.5 text-2xs font-semibold text-primary">
-          <SwordsIcon className="size-3" />
-          <span>{gt("Arena")}</span>
-        </span>
-
-        <div className="flex min-w-0 items-center gap-1.5">
-          <ProviderInstanceIcon
-            driverKind={arena.left.driverKind}
-            displayName={arena.left.providerDisplayName ?? arena.left.displayName}
-            instanceId={arena.left.instanceId}
-            accentColor={arena.left.accentColor}
-            acpRegistryAgentId={arena.left.acpRegistryAgentId}
-            acpRegistryIconUrl={arena.left.acpRegistryIconUrl}
-            acpCommandPath={arena.left.acpCommandPath}
-            size="compact"
-            className="size-3.5 shrink-0"
-            iconClassName="size-3.5"
-          />
-          <span className="max-w-36 truncate font-medium text-foreground">
-            {arena.left.displayName}
+      <div
+        data-split-arena-header="1"
+        data-pmx-glass-zone="workPanels"
+        className="flex min-h-9 items-center justify-between gap-3 rounded-[var(--pmx-inner-stage-radius,14px)] border border-border/75 bg-card/95 px-3 py-1.5 text-xs shadow-xs [[data-pmx-glass='1']_&]:surface-glass [[data-pmx-glass='1']_&]:border-[var(--pmx-glass-zone-work-panels-border,var(--pmx-glass-border,rgba(255,255,255,0.14)))] [[data-pmx-glass='1']_&]:shadow-glass-pop dark:[[data-pmx-glass='1']_&]:shadow-glass-pop-dark"
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/25 bg-primary/14 px-2 py-0.5 text-2xs font-semibold text-primary">
+            <SwordsIcon className="size-3" />
+            <span>{gt("Arena")}</span>
           </span>
-          {leftLive.isRunning ? (
-            <Loader2Icon className="size-3 animate-spin text-primary" />
-          ) : (
-            <CheckIcon className="size-3 text-diff-addition" />
-          )}
-          {leftLive.fileCount > 0 ? (
-            <span className="font-mono text-3xs text-muted-foreground">
-              +{leftLive.insertions}/-{leftLive.deletions}
+
+          <div className="flex min-w-0 items-center gap-1.5 rounded-lg border border-border/55 bg-muted/35 px-2 py-0.5 [[data-pmx-glass='1']_&]:border-white/10 [[data-pmx-glass='1']_&]:bg-background/35">
+            <ProviderInstanceIcon
+              driverKind={arena.left.driverKind}
+              displayName={arena.left.providerDisplayName ?? arena.left.displayName}
+              instanceId={arena.left.instanceId}
+              accentColor={arena.left.accentColor}
+              acpRegistryAgentId={arena.left.acpRegistryAgentId}
+              acpRegistryIconUrl={arena.left.acpRegistryIconUrl}
+              acpCommandPath={arena.left.acpCommandPath}
+              size="compact"
+              className="size-3.5 shrink-0"
+              iconClassName="size-3.5"
+            />
+            <span className="max-w-52 truncate font-medium text-foreground">
+              {arena.left.displayName}
             </span>
-          ) : null}
+            {leftLive.isRunning ? (
+              <Loader2Icon className="size-3 shrink-0 animate-spin text-primary" />
+            ) : (
+              <CheckIcon className="size-3 shrink-0 text-diff-addition" />
+            )}
+            {leftLive.fileCount > 0 ? (
+              <span className="shrink-0 font-mono text-3xs text-muted-foreground tabular-nums">
+                +{leftLive.insertions}/-{leftLive.deletions}
+              </span>
+            ) : null}
+          </div>
+
+          <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full border border-border/60 bg-muted/50 font-mono text-[10px] font-bold text-muted-foreground [[data-pmx-glass='1']_&]:border-white/12 [[data-pmx-glass='1']_&]:bg-background/40">
+            VS
+          </span>
+
+          <div className="flex min-w-0 items-center gap-1.5 rounded-lg border border-border/55 bg-muted/35 px-2 py-0.5 [[data-pmx-glass='1']_&]:border-white/10 [[data-pmx-glass='1']_&]:bg-background/35">
+            <ProviderInstanceIcon
+              driverKind={arena.right.driverKind}
+              displayName={arena.right.providerDisplayName ?? arena.right.displayName}
+              instanceId={arena.right.instanceId}
+              accentColor={arena.right.accentColor}
+              acpRegistryAgentId={arena.right.acpRegistryAgentId}
+              acpRegistryIconUrl={arena.right.acpRegistryIconUrl}
+              acpCommandPath={arena.right.acpCommandPath}
+              size="compact"
+              className="size-3.5 shrink-0"
+              iconClassName="size-3.5"
+            />
+            <span className="max-w-52 truncate font-medium text-foreground">
+              {arena.right.displayName}
+            </span>
+            {rightLive.isRunning ? (
+              <Loader2Icon className="size-3 shrink-0 animate-spin text-primary" />
+            ) : (
+              <CheckIcon className="size-3 shrink-0 text-diff-addition" />
+            )}
+            {rightLive.fileCount > 0 ? (
+              <span className="shrink-0 font-mono text-3xs text-muted-foreground tabular-nums">
+                +{rightLive.insertions}/-{rightLive.deletions}
+              </span>
+            ) : null}
+          </div>
         </div>
 
-        <span className="shrink-0 font-mono text-3xs font-bold text-muted-foreground">VS</span>
-
-        <div className="flex min-w-0 items-center gap-1.5">
-          <ProviderInstanceIcon
-            driverKind={arena.right.driverKind}
-            displayName={arena.right.providerDisplayName ?? arena.right.displayName}
-            instanceId={arena.right.instanceId}
-            accentColor={arena.right.accentColor}
-            acpRegistryAgentId={arena.right.acpRegistryAgentId}
-            acpRegistryIconUrl={arena.right.acpRegistryIconUrl}
-            acpCommandPath={arena.right.acpCommandPath}
-            size="compact"
-            className="size-3.5 shrink-0"
-            iconClassName="size-3.5"
-          />
-          <span className="max-w-36 truncate font-medium text-foreground">
-            {arena.right.displayName}
-          </span>
-          {rightLive.isRunning ? (
-            <Loader2Icon className="size-3 animate-spin text-primary" />
-          ) : (
-            <CheckIcon className="size-3 text-diff-addition" />
-          )}
-          {rightLive.fileCount > 0 ? (
-            <span className="font-mono text-3xs text-muted-foreground">
-              +{rightLive.insertions}/-{rightLive.deletions}
-            </span>
-          ) : null}
-        </div>
-      </div>
-
-      <div className="flex shrink-0 items-center gap-1.5">
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <button
-                type="button"
-                disabled={busyAction !== null}
-                onClick={() => void handleAdopt("left")}
-                className="inline-flex items-center gap-1 rounded-md border border-diff-addition/40 bg-diff-addition/12 px-2 py-0.5 text-2xs font-medium text-foreground transition-colors hover:bg-diff-addition/20 disabled:opacity-50"
-              >
-                <GitBranchIcon className="size-3 text-diff-addition" />
-                <span>{busyAction === "adopt-left" ? gt("Merging...") : gt("Adopt Left")}</span>
-              </button>
-            }
-          />
-          <TooltipPopup side="bottom">
-            {gt("Merge Competitor A ({branch}) into {base}", {
-              branch: leftLive.branch,
-              base: arena.baseBranch,
-            })}
-          </TooltipPopup>
-        </Tooltip>
-
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <button
-                type="button"
-                disabled={busyAction !== null}
-                onClick={() => void handleAdopt("right")}
-                className="inline-flex items-center gap-1 rounded-md border border-primary/40 bg-primary/12 px-2 py-0.5 text-2xs font-medium text-foreground transition-colors hover:bg-primary/20 disabled:opacity-50"
-              >
-                <GitBranchIcon className="size-3 text-primary" />
-                <span>{busyAction === "adopt-right" ? gt("Merging...") : gt("Adopt Right")}</span>
-              </button>
-            }
-          />
-          <TooltipPopup side="bottom">
-            {gt("Merge Competitor B ({branch}) into {base}", {
-              branch: rightLive.branch,
-              base: arena.baseBranch,
-            })}
-          </TooltipPopup>
-        </Tooltip>
-
-        {confirmCleanupAll ? (
-          <button
-            type="button"
-            disabled={busyAction !== null}
-            onClick={() => void handleCleanupBoth()}
-            className="inline-flex items-center gap-1 rounded-md border border-destructive/45 bg-destructive/15 px-2 py-0.5 text-2xs font-medium text-destructive transition-colors hover:bg-destructive/25"
-          >
-            <Trash2Icon className="size-3" />
-            <span>{busyAction === "cleanup" ? gt("Cleaning...") : gt("Confirm Discard Both")}</span>
-          </button>
-        ) : (
+        <div className="flex shrink-0 items-center gap-1.5">
           <Tooltip>
             <TooltipTrigger
               render={
                 <button
                   type="button"
                   disabled={busyAction !== null}
-                  onClick={() => setConfirmCleanupAll(true)}
-                  aria-label={gt("Discard both arena worktrees")}
-                  className="inline-flex items-center gap-1 rounded-md border border-border/70 px-1.5 py-0.5 text-2xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  onClick={() => void handleAdopt("left")}
+                  className="motion-press inline-flex cursor-pointer items-center gap-1 rounded-lg border border-diff-addition/40 bg-diff-addition/14 px-2.5 py-1 text-2xs font-medium text-foreground hover:bg-diff-addition/22 active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <Trash2Icon className="size-3" />
+                  <GitBranchIcon className="size-3 text-diff-addition" />
+                  <span>{busyAction === "adopt-left" ? gt("Merging...") : gt("Adopt Left")}</span>
                 </button>
               }
             />
-            <TooltipPopup side="bottom">{gt("Discard both arena worktrees")}</TooltipPopup>
+            <TooltipPopup side="top" sideOffset={6}>
+              {gt("Merge Competitor A ({branch}) into {base}", {
+                branch: leftLive.branch,
+                base: arena.baseBranch,
+              })}
+            </TooltipPopup>
           </Tooltip>
-        )}
 
-        <button
-          type="button"
-          onClick={onDismiss}
-          aria-label={gt("Hide Split Arena bar")}
-          className="inline-flex size-5 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-        >
-          <XIcon className="size-3.5" />
-        </button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  disabled={busyAction !== null}
+                  onClick={() => void handleAdopt("right")}
+                  className="motion-press inline-flex cursor-pointer items-center gap-1 rounded-lg border border-primary/40 bg-primary/14 px-2.5 py-1 text-2xs font-medium text-foreground hover:bg-primary/22 active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <GitBranchIcon className="size-3 text-primary" />
+                  <span>{busyAction === "adopt-right" ? gt("Merging...") : gt("Adopt Right")}</span>
+                </button>
+              }
+            />
+            <TooltipPopup side="top" sideOffset={6}>
+              {gt("Merge Competitor B ({branch}) into {base}", {
+                branch: rightLive.branch,
+                base: arena.baseBranch,
+              })}
+            </TooltipPopup>
+          </Tooltip>
+
+          {confirmCleanupAll ? (
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => void handleCleanupBoth()}
+              className="motion-press inline-flex cursor-pointer items-center gap-1 rounded-lg border border-destructive/45 bg-destructive/15 px-2.5 py-1 text-2xs font-medium text-destructive hover:bg-destructive/25 active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Trash2Icon className="size-3" />
+              <span>
+                {busyAction === "cleanup" ? gt("Cleaning...") : gt("Confirm Discard Both")}
+              </span>
+            </button>
+          ) : (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    disabled={busyAction !== null}
+                    onClick={() => setConfirmCleanupAll(true)}
+                    aria-label={gt("Discard both arena worktrees")}
+                    className="motion-press inline-flex size-6.5 cursor-pointer items-center justify-center rounded-lg border border-border/70 bg-background/40 text-muted-foreground hover:bg-accent hover:text-foreground active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Trash2Icon className="size-3" />
+                  </button>
+                }
+              />
+              <TooltipPopup side="top" sideOffset={6}>
+                {gt("Discard both arena worktrees")}
+              </TooltipPopup>
+            </Tooltip>
+          )}
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  onClick={onDismiss}
+                  aria-label={gt("Hide Split Arena bar")}
+                  className="motion-press inline-flex size-6.5 cursor-pointer items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground active:scale-[0.96]"
+                >
+                  <XIcon className="size-3.5" />
+                </button>
+              }
+            />
+            <TooltipPopup side="top" sideOffset={6}>
+              {gt("Hide Split Arena bar")}
+            </TooltipPopup>
+          </Tooltip>
+        </div>
       </div>
     </div>
   );

@@ -3,6 +3,7 @@ import composerSource from "../chat/ChatComposer.tsx?raw";
 import selectSource from "../ui/select.tsx?raw";
 import headerSource from "./SplitArenaHeaderBar.tsx?raw";
 import dialogSource from "./SplitArenaLaunchDialog.tsx?raw";
+import splitContainerSource from "./WorkspaceSplitContainer.tsx?raw";
 
 describe("SplitArenaLaunchDialog structural & tri-mode UI invariants", () => {
   it("uses Prismux tri-mode Select and Textarea primitives instead of raw HTML select/textarea", () => {
@@ -52,5 +53,24 @@ describe("SplitArenaLaunchDialog structural & tri-mode UI invariants", () => {
     const btnSnippet = composerSource.slice(splitArenaBtnIdx, collabIdx);
     expect(btnSnippet).toContain("SwordsIcon");
     expect(btnSnippet).not.toContain('gt("Split Arena")');
+  });
+
+  it("docks SplitArenaHeaderBar below the split grid with 14px inner-stage radius and tri-mode liquid glass (never colliding with top window controls)", () => {
+    const renderNodeIdx = splitContainerSource.indexOf(
+      "{renderNode(layout, ROOT_SPLIT_PANE_EDGES)}",
+    );
+    const arenaBarIdx = splitContainerSource.indexOf(
+      "{isSplitWorkspace ? <SplitArenaHeaderBar /> : null}",
+    );
+    expect(renderNodeIdx).toBeGreaterThan(-1);
+    expect(arenaBarIdx).toBeGreaterThan(renderNodeIdx);
+
+    expect(headerSource).toContain('data-split-arena-dock="1"');
+    expect(headerSource).toContain('data-pmx-glass-zone="shellFrame"');
+    expect(headerSource).toContain('data-pmx-glass-zone="workPanels"');
+    expect(headerSource).toContain("rounded-[var(--pmx-inner-stage-radius,14px)]");
+    expect(headerSource).toContain("[[data-pmx-glass='1']_&]:surface-glass");
+    expect(headerSource).not.toContain("bg-background/75");
+    expect(headerSource).not.toContain("backdrop-blur-md");
   });
 });
