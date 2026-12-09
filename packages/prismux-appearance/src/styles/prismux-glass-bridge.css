@@ -6507,3 +6507,48 @@ html:is([data-pmx-occluded="1"], [data-pmx-window-blurred="1"])
     stroke: Highlight !important;
   }
 }
+
+/* ── Bottom Terminal Drawer Inner-Stage Rounded Frame Harmonization ───────────
+ * Keeps `[data-thread-terminal-drawer]` visually fused inside `[data-pmx-inner-stage="1"]`:
+ * clips bottom corners cleanly to the 14px stage radius, replaces stark #000 black with a
+ * substrate-harmonized high-contrast (>= 4.5:1) terminal background, and avoids double blur. */
+[data-pmx-inner-stage="1"] [data-thread-terminal-drawer][data-terminal-owner="drawer"] {
+  border-bottom-left-radius: var(--pmx-inner-stage-radius, 14px);
+  border-bottom-right-radius: var(--pmx-inner-stage-radius, 14px);
+}
+
+html.dark[data-pmx-glass="1"] [data-thread-terminal-drawer] {
+  --terminal-background: color-mix(
+    in srgb,
+    var(--pmx-glass-base-shell-solid, rgb(14, 18, 24)) 88%,
+    rgb(6, 9, 14) 12%
+  );
+  border-top-color: var(
+    --pmx-glass-zone-main-canvas-border,
+    var(--pmx-glass-border, rgba(255, 255, 255, 0.12))
+  );
+}
+
+html:not(.dark)[data-pmx-glass="1"] [data-thread-terminal-drawer] {
+  --terminal-background: color-mix(
+    in srgb,
+    var(--pmx-glass-base-shell-solid, rgb(247, 249, 252)) 92%,
+    rgb(255, 255, 255) 8%
+  );
+  border-top-color: var(
+    --pmx-glass-zone-main-canvas-border,
+    var(--pmx-glass-border, rgba(15, 23, 42, 0.12))
+  );
+}
+
+html[data-pmx-glass="1"] [data-thread-terminal-drawer] [data-terminal-drawer-sidebar="1"] {
+  background-color: color-mix(
+    in srgb,
+    var(--terminal-background) 82%,
+    var(--pmx-accent, #10b981) 4%
+  );
+  border-left-color: var(
+    --pmx-glass-zone-main-canvas-border,
+    var(--pmx-glass-border, rgba(255, 255, 255, 0.1))
+  );
+}

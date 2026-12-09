@@ -93,6 +93,7 @@ import {
   isEphemeralDraftAwaitingConversation,
 } from "./startupTabRestore.logic";
 import { WorkspacePaneContent } from "./WorkspacePaneContent";
+import { SplitArenaHeaderBar } from "./SplitArenaHeaderBar";
 
 const WorkspaceSplitRightPanelDock = lazy(() =>
   import("./WorkspaceSplitRightPanelDock").then((module) => ({
@@ -3158,6 +3159,7 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
             splitDockMaximized ? "hidden" : "flex-1",
           )}
         >
+          {isSplitWorkspace ? <SplitArenaHeaderBar /> : null}
           {renderNode(layout, ROOT_SPLIT_PANE_EDGES)}
         </div>
 

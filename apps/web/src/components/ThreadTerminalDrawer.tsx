@@ -11,10 +11,17 @@ import {
 import {
   INITIAL_TERMINAL_OUTPUT_CURSOR,
   readTerminalOutputUpdate,
+  terminalOutputText,
   type TerminalOutputCursor,
   type TerminalOutputUpdate,
   type TerminalSessionState,
 } from "@prismux/client-runtime/state/terminal";
+import {
+  detectTerminalErrorSnapshot,
+  extractRecentTerminalOutput,
+  type DetectedTerminalError,
+} from "@prismux/core-shared/terminalErrorDetector";
+import { TerminalErrorCapsule } from "./chat/TerminalErrorCapsule";
 import {
   Plus,
   Square,
@@ -265,6 +272,7 @@ function terminalSelectionLineRange(position: { start: { y: number }; end: { y: 
 
 export type TerminalContextMenuAction =
   | "add-to-chat"
+  | "ask-btw"
   | "copy"
   | "paste"
   | "select-all"
@@ -286,14 +294,25 @@ function terminalSelectionMenuItems(options?: {
 function terminalContextMenuItems(options: {
   hasSelection: boolean;
   canAddToChat?: boolean;
+  canAskBtw?: boolean;
   readOnly?: boolean;
 }): ContextMenuItem<TerminalContextMenuAction>[] {
-  const { hasSelection, canAddToChat = true } = options;
+  const { hasSelection, canAddToChat = true, canAskBtw = false } = options;
   return [
     ...terminalSelectionMenuItems({ canAddToChat }).map((item) => ({
       ...item,
       disabled: !hasSelection,
     })),
+    ...(canAskBtw
+      ? ([
+          {
+            id: "ask-btw",
+            label: hasSelection
+              ? m(msg("Ask /btw about selection"))
+              : m(msg("Send recent output to /btw")),
+          },
+        ] satisfies ContextMenuItem<"ask-btw">[])
+      : []),
     { id: "paste", label: m(msg("Paste")), ...(options.readOnly ? { disabled: true } : {}) },
     { id: "select-all", label: m(msg("Select all", { $context: "select all terminal text" })) },
     { id: "scroll-to-bottom", label: m(msg("Jump to latest")) },
@@ -339,6 +358,9 @@ interface TerminalViewportProps {
   providerInstanceId?: ProviderInstanceId;
   onSessionExited: () => void;
   onAddTerminalContext?: (selection: TerminalContextSelection) => void;
+  onAskBtwTerminalContext?:
+    | ((selection: TerminalContextSelection, promptPrefix?: string) => void)
+    | undefined;
   /** Focuses the viewport when it mounts; otherwise focus arrives through `focusTerminal`. */
   autoFocus?: boolean;
   visible: boolean;
@@ -375,6 +397,7 @@ function TerminalSessionViewport({
   providerInstanceId,
   onSessionExited,
   onAddTerminalContext,
+  onAskBtwTerminalContext,
   autoFocus = false,
   visible,
   keybindings,
@@ -383,6 +406,8 @@ function TerminalSessionViewport({
   const autoFocusedRef = useRef(false);
   const terminalRef = useRef<GhosttyTerminalSurface | null>(null);
   const visibleRef = useRef(visible);
+  const [detectedError, setDetectedError] = useState<DetectedTerminalError | null>(null);
+  const dismissedErrorFingerprintRef = useRef<string | null>(null);
   const environmentId = threadRef.environmentId;
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const hasTerminalWriteAccess = useEffectEvent(() =>
@@ -458,7 +483,13 @@ function TerminalSessionViewport({
   const handleAddTerminalContext = useEffectEvent((selection: TerminalContextSelection) => {
     onAddTerminalContext?.(selection);
   });
+  const handleAskBtwTerminalContext = useEffectEvent(
+    (selection: TerminalContextSelection, promptPrefix?: string) => {
+      onAskBtwTerminalContext?.(selection, promptPrefix);
+    },
+  );
   const canAddSelectionToChat = useEffectEvent(() => onAddTerminalContext !== undefined);
+  const canAskBtw = useEffectEvent(() => onAskBtwTerminalContext !== undefined);
   const readTerminalLabel = useEffectEvent(() => terminalLabel);
   const terminalFontFamily = useClientSettings((settings) =>
     resolveTerminalFontPreference({
@@ -734,6 +765,7 @@ function TerminalSessionViewport({
             terminalContextMenuItems({
               hasSelection: selectionAction !== null,
               canAddToChat: canAddSelectionToChat(),
+              canAskBtw: canAskBtw(),
               readOnly: !hasTerminalWriteAccess(),
             }),
             { x: event.clientX, y: event.clientY },
@@ -752,6 +784,22 @@ function TerminalSessionViewport({
               addSelectionToChat(selectionAction.clipboardText);
             }
             return;
+          case "ask-btw": {
+            if (!canAskBtw()) return;
+            if (selectionAction) {
+              handleAskBtwTerminalContext(selectionAction.selection);
+              return;
+            }
+            const recent = extractRecentTerminalOutput({
+              text: terminalOutputText(readTerminalSession().output),
+              terminalId,
+              terminalLabel: readTerminalLabel(),
+            });
+            if (recent) {
+              handleAskBtwTerminalContext(recent);
+            }
+            return;
+          }
           case "copy":
             if (selectionAction) await copySelection(selectionAction.clipboardText, requestId);
             return;
@@ -855,6 +903,39 @@ function TerminalSessionViewport({
       // Read and subscribe in one synchronous step so no output lands between them.
       let previousSession = latestSession;
       let resizeGeneration = writableSessionGeneration(latestSession, hasTerminalWriteAccess());
+      let errorScanTimer: number | null = null;
+      const clearErrorScanTimer = () => {
+        if (errorScanTimer !== null) {
+          window.clearTimeout(errorScanTimer);
+          errorScanTimer = null;
+        }
+      };
+      const scheduleErrorScan = (delayMs: number) => {
+        clearErrorScanTimer();
+        errorScanTimer = window.setTimeout(() => {
+          errorScanTimer = null;
+          if (cancelled) return;
+          const current = readTerminalSession();
+          if (current.hasRunningSubprocess) return;
+          const snapshot = detectTerminalErrorSnapshot({
+            text: terminalOutputText(current.output),
+            terminalId,
+            terminalLabel: readTerminalLabel(),
+            exitCode: current.summary?.exitCode ?? null,
+          });
+          if (!snapshot) {
+            setDetectedError((prev) => (prev === null ? prev : null));
+            return;
+          }
+          if (dismissedErrorFingerprintRef.current === snapshot.fingerprint) {
+            return;
+          }
+          setDetectedError((prev) =>
+            prev?.fingerprint === snapshot.fingerprint ? prev : snapshot,
+          );
+        }, delayMs);
+      };
+      setupCleanups.push(clearErrorScanTimer);
       setupCleanups.push(
         subscribeTerminalSession((session) => {
           const nextResizeGeneration = writableSessionGeneration(session, hasTerminalWriteAccess());
@@ -874,6 +955,27 @@ function TerminalSessionViewport({
             session,
             outputCursorRef.current,
           );
+
+          const outputChanged =
+            session.output.generation !== previous.output.generation ||
+            session.output.resetVersion !== previous.output.resetVersion ||
+            session.output.nextOffset !== previous.output.nextOffset;
+          if (
+            session.output.generation !== previous.output.generation ||
+            (!previous.hasRunningSubprocess && session.hasRunningSubprocess)
+          ) {
+            // A fresh command started or terminal cleared; hide stale error capsule immediately.
+            clearErrorScanTimer();
+            dismissedErrorFingerprintRef.current = null;
+            setDetectedError((prev) => (prev === null ? prev : null));
+          } else if (
+            (previous.hasRunningSubprocess && !session.hasRunningSubprocess) ||
+            (previous.status !== "exited" && session.status === "exited")
+          ) {
+            scheduleErrorScan(140);
+          } else if (outputChanged && !session.hasRunningSubprocess) {
+            scheduleErrorScan(650);
+          }
         }),
       );
       if (
@@ -993,7 +1095,7 @@ function TerminalSessionViewport({
       });
       themeObserver.observe(document.documentElement, {
         attributes: true,
-        attributeFilter: ["class", "style"],
+        attributeFilter: ["class", "style", "data-pmx-glass", "data-pmx-glass-base", "data-theme"],
       });
       setupCleanups.push(() => themeObserver.disconnect());
 
@@ -1078,11 +1180,33 @@ function TerminalSessionViewport({
     };
   };
   return (
-    <div
-      ref={attachContainer}
-      tabIndex={-1}
-      className="relative h-full w-full overflow-hidden bg-(--terminal-background)"
-    />
+    <div className="relative h-full w-full overflow-hidden bg-(--terminal-background)">
+      <div
+        ref={attachContainer}
+        tabIndex={-1}
+        className="relative h-full w-full overflow-hidden bg-(--terminal-background)"
+      />
+      {visible && detectedError ? (
+        <TerminalErrorCapsule
+          error={detectedError}
+          canAskBtw={onAskBtwTerminalContext !== undefined}
+          onAskBtw={(selection) => {
+            dismissedErrorFingerprintRef.current = detectedError.fingerprint;
+            setDetectedError(null);
+            onAskBtwTerminalContext?.(selection);
+          }}
+          onAddToChat={(selection) => {
+            dismissedErrorFingerprintRef.current = detectedError.fingerprint;
+            setDetectedError(null);
+            onAddTerminalContext?.(selection);
+          }}
+          onDismiss={(fingerprint) => {
+            dismissedErrorFingerprintRef.current = fingerprint;
+            setDetectedError(null);
+          }}
+        />
+      ) : null}
+    </div>
   );
 }
 
@@ -1112,6 +1236,9 @@ interface ThreadTerminalDrawerProps {
   onCloseTerminal: (terminalId: string, threadRef?: ScopedThreadRef) => void;
   onHeightChange: (height: number) => void;
   onAddTerminalContext: (selection: TerminalContextSelection) => void;
+  onAskBtwTerminalContext?:
+    | ((selection: TerminalContextSelection, promptPrefix?: string) => void)
+    | undefined;
   keybindings: ResolvedKeybindingsConfig;
   terminalLabelsById?: ReadonlyMap<string, string>;
   terminalLaunchLocationsById?: ReadonlyMap<string, TerminalLaunchLocation>;
@@ -1173,6 +1300,7 @@ function TerminalSplitPanes({
   threadRef,
   threadId,
   onAddTerminalContext,
+  onAskBtwTerminalContext,
   visible,
   keybindings,
 }: {
@@ -1187,6 +1315,9 @@ function TerminalSplitPanes({
   threadRef: ScopedThreadRef;
   threadId: ThreadId;
   onAddTerminalContext: (selection: TerminalContextSelection) => void;
+  onAskBtwTerminalContext?:
+    | ((selection: TerminalContextSelection, promptPrefix?: string) => void)
+    | undefined;
   visible: boolean;
   keybindings: ResolvedKeybindingsConfig;
 }) {
@@ -1236,6 +1367,7 @@ function TerminalSplitPanes({
                   : {})}
                 onSessionExited={() => onCloseTerminal(terminalId, threadRef)}
                 onAddTerminalContext={onAddTerminalContext}
+                onAskBtwTerminalContext={onAskBtwTerminalContext}
                 visible={visible}
                 keybindings={keybindings}
               />
@@ -1391,6 +1523,7 @@ export default function ThreadTerminalDrawer({
   onCloseTerminal,
   onHeightChange,
   onAddTerminalContext,
+  onAskBtwTerminalContext,
   keybindings,
   terminalLabelsById,
   terminalLaunchLocationsById,
@@ -1684,13 +1817,18 @@ export default function ThreadTerminalDrawer({
 
   const resizeHandle = isPanel ? null : (
     <div
-      className="absolute inset-x-0 top-0 z-20 h-1.5 cursor-row-resize touch-none any-pointer-coarse:h-4"
+      className="group/resize absolute inset-x-0 top-0 z-20 flex h-2 cursor-row-resize touch-none items-start justify-center any-pointer-coarse:h-4"
       onPointerDown={handleResizePointerDown}
       onPointerMove={handleResizePointerMove}
       onPointerUp={handleResizePointerEnd}
       onPointerCancel={handleResizePointerEnd}
       onLostPointerCapture={handleResizePointerEnd}
-    />
+    >
+      <span
+        aria-hidden="true"
+        className="mt-0.5 h-[2px] w-10 rounded-full bg-border/0 transition-colors duration-150 group-hover/resize:bg-primary/55"
+      />
+    </div>
   );
 
   if (normalizedTerminalIds.length === 0) {
@@ -1701,8 +1839,8 @@ export default function ThreadTerminalDrawer({
         data-thread-terminal-drawer
         data-terminal-owner={isPanel ? "right-panel" : "drawer"}
         className={cn(
-          "relative flex min-w-0 flex-col overflow-hidden bg-background",
-          isPanel ? "h-full flex-1" : "z-45 shrink-0 border-t border-border/80",
+          "relative flex min-w-0 flex-col overflow-hidden bg-(--terminal-background)",
+          isPanel ? "h-full flex-1" : "z-45 shrink-0 border-t border-border/45",
         )}
         style={isPanel ? undefined : { height: `var(${DRAG_HEIGHT_PROPERTY}, ${drawerHeight}px)` }}
       >
@@ -1731,8 +1869,8 @@ export default function ThreadTerminalDrawer({
       data-thread-terminal-drawer
       data-terminal-owner={isPanel ? "right-panel" : "drawer"}
       className={cn(
-        "relative flex min-w-0 flex-col overflow-hidden bg-background",
-        isPanel ? "h-full flex-1" : "z-45 shrink-0 border-t border-border/80",
+        "relative flex min-w-0 flex-col overflow-hidden bg-(--terminal-background)",
+        isPanel ? "h-full flex-1" : "z-45 shrink-0 border-t border-border/45",
       )}
       style={isPanel ? undefined : { height: `var(${DRAG_HEIGHT_PROPERTY}, ${drawerHeight}px)` }}
     >
@@ -1816,12 +1954,7 @@ export default function ThreadTerminalDrawer({
       )}
 
       <div className="min-h-0 w-full flex-1">
-        <div
-          className={cn(
-            "flex h-full min-h-0 bg-(--terminal-background)",
-            hasTerminalSidebar && "gap-1.5",
-          )}
-        >
+        <div className="flex h-full min-h-0 bg-(--terminal-background)">
           <div className="min-w-0 flex-1">
             <TerminalSplitPanes
               terminalIds={visibleTerminalIds}
@@ -1835,14 +1968,18 @@ export default function ThreadTerminalDrawer({
               threadRef={threadRef}
               threadId={threadId}
               onAddTerminalContext={onAddTerminalContext}
+              onAskBtwTerminalContext={onAskBtwTerminalContext}
               visible={visible}
               keybindings={keybindings}
             />
           </div>
 
           {hasTerminalSidebar && (
-            <aside className="flex w-36 min-w-36 flex-col border border-border/70 bg-muted/10">
-              <div className="flex h-[22px] items-stretch justify-end border-b border-border/70">
+            <aside
+              data-terminal-drawer-sidebar="1"
+              className="flex w-36 min-w-36 flex-col border-l border-border/45 bg-muted/12"
+            >
+              <div className="flex h-[24px] items-stretch justify-end border-b border-border/45">
                 {/* Sits above the taller touch resize handle so its buttons keep their taps. */}
                 <div className="inline-flex h-full items-stretch any-pointer-coarse:relative any-pointer-coarse:z-30">
                   <TerminalActionButton

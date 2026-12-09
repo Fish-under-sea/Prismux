@@ -187,6 +187,31 @@ export const VcsRemoveWorktreeInput = Schema.Struct({
 });
 export type VcsRemoveWorktreeInput = typeof VcsRemoveWorktreeInput.Type;
 
+export const VcsMergeWorktreeBranchInput = Schema.Struct({
+  /** Root checkout directory where the target branch will receive the merge. */
+  cwd: TrimmedNonEmptyStringSchema,
+  /** Winning worktree directory (used to auto-commit uncommitted changes when enabled). */
+  sourceWorktreePath: Schema.optional(TrimmedNonEmptyStringSchema),
+  /** Source branch checked out in the winning worktree. */
+  sourceBranch: TrimmedNonEmptyStringSchema,
+  /** Target branch to merge into (defaults to current checked-out branch in cwd). */
+  targetBranch: Schema.optional(TrimmedNonEmptyStringSchema),
+  /** Commit message override for the merge or worktree snapshot commit. */
+  commitMessage: Schema.optional(TrimmedNonEmptyStringSchema),
+  /** Automatically commit uncommitted worktree changes before merging (default true). */
+  autoCommitSource: Schema.optional(Schema.Boolean),
+});
+export type VcsMergeWorktreeBranchInput = typeof VcsMergeWorktreeBranchInput.Type;
+
+export const VcsMergeWorktreeBranchResult = Schema.Struct({
+  targetBranch: TrimmedNonEmptyStringSchema,
+  sourceBranch: TrimmedNonEmptyStringSchema,
+  mergedCommitSha: TrimmedNonEmptyStringSchema,
+  autoCommittedSource: Schema.Boolean,
+  alreadyUpToDate: Schema.Boolean,
+});
+export type VcsMergeWorktreeBranchResult = typeof VcsMergeWorktreeBranchResult.Type;
+
 export const VcsCreateRefInput = Schema.Struct({
   cwd: TrimmedNonEmptyStringSchema,
   refName: TrimmedNonEmptyStringSchema,

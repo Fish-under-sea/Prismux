@@ -119,6 +119,7 @@ export function buildComposerSlashTriggerItems(input: {
   readonly sideChatAvailable: boolean;
   readonly sideChatOffered?: boolean | undefined;
   readonly sideChatDisabledReason: string | null;
+  readonly splitArenaAvailable?: boolean | undefined;
   readonly freshSessionAvailable: boolean;
   readonly compactSlashCommandAvailable: boolean;
   readonly selectedProvider: ProviderDriverKind;
@@ -130,6 +131,7 @@ export function buildComposerSlashTriggerItems(input: {
   readonly labels: {
     readonly switchModel: string;
     readonly askSideQuestion: string;
+    readonly launchSplitArena?: string | undefined;
     readonly compactConversation: string;
     readonly invokeBrowser: string;
     readonly freshSession: string;
@@ -267,6 +269,36 @@ export function buildComposerSlashTriggerItems(input: {
                   ...(btwDescriptionOverride
                     ? { descriptionOverride: btwDescriptionOverride }
                     : {}),
+                },
+              ] as const)
+            : []),
+        ] as const)
+      : []),
+    ...(input.splitArenaAvailable
+      ? ([
+          {
+            id: "slash:arena",
+            type: "slash-command",
+            command: "arena",
+            label: "/arena",
+            description: resolveSlashCommandPresentation(
+              "arena",
+              input.labels.launchSplitArena ??
+                "Launch two models side by side in isolated worktrees",
+            ).description,
+          },
+          ...(query.length > 0 && ("vs".includes(query) || "pk".includes(query))
+            ? ([
+                {
+                  id: "slash:vs",
+                  type: "slash-command",
+                  command: "vs",
+                  label: "/vs",
+                  description: resolveSlashCommandPresentation(
+                    "vs",
+                    input.labels.launchSplitArena ??
+                      "Launch two models side by side in isolated worktrees",
+                  ).description,
                 },
               ] as const)
             : []),
@@ -435,6 +467,7 @@ export function useComposerMenuItems({
   sideChatAvailable,
   sideChatOffered,
   sideChatDisabledReason,
+  splitArenaAvailable = false,
   freshSessionAvailable,
   compactSlashCommandAvailable,
   selectedProvider,
@@ -458,6 +491,7 @@ export function useComposerMenuItems({
   readonly sideChatAvailable: boolean;
   readonly sideChatOffered?: boolean | undefined;
   readonly sideChatDisabledReason: string | null;
+  readonly splitArenaAvailable?: boolean | undefined;
   readonly freshSessionAvailable: boolean;
   readonly compactSlashCommandAvailable: boolean;
   readonly selectedProvider: ProviderDriverKind;
@@ -638,6 +672,7 @@ export function useComposerMenuItems({
         sideChatAvailable,
         sideChatOffered,
         sideChatDisabledReason,
+        splitArenaAvailable,
         freshSessionAvailable,
         compactSlashCommandAvailable,
         selectedProvider,
@@ -649,6 +684,9 @@ export function useComposerMenuItems({
         labels: {
           switchModel: gt("Switch response model for this thread"),
           askSideQuestion: gt("Ask a side question in a new side chat"),
+          launchSplitArena: gt(
+            "Launch two models side by side in isolated Git worktrees on the same prompt",
+          ),
           compactConversation: gt("Summarize the conversation and reduce context usage"),
           invokeBrowser: gt("Invoke a browser agent for web tasks."),
           freshSession: gt("Start a fresh session; earlier messages stay visible"),

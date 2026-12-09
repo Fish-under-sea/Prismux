@@ -34,6 +34,9 @@ interface ChatTerminalDrawersProps {
   readonly closeShortcutLabel: string | undefined;
   readonly keybindings: ResolvedKeybindingsConfig;
   readonly onAddTerminalContext: (selection: TerminalContextSelection) => void;
+  readonly onAskBtwTerminalContext?:
+    | ((selection: TerminalContextSelection, promptPrefix?: string) => void)
+    | undefined;
 }
 
 /**
@@ -111,6 +114,7 @@ export function ChatTerminalDrawers(props: ChatTerminalDrawersProps) {
           closeShortcutLabel={props.closeShortcutLabel}
           keybindings={props.keybindings}
           onAddTerminalContext={props.onAddTerminalContext}
+          onAskBtwTerminalContext={props.onAskBtwTerminalContext}
         />
       ))}
     </Suspense>

@@ -415,6 +415,13 @@ export function createVcsEnvironmentAtoms<R, E>(
       concurrency: vcsCommandConcurrency,
       onSettled: invalidateRefs,
     }),
+    mergeWorktreeBranch: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:vcs:merge-worktree-branch",
+      tag: WS_METHODS.vcsMergeWorktreeBranch,
+      scheduler: vcsCommandScheduler,
+      concurrency: vcsCommandConcurrency,
+      onSettled: invalidateRefs,
+    }),
     createRef: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:vcs:create-ref",
       tag: WS_METHODS.vcsCreateRef,

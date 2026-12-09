@@ -3387,6 +3387,11 @@ export const layerWsRpc = (
                 .pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach, Effect.asVoid),
             ),
           ),
+        [WS_METHODS.vcsMergeWorktreeBranch]: (input) =>
+          assertCheckoutIdle("GitWorkflowService.mergeWorktreeBranch", input.cwd).pipe(
+            Effect.andThen(gitWorkflow.mergeWorktreeBranch(input)),
+            Effect.tap(() => vcsStatusBroadcaster.refreshAfterCheckout(input.cwd)),
+          ),
         [WS_METHODS.vcsCreateRef]: (input) =>
           (input.switchRef
             ? assertCheckoutIdle("GitWorkflowService.createRef", input.cwd)

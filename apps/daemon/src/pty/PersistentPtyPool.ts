@@ -82,6 +82,8 @@ export interface PtySessionRuntimeInfo {
   group: "default" | "agent-scratch";
   worktreeBranch?: string;
   alive: boolean;
+  exitCode?: number | null;
+  signalCode?: NodeJS.Signals | null;
   bufferBytes: number;
   createdAt: number;
   lastActivityAt: number;
@@ -94,6 +96,8 @@ interface PtySessionState {
   group: "default" | "agent-scratch";
   worktreeBranch?: string;
   alive: boolean;
+  exitCode?: number | null;
+  signalCode?: NodeJS.Signals | null;
   ringBufferBytes: number;
   frames: StoredPtyFrame[];
   frameHead: number;
@@ -385,6 +389,8 @@ export class PersistentPtyPool {
       group: state.group,
       ...(state.worktreeBranch !== undefined ? { worktreeBranch: state.worktreeBranch } : {}),
       alive: state.alive,
+      ...(state.exitCode !== undefined ? { exitCode: state.exitCode } : {}),
+      ...(state.signalCode !== undefined ? { signalCode: state.signalCode } : {}),
       bufferBytes: state.bufferBytes,
       createdAt: state.createdAt,
       lastActivityAt: state.lastActivityAt,
@@ -498,6 +504,8 @@ export class PersistentPtyPool {
             group,
             worktreeBranch,
             alive: true,
+            exitCode: undefined,
+            signalCode: undefined,
             deadAt: undefined,
             ringBufferBytes: limitBytes,
             cols,
@@ -583,8 +591,10 @@ export class PersistentPtyPool {
       }
     });
 
-    child.on("exit", () => {
+    child.on("exit", (code, signal) => {
       state.alive = false;
+      state.exitCode = code;
+      state.signalCode = signal;
     });
 
     child.on("error", (error) => {

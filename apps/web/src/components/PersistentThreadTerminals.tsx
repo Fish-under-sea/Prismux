@@ -53,6 +53,9 @@ interface PersistentThreadTerminalDrawerProps {
   closeShortcutLabel: string | undefined;
   keybindings: ResolvedKeybindingsConfig;
   onAddTerminalContext: (selection: TerminalContextSelection) => void;
+  onAskBtwTerminalContext?:
+    | ((selection: TerminalContextSelection, promptPrefix?: string) => void)
+    | undefined;
 }
 
 export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerminalDrawer({
@@ -67,6 +70,7 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
   closeShortcutLabel,
   keybindings,
   onAddTerminalContext,
+  onAskBtwTerminalContext,
 }: PersistentThreadTerminalDrawerProps) {
   const messages = useMessages();
   const canOperateTerminal = useEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope);
@@ -194,6 +198,14 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
     }
     onAddTerminalContext(selection);
   };
+  const handleAskBtwTerminalContext = onAskBtwTerminalContext
+    ? (selection: TerminalContextSelection, promptPrefix?: string) => {
+        if (!visible) {
+          return;
+        }
+        onAskBtwTerminalContext(selection, promptPrefix);
+      }
+    : undefined;
 
   if (!project || (!terminalUiState.terminalOpen && !active) || !cwd) {
     return null;
@@ -239,6 +251,7 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
             onCloseTerminal={closeTerminal}
             onHeightChange={setTerminalHeight}
             onAddTerminalContext={handleAddTerminalContext}
+            onAskBtwTerminalContext={handleAskBtwTerminalContext}
             terminalLabelsById={terminalLabelsById}
             terminalLaunchLocationsById={terminalLaunchLocationsById}
           />

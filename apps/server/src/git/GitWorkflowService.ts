@@ -19,6 +19,8 @@ import {
   type GitPreparePullRequestThreadResult,
   type GitPullRequestRefInput,
   type VcsPullResult,
+  type VcsMergeWorktreeBranchInput,
+  type VcsMergeWorktreeBranchResult,
   type VcsRemoveWorktreeInput,
   type GitResolvePullRequestResult,
   type GitRunStackedActionInput,
@@ -132,6 +134,9 @@ export class GitWorkflowService extends Context.Service<
     readonly removeWorktree: (
       input: VcsRemoveWorktreeInput,
     ) => Effect.Effect<void, GitCommandError>;
+    readonly mergeWorktreeBranch: (
+      input: VcsMergeWorktreeBranchInput,
+    ) => Effect.Effect<VcsMergeWorktreeBranchResult, GitCommandError>;
     readonly pruneWorktrees: (input: {
       readonly cwd: string;
     }) => Effect.Effect<void, GitCommandError>;
@@ -520,6 +525,129 @@ export const make = Effect.gen(function* () {
     removeWorktree: Effect.fn("GitWorkflowService.removeWorktree")(function (input) {
       return ensureGitCommand("GitWorkflowService.removeWorktree", input.cwd).pipe(
         Effect.andThen(git.removeWorktree(input)),
+      );
+    }),
+    mergeWorktreeBranch: Effect.fn("GitWorkflowService.mergeWorktreeBranch")(function (input) {
+      const operation = "GitWorkflowService.mergeWorktreeBranch";
+      return ensureGitCommand(operation, input.cwd).pipe(
+        Effect.flatMap((handle) =>
+          withCheckoutLease(
+            handle.repository.rootPath,
+            Effect.gen(function* () {
+              // 1. Refuse to merge into a dirty primary checkout so user edits are never clobbered.
+              const targetStatus = yield* git.execute({
+                operation,
+                cwd: input.cwd,
+                args: ["status", "--porcelain"],
+              });
+              if (targetStatus.stdout.trim().length > 0) {
+                return yield* new GitCommandError({
+                  operation,
+                  command: "git status --porcelain",
+                  cwd: input.cwd,
+                  detail:
+                    "Target workspace has uncommitted changes. Commit or stash them before adopting a winning arena branch.",
+                });
+              }
+
+              // 2. Snapshot uncommitted edits in the winning worktree if requested (default true).
+              let autoCommittedSource = false;
+              if (input.sourceWorktreePath && input.autoCommitSource !== false) {
+                const sourceStatus = yield* git.execute({
+                  operation,
+                  cwd: input.sourceWorktreePath,
+                  args: ["status", "--porcelain"],
+                });
+                if (sourceStatus.stdout.trim().length > 0) {
+                  yield* git.execute({
+                    operation,
+                    cwd: input.sourceWorktreePath,
+                    args: ["add", "-A"],
+                  });
+                  const snapshotMessage =
+                    input.commitMessage ?? `chore(arena): snapshot ${input.sourceBranch}`;
+                  yield* git.execute({
+                    operation,
+                    cwd: input.sourceWorktreePath,
+                    args: ["commit", "-m", snapshotMessage],
+                  });
+                  autoCommittedSource = true;
+                }
+              }
+
+              // 3. Resolve & switch to target branch when requested.
+              const currentBranchResult = yield* git.execute({
+                operation,
+                cwd: input.cwd,
+                args: ["rev-parse", "--abbrev-ref", "HEAD"],
+              });
+              const currentBranch = currentBranchResult.stdout.trim();
+              const targetBranch = input.targetBranch?.trim() || currentBranch;
+              if (!targetBranch || targetBranch === "HEAD") {
+                return yield* new GitCommandError({
+                  operation,
+                  command: "git rev-parse --abbrev-ref HEAD",
+                  cwd: input.cwd,
+                  detail:
+                    "Target workspace is in detached HEAD state. Check out a branch before merging.",
+                });
+              }
+              if (targetBranch !== currentBranch) {
+                yield* git.execute({
+                  operation,
+                  cwd: input.cwd,
+                  args: ["checkout", targetBranch],
+                });
+              }
+
+              // 4. Perform merge; abort cleanly on conflict so the target checkout stays pristine.
+              const mergeMessage =
+                input.commitMessage ??
+                `merge(arena): adopt ${input.sourceBranch} into ${targetBranch}`;
+              const mergeResult = yield* git.execute({
+                operation,
+                cwd: input.cwd,
+                args: ["merge", "--no-ff", "-m", mergeMessage, input.sourceBranch],
+                allowNonZeroExit: true,
+              });
+              if (mergeResult.exitCode !== 0) {
+                yield* git
+                  .execute({
+                    operation,
+                    cwd: input.cwd,
+                    args: ["merge", "--abort"],
+                    allowNonZeroExit: true,
+                  })
+                  .pipe(Effect.ignore);
+                const detail =
+                  mergeResult.stderr.trim() ||
+                  mergeResult.stdout.trim() ||
+                  `git merge failed with exit code ${mergeResult.exitCode}`;
+                return yield* new GitCommandError({
+                  operation,
+                  command: `git merge --no-ff ${input.sourceBranch}`,
+                  cwd: input.cwd,
+                  detail: `Merge conflicted and was safely aborted: ${detail}`,
+                });
+              }
+
+              const alreadyUpToDate = /already up[- ]to[- ]date/i.test(mergeResult.stdout);
+              const shaResult = yield* git.execute({
+                operation,
+                cwd: input.cwd,
+                args: ["rev-parse", "HEAD"],
+              });
+
+              return {
+                targetBranch,
+                sourceBranch: input.sourceBranch,
+                mergedCommitSha: shaResult.stdout.trim(),
+                autoCommittedSource,
+                alreadyUpToDate,
+              } satisfies VcsMergeWorktreeBranchResult;
+            }),
+          ),
+        ),
       );
     }),
     pruneWorktrees: Effect.fn("GitWorkflowService.pruneWorktrees")(function (input) {

@@ -654,6 +654,10 @@
     "./assistantInsights": {
       "types": "./src/assistantInsights.ts",
       "import": "./src/assistantInsights.ts"
+    },
+    "./terminalErrorDetector": {
+      "types": "./src/terminalErrorDetector.ts",
+      "import": "./src/terminalErrorDetector.ts"
     }
   },
   "scripts": {

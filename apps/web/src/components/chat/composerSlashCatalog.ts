@@ -49,6 +49,7 @@ import {
   // oxlint-disable-next-line prismux/no-sparkles-icon -- design spec explicitly maps /model to SparklesIcon
   SparklesIcon,
   StethoscopeIcon,
+  SwordsIcon,
   TerminalIcon,
   TimerIcon,
   Undo2Icon,
@@ -244,6 +245,18 @@ export const SLASH_COMMAND_CATALOG: Readonly<Record<string, SlashCommandCatalogE
     zhTitle: "旁路提问",
     description: "在不打断主线程的前提下发起只读旁路提问（不修改文件、不污染主上下文）",
     aliases: ["side", "顺便", "顺便一问", "侧聊", "支线", "旁路", "只读"],
+  },
+  arena: {
+    icon: lucide(SwordsIcon),
+    zhTitle: "同题竞技场",
+    description: "双模型在两个独立 Git Worktree 中 50/50 分屏同题比拼，一键采纳胜出分支",
+    aliases: ["vs", "pk", "竞技场", "比拼", "同题", "分屏比拼", "split-arena"],
+  },
+  vs: {
+    icon: lucide(SwordsIcon),
+    zhTitle: "同题竞技场",
+    description: "双模型在两个独立 Git Worktree 中 50/50 分屏同题比拼，一键采纳胜出分支",
+    aliases: ["arena", "pk", "竞技场", "比拼", "同题", "分屏比拼"],
   },
   clear: {
     icon: lucide(RotateCcwIcon),

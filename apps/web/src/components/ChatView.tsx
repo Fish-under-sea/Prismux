@@ -297,7 +297,18 @@ import {
   useComposerDraftStore,
   DraftId,
 } from "../composerDraftStore";
-import { type TerminalContextDraft } from "../lib/terminalContext";
+import {
+  formatTerminalContextLabel,
+  formatTerminalContextReference,
+  normalizeTerminalContextText,
+  type TerminalContextDraft,
+  type TerminalContextSelection,
+} from "../lib/terminalContext";
+import {
+  sanitizeComposerContextLabel,
+  toKindScopedComposerContextId,
+} from "@prismux/core-shared/composerContextReferences";
+import type { TerminalContextRecord } from "@prismux/core-contracts";
 import { collectInlineContextIds } from "../lib/composerContextReferences";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useKnownTerminalSessions, useThreadRunningTerminalIds } from "../state/terminalSessions";
@@ -3200,6 +3211,55 @@ export default function ChatView(props: ChatViewProps) {
                 ? gt("Available once the thread's worktree is set up.")
                 : null;
   const canStartSideChat = sideChatsOffered && sideChat.available && !sideChatDisabledReason;
+  const askTerminalContextInBtwStable = useStableCallback(
+    (selection: TerminalContextSelection, promptPrefix?: string) => {
+      const normalizedText = normalizeTerminalContextText(selection.text);
+      if (normalizedText.length === 0) return;
+      if (!canStartSideChat) {
+        addTerminalContextToDraftStable(selection);
+        return;
+      }
+      const producerId = `${selection.terminalId}:${selection.lineStart}-${selection.lineEnd}:${Date.now().toString(36)}`;
+      const contextId = toKindScopedComposerContextId("terminal", producerId);
+      const label = sanitizeComposerContextLabel(
+        formatTerminalContextLabel({
+          terminalLabel: selection.terminalLabel,
+          lineStart: selection.lineStart,
+          lineEnd: selection.lineEnd,
+        }),
+        "terminal",
+      );
+      const record: TerminalContextRecord = {
+        version: 1,
+        kind: "terminal",
+        contextId,
+        label,
+        terminalId: selection.terminalId,
+        terminalLabel: selection.terminalLabel,
+        lineStart: selection.lineStart,
+        lineEnd: selection.lineEnd,
+        text: normalizedText,
+      };
+      const reference = formatTerminalContextReference({
+        id: producerId,
+        terminalLabel: selection.terminalLabel,
+        lineStart: selection.lineStart,
+        lineEnd: selection.lineEnd,
+      });
+      const lead =
+        promptPrefix?.trim() ||
+        gt("Analyze this terminal error, identify the root cause, and suggest a minimal fix:");
+      void sideChat.open({
+        text: `${lead}\n\n${reference}`,
+        attachments: [],
+        context: {
+          version: 1,
+          records: [record],
+        },
+        titleSeed: gt("Terminal error diagnosis"),
+      });
+    },
+  );
   const canSideAskFromSelection =
     !embedded &&
     activeThreadRef !== null &&
@@ -4578,6 +4638,20 @@ export default function ChatView(props: ChatViewProps) {
                             sideChatAvailable={sideChat.available}
                             sideChatOffered={sideChatsOffered}
                             sideChatDisabledReason={sideChatDisabledReason}
+                            splitArenaContext={
+                              !embedded &&
+                              !isBtwThread &&
+                              activeProject &&
+                              activeProjectCwd &&
+                              isGitRepo &&
+                              gitStatusQuery.data?.refName
+                                ? {
+                                    projectId: activeProject.id,
+                                    projectCwd: activeProjectCwd,
+                                    baseBranch: gitStatusQuery.data.refName,
+                                  }
+                                : null
+                            }
                             onFreshSession={
                               freshSessionCommandAvailable ? armFreshSessionStable : undefined
                             }
@@ -5056,33 +5130,52 @@ export default function ChatView(props: ChatViewProps) {
             rightPanelOpen={inlineRightPanelOwnsTitleBar}
             innerRef={mainCanvasStageRef}
             innerStyle={stageWidthStyle}
-            innerClassName="flex-row"
+            innerClassName="flex-col"
           >
-            {chatStageInnerContent}
+            <div className="relative flex min-h-0 min-w-0 flex-1 flex-row">
+              {chatStageInnerContent}
+            </div>
+            <ChatTerminalDrawers
+              activeThreadKey={activeThreadKey}
+              activeTerminalOpen={Boolean(terminalUiState.terminalOpen)}
+              composerHeight={composerReservedHeight}
+              launchContext={activeTerminalLaunchContext ?? null}
+              splitShortcutLabel={splitTerminalShortcutLabel ?? undefined}
+              splitVerticalShortcutLabel={splitTerminalVerticalShortcutLabel ?? undefined}
+              newShortcutLabel={newTerminalShortcutLabel ?? undefined}
+              closeShortcutLabel={closeTerminalShortcutLabel ?? undefined}
+              keybindings={keybindings}
+              onAddTerminalContext={addTerminalContextToDraftStable}
+              onAskBtwTerminalContext={canStartSideChat ? askTerminalContextInBtwStable : undefined}
+            />
           </PrismuxStageFrame>
         ) : (
           <div
             ref={mainCanvasStageRef}
             style={stageWidthStyle}
-            className="relative flex min-h-0 min-w-0 flex-1"
+            className="relative flex min-h-0 min-w-0 flex-1 flex-col"
           >
-            {chatStageInnerContent}
+            <div className="relative flex min-h-0 min-w-0 flex-1 flex-row">
+              {chatStageInnerContent}
+            </div>
+            {embedded ? null : (
+              <ChatTerminalDrawers
+                activeThreadKey={activeThreadKey}
+                activeTerminalOpen={Boolean(terminalUiState.terminalOpen)}
+                composerHeight={composerReservedHeight}
+                launchContext={activeTerminalLaunchContext ?? null}
+                splitShortcutLabel={splitTerminalShortcutLabel ?? undefined}
+                splitVerticalShortcutLabel={splitTerminalVerticalShortcutLabel ?? undefined}
+                newShortcutLabel={newTerminalShortcutLabel ?? undefined}
+                closeShortcutLabel={closeTerminalShortcutLabel ?? undefined}
+                keybindings={keybindings}
+                onAddTerminalContext={addTerminalContextToDraftStable}
+                onAskBtwTerminalContext={
+                  canStartSideChat ? askTerminalContextInBtwStable : undefined
+                }
+              />
+            )}
           </div>
-        )}
-
-        {embedded ? null : (
-          <ChatTerminalDrawers
-            activeThreadKey={activeThreadKey}
-            activeTerminalOpen={Boolean(terminalUiState.terminalOpen)}
-            composerHeight={composerReservedHeight}
-            launchContext={activeTerminalLaunchContext ?? null}
-            splitShortcutLabel={splitTerminalShortcutLabel ?? undefined}
-            splitVerticalShortcutLabel={splitTerminalVerticalShortcutLabel ?? undefined}
-            newShortcutLabel={newTerminalShortcutLabel ?? undefined}
-            closeShortcutLabel={closeTerminalShortcutLabel ?? undefined}
-            keybindings={keybindings}
-            onAddTerminalContext={addTerminalContextToDraftStable}
-          />
         )}
       </div>
 
