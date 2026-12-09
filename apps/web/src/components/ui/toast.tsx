@@ -21,6 +21,7 @@ import {
   ChevronDownIcon,
   ChevronUpIcon,
   CopyIcon,
+  LayersIcon,
 } from "lucide-react";
 
 import { cn } from "~/lib/utils";
@@ -581,6 +582,9 @@ function Toasts({ position }: { position: ToastPosition }) {
     shouldRenderThreadScopedToast(toast.data, activeThreadRef),
   );
   const visibleToastLayout = buildVisibleToastLayout(visibleToasts);
+  const [pinnedExpanded, setPinnedExpanded] = useState(false);
+  const hasQueue = visibleToastLayout.items.length > 1;
+  const isQueueExpanded = hasQueue && pinnedExpanded;
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- prunes the module-level remaining-time map of toasts the manager has dropped
   useEffect(() => {
@@ -591,6 +595,13 @@ function Toasts({ position }: { position: ToastPosition }) {
       }
     }
   }, [toasts]);
+
+  const handleDismissAll = () => {
+    setPinnedExpanded(false);
+    for (const item of visibleToastLayout.items) {
+      handleToastDismissClick(toastManager, item.toast.id, item.toast.data?.onClose);
+    }
+  };
 
   return (
     <Toast.Portal data-slot="toast-portal">
@@ -605,6 +616,7 @@ function Toasts({ position }: { position: ToastPosition }) {
           "data-[position*=center]:-translate-x-1/2 data-[position*=center]:left-1/2",
         )}
         data-position={position}
+        data-queue-expanded={isQueueExpanded ? "true" : "false"}
         data-slot="toast-viewport"
         style={
           {
@@ -612,11 +624,47 @@ function Toasts({ position }: { position: ToastPosition }) {
           } as CSSProperties
         }
       >
+        {hasQueue ? (
+          <div
+            data-testid="toast-queue-toolbar"
+            className={cn(
+              "pointer-events-auto absolute right-0 z-[10000] flex items-center gap-1.5",
+              isTop ? "-top-8" : "-bottom-8",
+            )}
+          >
+            <button
+              type="button"
+              data-testid="toast-queue-toggle"
+              aria-expanded={isQueueExpanded}
+              onClick={() => setPinnedExpanded(!isQueueExpanded)}
+              className="dropdown-glass inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border/75 px-2.5 py-1 text-2xs font-medium text-foreground shadow-sm transition-colors hover:bg-foreground/[0.08]"
+            >
+              <LayersIcon className="size-3 text-primary" aria-hidden="true" />
+              <span>
+                {isQueueExpanded
+                  ? gt("Collapse queue")
+                  : gt("+{count} queued · Click to expand", {
+                      count: visibleToastLayout.items.length - 1,
+                    })}
+              </span>
+            </button>
+            {isQueueExpanded ? (
+              <button
+                type="button"
+                data-testid="toast-queue-clear-all"
+                onClick={handleDismissAll}
+                className="dropdown-glass inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/75 px-2 py-1 text-2xs font-medium text-muted-foreground shadow-sm transition-colors hover:bg-foreground/[0.08] hover:text-foreground"
+              >
+                {gt("Clear all")}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
         {visibleToastLayout.items.map(({ toast, visibleIndex, offsetY }) => {
-          const hideCollapsedContent = shouldHideCollapsedToastContent(
-            visibleIndex,
-            visibleToastLayout.items.length,
-          );
+          const hideCollapsedContent =
+            !isQueueExpanded &&
+            shouldHideCollapsedToastContent(visibleIndex, visibleToastLayout.items.length);
           const bodyDescriptor = deriveToastBodyDescriptor(toast);
           const { stackedActionLayout, inlineContentEndPad } = bodyDescriptor;
 
@@ -632,20 +680,25 @@ function Toasts({ position }: { position: ToastPosition }) {
                 "after:absolute after:left-0 after:h-[calc(var(--toast-gap)+1px)] after:w-full",
                 "data-[position*=top]:after:top-full",
                 "data-[position*=bottom]:after:bottom-full",
-                visibleIndex > 0
+                visibleIndex > 0 && !isQueueExpanded
                   ? "not-data-expanded:[--toast-calc-height:var(--toast-frontmost-height)] data-expanded:[--toast-calc-height:max(var(--toast-frontmost-height,var(--toast-height)),var(--toast-height))]"
                   : "[--toast-calc-height:max(var(--toast-frontmost-height,var(--toast-height)),var(--toast-height))]",
                 "[--toast-gap:--spacing(3)] [--toast-peek:--spacing(3)] [--toast-scale:calc(max(0,1-(var(--toast-index)*.1)))] [--toast-shrink:calc(1-var(--toast-scale))]",
                 // Base UI measures with height:auto; --toast-height as min-height would prevent shrinking.
-                visibleIndex > 0
+                visibleIndex > 0 && !isQueueExpanded
                   ? "not-data-expanded:h-(--toast-calc-height) data-expanded:h-auto"
                   : "h-auto",
                 "data-[position*=top]:[--toast-calc-offset-y:calc(var(--toast-offset-y)+var(--toast-index)*var(--toast-gap)+var(--toast-swipe-movement-y))]",
                 "data-[position*=bottom]:[--toast-calc-offset-y:calc(var(--toast-offset-y)*-1+var(--toast-index)*var(--toast-gap)*-1+var(--toast-swipe-movement-y))]",
-                "data-[position*=top]:transform-[translateX(var(--toast-swipe-movement-x))_translateY(calc(var(--toast-swipe-movement-y)+(var(--toast-index)*var(--toast-peek))+(var(--toast-shrink)*var(--toast-calc-height))))_scale(var(--toast-scale))]",
-                "data-[position*=bottom]:transform-[translateX(var(--toast-swipe-movement-x))_translateY(calc(var(--toast-swipe-movement-y)-(var(--toast-index)*var(--toast-peek))-(var(--toast-shrink)*var(--toast-calc-height))))_scale(var(--toast-scale))]",
+                isQueueExpanded
+                  ? "transform-[translateX(var(--toast-swipe-movement-x))_translateY(var(--toast-calc-offset-y))]"
+                  : cn(
+                      "data-[position*=top]:transform-[translateX(var(--toast-swipe-movement-x))_translateY(calc(var(--toast-swipe-movement-y)+(var(--toast-index)*var(--toast-peek))+(var(--toast-shrink)*var(--toast-calc-height))))_scale(var(--toast-scale))]",
+                      "data-[position*=bottom]:transform-[translateX(var(--toast-swipe-movement-x))_translateY(calc(var(--toast-swipe-movement-y)-(var(--toast-index)*var(--toast-peek))-(var(--toast-shrink)*var(--toast-calc-height))))_scale(var(--toast-scale))]",
+                      "data-position:data-expanded:transform-[translateX(var(--toast-swipe-movement-x))_translateY(var(--toast-calc-offset-y))]",
+                    ),
+                hasQueue && !isQueueExpanded && visibleIndex > 0 && "cursor-pointer",
                 "data-limited:opacity-0",
-                "data-position:data-expanded:transform-[translateX(var(--toast-swipe-movement-x))_translateY(var(--toast-calc-offset-y))]",
                 "data-[position*=top]:data-starting-style:transform-[translateY(calc(-100%-var(--toast-inset)))]",
                 "data-[position*=bottom]:data-starting-style:transform-[translateY(calc(100%+var(--toast-inset)))]",
                 "data-[position*=top]:data-[position*=right]:data-starting-style:transform-[translateX(calc(100%+var(--toast-inset)))_translateY(var(--toast-calc-offset-y))]",
@@ -662,7 +715,13 @@ function Toasts({ position }: { position: ToastPosition }) {
                 "data-expanded:data-ending-style:data-[swipe-direction=down]:transform-[translateY(calc(var(--toast-swipe-movement-y)+100%+var(--toast-inset)))]",
               )}
               data-position={position}
+              data-queue-expanded={isQueueExpanded ? "true" : "false"}
               key={toast.id}
+              onClick={
+                hasQueue && !isQueueExpanded && visibleIndex > 0
+                  ? () => setPinnedExpanded(true)
+                  : undefined
+              }
               style={
                 {
                   "--toast-index": visibleIndex,

@@ -13412,5 +13412,8 @@
   "8c8708ab0e36aa7e": "{count} files changed",
   "8395565b46542f34": "{count} cache drops today",
   "c959cf015ebdbdfa": "Please revisit the latest changes ({files}) and tighten the implementation.",
-  "f2dfd53de762e798": "Review feedback on latest changes ({files}): {note}"
+  "f2dfd53de762e798": "Review feedback on latest changes ({files}): {note}",
+  "f22ffe08f2428ae0": "+{count} queued · Click to expand",
+  "5fe21341674c5313": "Collapse queue",
+  "ce4ddc84d2146f5a": "Clear all"
 }

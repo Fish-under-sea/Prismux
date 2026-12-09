@@ -28,16 +28,22 @@ type UndoOptions = {
 };
 
 export type ThreadUndoNotice = {
+  id: string;
   action: ThreadUndoNoticeAction;
   count: number;
   revision: number;
   createdAt: number;
   expiresAt: number;
   undo: () => Promise<void>;
+  dismiss: () => void;
 };
 
-export const useThreadUndoNotice = create<{ notice: ThreadUndoNotice | null }>(() => ({
+export const useThreadUndoNotice = create<{
+  notice: ThreadUndoNotice | null;
+  notices: readonly ThreadUndoNotice[];
+}>(() => ({
   notice: null,
+  notices: [],
 }));
 
 const SUMMARY = {
@@ -77,9 +83,10 @@ let announcedSummary: string | null = null;
 // A live region that mounts already filled is skipped by screen readers, and settling
 // usually moves focus to the next thread at the same moment, so the notice is announced
 // separately from the alert that shows it.
-function setNotice(notice: ThreadUndoNotice | null) {
-  useThreadUndoNotice.setState({ notice });
-  const summary = notice ? threadUndoNoticeSummary(notice) : null;
+function setNotices(notices: readonly ThreadUndoNotice[]) {
+  const latest = notices[0] ?? null;
+  useThreadUndoNotice.setState({ notice: latest, notices });
+  const summary = latest ? threadUndoNoticeSummary(latest) : null;
   if (summary === announcedSummary) return;
   announcedSummary = summary;
   if (summary) {
@@ -90,7 +97,9 @@ function setNotice(notice: ThreadUndoNotice | null) {
   }
 }
 
-let liveUndos: UndoOptions[] = [];
+type StoredUndoEntry = UndoOptions & { readonly recordedAt: number };
+
+let liveUndos: StoredUndoEntry[] = [];
 let expiry: ReturnType<typeof setTimeout> | undefined;
 let noticeRevision = 0;
 let noticeCreatedAt = 0;
@@ -103,61 +112,84 @@ function refreshNotice() {
   const stale = liveUndos.filter(({ claim }) => !claim.isCurrent());
   liveUndos = liveUndos.filter((entry) => !stale.includes(entry));
   for (const entry of stale) entry.commit?.();
-  const latest = liveUndos.at(-1);
-  if (!latest) {
+  if (liveUndos.length === 0) {
     clearTimeout(expiry);
     expiry = undefined;
     shortcutClaimed = false;
-    setNotice(null);
+    setNotices([]);
     return;
   }
-  const group: UndoOptions[] = [];
-  for (let index = liveUndos.length - 1; index >= 0; index--) {
+
+  // Group contiguous actions from newest to oldest so multi-action undo flows queue cleanly.
+  const groups: StoredUndoEntry[][] = [];
+  for (let index = liveUndos.length - 1; index >= 0; index -= 1) {
     const entry = liveUndos[index]!;
-    if (entry.action !== latest.action) break;
-    group.push(entry);
+    const currentGroup = groups.at(-1);
+    if (currentGroup && currentGroup[0]!.action === entry.action) {
+      currentGroup.push(entry);
+    } else {
+      groups.push([entry]);
+    }
   }
-  setNotice({
-    action: latest.action,
-    count: group.length,
-    revision: noticeRevision,
-    createdAt: noticeCreatedAt,
-    expiresAt: noticeExpiresAt,
-    undo: async () => {
-      const current = group.filter((entry) => liveUndos.includes(entry) && entry.claim.isCurrent());
-      liveUndos = liveUndos.filter((entry) => !group.includes(entry));
-      // Claim before awaiting to prevent repeated actions restoring a group twice.
-      for (const entry of current) entry.claim.finish();
-      refreshNotice();
-      let undone = 0;
-      await Promise.all(
-        current.map(async ({ undo, failureTitle }) => {
-          const reportFailure = (error: unknown) => {
-            toastManager.add(
-              stackedThreadToast({
-                type: "error",
-                title: failureTitle,
-                description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
-              }),
-            );
-          };
-          try {
-            const result = await undo();
-            if (result._tag === "Success") undone++;
-            else if (!isAtomCommandInterrupted(result)) {
-              reportFailure(squashAtomCommandFailure(result));
+
+  const notices: ThreadUndoNotice[] = groups.map((group, groupIndex) => {
+    const head = group[0]!;
+    return {
+      id: `undo:${head.action}:${groupIndex}:${head.recordedAt}`,
+      action: head.action,
+      count: group.length,
+      revision: noticeRevision,
+      createdAt: head.recordedAt || noticeCreatedAt,
+      expiresAt: noticeExpiresAt,
+      dismiss: () => {
+        const dismissed = group.filter((entry) => liveUndos.includes(entry));
+        liveUndos = liveUndos.filter((entry) => !group.includes(entry));
+        for (const { claim, commit } of dismissed) {
+          claim.finish();
+          commit?.();
+        }
+        refreshNotice();
+      },
+      undo: async () => {
+        const current = group.filter(
+          (entry) => liveUndos.includes(entry) && entry.claim.isCurrent(),
+        );
+        liveUndos = liveUndos.filter((entry) => !group.includes(entry));
+        // Claim before awaiting to prevent repeated actions restoring a group twice.
+        for (const entry of current) entry.claim.finish();
+        refreshNotice();
+        let undone = 0;
+        await Promise.all(
+          current.map(async ({ undo, failureTitle }) => {
+            const reportFailure = (error: unknown) => {
+              toastManager.add(
+                stackedThreadToast({
+                  type: "error",
+                  title: failureTitle,
+                  description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
+                }),
+              );
+            };
+            try {
+              const result = await undo();
+              if (result._tag === "Success") undone++;
+              else if (!isAtomCommandInterrupted(result)) {
+                reportFailure(squashAtomCommandFailure(result));
+              }
+            } catch (error) {
+              reportFailure(error);
             }
-          } catch (error) {
-            reportFailure(error);
-          }
-        }),
-      );
-      // Failures already raise a toast, so only what was actually restored is spoken.
-      if (undone > 0) {
-        announce(m(UNDONE[latest.action], { count: undone }));
-      }
-    },
+          }),
+        );
+        // Failures already raise a toast, so only what was actually restored is spoken.
+        if (undone > 0) {
+          announce(m(UNDONE[head.action], { count: undone }));
+        }
+      },
+    };
   });
+
+  setNotices(notices);
 }
 
 ThreadUndo.subscribe(refreshNotice);
@@ -196,9 +228,10 @@ export function releaseThreadUndoShortcut() {
 /** Shows one compact confirmation for the currently undoable thread actions. */
 export function showThreadUndoNotice(options: UndoOptions) {
   if (!options.claim.isCurrent()) return;
-  liveUndos.push(options);
+  const now = Date.now();
+  liveUndos.push({ ...options, recordedAt: now });
   noticeRevision += 1;
-  noticeCreatedAt = Date.now();
+  noticeCreatedAt = now;
   noticeExpiresAt = noticeCreatedAt + THREAD_UNDO_NOTICE_TTL_MS;
   shortcutClaimed = true;
   refreshNotice();
