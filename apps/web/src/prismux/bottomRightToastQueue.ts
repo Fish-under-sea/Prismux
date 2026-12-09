@@ -28,8 +28,11 @@ export const BOTTOM_RIGHT_QUEUE_DEFAULT_CARD_HEIGHT_PX = 128;
 interface BottomRightToastQueueState {
   readonly items: readonly BottomRightQueueItem[];
   readonly expanded: boolean;
+  readonly hovered: boolean;
+  readonly pinnedExpanded: boolean;
   readonly register: (item: BottomRightQueueItem) => void;
   readonly unregister: (id: string) => void;
+  readonly setHovered: (hovered: boolean) => void;
   readonly setExpanded: (expanded: boolean) => void;
   readonly toggleExpanded: () => void;
 }
@@ -93,9 +96,14 @@ export function computeBottomRightQueueLayout(
   return result;
 }
 
+let hoverCollapseTimer: ReturnType<typeof setTimeout> | undefined;
+const HOVER_COLLAPSE_DEBOUNCE_MS = 160;
+
 export const useBottomRightToastQueueStore = create<BottomRightToastQueueState>((set) => ({
   items: [],
   expanded: false,
+  hovered: false,
+  pinnedExpanded: false,
   register: (item) =>
     set((state) => {
       const existingIndex = state.items.findIndex((candidate) => candidate.id === item.id);
@@ -112,23 +120,69 @@ export const useBottomRightToastQueueStore = create<BottomRightToastQueueState>(
         nextItems[existingIndex] = item;
         return { items: nextItems };
       }
-      return { items: [...state.items, item] };
+      const nextItems = [...state.items, item];
+      const canExpand = nextItems.length > 1;
+      return {
+        items: nextItems,
+        expanded: canExpand && (state.hovered || state.pinnedExpanded),
+      };
     }),
   unregister: (id) =>
     set((state) => {
       if (!state.items.some((candidate) => candidate.id === id)) return state;
       const nextItems = state.items.filter((candidate) => candidate.id !== id);
+      const canExpand = nextItems.length > 1;
+      if (!canExpand && hoverCollapseTimer !== undefined) {
+        clearTimeout(hoverCollapseTimer);
+        hoverCollapseTimer = undefined;
+      }
       return {
         items: nextItems,
-        expanded: nextItems.length > 1 ? state.expanded : false,
+        hovered: canExpand ? state.hovered : false,
+        pinnedExpanded: canExpand ? state.pinnedExpanded : false,
+        expanded: canExpand ? state.hovered || state.pinnedExpanded : false,
       };
     }),
+  setHovered: (nextHovered) => {
+    if (hoverCollapseTimer !== undefined) {
+      clearTimeout(hoverCollapseTimer);
+      hoverCollapseTimer = undefined;
+    }
+    if (nextHovered) {
+      set((state) => ({
+        hovered: true,
+        expanded: state.items.length > 1,
+      }));
+      return;
+    }
+    hoverCollapseTimer = setTimeout(() => {
+      hoverCollapseTimer = undefined;
+      set((state) => ({
+        hovered: false,
+        expanded: state.items.length > 1 && state.pinnedExpanded,
+      }));
+    }, HOVER_COLLAPSE_DEBOUNCE_MS);
+  },
   setExpanded: (expanded) =>
-    set((state) => ({
-      expanded: state.items.length > 1 ? expanded : false,
-    })),
+    set((state) => {
+      const canExpand = state.items.length > 1;
+      return {
+        pinnedExpanded: canExpand ? expanded : false,
+        hovered: expanded ? state.hovered : false,
+        expanded: canExpand ? expanded : false,
+      };
+    }),
   toggleExpanded: () =>
-    set((state) => ({
-      expanded: state.items.length > 1 ? !state.expanded : false,
-    })),
+    set((state) => {
+      const canExpand = state.items.length > 1;
+      if (!canExpand) {
+        return { pinnedExpanded: false, hovered: false, expanded: false };
+      }
+      const next = !state.expanded;
+      return {
+        pinnedExpanded: next,
+        hovered: next ? state.hovered : false,
+        expanded: next,
+      };
+    }),
 }));

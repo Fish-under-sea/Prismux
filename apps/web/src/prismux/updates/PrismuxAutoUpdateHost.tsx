@@ -347,6 +347,7 @@ function PrismuxUpdateToastCardPortal({ update }: { readonly update: UpdateCheck
   const unregisterQueueItem = useBottomRightToastQueueStore((s) => s.unregister);
   const queueItems = useBottomRightToastQueueStore((s) => s.items);
   const queueExpanded = useBottomRightToastQueueStore((s) => s.expanded);
+  const setQueueHovered = useBottomRightToastQueueStore((s) => s.setHovered);
   const toggleQueueExpanded = useBottomRightToastQueueStore((s) => s.toggleExpanded);
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- schedules one requestAnimationFrame tick to trigger CSS entrance transition on mounted portal
@@ -430,8 +431,12 @@ function PrismuxUpdateToastCardPortal({ update }: { readonly update: UpdateCheck
             }
           : undefined
       }
+      onMouseEnter={() => setQueueHovered(true)}
+      onMouseLeave={() => setQueueHovered(false)}
       className={cn(
-        "dialog-glass fixed right-4 bottom-[calc(var(--pmx-status-bar-height,20px)+12px)] z-[65] w-[328px] max-w-[calc(100vw-2rem)] overflow-visible rounded-2xl border p-3.5 text-popover-foreground shadow-2xl/45 transition-[opacity,transform,bottom] duration-260 ease-out [-webkit-app-region:no-drag] motion-reduce:transition-none",
+        "dialog-glass fixed right-4 bottom-[calc(var(--pmx-status-bar-height,20px)+12px)] z-[65] w-[328px] max-w-[calc(100vw-2rem)] overflow-visible rounded-2xl border p-3.5 text-popover-foreground shadow-2xl/45 transition-[opacity,transform,bottom] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] [-webkit-app-region:no-drag] motion-reduce:transition-none",
+        queueSlot?.expanded &&
+          "after:pointer-events-auto after:absolute after:inset-x-0 after:-top-3 after:h-3 after:content-['']",
         hasQueuedPeers && "cursor-pointer",
         !queueSlot &&
           (entered

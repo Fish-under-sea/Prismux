@@ -1,10 +1,11 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   BOTTOM_RIGHT_QUEUE_BASE_OFFSET_PX,
   BOTTOM_RIGHT_QUEUE_EXPANDED_GAP_PX,
   BOTTOM_RIGHT_QUEUE_PEEK_STEP_PX,
   computeBottomRightQueueLayout,
+  useBottomRightToastQueueStore,
   type BottomRightQueueItem,
 } from "./bottomRightToastQueue";
 
@@ -73,5 +74,38 @@ describe("bottomRightToastQueue", () => {
     expect(only.expanded).toBe(false);
     expect(only.total).toBe(1);
     expect(only.bottomOffsetPx).toBe(BOTTOM_RIGHT_QUEUE_BASE_OFFSET_PX);
+  });
+
+  it("auto-expands smoothly on hover when 2+ cards are queued and collapses after brief leave debounce", () => {
+    vi.useFakeTimers();
+    try {
+      const store = useBottomRightToastQueueStore.getState();
+      store.register({ id: "c1", priority: 20, createdAt: 1000, heightPx: 128 });
+      store.register({ id: "c2", priority: 20, createdAt: 2000, heightPx: 128 });
+      expect(useBottomRightToastQueueStore.getState().expanded).toBe(false);
+
+      useBottomRightToastQueueStore.getState().setHovered(true);
+      expect(useBottomRightToastQueueStore.getState().expanded).toBe(true);
+
+      // Brief mouse leave across inter-card gap must NOT collapse immediately.
+      useBottomRightToastQueueStore.getState().setHovered(false);
+      vi.advanceTimersByTime(80);
+      expect(useBottomRightToastQueueStore.getState().expanded).toBe(true);
+
+      // Re-entering another card cancels collapse seamlessly.
+      useBottomRightToastQueueStore.getState().setHovered(true);
+      vi.advanceTimersByTime(300);
+      expect(useBottomRightToastQueueStore.getState().expanded).toBe(true);
+
+      // True leave collapses cleanly after debounce.
+      useBottomRightToastQueueStore.getState().setHovered(false);
+      vi.advanceTimersByTime(200);
+      expect(useBottomRightToastQueueStore.getState().expanded).toBe(false);
+
+      store.unregister("c1");
+      store.unregister("c2");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

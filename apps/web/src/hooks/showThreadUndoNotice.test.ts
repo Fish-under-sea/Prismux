@@ -6,7 +6,9 @@ import { toastManager } from "../components/ui/toast";
 import { announce, cancelAnnouncement } from "../lib/announce";
 import {
   dismissThreadUndoNotice,
+  pauseThreadUndoExpiry,
   releaseThreadUndoShortcut,
+  resumeThreadUndoExpiry,
   showThreadUndoNotice,
   threadUndoClaimsShortcut,
   threadUndoNoticeSummary,
@@ -145,5 +147,45 @@ describe("thread undo notice", () => {
     expect(notices[1]!.count).toBe(1);
     expect(notices[0]!.id).not.toBe(notices[1]!.id);
     expect(notices[0]!.createdAt).toBeGreaterThan(notices[1]!.createdAt);
+  });
+
+  it("expires each queued card on its own independent timer without resetting older cards, and freezes exact remaining time while paused", () => {
+    const { options } = setup();
+    showThreadUndoNotice({
+      ...options,
+      action: "Settled",
+      claim: ThreadUndo.begin("settle", "env/early"),
+    });
+    const earlyInitialRevision = useThreadUndoNotice.getState().notices[0]!.revision;
+
+    // 3s later, a second card arrives: early card has 2s left and MUST keep its revision unchanged.
+    vi.advanceTimersByTime(3_000);
+    showThreadUndoNotice({
+      ...options,
+      action: "Settled",
+      claim: ThreadUndo.begin("settle", "env/late"),
+    });
+    const afterSecond = useThreadUndoNotice.getState().notices;
+    expect(afterSecond).toHaveLength(2);
+    expect(afterSecond[1]!.revision).toBe(earlyInitialRevision);
+    expect(afterSecond[1]!.remainingMs).toBe(2_000);
+    expect(afterSecond[0]!.remainingMs).toBe(5_000);
+
+    // Pause for 10s while user hovers/expands: neither card expires and revisions stay intact.
+    pauseThreadUndoExpiry();
+    vi.advanceTimersByTime(10_000);
+    expect(useThreadUndoNotice.getState().notices).toHaveLength(2);
+    expect(useThreadUndoNotice.getState().notices[1]!.paused).toBe(true);
+    expect(useThreadUndoNotice.getState().notices[1]!.remainingMs).toBe(2_000);
+
+    // Resume: early card expires after its remaining 2s while late card still has 3s left.
+    resumeThreadUndoExpiry();
+    vi.advanceTimersByTime(2_000);
+    expect(useThreadUndoNotice.getState().notices).toHaveLength(1);
+    expect(useThreadUndoNotice.getState().notices[0]!.remainingMs).toBe(3_000);
+
+    // Remaining 3s passes -> late card expires cleanly.
+    vi.advanceTimersByTime(3_000);
+    expect(useThreadUndoNotice.getState().notices).toHaveLength(0);
   });
 });

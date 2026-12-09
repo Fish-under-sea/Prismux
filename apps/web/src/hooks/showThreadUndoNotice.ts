@@ -34,6 +34,8 @@ export type ThreadUndoNotice = {
   revision: number;
   createdAt: number;
   expiresAt: number;
+  remainingMs: number;
+  paused: boolean;
   undo: () => Promise<void>;
   dismiss: () => void;
 };
@@ -101,15 +103,14 @@ type StoredUndoEntry = UndoOptions & {
   readonly entryId: number;
   readonly recordedAt: number;
   readonly sortOrder: number;
+  remainingMs: number;
+  lastTickAt: number;
 };
 
 const SAME_BATCH_COALESCE_WINDOW_MS = 50;
 
 let liveUndos: StoredUndoEntry[] = [];
 let expiry: ReturnType<typeof setTimeout> | undefined;
-let noticeRevision = 0;
-let noticeCreatedAt = 0;
-let noticeExpiresAt = 0;
 let nextEntryId = 0;
 let lastSortOrder = 0;
 let expiryPauseCount = 0;
@@ -117,32 +118,88 @@ let expiryPauseCount = 0;
 // another key or edits text. After that, mod+z is the field's own undo again.
 let shortcutClaimed = false;
 
-function scheduleExpiryTimer() {
+function advanceRemainingTimes(now: number) {
+  if (expiryPauseCount > 0) return;
+  for (const entry of liveUndos) {
+    const elapsed = Math.max(0, now - entry.lastTickAt);
+    entry.remainingMs = Math.max(0, entry.remainingMs - elapsed);
+    entry.lastTickAt = now;
+  }
+}
+
+function scheduleNextExpiryTimer() {
   clearTimeout(expiry);
   expiry = undefined;
   if (liveUndos.length === 0 || expiryPauseCount > 0) return;
-  expiry = setTimeout(() => {
-    const expired = liveUndos;
-    liveUndos = [];
-    for (const { claim, commit } of expired) {
+
+  const now = Date.now();
+  advanceRemainingTimes(now);
+
+  // Immediately expire entries whose own individual timer reached 0.
+  const expiredNow = liveUndos.filter((entry) => entry.remainingMs <= 0);
+  if (expiredNow.length > 0) {
+    liveUndos = liveUndos.filter((entry) => entry.remainingMs > 0);
+    for (const { claim, commit } of expiredNow) {
       claim.finish();
       commit?.();
     }
     refreshNotice();
-  }, THREAD_UNDO_NOTICE_TTL_MS);
+    if (liveUndos.length === 0) return;
+  }
+
+  let nextDelay = Infinity;
+  for (const entry of liveUndos) {
+    if (entry.remainingMs < nextDelay) {
+      nextDelay = entry.remainingMs;
+    }
+  }
+  if (!Number.isFinite(nextDelay)) return;
+
+  expiry = setTimeout(
+    () => {
+      const firedAt = Date.now();
+      advanceRemainingTimes(firedAt);
+      const due = liveUndos.filter((entry) => entry.remainingMs <= 0);
+      if (due.length > 0) {
+        liveUndos = liveUndos.filter((entry) => entry.remainingMs > 0);
+        for (const { claim, commit } of due) {
+          claim.finish();
+          commit?.();
+        }
+        refreshNotice();
+      }
+      scheduleNextExpiryTimer();
+    },
+    Math.max(1, nextDelay),
+  );
 }
 
-/** 队列展开或鼠标悬停时暂停自动过期倒计时，避免用户查看或逐条撤销时卡片突然消失。 */
+/** 队列展开或鼠标悬停时暂停各卡独立倒计时（精确冻结剩余时间，不重置、不续命）。 */
 export function pauseThreadUndoExpiry(): void {
+  const wasRunning = expiryPauseCount === 0;
+  if (wasRunning) {
+    advanceRemainingTimes(Date.now());
+  }
   expiryPauseCount += 1;
   clearTimeout(expiry);
   expiry = undefined;
+  if (wasRunning && liveUndos.length > 0) {
+    refreshNotice();
+  }
 }
 
 export function resumeThreadUndoExpiry(): void {
-  expiryPauseCount = Math.max(0, expiryPauseCount - 1);
-  if (expiryPauseCount === 0 && liveUndos.length > 0) {
-    scheduleExpiryTimer();
+  if (expiryPauseCount === 0) return;
+  expiryPauseCount -= 1;
+  if (expiryPauseCount === 0) {
+    const now = Date.now();
+    for (const entry of liveUndos) {
+      entry.lastTickAt = now;
+    }
+    if (liveUndos.length > 0) {
+      refreshNotice();
+      scheduleNextExpiryTimer();
+    }
   }
 }
 
@@ -176,16 +233,24 @@ function refreshNotice() {
     }
   }
 
+  const now = Date.now();
+  const isPaused = expiryPauseCount > 0;
   const notices: ThreadUndoNotice[] = groups.map((group) => {
     const head = group[0]!;
     const oldest = group.at(-1)!;
+    const groupRemainingMs = isPaused
+      ? head.remainingMs
+      : Math.max(0, head.remainingMs - Math.max(0, now - head.lastTickAt));
     return {
       id: `undo:${oldest.entryId}`,
       action: head.action,
       count: group.length,
-      revision: noticeRevision,
+      // 稳定归属当前卡片自身：仅当本卡自身批量计数变化时才变，兄弟卡新增或队列展开绝不重置旧卡读条。
+      revision: oldest.entryId * 1000 + group.length,
       createdAt: head.sortOrder,
-      expiresAt: noticeExpiresAt,
+      expiresAt: now + groupRemainingMs,
+      remainingMs: groupRemainingMs,
+      paused: isPaused,
       dismiss: () => {
         const dismissed = group.filter((entry) => liveUndos.includes(entry));
         liveUndos = liveUndos.filter((entry) => !group.includes(entry));
@@ -274,6 +339,7 @@ export function releaseThreadUndoShortcut() {
 export function showThreadUndoNotice(options: UndoOptions) {
   if (!options.claim.isCurrent()) return;
   const now = Date.now();
+  advanceRemainingTimes(now);
   nextEntryId += 1;
   lastSortOrder = Math.max(now, lastSortOrder + 1);
   liveUndos.push({
@@ -281,11 +347,10 @@ export function showThreadUndoNotice(options: UndoOptions) {
     entryId: nextEntryId,
     recordedAt: now,
     sortOrder: lastSortOrder,
+    remainingMs: THREAD_UNDO_NOTICE_TTL_MS,
+    lastTickAt: now,
   });
-  noticeRevision += 1;
-  noticeCreatedAt = now;
-  noticeExpiresAt = noticeCreatedAt + THREAD_UNDO_NOTICE_TTL_MS;
   shortcutClaimed = true;
   refreshNotice();
-  scheduleExpiryTimer();
+  scheduleNextExpiryTimer();
 }
