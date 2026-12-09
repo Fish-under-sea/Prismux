@@ -262,7 +262,9 @@ export interface QqRuntimeControllerOptions {
     wsUrl: string,
     selfId: string | null,
     accessToken?: string | null,
+    options?: { readonly force?: boolean; readonly isEphemeralTunnel?: boolean },
   ) => Promise<void> | void;
+  readonly metadataReader?: typeof readNeroNetMetadataAndSecrets;
   readonly wslStatusProber?: (distro: string, port: number) => Promise<NeroNetStatusProbe>;
   readonly winStatusProber?: (port: number) => Promise<NeroNetStatusProbe>;
   readonly portPreflightRunner?: typeof portOwnershipGuard.preflightPorts;
@@ -308,7 +310,9 @@ export class QqRuntimeController {
     wsUrl: string,
     selfId: string | null,
     accessToken?: string | null,
+    options?: { readonly force?: boolean; readonly isEphemeralTunnel?: boolean },
   ) => Promise<void> | void;
+  private readonly metadataReader: typeof readNeroNetMetadataAndSecrets;
   private readonly wslStatusProber: (distro: string, port: number) => Promise<NeroNetStatusProbe>;
   private readonly winStatusProber: (port: number) => Promise<NeroNetStatusProbe>;
   private readonly portPreflightRunner: typeof portOwnershipGuard.preflightPorts;
@@ -356,6 +360,7 @@ export class QqRuntimeController {
   private disposed = false;
   private oneBotConnectedForRun = false;
   private oneBotConnectInFlight = false;
+  private oneBotConnectFailures = 0;
   private lastOneBotConnectAttemptAt = 0;
   private isolatedWindowHidden = false;
   private qr: QqQrSessionSnapshot;
@@ -387,6 +392,7 @@ export class QqRuntimeController {
     this.neronet = new NeroNetRuntimeManager(this.runtimeDataDir, this.logs);
     this.isOneBotConnected = options?.isOneBotConnected;
     this.onReadyForOneBot = options?.onReadyForOneBot;
+    this.metadataReader = options?.metadataReader ?? readNeroNetMetadataAndSecrets;
     this.wslStatusProber = options?.wslStatusProber ?? probeNeroNetStatusInsideWsl;
     this.winStatusProber = options?.winStatusProber ?? probeNeroNetStatusEndpoint;
     this.portPreflightRunner = options?.portPreflightRunner ?? portOwnershipGuard.preflightPorts;
@@ -693,7 +699,7 @@ export class QqRuntimeController {
       return this.cachedMetadata;
     }
     const distro = this.runningWslDistro ?? this.settings.wslDistro.trim();
-    const meta = await readNeroNetMetadataAndSecrets({
+    const meta = await this.metadataReader({
       mode,
       wslDistro: mode === "wsl-linux" ? distro : null,
       winDataDir: this.resolveWinDataDir(mode),
@@ -706,6 +712,14 @@ export class QqRuntimeController {
     }
     if (meta.effectiveDisplay) {
       this.effectiveDisplay = meta.effectiveDisplay;
+    }
+    if (
+      typeof meta.onebotWsPort === "number" &&
+      Number.isInteger(meta.onebotWsPort) &&
+      meta.onebotWsPort >= 1 &&
+      meta.onebotWsPort <= 65535
+    ) {
+      this.effectiveWsPort = meta.onebotWsPort;
     }
     return meta;
   }
@@ -781,40 +795,135 @@ export class QqRuntimeController {
     }
   }
 
-  private async resolveOneBotWsUrl(mode: QqRuntimeMode, wsPort: number): Promise<string> {
+  private async resolveOneBotWsUrl(
+    mode: QqRuntimeMode,
+    wsPort: number,
+    options?: { readonly forceRebuildTunnel?: boolean },
+  ): Promise<{ readonly wsUrl: string; readonly isEphemeralTunnel: boolean }> {
     if (mode !== "wsl-linux" || process.platform !== "win32") {
-      return `ws://127.0.0.1:${wsPort}`;
+      return { wsUrl: `ws://127.0.0.1:${wsPort}`, isEphemeralTunnel: false };
     }
     const distro = this.runningWslDistro ?? this.settings.wslDistro.trim();
     if (!distro) {
-      return `ws://127.0.0.1:${wsPort}`;
+      return { wsUrl: `ws://127.0.0.1:${wsPort}`, isEphemeralTunnel: false };
     }
     if (
+      !options?.forceRebuildTunnel &&
       this.wslOneBotTunnel !== null &&
       this.wslOneBotTunnel.getLocalPort() !== null &&
       this.wslOneBotTunnel.getDistro() === distro &&
       this.wslOneBotTunnel.getTargetPort() === wsPort
     ) {
-      return `ws://127.0.0.1:${this.wslOneBotTunnel.getLocalPort()!}`;
+      return {
+        wsUrl: `ws://127.0.0.1:${this.wslOneBotTunnel.getLocalPort()!}`,
+        isEphemeralTunnel: true,
+      };
     }
     await this.closeWslOneBotTunnel();
     if (this.disposed) {
-      return `ws://127.0.0.1:${wsPort}`;
+      return { wsUrl: `ws://127.0.0.1:${wsPort}`, isEphemeralTunnel: false };
     }
     // WSL 模式优先直走 WslRawTcpTunnel，绝不因 Windows 本机同端口监听导致误连「假在线」
     const tunnel = new WslRawTcpTunnel(distro, wsPort);
     const localPort = await tunnel.start();
     if (this.disposed) {
       await tunnel.close();
-      return `ws://127.0.0.1:${wsPort}`;
+      return { wsUrl: `ws://127.0.0.1:${wsPort}`, isEphemeralTunnel: false };
     }
     this.wslOneBotTunnel = tunnel;
     this.logs.push(
       "info",
       "onebot",
-      `已启用 WSL 专属穿透隧道 ws://127.0.0.1:${localPort} -> WSL (${distro}) 127.0.0.1:${wsPort}`,
+      `已${options?.forceRebuildTunnel ? "重建" : "启用"} WSL 专属穿透隧道 ws://127.0.0.1:${localPort} -> WSL (${distro}) 127.0.0.1:${wsPort}`,
     );
-    return `ws://127.0.0.1:${localPort}`;
+    return { wsUrl: `ws://127.0.0.1:${localPort}`, isEphemeralTunnel: true };
+  }
+
+  private resolveOneBotTokenCandidates(
+    meta: NeroNetMetadataReadResult,
+    fallbackLocalToken: string | null,
+  ): readonly (string | null)[] {
+    const candidates: (string | null)[] = [];
+    const pushUnique = (value: string | null | undefined) => {
+      if (value === undefined || value === null) return;
+      if (!candidates.includes(value)) {
+        candidates.push(value);
+      }
+    };
+    // 1. 最高优先级：onebot_<uin>.json 实际声明的 accessToken（含显式 "" 无鉴权配置）
+    if (typeof meta.onebotAccessToken === "string") {
+      pushUnique(meta.onebotAccessToken);
+    }
+    // 2. 次优先级：NeroNet local-token（旧配置或统一令牌部署）
+    if (typeof meta.localToken === "string" && meta.localToken.trim().length > 0) {
+      pushUnique(meta.localToken.trim());
+    }
+    if (typeof fallbackLocalToken === "string" && fallbackLocalToken.trim().length > 0) {
+      pushUnique(fallbackLocalToken.trim());
+    }
+    // 3. 最终兜底：允许无鉴权回退，避免远端关闭 token 后被旧 local-token 401 卡死
+    pushUnique("");
+    return candidates.length > 0 ? candidates : [null];
+  }
+
+  private isOneBotAuthRejectedError(err: unknown): boolean {
+    const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+    return (
+      msg.includes("401") ||
+      msg.includes("403") ||
+      msg.includes("unauthorized") ||
+      msg.includes("forbidden") ||
+      msg.includes("access_token") ||
+      msg.includes("token")
+    );
+  }
+
+  private async connectOneBotWithFallback(
+    mode: QqRuntimeMode,
+    options?: {
+      readonly forceMetadata?: boolean;
+      readonly forceRebuildTunnel?: boolean;
+      readonly forceTransport?: boolean;
+    },
+  ): Promise<string> {
+    const meta = await this.syncNeroNetMetadata(mode, options?.forceMetadata === true);
+    const fallbackLocalToken =
+      meta.onebotAccessToken === undefined && !meta.localToken
+        ? await this.readNeroNetLocalToken(mode)
+        : null;
+    const wsPort = this.resolveActiveWsPort(mode);
+    const { wsUrl, isEphemeralTunnel } = await this.resolveOneBotWsUrl(mode, wsPort, {
+      forceRebuildTunnel: options?.forceRebuildTunnel === true,
+    });
+    const tokenCandidates = this.resolveOneBotTokenCandidates(meta, fallbackLocalToken);
+    let lastErr: unknown = null;
+
+    for (let idx = 0; idx < tokenCandidates.length; idx += 1) {
+      const token = tokenCandidates[idx] ?? null;
+      try {
+        await this.onReadyForOneBot?.(wsUrl, this.botUin ?? meta.botUin, token, {
+          force: options?.forceTransport === true || idx > 0,
+          isEphemeralTunnel,
+        });
+        this.oneBotConnectFailures = 0;
+        this.oneBotConnectedForRun = true;
+        return wsUrl;
+      } catch (err) {
+        lastErr = err;
+        const hasMore = idx + 1 < tokenCandidates.length;
+        if (hasMore && this.isOneBotAuthRejectedError(err)) {
+          this.logs.push(
+            "warn",
+            "onebot",
+            `OneBot WS 鉴权未通过（尝试第 ${idx + 1}/${tokenCandidates.length} 组令牌），正在自动切换回退令牌重试…`,
+          );
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    throw lastErr instanceof Error ? lastErr : new Error(String(lastErr ?? "OneBot 连接失败"));
   }
 
   async getWebUiConsoleCredentials(): Promise<QqWebUiConsoleCredentials> {
@@ -882,13 +991,14 @@ export class QqRuntimeController {
   async triggerOneBotReconnect(): Promise<{ ok: boolean; wsUrl: string | null; message: string }> {
     this.assertActive();
     const mode = this.runningMode ?? this.settings.activeMode;
-    const wsPort = this.resolveActiveWsPort(mode);
-    const meta = await this.syncNeroNetMetadata(mode, true);
-    const wsUrl = await this.resolveOneBotWsUrl(mode, wsPort);
     this.oneBotConnectedForRun = false;
+    this.oneBotConnectInFlight = false;
     this.lastOneBotConnectAttemptAt = Date.now();
-    await this.onReadyForOneBot?.(wsUrl, this.botUin ?? meta.botUin, meta.localToken);
-    this.oneBotConnectedForRun = true;
+    const wsUrl = await this.connectOneBotWithFallback(mode, {
+      forceMetadata: true,
+      forceRebuildTunnel: true,
+      forceTransport: true,
+    });
     this.logs.push("info", "onebot", `已重新建立 OneBot v11 WebSocket 连接 (${wsUrl})。`);
     return { ok: true, wsUrl, message: `已连接 ${wsUrl}` };
   }
@@ -1013,6 +1123,8 @@ export class QqRuntimeController {
     this.lastError = null;
     this.accountMismatch = null;
     this.oneBotConnectedForRun = false;
+    this.oneBotConnectInFlight = false;
+    this.oneBotConnectFailures = 0;
     this.phase = probe.ready ? "ready" : "waiting_login";
     this.statusMessage = probe.ready
       ? "检测到后台运行中的 NeroNet，已自动接管连接…"
@@ -1022,6 +1134,10 @@ export class QqRuntimeController {
       mode,
       `检测到后台已运行的 NeroNet 实例（state=${probe.state}），已自动接管状态监控、控制台穿透与 OneBot 连接。`,
     );
+    await this.syncNeroNetMetadata(mode, true).catch(() => undefined);
+    if (this.isInactive()) {
+      return false;
+    }
     await this.ensureWebUiConsoleProxy(mode);
     if (this.isInactive()) {
       await this.closeWebUiProxy();
@@ -1955,6 +2071,7 @@ export class QqRuntimeController {
     this.runningWslDistro = null;
     this.oneBotConnectedForRun = false;
     this.oneBotConnectInFlight = false;
+    this.oneBotConnectFailures = 0;
     this.phase = "stopped";
     this.statusMessage = "已释放 Prismux 本侧连接（后台 QQBOT 保持运行）";
     this.logs.push(
@@ -2453,7 +2570,6 @@ export class QqRuntimeController {
 
   private startStatusPolling(mode: QqRuntimeMode): void {
     this.clearPollTimer();
-    const wsPort = this.resolveActiveWsPort(mode);
 
     const poll = async (): Promise<void> => {
       if (this.isInactive()) return;
@@ -2496,18 +2612,25 @@ export class QqRuntimeController {
           this.oneBotConnectInFlight = true;
           this.lastOneBotConnectAttemptAt = Date.now();
           try {
-            const freshMeta = meta.localToken ? meta : await this.syncNeroNetMetadata(mode, true);
-            const token = freshMeta.localToken ?? (await this.readNeroNetLocalToken(mode));
-            const wsUrl = await this.resolveOneBotWsUrl(mode, wsPort);
-            await this.onReadyForOneBot?.(wsUrl, this.botUin ?? freshMeta.botUin, token);
-            this.oneBotConnectedForRun = true;
+            const shouldForceRebuild =
+              this.oneBotConnectFailures > 0 ||
+              (mode === "wsl-linux" && this.wslOneBotTunnel === null);
+            const wsUrl = await this.connectOneBotWithFallback(mode, {
+              forceMetadata:
+                this.oneBotConnectFailures > 0 ||
+                meta.onebotWsPort === null ||
+                (meta.onebotAccessToken === undefined && !meta.localToken),
+              forceRebuildTunnel: shouldForceRebuild,
+              forceTransport: this.oneBotConnectFailures > 0,
+            });
             this.logs.push("info", "onebot", `OneBot v11 WebSocket 已自动连接并就绪 (${wsUrl})。`);
           } catch (err) {
             this.oneBotConnectedForRun = false;
+            this.oneBotConnectFailures += 1;
             this.logs.push(
               "warn",
               "onebot",
-              `自动衔接 OneBot WS 失败（稍后将自动重试）：${err instanceof Error ? err.message : String(err)}`,
+              `自动衔接 OneBot WS 失败（第 ${this.oneBotConnectFailures} 次，稍后将自动重试）：${err instanceof Error ? err.message : String(err)}`,
             );
           } finally {
             this.oneBotConnectInFlight = false;

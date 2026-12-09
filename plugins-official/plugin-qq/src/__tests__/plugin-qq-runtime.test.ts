@@ -10,6 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import * as http from "node:http";
+import * as net from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, test } from "node:test";
@@ -1643,5 +1644,141 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
     assert.equal(adopted2, true);
     await ctrlKeepAlive.dispose();
     assert.equal(stopCallsKeepAlive.length, 0);
+  });
+
+  test("post-update OneBot reconnect: syncs real onebotWsPort & exact onebotAccessToken (incl. empty), falls back on 401, and avoids persisting ephemeral WSL tunnel URLs", async () => {
+    // 1. Metadata extraction prefers onebot_<uin>.json real wsPort & exact accessToken (even "") over local-token
+    const dataDir = createTempDir();
+    const cfgDir = join(dataDir, "config");
+    mkdirSync(cfgDir, { recursive: true });
+    writeFileSync(join(cfgDir, "local-token"), "stale-local-token\n", "utf8");
+    writeFileSync(
+      join(dataDir, "account-binding.json"),
+      JSON.stringify({ uin: "20260001" }),
+      "utf8",
+    );
+    writeFileSync(
+      join(cfgDir, "onebot_20260001.json"),
+      JSON.stringify({
+        network: {
+          wsServers: [{ enable: true, host: "127.0.0.1", port: 3088, accessToken: "" }],
+        },
+      }),
+      "utf8",
+    );
+
+    const meta = await readNeroNetMetadataAndSecrets({
+      mode: "win-local",
+      winDataDir: dataDir,
+    });
+    assert.equal(meta.botUin, "20260001");
+    assert.equal(meta.onebotWsPort, 3088);
+    assert.equal(meta.onebotAccessToken, "");
+    assert.equal(meta.localToken, "stale-local-token");
+
+    // Verify WSL metadata script also extracts onebotWsPort & onebotAccessToken
+    const wslScript = buildWslNeroNetMetadataScript();
+    assert.match(wslScript, /onebotWsPort/);
+    assert.match(wslScript, /onebotAccessToken/);
+
+    // 2. Controller adopt + triggerOneBotReconnect uses real onebotWsPort (3088), passes force=true, and retries fallback token on 401
+    const ctrlDir = createTempDir();
+    const attempts: Array<{
+      wsUrl: string;
+      selfId: string | null;
+      token: string | null | undefined;
+      force: boolean | undefined;
+    }> = [];
+    let connected = false;
+    const ctrl = new QqRuntimeController({
+      pluginDataDir: ctrlDir,
+      isOneBotConnected: () => connected,
+      winStatusProber: async () => ({
+        reachable: true,
+        ready: true,
+        waitingForLogin: false,
+        state: "ready",
+        reason: null,
+        selfId: "20260001",
+        rawStatusCode: 200,
+      }),
+      metadataReader: async () => ({
+        botUin: "20260001",
+        localToken: "fallback-local-tok",
+        onebotWsPort: 3088,
+        onebotAccessToken: "primary-onebot-tok",
+        webuiPort: 5100,
+        initialPassword: null,
+        passwordChanged: true,
+        passwordFilePath: null,
+        effectiveDisplay: null,
+      }),
+      onReadyForOneBot: async (wsUrl, selfId, accessToken, opts) => {
+        attempts.push({ wsUrl, selfId, token: accessToken, force: opts?.force });
+        if (accessToken === "primary-onebot-tok") {
+          throw new Error("OneBot forward-ws rejected upgrade with HTTP 401.");
+        }
+        connected = true;
+      },
+    });
+    try {
+      ctrl.acceptLicense(true);
+      ctrl.updateSettings({ activeMode: "win-local", winLocalWsPort: 3001 });
+      const adopted = await ctrl.adoptRunningInstanceIfAvailable();
+      assert.equal(adopted, true);
+
+      attempts.length = 0;
+      connected = false;
+      const res = await ctrl.triggerOneBotReconnect();
+      assert.equal(res.ok, true);
+      assert.equal(res.wsUrl, "ws://127.0.0.1:3088");
+      assert.equal(connected, true);
+      assert.equal(attempts.length, 2);
+      assert.equal(attempts[0]?.wsUrl, "ws://127.0.0.1:3088");
+      assert.equal(attempts[0]?.token, "primary-onebot-tok");
+      assert.equal(attempts[0]?.force, true);
+      assert.equal(attempts[1]?.token, "fallback-local-tok");
+      assert.equal(attempts[1]?.force, true);
+    } finally {
+      await ctrl.dispose();
+    }
+  });
+
+  test("OneBotWsBridge forward-ws handshake fails fast on hung socket without deadlocking", async () => {
+    const hungSockets = new Set<net.Socket>();
+    const hungServer = net.createServer((socket) => {
+      hungSockets.add(socket);
+      socket.on("close", () => hungSockets.delete(socket));
+      // Intentionally accept TCP and never send HTTP 101 upgrade response
+    });
+    await new Promise<void>((resolveListen) =>
+      hungServer.listen(0, "127.0.0.1", () => resolveListen()),
+    );
+    const hungPort = (hungServer.address() as net.AddressInfo).port;
+
+    let bridge: OneBotWsBridge | null = null;
+    const startedAt = Date.now();
+    try {
+      bridge = new OneBotWsBridge(
+        {
+          mode: "forward-ws",
+          wsUrl: `ws://127.0.0.1:${hungPort}`,
+          ownerQqId: "123456789",
+          authorizedGroups: [],
+        },
+        { handshakeTimeoutMs: 500 },
+      );
+      await assert.rejects(() => bridge!.connect(), /handshake timed out/i);
+      const elapsedMs = Date.now() - startedAt;
+      assert.ok(elapsedMs < 2_500, `Expected fast handshake timeout (<2500ms), got ${elapsedMs}ms`);
+    } finally {
+      if (bridge) {
+        await bridge.close();
+      }
+      for (const s of hungSockets) {
+        s.destroy();
+      }
+      await new Promise<void>((resolveClose) => hungServer.close(() => resolveClose()));
+    }
   });
 });

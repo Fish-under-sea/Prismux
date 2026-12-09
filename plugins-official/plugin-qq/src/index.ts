@@ -1051,29 +1051,42 @@ export class QqPluginRuntime {
     this.controller = new QqRuntimeController({
       pluginDataDir: this.pluginDataDir,
       isOneBotConnected: () => this.wsBridge?.isConnected() ?? false,
-      onReadyForOneBot: async (wsUrl, selfId, accessToken) => {
+      onReadyForOneBot: async (wsUrl, selfId, accessToken, readyOptions) => {
         if (this.disposed) return;
+        const previousPersistedWsUrl = this.config.wsUrl;
+        // Treat explicit empty string `""` as an intentional no-auth token override (never fall back
+        // to a stale cached token when NeroNet explicitly runs without a WS accessToken).
         const resolvedToken =
-          accessToken && accessToken.trim().length > 0
+          accessToken !== undefined && accessToken !== null
             ? accessToken.trim()
-            : this.config.accessToken;
-        if (resolvedToken && resolvedToken !== this.config.accessToken) {
+            : (this.config.accessToken ?? "");
+        if (resolvedToken.length > 0 && resolvedToken !== this.config.accessToken) {
           try {
             await saveOneBotAccessToken(this.ctx.credentials, resolvedToken);
           } catch {
             // Non-fatal credential cache failure.
           }
         }
-        this.config = {
+        const nextConfig: OneBotConnectionConfig = {
           ...this.config,
           wsUrl,
           implementation: "neronet",
           ...(selfId ? { botQqId: selfId } : {}),
-          ...(resolvedToken ? { accessToken: resolvedToken } : {}),
         };
+        if (resolvedToken.length > 0) {
+          nextConfig.accessToken = resolvedToken;
+        } else {
+          delete nextConfig.accessToken;
+        }
+        this.config = nextConfig;
         this.router.updateConfig(this.config);
-        savePersistedOneBotConfig(this.pluginDataDir, this.config);
-        await this.connectTransport();
+        // Never overwrite persisted `onebot-config.json` with an ephemeral random WSL tunnel port
+        // (`ws://127.0.0.1:<random>`) that dies on the next Prismux upgrade/restart!
+        const configToPersist: OneBotConnectionConfig = readyOptions?.isEphemeralTunnel
+          ? { ...nextConfig, wsUrl: previousPersistedWsUrl }
+          : nextConfig;
+        savePersistedOneBotConfig(this.pluginDataDir, configToPersist);
+        await this.connectTransport({ force: readyOptions?.force === true });
       },
     });
   }
@@ -3893,20 +3906,22 @@ export class QqPluginRuntime {
     return false;
   }
 
-  async connectTransport(): Promise<void> {
+  async connectTransport(options?: { readonly force?: boolean }): Promise<void> {
     this.assertActive();
-    if (this.connectTransportInFlight !== null) {
+    if (this.connectTransportInFlight !== null && options?.force !== true) {
       return this.connectTransportInFlight;
     }
     const runConnect = async () => {
       if (this.wsBridge !== null) {
-        await this.wsBridge.close();
+        const previousBridge = this.wsBridge;
         this.wsBridge = null;
+        await previousBridge.close().catch(() => undefined);
       }
       this.capabilityAdapter.setImplementation(this.config.implementation ?? "neronet");
       this.capabilityAdapter.resetForNewConnection();
       const bridge = new OneBotWsBridge(this.config, {
         autoReconnect: this.config.mode === "forward-ws",
+        handshakeTimeoutMs: 10_000,
         onOpen: () => {
           if (!this.disposed) {
             this.controller
@@ -4138,7 +4153,16 @@ export class QqPluginRuntime {
         },
       });
       this.wsBridge = bridge;
-      await bridge.connect();
+      try {
+        await bridge.connect();
+      } catch (err) {
+        // Clean up failed/zombie bridge so future retries always start from a clean slate.
+        await bridge.close().catch(() => undefined);
+        if (this.wsBridge === bridge) {
+          this.wsBridge = null;
+        }
+        throw err;
+      }
     };
 
     const promise = runConnect().finally(() => {

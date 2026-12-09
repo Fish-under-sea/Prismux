@@ -16,6 +16,10 @@ export interface NeroNetMetadataReadResult {
   readonly webuiPort: number;
   readonly botUin: string | null;
   readonly localToken: string | null;
+  /** Actual OneBot v11 WebSocket server port discovered from `onebot_<uin>.json` (if present). */
+  readonly onebotWsPort?: number | null;
+  /** Actual OneBot v11 WebSocket `accessToken` discovered from `onebot_<uin>.json` (empty string means explicit no-token). */
+  readonly onebotAccessToken?: string | null;
   readonly initialPassword: string | null;
   readonly passwordChanged: boolean;
   readonly passwordFilePath: string | null;
@@ -825,18 +829,30 @@ export function buildWslNeroNetMetadataScript(): string {
     `const binding = readJson(path.join(dataDir, "account-binding.json"));`,
     `let botUin = binding && (typeof binding.uin === "string" || typeof binding.uin === "number") ? String(binding.uin).trim() : null;`,
     `let localToken = readTrim(path.join(cfgDir, "local-token"));`,
+    `let onebotWsPort = null;`,
+    `let onebotAccessToken = null;`,
     `if (fs.existsSync(cfgDir)) {`,
-    `  const obFile = fs.readdirSync(cfgDir).find((f) => /^onebot_\\d+\\.json$/.test(f));`,
+    `  const obFiles = fs.readdirSync(cfgDir).filter((f) => /^onebot_\\d+\\.json$/.test(f));`,
+    `  const obFile = (botUin ? obFiles.find((f) => f === "onebot_" + botUin + ".json") : null) || obFiles[0];`,
     `  if (obFile) {`,
     `    if (!botUin) { const m = /^onebot_(\\d+)\\.json$/.exec(obFile); if (m) botUin = m[1]; }`,
-    `    if (!localToken) { const ob = readJson(path.join(cfgDir, obFile)); const t = ob?.networks?.wsServers?.[0]?.accessToken; if (typeof t === "string" && t.trim()) localToken = t.trim(); }`,
+    `    const ob = readJson(path.join(cfgDir, obFile));`,
+    `    const netCfg = ob?.networks ?? ob?.network ?? {};`,
+    `    const rawServers = Array.isArray(netCfg?.wsServers) ? netCfg.wsServers : (Array.isArray(netCfg?.ws_servers) ? netCfg.ws_servers : (Array.isArray(netCfg?.websocketServers) ? netCfg.websocketServers : []));`,
+    `    const wsSrv = rawServers.find((s) => s && typeof s === "object" && s.enable !== false && s.enabled !== false) || rawServers[0];`,
+    `    if (wsSrv && typeof wsSrv === "object") {`,
+    `      const p = Number(wsSrv.port);`,
+    `      if (Number.isInteger(p) && p >= 1 && p <= 65535) onebotWsPort = p;`,
+    `      const rawTok = typeof wsSrv.accessToken === "string" ? wsSrv.accessToken : (typeof wsSrv.token === "string" ? wsSrv.token : null);`,
+    `      if (rawTok !== null) { onebotAccessToken = rawTok.trim(); if (onebotAccessToken && !localToken) localToken = onebotAccessToken; }`,
+    `    }`,
     `  }`,
     `}`,
     `const pwPath = path.join(dataDir, "webui-initial-password.txt");`,
     `const initialPassword = readTrim(pwPath);`,
     `const webuiJsonExists = fs.existsSync(path.join(cfgDir, "webui.json"));`,
     `const effectiveDisplay = readTrim(path.join(process.env.WORKDIR, "runtime", "effective-display"));`,
-    `process.stdout.write(JSON.stringify({ webuiPort, botUin, localToken, initialPassword, passwordChanged: !initialPassword && webuiJsonExists, passwordFilePath: pwPath, effectiveDisplay }));`,
+    `process.stdout.write(JSON.stringify({ webuiPort, botUin, localToken, onebotWsPort, onebotAccessToken, initialPassword, passwordChanged: !initialPassword && webuiJsonExists, passwordFilePath: pwPath, effectiveDisplay }));`,
   ].join(" ");
   return [
     ...buildWslWorkdirGuardLines(),
@@ -886,23 +902,48 @@ function readLocalNeroNetMetadata(
     typeof rawUin === "string" || typeof rawUin === "number" ? String(rawUin).trim() || null : null;
 
   let localToken = readTrim(join(cfgDir, "local-token"));
+  let onebotWsPort: number | null = null;
+  let onebotAccessToken: string | null = null;
   if (existsSync(cfgDir)) {
     try {
-      const obFile = readdirSync(cfgDir).find((f) => /^onebot_\d+\.json$/.test(f));
+      const obFiles = readdirSync(cfgDir).filter((f) => /^onebot_\d+\.json$/.test(f));
+      const obFile =
+        (botUin ? obFiles.find((f) => f === `onebot_${botUin}.json`) : null) ?? obFiles[0];
       if (obFile) {
         if (!botUin) {
           const m = /^onebot_(\d+)\.json$/.exec(obFile);
           if (m?.[1]) botUin = m[1];
         }
-        if (!localToken) {
-          const ob = readJson(join(cfgDir, obFile));
-          const networks = ob?.["networks"] as Record<string, unknown> | undefined;
-          const wsServers = Array.isArray(networks?.["wsServers"])
-            ? (networks?.["wsServers"] as Array<Record<string, unknown>>)
-            : [];
-          const tok = wsServers[0]?.["accessToken"];
-          if (typeof tok === "string" && tok.trim().length > 0) {
-            localToken = tok.trim();
+        const ob = readJson(join(cfgDir, obFile));
+        const networks = (ob?.["networks"] ?? ob?.["network"]) as
+          | Record<string, unknown>
+          | undefined;
+        const rawServers = Array.isArray(networks?.["wsServers"])
+          ? (networks["wsServers"] as Array<Record<string, unknown>>)
+          : Array.isArray(networks?.["ws_servers"])
+            ? (networks["ws_servers"] as Array<Record<string, unknown>>)
+            : Array.isArray(networks?.["websocketServers"])
+              ? (networks["websocketServers"] as Array<Record<string, unknown>>)
+              : [];
+        const wsSrv =
+          rawServers.find((s) => s && s["enable"] !== false && s["enabled"] !== false) ??
+          rawServers[0];
+        if (wsSrv) {
+          const parsedPort = Number(wsSrv["port"]);
+          if (Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535) {
+            onebotWsPort = parsedPort;
+          }
+          const rawTok =
+            typeof wsSrv["accessToken"] === "string"
+              ? wsSrv["accessToken"]
+              : typeof wsSrv["token"] === "string"
+                ? wsSrv["token"]
+                : null;
+          if (rawTok !== null) {
+            onebotAccessToken = rawTok.trim();
+            if (onebotAccessToken.length > 0 && !localToken) {
+              localToken = onebotAccessToken;
+            }
           }
         }
       }
@@ -919,6 +960,8 @@ function readLocalNeroNetMetadata(
     webuiPort,
     botUin,
     localToken,
+    onebotWsPort,
+    onebotAccessToken,
     initialPassword,
     passwordChanged: !initialPassword && webuiJsonExists,
     passwordFilePath: pwPath,
@@ -965,6 +1008,15 @@ export async function readNeroNetMetadataAndSecrets(options: {
           typeof parsed.localToken === "string" && parsed.localToken.trim()
             ? parsed.localToken.trim()
             : null,
+        onebotWsPort:
+          typeof parsed.onebotWsPort === "number" &&
+          Number.isInteger(parsed.onebotWsPort) &&
+          parsed.onebotWsPort >= 1 &&
+          parsed.onebotWsPort <= 65535
+            ? parsed.onebotWsPort
+            : null,
+        onebotAccessToken:
+          typeof parsed.onebotAccessToken === "string" ? parsed.onebotAccessToken.trim() : null,
         initialPassword:
           typeof parsed.initialPassword === "string" && parsed.initialPassword.trim()
             ? parsed.initialPassword.trim()

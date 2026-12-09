@@ -1312,6 +1312,7 @@ function attachWsFrameReader(
   onText: (text: string) => void,
   onClose: () => void,
   onError: (err: Error) => void,
+  onActivity?: () => void,
 ): { sendText: (text: string) => void; close: () => void } {
   let pending = Buffer.alloc(0);
   let fragmentedChunks: Buffer[] = [];
@@ -1335,6 +1336,7 @@ function attachWsFrameReader(
   };
 
   socket.on("data", (chunk: Buffer) => {
+    onActivity?.();
     pending = Buffer.concat([pending, chunk]);
     while (pending.length >= 2) {
       let frame: ParsedWsFrame | null = null;
@@ -1403,6 +1405,8 @@ export interface OneBotWsBridgeHandlers {
   onClose?: () => void;
   /** When true on `forward-ws`, automatically reconnects with bounded backoff after unexpected drops. */
   autoReconnect?: boolean;
+  /** Optional handshake timeout (ms) for `forward-ws` upgrades; defaults to 10_000ms. */
+  handshakeTimeoutMs?: number;
 }
 
 interface PendingOneBotEcho {
@@ -1427,6 +1431,8 @@ export class OneBotWsBridge {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempt = 0;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private lastInboundActivityAt = 0;
+  private activeHandshakeRequest: http.ClientRequest | null = null;
   private readonly pendingEchoes = new Map<string, PendingOneBotEcho>();
   private echoSeq = 0;
 
@@ -1481,9 +1487,23 @@ export class OneBotWsBridge {
   private startForwardHeartbeat(socket: net.Socket): void {
     this.clearHeartbeatTimer();
     const intervalMs = Math.max(5_000, this.config.heartbeatIntervalMs ?? 25_000);
+    const staleThresholdMs = intervalMs * 2 + 5_000;
+    this.lastInboundActivityAt = Date.now();
     this.heartbeatTimer = setInterval(() => {
       if (this.closedManually || !this.connected || socket.destroyed) {
         this.clearHeartbeatTimer();
+        return;
+      }
+      // Detect half-open / zombie TCP links (e.g., after host update or WSL2 sleep) when peer
+      // stops replying to pings or sending heartbeat events for > 2 heartbeat intervals.
+      if (Date.now() - this.lastInboundActivityAt > staleThresholdMs) {
+        this.clearHeartbeatTimer();
+        this.handlers.onError?.(
+          new Error(
+            `OneBot WebSocket heartbeat timed out after ${Math.round(staleThresholdMs / 1000)}s without peer response; resetting connection.`,
+          ),
+        );
+        socket.destroy();
         return;
       }
       try {
@@ -1646,6 +1666,8 @@ export class OneBotWsBridge {
     const secKey = randomBytes(16).toString("base64");
     const expectedAccept = computeWsAcceptKey(secKey);
 
+    const handshakeTimeoutMs = Math.max(500, this.handlers.handshakeTimeoutMs ?? 10_000);
+
     return new Promise((resolve, reject) => {
       let handshakeDone = false;
       const headers = buildOneBotAuthHeaders(this.config.accessToken, this.config.botQqId);
@@ -1663,24 +1685,58 @@ export class OneBotWsBridge {
           ...headers,
         },
       });
+      this.activeHandshakeRequest = req;
+
+      const clearHandshakeTimer = () => {
+        clearTimeout(handshakeTimer);
+        if (this.activeHandshakeRequest === req) {
+          this.activeHandshakeRequest = null;
+        }
+      };
+
+      const failHandshake = (err: Error) => {
+        if (handshakeDone) return;
+        handshakeDone = true;
+        clearHandshakeTimer();
+        try {
+          req.destroy();
+        } catch {
+          // ignore
+        }
+        reject(err);
+      };
+
+      const handshakeTimer = setTimeout(() => {
+        failHandshake(
+          new Error(
+            `OneBot forward-ws handshake timed out after ${handshakeTimeoutMs}ms (${this.config.wsUrl}).`,
+          ),
+        );
+      }, handshakeTimeoutMs);
+      if (typeof handshakeTimer.unref === "function") {
+        handshakeTimer.unref();
+      }
 
       req.once("upgrade", (res, socket, head) => {
+        if (handshakeDone || this.closedManually) {
+          socket.destroy();
+          return;
+        }
         const accept = res.headers["sec-websocket-accept"];
         if (accept !== expectedAccept) {
           socket.destroy();
-          if (!handshakeDone) {
-            handshakeDone = true;
-            reject(new Error("Invalid Sec-WebSocket-Accept header from OneBot server."));
-          }
+          failHandshake(new Error("Invalid Sec-WebSocket-Accept header from OneBot server."));
           return;
         }
 
         handshakeDone = true;
+        clearHandshakeTimer();
         socket.setNoDelay(true);
         socket.setKeepAlive(true, 15_000);
         this.activeSockets.add(socket);
         this.connected = true;
         this.reconnectAttempt = 0;
+        this.lastInboundActivityAt = Date.now();
 
         const wire = attachWsFrameReader(
           socket,
@@ -1699,6 +1755,9 @@ export class OneBotWsBridge {
           (err) => {
             this.handlers.onError?.(err);
           },
+          () => {
+            this.lastInboundActivityAt = Date.now();
+          },
         );
 
         this.sendFn = wire.sendText;
@@ -1715,19 +1774,27 @@ export class OneBotWsBridge {
       });
 
       req.once("response", (res) => {
-        if (!handshakeDone) {
-          handshakeDone = true;
-          reject(new Error(`OneBot forward-ws rejected upgrade with HTTP ${res.statusCode ?? 0}.`));
-        }
         res.resume();
+        failHandshake(
+          new Error(`OneBot forward-ws rejected upgrade with HTTP ${res.statusCode ?? 0}.`),
+        );
       });
 
       req.once("error", (err) => {
         if (!handshakeDone) {
-          handshakeDone = true;
-          reject(err);
+          failHandshake(err);
         } else {
           this.handlers.onError?.(err);
+        }
+      });
+
+      req.once("close", () => {
+        if (!handshakeDone) {
+          failHandshake(
+            new Error(
+              `OneBot forward-ws connection closed before WebSocket upgrade completed (${this.config.wsUrl}).`,
+            ),
+          );
         }
       });
 
@@ -1835,6 +1902,15 @@ export class OneBotWsBridge {
     this.closedManually = true;
     this.clearReconnectTimer();
     this.clearHeartbeatTimer();
+    if (this.activeHandshakeRequest !== null) {
+      const req = this.activeHandshakeRequest;
+      this.activeHandshakeRequest = null;
+      try {
+        req.destroy();
+      } catch {
+        // Ignore teardown errors.
+      }
+    }
     this.connected = false;
     this.sendFn = null;
     this.rejectAllPendingEchoes("OneBotWsBridge closed.");
