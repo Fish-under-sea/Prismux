@@ -6,6 +6,7 @@ import {
   buildTasksQuery,
   DEFAULT_ISSUES_QUERY,
   DEFAULT_PRS_QUERY,
+  DEFAULT_TASKS_SORT_ORDER,
   formatRelativeTaskTime,
   getTasksViewCopy,
   groupTaskRowsByProject,
@@ -15,7 +16,9 @@ import {
   readSelectedTaskProjectKeys,
   resolveTasksEmptyState,
   shouldRenderTaskProjectGroups,
+  sortTaskPullRequestEntries,
   TASKS_SELECTED_PROJECTS_STORAGE_KEY,
+  TASKS_SORT_OPTION_IDS,
   writeSelectedTaskProjectKeys,
   type TaskProjectGroupMeta,
 } from "./tasksView.logic";
@@ -367,6 +370,33 @@ describe("Orca-aligned Tasks view pure logic", () => {
       "local-pinned",
       "local-second",
       "remote-1",
+    ]);
+  });
+
+  it("defaults sort order to newest created first and sorts PR entries by created vs updated", () => {
+    expect(DEFAULT_TASKS_SORT_ORDER).toBe("created");
+    expect(TASKS_SORT_OPTION_IDS).toEqual(["created", "updated"]);
+
+    const entries = [
+      {
+        id: "older-recently-updated",
+        createdAt: "2026-12-01T10:00:00Z",
+        updatedAt: "2026-12-09T12:00:00Z",
+      },
+      {
+        id: "newest-created",
+        createdAt: "2026-12-08T10:00:00Z",
+        updatedAt: "2026-12-08T11:00:00Z",
+      },
+    ];
+
+    expect(sortTaskPullRequestEntries(entries, "created").map((e) => e.id)).toEqual([
+      "newest-created",
+      "older-recently-updated",
+    ]);
+    expect(sortTaskPullRequestEntries(entries, "updated").map((e) => e.id)).toEqual([
+      "older-recently-updated",
+      "newest-created",
     ]);
   });
 });

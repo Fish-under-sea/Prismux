@@ -11,7 +11,10 @@ export type TasksInvolvementFilter =
   | "authored"
   | "mentioned"
   | "review-requested";
-export type TasksSortOrder = "updated" | "created";
+export type TasksSortOrder = "created" | "updated";
+
+export const DEFAULT_TASKS_SORT_ORDER: TasksSortOrder = "created";
+export const TASKS_SORT_OPTION_IDS: readonly TasksSortOrder[] = ["created", "updated"];
 
 export const TASKS_SELECTED_PROJECTS_STORAGE_KEY = "prismux.tasks.selectedProjects.v1" as const;
 
@@ -67,6 +70,7 @@ export interface TasksViewCopy {
   readonly filterSectionState: string;
   readonly filterSectionInvolvement: string;
   readonly filterSectionSort: string;
+  readonly filterResetAction: string;
   readonly sortRecentlyUpdated: string;
   readonly sortNewest: string;
   readonly searchIssuesPlaceholder: string;
@@ -143,6 +147,7 @@ const ZH_COPY: TasksViewCopy = {
   filterSectionState: "状态",
   filterSectionInvolvement: "参与关系",
   filterSectionSort: "排序方式",
+  filterResetAction: "重置",
   sortRecentlyUpdated: "最近更新",
   sortNewest: "最新创建",
   searchIssuesPlaceholder: "搜索 GitHub Issue（支持 is:open assignee:@me label:...）",
@@ -221,6 +226,7 @@ const EN_COPY: TasksViewCopy = {
   filterSectionState: "State",
   filterSectionInvolvement: "Involvement",
   filterSectionSort: "Sort",
+  filterResetAction: "Reset",
   sortRecentlyUpdated: "Recently updated",
   sortNewest: "Newest",
   searchIssuesPlaceholder: "Search GitHub issues (e.g. is:issue is:open assignee:@me)",
@@ -736,6 +742,28 @@ export function groupTaskRowsByProject<TRow>(input: {
     }))
     .toSorted((left, right) => left.rank - right.rank || left.originalIndex - right.originalIndex)
     .map((entry) => entry.group);
+}
+
+function parseSortableTimeMs(value: string | null | undefined): number {
+  if (!value) return 0;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/** Sorts PR rows by newest created (default) or most recently updated. */
+export function sortTaskPullRequestEntries<
+  Entry extends { readonly createdAt?: string | null | undefined; readonly updatedAt: string },
+>(entries: readonly Entry[], sortOrder: TasksSortOrder): readonly Entry[] {
+  return [...entries].toSorted((left, right) => {
+    if (sortOrder === "created") {
+      const rightCreated = parseSortableTimeMs(right.createdAt);
+      const leftCreated = parseSortableTimeMs(left.createdAt);
+      if (rightCreated !== leftCreated) {
+        return rightCreated - leftCreated;
+      }
+    }
+    return parseSortableTimeMs(right.updatedAt) - parseSortableTimeMs(left.updatedAt);
+  });
 }
 
 export function shouldRenderTaskProjectGroups(input: {

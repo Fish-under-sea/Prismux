@@ -134,12 +134,12 @@ const INVOLVEMENT_TABS = [
 ] as const satisfies ReadonlyArray<PullRequestFilterOption<IssueInvolvement>>;
 
 const SORT_OPTIONS = [
-  { value: "updated", label: msg("Recently updated"), Icon: ClockIcon },
   {
     value: "created",
     label: msg("Newest", { $context: "sort order" }),
     Icon: CalendarArrowDownIcon,
   },
+  { value: "updated", label: msg("Recently updated"), Icon: ClockIcon },
 ] as const satisfies ReadonlyArray<PullRequestFilterOption<IssueListSort>>;
 
 const PAGE_SIZE = 50;

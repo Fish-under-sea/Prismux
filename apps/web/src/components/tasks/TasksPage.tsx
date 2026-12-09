@@ -19,8 +19,10 @@ import type {
 import {
   AlertCircleIcon,
   ArrowLeftIcon,
+  CalendarArrowDownIcon,
   CheckIcon,
   ChevronDownIcon,
+  ClockIcon,
   ExternalLinkIcon,
   FolderGit2Icon,
   FolderPlusIcon,
@@ -30,6 +32,7 @@ import {
   Minimize2Icon,
   PlusIcon,
   RefreshCwIcon,
+  RotateCcwIcon,
   SearchIcon,
   SlidersHorizontalIcon,
   XIcon,
@@ -77,6 +80,7 @@ import {
   applyTasksQueryPatch,
   DEFAULT_ISSUES_QUERY,
   DEFAULT_PRS_QUERY,
+  DEFAULT_TASKS_SORT_ORDER,
   formatRelativeTaskTime,
   groupTaskRowsByProject,
   normalizeSelectedTaskProjectKeys,
@@ -85,6 +89,7 @@ import {
   readSelectedTaskProjectKeys,
   resolveTasksEmptyState,
   shouldRenderTaskProjectGroups,
+  sortTaskPullRequestEntries,
   useTasksViewCopy,
   writeSelectedTaskProjectKeys,
   type TaskProjectGroup,
@@ -178,13 +183,16 @@ function PresetChip({
       data-pmx-work-panel-control={active ? undefined : "1"}
       onClick={onClick}
       className={cn(
-        "inline-flex h-7 cursor-pointer items-center rounded-lg border px-2.5 text-xs font-medium transition-all outline-none active:translate-y-px focus-visible:ring-2 focus-visible:ring-ring",
+        "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-all outline-none active:translate-y-px focus-visible:ring-2 focus-visible:ring-ring",
         active
-          ? "border-primary bg-primary font-semibold text-primary-foreground shadow-xs"
-          : "border-border/75 bg-card text-muted-foreground shadow-xs hover:bg-accent hover:text-foreground",
+          ? "border-primary/45 bg-primary/14 font-semibold text-foreground shadow-2xs"
+          : "border-border/70 bg-card/85 text-muted-foreground shadow-2xs hover:bg-foreground/[0.06] hover:text-foreground",
       )}
     >
-      {label}
+      {active ? (
+        <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-primary" />
+      ) : null}
+      <span>{label}</span>
     </button>
   );
 }
@@ -255,7 +263,7 @@ export const TasksPage = memo(function TasksPage() {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const [tabMode, setTabMode] = useState<TasksTabMode>("issues");
-  const [sortOrder, setSortOrder] = useState<TasksSortOrder>("updated");
+  const [sortOrder, setSortOrder] = useState<TasksSortOrder>(DEFAULT_TASKS_SORT_ORDER);
   const [issueQuery, setIssueQuery] = useState<string>(DEFAULT_ISSUES_QUERY);
   const [prQuery, setPrQuery] = useState<string>(DEFAULT_PRS_QUERY);
   const [projectPickerOpen, setProjectPickerOpen] = useState(false);
@@ -634,17 +642,14 @@ export const TasksPage = memo(function TasksPage() {
     const filtered = authorFilter
       ? entries.filter((entry) => entry.author?.login.toLowerCase().includes(authorFilter))
       : entries;
-    return [...filtered].toSorted((left, right) => {
-      const a = Date.parse(right.updatedAt);
-      const b = Date.parse(left.updatedAt);
-      return (Number.isFinite(a) ? a : 0) - (Number.isFinite(b) ? b : 0);
-    });
+    return sortTaskPullRequestEntries(filtered, sortOrder);
   }, [
     parsedQuery.author,
     prList.data,
     selectedProjectByRepoSlug,
     selectedProjectKeySet,
     selectedProjects.length,
+    sortOrder,
   ]);
 
   const activeErrorMessages = useMemo<readonly string[]>(() => {
@@ -1475,127 +1480,228 @@ export const TasksPage = memo(function TasksPage() {
 
                     {/* Filter Dropdown + Live Query Input + Create (+) + Refresh (↻) */}
                     <div className="flex min-w-0 flex-wrap items-center gap-2">
-                      <Popover open={filterPopoverOpen} onOpenChange={setFilterPopoverOpen}>
-                        <PopoverTrigger
-                          render={
-                            <button
-                              type="button"
-                              data-testid="tasks-filters-dropdown"
-                              data-pmx-work-panel-control="1"
-                              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-border/75 bg-card px-2.5 text-xs font-medium text-foreground shadow-xs transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-                            />
-                          }
-                        >
-                          <SlidersHorizontalIcon className="size-3.5 text-muted-foreground" />
-                          <span>{copy.filterDropdownLabel}</span>
-                          <ChevronDownIcon className="size-3 text-muted-foreground" />
-                        </PopoverTrigger>
-                        <PopoverPopup
-                          side="bottom"
-                          align="start"
-                          sideOffset={6}
-                          className="w-60 p-2"
-                        >
-                          <div className="space-y-2.5 text-xs">
-                            <div>
-                              <div className="px-1.5 pb-1 text-[11px] font-semibold text-muted-foreground">
-                                {copy.filterSectionState}
-                              </div>
-                              <div className="flex flex-wrap gap-1">
-                                {(
-                                  [
-                                    { id: "open", label: copy.chipOpen },
-                                    ...(tabMode === "prs"
-                                      ? ([{ id: "merged", label: copy.chipMerged }] as const)
-                                      : []),
-                                    { id: "closed", label: copy.chipClosed },
-                                    { id: "all", label: copy.chipAll },
-                                  ] as const
-                                ).map((opt) => (
+                      {(() => {
+                        const activeFilterCount =
+                          (parsedQuery.state !== "open" ? 1 : 0) +
+                          (parsedQuery.involvement !== "all" ? 1 : 0) +
+                          (sortOrder !== DEFAULT_TASKS_SORT_ORDER ? 1 : 0);
+                        const stateOptions =
+                          tabMode === "prs"
+                            ? ([
+                                { id: "open", label: copy.chipOpen },
+                                { id: "merged", label: copy.chipMerged },
+                                { id: "closed", label: copy.chipClosed },
+                                { id: "all", label: copy.chipAll },
+                              ] as const)
+                            : ([
+                                { id: "open", label: copy.chipOpen },
+                                { id: "closed", label: copy.chipClosed },
+                                { id: "all", label: copy.chipAll },
+                              ] as const);
+                        const involvementOptions =
+                          tabMode === "prs"
+                            ? ([
+                                { id: "all", label: copy.chipAll },
+                                { id: "assigned", label: copy.chipAssignedToMe },
+                                { id: "authored", label: copy.chipAuthoredByMe },
+                                { id: "review-requested", label: copy.chipReviewRequested },
+                              ] as const)
+                            : ([
+                                { id: "all", label: copy.chipAll },
+                                { id: "assigned", label: copy.chipAssignedToMe },
+                                { id: "authored", label: copy.chipAuthoredByMe },
+                                { id: "mentioned", label: copy.chipMentioned },
+                              ] as const);
+                        const sortOptions = [
+                          {
+                            id: "created",
+                            label: copy.sortNewest,
+                            Icon: CalendarArrowDownIcon,
+                          },
+                          {
+                            id: "updated",
+                            label: copy.sortRecentlyUpdated,
+                            Icon: ClockIcon,
+                          },
+                        ] as const;
+
+                        return (
+                          <Popover open={filterPopoverOpen} onOpenChange={setFilterPopoverOpen}>
+                            <PopoverTrigger
+                              render={
+                                <button
+                                  type="button"
+                                  data-testid="tasks-filters-dropdown"
+                                  data-pmx-work-panel-control="1"
+                                  className={cn(
+                                    "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium shadow-2xs transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                                    activeFilterCount > 0
+                                      ? "border-primary/45 bg-primary/12 text-foreground hover:bg-primary/16"
+                                      : "border-border/75 bg-card text-foreground hover:bg-accent",
+                                  )}
+                                />
+                              }
+                            >
+                              <SlidersHorizontalIcon className="size-3.5 text-muted-foreground" />
+                              <span>{copy.filterDropdownLabel}</span>
+                              {activeFilterCount > 0 ? (
+                                <span className="inline-flex min-w-4 items-center justify-center rounded-full bg-primary/18 px-1 text-3xs font-semibold text-primary tabular-nums">
+                                  {activeFilterCount}
+                                </span>
+                              ) : null}
+                              <ChevronDownIcon className="size-3 text-muted-foreground" />
+                            </PopoverTrigger>
+                            <PopoverPopup
+                              side="bottom"
+                              align="start"
+                              sideOffset={6}
+                              padding="none"
+                              className="w-80 overflow-hidden"
+                            >
+                              <div className="flex items-center justify-between gap-2 border-b border-border/60 bg-foreground/[0.025] px-3.5 py-2.5">
+                                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                                  <SlidersHorizontalIcon
+                                    className="size-3.5 text-primary"
+                                    aria-hidden="true"
+                                  />
+                                  <span>{copy.filterDropdownLabel}</span>
+                                </span>
+                                {activeFilterCount > 0 ? (
                                   <button
-                                    key={opt.id}
                                     type="button"
-                                    onClick={() => applyFilterPatch({ state: opt.id })}
+                                    data-testid="tasks-filters-reset"
+                                    onClick={() => {
+                                      applyFilterPatch({ state: "open", involvement: "all" });
+                                      setSortOrder(DEFAULT_TASKS_SORT_ORDER);
+                                    }}
+                                    className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-2xs font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground"
+                                  >
+                                    <RotateCcwIcon className="size-3" aria-hidden="true" />
+                                    <span>{copy.filterResetAction}</span>
+                                  </button>
+                                ) : null}
+                              </div>
+
+                              <div className="flex flex-col gap-3 p-3.5 text-xs">
+                                <div className="space-y-1.5">
+                                  <div className="text-2xs font-medium tracking-wide text-muted-foreground">
+                                    {copy.filterSectionState}
+                                  </div>
+                                  <div
                                     className={cn(
-                                      "cursor-pointer rounded px-2 py-1 text-[11px] font-medium transition-colors",
-                                      parsedQuery.state === opt.id
-                                        ? "bg-primary text-primary-foreground shadow-xs"
-                                        : "bg-muted/70 text-foreground hover:bg-accent",
+                                      "grid gap-1.5",
+                                      tabMode === "prs" ? "grid-cols-4" : "grid-cols-3",
                                     )}
                                   >
-                                    {opt.label}
-                                  </button>
-                                ))}
+                                    {stateOptions.map((opt) => {
+                                      const active = parsedQuery.state === opt.id;
+                                      return (
+                                        <button
+                                          key={opt.id}
+                                          type="button"
+                                          aria-pressed={active}
+                                          onClick={() => applyFilterPatch({ state: opt.id })}
+                                          className={cn(
+                                            "inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-2 text-xs whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                            active
+                                              ? "border-primary/45 bg-primary/14 font-semibold text-foreground shadow-2xs"
+                                              : "border-border/55 bg-foreground/[0.03] font-medium text-muted-foreground hover:border-border hover:bg-foreground/[0.07] hover:text-foreground",
+                                          )}
+                                        >
+                                          {active ? (
+                                            <span
+                                              aria-hidden="true"
+                                              className="size-1.5 shrink-0 rounded-full bg-primary"
+                                            />
+                                          ) : null}
+                                          <span>{opt.label}</span>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+
+                                <div className="space-y-1.5 border-t border-border/55 pt-3">
+                                  <div className="text-2xs font-medium tracking-wide text-muted-foreground">
+                                    {copy.filterSectionInvolvement}
+                                  </div>
+                                  <div className="grid grid-cols-2 gap-1.5">
+                                    {involvementOptions.map((opt) => {
+                                      const active = parsedQuery.involvement === opt.id;
+                                      return (
+                                        <button
+                                          key={opt.id}
+                                          type="button"
+                                          aria-pressed={active}
+                                          onClick={() => applyFilterPatch({ involvement: opt.id })}
+                                          className={cn(
+                                            "inline-flex h-8 cursor-pointer items-center justify-between gap-1.5 rounded-lg border px-2.5 text-xs whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                            active
+                                              ? "border-primary/45 bg-primary/14 font-semibold text-foreground shadow-2xs"
+                                              : "border-border/55 bg-foreground/[0.03] font-medium text-muted-foreground hover:border-border hover:bg-foreground/[0.07] hover:text-foreground",
+                                          )}
+                                        >
+                                          <span className="truncate">{opt.label}</span>
+                                          {active ? (
+                                            <CheckIcon
+                                              className="size-3 shrink-0 text-primary"
+                                              aria-hidden="true"
+                                            />
+                                          ) : null}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+
+                                <div className="space-y-1.5 border-t border-border/55 pt-3">
+                                  <div className="text-2xs font-medium tracking-wide text-muted-foreground">
+                                    {copy.filterSectionSort}
+                                  </div>
+                                  <div className="grid grid-cols-2 gap-1.5">
+                                    {sortOptions.map((opt) => {
+                                      const active = sortOrder === opt.id;
+                                      const Icon = opt.Icon;
+                                      return (
+                                        <button
+                                          key={opt.id}
+                                          type="button"
+                                          data-sort-option={opt.id}
+                                          aria-pressed={active}
+                                          onClick={() => setSortOrder(opt.id)}
+                                          className={cn(
+                                            "inline-flex h-8 cursor-pointer items-center justify-between gap-1.5 rounded-lg border px-2.5 text-xs whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                            active
+                                              ? "border-primary/45 bg-primary/14 font-semibold text-foreground shadow-2xs"
+                                              : "border-border/55 bg-foreground/[0.03] font-medium text-muted-foreground hover:border-border hover:bg-foreground/[0.07] hover:text-foreground",
+                                          )}
+                                        >
+                                          <span className="inline-flex min-w-0 items-center gap-1.5">
+                                            <Icon
+                                              className={cn(
+                                                "size-3.5 shrink-0",
+                                                active ? "text-primary" : "text-muted-foreground",
+                                              )}
+                                              aria-hidden="true"
+                                            />
+                                            <span className="truncate">{opt.label}</span>
+                                          </span>
+                                          {active ? (
+                                            <CheckIcon
+                                              className="size-3 shrink-0 text-primary"
+                                              aria-hidden="true"
+                                            />
+                                          ) : null}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
                               </div>
-                            </div>
-                            <div>
-                              <div className="px-1.5 pb-1 text-[11px] font-semibold text-muted-foreground">
-                                {copy.filterSectionInvolvement}
-                              </div>
-                              <div className="flex flex-wrap gap-1">
-                                {(
-                                  [
-                                    { id: "all", label: copy.chipAll },
-                                    { id: "assigned", label: copy.chipAssignedToMe },
-                                    { id: "authored", label: copy.chipAuthoredByMe },
-                                    ...(tabMode === "prs"
-                                      ? ([
-                                          {
-                                            id: "review-requested",
-                                            label: copy.chipReviewRequested,
-                                          },
-                                        ] as const)
-                                      : ([
-                                          { id: "mentioned", label: copy.chipMentioned },
-                                        ] as const)),
-                                  ] as const
-                                ).map((opt) => (
-                                  <button
-                                    key={opt.id}
-                                    type="button"
-                                    onClick={() => applyFilterPatch({ involvement: opt.id })}
-                                    className={cn(
-                                      "cursor-pointer rounded px-2 py-1 text-[11px] font-medium transition-colors",
-                                      parsedQuery.involvement === opt.id
-                                        ? "bg-primary text-primary-foreground shadow-xs"
-                                        : "bg-muted/70 text-foreground hover:bg-accent",
-                                    )}
-                                  >
-                                    {opt.label}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                            <div>
-                              <div className="px-1.5 pb-1 text-[11px] font-semibold text-muted-foreground">
-                                {copy.filterSectionSort}
-                              </div>
-                              <div className="flex gap-1">
-                                {(
-                                  [
-                                    { id: "updated", label: copy.sortRecentlyUpdated },
-                                    { id: "created", label: copy.sortNewest },
-                                  ] as const
-                                ).map((opt) => (
-                                  <button
-                                    key={opt.id}
-                                    type="button"
-                                    onClick={() => setSortOrder(opt.id)}
-                                    className={cn(
-                                      "cursor-pointer rounded px-2 py-1 text-[11px] font-medium transition-colors",
-                                      sortOrder === opt.id
-                                        ? "bg-primary text-primary-foreground shadow-xs"
-                                        : "bg-muted/70 text-foreground hover:bg-accent",
-                                    )}
-                                  >
-                                    {opt.label}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                          </div>
-                        </PopoverPopup>
-                      </Popover>
+                            </PopoverPopup>
+                          </Popover>
+                        );
+                      })()}
 
                       <div className="relative min-w-0 flex-1 basis-56">
                         <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
