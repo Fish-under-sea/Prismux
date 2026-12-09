@@ -8,6 +8,7 @@ import type { SidebarStorageLike } from "../sidebar/prismuxSidebarQuickNav.logic
 import {
   buildWorkspaceBoardProjection,
   clearWorkspaceCardLaneOverride,
+  countOpenPullRequests,
   DEFAULT_WORKSPACE_BOARD_STATE,
   EMPTY_WORKSPACE_BOARD_FILTERS,
   formatWorkspaceBoardModelLabel,
@@ -102,10 +103,69 @@ describe("Multi-Agent Mission Control 3-lane logic", () => {
     expect(pageSrc).toContain("text-[11px] font-normal text-muted-foreground/55");
 
     expect(getWorkspaceBoardCopy("zh").title).toBe("实时指挥台");
+    expect(getWorkspaceBoardCopy("zh").settleAction).toBe("收尾");
     expect(getWorkspaceBoardCopy("en").title).toBe("Mission Control");
+    expect(getWorkspaceBoardCopy("en").settleAction).toBe("Settle");
   });
 
-  it("filters out empty/unstarted sessions while keeping active threads and worktrees", () => {
+  it("counts ONLY open pull requests and ignores closed/merged/unsynced PRs", () => {
+    expect(
+      countOpenPullRequests([
+        { snapshot: { state: "closed" } },
+        { snapshot: { state: "merged" } },
+        { snapshot: null },
+      ]),
+    ).toBe(0);
+    expect(
+      countOpenPullRequests([
+        { snapshot: { state: "closed" } },
+        { snapshot: { state: "open" } },
+        { snapshot: { state: "merged" } },
+      ]),
+    ).toBe(1);
+    expect(countOpenPullRequests(undefined)).toBe(0);
+  });
+
+  it("excludes Chief Secretary threads and settled quiet threads while keeping active threads and worktrees", () => {
+    expect(
+      isEligibleMissionControlThread({
+        archivedAt: null,
+        deletedAt: null,
+        isChiefThread: true,
+        visibleItemCount: 10,
+        itemCount: 10,
+        isRunning: true,
+        hasPendingApprovals: false,
+        hasPendingUserInput: false,
+        hasPendingSubagentRequest: false,
+        hasActionableProposedPlan: false,
+        hasPendingBackgroundTasks: false,
+        pullRequestsCount: 0,
+        latestRunStatus: "completed",
+        isWorktree: false,
+      }),
+    ).toBe(false);
+
+    expect(
+      isEligibleMissionControlThread({
+        archivedAt: null,
+        deletedAt: null,
+        settledOverride: "settled",
+        settledAt: "2026-12-09T10:00:00.000Z",
+        visibleItemCount: 5,
+        itemCount: 5,
+        isRunning: false,
+        hasPendingApprovals: false,
+        hasPendingUserInput: false,
+        hasPendingSubagentRequest: false,
+        hasActionableProposedPlan: false,
+        hasPendingBackgroundTasks: false,
+        pullRequestsCount: 0,
+        latestRunStatus: "completed",
+        isWorktree: false,
+      }),
+    ).toBe(false);
+
     expect(
       isEligibleMissionControlThread({
         archivedAt: null,
@@ -168,7 +228,7 @@ describe("Multi-Agent Mission Control 3-lane logic", () => {
     expect(resolveAttentionReason(makeCard({ key: "r2", pullRequestsCount: 1 }))).toBe("pr");
   });
 
-  it("supports scope/hideChief/activeOnly filters, arena sorting, and legacy v1 state migration", () => {
+  it("always excludes Chief cards, supports scope/activeOnly filters, arena sorting, and legacy v1 migration", () => {
     const cards: WorkspaceBoardCardInput[] = [
       makeCard({ key: "t-run", isRunning: true, updatedAt: "2026-12-09T10:01:00.000Z" }),
       makeCard({
@@ -176,6 +236,11 @@ describe("Multi-Agent Mission Control 3-lane logic", () => {
         isChiefThread: true,
         hasPendingUserInput: true,
         updatedAt: "2026-12-09T10:02:00.000Z",
+      }),
+      makeCard({
+        key: "t-attn",
+        hasPendingApprovals: true,
+        updatedAt: "2026-12-09T10:01:30.000Z",
       }),
       makeCard({
         key: "arena:1",
@@ -196,15 +261,9 @@ describe("Multi-Agent Mission Control 3-lane logic", () => {
       DEFAULT_WORKSPACE_BOARD_STATE,
       EMPTY_WORKSPACE_BOARD_FILTERS,
     );
-    expect(proj.laneTotals).toEqual({ running: 2, "needs-attention": 1, ready: 1 });
-    // Arena duel card floats ahead of regular thread in the same lane
+    // Chief card is completely excluded from projection
+    expect(proj.lanes["needs-attention"].map((c) => c.key)).toEqual(["t-attn"]);
     expect(proj.lanes.running.map((c) => c.key)).toEqual(["arena:1", "t-run"]);
-
-    const hideChiefProj = buildWorkspaceBoardProjection(cards, DEFAULT_WORKSPACE_BOARD_STATE, {
-      ...EMPTY_WORKSPACE_BOARD_FILTERS,
-      hideChief: true,
-    });
-    expect(hideChiefProj.lanes["needs-attention"]).toHaveLength(0);
 
     const activeOnlyProj = buildWorkspaceBoardProjection(cards, DEFAULT_WORKSPACE_BOARD_STATE, {
       ...EMPTY_WORKSPACE_BOARD_FILTERS,

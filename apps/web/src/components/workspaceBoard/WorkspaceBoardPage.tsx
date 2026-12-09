@@ -13,9 +13,7 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import {
   ActivityIcon,
-  ArchiveIcon,
   BellRingIcon,
-  BotIcon,
   CheckCircle2Icon,
   CheckIcon,
   GitBranchIcon,
@@ -67,6 +65,7 @@ import {
 import {
   buildWorkspaceBoardProjection,
   clearWorkspaceCardLaneOverride,
+  countOpenPullRequests,
   EMPTY_WORKSPACE_BOARD_FILTERS,
   formatWorkspaceBoardModelLabel,
   isEligibleMissionControlThread,
@@ -148,7 +147,7 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
   const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn, {
     reportFailure: false,
   });
-  const archiveThread = useAtomCommand(threadEnvironment.archive, {
+  const settleThread = useAtomCommand(threadEnvironment.settle, {
     reportFailure: false,
   });
 
@@ -339,7 +338,8 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
           (rightThread?.pendingBackgroundTasks.length ?? 0) > 0,
         ),
         pullRequestsCount:
-          (leftThread?.pullRequests.length ?? 0) + (rightThread?.pullRequests.length ?? 0),
+          countOpenPullRequests(leftThread?.pullRequests) +
+          countOpenPullRequests(rightThread?.pullRequests),
         latestRunStatus: leftThread?.latestRun?.status ?? rightThread?.latestRun?.status ?? null,
         latestRunId: leftThread?.latestRun?.runId ?? rightThread?.latestRun?.runId ?? null,
         arenaLeft: {
@@ -380,21 +380,25 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
       if (
         !project ||
         project.archivedAt !== null ||
-        isScratchProject(project, scratchRootByEnv.get(thread.environmentId) ?? null)
+        isScratchProject(project, scratchRootByEnv.get(thread.environmentId) ?? null) ||
+        isChiefWorkspaceProject(project)
       ) {
         continue;
       }
 
-      const isChiefThread = isChiefWorkspaceProject(project);
       const isRunning = threadRuntimeIsActive(thread.runtime);
       const hasPendingSubagentRequest = thread.pendingSubagentRequest != null;
       const hasPendingBackgroundTasks = thread.pendingBackgroundTasks.length > 0;
       const isWorktree = Boolean(thread.worktreePath);
+      const openPullRequestsCount = countOpenPullRequests(thread.pullRequests);
 
       if (
         !isEligibleMissionControlThread({
           archivedAt: thread.archivedAt,
           deletedAt: thread.deletedAt,
+          isChiefThread: false,
+          settledOverride: thread.settledOverride,
+          settledAt: thread.settledAt,
           visibleItemCount: thread.visibleItemCount,
           itemCount: thread.itemCount,
           isRunning,
@@ -403,7 +407,7 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
           hasPendingSubagentRequest,
           hasActionableProposedPlan: thread.hasActionableProposedPlan,
           hasPendingBackgroundTasks,
-          pullRequestsCount: thread.pullRequests.length,
+          pullRequestsCount: openPullRequestsCount,
           latestRunStatus: thread.latestRun?.status ?? null,
           isWorktree,
         })
@@ -422,9 +426,9 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
         projectId: thread.projectId,
         worktreePath: thread.worktreePath,
         isWorktree,
-        isChiefThread,
+        isChiefThread: false,
         projectKey,
-        projectTitle: isChiefThread ? copy.chiefBadge : project.title,
+        projectTitle: project.title,
         environmentLabel: environmentLabels.get(thread.environmentId) ?? null,
         title: thread.title.trim() || project.title,
         latestExcerpt: rawExcerpt ? rawExcerpt.slice(0, 140) : null,
@@ -443,21 +447,14 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
         hasPendingSubagentRequest,
         hasActionableProposedPlan: thread.hasActionableProposedPlan,
         hasPendingBackgroundTasks,
-        pullRequestsCount: thread.pullRequests.length,
+        pullRequestsCount: openPullRequestsCount,
         latestRunStatus: thread.latestRun?.status ?? null,
         latestRunId: thread.latestRun?.runId ?? null,
       });
     }
 
     return rows;
-  }, [
-    arenaSessionsById,
-    copy.chiefBadge,
-    environmentLabels,
-    projectByKey,
-    scratchRootByEnv,
-    visibleThreads,
-  ]);
+  }, [arenaSessionsById, environmentLabels, projectByKey, scratchRootByEnv, visibleThreads]);
 
   const projection = useMemo(
     () => buildWorkspaceBoardProjection(cardInputs, boardState, filters),
@@ -474,15 +471,14 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
     }
     return [...seen.entries()].map(([key, project]) => ({
       key,
-      title: isChiefWorkspaceProject(project) ? copy.chiefBadge : project.title,
+      title: project.title,
       project,
     }));
-  }, [cardInputs, copy.chiefBadge, projectByKey]);
+  }, [cardInputs, projectByKey]);
 
   const activeFilterCount =
     (filters.projectKey ? 1 : 0) +
     (filters.scope !== "all" ? 1 : 0) +
-    (filters.hideChief ? 1 : 0) +
     (filters.pinnedOnly ? 1 : 0) +
     (filters.activeOnly ? 1 : 0);
 
@@ -532,20 +528,20 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
     }
   };
 
-  const handleArchiveCard = async (card: WorkspaceBoardCard) => {
-    if (busyActionKey === card.key || card.isChiefThread || card.kind === "arena") return;
+  const handleSettleCard = async (card: WorkspaceBoardCard) => {
+    if (busyActionKey === card.key || card.kind === "arena") return;
     const envId = card.environmentId as EnvironmentId;
     if (!readEnvironmentScope(envId, AuthOrchestrationOperateScope)) return;
     setBusyActionKey(card.key);
     try {
-      const result = await archiveThread({
+      const result = await settleThread({
         environmentId: envId,
         input: { threadId: card.threadId as ThreadId },
       });
       if (result._tag === "Success") {
         toastManager.add({
           type: "success",
-          title: copy.isZh ? `已归档收尾：${card.title}` : `Archived: ${card.title}`,
+          title: copy.isZh ? `已收尾：${card.title}` : `Settled: ${card.title}`,
         });
       }
     } finally {
@@ -631,7 +627,6 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
   }[] = [
     { id: "all", label: copy.filterScopeAll },
     { id: "worktree-arena", label: copy.filterScopeWorktreeArena },
-    { id: "chief", label: copy.filterScopeChief },
   ];
 
   return (
@@ -833,16 +828,6 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
                           checked={filters.activeOnly}
                           onCheckedChange={(checked) =>
                             setFilters((prev) => ({ ...prev, activeOnly: Boolean(checked) }))
-                          }
-                        />
-                      </label>
-                      <label className="flex cursor-pointer items-center justify-between gap-2 text-xs text-foreground">
-                        <span>{copy.filterHideChief}</span>
-                        <Switch
-                          size="sm"
-                          checked={filters.hideChief}
-                          onCheckedChange={(checked) =>
-                            setFilters((prev) => ({ ...prev, hideChief: Boolean(checked) }))
                           }
                         />
                       </label>
@@ -1158,11 +1143,6 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
                                             <SwordsIcon className="size-2.5" aria-hidden="true" />
                                             <span>{copy.arenaBadge}</span>
                                           </span>
-                                        ) : card.isChiefThread ? (
-                                          <span className="inline-flex items-center gap-1 rounded bg-info/15 px-1.5 py-0.5 text-[10px] font-semibold text-info">
-                                            <BotIcon className="size-2.5" aria-hidden="true" />
-                                            <span>{copy.chiefBadge}</span>
-                                          </span>
                                         ) : project ? (
                                           <span className="inline-flex max-w-36 items-center gap-1 text-[11px] font-medium text-muted-foreground">
                                             <ProjectFavicon
@@ -1440,22 +1420,20 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
                                             {isBusy ? copy.interruptingLabel : copy.interruptAction}
                                           </span>
                                         </button>
-                                      ) : card.lane === "ready" &&
-                                        !card.isChiefThread &&
-                                        card.kind !== "arena" ? (
+                                      ) : card.lane === "ready" && card.kind !== "arena" ? (
                                         <button
                                           type="button"
                                           disabled={isBusy}
-                                          data-testid={`mission-control-archive-${card.threadId}`}
+                                          data-testid={`mission-control-settle-${card.threadId}`}
                                           onClick={(event) => {
                                             event.stopPropagation();
-                                            void handleArchiveCard(card);
+                                            void handleSettleCard(card);
                                           }}
                                           className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border/70 bg-muted/45 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground hover:border-primary/40 hover:text-foreground disabled:opacity-50"
                                         >
-                                          <ArchiveIcon className="size-2.5" />
+                                          <CheckCircle2Icon className="size-2.5" />
                                           <span>
-                                            {isBusy ? copy.archivingLabel : copy.archiveAction}
+                                            {isBusy ? copy.settlingLabel : copy.settleAction}
                                           </span>
                                         </button>
                                       ) : null}

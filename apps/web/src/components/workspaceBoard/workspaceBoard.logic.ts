@@ -26,7 +26,7 @@ export type MissionControlAttentionReason =
   | "subagent"
   | "pr"
   | null;
-export type MissionControlScopeFilter = "all" | "worktree-arena" | "chief";
+export type MissionControlScopeFilter = "all" | "worktree-arena";
 
 export interface WorkspaceBoardLaneMeta {
   readonly id: WorkspaceBoardLaneId;
@@ -171,7 +171,6 @@ export interface WorkspaceBoardFilters {
   readonly query: string;
   readonly projectKey: string | null;
   readonly scope: MissionControlScopeFilter;
-  readonly hideChief: boolean;
   readonly pinnedOnly: boolean;
   readonly activeOnly: boolean;
 }
@@ -180,7 +179,6 @@ export const EMPTY_WORKSPACE_BOARD_FILTERS: WorkspaceBoardFilters = {
   query: "",
   projectKey: null,
   scope: "all",
-  hideChief: false,
   pinnedOnly: false,
   activeOnly: false,
 };
@@ -205,8 +203,6 @@ export interface WorkspaceBoardCopy {
   readonly filterAllProjects: string;
   readonly filterScopeAll: string;
   readonly filterScopeWorktreeArena: string;
-  readonly filterScopeChief: string;
-  readonly filterHideChief: string;
   readonly filterPinnedOnly: string;
   readonly filterActiveOnly: string;
   readonly filterReset: string;
@@ -230,7 +226,6 @@ export interface WorkspaceBoardCopy {
   readonly boardEmptyDescription: string;
   readonly backToWorkspaceAction: string;
   readonly createWorkspaceAction: string;
-  readonly chiefBadge: string;
   readonly worktreeBadge: string;
   readonly arenaBadge: string;
   readonly subagentCountLabel: (count: number) => string;
@@ -244,8 +239,8 @@ export interface WorkspaceBoardCopy {
   readonly statusReady: string;
   readonly interruptAction: string;
   readonly interruptingLabel: string;
-  readonly archiveAction: string;
-  readonly archivingLabel: string;
+  readonly settleAction: string;
+  readonly settlingLabel: string;
   readonly openThreadAction: string;
   readonly manageCardTooltip: string;
   readonly manageCardTitle: string;
@@ -266,8 +261,6 @@ const ZH_COPY: WorkspaceBoardCopy = {
   filterAllProjects: "全部项目",
   filterScopeAll: "全部任务",
   filterScopeWorktreeArena: "Worktree & 竞技场",
-  filterScopeChief: "仅主秘书",
-  filterHideChief: "隐藏主秘书会话",
   filterPinnedOnly: "仅显示已固定",
   filterActiveOnly: "仅看运行中与待拍板",
   filterReset: "重置筛选",
@@ -292,7 +285,6 @@ const ZH_COPY: WorkspaceBoardCopy = {
     "无会话的空闲仓库已自动隐藏。当你在一个或多个项目里发起对话、派发子代理或启动 Split Arena 同题竞技时，所有实时进度与待审批项会自动汇聚于此。",
   backToWorkspaceAction: "返回主工作区",
   createWorkspaceAction: "新建隔离工作区",
-  chiefBadge: "主秘书",
   worktreeBadge: "Worktree",
   arenaBadge: "VS 同题竞技",
   subagentCountLabel: (count) => `${count} 子代理`,
@@ -306,8 +298,8 @@ const ZH_COPY: WorkspaceBoardCopy = {
   statusReady: "可审阅",
   interruptAction: "中断",
   interruptingLabel: "中断中…",
-  archiveAction: "归档收尾",
-  archivingLabel: "归档中…",
+  settleAction: "收尾",
+  settlingLabel: "收尾中…",
   openThreadAction: "打开会话",
   manageCardTooltip: "管理状态或固定",
   manageCardTitle: "任务卡片控制",
@@ -328,8 +320,6 @@ const EN_COPY: WorkspaceBoardCopy = {
   filterAllProjects: "All projects",
   filterScopeAll: "All tasks",
   filterScopeWorktreeArena: "Worktrees & Arena",
-  filterScopeChief: "Chief only",
-  filterHideChief: "Hide Chief Secretary threads",
   filterPinnedOnly: "Pinned only",
   filterActiveOnly: "Running & Needs you only",
   filterReset: "Reset filters",
@@ -354,7 +344,6 @@ const EN_COPY: WorkspaceBoardCopy = {
     "Idle repositories with zero sessions stay out of your way. Start a chat, delegate sub-agents, or launch a Split Arena duel and live status will appear here automatically.",
   backToWorkspaceAction: "Back to workspace",
   createWorkspaceAction: "New isolated workspace",
-  chiefBadge: "Chief",
   worktreeBadge: "Worktree",
   arenaBadge: "VS Arena",
   subagentCountLabel: (count) => (count === 1 ? "1 subagent" : `${count} subagents`),
@@ -368,8 +357,8 @@ const EN_COPY: WorkspaceBoardCopy = {
   statusReady: "Ready",
   interruptAction: "Stop",
   interruptingLabel: "Stopping…",
-  archiveAction: "Archive",
-  archivingLabel: "Archiving…",
+  settleAction: "Settle",
+  settlingLabel: "Settling…",
   openThreadAction: "Open thread",
   manageCardTooltip: "Manage lane or pin",
   manageCardTitle: "Task controls",
@@ -440,12 +429,33 @@ export function resolveAttentionReason(
 }
 
 /**
+ * Counts only genuinely open pull requests linked to a thread.
+ * Closed, merged, or unsynced historical PR links MUST NOT trigger "PR 待审查".
+ */
+export function countOpenPullRequests(
+  pullRequests: ReadonlyArray<{ readonly snapshot: { readonly state: string } | null }> | undefined,
+): number {
+  if (!pullRequests || pullRequests.length === 0) return 0;
+  let openCount = 0;
+  for (const pr of pullRequests) {
+    if (pr.snapshot !== null && pr.snapshot.state === "open") {
+      openCount += 1;
+    }
+  }
+  return openCount;
+}
+
+/**
  * Determines whether a thread has enough real activity to earn a card on Mission Control.
- * Empty/unstarted threads and 0-session idle repositories are NEVER shown.
+ * Empty/unstarted threads, Chief Secretary threads, 0-session idle repositories, and
+ * already-settled quiet threads are NEVER shown.
  */
 export function isEligibleMissionControlThread(input: {
   readonly archivedAt: string | null;
   readonly deletedAt: string | null;
+  readonly isChiefThread?: boolean | undefined;
+  readonly settledOverride?: "settled" | "active" | null | undefined;
+  readonly settledAt?: string | null | undefined;
   readonly visibleItemCount: number;
   readonly itemCount: number;
   readonly isRunning: boolean;
@@ -459,16 +469,26 @@ export function isEligibleMissionControlThread(input: {
   readonly isWorktree: boolean;
 }): boolean {
   if (input.archivedAt !== null || input.deletedAt !== null) return false;
-  if (
+  if (input.isChiefThread) return false;
+  const hasLiveWorkOrBlocker =
     input.isRunning ||
     input.hasPendingApprovals ||
     input.hasPendingUserInput ||
     input.hasPendingSubagentRequest ||
     input.hasActionableProposedPlan ||
     input.hasPendingBackgroundTasks ||
-    input.pullRequestsCount > 0 ||
-    input.latestRunStatus !== null
+    input.pullRequestsCount > 0;
+  if (hasLiveWorkOrBlocker) {
+    return true;
+  }
+  // Already settled threads leave Mission Control cleanly unless re-activated.
+  if (
+    input.settledOverride === "settled" ||
+    (input.settledOverride !== "active" && input.settledAt != null)
   ) {
+    return false;
+  }
+  if (input.latestRunStatus !== null) {
     return true;
   }
   if (input.visibleItemCount > 0 || input.itemCount > 0) {
@@ -661,12 +681,9 @@ export function resetWorkspaceLaneOverrides(
 }
 
 function cardMatchesFilters(card: WorkspaceBoardCard, filters: WorkspaceBoardFilters): boolean {
+  if (card.isChiefThread) return false;
   if (filters.projectKey && card.projectKey !== filters.projectKey) return false;
-  if (filters.hideChief && card.isChiefThread) return false;
   if (filters.scope === "worktree-arena" && card.kind !== "arena" && !card.isWorktree) {
-    return false;
-  }
-  if (filters.scope === "chief" && !card.isChiefThread) {
     return false;
   }
   if (filters.pinnedOnly && !card.isPinned) return false;
@@ -695,7 +712,6 @@ export function buildWorkspaceBoardProjection(
     filters.query.trim().length > 0 ||
     filters.projectKey !== null ||
     filters.scope !== "all" ||
-    filters.hideChief ||
     filters.pinnedOnly ||
     filters.activeOnly;
 
