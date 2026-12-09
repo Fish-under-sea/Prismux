@@ -47,8 +47,8 @@ function Switch({
           "bg-[#ffffff] shadow-[0_1px_2.5px_rgba(15,23,42,0.28),0_0.5px_1px_rgba(15,23,42,0.18),0_0_0_1px_rgba(15,23,42,0.08)]",
           "dark:data-unchecked:bg-[#f1f5f9] dark:data-unchecked:shadow-[0_1px_3px_rgba(0,0,0,0.42),0_0.5px_1px_rgba(0,0,0,0.28),inset_0_1px_0_rgba(255,255,255,0.85),0_0_0_1px_rgba(0,0,0,0.12)]",
           "data-checked:bg-[#ffffff] data-checked:shadow-[0_1px_3px_rgba(0,0,0,0.38),0_0.5px_1px_rgba(0,0,0,0.25),inset_0_1px_0_rgba(255,255,255,0.95),0_0_0_1px_rgba(0,0,0,0.08)]",
-          // Spring slide + tactile press squish (disabled under reduced motion)
-          "in-[[role=switch]:active,[data-slot=label]:active,[data-slot=field-label]:active]:not-data-disabled:scale-x-110 [transition:translate_180ms_cubic-bezier(0.22,1,0.36,1),background-color_160ms_ease,box-shadow_160ms_ease,scale_100ms_ease,transform-origin_150ms_ease] motion-reduce:transition-none",
+          // Spring slide (sub-pixel overshoot) + tactile press squish (disabled under reduced motion)
+          "in-[[role=switch]:active,[data-slot=label]:active,[data-slot=field-label]:active]:not-data-disabled:scale-x-110 [transition:translate_320ms_var(--pmx-ease-spring-snappy),background-color_160ms_ease,box-shadow_160ms_ease,scale_120ms_var(--pmx-ease-press),transform-origin_150ms_ease] motion-reduce:transition-none",
           "data-checked:origin-right data-checked:translate-x-(--thumb-size)",
           mixed &&
             "translate-x-[calc(var(--thumb-size)/2)] bg-[#ffffff] opacity-90 data-checked:translate-x-[calc(var(--thumb-size)/2)] dark:bg-[#f1f5f9]",
