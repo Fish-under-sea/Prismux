@@ -70,6 +70,14 @@ describe("SplitArenaLaunchDialog structural & tri-mode UI invariants", () => {
     const triggerSnippet = composerSource.slice(splitArenaBtnIdx, collabIdx);
     expect(triggerSnippet).toContain("SwordsIcon");
     expect(triggerSnippet).not.toContain('gt("Split Arena")');
+
+    // Guard against React Error #185 (Maximum update depth exceeded):
+    // Zustand selectors MUST subscribe to stable `state.sessionsById` instead of calling
+    // `findActiveArenaForThread(...)` (which returns a fresh object literal) inside the selector.
+    expect(composerSource).toContain("useSplitArenaStore((state) => state.sessionsById)");
+    expect(composerSource).not.toMatch(
+      /useSplitArenaStore\(\s*\(state\)\s*=>\s*findActiveArenaForThread\(/,
+    );
   });
 
   it("fuses SplitArenaHeaderBar seamlessly with bottom 14px stage corners without shellFrame tint seams and uses branch-suffix adopt buttons", () => {

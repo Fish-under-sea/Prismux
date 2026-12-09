@@ -517,6 +517,7 @@ function PrismuxOvernightFactoryShell({
 
   // Task Workbench composer & run action states
   const [taskComposerOpen, setTaskComposerOpen] = useState<boolean>(true);
+  const [taskAdvancedOpen, setTaskAdvancedOpen] = useState<boolean>(false);
   const [taskTitle, setTaskTitle] = useState<string>("");
   const [taskPrompt, setTaskPrompt] = useState<string>("");
   const [taskWorkspaceDir, setTaskWorkspaceDir] = useState<string>(
@@ -1822,144 +1823,82 @@ function PrismuxOvernightFactoryShell({
     <div
       data-testid="overnight-kpi-strip"
       data-pmx-work-panel-card="1"
-      className="rounded-xl border border-border/60 bg-foreground/[0.025] p-3.5 dark:bg-white/[0.03]"
+      className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border border-border/60 bg-foreground/[0.025] px-3.5 py-2.5 dark:bg-white/[0.03]"
     >
-      {/* Top Row: Single Master Toggle & Clear Scope Boundary */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <MoonStarIcon className="size-4 text-primary" aria-hidden="true" />
-            <span className="text-xs font-semibold text-foreground">夜间自动调度总控</span>
-            <Badge
-              variant={draft.enabled ? "success" : "secondary"}
-              className="text-[10.5px]"
-              data-testid="overnight-master-status-badge"
-            >
-              {draft.enabled ? "夜间值守中" : "默认关闭 · 待命"}
-            </Badge>
-            {circuitBreakerStatus?.tripped || circuitBreakerStatus?.state.pausedUntil ? (
-              <Badge variant="error" className="text-[10.5px]">
-                熔断暂停中
-              </Badge>
-            ) : null}
-          </div>
-          <p className="text-[11px] leading-relaxed text-muted-foreground">
-            此开关仅控制是否在夜间时段自动拉起待执行队列；与「主秘书邮箱通道」完全独立，关闭时不影响正常收发邮件，也仍可随时手动试跑单条任务。
-          </p>
-        </div>
+      {/* Left: Single Master Switch + Compact Live Status */}
+      <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+        <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-foreground">
+          <Switch
+            aria-label="启用夜间全自动工场调度"
+            data-testid="overnight-enabled-switch"
+            checked={draft.enabled}
+            onCheckedChange={(checked) => void handleToggleMasterEnabled(checked)}
+          />
+          <span>自动调度</span>
+        </label>
+        <Badge
+          variant={draft.enabled ? "success" : "secondary"}
+          className="text-[10.5px]"
+          data-testid="overnight-master-status-badge"
+        >
+          {draft.enabled ? "值守中" : "已关闭"}
+        </Badge>
+        {circuitBreakerStatus?.tripped || circuitBreakerStatus?.state.pausedUntil ? (
+          <Badge variant="error" className="text-[10.5px]">
+            熔断暂停
+          </Badge>
+        ) : null}
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-border/60 bg-background/60 px-2.5 py-1 text-xs font-medium text-foreground">
-            <span>启用自动调度</span>
-            <Switch
-              aria-label="启用夜间全自动工场调度"
-              data-testid="overnight-enabled-switch"
-              checked={draft.enabled}
-              onCheckedChange={(checked) => void handleToggleMasterEnabled(checked)}
-            />
-          </label>
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            data-pmx-work-panel-control="1"
-            onClick={() => setStrategyExpanded((prev) => !prev)}
-          >
-            {strategyExpanded ? "收起权限与策略" : "权限与策略"}
-          </Button>
+        <span aria-hidden="true" className="hidden h-3.5 w-px bg-border/65 sm:inline-block" />
+
+        {/* Slim inline metrics instead of 3 heavy cards */}
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground tabular-nums">
+          <span>
+            {draft.windowMode === "always" ? "全天" : `${draft.windowStart}–${draft.windowEnd}`}
+          </span>
+          <span aria-hidden="true">·</span>
+          <span className="font-medium text-foreground/90">
+            {activeProviderOption?.label ?? draft.agentProvider}
+          </span>
+          <span aria-hidden="true">·</span>
+          <span>
+            队列{" "}
+            {queuedScheduledTasksCount > 0 ? `${queuedScheduledTasksCount}` : `${tasks.length}`}
+          </span>
         </div>
       </div>
 
-      {/* Bottom 3-Column Clear Ownership Breakdown */}
-      <div className="mt-3 grid gap-2.5 md:grid-cols-3">
-        {/* Ownership 1: Schedule & Queue (Nightly Factory) */}
-        <div className="rounded-lg border border-border/50 bg-background/50 px-3 py-2">
-          <div className="flex items-center justify-between gap-2 text-[11px]">
-            <span className="text-muted-foreground">执行窗口与队列</span>
-            <Badge variant="outline" className="text-[10px]">
-              归属工场
-            </Badge>
-          </div>
-          <div className="mt-1 flex items-baseline justify-between gap-2">
-            <span className="truncate font-mono text-sm font-semibold tabular-nums text-foreground">
-              {draft.windowMode === "always"
-                ? "全天候执行"
-                : `${draft.windowStart}–${draft.windowEnd}`}
-            </span>
-            <span className="shrink-0 text-[11px] font-medium text-muted-foreground tabular-nums">
-              队列{" "}
-              {queuedScheduledTasksCount > 0
-                ? `${queuedScheduledTasksCount} 待执行`
-                : `${tasks.length} 项`}
-            </span>
-          </div>
-          <div className="mt-0.5 truncate text-[10.5px] text-muted-foreground">
-            支持手动排期，或由主秘书识别夜间意图自动入队
-          </div>
-        </div>
-
-        {/* Ownership 2: Execution Engine & Safety Guardrails (Nightly Factory) */}
-        <div className="rounded-lg border border-border/50 bg-background/50 px-3 py-2">
-          <div className="flex items-center justify-between gap-2 text-[11px]">
-            <span className="text-muted-foreground">执行引擎与熔断红线</span>
-            <Badge variant="outline" className="text-[10px]">
-              归属工场
-            </Badge>
-          </div>
-          <div className="mt-1 flex items-baseline justify-between gap-2">
-            <span className="truncate text-sm font-semibold text-foreground">
-              {activeProviderOption?.label ?? draft.agentProvider}
-            </span>
-            <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
-              {circuitBreakerStatus
-                ? `今日 ${circuitBreakerStatus.state.dailyRuns}/${circuitBreakerStatus.effectiveDailyCapForAgy}`
-                : `${factoryRuns.length} 次记录`}
-            </span>
-          </div>
-          <div className="mt-0.5 truncate text-[10.5px] text-muted-foreground">
-            {draft.localWorktreeOnlyNoPush
-              ? "隔离 Worktree 分支 · 绝不自动 git push"
-              : "已放开 push 限制 · 建议开启仅本地分支保护"}
-          </div>
-        </div>
-
-        {/* Ownership 3: Email Channel (Read-Only Reference, Owned by Chief Secretary) */}
-        <div className="rounded-lg border border-border/50 bg-background/50 px-3 py-2">
-          <div className="flex items-center justify-between gap-2 text-[11px]">
-            <span className="text-muted-foreground">早报发送与邮件转派</span>
-            <Badge
-              data-testid="overnight-kpi-mail-badge"
-              variant={draft.emailEnabled ? "success" : mailConfigured ? "warning" : "secondary"}
-              className="text-[10px]"
-            >
-              {draft.emailEnabled
-                ? "归属主秘书 · 已开启"
+      {/* Right: Quick Email Settings link + Strategy Toggle */}
+      <div className="flex shrink-0 items-center gap-1.5">
+        <button
+          type="button"
+          data-testid="factory-goto-email-btn"
+          onClick={() => handleSelectWorkspaceViewMode("email")}
+          className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-border/60 bg-background/55 px-2.5 text-2xs font-medium text-muted-foreground transition-colors hover:border-border hover:text-foreground"
+        >
+          <span
+            aria-hidden="true"
+            data-testid="overnight-kpi-mail-badge"
+            className={cn(
+              "size-1.5 rounded-full",
+              draft.emailEnabled
+                ? "bg-emerald-400"
                 : mailConfigured
-                  ? "归属主秘书 · 未开启"
-                  : "归属主秘书 · 未配置"}
-            </Badge>
-          </div>
-          <div className="mt-1 truncate text-sm font-semibold text-foreground">
-            {draft.mode === "gmail-oauth2"
-              ? draft.gmailConnected && draft.gmailBoundEmail
-                ? draft.gmailBoundEmail
-                : "Gmail OAuth2"
-              : isAgentMailSelected
-                ? activeAgentMailEmail || "Agent 邮箱 · agently-cli"
-                : draft.email.trim() || `${activePresetSpec.label} · IMAP/SMTP`}
-          </div>
-          <div className="mt-0.5 flex items-center justify-between gap-2 text-[10.5px] text-muted-foreground">
-            <span className="truncate">邮箱收发开关统一在主秘书设置管理</span>
-            <button
-              type="button"
-              data-testid="factory-goto-email-btn"
-              onClick={() => handleSelectWorkspaceViewMode("email")}
-              className="shrink-0 cursor-pointer font-medium text-primary hover:underline"
-            >
-              管理邮箱 →
-            </button>
-          </div>
-        </div>
+                  ? "bg-amber-400"
+                  : "bg-muted-foreground/40",
+            )}
+          />
+          <span>邮箱通道</span>
+        </button>
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          data-pmx-work-panel-control="1"
+          onClick={() => setStrategyExpanded((prev) => !prev)}
+        >
+          {strategyExpanded ? "收起策略" : "策略设置"}
+        </Button>
       </div>
     </div>
   );
@@ -4053,14 +3992,14 @@ function PrismuxOvernightFactoryShell({
     <OvernightSectionCard
       standalone={standalone}
       id="overnight-tasks"
-      title="待执行任务队列"
-      description="支持手动排期或由主秘书识别夜间意图自动入队；所有任务在隔离 Git Worktree 中运行，绝不自动 push。"
+      title="任务队列"
+      description="在隔离 Git Worktree 中执行，绝不自动 push。"
       icon={<ListTodoIcon className="size-4 text-primary" />}
       className="flex h-full flex-col"
       headerAction={
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge variant={tasks.length > 0 ? "info" : "secondary"} className="text-[10.5px]">
-            队列 {tasks.length} 项
+            {tasks.length} 项
           </Badge>
           {hasActiveRuns ? (
             <Badge variant="warning" className="text-[10.5px]">
@@ -4078,7 +4017,7 @@ function PrismuxOvernightFactoryShell({
             {taskComposerOpen ? (
               <>
                 <ChevronDownIcon className="size-3.5" />
-                收起表单
+                收起
               </>
             ) : (
               <>
@@ -4090,105 +4029,54 @@ function PrismuxOvernightFactoryShell({
         </div>
       }
     >
-      <div data-testid="overnight-task-workbench" className="space-y-4 p-3.5">
-        {/* Task Composer Card (collapsible when queue is non-empty) */}
+      <div data-testid="overnight-task-workbench" className="space-y-3 p-3.5">
+        {/* Streamlined Task Composer */}
         {taskComposerOpen ? (
           <div
             data-pmx-work-panel-card="1"
-            className="space-y-3 rounded-lg border border-border/50 bg-background/50 p-3"
+            className="space-y-2.5 rounded-lg border border-border/50 bg-background/50 p-3"
           >
-            <div className="grid gap-3 md:grid-cols-2">
-              <label className="space-y-1">
-                <span className="text-xs font-medium text-foreground">任务标题（可选）</span>
-                <Input
-                  size="sm"
-                  data-pmx-work-panel-control="1"
-                  data-testid="overnight-task-title-input"
-                  value={taskTitle}
-                  onChange={(e) => setTaskTitle(e.target.value)}
-                  placeholder="例如：补全邮件发信单测与修复暗色对比度"
-                />
-              </label>
-
-              <div className="space-y-1">
-                <span className="block text-xs font-medium text-foreground">
-                  执行代理（遵守 AGY 无人值守硬拦截）
-                </span>
-                <Select
-                  modal={false}
-                  value={taskProviderOverride}
-                  onValueChange={(nextValue) => {
-                    if (typeof nextValue === "string") {
-                      setTaskProviderOverride(nextValue);
-                    }
-                  }}
-                >
-                  <SelectTrigger
-                    size="sm"
-                    data-testid="overnight-task-provider-select"
-                    data-pmx-work-panel-control="1"
-                    className="w-full"
-                  >
-                    <SelectValue>
-                      <span className="truncate">
-                        {taskProviderOverride === "__default__"
-                          ? `跟随工场默认策略（${activeProviderOption?.label ?? draft.agentProvider}）`
-                          : (providerOptions.find((p) => p.id === taskProviderOverride)?.label ??
-                            taskProviderOverride)}
-                      </span>
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup alignItemWithTrigger={false} className="max-h-72">
-                    <SelectItem value="__default__">
-                      跟随工场默认策略（{activeProviderOption?.label ?? draft.agentProvider}）
-                    </SelectItem>
-                    {providerOptions.map((prov) => (
-                      <SelectItem key={prov.id} value={prov.id}>
-                        {prov.isAntigravity ? `${prov.label}（Gemini 免签）` : prov.label}
-                      </SelectItem>
-                    ))}
-                  </SelectPopup>
-                </Select>
-              </div>
-            </div>
-
-            {/* Workspace Selector */}
+            {/* Row 1: Target Workspace + Quick Project Pills */}
             <div className="space-y-1.5">
-              <label className="space-y-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
                   <FolderGit2Icon className="size-3.5 text-primary" />
-                  目标本地 Git 仓库路径
+                  目标仓库
                 </span>
-                <Input
-                  size="sm"
-                  data-pmx-work-panel-control="1"
-                  data-testid="overnight-task-workspace-input"
-                  value={taskWorkspaceDir}
-                  onChange={(e) => setTaskWorkspaceDir(e.target.value)}
-                  placeholder={draft.targetWorkspaceDir || "例如 D:\\Projects\\Prismux"}
-                />
-              </label>
-              {workspaceOptions.length > 0 ? (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-2xs text-muted-foreground">快速填入工作区：</span>
-                  {workspaceOptions.slice(0, 5).map((proj) => (
-                    <button
-                      key={proj.cwd}
-                      type="button"
-                      data-pmx-work-panel-control="1"
-                      onClick={() => setTaskWorkspaceDir(proj.cwd)}
-                      className="cursor-pointer rounded-md border border-border/75 bg-card/80 px-2 py-0.5 text-xs text-foreground/90 transition-colors hover:border-primary/50 hover:bg-accent/60"
-                    >
-                      {proj.title}
-                    </button>
-                  ))}
-                </div>
-              ) : null}
+                {workspaceOptions.length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-1">
+                    {workspaceOptions.slice(0, 4).map((proj) => (
+                      <button
+                        key={proj.cwd}
+                        type="button"
+                        data-pmx-work-panel-control="1"
+                        onClick={() => setTaskWorkspaceDir(proj.cwd)}
+                        className={cn(
+                          "cursor-pointer rounded-md border px-2 py-0.5 text-2xs transition-colors",
+                          taskWorkspaceDir === proj.cwd
+                            ? "border-primary/50 bg-primary/12 font-medium text-foreground"
+                            : "border-border/65 bg-card/70 text-muted-foreground hover:border-border hover:text-foreground",
+                        )}
+                      >
+                        {proj.title}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+              <Input
+                size="sm"
+                data-pmx-work-panel-control="1"
+                data-testid="overnight-task-workspace-input"
+                value={taskWorkspaceDir}
+                onChange={(e) => setTaskWorkspaceDir(e.target.value)}
+                placeholder={draft.targetWorkspaceDir || "例如 D:\\Projects\\Prismux"}
+              />
             </div>
 
-            {/* Goal Prompt */}
+            {/* Row 2: Goal Prompt */}
             <label className="block space-y-1">
-              <span className="text-xs font-medium text-foreground">任务目标 / Prompt</span>
+              <span className="text-xs font-medium text-foreground">任务内容</span>
               <Textarea
                 size="sm"
                 data-pmx-work-panel-control="1"
@@ -4196,36 +4084,111 @@ function PrismuxOvernightFactoryShell({
                 rows={3}
                 value={taskPrompt}
                 onChange={(e) => setTaskPrompt(e.target.value)}
-                placeholder="描述要完成的编码改动、测试要求与交付边界（工场将在独立 Worktree 分支执行，绝不自动 push）..."
+                placeholder="描述要完成的编码改动与验收要求..."
               />
             </label>
 
-            {/* Optional Verify Command + Switches */}
-            <div className="grid gap-3 md:grid-cols-2">
-              <label className="space-y-1">
-                <span className="text-xs font-medium text-foreground">验收测试命令（可选）</span>
-                <Input
-                  size="sm"
-                  data-pmx-work-panel-control="1"
-                  data-testid="overnight-task-verify-input"
-                  value={taskVerifyCommand}
-                  onChange={(e) => setTaskVerifyCommand(e.target.value)}
-                  placeholder="例如 pnpm test（留空跳过自定义验收命令）"
-                />
-              </label>
-              <div className="flex flex-col justify-end gap-2 pb-0.5">
-                <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
-                  <Switch checked={taskSendReport} onCheckedChange={setTaskSendReport} />
-                  <span>完工 / 失败后发送邮件早报（邮箱已就绪时生效）</span>
-                </label>
-                <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
-                  <Switch
-                    checked={taskAllowNoFileChanges}
-                    onCheckedChange={setTaskAllowNoFileChanges}
-                  />
-                  <span>允许只读巡检 / 无代码改动也标记完工</span>
-                </label>
-              </div>
+            {/* Collapsible Advanced Options (Title, Provider override, Verify command, Switches) */}
+            <div>
+              <button
+                type="button"
+                data-testid="overnight-task-advanced-toggle"
+                onClick={() => setTaskAdvancedOpen((prev) => !prev)}
+                className="inline-flex cursor-pointer items-center gap-1 text-2xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+              >
+                {taskAdvancedOpen ? (
+                  <ChevronDownIcon className="size-3" />
+                ) : (
+                  <ChevronRightIcon className="size-3" />
+                )}
+                <span>高级选项（标题 / 代理 / 验收命令）</span>
+              </button>
+
+              {taskAdvancedOpen ? (
+                <div className="mt-2.5 space-y-2.5 border-t border-border/45 pt-2.5">
+                  <div className="grid gap-2.5 md:grid-cols-2">
+                    <label className="space-y-1">
+                      <span className="text-2xs font-medium text-muted-foreground">任务标题</span>
+                      <Input
+                        size="sm"
+                        data-pmx-work-panel-control="1"
+                        data-testid="overnight-task-title-input"
+                        value={taskTitle}
+                        onChange={(e) => setTaskTitle(e.target.value)}
+                        placeholder="留空则按任务内容自动生成"
+                      />
+                    </label>
+
+                    <div className="space-y-1">
+                      <span className="block text-2xs font-medium text-muted-foreground">
+                        执行代理
+                      </span>
+                      <Select
+                        modal={false}
+                        value={taskProviderOverride}
+                        onValueChange={(nextValue) => {
+                          if (typeof nextValue === "string") {
+                            setTaskProviderOverride(nextValue);
+                          }
+                        }}
+                      >
+                        <SelectTrigger
+                          size="sm"
+                          data-testid="overnight-task-provider-select"
+                          data-pmx-work-panel-control="1"
+                          className="w-full"
+                        >
+                          <SelectValue>
+                            <span className="truncate">
+                              {taskProviderOverride === "__default__"
+                                ? `默认（${activeProviderOption?.label ?? draft.agentProvider}）`
+                                : (providerOptions.find((p) => p.id === taskProviderOverride)
+                                    ?.label ?? taskProviderOverride)}
+                            </span>
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectPopup alignItemWithTrigger={false} className="max-h-72">
+                          <SelectItem value="__default__">
+                            默认（{activeProviderOption?.label ?? draft.agentProvider}）
+                          </SelectItem>
+                          {providerOptions.map((prov) => (
+                            <SelectItem key={prov.id} value={prov.id}>
+                              {prov.isAntigravity ? `${prov.label}（Gemini 免签）` : prov.label}
+                            </SelectItem>
+                          ))}
+                        </SelectPopup>
+                      </Select>
+                    </div>
+                  </div>
+
+                  <div className="grid gap-2.5 md:grid-cols-2">
+                    <label className="space-y-1">
+                      <span className="text-2xs font-medium text-muted-foreground">验收命令</span>
+                      <Input
+                        size="sm"
+                        data-pmx-work-panel-control="1"
+                        data-testid="overnight-task-verify-input"
+                        value={taskVerifyCommand}
+                        onChange={(e) => setTaskVerifyCommand(e.target.value)}
+                        placeholder="例如 pnpm test"
+                      />
+                    </label>
+                    <div className="flex flex-col justify-end gap-1.5 pb-0.5">
+                      <label className="flex cursor-pointer items-center gap-2 text-2xs text-foreground">
+                        <Switch checked={taskSendReport} onCheckedChange={setTaskSendReport} />
+                        <span>完成后发送邮件早报</span>
+                      </label>
+                      <label className="flex cursor-pointer items-center gap-2 text-2xs text-muted-foreground">
+                        <Switch
+                          checked={taskAllowNoFileChanges}
+                          onCheckedChange={setTaskAllowNoFileChanges}
+                        />
+                        <span>允许无代码改动完工</span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
             </div>
 
             {taskAgyCompliance.blocked ? (
@@ -4260,7 +4223,7 @@ function PrismuxOvernightFactoryShell({
                 onClick={() => void handleCreateTask()}
               >
                 <PlusIcon className="size-3.5" />
-                {creatingTask ? "保存中..." : "加入夜间任务队列"}
+                {creatingTask ? "保存中..." : "加入队列"}
               </Button>
               <Button
                 type="button"
@@ -4371,8 +4334,7 @@ function PrismuxOvernightFactoryShell({
     <OvernightSectionCard
       standalone={standalone}
       id="overnight-strategy"
-      title="执行权限、安全护栏与熔断策略"
-      description="仅定义夜间工场自身的调度时段、默认仓库、执行引擎与代码安全边界；邮箱收发与白名单权限归属主秘书设置。"
+      title="执行策略与安全护栏"
       icon={<ShieldCheckIcon className="size-4 text-primary" />}
       headerAction={
         <Button
@@ -5001,8 +4963,7 @@ function PrismuxOvernightFactoryShell({
     <OvernightSectionCard
       standalone={standalone}
       id="overnight-runs"
-      title="运行历史与交付分支"
-      description="仅记录夜间工场的隔离 Worktree 代码执行、Diff 与早报回执；普通邮件往来请前往主秘书邮箱通道查看。"
+      title="运行历史"
       icon={<Clock3Icon className="size-4 text-primary" />}
       className="flex h-full flex-col"
       headerAction={
@@ -5320,23 +5281,25 @@ function PrismuxOvernightFactoryShell({
               </div>
 
               <div className="flex shrink-0 flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  data-pmx-work-panel-control="1"
-                  disabled={detectingEnv}
-                  aria-busy={detectingEnv}
-                  onClick={() => void loadAll(false, true)}
-                >
-                  <SearchCheckIcon
-                    className={cn(
-                      "size-3.5",
-                      detectingEnv && "animate-pulse motion-reduce:animate-none",
-                    )}
-                  />
-                  {detectingEnv ? "检测中..." : "重新检测环境"}
-                </Button>
+                {workspaceViewMode === "email" ? (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    data-pmx-work-panel-control="1"
+                    disabled={detectingEnv}
+                    aria-busy={detectingEnv}
+                    onClick={() => void loadAll(false, true)}
+                  >
+                    <SearchCheckIcon
+                      className={cn(
+                        "size-3.5",
+                        detectingEnv && "animate-pulse motion-reduce:animate-none",
+                      )}
+                    />
+                    {detectingEnv ? "检测中..." : "重新检测环境"}
+                  </Button>
+                ) : null}
                 <Button
                   type="button"
                   size="xs"
@@ -5349,7 +5312,7 @@ function PrismuxOvernightFactoryShell({
                   <RefreshCwIcon
                     className={cn("size-3.5", loading && "animate-spin motion-reduce:animate-none")}
                   />
-                  刷新状态
+                  刷新
                 </Button>
                 <Tooltip>
                   <TooltipTrigger

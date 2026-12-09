@@ -684,36 +684,113 @@ export function PocketReviewPage() {
         );
       })}
 
-      {/* Sticky mobile header */}
-      <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border/75 bg-card/85 px-4 py-3 backdrop-blur-md [[data-pmx-glass='1']_&]:bg-background/55">
-        <div className="mx-auto flex w-full max-w-lg items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <span
-              aria-hidden
-              className="size-2 shrink-0 rounded-full bg-primary"
-              style={{ boxShadow: "0 0 8px var(--pmx-accent, var(--primary))" }}
-            />
-            <h1 className="truncate text-sm font-semibold tracking-tight text-foreground">
-              {m(POCKET_REVIEW_MESSAGES.pageTitle)}
-            </h1>
-            {totalPendingCount > 0 ? (
-              <Badge variant="info" size="sm">
-                <span className="tabular-nums">{totalPendingCount}</span>
-              </Badge>
-            ) : null}
+      {/* Unified Minimal Sticky Header (Brand + Context Filter) */}
+      <header
+        data-pocket-topbar="1"
+        className="shrink-0 border-b border-border/65 bg-card/88 backdrop-blur-md [[data-pmx-glass='1']_&]:bg-background/55"
+      >
+        <div className="mx-auto flex w-full max-w-lg flex-col px-4">
+          {/* Primary single-row bar */}
+          <div className="flex h-12 items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <span
+                aria-hidden
+                className={cn(
+                  "size-2 shrink-0 rounded-full",
+                  environments.length > 0 ? "bg-primary" : "bg-muted-foreground/45",
+                )}
+                style={
+                  environments.length > 0
+                    ? { boxShadow: "0 0 8px var(--pmx-accent, var(--primary))" }
+                    : undefined
+                }
+              />
+              <h1 className="truncate text-sm font-semibold tracking-tight text-foreground">
+                {m(POCKET_REVIEW_MESSAGES.pageTitle)}
+              </h1>
+              {totalPendingCount > 0 ? (
+                <span className="inline-flex h-4.5 min-w-4.5 shrink-0 items-center justify-center rounded-full bg-primary/15 px-1.5 text-3xs font-semibold text-primary tabular-nums">
+                  {totalPendingCount}
+                </span>
+              ) : null}
+            </div>
+
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              data-testid="pocket-switch-desktop-btn"
+              onClick={handleSwitchToDesktop}
+              className="h-7 shrink-0 rounded-full border border-border/60 bg-background/45 px-2.5 text-2xs font-medium text-foreground/85 hover:bg-foreground/[0.08] hover:text-foreground"
+            >
+              <MonitorIcon className="size-3.5" aria-hidden />
+              <span>{m(POCKET_REVIEW_MESSAGES.desktopViewButton)}</span>
+            </Button>
           </div>
 
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            data-testid="pocket-switch-desktop-btn"
-            onClick={handleSwitchToDesktop}
-            className="shrink-0"
-          >
-            <MonitorIcon className="size-3.5" aria-hidden />
-            <span>{m(POCKET_REVIEW_MESSAGES.desktopViewButton)}</span>
-          </Button>
+          {/* Integrated slim filter bar for Review tab */}
+          {activeTab === "review" ? (
+            <div
+              data-pocket-filter-bar="1"
+              className="flex items-center justify-between gap-2 border-t border-border/40 py-2"
+            >
+              <div
+                role="group"
+                aria-label={m(POCKET_REVIEW_MESSAGES.tabReview)}
+                className="inline-flex h-7 items-center gap-0.5 rounded-full bg-foreground/[0.05] p-0.5 dark:bg-white/[0.06]"
+              >
+                {(
+                  [
+                    { id: "all", label: m(POCKET_REVIEW_MESSAGES.filterAll) },
+                    { id: "approval", label: m(POCKET_REVIEW_MESSAGES.filterApprovals) },
+                    { id: "diff", label: m(POCKET_REVIEW_MESSAGES.filterDiffs) },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={filterKind === opt.id}
+                    onClick={() => setFilterKind(opt.id)}
+                    className={cn(
+                      "inline-flex h-full cursor-pointer items-center rounded-full px-2.5 text-2xs font-medium whitespace-nowrap transition-colors",
+                      filterKind === opt.id
+                        ? "bg-background text-foreground shadow-2xs dark:bg-white/14"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              {availableProjects.length > 1 ? (
+                <Select
+                  value={projectFilter}
+                  onValueChange={(next) => setProjectFilter(next ?? "all")}
+                >
+                  <SelectTrigger
+                    size="sm"
+                    aria-label={m(POCKET_REVIEW_MESSAGES.filterAllProjects)}
+                    className="h-7 w-auto max-w-40 min-w-24 rounded-full border-border/60 bg-background/45 text-2xs"
+                  >
+                    <SelectValue>
+                      <span className="truncate">{selectedProjectName}</span>
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup align="end">
+                    <SelectItem value="all">
+                      {m(POCKET_REVIEW_MESSAGES.filterAllProjects)}
+                    </SelectItem>
+                    {availableProjects.map((project) => (
+                      <SelectItem key={project.id} value={project.id}>
+                        {project.title}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       </header>
 
@@ -722,65 +799,6 @@ export function PocketReviewPage() {
         <div className="mx-auto flex w-full max-w-lg flex-col gap-3">
           {activeTab === "review" ? (
             <>
-              {/* Filter bar: Kind segmented pills + Tri-mode Project Select */}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div
-                  role="group"
-                  aria-label={m(POCKET_REVIEW_MESSAGES.tabReview)}
-                  className="pmx-usage-control-pill inline-flex h-8 items-center gap-0.5 rounded-lg p-0.5"
-                >
-                  {(
-                    [
-                      { id: "all", label: m(POCKET_REVIEW_MESSAGES.filterAll) },
-                      { id: "approval", label: m(POCKET_REVIEW_MESSAGES.filterApprovals) },
-                      { id: "diff", label: m(POCKET_REVIEW_MESSAGES.filterDiffs) },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      aria-pressed={filterKind === opt.id}
-                      onClick={() => setFilterKind(opt.id)}
-                      className={cn(
-                        "inline-flex h-full cursor-pointer items-center rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors",
-                        filterKind === opt.id
-                          ? "bg-foreground/[0.14] text-foreground shadow-2xs"
-                          : "text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground",
-                      )}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-
-                {availableProjects.length > 0 ? (
-                  <Select
-                    value={projectFilter}
-                    onValueChange={(next) => setProjectFilter(next ?? "all")}
-                  >
-                    <SelectTrigger
-                      size="sm"
-                      aria-label={m(POCKET_REVIEW_MESSAGES.filterAllProjects)}
-                      className="w-auto max-w-44 min-w-28"
-                    >
-                      <SelectValue>
-                        <span className="truncate">{selectedProjectName}</span>
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup align="end">
-                      <SelectItem value="all">
-                        {m(POCKET_REVIEW_MESSAGES.filterAllProjects)}
-                      </SelectItem>
-                      {availableProjects.map((project) => (
-                        <SelectItem key={project.id} value={project.id}>
-                          {project.title}
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
-                ) : null}
-              </div>
-
               {/* Swipe card stack */}
               {topCard ? (
                 <div className="flex flex-col gap-3">

@@ -591,12 +591,12 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
         workspaceOptionsOverride={[]}
       />,
     );
-    expect(factoryEmbeddedHtml).toContain("夜间自动调度总控");
+    expect(factoryEmbeddedHtml).toContain("自动调度");
     expect(factoryEmbeddedHtml).toContain('data-testid="prismux-factory-panel"');
     expect(factoryEmbeddedHtml).toContain('data-testid="factory-goto-email-btn"');
-    expect(factoryEmbeddedHtml).toContain("默认关闭 · 待命");
-    expect(factoryEmbeddedHtml).toContain("归属工场");
-    expect(factoryEmbeddedHtml).toContain("归属主秘书");
+    expect(factoryEmbeddedHtml).toContain("已关闭");
+    expect(factoryEmbeddedHtml).toContain("邮箱通道");
+    expect(factoryEmbeddedHtml).toContain("策略设置");
     // Only a single master toggle exists on the Nightly Factory page (zero duplicate switches!)
     expect(factoryEmbeddedHtml.match(/data-testid="overnight-enabled-switch"/g)?.length).toBe(1);
     expect(factoryEmbeddedHtml).not.toContain('data-testid="overnight-imap-form"');

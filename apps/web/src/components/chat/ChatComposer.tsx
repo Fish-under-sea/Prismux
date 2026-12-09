@@ -1152,9 +1152,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const activeArenaThreadRef = activeThreadId
     ? scopeThreadRef(environmentId, activeThreadId)
     : null;
-  const activeArenaMembership = useSplitArenaStore((state) =>
-    findActiveArenaForThread(state.sessionsById, activeArenaThreadRef),
-  );
+  const arenaSessionsById = useSplitArenaStore((state) => state.sessionsById);
+  const activeArenaMembership = findActiveArenaForThread(arenaSessionsById, activeArenaThreadRef);
   const { busyKey: arenaBusyKey, adoptCompetitor: adoptArenaCompetitor } = useSplitArenaActions();
   const splitArenaAvailable =
     props.splitArenaContext !== null &&

@@ -205,116 +205,118 @@ export function PrismuxRemoteConnectDialog({
         </DialogHeader>
 
         <DialogPanel>
-          <div
-            data-testid="remote-connect-panel-mobile-web"
-            className="space-y-3 rounded-lg border border-border/75 bg-muted/25 p-3.5 [[data-pmx-glass='1']_&]:border-border/60 [[data-pmx-glass='1']_&]:bg-background/45"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-semibold text-foreground">{copy.mobileWebTitle}</h3>
-                <p className="mt-0.5 text-xs text-muted-foreground">
-                  {activeEndpoint ? copy.mobileWebDesc : copy.mobileWebOfflineDesc}
-                </p>
-              </div>
-              {connectedClientCount !== null ? (
-                <Badge variant="outline" size="sm">
-                  {copy.mobileWebConnectedSessions(connectedClientCount)}
-                </Badge>
-              ) : null}
-            </div>
-
-            {activeEndpoint && activeMobileUrl ? (
-              <>
+          <div data-testid="remote-connect-panel-mobile-web" className="space-y-3">
+            {/* Compact single-row endpoint switcher & connected count */}
+            {endpoints.length > 1 || connectedClientCount !== null ? (
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 {endpoints.length > 1 ? (
                   <div className="flex flex-wrap items-center gap-1.5">
                     {endpoints.map((option) => (
                       <button
                         key={option.id}
                         type="button"
-                        aria-pressed={option.id === activeEndpoint.id}
+                        aria-pressed={option.id === activeEndpoint?.id}
                         onClick={() => setSelectedEndpointId(option.id)}
-                        className={getRemoteEndpointPillClass(option.id === activeEndpoint.id)}
+                        className={getRemoteEndpointPillClass(option.id === activeEndpoint?.id)}
                       >
                         {option.label}
                       </button>
                     ))}
                   </div>
+                ) : (
+                  <span className="text-xs font-medium text-muted-foreground">
+                    {activeEndpoint
+                      ? activeEndpoint.kind === "tailscale"
+                        ? "Tailscale HTTPS"
+                        : "LAN"
+                      : copy.mobileWebTitle}
+                  </span>
+                )}
+                {connectedClientCount !== null ? (
+                  <Badge variant="outline" size="sm">
+                    {copy.mobileWebConnectedSessions(connectedClientCount)}
+                  </Badge>
                 ) : null}
+              </div>
+            ) : null}
 
-                <div className="flex flex-col items-center gap-3 rounded-lg border border-border/70 bg-background/65 p-3 sm:flex-row">
-                  <div className="shrink-0 rounded-lg border border-black/10 bg-white p-2 shadow-xs">
-                    <QRCodeSvg
-                      value={activeMobileUrl}
-                      size={152}
-                      level="M"
-                      marginSize={1}
-                      title={copy.mobileWebTitle}
-                    />
-                  </div>
-                  <div className="flex min-w-0 flex-1 flex-col gap-2.5">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Badge variant="outline" size="sm">
-                        {activeEndpoint.kind === "tailscale" ? "Tailscale HTTPS" : "LAN"}
-                      </Badge>
-                      {pairingCredential ? (
-                        <Badge variant="success" size="sm">
-                          {copy.mobileWebPairingReadyBadge}
-                        </Badge>
-                      ) : null}
-                    </div>
-                    <div className="flex items-center gap-1.5 rounded-md border border-border/75 bg-muted/45 px-2 py-1">
-                      <code
-                        data-testid="mobile-web-active-url"
-                        className="min-w-0 flex-1 truncate font-mono text-xs text-foreground"
-                      >
-                        {activeMobileUrl}
-                      </code>
-                      <Button
-                        type="button"
-                        size="icon-xs"
-                        variant="ghost-muted"
-                        aria-label={isCopied ? copy.copied : copy.copyLink}
-                        onClick={() => copyToClipboard(activeMobileUrl)}
-                      >
-                        {isCopied ? (
-                          <CheckIcon className="size-3 text-success" />
-                        ) : (
-                          <CopyIcon className="size-3" />
-                        )}
-                      </Button>
-                    </div>
-                    {canWriteAccess && primaryEnvironmentId !== null ? (
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        data-testid="mobile-web-create-pairing-button"
-                        disabled={isCreatingPairing}
-                        onClick={() => void handleCreateOneTimePairing()}
-                      >
-                        {isCreatingPairing ? (
-                          <Spinner size="xs" />
-                        ) : (
-                          <KeyRoundIcon aria-hidden className="size-3" />
-                        )}
-                        <span>
-                          {isCreatingPairing
-                            ? copy.mobileWebCreatingPairing
-                            : copy.mobileWebCreatePairing}
-                        </span>
-                      </Button>
-                    ) : null}
-                    <p className="text-2xs leading-relaxed text-muted-foreground">
-                      {copy.mobileWebPocketHint}
-                    </p>
-                  </div>
+            {activeEndpoint && activeMobileUrl ? (
+              <div className="flex flex-col items-center gap-4 rounded-xl border border-border/70 bg-muted/20 p-4 sm:flex-row [[data-pmx-glass='1']_&]:border-border/60 [[data-pmx-glass='1']_&]:bg-background/45">
+                <div className="shrink-0 rounded-xl border border-black/10 bg-white p-2.5 shadow-xs">
+                  <QRCodeSvg
+                    value={activeMobileUrl}
+                    size={148}
+                    level="M"
+                    marginSize={1}
+                    title={copy.mobileWebTitle}
+                  />
                 </div>
-              </>
+                <div className="flex min-w-0 flex-1 flex-col gap-2.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge variant="outline" size="sm">
+                      {activeEndpoint.kind === "tailscale" ? "Tailscale HTTPS" : "LAN"}
+                    </Badge>
+                    {pairingCredential ? (
+                      <Badge variant="success" size="sm">
+                        {copy.mobileWebPairingReadyBadge}
+                      </Badge>
+                    ) : null}
+                  </div>
+                  <div className="flex items-center gap-1.5 rounded-lg border border-border/75 bg-background/70 px-2.5 py-1.5">
+                    <code
+                      data-testid="mobile-web-active-url"
+                      className="min-w-0 flex-1 truncate font-mono text-xs text-foreground"
+                    >
+                      {activeMobileUrl}
+                    </code>
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost-muted"
+                      aria-label={isCopied ? copy.copied : copy.copyLink}
+                      onClick={() => copyToClipboard(activeMobileUrl)}
+                    >
+                      {isCopied ? (
+                        <CheckIcon className="size-3 text-success" />
+                      ) : (
+                        <CopyIcon className="size-3" />
+                      )}
+                    </Button>
+                  </div>
+                  {canWriteAccess && primaryEnvironmentId !== null ? (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      data-testid="mobile-web-create-pairing-button"
+                      disabled={isCreatingPairing}
+                      onClick={() => void handleCreateOneTimePairing()}
+                    >
+                      {isCreatingPairing ? (
+                        <Spinner size="xs" />
+                      ) : (
+                        <KeyRoundIcon aria-hidden className="size-3" />
+                      )}
+                      <span>
+                        {isCreatingPairing
+                          ? copy.mobileWebCreatingPairing
+                          : copy.mobileWebCreatePairing}
+                      </span>
+                    </Button>
+                  ) : null}
+                  <p className="text-2xs leading-relaxed text-muted-foreground">
+                    {copy.mobileWebPocketHint}
+                  </p>
+                </div>
+              </div>
             ) : (
-              <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border/75 bg-background/40 px-4 py-5 text-center">
+              <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-border/75 bg-background/40 px-4 py-6 text-center">
                 <span className="grid size-9 place-items-center rounded-full bg-muted text-muted-foreground">
                   <WifiOffIcon aria-hidden className="size-4" />
                 </span>
+                <p className="max-w-xs text-xs text-muted-foreground">
+                  {copy.mobileWebOfflineDesc}
+                </p>
                 <Button
                   type="button"
                   size="sm"
