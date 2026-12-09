@@ -131,7 +131,7 @@ describe("runProcess", () => {
       );
 
       const error = yield* runWith(spawner)({
-        command: "jj",
+        command: "fake-vcs-bin",
         args: ["--version"],
         cwd: "/repo",
       }).pipe(Effect.flip);
@@ -140,7 +140,7 @@ describe("runProcess", () => {
       if (error._tag !== "ProcessSpawnError") {
         return expect.fail("Expected ProcessSpawnError");
       }
-      expect(error).toMatchObject({ command: "jj", argumentCount: 1, cwd: "/repo" });
+      expect(error).toMatchObject({ command: "fake-vcs-bin", argumentCount: 1, cwd: "/repo" });
       expect(error.cause).toBe(defect);
     }),
   );

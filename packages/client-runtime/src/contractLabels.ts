@@ -199,10 +199,6 @@ const INSTALL_HINTS = [
   msg("Install Git from {url} or with your package manager.", {
     url: "https://git-scm.com/downloads",
   }),
-  msg("Install Jujutsu with {command} or from {url}.", {
-    command: "`brew install jj`",
-    url: "https://github.com/jj-vcs/jj",
-  }),
   msg(
     "Install the GitHub command-line tool ({cli}) via {url} or your package manager (for example {command}).",
     {
