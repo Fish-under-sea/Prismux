@@ -739,6 +739,81 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(prismux-
   }
 }
 
+/* Edge sheets slide the whole panel in from its edge on the critically damped
+   spring (an overshoot would pull the panel away from the window edge) and fade
+   in faster than they travel, so the glass reads as solid while it moves. They
+   leave on an ease-in at 0.6x the entrance. --pmx-sheet-duration carries the
+   user's panel-animation duration when the caller passes one. */
+@utility motion-sheet {
+  --pmx-sheet-in: var(--pmx-sheet-duration, var(--pmx-dur-sheet));
+  --pmx-sheet-out: calc(var(--pmx-sheet-in) * 0.6);
+  --tw-duration: var(--pmx-sheet-in);
+  --tw-ease: var(--pmx-ease-spring-smooth);
+  transition-property: translate, opacity;
+  transition-duration: var(--pmx-sheet-in), var(--pmx-sheet-out);
+  transition-timing-function: var(--pmx-ease-spring-smooth), var(--pmx-ease-out);
+
+  &[data-ending-style] {
+    --tw-duration: var(--pmx-sheet-out);
+    --tw-ease: var(--pmx-ease-exit);
+    transition-duration: var(--pmx-sheet-out);
+    transition-timing-function: var(--pmx-ease-exit);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    --tw-duration: var(--pmx-dur-reduced);
+    --tw-ease: ease;
+    transition-property: opacity;
+    transition-duration: var(--pmx-dur-reduced);
+    transition-timing-function: ease;
+  }
+}
+
+/* The scrim behind a sheet tracks the sheet's own entrance and exit timing. */
+@utility motion-sheet-scrim {
+  --pmx-sheet-in: var(--pmx-sheet-duration, var(--pmx-dur-sheet));
+  transition-property: opacity, -webkit-backdrop-filter, backdrop-filter;
+  transition-duration: var(--pmx-sheet-in);
+  transition-timing-function: var(--pmx-ease-out);
+
+  &[data-ending-style] {
+    transition-duration: calc(var(--pmx-sheet-in) * 0.6);
+    transition-timing-function: var(--pmx-ease-exit);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition-property: opacity;
+    transition-duration: var(--pmx-dur-reduced);
+    transition-timing-function: ease;
+  }
+}
+
+/* Notification banners: transform rides the spring for arrival, restacking and
+   the snap-back after an unfinished swipe, while opacity fades in faster than
+   the card travels. A dismissal leaves on an ease-in in under half the entrance;
+   a swipe dismissal keeps the finger's momentum on an ease-out instead. Base UI
+   drops the transition while a swipe is live, so the card tracks the pointer. */
+@utility motion-toast {
+  transition-property: transform, opacity, height;
+  transition-duration: var(--pmx-dur-toast-in), var(--pmx-dur-toast-fade), 150ms;
+  transition-timing-function: var(--pmx-ease-spring), var(--pmx-ease-out), var(--pmx-ease-out);
+
+  &[data-ending-style] {
+    transition-duration: var(--pmx-dur-toast-out), var(--pmx-dur-toast-out), 150ms;
+    transition-timing-function: var(--pmx-ease-exit), var(--pmx-ease-exit), var(--pmx-ease-out);
+  }
+
+  &[data-ending-style][data-swipe-direction] {
+    transition-timing-function: var(--pmx-ease-out);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition-property: opacity;
+    transition-duration: var(--pmx-dur-reduced);
+    transition-timing-function: ease;
+  }
+}
+
 @utility topbar-scroll-fade {
   -webkit-mask-image:
     linear-gradient(
@@ -4014,7 +4089,9 @@ html[data-pmx-glass="1"] [data-slot="popover-popup"]:has([data-turn-usage-popove
      spring  — ζ ≈ 0.82, 1.1% peak overshoot: popovers, dialogs, sliding pills.
      snappy  — ζ ≈ 0.72, 3.8% overshoot; reserved for tiny travel (button release,
                switch thumb) where the overshoot stays well under one pixel.
-     Both stay inside the mandate's "critically / slightly under-damped" band. */
+     smooth  — ζ = 1, critically damped, no overshoot: edge-attached sheets, which
+               would open a gap against the window edge if they overshot.
+     All stay inside the mandate's "critically / slightly under-damped" band. */
   --pmx-ease-spring: linear(
     0,
     0.024,
@@ -4099,6 +4176,48 @@ html[data-pmx-glass="1"] [data-slot="popover-popup"]:has([data-turn-usage-popove
     0.9988,
     1
   );
+  --pmx-ease-spring-smooth: linear(
+    0,
+    0.024,
+    0.0823,
+    0.1594,
+    0.2448,
+    0.3315,
+    0.4152,
+    0.4934,
+    0.5646,
+    0.6282,
+    0.6844,
+    0.7334,
+    0.7758,
+    0.8122,
+    0.8432,
+    0.8694,
+    0.8916,
+    0.9102,
+    0.9258,
+    0.9388,
+    0.9496,
+    0.9586,
+    0.966,
+    0.9722,
+    0.9772,
+    0.9814,
+    0.9848,
+    0.9876,
+    0.9899,
+    0.9918,
+    0.9933,
+    0.9946,
+    0.9956,
+    0.9964,
+    0.9971,
+    0.9977,
+    0.9981,
+    0.9985,
+    0.9988,
+    1
+  );
   /* Mandate curves: layout/drawer settle and press/selection feedback. */
   --pmx-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --pmx-ease-press: cubic-bezier(0.2, 0, 0, 1);
@@ -4110,6 +4229,14 @@ html[data-pmx-glass="1"] [data-slot="popover-popup"]:has([data-turn-usage-popove
   --pmx-dur-pop-out: 140ms;
   --pmx-dur-modal-in: 400ms;
   --pmx-dur-modal-out: 180ms;
+  /* Sheets travel a whole panel width, so they get a longer settle; callers that
+     pass the user's panel-animation duration override it via --pmx-sheet-duration. */
+  --pmx-dur-sheet: 420ms;
+  /* Notification banners slide in on the spring, fade in faster than they travel,
+     and leave in well under half the entrance. */
+  --pmx-dur-toast-in: 500ms;
+  --pmx-dur-toast-fade: 260ms;
+  --pmx-dur-toast-out: 240ms;
 
   /* Layered glass elevation: a contact hairline, a tight key shadow and a wide
      ambient falloff (macOS menus / sheets) instead of one flat blur. */

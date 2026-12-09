@@ -131,7 +131,7 @@ function errorDescriptionClampClass(type: unknown, description: unknown): string
 const toastCornerDismissClass = "absolute z-20 -top-1.5 -right-1.5";
 const toastCornerOrbClass = cn(
   "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border/60 bg-popover/92 text-muted-foreground shadow-sm outline-none backdrop-blur-sm",
-  "transition-[color,background-color,box-shadow] hover:bg-popover hover:text-foreground",
+  "motion-press hover:bg-popover hover:text-foreground active:scale-90",
   "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
 );
 
@@ -637,7 +637,7 @@ function Toasts({ position }: { position: ToastPosition }) {
               data-testid="toast-queue-toggle"
               aria-expanded={isQueueExpanded}
               onClick={() => setPinnedExpanded(!isQueueExpanded)}
-              className="dropdown-glass inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border/75 px-2.5 py-1 text-2xs font-medium text-foreground shadow-sm transition-colors hover:bg-foreground/[0.08]"
+              className="dropdown-glass inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border/75 px-2.5 py-1 text-2xs font-medium text-foreground shadow-sm motion-press hover:bg-foreground/[0.08] active:scale-[0.96]"
             >
               <LayersIcon className="size-3 text-primary" aria-hidden="true" />
               <span>
@@ -653,7 +653,7 @@ function Toasts({ position }: { position: ToastPosition }) {
                 type="button"
                 data-testid="toast-queue-clear-all"
                 onClick={handleDismissAll}
-                className="dropdown-glass inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/75 px-2 py-1 text-2xs font-medium text-muted-foreground shadow-sm transition-colors hover:bg-foreground/[0.08] hover:text-foreground"
+                className="dropdown-glass inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/75 px-2 py-1 text-2xs font-medium text-muted-foreground shadow-sm motion-press hover:bg-foreground/[0.08] hover:text-foreground active:scale-[0.96]"
               >
                 {gt("Clear all")}
               </button>
@@ -671,7 +671,7 @@ function Toasts({ position }: { position: ToastPosition }) {
           return (
             <Toast.Root
               className={cn(
-                "dropdown-glass absolute z-[calc(9999-var(--toast-index))] w-full overflow-visible select-none rounded-lg text-popover-foreground shadow-xl shadow-black/25 [transition:transform_.5s_cubic-bezier(.22,1,.36,1),opacity_.5s,height_.15s]",
+                "dropdown-glass absolute z-[calc(9999-var(--toast-index))] w-full overflow-visible select-none rounded-lg text-popover-foreground shadow-glass-pop dark:shadow-glass-pop-dark motion-toast",
                 "data-[position*=right]:right-0 data-[position*=right]:left-auto",
                 "data-[position*=left]:right-auto data-[position*=left]:left-0",
                 "data-[position*=center]:right-0 data-[position*=center]:left-0",
@@ -826,7 +826,7 @@ function AnchoredToasts() {
               >
                 <Toast.Root
                   className={cn(
-                    "dropdown-glass relative overflow-visible text-balance text-popover-foreground text-xs shadow-xl shadow-black/25 transition-[scale,opacity] data-ending-style:scale-98 data-starting-style:scale-98 data-ending-style:opacity-0 data-starting-style:opacity-0",
+                    "dropdown-glass relative overflow-visible text-balance text-popover-foreground text-xs shadow-glass-pop dark:shadow-glass-pop-dark motion-popover origin-(--transform-origin) data-ending-style:scale-98 data-starting-style:scale-95 data-ending-style:opacity-0 data-starting-style:opacity-0",
                     tooltipStyle ? "rounded-md" : "rounded-lg",
                   )}
                   data-slot="toast-popup"
