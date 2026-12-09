@@ -1,11 +1,11 @@
 const DIALOG_BACKDROP_BASE_CLASS =
-  "fixed inset-0 z-50 transition-[opacity,backdrop-filter] duration-[240ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-opacity motion-reduce:duration-150 [-webkit-app-region:no-drag] data-ending-style:opacity-0 data-starting-style:opacity-0";
+  "fixed inset-0 z-50 transition-[opacity,backdrop-filter] duration-[240ms] ease-[cubic-bezier(0.32,0.72,0,1)] data-ending-style:duration-(--pmx-dur-modal-out) data-ending-style:ease-(--pmx-ease-exit) motion-reduce:transition-opacity motion-reduce:duration-150 [-webkit-app-region:no-drag] data-ending-style:opacity-0 data-starting-style:opacity-0";
 
 const DIALOG_BACKDROP_CLASS = `dialog-backdrop ${DIALOG_BACKDROP_BASE_CLASS}`;
 const DIALOG_MEDIA_BACKDROP_CLASS = `${DIALOG_BACKDROP_BASE_CLASS} bg-black/75 backdrop-blur-none`;
 
 const DIALOG_POPUP_BASE_CLASS =
-  "-translate-y-[calc(1.25rem*var(--nested-dialogs,0))] relative flex min-h-0 w-full min-w-0 scale-[calc(1-0.1*var(--nested-dialogs,0))] flex-col opacity-[calc(1-0.1*var(--nested-dialogs,0))] outline-none transition-[scale,opacity,translate] duration-[260ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-opacity motion-reduce:duration-150 will-change-transform data-nested:data-ending-style:translate-y-8 data-nested:data-starting-style:translate-y-8 data-nested-dialog-open:origin-top data-ending-style:scale-[0.975] data-ending-style:translate-y-1 data-starting-style:scale-[0.965] data-starting-style:translate-y-2 data-ending-style:opacity-0 data-starting-style:opacity-0 [-webkit-app-region:no-drag]";
+  "-translate-y-[calc(1.25rem*var(--nested-dialogs,0))] relative flex min-h-0 w-full min-w-0 scale-[calc(1-0.1*var(--nested-dialogs,0))] flex-col opacity-[calc(1-0.1*var(--nested-dialogs,0))] outline-none motion-dialog will-change-transform data-nested:data-ending-style:translate-y-8 data-nested:data-starting-style:translate-y-8 data-nested-dialog-open:origin-top data-ending-style:scale-[0.98] data-ending-style:translate-y-0.5 data-starting-style:scale-[0.94] data-starting-style:translate-y-3 data-ending-style:opacity-0 data-starting-style:opacity-0 [-webkit-app-region:no-drag]";
 
 const DIALOG_POPUP_CLASS = `dialog-glass ${DIALOG_POPUP_BASE_CLASS} rounded-2xl border`;
 const DIALOG_MEDIA_POPUP_CLASS = `${DIALOG_POPUP_BASE_CLASS} max-h-[92vh] w-auto max-w-[92vw] overflow-visible rounded-none border border-transparent bg-transparent p-0 shadow-none`;

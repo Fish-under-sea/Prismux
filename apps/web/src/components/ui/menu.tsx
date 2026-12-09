@@ -2,6 +2,7 @@ import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { CheckIcon, ChevronRightIcon, SearchIcon } from "lucide-react";
 import * as React from "react";
 
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
 import { buttonVariants } from "./button";
 import { renderClosingPositioner } from "./closing-positioner";
@@ -18,6 +19,9 @@ interface SubmenuInstanceContextValue {
 }
 
 const SubmenuInstanceContext = React.createContext<SubmenuInstanceContextValue | null>(null);
+
+type SubmenuOpenChangeHandler = NonNullable<MenuPrimitive.SubmenuRoot.Props["onOpenChange"]>;
+type SubmenuOpenChangeDetails = Parameters<SubmenuOpenChangeHandler>[1];
 
 function composeRefs<T>(
   ...refs: readonly (React.Ref<T> | ((node: T | null) => void) | undefined)[]
@@ -84,7 +88,7 @@ function MenuPopup({
       >
         <MenuPrimitive.Popup
           className={cn(
-            "dropdown-glass relative flex origin-(--transform-origin) overflow-hidden rounded-lg bg-clip-padding shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] outline-none transition-[scale,opacity] duration-[180ms] ease-[cubic-bezier(0.32,0.72,0,1)] will-change-[scale,opacity] motion-reduce:transition-opacity motion-reduce:duration-150 data-starting-style:scale-[0.96] data-starting-style:opacity-0 data-ending-style:scale-[0.97] data-ending-style:opacity-0 focus:outline-none dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]",
+            "dropdown-glass relative flex origin-(--transform-origin) overflow-hidden rounded-lg bg-clip-padding shadow-glass-pop outline-none motion-popover will-change-[scale,opacity] data-starting-style:scale-[0.95] data-starting-style:opacity-0 data-ending-style:scale-[0.98] data-ending-style:opacity-0 focus:outline-none dark:shadow-glass-pop-dark",
             // Electron drag hit-testing ignores z-index; opt portaled menus out to keep overlapping rows
             // hoverable.
             "[-webkit-app-region:no-drag]",
@@ -369,15 +373,22 @@ function MenuSub({
   const open = isControlled ? openProp : uncontrolledOpen;
   const triggerElRef = React.useRef<HTMLElement | null>(null);
   const popupElRef = React.useRef<HTMLElement | null>(null);
-  const onOpenChangeRef = React.useRef(onOpenChange);
-  onOpenChangeRef.current = onOpenChange;
 
-  const forceClose = React.useCallback(() => {
+  const forceClose = () => {
     if (!isControlled) {
       setUncontrolledOpen(false);
     }
-  }, [isControlled]);
+  };
 
+  // The aim cone runs a deferred close after later renders, so it must reach the latest handler.
+  const closeAfterAim = useStableCallback((eventDetails: SubmenuOpenChangeDetails) => {
+    if (!isControlled) {
+      setUncontrolledOpen(false);
+    }
+    onOpenChange?.(false, eventDetails);
+  });
+
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- keeps the parent menu's aim-cone registry in step with this open submenu; the entry is removed on close or unmount
   React.useEffect(() => {
     if (!parentAim) return;
     if (open) {
@@ -395,32 +406,23 @@ function MenuSub({
     return undefined;
   }, [forceClose, open, parentAim, submenuId]);
 
-  const instanceCtx = React.useMemo<SubmenuInstanceContextValue>(
-    () => ({
-      id: submenuId,
-      setTriggerElement: (el) => {
-        triggerElRef.current = el;
-      },
-      setPopupElement: (el) => {
-        popupElRef.current = el;
-      },
-    }),
-    [submenuId],
-  );
+  const instanceCtx: SubmenuInstanceContextValue = {
+    id: submenuId,
+    setTriggerElement: (el) => {
+      triggerElRef.current = el;
+    },
+    setPopupElement: (el) => {
+      popupElRef.current = el;
+    },
+  };
 
-  const handleOpenChange: NonNullable<MenuPrimitive.SubmenuRoot.Props["onOpenChange"]> = (
-    nextOpen,
-    eventDetails,
-  ) => {
+  const handleOpenChange: SubmenuOpenChangeHandler = (nextOpen, eventDetails) => {
     if (!nextOpen && parentAim && eventDetails.reason === "trigger-hover") {
       const ev = eventDetails.event as
         | { readonly pointerType?: string; readonly clientX?: number; readonly clientY?: number }
         | undefined;
       const deferred = parentAim.shouldDeferSubmenuClose(submenuId, ev ?? null, () => {
-        if (!isControlled) {
-          setUncontrolledOpen(false);
-        }
-        onOpenChangeRef.current?.(false, eventDetails);
+        closeAfterAim(eventDetails);
       });
       if (deferred) {
         eventDetails.cancel();
@@ -460,13 +462,9 @@ function MenuSubTrigger({
   density?: "default" | "touch";
 }) {
   const submenuCtx = React.useContext(SubmenuInstanceContext);
-  const mergedRef = React.useMemo(
-    () =>
-      composeRefs<HTMLDivElement>(
-        ref as React.Ref<HTMLDivElement> | undefined,
-        submenuCtx?.setTriggerElement,
-      ),
-    [ref, submenuCtx],
+  const mergedRef = composeRefs<HTMLDivElement>(
+    ref as React.Ref<HTMLDivElement> | undefined,
+    submenuCtx?.setTriggerElement,
   );
 
   return (
@@ -503,13 +501,9 @@ function MenuSubPopup({
 }) {
   const defaultAlignOffset = align !== "center" ? -5 : undefined;
   const submenuCtx = React.useContext(SubmenuInstanceContext);
-  const mergedRef = React.useMemo(
-    () =>
-      composeRefs<HTMLDivElement>(
-        ref as React.Ref<HTMLDivElement> | undefined,
-        submenuCtx?.setPopupElement,
-      ),
-    [ref, submenuCtx],
+  const mergedRef = composeRefs<HTMLDivElement>(
+    ref as React.Ref<HTMLDivElement> | undefined,
+    submenuCtx?.setPopupElement,
   );
 
   return (
