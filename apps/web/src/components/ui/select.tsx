@@ -129,7 +129,7 @@ function SelectPopup({
       >
         <SelectPrimitive.Popup
           // Electron drag hit-testing ignores z-index; items over a drag region would swallow clicks.
-          className="origin-(--transform-origin) rounded-lg bg-transparent text-foreground outline-none transition-[scale,opacity] duration-[180ms] ease-[cubic-bezier(0.32,0.72,0,1)] will-change-[scale,opacity] motion-reduce:transition-opacity motion-reduce:duration-150 data-starting-style:scale-[0.96] data-starting-style:opacity-0 data-ending-style:scale-[0.97] data-ending-style:opacity-0 [-webkit-app-region:no-drag] [backdrop-filter:none] [-webkit-backdrop-filter:none]"
+          className="origin-(--transform-origin) rounded-lg bg-transparent text-foreground outline-none motion-popover will-change-[scale,opacity] data-starting-style:scale-[0.95] data-starting-style:opacity-0 data-ending-style:scale-[0.98] data-ending-style:opacity-0 [-webkit-app-region:no-drag] [backdrop-filter:none] [-webkit-backdrop-filter:none]"
           data-pmx-overlay-shell="transparent"
           data-slot="select-popup"
           {...props}
@@ -137,7 +137,7 @@ function SelectPopup({
           <div
             data-pmx-glass-zone="overlays"
             className={cn(
-              "dropdown-glass relative flex max-h-(--available-height) flex-col overflow-hidden rounded-lg bg-clip-padding shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]",
+              "dropdown-glass relative flex max-h-(--available-height) flex-col overflow-hidden rounded-lg bg-clip-padding shadow-glass-pop dark:shadow-glass-pop-dark",
               matchTriggerWidth && "min-w-(--anchor-width)",
             )}
           >
