@@ -5,7 +5,7 @@
     {
       "id": "qq",
       "packageName": "@prismux/plugin-qq",
-      "version": "0.5.0-rc.1",
+      "version": "0.5.0-rc.2",
       "description": "OneBot v11 QQ private Chief Supervisor bridge and isolated group companion plugin.",
       "engines": {
         "prismux": ">=0.1.2-0 <2.0.0 || >=0.1.1-0 <2.0.0 || >=0.1.0-0 <2.0.0 || >=0.0.1-0 <0.1.0"
@@ -22,14 +22,14 @@
         "pty:spawn"
       ],
       "modelVisible": false,
-      "sha256": "6c4ebff4dee5578ab3611c6e22c61478f587a94161cab10d331649863e36e97a",
-      "bytes": 1033234,
+      "sha256": "a8c41b8f7e64d996d1a914d7cd8c82d3398d8d006e6429fec41260ba1ad102bf",
+      "bytes": 1033232,
       "status": "verified"
     },
     {
       "id": "composer-mascots",
       "packageName": "@prismux/plugin-composer-mascots",
-      "version": "0.5.0-rc.1",
+      "version": "0.5.0-rc.2",
       "description": "Official Harness-aware pixel AI companion mascot pack for the Prismux Chat Composer roof slot (9/9 Harnesses, Peek-First FSM, right-click companion picker, 0 Token).",
       "engines": {
         "prismux": ">=0.1.2-0 <2.0.0 || >=0.1.1-0 <2.0.0 || >=0.1.0-0 <2.0.0 || >=0.0.1-0 <0.1.0"
@@ -37,8 +37,8 @@
       "realms": ["daemon", "ui"],
       "permissions": ["ui:panel"],
       "modelVisible": false,
-      "sha256": "453c486a61f6f2c247ca5d8cb105fb94a539b8773face2a6f220d3555a26302e",
-      "bytes": 410124,
+      "sha256": "e1756295985d4db51a01f787f1227e9f14ad813a2a5cc8c73a37aef902edc89b",
+      "bytes": 410121,
       "status": "verified"
     }
   ],
