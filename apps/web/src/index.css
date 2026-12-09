@@ -214,6 +214,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(prismux-
   /* The composer's elevation: a soft drop pulled in under the surface, shared
      by the composer, its context strip and attached banners. */
   --shadow-composer: 0 1px 2px rgb(0 0 0 / 5%);
+  /* Layered glass elevation (values live in :root as --pmx-shadow-glass-*). */
+  --shadow-glass-pop: var(--pmx-shadow-glass-pop);
+  --shadow-glass-pop-dark: var(--pmx-shadow-glass-pop-dark);
   --shadow-composer-dark: 0 14px 32px -18px rgb(0 0 0 / 75%);
   /* Overlap the lower toolbar backdrop by one pixel to cover the composer seam. */
   --spacing-composer-seam: calc(var(--spacing) * 4 - 1px);
@@ -386,9 +389,50 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(prismux-
   background: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+  /* Liquid-glass specular rim: a bright top edge where light catches the pane,
+     a hairline inner ring and a faint grounding edge at the bottom. It rides on
+     Tailwind's --tw-inset-shadow slot and repeats Tailwind's own box-shadow
+     composition, so elevation/ring utilities on the same element still compose
+     with it instead of overriding it. */
+  --tw-inset-shadow:
+    inset 0 1px 0 0 rgb(255 255 255 / 55%), inset 0 0 0 0.5px rgb(255 255 255 / 22%),
+    inset 0 -0.5px 0 0 rgb(0 0 0 / 5%);
+  box-shadow:
+    var(--tw-inset-shadow), var(--tw-inset-ring-shadow, 0 0 #0000),
+    var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000),
+    var(--tw-shadow, 0 0 #0000);
 
+  @variant dark {
+    --tw-inset-shadow:
+      inset 0 1px 0 0 rgb(255 255 255 / 8%), inset 0 0 0 0.5px rgb(255 255 255 / 4%),
+      inset 0 -1px 0 0 rgb(0 0 0 / 22%);
+  }
+
+  /* Mandate fallbacks: no backdrop-filter support, reduced transparency, GPU-less
+     rendering (where blur may silently not paint) and forced colours all fall
+     back to an opaque, high-contrast surface. */
   @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
     background: var(--background) !important;
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    background: var(--background) !important;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  :where(html[data-prismux-gpu="0"], html[data-pmx-gpu="0"]) & {
+    background: var(--background) !important;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  @media (forced-colors: active) {
+    --tw-inset-shadow: 0 0 #0000;
+    background: Canvas !important;
+    border-color: CanvasText;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 }
 
@@ -448,27 +492,82 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(prismux-
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
   border-color: color-mix(in srgb, var(--contrast-foreground) 10%, transparent);
-  box-shadow: 0 24px 64px -24px rgb(0 0 0 / 65%);
+  /* Window-class elevation: hairline contact, a tight key shadow and a wide,
+     soft ambient falloff (macOS sheets/alerts), instead of one flat blur. */
+  --tw-shadow: var(--pmx-shadow-glass-modal);
+  /* Liquid-glass specular rim: a bright top edge where light catches the pane,
+     a hairline inner ring and a faint grounding edge at the bottom. It rides on
+     Tailwind's --tw-inset-shadow slot and repeats Tailwind's own box-shadow
+     composition, so elevation/ring utilities on the same element still compose
+     with it instead of overriding it. */
+  --tw-inset-shadow:
+    inset 0 1px 0 0 rgb(255 255 255 / 70%), inset 0 0 0 0.5px rgb(255 255 255 / 30%),
+    inset 0 -0.5px 0 0 rgb(0 0 0 / 5%);
+  box-shadow:
+    var(--tw-inset-shadow), var(--tw-inset-ring-shadow, 0 0 #0000),
+    var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000),
+    var(--tw-shadow, 0 0 #0000);
 
   @variant dark {
-    border-color: color-mix(in srgb, var(--color-white) 8%, transparent);
-    box-shadow:
-      inset 0 1px rgb(255 255 255 / 4%),
-      0 24px 72px -20px rgb(0 0 0 / 90%);
+    --tw-inset-shadow:
+      inset 0 1px 0 0 rgb(255 255 255 / 10%), inset 0 0 0 0.5px rgb(255 255 255 / 5%),
+      inset 0 -1px 0 0 rgb(0 0 0 / 22%);
   }
 
+  @variant dark {
+    border-color: color-mix(in srgb, var(--color-white) 9%, transparent);
+    --tw-shadow: var(--pmx-shadow-glass-modal-dark);
+  }
+
+  /* Mandate fallbacks: no backdrop-filter support, reduced transparency, GPU-less
+     rendering (where blur may silently not paint) and forced colours all fall
+     back to an opaque, high-contrast surface. */
   @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
     background: var(--popover) !important;
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    background: var(--popover) !important;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  :where(html[data-prismux-gpu="0"], html[data-pmx-gpu="0"]) & {
+    background: var(--popover) !important;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  @media (forced-colors: active) {
+    --tw-inset-shadow: 0 0 #0000;
+    background: Canvas !important;
+    border-color: CanvasText;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 }
 
 @utility dialog-backdrop {
-  background: color-mix(in srgb, var(--background) 60%, transparent);
-  -webkit-backdrop-filter: blur(4px);
-  backdrop-filter: blur(4px);
+  /* A dimmed, slightly desaturated scrim keeps focus on the sheet above it the
+     way macOS dims a window behind a modal, without a heavy blur pass. */
+  background: color-mix(in srgb, var(--background) 56%, transparent);
+  -webkit-backdrop-filter: blur(4px) saturate(0.9);
+  backdrop-filter: blur(4px) saturate(0.9);
 
   @variant dark {
-    background: color-mix(in srgb, var(--background) 64%, transparent);
+    background: color-mix(in srgb, var(--background) 62%, transparent);
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    background: color-mix(in srgb, var(--background) 82%, transparent);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  :where(html[data-prismux-gpu="0"], html[data-pmx-gpu="0"]) & {
+    background: color-mix(in srgb, var(--background) 82%, transparent);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 }
 
@@ -481,9 +580,137 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(prismux-
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
   border: 1px solid color-mix(in srgb, var(--contrast-foreground) 10%, transparent);
+  /* Liquid-glass specular rim: a bright top edge where light catches the pane,
+     a hairline inner ring and a faint grounding edge at the bottom. It rides on
+     Tailwind's --tw-inset-shadow slot and repeats Tailwind's own box-shadow
+     composition, so elevation/ring utilities on the same element still compose
+     with it instead of overriding it. */
+  --tw-inset-shadow:
+    inset 0 1px 0 0 rgb(255 255 255 / 60%), inset 0 0 0 0.5px rgb(255 255 255 / 26%),
+    inset 0 -0.5px 0 0 rgb(0 0 0 / 5%);
+  box-shadow:
+    var(--tw-inset-shadow), var(--tw-inset-ring-shadow, 0 0 #0000),
+    var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000),
+    var(--tw-shadow, 0 0 #0000);
 
+  @variant dark {
+    --tw-inset-shadow:
+      inset 0 1px 0 0 rgb(255 255 255 / 9%), inset 0 0 0 0.5px rgb(255 255 255 / 5%),
+      inset 0 -1px 0 0 rgb(0 0 0 / 22%);
+  }
+
+  /* Mandate fallbacks: no backdrop-filter support, reduced transparency, GPU-less
+     rendering (where blur may silently not paint) and forced colours all fall
+     back to an opaque, high-contrast surface. */
   @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
     background: var(--popover) !important;
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    background: var(--popover) !important;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  :where(html[data-prismux-gpu="0"], html[data-pmx-gpu="0"]) & {
+    background: var(--popover) !important;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  @media (forced-colors: active) {
+    --tw-inset-shadow: 0 0 #0000;
+    background: Canvas !important;
+    border-color: CanvasText;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* ==========================================================================
+   Apple-style motion utilities. Surfaces arrive on a spring scaled from their
+   anchor (Base UI's --transform-origin) and leave on a short ease-in, so a
+   dismissal is roughly half as long as the entrance. Opacity never springs.
+   Reduced motion collapses everything to a brief opacity fade.
+   ========================================================================== */
+@utility motion-popover {
+  transition-property: scale, opacity, translate;
+  transition-duration: var(--pmx-dur-pop-in);
+  transition-timing-function: var(--pmx-ease-spring), var(--pmx-ease-out), var(--pmx-ease-spring);
+
+  &[data-ending-style] {
+    transition-duration: var(--pmx-dur-pop-out);
+    transition-timing-function: var(--pmx-ease-exit);
+  }
+
+  &[data-instant] {
+    transition-duration: 0ms;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition-property: opacity;
+    transition-duration: var(--pmx-dur-reduced);
+    transition-timing-function: ease;
+  }
+}
+
+/* Popovers also animate content-driven size changes; those settle on the
+   non-overshooting curve so a resizing panel never wobbles. */
+@utility motion-popover-resize {
+  transition-property: width, height, scale, opacity;
+  transition-duration: var(--pmx-dur-pop-in);
+  transition-timing-function:
+    var(--pmx-ease-out), var(--pmx-ease-out), var(--pmx-ease-spring), var(--pmx-ease-out);
+
+  &[data-ending-style] {
+    transition-duration: var(--pmx-dur-pop-out);
+    transition-timing-function: var(--pmx-ease-exit);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition-property: opacity;
+    transition-duration: var(--pmx-dur-reduced);
+    transition-timing-function: ease;
+  }
+}
+
+@utility motion-dialog {
+  transition-property: scale, opacity, translate;
+  transition-duration: var(--pmx-dur-modal-in);
+  transition-timing-function: var(--pmx-ease-spring), var(--pmx-ease-out), var(--pmx-ease-spring);
+
+  &[data-ending-style] {
+    transition-duration: var(--pmx-dur-modal-out);
+    transition-timing-function: var(--pmx-ease-exit);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition-property: opacity;
+    transition-duration: var(--pmx-dur-reduced);
+    transition-timing-function: ease;
+  }
+}
+
+/* Tactile press: colours ease on the shared continuity curve, while scale dips
+   in quickly on press and springs back on release (the release timing is the
+   resting state's, the press timing only applies while :active). */
+@utility motion-press {
+  transition-property: background-color, border-color, color, box-shadow, scale;
+  transition-duration: 150ms, 150ms, 150ms, 150ms, var(--pmx-dur-release);
+  transition-timing-function:
+    var(--pmx-ease-continuity), var(--pmx-ease-continuity), var(--pmx-ease-continuity),
+    var(--pmx-ease-continuity), var(--pmx-ease-spring-snappy);
+
+  &:active {
+    transition-duration: 150ms, 150ms, 150ms, 150ms, var(--pmx-dur-press);
+    transition-timing-function:
+      var(--pmx-ease-continuity), var(--pmx-ease-continuity), var(--pmx-ease-continuity),
+      var(--pmx-ease-continuity), var(--pmx-ease-press);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition-property: background-color, border-color, color, box-shadow;
+    transition-duration: 150ms;
   }
 }
 
@@ -3755,12 +3982,129 @@ html[data-pmx-glass="1"] [data-slot="popover-popup"]:has([data-turn-usage-popove
   --pmx-dur-base: 260ms;
   --pmx-dur-panel: 300ms;
   --pmx-dur-reduced: 150ms;
+
+  /* Apple-style spring family, sampled from a damped harmonic oscillator
+     x(t) = 1 - e^(-ζωt)(cos ω_d t + ζω/ω_d · sin ω_d t), normalised to settle
+     (|1 - x| < 0.1%) exactly at the end of the transition duration.
+     spring  — ζ ≈ 0.82, 1.1% peak overshoot: popovers, dialogs, sliding pills.
+     snappy  — ζ ≈ 0.72, 3.8% overshoot; reserved for tiny travel (button release,
+               switch thumb) where the overshoot stays well under one pixel.
+     Both stay inside the mandate's "critically / slightly under-damped" band. */
+  --pmx-ease-spring: linear(
+    0,
+    0.024,
+    0.0843,
+    0.1667,
+    0.2605,
+    0.3578,
+    0.4531,
+    0.5427,
+    0.6244,
+    0.6971,
+    0.7603,
+    0.8142,
+    0.8593,
+    0.8964,
+    0.9264,
+    0.9502,
+    0.9686,
+    0.9826,
+    0.9929,
+    1.0003,
+    1.0053,
+    1.0085,
+    1.0103,
+    1.011,
+    1.011,
+    1.0105,
+    1.0097,
+    1.0088,
+    1.0077,
+    1.0066,
+    1.0056,
+    1.0046,
+    1.0038,
+    1.003,
+    1.0024,
+    1.0018,
+    1.0013,
+    1.001,
+    1.0007,
+    1
+  );
+  --pmx-ease-spring-snappy: linear(
+    0,
+    0.0296,
+    0.104,
+    0.2051,
+    0.319,
+    0.4354,
+    0.547,
+    0.6491,
+    0.7389,
+    0.8153,
+    0.8782,
+    0.9283,
+    0.9668,
+    0.9952,
+    1.015,
+    1.0278,
+    1.035,
+    1.0381,
+    1.0381,
+    1.0359,
+    1.0325,
+    1.0283,
+    1.0238,
+    1.0194,
+    1.0153,
+    1.0116,
+    1.0084,
+    1.0058,
+    1.0036,
+    1.0019,
+    1.0007,
+    0.9998,
+    0.9991,
+    0.9988,
+    0.9986,
+    0.9985,
+    0.9986,
+    0.9987,
+    0.9988,
+    1
+  );
+  /* Mandate curves: layout/drawer settle and press/selection feedback. */
+  --pmx-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --pmx-ease-press: cubic-bezier(0.2, 0, 0, 1);
+  /* Asymmetric timing: surfaces arrive on a spring and leave quickly (Apple
+     dismissals are roughly half the entrance), so closing never feels sluggish. */
+  --pmx-dur-press: 110ms;
+  --pmx-dur-release: 320ms;
+  --pmx-dur-pop-in: 280ms;
+  --pmx-dur-pop-out: 140ms;
+  --pmx-dur-modal-in: 400ms;
+  --pmx-dur-modal-out: 180ms;
+
+  /* Layered glass elevation: a contact hairline, a tight key shadow and a wide
+     ambient falloff (macOS menus / sheets) instead of one flat blur. */
+  --pmx-shadow-glass-pop:
+    0 0 0 0.5px rgb(0 0 0 / 6%), 0 2px 6px -1px rgb(0 0 0 / 8%), 0 16px 40px -16px rgb(0 0 0 / 30%);
+  --pmx-shadow-glass-pop-dark:
+    0 0 0 0.5px rgb(0 0 0 / 55%), 0 4px 12px -4px rgb(0 0 0 / 45%),
+    0 22px 50px -18px rgb(0 0 0 / 78%);
+  --pmx-shadow-glass-modal:
+    0 0 0 0.5px rgb(0 0 0 / 6%), 0 4px 14px -4px rgb(0 0 0 / 10%),
+    0 30px 72px -28px rgb(0 0 0 / 42%);
+  --pmx-shadow-glass-modal-dark:
+    0 0 0 0.5px rgb(0 0 0 / 60%), 0 8px 24px -8px rgb(0 0 0 / 50%),
+    0 36px 88px -24px rgb(0 0 0 / 88%);
 }
 
 .pmx-continuity-capsule-indicator {
   transition:
-    transform var(--pmx-dur-base) var(--pmx-ease-continuity),
-    width var(--pmx-dur-base) var(--pmx-ease-continuity),
+    transform 340ms var(--pmx-ease-spring),
+    width 340ms var(--pmx-ease-spring),
     height var(--pmx-dur-fast) var(--pmx-ease-continuity);
   will-change: transform, width;
 }
