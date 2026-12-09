@@ -53,6 +53,9 @@ describe("path helpers", () => {
     expect(newProjectFolderName("Con")).toBe("con-project");
     expect(newProjectFolderName("LPT1")).toBe("lpt1-project");
     expect(newProjectFolderName("console")).toBe("console");
+    expect(newProjectFolderName("赛博逗蛐蛐")).toBe("赛博逗蛐蛐");
+    expect(newProjectFolderName("赛博 逗蛐蛐 2")).toBe("赛博-逗蛐蛐-2");
+    expect(newProjectFolderName("my_prismux_app")).toBe("my_prismux_app");
   });
 });
 

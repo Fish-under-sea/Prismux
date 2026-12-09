@@ -4,6 +4,7 @@ import {
   getCloneDirectoryPath,
 } from "@prismux/client-runtime/operations/projects";
 import type { EnvironmentId, EnvironmentMachineKind } from "@prismux/core-contracts";
+import { newProjectFolderName } from "@prismux/core-shared/path";
 import {
   CheckIcon,
   FolderIcon,
@@ -513,13 +514,14 @@ export function OrcaCreateProjectDialog({
   }, [defaultRoot, environment?.environmentId, open]);
 
   const validated = validateNewProjectName(name);
+  const resolvedFolderName = validated.ok ? newProjectFolderName(validated.name) : "";
   const effectiveRoot = parentDir.trim() || defaultRoot;
   const separator = effectiveRoot.includes("\\") ? "\\" : "/";
   const pathPreview =
     validated.ok && effectiveRoot.length > 0
-      ? `${effectiveRoot.replace(/[\\/]+$/, "")}${separator}${validated.name}`
+      ? `${effectiveRoot.replace(/[\\/]+$/, "")}${separator}${resolvedFolderName}`
       : validated.ok
-        ? validated.name
+        ? resolvedFolderName
         : "";
 
   const handleSubmit = async () => {
