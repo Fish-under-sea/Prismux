@@ -366,6 +366,15 @@ it.effect(
       const afterDelete = yield* store.get(logical.id);
       assert.isTrue(Option.isNone(afterDelete));
 
+      // Worktree workspace forced deletion succeeds cleanly (e.g. dirty worktree / stale path).
+      yield* service.delete({
+        commandId: CommandId.make("cmd:ws-del-wt"),
+        workspaceId: wt.id,
+        removeWorktree: true,
+        force: true,
+      });
+      assert.isTrue(Option.isNone(yield* store.get(wt.id)));
+
       // Chief Secretary workspace still auto-creates its primary workspace and blocks extra workspaces or deletion.
       yield* sink.commitProjectCommand({
         commandId: CommandId.make("cmd:chief"),

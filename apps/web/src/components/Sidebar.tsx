@@ -4559,6 +4559,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       input: {
         workspaceId: target.workspaceId,
         removeWorktree: target.isWorktree,
+        force: target.isWorktree,
       },
     });
     if (result._tag === "Failure") {

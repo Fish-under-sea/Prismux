@@ -407,7 +407,9 @@ describe("Orca composer redesign, 4-tier permissions, reasoning slider & fast mo
     const layoutIdx = source.indexOf('data-pmx-composer-layout="agy"');
     const activeAttrIdx = source.indexOf("data-pmx-composer-active=", layoutIdx);
     const topTrayIdx = source.indexOf('data-pmx-composer-top-tray="1"');
-    const topTrayBarIdx = source.indexOf('<ComposerWorkspaceLocationBar variant="top-tray" />');
+    const topTrayBarIdx = source.indexOf(
+      '<ComposerWorkspaceLocationBar variant="top-tray" target={composerDraftTarget} />',
+    );
     const innerCardIdx = source.indexOf('data-pmx-composer-inner-card="1"');
     expect(layoutIdx).toBeGreaterThan(-1);
     expect(activeAttrIdx).toBeGreaterThan(layoutIdx);

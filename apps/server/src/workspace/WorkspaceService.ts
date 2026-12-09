@@ -595,32 +595,39 @@ export const make = Effect.gen(function* () {
             input.removeWorktree !== false &&
             Option.isSome(projectOpt)
           ) {
-            yield* git
-              .removeWorktree({
-                cwd: projectOpt.value.workspaceRoot,
-                path: existing.worktreePath,
-                force: input.force === true,
-              })
-              .pipe(
-                Effect.catchCause((cause) =>
-                  input.force === true
-                    ? Effect.logWarning(
-                        "Failed to remove git worktree during forced workspace deletion",
-                        {
-                          workspaceId: existing.workspaceId,
-                          worktreePath: existing.worktreePath,
-                          cause,
-                        },
-                      )
-                    : Effect.fail(
-                        new WorkspaceOperationError({
-                          operation: "remove-worktree",
-                          workspaceId: existing.workspaceId,
-                          cause,
-                        }),
-                      ),
-                ),
-              );
+            const removePhysicalWorktree = git.removeWorktree({
+              cwd: projectOpt.value.workspaceRoot,
+              path: existing.worktreePath,
+              force: input.force === true,
+            });
+            yield* (
+              input.force === true
+                ? removePhysicalWorktree.pipe(
+                    Effect.catchCause(() =>
+                      Effect.sleep("150 millis").pipe(Effect.andThen(removePhysicalWorktree)),
+                    ),
+                  )
+                : removePhysicalWorktree
+            ).pipe(
+              Effect.catchCause((cause) =>
+                input.force === true
+                  ? Effect.logWarning(
+                      "Failed to remove git worktree during forced workspace deletion",
+                      {
+                        workspaceId: existing.workspaceId,
+                        worktreePath: existing.worktreePath,
+                        cause,
+                      },
+                    )
+                  : Effect.fail(
+                      new WorkspaceOperationError({
+                        operation: "remove-worktree",
+                        workspaceId: existing.workspaceId,
+                        cause,
+                      }),
+                    ),
+              ),
+            );
           }
 
           const now = yield* DateTime.now;

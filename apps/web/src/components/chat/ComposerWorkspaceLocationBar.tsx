@@ -23,6 +23,7 @@ import {
   resolveEnvironmentMachineKind,
   type EnvironmentId,
   type ProjectId,
+  type ScopedThreadRef,
   type WorkspaceId,
 } from "@prismux/core-contracts";
 import { useNavigate } from "@tanstack/react-router";
@@ -45,7 +46,11 @@ import {
 import { memo, useState } from "react";
 
 import { openCommandPalette } from "~/commandPaletteBus";
-import { composerDraftHasUserContent, useComposerDraftStore } from "~/composerDraftStore";
+import {
+  composerDraftHasUserContent,
+  type DraftId,
+  useComposerDraftStore,
+} from "~/composerDraftStore";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useScratchProject } from "~/hooks/useScratchProject";
@@ -679,6 +684,7 @@ export function ComposerWorkspaceLocationBarView(props: ComposerWorkspaceLocatio
 
 export const ComposerWorkspaceLocationBar = memo(function ComposerWorkspaceLocationBar(props: {
   readonly variant?: ComposerLocationBarVariant | undefined;
+  readonly target?: ScopedThreadRef | DraftId | null | undefined;
   readonly className?: string | undefined;
 }) {
   const variant = props.variant ?? "top-tray";
@@ -686,6 +692,14 @@ export const ComposerWorkspaceLocationBar = memo(function ComposerWorkspaceLocat
   const m = useMessages();
   const navigate = useNavigate();
   const routeTarget = useThreadRouteTarget();
+  const effectiveTarget =
+    props.target !== undefined
+      ? props.target === null
+        ? null
+        : typeof props.target === "string"
+          ? { kind: "draft" as const, draftId: props.target }
+          : { kind: "server" as const, threadRef: props.target }
+      : routeTarget;
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const allProjects = useProjects();
@@ -699,8 +713,8 @@ export const ComposerWorkspaceLocationBar = memo(function ComposerWorkspaceLocat
   const [isPickingFolder, setIsPickingFolder] = useState(false);
   const [branchMenuOpen, setBranchMenuOpen] = useState(false);
 
-  const routeDraftId = routeTarget?.kind === "draft" ? routeTarget.draftId : null;
-  const routeThreadRef = routeTarget?.kind === "server" ? routeTarget.threadRef : null;
+  const routeDraftId = effectiveTarget?.kind === "draft" ? effectiveTarget.draftId : null;
+  const routeThreadRef = effectiveTarget?.kind === "server" ? effectiveTarget.threadRef : null;
   const activeServerThread = useQuietThreadShell(routeThreadRef);
   const draftSession = useComposerDraftStore((store) =>
     routeDraftId !== null ? (store.draftThreadsByThreadKey[routeDraftId] ?? null) : null,

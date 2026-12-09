@@ -4166,7 +4166,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 data-pmx-composer-top-tray="1"
                 className="flex min-w-0 flex-wrap items-center justify-between gap-1 px-2 pb-1.5 pt-0.5 text-xs"
               >
-                <ComposerWorkspaceLocationBar variant="top-tray" />
+                <ComposerWorkspaceLocationBar variant="top-tray" target={composerDraftTarget} />
                 <div className="ms-auto flex shrink-0 items-center gap-1">
                   {splitArenaAvailable ? (
                     <Tooltip>
