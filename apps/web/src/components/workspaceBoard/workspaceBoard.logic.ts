@@ -3,11 +3,30 @@ import { useLocale } from "gt-react";
 import { getActiveLocale } from "../../i18n/messages";
 import type { SidebarStorageLike } from "../sidebar/prismuxSidebarQuickNav.logic";
 
-export const WORKSPACE_BOARD_LANE_ORDER = ["todo", "in-progress", "in-review", "done"] as const;
+/**
+ * Multi-Agent Mission Control (`实时指挥台`) 3-lane real-time execution model:
+ * - `running`: Agents actively running turns or background tasks.
+ * - `needs-attention`: Blocked awaiting human action (approval, input, plan, subagent request, or open PR).
+ * - `ready`: Recently completed / review-ready work awaiting inspection or 1-click archive.
+ *
+ * Zero empty idle primary workspaces and zero fake `Todo` column.
+ */
+export const WORKSPACE_BOARD_LANE_ORDER = ["running", "needs-attention", "ready"] as const;
 
 export type WorkspaceBoardLaneId = (typeof WORKSPACE_BOARD_LANE_ORDER)[number];
 
-export const WORKSPACE_BOARD_STORAGE_KEY = "prismux.workspaceBoard.state.v1" as const;
+export const WORKSPACE_BOARD_STORAGE_KEY = "prismux.workspaceBoard.state.v2" as const;
+const LEGACY_WORKSPACE_BOARD_STORAGE_KEY = "prismux.workspaceBoard.state.v1" as const;
+
+export type MissionControlCardKind = "thread" | "arena";
+export type MissionControlAttentionReason =
+  | "approval"
+  | "user-input"
+  | "plan"
+  | "subagent"
+  | "pr"
+  | null;
+export type MissionControlScopeFilter = "all" | "worktree-arena" | "chief";
 
 export interface WorkspaceBoardLaneMeta {
   readonly id: WorkspaceBoardLaneId;
@@ -25,47 +44,33 @@ export interface WorkspaceBoardLaneDisplay {
   readonly accessibleLabel: string;
 }
 
-/**
- * 1:1 Orca Workspace Board lane definitions & color accents
- * (aligned with `stablyai/orca` `workspace-status.ts`:
- * neutral -> `#d4a300` conductor-progress -> `#16a34a` conductor-review -> `#c7a594` conductor-done).
- */
 export const WORKSPACE_BOARD_LANES: readonly WorkspaceBoardLaneMeta[] = [
   {
-    id: "todo",
-    label: "Todo",
-    zhLabel: "待办",
-    borderTopClass: "border-t-primary/75",
+    id: "running",
+    label: "Running",
+    zhLabel: "运行中",
+    borderTopClass: "border-t-primary/80",
     laneTintClass: "bg-gradient-to-b from-primary/[0.06] via-transparent to-transparent",
     iconToneClass: "text-primary",
     swatchClass: "bg-primary",
   },
   {
-    id: "in-progress",
-    label: "In progress",
-    zhLabel: "进行中",
-    borderTopClass: "border-t-[#d4a300]/85",
-    laneTintClass: "bg-gradient-to-b from-[#d4a300]/[0.08] via-transparent to-transparent",
-    iconToneClass: "text-[#d4a300]",
-    swatchClass: "bg-[#d4a300]",
+    id: "needs-attention",
+    label: "Needs you",
+    zhLabel: "待我拍板",
+    borderTopClass: "border-t-amber-500/85",
+    laneTintClass: "bg-gradient-to-b from-amber-500/[0.08] via-transparent to-transparent",
+    iconToneClass: "text-amber-500",
+    swatchClass: "bg-amber-500",
   },
   {
-    id: "in-review",
-    label: "In review",
-    zhLabel: "评审中",
-    borderTopClass: "border-t-[#16a34a]/85",
-    laneTintClass: "bg-gradient-to-b from-[#16a34a]/[0.08] via-transparent to-transparent",
-    iconToneClass: "text-[#16a34a]",
-    swatchClass: "bg-[#16a34a]",
-  },
-  {
-    id: "done",
-    label: "Done",
-    zhLabel: "已完成",
-    borderTopClass: "border-t-[#c7a594]/85",
-    laneTintClass: "bg-gradient-to-b from-[#c7a594]/[0.08] via-transparent to-transparent",
-    iconToneClass: "text-[#c7a594]",
-    swatchClass: "bg-[#c7a594]",
+    id: "ready",
+    label: "Ready to review",
+    zhLabel: "最近产出",
+    borderTopClass: "border-t-emerald-500/80",
+    laneTintClass: "bg-gradient-to-b from-emerald-500/[0.07] via-transparent to-transparent",
+    iconToneClass: "text-emerald-500",
+    swatchClass: "bg-emerald-500",
   },
 ] as const;
 
@@ -104,24 +109,36 @@ export const DEFAULT_WORKSPACE_BOARD_STATE: WorkspaceBoardPersistedState = {
   showBranchBadge: true,
 };
 
+export interface MissionControlArenaSideSummary {
+  readonly threadId: string;
+  readonly model: string;
+  readonly displayName: string;
+  readonly driverKind: string;
+  readonly instanceId: string;
+  readonly branch: string;
+  readonly isRunning: boolean;
+  readonly needsAttention: boolean;
+}
+
 export interface WorkspaceBoardCardInput {
   readonly key: string;
+  readonly kind?: MissionControlCardKind | undefined;
   readonly environmentId: string;
   readonly threadId: string;
   readonly workspaceId?: string | null | undefined;
   readonly projectId?: string | null | undefined;
-  readonly workspaceKind?: "primary" | "worktree" | "logical" | "task_folder" | undefined;
   readonly worktreePath?: string | null | undefined;
-  readonly isPrimaryWorkspace?: boolean | undefined;
-  readonly sessionCount?: number | undefined;
-  readonly latestThreadId?: string | null | undefined;
-  readonly latestThreadTitle?: string | null | undefined;
+  readonly isWorktree?: boolean | undefined;
+  readonly isChiefThread?: boolean | undefined;
   readonly projectKey: string;
   readonly projectTitle: string;
   readonly environmentLabel: string | null;
   readonly title: string;
+  readonly latestExcerpt?: string | null | undefined;
   readonly branch: string | null;
+  readonly providerInstanceId?: string | null | undefined;
   readonly modelName: string | null;
+  readonly subagentCount?: number | undefined;
   readonly updatedAt: string;
   readonly archivedAt: string | null;
   readonly settledOverride: "settled" | "active" | null;
@@ -130,17 +147,22 @@ export interface WorkspaceBoardCardInput {
   readonly isRunning: boolean;
   readonly hasPendingApprovals: boolean;
   readonly hasPendingUserInput: boolean;
+  readonly hasPendingSubagentRequest?: boolean | undefined;
   readonly hasActionableProposedPlan: boolean;
   readonly hasPendingBackgroundTasks: boolean;
   readonly pullRequestsCount: number;
   readonly latestRunStatus?: string | null | undefined;
   readonly latestRunId?: string | null | undefined;
-  readonly isProtectedChief?: boolean | undefined;
+  readonly arenaId?: string | undefined;
+  readonly arenaLeft?: MissionControlArenaSideSummary | undefined;
+  readonly arenaRight?: MissionControlArenaSideSummary | undefined;
 }
 
 export interface WorkspaceBoardCard extends WorkspaceBoardCardInput {
+  readonly kind: MissionControlCardKind;
   readonly lane: WorkspaceBoardLaneId;
   readonly inferredLane: WorkspaceBoardLaneId;
+  readonly attentionReason: MissionControlAttentionReason;
   readonly isManualLane: boolean;
   readonly isPinned: boolean;
 }
@@ -148,6 +170,8 @@ export interface WorkspaceBoardCard extends WorkspaceBoardCardInput {
 export interface WorkspaceBoardFilters {
   readonly query: string;
   readonly projectKey: string | null;
+  readonly scope: MissionControlScopeFilter;
+  readonly hideChief: boolean;
   readonly pinnedOnly: boolean;
   readonly activeOnly: boolean;
 }
@@ -155,6 +179,8 @@ export interface WorkspaceBoardFilters {
 export const EMPTY_WORKSPACE_BOARD_FILTERS: WorkspaceBoardFilters = {
   query: "",
   projectKey: null,
+  scope: "all",
+  hideChief: false,
   pinnedOnly: false,
   activeOnly: false,
 };
@@ -171,11 +197,16 @@ export interface WorkspaceBoardProjection {
 export interface WorkspaceBoardCopy {
   readonly isZh: boolean;
   readonly title: string;
+  readonly subtitle: string;
   readonly searchPlaceholder: string;
   readonly clearSearchLabel: string;
   readonly filterTooltip: string;
   readonly filterTitle: string;
   readonly filterAllProjects: string;
+  readonly filterScopeAll: string;
+  readonly filterScopeWorktreeArena: string;
+  readonly filterScopeChief: string;
+  readonly filterHideChief: string;
   readonly filterPinnedOnly: string;
   readonly filterActiveOnly: string;
   readonly filterReset: string;
@@ -191,132 +222,161 @@ export interface WorkspaceBoardCopy {
   readonly pinnedDropActiveHint: string;
   readonly unpinAction: string;
   readonly pinAction: string;
-  readonly createWorkspaceTooltip: (laneLabel: string) => string;
-  readonly laneEmpty: string;
+  readonly laneEmptyRunning: string;
+  readonly laneEmptyNeedsAttention: string;
+  readonly laneEmptyReady: string;
   readonly laneNoMatches: string;
+  readonly boardEmptyTitle: string;
+  readonly boardEmptyDescription: string;
+  readonly backToWorkspaceAction: string;
+  readonly createWorkspaceAction: string;
+  readonly chiefBadge: string;
+  readonly worktreeBadge: string;
+  readonly arenaBadge: string;
+  readonly subagentCountLabel: (count: number) => string;
+  readonly attentionApproval: string;
+  readonly attentionUserInput: string;
+  readonly attentionPlan: string;
+  readonly attentionSubagent: string;
+  readonly attentionPr: string;
   readonly statusRunning: string;
-  readonly statusNeedsAttention: string;
-  readonly statusReviewReady: string;
-  readonly statusDone: string;
-  readonly moveCardMenuLabel: string;
+  readonly statusFailed: string;
+  readonly statusReady: string;
+  readonly interruptAction: string;
+  readonly interruptingLabel: string;
+  readonly archiveAction: string;
+  readonly archivingLabel: string;
+  readonly openThreadAction: string;
   readonly manageCardTooltip: string;
   readonly manageCardTitle: string;
   readonly manualStatusBadge: string;
   readonly autoStatusBadge: string;
   readonly statusSectionLabel: string;
   readonly restoreAutoSyncAction: string;
-  readonly newSessionAction: string;
-  readonly sessionCountLabel: (count: number) => string;
-  readonly primaryWorkspaceBadge: string;
-  readonly logicalWorkspaceBadge: string;
-  readonly deleteCardAction: string;
-  readonly deleteCardConfirmPrompt: string;
-  readonly deleteCardConfirmAction: string;
-  readonly cancelAction: string;
-  readonly deletingLabel: string;
-  readonly primaryProtectedDeleteHint: string;
-  readonly chiefProtectedDeleteHint: string;
 }
 
 const ZH_COPY: WorkspaceBoardCopy = {
   isZh: true,
-  title: "工作区板",
-  searchPlaceholder: "搜索工作区",
+  title: "实时指挥台",
+  subtitle: "跨项目多 Agent 并发总览 · 仅展示真实活跃会话与竞技对决",
+  searchPlaceholder: "搜索任务、项目、模型或分支",
   clearSearchLabel: "清空搜索",
-  filterTooltip: "筛选工作区",
-  filterTitle: "筛选条件",
+  filterTooltip: "筛选任务",
+  filterTitle: "指挥台筛选",
   filterAllProjects: "全部项目",
+  filterScopeAll: "全部任务",
+  filterScopeWorktreeArena: "Worktree & 竞技场",
+  filterScopeChief: "仅主秘书",
+  filterHideChief: "隐藏主秘书会话",
   filterPinnedOnly: "仅显示已固定",
-  filterActiveOnly: "仅显示运行中 / 待介入",
+  filterActiveOnly: "仅看运行中与待拍板",
   filterReset: "重置筛选",
   settingsTooltip: "视图设置",
-  settingsTitle: "看板视图设置",
+  settingsTitle: "指挥台视图设置",
   settingCompactCards: "紧凑卡片模式",
-  settingShowBranch: "显示分支标签",
-  settingResetOverrides: "重置手动分组排序",
-  closeLabel: "关闭工作区板",
+  settingShowBranch: "显示分支与 Worktree 标签",
+  settingResetOverrides: "重置手动分栏覆盖",
+  closeLabel: "关闭实时指挥台",
   closeTooltip: "关闭 · Esc",
-  pinnedTitle: "已固定",
-  pinnedDropHint: "拖放到此处即可固定，无需更改状态。",
-  pinnedDropActiveHint: "松开即可固定该工作区（保持原状态不变）",
+  pinnedTitle: "已固定关注",
+  pinnedDropHint: "将重要任务拖放到此处置顶盯盘，不影响其运行状态。",
+  pinnedDropActiveHint: "松开即可固定该任务到顶部盯盘区",
   unpinAction: "取消固定",
-  pinAction: "固定工作区",
-  createWorkspaceTooltip: (laneLabel) => `在 ${laneLabel} 新建工作区`,
-  laneEmpty: "空",
-  laneNoMatches: "无匹配项",
+  pinAction: "固定到顶部盯盘",
+  laneEmptyRunning: "当前没有运行中的 Agent",
+  laneEmptyNeedsAttention: "太棒了，暂无卡住等待拍板的审批或提问",
+  laneEmptyReady: "暂无待审或最近产出的会话",
+  laneNoMatches: "当前筛选条件下无匹配任务",
+  boardEmptyTitle: "指挥台一片宁静，暂无活跃 Agent",
+  boardEmptyDescription:
+    "无会话的空闲仓库已自动隐藏。当你在一个或多个项目里发起对话、派发子代理或启动 Split Arena 同题竞技时，所有实时进度与待审批项会自动汇聚于此。",
+  backToWorkspaceAction: "返回主工作区",
+  createWorkspaceAction: "新建隔离工作区",
+  chiefBadge: "主秘书",
+  worktreeBadge: "Worktree",
+  arenaBadge: "VS 同题竞技",
+  subagentCountLabel: (count) => `${count} 子代理`,
+  attentionApproval: "待权限审批",
+  attentionUserInput: "等待你的回复",
+  attentionPlan: "方案待确认",
+  attentionSubagent: "子代理请求介入",
+  attentionPr: "PR 待审查",
   statusRunning: "运行中",
-  statusNeedsAttention: "待介入",
-  statusReviewReady: "待审查",
-  statusDone: "已完成",
-  moveCardMenuLabel: "移动到列",
-  manageCardTooltip: "手动设置状态或删除",
-  manageCardTitle: "工作区状态管理",
-  manualStatusBadge: "手动指定",
-  autoStatusBadge: "自动同步",
-  statusSectionLabel: "主动更改状态",
-  restoreAutoSyncAction: "恢复跟随真实状态自动同步",
-  newSessionAction: "在此工作区新建会话",
-  sessionCountLabel: (count) => (count === 0 ? "暂无会话" : `${count} 个会话`),
-  primaryWorkspaceBadge: "主工作区",
-  logicalWorkspaceBadge: "逻辑",
-  deleteCardAction: "删除工作区",
-  deleteCardConfirmPrompt: "确认永久删除该工作区及其内部会话记录？",
-  deleteCardConfirmAction: "确认删除",
-  cancelAction: "取消",
-  deletingLabel: "正在删除…",
-  primaryProtectedDeleteHint: "主工作区随项目保留，不可单独删除",
-  chiefProtectedDeleteHint: "主秘书工作区受保护，不可删除",
+  statusFailed: "上次异常",
+  statusReady: "可审阅",
+  interruptAction: "中断",
+  interruptingLabel: "中断中…",
+  archiveAction: "归档收尾",
+  archivingLabel: "归档中…",
+  openThreadAction: "打开会话",
+  manageCardTooltip: "管理状态或固定",
+  manageCardTitle: "任务卡片控制",
+  manualStatusBadge: "手动分栏",
+  autoStatusBadge: "实时同步",
+  statusSectionLabel: "手动调整泳道",
+  restoreAutoSyncAction: "恢复跟随真实运行态同步",
 };
 
 const EN_COPY: WorkspaceBoardCopy = {
   isZh: false,
-  title: "Workspace board",
-  searchPlaceholder: "Search workspaces",
+  title: "Mission Control",
+  subtitle: "Live multi-agent overview across active threads, worktrees & Split Arena duels",
+  searchPlaceholder: "Search tasks, projects, models, or branches",
   clearSearchLabel: "Clear search",
-  filterTooltip: "Filter workspaces",
+  filterTooltip: "Filter tasks",
   filterTitle: "Filters",
   filterAllProjects: "All projects",
+  filterScopeAll: "All tasks",
+  filterScopeWorktreeArena: "Worktrees & Arena",
+  filterScopeChief: "Chief only",
+  filterHideChief: "Hide Chief Secretary threads",
   filterPinnedOnly: "Pinned only",
-  filterActiveOnly: "Running / needs attention",
+  filterActiveOnly: "Running & Needs you only",
   filterReset: "Reset filters",
-  settingsTooltip: "Board settings",
-  settingsTitle: "Board view settings",
+  settingsTooltip: "View settings",
+  settingsTitle: "Mission Control settings",
   settingCompactCards: "Compact cards",
-  settingShowBranch: "Show branch badge",
+  settingShowBranch: "Show branch & worktree badge",
   settingResetOverrides: "Reset manual lane overrides",
-  closeLabel: "Close workspace board",
+  closeLabel: "Close Mission Control",
   closeTooltip: "Close · Esc",
-  pinnedTitle: "Pinned",
-  pinnedDropHint: "Drop here to pin without changing status.",
-  pinnedDropActiveHint: "Release to pin workspace without changing its status",
+  pinnedTitle: "Pinned watch",
+  pinnedDropHint: "Drop cards here to keep an eye on them without changing status.",
+  pinnedDropActiveHint: "Release to pin this task to the watch bar",
   unpinAction: "Unpin",
-  pinAction: "Pin workspace",
-  createWorkspaceTooltip: (laneLabel) => `Create workspace in ${laneLabel}`,
-  laneEmpty: "Empty",
-  laneNoMatches: "No matches",
+  pinAction: "Pin to watch bar",
+  laneEmptyRunning: "No agents currently running",
+  laneEmptyNeedsAttention: "All clear — nothing waiting on you",
+  laneEmptyReady: "No recently completed work to review",
+  laneNoMatches: "No matching tasks",
+  boardEmptyTitle: "All quiet — no active agents right now",
+  boardEmptyDescription:
+    "Idle repositories with zero sessions stay out of your way. Start a chat, delegate sub-agents, or launch a Split Arena duel and live status will appear here automatically.",
+  backToWorkspaceAction: "Back to workspace",
+  createWorkspaceAction: "New isolated workspace",
+  chiefBadge: "Chief",
+  worktreeBadge: "Worktree",
+  arenaBadge: "VS Arena",
+  subagentCountLabel: (count) => (count === 1 ? "1 subagent" : `${count} subagents`),
+  attentionApproval: "Approval needed",
+  attentionUserInput: "Waiting for input",
+  attentionPlan: "Plan to review",
+  attentionSubagent: "Subagent needs you",
+  attentionPr: "PR in review",
   statusRunning: "Running",
-  statusNeedsAttention: "Needs you",
-  statusReviewReady: "In review",
-  statusDone: "Completed",
-  moveCardMenuLabel: "Move to lane",
-  manageCardTooltip: "Manage status or delete",
-  manageCardTitle: "Workspace controls",
+  statusFailed: "Last run failed",
+  statusReady: "Ready",
+  interruptAction: "Stop",
+  interruptingLabel: "Stopping…",
+  archiveAction: "Archive",
+  archivingLabel: "Archiving…",
+  openThreadAction: "Open thread",
+  manageCardTooltip: "Manage lane or pin",
+  manageCardTitle: "Task controls",
   manualStatusBadge: "Manual",
-  autoStatusBadge: "Auto-synced",
-  statusSectionLabel: "Change status",
-  restoreAutoSyncAction: "Restore automatic status sync",
-  newSessionAction: "New session in workspace",
-  sessionCountLabel: (count) =>
-    count === 0 ? "No sessions" : count === 1 ? "1 session" : `${count} sessions`,
-  primaryWorkspaceBadge: "primary",
-  logicalWorkspaceBadge: "logical",
-  deleteCardAction: "Delete workspace",
-  deleteCardConfirmPrompt: "Permanently delete this workspace and its sessions?",
-  deleteCardConfirmAction: "Delete",
-  cancelAction: "Cancel",
-  deletingLabel: "Deleting…",
-  primaryProtectedDeleteHint: "Primary workspace belongs to the project and cannot be deleted",
-  chiefProtectedDeleteHint: "Chief secretary workspace is protected",
+  autoStatusBadge: "Live sync",
+  statusSectionLabel: "Move lane manually",
+  restoreAutoSyncAction: "Restore live status sync",
 };
 
 export function getWorkspaceBoardCopy(locale: string | null | undefined): WorkspaceBoardCopy {
@@ -330,7 +390,15 @@ export function useWorkspaceBoardCopy(): WorkspaceBoardCopy {
 }
 
 export function isWorkspaceBoardLaneId(value: unknown): value is WorkspaceBoardLaneId {
-  return value === "todo" || value === "in-progress" || value === "in-review" || value === "done";
+  return value === "running" || value === "needs-attention" || value === "ready";
+}
+
+function migrateLegacyLaneId(value: unknown): WorkspaceBoardLaneId | null {
+  if (isWorkspaceBoardLaneId(value)) return value;
+  if (value === "in-progress") return "running";
+  if (value === "in-review") return "needs-attention";
+  if (value === "done" || value === "todo") return "ready";
+  return null;
 }
 
 export function formatWorkspaceBoardModelLabel(modelName: string | null | undefined): string {
@@ -353,41 +421,90 @@ export function formatWorkspaceBoardModelLabel(modelName: string | null | undefi
   return trimmed;
 }
 
+export function resolveAttentionReason(
+  input: Pick<
+    WorkspaceBoardCardInput,
+    | "hasPendingApprovals"
+    | "hasPendingUserInput"
+    | "hasPendingSubagentRequest"
+    | "hasActionableProposedPlan"
+    | "pullRequestsCount"
+  >,
+): MissionControlAttentionReason {
+  if (input.hasPendingApprovals) return "approval";
+  if (input.hasPendingUserInput) return "user-input";
+  if (input.hasPendingSubagentRequest) return "subagent";
+  if (input.hasActionableProposedPlan) return "plan";
+  if (input.pullRequestsCount > 0) return "pr";
+  return null;
+}
+
+/**
+ * Determines whether a thread has enough real activity to earn a card on Mission Control.
+ * Empty/unstarted threads and 0-session idle repositories are NEVER shown.
+ */
+export function isEligibleMissionControlThread(input: {
+  readonly archivedAt: string | null;
+  readonly deletedAt: string | null;
+  readonly visibleItemCount: number;
+  readonly itemCount: number;
+  readonly isRunning: boolean;
+  readonly hasPendingApprovals: boolean;
+  readonly hasPendingUserInput: boolean;
+  readonly hasPendingSubagentRequest: boolean;
+  readonly hasActionableProposedPlan: boolean;
+  readonly hasPendingBackgroundTasks: boolean;
+  readonly pullRequestsCount: number;
+  readonly latestRunStatus: string | null;
+  readonly isWorktree: boolean;
+}): boolean {
+  if (input.archivedAt !== null || input.deletedAt !== null) return false;
+  if (
+    input.isRunning ||
+    input.hasPendingApprovals ||
+    input.hasPendingUserInput ||
+    input.hasPendingSubagentRequest ||
+    input.hasActionableProposedPlan ||
+    input.hasPendingBackgroundTasks ||
+    input.pullRequestsCount > 0 ||
+    input.latestRunStatus !== null
+  ) {
+    return true;
+  }
+  if (input.visibleItemCount > 0 || input.itemCount > 0) {
+    return true;
+  }
+  return input.isWorktree;
+}
+
 export function inferWorkspaceBoardLane(
   input: Pick<
     WorkspaceBoardCardInput,
-    | "archivedAt"
-    | "settledOverride"
-    | "settledAt"
     | "isRunning"
     | "hasPendingApprovals"
     | "hasPendingUserInput"
+    | "hasPendingSubagentRequest"
     | "hasActionableProposedPlan"
     | "hasPendingBackgroundTasks"
     | "pullRequestsCount"
-    | "latestRunStatus"
   >,
 ): WorkspaceBoardLaneId {
-  if (input.isRunning || input.hasPendingBackgroundTasks) {
-    return "in-progress";
-  }
+  // Human blockers always take top priority so approvals/questions are never hidden in `running`.
   if (
     input.hasPendingApprovals ||
     input.hasPendingUserInput ||
-    input.hasActionableProposedPlan ||
-    input.pullRequestsCount > 0
+    input.hasPendingSubagentRequest ||
+    input.hasActionableProposedPlan
   ) {
-    return "in-review";
+    return "needs-attention";
   }
-  if (
-    input.archivedAt !== null ||
-    input.settledOverride === "settled" ||
-    input.settledAt !== null ||
-    (input.latestRunStatus === "completed" && input.settledOverride !== "active")
-  ) {
-    return "done";
+  if (input.isRunning || input.hasPendingBackgroundTasks) {
+    return "running";
   }
-  return "todo";
+  if (input.pullRequestsCount > 0) {
+    return "needs-attention";
+  }
+  return "ready";
 }
 
 export function resolveCardLane(
@@ -397,9 +514,12 @@ export function resolveCardLane(
   const override = state.laneOverrides[input.key];
   if (override && isWorkspaceBoardLaneId(override)) {
     const recordedRunId = state.laneOverrideRunIds?.[input.key];
-    // If a brand-new live run starts after a manual override, auto-sync takes over so running work is never hidden.
+    // Never hide live running work or fresh human blockers behind a stale manual override.
     if (
-      input.isRunning &&
+      (input.isRunning ||
+        input.hasPendingApprovals ||
+        input.hasPendingUserInput ||
+        input.hasPendingSubagentRequest) &&
       recordedRunId !== undefined &&
       input.latestRunId !== undefined &&
       input.latestRunId !== recordedRunId
@@ -542,15 +662,15 @@ export function resetWorkspaceLaneOverrides(
 
 function cardMatchesFilters(card: WorkspaceBoardCard, filters: WorkspaceBoardFilters): boolean {
   if (filters.projectKey && card.projectKey !== filters.projectKey) return false;
-  if (filters.pinnedOnly && !card.isPinned) return false;
-  if (
-    filters.activeOnly &&
-    !card.isRunning &&
-    !card.hasPendingApprovals &&
-    !card.hasPendingUserInput
-  ) {
+  if (filters.hideChief && card.isChiefThread) return false;
+  if (filters.scope === "worktree-arena" && card.kind !== "arena" && !card.isWorktree) {
     return false;
   }
+  if (filters.scope === "chief" && !card.isChiefThread) {
+    return false;
+  }
+  if (filters.pinnedOnly && !card.isPinned) return false;
+  if (filters.activeOnly && card.lane === "ready") return false;
   const needle = filters.query.trim().toLowerCase();
   if (!needle) return true;
   const haystacks = [
@@ -558,7 +678,10 @@ function cardMatchesFilters(card: WorkspaceBoardCard, filters: WorkspaceBoardFil
     card.projectTitle,
     card.branch ?? "",
     card.modelName ?? "",
+    card.latestExcerpt ?? "",
     card.environmentLabel ?? "",
+    card.arenaLeft?.displayName ?? "",
+    card.arenaRight?.displayName ?? "",
   ];
   return haystacks.some((part) => part.toLowerCase().includes(needle));
 }
@@ -571,20 +694,20 @@ export function buildWorkspaceBoardProjection(
   const isFiltering =
     filters.query.trim().length > 0 ||
     filters.projectKey !== null ||
+    filters.scope !== "all" ||
+    filters.hideChief ||
     filters.pinnedOnly ||
     filters.activeOnly;
 
   const laneBuckets: Record<WorkspaceBoardLaneId, WorkspaceBoardCard[]> = {
-    todo: [],
-    "in-progress": [],
-    "in-review": [],
-    done: [],
+    running: [],
+    "needs-attention": [],
+    ready: [],
   };
   const laneTotals: Record<WorkspaceBoardLaneId, number> = {
-    todo: 0,
-    "in-progress": 0,
-    "in-review": 0,
-    done: 0,
+    running: 0,
+    "needs-attention": 0,
+    ready: 0,
   };
   const pinnedCards: WorkspaceBoardCard[] = [];
   let matchCount = 0;
@@ -595,7 +718,16 @@ export function buildWorkspaceBoardProjection(
     const isManualLane =
       Boolean(state.laneOverrides[input.key]) && lane === state.laneOverrides[input.key];
     const isPinned = resolveCardPinned(input, state);
-    const card: WorkspaceBoardCard = { ...input, lane, inferredLane, isManualLane, isPinned };
+    const attentionReason = resolveAttentionReason(input);
+    const card: WorkspaceBoardCard = {
+      ...input,
+      kind: input.kind ?? "thread",
+      lane,
+      inferredLane,
+      attentionReason,
+      isManualLane,
+      isPinned,
+    };
     laneTotals[lane] += 1;
 
     if (!cardMatchesFilters(card, filters)) continue;
@@ -609,6 +741,8 @@ export function buildWorkspaceBoardProjection(
   const sortCards = (cards: WorkspaceBoardCard[]) => {
     cards.sort((left, right) => {
       if (left.isPinned !== right.isPinned) return left.isPinned ? -1 : 1;
+      if (left.kind === "arena" && right.kind !== "arena") return -1;
+      if (right.kind === "arena" && left.kind !== "arena") return 1;
       const rightMs = Date.parse(right.updatedAt);
       const leftMs = Date.parse(left.updatedAt);
       return (Number.isFinite(rightMs) ? rightMs : 0) - (Number.isFinite(leftMs) ? leftMs : 0);
@@ -644,15 +778,18 @@ export function readWorkspaceBoardState(
 ): WorkspaceBoardPersistedState {
   if (!storage) return DEFAULT_WORKSPACE_BOARD_STATE;
   try {
-    const raw = storage.getItem(WORKSPACE_BOARD_STORAGE_KEY);
+    const raw =
+      storage.getItem(WORKSPACE_BOARD_STORAGE_KEY) ??
+      storage.getItem(LEGACY_WORKSPACE_BOARD_STORAGE_KEY);
     if (!raw) return DEFAULT_WORKSPACE_BOARD_STATE;
     const parsed = JSON.parse(raw) as Partial<WorkspaceBoardPersistedState> | null;
     if (!parsed || typeof parsed !== "object") return DEFAULT_WORKSPACE_BOARD_STATE;
     const overrides: Record<string, WorkspaceBoardLaneId> = {};
     if (parsed.laneOverrides && typeof parsed.laneOverrides === "object") {
       for (const [key, value] of Object.entries(parsed.laneOverrides)) {
-        if (isWorkspaceBoardLaneId(value)) {
-          overrides[key] = value;
+        const migrated = migrateLegacyLaneId(value);
+        if (migrated) {
+          overrides[key] = migrated;
         }
       }
     }

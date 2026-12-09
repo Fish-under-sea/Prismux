@@ -240,8 +240,8 @@ describe("ScheduledTasksPage standalone panel logic & 3-panel workPanels glass /
     expect(scheduledSrc).not.toContain('{ machine: "all" }');
     expect(scheduledSrc).toContain('data-testid="scheduled-tasks-filter-chrome"');
 
-    // 2. TasksPage & ScheduledTasksPage active chips use crisp theme-accent bg-primary + font-semibold + text-primary-foreground
-    expect(tasksSrc).toContain("border-primary bg-primary font-semibold text-primary-foreground");
+    // 2. TasksPage uses restrained tri-mode accent active chips and ScheduledTasksPage uses crisp theme-accent active chips
+    expect(tasksSrc).toContain("border-primary/45 bg-primary/14 font-semibold text-foreground");
     expect(scheduledSrc).toContain(
       "border-primary bg-primary font-semibold text-primary-foreground",
     );
