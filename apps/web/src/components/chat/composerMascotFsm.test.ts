@@ -11,6 +11,7 @@ import {
   MASCOT_ATLAS_ROWS,
   MASCOT_MAX_POSITION_RATIO,
   MASCOT_MIN_POSITION_RATIO,
+  shouldHideComposerMascot,
   shouldSuspendMascotAnimation,
 } from "./composerMascotFsm";
 
@@ -127,6 +128,58 @@ describe("composerMascotFsm", () => {
     expect(clampMascotPositionRatio(-0.5)).toBe(MASCOT_MIN_POSITION_RATIO);
     expect(clampMascotPositionRatio(0.99)).toBe(MASCOT_MAX_POSITION_RATIO);
     expect(clampMascotPositionRatio(0.42)).toBe(0.42);
+  });
+
+  it("keeps roof mascots visible across unfocused visible split panes while hiding off-screen or non-split background surfaces", () => {
+    // Visible unfocused split pane (e.g. right column in 2x2 arena): must render immediately without clicking
+    expect(
+      shouldHideComposerMascot({
+        hiddenThread: false,
+        backgroundThread: true,
+        isComposerCollapsedMobile: false,
+        inVisibleSplitPane: true,
+      }),
+    ).toBe(false);
+
+    // Focused single-pane or split pane
+    expect(
+      shouldHideComposerMascot({
+        hiddenThread: false,
+        backgroundThread: false,
+        isComposerCollapsedMobile: false,
+        inVisibleSplitPane: false,
+      }),
+    ).toBe(false);
+
+    // Off-screen keep-alive thread or hidden split outlet
+    expect(
+      shouldHideComposerMascot({
+        hiddenThread: true,
+        backgroundThread: true,
+        isComposerCollapsedMobile: false,
+        inVisibleSplitPane: true,
+      }),
+    ).toBe(true);
+
+    // Non-split background composer (e.g. inline side-thread drawer / hidden outlet without paneId)
+    expect(
+      shouldHideComposerMascot({
+        hiddenThread: false,
+        backgroundThread: true,
+        isComposerCollapsedMobile: false,
+        inVisibleSplitPane: false,
+      }),
+    ).toBe(true);
+
+    // Collapsed mobile composer
+    expect(
+      shouldHideComposerMascot({
+        hiddenThread: false,
+        backgroundThread: false,
+        isComposerCollapsedMobile: true,
+        inVisibleSplitPane: true,
+      }),
+    ).toBe(true);
   });
 
   it("never calls React hooks after the early null return in ComposerMascotRoofStage (prevents React #310 on plugin install)", () => {

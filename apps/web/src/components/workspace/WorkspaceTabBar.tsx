@@ -1889,12 +1889,15 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
     );
   };
 
+  const isSplitInteriorTabBar = isSplit && !touchesTopEdge;
+
   return (
     <div
       ref={tabBarRef}
       data-workspace-tabbar={pane.id}
       data-focused-pane={isFocused ? "true" : "false"}
-      data-pmx-glass-zone="shellFrame"
+      data-split-interior-tabbar={isSplitInteriorTabBar ? "1" : undefined}
+      data-pmx-glass-zone={isSplitInteriorTabBar ? "workPanels" : "shellFrame"}
       onDragOver={handleStripDragOver}
       onDragLeave={handleStripDragLeave}
       onDrop={handleStripDrop}

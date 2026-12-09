@@ -116,6 +116,15 @@ html:has([data-pmx-stage-frame="1"])
       [data-slot="sidebar-inner"],
     [data-app-sidebar],
     [data-app-sidebar] [data-slot="sidebar-inner"]
+  ),
+html:has([data-workspace-split-grid="true"][data-split-active="1"])
+  :is(
+    [data-slot="sidebar"][data-side="left"]:not([data-variant="floating"])
+      [data-slot="sidebar-container"],
+    [data-slot="sidebar"][data-side="left"]:not([data-variant="floating"])
+      [data-slot="sidebar-inner"],
+    [data-app-sidebar],
+    [data-app-sidebar] [data-slot="sidebar-inner"]
   ) {
   border-right: 0 !important;
   border-right-width: 0 !important;
@@ -131,6 +140,13 @@ html:has([data-pmx-stage-frame="1"])
     [data-chat-header],
     [data-pmx-titlebar],
     header[data-pmx-glass-zone="shellFrame"]
+  ),
+html:has([data-workspace-split-grid="true"][data-split-active="1"])
+  :is(
+    [data-workspace-tabbar]:not([data-split-interior-tabbar="1"]),
+    [data-chat-header],
+    [data-pmx-titlebar],
+    header[data-pmx-glass-zone="shellFrame"]
   ) {
   border-bottom: 0 !important;
   border-bottom-width: 0 !important;
@@ -141,6 +157,8 @@ html:has([data-pmx-stage-frame="1"])
 }
 
 html:has([data-pmx-stage-frame="1"])
+  :is([data-prismux-status-bar="true"], [data-prismux-status-bar], [data-pmx-status-bar]),
+html:has([data-workspace-split-grid="true"][data-split-active="1"])
   :is([data-prismux-status-bar="true"], [data-prismux-status-bar], [data-pmx-status-bar]) {
   border-top: 0 !important;
   border-top-width: 0 !important;
@@ -150,12 +168,16 @@ html:has([data-pmx-stage-frame="1"])
   box-shadow: none !important;
 }
 
-html:has([data-pmx-stage-frame="1"]) [data-pmx-right-frame-edge="1"] {
+html:has([data-pmx-stage-frame="1"]) [data-pmx-right-frame-edge="1"],
+html:has([data-workspace-split-grid="true"][data-split-active="1"])
+  [data-pmx-right-frame-edge="1"] {
   border: 0 !important;
   box-shadow: none !important;
 }
 
 html:has([data-pmx-stage-frame="1"])
+  :is([data-preview-panel-mode="inline"], [data-pmx-right-sidebar]),
+html:has([data-workspace-split-grid="true"][data-split-active="1"])
   :is([data-preview-panel-mode="inline"], [data-pmx-right-sidebar]) {
   border-left: 0 !important;
   border-left-width: 0 !important;
@@ -165,7 +187,9 @@ html:has([data-pmx-stage-frame="1"])
   box-shadow: none !important;
 }
 
-html:has([data-pmx-stage-frame="1"]) main[data-slot="sidebar-inset"] {
+html:has([data-pmx-stage-frame="1"]) main[data-slot="sidebar-inset"],
+html:has([data-workspace-split-grid="true"][data-split-active="1"])
+  main[data-slot="sidebar-inset"] {
   border: 0 !important;
   box-shadow: none !important;
 }
@@ -174,7 +198,10 @@ html:has([data-pmx-stage-frame="1"]) main[data-slot="sidebar-inset"] {
  * Right Frame Edge, Inline Right Sidebar, and all 4 concave corners onto one unbroken frame tone (`--pmx-native-frame-bg`). */
 html:not([data-pmx-glass="1"]):not([data-pmx-wallpaper="1"]):not(
     [data-pmx-wallpaper-visible="1"]
-  ):has([data-pmx-stage-frame="1"]) {
+  ):has([data-pmx-stage-frame="1"]),
+html:not([data-pmx-glass="1"]):not([data-pmx-wallpaper="1"]):not(
+    [data-pmx-wallpaper-visible="1"]
+  ):has([data-workspace-split-grid="true"][data-split-active="1"]) {
   --pmx-native-frame-bg: var(--sidebar);
   --pmx-stage-frame-bg: var(--pmx-native-frame-bg);
 }
@@ -186,6 +213,18 @@ html:not([data-pmx-glass="1"]):not([data-pmx-wallpaper="1"]):not(
     [data-app-sidebar] [data-slot="sidebar-inner"],
     [data-pmx-glass-zone="shellFrame"]:not(:has([data-slot="sidebar-inner"])),
     [data-workspace-tabbar],
+    [data-prismux-status-bar="true"],
+    [data-pmx-status-bar],
+    [data-pmx-right-frame-edge="1"],
+    [data-preview-panel-mode="inline"]:not([data-preview-panel-maximized="true"])
+  ),
+html:not([data-pmx-glass="1"]):not([data-pmx-wallpaper="1"]):not(
+    [data-pmx-wallpaper-visible="1"]
+  ):has([data-workspace-split-grid="true"][data-split-active="1"])
+  :is(
+    [data-app-sidebar] [data-slot="sidebar-inner"],
+    [data-pmx-glass-zone="shellFrame"]:not(:has([data-slot="sidebar-inner"])),
+    [data-workspace-tabbar]:not([data-split-interior-tabbar="1"]),
     [data-prismux-status-bar="true"],
     [data-pmx-status-bar],
     [data-pmx-right-frame-edge="1"],
@@ -2301,7 +2340,11 @@ html[data-pmx-glass="1"][data-theme-id] [data-pmx-shell-backdrop="1"] {
 html[data-pmx-shell-cutout="1"]
   :is(
     main[data-slot="sidebar-inset"]:has([data-pmx-stage-frame="1"]),
+    main[data-slot="sidebar-inset"]:has([data-workspace-split-grid="true"][data-split-active="1"]),
     [data-workspace-split-container="true"]:has([data-pmx-stage-frame="1"]),
+    [data-workspace-split-container="true"]:has(
+      [data-workspace-split-grid="true"][data-split-active="1"]
+    ),
     [data-preview-panel-mode="inline"][data-preview-panel-maximized="true"]:has(
         [data-pmx-stage-frame="1"]
       ),
@@ -2314,7 +2357,7 @@ html[data-pmx-shell-cutout="1"]
     [data-pmx-glass-zone="shellFrame"]:not([data-pmx-sidebar-peek="1"]):not([data-mobile="true"]),
     [data-pmx-glass-zone="leftSidebar"]:not([data-pmx-sidebar-peek="1"]):not([data-mobile="true"]),
     [data-pmx-glass-zone="chromeBars"],
-    [data-workspace-tabbar],
+    [data-workspace-tabbar]:not([data-split-interior-tabbar="1"]),
     [data-chat-header],
     [data-pmx-titlebar],
     [data-prismux-status-bar="true"],
@@ -2328,6 +2371,24 @@ html[data-pmx-shell-cutout="1"]
   backdrop-filter: none !important;
   border-width: 0 !important;
   box-shadow: none !important;
+}
+
+/* Align active split-view outer perimeter edges with single-pane `--pmx-stage-frame-ring` so the
+ * 0.5px SVG cutout tuck sits invisibly beneath the 1px rounded outer border on all 4 corners. */
+html[data-pmx-shell-cutout="1"]
+  [data-workspace-split-grid="true"][data-split-active="1"]
+  [data-workspace-pane-body],
+html[data-pmx-shell-cutout="1"]
+  [data-workspace-split-grid="true"][data-split-active="1"]
+  [data-split-arena-header="1"] {
+  border-color: var(--pmx-stage-frame-ring, var(--border, rgba(148, 163, 184, 0.18)));
+}
+
+html[data-pmx-shell-cutout="1"]
+  [data-workspace-split-grid="true"][data-split-active="1"]
+  [data-workspace-tabbar][data-split-interior-tabbar="1"] {
+  border-left-color: var(--pmx-stage-frame-ring, var(--border, rgba(148, 163, 184, 0.18)));
+  border-right-color: var(--pmx-stage-frame-ring, var(--border, rgba(148, 163, 184, 0.18)));
 }
 
 /* Hide legacy stitched 14x14 corner fillets & radial fallback; only `::after` 1px ring remains. */

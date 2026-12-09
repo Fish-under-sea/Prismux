@@ -4157,6 +4157,73 @@ describe("Single-layer viewport SVG <mask> shell cutout backdrop (#468)", () => 
 
     handle.dispose();
   });
+
+  it("activates unified single-layer shell cutout around active multi-pane split grids (2x2 + Arena dock) with all 4 outer 14px corners seamlessly backed", () => {
+    const env = createMockCutoutEnv({ width: 1440, height: 900 });
+    env.htmlAttrs.set("data-pmx-glass", "1");
+    env.htmlAttrs.set("data-pmx-zone-right-sidebar-mode", "inherit");
+
+    // Simulate a 2x2 Split Arena layout (0 `[data-pmx-stage-frame="1"]` nodes because `<PrismuxStageFrame>` runs in flat split mode):
+    // Top-row tab bars sit at y=0..38 (outside the cutout hole so they share the single continuous shell backdrop),
+    // 4 pane bodies occupy y=38..838, and the fused SplitArenaHeaderBar occupies y=838..878, with a 7px right bezel at x=1433..1440.
+    const tlBody = createMockCutoutNode("div", { left: 240, top: 38, width: 596, height: 399 });
+    const trBody = createMockCutoutNode("div", { left: 837, top: 38, width: 596, height: 399 });
+    const blBody = createMockCutoutNode("div", { left: 240, top: 470, width: 596, height: 368 });
+    const brBody = createMockCutoutNode("div", { left: 837, top: 470, width: 596, height: 368 });
+    const arenaBar = createMockCutoutNode("div", { left: 240, top: 838, width: 1193, height: 40 });
+    const splitGrid = createMockCutoutNode("div", { left: 240, top: 0, width: 1193, height: 878 });
+    splitGrid.setAttribute("data-workspace-split-grid", "true");
+    splitGrid.setAttribute("data-split-active", "1");
+    splitGrid.querySelectorAll = (selector: string) => {
+      if (
+        selector.includes("[data-workspace-pane-body]") ||
+        selector.includes('[data-split-arena-header="1"]')
+      ) {
+        return [tlBody, trBody, blBody, brBody, arenaBar];
+      }
+      return [];
+    };
+
+    const origQsa = env.doc.querySelectorAll.bind(env.doc);
+    let splitActive = true;
+    env.doc.querySelectorAll = (selector: string) => {
+      if (selector.includes('[data-workspace-split-grid="true"]')) {
+        return splitActive ? [splitGrid] : [];
+      }
+      return origQsa(selector);
+    };
+
+    const handle = installPrismuxShellCutout(env.doc, { now: env.getNow });
+    const geom = handle.getGeometry();
+    assert.equal(geom.active, true, "split mode must activate single-layer shell cutout");
+    assert.equal(
+      env.htmlAttrs.get(PMX_SHELL_CUTOUT_ROOT_ATTR),
+      "1",
+      "html[data-pmx-shell-cutout='1'] must be set in active split mode",
+    );
+    assert.equal(
+      geom.stageHoles.length,
+      1,
+      "split panes + arena dock must merge into 1 outer hole",
+    );
+    // Exact bounding-box union: x=240..1433 (width 1193), y=38..878 (height 840), tucked by 0.5px
+    assert.deepEqual(geom.stageHoles[0], {
+      x: 240.5,
+      y: 38.5,
+      width: 1192,
+      height: 839,
+      rx: 13.5,
+      ry: 13.5,
+    });
+
+    // When split grid becomes inactive (e.g. switched to route overlay without stage frame), cutout deactivates cleanly
+    splitActive = false;
+    const afterInactive = handle.syncNow();
+    assert.equal(afterInactive.active, false);
+    assert.equal(env.htmlAttrs.has(PMX_SHELL_CUTOUT_ROOT_ATTR), false);
+
+    handle.dispose();
+  });
 });
 
 describe("6th glass zone `workPanels` (Tasks / Workspace Board / Scheduled Tasks) & anti-whiteout bridge (#490)", () => {

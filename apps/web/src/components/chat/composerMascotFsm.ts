@@ -191,3 +191,19 @@ export function shouldSuspendMascotAnimation(input: {
     input.fps <= 0
   );
 }
+
+/**
+ * Unfocused visible split panes set `backgroundThread=true` only to scope keyboard shortcuts;
+ * keep their roof mascots visible while still hiding off-screen or non-split background surfaces.
+ */
+export function shouldHideComposerMascot(input: {
+  readonly hiddenThread: boolean;
+  readonly backgroundThread: boolean;
+  readonly isComposerCollapsedMobile: boolean;
+  readonly inVisibleSplitPane: boolean;
+}): boolean {
+  if (input.hiddenThread || input.isComposerCollapsedMobile) {
+    return true;
+  }
+  return input.backgroundThread && !input.inVisibleSplitPane;
+}

@@ -78,7 +78,7 @@ import {
   type ThreadRouteTarget,
 } from "../../threadRoutes";
 import { resolveComposerProviderSelection } from "../ChatView.logic";
-import { BackgroundThreadContext } from "../chat/backgroundThread";
+import { BackgroundThreadContext, HiddenThreadContext } from "../chat/backgroundThread";
 import { orderProviderInstanceEntries } from "../chat/ProviderModelPicker.logic";
 import type { ModelEsque } from "../chat/providerIconUtils";
 import { RightPanelAgentSessionPane } from "./RightPanelAgentSessionPane";
@@ -3168,6 +3168,8 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
     routeOwnerPaneId: routeOwnership.routeOwnerPaneId,
   });
 
+  const splitGridActive = isSplitWorkspace && !splitDockMaximized && !showSplitRouteOverlay;
+
   return (
     <WorkspaceTopbarPortalContext.Provider value={topbarPortalValue}>
       <div
@@ -3184,6 +3186,7 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
       >
         <div
           data-workspace-split-grid="true"
+          data-split-active={splitGridActive ? "1" : "0"}
           className={cn(
             "flex min-h-0 min-w-0 flex-col overflow-hidden",
             splitDockMaximized || showSplitRouteOverlay ? "hidden" : "flex-1",
@@ -3192,6 +3195,17 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
           {renderNode(layout, ROOT_SPLIT_PANE_EDGES)}
           {isSplitWorkspace ? <SplitArenaHeaderBar /> : null}
         </div>
+
+        {/* Matching 7px right outer bezel when split view is active and the inline right dock is closed,
+            so TR & BR 14px concave corners share the exact same single-layer shell cutout as single-pane mode. */}
+        {splitGridActive && !splitDockInline ? (
+          <div
+            aria-hidden="true"
+            data-pmx-right-frame-edge="1"
+            data-pmx-glass-zone="shellFrame"
+            className="w-[7px] shrink-0 self-stretch bg-sidebar [[data-pmx-glass='1']_&]:bg-transparent"
+          />
+        ) : null}
 
         {/* Non-thread panel routes (e.g. /health, /scheduled, /overnight, /tasks, /workspace-board)
             render visibly over the preserved split grid instead of being trapped inside a hidden div. */}
@@ -3205,9 +3219,11 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
         ) : isSplitWorkspace && routeOwnership.routeOwnerPaneId === null ? (
           <WorkspaceSplitPaneContext.Provider value={HIDDEN_SPLIT_OUTLET_PANE_CONTEXT}>
             <BackgroundThreadContext value>
-              <div className="hidden" aria-hidden="true" data-workspace-hidden-outlet="1">
-                {primaryContent}
-              </div>
+              <HiddenThreadContext value>
+                <div className="hidden" aria-hidden="true" data-workspace-hidden-outlet="1">
+                  {primaryContent}
+                </div>
+              </HiddenThreadContext>
             </BackgroundThreadContext>
           </WorkspaceSplitPaneContext.Provider>
         ) : null}

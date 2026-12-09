@@ -315,6 +315,8 @@ import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { useComposerRestingTransition } from "./useComposerRestingTransition";
 import { ComposerCommandMenuLayer } from "./ComposerCommandMenuLayer";
 import { ComposerMascotRoofStage } from "./ComposerMascotRoofStage";
+import { shouldHideComposerMascot } from "./composerMascotFsm";
+import { useWorkspaceSplitPane } from "../workspace/WorkspaceTopbarPortalContext";
 import { useRestingComposerControlsLayout } from "./useRestingComposerControlsLayout";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
 import { useComposerProviderModel } from "./useComposerProviderModel";
@@ -1204,6 +1206,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const backgroundThread = use(BackgroundThreadContext);
   const hiddenThread = use(HiddenThreadContext);
+  const splitPane = useWorkspaceSplitPane();
+  const inVisibleSplitPane = splitPane.inSplit && splitPane.paneId !== null;
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- subscribes to keydown, window blur and the desktop paste-as-text event to arm plain-text paste
   useEffect(() => {
     // A background composer listens on its own form, so it never hears the main composer's keys.
@@ -4173,7 +4177,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             latestRunStatus={latestMascotThreadRun?.status ?? null}
             promptLength={prompt.length}
             promptActive={prompt.trim().length > 0}
-            hidden={backgroundThread || hiddenThread || isComposerCollapsedMobile}
+            hidden={shouldHideComposerMascot({
+              hiddenThread,
+              backgroundThread,
+              isComposerCollapsedMobile,
+              inVisibleSplitPane,
+            })}
           />
           <ComposerSurface.Main
             ref={composerMainSurfaceRef}

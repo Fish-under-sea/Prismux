@@ -8,6 +8,10 @@ export const PMX_SHELL_CUTOUT_MASK_ID = "pmx-shell-cutout-mask";
 
 export const DEFAULT_SHELL_CUTOUT_INSET_PX = 0.5;
 export const DEFAULT_STAGE_FRAME_SELECTOR = '[data-pmx-stage-frame="1"]';
+export const DEFAULT_SPLIT_GRID_SELECTOR =
+  '[data-workspace-split-grid="true"][data-split-active="1"]';
+const SPLIT_PANE_BODY_SELECTOR = "[data-workspace-pane-body]";
+const SPLIT_ARENA_HEADER_SELECTOR = '[data-split-arena-header="1"]';
 export const DEFAULT_RIGHT_SIDEBAR_SELECTOR =
   '[data-preview-panel-mode="inline"]:not([data-preview-panel-maximized="true"])';
 const SIDEBAR_GAP_SELECTOR = '[data-slot="sidebar-gap"], [data-slot="sidebar-container"]';
@@ -370,6 +374,7 @@ const CHAT_STREAM_IGNORE_SELECTOR =
 const TRACKED_BODY_MUTATION_ATTRS = new Set([
   "data-preview-panel-maximized",
   "data-workspace-unavailable",
+  "data-split-active",
 ]);
 
 function isStructuralElementNode(node: unknown, selector: string): boolean {
@@ -417,7 +422,7 @@ export function installPrismuxShellCutout(
   const maskId = options.maskId?.trim() || PMX_SHELL_CUTOUT_MASK_ID;
   const stageSelector = options.stageFrameSelector || DEFAULT_STAGE_FRAME_SELECTOR;
   const rightSelector = options.rightSidebarSelector || DEFAULT_RIGHT_SIDEBAR_SELECTOR;
-  const structuralSelector = `${stageSelector}, ${rightSelector}, ${SIDEBAR_GAP_SELECTOR}, [data-preview-panel-mode="inline"]`;
+  const structuralSelector = `${stageSelector}, ${DEFAULT_SPLIT_GRID_SELECTOR}, [data-workspace-split-grid="true"], ${SPLIT_PANE_BODY_SELECTOR}, ${SPLIT_ARENA_HEADER_SELECTOR}, ${rightSelector}, ${SIDEBAR_GAP_SELECTOR}, [data-preview-panel-mode="inline"]`;
   const insetPx = options.insetPx ?? DEFAULT_SHELL_CUTOUT_INSET_PX;
   const maxTransitionTrackMs = Math.max(
     100,
@@ -686,17 +691,12 @@ export function installPrismuxShellCutout(
     if (disposed) return lastGeometry;
 
     const stageEls = Array.from(targetDoc.querySelectorAll(stageSelector));
+    const splitGridEls = Array.from(targetDoc.querySelectorAll(DEFAULT_SPLIT_GRID_SELECTOR));
     const rightEls = Array.from(targetDoc.querySelectorAll(rightSelector));
-    cachedStageEls = stageEls;
-
-    if (targetsDirty) {
-      targetsDirty = false;
-      const sidebarEls = Array.from(targetDoc.querySelectorAll(SIDEBAR_GAP_SELECTOR));
-      syncResizeTargets(stageEls, rightEls, sidebarEls);
-    }
 
     const { width: viewportWidth, height: viewportHeight } = readViewportSize();
     const stageRects: ShellCutoutRect[] = [];
+    const resizeStageTargets: ShellCutoutElementLike[] = [...stageEls];
     for (const el of stageEls) {
       if (!isElementVisiblyRendered(el, resolveStyle)) continue;
       const box = el.getBoundingClientRect();
@@ -706,6 +706,62 @@ export function installPrismuxShellCutout(
         width: box.width,
         height: box.height,
       });
+    }
+
+    // Multi-pane split uses flat stage frames; punch one rounded union hole around visible pane
+    // bodies + optional Split Arena bar so all 4 outer corners share `[data-pmx-shell-backdrop="1"]`.
+    if (stageRects.length === 0 && splitGridEls.length > 0) {
+      for (const gridEl of splitGridEls) {
+        resizeStageTargets.push(gridEl);
+        if (!isElementVisiblyRendered(gridEl, resolveStyle)) continue;
+        const bodyNodes =
+          typeof gridEl.querySelectorAll === "function"
+            ? Array.from(
+                gridEl.querySelectorAll(
+                  `${SPLIT_PANE_BODY_SELECTOR}, ${SPLIT_ARENA_HEADER_SELECTOR}`,
+                ) as ArrayLike<ShellCutoutElementLike>,
+              )
+            : [];
+        let minLeft = Number.POSITIVE_INFINITY;
+        let minTop = Number.POSITIVE_INFINITY;
+        let maxRight = Number.NEGATIVE_INFINITY;
+        let maxBottom = Number.NEGATIVE_INFINITY;
+        for (const childEl of bodyNodes) {
+          resizeStageTargets.push(childEl);
+          if (!isElementVisiblyRendered(childEl, resolveStyle)) continue;
+          const box = childEl.getBoundingClientRect();
+          if (box.width <= MIN_VISIBLE_EXTENT_PX || box.height <= MIN_VISIBLE_EXTENT_PX) {
+            continue;
+          }
+          const right = typeof box.right === "number" ? box.right : box.left + box.width;
+          const bottom = typeof box.bottom === "number" ? box.bottom : box.top + box.height;
+          if (box.left < minLeft) minLeft = box.left;
+          if (box.top < minTop) minTop = box.top;
+          if (right > maxRight) maxRight = right;
+          if (bottom > maxBottom) maxBottom = bottom;
+        }
+        if (
+          Number.isFinite(minLeft) &&
+          Number.isFinite(minTop) &&
+          maxRight > minLeft &&
+          maxBottom > minTop
+        ) {
+          stageRects.push({
+            x: minLeft,
+            y: minTop,
+            width: maxRight - minLeft,
+            height: maxBottom - minTop,
+          });
+        }
+      }
+    }
+
+    cachedStageEls = stageEls.length > 0 ? stageEls : splitGridEls;
+
+    if (targetsDirty) {
+      targetsDirty = false;
+      const sidebarEls = Array.from(targetDoc.querySelectorAll(SIDEBAR_GAP_SELECTOR));
+      syncResizeTargets(resizeStageTargets, rightEls, sidebarEls);
     }
 
     const rightSidebarRects: ShellCutoutRect[] = [];
@@ -769,7 +825,7 @@ export function installPrismuxShellCutout(
     }
   };
 
-  const trackedTransitionSelector = `[data-slot="sidebar-gap"], [data-slot="sidebar-container"], [data-slot="sidebar"], [data-preview-panel-mode="inline"], ${rightSelector}, ${stageSelector}, [data-pmx-stage-shell="1"]`;
+  const trackedTransitionSelector = `[data-slot="sidebar-gap"], [data-slot="sidebar-container"], [data-slot="sidebar"], [data-preview-panel-mode="inline"], ${rightSelector}, ${stageSelector}, [data-pmx-stage-shell="1"], [data-workspace-split-grid="true"], ${SPLIT_PANE_BODY_SELECTOR}, ${SPLIT_ARENA_HEADER_SELECTOR}`;
 
   const isTrackedTransitionEvent = (event: unknown): boolean => {
     if (!event || typeof event !== "object") return false;
@@ -952,7 +1008,11 @@ export function installPrismuxShellCutout(
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ["data-preview-panel-maximized", "data-workspace-unavailable"],
+        attributeFilter: [
+          "data-preview-panel-maximized",
+          "data-workspace-unavailable",
+          "data-split-active",
+        ],
       });
     } catch {
       // Ignore non-Node mock body.
