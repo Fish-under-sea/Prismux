@@ -125,4 +125,25 @@ describe("thread undo notice", () => {
     expect(commit).toHaveBeenCalledOnce();
     expect(cancelAnnouncement).toHaveBeenCalledWith("thread-undo-notice");
   });
+
+  it("queues consecutive same-action undo operations separated by >50ms as separate stacked cards", () => {
+    const { options } = setup();
+    showThreadUndoNotice({
+      ...options,
+      action: "Settled",
+      claim: ThreadUndo.begin("settle", "env/first"),
+    });
+    vi.advanceTimersByTime(300);
+    showThreadUndoNotice({
+      ...options,
+      action: "Settled",
+      claim: ThreadUndo.begin("settle", "env/second"),
+    });
+    const notices = useThreadUndoNotice.getState().notices;
+    expect(notices).toHaveLength(2);
+    expect(notices[0]!.count).toBe(1);
+    expect(notices[1]!.count).toBe(1);
+    expect(notices[0]!.id).not.toBe(notices[1]!.id);
+    expect(notices[0]!.createdAt).toBeGreaterThan(notices[1]!.createdAt);
+  });
 });

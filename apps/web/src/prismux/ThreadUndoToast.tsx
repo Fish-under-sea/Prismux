@@ -1,12 +1,20 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useGT, useMessages } from "gt-react";
-import { ChevronDownIcon, LayersIcon, Undo2Icon, XIcon } from "lucide-react";
-import { memo, useEffect, useRef, type CSSProperties } from "react";
+import { ChevronDownIcon, Undo2Icon, XIcon } from "lucide-react";
+import {
+  memo,
+  useEffect,
+  useRef,
+  type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import { createPortal } from "react-dom";
 
 import { Button } from "../components/ui/button";
 import { Kbd } from "../components/ui/kbd";
 import {
+  pauseThreadUndoExpiry,
+  resumeThreadUndoExpiry,
   THREAD_UNDO_NOTICE_TTL_MS,
   threadUndoLabel,
   threadUndoNoticeSummary,
@@ -32,9 +40,10 @@ export interface ThreadUndoToastCardProps {
   readonly shortcutLabel: string | null;
   readonly stackedAboveUpdateToast: boolean;
   readonly queueSlot?: BottomRightQueueLayoutSlot | undefined;
-  readonly queueExpandLabel?: string | undefined;
   readonly queueCollapseLabel?: string | undefined;
   readonly onToggleQueueExpand?: (() => void) | undefined;
+  readonly onHoverChange?: ((hovering: boolean) => void) | undefined;
+  readonly cardRef?: ((el: HTMLElement | null) => void) | undefined;
   readonly onUndo: () => void;
   readonly onDismiss: () => void;
 }
@@ -52,16 +61,15 @@ export const ThreadUndoToastCard = memo(function ThreadUndoToastCard({
   shortcutLabel,
   stackedAboveUpdateToast,
   queueSlot,
-  queueExpandLabel,
   queueCollapseLabel,
   onToggleQueueExpand,
+  onHoverChange,
+  cardRef,
   onUndo,
   onDismiss,
 }: ThreadUndoToastCardProps) {
+  const hasQueuedPeers = Boolean(queueSlot && queueSlot.total > 1);
   const isStackedBehind = Boolean(queueSlot && !queueSlot.expanded && queueSlot.index > 0);
-  const showCollapsedQueuePill = Boolean(
-    queueSlot && !queueSlot.expanded && queueSlot.index === 0 && queueSlot.total > 1,
-  );
   const showExpandedCollapsePill = Boolean(
     queueSlot &&
     queueSlot.expanded &&
@@ -69,11 +77,22 @@ export const ThreadUndoToastCard = memo(function ThreadUndoToastCard({
     queueSlot.total > 1,
   );
 
+  const handleCardSurfaceClick = (event: ReactMouseEvent<HTMLElement>) => {
+    if (!hasQueuedPeers || !onToggleQueueExpand) return;
+    if (isStackedBehind) {
+      onToggleQueueExpand();
+      return;
+    }
+    const target = event.target as HTMLElement | null;
+    if (target?.closest("button, a, [role='button']")) return;
+    onToggleQueueExpand();
+  };
+
   const queueStyle: CSSProperties | undefined = queueSlot
     ? {
         bottom: `calc(var(--pmx-status-bar-height, 20px) + ${queueSlot.bottomOffsetPx}px)`,
         transform: `scale(${queueSlot.scale})`,
-        transformOrigin: "bottom center",
+        transformOrigin: "top center",
         opacity: queueSlot.opacity,
         zIndex: queueSlot.zIndex,
         pointerEvents: queueSlot.visible ? "auto" : "none",
@@ -82,6 +101,7 @@ export const ThreadUndoToastCard = memo(function ThreadUndoToastCard({
 
   return (
     <aside
+      ref={cardRef}
       role="status"
       aria-live="polite"
       aria-label={summary}
@@ -92,33 +112,26 @@ export const ThreadUndoToastCard = memo(function ThreadUndoToastCard({
       data-queue-expanded={queueSlot?.expanded ? "true" : "false"}
       data-pmx-glass-zone="overlays"
       style={queueStyle}
-      onClick={isStackedBehind ? onToggleQueueExpand : undefined}
+      onClick={hasQueuedPeers ? handleCardSurfaceClick : undefined}
+      onMouseEnter={onHoverChange ? () => onHoverChange(true) : undefined}
+      onMouseLeave={onHoverChange ? () => onHoverChange(false) : undefined}
       className={cn(
         "dialog-glass fixed right-4 z-50 w-82 max-w-[calc(100vw-2rem)] overflow-visible rounded-2xl border p-3.5 text-popover-foreground shadow-2xl/45 transition-[opacity,transform,bottom] duration-250 ease-out starting:translate-y-3 starting:scale-95 starting:opacity-0 [-webkit-app-region:no-drag] motion-reduce:transition-none",
-        isStackedBehind && "cursor-pointer",
+        hasQueuedPeers && "cursor-pointer",
         !queueSlot &&
           (stackedAboveUpdateToast
             ? "bottom-[calc(var(--pmx-status-bar-height,20px)+168px)]"
             : "bottom-[calc(var(--pmx-status-bar-height,20px)+12px)]"),
       )}
     >
-      {showCollapsedQueuePill && onToggleQueueExpand ? (
-        <button
-          type="button"
-          data-testid="bottom-right-queue-expand-pill"
-          onClick={onToggleQueueExpand}
-          className="dialog-glass absolute -top-8 right-0 inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border/75 px-2.5 py-1 text-2xs font-medium text-foreground shadow-md transition-colors hover:bg-foreground/[0.08]"
-        >
-          <LayersIcon className="size-3 text-primary" aria-hidden="true" />
-          <span>{queueExpandLabel}</span>
-        </button>
-      ) : null}
-
       {showExpandedCollapsePill && onToggleQueueExpand ? (
         <button
           type="button"
           data-testid="bottom-right-queue-collapse-pill"
-          onClick={onToggleQueueExpand}
+          onClick={(event) => {
+            event.stopPropagation();
+            onToggleQueueExpand();
+          }}
           className="dialog-glass absolute -top-8 right-0 inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/75 px-2.5 py-1 text-2xs font-medium text-foreground shadow-md transition-colors hover:bg-foreground/[0.08]"
         >
           <ChevronDownIcon className="size-3" aria-hidden="true" />
@@ -192,9 +205,9 @@ function QueuedThreadUndoCard({
   shortcutLabel,
   stackedAboveUpdateToast,
   queueSlot,
-  queueExpandLabel,
   queueCollapseLabel,
   onToggleQueueExpand,
+  onHoverChange,
 }: {
   readonly notice: ThreadUndoNotice;
   readonly summary: string;
@@ -204,21 +217,22 @@ function QueuedThreadUndoCard({
   readonly shortcutLabel: string | null;
   readonly stackedAboveUpdateToast: boolean;
   readonly queueSlot?: BottomRightQueueLayoutSlot | undefined;
-  readonly queueExpandLabel: string;
   readonly queueCollapseLabel: string;
   readonly onToggleQueueExpand: () => void;
+  readonly onHoverChange: (hovering: boolean) => void;
 }) {
   const register = useBottomRightToastQueueStore((s) => s.register);
   const unregister = useBottomRightToastQueueStore((s) => s.unregister);
-  const measuredHeightRef = useRef(114);
+  const cardElRef = useRef<HTMLElement | null>(null);
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- registers this undo card inside the shared bottom-right AGYLM queue
   useEffect(() => {
+    const measured = cardElRef.current?.getBoundingClientRect().height;
     register({
       id: notice.id,
       priority: 20,
       createdAt: notice.createdAt,
-      heightPx: measuredHeightRef.current,
+      heightPx: measured && measured > 40 ? Math.round(measured) : 128,
     });
     return () => {
       unregister(notice.id);
@@ -227,6 +241,9 @@ function QueuedThreadUndoCard({
 
   return (
     <ThreadUndoToastCard
+      cardRef={(el) => {
+        cardElRef.current = el;
+      }}
       notice={notice}
       summary={summary}
       undoHint={undoHint}
@@ -235,9 +252,9 @@ function QueuedThreadUndoCard({
       shortcutLabel={shortcutLabel}
       stackedAboveUpdateToast={stackedAboveUpdateToast}
       queueSlot={queueSlot}
-      queueExpandLabel={queueExpandLabel}
       queueCollapseLabel={queueCollapseLabel}
       onToggleQueueExpand={onToggleQueueExpand}
+      onHoverChange={onHoverChange}
       onUndo={() => {
         void notice.undo();
       }}
@@ -259,6 +276,26 @@ export const ThreadUndoToast = memo(function ThreadUndoToast() {
   const toggleExpanded = useBottomRightToastQueueStore((state) => state.toggleExpanded);
   const messages = useMessages();
   const gt = useGT();
+  const hoverCountRef = useRef(0);
+
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- pauses undo countdown while queue is expanded so user can inspect and undo cards calmly
+  useEffect(() => {
+    if (!queueExpanded) return;
+    pauseThreadUndoExpiry();
+    return () => {
+      resumeThreadUndoExpiry();
+    };
+  }, [queueExpanded]);
+
+  const handleCardHoverChange = (hovering: boolean) => {
+    if (hovering) {
+      hoverCountRef.current += 1;
+      if (hoverCountRef.current === 1) pauseThreadUndoExpiry();
+    } else if (hoverCountRef.current > 0) {
+      hoverCountRef.current -= 1;
+      if (hoverCountRef.current === 0) resumeThreadUndoExpiry();
+    }
+  };
 
   const stackedAboveUpdateToast =
     updateNotifier.presentation === "toast" &&
@@ -273,10 +310,6 @@ export const ThreadUndoToast = memo(function ThreadUndoToast() {
   const queueLayout = computeBottomRightQueueLayout(queueItems, queueExpanded);
   const undoHint = threadUndoLabel(keybindings, messages);
   const shortcutLabel = shortcutLabelForCommand(keybindings, "thread.undo");
-  const totalQueued = queueItems.length;
-  const queueExpandLabel = gt("+{count} queued · Click to expand", {
-    count: Math.max(1, totalQueued - 1),
-  });
   const queueCollapseLabel = gt("Collapse queue");
 
   return createPortal(
@@ -292,9 +325,9 @@ export const ThreadUndoToast = memo(function ThreadUndoToast() {
           shortcutLabel={shortcutLabel}
           stackedAboveUpdateToast={stackedAboveUpdateToast}
           queueSlot={queueLayout.get(notice.id)}
-          queueExpandLabel={queueExpandLabel}
           queueCollapseLabel={queueCollapseLabel}
           onToggleQueueExpand={toggleExpanded}
+          onHoverChange={handleCardHoverChange}
         />
       ))}
     </>,

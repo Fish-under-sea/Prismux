@@ -20,7 +20,7 @@ export interface BottomRightQueueLayoutSlot {
 }
 
 export const BOTTOM_RIGHT_QUEUE_BASE_OFFSET_PX = 12;
-export const BOTTOM_RIGHT_QUEUE_PEEK_STEP_PX = 10;
+export const BOTTOM_RIGHT_QUEUE_PEEK_STEP_PX = 14;
 export const BOTTOM_RIGHT_QUEUE_EXPANDED_GAP_PX = 10;
 export const BOTTOM_RIGHT_QUEUE_MAX_PEEK_LAYERS = 3;
 export const BOTTOM_RIGHT_QUEUE_DEFAULT_CARD_HEIGHT_PX = 128;
@@ -84,8 +84,8 @@ export function computeBottomRightQueueLayout(
       visible,
       bottomOffsetPx:
         BOTTOM_RIGHT_QUEUE_BASE_OFFSET_PX + clampedLayer * BOTTOM_RIGHT_QUEUE_PEEK_STEP_PX,
-      scale: Number((1 - clampedLayer * 0.045).toFixed(3)),
-      opacity: visible ? Number((1 - clampedLayer * 0.14).toFixed(2)) : 0,
+      scale: Number((1 - clampedLayer * 0.04).toFixed(3)),
+      opacity: visible ? Number((1 - clampedLayer * 0.1).toFixed(2)) : 0,
       zIndex: 66 - index,
     });
   }

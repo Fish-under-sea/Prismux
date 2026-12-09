@@ -9,7 +9,7 @@ import {
   type CSSProperties,
 } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUpIcon, ChevronDownIcon, LayersIcon, XIcon } from "lucide-react";
+import { ArrowUpIcon, ChevronDownIcon, XIcon } from "lucide-react";
 
 import { APP_VERSION } from "../../branding";
 import { PrismuxAppIcon } from "../../components/PrismuxAppIcon";
@@ -371,10 +371,8 @@ function PrismuxUpdateToastCardPortal({ update }: { readonly update: UpdateCheck
 
   const queueLayout = computeBottomRightQueueLayout(queueItems, queueExpanded);
   const queueSlot = queueLayout.get(UPDATE_TOAST_QUEUE_ID);
+  const hasQueuedPeers = Boolean(queueSlot && queueSlot.total > 1);
   const isStackedBehind = Boolean(queueSlot && !queueSlot.expanded && queueSlot.index > 0);
-  const showCollapsedQueuePill = Boolean(
-    queueSlot && !queueSlot.expanded && queueSlot.index === 0 && queueSlot.total > 1,
-  );
   const showExpandedCollapsePill = Boolean(
     queueSlot &&
     queueSlot.expanded &&
@@ -388,7 +386,7 @@ function PrismuxUpdateToastCardPortal({ update }: { readonly update: UpdateCheck
         transform: entered
           ? `translateY(0) scale(${queueSlot.scale})`
           : `translateY(12px) scale(${Number((queueSlot.scale * 0.97).toFixed(3))})`,
-        transformOrigin: "bottom center",
+        transformOrigin: "top center",
         opacity: entered ? queueSlot.opacity : 0,
         zIndex: queueSlot.zIndex,
         pointerEvents: queueSlot.visible ? "auto" : "none",
@@ -419,33 +417,36 @@ function PrismuxUpdateToastCardPortal({ update }: { readonly update: UpdateCheck
       data-queue-expanded={queueSlot?.expanded ? "true" : "false"}
       data-pmx-glass-zone="overlays"
       style={queueStyle}
-      onClick={isStackedBehind ? toggleQueueExpanded : undefined}
+      onClick={
+        hasQueuedPeers
+          ? (event) => {
+              if (isStackedBehind) {
+                toggleQueueExpanded();
+                return;
+              }
+              const target = event.target as HTMLElement | null;
+              if (target?.closest("button, a, [role='button']")) return;
+              toggleQueueExpanded();
+            }
+          : undefined
+      }
       className={cn(
         "dialog-glass fixed right-4 bottom-[calc(var(--pmx-status-bar-height,20px)+12px)] z-[65] w-[328px] max-w-[calc(100vw-2rem)] overflow-visible rounded-2xl border p-3.5 text-popover-foreground shadow-2xl/45 transition-[opacity,transform,bottom] duration-260 ease-out [-webkit-app-region:no-drag] motion-reduce:transition-none",
-        isStackedBehind && "cursor-pointer",
+        hasQueuedPeers && "cursor-pointer",
         !queueSlot &&
           (entered
             ? "translate-y-0 scale-100 opacity-100"
             : "translate-y-3 scale-[0.97] opacity-0"),
       )}
     >
-      {showCollapsedQueuePill ? (
-        <button
-          type="button"
-          data-testid="bottom-right-queue-expand-pill"
-          onClick={toggleQueueExpanded}
-          className="dialog-glass absolute -top-8 right-0 inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border/75 px-2.5 py-1 text-2xs font-medium text-foreground shadow-md transition-colors hover:bg-foreground/[0.08]"
-        >
-          <LayersIcon className="size-3 text-primary" aria-hidden="true" />
-          <span>{`+${Math.max(1, (queueSlot?.total ?? 2) - 1)} 条排队 · 点击展开`}</span>
-        </button>
-      ) : null}
-
       {showExpandedCollapsePill ? (
         <button
           type="button"
           data-testid="bottom-right-queue-collapse-pill"
-          onClick={toggleQueueExpanded}
+          onClick={(event) => {
+            event.stopPropagation();
+            toggleQueueExpanded();
+          }}
           className="dialog-glass absolute -top-8 right-0 inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/75 px-2.5 py-1 text-2xs font-medium text-foreground shadow-md transition-colors hover:bg-foreground/[0.08]"
         >
           <ChevronDownIcon className="size-3" aria-hidden="true" />

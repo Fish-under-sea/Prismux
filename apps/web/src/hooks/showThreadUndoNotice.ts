@@ -97,16 +97,54 @@ function setNotices(notices: readonly ThreadUndoNotice[]) {
   }
 }
 
-type StoredUndoEntry = UndoOptions & { readonly recordedAt: number };
+type StoredUndoEntry = UndoOptions & {
+  readonly entryId: number;
+  readonly recordedAt: number;
+  readonly sortOrder: number;
+};
+
+const SAME_BATCH_COALESCE_WINDOW_MS = 50;
 
 let liveUndos: StoredUndoEntry[] = [];
 let expiry: ReturnType<typeof setTimeout> | undefined;
 let noticeRevision = 0;
 let noticeCreatedAt = 0;
 let noticeExpiresAt = 0;
+let nextEntryId = 0;
+let lastSortOrder = 0;
+let expiryPauseCount = 0;
 // A new notice owns mod+z even inside a text field, until the user presses
 // another key or edits text. After that, mod+z is the field's own undo again.
 let shortcutClaimed = false;
+
+function scheduleExpiryTimer() {
+  clearTimeout(expiry);
+  expiry = undefined;
+  if (liveUndos.length === 0 || expiryPauseCount > 0) return;
+  expiry = setTimeout(() => {
+    const expired = liveUndos;
+    liveUndos = [];
+    for (const { claim, commit } of expired) {
+      claim.finish();
+      commit?.();
+    }
+    refreshNotice();
+  }, THREAD_UNDO_NOTICE_TTL_MS);
+}
+
+/** 队列展开或鼠标悬停时暂停自动过期倒计时，避免用户查看或逐条撤销时卡片突然消失。 */
+export function pauseThreadUndoExpiry(): void {
+  expiryPauseCount += 1;
+  clearTimeout(expiry);
+  expiry = undefined;
+}
+
+export function resumeThreadUndoExpiry(): void {
+  expiryPauseCount = Math.max(0, expiryPauseCount - 1);
+  if (expiryPauseCount === 0 && liveUndos.length > 0) {
+    scheduleExpiryTimer();
+  }
+}
 
 function refreshNotice() {
   const stale = liveUndos.filter(({ claim }) => !claim.isCurrent());
@@ -120,26 +158,33 @@ function refreshNotice() {
     return;
   }
 
-  // Group contiguous actions from newest to oldest so multi-action undo flows queue cleanly.
+  // 仅合并同一批次（50ms 内触发的同类批量操作）；用户先后触发的多次操作各自独立成卡进入右下角叠卡队列。
   const groups: StoredUndoEntry[][] = [];
   for (let index = liveUndos.length - 1; index >= 0; index -= 1) {
     const entry = liveUndos[index]!;
     const currentGroup = groups.at(-1);
-    if (currentGroup && currentGroup[0]!.action === entry.action) {
+    const groupTail = currentGroup?.at(-1);
+    if (
+      currentGroup &&
+      groupTail &&
+      groupTail.action === entry.action &&
+      Math.abs(groupTail.recordedAt - entry.recordedAt) <= SAME_BATCH_COALESCE_WINDOW_MS
+    ) {
       currentGroup.push(entry);
     } else {
       groups.push([entry]);
     }
   }
 
-  const notices: ThreadUndoNotice[] = groups.map((group, groupIndex) => {
+  const notices: ThreadUndoNotice[] = groups.map((group) => {
     const head = group[0]!;
+    const oldest = group.at(-1)!;
     return {
-      id: `undo:${head.action}:${groupIndex}:${head.recordedAt}`,
+      id: `undo:${oldest.entryId}`,
       action: head.action,
       count: group.length,
       revision: noticeRevision,
-      createdAt: head.recordedAt || noticeCreatedAt,
+      createdAt: head.sortOrder,
       expiresAt: noticeExpiresAt,
       dismiss: () => {
         const dismissed = group.filter((entry) => liveUndos.includes(entry));
@@ -229,20 +274,18 @@ export function releaseThreadUndoShortcut() {
 export function showThreadUndoNotice(options: UndoOptions) {
   if (!options.claim.isCurrent()) return;
   const now = Date.now();
-  liveUndos.push({ ...options, recordedAt: now });
+  nextEntryId += 1;
+  lastSortOrder = Math.max(now, lastSortOrder + 1);
+  liveUndos.push({
+    ...options,
+    entryId: nextEntryId,
+    recordedAt: now,
+    sortOrder: lastSortOrder,
+  });
   noticeRevision += 1;
   noticeCreatedAt = now;
   noticeExpiresAt = noticeCreatedAt + THREAD_UNDO_NOTICE_TTL_MS;
   shortcutClaimed = true;
   refreshNotice();
-  clearTimeout(expiry);
-  expiry = setTimeout(() => {
-    const expired = liveUndos;
-    liveUndos = [];
-    for (const { claim, commit } of expired) {
-      claim.finish();
-      commit?.();
-    }
-    refreshNotice();
-  }, THREAD_UNDO_NOTICE_TTL_MS);
+  scheduleExpiryTimer();
 }
