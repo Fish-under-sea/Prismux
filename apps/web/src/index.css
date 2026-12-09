@@ -2842,6 +2842,13 @@ html [data-pmx-glass="1"] .pmx-reasoning-header {
   contain: style;
 }
 
+.pmx-changed-files-card[data-changed-files-state="collapsed"] .pmx-changed-files-header {
+  border-bottom-color: transparent;
+  border-bottom-width: 0;
+  border-bottom-left-radius: calc(var(--radius-xl) - 1px);
+  border-bottom-right-radius: calc(var(--radius-xl) - 1px);
+}
+
 .pmx-changed-files-header {
   background: color-mix(in srgb, var(--muted) 72%, var(--card));
   border-bottom: 1px solid color-mix(in srgb, var(--contrast-border) 72%, transparent);

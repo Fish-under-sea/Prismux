@@ -56,6 +56,29 @@ function groupDiffPath(group: ChangedFilesGroup, filePath: string | undefined) {
     : repositoryFilePath(group.relativePath, filePath);
 }
 
+export interface ChangedFilesCardCollapseResolutionInput {
+  readonly isLatestRun: boolean;
+  readonly manualToggle: {
+    readonly isLatestRun: boolean;
+    readonly collapsed: boolean;
+  } | null;
+}
+
+/**
+ * Resolves whether a turn's ChangedFilesCard should render collapsed into a single line:
+ * - Current latest turn defaults to expanded;
+ * - As soon as a newer turn starts (`isLatestRun` flips `true` -> `false`), it automatically collapses;
+ * - Manual clicks override within the same latest/non-latest lifecycle.
+ */
+export function resolveChangedFilesCardCollapsed(
+  input: ChangedFilesCardCollapseResolutionInput,
+): boolean {
+  if (input.manualToggle !== null && input.manualToggle.isLatestRun === input.isLatestRun) {
+    return input.manualToggle.collapsed;
+  }
+  return !input.isLatestRun;
+}
+
 export const ChangedFilesCard = memo(function ChangedFilesCard(props: {
   runId: RunId;
   /** May be a prefix of the changed files; `totals` covers all of them. */
@@ -64,7 +87,10 @@ export const ChangedFilesCard = memo(function ChangedFilesCard(props: {
   /** Set when the turn changed tracked repositories; replaces the single tree built from `files`. */
   groups?: ReadonlyArray<ChangedFilesGroup> | undefined;
   allDirectoriesExpanded: boolean;
+  /** Collapses the entire card down to its single-line summary bar. */
+  cardCollapsed?: boolean | undefined;
   resolvedTheme: "light" | "dark";
+  onToggleCardCollapsed?: (() => void) | undefined;
   onToggleAllDirectories: () => void;
   onOpenTurnDiff: (runId: RunId, filePath?: string) => void;
   onFileContextMenu?: ChangedFileContextMenuHandler | undefined;
@@ -75,7 +101,9 @@ export const ChangedFilesCard = memo(function ChangedFilesCard(props: {
     totals,
     groups,
     allDirectoriesExpanded,
+    cardCollapsed = false,
     resolvedTheme,
+    onToggleCardCollapsed,
     onToggleAllDirectories,
     onOpenTurnDiff,
     onFileContextMenu,
@@ -90,33 +118,68 @@ export const ChangedFilesCard = memo(function ChangedFilesCard(props: {
     ? firstGroup && groupDiffPath(firstGroup, firstGroup.files[0]?.path)
     : files[0]?.path;
 
+  const summaryContent = (
+    <>
+      {onToggleCardCollapsed ? (
+        <ChevronRightIcon
+          aria-hidden="true"
+          className={cn(
+            "size-3.5 shrink-0 text-muted-foreground transition-transform group-hover/changed-files-toggle:text-foreground",
+            !cardCollapsed && "rotate-90",
+          )}
+        />
+      ) : null}
+      <span className="truncate">
+        {gt(
+          "{count, plural, one {{formattedCount} changed file} other {{formattedCount} changed files}}",
+          { count: totals.count, formattedCount: totals.count.toLocaleString() },
+        )}
+      </span>
+      {hasNonZeroStat(totals) && (
+        <DiffStatLabel
+          additions={totals.additions}
+          deletions={totals.deletions}
+          layout="inline"
+          className="shrink-0 text-xs leading-4"
+        />
+      )}
+    </>
+  );
+
   return (
     <div
       className="@container/changed-files pmx-step-card pmx-changed-files-card mt-4 rounded-xl text-foreground shadow-xs"
-      data-changed-files-state="tree"
+      data-changed-files-state={cardCollapsed ? "collapsed" : "tree"}
     >
       <div
         data-changed-files-header=""
-        className="pmx-changed-files-header sticky top-2 z-10 flex items-center justify-between gap-2 px-3 py-2"
+        className={cn(
+          "pmx-changed-files-header flex items-center justify-between gap-2 px-3 py-2",
+          !cardCollapsed && "sticky top-2 z-10",
+        )}
       >
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium text-foreground">
-          <span>
-            {gt(
-              "{count, plural, one {{formattedCount} changed file} other {{formattedCount} changed files}}",
-              { count: totals.count, formattedCount: totals.count.toLocaleString() },
-            )}
-          </span>
-          {hasNonZeroStat(totals) && (
-            <DiffStatLabel
-              additions={totals.additions}
-              deletions={totals.deletions}
-              layout="inline"
-              className="text-xs leading-4"
-            />
-          )}
-        </div>
+        {onToggleCardCollapsed ? (
+          <button
+            type="button"
+            data-changed-files-toggle-card="true"
+            data-scroll-anchor-ignore
+            aria-expanded={!cardCollapsed}
+            aria-label={cardCollapsed ? gt("Expand changed files") : gt("Collapse changed files")}
+            onClick={() => {
+              onToggleCardCollapsed();
+              syncTimelineLayout();
+            }}
+            className="group/changed-files-toggle flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md text-left text-xs font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            {summaryContent}
+          </button>
+        ) : (
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium text-foreground">
+            {summaryContent}
+          </div>
+        )}
         <div className="flex shrink-0 items-center gap-1">
-          {hasDirectories && (
+          {!cardCollapsed && hasDirectories && (
             <Tooltip>
               <TooltipTrigger
                 render={
@@ -169,45 +232,49 @@ export const ChangedFilesCard = memo(function ChangedFilesCard(props: {
           </Tooltip>
         </div>
       </div>
-      <div className="p-2">
-        {groups ? (
-          groups.map((group) => (
-            <ChangedFilesGroupSection
-              key={group.key}
-              runId={runId}
-              group={group}
-              allDirectoriesExpanded={allDirectoriesExpanded}
-              resolvedTheme={resolvedTheme}
-              onOpenTurnDiff={onOpenTurnDiff}
-              onFileContextMenu={onFileContextMenu}
-            />
-          ))
-        ) : (
-          <ChangedFilesTree
-            key={`${runId}:${allDirectoriesExpanded}`}
-            runId={runId}
-            files={files}
-            allDirectoriesExpanded={allDirectoriesExpanded}
-            resolvedTheme={resolvedTheme}
-            onOpenTurnDiff={onOpenTurnDiff}
-            onFileContextMenu={onFileContextMenu}
-          />
-        )}
-      </div>
-      {hiddenFileCount > 0 && (
-        <div className="px-3 pb-2">
-          <Button
-            type="button"
-            size="xs"
-            variant="ghost-muted"
-            onClick={() => onOpenTurnDiff(runId, firstFilePath)}
-          >
-            {gt(
-              "{count, plural, one {{formattedCount} more file in the full diff} other {{formattedCount} more files in the full diff}}",
-              { count: hiddenFileCount, formattedCount: hiddenFileCount.toLocaleString() },
+      {cardCollapsed ? null : (
+        <>
+          <div className="p-2">
+            {groups ? (
+              groups.map((group) => (
+                <ChangedFilesGroupSection
+                  key={group.key}
+                  runId={runId}
+                  group={group}
+                  allDirectoriesExpanded={allDirectoriesExpanded}
+                  resolvedTheme={resolvedTheme}
+                  onOpenTurnDiff={onOpenTurnDiff}
+                  onFileContextMenu={onFileContextMenu}
+                />
+              ))
+            ) : (
+              <ChangedFilesTree
+                key={`${runId}:${allDirectoriesExpanded}`}
+                runId={runId}
+                files={files}
+                allDirectoriesExpanded={allDirectoriesExpanded}
+                resolvedTheme={resolvedTheme}
+                onOpenTurnDiff={onOpenTurnDiff}
+                onFileContextMenu={onFileContextMenu}
+              />
             )}
-          </Button>
-        </div>
+          </div>
+          {hiddenFileCount > 0 && (
+            <div className="px-3 pb-2">
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost-muted"
+                onClick={() => onOpenTurnDiff(runId, firstFilePath)}
+              >
+                {gt(
+                  "{count, plural, one {{formattedCount} more file in the full diff} other {{formattedCount} more files in the full diff}}",
+                  { count: hiddenFileCount, formattedCount: hiddenFileCount.toLocaleString() },
+                )}
+              </Button>
+            </div>
+          )}
+        </>
       )}
     </div>
   );

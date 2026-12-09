@@ -10,6 +10,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   deriveArenaBranchNames,
   findActiveArenaForOpenThreads,
+  formatArenaModelBranchSlug,
   isAntigravityThirdPartyModelForArena,
   pickDefaultArenaPair,
   type ArenaCandidateModel,
@@ -31,15 +32,30 @@ describe("splitArenaStore helpers", () => {
     expect(parseArenaCommand("not /arena")).toBeNull();
   });
 
-  it("derives two distinct worktree branch names for left and right competitors", () => {
-    const branches = deriveArenaBranchNames("Refactor Auth Middleware!", "x9a2");
-    expect(branches.leftBranch).toBe("prismux/arena-refactor-auth-middleware-x9a2-a");
-    expect(branches.rightBranch).toBe("prismux/arena-refactor-auth-middleware-x9a2-b");
-    expect(branches.leftBranch).not.toBe(branches.rightBranch);
+  it("derives readable model-based worktree branch names and disambiguates same-model duels", () => {
+    expect(formatArenaModelBranchSlug("Gemini 4 Hydrogen")).toBe("gemini-4-hydrogen");
+    expect(formatArenaModelBranchSlug("GPT 6.2 Astra")).toBe("gpt-6-2-astra");
+    expect(formatArenaModelBranchSlug("DeepSeek V4.1 Flash 1017 · Bailian Token Plan")).toBe(
+      "deepseek-v4-1-flash",
+    );
+    expect(formatArenaModelBranchSlug("Qwen4-Max · 付费组")).toBe("qwen4-max");
 
-    const chineseBranches = deriveArenaBranchNames("重构状态机并补测试", "abc1");
-    expect(chineseBranches.leftBranch).toBe("prismux/arena-duel-abc1-a");
-    expect(chineseBranches.rightBranch).toBe("prismux/arena-duel-abc1-b");
+    const distinctBranches = deriveArenaBranchNames({
+      leftModel: "Gemini 4 Hydrogen",
+      rightModel: "GPT 6.2 Astra",
+      token: "a3f1",
+    });
+    expect(distinctBranches.leftBranch).toBe("arena/gemini-4-hydrogen-a3f1");
+    expect(distinctBranches.rightBranch).toBe("arena/gpt-6-2-astra-a3f1");
+    expect(distinctBranches.leftBranch).not.toBe(distinctBranches.rightBranch);
+
+    const sameModelBranches = deriveArenaBranchNames({
+      leftModel: "Claude Opus 5.5",
+      rightModel: "Claude Opus 5.5",
+      token: "9c2e",
+    });
+    expect(sameModelBranches.leftBranch).toBe("arena/claude-opus-5-5-9c2e-1");
+    expect(sameModelBranches.rightBranch).toBe("arena/claude-opus-5-5-9c2e-2");
   });
 
   it("identifies Antigravity third-party models requiring Switch A waiver while allowing first-party Gemini", () => {

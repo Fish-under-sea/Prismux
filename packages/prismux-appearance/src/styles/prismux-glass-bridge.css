@@ -1895,6 +1895,20 @@ html[data-pmx-glass="1"] [data-slot="tooltip-popup"] {
   border: 1px solid var(--pmx-glass-zone-overlays-border, var(--pmx-glass-border));
 }
 
+/* Keep portaled Select dropdowns crisply readable even when layered above a translucent Dialog */
+html[data-pmx-glass="1"] [data-slot="select-popup"] > [data-pmx-glass-zone="overlays"] {
+  background: color-mix(
+    in srgb,
+    var(--pmx-glass-zone-overlays-bg, var(--pmx-overlay-bg)) 68%,
+    var(--background)
+  ) !important;
+  background-color: color-mix(
+    in srgb,
+    var(--pmx-glass-zone-overlays-bg, var(--pmx-overlay-bg)) 68%,
+    var(--background)
+  ) !important;
+}
+
 /* Strip redundant structural `.bg-background` / `.bg-popover` inside overlays so glass is never occluded */
 html[data-pmx-glass="1"]
   :is([data-app-modal], [data-pmx-glass-zone="overlays"], [data-pmx-status-popover="1"])

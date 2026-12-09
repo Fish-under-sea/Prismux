@@ -865,5 +865,7 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
     expect(m(msg("{count} lines"), { count: 12 })).toBe("12 行");
     expect(m(msg("Send recent output to /btw"))).toBe("发送近期输出到 /btw");
     expect(m(msg("Terminal error diagnosis"))).toBe("终端报错诊断");
+    expect(m(msg("Expand changed files"))).toBe("展开已更改的文件");
+    expect(m(msg("Collapse changed files"))).toBe("折叠已更改的文件");
   });
 });

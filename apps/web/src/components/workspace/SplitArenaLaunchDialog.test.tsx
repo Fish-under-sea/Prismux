@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import composerSource from "../chat/ChatComposer.tsx?raw";
+import selectSource from "../ui/select.tsx?raw";
+import headerSource from "./SplitArenaHeaderBar.tsx?raw";
 import dialogSource from "./SplitArenaLaunchDialog.tsx?raw";
 
 describe("SplitArenaLaunchDialog structural & tri-mode UI invariants", () => {
@@ -12,6 +14,19 @@ describe("SplitArenaLaunchDialog structural & tri-mode UI invariants", () => {
     expect(dialogSource).not.toMatch(/<select[\s>]/);
     expect(dialogSource).not.toMatch(/<option[\s>]/);
     expect(dialogSource).not.toMatch(/<textarea[\s>]/);
+  });
+
+  it("renders ProviderInstanceIcon (for DSH & ACP brand fidelity) instead of bare AgentBrandLogo", () => {
+    expect(dialogSource).toContain("ProviderInstanceIcon");
+    expect(dialogSource).toContain("acpRegistryAgentId");
+    expect(dialogSource).not.toContain("AgentBrandLogo");
+    expect(headerSource).toContain("ProviderInstanceIcon");
+    expect(headerSource).not.toContain("AgentBrandLogo");
+  });
+
+  it("keeps SelectPopup scroll arrows non-occluding without 200% popover masks", () => {
+    expect(selectSource).not.toContain("before:h-[200%]");
+    expect(selectSource).not.toContain("before:from-50%");
   });
 
   it("keeps Competitor A/B titles non-wrapping with dedicated branch sub-rows for vertical alignment", () => {

@@ -14,7 +14,11 @@ import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
 import { checkpointFileTotals } from "@prismux/client-runtime/state/thread-checkpoints";
-import { ChangedFilesCard, type ChangedFilesGroup } from "./ChangedFilesTree";
+import {
+  ChangedFilesCard,
+  resolveChangedFilesCardCollapsed,
+  type ChangedFilesGroup,
+} from "./ChangedFilesTree";
 import {
   changedFileTotals,
   turnChanges,
@@ -487,12 +491,23 @@ function AssistantChangedFilesSectionInner({
   onOpenTurnDiff: (runId: RunId, filePath?: string) => void;
 }) {
   const ctx = use(TimelineRowCtx);
+  const activity = use(TimelineRowActivityCtx);
   const gt = useGT();
   const persistedExpanded = useUiStateStore(
     (store) => store.threadChangedFilesExpandedById[routeThreadKey]?.[turnSummary.runId],
   );
   const setExpanded = useUiStateStore((store) => store.setThreadChangedFilesExpanded);
   const allDirectoriesExpanded = persistedExpanded ?? false;
+
+  const isLatestRun = activity.latestRunId === null || activity.latestRunId === turnSummary.runId;
+  const [manualCardToggle, setManualCardToggle] = useState<{
+    readonly isLatestRun: boolean;
+    readonly collapsed: boolean;
+  } | null>(null);
+  const cardCollapsed = resolveChangedFilesCardCollapsed({
+    isLatestRun,
+    manualToggle: manualCardToggle,
+  });
 
   const thread = useQuietThreadShell(ctx.threadRef);
   const activeProject = useProject(
@@ -550,7 +565,14 @@ function AssistantChangedFilesSectionInner({
         totals={turnChanges(turnSummary).totals}
         groups={groups}
         allDirectoriesExpanded={allDirectoriesExpanded}
+        cardCollapsed={cardCollapsed}
         resolvedTheme={resolvedTheme}
+        onToggleCardCollapsed={() =>
+          setManualCardToggle({
+            isLatestRun,
+            collapsed: !cardCollapsed,
+          })
+        }
         onToggleAllDirectories={() =>
           setExpanded(routeThreadKey, turnSummary.runId, !allDirectoriesExpanded)
         }

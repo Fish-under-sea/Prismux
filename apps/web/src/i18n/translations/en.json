@@ -13331,5 +13331,7 @@
   "a01bb0e0d8461706": "Analyze this terminal error, identify the root cause, and suggest a minimal fix:",
   "a3b25170429bd92f": "Terminal error diagnosis",
   "740ec5fd3c367757": "Split Arena: Dual-Model Duel",
-  "afe54554ba66fa34": "Press Ctrl+Enter to start"
+  "afe54554ba66fa34": "Press Ctrl+Enter to start",
+  "39ee0bea04a9d67b": "Expand changed files",
+  "db3b190eb57022ff": "Collapse changed files"
 }

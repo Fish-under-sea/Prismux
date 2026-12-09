@@ -39,6 +39,7 @@ export interface LaunchSplitArenaInput {
   readonly baseBranch: string;
   readonly runtimeMode: RuntimeMode;
   readonly prompt: string;
+  readonly branchToken?: string | undefined;
   readonly left: ArenaModelChoice;
   readonly right: ArenaModelChoice;
 }
@@ -66,7 +67,11 @@ export function useSplitArenaLauncher() {
     try {
       const nowIso = new Date().toISOString();
       const arenaId = `arena-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-      const { leftBranch, rightBranch } = deriveArenaBranchNames(trimmedPrompt);
+      const { leftBranch, rightBranch } = deriveArenaBranchNames({
+        leftModel: input.left.modelDisplayName || input.left.model,
+        rightModel: input.right.modelDisplayName || input.right.model,
+        token: input.branchToken,
+      });
 
       const leftThreadId = newThreadId();
       const rightThreadId = newThreadId();
@@ -234,6 +239,11 @@ export function useSplitArenaLauncher() {
           instanceId: input.left.instanceId,
           model: input.left.model,
           displayName: input.left.displayName,
+          providerDisplayName: input.left.providerDisplayName,
+          accentColor: input.left.accentColor,
+          acpRegistryAgentId: input.left.acpRegistryAgentId,
+          acpRegistryIconUrl: input.left.acpRegistryIconUrl,
+          acpCommandPath: input.left.acpCommandPath,
           branch: leftBranch,
           worktreePath: null,
         },
@@ -245,6 +255,11 @@ export function useSplitArenaLauncher() {
           instanceId: input.right.instanceId,
           model: input.right.model,
           displayName: input.right.displayName,
+          providerDisplayName: input.right.providerDisplayName,
+          accentColor: input.right.accentColor,
+          acpRegistryAgentId: input.right.acpRegistryAgentId,
+          acpRegistryIconUrl: input.right.acpRegistryIconUrl,
+          acpCommandPath: input.right.acpCommandPath,
           branch: rightBranch,
           worktreePath: null,
         },

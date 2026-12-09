@@ -15,6 +15,12 @@ export interface ArenaModelChoice {
   readonly instanceId: ProviderInstanceId;
   readonly model: string;
   readonly displayName: string;
+  readonly providerDisplayName?: string | undefined;
+  readonly modelDisplayName?: string | undefined;
+  readonly accentColor?: string | undefined;
+  readonly acpRegistryAgentId?: string | undefined;
+  readonly acpRegistryIconUrl?: string | undefined;
+  readonly acpCommandPath?: string | undefined;
 }
 
 export interface ArenaCompetitorState {
@@ -25,6 +31,11 @@ export interface ArenaCompetitorState {
   readonly instanceId: ProviderInstanceId;
   readonly model: string;
   readonly displayName: string;
+  readonly providerDisplayName?: string | undefined;
+  readonly accentColor?: string | undefined;
+  readonly acpRegistryAgentId?: string | undefined;
+  readonly acpRegistryIconUrl?: string | undefined;
+  readonly acpCommandPath?: string | undefined;
   readonly branch: string;
   readonly worktreePath: string | null;
 }
@@ -59,27 +70,75 @@ export function isAntigravityThirdPartyModelForArena(driverKind: string, model: 
 }
 
 /**
- * Derives two distinct, collision-resistant Git branch names for an Arena duel.
+ * Generates a short 4-character lowercase alphanumeric token for Arena branch uniqueness.
  */
-export function deriveArenaBranchNames(
-  prompt: string,
-  seed?: string,
-): { readonly leftBranch: string; readonly rightBranch: string } {
-  const asciiSlug = prompt
+export function generateArenaBranchToken(): string {
+  const timePart = Date.now().toString(36).slice(-2);
+  const randPart = Math.random().toString(36).slice(2, 4).padEnd(2, "0");
+  return `${timePart}${randPart}`.toLowerCase();
+}
+
+/** Formats a Git-safe short model slug for Arena branches (max 20 chars). */
+export function formatArenaModelBranchSlug(modelOrDisplayName: string): string {
+  const beforeBullet = modelOrDisplayName.split(/[·•|]/u)[0] ?? modelOrDisplayName;
+  const afterSlash = beforeBullet.includes("/")
+    ? (beforeBullet.split("/").pop() ?? beforeBullet)
+    : beforeBullet;
+  const cleaned = afterSlash
     .toLowerCase()
+    .replace(/\b20\d{6}\b/g, "")
+    .replace(/\b(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\b/g, "")
     .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 24);
-  const slug = asciiSlug.length >= 3 ? asciiSlug : "duel";
-  const token =
-    seed
+    .replace(/^-+|-+$/g, "");
+  if (cleaned.length === 0) return "model";
+  const parts = cleaned.split("-").filter((part) => part.length > 0);
+  let out = "";
+  for (const part of parts) {
+    const candidate = out ? `${out}-${part}` : part;
+    if (candidate.length > 20) {
+      if (!out) out = part.slice(0, 20);
+      break;
+    }
+    out = candidate;
+  }
+  return out || "model";
+}
+
+export interface DeriveArenaBranchNamesInput {
+  readonly leftModel: string;
+  readonly rightModel: string;
+  readonly token?: string | undefined;
+}
+
+/**
+ * Derives two distinct, readable, collision-resistant Git branch names for an Arena duel:
+ * - Distinct models: `arena/<leftSlug>-<4charId>` and `arena/<rightSlug>-<4charId>`
+ * - Identical models: `arena/<slug>-<4charId>-1` and `arena/<slug>-<4charId>-2`
+ */
+export function deriveArenaBranchNames(input: DeriveArenaBranchNamesInput): {
+  readonly leftBranch: string;
+  readonly rightBranch: string;
+} {
+  const leftSlug = formatArenaModelBranchSlug(input.leftModel);
+  const rightSlug = formatArenaModelBranchSlug(input.rightModel);
+  const rawToken =
+    input.token
       ?.trim()
       .replace(/[^a-z0-9]/gi, "")
       .toLowerCase()
-      .slice(0, 6) || Date.now().toString(36).slice(-5);
+      .slice(0, 4) || generateArenaBranchToken();
+  const token = rawToken.padEnd(4, "0");
+
+  if (leftSlug === rightSlug) {
+    return {
+      leftBranch: `arena/${leftSlug}-${token}-1`,
+      rightBranch: `arena/${rightSlug}-${token}-2`,
+    };
+  }
+
   return {
-    leftBranch: `prismux/arena-${slug}-${token}-a`,
-    rightBranch: `prismux/arena-${slug}-${token}-b`,
+    leftBranch: `arena/${leftSlug}-${token}`,
+    rightBranch: `arena/${rightSlug}-${token}`,
   };
 }
 

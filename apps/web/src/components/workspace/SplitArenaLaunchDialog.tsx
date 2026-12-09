@@ -17,8 +17,8 @@ import {
 import { type CSSProperties, useState } from "react";
 import { cn } from "~/lib/utils";
 import type { AppModelOption } from "~/modelSelection";
-import { AgentBrandLogo } from "~/prismux/agentBrand";
 import type { ProviderInstanceEntry } from "~/providerInstances";
+import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -41,6 +41,7 @@ import { Textarea } from "../ui/textarea";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   deriveArenaBranchNames,
+  generateArenaBranchToken,
   isAntigravityThirdPartyModelForArena,
   pickDefaultArenaPair,
   useSplitArenaStore,
@@ -67,6 +68,10 @@ interface ArenaCandidateGroup {
   readonly instanceId: ProviderInstanceId;
   readonly driverKind: ProviderDriverKind;
   readonly displayName: string;
+  readonly accentColor?: string | undefined;
+  readonly acpRegistryAgentId?: string | undefined;
+  readonly acpRegistryIconUrl?: string | undefined;
+  readonly acpCommandPath?: string | undefined;
   readonly items: ReadonlyArray<ArenaCandidateItem>;
 }
 
@@ -165,7 +170,18 @@ function ArenaCompetitorCard({
         >
           <span className="flex min-w-0 flex-1 items-center gap-2">
             {choice ? (
-              <AgentBrandLogo provider={choice.driverKind} size={15} className="shrink-0" />
+              <ProviderInstanceIcon
+                driverKind={choice.driverKind}
+                displayName={choice.providerDisplayName}
+                instanceId={choice.instanceId}
+                accentColor={choice.accentColor}
+                acpRegistryAgentId={choice.acpRegistryAgentId}
+                acpRegistryIconUrl={choice.acpRegistryIconUrl}
+                acpCommandPath={choice.acpCommandPath}
+                size="compact"
+                className="size-4 shrink-0"
+                iconClassName="size-3.5"
+              />
             ) : null}
             <span className="min-w-0 flex-1 truncate text-left text-xs font-medium text-foreground">
               {choice
@@ -190,7 +206,18 @@ function ArenaCompetitorCard({
             <SelectGroup key={group.instanceId}>
               <SelectGroupLabel>
                 <span className="inline-flex min-w-0 items-center gap-1.5">
-                  <AgentBrandLogo provider={group.driverKind} size={13} className="shrink-0" />
+                  <ProviderInstanceIcon
+                    driverKind={group.driverKind}
+                    displayName={group.displayName}
+                    instanceId={group.instanceId}
+                    accentColor={group.accentColor}
+                    acpRegistryAgentId={group.acpRegistryAgentId}
+                    acpRegistryIconUrl={group.acpRegistryIconUrl}
+                    acpCommandPath={group.acpCommandPath}
+                    size="compact"
+                    className="size-3.5 shrink-0"
+                    iconClassName="size-3.5"
+                  />
                   <span className="truncate">{group.displayName}</span>
                 </span>
               </SelectGroupLabel>
@@ -278,6 +305,10 @@ export function SplitArenaLaunchDialog({
         providerDisplayName: entry.displayName,
         modelDisplayName,
         displayName: `${entry.displayName} · ${modelDisplayName}`,
+        accentColor: entry.accentColor ?? undefined,
+        acpRegistryAgentId: entry.acpRegistryAgentId,
+        acpRegistryIconUrl: entry.acpRegistryIconUrl,
+        acpCommandPath: entry.acpCommandPath ?? undefined,
       };
       groupItems.push(item);
       candidates.push(item);
@@ -286,6 +317,10 @@ export function SplitArenaLaunchDialog({
       instanceId: entry.instanceId,
       driverKind: entry.driverKind,
       displayName: entry.displayName,
+      accentColor: entry.accentColor ?? undefined,
+      acpRegistryAgentId: entry.acpRegistryAgentId,
+      acpRegistryIconUrl: entry.acpRegistryIconUrl,
+      acpCommandPath: entry.acpCommandPath ?? undefined,
       items: groupItems,
     });
   }
@@ -304,6 +339,7 @@ export function SplitArenaLaunchDialog({
   const [prompt, setPrompt] = useState(initialPrompt);
   const [leftKey, setLeftKey] = useState<string>("");
   const [rightKey, setRightKey] = useState<string>("");
+  const [branchToken, setBranchToken] = useState<string>(() => generateArenaBranchToken());
   const [lastSyncedOpen, setLastSyncedOpen] = useState(false);
 
   if (open && !lastSyncedOpen) {
@@ -311,6 +347,7 @@ export function SplitArenaLaunchDialog({
     setPrompt(initialPrompt);
     setLeftKey(defaultPair ? encodeCandidateKey(defaultPair.left) : "");
     setRightKey(defaultPair ? encodeCandidateKey(defaultPair.right) : "");
+    setBranchToken(generateArenaBranchToken());
   } else if (!open && lastSyncedOpen) {
     setLastSyncedOpen(false);
   }
@@ -328,7 +365,11 @@ export function SplitArenaLaunchDialog({
       : null) ??
     null;
 
-  const branchPreview = deriveArenaBranchNames(prompt || "duel", "live");
+  const branchPreview = deriveArenaBranchNames({
+    leftModel: leftChoice?.modelDisplayName ?? leftChoice?.model ?? "model-a",
+    rightModel: rightChoice?.modelDisplayName ?? rightChoice?.model ?? "model-b",
+    token: branchToken,
+  });
 
   const switchAWarning =
     (leftChoice !== null &&
@@ -358,6 +399,7 @@ export function SplitArenaLaunchDialog({
       baseBranch,
       runtimeMode,
       prompt,
+      branchToken,
       left: leftChoice,
       right: rightChoice,
     });

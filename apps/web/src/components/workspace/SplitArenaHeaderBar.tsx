@@ -9,7 +9,7 @@ import { msg, useGT } from "gt-react";
 import { CheckIcon, GitBranchIcon, Loader2Icon, SwordsIcon, Trash2Icon, XIcon } from "lucide-react";
 import { memo, useState } from "react";
 import { m } from "~/i18n/messages";
-import { AgentBrandLogo } from "~/prismux/agentBrand";
+import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { useQuietThreadShell } from "~/state/entities";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -225,7 +225,18 @@ function SplitArenaHeaderBarInner({
         </span>
 
         <div className="flex min-w-0 items-center gap-1.5">
-          <AgentBrandLogo provider={arena.left.driverKind} size={13} />
+          <ProviderInstanceIcon
+            driverKind={arena.left.driverKind}
+            displayName={arena.left.providerDisplayName ?? arena.left.displayName}
+            instanceId={arena.left.instanceId}
+            accentColor={arena.left.accentColor}
+            acpRegistryAgentId={arena.left.acpRegistryAgentId}
+            acpRegistryIconUrl={arena.left.acpRegistryIconUrl}
+            acpCommandPath={arena.left.acpCommandPath}
+            size="compact"
+            className="size-3.5 shrink-0"
+            iconClassName="size-3.5"
+          />
           <span className="max-w-36 truncate font-medium text-foreground">
             {arena.left.displayName}
           </span>
@@ -244,7 +255,18 @@ function SplitArenaHeaderBarInner({
         <span className="shrink-0 font-mono text-3xs font-bold text-muted-foreground">VS</span>
 
         <div className="flex min-w-0 items-center gap-1.5">
-          <AgentBrandLogo provider={arena.right.driverKind} size={13} />
+          <ProviderInstanceIcon
+            driverKind={arena.right.driverKind}
+            displayName={arena.right.providerDisplayName ?? arena.right.displayName}
+            instanceId={arena.right.instanceId}
+            accentColor={arena.right.accentColor}
+            acpRegistryAgentId={arena.right.acpRegistryAgentId}
+            acpRegistryIconUrl={arena.right.acpRegistryIconUrl}
+            acpCommandPath={arena.right.acpCommandPath}
+            size="compact"
+            className="size-3.5 shrink-0"
+            iconClassName="size-3.5"
+          />
           <span className="max-w-36 truncate font-medium text-foreground">
             {arena.right.displayName}
           </span>
