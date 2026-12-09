@@ -2167,4 +2167,153 @@ describe("OvernightRouteService & /v1/overnight/* API (encrypted credentials, OA
       NodeFS.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("never resurrects deleted inbox emails or pre-upgrade old messages across daemon restarts", async () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "prismux-email-dedup-"));
+    const fixedNow = Date.parse("2026-12-09T11:30:00.000Z");
+    try {
+      const credStore = new EncryptedPluginCredentialStore({
+        dataDir: dir,
+        masterKey: Buffer.alloc(32, 0x22),
+      });
+
+      // Seed an existing pre-upgrade inbox record from 4 days ago (without email-processed-ids.json yet)
+      NodeFS.writeFileSync(
+        NodePath.join(dir, "email-inbox-history.json"),
+        JSON.stringify([
+          {
+            id: "mail-old-1",
+            messageId: "msg_old_seen_1",
+            threadId: "t-old",
+            subject: "12/05 旧邮件",
+            sender: "owner@qq.com",
+            status: "completed",
+            prompt: "旧内容",
+            summary: "已处理",
+            deepLink: null,
+            replied: true,
+            recipient: "owner@qq.com",
+            createdAt: Date.parse("2026-12-05T11:46:32.000Z"),
+            completedAt: Date.parse("2026-12-05T11:46:40.000Z"),
+            errorMessage: null,
+          },
+        ]),
+        "utf8",
+      );
+
+      let dispatchedMessages: string[] = [];
+      const mockChiefIngress = {
+        enqueueOwner: async (req: { readonly messageId?: string }) => {
+          dispatchedMessages.push(req.messageId ?? "");
+          return { ok: true, fastAck: true, reply: "", threadId: "t-chief" };
+        },
+      };
+
+      const makeService = (
+        pollMessages: Array<{
+          messageId: string;
+          from: string;
+          subject: string;
+          textBody: string;
+          receivedAt: number;
+        }>,
+      ) =>
+        new OvernightRouteService({
+          dataDir: dir,
+          credentialStore: credStore,
+          chiefIngress: mockChiefIngress as never,
+          networkHooks: {
+            now: () => fixedNow,
+            createInboundAdapter: () => ({
+              mode: "imap",
+              pollIncremental: async () => ({
+                messages: pollMessages.map((m) => ({
+                  messageId: m.messageId,
+                  from: m.from,
+                  to: ["bot@agent.qq.com"],
+                  subject: m.subject,
+                  textBody: m.textBody,
+                  receivedAt: m.receivedAt,
+                })),
+              }),
+            }),
+          },
+        });
+
+      // 1. Upgrade boot: an old 12/05 deleted-history email (not in email-inbox-history.json!) MUST be blocked by upgrade watermark,
+      // while a brand-new email arriving now MUST be accepted.
+      const svc1 = makeService([
+        {
+          messageId: "msg_op2uuWGOmoWv41_deleted_1205",
+          from: "owner@qq.com",
+          subject: "回复：给委屈主人的专属抱抱邮件",
+          textBody: "测试猫猫能不能看到正文里面的图片",
+          receivedAt: Date.parse("2026-12-05T11:10:00.000Z"),
+        },
+        {
+          messageId: "msg_brand_new_1209",
+          from: "owner@qq.com",
+          subject: "今天的新邮件",
+          textBody: "帮我看一下构建日志",
+          receivedAt: fixedNow - 30_000,
+        },
+      ]);
+      await svc1.updateConfig(
+        {
+          mode: "imap-smtp",
+          emailEnabled: true,
+          imapSmtp: {
+            email: "bot@agent.qq.com",
+            imapHost: "imap.qq.com",
+            imapPort: 993,
+            imapSecure: true,
+            smtpHost: "smtp.qq.com",
+            smtpPort: 465,
+            smtpSecure: true,
+          },
+          secrets: { imapPassword: "pw" },
+          strategy: { allowedSenders: ["owner@qq.com"] },
+        },
+        "owner_chief",
+      );
+
+      const poll1 = await svc1.pollNow({ emailOnly: true }, "owner_chief");
+      assert.equal(poll1.executedCount, 1);
+      assert.equal(poll1.skippedDuplicateCount, 1);
+      assert.deepEqual(dispatchedMessages, ["msg_brand_new_1209"]);
+
+      // 2. Delete the newly created UI inbox record, then simulate a full daemon restart!
+      const inbox1 = svc1.getEmailInbox(30, "owner_chief");
+      const newRec = inbox1.records.find((r) => r.messageId === "msg_brand_new_1209");
+      assert.ok(newRec);
+      svc1.deleteEmailInboxRecord(newRec.id, "owner_chief");
+      svc1.stop();
+
+      // 3. Restart daemon and return BOTH the deleted email and a rewritten-ID copy with identical content -> MUST skip both!
+      dispatchedMessages = [];
+      const svc2 = makeService([
+        {
+          messageId: "msg_brand_new_1209",
+          from: "owner@qq.com",
+          subject: "今天的新邮件",
+          textBody: "帮我看一下构建日志",
+          receivedAt: fixedNow - 30_000,
+        },
+        {
+          messageId: "msg_brand_new_1209_rewritten_gateway_id",
+          from: "owner@qq.com",
+          subject: "今天的新邮件",
+          textBody: "帮我看一下构建日志",
+          receivedAt: fixedNow,
+        },
+      ]);
+      const poll2 = await svc2.pollNow({ emailOnly: true }, "owner_chief");
+      assert.equal(poll2.executedCount, 0);
+      assert.equal(poll2.skippedDuplicateCount, 2);
+      assert.deepEqual(dispatchedMessages, []);
+      svc2.stop();
+    } finally {
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

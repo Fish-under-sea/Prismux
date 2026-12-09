@@ -87,9 +87,16 @@ const OVERNIGHT_CONFIG_FILENAME = "overnight-factory.json" as const;
 const OVERNIGHT_RUNS_FILENAME = "overnight-factory-runs.json" as const;
 const OVERNIGHT_TASKS_FILENAME = "overnight-factory-tasks.json" as const;
 const EMAIL_INBOX_FILENAME = "email-inbox-history.json" as const;
+const EMAIL_PROCESSED_LEDGER_FILENAME = "email-processed-ids.json" as const;
 const MAX_PERSISTED_RUNS = 100;
 const MAX_PERSISTED_EMAIL_INBOX = 100;
 const MAX_PERSISTED_TASKS = 100;
+const MAX_PERSISTED_PROCESSED_EMAIL_IDS = 5_000;
+const MAX_PERSISTED_EMAIL_FINGERPRINTS = 500;
+const EMAIL_WATERMARK_CLOCK_SKEW_MS = 5 * 60_000;
+const EMAIL_STALE_POLL_GRACE_MS = 10 * 60_000;
+const EMAIL_FINGERPRINT_DEDUP_WINDOW_MS = 72 * 60 * 60_000;
+const EMAIL_UPGRADE_BASELINE_GRACE_MS = 10 * 60_000;
 const MAX_LOGS_PER_RUN = 160;
 const OAUTH_STATE_TTL_MS = 10 * 60_000;
 const AGENT_MAIL_PROBE_CACHE_TTL_MS = 15_000;
@@ -2387,13 +2394,18 @@ export function parseAgentMailListMessages(rawOutput: string): InboundEmailMessa
         : typeof item["htmlBody"] === "string"
           ? item["htmlBody"]
           : undefined;
-    const createdAtRaw = item["created_at"] ?? item["receivedAt"];
-    const parsedTime =
-      typeof createdAtRaw === "number" && Number.isFinite(createdAtRaw)
-        ? createdAtRaw
-        : typeof createdAtRaw === "string"
-          ? Date.parse(createdAtRaw)
-          : Number.NaN;
+    const parsedTime = parseAgentMailTimestampMs(
+      item["created_at"] ??
+        item["received_at"] ??
+        item["receivedAt"] ??
+        item["sent_at"] ??
+        item["sentAt"] ??
+        item["date"] ??
+        item["send_time"] ??
+        item["receive_time"] ??
+        item["timestamp"] ??
+        item["time"],
+    );
     out.push({
       messageId,
       from,
@@ -2406,6 +2418,54 @@ export function parseAgentMailListMessages(rawOutput: string): InboundEmailMessa
     });
   }
   return out;
+}
+
+function parseAgentMailTimestampMs(raw: unknown): number {
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+    return raw < 1_000_000_000_000 ? Math.trunc(raw * 1000) : Math.trunc(raw);
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return Number.NaN;
+    if (/^\d{10,13}$/.test(trimmed)) {
+      const numeric = Number.parseInt(trimmed, 10);
+      return numeric < 1_000_000_000_000 ? numeric * 1000 : numeric;
+    }
+    const parsed = Date.parse(trimmed);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return parsed;
+    }
+  }
+  return Number.NaN;
+}
+
+function normalizeProcessedEmailKey(rawId: string): string {
+  return rawId
+    .trim()
+    .replace(/^<+|>+$/g, "")
+    .toLowerCase();
+}
+
+function computeInboundEmailContentFingerprint(input: {
+  readonly sender: string;
+  readonly subject: string;
+  readonly body: string;
+}): string {
+  const normSender = (extractEmailAddress(input.sender) || input.sender).trim().toLowerCase();
+  const normSubject = input.subject.trim().replace(/\s+/g, " ").toLowerCase();
+  const normBody = input.body.trim().replace(/\s+/g, " ").slice(0, 400).toLowerCase();
+  return NodeCrypto.createHash("sha256")
+    .update(`${normSender}\n${normSubject}\n${normBody}`)
+    .digest("hex")
+    .slice(0, 32);
+}
+
+interface EmailProcessedLedger {
+  version: 1;
+  highWaterReceivedAtMs: number;
+  lastSuccessfulPollAtMs: number | null;
+  processedIds: Record<string, number>;
+  contentFingerprints: Record<string, number>;
 }
 
 function renderOAuthCallbackHtml(options: { ok: boolean; title: string; detail: string }): string {
@@ -2440,6 +2500,7 @@ export class OvernightRouteService {
   private readonly runsPath: string;
   private readonly tasksPath: string;
   private readonly emailInboxPath: string;
+  private readonly emailProcessedLedgerPath: string;
   private readonly overnightFactory: OvernightFactory;
   private readonly policyGuard: AntigravityPolicyGuard | undefined;
   private readonly circuitBreaker: OvernightCircuitBreaker;
@@ -2455,6 +2516,7 @@ export class OvernightRouteService {
   private config: OvernightFactoryPersistedConfig;
   private runs: OvernightRunRecord[] = [];
   private emailInbox: EmailInboxRecord[] = [];
+  private emailProcessedLedger: EmailProcessedLedger;
   private tasks: OvernightTaskDefinition[] = [];
   private lastPollAt: number | null = null;
   private lastPollError: string | null = null;
@@ -2496,6 +2558,7 @@ export class OvernightRouteService {
     this.runsPath = NodePath.join(options.dataDir, OVERNIGHT_RUNS_FILENAME);
     this.tasksPath = NodePath.join(options.dataDir, OVERNIGHT_TASKS_FILENAME);
     this.emailInboxPath = NodePath.join(options.dataDir, EMAIL_INBOX_FILENAME);
+    this.emailProcessedLedgerPath = NodePath.join(options.dataDir, EMAIL_PROCESSED_LEDGER_FILENAME);
     this.overnightFactory =
       options.overnightFactory ??
       new OvernightFactory({
@@ -2523,6 +2586,9 @@ export class OvernightRouteService {
     this.runs = this.loadPersistedRuns();
     this.emailInbox = this.loadPersistedEmailInbox();
     this.tasks = this.loadPersistedTasks();
+    const loadedLedger = this.loadPersistedEmailProcessedLedger();
+    this.emailProcessedLedger = loadedLedger.ledger;
+    const isNewProcessedLedger = !loadedLedger.existed;
 
     // Auto-migrate legacy `chief-mail-*` entries out of Nightly Factory runs into the dedicated
     // Chief Email Inbox ledger so normal Chief emails never pollute Nightly Factory history.
@@ -2573,12 +2639,22 @@ export class OvernightRouteService {
       }
     }
 
-    // Hydrate processed inbound email IDs from both persisted factory runs and email inbox so
-    // daemon restarts never duplicate work, and recover any runs stranded in `queued`/`running`.
+    // Hydrate processed inbound email IDs from permanent append-only ledger + runs + email inbox
+    // so daemon restarts or deleting UI history records NEVER resurrect old emails.
+    let ledgerDirty = false;
+    for (const storedId of Object.keys(this.emailProcessedLedger.processedIds)) {
+      this.overnightFactory.markMessageProcessed(storedId);
+    }
+    let maxKnownEmailTimeMs = 0;
     let recoveredOrphans = false;
     for (const run of this.runs) {
       if (run.messageId && run.source !== "manual") {
-        this.overnightFactory.markMessageProcessed(run.messageId);
+        if (this.recordProcessedEmailInLedger(run.messageId, run.createdAt)) {
+          ledgerDirty = true;
+        }
+        if (run.createdAt > maxKnownEmailTimeMs) {
+          maxKnownEmailTimeMs = run.createdAt;
+        }
       }
       if (run.status === "queued" || run.status === "running") {
         run.status = "failed";
@@ -2591,7 +2667,12 @@ export class OvernightRouteService {
     let recoveredInboxOrphans = false;
     for (const entry of this.emailInbox) {
       if (entry.messageId) {
-        this.overnightFactory.markMessageProcessed(entry.messageId);
+        if (this.recordProcessedEmailInLedger(entry.messageId, entry.createdAt)) {
+          ledgerDirty = true;
+        }
+        if (entry.createdAt > maxKnownEmailTimeMs) {
+          maxKnownEmailTimeMs = entry.createdAt;
+        }
       }
       if (entry.status === "running") {
         entry.status = "failed";
@@ -2600,11 +2681,26 @@ export class OvernightRouteService {
         recoveredInboxOrphans = true;
       }
     }
+    // First-time upgrade bootstrap: if an existing user already has email history, advance the
+    // watermark so deleted/pruned old inbox messages can never resurrect across restarts.
+    if (isNewProcessedLedger && maxKnownEmailTimeMs > 0) {
+      const upgradeBaselineMs = Math.max(
+        maxKnownEmailTimeMs,
+        this.now() - EMAIL_UPGRADE_BASELINE_GRACE_MS,
+      );
+      if (upgradeBaselineMs > this.emailProcessedLedger.highWaterReceivedAtMs) {
+        this.emailProcessedLedger.highWaterReceivedAtMs = upgradeBaselineMs;
+        ledgerDirty = true;
+      }
+    }
     if (migratedChiefMails || recoveredOrphans) {
       this.persistRuns();
     }
     if (migratedChiefMails || recoveredInboxOrphans) {
       this.persistEmailInbox();
+    }
+    if (ledgerDirty) {
+      this.persistEmailProcessedLedger();
     }
   }
 
@@ -3619,6 +3715,157 @@ export class OvernightRouteService {
     writeJsonAtomic(this.tasksPath, this.tasks);
   }
 
+  private loadPersistedEmailProcessedLedger(): {
+    ledger: EmailProcessedLedger;
+    existed: boolean;
+  } {
+    const empty: EmailProcessedLedger = {
+      version: 1,
+      highWaterReceivedAtMs: 0,
+      lastSuccessfulPollAtMs: null,
+      processedIds: {},
+      contentFingerprints: {},
+    };
+    if (!NodeFS.existsSync(this.emailProcessedLedgerPath)) {
+      return { ledger: empty, existed: false };
+    }
+    try {
+      const parsed = JSON.parse(
+        NodeFS.readFileSync(this.emailProcessedLedgerPath, "utf8"),
+      ) as unknown;
+      if (!isPlainRecord(parsed)) {
+        return { ledger: empty, existed: true };
+      }
+      const processedIds: Record<string, number> = {};
+      if (isPlainRecord(parsed["processedIds"])) {
+        for (const [k, v] of Object.entries(parsed["processedIds"])) {
+          const norm = normalizeProcessedEmailKey(k);
+          if (norm && typeof v === "number" && Number.isFinite(v)) {
+            processedIds[norm] = v;
+          }
+        }
+      }
+      const contentFingerprints: Record<string, number> = {};
+      if (isPlainRecord(parsed["contentFingerprints"])) {
+        for (const [k, v] of Object.entries(parsed["contentFingerprints"])) {
+          if (k.trim() && typeof v === "number" && Number.isFinite(v)) {
+            contentFingerprints[k.trim()] = v;
+          }
+        }
+      }
+      const rawHighWater = parsed["highWaterReceivedAtMs"];
+      const rawLastPoll = parsed["lastSuccessfulPollAtMs"];
+      return {
+        existed: true,
+        ledger: {
+          version: 1,
+          highWaterReceivedAtMs:
+            typeof rawHighWater === "number" && Number.isFinite(rawHighWater) && rawHighWater > 0
+              ? rawHighWater
+              : 0,
+          lastSuccessfulPollAtMs:
+            typeof rawLastPoll === "number" && Number.isFinite(rawLastPoll) && rawLastPoll > 0
+              ? rawLastPoll
+              : null,
+          processedIds,
+          contentFingerprints,
+        },
+      };
+    } catch {
+      return { ledger: empty, existed: true };
+    }
+  }
+
+  private persistEmailProcessedLedger(): void {
+    const idEntries = Object.entries(this.emailProcessedLedger.processedIds);
+    if (idEntries.length > MAX_PERSISTED_PROCESSED_EMAIL_IDS) {
+      idEntries.sort((a, b) => b[1] - a[1]);
+      this.emailProcessedLedger.processedIds = Object.fromEntries(
+        idEntries.slice(0, MAX_PERSISTED_PROCESSED_EMAIL_IDS),
+      );
+    }
+    const fpEntries = Object.entries(this.emailProcessedLedger.contentFingerprints);
+    if (fpEntries.length > MAX_PERSISTED_EMAIL_FINGERPRINTS) {
+      fpEntries.sort((a, b) => b[1] - a[1]);
+      this.emailProcessedLedger.contentFingerprints = Object.fromEntries(
+        fpEntries.slice(0, MAX_PERSISTED_EMAIL_FINGERPRINTS),
+      );
+    }
+    writeJsonAtomic(this.emailProcessedLedgerPath, this.emailProcessedLedger);
+  }
+
+  private recordProcessedEmailInLedger(
+    messageId: string,
+    processedAtMs: number,
+    options?: {
+      readonly receivedAtMs?: number | undefined;
+      readonly contentFingerprint?: string | undefined;
+      readonly persistNow?: boolean | undefined;
+    },
+  ): boolean {
+    const norm = normalizeProcessedEmailKey(messageId);
+    let changed = false;
+    if (norm) {
+      this.overnightFactory.markMessageProcessed(messageId);
+      if (this.emailProcessedLedger.processedIds[norm] === undefined) {
+        this.emailProcessedLedger.processedIds[norm] = processedAtMs;
+        changed = true;
+      }
+    }
+    const receivedAtMs = options?.receivedAtMs;
+    if (
+      typeof receivedAtMs === "number" &&
+      Number.isFinite(receivedAtMs) &&
+      receivedAtMs > this.emailProcessedLedger.highWaterReceivedAtMs
+    ) {
+      this.emailProcessedLedger.highWaterReceivedAtMs = receivedAtMs;
+      changed = true;
+    }
+    const fp = options?.contentFingerprint?.trim();
+    if (fp) {
+      this.emailProcessedLedger.contentFingerprints[fp] = processedAtMs;
+      changed = true;
+    }
+    if (changed && options?.persistNow) {
+      this.persistEmailProcessedLedger();
+    }
+    return changed;
+  }
+
+  private isInboundEmailStaleOrProcessed(email: InboundEmailMessage): boolean {
+    const norm = normalizeProcessedEmailKey(email.messageId);
+    if (
+      this.overnightFactory.hasProcessedMessage(email.messageId) ||
+      (norm.length > 0 && this.emailProcessedLedger.processedIds[norm] !== undefined)
+    ) {
+      return true;
+    }
+    const receivedAt = email.receivedAt;
+    if (typeof receivedAt === "number" && Number.isFinite(receivedAt) && receivedAt > 0) {
+      if (
+        this.emailProcessedLedger.highWaterReceivedAtMs > 0 &&
+        receivedAt < this.emailProcessedLedger.highWaterReceivedAtMs - EMAIL_WATERMARK_CLOCK_SKEW_MS
+      ) {
+        return true;
+      }
+      if (
+        this.emailProcessedLedger.lastSuccessfulPollAtMs !== null &&
+        receivedAt < this.emailProcessedLedger.lastSuccessfulPollAtMs - EMAIL_STALE_POLL_GRACE_MS
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private hasRecentDuplicateContentFingerprint(fingerprint: string, nowMs: number): boolean {
+    const prev = this.emailProcessedLedger.contentFingerprints[fingerprint];
+    if (typeof prev !== "number" || !Number.isFinite(prev)) {
+      return false;
+    }
+    return nowMs - prev >= 0 && nowMs - prev <= EMAIL_FINGERPRINT_DEDUP_WINDOW_MS;
+  }
+
   private loadPersistedEmailInbox(): EmailInboxRecord[] {
     if (!NodeFS.existsSync(this.emailInboxPath)) {
       return [];
@@ -3727,6 +3974,12 @@ export class OvernightRouteService {
     const idx = this.emailInbox.findIndex((item) => item.id === recordId);
     if (idx < 0) {
       throw new BusinessRouteError(404, "EMAIL_RECORD_NOT_FOUND", `未找到收件记录：${recordId}`);
+    }
+    const removed = this.emailInbox[idx];
+    if (removed?.messageId) {
+      this.recordProcessedEmailInLedger(removed.messageId, removed.createdAt || this.now(), {
+        persistNow: true,
+      });
     }
     this.emailInbox.splice(idx, 1);
     this.persistEmailInbox();
@@ -6053,7 +6306,7 @@ export class OvernightRouteService {
               !msg.messageId.startsWith("agent-mail-");
             const shouldHydrate =
               hasRealMessageId &&
-              !this.overnightFactory.hasProcessedMessage(msg.messageId) &&
+              !this.isInboundEmailStaleOrProcessed(msg) &&
               (matchesFactoryTrigger(msg, triggerTag) || effectiveIntakeMode === "unified_chief");
             if (shouldHydrate) {
               try {
@@ -6378,6 +6631,18 @@ export class OvernightRouteService {
                         }
                       }
                     }
+                    const readReceivedAt = parseAgentMailTimestampMs(
+                      data["created_at"] ??
+                        data["received_at"] ??
+                        data["receivedAt"] ??
+                        data["sent_at"] ??
+                        data["sentAt"] ??
+                        data["date"] ??
+                        data["send_time"] ??
+                        data["receive_time"] ??
+                        data["timestamp"] ??
+                        data["time"],
+                    );
                     const hydratedMsg = {
                       ...msg,
                       ...(fullFrom ? { from: fullFrom } : {}),
@@ -6387,6 +6652,9 @@ export class OvernightRouteService {
                       ...(parsedAtts.length > 0 ? { attachments: parsedAtts } : {}),
                       ...(rawInReplyTo ? { inReplyTo: rawInReplyTo } : {}),
                       ...(rawRefs && rawRefs.length > 0 ? { references: rawRefs } : {}),
+                      ...(msg.receivedAt === undefined && Number.isFinite(readReceivedAt)
+                        ? { receivedAt: readReceivedAt }
+                        : {}),
                     } as InboundEmailMessage;
                     hydrated.push(hydratedMsg);
                     continue;
@@ -6524,7 +6792,24 @@ export class OvernightRouteService {
           continue;
         }
 
-        if (this.overnightFactory.hasProcessedMessage(email.messageId)) {
+        if (this.isInboundEmailStaleOrProcessed(email)) {
+          this.recordProcessedEmailInLedger(email.messageId, polledAt, { persistNow: true });
+          if (rawFactoryTagged) {
+            matchedCount += 1;
+          }
+          skippedDuplicateCount += 1;
+          continue;
+        }
+        const contentFingerprint = computeInboundEmailContentFingerprint({
+          sender: email.from,
+          subject: email.subject || "",
+          body: email.textBody ?? email.htmlBody ?? "",
+        });
+        if (this.hasRecentDuplicateContentFingerprint(contentFingerprint, polledAt)) {
+          this.recordProcessedEmailInLedger(email.messageId, polledAt, {
+            receivedAtMs: email.receivedAt,
+            persistNow: true,
+          });
           if (rawFactoryTagged) {
             matchedCount += 1;
           }
@@ -6548,7 +6833,10 @@ export class OvernightRouteService {
           if (!senderAllowed) {
             if (rawFactoryTagged) {
               blockedByWhitelistCount += 1;
-              this.overnightFactory.markMessageProcessed(email.messageId);
+              this.recordProcessedEmailInLedger(email.messageId, polledAt, {
+                receivedAtMs: email.receivedAt,
+                persistNow: true,
+              });
               const blockedInbox: EmailInboxRecord = {
                 id: `mail-${polledAt}-${NodeCrypto.randomUUID().slice(0, 6)}`,
                 messageId: email.messageId,
@@ -6572,7 +6860,11 @@ export class OvernightRouteService {
             continue;
           }
           matchedCount += 1;
-          this.overnightFactory.markMessageProcessed(email.messageId);
+          this.recordProcessedEmailInLedger(email.messageId, polledAt, {
+            receivedAtMs: email.receivedAt,
+            contentFingerprint,
+            persistNow: true,
+          });
           const senderAddr = extractEmailAddress(email.from) || email.from;
           const recordId = `mail-${polledAt}-${NodeCrypto.randomUUID().slice(0, 6)}`;
           const emailWithThread = email as InboundEmailMessage & {
@@ -6732,7 +7024,10 @@ export class OvernightRouteService {
 
         if (!senderAllowed) {
           blockedByWhitelistCount += 1;
-          this.overnightFactory.markMessageProcessed(email.messageId);
+          this.recordProcessedEmailInLedger(email.messageId, polledAt, {
+            receivedAtMs: email.receivedAt,
+            persistNow: true,
+          });
           const wildcardBlocked =
             targetIsAgy &&
             !isStrictPersonalSenderAllowed(email.from, config.strategy.allowedSenders) &&
@@ -6862,6 +7157,11 @@ export class OvernightRouteService {
               completedAt: polledAt,
               errorMessage: null,
             };
+            this.recordProcessedEmailInLedger(email.messageId, polledAt, {
+              receivedAtMs: email.receivedAt,
+              contentFingerprint,
+              persistNow: true,
+            });
             this.appendRun(launchedRecord);
             executedCount += 1;
             newRuns.push(launchedRecord);
@@ -6872,6 +7172,11 @@ export class OvernightRouteService {
 
         // Non-blocking background execution for headless OvernightFactory pipeline:
         // releases `pollingInFlight` immediately instead of stalling for 15 minutes!
+        this.recordProcessedEmailInLedger(email.messageId, polledAt, {
+          receivedAtMs: email.receivedAt,
+          contentFingerprint,
+          persistNow: true,
+        });
         if (waitForCompletion) {
           const runRecord = await this.executeInboundEmailJob(email, config, secrets);
           executedCount += 1;
@@ -6888,6 +7193,8 @@ export class OvernightRouteService {
 
       this.lastPollAt = polledAt;
       this.lastPollError = null;
+      this.emailProcessedLedger.lastSuccessfulPollAtMs = polledAt;
+      this.persistEmailProcessedLedger();
 
       return {
         ok: true,
@@ -7819,6 +8126,12 @@ export class OvernightRouteService {
     if (idx < 0) {
       return false;
     }
+    const removed = this.runs[idx];
+    if (removed?.messageId && removed.source !== "manual") {
+      this.recordProcessedEmailInLedger(removed.messageId, removed.createdAt || this.now(), {
+        persistNow: true,
+      });
+    }
     this.runs.splice(idx, 1);
     this.persistRuns();
     return true;
@@ -7832,6 +8145,12 @@ export class OvernightRouteService {
     const idx = this.runs.findIndex((item) => item.id === runId);
     if (idx < 0) {
       throw new BusinessRouteError(404, "RUN_NOT_FOUND", `未找到运行记录：${runId}`);
+    }
+    const removed = this.runs[idx];
+    if (removed?.messageId && removed.source !== "manual") {
+      this.recordProcessedEmailInLedger(removed.messageId, removed.createdAt || this.now(), {
+        persistNow: true,
+      });
     }
     this.runs.splice(idx, 1);
     this.persistRuns();
