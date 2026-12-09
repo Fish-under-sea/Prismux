@@ -112,7 +112,10 @@ export interface OrcaProjectsCopy {
   readonly worktreeWorkspaceBadge: string;
   readonly newWorkspaceInProjectTooltip: (project: string) => string;
   readonly newSessionInWorkspaceTooltip: (workspace: string) => string;
+  readonly newSessionInProjectRootMenuLabel: string;
   readonly emptyWorkspaceNewSessionHint: string;
+  readonly emptyProjectNewSessionLabel: string;
+  readonly emptyProjectNewSessionTooltip: string;
   readonly openWorkspaceFilesTooltip: string;
   readonly toggleHostGroupTooltip: string;
   readonly renameWorkspaceTitle: string;
@@ -249,7 +252,10 @@ const ZH_COPY: OrcaProjectsCopy = {
   worktreeWorkspaceBadge: "Worktree",
   newWorkspaceInProjectTooltip: (project) => `在「${project}」中新建工作区`,
   newSessionInWorkspaceTooltip: (workspace) => `在「${workspace}」中新建会话`,
+  newSessionInProjectRootMenuLabel: "在主目录新建对话",
   emptyWorkspaceNewSessionHint: "新建会话",
+  emptyProjectNewSessionLabel: "新建对话",
+  emptyProjectNewSessionTooltip: "点击在项目主目录开启新对话，发送首条消息后自动创建主工作区",
   openWorkspaceFilesTooltip: "查看工作区文件与变更",
   toggleHostGroupTooltip: "折叠或展开宿主机分组",
   renameWorkspaceTitle: "重命名工作区",
@@ -260,7 +266,7 @@ const ZH_COPY: OrcaProjectsCopy = {
   deleteWorkspaceDescription: (title, isWorktree) =>
     isWorktree
       ? `确定删除工作区「${title}」及其对应的 Git Worktree 目录和内部会话记录吗？此操作不可撤销。`
-      : `确定删除逻辑工作区「${title}」及其内部会话记录吗？不会删除项目代码目录。`,
+      : `确定删除工作区「${title}」及其内部会话记录吗？不会删除项目代码目录。`,
   cloneRunningTooltip: "正在克隆 Git 仓库…",
   cloneFailedTooltip: "克隆失败",
   cloneCancelledTooltip: "克隆已取消",
@@ -394,7 +400,11 @@ const EN_COPY: OrcaProjectsCopy = {
   worktreeWorkspaceBadge: "worktree",
   newWorkspaceInProjectTooltip: (project) => `New workspace in ${project}`,
   newSessionInWorkspaceTooltip: (workspace) => `New session in ${workspace}`,
+  newSessionInProjectRootMenuLabel: "New session in project root",
   emptyWorkspaceNewSessionHint: "New session",
+  emptyProjectNewSessionLabel: "New session",
+  emptyProjectNewSessionTooltip:
+    "Start a new session in the project root; the primary workspace is created once you send a message",
   openWorkspaceFilesTooltip: "Inspect workspace files",
   toggleHostGroupTooltip: "Toggle host group",
   renameWorkspaceTitle: "Rename workspace",
@@ -405,7 +415,7 @@ const EN_COPY: OrcaProjectsCopy = {
   deleteWorkspaceDescription: (title, isWorktree) =>
     isWorktree
       ? `Delete workspace "${title}", its Git worktree directory, and its sessions? This cannot be undone.`
-      : `Delete logical workspace "${title}" and its sessions? Your project directory will not be deleted.`,
+      : `Delete workspace "${title}" and its sessions? Your project directory will not be deleted.`,
   cloneRunningTooltip: "Cloning Git repository...",
   cloneFailedTooltip: "Clone failed",
   cloneCancelledTooltip: "Clone cancelled",

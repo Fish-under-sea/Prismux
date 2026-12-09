@@ -71,6 +71,8 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   onUnpin?: ((group: SidebarProjectSnapshot) => void) | undefined;
   onCreateWorkspace?: (group: SidebarProjectSnapshot) => void;
   onNewThread?: (group: SidebarProjectSnapshot) => void;
+  /** 无主工作区时在项目标题栏额外展示快捷新建主目录对话按钮 */
+  showQuickNewThreadAction?: boolean;
   onContextMenu: (
     group: SidebarProjectSnapshot,
     position: { x: number; y: number },
@@ -348,50 +350,51 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
       </button>
       {/* Sits over the count, which hides on hover or focus, and left of the chevron. */}
       {props.onCreateWorkspace || props.onNewThread ? (
-        <span className="absolute inset-y-0 right-6 flex items-center opacity-0 focus-within:opacity-100 group-hover/project-folder:opacity-100 pointer-coarse:opacity-100">
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  data-sidebar-action-for={rowId}
-                  data-testid={
-                    props.onCreateWorkspace
-                      ? "sidebar-project-new-workspace"
-                      : "sidebar-project-new-thread"
-                  }
-                  size="icon-xs"
-                  variant="ghost-muted"
-                  aria-label={
-                    props.onCreateWorkspace
-                      ? orcaCopy.newWorkspaceInProjectTooltip(group.displayName)
-                      : gt("New thread in {project}", { project: group.displayName })
-                  }
-                  onClick={() => {
-                    if (props.onCreateWorkspace) {
-                      props.onCreateWorkspace(group);
-                    } else {
-                      props.onNewThread?.(group);
-                    }
-                  }}
-                />
-              }
-            >
-              {props.onCreateWorkspace ? (
-                <FolderGit2Icon aria-hidden />
-              ) : (
+        <span className="absolute inset-y-0 right-6 flex items-center gap-0.5 opacity-0 focus-within:opacity-100 group-hover/project-folder:opacity-100 pointer-coarse:opacity-100">
+          {props.onNewThread && (!props.onCreateWorkspace || props.showQuickNewThreadAction) ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    data-sidebar-action-for={rowId}
+                    data-testid="sidebar-project-new-thread"
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-label={gt("New thread in {project}", { project: group.displayName })}
+                    onClick={() => props.onNewThread?.(group)}
+                  />
+                }
+              >
                 <SquarePenIcon aria-hidden />
-              )}
-            </TooltipTrigger>
-            <TooltipPopup>
-              {props.onCreateWorkspace ? (
-                orcaCopy.newWorkspaceInProjectTooltip(group.displayName)
-              ) : (
+              </TooltipTrigger>
+              <TooltipPopup>
                 <T>
                   New thread in <Var>{group.displayName}</Var>
                 </T>
-              )}
-            </TooltipPopup>
-          </Tooltip>
+              </TooltipPopup>
+            </Tooltip>
+          ) : null}
+          {props.onCreateWorkspace ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    data-sidebar-action-for={rowId}
+                    data-testid="sidebar-project-new-workspace"
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-label={orcaCopy.newWorkspaceInProjectTooltip(group.displayName)}
+                    onClick={() => props.onCreateWorkspace?.(group)}
+                  />
+                }
+              >
+                <FolderGit2Icon aria-hidden />
+              </TooltipTrigger>
+              <TooltipPopup>
+                {orcaCopy.newWorkspaceInProjectTooltip(group.displayName)}
+              </TooltipPopup>
+            </Tooltip>
+          ) : null}
         </span>
       ) : null}
     </li>

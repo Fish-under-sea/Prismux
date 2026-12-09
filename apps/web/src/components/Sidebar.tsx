@@ -308,6 +308,7 @@ import {
   type WorkspaceAgentSelectionCatalog,
 } from "./sidebar/orcaProjects/orcaProjects.logic";
 import { useOrcaProjectsCopy } from "./sidebar/orcaProjects/orcaProjectsCopy";
+import { SidebarEmptyProjectWorkspaceCard } from "./sidebar/SidebarEmptyProjectWorkspaceCard";
 import {
   SidebarChromeFooter,
   SidebarChromeHeader,
@@ -1649,7 +1650,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       icon: "trash",
                       destructive: true,
                       separatorBefore: true,
-                      disabled: workspace.isPrimary || !canOperate,
+                      disabled: isChiefWorkspacePath(group.workspaceRoot) || !canOperate,
                     },
                   ]
                 : []),
@@ -1683,7 +1684,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             copyPathToClipboard(workspacePath, { path: workspacePath });
             return;
           case "delete-workspace":
-            if (workspaceId !== null && !workspace.isPrimary) {
+            if (workspaceId !== null && !isChiefWorkspacePath(group.workspaceRoot)) {
               setDeletingWorkspace({
                 environmentId: envId,
                 workspaceId,
@@ -1753,9 +1754,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               { id: "new-workspace", label: orcaCopy.newWorkspaceTooltip, icon: "folder-plus" },
               {
                 id: "new-thread",
-                label: orcaCopy.isZh
-                  ? "在主工作区新建会话"
-                  : gt("New session in primary workspace"),
+                label: orcaCopy.newSessionInProjectRootMenuLabel,
                 icon: "message-square-plus",
               },
               { id: "copy-path", label: gt("Copy path"), icon: "copy" },
@@ -5286,6 +5285,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                     );
                                     if (isHostCollapsed) continue;
                                     for (const { folder, workspaces } of hostGroup.folders) {
+                                      const persistedForProject =
+                                        workspacesByProjectKey.get(folder.group.projectKey) ?? [];
+                                      const hasPrimaryWorkspace =
+                                        workspaces.some((ws) => ws.isPrimary) ||
+                                        persistedForProject.some(
+                                          (ws) => ws.kind === "primary" && ws.archivedAt === null,
+                                        );
                                       items.push(
                                         <SidebarProjectFolderHeader
                                           key={`project-folder:${folder.group.projectKey}`}
@@ -5305,6 +5311,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                             })
                                           }
                                           onNewThread={startThreadInProjectFolder}
+                                          showQuickNewThreadAction={!hasPrimaryWorkspace}
                                           onContextMenu={handleProjectFolderContextMenu}
                                           canReorder={canReorderSidebarProject({
                                             pinned: folder.group.pinned,
@@ -5328,6 +5335,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                           onDragEndProject={clearSidebarOrderDrag}
                                         />,
                                       );
+                                      if (!folder.collapsed && workspaces.length === 0) {
+                                        items.push(
+                                          <SidebarEmptyProjectWorkspaceCard
+                                            key={`empty-project:${folder.group.projectKey}`}
+                                            group={folder.group}
+                                            onStartSession={startThreadInProjectFolder}
+                                          />,
+                                        );
+                                      }
                                       for (const workspace of workspaces) {
                                         const primaryThread = workspace.threads[0];
                                         items.push(
@@ -5392,6 +5408,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   (folder) => folder.group.pinned,
                                 ).length;
                                 for (const folder of projectFolders) {
+                                  const persistedForProject =
+                                    workspacesByProjectKey.get(folder.group.projectKey) ?? [];
+                                  const hasPrimaryWorkspace = persistedForProject.some(
+                                    (ws) => ws.kind === "primary" && ws.archivedAt === null,
+                                  );
                                   items.push(
                                     <SidebarProjectFolderHeader
                                       key={`project-folder:${folder.group.projectKey}`}
@@ -5411,6 +5432,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                         })
                                       }
                                       onNewThread={startThreadInProjectFolder}
+                                      showQuickNewThreadAction={!hasPrimaryWorkspace}
                                       onContextMenu={handleProjectFolderContextMenu}
                                       canReorder={canReorderSidebarProject({
                                         pinned: folder.group.pinned,
@@ -5434,6 +5456,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                       onDragEndProject={clearSidebarOrderDrag}
                                     />,
                                   );
+                                  if (
+                                    !folder.collapsed &&
+                                    folder.threads.length === 0 &&
+                                    persistedForProject.length === 0
+                                  ) {
+                                    items.push(
+                                      <SidebarEmptyProjectWorkspaceCard
+                                        key={`empty-project:${folder.group.projectKey}`}
+                                        group={folder.group}
+                                        onStartSession={startThreadInProjectFolder}
+                                      />,
+                                    );
+                                  }
                                   for (const thread of folder.threads) {
                                     items.push(
                                       renderThreadRow(

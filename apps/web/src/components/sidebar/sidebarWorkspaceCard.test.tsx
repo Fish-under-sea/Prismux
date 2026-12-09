@@ -28,6 +28,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { makeThreadFixture } from "../../test-fixtures";
 import { TooltipProvider } from "../ui/tooltip";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
+import { SidebarEmptyProjectWorkspaceCard } from "./SidebarEmptyProjectWorkspaceCard";
 import { SidebarHostGroupCapsule } from "./SidebarHostGroupCapsule";
 import { SidebarProjectFolderHeader } from "./SidebarProjectFolderHeader";
 import { SidebarThreadRow, type SidebarProviderEntry } from "./SidebarThreadRow";
@@ -909,5 +910,52 @@ describe("Orca Compact Sidebar UI components & Split Anything HTML5 drag bridge"
     expect(unpinnedLockedFallbackHtml).toContain(
       'data-testid="sidebar-project-leading-spacer-proj-spacer"',
     );
+
+    // Empty project folder expands to a dashed create-session card (zh & en) without persisting an empty primary workspace.
+    const emptyCardZh = wrap(
+      <ul>
+        <SidebarEmptyProjectWorkspaceCard
+          group={makeProjectGroup({ projectKey: "proj-empty", displayName: "赛博斗蛐蛐" })}
+          onStartSession={vi.fn()}
+        />
+      </ul>,
+      "zh",
+    );
+    expect(emptyCardZh).toContain('data-testid="sidebar-empty-project-workspace-card"');
+    expect(emptyCardZh).toContain('data-testid="sidebar-empty-project-create-session-proj-empty"');
+    expect(emptyCardZh).toContain("border-dashed");
+    expect(emptyCardZh).toContain(">新建对话<");
+    expect(emptyCardZh).toContain(">主工作区<");
+
+    const emptyCardEn = wrap(
+      <ul>
+        <SidebarEmptyProjectWorkspaceCard
+          group={makeProjectGroup({ projectKey: "proj-empty", displayName: "cyber-arena" })}
+          onStartSession={vi.fn()}
+        />
+      </ul>,
+      "en",
+    );
+    expect(emptyCardEn).toContain(">New session<");
+    expect(emptyCardEn).toContain(">primary<");
+
+    // Project without primary workspace shows both quick New Thread & New Workspace hover actions side by side.
+    const noPrimaryHeaderHtml = wrap(
+      <ul>
+        <SidebarProjectFolderHeader
+          group={makeProjectGroup({ projectKey: "proj-arena-only" })}
+          collapsed={false}
+          hiddenThreads={[]}
+          onToggle={vi.fn()}
+          onCreateWorkspace={vi.fn()}
+          onNewThread={vi.fn()}
+          showQuickNewThreadAction
+          onContextMenu={vi.fn()}
+        />
+      </ul>,
+      "zh",
+    );
+    expect(noPrimaryHeaderHtml).toContain('data-testid="sidebar-project-new-thread"');
+    expect(noPrimaryHeaderHtml).toContain('data-testid="sidebar-project-new-workspace"');
   });
 });

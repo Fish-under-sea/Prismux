@@ -8,8 +8,9 @@ import {
 } from "./baseSchemas.ts";
 
 /**
- * 项目唯一主工作区的确定性 ID：每个项目自动伴生且仅允许存在 1 个主工作区，
- * 指向项目根目录（`worktreePath: null`），不可删除。
+ * 项目唯一主工作区的确定性 ID：指向项目根目录（`worktreePath: null`），
+ * 仅在主秘书项目初始化、用户显式创建或在该项目主目录发出首条实际会话时按需落盘，
+ * 普通项目的主工作区允许手动删除（仅清理会话与工作区记录，不删磁盘目录）。
  */
 export function primaryWorkspaceId(projectId: ProjectId): WorkspaceId {
   return WorkspaceId.make(`primary:${projectId}`);
@@ -62,8 +63,8 @@ export type OrchestrationWorkspaceShell = typeof OrchestrationWorkspaceShell.Typ
 
 export const WorkspaceCreatePayload = Schema.Struct({
   projectId: ProjectId,
-  /** 用户新建工作区仅支持独立 Git Worktree 或逻辑工作区（主工作区由项目自动伴生）。 */
-  kind: Schema.Literals(["worktree", "logical"]),
+  /** 支持按需创建主工作区、独立 Git Worktree 或逻辑工作区。 */
+  kind: Schema.Literals(["primary", "worktree", "logical"]),
   title: Schema.optional(TrimmedNonEmptyString),
   baseRef: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   branch: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),

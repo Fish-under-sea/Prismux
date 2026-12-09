@@ -1,4 +1,12 @@
-import { CommandId, primaryWorkspaceId, ProjectId, WorkspaceId } from "@prismux/core-contracts";
+import {
+  CommandId,
+  EventId,
+  primaryWorkspaceId,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  WorkspaceId,
+} from "@prismux/core-contracts";
 import * as IdAllocator from "@prismux/provider-core/server/IdAllocator";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@prismux/core-shared/nodeSqliteClient";
@@ -60,23 +68,36 @@ const makeTestLayer = () => {
 };
 
 it.effect(
-  "Migration 109 creates one unique primary workspace per project and deduplicates worktrees",
+  "Migration 109 + 111 keeps non-empty & Chief primary workspaces while pruning empty legacy regular primary shells",
   () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 108 });
 
       const projectId = ProjectId.make("proj:legacy-1");
+      const emptyProjectId = ProjectId.make("proj:legacy-empty");
+      const chiefProjectId = ProjectId.make("proj:legacy-chief");
       yield* sql`
         INSERT INTO projection_projects (
           project_id, title, has_custom_title, workspace_root, default_model_selection_json,
           default_thread_env_mode, auto_pull, favicon_path, project_icon_json,
           scripts_json, tracked_folders_json, pinned_at, archived_at, created_at, updated_at, deleted_at
-        ) VALUES (
-          ${projectId}, 'dsh-wallpaper-engine', 0, '/repo/dsh', NULL,
-          NULL, 0, NULL, NULL,
-          '[]', '[]', NULL, NULL, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', NULL
-        )
+        ) VALUES
+          (
+            ${projectId}, 'dsh-wallpaper-engine', 0, '/repo/dsh', NULL,
+            NULL, 0, NULL, NULL,
+            '[]', '[]', NULL, NULL, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', NULL
+          ),
+          (
+            ${emptyProjectId}, 'empty-repo', 0, '/repo/empty', NULL,
+            NULL, 0, NULL, NULL,
+            '[]', '[]', NULL, NULL, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', NULL
+          ),
+          (
+            ${chiefProjectId}, 'Chief', 0, 'C:\\Users\\Fish\\.prismux\\chief-workspace', NULL,
+            NULL, 0, NULL, NULL,
+            '[]', '[]', NULL, NULL, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', NULL
+          )
       `;
 
       // Two primary-directory threads on DIFFERENT branches must merge into ONE primary workspace.
@@ -107,6 +128,14 @@ it.effect(
       assert.equal(list[1]?.kind, "worktree");
       assert.equal(list[1]?.worktreePath, "/repo/.wt/alpha");
 
+      // Migration 111 prunes the empty legacy regular project's primary workspace shell.
+      const emptyList = yield* store.list({ projectId: emptyProjectId });
+      assert.equal(emptyList.length, 0);
+
+      // Chief Secretary primary workspace is preserved even with zero threads.
+      const chiefPrimary = yield* store.get(primaryWorkspaceId(chiefProjectId));
+      assert.isTrue(Option.isSome(chiefPrimary));
+
       const assigned = yield* sql<{
         readonly thread_id: string;
         readonly workspace_id: string | null;
@@ -126,7 +155,7 @@ it.effect(
 );
 
 it.effect(
-  "WorkspaceService creates logical and worktree workspaces, blocks Chief workspace & primary deletion",
+  "WorkspaceService creates primary lazily/explicitly, allows deleting regular primary workspace, and keeps Chief workspace protected",
   () =>
     Effect.gen(function* () {
       yield* runMigrations();
@@ -166,10 +195,117 @@ it.effect(
         },
       });
 
-      // Project creation automatically spawned its primary workspace & event.
-      const primary = yield* store.get(primaryWorkspaceId(projectId));
-      assert.isTrue(Option.isSome(primary));
-      assert.equal(Option.getOrThrow(primary).kind, "primary");
+      // Regular project creation does NOT auto-spawn an empty primary workspace.
+      const initialPrimary = yield* store.get(primaryWorkspaceId(projectId));
+      assert.isTrue(Option.isNone(initialPrimary));
+
+      // Split Arena thread (workspaceId: null) must NOT materialize a primary workspace.
+      const arenaThreadId = ThreadId.make("t-arena-1");
+      yield* sink.commitCommand({
+        commandId: CommandId.make("cmd:arena-thread"),
+        threadId: arenaThreadId,
+        commandType: "thread.create",
+        acceptedAt: DateTime.makeUnsafe(now),
+        effects: [],
+        events: [
+          {
+            id: EventId.make("ev:arena-thread"),
+            threadId: arenaThreadId,
+            type: "thread.created",
+            occurredAt: DateTime.makeUnsafe(now),
+            payload: {
+              createdBy: "user",
+              creationSource: "web",
+              id: arenaThreadId,
+              projectId,
+              workspaceId: null,
+              title: "[A] Arena test",
+              providerInstanceId: ProviderInstanceId.make("codex"),
+              modelSelection: {
+                instanceId: ProviderInstanceId.make("codex"),
+                model: "gpt-5",
+              },
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: "arena/gpt-5-1234",
+              worktreePath: null,
+              activeProviderThreadId: null,
+              pullRequests: [],
+              lineage: {
+                parentThreadId: null,
+                relationshipToParent: null,
+                rootThreadId: arenaThreadId,
+              },
+              forkedFrom: null,
+              createdAt: DateTime.makeUnsafe(now),
+              updatedAt: DateTime.makeUnsafe(now),
+              archivedAt: null,
+              deletedAt: null,
+              settledOverride: null,
+              settledAt: null,
+              snoozedUntil: null,
+              snoozedAt: null,
+              lastVisitedAt: null,
+            },
+          },
+        ],
+      });
+      assert.isTrue(Option.isNone(yield* store.get(primaryWorkspaceId(projectId))));
+
+      // A real local primary thread lazily materializes the project's primary workspace.
+      const primaryThreadId = ThreadId.make("t-primary-1");
+      yield* sink.commitCommand({
+        commandId: CommandId.make("cmd:primary-thread"),
+        threadId: primaryThreadId,
+        commandType: "thread.create",
+        acceptedAt: DateTime.makeUnsafe(now),
+        effects: [],
+        events: [
+          {
+            id: EventId.make("ev:primary-thread"),
+            threadId: primaryThreadId,
+            type: "thread.created",
+            occurredAt: DateTime.makeUnsafe(now),
+            payload: {
+              createdBy: "user",
+              creationSource: "web",
+              id: primaryThreadId,
+              projectId,
+              workspaceId: primaryWorkspaceId(projectId),
+              title: "First real conversation",
+              providerInstanceId: ProviderInstanceId.make("codex"),
+              modelSelection: {
+                instanceId: ProviderInstanceId.make("codex"),
+                model: "gpt-5",
+              },
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: "main",
+              worktreePath: null,
+              activeProviderThreadId: null,
+              pullRequests: [],
+              lineage: {
+                parentThreadId: null,
+                relationshipToParent: null,
+                rootThreadId: primaryThreadId,
+              },
+              forkedFrom: null,
+              createdAt: DateTime.makeUnsafe(now),
+              updatedAt: DateTime.makeUnsafe(now),
+              archivedAt: null,
+              deletedAt: null,
+              settledOverride: null,
+              settledAt: null,
+              snoozedUntil: null,
+              snoozedAt: null,
+              lastVisitedAt: null,
+            },
+          },
+        ],
+      });
+      const materializedPrimary = yield* store.get(primaryWorkspaceId(projectId));
+      assert.isTrue(Option.isSome(materializedPrimary));
+      assert.equal(Option.getOrThrow(materializedPrimary).kind, "primary");
 
       // Create a named worktree workspace.
       const wt = yield* service.create({
@@ -205,14 +341,22 @@ it.effect(
       assert.equal(renamed.title, "Architecture Specs");
       assert.isTrue(renamed.hasCustomTitle);
 
-      // Primary workspace cannot be deleted.
-      const deletePrimaryExit = yield* Effect.exit(
-        service.delete({
-          commandId: CommandId.make("cmd:ws-del-primary"),
-          workspaceId: primaryWorkspaceId(projectId),
-        }),
-      );
-      assert.equal(deletePrimaryExit._tag, "Failure");
+      // Regular project's primary workspace CAN be deleted and later recreated cleanly.
+      yield* service.delete({
+        commandId: CommandId.make("cmd:ws-del-primary"),
+        workspaceId: primaryWorkspaceId(projectId),
+      });
+      assert.isTrue(Option.isNone(yield* store.get(primaryWorkspaceId(projectId))));
+
+      const recreatedPrimary = yield* service.create({
+        commandId: CommandId.make("cmd:ws-recreate-primary"),
+        workspaceId: primaryWorkspaceId(projectId),
+        projectId,
+        kind: "primary",
+      });
+      assert.equal(recreatedPrimary.id, primaryWorkspaceId(projectId));
+      assert.equal(recreatedPrimary.kind, "primary");
+      assert.equal(recreatedPrimary.title, "MyApp");
 
       // Non-primary logical workspace can be deleted.
       yield* service.delete({
@@ -222,7 +366,7 @@ it.effect(
       const afterDelete = yield* store.get(logical.id);
       assert.isTrue(Option.isNone(afterDelete));
 
-      // Chief Secretary workspace must reject creating extra workspaces.
+      // Chief Secretary workspace still auto-creates its primary workspace and blocks extra workspaces or deletion.
       yield* sink.commitProjectCommand({
         commandId: CommandId.make("cmd:chief"),
         projectId: chiefProjectId,
@@ -249,6 +393,8 @@ it.effect(
           },
         },
       });
+      assert.isTrue(Option.isSome(yield* store.get(primaryWorkspaceId(chiefProjectId))));
+
       const chiefCreateExit = yield* Effect.exit(
         service.create({
           commandId: CommandId.make("cmd:chief-ws"),
@@ -259,6 +405,14 @@ it.effect(
         }),
       );
       assert.equal(chiefCreateExit._tag, "Failure");
+
+      const chiefDeleteExit = yield* Effect.exit(
+        service.delete({
+          commandId: CommandId.make("cmd:chief-del-illegal"),
+          workspaceId: primaryWorkspaceId(chiefProjectId),
+        }),
+      );
+      assert.equal(chiefDeleteExit._tag, "Failure");
 
       // Application sequence advances across project + workspace events seamlessly.
       const latestSeq = yield* events.latestApplicationSequence;

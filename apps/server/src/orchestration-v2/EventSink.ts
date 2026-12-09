@@ -33,6 +33,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 
+import { isChiefWorkspacePath } from "../chief/chiefWorkspace.ts";
 import { replayAndBufferProjectedLiveEvents } from "./LiveStreamBudget.ts";
 import type {
   UnsequencedProjectEvent,
@@ -893,6 +894,52 @@ const layerBase: Layer.Layer<
             );
           }
           const outcomes = yield* applyStoredEvents(storedEvents);
+          const ensuredPrimaryEvents: Array<ApplicationStoredEvent> = [];
+          for (const stored of storedEvents) {
+            if (stored.event.type !== "thread.created") continue;
+            const threadPayload = stored.event.payload;
+            const primaryId = primaryWorkspaceId(threadPayload.projectId);
+            if (threadPayload.workspaceId !== primaryId) continue;
+            const existingPrimary = yield* workspaceStore.get(primaryId, {
+              includeDeleted: true,
+            });
+            if (Option.isSome(existingPrimary) && existingPrimary.value.deletedAt === null) {
+              continue;
+            }
+            const projectOpt = yield* projectStore.get(threadPayload.projectId);
+            if (Option.isNone(projectOpt)) {
+              continue;
+            }
+            const occurredIso = DateTime.formatIso(stored.event.occurredAt);
+            const primaryEvent = yield* eventStore.appendWorkspaceEvent({
+              eventId: EventId.make(`workspace:primary:thread:${stored.event.id}`),
+              aggregateKind: "workspace",
+              aggregateId: primaryId,
+              type: "workspace.created",
+              occurredAt: occurredIso,
+              commandId: null,
+              causationEventId: stored.event.id,
+              correlationId: input.commandId,
+              metadata: {},
+              payload: {
+                workspaceId: primaryId,
+                projectId: threadPayload.projectId,
+                kind: "primary",
+                title: projectOpt.value.title,
+                hasCustomTitle: false,
+                worktreePath: null,
+                branch: threadPayload.branch,
+                baseRef: null,
+                setupStatus: "ready",
+                setupCompletedAt: occurredIso,
+                taskFolderRoot: null,
+                createdAt: occurredIso,
+                updatedAt: occurredIso,
+              },
+            });
+            yield* workspaceStore.apply(primaryEvent);
+            ensuredPrimaryEvents.push(primaryEvent);
+          }
           yield* effectOutbox.enqueue(input.effects);
           const receipt: CommandReceiptStore.CommandReceiptV2 = {
             commandId: input.commandId,
@@ -911,7 +958,14 @@ const layerBase: Layer.Layer<
                   threadId: input.threadId,
                   ...input.cancelUnsettledEffects,
                 });
-          return { receipt, storedEvents, outcomes, committed: true as const, cancelledEffectIds };
+          return {
+            receipt,
+            storedEvents,
+            outcomes,
+            ensuredPrimaryEvents,
+            committed: true as const,
+            cancelledEffectIds,
+          };
         }),
         (result) =>
           Effect.gen(function* () {
@@ -919,7 +973,12 @@ const layerBase: Layer.Layer<
             if (result.committed && input.effects.length > 0) {
               yield* effectOutbox.notifyAvailable(input.effects.length);
             }
-            if (result.committed) yield* publishStoredEvents(result.storedEvents, result.outcomes);
+            if (result.committed) {
+              if (result.ensuredPrimaryEvents.length > 0) {
+                yield* eventStore.publishCommitted(result.ensuredPrimaryEvents);
+              }
+              yield* publishStoredEvents(result.storedEvents, result.outcomes);
+            }
           }),
       );
       return {
@@ -987,39 +1046,41 @@ const layerBase: Layer.Layer<
             yield* projectStore.apply(event);
             const events: Array<ApplicationStoredEvent> = [event];
             if (event.type === "project.created") {
-              const primaryId = primaryWorkspaceId(event.payload.projectId);
-              const existingPrimary = yield* workspaceStore.get(primaryId, {
-                includeDeleted: true,
-              });
-              if (Option.isNone(existingPrimary) || existingPrimary.value.deletedAt !== null) {
-                const primaryEvent = yield* eventStore.appendWorkspaceEvent({
-                  eventId: EventId.make(`workspace:primary:${event.eventId}`),
-                  aggregateKind: "workspace",
-                  aggregateId: primaryId,
-                  type: "workspace.created",
-                  occurredAt: event.occurredAt,
-                  commandId: null,
-                  causationEventId: event.eventId,
-                  correlationId: event.commandId,
-                  metadata: event.metadata,
-                  payload: {
-                    workspaceId: primaryId,
-                    projectId: event.payload.projectId,
-                    kind: "primary",
-                    title: event.payload.title,
-                    hasCustomTitle: false,
-                    worktreePath: null,
-                    branch: null,
-                    baseRef: null,
-                    setupStatus: "ready",
-                    setupCompletedAt: event.payload.createdAt,
-                    taskFolderRoot: null,
-                    createdAt: event.payload.createdAt,
-                    updatedAt: event.payload.updatedAt,
-                  },
+              if (isChiefWorkspacePath(event.payload.workspaceRoot)) {
+                const primaryId = primaryWorkspaceId(event.payload.projectId);
+                const existingPrimary = yield* workspaceStore.get(primaryId, {
+                  includeDeleted: true,
                 });
-                yield* workspaceStore.apply(primaryEvent);
-                events.push(primaryEvent);
+                if (Option.isNone(existingPrimary) || existingPrimary.value.deletedAt !== null) {
+                  const primaryEvent = yield* eventStore.appendWorkspaceEvent({
+                    eventId: EventId.make(`workspace:primary:${event.eventId}`),
+                    aggregateKind: "workspace",
+                    aggregateId: primaryId,
+                    type: "workspace.created",
+                    occurredAt: event.occurredAt,
+                    commandId: null,
+                    causationEventId: event.eventId,
+                    correlationId: event.commandId,
+                    metadata: event.metadata,
+                    payload: {
+                      workspaceId: primaryId,
+                      projectId: event.payload.projectId,
+                      kind: "primary",
+                      title: event.payload.title,
+                      hasCustomTitle: false,
+                      worktreePath: null,
+                      branch: null,
+                      baseRef: null,
+                      setupStatus: "ready",
+                      setupCompletedAt: event.payload.createdAt,
+                      taskFolderRoot: null,
+                      createdAt: event.payload.createdAt,
+                      updatedAt: event.payload.updatedAt,
+                    },
+                  });
+                  yield* workspaceStore.apply(primaryEvent);
+                  events.push(primaryEvent);
+                }
               }
             } else {
               yield* workspaceStore.applyProjectEvent(event);

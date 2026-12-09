@@ -96,7 +96,7 @@ export interface DeleteProjectInput extends CommandMetadata {
 export interface CreateWorkspaceInput extends CommandMetadata {
   readonly workspaceId: WorkspaceId;
   readonly projectId: ProjectId;
-  readonly kind: "worktree" | "logical";
+  readonly kind: "primary" | "worktree" | "logical";
   readonly title?: string;
   readonly baseRef?: string | null;
   readonly branch?: string | null;

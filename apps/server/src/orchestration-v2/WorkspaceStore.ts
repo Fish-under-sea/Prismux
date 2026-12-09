@@ -17,6 +17,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
+import { isChiefWorkspacePath } from "../chief/chiefWorkspace.ts";
 
 export class WorkspaceStoreV2Error extends Schema.TaggedError<WorkspaceStoreV2Error>()(
   "WorkspaceStoreV2Error",
@@ -353,6 +354,9 @@ export const make = Effect.gen(function* () {
     const primaryId = primaryWorkspaceId(event.payload.projectId);
     if (event.type === "project.created") {
       const payload = event.payload;
+      if (!isChiefWorkspacePath(payload.workspaceRoot)) {
+        return;
+      }
       return yield* upsertRow({
         workspaceId: primaryId,
         projectId: payload.projectId,

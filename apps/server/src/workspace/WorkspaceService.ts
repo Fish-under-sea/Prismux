@@ -224,10 +224,12 @@ export const make = Effect.gen(function* () {
 
   const create: WorkspaceService["Service"]["create"] = Effect.fn("WorkspaceService.create")(
     function* (input) {
+      const targetWorkspaceId =
+        input.kind === "primary" ? primaryWorkspaceId(input.projectId) : input.workspaceId;
       return yield* locks.withLock(
-        input.workspaceId,
+        targetWorkspaceId,
         Effect.gen(function* () {
-          const existing = yield* readWorkspace(input.workspaceId, { includeDeleted: true });
+          const existing = yield* readWorkspace(targetWorkspaceId, { includeDeleted: true });
           if (Option.isSome(existing) && existing.value.deletedAt === null) {
             return toWorkspace(existing.value);
           }
@@ -237,14 +239,14 @@ export const make = Effect.gen(function* () {
               (cause) =>
                 new WorkspaceOperationError({
                   operation: "read-project",
-                  workspaceId: input.workspaceId,
+                  workspaceId: targetWorkspaceId,
                   cause,
                 }),
             ),
           );
           if (Option.isNone(projectOpt)) {
             return yield* new WorkspaceInvalidError({
-              workspaceId: input.workspaceId,
+              workspaceId: targetWorkspaceId,
               detail: `Project ${input.projectId} was not found.`,
             });
           }
@@ -252,7 +254,7 @@ export const make = Effect.gen(function* () {
 
           if (isChiefWorkspacePath(project.workspaceRoot)) {
             return yield* new WorkspaceInvalidError({
-              workspaceId: input.workspaceId,
+              workspaceId: targetWorkspaceId,
               detail:
                 "Chief Secretary workspace is managed as a single rotating workspace; creating extra workspaces here is disabled.",
             });
@@ -279,7 +281,7 @@ export const make = Effect.gen(function* () {
                     (cause) =>
                       new WorkspaceOperationError({
                         operation: "read-workspace",
-                        workspaceId: input.workspaceId,
+                        workspaceId: targetWorkspaceId,
                         cause,
                       }),
                   ),
@@ -297,14 +299,14 @@ export const make = Effect.gen(function* () {
                   (cause) =>
                     new WorkspaceOperationError({
                       operation: "provision-worktree",
-                      workspaceId: input.workspaceId,
+                      workspaceId: targetWorkspaceId,
                       cause,
                     }),
                 ),
               );
               if (repoRoot === null) {
                 return yield* new WorkspaceInvalidError({
-                  workspaceId: input.workspaceId,
+                  workspaceId: targetWorkspaceId,
                   detail: `Project '${project.title}' is not a Git repository; choose a logical workspace instead.`,
                 });
               }
@@ -320,7 +322,7 @@ export const make = Effect.gen(function* () {
                 trimmedTitle.length > 0 ? trimmedTitle : undefined,
                 resolvedBranch ?? undefined,
                 new Set(localBranches),
-                input.workspaceId,
+                targetWorkspaceId,
               );
               const created = yield* git
                 .createWorktree({
@@ -335,7 +337,7 @@ export const make = Effect.gen(function* () {
                     (cause) =>
                       new WorkspaceOperationError({
                         operation: "provision-worktree",
-                        workspaceId: input.workspaceId,
+                        workspaceId: targetWorkspaceId,
                         cause,
                       }),
                   ),
@@ -351,6 +353,15 @@ export const make = Effect.gen(function* () {
                 resolvedTitle = deriveWorktreeTitle(resolvedWorktreePath, resolvedBranch);
               }
             }
+          } else if (input.kind === "primary") {
+            if (resolvedTitle.length === 0) {
+              resolvedTitle = project.title;
+            }
+            if (resolvedBranch === null) {
+              resolvedBranch = yield* git
+                .currentBranch(project.workspaceRoot)
+                .pipe(Effect.orElseSucceed(() => null));
+            }
           } else {
             if (resolvedTitle.length === 0) {
               resolvedTitle = `${project.title} workspace`;
@@ -362,7 +373,7 @@ export const make = Effect.gen(function* () {
               (cause) =>
                 new WorkspaceOperationError({
                   operation: "commit-workspace",
-                  workspaceId: input.workspaceId,
+                  workspaceId: targetWorkspaceId,
                   cause,
                 }),
             ),
@@ -371,13 +382,13 @@ export const make = Effect.gen(function* () {
           const { receipt } = yield* eventSink
             .commitWorkspaceCommand({
               commandId: input.commandId,
-              workspaceId: input.workspaceId,
+              workspaceId: targetWorkspaceId,
               commandType: "workspace.create",
               acceptedAt: now,
               event: {
                 eventId,
                 aggregateKind: "workspace",
-                aggregateId: input.workspaceId,
+                aggregateId: targetWorkspaceId,
                 type: "workspace.created",
                 occurredAt: nowIso,
                 commandId: input.commandId,
@@ -385,7 +396,7 @@ export const make = Effect.gen(function* () {
                 correlationId: input.commandId,
                 metadata: {},
                 payload: {
-                  workspaceId: input.workspaceId,
+                  workspaceId: targetWorkspaceId,
                   projectId: project.projectId,
                   kind: input.kind,
                   title: resolvedTitle,
@@ -406,7 +417,7 @@ export const make = Effect.gen(function* () {
                 (cause) =>
                   new WorkspaceOperationError({
                     operation: "commit-workspace",
-                    workspaceId: input.workspaceId,
+                    workspaceId: targetWorkspaceId,
                     cause,
                   }),
               ),
@@ -414,14 +425,14 @@ export const make = Effect.gen(function* () {
 
           if (receipt.status === "rejected") {
             return yield* new WorkspaceInvalidError({
-              workspaceId: input.workspaceId,
+              workspaceId: targetWorkspaceId,
               detail: receipt.error ?? "Workspace creation was rejected.",
             });
           }
 
-          const stored = yield* readWorkspace(input.workspaceId);
+          const stored = yield* readWorkspace(targetWorkspaceId);
           if (Option.isNone(stored)) {
-            return yield* new WorkspaceNotFoundError({ workspaceId: input.workspaceId });
+            return yield* new WorkspaceNotFoundError({ workspaceId: targetWorkspaceId });
           }
           return toWorkspace(stored.value);
         }),
@@ -518,12 +529,6 @@ export const make = Effect.gen(function* () {
           const existing = existingOpt.value;
           if (existing.deletedAt !== null) {
             return toWorkspace(existing);
-          }
-          if (existing.kind === "primary") {
-            return yield* new WorkspaceInvalidError({
-              workspaceId: input.workspaceId,
-              detail: "The primary workspace cannot be deleted; remove the project instead.",
-            });
           }
 
           const projectOpt = yield* projects.get(existing.projectId, { includeDeleted: true }).pipe(
