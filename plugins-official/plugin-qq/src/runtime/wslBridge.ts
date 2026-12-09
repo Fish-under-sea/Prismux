@@ -16,7 +16,9 @@ export interface NeroNetMetadataReadResult {
   readonly webuiPort: number;
   readonly botUin: string | null;
   readonly localToken: string | null;
-  /** Actual OneBot v11 WebSocket server port discovered from `onebot_<uin>.json` (if present). */
+  /** Live runtime OneBot v11 WebSocket port from active NeroNet process env (`NERONET_ONEBOT_WS_PORT`) or `runtime/effective-ws-port`. Takes precedence over static `onebot_<uin>.json`. */
+  readonly runtimeWsPort?: number | null;
+  /** Static OneBot v11 WebSocket server port declared in `onebot_<uin>.json` (fallback candidate only; NeroNet env `NERONET_ONEBOT_WS_PORT` overrides it at runtime). */
   readonly onebotWsPort?: number | null;
   /** Actual OneBot v11 WebSocket `accessToken` discovered from `onebot_<uin>.json` (empty string means explicit no-token). */
   readonly onebotAccessToken?: string | null;
@@ -852,7 +854,26 @@ export function buildWslNeroNetMetadataScript(): string {
     `const initialPassword = readTrim(pwPath);`,
     `const webuiJsonExists = fs.existsSync(path.join(cfgDir, "webui.json"));`,
     `const effectiveDisplay = readTrim(path.join(process.env.WORKDIR, "runtime", "effective-display"));`,
-    `process.stdout.write(JSON.stringify({ webuiPort, botUin, localToken, onebotWsPort, onebotAccessToken, initialPassword, passwordChanged: !initialPassword && webuiJsonExists, passwordFilePath: pwPath, effectiveDisplay }));`,
+    `let runtimeWsPort = null;`,
+    `try {`,
+    `  const selfPid = String(process.pid);`,
+    `  const nul = String.fromCharCode(0);`,
+    `  for (const entry of fs.readdirSync("/proc")) {`,
+    `    if (entry === selfPid || !/^\\d+$/.test(entry)) continue;`,
+    `    try {`,
+    `      const cmd = fs.readFileSync("/proc/" + entry + "/cmdline", "utf8");`,
+    `      if (!cmd.includes("neronet") || !cmd.includes("gateway")) continue;`,
+    `      const envRaw = fs.readFileSync("/proc/" + entry + "/environ", "utf8");`,
+    `      const hit = envRaw.split(nul).find((kv) => kv.startsWith("NERONET_ONEBOT_WS_PORT="));`,
+    `      if (hit) { const p = Number(hit.slice("NERONET_ONEBOT_WS_PORT=".length)); if (Number.isInteger(p) && p >= 1 && p <= 65535) { runtimeWsPort = p; break; } }`,
+    `    } catch {}`,
+    `  }`,
+    `} catch {}`,
+    `if (runtimeWsPort === null) {`,
+    `  const savedPort = readTrim(path.join(process.env.WORKDIR, "runtime", "effective-ws-port"));`,
+    `  if (savedPort) { const p = Number(savedPort); if (Number.isInteger(p) && p >= 1 && p <= 65535) runtimeWsPort = p; }`,
+    `}`,
+    `process.stdout.write(JSON.stringify({ webuiPort, botUin, localToken, runtimeWsPort, onebotWsPort, onebotAccessToken, initialPassword, passwordChanged: !initialPassword && webuiJsonExists, passwordFilePath: pwPath, effectiveDisplay }));`,
   ].join(" ");
   return [
     ...buildWslWorkdirGuardLines(),
@@ -960,6 +981,7 @@ function readLocalNeroNetMetadata(
     webuiPort,
     botUin,
     localToken,
+    runtimeWsPort: null,
     onebotWsPort,
     onebotAccessToken,
     initialPassword,
@@ -1007,6 +1029,13 @@ export async function readNeroNetMetadataAndSecrets(options: {
         localToken:
           typeof parsed.localToken === "string" && parsed.localToken.trim()
             ? parsed.localToken.trim()
+            : null,
+        runtimeWsPort:
+          typeof parsed.runtimeWsPort === "number" &&
+          Number.isInteger(parsed.runtimeWsPort) &&
+          parsed.runtimeWsPort >= 1 &&
+          parsed.runtimeWsPort <= 65535
+            ? parsed.runtimeWsPort
             : null,
         onebotWsPort:
           typeof parsed.onebotWsPort === "number" &&

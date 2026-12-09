@@ -1676,12 +1676,19 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
     assert.equal(meta.onebotAccessToken, "");
     assert.equal(meta.localToken, "stale-local-token");
 
-    // Verify WSL metadata script also extracts onebotWsPort & onebotAccessToken
+    // Verify WSL metadata script extracts live runtimeWsPort (/proc NERONET_ONEBOT_WS_PORT + effective-ws-port) & static onebotWsPort / onebotAccessToken
     const wslScript = buildWslNeroNetMetadataScript();
+    assert.match(wslScript, /NERONET_ONEBOT_WS_PORT/);
+    assert.match(wslScript, /effective-ws-port/);
+    assert.match(wslScript, /runtimeWsPort/);
     assert.match(wslScript, /onebotWsPort/);
     assert.match(wslScript, /onebotAccessToken/);
+    const wslLaunch = buildWslLaunchSpec({ distro: "Ubuntu-24.04", wsPort: 3021 });
+    assert.match(wslLaunch.script, /effective-ws-port/);
 
-    // 2. Controller adopt + triggerOneBotReconnect uses real onebotWsPort (3088), passes force=true, and retries fallback token on 401
+    // 2. Live runtimeWsPort (3021) MUST take precedence over static onebot_<uin>.json port (3001),
+    //    and when a port fails with socket hang up it falls back cleanly to the next candidate port,
+    //    while 401 falls back cleanly to the next candidate token.
     const ctrlDir = createTempDir();
     const attempts: Array<{
       wsUrl: string;
@@ -1705,7 +1712,8 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
       metadataReader: async () => ({
         botUin: "20260001",
         localToken: "fallback-local-tok",
-        onebotWsPort: 3088,
+        runtimeWsPort: 3021,
+        onebotWsPort: 3001,
         onebotAccessToken: "primary-onebot-tok",
         webuiPort: 5100,
         initialPassword: null,
@@ -1723,7 +1731,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
     });
     try {
       ctrl.acceptLicense(true);
-      ctrl.updateSettings({ activeMode: "win-local", winLocalWsPort: 3001 });
+      ctrl.updateSettings({ activeMode: "win-local", winLocalWsPort: 3011 });
       const adopted = await ctrl.adoptRunningInstanceIfAvailable();
       assert.equal(adopted, true);
 
@@ -1731,16 +1739,62 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
       connected = false;
       const res = await ctrl.triggerOneBotReconnect();
       assert.equal(res.ok, true);
-      assert.equal(res.wsUrl, "ws://127.0.0.1:3088");
+      assert.equal(res.wsUrl, "ws://127.0.0.1:3021");
       assert.equal(connected, true);
       assert.equal(attempts.length, 2);
-      assert.equal(attempts[0]?.wsUrl, "ws://127.0.0.1:3088");
+      assert.equal(attempts[0]?.wsUrl, "ws://127.0.0.1:3021");
       assert.equal(attempts[0]?.token, "primary-onebot-tok");
       assert.equal(attempts[0]?.force, true);
+      assert.equal(attempts[1]?.wsUrl, "ws://127.0.0.1:3021");
       assert.equal(attempts[1]?.token, "fallback-local-tok");
       assert.equal(attempts[1]?.force, true);
     } finally {
       await ctrl.dispose();
+    }
+
+    // 3. When runtimeWsPort is unavailable, configured mode port is tried BEFORE static onebot_<uin>.json port,
+    //    and a "socket hang up" error automatically falls back to the static port.
+    const fallbackDir = createTempDir();
+    const portAttempts: string[] = [];
+    const ctrlFallback = new QqRuntimeController({
+      pluginDataDir: fallbackDir,
+      winStatusProber: async () => ({
+        reachable: true,
+        ready: true,
+        waitingForLogin: false,
+        state: "ready",
+        reason: null,
+        selfId: "20260001",
+        rawStatusCode: 200,
+      }),
+      metadataReader: async () => ({
+        botUin: "20260001",
+        localToken: "tok",
+        runtimeWsPort: null,
+        onebotWsPort: 3088,
+        onebotAccessToken: "tok",
+        webuiPort: 5100,
+        initialPassword: null,
+        passwordChanged: true,
+        passwordFilePath: null,
+        effectiveDisplay: null,
+      }),
+      onReadyForOneBot: async (wsUrl) => {
+        portAttempts.push(wsUrl);
+        if (wsUrl.endsWith(":3001")) {
+          throw new Error("socket hang up");
+        }
+      },
+    });
+    try {
+      ctrlFallback.acceptLicense(true);
+      ctrlFallback.updateSettings({ activeMode: "win-local", winLocalWsPort: 3001 });
+      const res = await ctrlFallback.triggerOneBotReconnect();
+      assert.equal(res.ok, true);
+      assert.equal(res.wsUrl, "ws://127.0.0.1:3088");
+      assert.deepEqual(portAttempts, ["ws://127.0.0.1:3001", "ws://127.0.0.1:3088"]);
+    } finally {
+      await ctrlFallback.dispose();
     }
   });
 

@@ -221,6 +221,7 @@ export function buildWslLaunchSpec(options: {
     `  export NERONET_STATUS_PORT=${statusPort}`,
     `  export NERONET_ONEBOT_WS_PORT=${wsPort}`,
     `  export NERONET_ONEBOT_HTTP_PORT=${httpPort}`,
+    `  printf '%s\\n' '${wsPort}' > "\${WORKDIR:?}/runtime/effective-ws-port"`,
     '  cd "${WORKDIR:?}/neronet"',
     "  exec bash ./start.sh --wait 5",
     "else",
@@ -713,13 +714,16 @@ export class QqRuntimeController {
     if (meta.effectiveDisplay) {
       this.effectiveDisplay = meta.effectiveDisplay;
     }
+    // Only override effectiveWsPort from a verified LIVE runtime port (process env / effective-ws-port).
+    // Never overwrite it with static `onebot_<uin>.json` port (which stays at NeroNet's default 3001
+    // even when WSL2 NeroNet is actually listening on NERONET_ONEBOT_WS_PORT=3021).
     if (
-      typeof meta.onebotWsPort === "number" &&
-      Number.isInteger(meta.onebotWsPort) &&
-      meta.onebotWsPort >= 1 &&
-      meta.onebotWsPort <= 65535
+      typeof meta.runtimeWsPort === "number" &&
+      Number.isInteger(meta.runtimeWsPort) &&
+      meta.runtimeWsPort >= 1 &&
+      meta.runtimeWsPort <= 65535
     ) {
-      this.effectiveWsPort = meta.onebotWsPort;
+      this.effectiveWsPort = meta.runtimeWsPort;
     }
     return meta;
   }
@@ -878,6 +882,39 @@ export class QqRuntimeController {
     );
   }
 
+  private isOneBotPortTransportError(err: unknown): boolean {
+    const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+    return (
+      msg.includes("socket hang up") ||
+      msg.includes("econnrefused") ||
+      msg.includes("econnreset") ||
+      msg.includes("closed before websocket upgrade") ||
+      msg.includes("handshake timed out") ||
+      msg.includes("etimedout")
+    );
+  }
+
+  private resolveOneBotPortCandidates(
+    mode: QqRuntimeMode,
+    meta: NeroNetMetadataReadResult,
+  ): readonly number[] {
+    const ports: number[] = [];
+    const pushPort = (p: number | null | undefined) => {
+      if (typeof p === "number" && Number.isInteger(p) && p >= 1 && p <= 65535) {
+        if (!ports.includes(p)) {
+          ports.push(p);
+        }
+      }
+    };
+    // 1. Live runtime port from active NeroNet process env / effective-ws-port (authoritative)
+    pushPort(meta.runtimeWsPort);
+    // 2. Current effective/configured mode port (e.g. WSL 3021 / win-isolated 3011 / win-local 3001)
+    pushPort(this.resolveActiveWsPort(mode));
+    // 3. Static onebot_<uin>.json port as final fallback only (e.g. custom user port without env override)
+    pushPort(meta.onebotWsPort);
+    return ports;
+  }
+
   private async connectOneBotWithFallback(
     mode: QqRuntimeMode,
     options?: {
@@ -891,35 +928,52 @@ export class QqRuntimeController {
       meta.onebotAccessToken === undefined && !meta.localToken
         ? await this.readNeroNetLocalToken(mode)
         : null;
-    const wsPort = this.resolveActiveWsPort(mode);
-    const { wsUrl, isEphemeralTunnel } = await this.resolveOneBotWsUrl(mode, wsPort, {
-      forceRebuildTunnel: options?.forceRebuildTunnel === true,
-    });
+    const portCandidates = this.resolveOneBotPortCandidates(mode, meta);
     const tokenCandidates = this.resolveOneBotTokenCandidates(meta, fallbackLocalToken);
     let lastErr: unknown = null;
 
-    for (let idx = 0; idx < tokenCandidates.length; idx += 1) {
-      const token = tokenCandidates[idx] ?? null;
-      try {
-        await this.onReadyForOneBot?.(wsUrl, this.botUin ?? meta.botUin, token, {
-          force: options?.forceTransport === true || idx > 0,
-          isEphemeralTunnel,
-        });
-        this.oneBotConnectFailures = 0;
-        this.oneBotConnectedForRun = true;
-        return wsUrl;
-      } catch (err) {
-        lastErr = err;
-        const hasMore = idx + 1 < tokenCandidates.length;
-        if (hasMore && this.isOneBotAuthRejectedError(err)) {
-          this.logs.push(
-            "warn",
-            "onebot",
-            `OneBot WS 鉴权未通过（尝试第 ${idx + 1}/${tokenCandidates.length} 组令牌），正在自动切换回退令牌重试…`,
-          );
-          continue;
+    for (let pIdx = 0; pIdx < portCandidates.length; pIdx += 1) {
+      const wsPort = portCandidates[pIdx]!;
+      const { wsUrl, isEphemeralTunnel } = await this.resolveOneBotWsUrl(mode, wsPort, {
+        forceRebuildTunnel: options?.forceRebuildTunnel === true || pIdx > 0,
+      });
+
+      let switchToNextPort = false;
+      for (let tIdx = 0; tIdx < tokenCandidates.length; tIdx += 1) {
+        const token = tokenCandidates[tIdx] ?? null;
+        try {
+          await this.onReadyForOneBot?.(wsUrl, this.botUin ?? meta.botUin, token, {
+            force: options?.forceTransport === true || pIdx > 0 || tIdx > 0,
+            isEphemeralTunnel,
+          });
+          this.effectiveWsPort = wsPort;
+          this.oneBotConnectFailures = 0;
+          this.oneBotConnectedForRun = true;
+          return wsUrl;
+        } catch (err) {
+          lastErr = err;
+          if (tIdx + 1 < tokenCandidates.length && this.isOneBotAuthRejectedError(err)) {
+            this.logs.push(
+              "warn",
+              "onebot",
+              `OneBot WS 鉴权未通过（端口 ${wsPort}，尝试第 ${tIdx + 1}/${tokenCandidates.length} 组令牌），正在自动切换回退令牌重试…`,
+            );
+            continue;
+          }
+          if (pIdx + 1 < portCandidates.length && this.isOneBotPortTransportError(err)) {
+            this.logs.push(
+              "warn",
+              "onebot",
+              `OneBot WS 端口 ${wsPort} 连接未响应（${err instanceof Error ? err.message : String(err)}），正在自动切换候选端口 ${portCandidates[pIdx + 1]} 重试…`,
+            );
+            switchToNextPort = true;
+            break;
+          }
+          throw err;
         }
-        throw err;
+      }
+      if (!switchToNextPort) {
+        break;
       }
     }
 
@@ -2618,7 +2672,7 @@ export class QqRuntimeController {
             const wsUrl = await this.connectOneBotWithFallback(mode, {
               forceMetadata:
                 this.oneBotConnectFailures > 0 ||
-                meta.onebotWsPort === null ||
+                meta.runtimeWsPort === null ||
                 (meta.onebotAccessToken === undefined && !meta.localToken),
               forceRebuildTunnel: shouldForceRebuild,
               forceTransport: this.oneBotConnectFailures > 0,
