@@ -591,15 +591,17 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
         workspaceOptionsOverride={[]}
       />,
     );
-    expect(factoryEmbeddedHtml).toContain("夜间全自动工场（Overnight Factory）");
+    expect(factoryEmbeddedHtml).toContain("夜间自动调度总控");
     expect(factoryEmbeddedHtml).toContain('data-testid="prismux-factory-panel"');
-    expect(factoryEmbeddedHtml).toContain('data-testid="workspace-tab-email"');
-    expect(factoryEmbeddedHtml).toContain('data-testid="workspace-tab-factory"');
     expect(factoryEmbeddedHtml).toContain('data-testid="factory-goto-email-btn"');
     expect(factoryEmbeddedHtml).toContain("默认关闭 · 待命");
-    expect(factoryEmbeddedHtml).toContain("凭据 0600 加密密封");
+    expect(factoryEmbeddedHtml).toContain("归属工场");
+    expect(factoryEmbeddedHtml).toContain("归属主秘书");
+    // Only a single master toggle exists on the Nightly Factory page (zero duplicate switches!)
+    expect(factoryEmbeddedHtml.match(/data-testid="overnight-enabled-switch"/g)?.length).toBe(1);
     expect(factoryEmbeddedHtml).not.toContain('data-testid="overnight-imap-form"');
     expect(factoryEmbeddedHtml).not.toContain('data-testid="overnight-whitelist-textarea"');
+    expect(factoryEmbeddedHtml).not.toContain("触发标签：");
 
     // Standalone Factory panel renders full-bleed KPI strip + 12-col workbench + strategy band
     const standaloneFactoryHtml = renderToStaticMarkup(
@@ -1159,8 +1161,11 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
         workspaceOptionsOverride={[{ title: "Prismux", cwd: "D:\\Fish-code\\AGY\\Prismux" }]}
       />,
     );
-    expect(embeddedEmailHtml).toContain("max-w-none");
+    // Embedded Email view uses standard SettingsSection matching ChiefSessionManagerSection (no nested SettingsPageContainer!)
+    expect(embeddedEmailHtml).toContain('id="prismux-email-channel"');
+    expect(embeddedEmailHtml).toContain("主秘书邮箱通道、发件人白名单与入站记录");
     expect(embeddedEmailHtml).not.toContain("max-w-5xl");
+    expect(embeddedEmailHtml).not.toContain('data-settings-page-scroll="true"');
     expect(embeddedEmailHtml).toContain("Agent 邮箱已配置 · fishundersea@agent.qq.com");
     expect(embeddedEmailHtml).toContain("Agent 邮箱已验证");
     expect(embeddedEmailHtml).toContain('data-mail-view-mode="agent_mail_verified_compact"');
