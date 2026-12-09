@@ -1,0 +1,38 @@
+import { describe, expect, it } from "vite-plus/test";
+import composerSource from "../chat/ChatComposer.tsx?raw";
+import dialogSource from "./SplitArenaLaunchDialog.tsx?raw";
+
+describe("SplitArenaLaunchDialog structural & tri-mode UI invariants", () => {
+  it("uses Prismux tri-mode Select and Textarea primitives instead of raw HTML select/textarea", () => {
+    expect(dialogSource).toContain("SelectTrigger");
+    expect(dialogSource).toContain("SelectPopup");
+    expect(dialogSource).toContain("SelectGroup");
+    expect(dialogSource).toContain("SelectItem");
+    expect(dialogSource).toContain("Textarea");
+    expect(dialogSource).not.toMatch(/<select[\s>]/);
+    expect(dialogSource).not.toMatch(/<option[\s>]/);
+    expect(dialogSource).not.toMatch(/<textarea[\s>]/);
+  });
+
+  it("keeps Competitor A/B titles non-wrapping with dedicated branch sub-rows for vertical alignment", () => {
+    expect(dialogSource).toContain("data-split-arena-competitor={side}");
+    expect(dialogSource).toContain("data-split-arena-model-select={side}");
+    expect(dialogSource).toContain("whitespace-nowrap text-xs font-semibold text-foreground");
+    expect(dialogSource).toContain('gt("Competitor A · Left")');
+    expect(dialogSource).toContain('gt("Competitor B · Right")');
+    expect(dialogSource).toContain('gt("Swap A / B")');
+  });
+
+  it("places the Split Arena trigger button inside the Composer top tray beside Invite Collaboration", () => {
+    const topTrayStart = composerSource.indexOf('data-pmx-composer-top-tray="1"');
+    const innerCardStart = composerSource.indexOf('data-pmx-composer-inner-card="1"');
+    const splitArenaBtnIdx = composerSource.indexOf('data-composer-split-arena-button="true"');
+    const collabIdx = composerSource.indexOf("<ComposerCollaboratorsPopover");
+
+    expect(topTrayStart).toBeGreaterThan(-1);
+    expect(innerCardStart).toBeGreaterThan(topTrayStart);
+    expect(splitArenaBtnIdx).toBeGreaterThan(topTrayStart);
+    expect(splitArenaBtnIdx).toBeLessThan(collabIdx);
+    expect(collabIdx).toBeLessThan(innerCardStart);
+  });
+});

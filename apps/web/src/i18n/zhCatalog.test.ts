@@ -836,4 +836,34 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
       "主秘书工作区仅保持单一持久化会话",
     );
   });
+
+  it("translates Split Arena and Terminal Error Capsule UI strings to Simplified Chinese", () => {
+    expect(m(msg("Split Arena"))).toBe("同题竞技");
+    expect(m(msg("Split Arena: Dual-Model Duel"))).toBe("同题竞技场");
+    expect(m(msg("Press Ctrl+Enter to start"))).toBe("按 Ctrl+Enter 快速启动");
+    expect(m(msg("Competitors"))).toBe("选手配置");
+    expect(m(msg("Swap A / B"))).toBe("互换左右");
+    expect(m(msg("Competitor A · Left"))).toBe("选手 A · 左侧");
+    expect(m(msg("Competitor B · Right"))).toBe("选手 B · 右侧");
+    expect(m(msg("Shared Prompt"))).toBe("共享提示词");
+    expect(m(msg("Start Split Arena"))).toBe("开始同题竞技");
+    expect(m(msg("Launching dual worktrees..."))).toBe("正在创建双 Worktree...");
+    expect(m(msg("Arena"))).toBe("竞技场");
+    expect(m(msg("Adopt Left"))).toBe("采纳左侧");
+    expect(m(msg("Adopt Right"))).toBe("采纳右侧");
+    expect(
+      m(msg("Merge Competitor A ({branch}) into {base}"), {
+        branch: "prismux/arena-a",
+        base: "main",
+      }),
+    ).toBe("将选手 A（prismux/arena-a）合并至 main");
+    expect(m(msg("Confirm Discard Both"))).toBe("确认放弃双方");
+    expect(m(msg("TypeScript Error"))).toBe("TypeScript 报错");
+    expect(m(msg("Test Failed"))).toBe("测试失败");
+    expect(m(msg("Ask /btw"))).toBe("一键 /btw 诊断");
+    expect(m(msg("+ Chat"))).toBe("附入对话");
+    expect(m(msg("{count} lines"), { count: 12 })).toBe("12 行");
+    expect(m(msg("Send recent output to /btw"))).toBe("发送近期输出到 /btw");
+    expect(m(msg("Terminal error diagnosis"))).toBe("终端报错诊断");
+  });
 });

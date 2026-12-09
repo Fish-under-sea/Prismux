@@ -4167,13 +4167,38 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 className="flex min-w-0 flex-wrap items-center justify-between gap-1 px-2 pb-1.5 pt-0.5 text-xs"
               >
                 <ComposerWorkspaceLocationBar variant="top-tray" />
-                <ComposerCollaboratorsPopover
-                  draftTarget={composerDraftTarget}
-                  providerInstanceEntries={providerInstanceEntries}
-                  modelOptionsByInstance={modelOptionsByInstance}
-                  disabled={!canOperateThread}
-                  className="ms-auto"
-                />
+                <div className="ms-auto flex shrink-0 items-center gap-1">
+                  {splitArenaAvailable ? (
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <button
+                            type="button"
+                            data-composer-split-arena-button="true"
+                            aria-label={gt("Split Arena (dual-model comparison)")}
+                            onClick={() => openSplitArenaDialog(promptRef.current)}
+                            className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-transparent px-2 text-xs font-medium text-foreground/78 transition-colors outline-none hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-foreground/25 dark:text-foreground/76 dark:hover:bg-white/10 dark:hover:text-foreground"
+                          >
+                            <SwordsIcon
+                              className="size-3.5 shrink-0 opacity-75"
+                              aria-hidden="true"
+                            />
+                            <span className="whitespace-nowrap">{gt("Split Arena")}</span>
+                          </button>
+                        }
+                      />
+                      <TooltipPopup side="top">
+                        {gt("Compare two models side by side in isolated Git worktrees (/arena)")}
+                      </TooltipPopup>
+                    </Tooltip>
+                  ) : null}
+                  <ComposerCollaboratorsPopover
+                    draftTarget={composerDraftTarget}
+                    providerInstanceEntries={providerInstanceEntries}
+                    modelOptionsByInstance={modelOptionsByInstance}
+                    disabled={!canOperateThread}
+                  />
+                </div>
               </div>
             ) : null}
             <div
@@ -4514,26 +4539,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         className="flex min-w-0 flex-1 items-center gap-1 overflow-x-clip"
                       >
                         {composerAttachButton}
-                        {splitArenaAvailable ? (
-                          <Tooltip>
-                            <TooltipTrigger
-                              render={
-                                <button
-                                  type="button"
-                                  data-composer-split-arena-button="true"
-                                  aria-label={gt("Split Arena (dual-model comparison)")}
-                                  onClick={() => openSplitArenaDialog(promptRef.current)}
-                                  className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                                >
-                                  <SwordsIcon className="size-3.75" />
-                                </button>
-                              }
-                            />
-                            <TooltipPopup side="top">
-                              {gt("Split Arena · 同题竞技场 (/arena)")}
-                            </TooltipPopup>
-                          </Tooltip>
-                        ) : null}
                         <div
                           ref={attachExpandedComposerControls}
                           data-chat-composer-controls="footer"

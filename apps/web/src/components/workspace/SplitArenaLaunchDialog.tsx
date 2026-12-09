@@ -2,12 +2,20 @@ import type {
   EnvironmentId,
   ModelSelection,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   RuntimeMode,
 } from "@prismux/core-contracts";
 import { useGT } from "gt-react";
-import { GitBranchIcon, ShieldAlertIcon, SwordsIcon } from "lucide-react";
-import { useState } from "react";
+import {
+  ArrowLeftRightIcon,
+  CheckIcon,
+  GitBranchIcon,
+  ShieldAlertIcon,
+  SwordsIcon,
+} from "lucide-react";
+import { type CSSProperties, useState } from "react";
+import { cn } from "~/lib/utils";
 import type { AppModelOption } from "~/modelSelection";
 import { AgentBrandLogo } from "~/prismux/agentBrand";
 import type { ProviderInstanceEntry } from "~/providerInstances";
@@ -21,6 +29,16 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
+import {
+  Select,
+  SelectGroup,
+  SelectGroupLabel,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+} from "../ui/select";
+import { Textarea } from "../ui/textarea";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   deriveArenaBranchNames,
   isAntigravityThirdPartyModelForArena,
@@ -45,8 +63,185 @@ export interface SplitArenaLaunchDialogProps {
   readonly onLaunched?: () => void;
 }
 
-function encodeCandidateKey(candidate: ArenaCandidateModel): string {
+interface ArenaCandidateGroup {
+  readonly instanceId: ProviderInstanceId;
+  readonly driverKind: ProviderDriverKind;
+  readonly displayName: string;
+  readonly items: ReadonlyArray<ArenaCandidateItem>;
+}
+
+interface ArenaCandidateItem extends ArenaCandidateModel {
+  readonly key: string;
+  readonly providerDisplayName: string;
+  readonly modelDisplayName: string;
+}
+
+const ACTIVE_MODEL_OPTION_STYLE: CSSProperties = {
+  color: "var(--pmx-accent-text, var(--pmx-accent, var(--primary)))",
+  backgroundColor:
+    "var(--pmx-accent-soft, color-mix(in srgb, var(--pmx-accent, var(--primary)) 14%, transparent))",
+};
+
+const ACTIVE_ACCENT_BADGE_STYLE: CSSProperties = {
+  color: "var(--pmx-accent-text, var(--pmx-accent, var(--primary)))",
+  backgroundColor:
+    "var(--pmx-accent-soft, color-mix(in srgb, var(--pmx-accent, var(--primary)) 15%, transparent))",
+  borderColor:
+    "var(--pmx-accent-border, color-mix(in srgb, var(--pmx-accent, var(--primary)) 34%, transparent))",
+};
+
+function encodeCandidateKey(candidate: Pick<ArenaCandidateModel, "instanceId" | "model">): string {
   return `${candidate.instanceId}::${candidate.model}`;
+}
+
+interface ArenaCompetitorCardProps {
+  readonly side: "left" | "right";
+  readonly title: string;
+  readonly ariaLabel: string;
+  readonly choice: ArenaCandidateItem | null;
+  readonly branch: string;
+  readonly groups: ReadonlyArray<ArenaCandidateGroup>;
+  readonly onChangeKey: (nextKey: string) => void;
+  readonly emptyLabel: string;
+  readonly chooseModelLabel: string;
+}
+
+function ArenaCompetitorCard({
+  side,
+  title,
+  ariaLabel,
+  choice,
+  branch,
+  groups,
+  onChangeKey,
+  emptyLabel,
+  chooseModelLabel,
+}: ArenaCompetitorCardProps) {
+  const sideLetter = side === "left" ? "A" : "B";
+  const selectedKey = choice?.key ?? "";
+
+  return (
+    <div
+      data-split-arena-competitor={side}
+      className="flex min-w-0 flex-col gap-2.5 rounded-xl border border-border/70 bg-muted/20 p-3.5"
+    >
+      <div className="flex min-w-0 items-center justify-between gap-2">
+        <div className="flex shrink-0 items-center gap-2">
+          <span
+            aria-hidden="true"
+            style={side === "left" ? ACTIVE_ACCENT_BADGE_STYLE : undefined}
+            className={cn(
+              "inline-flex size-5 shrink-0 items-center justify-center rounded-md border text-2xs font-bold leading-none",
+              side === "right" && "border-border/80 bg-foreground/[0.06] text-foreground/85",
+            )}
+          >
+            {sideLetter}
+          </span>
+          <span className="whitespace-nowrap text-xs font-semibold text-foreground">{title}</span>
+        </div>
+
+        {choice ? (
+          <span className="min-w-0 truncate text-2xs text-muted-foreground">
+            {choice.providerDisplayName}
+          </span>
+        ) : null}
+      </div>
+
+      <Select
+        modal={false}
+        value={selectedKey}
+        onValueChange={(nextValue) => {
+          if (typeof nextValue === "string" && nextValue.length > 0) {
+            onChangeKey(nextValue);
+          }
+        }}
+        disabled={groups.length === 0}
+      >
+        <SelectTrigger
+          size="default"
+          aria-label={ariaLabel}
+          data-split-arena-model-select={side}
+          className="w-full min-w-0"
+        >
+          <span className="flex min-w-0 flex-1 items-center gap-2">
+            {choice ? (
+              <AgentBrandLogo provider={choice.driverKind} size={15} className="shrink-0" />
+            ) : null}
+            <span className="min-w-0 flex-1 truncate text-left text-xs font-medium text-foreground">
+              {choice
+                ? choice.modelDisplayName
+                : groups.length === 0
+                  ? emptyLabel
+                  : chooseModelLabel}
+            </span>
+          </span>
+        </SelectTrigger>
+
+        <SelectPopup
+          side="bottom"
+          align="start"
+          sideOffset={4}
+          alignItemWithTrigger={false}
+          matchTriggerWidth={true}
+          data-split-arena-model-popup={side}
+          className="max-h-72"
+        >
+          {groups.map((group) => (
+            <SelectGroup key={group.instanceId}>
+              <SelectGroupLabel>
+                <span className="inline-flex min-w-0 items-center gap-1.5">
+                  <AgentBrandLogo provider={group.driverKind} size={13} className="shrink-0" />
+                  <span className="truncate">{group.displayName}</span>
+                </span>
+              </SelectGroupLabel>
+              {group.items.map((item) => {
+                const isCurrent = item.key === selectedKey;
+                return (
+                  <SelectItem
+                    key={item.key}
+                    value={item.key}
+                    style={isCurrent ? ACTIVE_MODEL_OPTION_STYLE : undefined}
+                  >
+                    <span
+                      className={cn(
+                        "flex min-w-0 items-center justify-between gap-2 text-xs",
+                        isCurrent ? "font-semibold" : "font-medium",
+                      )}
+                    >
+                      <span className="min-w-0 flex-1 truncate">{item.modelDisplayName}</span>
+                      <CheckIcon
+                        aria-hidden="true"
+                        className={cn(
+                          "size-3.5 shrink-0 transition-opacity",
+                          isCurrent ? "opacity-100" : "opacity-0",
+                        )}
+                        style={
+                          isCurrent
+                            ? { color: "var(--pmx-accent-text, var(--pmx-accent, var(--primary)))" }
+                            : undefined
+                        }
+                        strokeWidth={2.5}
+                      />
+                    </span>
+                  </SelectItem>
+                );
+              })}
+            </SelectGroup>
+          ))}
+        </SelectPopup>
+      </Select>
+
+      <div className="flex min-w-0 items-center gap-1.5 rounded-md border border-border/50 bg-background/45 px-2 py-1 text-2xs text-muted-foreground dark:bg-foreground/[0.04]">
+        <GitBranchIcon className="size-3 shrink-0 opacity-75" />
+        <Tooltip>
+          <TooltipTrigger
+            render={<span className="min-w-0 flex-1 truncate font-mono text-3xs">{branch}</span>}
+          />
+          <TooltipPopup side="bottom">{branch}</TooltipPopup>
+        </Tooltip>
+      </div>
+    </div>
+  );
 }
 
 export function SplitArenaLaunchDialog({
@@ -67,17 +262,32 @@ export function SplitArenaLaunchDialog({
   const rememberedPair = useSplitArenaStore((state) => state.lastPair);
   const { launchArena, launching } = useSplitArenaLauncher();
 
-  const candidates: ArenaCandidateModel[] = [];
+  const candidateGroups: ArenaCandidateGroup[] = [];
+  const candidates: ArenaCandidateItem[] = [];
   for (const entry of providerInstanceEntries) {
     const options = modelOptionsByInstance.get(entry.instanceId) ?? [];
+    if (options.length === 0) continue;
+    const groupItems: ArenaCandidateItem[] = [];
     for (const option of options) {
-      candidates.push({
+      const modelDisplayName = option.name || option.slug;
+      const item: ArenaCandidateItem = {
+        key: encodeCandidateKey({ instanceId: entry.instanceId, model: option.slug }),
         driverKind: entry.driverKind,
         instanceId: entry.instanceId,
         model: option.slug,
-        displayName: `${entry.displayName} · ${option.name || option.slug}`,
-      });
+        providerDisplayName: entry.displayName,
+        modelDisplayName,
+        displayName: `${entry.displayName} · ${modelDisplayName}`,
+      };
+      groupItems.push(item);
+      candidates.push(item);
     }
+    candidateGroups.push({
+      instanceId: entry.instanceId,
+      driverKind: entry.driverKind,
+      displayName: entry.displayName,
+      items: groupItems,
+    });
   }
 
   const defaultPair = pickDefaultArenaPair({
@@ -106,12 +316,16 @@ export function SplitArenaLaunchDialog({
   }
 
   const leftChoice =
-    candidates.find((candidate) => encodeCandidateKey(candidate) === leftKey) ??
-    defaultPair?.left ??
+    candidates.find((candidate) => candidate.key === leftKey) ??
+    (defaultPair
+      ? candidates.find((candidate) => candidate.key === encodeCandidateKey(defaultPair.left))
+      : null) ??
     null;
   const rightChoice =
-    candidates.find((candidate) => encodeCandidateKey(candidate) === rightKey) ??
-    defaultPair?.right ??
+    candidates.find((candidate) => candidate.key === rightKey) ??
+    (defaultPair
+      ? candidates.find((candidate) => candidate.key === encodeCandidateKey(defaultPair.right))
+      : null) ??
     null;
 
   const branchPreview = deriveArenaBranchNames(prompt || "duel", "live");
@@ -128,6 +342,12 @@ export function SplitArenaLaunchDialog({
     leftChoice !== null &&
     rightChoice !== null &&
     baseBranch.trim().length > 0;
+
+  const handleSwapCompetitors = () => {
+    if (!leftChoice || !rightChoice) return;
+    setLeftKey(rightChoice.key);
+    setRightKey(leftChoice.key);
+  };
 
   const handleLaunch = async () => {
     if (!canLaunch || !leftChoice || !rightChoice) return;
@@ -152,12 +372,12 @@ export function SplitArenaLaunchDialog({
       <DialogPopup className="max-w-2xl" data-split-arena-dialog="1">
         <DialogHeader>
           <DialogTitle>
-            <div className="flex items-center gap-2">
-              <SwordsIcon className="size-4 text-primary" />
-              <span>{gt("Split Arena · 同题竞技场")}</span>
-              <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-border/70 bg-muted/40 px-2 py-0.5 font-mono text-2xs font-normal text-muted-foreground">
-                <GitBranchIcon className="size-3" />
-                {baseBranch}
+            <div className="flex min-w-0 items-center gap-2 pr-7">
+              <SwordsIcon className="size-4 shrink-0 text-primary" />
+              <span className="truncate">{gt("Split Arena: Dual-Model Duel")}</span>
+              <span className="ml-auto inline-flex max-w-44 shrink-0 items-center gap-1 rounded-full border border-border/70 bg-muted/40 px-2 py-0.5 font-mono text-2xs font-normal text-muted-foreground">
+                <GitBranchIcon className="size-3 shrink-0" />
+                <span className="truncate">{baseBranch}</span>
               </span>
             </div>
           </DialogTitle>
@@ -170,63 +390,44 @@ export function SplitArenaLaunchDialog({
 
         <DialogPanel>
           <div className="space-y-4">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="rounded-xl border border-border/70 bg-muted/20 p-3">
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                    {leftChoice ? (
-                      <AgentBrandLogo provider={leftChoice.driverKind} size={14} />
-                    ) : null}
-                    <span>{gt("Competitor A (Left)")}</span>
-                  </span>
-                  <span className="truncate font-mono text-3xs text-muted-foreground">
-                    {branchPreview.leftBranch}
-                  </span>
-                </div>
-                <select
-                  aria-label={gt("Competitor A model")}
-                  value={leftChoice ? encodeCandidateKey(leftChoice) : ""}
-                  onChange={(event) => setLeftKey(event.target.value)}
-                  className="w-full rounded-lg border border-border/80 bg-background/80 px-2.5 py-1.5 text-xs text-foreground outline-none focus:border-primary"
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-foreground/90">{gt("Competitors")}</span>
+                <button
+                  type="button"
+                  disabled={!leftChoice || !rightChoice || leftChoice.key === rightChoice.key}
+                  onClick={handleSwapCompetitors}
+                  className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-2xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
                 >
-                  {candidates.map((candidate) => (
-                    <option
-                      key={encodeCandidateKey(candidate)}
-                      value={encodeCandidateKey(candidate)}
-                    >
-                      {candidate.displayName}
-                    </option>
-                  ))}
-                </select>
+                  <ArrowLeftRightIcon className="size-3" />
+                  <span>{gt("Swap A / B")}</span>
+                </button>
               </div>
 
-              <div className="rounded-xl border border-border/70 bg-muted/20 p-3">
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                    {rightChoice ? (
-                      <AgentBrandLogo provider={rightChoice.driverKind} size={14} />
-                    ) : null}
-                    <span>{gt("Competitor B (Right)")}</span>
-                  </span>
-                  <span className="truncate font-mono text-3xs text-muted-foreground">
-                    {branchPreview.rightBranch}
-                  </span>
-                </div>
-                <select
-                  aria-label={gt("Competitor B model")}
-                  value={rightChoice ? encodeCandidateKey(rightChoice) : ""}
-                  onChange={(event) => setRightKey(event.target.value)}
-                  className="w-full rounded-lg border border-border/80 bg-background/80 px-2.5 py-1.5 text-xs text-foreground outline-none focus:border-primary"
-                >
-                  {candidates.map((candidate) => (
-                    <option
-                      key={encodeCandidateKey(candidate)}
-                      value={encodeCandidateKey(candidate)}
-                    >
-                      {candidate.displayName}
-                    </option>
-                  ))}
-                </select>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <ArenaCompetitorCard
+                  side="left"
+                  title={gt("Competitor A · Left")}
+                  ariaLabel={gt("Competitor A model")}
+                  choice={leftChoice}
+                  branch={branchPreview.leftBranch}
+                  groups={candidateGroups}
+                  onChangeKey={setLeftKey}
+                  emptyLabel={gt("No available models")}
+                  chooseModelLabel={gt("Choose model")}
+                />
+
+                <ArenaCompetitorCard
+                  side="right"
+                  title={gt("Competitor B · Right")}
+                  ariaLabel={gt("Competitor B model")}
+                  choice={rightChoice}
+                  branch={branchPreview.rightBranch}
+                  groups={candidateGroups}
+                  onChangeKey={setRightKey}
+                  emptyLabel={gt("No available models")}
+                  chooseModelLabel={gt("Choose model")}
+                />
               </div>
             </div>
 
@@ -242,13 +443,18 @@ export function SplitArenaLaunchDialog({
             ) : null}
 
             <div className="space-y-1.5">
-              <label
-                htmlFor="split-arena-prompt-input"
-                className="block text-xs font-medium text-foreground/90"
-              >
-                {gt("Shared Prompt")}
-              </label>
-              <textarea
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="split-arena-prompt-input"
+                  className="block text-xs font-medium text-foreground/90"
+                >
+                  {gt("Shared Prompt")}
+                </label>
+                <span className="text-3xs text-muted-foreground">
+                  {gt("Press Ctrl+Enter to start")}
+                </span>
+              </div>
+              <Textarea
                 id="split-arena-prompt-input"
                 rows={4}
                 value={prompt}
@@ -260,7 +466,6 @@ export function SplitArenaLaunchDialog({
                   }
                 }}
                 placeholder={gt("Describe the task both models should solve in parallel...")}
-                className="w-full resize-y rounded-xl border border-border/80 bg-background/75 px-3 py-2 text-sm text-foreground outline-none placeholder:text-muted-foreground focus:border-primary"
               />
             </div>
           </div>
@@ -272,9 +477,7 @@ export function SplitArenaLaunchDialog({
           </Button>
           <Button onClick={() => void handleLaunch()} disabled={!canLaunch}>
             <SwordsIcon className="size-3.5" />
-            <span>
-              {launching ? gt("Launching dual worktrees...") : gt("Start Split Arena (Ctrl+Enter)")}
-            </span>
+            <span>{launching ? gt("Launching dual worktrees...") : gt("Start Split Arena")}</span>
           </Button>
         </DialogFooter>
       </DialogPopup>
