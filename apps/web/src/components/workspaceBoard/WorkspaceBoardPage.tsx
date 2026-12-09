@@ -1130,7 +1130,7 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
                                   onDragStart={(event) => handleCardDragStart(event, card.key)}
                                   onDragEnd={handleCardDragEnd}
                                   className={cn(
-                                    "group/card relative flex flex-col gap-2 rounded-xl border border-border/70 bg-popover px-3 py-2.5 transition-[border-color,box-shadow,transform] duration-150 hover:border-primary/45 hover:shadow-xs",
+                                    "group/card relative flex min-h-[88px] flex-col justify-between gap-2 rounded-xl border border-border/70 bg-popover px-3 py-2.5 transition-[border-color,box-shadow,transform] duration-150 hover:border-primary/45 hover:shadow-xs",
                                     draggingCardKey === card.key && "opacity-55",
                                   )}
                                 >
@@ -1452,7 +1452,7 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
                             })}
                           </div>
                         ) : (
-                          <div className="flex h-28 flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-border/65 px-3 text-center text-[11px] text-muted-foreground">
+                          <div className="flex h-[88px] flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-border/65 px-3 py-2.5 text-center text-[11px] text-muted-foreground">
                             <LaneStatusIcon
                               laneId={lane.id}
                               className={cn("size-4 opacity-55", lane.iconToneClass)}
