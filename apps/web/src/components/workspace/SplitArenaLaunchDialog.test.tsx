@@ -73,4 +73,18 @@ describe("SplitArenaLaunchDialog structural & tri-mode UI invariants", () => {
     expect(headerSource).not.toContain("bg-background/75");
     expect(headerSource).not.toContain("backdrop-blur-md");
   });
+
+  it("reclaims eliminated/discarded Arena competitor workspaces, worktrees, threads, and tabs completely without leaving orphaned empty workspace shells", () => {
+    expect(headerSource).toContain("projectEnvironment.deleteWorkspace");
+    expect(headerSource).toContain("removeWorktree: true");
+    expect(headerSource).toContain("force: true");
+    expect(headerSource).toContain("resolveArenaCompetitorWorkspaceId");
+    expect(headerSource).toContain("closeCompetitorTabs");
+  });
+
+  it("renders non-thread route panels visibly in split view while preserving the split grid", () => {
+    expect(splitContainerSource).toContain("shouldShowSplitRouteOverlay");
+    expect(splitContainerSource).toContain('data-workspace-split-route-overlay="1"');
+    expect(splitContainerSource).toContain("splitDockMaximized || showSplitRouteOverlay");
+  });
 });

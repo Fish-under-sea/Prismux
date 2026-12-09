@@ -206,6 +206,25 @@ export function resolveSplitRouteOwnership(input: {
   return { routeOwnerPaneId: null, ownerShowsRoute: false };
 }
 
+/**
+ * 分屏模式下当路由切换到非线程全页面板（如 `/health`、`/scheduled`、`/overnight`、`/tasks`、`/workspace-board` 等）
+ * 且没有任何分屏窗格承接该路由时，在主舞台全幅展示 `<Outlet />` 并暂时隐藏保活分屏网格，
+ * 确保分屏与同题竞技场期间仍可随时打开所有侧边栏面板而不丢失分屏状态。
+ */
+export function shouldShowSplitRouteOverlay(input: {
+  readonly isSplitWorkspace: boolean;
+  readonly shownTarget: ThreadRouteTarget | null;
+  readonly modalOpen: boolean;
+  readonly routeOwnerPaneId: string | null;
+}): boolean {
+  return (
+    input.isSplitWorkspace &&
+    input.shownTarget === null &&
+    !input.modalOpen &&
+    input.routeOwnerPaneId === null
+  );
+}
+
 export interface SplitDockCopy {
   readonly followingPane: string;
   readonly paneLabel: (index: number) => string;

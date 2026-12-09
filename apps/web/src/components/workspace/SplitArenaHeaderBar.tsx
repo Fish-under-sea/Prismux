@@ -1,16 +1,19 @@
 import { useAtomValue } from "@effect/atom-react";
+import { scopeProjectRef } from "@prismux/client-runtime/environment";
 import { thrownErrorMessage } from "@prismux/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@prismux/client-runtime/state/runtime";
+import { primaryWorkspaceId, type WorkspaceId } from "@prismux/core-contracts";
 import { AsyncResult } from "effect/reactivity";
 import { msg, useGT } from "gt-react";
 import { CheckIcon, GitBranchIcon, Loader2Icon, SwordsIcon, Trash2Icon, XIcon } from "lucide-react";
 import { memo, useState } from "react";
 import { m } from "~/i18n/messages";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
-import { useQuietThreadShell } from "~/state/entities";
+import { readProjectWorkspaces, useQuietThreadShell } from "~/state/entities";
+import { projectEnvironment } from "~/state/projects";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { vcsEnvironment } from "~/state/vcs";
@@ -24,6 +27,60 @@ import {
 } from "./splitArenaStore";
 import { listLeafPaneIds, useWorkspaceTabsStore } from "./workspaceTabsStore";
 
+function normalizeWorktreePathKey(path: string | null | undefined): string | null {
+  const trimmed = path?.trim();
+  if (!trimmed) return null;
+  return trimmed.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
+}
+
+function resolveArenaCompetitorWorkspaceId(
+  arena: SplitArenaSession,
+  liveWorkspaceId: WorkspaceId | null,
+  liveWorktreePath: string | null,
+  liveBranch: string | null,
+): WorkspaceId | null {
+  const primaryId = primaryWorkspaceId(arena.projectId);
+  if (liveWorkspaceId && liveWorkspaceId !== primaryId) {
+    return liveWorkspaceId;
+  }
+  const workspaces = readProjectWorkspaces(scopeProjectRef(arena.environmentId, arena.projectId));
+  const normalizedTargetPath = normalizeWorktreePathKey(liveWorktreePath);
+  if (normalizedTargetPath) {
+    const matchedByPath = workspaces.find(
+      (ws) =>
+        ws.kind !== "primary" &&
+        ws.id !== primaryId &&
+        normalizeWorktreePathKey(ws.worktreePath) === normalizedTargetPath,
+    );
+    if (matchedByPath) return matchedByPath.id;
+  }
+  const trimmedBranch = liveBranch?.trim();
+  if (trimmedBranch) {
+    const matchedByBranch = workspaces.find(
+      (ws) => ws.kind !== "primary" && ws.id !== primaryId && ws.branch === trimmedBranch,
+    );
+    if (matchedByBranch) return matchedByBranch.id;
+  }
+  return null;
+}
+
+function closeCompetitorTabs(competitor: ArenaCompetitorState): void {
+  const store = useWorkspaceTabsStore.getState();
+  const { panes, tabs } = store;
+  for (const pane of Object.values(panes)) {
+    for (const tabId of pane.tabIds) {
+      const tab = tabs[tabId];
+      if (
+        tab?.kind === "thread" &&
+        tab.environmentId === competitor.threadRef.environmentId &&
+        tab.threadId === competitor.threadRef.threadId
+      ) {
+        store.closeTab(tabId, pane.id);
+      }
+    }
+  }
+}
+
 function useCompetitorLiveStatus(
   environmentId: SplitArenaSession["environmentId"],
   competitor: ArenaCompetitorState,
@@ -31,6 +88,7 @@ function useCompetitorLiveStatus(
   const shell = useQuietThreadShell(competitor.threadRef);
   const worktreePath = shell?.worktreePath ?? competitor.worktreePath;
   const branch = shell?.branch ?? competitor.branch;
+  const workspaceId = shell?.workspaceId ?? null;
   const isRunning =
     shell?.runtime?.activeRunId !== null && shell?.runtime?.activeRunId !== undefined;
   const statusResult = useAtomValue(
@@ -43,6 +101,7 @@ function useCompetitorLiveStatus(
   const deletions = gitStatus?.workingTree.deletions ?? 0;
   const fileCount = gitStatus?.workingTree.files.length ?? 0;
   return {
+    workspaceId,
     worktreePath,
     branch,
     isRunning,
@@ -112,6 +171,9 @@ function SplitArenaHeaderBarInner({
   const mergeWorktreeBranch = useAtomCommand(vcsEnvironment.mergeWorktreeBranch, {
     reportFailure: false,
   });
+  const deleteWorkspace = useAtomCommand(projectEnvironment.deleteWorkspace, {
+    reportFailure: false,
+  });
   const removeWorktree = useAtomCommand(vcsEnvironment.removeWorktree, {
     reportFailure: false,
   });
@@ -121,18 +183,43 @@ function SplitArenaHeaderBarInner({
 
   const cleanupCompetitor = async (
     competitor: ArenaCompetitorState,
-    liveWorktreePath: string | null,
+    live: {
+      readonly workspaceId: WorkspaceId | null;
+      readonly worktreePath: string | null;
+      readonly branch: string | null;
+    },
   ) => {
-    if (liveWorktreePath) {
-      await removeWorktree({
+    const targetWorkspaceId = resolveArenaCompetitorWorkspaceId(
+      arena,
+      live.workspaceId,
+      live.worktreePath,
+      live.branch,
+    );
+    let workspaceDeleted = false;
+    if (targetWorkspaceId !== null) {
+      const deleted = await deleteWorkspace({
         environmentId: arena.environmentId,
-        input: { cwd: arena.projectCwd, path: liveWorktreePath, force: true },
+        input: {
+          workspaceId: targetWorkspaceId,
+          removeWorktree: true,
+          force: true,
+        },
+      });
+      workspaceDeleted = deleted._tag === "Success";
+    }
+    if (!workspaceDeleted) {
+      if (live.worktreePath) {
+        await removeWorktree({
+          environmentId: arena.environmentId,
+          input: { cwd: arena.projectCwd, path: live.worktreePath, force: true },
+        });
+      }
+      await deleteThread({
+        environmentId: competitor.threadRef.environmentId,
+        input: { threadId: competitor.threadRef.threadId },
       });
     }
-    await deleteThread({
-      environmentId: competitor.threadRef.environmentId,
-      input: { threadId: competitor.threadRef.threadId },
-    });
+    closeCompetitorTabs(competitor);
   };
 
   const handleAdopt = async (winnerSide: "left" | "right") => {
@@ -167,8 +254,8 @@ function SplitArenaHeaderBarInner({
           return;
         }
 
-        // Clean up the eliminated competitor worktree & collapse its split pane.
-        await cleanupCompetitor(loser, loserLive.worktreePath);
+        // Clean up the eliminated competitor workspace, worktree, thread & split pane.
+        await cleanupCompetitor(loser, loserLive);
         onClosePane(loser.paneId);
         onDismiss();
 
@@ -200,8 +287,8 @@ function SplitArenaHeaderBarInner({
     await Promise.resolve()
       .then(async () => {
         await Promise.all([
-          cleanupCompetitor(arena.left, leftLive.worktreePath),
-          cleanupCompetitor(arena.right, rightLive.worktreePath),
+          cleanupCompetitor(arena.left, leftLive),
+          cleanupCompetitor(arena.right, rightLive),
         ]);
         onClosePane(arena.right.paneId);
         onDismiss();

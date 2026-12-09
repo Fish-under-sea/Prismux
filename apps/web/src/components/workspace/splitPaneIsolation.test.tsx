@@ -22,6 +22,7 @@ import {
   resolveFollowSurfaceKindForPaneSwitch,
   resolveSplitDockCopy,
   resolveSplitRouteOwnership,
+  shouldShowSplitRouteOverlay,
 } from "./splitPaneIsolation.logic";
 import { launchSecondaryPaneAgentDraft } from "./WorkspaceSplitContainer";
 import { resolveSplitPaneFocusRightPanelAction } from "./WorkspaceSplitRightPanelDock";
@@ -759,6 +760,41 @@ describe("Track #9: Split-pane thread, model, overview & right sidebar isolation
       // Single pane always keeps primaryContent in pane-main
       expect(singleOwnership.routeOwnerPaneId).toBe("pane-main");
       expect(singleOwnership.ownerShowsRoute).toBe(true);
+
+      // Split view non-thread panels (/health, /scheduled, /overnight, /tasks, /workspace-board)
+      // must surface visibly via the split route overlay while preserving the split grid.
+      expect(
+        shouldShowSplitRouteOverlay({
+          isSplitWorkspace: true,
+          shownTarget: null,
+          modalOpen: false,
+          routeOwnerPaneId: null,
+        }),
+      ).toBe(true);
+      expect(
+        shouldShowSplitRouteOverlay({
+          isSplitWorkspace: false,
+          shownTarget: null,
+          modalOpen: false,
+          routeOwnerPaneId: "pane-main",
+        }),
+      ).toBe(false);
+      expect(
+        shouldShowSplitRouteOverlay({
+          isSplitWorkspace: true,
+          shownTarget: null,
+          modalOpen: true,
+          routeOwnerPaneId: null,
+        }),
+      ).toBe(false);
+      expect(
+        shouldShowSplitRouteOverlay({
+          isSplitWorkspace: true,
+          shownTarget: { kind: "server", threadRef: scopeThreadRef(ENV_ID, DSH_THREAD_ID) },
+          modalOpen: false,
+          routeOwnerPaneId: null,
+        }),
+      ).toBe(false);
 
       // Maximized right sidebar dock sits OUTSIDE WorkspaceSplitPaneContext -> keeps full 14px concave corners!
       const maximizedMarkup = renderToStaticMarkup(

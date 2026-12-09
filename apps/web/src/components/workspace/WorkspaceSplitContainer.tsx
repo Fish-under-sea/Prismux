@@ -86,6 +86,7 @@ import {
   isWorkspaceConversationTab,
   resolveFocusedSplitRightPanelContext,
   resolveSplitRouteOwnership,
+  shouldShowSplitRouteOverlay,
   type WorkspaceDraftSessionLookup,
 } from "./splitPaneIsolation.logic";
 import {
@@ -3142,6 +3143,13 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
     );
   };
 
+  const showSplitRouteOverlay = shouldShowSplitRouteOverlay({
+    isSplitWorkspace,
+    shownTarget,
+    modalOpen,
+    routeOwnerPaneId: routeOwnership.routeOwnerPaneId,
+  });
+
   return (
     <WorkspaceTopbarPortalContext.Provider value={topbarPortalValue}>
       <div
@@ -3153,22 +3161,30 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
         inert={modalOpen}
         className={cn(
           "relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden bg-sidebar [[data-pmx-glass='1']_&]:bg-transparent [[data-pmx-wallpaper='1']_&]:bg-transparent [[data-pmx-wallpaper-visible='1']_&]:bg-transparent",
-          isSplitWorkspace ? "flex-row" : "flex-col",
+          isSplitWorkspace && !showSplitRouteOverlay ? "flex-row" : "flex-col",
         )}
       >
         <div
           data-workspace-split-grid="true"
           className={cn(
             "flex min-h-0 min-w-0 flex-col overflow-hidden",
-            splitDockMaximized ? "hidden" : "flex-1",
+            splitDockMaximized || showSplitRouteOverlay ? "hidden" : "flex-1",
           )}
         >
           {renderNode(layout, ROOT_SPLIT_PANE_EDGES)}
           {isSplitWorkspace ? <SplitArenaHeaderBar /> : null}
         </div>
 
-        {/* Keep TanStack Router <Outlet /> mounted without leaking into any split pane when no pane owns shownTarget. */}
-        {isSplitWorkspace && routeOwnership.routeOwnerPaneId === null ? (
+        {/* Non-thread panel routes (e.g. /health, /scheduled, /overnight, /tasks, /workspace-board)
+            render visibly over the preserved split grid instead of being trapped inside a hidden div. */}
+        {showSplitRouteOverlay ? (
+          <div
+            className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+            data-workspace-split-route-overlay="1"
+          >
+            {primaryContent}
+          </div>
+        ) : isSplitWorkspace && routeOwnership.routeOwnerPaneId === null ? (
           <WorkspaceSplitPaneContext.Provider value={HIDDEN_SPLIT_OUTLET_PANE_CONTEXT}>
             <BackgroundThreadContext value>
               <div className="hidden" aria-hidden="true" data-workspace-hidden-outlet="1">
@@ -3180,7 +3196,7 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
 
         {/* Unified single right sidebar dock for split view (mounted outside WorkspaceSplitPaneContext
             so maximized <PrismuxStageFrame> preserves full 14px concave corners). */}
-        {isSplitWorkspace ? (
+        {isSplitWorkspace && !showSplitRouteOverlay ? (
           <Suspense fallback={null}>
             <WorkspaceSplitRightPanelDock
               focusedContext={focusedSplitContext}
