@@ -124,6 +124,12 @@ import {
   type UsagePagePreferences,
 } from "./usagePagePreferences";
 import { USAGE_CALL_LOG_MESSAGES, UsageCallLogsSection } from "./UsageCallLogsSection";
+import { CACHE_RADAR_MESSAGES, UsageCacheRadarSection } from "./UsageCacheRadarSection";
+import {
+  analyzeCacheAssassinEvents,
+  isCacheRadarHashActive,
+  readStoredCacheRadarTtlMinutes,
+} from "./cacheAssassinRadar";
 import {
   computeUsageCallSummaryMetrics,
   formatCacheHitRate,
@@ -235,7 +241,7 @@ function UsageModelDialogHost({
 export function UsagePage() {
   const [preferences, setPreferences] = useState<UsagePagePreferences>(() => {
     const saved = readUsagePagePreferences();
-    if (isCallLogsHashActive() && saved.metric === "limits") {
+    if ((isCallLogsHashActive() || isCacheRadarHashActive()) && saved.metric === "limits") {
       return { ...saved, metric: "tokens" };
     }
     return saved;
@@ -843,9 +849,10 @@ function UsageOverview({
     providerOrder: configuredProviderOrder,
     getLabel: getConfiguredProviderLabel,
   } = useConfiguredUsageProviders();
-  const [breakdown, setBreakdown] = useState<"model" | "time" | "calls">(() =>
-    isCallLogsHashActive() ? "calls" : "model",
+  const [breakdown, setBreakdown] = useState<"model" | "time" | "calls" | "radar">(() =>
+    isCacheRadarHashActive() ? "radar" : isCallLogsHashActive() ? "calls" : "model",
   );
+  const [radarTtlMinutes, setRadarTtlMinutes] = useState(() => readStoredCacheRadarTtlMinutes());
   const [detailsExpanded, setDetailsExpanded] = useState(false);
   const [selectedHeatmapDay, setSelectedHeatmapDay] = useState<string | null>(null);
   const shownHourly = shownWindow.resolution === "hour";
@@ -871,6 +878,9 @@ function UsageOverview({
     cacheCreationTokens: merged.cacheCreationTokens,
     outputTokens: merged.outputTokens,
   });
+  const cacheRadarActionableCount = analyzeCacheAssassinEvents(windowCallLogs, {
+    ttlMinutes: radarTtlMinutes,
+  }).actionableDropCount;
   const loading = usageLoading(showingKept, selectedEnvironments, refreshingUsage, hiddenProviders);
   // Copy the primitive; JSX reads of loading.partial would merge all derivations into one compiler cache
   // scope.
@@ -1414,6 +1424,7 @@ function UsageOverview({
                 { value: "model", label: gt("Model") },
                 { value: "time", label: shownHourly ? gt("Hour") : gt("Day") },
                 { value: "calls", label: m(USAGE_CALL_LOG_MESSAGES.tabCallLogs) },
+                { value: "radar", label: m(CACHE_RADAR_MESSAGES.tabCacheRadar) },
               ] as const
             ).map((option) => (
               <button
@@ -1422,19 +1433,34 @@ function UsageOverview({
                 onClick={() => setBreakdown(option.value)}
                 aria-pressed={breakdown === option.value}
                 className={cn(
-                  "inline-flex h-full items-center rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors",
+                  "inline-flex h-full items-center gap-1.5 rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors",
                   breakdown === option.value
                     ? "bg-foreground/[0.13] text-foreground shadow-2xs"
                     : "text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground",
                 )}
               >
-                {option.label}
+                <span>{option.label}</span>
+                {option.value === "radar" && cacheRadarActionableCount > 0 ? (
+                  <span className="inline-flex min-w-4 items-center justify-center rounded-full bg-destructive/15 px-1 text-3xs font-semibold text-destructive tabular-nums">
+                    {cacheRadarActionableCount}
+                  </span>
+                ) : null}
               </button>
             ))}
           </div>
         </div>
 
-        {breakdown === "calls" ? (
+        {breakdown === "radar" ? (
+          <UsageCacheRadarSection
+            logs={windowCallLogs}
+            currency={currency}
+            timeZone={shownWindow.timeZone}
+            hour12={hour12}
+            providerEntries={configuredProviderEntries}
+            providerOrder={configuredProviderOrder ?? undefined}
+            onTtlChange={setRadarTtlMinutes}
+          />
+        ) : breakdown === "calls" ? (
           <UsageCallLogsSection
             logs={windowCallLogs}
             timeZone={shownWindow.timeZone}

@@ -2,12 +2,18 @@ import type { ContextWindowSnapshot } from "@prismux/client-runtime/state/contex
 import type { ServerProvider, UsageSummary } from "@prismux/core-contracts";
 import { makeWindow } from "@prismux/core-shared/usageFormat";
 import type { MergedUsage } from "@prismux/core-shared/usageMerge";
+import { useNavigate } from "@tanstack/react-router";
 import { DatabaseIcon, GaugeIcon } from "lucide-react";
 import { memo, useEffect, useState, useSyncExternalStore } from "react";
 
 import { cn } from "~/lib/utils";
 import { useUsage, type EnvironmentUsageStatus } from "~/state/usage";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import {
+  detectLatestThreadCacheDrop,
+  readStoredCacheRadarTtlMinutes,
+  type CacheAssassinEvent,
+} from "../usage/cacheAssassinRadar";
 import {
   formatCacheHitRate,
   useSessionLiveTelemetry,
@@ -513,11 +519,22 @@ export function SessionTokenUsagePopoverContent({
 export function SessionContextWindowPopoverContent({
   display,
   copy,
+  latestCacheDrop,
+  onOpenCacheRadar,
 }: {
   readonly display: ResolvedTelemetryDisplay;
   readonly copy: SessionTelemetryCopy;
+  readonly latestCacheDrop?: CacheAssassinEvent | null | undefined;
+  readonly onOpenCacheRadar?: (() => void) | undefined;
 }) {
-  return <ContextWindowVialPopover display={display} copy={copy} />;
+  return (
+    <ContextWindowVialPopover
+      display={display}
+      copy={copy}
+      latestCacheDrop={latestCacheDrop}
+      onOpenCacheRadar={onOpenCacheRadar}
+    />
+  );
 }
 
 export interface ComposerTelemetryFallbackInput {
@@ -691,6 +708,8 @@ const CONTEXT_TRIGGER_BUTTON_BASE_CLASS =
 export function ComposerLiveTelemetryStripView(props: {
   readonly display: ResolvedTelemetryDisplay;
   readonly onOpenUsage?: (() => void) | undefined;
+  readonly latestCacheDrop?: CacheAssassinEvent | null | undefined;
+  readonly onOpenCacheRadar?: (() => void) | undefined;
   readonly threadId?: string | null | undefined;
   readonly compact?: boolean | undefined;
   readonly className?: string | undefined;
@@ -890,7 +909,12 @@ export function ComposerLiveTelemetryStripView(props: {
           collisionAvoidance={{ side: "flip", align: "shift" }}
           className={TELEMETRY_POPOVER_POPUP_CLASS}
         >
-          <SessionContextWindowPopoverContent display={display} copy={copy} />
+          <SessionContextWindowPopoverContent
+            display={display}
+            copy={copy}
+            latestCacheDrop={props.latestCacheDrop}
+            onOpenCacheRadar={props.onOpenCacheRadar}
+          />
         </PopoverPopup>
       </Popover>
     </div>
@@ -907,6 +931,7 @@ export const ComposerLiveTelemetryStrip = memo(function ComposerLiveTelemetryStr
   readonly onOpenUsage?: () => void;
   readonly className?: string | undefined;
 }) {
+  const navigate = useNavigate();
   const placement = props.placement ?? "below";
   const live = useSessionLiveTelemetry(props.threadId);
   const detail = useSessionTelemetryDetail(props.threadId);
@@ -943,11 +968,20 @@ export const ComposerLiveTelemetryStrip = memo(function ComposerLiveTelemetryStr
     selectedModelId: props.selectedModelId,
     selectedProvider: props.selectedProvider,
   });
+  const latestCacheDrop = detectLatestThreadCacheDrop(mergedLogs, props.threadId, {
+    ttlMinutes: readStoredCacheRadarTtlMinutes(),
+    getThreadBreakdown: () => detail?.contextBreakdown ?? null,
+  });
+  const handleOpenCacheRadar = () => {
+    void navigate({ to: "/usage", hash: "cache-radar" });
+  };
 
   if (placement === "inline") {
     return (
       <ComposerLiveTelemetryStripView
         display={display}
+        latestCacheDrop={latestCacheDrop}
+        onOpenCacheRadar={handleOpenCacheRadar}
         threadId={props.threadId}
         compact
         className={props.className}
@@ -963,6 +997,8 @@ export const ComposerLiveTelemetryStrip = memo(function ComposerLiveTelemetryStr
       />
       <ComposerLiveTelemetryStripView
         display={display}
+        latestCacheDrop={latestCacheDrop}
+        onOpenCacheRadar={handleOpenCacheRadar}
         threadId={props.threadId}
         className={cn(
           "[[data-slot=composer-shell]:has([data-pmx-composer-layout=agy])_&]:hidden",

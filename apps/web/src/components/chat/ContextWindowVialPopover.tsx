@@ -1,6 +1,13 @@
+import { formatUsageCurrency } from "@prismux/core-shared/usageFormat";
+import { AlertTriangleIcon, ArrowRightIcon } from "lucide-react";
 import { useCallback, useId, useState, type CSSProperties } from "react";
 
+import { m } from "~/i18n/messages";
+import { getI18nSnapshot } from "~/i18n/runtime";
 import { cn } from "~/lib/utils";
+import type { CacheAssassinEvent } from "../usage/cacheAssassinRadar";
+import { readUsagePagePreferences } from "../usage/usagePagePreferences";
+import { CACHE_RADAR_MESSAGES, resolveCacheCauseMessage } from "../usage/UsageCacheRadarSection";
 import type { SessionTelemetryCopy } from "./sessionTelemetry.copy";
 import {
   computeContextVialTicks,
@@ -657,10 +664,15 @@ export function ContextMinimalVerticalBar({
 export function ContextWindowVialPopover({
   display,
   copy,
+  latestCacheDrop,
+  onOpenCacheRadar,
 }: {
   readonly display: ResolvedTelemetryDisplay;
   readonly copy: SessionTelemetryCopy;
+  readonly latestCacheDrop?: CacheAssassinEvent | null | undefined;
+  readonly onOpenCacheRadar?: (() => void) | undefined;
 }) {
+  const locale = getI18nSnapshot().locale;
   const [highlightedKey, setHighlightedKey] = useState<string | null>(null);
   const [gaugeMode, setGaugeMode] = useState<ContextGaugeViewMode>(() =>
     readStoredContextGaugeMode(),
@@ -988,6 +1000,57 @@ export function ContextWindowVialPopover({
           ) : null}
         </div>
       </div>
+
+      {/* Inline Cache Assassin live alert bar when the latest turn suffered a cache drop */}
+      {latestCacheDrop ? (
+        <div
+          data-testid="context-popover-cache-drop-alert"
+          data-cache-drop-cause={latestCacheDrop.cause}
+          className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/8 px-2.5 py-1.5 text-2xs text-foreground"
+        >
+          <div className="flex min-w-0 items-center gap-1.5 tabular-nums">
+            <AlertTriangleIcon className="size-3.5 shrink-0 text-destructive" aria-hidden="true" />
+            <span className="truncate font-medium">
+              {m(CACHE_RADAR_MESSAGES.inlineAlertPrefix)}{" "}
+              <span className="text-destructive">
+                {Math.round(latestCacheDrop.prevHitRate * 100)}% →{" "}
+                {Math.round(latestCacheDrop.currentHitRate * 100)}%
+              </span>
+            </span>
+            <span aria-hidden="true" className="text-muted-foreground">
+              ·
+            </span>
+            <span className="truncate text-muted-foreground">
+              {m(resolveCacheCauseMessage(latestCacheDrop.cause))}
+            </span>
+            {latestCacheDrop.estimatedWasteUsd > 0 ? (
+              <>
+                <span aria-hidden="true" className="text-muted-foreground">
+                  ·
+                </span>
+                <span className="shrink-0 font-semibold text-destructive">
+                  +
+                  {formatUsageCurrency(
+                    latestCacheDrop.estimatedWasteUsd,
+                    readUsagePagePreferences().currency ?? "USD",
+                    locale,
+                  )}
+                </span>
+              </>
+            ) : null}
+          </div>
+          {onOpenCacheRadar ? (
+            <button
+              type="button"
+              onClick={onOpenCacheRadar}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-destructive/30 bg-background/70 px-2 py-0.5 text-2xs font-medium text-foreground transition-colors hover:bg-destructive/12"
+            >
+              <span>{m(CACHE_RADAR_MESSAGES.inlineAlertAction)}</span>
+              <ArrowRightIcon className="size-3" aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }
