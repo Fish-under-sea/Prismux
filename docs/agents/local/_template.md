@@ -27,13 +27,15 @@
 
 ## 三、环境变量与包缓存目录
 
-| 变量 / 目录        | 建议值或路径 | 说明                                            |
-| :----------------- | :----------- | :---------------------------------------------- |
-| `pnpm` Store 目录  |              | 可写入的 pnpm content-addressable store 路径    |
-| `npm_config_cache` |              | npm 缓存目录（避免默认用户目录受限报 `EPERM`）  |
-| `RUSTUP_HOME`      |              | 自定义 Rustup 目录（默认 `~/.rustup`）          |
-| `CARGO_HOME`       |              | 自定义 Cargo 目录（默认 `~/.cargo`）            |
-| `PATH` 临时前置项  |              | 如需前置备用 Node 22 或 Rust `cargo/bin` 时注明 |
+| 变量 / 目录              | 建议值或路径 | 说明                                            |
+| :----------------------- | :----------- | :---------------------------------------------- |
+| `pnpm` Store 目录        |              | 可写入的 pnpm content-addressable store 路径    |
+| `npm_config_cache`       |              | npm 缓存目录（避免默认用户目录受限报 `EPERM`）  |
+| `ELECTRON_CACHE`         |              | Electron 二进制缓存目录                         |
+| `ELECTRON_BUILDER_CACHE` |              | Electron 打包器与 NSIS 缓存目录                 |
+| `RUSTUP_HOME`            |              | 自定义 Rustup 目录（默认 `~/.rustup`）          |
+| `CARGO_HOME`             |              | 自定义 Cargo 目录（默认 `~/.cargo`）            |
+| `PATH` 临时前置项        |              | 如需前置备用 Node 22 或 Rust `cargo/bin` 时注明 |
 
 ## 四、凭据文件位置（仅写磁盘路径，严禁写凭据正文）
 
