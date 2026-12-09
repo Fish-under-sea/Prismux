@@ -13440,5 +13440,14 @@
   "af257f6465ab490c": "Compare 2–4 models side by side in isolated Git worktrees (/arena)",
   "d9b514e2d72be8a5": "Branch was already up to date. Eliminated worktrees cleaned up.",
   "7c324fab9f6ad7b7": "Merged commit {sha}. Eliminated worktrees cleaned up.",
-  "0d01788ccf146133": "All temporary arena worktrees were removed."
+  "0d01788ccf146133": "All temporary arena worktrees were removed.",
+  "162e521d81dd8a12": "Sending...",
+  "ae3f40b0144b3bd6": "Continue Duel",
+  "240f4dacf472d779": "Send a follow-up prompt to all {count} active Arena branches at once",
+  "0f983d3b816639d8": "Dispatch the next prompt simultaneously to all {count} active Arena branches in their existing worktrees.",
+  "e384651ac13a1964": "Next-round prompt",
+  "4017ca72ce872642": "Enter the follow-up instruction to send to all competitors (Ctrl+Enter to send)...",
+  "9908580c08aa3bb0": "Send to {count} Branches",
+  "caa768beb0e01de6": "Failed to send follow-up prompt to Arena competitor",
+  "e7a4d2a7a842b66b": "Sent follow-up prompt to {count} competitors"
 }

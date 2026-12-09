@@ -5,13 +5,20 @@ import {
   squashAtomCommandFailure,
 } from "@prismux/client-runtime/state/runtime";
 import { primaryWorkspaceId, type WorkspaceId } from "@prismux/core-contracts";
+import { createModelSelection } from "@prismux/core-shared/model";
 import { msg } from "gt-react";
 import { useState } from "react";
 import { m } from "~/i18n/messages";
+import { newMessageId } from "~/lib/utils";
+import {
+  extractSubscriptionOrchestrationBlockedError,
+  PRISMUX_SUBSCRIPTION_BLOCKED_EVENT,
+} from "~/prismux/SubscriptionOrchestrationBlockedDialog";
 import { readProjectWorkspaces, readThreadShell } from "~/state/entities";
 import { projectEnvironment } from "~/state/projects";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { vcsEnvironment } from "~/state/vcs";
 import { toastManager } from "../ui/toast";
 import {
@@ -115,6 +122,9 @@ export function useSplitArenaActions() {
     reportFailure: false,
   });
   const deleteThread = useAtomCommand(threadEnvironment.delete, {
+    reportFailure: false,
+  });
+  const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: false,
   });
 
@@ -269,9 +279,86 @@ export function useSplitArenaActions() {
       });
   };
 
+  const continueArenaRound = async (arena: SplitArenaSession, prompt: string): Promise<boolean> => {
+    const trimmedPrompt = prompt.trim();
+    if (trimmedPrompt.length === 0 || busyKey !== null) return false;
+    const competitors = getArenaCompetitors(arena);
+    if (competitors.length === 0) return false;
+
+    setBusyKey("continue");
+    return await Promise.resolve()
+      .then(async (): Promise<boolean> => {
+        const nowIso = new Date().toISOString();
+        const results = await Promise.all(
+          competitors.map((competitor) => {
+            const shell = readThreadShell(competitor.threadRef);
+            const modelSelection =
+              shell?.modelSelection ??
+              createModelSelection(competitor.instanceId, competitor.model);
+            return startThreadTurn({
+              environmentId: competitor.threadRef.environmentId,
+              input: {
+                threadId: competitor.threadRef.threadId,
+                message: {
+                  messageId: newMessageId(),
+                  role: "user",
+                  text: trimmedPrompt,
+                  attachments: [],
+                },
+                modelSelection,
+                runtimeMode: shell?.runtimeMode ?? "approval-required",
+                interactionMode: shell?.interactionMode ?? "default",
+                createdAt: nowIso,
+              },
+            });
+          }),
+        );
+
+        let failedCount = 0;
+        for (let i = 0; i < results.length; i += 1) {
+          const result = results[i]!;
+          const competitor = competitors[i]!;
+          if (result._tag !== "Failure") continue;
+          failedCount += 1;
+          if (isAtomCommandInterrupted(result)) continue;
+          const error = squashAtomCommandFailure(result);
+          const blocked = extractSubscriptionOrchestrationBlockedError(
+            error,
+            competitor.driverKind,
+          );
+          if (blocked) {
+            window.dispatchEvent(
+              new CustomEvent(PRISMUX_SUBSCRIPTION_BLOCKED_EVENT, { detail: blocked }),
+            );
+            continue;
+          }
+          toastManager.add({
+            type: "error",
+            title: m(msg("Failed to send follow-up prompt to Arena competitor")),
+            description: `${competitor.displayName}: ${thrownErrorMessage(error, m) ?? m(msg("Unknown error"))}`,
+          });
+        }
+
+        const succeededCount = competitors.length - failedCount;
+        if (succeededCount <= 0) {
+          return false;
+        }
+
+        toastManager.add({
+          type: "success",
+          title: m(msg("Sent follow-up prompt to {count} competitors", { count: succeededCount })),
+        });
+        return true;
+      })
+      .finally(() => {
+        setBusyKey(null);
+      });
+  };
+
   return {
     busyKey,
     adoptCompetitor,
     discardAllCompetitors,
+    continueArenaRound,
   };
 }

@@ -1,12 +1,31 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react";
-import { CheckIcon, GitBranchIcon, Loader2Icon, SwordsIcon, Trash2Icon, XIcon } from "lucide-react";
+import {
+  CheckIcon,
+  GitBranchIcon,
+  Loader2Icon,
+  SendIcon,
+  SwordsIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react";
 import { memo, useState } from "react";
 import { cn } from "~/lib/utils";
 import { useQuietThreadShell } from "~/state/entities";
 import { vcsEnvironment } from "~/state/vcs";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { Button } from "../ui/button";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
+import { Textarea } from "../ui/textarea";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   arenaThreadKey,
@@ -100,46 +119,51 @@ export function useActiveSplitArena(): SplitArenaSession | null {
 function ArenaCompetitorStatusPill({
   environmentId,
   competitor,
-  compact,
 }: {
   readonly environmentId: SplitArenaSession["environmentId"];
   readonly competitor: ArenaCompetitorState;
-  readonly compact: boolean;
 }) {
   const live = useCompetitorLiveStatus(environmentId, competitor);
   return (
-    <div className="flex min-w-0 items-center gap-1.5 rounded-lg border border-border/55 bg-muted/35 px-2 py-0.5 [[data-pmx-glass='1']_&]:border-white/10 [[data-pmx-glass='1']_&]:bg-background/35">
-      <span className="shrink-0 font-mono text-3xs font-bold text-muted-foreground">
-        {competitor.slotLabel}
-      </span>
-      <ProviderInstanceIcon
-        driverKind={competitor.driverKind}
-        displayName={competitor.providerDisplayName ?? competitor.displayName}
-        instanceId={competitor.instanceId}
-        accentColor={competitor.accentColor}
-        acpRegistryAgentId={competitor.acpRegistryAgentId}
-        acpRegistryIconUrl={competitor.acpRegistryIconUrl}
-        acpCommandPath={competitor.acpCommandPath}
-        size="compact"
-        className="size-3.5 shrink-0"
-        iconClassName="size-3.5"
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <div className="flex shrink-0 items-center gap-1.5 rounded-lg border border-border/55 bg-muted/35 px-2 py-0.5 [[data-pmx-glass='1']_&]:border-white/10 [[data-pmx-glass='1']_&]:bg-background/35">
+            <span className="shrink-0 font-mono text-3xs font-bold text-muted-foreground">
+              {competitor.slotLabel}
+            </span>
+            <ProviderInstanceIcon
+              driverKind={competitor.driverKind}
+              displayName={competitor.providerDisplayName ?? competitor.displayName}
+              instanceId={competitor.instanceId}
+              accentColor={competitor.accentColor}
+              acpRegistryAgentId={competitor.acpRegistryAgentId}
+              acpRegistryIconUrl={competitor.acpRegistryIconUrl}
+              acpCommandPath={competitor.acpCommandPath}
+              size="compact"
+              className="size-3.5 shrink-0"
+              iconClassName="size-3.5"
+            />
+            <span className="whitespace-nowrap font-medium text-foreground">
+              {competitor.displayName}
+            </span>
+            {live.isRunning ? (
+              <Loader2Icon className="size-3 shrink-0 animate-spin text-primary" />
+            ) : (
+              <CheckIcon className="size-3 shrink-0 text-diff-addition" />
+            )}
+            {live.fileCount > 0 ? (
+              <span className="shrink-0 font-mono text-3xs text-muted-foreground tabular-nums">
+                +{live.insertions}/-{live.deletions}
+              </span>
+            ) : null}
+          </div>
+        }
       />
-      <span
-        className={cn("truncate font-medium text-foreground", compact ? "max-w-28" : "max-w-44")}
-      >
-        {competitor.displayName}
-      </span>
-      {live.isRunning ? (
-        <Loader2Icon className="size-3 shrink-0 animate-spin text-primary" />
-      ) : (
-        <CheckIcon className="size-3 shrink-0 text-diff-addition" />
-      )}
-      {live.fileCount > 0 ? (
-        <span className="shrink-0 font-mono text-3xs text-muted-foreground tabular-nums">
-          +{live.insertions}/-{live.deletions}
-        </span>
-      ) : null}
-    </div>
+      <TooltipPopup side="top" sideOffset={6}>
+        {`${competitor.slotLabel} · ${competitor.displayName} (${live.branch})`}
+      </TooltipPopup>
+    </Tooltip>
   );
 }
 
@@ -174,7 +198,7 @@ function ArenaCompetitorAdoptButton({
             data-split-arena-adopt-branch={branchSuffix}
             onClick={() => onAdopt(competitor)}
             className={cn(
-              "motion-press inline-flex max-w-48 cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1 text-2xs font-medium text-foreground active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-50",
+              "motion-press inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border px-2.5 py-1 text-2xs font-medium text-foreground active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-50",
               accent.button,
             )}
           >
@@ -183,7 +207,7 @@ function ArenaCompetitorAdoptButton({
             ) : (
               <GitBranchIcon className={cn("size-3 shrink-0", accent.icon)} />
             )}
-            <span className="truncate">
+            <span>
               {isMergingThis ? gt("Merging...") : gt("Adopt {branch}", { branch: branchSuffix })}
             </span>
           </button>
@@ -201,34 +225,32 @@ function ArenaCompetitorAdoptButton({
 }
 
 export const SplitArenaHeaderBar = memo(function SplitArenaHeaderBar() {
-  const gt = useGT();
   const activeArena = useActiveSplitArena();
   const dismissArena = useSplitArenaStore((state) => state.dismissArena);
 
   if (!activeArena) return null;
 
   return (
-    <SplitArenaHeaderBarInner
-      arena={activeArena}
-      onDismiss={() => dismissArena(activeArena.id)}
-      gt={gt}
-    />
+    <SplitArenaHeaderBarInner arena={activeArena} onDismiss={() => dismissArena(activeArena.id)} />
   );
 });
 
 function SplitArenaHeaderBarInner({
   arena,
   onDismiss,
-  gt,
 }: {
   readonly arena: SplitArenaSession;
   readonly onDismiss: () => void;
-  readonly gt: ReturnType<typeof useGT>;
 }) {
+  const gt = useGT();
   const competitors = getArenaCompetitors(arena);
-  const { busyKey, adoptCompetitor, discardAllCompetitors } = useSplitArenaActions();
+  const { busyKey, adoptCompetitor, discardAllCompetitors, continueArenaRound } =
+    useSplitArenaActions();
   const [confirmCleanupAll, setConfirmCleanupAll] = useState(false);
-  const compact = competitors.length >= 3;
+  const [continueDialogOpen, setContinueDialogOpen] = useState(false);
+  const [continuePrompt, setContinuePrompt] = useState("");
+  const isSendingFollowUp = busyKey === "continue";
+  const canSendFollowUp = continuePrompt.trim().length > 0 && busyKey === null;
 
   const handleAdopt = (winner: ArenaCompetitorState) => {
     void adoptCompetitor(arena, winner);
@@ -237,6 +259,15 @@ function SplitArenaHeaderBarInner({
   const handleDiscardAll = async () => {
     await discardAllCompetitors(arena);
     setConfirmCleanupAll(false);
+  };
+
+  const handleContinueSubmit = async () => {
+    if (!canSendFollowUp) return;
+    const sent = await continueArenaRound(arena, continuePrompt);
+    if (sent) {
+      setContinuePrompt("");
+      setContinueDialogOpen(false);
+    }
   };
 
   return (
@@ -265,13 +296,40 @@ function SplitArenaHeaderBarInner({
               <ArenaCompetitorStatusPill
                 environmentId={arena.environmentId}
                 competitor={competitor}
-                compact={compact}
               />
             </div>
           ))}
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  disabled={busyKey !== null}
+                  data-split-arena-continue="1"
+                  onClick={() => setContinueDialogOpen(true)}
+                  className="motion-press inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-primary/45 bg-primary/16 px-2.5 py-1 text-2xs font-semibold text-primary transition-colors hover:bg-primary/24 active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {isSendingFollowUp ? (
+                    <Loader2Icon className="size-3 shrink-0 animate-spin" />
+                  ) : (
+                    <SendIcon className="size-3 shrink-0" />
+                  )}
+                  <span>{isSendingFollowUp ? gt("Sending...") : gt("Continue Duel")}</span>
+                </button>
+              }
+            />
+            <TooltipPopup side="top" sideOffset={6}>
+              {gt("Send a follow-up prompt to all {count} active Arena branches at once", {
+                count: competitors.length,
+              })}
+            </TooltipPopup>
+          </Tooltip>
+
+          <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border/60" />
+
           {competitors.map((competitor) => (
             <ArenaCompetitorAdoptButton
               key={arenaThreadKey(competitor.threadRef)}
@@ -333,6 +391,110 @@ function SplitArenaHeaderBarInner({
           </Tooltip>
         </div>
       </div>
+
+      <Dialog open={continueDialogOpen} onOpenChange={setContinueDialogOpen}>
+        <DialogPopup className="max-w-xl" data-split-arena-continue-dialog="1">
+          <DialogHeader>
+            <DialogTitle>
+              <span className="inline-flex items-center gap-2">
+                <SwordsIcon className="size-4 text-primary" />
+                <span>{gt("Continue Duel")}</span>
+              </span>
+            </DialogTitle>
+            <DialogDescription>
+              {gt(
+                "Dispatch the next prompt simultaneously to all {count} active Arena branches in their existing worktrees.",
+                { count: competitors.length },
+              )}
+            </DialogDescription>
+          </DialogHeader>
+
+          <DialogPanel>
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {competitors.map((competitor) => (
+                  <div
+                    key={arenaThreadKey(competitor.threadRef)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-border/65 bg-muted/30 px-2 py-1 text-2xs text-foreground"
+                  >
+                    <span className="font-mono text-3xs font-bold text-muted-foreground">
+                      {competitor.slotLabel}
+                    </span>
+                    <ProviderInstanceIcon
+                      driverKind={competitor.driverKind}
+                      displayName={competitor.providerDisplayName ?? competitor.displayName}
+                      instanceId={competitor.instanceId}
+                      accentColor={competitor.accentColor}
+                      acpRegistryAgentId={competitor.acpRegistryAgentId}
+                      acpRegistryIconUrl={competitor.acpRegistryIconUrl}
+                      acpCommandPath={competitor.acpCommandPath}
+                      size="compact"
+                      className="size-3.5 shrink-0"
+                      iconClassName="size-3.5"
+                    />
+                    <span className="font-medium">{competitor.displayName}</span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="split-arena-continue-prompt"
+                  className="text-xs font-medium text-foreground"
+                >
+                  {gt("Next-round prompt")}
+                </label>
+                <Textarea
+                  id="split-arena-continue-prompt"
+                  autoFocus
+                  rows={4}
+                  value={continuePrompt}
+                  onChange={(event) => setContinuePrompt(event.target.value)}
+                  onKeyDown={(event) => {
+                    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+                      event.preventDefault();
+                      void handleContinueSubmit();
+                    }
+                  }}
+                  placeholder={gt(
+                    "Enter the follow-up instruction to send to all competitors (Ctrl+Enter to send)...",
+                  )}
+                  className="min-h-24 resize-y"
+                />
+              </div>
+            </div>
+          </DialogPanel>
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isSendingFollowUp}
+              onClick={() => setContinueDialogOpen(false)}
+            >
+              {gt("Cancel")}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={!canSendFollowUp}
+              onClick={() => void handleContinueSubmit()}
+            >
+              {isSendingFollowUp ? (
+                <Loader2Icon className="size-3.5 animate-spin" />
+              ) : (
+                <SendIcon className="size-3.5" />
+              )}
+              <span>
+                {isSendingFollowUp
+                  ? gt("Sending...")
+                  : gt("Send to {count} Branches", { count: competitors.length })}
+              </span>
+            </Button>
+          </DialogFooter>
+        </DialogPopup>
+      </Dialog>
     </div>
   );
 }

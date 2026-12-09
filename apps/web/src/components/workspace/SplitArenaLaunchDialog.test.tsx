@@ -100,11 +100,20 @@ describe("SplitArenaLaunchDialog structural & tri-mode UI invariants", () => {
     expect(headerSource).not.toContain("bg-background/75");
     expect(headerSource).not.toContain("backdrop-blur-md");
 
-    // Dynamic branch-suffix adopt buttons instead of fixed Left/Right labels
+    // Dynamic branch-suffix adopt buttons instead of fixed Left/Right labels, without narrow truncation
     expect(headerSource).toContain("formatArenaBranchSuffix");
     expect(headerSource).toContain('gt("Adopt {branch}", { branch: branchSuffix })');
     expect(headerSource).not.toContain('gt("Adopt Left")');
     expect(headerSource).not.toContain('gt("Adopt Right")');
+    expect(headerSource).not.toContain("max-w-48");
+    expect(headerSource).not.toContain("max-w-28");
+
+    // Continue Duel button & follow-up broadcast action for multi-round Arena duels
+    expect(headerSource).toContain('data-split-arena-continue="1"');
+    expect(headerSource).toContain('gt("Continue Duel")');
+    expect(headerSource).toContain("continueArenaRound");
+    expect(actionsSource).toContain("const continueArenaRound = async");
+    expect(actionsSource).toContain("threadEnvironment.startTurn");
   });
 
   it("suppresses automatic floating Overview and proactive right-panel popups for active Split Arena panes", () => {

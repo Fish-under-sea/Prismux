@@ -853,6 +853,11 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
     expect(m(msg("Adopt Right"))).toBe("采纳右侧");
     expect(m(msg("Adopt this branch"))).toBe("采用此分支");
     expect(m(msg("Adopt {branch}"), { branch: "qwen4-max-tfth" })).toBe("采用 qwen4-max-tfth");
+    expect(m(msg("Continue Duel"))).toBe("继续对决");
+    expect(m(msg("Send to {count} Branches"), { count: 4 })).toBe("同步下发（4 路）");
+    expect(m(msg("Sent follow-up prompt to {count} competitors"), { count: 4 })).toBe(
+      "已同步下发至 4 个参赛分支",
+    );
     expect(m(msg("Add competitor"))).toBe("添加对战位");
     expect(m(msg("2×2 Grid"))).toBe("2×2 四分屏");
     expect(m(msg("Competitors ({count}/{max})"), { count: 4, max: 4 })).toBe("对战位（4/4）");
