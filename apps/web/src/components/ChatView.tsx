@@ -420,6 +420,7 @@ import { diagnoseModelError } from "../prismux/errorDiagnostics";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./chat/QueuedRunsControl";
 import { useThreadLinkedPullRequest } from "./pullRequest/useThreadLinkedPullRequest";
 import { useProactivePanels } from "../hooks/useProactivePanels";
+import { isPaneOrThreadInActiveArena, useSplitArenaStore } from "./workspace/splitArenaStore";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
 import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
@@ -2237,6 +2238,9 @@ export default function ChatView(props: ChatViewProps) {
       ? activePreviewMiniPlayer
       : null;
   const canvasPreview = useThreadPreviewCanvasSource(activeThreadRef, shownPreviewMiniPlayer);
+  const isArenaCompetitorThread = useSplitArenaStore((state) =>
+    isPaneOrThreadInActiveArena(state.sessionsById, currentPaneId, activeThreadRef),
+  );
   const threadPanelInlineOpen = useRightPanelStore((state) =>
     selectPaneOverviewOpen(
       state.paneOverviewOpenByPaneId,
@@ -2244,6 +2248,7 @@ export default function ChatView(props: ChatViewProps) {
       currentPaneId,
       activeThreadRef,
       inSplitWorkspace,
+      !isArenaCompetitorThread,
     ),
   );
   // SessionOverviewPanel always mounts as a true floating top-right overlay inside the chat pane,
@@ -2292,7 +2297,11 @@ export default function ChatView(props: ChatViewProps) {
   const activeRunningTurnId = activeRuntime?.activeRunId ?? null;
   useProactivePanels({
     threadRef: isServerThread && ownsGlobalSideEffects ? activeThreadRef : null,
-    enabled: settings.proactivePanelsEnabled && !shouldUsePlanSidebarSheet && ownsGlobalSideEffects,
+    enabled:
+      settings.proactivePanelsEnabled &&
+      !shouldUsePlanSidebarSheet &&
+      ownsGlobalSideEffects &&
+      !isArenaCompetitorThread,
     settingsHydrated: clientSettingsHydrated,
     threadDetailLoading,
     runningTurnId: activeRunningTurnId,

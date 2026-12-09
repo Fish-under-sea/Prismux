@@ -851,6 +851,20 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
     expect(m(msg("Arena"))).toBe("竞技场");
     expect(m(msg("Adopt Left"))).toBe("采纳左侧");
     expect(m(msg("Adopt Right"))).toBe("采纳右侧");
+    expect(m(msg("Adopt this branch"))).toBe("采用此分支");
+    expect(m(msg("Adopt {branch}"), { branch: "qwen4-max-tfth" })).toBe("采用 qwen4-max-tfth");
+    expect(m(msg("Add competitor"))).toBe("添加对战位");
+    expect(m(msg("2×2 Grid"))).toBe("2×2 四分屏");
+    expect(m(msg("Competitors ({count}/{max})"), { count: 4, max: 4 })).toBe("对战位（4/4）");
+    expect(m(msg("Start Split Arena ({count})"), { count: 4 })).toBe("开始同题竞技（4 路）");
+    expect(m(msg("Confirm Discard All"))).toBe("确认放弃全部");
+    expect(
+      m(msg("Merge Competitor {label} ({branch}) into {base}"), {
+        label: "C",
+        branch: "arena/qwen4-max-tfth",
+        base: "main",
+      }),
+    ).toBe("将选手 C（arena/qwen4-max-tfth）合并至 main");
     expect(
       m(msg("Merge Competitor A ({branch}) into {base}"), {
         branch: "prismux/arena-a",

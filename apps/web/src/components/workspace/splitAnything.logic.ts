@@ -437,12 +437,26 @@ export function computePaneEdgesMap(
   };
 }
 
+export interface ResolvePaneEdgeFrameOptions {
+  /**
+   * When a bottom dock (such as the docked Split Arena bar) sits directly beneath the split grid,
+   * bottom-edge panes hand off bottom corners and bottom outer border to the dock so the entire
+   * stage forms one seamless 14px-rounded frame without double borders or stepped corners.
+   */
+  readonly hasBottomDock?: boolean | undefined;
+}
+
 /**
  * Returns corner radius classes for a split pane body so ONLY the outermost stage canvas
  * retains rounded corners while EVERY interior junction strictly enforces `rounded-none`.
  */
-export function resolvePaneBodyCornerClasses(edges: SplitPaneEdges, isSplit: boolean): string {
+export function resolvePaneBodyCornerClasses(
+  edges: SplitPaneEdges,
+  isSplit: boolean,
+  options?: ResolvePaneEdgeFrameOptions,
+): string {
   if (!isSplit) return "";
+  const effectiveBottom = edges.bottom && !options?.hasBottomDock;
   const tl =
     edges.top && edges.left ? "rounded-tl-[var(--pmx-inner-stage-radius,14px)]" : "rounded-tl-none";
   const tr =
@@ -450,11 +464,11 @@ export function resolvePaneBodyCornerClasses(edges: SplitPaneEdges, isSplit: boo
       ? "rounded-tr-[var(--pmx-inner-stage-radius,14px)]"
       : "rounded-tr-none";
   const bl =
-    edges.bottom && edges.left
+    effectiveBottom && edges.left
       ? "rounded-bl-[var(--pmx-inner-stage-radius,14px)]"
       : "rounded-bl-none";
   const br =
-    edges.bottom && edges.right
+    effectiveBottom && edges.right
       ? "rounded-br-[var(--pmx-inner-stage-radius,14px)]"
       : "rounded-br-none";
   return `${tl} ${tr} ${bl} ${br}`;
@@ -464,12 +478,17 @@ export function resolvePaneBodyCornerClasses(edges: SplitPaneEdges, isSplit: boo
  * Returns outer bezel border classes for a split pane body so outer edges get a clean 1px
  * boundary while interior seams stay `border-0` (owned solely by the 1px SplitResizeHandle).
  */
-export function resolvePaneOuterBorderClasses(edges: SplitPaneEdges, isSplit: boolean): string {
+export function resolvePaneOuterBorderClasses(
+  edges: SplitPaneEdges,
+  isSplit: boolean,
+  options?: ResolvePaneEdgeFrameOptions,
+): string {
   if (!isSplit) return "";
+  const effectiveBottom = edges.bottom && !options?.hasBottomDock;
   const parts: string[] = [
     edges.top ? "border-t border-t-border/60" : "border-t-0",
     edges.right ? "border-r border-r-border/60" : "border-r-0",
-    edges.bottom ? "border-b border-b-border/60" : "border-b-0",
+    effectiveBottom ? "border-b border-b-border/60" : "border-b-0",
     edges.left ? "border-l border-l-border/60" : "border-l-0",
   ];
   return parts.join(" ");

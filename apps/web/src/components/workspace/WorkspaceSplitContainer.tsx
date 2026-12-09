@@ -94,7 +94,8 @@ import {
   isEphemeralDraftAwaitingConversation,
 } from "./startupTabRestore.logic";
 import { WorkspacePaneContent } from "./WorkspacePaneContent";
-import { SplitArenaHeaderBar } from "./SplitArenaHeaderBar";
+import { SplitArenaHeaderBar, useActiveSplitArena } from "./SplitArenaHeaderBar";
+import { isPaneOrThreadInActiveArena, useSplitArenaStore } from "./splitArenaStore";
 
 const WorkspaceSplitRightPanelDock = lazy(() =>
   import("./WorkspaceSplitRightPanelDock").then((module) => ({
@@ -2528,13 +2529,27 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
   const threadPanelVisibilityByThreadKey = useRightPanelStore(
     (state) => state.threadPanelVisibilityByThreadKey,
   );
+  const activeSplitArena = useActiveSplitArena();
+  const arenaSessionsById = useSplitArenaStore((state) => state.sessionsById);
 
   const handleFocusPane = useStableCallback((paneId: string) => {
     useWorkspaceTabsStore.getState().focusPane(paneId);
   });
 
   const handleTogglePaneOverview = useStableCallback((paneId: string) => {
-    useRightPanelStore.getState().togglePaneOverview(paneId, true);
+    const tabsState = useWorkspaceTabsStore.getState();
+    const pane = tabsState.panes[paneId];
+    const activeTab = pane?.activeTabId ? (tabsState.tabs[pane.activeTabId] ?? null) : null;
+    const threadRef =
+      activeTab?.kind === "thread" && activeTab.environmentId && activeTab.threadId
+        ? scopeThreadRef(activeTab.environmentId, activeTab.threadId)
+        : null;
+    const isArenaPane = isPaneOrThreadInActiveArena(
+      useSplitArenaStore.getState().sessionsById,
+      paneId,
+      threadRef,
+    );
+    useRightPanelStore.getState().togglePaneOverview(paneId, !isArenaPane);
   });
 
   const handleClosePane = useStableCallback((id: string) => {
@@ -2840,13 +2855,16 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
       activeTab?.kind === "thread" && activeTab.environmentId && activeTab.threadId
         ? scopeThreadRef(activeTab.environmentId, activeTab.threadId)
         : null;
+    const isArenaPane = isPaneOrThreadInActiveArena(arenaSessionsById, pane.id, paneThreadRef);
     const paneOverviewOpen = selectPaneOverviewOpen(
       paneOverviewOpenByPaneId,
       threadPanelVisibilityByThreadKey,
       pane.id,
       paneThreadRef,
       isSplit,
+      !isArenaPane,
     );
+    const hasBottomArenaDock = isSplit && activeSplitArena !== null;
     const tabBarTouchesWindowRight = edges.right && !dockOwnsTopRightSlot;
 
     return (
@@ -2963,8 +2981,8 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
             onDrop={(event) => handlePaneBodyDrop(pane.id, event)}
             className={cn(
               "relative flex min-h-0 min-w-0 flex-1 overflow-hidden",
-              resolvePaneBodyCornerClasses(edges, isSplit),
-              resolvePaneOuterBorderClasses(edges, isSplit),
+              resolvePaneBodyCornerClasses(edges, isSplit, { hasBottomDock: hasBottomArenaDock }),
+              resolvePaneOuterBorderClasses(edges, isSplit, { hasBottomDock: hasBottomArenaDock }),
             )}
           >
             <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">

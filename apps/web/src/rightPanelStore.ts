@@ -2309,11 +2309,12 @@ export function selectPaneOverviewOpen(
   paneId: string | null | undefined,
   ref: ScopedThreadRef | null | undefined,
   inSplit: boolean,
+  defaultSplitOpen = true,
 ): boolean {
   if (inSplit && paneId) {
     const explicit = paneOverviewOpenByPaneId[paneId];
     if (explicit !== undefined) return explicit;
-    return true;
+    return defaultSplitOpen;
   }
   return selectThreadPanelOpen(threadPanelVisibilityByThreadKey, ref, "inline");
 }

@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
+import chatViewSource from "../ChatView.tsx?raw";
 import composerSource from "../chat/ChatComposer.tsx?raw";
 import selectSource from "../ui/select.tsx?raw";
 import headerSource from "./SplitArenaHeaderBar.tsx?raw";
 import dialogSource from "./SplitArenaLaunchDialog.tsx?raw";
+import actionsSource from "./useSplitArenaActions.ts?raw";
+import launcherSource from "./useSplitArenaLauncher.ts?raw";
 import splitContainerSource from "./WorkspaceSplitContainer.tsx?raw";
+import splitRightDockSource from "./WorkspaceSplitRightPanelDock.tsx?raw";
 
 describe("SplitArenaLaunchDialog structural & tri-mode UI invariants", () => {
   it("uses Prismux tri-mode Select and Textarea primitives instead of raw HTML select/textarea", () => {
@@ -30,32 +34,45 @@ describe("SplitArenaLaunchDialog structural & tri-mode UI invariants", () => {
     expect(selectSource).not.toContain("before:from-50%");
   });
 
-  it("keeps Competitor A/B titles non-wrapping with dedicated branch sub-rows for vertical alignment", () => {
-    expect(dialogSource).toContain("data-split-arena-competitor={side}");
-    expect(dialogSource).toContain("data-split-arena-model-select={side}");
+  it("supports dynamic 2–4 competitor slots (up to 2×2 grid) with non-wrapping titles and branch sub-rows", () => {
+    expect(dialogSource).toContain("SPLIT_ARENA_MAX_COMPETITORS");
+    expect(dialogSource).toContain('data-split-arena-add-slot="1"');
+    expect(dialogSource).toContain("data-split-arena-remove-slot={slotId}");
+    expect(dialogSource).toContain("data-split-arena-competitor={slotId}");
+    expect(dialogSource).toContain("data-split-arena-model-select={slotId}");
     expect(dialogSource).toContain("whitespace-nowrap text-xs font-semibold text-foreground");
     expect(dialogSource).toContain('gt("Competitor A · Left")');
     expect(dialogSource).toContain('gt("Competitor B · Right")');
+    expect(dialogSource).toContain('gt("Competitor A · Top Left")');
+    expect(dialogSource).toContain('gt("Competitor D · Bottom Right")');
+    expect(dialogSource).toContain('gt("2×2 Grid")');
     expect(dialogSource).toContain('gt("Swap A / B")');
   });
 
-  it("places the Split Arena trigger button inside the Composer top tray beside Invite Collaboration", () => {
+  it("replaces the Composer Swords icon with an 'Adopt this branch' action inside active Arena threads", () => {
     const topTrayStart = composerSource.indexOf('data-pmx-composer-top-tray="1"');
     const innerCardStart = composerSource.indexOf('data-pmx-composer-inner-card="1"');
+    const adoptBtnIdx = composerSource.indexOf('data-composer-arena-adopt-button="true"');
     const splitArenaBtnIdx = composerSource.indexOf('data-composer-split-arena-button="true"');
     const collabIdx = composerSource.indexOf("<ComposerCollaboratorsPopover");
 
     expect(topTrayStart).toBeGreaterThan(-1);
     expect(innerCardStart).toBeGreaterThan(topTrayStart);
-    expect(splitArenaBtnIdx).toBeGreaterThan(topTrayStart);
+    expect(adoptBtnIdx).toBeGreaterThan(topTrayStart);
+    expect(splitArenaBtnIdx).toBeGreaterThan(adoptBtnIdx);
     expect(splitArenaBtnIdx).toBeLessThan(collabIdx);
     expect(collabIdx).toBeLessThan(innerCardStart);
-    const btnSnippet = composerSource.slice(splitArenaBtnIdx, collabIdx);
-    expect(btnSnippet).toContain("SwordsIcon");
-    expect(btnSnippet).not.toContain('gt("Split Arena")');
+
+    const adoptSnippet = composerSource.slice(adoptBtnIdx, splitArenaBtnIdx);
+    expect(adoptSnippet).toContain("GitMergeIcon");
+    expect(adoptSnippet).toContain('gt("Adopt this branch")');
+
+    const triggerSnippet = composerSource.slice(splitArenaBtnIdx, collabIdx);
+    expect(triggerSnippet).toContain("SwordsIcon");
+    expect(triggerSnippet).not.toContain('gt("Split Arena")');
   });
 
-  it("docks SplitArenaHeaderBar below the split grid with 14px inner-stage radius and tri-mode liquid glass (never colliding with top window controls)", () => {
+  it("fuses SplitArenaHeaderBar seamlessly with bottom 14px stage corners without shellFrame tint seams and uses branch-suffix adopt buttons", () => {
     const renderNodeIdx = splitContainerSource.indexOf(
       "{renderNode(layout, ROOT_SPLIT_PANE_EDGES)}",
     );
@@ -64,22 +81,38 @@ describe("SplitArenaLaunchDialog structural & tri-mode UI invariants", () => {
     );
     expect(renderNodeIdx).toBeGreaterThan(-1);
     expect(arenaBarIdx).toBeGreaterThan(renderNodeIdx);
+    expect(splitContainerSource).toContain("hasBottomDock: hasBottomArenaDock");
 
+    // Outer dock wrapper stays transparent without shellFrame so zero vertical seam forms against Sidebar
     expect(headerSource).toContain('data-split-arena-dock="1"');
-    expect(headerSource).toContain('data-pmx-glass-zone="shellFrame"');
+    expect(headerSource).not.toContain('data-pmx-glass-zone="shellFrame"');
     expect(headerSource).toContain('data-pmx-glass-zone="workPanels"');
-    expect(headerSource).toContain("rounded-[var(--pmx-inner-stage-radius,14px)]");
+    expect(headerSource).toContain("rounded-t-none rounded-b-[var(--pmx-inner-stage-radius,14px)]");
     expect(headerSource).toContain("[[data-pmx-glass='1']_&]:surface-glass");
     expect(headerSource).not.toContain("bg-background/75");
     expect(headerSource).not.toContain("backdrop-blur-md");
+
+    // Dynamic branch-suffix adopt buttons instead of fixed Left/Right labels
+    expect(headerSource).toContain("formatArenaBranchSuffix");
+    expect(headerSource).toContain('gt("Adopt {branch}", { branch: branchSuffix })');
+    expect(headerSource).not.toContain('gt("Adopt Left")');
+    expect(headerSource).not.toContain('gt("Adopt Right")');
+  });
+
+  it("suppresses automatic floating Overview and proactive right-panel popups for active Split Arena panes", () => {
+    expect(launcherSource).toContain("rightPanelStore.setPaneOverviewOpen(paneId, false)");
+    expect(splitContainerSource).toContain("isPaneOrThreadInActiveArena");
+    expect(splitRightDockSource).toContain("isPaneOrThreadInActiveArena");
+    expect(chatViewSource).toContain("isPaneOrThreadInActiveArena");
+    expect(chatViewSource).toContain("!isArenaCompetitorThread");
   });
 
   it("reclaims eliminated/discarded Arena competitor workspaces, worktrees, threads, and tabs completely without leaving orphaned empty workspace shells", () => {
-    expect(headerSource).toContain("projectEnvironment.deleteWorkspace");
-    expect(headerSource).toContain("removeWorktree: true");
-    expect(headerSource).toContain("force: true");
-    expect(headerSource).toContain("resolveArenaCompetitorWorkspaceId");
-    expect(headerSource).toContain("closeCompetitorTabs");
+    expect(actionsSource).toContain("projectEnvironment.deleteWorkspace");
+    expect(actionsSource).toContain("removeWorktree: true");
+    expect(actionsSource).toContain("force: true");
+    expect(actionsSource).toContain("resolveArenaCompetitorWorkspaceId");
+    expect(actionsSource).toContain("closeCompetitorTabs");
   });
 
   it("renders non-thread route panels visibly in split view while preserving the split grid", () => {

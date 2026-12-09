@@ -58,6 +58,7 @@ import {
   type RightPanelSurface,
   type ThreadRightPanelState,
 } from "../../rightPanelStore";
+import { isPaneOrThreadInActiveArena, useSplitArenaStore } from "./splitArenaStore";
 import { useDeviceState } from "~/state/device";
 import {
   readThreadShell,
@@ -1032,6 +1033,13 @@ export const WorkspaceSplitRightPanelDock = memo(function WorkspaceSplitRightPan
   const splitDockOpen = useRightPanelStore((state) => state.splitDockOpen);
   const splitDockMaximized = useRightPanelStore((state) => state.splitDockMaximized);
   const splitGlobalWallpaperOpen = useRightPanelStore((state) => state.splitGlobalWallpaperOpen);
+  const isFocusedArenaPane = useSplitArenaStore((state) =>
+    isPaneOrThreadInActiveArena(
+      state.sessionsById,
+      focusedContext.paneId,
+      focusedContext.threadRef,
+    ),
+  );
   const focusedPaneOverviewOpen = useRightPanelStore((state) =>
     selectPaneOverviewOpen(
       state.paneOverviewOpenByPaneId,
@@ -1039,6 +1047,7 @@ export const WorkspaceSplitRightPanelDock = memo(function WorkspaceSplitRightPan
       focusedContext.paneId,
       focusedContext.threadRef,
       true,
+      !isFocusedArenaPane,
     ),
   );
   const focusedTerminalUiState = useTerminalUiStateStore((state) =>
@@ -1075,7 +1084,12 @@ export const WorkspaceSplitRightPanelDock = memo(function WorkspaceSplitRightPan
 
   const handleToggleFocusedOverview = useStableCallback(() => {
     if (!focusedContext.isConversationTab) return;
-    useRightPanelStore.getState().togglePaneOverview(focusedContext.paneId, true);
+    const isArenaPane = isPaneOrThreadInActiveArena(
+      useSplitArenaStore.getState().sessionsById,
+      focusedContext.paneId,
+      focusedContext.threadRef,
+    );
+    useRightPanelStore.getState().togglePaneOverview(focusedContext.paneId, !isArenaPane);
   });
 
   const handleToggleWallpaper = useStableCallback(() => {

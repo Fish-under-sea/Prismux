@@ -266,8 +266,23 @@ const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidErro
 import { toastManager } from "../ui/toast";
 import { m as resolveMessage } from "../../i18n/messages";
 import { parseArenaCommand } from "@prismux/core-shared/composerTrigger";
-import { ArrowRightIcon, BuildingIcon, PlayIcon, ReplyIcon, SwordsIcon } from "lucide-react";
+import {
+  ArrowRightIcon,
+  BuildingIcon,
+  GitMergeIcon,
+  Loader2Icon,
+  PlayIcon,
+  ReplyIcon,
+  SwordsIcon,
+} from "lucide-react";
 import { SplitArenaLaunchDialog } from "../workspace/SplitArenaLaunchDialog";
+import {
+  arenaThreadKey,
+  findActiveArenaForThread,
+  formatArenaBranchSuffix,
+  useSplitArenaStore,
+} from "../workspace/splitArenaStore";
+import { useSplitArenaActions } from "../workspace/useSplitArenaActions";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useNavigate } from "@tanstack/react-router";
 import { assistantCitationLabel } from "@prismux/core-shared/assistantCitations";
@@ -1134,6 +1149,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [isComposerModelPickerOpen, setIsComposerModelPickerOpen] = useState(false);
   const [splitArenaDialogOpen, setSplitArenaDialogOpen] = useState(false);
   const [splitArenaInitialPrompt, setSplitArenaInitialPrompt] = useState("");
+  const activeArenaThreadRef = activeThreadId
+    ? scopeThreadRef(environmentId, activeThreadId)
+    : null;
+  const activeArenaMembership = useSplitArenaStore((state) =>
+    findActiveArenaForThread(state.sessionsById, activeArenaThreadRef),
+  );
+  const { busyKey: arenaBusyKey, adoptCompetitor: adoptArenaCompetitor } = useSplitArenaActions();
   const splitArenaAvailable =
     props.splitArenaContext !== null &&
     props.splitArenaContext !== undefined &&
@@ -4168,14 +4190,59 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               >
                 <ComposerWorkspaceLocationBar variant="top-tray" target={composerDraftTarget} />
                 <div className="ms-auto flex shrink-0 items-center gap-1">
-                  {splitArenaAvailable ? (
+                  {activeArenaMembership !== null ? (
+                    (() => {
+                      const { arena, competitor } = activeArenaMembership;
+                      const adoptKey = `adopt:${arenaThreadKey(competitor.threadRef)}`;
+                      const isAdoptingThis = arenaBusyKey === adoptKey;
+                      const branchSuffix = formatArenaBranchSuffix(competitor.branch);
+                      return (
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={
+                              <button
+                                type="button"
+                                data-composer-arena-adopt-button="true"
+                                data-composer-arena-branch={branchSuffix}
+                                disabled={arenaBusyKey !== null}
+                                aria-label={gt("Adopt this branch")}
+                                onClick={() => void adoptArenaCompetitor(arena, competitor)}
+                                className="motion-press inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-diff-addition/45 bg-diff-addition/14 px-2 text-2xs font-medium text-foreground transition-colors outline-none hover:bg-diff-addition/24 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-diff-addition/40 active:scale-[0.96] disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                {isAdoptingThis ? (
+                                  <Loader2Icon
+                                    className="size-3 shrink-0 animate-spin text-diff-addition"
+                                    aria-hidden="true"
+                                  />
+                                ) : (
+                                  <GitMergeIcon
+                                    className="size-3 shrink-0 text-diff-addition"
+                                    aria-hidden="true"
+                                  />
+                                )}
+                                <span className="whitespace-nowrap">
+                                  {isAdoptingThis ? gt("Merging...") : gt("Adopt this branch")}
+                                </span>
+                              </button>
+                            }
+                          />
+                          <TooltipPopup side="top">
+                            {gt("Adopt {branch} into {base} and clean up other arena branches", {
+                              branch: branchSuffix,
+                              base: arena.baseBranch,
+                            })}
+                          </TooltipPopup>
+                        </Tooltip>
+                      );
+                    })()
+                  ) : splitArenaAvailable ? (
                     <Tooltip>
                       <TooltipTrigger
                         render={
                           <button
                             type="button"
                             data-composer-split-arena-button="true"
-                            aria-label={gt("Split Arena (dual-model comparison)")}
+                            aria-label={gt("Split Arena (multi-model comparison)")}
                             onClick={() => openSplitArenaDialog(promptRef.current)}
                             className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-transparent text-foreground/78 transition-colors outline-none hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-foreground/25 dark:text-foreground/76 dark:hover:bg-white/10 dark:hover:text-foreground"
                           >
@@ -4187,7 +4254,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         }
                       />
                       <TooltipPopup side="top">
-                        {gt("Compare two models side by side in isolated Git worktrees (/arena)")}
+                        {gt("Compare 2–4 models side by side in isolated Git worktrees (/arena)")}
                       </TooltipPopup>
                     </Tooltip>
                   ) : null}

@@ -11,8 +11,10 @@ import {
   ArrowLeftRightIcon,
   CheckIcon,
   GitBranchIcon,
+  PlusIcon,
   ShieldAlertIcon,
   SwordsIcon,
+  XIcon,
 } from "lucide-react";
 import { type CSSProperties, useState } from "react";
 import { cn } from "~/lib/utils";
@@ -40,12 +42,17 @@ import {
 import { Textarea } from "../ui/textarea";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
-  deriveArenaBranchNames,
+  deriveArenaBranches,
   generateArenaBranchToken,
+  getArenaSlotLabel,
   isAntigravityThirdPartyModelForArena,
-  pickDefaultArenaPair,
+  pickDefaultArenaCompetitors,
+  pickNextArenaCompetitor,
+  SPLIT_ARENA_MAX_COMPETITORS,
+  SPLIT_ARENA_MIN_COMPETITORS,
   useSplitArenaStore,
   type ArenaCandidateModel,
+  type ArenaSlotLabel,
 } from "./splitArenaStore";
 import { useSplitArenaLauncher } from "./useSplitArenaLauncher";
 
@@ -95,61 +102,90 @@ const ACTIVE_ACCENT_BADGE_STYLE: CSSProperties = {
     "var(--pmx-accent-border, color-mix(in srgb, var(--pmx-accent, var(--primary)) 34%, transparent))",
 };
 
+const SLOT_BADGE_CLASS_BY_INDEX = [
+  "",
+  "border-border/80 bg-foreground/[0.06] text-foreground/85",
+  "border-emerald-500/35 bg-emerald-500/12 text-emerald-600 dark:text-emerald-400",
+  "border-amber-500/35 bg-amber-500/12 text-amber-600 dark:text-amber-400",
+] as const;
+
 function encodeCandidateKey(candidate: Pick<ArenaCandidateModel, "instanceId" | "model">): string {
   return `${candidate.instanceId}::${candidate.model}`;
 }
 
 interface ArenaCompetitorCardProps {
-  readonly side: "left" | "right";
+  readonly slotIndex: number;
+  readonly slotLabel: ArenaSlotLabel;
   readonly title: string;
   readonly ariaLabel: string;
   readonly choice: ArenaCandidateItem | null;
   readonly branch: string;
   readonly groups: ReadonlyArray<ArenaCandidateGroup>;
   readonly onChangeKey: (nextKey: string) => void;
+  readonly canRemove: boolean;
+  readonly onRemove?: (() => void) | undefined;
+  readonly removeLabel: string;
   readonly emptyLabel: string;
   readonly chooseModelLabel: string;
 }
 
 function ArenaCompetitorCard({
-  side,
+  slotIndex,
+  slotLabel,
   title,
   ariaLabel,
   choice,
   branch,
   groups,
   onChangeKey,
+  canRemove,
+  onRemove,
+  removeLabel,
   emptyLabel,
   chooseModelLabel,
 }: ArenaCompetitorCardProps) {
-  const sideLetter = side === "left" ? "A" : "B";
+  const slotId = slotLabel.toLowerCase();
   const selectedKey = choice?.key ?? "";
 
   return (
     <div
-      data-split-arena-competitor={side}
+      data-split-arena-competitor={slotId}
       className="flex min-w-0 flex-col gap-2.5 rounded-xl border border-border/70 bg-muted/20 p-3.5"
     >
       <div className="flex min-w-0 items-center justify-between gap-2">
         <div className="flex shrink-0 items-center gap-2">
           <span
             aria-hidden="true"
-            style={side === "left" ? ACTIVE_ACCENT_BADGE_STYLE : undefined}
+            style={slotIndex === 0 ? ACTIVE_ACCENT_BADGE_STYLE : undefined}
             className={cn(
               "inline-flex size-5 shrink-0 items-center justify-center rounded-md border text-2xs font-bold leading-none",
-              side === "right" && "border-border/80 bg-foreground/[0.06] text-foreground/85",
+              slotIndex > 0 &&
+                (SLOT_BADGE_CLASS_BY_INDEX[slotIndex] ?? SLOT_BADGE_CLASS_BY_INDEX[1]),
             )}
           >
-            {sideLetter}
+            {slotLabel}
           </span>
           <span className="whitespace-nowrap text-xs font-semibold text-foreground">{title}</span>
         </div>
 
-        {choice ? (
-          <span className="min-w-0 truncate text-2xs text-muted-foreground">
-            {choice.providerDisplayName}
-          </span>
-        ) : null}
+        <div className="flex min-w-0 items-center gap-1.5">
+          {choice ? (
+            <span className="min-w-0 truncate text-2xs text-muted-foreground">
+              {choice.providerDisplayName}
+            </span>
+          ) : null}
+          {canRemove && onRemove ? (
+            <button
+              type="button"
+              onClick={onRemove}
+              aria-label={removeLabel}
+              data-split-arena-remove-slot={slotId}
+              className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            >
+              <XIcon className="size-3" />
+            </button>
+          ) : null}
+        </div>
       </div>
 
       <Select
@@ -165,7 +201,7 @@ function ArenaCompetitorCard({
         <SelectTrigger
           size="default"
           aria-label={ariaLabel}
-          data-split-arena-model-select={side}
+          data-split-arena-model-select={slotId}
           className="w-full min-w-0"
         >
           <span className="flex min-w-0 flex-1 items-center gap-2">
@@ -199,7 +235,7 @@ function ArenaCompetitorCard({
           sideOffset={4}
           alignItemWithTrigger={false}
           matchTriggerWidth={true}
-          data-split-arena-model-popup={side}
+          data-split-arena-model-popup={slotId}
           className="max-h-72"
         >
           {groups.map((group) => (
@@ -287,6 +323,7 @@ export function SplitArenaLaunchDialog({
 }: SplitArenaLaunchDialogProps) {
   const gt = useGT();
   const rememberedPair = useSplitArenaStore((state) => state.lastPair);
+  const rememberedCompetitors = useSplitArenaStore((state) => state.lastCompetitors);
   const { launchArena, launching } = useSplitArenaLauncher();
 
   const candidateGroups: ArenaCandidateGroup[] = [];
@@ -325,7 +362,7 @@ export function SplitArenaLaunchDialog({
     });
   }
 
-  const defaultPair = pickDefaultArenaPair({
+  const defaultCompetitors = pickDefaultArenaCompetitors({
     candidates,
     currentSelection: currentModelSelection
       ? {
@@ -333,65 +370,102 @@ export function SplitArenaLaunchDialog({
           model: currentModelSelection.model,
         }
       : null,
+    rememberedCompetitors,
     rememberedPair,
   });
 
   const [prompt, setPrompt] = useState(initialPrompt);
-  const [leftKey, setLeftKey] = useState<string>("");
-  const [rightKey, setRightKey] = useState<string>("");
+  const [slotKeys, setSlotKeys] = useState<string[]>(["", ""]);
   const [branchToken, setBranchToken] = useState<string>(() => generateArenaBranchToken());
   const [lastSyncedOpen, setLastSyncedOpen] = useState(false);
 
   if (open && !lastSyncedOpen) {
     setLastSyncedOpen(true);
     setPrompt(initialPrompt);
-    setLeftKey(defaultPair ? encodeCandidateKey(defaultPair.left) : "");
-    setRightKey(defaultPair ? encodeCandidateKey(defaultPair.right) : "");
+    setSlotKeys(
+      defaultCompetitors.length >= SPLIT_ARENA_MIN_COMPETITORS
+        ? defaultCompetitors.map((item) => encodeCandidateKey(item))
+        : ["", ""],
+    );
     setBranchToken(generateArenaBranchToken());
   } else if (!open && lastSyncedOpen) {
     setLastSyncedOpen(false);
   }
 
-  const leftChoice =
-    candidates.find((candidate) => candidate.key === leftKey) ??
-    (defaultPair
-      ? candidates.find((candidate) => candidate.key === encodeCandidateKey(defaultPair.left))
-      : null) ??
-    null;
-  const rightChoice =
-    candidates.find((candidate) => candidate.key === rightKey) ??
-    (defaultPair
-      ? candidates.find((candidate) => candidate.key === encodeCandidateKey(defaultPair.right))
-      : null) ??
-    null;
-
-  const branchPreview = deriveArenaBranchNames({
-    leftModel: leftChoice?.modelDisplayName ?? leftChoice?.model ?? "model-a",
-    rightModel: rightChoice?.modelDisplayName ?? rightChoice?.model ?? "model-b",
-    token: branchToken,
+  const resolvedChoices: Array<ArenaCandidateItem | null> = slotKeys.map((key, index) => {
+    const exact = candidates.find((candidate) => candidate.key === key);
+    if (exact) return exact;
+    const fallback = defaultCompetitors[index];
+    if (!fallback) return candidates[0] ?? null;
+    return (
+      candidates.find((candidate) => candidate.key === encodeCandidateKey(fallback)) ??
+      candidates[0] ??
+      null
+    );
   });
 
-  const switchAWarning =
-    (leftChoice !== null &&
-      isAntigravityThirdPartyModelForArena(leftChoice.driverKind, leftChoice.model)) ||
-    (rightChoice !== null &&
-      isAntigravityThirdPartyModelForArena(rightChoice.driverKind, rightChoice.model));
+  const branchPreviews = deriveArenaBranches(
+    resolvedChoices.map(
+      (choice, index) =>
+        choice?.modelDisplayName ??
+        choice?.model ??
+        `model-${getArenaSlotLabel(index).toLowerCase()}`,
+    ),
+    branchToken,
+  );
+
+  const switchAWarning = resolvedChoices.some(
+    (choice) =>
+      choice !== null && isAntigravityThirdPartyModelForArena(choice.driverKind, choice.model),
+  );
+
+  const allSlotsResolved =
+    resolvedChoices.length >= SPLIT_ARENA_MIN_COMPETITORS &&
+    resolvedChoices.every((choice): choice is ArenaCandidateItem => choice !== null);
 
   const canLaunch =
-    !launching &&
-    prompt.trim().length > 0 &&
-    leftChoice !== null &&
-    rightChoice !== null &&
-    baseBranch.trim().length > 0;
+    !launching && prompt.trim().length > 0 && allSlotsResolved && baseBranch.trim().length > 0;
 
-  const handleSwapCompetitors = () => {
-    if (!leftChoice || !rightChoice) return;
-    setLeftKey(rightChoice.key);
-    setRightKey(leftChoice.key);
+  const canAddSlot = slotKeys.length < SPLIT_ARENA_MAX_COMPETITORS && candidates.length > 0;
+
+  const handleUpdateSlotKey = (index: number, nextKey: string) => {
+    setSlotKeys((current) => current.map((key, idx) => (idx === index ? nextKey : key)));
+  };
+
+  const handleAddSlot = () => {
+    if (!canAddSlot) return;
+    const existingChoices = resolvedChoices.filter(
+      (choice): choice is ArenaCandidateItem => choice !== null,
+    );
+    const nextCandidate = pickNextArenaCompetitor(candidates, existingChoices);
+    if (!nextCandidate) return;
+    setSlotKeys((current) => {
+      if (current.length >= SPLIT_ARENA_MAX_COMPETITORS) return current;
+      return [...current, encodeCandidateKey(nextCandidate)];
+    });
+  };
+
+  const handleRemoveSlot = (index: number) => {
+    setSlotKeys((current) => {
+      if (current.length <= SPLIT_ARENA_MIN_COMPETITORS) return current;
+      return current.filter((_, idx) => idx !== index);
+    });
+  };
+
+  const handleSwapFirstTwo = () => {
+    if (resolvedChoices.length !== 2) return;
+    const first = resolvedChoices[0];
+    const second = resolvedChoices[1];
+    if (!first || !second) return;
+    setSlotKeys([second.key, first.key]);
   };
 
   const handleLaunch = async () => {
-    if (!canLaunch || !leftChoice || !rightChoice) return;
+    if (!canLaunch) return;
+    const competitors = resolvedChoices.filter(
+      (choice): choice is ArenaCandidateItem => choice !== null,
+    );
+    if (competitors.length < SPLIT_ARENA_MIN_COMPETITORS) return;
     const session = await launchArena({
       environmentId,
       projectId,
@@ -400,13 +474,31 @@ export function SplitArenaLaunchDialog({
       runtimeMode,
       prompt,
       branchToken,
-      left: leftChoice,
-      right: rightChoice,
+      competitors,
     });
     if (session) {
       onOpenChange(false);
       onLaunched?.();
     }
+  };
+
+  const resolveSlotTitle = (slotIndex: number, totalCount: number): string => {
+    if (totalCount === 2) {
+      return slotIndex === 0 ? gt("Competitor A · Left") : gt("Competitor B · Right");
+    }
+    if (totalCount === 4) {
+      const quadrantLabels = [
+        gt("Competitor A · Top Left"),
+        gt("Competitor B · Top Right"),
+        gt("Competitor C · Bottom Left"),
+        gt("Competitor D · Bottom Right"),
+      ];
+      return (
+        quadrantLabels[slotIndex] ??
+        gt("Competitor {label}", { label: getArenaSlotLabel(slotIndex) })
+      );
+    }
+    return gt("Competitor {label}", { label: getArenaSlotLabel(slotIndex) });
   };
 
   return (
@@ -416,7 +508,7 @@ export function SplitArenaLaunchDialog({
           <DialogTitle>
             <div className="flex min-w-0 items-center gap-2 pr-7">
               <SwordsIcon className="size-4 shrink-0 text-primary" />
-              <span className="truncate">{gt("Split Arena: Dual-Model Duel")}</span>
+              <span className="truncate">{gt("Split Arena: Multi-Model Duel")}</span>
               <span className="ml-auto inline-flex max-w-44 shrink-0 items-center gap-1 rounded-full border border-border/70 bg-muted/40 px-2 py-0.5 font-mono text-2xs font-normal text-muted-foreground">
                 <GitBranchIcon className="size-3 shrink-0" />
                 <span className="truncate">{baseBranch}</span>
@@ -425,7 +517,7 @@ export function SplitArenaLaunchDialog({
           </DialogTitle>
           <DialogDescription>
             {gt(
-              "Launch two models on the exact same prompt in isolated Git worktrees side by side, then adopt the winning branch with one click.",
+              "Launch 2 to 4 models on the exact same prompt in isolated Git worktrees side by side (up to a 2×2 grid), then adopt the winning branch with one click.",
             )}
           </DialogDescription>
         </DialogHeader>
@@ -433,43 +525,72 @@ export function SplitArenaLaunchDialog({
         <DialogPanel>
           <div className="space-y-4">
             <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-foreground/90">{gt("Competitors")}</span>
-                <button
-                  type="button"
-                  disabled={!leftChoice || !rightChoice || leftChoice.key === rightChoice.key}
-                  onClick={handleSwapCompetitors}
-                  className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-2xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
-                >
-                  <ArrowLeftRightIcon className="size-3" />
-                  <span>{gt("Swap A / B")}</span>
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-medium text-foreground/90">
+                    {gt("Competitors ({count}/{max})", {
+                      count: slotKeys.length,
+                      max: SPLIT_ARENA_MAX_COMPETITORS,
+                    })}
+                  </span>
+                  {slotKeys.length === SPLIT_ARENA_MAX_COMPETITORS ? (
+                    <span className="inline-flex items-center rounded-full border border-primary/25 bg-primary/10 px-2 py-0.5 text-3xs font-medium text-primary">
+                      {gt("2×2 Grid")}
+                    </span>
+                  ) : null}
+                </div>
+
+                <div className="flex items-center gap-1">
+                  {slotKeys.length === 2 ? (
+                    <button
+                      type="button"
+                      disabled={
+                        !resolvedChoices[0] ||
+                        !resolvedChoices[1] ||
+                        resolvedChoices[0].key === resolvedChoices[1].key
+                      }
+                      onClick={handleSwapFirstTwo}
+                      className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-2 text-2xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
+                    >
+                      <ArrowLeftRightIcon className="size-3" />
+                      <span>{gt("Swap A / B")}</span>
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    disabled={!canAddSlot}
+                    onClick={handleAddSlot}
+                    data-split-arena-add-slot="1"
+                    className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border border-border/70 bg-background/50 px-2 text-2xs font-medium text-foreground transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-45"
+                  >
+                    <PlusIcon className="size-3" />
+                    <span>{gt("Add competitor")}</span>
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <ArenaCompetitorCard
-                  side="left"
-                  title={gt("Competitor A · Left")}
-                  ariaLabel={gt("Competitor A model")}
-                  choice={leftChoice}
-                  branch={branchPreview.leftBranch}
-                  groups={candidateGroups}
-                  onChangeKey={setLeftKey}
-                  emptyLabel={gt("No available models")}
-                  chooseModelLabel={gt("Choose model")}
-                />
-
-                <ArenaCompetitorCard
-                  side="right"
-                  title={gt("Competitor B · Right")}
-                  ariaLabel={gt("Competitor B model")}
-                  choice={rightChoice}
-                  branch={branchPreview.rightBranch}
-                  groups={candidateGroups}
-                  onChangeKey={setRightKey}
-                  emptyLabel={gt("No available models")}
-                  chooseModelLabel={gt("Choose model")}
-                />
+                {resolvedChoices.map((choice, slotIndex) => {
+                  const slotLabel = getArenaSlotLabel(slotIndex);
+                  return (
+                    <ArenaCompetitorCard
+                      key={slotLabel}
+                      slotIndex={slotIndex}
+                      slotLabel={slotLabel}
+                      title={resolveSlotTitle(slotIndex, resolvedChoices.length)}
+                      ariaLabel={gt("Competitor {label} model", { label: slotLabel })}
+                      choice={choice}
+                      branch={branchPreviews[slotIndex] ?? `arena/model-${slotIndex + 1}`}
+                      groups={candidateGroups}
+                      onChangeKey={(nextKey) => handleUpdateSlotKey(slotIndex, nextKey)}
+                      canRemove={resolvedChoices.length > SPLIT_ARENA_MIN_COMPETITORS}
+                      onRemove={() => handleRemoveSlot(slotIndex)}
+                      removeLabel={gt("Remove Competitor {label}", { label: slotLabel })}
+                      emptyLabel={gt("No available models")}
+                      chooseModelLabel={gt("Choose model")}
+                    />
+                  );
+                })}
               </div>
             </div>
 
@@ -507,7 +628,7 @@ export function SplitArenaLaunchDialog({
                     void handleLaunch();
                   }
                 }}
-                placeholder={gt("Describe the task both models should solve in parallel...")}
+                placeholder={gt("Describe the task all models should solve in parallel...")}
               />
             </div>
           </div>
@@ -519,7 +640,11 @@ export function SplitArenaLaunchDialog({
           </Button>
           <Button onClick={() => void handleLaunch()} disabled={!canLaunch}>
             <SwordsIcon className="size-3.5" />
-            <span>{launching ? gt("Launching dual worktrees...") : gt("Start Split Arena")}</span>
+            <span>
+              {launching
+                ? gt("Launching arena worktrees...")
+                : gt("Start Split Arena ({count})", { count: slotKeys.length })}
+            </span>
           </Button>
         </DialogFooter>
       </DialogPopup>

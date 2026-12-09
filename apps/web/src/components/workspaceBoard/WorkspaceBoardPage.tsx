@@ -57,7 +57,11 @@ import { SidebarInset } from "../ui/sidebar";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { useSplitArenaStore } from "../workspace/splitArenaStore";
+import {
+  arenaThreadKey,
+  getArenaCompetitors,
+  useSplitArenaStore,
+} from "../workspace/splitArenaStore";
 import {
   PrismuxStageFrame,
   useWorkspaceTopbarPortal,
@@ -248,14 +252,17 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
     const rows: WorkspaceBoardCardInput[] = [];
 
     for (const arena of Object.values(arenaSessionsById)) {
-      const leftKey = `${arena.left.threadRef.environmentId}:${arena.left.threadRef.threadId}`;
-      const rightKey = `${arena.right.threadRef.environmentId}:${arena.right.threadRef.threadId}`;
-      const leftThread = threadByFullKey.get(leftKey) ?? null;
-      const rightThread = threadByFullKey.get(rightKey) ?? null;
-      if (
-        (!leftThread || leftThread.archivedAt !== null) &&
-        (!rightThread || rightThread.archivedAt !== null)
-      ) {
+      const competitors = getArenaCompetitors(arena);
+      if (competitors.length < 2) continue;
+      const competitorEntries = competitors.map((competitor) => {
+        const key = arenaThreadKey(competitor.threadRef);
+        const thread = threadByFullKey.get(key) ?? null;
+        return { competitor, key, thread };
+      });
+      const activeEntries = competitorEntries.filter(
+        (entry) => entry.thread !== null && entry.thread.archivedAt === null,
+      );
+      if (activeEntries.length === 0) {
         continue;
       }
       const projectKey = pullRequestProjectKey({
@@ -270,97 +277,117 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
       ) {
         continue;
       }
-      arenaClaimedThreadKeys.add(leftKey);
-      arenaClaimedThreadKeys.add(rightKey);
+      for (const entry of competitorEntries) {
+        arenaClaimedThreadKeys.add(entry.key);
+      }
 
-      const leftRunning = leftThread ? threadRuntimeIsActive(leftThread.runtime) : false;
-      const rightRunning = rightThread ? threadRuntimeIsActive(rightThread.runtime) : false;
-      const leftAttention = Boolean(
-        leftThread &&
-        (leftThread.hasPendingApprovals ||
-          leftThread.hasPendingUserInput ||
-          leftThread.pendingSubagentRequest != null ||
-          leftThread.hasActionableProposedPlan),
-      );
-      const rightAttention = Boolean(
-        rightThread &&
-        (rightThread.hasPendingApprovals ||
-          rightThread.hasPendingUserInput ||
-          rightThread.pendingSubagentRequest != null ||
-          rightThread.hasActionableProposedPlan),
-      );
-      const latestMs = Math.max(
-        Date.parse(leftThread?.updatedAt ?? "") || 0,
-        Date.parse(rightThread?.updatedAt ?? "") || 0,
-        Date.parse(arena.createdAt) || 0,
-      );
+      const firstEntry = competitorEntries[0]!;
+      const secondEntry = competitorEntries[1]!;
+      const hasAttention = (thread: EnvironmentThreadShell | null): boolean =>
+        Boolean(
+          thread &&
+          (thread.hasPendingApprovals ||
+            thread.hasPendingUserInput ||
+            thread.pendingSubagentRequest != null ||
+            thread.hasActionableProposedPlan),
+        );
+      const firstRunning = firstEntry.thread
+        ? threadRuntimeIsActive(firstEntry.thread.runtime)
+        : false;
+      const secondRunning = secondEntry.thread
+        ? threadRuntimeIsActive(secondEntry.thread.runtime)
+        : false;
+      const firstAttention = hasAttention(firstEntry.thread);
+      const secondAttention = hasAttention(secondEntry.thread);
+
+      let latestMs = Date.parse(arena.createdAt) || 0;
+      let totalSubagents = 0;
+      let anyRunning = false;
+      let anyApprovals = false;
+      let anyUserInput = false;
+      let anySubagentReq = false;
+      let anyProposedPlan = false;
+      let anyBgTasks = false;
+      let totalOpenPrs = 0;
+      let firstPinnedAt: string | null = null;
+      let firstRunStatus: EnvironmentThreadShell["latestRun"] extends infer R
+        ? R extends { status: infer S }
+          ? S | null
+          : null
+        : null = null;
+      let firstRunId: string | null = null;
+
+      for (const entry of competitorEntries) {
+        const t = entry.thread;
+        totalSubagents += subagentCountByParentKey.get(entry.key) ?? 0;
+        if (!t) continue;
+        latestMs = Math.max(latestMs, Date.parse(t.updatedAt) || 0);
+        if (threadRuntimeIsActive(t.runtime)) anyRunning = true;
+        if (t.hasPendingApprovals) anyApprovals = true;
+        if (t.hasPendingUserInput) anyUserInput = true;
+        if (t.pendingSubagentRequest) anySubagentReq = true;
+        if (t.hasActionableProposedPlan) anyProposedPlan = true;
+        if (t.pendingBackgroundTasks.length > 0) anyBgTasks = true;
+        totalOpenPrs += countOpenPullRequests(t.pullRequests);
+        if (firstPinnedAt === null && t.pinnedAt) firstPinnedAt = t.pinnedAt;
+        if (firstRunStatus === null && t.latestRun?.status) firstRunStatus = t.latestRun.status;
+        if (firstRunId === null && t.latestRun?.runId) firstRunId = t.latestRun.runId;
+      }
+
+      const vsSummary = competitors.map((c) => c.displayName).join(" vs ");
+      const branchSummary = competitors.map((c) => c.branch).join(" · ");
+      const primaryThread = activeEntries[0]?.thread ?? firstEntry.thread;
 
       rows.push({
         key: `arena:${arena.id}`,
         kind: "arena",
         arenaId: arena.id,
         environmentId: arena.environmentId,
-        threadId: leftThread?.id ?? rightThread?.id ?? arena.left.threadRef.threadId,
+        threadId: primaryThread?.id ?? firstEntry.competitor.threadRef.threadId,
         projectId: arena.projectId,
         isWorktree: true,
         isChiefThread: false,
         projectKey,
         projectTitle: project.title,
         environmentLabel: environmentLabels.get(arena.environmentId) ?? null,
-        title:
-          arena.promptPreview.trim() || `${arena.left.displayName} vs ${arena.right.displayName}`,
-        latestExcerpt: `${arena.left.displayName} vs ${arena.right.displayName}`,
-        branch: `${arena.left.branch} · ${arena.right.branch}`,
-        modelName: `${arena.left.displayName} vs ${arena.right.displayName}`,
-        subagentCount:
-          (subagentCountByParentKey.get(leftKey) ?? 0) +
-          (subagentCountByParentKey.get(rightKey) ?? 0),
+        title: arena.promptPreview.trim() || vsSummary,
+        latestExcerpt: vsSummary,
+        branch: branchSummary,
+        modelName: vsSummary,
+        subagentCount: totalSubagents,
         updatedAt: new Date(latestMs || Date.now()).toISOString(),
         archivedAt: null,
         settledOverride: null,
         settledAt: null,
-        pinnedAt: leftThread?.pinnedAt ?? rightThread?.pinnedAt ?? null,
-        isRunning: leftRunning || rightRunning,
-        hasPendingApprovals: Boolean(
-          leftThread?.hasPendingApprovals || rightThread?.hasPendingApprovals,
-        ),
-        hasPendingUserInput: Boolean(
-          leftThread?.hasPendingUserInput || rightThread?.hasPendingUserInput,
-        ),
-        hasPendingSubagentRequest: Boolean(
-          leftThread?.pendingSubagentRequest || rightThread?.pendingSubagentRequest,
-        ),
-        hasActionableProposedPlan: Boolean(
-          leftThread?.hasActionableProposedPlan || rightThread?.hasActionableProposedPlan,
-        ),
-        hasPendingBackgroundTasks: Boolean(
-          (leftThread?.pendingBackgroundTasks.length ?? 0) > 0 ||
-          (rightThread?.pendingBackgroundTasks.length ?? 0) > 0,
-        ),
-        pullRequestsCount:
-          countOpenPullRequests(leftThread?.pullRequests) +
-          countOpenPullRequests(rightThread?.pullRequests),
-        latestRunStatus: leftThread?.latestRun?.status ?? rightThread?.latestRun?.status ?? null,
-        latestRunId: leftThread?.latestRun?.runId ?? rightThread?.latestRun?.runId ?? null,
+        pinnedAt: firstPinnedAt,
+        isRunning: anyRunning,
+        hasPendingApprovals: anyApprovals,
+        hasPendingUserInput: anyUserInput,
+        hasPendingSubagentRequest: anySubagentReq,
+        hasActionableProposedPlan: anyProposedPlan,
+        hasPendingBackgroundTasks: anyBgTasks,
+        pullRequestsCount: totalOpenPrs,
+        latestRunStatus: firstRunStatus,
+        latestRunId: firstRunId,
         arenaLeft: {
-          threadId: arena.left.threadRef.threadId,
-          model: arena.left.model,
-          displayName: arena.left.displayName,
-          driverKind: arena.left.driverKind,
-          instanceId: arena.left.instanceId,
-          branch: arena.left.branch,
-          isRunning: leftRunning,
-          needsAttention: leftAttention,
+          threadId: firstEntry.competitor.threadRef.threadId,
+          model: firstEntry.competitor.model,
+          displayName: firstEntry.competitor.displayName,
+          driverKind: firstEntry.competitor.driverKind,
+          instanceId: firstEntry.competitor.instanceId,
+          branch: firstEntry.competitor.branch,
+          isRunning: firstRunning,
+          needsAttention: firstAttention,
         },
         arenaRight: {
-          threadId: arena.right.threadRef.threadId,
-          model: arena.right.model,
-          displayName: arena.right.displayName,
-          driverKind: arena.right.driverKind,
-          instanceId: arena.right.instanceId,
-          branch: arena.right.branch,
-          isRunning: rightRunning,
-          needsAttention: rightAttention,
+          threadId: secondEntry.competitor.threadRef.threadId,
+          model: secondEntry.competitor.model,
+          displayName: secondEntry.competitor.displayName,
+          driverKind: secondEntry.competitor.driverKind,
+          instanceId: secondEntry.competitor.instanceId,
+          branch: secondEntry.competitor.branch,
+          isRunning: secondRunning,
+          needsAttention: secondAttention,
         },
       });
     }

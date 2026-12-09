@@ -280,6 +280,21 @@ describe("splitAnything.logic — drop zones, payloads, ratio clamping & outer-e
     expect(resolvePaneBodyCornerClasses(middlePaneEdges, true)).toBe(
       "rounded-tl-none rounded-tr-none rounded-bl-none rounded-br-none",
     );
+
+    // When a bottom dock (Split Arena bar) is attached directly below the split grid,
+    // bottom-edge panes flatten bottom corners and drop border-b so the dock owns the bottom 14px corners.
+    expect(resolvePaneBodyCornerClasses(edgeMap.bl!, true, { hasBottomDock: true })).toBe(
+      "rounded-tl-none rounded-tr-none rounded-bl-none rounded-br-none",
+    );
+    expect(resolvePaneBodyCornerClasses(edgeMap.br!, true, { hasBottomDock: true })).toBe(
+      "rounded-tl-none rounded-tr-none rounded-bl-none rounded-br-none",
+    );
+    expect(resolvePaneOuterBorderClasses(edgeMap.bl!, true, { hasBottomDock: true })).toContain(
+      "border-b-0",
+    );
+    expect(resolvePaneOuterBorderClasses(edgeMap.br!, true, { hasBottomDock: true })).toContain(
+      "border-b-0",
+    );
   });
 
   it("renders PrismuxStageFrame strictly flat (rounded-none border-0, zero concave corners) inside a split pane", () => {
