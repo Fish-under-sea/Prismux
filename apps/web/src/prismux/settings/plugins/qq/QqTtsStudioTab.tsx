@@ -319,9 +319,8 @@ export const QqTtsStudioTab = memo(function QqTtsStudioTab({
       }
     } catch {
       // Daemon runtime may be temporarily restarting.
-    } finally {
-      setLoading(false);
     }
+    setLoading(false);
   }, [daemonRequestJson, onModeSummaryChange]);
 
   useEffect(() => {
@@ -380,31 +379,32 @@ export const QqTtsStudioTab = memo(function QqTtsStudioTab({
         title: "保存语音配置失败",
         description: err instanceof Error ? err.message : String(err),
       });
-    } finally {
-      setSaving(false);
     }
+    setSaving(false);
   };
 
   const handleClearKey = async (mode: Exclude<QqTtsProviderMode, "disabled">) => {
     setSaving(true);
-    try {
-      const res = await daemonRequestJson<{
-        ok?: boolean;
-        credentials?: QqTtsCredentialsStatusView;
-      }>(`${API_BASE}/tts/config`, {
-        method: "POST",
-        body: JSON.stringify({ clearApiKeyMode: mode }),
+    await Promise.resolve()
+      .then(async () => {
+        const res = await daemonRequestJson<{
+          ok?: boolean;
+          credentials?: QqTtsCredentialsStatusView;
+        }>(`${API_BASE}/tts/config`, {
+          method: "POST",
+          body: JSON.stringify({ clearApiKeyMode: mode }),
+        });
+        if (res?.credentials) {
+          setCredentials(res.credentials);
+        }
+        if (mode === "fish_audio_free") setFishKeyInput("");
+        if (mode === "generic_api") setGenericKeyInput("");
+        if (mode === "local") setLocalKeyInput("");
+        toastManager.add({ type: "success", title: "已从本地加密凭据库清除该 API 密钥" });
+      })
+      .finally(() => {
+        setSaving(false);
       });
-      if (res?.credentials) {
-        setCredentials(res.credentials);
-      }
-      if (mode === "fish_audio_free") setFishKeyInput("");
-      if (mode === "generic_api") setGenericKeyInput("");
-      if (mode === "local") setLocalKeyInput("");
-      toastManager.add({ type: "success", title: "已从本地加密凭据库清除该 API 密钥" });
-    } finally {
-      setSaving(false);
-    }
   };
 
   const handleSearchFishVoices = async (overrideQuery?: string) => {
@@ -438,9 +438,8 @@ export const QqTtsStudioTab = memo(function QqTtsStudioTab({
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setVoiceSearchMessage(`检索音色异常：${msg}`);
-    } finally {
-      setVoiceSearching(false);
     }
+    setVoiceSearching(false);
   };
 
   const handleTestConnectivity = async () => {
@@ -466,9 +465,8 @@ export const QqTtsStudioTab = memo(function QqTtsStudioTab({
         ok: false,
         message: err instanceof Error ? err.message : String(err),
       });
-    } finally {
-      setTesting(false);
     }
+    setTesting(false);
   };
 
   const activeFormat: QqTtsAudioFormat =
@@ -542,9 +540,8 @@ export const QqTtsStudioTab = memo(function QqTtsStudioTab({
         title: "实测 QQ 语音条发送异常",
         description: msg,
       });
-    } finally {
-      setSendTestBusy(false);
     }
+    setSendTestBusy(false);
   };
 
   const handlePreviewSynthesis = async () => {
@@ -591,9 +588,8 @@ export const QqTtsStudioTab = memo(function QqTtsStudioTab({
       }
     } catch (err) {
       setPreviewError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setPreviewBusy(false);
     }
+    setPreviewBusy(false);
   };
 
   const modeCards: ReadonlyArray<{

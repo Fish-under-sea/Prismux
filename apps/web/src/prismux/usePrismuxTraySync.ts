@@ -12,7 +12,9 @@ import type {
   ScopedThreadRef,
 } from "@prismux/core-contracts";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+
+import { useStableCallback } from "~/hooks/useStableCallback";
 
 import {
   getAppModalReturnThreadTarget,
@@ -200,8 +202,6 @@ export function usePrismuxTraySync(): void {
     },
     structuralSharing: true,
   });
-  const routeSnapshotRef = useRef(routeSnapshot);
-  routeSnapshotRef.current = routeSnapshot;
 
   const [mobileUrl, setMobileUrl] = useState<string | null | undefined>(undefined);
 
@@ -290,85 +290,82 @@ export function usePrismuxTraySync(): void {
   }, [mobileUrl, runningAgentsCount]);
 
   // Handle tray menu action callbacks from Electron main process.
-  const handleTrayAction = useCallback(
-    (payload: PrismuxTrayActionPayload) => {
-      if (payload.action === "open-mobile-connect") {
-        openPrismuxRemoteConnectDialog();
+  const handleTrayAction = useStableCallback((payload: PrismuxTrayActionPayload) => {
+    if (payload.action === "open-mobile-connect") {
+      openPrismuxRemoteConnectDialog();
+      return;
+    }
+
+    if (payload.action === "open-mobile-simulator") {
+      const snapshot = routeSnapshot;
+      const onModalPage = isAppModalPage(snapshot.pathname);
+
+      // 1. Prefer the active route thread (server or draft).
+      const directServerRef = resolveThreadRouteRef(snapshot);
+      if (directServerRef) {
+        openMobileSimulatorForRef(directServerRef);
         return;
       }
-
-      if (payload.action === "open-mobile-simulator") {
-        const snapshot = routeSnapshotRef.current;
-        const onModalPage = isAppModalPage(snapshot.pathname);
-
-        // 1. Prefer the active route thread (server or draft).
-        const directServerRef = resolveThreadRouteRef(snapshot);
-        if (directServerRef) {
-          openMobileSimulatorForRef(directServerRef);
+      if (snapshot.draftId) {
+        const draftRef = resolveDraftThreadRef(snapshot.draftId);
+        if (draftRef) {
+          openMobileSimulatorForRef(draftRef);
           return;
         }
-        if (snapshot.draftId) {
-          const draftRef = resolveDraftThreadRef(snapshot.draftId);
+      }
+
+      // 2. If currently inside Settings/Usage modal, return to its underlying thread and expand phone simulator.
+      if (onModalPage) {
+        const returnTarget = getAppModalReturnThreadTarget();
+        if (returnTarget?.kind === "server") {
+          openMobileSimulatorForRef(returnTarget.threadRef);
+          void navigate({
+            to: "/$environmentId/$threadId",
+            params: buildThreadRouteParams(returnTarget.threadRef),
+          });
+          return;
+        }
+        if (returnTarget?.kind === "draft") {
+          const draftRef = resolveDraftThreadRef(returnTarget.draftId);
           if (draftRef) {
             openMobileSimulatorForRef(draftRef);
-            return;
+          } else {
+            useRightPanelStore.getState().requestMobileSimulatorLaunch();
           }
+          void navigate({
+            to: "/draft/$draftId",
+            params: buildDraftThreadRouteParams(returnTarget.draftId),
+          });
+          return;
         }
+      }
 
-        // 2. If currently inside Settings/Usage modal, return to its underlying thread and expand phone simulator.
-        if (onModalPage) {
-          const returnTarget = getAppModalReturnThreadTarget();
-          if (returnTarget?.kind === "server") {
-            openMobileSimulatorForRef(returnTarget.threadRef);
+      // 3. Fallback to any known thread tracked in rightPanelStore.
+      const rightPanel = useRightPanelStore.getState();
+      for (const threadKey of Object.keys(rightPanel.byThreadKey)) {
+        if (SENTINEL_PANEL_KEYS.has(threadKey)) continue;
+        const parsed = parseScopedThreadKey(threadKey);
+        if (parsed) {
+          openMobileSimulatorForRef(parsed);
+          if (onModalPage) {
             void navigate({
               to: "/$environmentId/$threadId",
-              params: buildThreadRouteParams(returnTarget.threadRef),
+              params: buildThreadRouteParams(parsed),
             });
-            return;
           }
-          if (returnTarget?.kind === "draft") {
-            const draftRef = resolveDraftThreadRef(returnTarget.draftId);
-            if (draftRef) {
-              openMobileSimulatorForRef(draftRef);
-            } else {
-              useRightPanelStore.getState().requestMobileSimulatorLaunch();
-            }
-            void navigate({
-              to: "/draft/$draftId",
-              params: buildDraftThreadRouteParams(returnTarget.draftId),
-            });
-            return;
-          }
+          return;
         }
-
-        // 3. Fallback to any known thread tracked in rightPanelStore.
-        const rightPanel = useRightPanelStore.getState();
-        for (const threadKey of Object.keys(rightPanel.byThreadKey)) {
-          if (SENTINEL_PANEL_KEYS.has(threadKey)) continue;
-          const parsed = parseScopedThreadKey(threadKey);
-          if (parsed) {
-            openMobileSimulatorForRef(parsed);
-            if (onModalPage) {
-              void navigate({
-                to: "/$environmentId/$threadId",
-                params: buildThreadRouteParams(parsed),
-              });
-            }
-            return;
-          }
-        }
-
-        // 4. Queue simulator preset so opening any thread launches Phone Simulator immediately.
-        rightPanel.requestMobileSimulatorLaunch();
-        toastManager.add({
-          type: "info",
-          title: "打开对话即可启动内置手机模拟器",
-          description: "选择或新建任意工作区对话，右侧边栏将自动展开并切到手机模拟面板。",
-        });
       }
-    },
-    [navigate],
-  );
+
+      // 4. Queue simulator preset so opening any thread launches Phone Simulator immediately.
+      rightPanel.requestMobileSimulatorLaunch();
+      toastManager.add({
+        type: "info",
+        title: "打开对话即可启动内置手机模拟器",
+        description: "选择或新建任意工作区对话，右侧边栏将自动展开并切到手机模拟面板。",
+      });
+    }
+  });
 
   useEffect(() => {
     const onTrayAction =

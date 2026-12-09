@@ -580,6 +580,7 @@ describe("RightPanel 8-item strict order, synced top/bottom DnD & Session assets
       activeSurfaceId: null,
       surfaces: [],
       diffAvailable: false,
+      deviceAvailable: true,
     });
     expect(defaultPanelHtml).not.toContain("data-right-panel-activity-bar");
     expect(defaultPanelHtml).not.toContain('data-testid="right-panel-activity-bar"');

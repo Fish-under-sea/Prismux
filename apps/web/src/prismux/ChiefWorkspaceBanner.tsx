@@ -37,6 +37,25 @@ import {
 } from "./PrismuxChiefStatusPill";
 import { useOptionalPrismuxRuntime } from "./PrismuxRuntimeProvider";
 
+interface DeleteChiefSubagentResponse {
+  readonly ok?: boolean;
+  readonly activeSubagents?: ChiefSubagentItem[];
+  readonly error?: string;
+}
+
+async function deleteChiefSubagentRequest(threadId: string): Promise<DeleteChiefSubagentResponse> {
+  const res = await prismuxDaemonClient.requestJson<DeleteChiefSubagentResponse>(
+    `/v1/chief/subagents/${encodeURIComponent(threadId)}`,
+    {
+      method: "DELETE",
+    },
+  );
+  if (res && res.ok === false) {
+    throw new Error(res.error || "删除子代理失败");
+  }
+  return res;
+}
+
 export const PRISMUX_QQ_CONFIG_UPDATED_EVENT = "prismux:qq-config-updated";
 export const PRISMUX_OVERNIGHT_CONFIG_UPDATED_EVENT = "prismux:overnight-config-updated";
 
@@ -312,9 +331,8 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
         title: "轮换会话失败",
         description: err instanceof Error ? err.message : "请确认 Prismux Daemon 在线",
       });
-    } finally {
-      setRotating(false);
     }
+    setRotating(false);
   };
 
   const handleDeleteSubagent = async (sub: ChiefSubagentItem) => {
@@ -325,16 +343,7 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
       return next;
     });
     try {
-      const res = await prismuxDaemonClient.requestJson<{
-        ok?: boolean;
-        activeSubagents?: ChiefSubagentItem[];
-        error?: string;
-      }>(`/v1/chief/subagents/${encodeURIComponent(sub.threadId)}`, {
-        method: "DELETE",
-      });
-      if (res && res.ok === false) {
-        throw new Error(res.error || "删除子代理失败");
-      }
+      const res = await deleteChiefSubagentRequest(sub.threadId);
       const nextSubagents = Array.isArray(res?.activeSubagents)
         ? res.activeSubagents
         : (state?.activeSubagents.filter((item) => item.threadId !== sub.threadId) ?? []);
@@ -350,14 +359,13 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
         title: "删除子代理失败",
         description: err instanceof Error ? err.message : "请确认 Prismux Daemon 在线",
       });
-    } finally {
-      setDeletingSubagentIds((prev) => {
-        if (!prev.has(sub.threadId)) return prev;
-        const next = new Set(prev);
-        next.delete(sub.threadId);
-        return next;
-      });
     }
+    setDeletingSubagentIds((prev) => {
+      if (!prev.has(sub.threadId)) return prev;
+      const next = new Set(prev);
+      next.delete(sub.threadId);
+      return next;
+    });
   };
 
   const title = formatChiefWorkspaceCapsuleTitle(state?.secretaryName);

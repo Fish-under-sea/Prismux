@@ -425,9 +425,8 @@ export function PrismuxUpdateReleaseModal() {
       prismuxUpdateNotifierStore.setMessages({
         error: err instanceof Error ? err.message : String(err),
       });
-    } finally {
-      prismuxUpdateNotifierStore.setDownloading(false);
     }
+    prismuxUpdateNotifierStore.setDownloading(false);
   };
 
   const handleInstallDownloaded = async () => {
@@ -464,9 +463,8 @@ export function PrismuxUpdateReleaseModal() {
       prismuxUpdateNotifierStore.setMessages({
         error: err instanceof Error ? err.message : String(err),
       });
-    } finally {
-      prismuxUpdateNotifierStore.setInstalling(false);
     }
+    prismuxUpdateNotifierStore.setInstalling(false);
   };
 
   if (!isOpen || (!update && !hasVerifiedPackage)) {

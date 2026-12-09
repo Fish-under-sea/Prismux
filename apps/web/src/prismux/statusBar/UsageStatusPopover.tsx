@@ -60,20 +60,22 @@ export function UsageStatusPopover({
   const handleRefresh = async () => {
     if (!onRefresh || refreshingLocal) return;
     setRefreshingLocal(true);
-    try {
-      await onRefresh();
-      setLocalRefreshedAt(Date.now());
-      setJustRefreshed(true);
-      if (flashTimerRef.current !== null) {
-        clearTimeout(flashTimerRef.current);
-      }
-      flashTimerRef.current = setTimeout(() => {
-        setJustRefreshed(false);
-        flashTimerRef.current = null;
-      }, 1_400);
-    } finally {
-      setRefreshingLocal(false);
-    }
+    await Promise.resolve()
+      .then(async () => {
+        await onRefresh();
+        setLocalRefreshedAt(Date.now());
+        setJustRefreshed(true);
+        if (flashTimerRef.current !== null) {
+          clearTimeout(flashTimerRef.current);
+        }
+        flashTimerRef.current = setTimeout(() => {
+          setJustRefreshed(false);
+          flashTimerRef.current = null;
+        }, 1_400);
+      })
+      .finally(() => {
+        setRefreshingLocal(false);
+      });
   };
 
   const isBusy = loading || refreshingLocal;

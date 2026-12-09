@@ -207,9 +207,8 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
         }
       } catch {
         // Daemon may still be starting; keep last known snapshot gracefully.
-      } finally {
-        if (manual) setRefreshing(false);
       }
+      if (manual) setRefreshing(false);
     },
     [daemon, daemonOverride, runtime],
   );
@@ -359,9 +358,8 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
           ),
         );
       }
-    } finally {
-      setOpening(false);
     }
+    setOpening(false);
   };
 
   const handleDeleteSubagent = async (sub: ChiefStatusSnapshotLite["activeSubagents"][number]) => {
@@ -406,14 +404,13 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
         title: "删除子代理失败",
         description: err instanceof Error ? err.message : "请确认 Prismux Daemon 在线",
       });
-    } finally {
-      setDeletingSubagentIds((prev) => {
-        if (!prev.has(sub.threadId)) return prev;
-        const next = new Set(prev);
-        next.delete(sub.threadId);
-        return next;
-      });
     }
+    setDeletingSubagentIds((prev) => {
+      if (!prev.has(sub.threadId)) return prev;
+      const next = new Set(prev);
+      next.delete(sub.threadId);
+      return next;
+    });
   };
 
   if (status?.enabled === false) {

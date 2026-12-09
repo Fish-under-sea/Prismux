@@ -273,80 +273,82 @@ export const RightPanelAgentSessionPane = memo(function RightPanelAgentSessionPa
     if (!trimmed || sending) return;
     setErrorMessage(null);
     setSending(true);
-    try {
-      const projectRef = await resolveProjectRefForCreation();
-      if (!projectRef || !activeInstanceId) {
-        await handlePromoteToMain();
-        return;
-      }
-
-      const targetThreadId = newThreadId();
-      const createdAt = new Date().toISOString();
-      const title = trimmed.length > 44 ? `${trimmed.slice(0, 44)}…` : trimmed;
-      const targetServerConfig =
-        environmentServerConfigs.get(projectRef.environmentId) ??
-        [...environmentServerConfigs.values()][0];
-      const targetDefaultEffort = resolveProjectSettings(
-        targetServerConfig?.settings ?? DEFAULT_SERVER_SETTINGS,
-        projectRef.projectId,
-      ).settings.defaultReasoningEffort;
-      const modelSelection = applyDefaultReasoningEffortToSelection(
-        createModelSelection(activeInstanceId, activeModel || DEFAULT_MODEL),
-        targetServerConfig?.providers ?? [],
-        targetDefaultEffort,
-      );
-
-      const result = await startThreadTurn({
-        environmentId: projectRef.environmentId,
-        input: {
-          threadId: targetThreadId,
-          message: {
-            messageId: newMessageId(),
-            role: "user",
-            text: trimmed,
-            attachments: [],
-          },
-          modelSelection,
-          titleSeed: title,
-          runtimeMode: DEFAULT_RUNTIME_MODE,
-          interactionMode: DEFAULT_INTERACTION_MODE,
-          bootstrap: {
-            createThread: {
-              projectId: projectRef.projectId,
-              title,
-              modelSelection,
-              runtimeMode: DEFAULT_RUNTIME_MODE,
-              interactionMode: DEFAULT_INTERACTION_MODE,
-              branch: null,
-              worktreePath: null,
-              createdAt,
-            },
-          },
-          createdAt,
-        },
-      });
-
-      if (result._tag === "Failure") {
-        if (!isAtomCommandInterrupted(result)) {
-          const err = squashAtomCommandFailure(result);
-          setErrorMessage(err instanceof Error ? err.message : "启动会话失败，请稍后重试。");
+    await Promise.resolve()
+      .then(async () => {
+        const projectRef = await resolveProjectRefForCreation();
+        if (!projectRef || !activeInstanceId) {
+          await handlePromoteToMain();
+          return;
         }
-        return;
-      }
 
-      const targetRef = scopeThreadRef(projectRef.environmentId, targetThreadId);
-      await waitForThreadShell(targetRef).catch(() => false);
-      setPrompt("");
-      onUpdateSurface({
-        title,
-        environmentId: projectRef.environmentId,
-        threadId: targetThreadId,
-        instanceId: activeInstanceId,
-        model: activeModel,
+        const targetThreadId = newThreadId();
+        const createdAt = new Date().toISOString();
+        const title = trimmed.length > 44 ? `${trimmed.slice(0, 44)}…` : trimmed;
+        const targetServerConfig =
+          environmentServerConfigs.get(projectRef.environmentId) ??
+          [...environmentServerConfigs.values()][0];
+        const targetDefaultEffort = resolveProjectSettings(
+          targetServerConfig?.settings ?? DEFAULT_SERVER_SETTINGS,
+          projectRef.projectId,
+        ).settings.defaultReasoningEffort;
+        const modelSelection = applyDefaultReasoningEffortToSelection(
+          createModelSelection(activeInstanceId, activeModel || DEFAULT_MODEL),
+          targetServerConfig?.providers ?? [],
+          targetDefaultEffort,
+        );
+
+        const result = await startThreadTurn({
+          environmentId: projectRef.environmentId,
+          input: {
+            threadId: targetThreadId,
+            message: {
+              messageId: newMessageId(),
+              role: "user",
+              text: trimmed,
+              attachments: [],
+            },
+            modelSelection,
+            titleSeed: title,
+            runtimeMode: DEFAULT_RUNTIME_MODE,
+            interactionMode: DEFAULT_INTERACTION_MODE,
+            bootstrap: {
+              createThread: {
+                projectId: projectRef.projectId,
+                title,
+                modelSelection,
+                runtimeMode: DEFAULT_RUNTIME_MODE,
+                interactionMode: DEFAULT_INTERACTION_MODE,
+                branch: null,
+                worktreePath: null,
+                createdAt,
+              },
+            },
+            createdAt,
+          },
+        });
+
+        if (result._tag === "Failure") {
+          if (!isAtomCommandInterrupted(result)) {
+            const err = squashAtomCommandFailure(result);
+            setErrorMessage(err instanceof Error ? err.message : "启动会话失败，请稍后重试。");
+          }
+          return;
+        }
+
+        const targetRef = scopeThreadRef(projectRef.environmentId, targetThreadId);
+        await waitForThreadShell(targetRef).catch(() => false);
+        setPrompt("");
+        onUpdateSurface({
+          title,
+          environmentId: projectRef.environmentId,
+          threadId: targetThreadId,
+          instanceId: activeInstanceId,
+          model: activeModel,
+        });
+      })
+      .finally(() => {
+        setSending(false);
       });
-    } finally {
-      setSending(false);
-    }
   };
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {

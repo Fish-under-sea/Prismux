@@ -22,13 +22,26 @@ function bannerItem(resetAt: Date, timestampFormat: TimestampFormat = "24-hour")
 }
 
 describe("usageLimitRecoveryBannerItem", () => {
-  it.each([
-    ["12-hour", "Resets 5:30 PM"],
-    ["24-hour", "Resets 17:30"],
-  ] as const)("formats a same-day reset with the %s setting", (timestampFormat, expected) => {
-    using _now = vi.spyOn(Date, "now").mockReturnValue(stoppedAt.getTime());
-    expect(bannerItem(new Date(2026, 9, 20, 17, 30), timestampFormat).description).toBe(expected);
-  });
+  it.each(["12-hour", "24-hour"] as const)(
+    "formats a same-day reset with the %s setting",
+    (timestampFormat) => {
+      using _now = vi.spyOn(Date, "now").mockReturnValue(stoppedAt.getTime());
+      const resetAt = new Date(2026, 9, 20, 17, 30);
+      const expectedTime = new Intl.DateTimeFormat(undefined, {
+        hour: "numeric",
+        minute: "2-digit",
+        hour12: timestampFormat === "12-hour",
+      }).format(resetAt);
+      const description = bannerItem(resetAt, timestampFormat).description;
+      expect(description).toBe(`Resets ${expectedTime}`);
+      if (timestampFormat === "12-hour") {
+        expect(description).toContain("5:30");
+        expect(description).not.toContain("17:30");
+      } else {
+        expect(description).toBe("Resets 17:30");
+      }
+    },
+  );
 
   it("names the day when the reset is tomorrow", () => {
     using _now = vi.spyOn(Date, "now").mockReturnValue(stoppedAt.getTime());

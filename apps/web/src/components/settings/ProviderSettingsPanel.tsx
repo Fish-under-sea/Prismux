@@ -944,77 +944,79 @@ export function EnvironmentProviderSettings({
     const target = pendingDeletion;
     deletingProviderRef.current = true;
     setIsDeletingProvider(true);
-    try {
-      const shouldClearTextGen =
-        settings.textGenerationModelSelection?.instanceId === target.instanceId &&
-        readEnvironmentScope(environmentId, AuthSettingsWriteScope);
-      const mutation = buildProviderRemovalMutation({
-        instanceId: target.instanceId,
-        removalKind: target.removalKind,
-      });
-      const updateResult = shouldClearTextGen
-        ? await persistProviderInstance(mutation, {
-            textGenerationModelSelection: null,
-          })
-        : await persistProviderInstance(mutation);
-      if (updateResult._tag === "Failure") {
-        if (!isAtomCommandInterrupted(updateResult)) {
-          const error = squashAtomCommandFailure(updateResult);
+    await Promise.resolve()
+      .then(async () => {
+        const shouldClearTextGen =
+          settings.textGenerationModelSelection?.instanceId === target.instanceId &&
+          readEnvironmentScope(environmentId, AuthSettingsWriteScope);
+        const mutation = buildProviderRemovalMutation({
+          instanceId: target.instanceId,
+          removalKind: target.removalKind,
+        });
+        const updateResult = shouldClearTextGen
+          ? await persistProviderInstance(mutation, {
+              textGenerationModelSelection: null,
+            })
+          : await persistProviderInstance(mutation);
+        if (updateResult._tag === "Failure") {
+          if (!isAtomCommandInterrupted(updateResult)) {
+            const error = squashAtomCommandFailure(updateResult);
+            toastManager.add({
+              type: "error",
+              title: gt("Could not delete provider configuration"),
+              description:
+                error instanceof Error
+                  ? (thrownErrorMessage(error, resolveNow) ?? error.message)
+                  : gt("The settings update failed."),
+            });
+          }
+          return;
+        }
+
+        const nextSelected = resolveNextSelectedProviderInstanceId(
+          rows,
+          target.instanceId,
+          selectedRow?.instanceId ?? selectedInstanceId,
+        );
+        setDismissedInstanceIds((previous) => {
+          const next = new Set(previous);
+          next.add(target.instanceId);
+          return next;
+        });
+        setSelectedInstanceId(nextSelected);
+        setInstanceMode(target.instanceId, null);
+        setPendingDeletion(null);
+        toastManager.add({
+          type: "success",
+          title: gt("Provider configuration deleted"),
+          description: gt("{provider} ({instanceId}) has been removed.", {
+            provider: target.displayName,
+            instanceId: target.instanceId,
+          }),
+        });
+
+        if (target.managedAcpAgentId === null) return;
+        // Concurrent removals race client snapshots; let the server decide whether the agent remains in use.
+        const uninstallResult = await uninstallAcpRegistryManagedBinary({
+          environmentId,
+          input: { agentId: target.managedAcpAgentId },
+        });
+        if (uninstallResult._tag === "Failure" && !isAtomCommandInterrupted(uninstallResult)) {
+          const error = squashAtomCommandFailure(uninstallResult);
           toastManager.add({
-            type: "error",
-            title: gt("Could not delete provider configuration"),
+            type: "warning",
+            title: gt("Provider deleted, but managed files remain"),
             description:
               error instanceof Error
                 ? (thrownErrorMessage(error, resolveNow) ?? error.message)
-                : gt("The settings update failed."),
+                : gt("Managed binary cleanup failed."),
           });
         }
-        return;
-      }
-
-      const nextSelected = resolveNextSelectedProviderInstanceId(
-        rows,
-        target.instanceId,
-        selectedRow?.instanceId ?? selectedInstanceId,
-      );
-      setDismissedInstanceIds((previous) => {
-        const next = new Set(previous);
-        next.add(target.instanceId);
-        return next;
+      })
+      .finally(() => {
+        deletingProviderRef.current = false;
+        setIsDeletingProvider(false);
       });
-      setSelectedInstanceId(nextSelected);
-      setInstanceMode(target.instanceId, null);
-      setPendingDeletion(null);
-      toastManager.add({
-        type: "success",
-        title: gt("Provider configuration deleted"),
-        description: gt("{provider} ({instanceId}) has been removed.", {
-          provider: target.displayName,
-          instanceId: target.instanceId,
-        }),
-      });
-
-      if (target.managedAcpAgentId === null) return;
-      // Concurrent removals race client snapshots; let the server decide whether the agent remains in use.
-      const uninstallResult = await uninstallAcpRegistryManagedBinary({
-        environmentId,
-        input: { agentId: target.managedAcpAgentId },
-      });
-      if (uninstallResult._tag === "Failure" && !isAtomCommandInterrupted(uninstallResult)) {
-        const error = squashAtomCommandFailure(uninstallResult);
-        toastManager.add({
-          type: "warning",
-          title: gt("Provider deleted, but managed files remain"),
-          description:
-            error instanceof Error
-              ? (thrownErrorMessage(error, resolveNow) ?? error.message)
-              : gt("Managed binary cleanup failed."),
-        });
-      }
-    } finally {
-      deletingProviderRef.current = false;
-      setIsDeletingProvider(false);
-    }
   });
 
   const resetDefaultInstance = useStableCallback(async (driverKind: ProviderDriverKind) => {

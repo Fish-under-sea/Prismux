@@ -149,10 +149,15 @@ function useCopyFixCommand() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const copyCommand = async (id: string, command: string) => {
+    if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
+      toastManager.add({
+        type: "error",
+        title: gt("Could not copy command"),
+        description: command,
+      });
+      return;
+    }
     try {
-      if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
-        throw new Error("Clipboard unavailable");
-      }
       await navigator.clipboard.writeText(command);
       setCopiedId(id);
       toastManager.add({
@@ -779,10 +784,9 @@ function PrismuxDiagnosticsContent({
         if (!options?.silent) {
           setErrorMsg(error instanceof Error ? error.message : String(error));
         }
-      } finally {
-        if (mountedRef.current && seq === requestSeqRef.current) {
-          setLoading(false);
-        }
+      }
+      if (mountedRef.current && seq === requestSeqRef.current) {
+        setLoading(false);
       }
     },
   );

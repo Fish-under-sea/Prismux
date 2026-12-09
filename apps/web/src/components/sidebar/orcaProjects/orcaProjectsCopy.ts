@@ -414,6 +414,13 @@ const EN_COPY: OrcaProjectsCopy = {
   cloneCancelledBadge: "Cancelled",
 };
 
+export const DEFAULT_PRIMARY_WORKSPACE_TITLES: ReadonlySet<string> = new Set([
+  EN_COPY.primaryWorkspaceBadge.toLowerCase(),
+  "primary workspace",
+  ZH_COPY.primaryWorkspaceBadge,
+  "默认工作区",
+]);
+
 export function getOrcaProjectsCopy(locale: string | null | undefined): OrcaProjectsCopy {
   const normalized = (locale ?? getActiveLocale() ?? "en").toLowerCase();
   return normalized.startsWith("zh") ? ZH_COPY : EN_COPY;

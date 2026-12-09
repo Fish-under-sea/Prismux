@@ -464,9 +464,8 @@ export function useDaemonPtySessions(
         }
       } catch {
         // Daemon unavailable in standalone/browser test mode.
-      } finally {
-        inFlight = false;
       }
+      inFlight = false;
     };
 
     const stopTimer = () => {

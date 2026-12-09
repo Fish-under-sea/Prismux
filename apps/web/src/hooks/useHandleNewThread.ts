@@ -167,14 +167,11 @@ export function createNewThreadHandler(router: AnyRouter) {
                 ? ("worktree" as const)
                 : ("local" as const)),
           }
-        : options?.workspaceId !== undefined
-          ? options
-          : options?.envMode === "worktree" && !options?.worktreePath
-            ? options
-            : {
-                ...options,
-                workspaceId: primaryWorkspaceId(projectRef.projectId),
-              };
+        : options;
+    const defaultWorkspaceIdForEnvMode = (envMode: DraftThreadEnvMode) =>
+      envMode === "worktree" && !resolvedOptions?.worktreePath
+        ? undefined
+        : primaryWorkspaceId(projectRef.projectId);
     const hasSeedPrompt = options?.prompt !== undefined && options.prompt.trim().length > 0;
     const resolveEphemeralPatch = (
       existingDraft?: Pick<DraftThreadState, "ephemeral"> | null,
@@ -452,7 +449,9 @@ export function createNewThreadHandler(router: AnyRouter) {
           if (openedMeanwhile || promotedMeanwhile || remappedMeanwhile || investedMeanwhile) {
             return null;
           }
+          const fallbackWorkspaceId = defaultWorkspaceIdForEnvMode(defaultEnvMode);
           workspaceContext = {
+            ...(fallbackWorkspaceId !== undefined ? { workspaceId: fallbackWorkspaceId } : {}),
             branch: null,
             worktreePath: null,
             envMode: defaultEnvMode,
@@ -585,12 +584,14 @@ export function createNewThreadHandler(router: AnyRouter) {
         });
         return { draftId: racedDraft.draftId, threadId: racedDraft.threadId };
       }
+      const initialWorkspaceId =
+        resolvedOptions?.workspaceId !== undefined
+          ? resolvedOptions.workspaceId
+          : defaultWorkspaceIdForEnvMode(initialEnvMode);
       setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, draftId, {
         threadId,
         createdAt,
-        ...(resolvedOptions?.workspaceId !== undefined
-          ? { workspaceId: resolvedOptions.workspaceId }
-          : {}),
+        ...(initialWorkspaceId !== undefined ? { workspaceId: initialWorkspaceId } : {}),
         branch: resolvedOptions?.branch ?? null,
         worktreePath: resolvedOptions?.worktreePath ?? null,
         envMode: initialEnvMode,

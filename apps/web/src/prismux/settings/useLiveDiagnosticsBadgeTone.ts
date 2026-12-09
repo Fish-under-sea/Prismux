@@ -98,9 +98,8 @@ export function useLiveDiagnosticsBadgeTone(
       setTone(resolveNormalizedDiagnosticsBadgeTone(report));
     } catch {
       // Leave existing tone intact if Daemon diagnostics is temporarily unreachable.
-    } finally {
-      inFlightRef.current = false;
     }
+    inFlightRef.current = false;
   });
 
   const handleRefreshRequest = useStableCallback((reason: DiagnosticsRefreshReason) => {

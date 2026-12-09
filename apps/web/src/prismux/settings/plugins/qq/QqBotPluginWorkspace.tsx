@@ -43,6 +43,7 @@ import {
   ZoomOutIcon,
 } from "lucide-react";
 
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "../../../../lib/utils";
 import { SettingsPageContainer } from "../../../../components/settings/settingsLayout";
 import { Button } from "../../../../components/ui/button";
@@ -404,9 +405,8 @@ export function QqBotPluginWorkspace() {
       }
     } catch {
       // Non-fatal: older plugin version may not expose /webui/credentials yet
-    } finally {
-      setLoadingWebUiCreds(false);
     }
+    setLoadingWebUiCreds(false);
   }, [daemon]);
 
   const copyTextWithToast = useCallback(async (label: string, text: string) => {
@@ -463,7 +463,16 @@ export function QqBotPluginWorkspace() {
         text: `无法读取 QQBOT 插件状态：${err instanceof Error ? err.message : String(err)}`,
       });
     }
-  }, [configHydrated, daemon]);
+  }, [
+    configHydrated,
+    daemon,
+    setGroupsText,
+    setIsolatedQqPath,
+    setOwnerQqId,
+    setWsUrl,
+    setWslDisplayInput,
+    setWslDistroInput,
+  ]);
 
   const loadEnvironment = useCallback(async () => {
     if (!daemon) return;
@@ -480,10 +489,9 @@ export function QqBotPluginWorkspace() {
       }
     } catch {
       // Non-fatal: env report can be refreshed manually
-    } finally {
-      setEnvDetectSettled(true);
     }
-  }, [daemon, isolatedQqPath, wslDistroInput]);
+    setEnvDetectSettled(true);
+  }, [daemon, isolatedQqPath, setIsolatedQqPath, setWslDistroInput, wslDistroInput]);
 
   const [installedPluginVersion, setInstalledPluginVersion] = useState<string | null>(null);
 
@@ -645,13 +653,12 @@ export function QqBotPluginWorkspace() {
           description: rawMessage,
         });
       }
-    } finally {
-      await loadStatusAndLogs();
-      if (shouldRefreshEnv) {
-        await loadEnvironment();
-      }
-      setBusyAction(null);
     }
+    await loadStatusAndLogs();
+    if (shouldRefreshEnv) {
+      await loadEnvironment();
+    }
+    setBusyAction(null);
   };
 
   const handleUpgradeQqPluginInPlace = async () => {
@@ -979,12 +986,11 @@ export function QqBotPluginWorkspace() {
         title: "虚拟屏点击未生效",
         description: msg,
       });
-    } finally {
-      setQrInteractBusy(false);
-      window.setTimeout(() => {
-        setClickRipple((prev) => (prev?.id === rippleId ? null : prev));
-      }, 650);
     }
+    setQrInteractBusy(false);
+    window.setTimeout(() => {
+      setClickRipple((prev) => (prev?.id === rippleId ? null : prev));
+    }, 650);
   };
 
   const parsedGroupsFromInput = useMemo(
@@ -1002,16 +1008,17 @@ export function QqBotPluginWorkspace() {
     [authorizedGroupsKey],
   );
 
+  const statusConfig = status?.config;
   const routingDirty = useMemo(() => {
-    if (!status?.config) return false;
-    const savedGroups = (status.config.authorizedGroups ?? []).join(",");
+    if (!statusConfig) return false;
+    const savedGroups = (statusConfig.authorizedGroups ?? []).join(",");
     return (
-      ownerQqId.trim() !== (status.config.ownerQqId || "").trim() ||
-      wsUrl.trim() !== (status.config.wsUrl || "ws://127.0.0.1:3001").trim() ||
+      ownerQqId.trim() !== (statusConfig.ownerQqId || "").trim() ||
+      wsUrl.trim() !== (statusConfig.wsUrl || "ws://127.0.0.1:3001").trim() ||
       parsedGroupsFromInput.join(",") !== savedGroups ||
       accessTokenInput.trim().length > 0
     );
-  }, [accessTokenInput, ownerQqId, parsedGroupsFromInput, status?.config, wsUrl]);
+  }, [accessTokenInput, ownerQqId, parsedGroupsFromInput, statusConfig, wsUrl]);
 
   const stableDaemonRequestJson = useCallback(
     <T,>(path: string, init?: RequestInit): Promise<T> => {
@@ -1022,8 +1029,6 @@ export function QqBotPluginWorkspace() {
     },
     [daemon],
   );
-
-  const restartActiveModeRef = useRef<() => Promise<void>>(async () => {});
 
   const handleSaveOneBotConfig = async () => {
     await runAction("save-config", async () => {
@@ -1130,13 +1135,12 @@ export function QqBotPluginWorkspace() {
   const activeModeCard = MODE_CARDS.find((c) => c.mode === activeMode) ?? MODE_CARDS[0]!;
   const licenseAccepted = settings?.licenseAccepted === true;
 
-  restartActiveModeRef.current = async () => {
+  const stableRestartRuntime = useStableCallback(async () => {
     await runAction("restart-mode", async () => {
       await postJson(`${API_BASE}/mode/restart`, { mode: activeMode });
       setFeedback({ tone: "ok", text: "已重启 NeroNet 运行实例，新动作开关已生效。" });
     });
-  };
-  const stableRestartRuntime = useCallback(() => restartActiveModeRef.current(), []);
+  });
 
   const activeDepsChecklist: ReadonlyArray<{
     readonly id: string;
@@ -1145,7 +1149,7 @@ export function QqBotPluginWorkspace() {
     readonly actionKey?: string;
     readonly actionLabel?: string;
     readonly busyLabel?: string;
-    readonly onAction?: () => void;
+    readonly actionKind?: "install-win-qq" | "install-win-neronet";
     readonly disabledReason?: string;
   }> = (() => {
     if (activeMode === "wsl-linux") {
@@ -1199,7 +1203,7 @@ export function QqBotPluginWorkspace() {
         actionKey: "install-win-qq",
         actionLabel: "联网下载官方 Windows QQ",
         busyLabel: "下载官方 QQ 中…",
-        onAction: () => void handleInstallWindowsQq(),
+        actionKind: "install-win-qq",
       },
       {
         id: "win-neronet",
@@ -1208,7 +1212,7 @@ export function QqBotPluginWorkspace() {
         actionKey: "install:win-x64",
         actionLabel: `下载 NeroNet ${attribution.recommendedVersion} 运行时`,
         busyLabel: "下载并校验运行时中…",
-        onAction: () => void handleInstallNeroNet("win-x64"),
+        actionKind: "install-win-neronet",
         ...(!licenseAccepted ? { disabledReason: "请先完成第 1 步确认非商业许可" } : {}),
       },
     ];
@@ -2111,9 +2115,9 @@ export function QqBotPluginWorkspace() {
                             const isFirstPendingAction =
                               currentGuideStep === 3 &&
                               !dep.ready &&
-                              dep.onAction !== undefined &&
+                              dep.actionKind !== undefined &&
                               activeDepsChecklist.findIndex(
-                                (item) => !item.ready && item.onAction !== undefined,
+                                (item) => !item.ready && item.actionKind !== undefined,
                               ) === idx;
                             return (
                               <li
@@ -2139,14 +2143,20 @@ export function QqBotPluginWorkspace() {
                                     <span className="rounded-full border border-emerald-500/35 bg-emerald-500/12 px-2 py-0.5 text-[11px] font-medium text-emerald-400">
                                       已就绪
                                     </span>
-                                  ) : dep.onAction ? (
+                                  ) : dep.actionKind ? (
                                     <Button
                                       size="xs"
                                       variant={isFirstPendingAction ? "default" : "outline"}
                                       disabled={busyAction !== null || Boolean(dep.disabledReason)}
                                       title={dep.disabledReason}
                                       className="active:scale-[0.98] transition-transform"
-                                      onClick={dep.onAction}
+                                      onClick={() => {
+                                        if (dep.actionKind === "install-win-qq") {
+                                          void handleInstallWindowsQq();
+                                        } else if (dep.actionKind === "install-win-neronet") {
+                                          void handleInstallNeroNet("win-x64");
+                                        }
+                                      }}
                                     >
                                       {isThisBusy ? (
                                         <Loader2Icon className="size-3.5 animate-spin" />

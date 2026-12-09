@@ -212,9 +212,8 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
     } catch (err) {
       setEmailEnabled(!nextEnabled);
       onError(err instanceof Error ? err.message : "切换邮箱接入状态失败");
-    } finally {
-      setTogglingEmail(false);
     }
+    setTogglingEmail(false);
   };
 
   const handleSavePolicy = async () => {
@@ -231,9 +230,8 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
       onStatus("已保存主秘书多渠道口径与并发子代理治理策略。");
     } catch (err) {
       onError(err instanceof Error ? err.message : "保存主秘书策略失败");
-    } finally {
-      setSaving(false);
     }
+    setSaving(false);
   };
 
   const handleOpenWorkspace = async () => {
@@ -260,9 +258,8 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
       }
     } catch (err) {
       onError(err instanceof Error ? err.message : "无法打开主秘书工作区");
-    } finally {
-      setOpeningWorkspace(false);
     }
+    setOpeningWorkspace(false);
   };
 
   const handleRotate = async () => {
@@ -277,9 +274,8 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
       void loadPolicyAndStatus();
     } catch (err) {
       onError(err instanceof Error ? err.message : "轮换会话失败");
-    } finally {
-      setRotating(false);
     }
+    setRotating(false);
   };
 
   const workspaceTitle = formatChiefWorkspaceCapsuleTitle(secretaryName);

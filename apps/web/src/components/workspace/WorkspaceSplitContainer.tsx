@@ -1596,171 +1596,173 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
       if (materializingTabIdsRef.current.has(tab.id)) return;
       materializingTabIdsRef.current.add(tab.id);
       const bindingToken = {};
-      try {
-        const store = useWorkspaceTabsStore.getState();
-        const primaryPane = store.panes[store.primaryPaneId];
-        const tabStillInPrimary = Boolean(
-          primaryPane?.tabIds.includes(tab.id) && store.tabs[tab.id],
-        );
-        const draftStore = useComposerDraftStore.getState();
-        const draftLookup = getLiveComposerDraftStateLookup();
-        const existingPrimaryUnused = findPrimaryUnusedDraftTab(
-          store,
-          draftLookup,
-          tabStillInPrimary ? tab.id : null,
-        );
-        const targetReuseTabId = tabStillInPrimary ? tab.id : (existingPrimaryUnused?.id ?? null);
+      await Promise.resolve()
+        .then(async () => {
+          const store = useWorkspaceTabsStore.getState();
+          const primaryPane = store.panes[store.primaryPaneId];
+          const tabStillInPrimary = Boolean(
+            primaryPane?.tabIds.includes(tab.id) && store.tabs[tab.id],
+          );
+          const draftStore = useComposerDraftStore.getState();
+          const draftLookup = getLiveComposerDraftStateLookup();
+          const existingPrimaryUnused = findPrimaryUnusedDraftTab(
+            store,
+            draftLookup,
+            tabStillInPrimary ? tab.id : null,
+          );
+          const targetReuseTabId = tabStillInPrimary ? tab.id : (existingPrimaryUnused?.id ?? null);
 
-        const matchedEntry =
-          (tab.instanceId
-            ? instanceEntries.find((entry) => entry.instanceId === tab.instanceId)
-            : undefined) ??
-          (tab.providerId
-            ? instanceEntries.find(
-                (entry) =>
-                  entry.enabled &&
-                  (resolveProviderBrandIdForEntry(entry) === tab.providerId ||
-                    entry.driverKind === tab.providerId ||
-                    resolveAgentBrandId(resolveProviderBrandIdForEntry(entry)) ===
-                      resolveAgentBrandId(tab.providerId) ||
-                    formatAgentBrandName(entry.driverKind).toLowerCase() ===
-                      formatAgentBrandName(tab.providerId).toLowerCase()),
-              )
-            : undefined) ??
-          routeProviderMetadata.entry ??
-          resolveComposerProviderSelection({
-            entries: instanceEntries,
-            candidateInstanceIds: [stickyActiveProvider],
-            lockedProvider: null,
-            lockedInstanceId: null,
-          }).selectedProviderEntry ??
-          instanceEntries.find((entry) => entry.enabled) ??
-          instanceEntries[0] ??
-          null;
-        const resolvedModel =
-          tab.model ??
-          matchedEntry?.models.find((model) => model.isDefault && !model.isCustom)?.slug ??
-          matchedEntry?.models.find((model) => !model.isCustom)?.slug ??
-          matchedEntry?.models[0]?.slug ??
-          (matchedEntry ? DEFAULT_MODEL_BY_PROVIDER[matchedEntry.driverKind] : null) ??
-          null;
-        const modelSelection =
-          matchedEntry && resolvedModel
-            ? createModelSelection(matchedEntry.instanceId, resolvedModel)
-            : null;
-        const resolvedProviderId = matchedEntry
-          ? resolveProviderBrandIdForEntry(matchedEntry)
-          : (tab.providerId ?? null);
-        const resolvedInstanceId = matchedEntry?.instanceId ?? tab.instanceId ?? null;
-        const resolvedTitle = matchedEntry
-          ? resolveProviderEntryDisplayName(matchedEntry)
-          : tab.providerId
-            ? formatAgentBrandName(tab.providerId)
-            : "新会话";
+          const matchedEntry =
+            (tab.instanceId
+              ? instanceEntries.find((entry) => entry.instanceId === tab.instanceId)
+              : undefined) ??
+            (tab.providerId
+              ? instanceEntries.find(
+                  (entry) =>
+                    entry.enabled &&
+                    (resolveProviderBrandIdForEntry(entry) === tab.providerId ||
+                      entry.driverKind === tab.providerId ||
+                      resolveAgentBrandId(resolveProviderBrandIdForEntry(entry)) ===
+                        resolveAgentBrandId(tab.providerId) ||
+                      formatAgentBrandName(entry.driverKind).toLowerCase() ===
+                        formatAgentBrandName(tab.providerId).toLowerCase()),
+                )
+              : undefined) ??
+            routeProviderMetadata.entry ??
+            resolveComposerProviderSelection({
+              entries: instanceEntries,
+              candidateInstanceIds: [stickyActiveProvider],
+              lockedProvider: null,
+              lockedInstanceId: null,
+            }).selectedProviderEntry ??
+            instanceEntries.find((entry) => entry.enabled) ??
+            instanceEntries[0] ??
+            null;
+          const resolvedModel =
+            tab.model ??
+            matchedEntry?.models.find((model) => model.isDefault && !model.isCustom)?.slug ??
+            matchedEntry?.models.find((model) => !model.isCustom)?.slug ??
+            matchedEntry?.models[0]?.slug ??
+            (matchedEntry ? DEFAULT_MODEL_BY_PROVIDER[matchedEntry.driverKind] : null) ??
+            null;
+          const modelSelection =
+            matchedEntry && resolvedModel
+              ? createModelSelection(matchedEntry.instanceId, resolvedModel)
+              : null;
+          const resolvedProviderId = matchedEntry
+            ? resolveProviderBrandIdForEntry(matchedEntry)
+            : (tab.providerId ?? null);
+          const resolvedInstanceId = matchedEntry?.instanceId ?? tab.instanceId ?? null;
+          const resolvedTitle = matchedEntry
+            ? resolveProviderEntryDisplayName(matchedEntry)
+            : tab.providerId
+              ? formatAgentBrandName(tab.providerId)
+              : "新会话";
 
-        // If another live unused draft tab already exists in the primary pane (e.g. handoff from
-        // a secondary pane or duplicate legacy tab), reuse that live draft directly in-place.
-        if (
-          !tabStillInPrimary &&
-          existingPrimaryUnused?.kind === "draft" &&
-          existingPrimaryUnused.draftId
-        ) {
-          const liveDraftId = existingPrimaryUnused.draftId;
-          const liveSession = draftStore.getDraftSession(liveDraftId);
+          // If another live unused draft tab already exists in the primary pane (e.g. handoff from
+          // a secondary pane or duplicate legacy tab), reuse that live draft directly in-place.
           if (
-            liveSession &&
-            !liveSession.promotedTo &&
-            !draftStore.getPromotedDraftRedirect(liveDraftId)
+            !tabStillInPrimary &&
+            existingPrimaryUnused?.kind === "draft" &&
+            existingPrimaryUnused.draftId
           ) {
-            if (modelSelection) {
-              draftStore.setModelSelection(liveDraftId, modelSelection, {
-                explicit: true,
-                replaceOptions: true,
+            const liveDraftId = existingPrimaryUnused.draftId;
+            const liveSession = draftStore.getDraftSession(liveDraftId);
+            if (
+              liveSession &&
+              !liveSession.promotedTo &&
+              !draftStore.getPromotedDraftRedirect(liveDraftId)
+            ) {
+              if (modelSelection) {
+                draftStore.setModelSelection(liveDraftId, modelSelection, {
+                  explicit: true,
+                  replaceOptions: true,
+                });
+              }
+              useWorkspaceTabsStore.getState().openTab(
+                {
+                  kind: "draft",
+                  draftId: liveDraftId,
+                  environmentId: liveSession.environmentId,
+                  threadId: liveSession.threadId,
+                  providerId: resolvedProviderId,
+                  instanceId: resolvedInstanceId,
+                  model: resolvedModel,
+                  title: resolvedTitle,
+                  reuseExisting: true,
+                  reuseUnusedDraftTabId: existingPrimaryUnused.id,
+                },
+                store.primaryPaneId,
+              );
+              void navigate({
+                to: "/draft/$draftId",
+                params: buildDraftThreadRouteParams(liveDraftId),
               });
+              return;
             }
-            useWorkspaceTabsStore.getState().openTab(
-              {
-                kind: "draft",
-                draftId: liveDraftId,
-                environmentId: liveSession.environmentId,
-                threadId: liveSession.threadId,
-                providerId: resolvedProviderId,
-                instanceId: resolvedInstanceId,
-                model: resolvedModel,
-                title: resolvedTitle,
-                reuseExisting: true,
-                reuseUnusedDraftTabId: existingPrimaryUnused.id,
-              },
-              store.primaryPaneId,
-            );
-            void navigate({
-              to: "/draft/$draftId",
-              params: buildDraftThreadRouteParams(liveDraftId),
-            });
+          }
+
+          const resolvedProject = await resolveProjectRefForMainLaunch();
+          if (!resolvedProject) {
+            if (tabStillInPrimary) {
+              const latestStore = useWorkspaceTabsStore.getState();
+              latestStore.closeTab(tab.id, latestStore.primaryPaneId);
+            }
+            void navigate({ to: "/" });
             return;
           }
-        }
-
-        const resolvedProject = await resolveProjectRefForMainLaunch();
-        if (!resolvedProject) {
-          if (tabStillInPrimary) {
-            const latestStore = useWorkspaceTabsStore.getState();
-            latestStore.closeTab(tab.id, latestStore.primaryPaneId);
-          }
-          void navigate({ to: "/" });
-          return;
-        }
-        const { projectRef, fromScratch } = resolvedProject;
-        pendingDraftTabBindingRef.current = {
-          token: bindingToken,
-          tabId: targetReuseTabId,
-          originRouteKey: routeKey,
-          title: resolvedTitle,
-          providerId: resolvedProviderId,
-          instanceId: resolvedInstanceId,
-          model: resolvedModel,
-        };
-        const opened = await handleNewThread(projectRef, {
-          forceNew: false,
-          ...(fromScratch ? { envMode: "local" as const } : {}),
-          ...(modelSelection ? { modelSelection } : {}),
-        }).catch(() => null);
-        if (!opened) {
-          if (tabStillInPrimary) {
-            const latestStore = useWorkspaceTabsStore.getState();
-            latestStore.closeTab(tab.id, latestStore.primaryPaneId);
-          }
-          void navigate({ to: "/" });
-          return;
-        }
-        if (modelSelection) {
-          useComposerDraftStore.getState().setModelSelection(opened.draftId, modelSelection, {
-            explicit: true,
-            replaceOptions: true,
-          });
-        }
-        const latestStore = useWorkspaceTabsStore.getState();
-        latestStore.openTab(
-          {
-            kind: "draft",
-            draftId: opened.draftId,
-            environmentId: projectRef.environmentId,
-            threadId: opened.threadId,
+          const { projectRef, fromScratch } = resolvedProject;
+          pendingDraftTabBindingRef.current = {
+            token: bindingToken,
+            tabId: targetReuseTabId,
+            originRouteKey: routeKey,
+            title: resolvedTitle,
             providerId: resolvedProviderId,
             instanceId: resolvedInstanceId,
             model: resolvedModel,
-            title: resolvedTitle,
-            reuseExisting: true,
-            reuseUnusedDraftTabId: targetReuseTabId,
-          },
-          latestStore.primaryPaneId,
-        );
-      } finally {
-        if (pendingDraftTabBindingRef.current?.token === bindingToken) {
-          pendingDraftTabBindingRef.current = null;
-        }
-        materializingTabIdsRef.current.delete(tab.id);
-      }
+          };
+          const opened = await handleNewThread(projectRef, {
+            forceNew: false,
+            ...(fromScratch ? { envMode: "local" as const } : {}),
+            ...(modelSelection ? { modelSelection } : {}),
+          }).catch(() => null);
+          if (!opened) {
+            if (tabStillInPrimary) {
+              const latestStore = useWorkspaceTabsStore.getState();
+              latestStore.closeTab(tab.id, latestStore.primaryPaneId);
+            }
+            void navigate({ to: "/" });
+            return;
+          }
+          if (modelSelection) {
+            useComposerDraftStore.getState().setModelSelection(opened.draftId, modelSelection, {
+              explicit: true,
+              replaceOptions: true,
+            });
+          }
+          const latestStore = useWorkspaceTabsStore.getState();
+          latestStore.openTab(
+            {
+              kind: "draft",
+              draftId: opened.draftId,
+              environmentId: projectRef.environmentId,
+              threadId: opened.threadId,
+              providerId: resolvedProviderId,
+              instanceId: resolvedInstanceId,
+              model: resolvedModel,
+              title: resolvedTitle,
+              reuseExisting: true,
+              reuseUnusedDraftTabId: targetReuseTabId,
+            },
+            latestStore.primaryPaneId,
+          );
+        })
+        .finally(() => {
+          if (pendingDraftTabBindingRef.current?.token === bindingToken) {
+            pendingDraftTabBindingRef.current = null;
+          }
+          materializingTabIdsRef.current.delete(tab.id);
+        });
     },
     [
       handleNewThread,
@@ -2423,42 +2425,44 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
         instanceId: input.instanceId,
         model: input.model,
       };
-      try {
-        const opened = await handleNewThread(projectRef, {
-          forceNew: false,
-          prompt: input.prompt,
-          ...(fromScratch ? { envMode: "local" as const } : {}),
-          ...(modelSelection ? { modelSelection } : {}),
-        });
-        if (opened) {
-          if (modelSelection) {
-            useComposerDraftStore.getState().setModelSelection(opened.draftId, modelSelection, {
-              explicit: true,
-              replaceOptions: true,
-            });
+      await Promise.resolve()
+        .then(async () => {
+          const opened = await handleNewThread(projectRef, {
+            forceNew: false,
+            prompt: input.prompt,
+            ...(fromScratch ? { envMode: "local" as const } : {}),
+            ...(modelSelection ? { modelSelection } : {}),
+          });
+          if (opened) {
+            if (modelSelection) {
+              useComposerDraftStore.getState().setModelSelection(opened.draftId, modelSelection, {
+                explicit: true,
+                replaceOptions: true,
+              });
+            }
+            const latestStore = useWorkspaceTabsStore.getState();
+            latestStore.openTab(
+              {
+                kind: "draft",
+                draftId: opened.draftId,
+                environmentId: projectRef.environmentId,
+                threadId: opened.threadId,
+                providerId: resolvedProviderId,
+                instanceId: input.instanceId,
+                model: input.model,
+                title: resolvedTitle,
+                reuseExisting: true,
+                reuseUnusedDraftTabId: reuseTabId,
+              },
+              latestStore.primaryPaneId,
+            );
           }
-          const latestStore = useWorkspaceTabsStore.getState();
-          latestStore.openTab(
-            {
-              kind: "draft",
-              draftId: opened.draftId,
-              environmentId: projectRef.environmentId,
-              threadId: opened.threadId,
-              providerId: resolvedProviderId,
-              instanceId: input.instanceId,
-              model: input.model,
-              title: resolvedTitle,
-              reuseExisting: true,
-              reuseUnusedDraftTabId: reuseTabId,
-            },
-            latestStore.primaryPaneId,
-          );
-        }
-      } finally {
-        if (pendingDraftTabBindingRef.current?.token === bindingToken) {
-          pendingDraftTabBindingRef.current = null;
-        }
-      }
+        })
+        .finally(() => {
+          if (pendingDraftTabBindingRef.current?.token === bindingToken) {
+            pendingDraftTabBindingRef.current = null;
+          }
+        });
     },
     [handleNewThread, instanceEntries, resolveProjectRefForMainLaunch, routeKey],
   );

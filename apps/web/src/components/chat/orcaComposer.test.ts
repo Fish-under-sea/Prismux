@@ -333,7 +333,7 @@ describe("Orca composer redesign, 4-tier permissions, reasoning slider & fast mo
       );
 
     // 1. Claude: ONLY Fast Mode & Ultracode (English Title-Case, zero Chinese 快速, hides noisy toggles)
-    //    AND 7-level effort slider uses Mini / Low / Med / High / XHigh / Max / Ultra ticks with full names in tooltip
+    //    AND 7-level effort slider uses Mini / Low / Med / High / XHigh / Max / Ultra ticks with full names in aria-description
     const claudeHtml = renderFooter("claudeAgent", claudeModelWithExtra, [
       { id: "effort", value: "ultra" },
       { id: "fastMode", value: true },
@@ -346,10 +346,10 @@ describe("Orca composer redesign, 4-tier permissions, reasoning slider & fast mo
     for (const shortTick of ["Mini", "Low", "Med", "High", "XHigh", "Max", "Ultra"]) {
       expect(claudeHtml).toContain(`>${shortTick}<`);
     }
-    expect(claudeHtml).toContain('title="Minimal"');
-    expect(claudeHtml).toContain('title="Medium"');
-    expect(claudeHtml).toContain('title="Extra High"');
-    expect(claudeHtml).toContain('title="Ultra"');
+    expect(claudeHtml).toContain('aria-description="Minimal"');
+    expect(claudeHtml).toContain('aria-description="Medium"');
+    expect(claudeHtml).toContain('aria-description="Extra High"');
+    expect(claudeHtml).toContain('aria-description="Ultra"');
 
     // 2. Codex: ONLY Fast & Ultra Fast (mutually exclusive, hides Flex / Priority)
     const codexHtml = renderFooter("codex", codexModelWithUltraFast, [

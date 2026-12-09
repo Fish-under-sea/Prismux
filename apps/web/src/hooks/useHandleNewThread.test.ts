@@ -157,7 +157,8 @@ vi.mock("@prismux/client-runtime/environment", () => ({
   scopeProjectRef: (environmentId: string, projectId: string) => ({ environmentId, projectId }),
   scopeThreadRef: (environmentId: string, threadId: string) => ({ environmentId, threadId }),
 }));
-vi.mock("@prismux/core-contracts", () => ({
+vi.mock("@prismux/core-contracts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@prismux/core-contracts")>()),
   DEFAULT_RUNTIME_MODE: "default",
   DEFAULT_SERVER_SETTINGS: {},
 }));
@@ -187,7 +188,8 @@ vi.mock("@tanstack/react-router", () => ({
   useParams: () => null,
   useRouter: () => testState.router,
 }));
-vi.mock("react", () => ({
+vi.mock("react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("react")>()),
   useCallback: <T>(callback: T) => callback,
   useMemo: <T>(factory: () => T) => factory(),
 }));
@@ -210,17 +212,25 @@ vi.mock("../lib/chatThreadActions", async (importOriginal) => ({
   hasExplicitComposerModelSelection: () => false,
   resolveNewThreadModelSelectionOverride: () => null,
 }));
-vi.mock("../providerInstances", () => ({ resolveDefaultProviderModelSelection: () => null }));
+vi.mock("../providerInstances", () => ({
+  resolveDefaultProviderModelSelection: () => null,
+  resolveProjectDefaultProviderModelSelection: () => null,
+}));
 vi.mock("../lib/prismuxProjectFileDefaults", () => ({
   readPrismuxProjectFile: () => testState.projectFileRead,
 }));
-vi.mock("../lib/utils", () => ({
+vi.mock("../lib/utils", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/utils")>()),
   newDraftId: () => "draft-delayed",
   newThreadId: () => "thread-delayed",
+}));
+vi.mock("../components/ui/toast", () => ({
+  toastManager: { add: vi.fn() },
 }));
 vi.mock("@prismux/client-runtime/state/project-grouping", () => ({
   deriveLogicalProjectKeyFromSettings: () => "remote-project",
   getProjectOrderKey: () => "remote-project",
+  resolveGroupDefaultProject: (projects: unknown[]) => projects[0] ?? null,
   selectProjectGroupingSettings: () => ({}),
 }));
 vi.mock("../state/entities", () => {
@@ -234,9 +244,12 @@ vi.mock("../state/entities", () => {
   return {
     readProject: () => (testState.projectRemoved ? null : project),
     readProjects: () => (testState.projectRemoved ? [] : [project]),
+    readProjectWorkspaces: () => [],
+    readWorkspace: () => null,
     readThreadShell: () => null,
     readThreadShells: () => [],
     useProjects: () => [],
+    useQuietThreadShell: () => null,
     useThread: () => null,
   };
 });
@@ -250,13 +263,18 @@ vi.mock("../state/server", () => ({
   primaryServerSettingsAtom: "primary-settings",
 }));
 vi.mock("../threadRoutes", () => ({
+  buildThreadRouteParams: (ref: unknown) => ref,
   resolveThreadRouteTarget: () => testState.openDraftRoute,
 }));
 vi.mock("../uiStateStore", () => ({
   legacyProjectCwdPreferenceKey: () => "remote-project",
   useUiStateStore: () => [],
 }));
-vi.mock("./useSettings", () => ({ getClientSettings: () => ({}) }));
+vi.mock("./useSettings", () => ({
+  getClientSettings: () => ({}),
+  useClientSettings: (select?: (settings: Record<string, unknown>) => unknown) =>
+    select ? select({}) : {},
+}));
 
 import { resolveDefaultProjectRef, useNewThreadHandler } from "./useHandleNewThread";
 

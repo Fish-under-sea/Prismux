@@ -667,7 +667,7 @@ describe("SidebarChrome Orca header order & footer utility cleanup", () => {
     expect(fullRailHtml).toContain('aria-label="搜索"');
     expect(fullRailHtml).toContain('aria-label="服务体检"');
     expect(fullRailHtml).toContain('aria-label="定时任务"');
-    expect(fullRailHtml).toContain('aria-label="夜间工场与邮箱"');
+    expect(fullRailHtml).toContain('aria-label="夜间工场"');
     expect(fullRailHtml).not.toContain('aria-label="Prismux 手机端"');
     expect(fullRailHtml).toContain('aria-label="通知"');
     expect(fullRailHtml).toContain('aria-label="添加项目"');
@@ -678,7 +678,7 @@ describe("SidebarChrome Orca header order & footer utility cleanup", () => {
     expect(fullRailHtml).toContain('data-sidebar-utility-item="tasks"');
     expect(fullRailHtml).toContain('aria-label="任务面板"');
     expect(fullRailHtml).toContain('data-sidebar-utility-item="workspace-board"');
-    expect(fullRailHtml).toContain('aria-label="工作区板"');
+    expect(fullRailHtml).toContain('aria-label="实时指挥台"');
     expect(fullRailHtml).not.toContain('data-sidebar-utility-item="issues"');
     expect(fullRailHtml).not.toContain('data-sidebar-utility-item="pull-requests"');
     expect(fullRailHtml).toContain('data-sidebar-utility-item="settings"');
@@ -853,10 +853,10 @@ describe("SidebarChrome Orca header order & footer utility cleanup", () => {
 
       const zhTexts = zhPopups.map((popup) => popup.text);
       expect(zhTexts).toContain("展开侧边栏");
-      expect(zhTexts).toContain("搜索");
+      expect(zhTexts.some((text) => /^搜索\s+(?:Ctrl\+K|⌘K)$/.test(text))).toBe(true);
       expect(zhTexts).toContain("服务体检");
       expect(zhTexts).toContain("定时任务");
-      expect(zhTexts).toContain("夜间工场与邮箱");
+      expect(zhTexts).toContain("夜间工场");
       expect(zhTexts).not.toContain("Prismux 手机端");
       expect(zhTexts).toContain("通知");
       expect(zhTexts).toContain("添加项目");
@@ -864,7 +864,7 @@ describe("SidebarChrome Orca header order & footer utility cleanup", () => {
       expect(zhTexts).toContain("修复侧边栏 Prismux");
       expect(zhTexts).toContain("定位当前会话");
       expect(zhTexts).toContain("任务面板");
-      expect(zhTexts).toContain("工作区板");
+      expect(zhTexts).toContain("实时指挥台");
       expect(zhTexts).not.toContain("issue");
       expect(zhTexts).not.toContain("PR");
       expect(zhTexts).toContain("设置");
@@ -904,7 +904,7 @@ describe("SidebarChrome Orca header order & footer utility cleanup", () => {
       }
       const enTexts = enPopups.map((popup) => popup.text);
       expect(enTexts).toContain("Expand sidebar");
-      expect(enTexts).toContain("Search");
+      expect(enTexts.some((text) => /^Search\s+(?:Ctrl\+K|⌘K)$/.test(text))).toBe(true);
       expect(enTexts).toContain("Service diagnostics");
       expect(enTexts).toContain("Scheduled Tasks");
       expect(enTexts).toContain("Overnight Factory");
@@ -914,7 +914,7 @@ describe("SidebarChrome Orca header order & footer utility cleanup", () => {
       expect(enTexts).toContain("Prismux");
       expect(enTexts).toContain("Locate current thread");
       expect(enTexts).toContain("Tasks");
-      expect(enTexts).toContain("Workspace board");
+      expect(enTexts).toContain("Mission Control");
       expect(enTexts).not.toContain("Issues");
       expect(enTexts).not.toContain("Pull requests");
       expect(enTexts).toContain("Settings");

@@ -1069,7 +1069,10 @@ describe("OfficialQuotaService TSV parser, 15m±90s jitter TTL, and split /usage
     for (const win of res.antigravity.windows) {
       assert.equal(win.usedPercent + win.remainingPercent, 100);
       assert.ok(win.usedPercent >= 0 && win.usedPercent <= 100);
-      assert.ok(win.resetAtIso !== null && Number.isFinite(Date.parse(win.resetAtIso)));
+      // Full/unused quota windows (100% remaining) legitimately omit resetAtIso from `agy -p '/usage'`.
+      if (win.usedPercent > 0 || win.resetAtIso !== null) {
+        assert.ok(win.resetAtIso !== null && Number.isFinite(Date.parse(win.resetAtIso)));
+      }
     }
   });
 

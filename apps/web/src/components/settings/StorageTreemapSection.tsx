@@ -201,9 +201,8 @@ export function StorageTreemapSection({
       setInternalError(
         cause instanceof Error ? cause.message : gt("Unable to scan local storage."),
       );
-    } finally {
-      setInternalLoading(false);
     }
+    setInternalLoading(false);
   };
 
   const applyInventoryUpdate = (next: DaemonStorageInventoryResponse) => {
@@ -254,9 +253,8 @@ export function StorageTreemapSection({
         description:
           cause instanceof Error ? cause.message : gt("Could not clean local storage items."),
       });
-    } finally {
-      setCleaningMode(null);
     }
+    setCleaningMode(null);
   };
 
   const categories = inventory?.categories ?? [];

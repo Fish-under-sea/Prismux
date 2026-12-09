@@ -304,9 +304,8 @@ export function ResourcesStatusPopover({
         tone: "error",
         message: err instanceof Error ? err.message : String(err),
       });
-    } finally {
-      setKillingSessionId(null);
     }
+    setKillingSessionId(null);
   };
 
   const hasDesktopCard =

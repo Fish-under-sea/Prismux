@@ -1,7 +1,8 @@
 import { AlertTriangleIcon, CheckCircle2Icon } from "lucide-react";
-import { memo, startTransition, useCallback, useRef, useState } from "react";
+import { memo, startTransition, useCallback, useState } from "react";
 
 import { SettingsPageContainer } from "../../components/settings/settingsLayout";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { prismuxDaemonClient, type PrismuxDaemonClient } from "../daemonClient";
 import { useOptionalPrismuxRuntime } from "../PrismuxRuntimeProvider";
 import {
@@ -43,12 +44,9 @@ const PrismuxSyncSettingsPageShell = memo(function PrismuxSyncSettingsPageShell(
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
-  const onSectionRenderRef = useRef(onSectionRender);
-  onSectionRenderRef.current = onSectionRender;
-
-  const handleSyncRender = useCallback(() => {
-    onSectionRenderRef.current?.("sync");
-  }, []);
+  const handleSyncRender = useStableCallback(() => {
+    onSectionRender?.("sync");
+  });
 
   const handleError = useCallback((message: string | null) => {
     setErrorMsg(message);

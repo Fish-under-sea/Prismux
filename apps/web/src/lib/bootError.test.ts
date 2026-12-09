@@ -23,28 +23,32 @@ const notOnPath = (launcherPath: string | null): DesktopCliCommandState => ({
 });
 
 describe("resolveTriageCommand", () => {
-  it("prefers t3 on PATH, then the desktop launcher", async () => {
-    const onPath = { ...notOnPath("/home/me/.t3/bin/t3"), onPath: true };
+  it("prefers prismux on PATH, then the desktop launcher", async () => {
+    const onPath = { ...notOnPath("/home/me/.prismux/bin/prismux"), onPath: true };
     await expect(resolveTriageCommand(desktopWith(async () => onPath))).resolves.toBe(
       "prismux triage",
     );
     await expect(
-      resolveTriageCommand(desktopWith(async () => notOnPath("/home/me/.t3/bin/t3"))),
-    ).resolves.toBe("/home/me/.t3/bin/prismux triage");
+      resolveTriageCommand(desktopWith(async () => notOnPath("/home/me/.prismux/bin/prismux"))),
+    ).resolves.toBe("/home/me/.prismux/bin/prismux triage");
   });
 
   it("quotes launcher paths for the shell that runs them", async () => {
     await expect(
-      resolveTriageCommand(desktopWith(async () => notOnPath("/Users/O'Neil/.t3/bin/t3"))),
-    ).resolves.toBe(`'/Users/O'"'"'Neil/.t3/bin/t3' triage`);
-    await expect(
-      resolveTriageCommand(desktopWith(async () => notOnPath("C:\\Users\\Me\\.t3\\bin\\t3.cmd"))),
-    ).resolves.toBe("C:\\Users\\Me\\.t3\\bin\\t3.cmd triage");
+      resolveTriageCommand(
+        desktopWith(async () => notOnPath("/Users/O'Neil/.prismux/bin/prismux")),
+      ),
+    ).resolves.toBe(`'/Users/O'"'"'Neil/.prismux/bin/prismux' triage`);
     await expect(
       resolveTriageCommand(
-        desktopWith(async () => notOnPath("C:\\Users\\Jo O'Neil\\.t3\\bin\\t3.cmd")),
+        desktopWith(async () => notOnPath("C:\\Users\\Me\\.prismux\\bin\\prismux.cmd")),
       ),
-    ).resolves.toBe("& 'C:\\Users\\Jo O''Neil\\.t3\\bin\\t3.cmd' triage");
+    ).resolves.toBe("C:\\Users\\Me\\.prismux\\bin\\prismux.cmd triage");
+    await expect(
+      resolveTriageCommand(
+        desktopWith(async () => notOnPath("C:\\Users\\Jo O'Neil\\.prismux\\bin\\prismux.cmd")),
+      ),
+    ).resolves.toBe("& 'C:\\Users\\Jo O''Neil\\.prismux\\bin\\prismux.cmd' triage");
   });
 
   it("falls back to npx without a usable desktop launcher", async () => {

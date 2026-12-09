@@ -63,6 +63,29 @@ export interface AgentAuxGraphTabProps {
 const SPEED_OPTIONS = [0.5, 1, 2, 4, 8] as const;
 const LIVE_MENTION_PULSE_MS = 1_600;
 
+function resolveEffectiveLiveNowMs(args: {
+  readonly latestBeamDeadlineMs: number | null;
+  readonly latestLiveMsgTs: number | null | undefined;
+  readonly isTrail2BeamExpired: boolean;
+  readonly trail2BeamDeadlineMs: number | null;
+  readonly isTrail1BeamExpired: boolean;
+  readonly trail1BeamDeadlineMs: number | null;
+  readonly isLatestBeamExpired: boolean;
+}): number | undefined {
+  if (args.latestBeamDeadlineMs === null) return undefined;
+  let now = args.latestLiveMsgTs ?? args.latestBeamDeadlineMs;
+  if (args.isTrail2BeamExpired && args.trail2BeamDeadlineMs !== null) {
+    now = Math.max(now, args.trail2BeamDeadlineMs);
+  }
+  if (args.isTrail1BeamExpired && args.trail1BeamDeadlineMs !== null) {
+    now = Math.max(now, args.trail1BeamDeadlineMs);
+  }
+  if (args.isLatestBeamExpired) {
+    now = Math.max(now, args.latestBeamDeadlineMs);
+  }
+  return now;
+}
+
 function useDeadlinePassed(deadlineMs: number | null): boolean {
   const store = deadlineStore(deadlineMs);
   return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
@@ -380,39 +403,30 @@ export const AgentAuxGraphTab = memo(function AgentAuxGraphTab({
   const isTrail2BeamExpired = useDeadlinePassed(trail2BeamDeadlineMs);
   const isLivePulseExpired = useDeadlinePassed(livePulseDeadlineMs);
 
-  let effectiveLiveNowMs: number | undefined;
-  if (latestBeamDeadlineMs !== null) {
-    let now = latestLiveMsg?.ts ?? latestBeamDeadlineMs;
-    if (isTrail2BeamExpired && trail2BeamDeadlineMs !== null) {
-      now = Math.max(now, trail2BeamDeadlineMs);
-    }
-    if (isTrail1BeamExpired && trail1BeamDeadlineMs !== null) {
-      now = Math.max(now, trail1BeamDeadlineMs);
-    }
-    if (isLatestBeamExpired) {
-      now = Math.max(now, latestBeamDeadlineMs);
-    }
-    effectiveLiveNowMs = now;
-  }
+  const effectiveLiveNowMs = resolveEffectiveLiveNowMs({
+    latestBeamDeadlineMs,
+    latestLiveMsgTs: latestLiveMsg?.ts,
+    isTrail2BeamExpired,
+    trail2BeamDeadlineMs,
+    isTrail1BeamExpired,
+    trail1BeamDeadlineMs,
+    isLatestBeamExpired,
+  });
 
   const livePulseMsg =
     replaySeq === null && !isSessionSettled && !reducedMotion && !isLivePulseExpired
       ? latestLiveMsg
       : null;
 
-  const hiveLayout = useMemo(
-    () =>
-      computeHiveLayout({
-        model,
-        containerWidth: stageWidth,
-        replaySeq,
-        hideInactive,
-        zoom,
-        selectedCellId,
-        ...(effectiveLiveNowMs !== undefined ? { nowMs: effectiveLiveNowMs } : {}),
-      }),
-    [model, stageWidth, replaySeq, hideInactive, zoom, selectedCellId, effectiveLiveNowMs],
-  );
+  const hiveLayout = computeHiveLayout({
+    model,
+    containerWidth: stageWidth,
+    replaySeq,
+    hideInactive,
+    zoom,
+    selectedCellId,
+    ...(effectiveLiveNowMs !== undefined ? { nowMs: effectiveLiveNowMs } : {}),
+  });
 
   const mentionLayout = useMemo(
     () =>
@@ -426,10 +440,7 @@ export const AgentAuxGraphTab = memo(function AgentAuxGraphTab({
     [model, stageWidth, replaySeq, hideInactive, expandAll],
   );
 
-  const selectedCell = useMemo(
-    () => hiveLayout.cells.find((c) => c.id === selectedCellId) ?? null,
-    [hiveLayout.cells, selectedCellId],
-  );
+  const selectedCell = hiveLayout.cells.find((c) => c.id === selectedCellId) ?? null;
 
   const handleZoomOut = () => {
     setZoom((z) => {

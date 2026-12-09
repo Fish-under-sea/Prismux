@@ -619,9 +619,8 @@ export function ReasoningTranslationSettingsCardView({
       setLocalActionError(
         error instanceof Error ? error.message : gt("Failed to start offline model download."),
       );
-    } finally {
-      setLocalActionBusy(false);
     }
+    setLocalActionBusy(false);
   };
 
   const handleCancelDownload = async () => {
@@ -634,9 +633,8 @@ export function ReasoningTranslationSettingsCardView({
       setLocalActionError(
         error instanceof Error ? error.message : gt("Failed to cancel offline model download."),
       );
-    } finally {
-      setLocalActionBusy(false);
     }
+    setLocalActionBusy(false);
   };
 
   const handleDeleteModel = async () => {
@@ -650,9 +648,8 @@ export function ReasoningTranslationSettingsCardView({
       setLocalActionError(
         error instanceof Error ? error.message : gt("Failed to delete local translation model."),
       );
-    } finally {
-      setLocalActionBusy(false);
     }
+    setLocalActionBusy(false);
   };
 
   const handleTest = async (targetProvider: ActiveReasoningTranslationProvider) => {
@@ -671,9 +668,8 @@ export function ReasoningTranslationSettingsCardView({
         error: error instanceof Error ? error.message : gt("Translation test request failed."),
         errorCode: "TRANSLATION_FAILED",
       });
-    } finally {
-      setTestingProvider(null);
     }
+    setTestingProvider(null);
   };
 
   const handleSaveOfficialApi = () => {

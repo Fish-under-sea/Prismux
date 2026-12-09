@@ -963,9 +963,8 @@ function ResourceTelemetryDiagnosticsBody({
       setStorageError(null);
     } catch (cause: unknown) {
       setStorageError(cause instanceof Error ? cause.message : gt("Unable to scan local storage."));
-    } finally {
-      setStorageLoading(false);
     }
+    setStorageLoading(false);
   };
 
   const handleRefreshAll = () => {

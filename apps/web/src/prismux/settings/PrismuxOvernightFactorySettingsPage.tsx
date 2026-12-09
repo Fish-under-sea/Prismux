@@ -605,10 +605,9 @@ function PrismuxOvernightFactoryShell({
       }
     } catch {
       // Keep user's typed recipient intact on transient daemon errors.
-    } finally {
-      if (inFlightTestRecipientRef.current === trimmed) {
-        inFlightTestRecipientRef.current = null;
-      }
+    }
+    if (inFlightTestRecipientRef.current === trimmed) {
+      inFlightTestRecipientRef.current = null;
     }
   };
 
@@ -755,10 +754,9 @@ function PrismuxOvernightFactoryShell({
       setErrorMsg(
         err instanceof Error ? err.message : "加载夜间工场与邮箱配置失败，请确认 Daemon 已启动。",
       );
-    } finally {
-      setLoading(false);
-      setDetectingEnv(false);
     }
+    setLoading(false);
+    setDetectingEnv(false);
   };
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- fetch initial daemon overnight config, tasks, and runs once on mount with active environment probe
@@ -1064,9 +1062,8 @@ function PrismuxOvernightFactoryShell({
       setStatusMsg(res.message || "已手动复位夜间工场防死循环熔断器。");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "复位熔断器失败。");
-    } finally {
-      setResettingCircuitBreaker(false);
     }
+    setResettingCircuitBreaker(false);
   };
 
   const handleSaveMail = async () => {
@@ -1103,9 +1100,8 @@ function PrismuxOvernightFactoryShell({
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "保存邮箱配置失败。");
-    } finally {
-      setSavingMail(false);
     }
+    setSavingMail(false);
   };
 
   const applyAgentMailParsedResult = (parsed: ReturnType<typeof parseAgentMailTestResponse>) => {
@@ -1157,9 +1153,8 @@ function PrismuxOvernightFactoryShell({
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "邮箱收发连通性测试失败。");
-    } finally {
-      setTestingMail(false);
     }
+    setTestingMail(false);
   };
 
   const handleInstallAgentMail = async () => {
@@ -1182,9 +1177,8 @@ function PrismuxOvernightFactoryShell({
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "安装 agently-cli 失败。");
-    } finally {
-      setInstallingAgentMail(false);
     }
+    setInstallingAgentMail(false);
   };
 
   const handleStartAgentMailLogin = async () => {
@@ -1202,9 +1196,8 @@ function PrismuxOvernightFactoryShell({
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "发起 Agent 邮箱 OAuth 授权失败。");
-    } finally {
-      setLoggingInAgentMail(false);
     }
+    setLoggingInAgentMail(false);
   };
 
   const handleCheckAgentMailStatus = async () => {
@@ -1223,9 +1216,8 @@ function PrismuxOvernightFactoryShell({
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "检测 agently-cli 授权身份失败。");
-    } finally {
-      setCheckingAgentMail(false);
     }
+    setCheckingAgentMail(false);
   };
 
   const handleSendTestReport = async () => {
@@ -1291,9 +1283,8 @@ function PrismuxOvernightFactoryShell({
       setStatusMsg(`${res.message}（Message-ID: ${res.messageId}）`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "发送测试早报失败。");
-    } finally {
-      setSendingReport(false);
     }
+    setSendingReport(false);
   };
 
   const handleStartGmailOAuth = async () => {
@@ -1321,9 +1312,8 @@ function PrismuxOvernightFactoryShell({
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "启动 Gmail OAuth2 授权失败。");
-    } finally {
-      setStartingOAuth(false);
     }
+    setStartingOAuth(false);
   };
 
   const handleDisconnectGmail = async () => {
@@ -1338,9 +1328,8 @@ function PrismuxOvernightFactoryShell({
       setStatusMsg("已解除 Gmail OAuth2 绑定并清除本地密封的 Refresh Token。");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "解除 Gmail 绑定失败。");
-    } finally {
-      setDisconnectingGmail(false);
     }
+    setDisconnectingGmail(false);
   };
 
   const handleSaveStrategy = async () => {
@@ -1369,9 +1358,8 @@ function PrismuxOvernightFactoryShell({
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "保存执行策略失败。");
-    } finally {
-      setSavingStrategy(false);
     }
+    setSavingStrategy(false);
   };
 
   const handleToggleMasterEnabled = async (nextEnabled: boolean) => {
@@ -1438,9 +1426,8 @@ function PrismuxOvernightFactoryShell({
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "保存邮箱路由策略失败。");
-    } finally {
-      setSavingEmailPolicy(false);
     }
+    setSavingEmailPolicy(false);
   };
 
   const handlePollNow = async () => {
@@ -1467,9 +1454,8 @@ function PrismuxOvernightFactoryShell({
       const msg = err instanceof Error ? err.message : "立即拉取邮件失败。";
       setLastPollError(msg);
       setErrorMsg(msg);
-    } finally {
-      setPollingNow(false);
     }
+    setPollingNow(false);
   };
 
   const handleDeleteEmailInboxRecord = async (recordId: string) => {
@@ -1481,9 +1467,8 @@ function PrismuxOvernightFactoryShell({
       setEmailInbox((prev) => prev.filter((item) => item.id !== recordId));
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "删除收件记录失败。");
-    } finally {
-      setBusyInboxId(null);
     }
+    setBusyInboxId(null);
   };
 
   const effectiveTaskProvider =
@@ -1534,9 +1519,8 @@ function PrismuxOvernightFactoryShell({
       setStatusMsg(res.message || "任务已提交至隔离 Worktree 后台执行，可实时查看阶段与日志。");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "立即执行夜间任务失败。");
-    } finally {
-      setRunningNow(false);
     }
+    setRunningNow(false);
   };
 
   const handleCreateTask = async () => {
@@ -1579,9 +1563,8 @@ function PrismuxOvernightFactoryShell({
       setStatusMsg(`已将任务「${res.task.title}」加入夜间工场队列，可随时一键运行或交由定时调度。`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "创建夜间任务失败。");
-    } finally {
-      setCreatingTask(false);
     }
+    setCreatingTask(false);
   };
 
   const handleRunSavedTask = async (task: DaemonOvernightTaskDto) => {
@@ -1596,9 +1579,8 @@ function PrismuxOvernightFactoryShell({
       setStatusMsg(res.message || `已启动队列任务「${task.title}」。`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : `启动任务「${task.title}」失败。`);
-    } finally {
-      setBusyTaskId(null);
     }
+    setBusyTaskId(null);
   };
 
   const handleDeleteSavedTask = async (task: DaemonOvernightTaskDto) => {
@@ -1611,9 +1593,8 @@ function PrismuxOvernightFactoryShell({
       setStatusMsg(`已删除队列任务「${task.title}」。`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : `删除任务「${task.title}」失败。`);
-    } finally {
-      setBusyTaskId(null);
     }
+    setBusyTaskId(null);
   };
 
   const handleCancelRun = async (runId: string) => {
@@ -1626,9 +1607,8 @@ function PrismuxOvernightFactoryShell({
       setStatusMsg(res.message || "已发送取消信号。");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "取消任务运行失败。");
-    } finally {
-      setBusyRunId(null);
     }
+    setBusyRunId(null);
   };
 
   const handleRetryRun = async (runId: string) => {
@@ -1642,9 +1622,8 @@ function PrismuxOvernightFactoryShell({
       setStatusMsg(res.message || "已重新提交执行。");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "重新运行任务失败。");
-    } finally {
-      setBusyRunId(null);
     }
+    setBusyRunId(null);
   };
 
   const handleDeleteRun = async (runId: string) => {
@@ -1656,9 +1635,8 @@ function PrismuxOvernightFactoryShell({
       setRuns((prev) => prev.filter((r) => r.id !== runId));
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "删除运行记录失败。");
-    } finally {
-      setBusyRunId(null);
     }
+    setBusyRunId(null);
   };
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- window Escape key listener closes standalone work panel when no input/dialog owns focus

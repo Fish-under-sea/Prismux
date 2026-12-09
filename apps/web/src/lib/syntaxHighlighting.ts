@@ -1,6 +1,15 @@
+import "@prismux/client-runtime/assembly-highlighting";
 import type { DiffsHighlighter, HighlighterTypes, SupportedLanguages } from "@pierre/diffs";
+import { setCustomExtension } from "@pierre/diffs/utils/getFiletypeFromFileName";
 
 import { DIFF_THEME_NAMES } from "./diffThemeNames";
+
+// Highlights has no lexer for these dialects, so they use their base language's.
+// Register eagerly via the zero-dependency subpath so synchronous `getFiletypeFromFileName`
+// calls work before the heavy highlighter runtime loads.
+setCustomExtension("luau", "lua");
+setCustomExtension("xsl", "xml");
+setCustomExtension("xslt", "xml");
 
 /**
  * Highlights' hand-written WASM lexers tokenize large files 10-40x faster than
@@ -15,18 +24,8 @@ let pierreDiffsModulePromise: Promise<PierreDiffsModule> | null = null;
 
 function loadPierreDiffs(): Promise<PierreDiffsModule> {
   if (pierreDiffsModulePromise) return pierreDiffsModulePromise;
-  pierreDiffsModulePromise = Promise.all([
-    import("@prismux/client-runtime/assembly-highlighting"),
-    import("./readableSyntaxTheme"),
-    import("@pierre/diffs"),
-  ])
-    .then(([, , diffs]) => {
-      // Highlights has no lexer for these dialects, so they use their base language's.
-      diffs.setCustomExtension("luau", "lua");
-      diffs.setCustomExtension("xsl", "xml");
-      diffs.setCustomExtension("xslt", "xml");
-      return diffs;
-    })
+  pierreDiffsModulePromise = Promise.all([import("./readableSyntaxTheme"), import("@pierre/diffs")])
+    .then(([, diffs]) => diffs)
     .catch((error) => {
       pierreDiffsModulePromise = null;
       throw error;

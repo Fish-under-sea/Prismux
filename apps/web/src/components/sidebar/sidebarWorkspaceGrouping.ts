@@ -18,8 +18,10 @@ import { formatModelSlugName } from "@prismux/core-shared/model";
 import { msg } from "gt-react";
 
 import { m } from "../../i18n/messages";
+import { formatChiefWorkspaceCapsuleTitle } from "../../prismux/chiefMention";
 import { getTriggerDisplayModelName, type ModelEsque } from "../chat/providerIconUtils";
 import { resolveSidebarRowStatus, resolveThreadLastVisitedAt } from "../Sidebar.logic";
+import { DEFAULT_PRIMARY_WORKSPACE_TITLES } from "./orcaProjects/orcaProjectsCopy";
 
 /**
  * Shared HTML5 DnD MIME & CustomEvent bridge between the Orca Compact Sidebar
@@ -179,13 +181,7 @@ export function isChiefWorkspaceGroup(
   return Boolean(group.memberProjects?.some((member) => isChiefWorkspaceProject(member)));
 }
 
-export function formatChiefWorkspaceCapsuleTitle(secretaryName: string | null | undefined): string {
-  const clean = secretaryName?.trim() ?? "";
-  if (!clean || clean === "主秘书" || clean === "Prismux 主秘书" || clean === "Prismux 首席秘书") {
-    return "秘书的工作区";
-  }
-  return `${clean}的工作区`;
-}
+export { formatChiefWorkspaceCapsuleTitle };
 
 export type SidebarWorkspaceStatus = "working" | "attention" | "failed" | "ready" | "idle";
 
@@ -209,12 +205,6 @@ export interface SidebarWorkspaceGroup<
 
 const GENERIC_DEFAULT_BRANCHES = new Set(["main", "master", "develop", "dev", "head"]);
 const OPAQUE_WORKTREE_BASENAME_PATTERN = /^(?:prismux|t3)[-_][0-9a-f]{6,}$/i;
-const DEFAULT_PRIMARY_WORKSPACE_TITLES = new Set([
-  "primary",
-  "primary workspace",
-  "主工作区",
-  "默认工作区",
-]);
 
 function normalizeWorkspacePathForMatch(rawPath: string | null | undefined): string | null {
   if (!rawPath) return null;

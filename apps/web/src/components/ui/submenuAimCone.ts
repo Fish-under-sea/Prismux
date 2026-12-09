@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 /** Dwell timeout (ms) before switching when a mouse cursor stays inside the safe aim triangle. */
 export const SUBMENU_AIM_DWELL_MS = 300;
@@ -376,30 +376,35 @@ export interface SubmenuAimConeHandle {
  */
 export function useSubmenuAimCone(options: UseSubmenuAimConeOptions = {}): SubmenuAimConeHandle {
   const dwellMs = options.dwellMs ?? SUBMENU_AIM_DWELL_MS;
-  const controllerRef = useRef<SubmenuAimController | null>(null);
-  if (controllerRef.current === null) {
-    controllerRef.current = createSubmenuAimController({ dwellMs });
-  }
+  const [controller] = useState<SubmenuAimController>(() =>
+    createSubmenuAimController({ dwellMs }),
+  );
   const activeSubmenuRef = useRef<ActiveSubmenuRegistration | null>(null);
 
   useEffect(() => {
     return () => {
-      controllerRef.current?.reset();
+      controller.reset();
       activeSubmenuRef.current = null;
     };
-  }, []);
+  }, [controller]);
 
-  const registerActiveSubmenu = useCallback((entry: ActiveSubmenuRegistration) => {
-    activeSubmenuRef.current = entry;
-    controllerRef.current?.cancelPendingSwitch();
-  }, []);
+  const registerActiveSubmenu = useCallback(
+    (entry: ActiveSubmenuRegistration) => {
+      activeSubmenuRef.current = entry;
+      controller.cancelPendingSwitch();
+    },
+    [controller],
+  );
 
-  const unregisterActiveSubmenu = useCallback((id: string) => {
-    if (activeSubmenuRef.current?.id === id) {
-      activeSubmenuRef.current = null;
-      controllerRef.current?.cancelPendingSwitch();
-    }
-  }, []);
+  const unregisterActiveSubmenu = useCallback(
+    (id: string) => {
+      if (activeSubmenuRef.current?.id === id) {
+        activeSubmenuRef.current = null;
+        controller.cancelPendingSwitch();
+      }
+    },
+    [controller],
+  );
 
   const getActiveSubmenu = useCallback(() => activeSubmenuRef.current, []);
 
@@ -424,8 +429,6 @@ export function useSubmenuAimCone(options: UseSubmenuAimConeOptions = {}): Subme
       readonly target: EventTarget | null;
       readonly stopPropagation: () => void;
     }): SubmenuAimDecision | null => {
-      const controller = controllerRef.current;
-      if (!controller) return null;
       if (event.pointerType !== "mouse") return null;
 
       const point: Point2D = { x: event.clientX, y: event.clientY };
@@ -488,7 +491,7 @@ export function useSubmenuAimCone(options: UseSubmenuAimConeOptions = {}): Subme
       }
       return decision;
     },
-    [getActiveSubmenuGeometry],
+    [controller, getActiveSubmenuGeometry],
   );
 
   const shouldDeferSubmenuClose = useCallback(
@@ -501,9 +504,8 @@ export function useSubmenuAimCone(options: UseSubmenuAimConeOptions = {}): Subme
       } | null,
       onAllowClose: () => void,
     ): boolean => {
-      const controller = controllerRef.current;
       const active = activeSubmenuRef.current;
-      if (!controller || !active || active.id !== submenuId) return false;
+      if (!active || active.id !== submenuId) return false;
       if (!pointerEvent) return false;
       // Only defer mouse hover transitions; never touch, pen, or keyboard events.
       if (pointerEvent.pointerType !== undefined && pointerEvent.pointerType !== "mouse") {
@@ -523,12 +525,12 @@ export function useSubmenuAimCone(options: UseSubmenuAimConeOptions = {}): Subme
       });
       return decision.blocked;
     },
-    [getActiveSubmenuGeometry],
+    [controller, getActiveSubmenuGeometry],
   );
 
   return useMemo(
     () => ({
-      controller: controllerRef.current!,
+      controller,
       registerActiveSubmenu,
       unregisterActiveSubmenu,
       getActiveSubmenu,
@@ -537,6 +539,7 @@ export function useSubmenuAimCone(options: UseSubmenuAimConeOptions = {}): Subme
       shouldDeferSubmenuClose,
     }),
     [
+      controller,
       getActiveSubmenu,
       getActiveSubmenuGeometry,
       handleParentPointerMoveCapture,

@@ -36,6 +36,22 @@ export function isCustomChiefDisplayName(raw?: string | null): boolean {
   return normalized.length > 0 && normalized !== DEFAULT_CHIEF_DISPLAY_NAME;
 }
 
+/**
+ * Formats the sidebar/banner workspace capsule title for the Chief Secretary.
+ */
+export function formatChiefWorkspaceCapsuleTitle(secretaryName: string | null | undefined): string {
+  const clean = secretaryName?.trim() ?? "";
+  if (
+    !clean ||
+    clean === DEFAULT_CHIEF_DISPLAY_NAME ||
+    clean === "Prismux 主秘书" ||
+    clean === "Prismux 首席秘书"
+  ) {
+    return "秘书的工作区";
+  }
+  return `${clean}的工作区`;
+}
+
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }

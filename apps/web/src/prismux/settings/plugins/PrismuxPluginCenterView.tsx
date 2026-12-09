@@ -310,9 +310,8 @@ export function PrismuxPluginCenterView({
             description: msg,
           });
         }
-      } finally {
-        setLoading(false);
       }
+      setLoading(false);
     },
     [daemon, previousVersions],
   );
@@ -330,9 +329,8 @@ export function PrismuxPluginCenterView({
         setStatusMsg(`插件下载源已切换为「${REGISTRY_OVERRIDE_LABELS[next]}」。`);
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : String(err));
-      } finally {
-        setSavingRegistry(false);
       }
+      setSavingRegistry(false);
     },
     [daemon],
   );
@@ -356,9 +354,8 @@ export function PrismuxPluginCenterView({
       } catch (err) {
         setPluginAutoUpgradeEnabled(previous);
         setErrorMsg(err instanceof Error ? err.message : String(err));
-      } finally {
-        setSavingAutoUpgrade(false);
       }
+      setSavingAutoUpgrade(false);
     },
     [daemon, pluginAutoUpgradeEnabled],
   );
@@ -468,9 +465,8 @@ export function PrismuxPluginCenterView({
         }
       } catch {
         // Older daemon builds may not expose /v1/plugins/logs; gracefully retain local event trace.
-      } finally {
-        setLoadingLogsFor((current) => (current === pluginId ? null : current));
       }
+      setLoadingLogsFor((current) => (current === pluginId ? null : current));
     },
     [daemon],
   );
@@ -581,9 +577,8 @@ export function PrismuxPluginCenterView({
           setAuditError(msg);
           appendPluginLog(plugin.id, "error", "installer", `安装/升级失败：${msg}`);
         }
-      } finally {
-        setBusyKey(null);
       }
+      setBusyKey(null);
     },
     [
       appendPluginLog,
@@ -659,9 +654,8 @@ export function PrismuxPluginCenterView({
           setErrorMsg(msg);
           setAuditError(msg);
         }
-      } finally {
-        setBusyKey(null);
       }
+      setBusyKey(null);
     },
     [daemon, daemonReady, loadAll, skipInitialFetch],
   );
@@ -729,9 +723,8 @@ export function PrismuxPluginCenterView({
           setErrorMsg(msg);
           setAuditError(msg);
         }
-      } finally {
-        setBusyKey(null);
       }
+      setBusyKey(null);
     },
     [daemon, daemonReady, loadAll, skipInitialFetch],
   );
@@ -777,9 +770,8 @@ export function PrismuxPluginCenterView({
         const msg = err instanceof Error ? err.message : String(err);
         setErrorMsg(msg);
         appendPluginLog(pluginId, "error", "cordis-host", `切换状态失败：${msg}`);
-      } finally {
-        setBusyKey(null);
       }
+      setBusyKey(null);
     },
     [appendPluginLog, daemon, loadAll, skipInitialFetch],
   );
@@ -816,9 +808,8 @@ export function PrismuxPluginCenterView({
         setRollbackError(msg);
         setErrorMsg(`回滚失败：${msg}`);
         appendPluginLog(plugin.id, "error", "rollback", `一键回滚失败：${msg}`);
-      } finally {
-        setBusyKey(null);
       }
+      setBusyKey(null);
     },
     [appendPluginLog, daemon, loadAll, skipInitialFetch],
   );
@@ -848,9 +839,8 @@ export function PrismuxPluginCenterView({
         const msg = err instanceof Error ? err.message : String(err);
         setErrorMsg(msg);
         appendPluginLog(pluginId, "error", "cordis-host", `安全卸载失败：${msg}`);
-      } finally {
-        setBusyKey(null);
       }
+      setBusyKey(null);
     },
     [appendPluginLog, daemon, loadAll, skipInitialFetch],
   );

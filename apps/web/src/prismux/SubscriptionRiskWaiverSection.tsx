@@ -498,9 +498,8 @@ export function SubscriptionRiskWaiverSection({
       setProbes(normalizeProbeResponse(response));
     } catch {
       // Keep previous probe state if daemon probe is temporarily unavailable.
-    } finally {
-      setProbeLoading(false);
     }
+    setProbeLoading(false);
   };
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- fetches initial persisted unified subscription waiver policy and live provider auth probe from local daemon
@@ -617,9 +616,8 @@ export function SubscriptionRiskWaiverSection({
       setErrorMessage(
         error instanceof Error ? error.message : "签署免责声明失败，当前仍保持硬锁。",
       );
-    } finally {
-      setSaving(false);
     }
+    setSaving(false);
   };
 
   const handleRevokeWaiver = async () => {
@@ -642,9 +640,8 @@ export function SubscriptionRiskWaiverSection({
       onWaiverChange?.(normalized);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "撤销免责声明失败，请重试。");
-    } finally {
-      setSaving(false);
     }
+    setSaving(false);
   };
 
   const handleToggleSwitch = async (
@@ -670,9 +667,8 @@ export function SubscriptionRiskWaiverSection({
       onWaiverChange?.(normalized);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "保存授权开关失败，请重试。");
-    } finally {
-      setSaving(false);
     }
+    setSaving(false);
   };
 
   const isSigned = waiver.signed === true;

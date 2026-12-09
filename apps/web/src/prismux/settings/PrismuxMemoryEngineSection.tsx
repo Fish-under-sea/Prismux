@@ -19,6 +19,7 @@ import {
   startTransition,
   useCallback,
   useEffect,
+  useInsertionEffect,
   useMemo,
   useRef,
   useState,
@@ -461,17 +462,20 @@ export const PrismuxMemoryEngineSection = memo(function PrismuxMemoryEngineSecti
   const statsSeqRef = useRef(0);
   const searchSeqRef = useRef(0);
   const memoryStatsRef = useRef<MemoryStatsView | null>(memoryStats);
-  memoryStatsRef.current = memoryStats;
   const runtimeConfigRef = useRef<MemoryRuntimeConfigView>(runtimeConfig);
-  runtimeConfigRef.current = runtimeConfig;
   const searchQueryRef = useRef(searchQuery);
-  searchQueryRef.current = searchQuery;
   const selectedDomainRef = useRef(selectedDomain);
-  selectedDomainRef.current = selectedDomain;
   const selectedNamespaceRef = useRef(selectedNamespace);
-  selectedNamespaceRef.current = selectedNamespace;
   const searchLimitRef = useRef(searchLimit);
-  searchLimitRef.current = searchLimit;
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- keeps latest memory filter and stats refs synced during commit for async handlers
+  useInsertionEffect(() => {
+    memoryStatsRef.current = memoryStats;
+    runtimeConfigRef.current = runtimeConfig;
+    searchQueryRef.current = searchQuery;
+    selectedDomainRef.current = selectedDomain;
+    selectedNamespaceRef.current = selectedNamespace;
+    searchLimitRef.current = searchLimit;
+  });
 
   const loadMemoryStats = useCallback(async (): Promise<MemoryStatsView | null> => {
     const seq = ++statsSeqRef.current;
@@ -565,10 +569,9 @@ export const PrismuxMemoryEngineSection = memo(function PrismuxMemoryEngineSecti
           setLocalError(`记忆检索失败：${message}`);
           onError?.(message);
         }
-      } finally {
-        if (seq === searchSeqRef.current) {
-          setSearchingMemory(false);
-        }
+      }
+      if (seq === searchSeqRef.current) {
+        setSearchingMemory(false);
       }
     },
     [daemon, onError],
@@ -681,9 +684,8 @@ export const PrismuxMemoryEngineSection = memo(function PrismuxMemoryEngineSecti
       const message = err instanceof Error ? err.message : String(err);
       setLocalError(`新增记忆失败：${message}`);
       onError?.(message);
-    } finally {
-      setSavingCreate(false);
     }
+    setSavingCreate(false);
   }, [
     createContent,
     createKind,
@@ -742,9 +744,8 @@ export const PrismuxMemoryEngineSection = memo(function PrismuxMemoryEngineSecti
         const message = err instanceof Error ? err.message : String(err);
         setLocalError(`更新记忆失败：${message}`);
         onError?.(message);
-      } finally {
-        setSavingEdit(false);
       }
+      setSavingEdit(false);
     },
     [
       daemon,
@@ -791,25 +792,25 @@ export const PrismuxMemoryEngineSection = memo(function PrismuxMemoryEngineSecti
           onStatus?.(notice);
           const stats = await loadMemoryStats();
           await executeSearchMemory({ statsOverride: stats, silentError: true });
-          return;
-        }
-        const isRouteMissing =
-          (status === 404 && code !== "MEMORY_NOT_FOUND") ||
-          status === 405 ||
-          status === 501 ||
-          /route not found|cannot delete|unsupported/i.test(rawMsg);
-        if (isRouteMissing) {
-          setDeleteUnsupported(true);
-          const hint = "当前守护进程版本暂未开放单条记忆删除接口，可先使用「编辑」修改该条目内容。";
-          setLocalError(hint);
-          onError?.(hint);
         } else {
-          setLocalError(`删除记忆失败：${rawMsg}`);
-          onError?.(rawMsg);
+          const isRouteMissing =
+            (status === 404 && code !== "MEMORY_NOT_FOUND") ||
+            status === 405 ||
+            status === 501 ||
+            /route not found|cannot delete|unsupported/i.test(rawMsg);
+          if (isRouteMissing) {
+            setDeleteUnsupported(true);
+            const hint =
+              "当前守护进程版本暂未开放单条记忆删除接口，可先使用「编辑」修改该条目内容。";
+            setLocalError(hint);
+            onError?.(hint);
+          } else {
+            setLocalError(`删除记忆失败：${rawMsg}`);
+            onError?.(rawMsg);
+          }
         }
-      } finally {
-        setDeletingId(null);
       }
+      setDeletingId(null);
     },
     [daemon, executeSearchMemory, loadMemoryStats, onError, onStatus],
   );
@@ -854,9 +855,8 @@ export const PrismuxMemoryEngineSection = memo(function PrismuxMemoryEngineSecti
         const message = err instanceof Error ? err.message : String(err);
         setLocalError(`更新记忆运行配置失败：${message}`);
         onError?.(message);
-      } finally {
-        setSavingRuntimeConfig(false);
       }
+      setSavingRuntimeConfig(false);
     },
     [daemon, onError, onStatus],
   );

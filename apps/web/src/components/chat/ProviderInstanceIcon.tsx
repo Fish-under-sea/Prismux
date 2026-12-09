@@ -231,7 +231,11 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
       ) : renderAntigravityIcon ? (
         <AntigravityIcon className={cn("size-5 shrink-0", iconClassName)} aria-hidden />
       ) : renderGeminiIcon ? (
-        <GeminiIcon className={cn("size-5 shrink-0", iconClassName)} aria-hidden />
+        <GeminiIcon
+          className={cn("size-5 shrink-0", iconClassName)}
+          data-acp-brand-icon="gemini"
+          aria-hidden
+        />
       ) : inferredModelBrandKey !== null ? (
         <BundledAcpBrandIcon
           brandKey={inferredModelBrandKey}

@@ -409,7 +409,7 @@ describe("KeybindingsSettings.logic", () => {
   });
 
   it("maps each customized or unassigned row of a multi-default command to its own unclaimed default", () => {
-    const editedShift = buildKeybindingRows(
+    const editedAlt = buildKeybindingRows(
       compileResolvedKeybindingsConfig([
         {
           command: "composer.sendAlternate",
@@ -424,14 +424,14 @@ describe("KeybindingsSettings.logic", () => {
       ]),
       "Win32",
     );
-    expect(editedShift.find((row) => row.key === "mod+enter")).toMatchObject({
+    expect(editedAlt.find((row) => row.key === "mod+enter")).toMatchObject({
       source: "Default",
       defaultKey: "mod+enter",
       defaultWhen: "composerFocus && turnRunning",
     });
-    expect(editedShift.find((row) => row.key === "alt+s")).toMatchObject({
+    expect(editedAlt.find((row) => row.key === "alt+s")).toMatchObject({
       source: "Custom",
-      defaultKey: "shift+enter",
+      defaultKey: "alt+enter",
       defaultWhen: "composerFocus && turnRunning",
     });
 
@@ -439,7 +439,7 @@ describe("KeybindingsSettings.logic", () => {
       compileResolvedKeybindingsConfig([
         {
           command: "composer.sendAlternate",
-          key: "shift+enter",
+          key: "alt+enter",
           when: "composerFocus && turnRunning",
         },
         {
@@ -460,7 +460,7 @@ describe("KeybindingsSettings.logic", () => {
       compileResolvedKeybindingsConfig([
         {
           command: "composer.sendAlternate",
-          key: "shift+enter",
+          key: "alt+enter",
           when: "composerFocus && turnRunning",
         },
         {
@@ -536,7 +536,7 @@ describe("KeybindingsSettings.logic", () => {
         },
         {
           command: "composer.sendAlternate",
-          key: "shift+enter",
+          key: "alt+enter",
           when: "false",
         },
       ]),
@@ -547,10 +547,10 @@ describe("KeybindingsSettings.logic", () => {
       isUnassigned: false,
       defaultKey: "mod+enter",
     });
-    expect(rows.find((row) => row.key === "shift+enter")).toMatchObject({
+    expect(rows.find((row) => row.key === "alt+enter")).toMatchObject({
       source: "Custom",
       isUnassigned: true,
-      defaultKey: "shift+enter",
+      defaultKey: "alt+enter",
       defaultWhen: "composerFocus && turnRunning",
     });
   });

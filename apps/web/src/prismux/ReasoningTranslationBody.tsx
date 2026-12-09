@@ -24,6 +24,12 @@ import {
   type ReasoningTranslationMemoryCache,
 } from "./reasoningTranslation";
 
+function persistReasoningTranslationProviderSetting(next: ReasoningTranslationProvider): void {
+  void import("../hooks/useSettings")
+    .then((mod) => mod.persistClientSettingsPatch?.({ reasoningTranslationProvider: next }))
+    .catch(() => undefined);
+}
+
 export type ReasoningTranslationSettingsTarget = "reasoning" | "waiver";
 export type ReasoningDisplayFormat = "markdown" | "plain";
 
@@ -298,9 +304,7 @@ export function ReasoningTranslationBody({
       onToggleProvider(next);
       return;
     }
-    void import("../hooks/useSettings")
-      .then((mod) => mod.persistClientSettingsPatch?.({ reasoningTranslationProvider: next }))
-      .catch(() => undefined);
+    persistReasoningTranslationProviderSetting(next);
   };
 
   const renderSettingsAction = (input: {

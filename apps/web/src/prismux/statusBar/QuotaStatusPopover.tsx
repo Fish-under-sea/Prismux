@@ -139,20 +139,22 @@ export function QuotaStatusPopover({
   const handleRefresh = async () => {
     if (!onRefresh || refreshingLocal) return;
     setRefreshingLocal(true);
-    try {
-      await onRefresh(true);
-      setLocalRefreshedAt(Date.now());
-      setJustRefreshed(true);
-      if (flashTimerRef.current !== null) {
-        clearTimeout(flashTimerRef.current);
-      }
-      flashTimerRef.current = setTimeout(() => {
-        setJustRefreshed(false);
-        flashTimerRef.current = null;
-      }, 1_400);
-    } finally {
-      setRefreshingLocal(false);
-    }
+    await Promise.resolve()
+      .then(async () => {
+        await onRefresh(true);
+        setLocalRefreshedAt(Date.now());
+        setJustRefreshed(true);
+        if (flashTimerRef.current !== null) {
+          clearTimeout(flashTimerRef.current);
+        }
+        flashTimerRef.current = setTimeout(() => {
+          setJustRefreshed(false);
+          flashTimerRef.current = null;
+        }, 1_400);
+      })
+      .finally(() => {
+        setRefreshingLocal(false);
+      });
   };
 
   let latestSummaryFetchedAt: number | null = summary.fetchedAt;

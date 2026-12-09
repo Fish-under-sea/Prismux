@@ -39,6 +39,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useInsertionEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -903,6 +904,148 @@ function normalizeChiefSlotFromDaemonResponse(
   };
 }
 
+type PrismuxTelemetryMirror = ReturnType<typeof createPrismuxTelemetryMirror>;
+
+function withBooleanRefGuard(ref: { current: boolean }, fn: () => void): void {
+  ref.current = true;
+  try {
+    fn();
+  } finally {
+    ref.current = false;
+  }
+}
+
+function createInitialWallpaperStore(appearance: AppearanceConfig): WallpaperStore {
+  const rawCachedWs = readLocalJson<Partial<WallpaperSettingsState>>(WALLPAPER_STORAGE_KEY);
+  const cachedWs = rawCachedWs ? normalizeWallpaperSettingsPatch(rawCachedWs) : null;
+  const baseDefaults = createDefaultSettings();
+  const mergedInitial: WallpaperSettingsState = {
+    ...baseDefaults,
+    ...(cachedWs ?? {}),
+    glassColor: {
+      ...baseDefaults.glassColor,
+      ...(cachedWs?.glassColor ?? {}),
+    },
+    glassSurfacePolicy: {
+      ...baseDefaults.glassSurfacePolicy,
+      ...(cachedWs?.glassSurfacePolicy ?? {}),
+    },
+    themeColors: {
+      primary: {
+        ...baseDefaults.themeColors.primary,
+        ...(cachedWs?.themeColors?.primary ?? {}),
+      },
+      secondary: {
+        ...baseDefaults.themeColors.secondary,
+        ...(cachedWs?.themeColors?.secondary ?? {}),
+      },
+      tertiary: {
+        ...baseDefaults.themeColors.tertiary,
+        ...(cachedWs?.themeColors?.tertiary ?? {}),
+      },
+      muted: {
+        ...baseDefaults.themeColors.muted,
+        ...(cachedWs?.themeColors?.muted ?? {}),
+      },
+    },
+  };
+  const syncedPatch = appearanceToWallpaperPatch(appearance, mergedInitial);
+  const initialSettings: WallpaperSettingsState = {
+    ...mergedInitial,
+    ...syncedPatch,
+  };
+  return createWallpaperStore({
+    settings: initialSettings,
+    includeBuiltins: false,
+  });
+}
+
+async function waitForDaemonReady(args: {
+  readonly initialInfo: DaemonConnectionInfo;
+  readonly prismuxBridge: NonNullable<NonNullable<Window["desktopBridge"]>["prismux"]> | undefined;
+  readonly isCancelled: () => boolean;
+}): Promise<DaemonConnectionInfo> {
+  let info = args.initialInfo;
+  let wakePush: ((pushed: DaemonConnectionInfo) => void) | null = null;
+  const unsubscribeReady =
+    typeof args.prismuxBridge?.onDaemonReady === "function"
+      ? args.prismuxBridge.onDaemonReady((pushed) => {
+          if (!pushed?.ready || !pushed.baseUrl) return;
+          const seeded = prismuxDaemonClient.seedConnectionInfo(pushed);
+          wakePush?.(seeded);
+        })
+      : undefined;
+  try {
+    const maxRetries = 60;
+    for (
+      let attempt = 0;
+      attempt < maxRetries && !args.isCancelled() && !info.ready;
+      attempt += 1
+    ) {
+      const delayMs = attempt < 20 ? 60 : attempt < 40 ? 120 : 250;
+      const pushedInfo = await new Promise<DaemonConnectionInfo | null>((resolve) => {
+        const timer = setTimeout(() => {
+          wakePush = null;
+          resolve(null);
+        }, delayMs);
+        wakePush = (seeded) => {
+          clearTimeout(timer);
+          wakePush = null;
+          resolve(seeded);
+        };
+      });
+      if (args.isCancelled()) return info;
+      info = pushedInfo ?? (await prismuxDaemonClient.getConnectionInfo(true));
+    }
+    return info;
+  } finally {
+    wakePush = null;
+    unsubscribeReady?.();
+  }
+}
+
+type PrismuxRuntimeContextBase = Omit<
+  PrismuxRuntimeContextValue,
+  "portsState" | "systemResources" | "resourcesLoading" | "resourcesError"
+>;
+
+function buildPrismuxRuntimeContextValue(
+  base: PrismuxRuntimeContextBase,
+  telemetryMirror: PrismuxTelemetryMirror,
+): PrismuxRuntimeContextValue {
+  return {
+    ...base,
+    get portsState() {
+      return telemetryMirror.portsState;
+    },
+    get systemResources() {
+      return telemetryMirror.systemResources;
+    },
+    get resourcesLoading() {
+      return telemetryMirror.resourcesLoading;
+    },
+    get resourcesError() {
+      return telemetryMirror.resourcesError;
+    },
+  };
+}
+
+function PrismuxRuntimeContextBridge({
+  base,
+  telemetryMirror,
+  children,
+}: {
+  readonly base: PrismuxRuntimeContextBase;
+  readonly telemetryMirror: PrismuxTelemetryMirror;
+  readonly children: ReactNode;
+}) {
+  const value = useMemo(
+    () => buildPrismuxRuntimeContextValue(base, telemetryMirror),
+    [base, telemetryMirror],
+  );
+  return <PrismuxRuntimeContext.Provider value={value}>{children}</PrismuxRuntimeContext.Provider>;
+}
+
 const PrismuxRuntimeContext = createContext<PrismuxRuntimeContextValue | null>(null);
 
 export interface PrismuxRuntimeProviderProps {
@@ -928,7 +1071,6 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
   const chiefProvider = chiefSlot.provider;
   const dialMode = chiefSlot.dialMode;
   const chiefSlotRef = useRef<PrismuxChiefSlotState>(chiefSlot);
-  chiefSlotRef.current = chiefSlot;
   const chiefSyncSeqRef = useRef<number>(0);
   const broadcastingChiefRef = useRef<boolean>(false);
   const [telemetryMirror] = useState(() => createPrismuxTelemetryMirror());
@@ -945,10 +1087,15 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
   });
 
   const appearanceRef = useRef<AppearanceConfig>(appearance);
-  appearanceRef.current = appearance;
 
   const daemonReadyRef = useRef<boolean>(daemonInfo.ready);
-  daemonReadyRef.current = daemonInfo.ready;
+
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- mirrors latest committed state into refs before layout/passive effects and async callbacks run
+  useInsertionEffect(() => {
+    chiefSlotRef.current = chiefSlot;
+    appearanceRef.current = appearance;
+    daemonReadyRef.current = daemonInfo.ready;
+  });
 
   const hydratedFromDaemonRef = useRef<boolean>(false);
   const userMutatedSelectedIdRef = useRef<boolean>(false);
@@ -987,57 +1134,8 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
     [],
   );
 
-  const wallpaperStoreRef = useRef<WallpaperStore | null>(null);
+  const [wallpaperStore] = useState<WallpaperStore>(() => createInitialWallpaperStore(appearance));
   const lastSyncedWallpaperRef = useRef<WallpaperSettingsState | null>(null);
-
-  if (wallpaperStoreRef.current === null) {
-    const rawCachedWs = readLocalJson<Partial<WallpaperSettingsState>>(WALLPAPER_STORAGE_KEY);
-    const cachedWs = rawCachedWs ? normalizeWallpaperSettingsPatch(rawCachedWs) : null;
-    const baseDefaults = createDefaultSettings();
-    const mergedInitial: WallpaperSettingsState = {
-      ...baseDefaults,
-      ...(cachedWs ?? {}),
-      glassColor: {
-        ...baseDefaults.glassColor,
-        ...(cachedWs?.glassColor ?? {}),
-      },
-      glassSurfacePolicy: {
-        ...baseDefaults.glassSurfacePolicy,
-        ...(cachedWs?.glassSurfacePolicy ?? {}),
-      },
-      themeColors: {
-        primary: {
-          ...baseDefaults.themeColors.primary,
-          ...(cachedWs?.themeColors?.primary ?? {}),
-        },
-        secondary: {
-          ...baseDefaults.themeColors.secondary,
-          ...(cachedWs?.themeColors?.secondary ?? {}),
-        },
-        tertiary: {
-          ...baseDefaults.themeColors.tertiary,
-          ...(cachedWs?.themeColors?.tertiary ?? {}),
-        },
-        muted: {
-          ...baseDefaults.themeColors.muted,
-          ...(cachedWs?.themeColors?.muted ?? {}),
-        },
-      },
-    };
-    const syncedPatch = appearanceToWallpaperPatch(appearance, mergedInitial);
-    const initialSettings: WallpaperSettingsState = {
-      ...mergedInitial,
-      ...syncedPatch,
-    };
-    const store = createWallpaperStore({
-      settings: initialSettings,
-      includeBuiltins: false,
-    });
-    wallpaperStoreRef.current = store;
-    lastSyncedWallpaperRef.current = store.getSnapshot().settings;
-  }
-
-  const wallpaperStore = wallpaperStoreRef.current;
 
   const [wallpaperSelectedId, setWallpaperSelectedId] = useState<string | null>(
     () => wallpaperStore.getSnapshot().settings.selectedId,
@@ -1069,17 +1167,14 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
       }
 
       if (!syncingRef.current) {
-        syncingRef.current = true;
-        try {
+        withBooleanRefGuard(syncingRef, () => {
           const currentWs = wallpaperStore.getSnapshot().settings;
           const patch = appearanceToWallpaperPatch(normalized, currentWs);
           if (Object.keys(patch).length > 0) {
             wallpaperStore.updateSettings(patch);
           }
           lastSyncedWallpaperRef.current = wallpaperStore.getSnapshot().settings;
-        } finally {
-          syncingRef.current = false;
-        }
+        });
       }
 
       scheduleDaemonSave(normalized, wallpaperStore.getSnapshot().settings);
@@ -1224,6 +1319,9 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
 
   // Subscribe to wallpaperStore changes → mirror shared appearance fields back into AppearanceConfig + persist.
   useEffect(() => {
+    if (lastSyncedWallpaperRef.current === null) {
+      lastSyncedWallpaperRef.current = wallpaperStore.getSnapshot().settings;
+    }
     const unsubscribe = wallpaperStore.subscribe(() => {
       const snap = wallpaperStore.getSnapshot();
       const nextWs = snap.settings;
@@ -1277,8 +1375,7 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
     return unsubscribe;
   }, [scheduleDaemonSave, syncHostPolarity, wallpaperStore]);
 
-  const offlineWallpaperBlobsRef = useRef<BlobUrlRegistry | null>(null);
-  offlineWallpaperBlobsRef.current ??= createBlobUrlRegistry();
+  const [offlineWallpaperBlobs] = useState<BlobUrlRegistry>(() => createBlobUrlRegistry());
 
   // Reconcile offline-imported blob URLs when wallpaper inventory changes & dispose cleanly on unmount.
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- subscribes to external wallpaper store to revoke orphaned browser object URLs and disposes store on unmount
@@ -1288,19 +1385,18 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
       const nextWallpapers = wallpaperStore.getSnapshot().wallpapers;
       if (nextWallpapers === prevWallpapers) return;
       prevWallpapers = nextWallpapers;
-      offlineWallpaperBlobsRef.current?.reconcile(nextWallpapers);
+      offlineWallpaperBlobs.reconcile(nextWallpapers);
     });
-    const registry = offlineWallpaperBlobsRef.current;
     return () => {
       unsubscribeBlobs();
-      registry?.revokeAll();
+      offlineWallpaperBlobs.revokeAll();
       if (saveTimerRef.current !== null) {
         clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
       }
       wallpaperStore.dispose();
     };
-  }, [wallpaperStore]);
+  }, [offlineWallpaperBlobs, wallpaperStore]);
 
   // Install pointer-aware auto-hiding floating scrollbars for the workbench lifetime.
   useEffect(() => {
@@ -1534,8 +1630,7 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
 
   const broadcastChiefSlot = useCallback((slot: PrismuxChiefSlotState) => {
     if (typeof window === "undefined" || typeof window.dispatchEvent !== "function") return;
-    broadcastingChiefRef.current = true;
-    try {
+    withBooleanRefGuard(broadcastingChiefRef, () => {
       window.dispatchEvent(
         new CustomEvent(CHIEF_SLOT_SYNC_EVENT, {
           detail: {
@@ -1551,9 +1646,7 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
           },
         }),
       );
-    } finally {
-      broadcastingChiefRef.current = false;
-    }
+    });
   }, []);
 
   useEffect(() => {
@@ -1733,10 +1826,15 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
     [router],
   );
 
-  const wallpaperHost = useMemo<WallpaperHostAdapter>(() => {
-    let lastSyncedSteamRootOverride: string | undefined;
-    let lastSyncedCustomDir: string | undefined;
+  const lastSyncedWallpaperQueryRef = useRef<{
+    steamRootOverride: string | undefined;
+    customDir: string | undefined;
+  }>({
+    steamRootOverride: undefined,
+    customDir: undefined,
+  });
 
+  const wallpaperHost = useMemo<WallpaperHostAdapter>(() => {
     const fetchInventory = async (opts?: {
       forceRefresh?: boolean;
       steamRootOverride?: string;
@@ -1764,9 +1862,10 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
           opts?.customDir !== undefined ? opts.customDir.trim() : undefined;
         const steamOverrideChanged =
           normalizedSteamOverride !== undefined &&
-          normalizedSteamOverride !== lastSyncedSteamRootOverride;
+          normalizedSteamOverride !== lastSyncedWallpaperQueryRef.current.steamRootOverride;
         const customDirChanged =
-          normalizedCustomDir !== undefined && normalizedCustomDir !== lastSyncedCustomDir;
+          normalizedCustomDir !== undefined &&
+          normalizedCustomDir !== lastSyncedWallpaperQueryRef.current.customDir;
         const shouldRescan =
           Boolean(opts?.forceRefresh) || steamOverrideChanged || customDirChanged;
         const customDirs =
@@ -1779,12 +1878,12 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
           ? await prismuxDaemonClient.rescanWallpapers(customDirs, normalizedSteamOverride)
           : await prismuxDaemonClient.getWallpaperInventory();
         if (normalizedSteamOverride !== undefined) {
-          lastSyncedSteamRootOverride = normalizedSteamOverride;
+          lastSyncedWallpaperQueryRef.current.steamRootOverride = normalizedSteamOverride;
         }
         if (normalizedCustomDir !== undefined) {
-          lastSyncedCustomDir = normalizedCustomDir;
+          lastSyncedWallpaperQueryRef.current.customDir = normalizedCustomDir;
         } else if (typeof res?.customWallpaperDir === "string") {
-          lastSyncedCustomDir = res.customWallpaperDir.trim();
+          lastSyncedWallpaperQueryRef.current.customDir = res.customWallpaperDir.trim();
         }
         const items = Array.isArray(res?.items)
           ? res.items.map((item) => mapDaemonWallpaperItem(item, prismuxDaemonClient))
@@ -1855,7 +1954,7 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
           const isVideo = file.type.startsWith("video/");
           const id = `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
           const blobUrl = URL.createObjectURL(file);
-          offlineWallpaperBlobsRef.current?.track(id, blobUrl);
+          offlineWallpaperBlobs.track(id, blobUrl);
           imported.push({
             id,
             title: file.name.replace(/\.[^.]+$/, ""),
@@ -1924,7 +2023,7 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
     };
 
     return adapter;
-  }, [navigateToSettings, scheduleDaemonSave, setThemeMode, wallpaperStore]);
+  }, [navigateToSettings, offlineWallpaperBlobs, scheduleDaemonSave, setThemeMode, wallpaperStore]);
 
   // Initial asynchronous hydration from Prismux Daemon (/v1/appearance, /v1/wallpapers/inventory, /v1/chief, /v1/system/fonts).
   useEffect(() => {
@@ -1939,37 +2038,11 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
       // Wait for Daemon /health via instant IPC push (onDaemonReady) raced with a fast adaptive
       // fallback poll so wallpaper & appearance hydration start within milliseconds of readiness.
       if (!info.ready && hasDesktopBridge) {
-        let wakePush: ((pushed: DaemonConnectionInfo) => void) | null = null;
-        const unsubscribeReady =
-          typeof prismuxBridge?.onDaemonReady === "function"
-            ? prismuxBridge.onDaemonReady((pushed) => {
-                if (!pushed?.ready || !pushed.baseUrl) return;
-                const seeded = prismuxDaemonClient.seedConnectionInfo(pushed);
-                wakePush?.(seeded);
-              })
-            : undefined;
-        try {
-          const maxRetries = 60;
-          for (let attempt = 0; attempt < maxRetries && !cancelled && !info.ready; attempt += 1) {
-            const delayMs = attempt < 20 ? 60 : attempt < 40 ? 120 : 250;
-            const pushedInfo = await new Promise<DaemonConnectionInfo | null>((resolve) => {
-              const timer = setTimeout(() => {
-                wakePush = null;
-                resolve(null);
-              }, delayMs);
-              wakePush = (seeded) => {
-                clearTimeout(timer);
-                wakePush = null;
-                resolve(seeded);
-              };
-            });
-            if (cancelled) return;
-            info = pushedInfo ?? (await prismuxDaemonClient.getConnectionInfo(true));
-          }
-        } finally {
-          wakePush = null;
-          unsubscribeReady?.();
-        }
+        info = await waitForDaemonReady({
+          initialInfo: info,
+          prismuxBridge,
+          isCancelled: () => cancelled,
+        });
       }
 
       if (cancelled) return;
@@ -2009,8 +2082,7 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
             wallpaperMigrated,
           } = extractAppearanceConfigFromDaemonPayload(raw, appearanceRef.current);
           migratedWallpaperConfig = wallpaperMigrated;
-          syncingRef.current = true;
-          try {
+          withBooleanRefGuard(syncingRef, () => {
             appearanceRef.current = remoteAppearance;
             setAppearanceState(remoteAppearance);
             syncHostPolarity(remoteAppearance);
@@ -2036,15 +2108,12 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
             lastSyncedWallpaperRef.current = wallpaperStore.getSnapshot().settings;
             writeLocalJson(APPEARANCE_STORAGE_KEY, remoteAppearance);
             writeLocalJson(WALLPAPER_STORAGE_KEY, wallpaperStore.getSnapshot().settings);
-          } finally {
-            syncingRef.current = false;
-          }
+          });
         }
       } catch {
         // Keep local cache if daemon appearance endpoint isn't ready yet.
-      } finally {
-        hydratedFromDaemonRef.current = true;
       }
+      hydratedFromDaemonRef.current = true;
 
       if (cancelled) return;
 
@@ -2165,7 +2234,7 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
     };
   }, [daemonInfo.ready]);
 
-  const contextValue = useMemo<PrismuxRuntimeContextValue>(
+  const contextBase = useMemo<PrismuxRuntimeContextBase>(
     () => ({
       daemon: prismuxDaemonClient,
       daemonInfo,
@@ -2185,20 +2254,8 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
       dialMode,
       refreshChief,
       switchChief,
-      get portsState() {
-        return telemetryMirror.portsState;
-      },
       refreshSystemPorts,
       killSystemPort,
-      get systemResources() {
-        return telemetryMirror.systemResources;
-      },
-      get resourcesLoading() {
-        return telemetryMirror.resourcesLoading;
-      },
-      get resourcesError() {
-        return telemetryMirror.resourcesError;
-      },
       refreshSystemResources,
       killStalePty,
       updaterBadge,
@@ -2224,7 +2281,6 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
       dialMode,
       refreshChief,
       switchChief,
-      telemetryMirror,
       refreshSystemPorts,
       killSystemPort,
       refreshSystemResources,
@@ -2302,7 +2358,7 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
         <PrismuxReasoningSliderContext.Provider value={reasoningSliderSlice}>
           <PrismuxUpdaterBadgeContext.Provider value={updaterBadge}>
             <PrismuxChiefSlotContext.Provider value={chiefSlotSlice}>
-              <PrismuxRuntimeContext.Provider value={contextValue}>
+              <PrismuxRuntimeContextBridge base={contextBase} telemetryMirror={telemetryMirror}>
                 <PrismuxTelemetryProvider
                   daemonReady={daemonInfo.ready}
                   occluded={occluded}
@@ -2310,7 +2366,7 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
                 >
                   {children}
                 </PrismuxTelemetryProvider>
-              </PrismuxRuntimeContext.Provider>
+              </PrismuxRuntimeContextBridge>
             </PrismuxChiefSlotContext.Provider>
           </PrismuxUpdaterBadgeContext.Provider>
         </PrismuxReasoningSliderContext.Provider>

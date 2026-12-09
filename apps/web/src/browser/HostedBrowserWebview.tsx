@@ -9,7 +9,14 @@ import {
   type PreviewViewportBezelStyle,
 } from "@prismux/core-shared/previewViewport";
 import { useShallow } from "zustand/react/shallow";
-import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useInsertionEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { previewBridge } from "~/components/preview/previewBridge";
 import {
@@ -18,6 +25,7 @@ import {
 } from "~/components/preview/thumbButtons";
 import { usePreviewBridge } from "~/components/preview/usePreviewBridge";
 import { useClientSettingsHydrated } from "~/hooks/useSettings";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn, isMacPlatform } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 
@@ -783,7 +791,7 @@ export function HostedBrowserWebview(props: {
   );
   const cdpEmulationActive = Boolean(currentDeviceEmulation?.enabled);
 
-  const syncDeviceEmulation = useEffectEvent(() => {
+  const syncDeviceEmulation = useStableCallback(() => {
     const bridge = window.desktopBridge?.preview;
     if (!clientSettingsHydrated || !bridge) return;
     if (typeof bridge.setDeviceEmulation === "function") {
@@ -795,7 +803,10 @@ export function HostedBrowserWebview(props: {
       withDesktopTab(runtimeTabId, () => bridge.setColorScheme(runtimeTabId, emulatedColorScheme));
     }
   });
-  syncDeviceEmulationRef.current = syncDeviceEmulation;
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- exposes stable syncDeviceEmulation callback to the earlier webview registration effect
+  useInsertionEffect(() => {
+    syncDeviceEmulationRef.current = syncDeviceEmulation;
+  }, [syncDeviceEmulation]);
 
   // Synchronize Electron CDP mobile emulation (mobile, DPR, scale=1, touch, mobile UA, color scheme) whenever viewport or color scheme changes.
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- forwards viewport emulation overrides to the Electron preview bridge and restores desktop on fill/unmount
@@ -808,6 +819,7 @@ export function HostedBrowserWebview(props: {
     emulatedColorScheme,
     runtimeTabId,
     serverColorScheme,
+    syncDeviceEmulation,
     webviewGeneration,
   ]);
 

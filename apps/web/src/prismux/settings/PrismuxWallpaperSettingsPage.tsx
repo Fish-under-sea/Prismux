@@ -71,11 +71,11 @@ export function PrismuxWallpaperSettingsPage() {
 
   const handleRefreshInventory = async () => {
     setRefreshing(true);
-    try {
-      await wallpaperStore.refreshLibrary(wallpaperHost, true);
-    } finally {
-      setRefreshing(false);
-    }
+    await Promise.resolve()
+      .then(() => wallpaperStore.refreshLibrary(wallpaperHost, true))
+      .finally(() => {
+        setRefreshing(false);
+      });
   };
 
   const isScanning = refreshing || snap.loading;

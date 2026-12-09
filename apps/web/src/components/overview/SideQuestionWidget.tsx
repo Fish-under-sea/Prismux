@@ -25,7 +25,7 @@ import {
   WifiOffIcon,
   XIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useInsertionEffect, useRef, useState } from "react";
 
 import { m } from "~/i18n/messages";
 import { cn, newMessageId, newThreadId } from "~/lib/utils";
@@ -117,7 +117,10 @@ export function useSideQuestionController(input: UseSideQuestionControllerInput)
   // Mirrors the latest committed records synchronously so back-to-back commits (pending → answered)
   // and the storage-change notification never race against React's deferred state updaters.
   const stateRef = useRef(state);
-  stateRef.current = state;
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- mirrors latest committed state into stateRef during commit before effects/handlers read it
+  useInsertionEffect(() => {
+    stateRef.current = state;
+  }, [state]);
 
   useEffect(
     () =>
@@ -368,23 +371,25 @@ export function useSideQuestionController(input: UseSideQuestionControllerInput)
       const question = rawQuestion.trim();
       if (!question || submitting) return null;
       setSubmitting(true);
-      try {
-        const contextSummary = buildSideQuestionContextSummary({
-          threadTitle: input.threadTitle,
-          cwd: input.cwd,
-          projection: input.projection,
-          modifiedFiles: input.modifiedFiles,
+      return await Promise.resolve()
+        .then(async () => {
+          const contextSummary = buildSideQuestionContextSummary({
+            threadTitle: input.threadTitle,
+            cwd: input.cwd,
+            projection: input.projection,
+            modifiedFiles: input.modifiedFiles,
+          });
+          const initial = createSideQuestionRecord({
+            question,
+            contextSummary,
+            status: "pending",
+          });
+          commitRecords((prev) => upsertSideQuestionRecord(prev, initial));
+          return await dispatchQuestion(initial);
+        })
+        .finally(() => {
+          setSubmitting(false);
         });
-        const initial = createSideQuestionRecord({
-          question,
-          contextSummary,
-          status: "pending",
-        });
-        commitRecords((prev) => upsertSideQuestionRecord(prev, initial));
-        return await dispatchQuestion(initial);
-      } finally {
-        setSubmitting(false);
-      }
     },
     [
       commitRecords,
@@ -402,18 +407,20 @@ export function useSideQuestionController(input: UseSideQuestionControllerInput)
       const existing = records.find((item) => item.id === id);
       if (!existing || submitting) return null;
       setSubmitting(true);
-      try {
-        const reset: SideQuestionRecord = {
-          ...existing,
-          status: "pending",
-          errorMessage: null,
-          updatedAt: new Date().toISOString(),
-        };
-        commitRecords((prev) => upsertSideQuestionRecord(prev, reset));
-        return await dispatchQuestion(reset);
-      } finally {
-        setSubmitting(false);
-      }
+      return await Promise.resolve()
+        .then(async () => {
+          const reset: SideQuestionRecord = {
+            ...existing,
+            status: "pending",
+            errorMessage: null,
+            updatedAt: new Date().toISOString(),
+          };
+          commitRecords((prev) => upsertSideQuestionRecord(prev, reset));
+          return await dispatchQuestion(reset);
+        })
+        .finally(() => {
+          setSubmitting(false);
+        });
     },
     [commitRecords, dispatchQuestion, records, submitting],
   );

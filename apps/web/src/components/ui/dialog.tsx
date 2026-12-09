@@ -6,12 +6,15 @@ import {
   type ComponentProps,
   type CSSProperties,
   createContext,
+  memo,
   type ReactNode,
   use,
   useCallback,
   useEffect,
+  useInsertionEffect,
   useMemo,
   useRef,
+  useState,
 } from "react";
 import { cn } from "~/lib/utils";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
@@ -39,32 +42,39 @@ const DialogBackdropDismissContext = createContext<DialogBackdropDismissContextV
 
 const RETAINED_CLOSE_RELEASE_MS = 350;
 
+const FrozenDialogChildren = memo(
+  function FrozenDialogChildren({
+    children,
+  }: {
+    readonly isOpen: boolean;
+    readonly children: ReactNode;
+  }) {
+    return children;
+  },
+  (_prev, next) => !next.isOpen,
+);
+
 function RetainedWhileClosed({ open, children }: { open: boolean; children: ReactNode }) {
   const controlledOpen = use(ControlledOpenContext);
   const isOpen = open && controlledOpen !== false;
-  const retainedRef = useRef<ReactNode>(isOpen ? children : null);
-  if (isOpen) {
-    // oxlint-disable-next-line react-hooks/refs -- ref-based retention avoids double synchronous setState renders while open
-    retainedRef.current = children;
+  const [retainedMounted, setRetainedMounted] = useState(isOpen);
+  if (isOpen && !retainedMounted) {
+    setRetainedMounted(true);
   }
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- releases retained closed-dialog children ref after exit animation or unmount
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- unmounts frozen closed-dialog subtree after exit animation completes
   useEffect(() => {
-    if (isOpen) return;
+    if (isOpen || !retainedMounted) return;
     const timer = window.setTimeout(() => {
-      retainedRef.current = null;
+      setRetainedMounted(false);
     }, RETAINED_CLOSE_RELEASE_MS);
     return () => {
       window.clearTimeout(timer);
     };
-  }, [isOpen]);
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- clears retained children ref on unmount
-  useEffect(() => {
-    return () => {
-      retainedRef.current = null;
-    };
-  }, []);
-  // oxlint-disable-next-line react-hooks/refs -- renders last open snapshot while popup plays its closing transition
-  return isOpen ? children : retainedRef.current;
+  }, [isOpen, retainedMounted]);
+  if (!isOpen && !retainedMounted) {
+    return null;
+  }
+  return <FrozenDialogChildren isOpen={isOpen}>{children}</FrozenDialogChildren>;
 }
 
 function renderRetainedPopup(props: ComponentProps<"div">, state: { open: boolean }) {
@@ -78,25 +88,14 @@ function renderRetainedPopup(props: ComponentProps<"div">, state: { open: boolea
 function Dialog<Payload>(props: DialogPrimitive.Root.Props<Payload>) {
   const internalActionsRef = useRef<DialogPrimitive.Root.Actions | null>(null);
   const externalActionsRef = props.actionsRef;
+  const resolvedActionsRef = externalActionsRef ?? internalActionsRef;
   const externalOnOpenChange = props.onOpenChange;
   const controlledOpenRef = useRef<boolean | undefined>(props.open);
-  controlledOpenRef.current = props.open;
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- mirrors controlled open prop into ref during commit before backdrop-dismiss microtasks read it
+  useInsertionEffect(() => {
+    controlledOpenRef.current = props.open;
+  }, [props.open]);
   const lastCloseHandledAtRef = useRef<number>(0);
-
-  const mergedActionsRef = useMemo(
-    () => ({
-      get current() {
-        return internalActionsRef.current;
-      },
-      set current(value: DialogPrimitive.Root.Actions | null) {
-        internalActionsRef.current = value;
-        if (externalActionsRef) {
-          (externalActionsRef as { current: DialogPrimitive.Root.Actions | null }).current = value;
-        }
-      },
-    }),
-    [externalActionsRef],
-  );
 
   const handleOpenChange = useCallback<
     NonNullable<DialogPrimitive.Root.Props<Payload>["onOpenChange"]>
@@ -120,9 +119,9 @@ function Dialog<Payload>(props: DialogPrimitive.Root.Props<Payload>) {
       ) {
         return;
       }
-      internalActionsRef.current?.close();
+      resolvedActionsRef.current?.close();
     });
-  }, []);
+  }, [resolvedActionsRef]);
 
   const dismissContextValue = useMemo<DialogBackdropDismissContextValue>(
     () => ({
@@ -137,7 +136,7 @@ function Dialog<Payload>(props: DialogPrimitive.Root.Props<Payload>) {
       <DialogBackdropDismissContext value={dismissContextValue}>
         <DialogPrimitive.Root
           {...props}
-          actionsRef={mergedActionsRef}
+          actionsRef={resolvedActionsRef}
           onOpenChange={handleOpenChange}
         />
       </DialogBackdropDismissContext>

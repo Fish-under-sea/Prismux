@@ -246,9 +246,8 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
       const message = err instanceof Error ? err.message : String(err);
       setLocalError(`加载秘书会话列表失败：${message}`);
       onError?.(message);
-    } finally {
-      setLoading(false);
     }
+    setLoading(false);
   }, [daemon, onError, routingFilter, searchQuery, sourceFilter, statusFilter]);
 
   useEffect(() => {
@@ -274,9 +273,8 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
         const message = err instanceof Error ? err.message : String(err);
         setLocalError(`加载会话详情失败：${message}`);
         onError?.(message);
-      } finally {
-        setLoadingDetailId((cur) => (cur === sessionId ? null : cur));
       }
+      setLoadingDetailId((cur) => (cur === sessionId ? null : cur));
     },
     [daemon, expandedId, onError],
   );
@@ -325,9 +323,8 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
         const message = err instanceof Error ? err.message : String(err);
         setLocalError(message);
         onError?.(message);
-      } finally {
-        setBusyAction(null);
       }
+      setBusyAction(null);
     },
     [daemon, loadSessionsAndDream, onError, onMemoryChanged, onStatus],
   );
@@ -350,9 +347,8 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
         const message = err instanceof Error ? err.message : String(err);
         setLocalError(message);
         onError?.(message);
-      } finally {
-        setBusyAction(null);
       }
+      setBusyAction(null);
     },
     [daemon, expandedId, loadSessionsAndDream, onError, onStatus],
   );
@@ -388,9 +384,8 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
         const message = err instanceof Error ? err.message : String(err);
         setLocalError(message);
         onError?.(message);
-      } finally {
-        setBusyAction(null);
       }
+      setBusyAction(null);
     },
     [daemon, expandedId, loadSessionsAndDream, onError, onStatus, selectedIds],
   );
@@ -419,9 +414,8 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
       const message = err instanceof Error ? err.message : String(err);
       setLocalError(message);
       onError?.(message);
-    } finally {
-      setBusyAction(null);
     }
+    setBusyAction(null);
   }, [daemon, loadSessionsAndDream, onError, onMemoryChanged, onStatus]);
 
   const handleSavePolicy = useCallback(async () => {
@@ -457,9 +451,8 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
       const message = err instanceof Error ? err.message : String(err);
       setLocalError(`保存策略失败：${message}`);
       onError?.(message);
-    } finally {
-      setBusyAction(null);
     }
+    setBusyAction(null);
   }, [daemon, dreamDraft, loadSessionsAndDream, onError, onStatus, policyDraft]);
 
   const handleSaveDreamPolicy = useCallback(
@@ -491,9 +484,8 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
         const message = err instanceof Error ? err.message : String(err);
         setLocalError(`保存做梦策略失败：${message}`);
         onError?.(message);
-      } finally {
-        setBusyAction(null);
       }
+      setBusyAction(null);
     },
     [daemon, onError, onStatus],
   );
@@ -525,9 +517,8 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
       const message = err instanceof Error ? err.message : String(err);
       setLocalError(`执行做梦整理失败：${message}`);
       onError?.(message);
-    } finally {
-      setBusyAction(null);
     }
+    setBusyAction(null);
   }, [daemon, loadSessionsAndDream, onError, onMemoryChanged, onStatus]);
 
   const archiveDiskPercent = useMemo(() => {

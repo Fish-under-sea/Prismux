@@ -143,74 +143,78 @@ function SplitArenaHeaderBarInner({
     const loserLive = winnerSide === "left" ? rightLive : leftLive;
 
     setBusyAction(winnerSide === "left" ? "adopt-left" : "adopt-right");
-    try {
-      const result = await mergeWorktreeBranch({
-        environmentId: arena.environmentId,
-        input: {
-          cwd: arena.projectCwd,
-          ...(winnerLive.worktreePath ? { sourceWorktreePath: winnerLive.worktreePath } : {}),
-          sourceBranch: winnerLive.branch,
-          targetBranch: arena.baseBranch,
-          autoCommitSource: true,
-        },
-      });
-      if (result._tag === "Failure") {
-        if (!isAtomCommandInterrupted(result)) {
-          const error = squashAtomCommandFailure(result);
-          toastManager.add({
-            type: "error",
-            title: m(msg("Could not merge winning Arena branch")),
-            description: thrownErrorMessage(error, m) ?? m(msg("Git merge failed")),
-          });
+    await Promise.resolve()
+      .then(async () => {
+        const result = await mergeWorktreeBranch({
+          environmentId: arena.environmentId,
+          input: {
+            cwd: arena.projectCwd,
+            ...(winnerLive.worktreePath ? { sourceWorktreePath: winnerLive.worktreePath } : {}),
+            sourceBranch: winnerLive.branch,
+            targetBranch: arena.baseBranch,
+            autoCommitSource: true,
+          },
+        });
+        if (result._tag === "Failure") {
+          if (!isAtomCommandInterrupted(result)) {
+            const error = squashAtomCommandFailure(result);
+            toastManager.add({
+              type: "error",
+              title: m(msg("Could not merge winning Arena branch")),
+              description: thrownErrorMessage(error, m) ?? m(msg("Git merge failed")),
+            });
+          }
+          return;
         }
-        return;
-      }
 
-      // Clean up the eliminated competitor worktree & collapse its split pane.
-      await cleanupCompetitor(loser, loserLive.worktreePath);
-      onClosePane(loser.paneId);
-      onDismiss();
+        // Clean up the eliminated competitor worktree & collapse its split pane.
+        await cleanupCompetitor(loser, loserLive.worktreePath);
+        onClosePane(loser.paneId);
+        onDismiss();
 
-      toastManager.add({
-        type: "success",
-        title: m(
-          msg("Adopted {model} into {branch}", {
-            model: winner.displayName,
-            branch: result.value.targetBranch,
-          }),
-        ),
-        description: result.value.alreadyUpToDate
-          ? m(msg("Branch was already up to date. Eliminated worktree cleaned up."))
-          : m(
-              msg("Merged commit {sha}. Eliminated worktree cleaned up.", {
-                sha: result.value.mergedCommitSha.slice(0, 7),
-              }),
-            ),
+        toastManager.add({
+          type: "success",
+          title: m(
+            msg("Adopted {model} into {branch}", {
+              model: winner.displayName,
+              branch: result.value.targetBranch,
+            }),
+          ),
+          description: result.value.alreadyUpToDate
+            ? m(msg("Branch was already up to date. Eliminated worktree cleaned up."))
+            : m(
+                msg("Merged commit {sha}. Eliminated worktree cleaned up.", {
+                  sha: result.value.mergedCommitSha.slice(0, 7),
+                }),
+              ),
+        });
+      })
+      .finally(() => {
+        setBusyAction(null);
       });
-    } finally {
-      setBusyAction(null);
-    }
   };
 
   const handleCleanupBoth = async () => {
     if (busyAction !== null) return;
     setBusyAction("cleanup");
-    try {
-      await Promise.all([
-        cleanupCompetitor(arena.left, leftLive.worktreePath),
-        cleanupCompetitor(arena.right, rightLive.worktreePath),
-      ]);
-      onClosePane(arena.right.paneId);
-      onDismiss();
-      toastManager.add({
-        type: "info",
-        title: m(msg("Split Arena discarded")),
-        description: m(msg("Both temporary arena worktrees were removed.")),
+    await Promise.resolve()
+      .then(async () => {
+        await Promise.all([
+          cleanupCompetitor(arena.left, leftLive.worktreePath),
+          cleanupCompetitor(arena.right, rightLive.worktreePath),
+        ]);
+        onClosePane(arena.right.paneId);
+        onDismiss();
+        toastManager.add({
+          type: "info",
+          title: m(msg("Split Arena discarded")),
+          description: m(msg("Both temporary arena worktrees were removed.")),
+        });
+      })
+      .finally(() => {
+        setBusyAction(null);
+        setConfirmCleanupAll(false);
       });
-    } finally {
-      setBusyAction(null);
-      setConfirmCleanupAll(false);
-    }
   };
 
   return (

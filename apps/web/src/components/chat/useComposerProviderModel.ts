@@ -53,8 +53,9 @@ export function useComposerProviderModel(
     lockedProvider,
     lockedInstanceId,
     threadStarted,
-    applyDefaultReasoningEffort = typeof threadRef === "string",
   } = input;
+  const applyDefaultReasoningEffort =
+    input.applyDefaultReasoningEffort ?? typeof threadRef === "string";
   const draftModelState = useComposerDraftModelState(threadRef);
   const effectiveDefaultReasoningEffort = resolveProjectSettings(settings, activeProjectId).settings
     .defaultReasoningEffort;

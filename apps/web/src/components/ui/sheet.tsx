@@ -102,9 +102,9 @@ function SheetPopup({
             side === "top" &&
               "data-ending-style:-translate-y-[calc(100%+(--spacing(4)))] data-starting-style:-translate-y-[calc(100%+(--spacing(4)))] border-b",
             side === "left" &&
-              "data-ending-style:-translate-x-[calc(100%+(--spacing(4)))] data-starting-style:-translate-x-[calc(100%+(--spacing(4)))] w-[calc(100%-(--spacing(12)))] max-w-md border-e",
+              "data-ending-style:-translate-x-[calc(100%+(--spacing(4)))] data-starting-style:-translate-x-[calc(100%+(--spacing(4)))] rtl:data-ending-style:translate-x-[calc(100%+(--spacing(4)))] rtl:data-starting-style:translate-x-[calc(100%+(--spacing(4)))] w-[calc(100%-(--spacing(12)))] max-w-md border-e",
             side === "right" &&
-              "col-start-2 w-[calc(100%-(--spacing(12)))] max-w-md border-s data-ending-style:translate-x-[calc(100%+(--spacing(4)))] data-starting-style:translate-x-[calc(100%+(--spacing(4)))]",
+              "col-start-2 w-[calc(100%-(--spacing(12)))] max-w-md border-s data-ending-style:translate-x-[calc(100%+(--spacing(4)))] data-starting-style:translate-x-[calc(100%+(--spacing(4)))] rtl:data-ending-style:-translate-x-[calc(100%+(--spacing(4)))] rtl:data-starting-style:-translate-x-[calc(100%+(--spacing(4)))]",
             variant === "inset" &&
               "before:hidden sm:rounded-2xl sm:border sm:before:rounded-[calc(var(--radius-2xl)-1px)] sm:**:data-[slot=sheet-footer]:rounded-b-[calc(var(--radius-2xl)-1px)]",
             instant &&

@@ -29,6 +29,7 @@ import {
   startTransition,
   useCallback,
   useEffect,
+  useInsertionEffect,
   useMemo,
   useRef,
   useState,
@@ -877,15 +878,10 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
   const [togglingChiefEnabled, setTogglingChiefEnabled] = useState(false);
 
   const selectedModelRef = useRef(selectedModel);
-  selectedModelRef.current = selectedModel;
   const selectedEffortRef = useRef(selectedEffort);
-  selectedEffortRef.current = selectedEffort;
   const selectedDialRef = useRef(selectedDial);
-  selectedDialRef.current = selectedDial;
   const runtimeChiefProviderRef = useRef(runtimeChiefProvider);
-  runtimeChiefProviderRef.current = runtimeChiefProvider;
   const runtimeDialModeRef = useRef(runtimeDialMode);
-  runtimeDialModeRef.current = runtimeDialMode;
   const chiefRequestSeqRef = useRef(0);
 
   // Base catalog derives strictly from live configured serverProviders so switching between
@@ -938,7 +934,6 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
   const activeProviderLabel =
     activeProviderOption?.label ?? formatChiefProviderLabel(effectiveSelectedProvider);
   const providerOptionsRef = useRef(providerOptions);
-  providerOptionsRef.current = providerOptions;
   const committedProviderLabel =
     providerOptions.find((opt) => opt.value === chief.provider)?.label ??
     formatChiefProviderLabel(chief.provider);
@@ -975,14 +970,23 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
     onChiefSummaryChange,
   ]);
 
-  // Keep shared draft snapshot ref synced without triggering parent re-renders.
-  activeSlotRef.current = {
-    provider: effectiveSelectedProvider,
-    providerLabel: activeProviderLabel,
-    model: selectedModel,
-    reasoningEffort: selectedEffort,
-    dialMode: selectedDial,
-  };
+  // Keep shared draft snapshot & latest local refs synced during commit without triggering parent re-renders.
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- syncs imperative refs during commit to preserve memoized section isolation
+  useInsertionEffect(() => {
+    selectedModelRef.current = selectedModel;
+    selectedEffortRef.current = selectedEffort;
+    selectedDialRef.current = selectedDial;
+    runtimeChiefProviderRef.current = runtimeChiefProvider;
+    runtimeDialModeRef.current = runtimeDialMode;
+    providerOptionsRef.current = providerOptions;
+    activeSlotRef.current = {
+      provider: effectiveSelectedProvider,
+      providerLabel: activeProviderLabel,
+      model: selectedModel,
+      reasoningEffort: selectedEffort,
+      dialMode: selectedDial,
+    };
+  });
 
   const modelDropdownItems = useMemo(() => {
     const rawItems = buildChiefModelDropdownItems({
@@ -1399,16 +1403,16 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
         return;
       }
       onError(err instanceof Error ? err.message : String(err));
-    } finally {
-      if (requestSeq === chiefRequestSeqRef.current) {
-        setSavingChief(false);
-      }
+    }
+    if (requestSeq === chiefRequestSeqRef.current) {
+      setSavingChief(false);
     }
   }, [
     agentsMdPathRef,
     agyAllowed,
     chief.availableProviders,
     chief.coreConnected,
+    chief.enabled,
     chief.qqGroupFallbackModel,
     chief.qqGroupFallbackProvider,
     chief.threadId,
@@ -1481,9 +1485,8 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
         );
       } catch (err) {
         onError(`切换主秘书开关失败：${err instanceof Error ? err.message : String(err)}`);
-      } finally {
-        setTogglingChiefEnabled(false);
       }
+      setTogglingChiefEnabled(false);
     },
     [
       chief,
@@ -1907,11 +1910,14 @@ const PrismuxMemorySyncSettingsPageShell = memo(function PrismuxMemorySyncSettin
     dialMode: chiefSummary.dialMode,
   });
   const secretaryNameRef = useRef(chiefSummary.secretaryName);
-  secretaryNameRef.current = chiefSummary.secretaryName;
   const agentsMdPathRef = useRef(chiefSummary.agentsMdPath);
-  agentsMdPathRef.current = chiefSummary.agentsMdPath;
   const onSectionRenderRef = useRef(onSectionRender);
-  onSectionRenderRef.current = onSectionRender;
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- syncs latest identity and render spy refs during commit to preserve memoized child isolation
+  useInsertionEffect(() => {
+    secretaryNameRef.current = chiefSummary.secretaryName;
+    agentsMdPathRef.current = chiefSummary.agentsMdPath;
+    onSectionRenderRef.current = onSectionRender;
+  });
 
   const handleChiefSlotRender = useCallback(() => {
     onSectionRenderRef.current?.("chiefSlot");

@@ -102,6 +102,18 @@ import {
   shouldSkipReasoningTranslation,
   useReasoningTranslation,
 } from "../../prismux/reasoningTranslation";
+
+function resumeReasoningTranslationProvider(
+  provider: NonNullable<ReturnType<typeof readLastActiveReasoningTranslationProvider>>,
+): void {
+  void import("../../hooks/useSettings")
+    .then((mod) =>
+      mod.persistClientSettingsPatch?.({
+        reasoningTranslationProvider: provider,
+      }),
+    )
+    .catch(() => undefined);
+}
 import {
   ReasoningTranslationBody,
   type ReasoningDisplayFormat,
@@ -734,13 +746,7 @@ function DshReasoningWorkEntryRow({
                   data-quick-toggle-mode="resume"
                   onClick={(event) => {
                     event.stopPropagation();
-                    void import("../../hooks/useSettings")
-                      .then((mod) =>
-                        mod.persistClientSettingsPatch?.({
-                          reasoningTranslationProvider: lastActiveProvider,
-                        }),
-                      )
-                      .catch(() => undefined);
+                    resumeReasoningTranslationProvider(lastActiveProvider);
                   }}
                   className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-transparent px-1.5 py-0.5 text-2xs font-medium text-foreground/78 transition-colors duration-150 hover:border-border/55 hover:bg-background/55 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 motion-reduce:transition-none [[data-pmx-glass='1']_&]:hover:border-foreground/18 [[data-pmx-glass='1']_&]:hover:bg-foreground/8"
                 >

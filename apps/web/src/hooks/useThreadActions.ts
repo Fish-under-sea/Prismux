@@ -754,7 +754,9 @@ export function useThreadActions() {
                 restoredCurrentRef = entry.threadRef;
               }
             } else if (!isAtomCommandInterrupted(result)) {
-              firstUndoError ??= squashAtomCommandFailure(result);
+              if (firstUndoError === null || firstUndoError === undefined) {
+                firstUndoError = squashAtomCommandFailure(result);
+              }
             }
           }),
         );

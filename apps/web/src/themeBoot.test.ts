@@ -397,12 +397,18 @@ describe("index.html boot script", () => {
     expect(boot.metaContent).toBe(DEFAULT_DARK_CHROME);
   });
 
-  it("follows the OS appearance when storage is unavailable", () => {
+  it("falls back to Prismux dark appearance when storage is unavailable", () => {
     const light = runBootScript({ storageThrows: true, prefersDark: false });
-    expect(light.isDark).toBe(false);
+    expect(light.isDark).toBe(true);
     expect(light.themeId).toBeUndefined();
+    expect(light.themeSelected).toBeUndefined();
+    expect(light.backgroundColor).toBe("#0b0e14");
+    expect(light.metaContent).toBe("#0b0e14");
 
     const dark = runBootScript({ storageThrows: true, prefersDark: true });
     expect(dark.isDark).toBe(true);
+    expect(dark.themeId).toBeUndefined();
+    expect(dark.backgroundColor).toBe("#0b0e14");
+    expect(dark.metaContent).toBe("#0b0e14");
   });
 });

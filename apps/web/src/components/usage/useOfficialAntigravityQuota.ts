@@ -199,10 +199,9 @@ export function useOfficialAntigravityQuota(options: {
         setRemainingCredits(creditsValue);
       } catch (err) {
         setError(err instanceof Error ? err.message : "无法连接本地守护进程读取官方额度缓存。");
-      } finally {
-        setLoading(false);
-        inFlightRef.current = null;
       }
+      setLoading(false);
+      inFlightRef.current = null;
     })();
     inFlightRef.current = task;
     return task;

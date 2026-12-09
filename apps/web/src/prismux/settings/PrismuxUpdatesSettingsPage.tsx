@@ -307,9 +307,8 @@ export function PrismuxUpdatesSettingsPage({
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setLoading(false);
     }
+    setLoading(false);
   }, [daemon]);
 
   useEffect(() => {
@@ -378,10 +377,11 @@ export function PrismuxUpdatesSettingsPage({
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setProbing(false);
     }
+    setProbing(false);
   }, [applyElectronFeedUrl, daemon, routePreference]);
+
+  const statusCurrentVersion = status?.currentVersion;
 
   const handleProbeAndCheck = useCallback(async () => {
     setChecking(true);
@@ -401,7 +401,7 @@ export function PrismuxUpdatesSettingsPage({
         channel: updateChannel,
         includePrerelease: updateChannel === "prerelease",
       });
-      const parsedCheck = parseCheckResult(checkRes, status?.currentVersion ?? APP_VERSION);
+      const parsedCheck = parseCheckResult(checkRes, statusCurrentVersion ?? APP_VERSION);
       if (parsedCheck) {
         setCheckResult(parsedCheck);
         prismuxUpdateNotifierStore.reportUpdateAvailable(parsedCheck);
@@ -426,10 +426,9 @@ export function PrismuxUpdatesSettingsPage({
         title: "检查更新失败",
         description: msg,
       });
-    } finally {
-      setChecking(false);
     }
-  }, [applyElectronFeedUrl, daemon, routePreference, status?.currentVersion, updateChannel]);
+    setChecking(false);
+  }, [applyElectronFeedUrl, daemon, routePreference, statusCurrentVersion, updateChannel]);
 
   const handleStartDownload = useCallback(
     async (asset?: UpdateAssetView | null) => {
@@ -495,10 +494,9 @@ export function PrismuxUpdatesSettingsPage({
         const errMessage = err instanceof Error ? err.message : String(err);
         setErrorMsg(errMessage);
         prismuxUpdateNotifierStore.setMessages({ error: errMessage });
-      } finally {
-        setDownloading(false);
-        prismuxUpdateNotifierStore.setDownloading(false);
       }
+      setDownloading(false);
+      prismuxUpdateNotifierStore.setDownloading(false);
     },
     [
       autoCheckEnabled,
@@ -544,10 +542,9 @@ export function PrismuxUpdatesSettingsPage({
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setInstalling(false);
-      prismuxUpdateNotifierStore.setInstalling(false);
     }
+    setInstalling(false);
+    prismuxUpdateNotifierStore.setInstalling(false);
   }, [status]);
 
   const handleToggleAutoCheck = useCallback(
@@ -566,12 +563,13 @@ export function PrismuxUpdatesSettingsPage({
         prismuxUpdateNotifierStore.clearLocalAutoCheckDirty();
       } catch {
         // Offline or daemon restarting: localStorage preference is already persisted and will sync once daemon reconnects.
-      } finally {
-        setSavingAutoCheck(false);
       }
+      setSavingAutoCheck(false);
     },
     [daemon],
   );
+
+  const probeRecommendedSource = probe?.recommendedSource;
 
   const handleSavePolicy = useCallback(async () => {
     setSavingPolicy(true);
@@ -587,21 +585,20 @@ export function PrismuxUpdatesSettingsPage({
         autoCheckEnabled,
       });
       prismuxUpdateNotifierStore.clearLocalAutoCheckDirty();
-      await applyElectronFeedUrl(routePreference, probe?.recommendedSource);
+      await applyElectronFeedUrl(routePreference, probeRecommendedSource);
       setStatusMsg("更新通道与网络策略已保存。");
       await loadStatus();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSavingPolicy(false);
     }
+    setSavingPolicy(false);
   }, [
     applyElectronFeedUrl,
     autoCheckEnabled,
     customGhProxyPrefix,
     daemon,
     loadStatus,
-    probe?.recommendedSource,
+    probeRecommendedSource,
     routePreference,
     updateChannel,
   ]);

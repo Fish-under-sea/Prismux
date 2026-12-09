@@ -34,26 +34,11 @@ function AlertDialog<Payload>({
   dismissOnBackdropClick?: boolean;
 }) {
   const internalActionsRef = useRef<AlertDialogPrimitive.Root.Actions | null>(null);
-
-  const mergedActionsRef = useMemo(
-    () => ({
-      get current() {
-        return internalActionsRef.current;
-      },
-      set current(value: AlertDialogPrimitive.Root.Actions | null) {
-        internalActionsRef.current = value;
-        if (externalActionsRef) {
-          (externalActionsRef as { current: AlertDialogPrimitive.Root.Actions | null }).current =
-            value;
-        }
-      },
-    }),
-    [externalActionsRef],
-  );
+  const resolvedActionsRef = externalActionsRef ?? internalActionsRef;
 
   const dismiss = useCallback(() => {
-    internalActionsRef.current?.close();
-  }, []);
+    resolvedActionsRef.current?.close();
+  }, [resolvedActionsRef]);
 
   const dismissContextValue = useMemo<AlertDialogBackdropDismissContextValue>(
     () => ({
@@ -66,7 +51,7 @@ function AlertDialog<Payload>({
   return (
     <ControlledOpenContext value={props.open}>
       <AlertDialogBackdropDismissContext value={dismissContextValue}>
-        <AlertDialogPrimitive.Root {...props} actionsRef={mergedActionsRef} />
+        <AlertDialogPrimitive.Root {...props} actionsRef={resolvedActionsRef} />
       </AlertDialogBackdropDismissContext>
     </ControlledOpenContext>
   );

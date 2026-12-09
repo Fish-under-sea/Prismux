@@ -503,29 +503,31 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
     const envId = card.environmentId as EnvironmentId;
     if (!readEnvironmentScope(envId, AuthOrchestrationOperateScope)) return;
     setBusyActionKey(card.key);
-    try {
-      const targetThreadIds: ThreadId[] =
-        card.kind === "arena"
-          ? ([
-              ...(card.arenaLeft?.isRunning ? [card.arenaLeft.threadId as ThreadId] : []),
-              ...(card.arenaRight?.isRunning ? [card.arenaRight.threadId as ThreadId] : []),
-            ] as ThreadId[])
-          : [card.threadId as ThreadId];
-      await Promise.all(
-        targetThreadIds.map((threadId) =>
-          interruptTurn({
-            environmentId: envId,
-            input: { threadId },
-          }),
-        ),
-      );
-      toastManager.add({
-        type: "info",
-        title: copy.isZh ? `已发送中断指令：${card.title}` : `Interrupt sent: ${card.title}`,
+    await Promise.resolve()
+      .then(async () => {
+        const targetThreadIds: ThreadId[] =
+          card.kind === "arena"
+            ? ([
+                ...(card.arenaLeft?.isRunning ? [card.arenaLeft.threadId as ThreadId] : []),
+                ...(card.arenaRight?.isRunning ? [card.arenaRight.threadId as ThreadId] : []),
+              ] as ThreadId[])
+            : [card.threadId as ThreadId];
+        await Promise.all(
+          targetThreadIds.map((threadId) =>
+            interruptTurn({
+              environmentId: envId,
+              input: { threadId },
+            }),
+          ),
+        );
+        toastManager.add({
+          type: "info",
+          title: copy.isZh ? `已发送中断指令：${card.title}` : `Interrupt sent: ${card.title}`,
+        });
+      })
+      .finally(() => {
+        setBusyActionKey(null);
       });
-    } finally {
-      setBusyActionKey(null);
-    }
   };
 
   const handleSettleCard = async (card: WorkspaceBoardCard) => {
@@ -533,20 +535,22 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
     const envId = card.environmentId as EnvironmentId;
     if (!readEnvironmentScope(envId, AuthOrchestrationOperateScope)) return;
     setBusyActionKey(card.key);
-    try {
-      const result = await settleThread({
-        environmentId: envId,
-        input: { threadId: card.threadId as ThreadId },
-      });
-      if (result._tag === "Success") {
-        toastManager.add({
-          type: "success",
-          title: copy.isZh ? `已收尾：${card.title}` : `Settled: ${card.title}`,
+    await Promise.resolve()
+      .then(async () => {
+        const result = await settleThread({
+          environmentId: envId,
+          input: { threadId: card.threadId as ThreadId },
         });
-      }
-    } finally {
-      setBusyActionKey(null);
-    }
+        if (result._tag === "Success") {
+          toastManager.add({
+            type: "success",
+            title: copy.isZh ? `已收尾：${card.title}` : `Settled: ${card.title}`,
+          });
+        }
+      })
+      .finally(() => {
+        setBusyActionKey(null);
+      });
   };
 
   const extractDraggedKey = (event: DragEvent): string | null => {

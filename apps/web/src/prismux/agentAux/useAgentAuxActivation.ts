@@ -524,10 +524,9 @@ export function useAgentAuxActivation(
         if (fetchSeqRef.current === seq && params?.force) {
           setSnapshotState({ threadKey: effectiveThreadKey, snapshot: null });
         }
-      } finally {
-        if (fetchSeqRef.current === seq) {
-          setIsLoading(false);
-        }
+      }
+      if (fetchSeqRef.current === seq) {
+        setIsLoading(false);
       }
     },
   );

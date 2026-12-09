@@ -245,10 +245,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
     },
     structuralSharing: true,
   });
-  const activeThreadRef = useMemo(
-    () => resolveThreadRouteRef(routeParams),
-    [routeParams.environmentId, routeParams.threadId],
-  );
+  const activeThreadRef = useMemo(() => resolveThreadRouteRef(routeParams), [routeParams]);
   const serverThreadProjection = useQuietThreadProjection(activeThreadRef);
   const serverProjection = serverThreadProjection?.projection ?? null;
   const activeProjectRef =
@@ -367,6 +364,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
   const quotaNow = Math.max(resetClockNow, quotaMinuteTick);
 
   useEffect(() => {
+    quotaOpenRef.current = quotaOpen;
     if (!quotaOpen) return;
     setQuotaMinuteTick(Date.now());
     const timer = setInterval(() => {
@@ -395,10 +393,13 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
     return ids;
   }, [allProviders, statusBarProviderDisplayOptions.entries]);
 
+  const daemonReady = Boolean(runtime?.daemonInfo.ready);
+  const daemonClient = runtime?.daemon ?? null;
+
   const fetchProviderProbeSnapshots = useCallback(
     async (refresh = false) => {
-      if (!runtime?.daemonInfo.ready) return;
-      if (typeof runtime.daemon?.requestJson !== "function") return;
+      if (!daemonReady) return;
+      if (typeof daemonClient?.requestJson !== "function") return;
       if (providerProbeInflightRef.current && !refresh) {
         await providerProbeInflightRef.current;
         return;
@@ -410,7 +411,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
       }
       const qs = params.toString();
       const endpoint = qs ? `/v1/providers/probe?${qs}` : "/v1/providers/probe";
-      const run = runtime.daemon.requestJson<DaemonProvidersProbeResponse>(endpoint).then(
+      const run = daemonClient.requestJson<DaemonProvidersProbeResponse>(endpoint).then(
         (response) => {
           if (Array.isArray(response?.providers)) {
             setProviderProbeSnapshots(response.providers);
@@ -421,15 +422,13 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
         },
       );
       providerProbeInflightRef.current = run;
-      try {
-        await run;
-      } finally {
+      await run.finally(() => {
         if (providerProbeInflightRef.current === run) {
           providerProbeInflightRef.current = null;
         }
-      }
+      });
     },
-    [configuredProbeProviderIds, runtime?.daemon, runtime?.daemonInfo.ready],
+    [configuredProbeProviderIds, daemonClient, daemonReady],
   );
 
   // Lightweight single-shot `/v1/providers/probe` read on mount/daemon-ready (zero polling timer).
@@ -505,7 +504,6 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
 
   // Close the quota popover cleanly if all authenticated providers log out or lose live quota.
   if (!showQuotaCapsule && quotaOpen) {
-    quotaOpenRef.current = false;
     setQuotaOpen(false);
   }
 
@@ -714,8 +712,6 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
     }
   }, []);
 
-  const daemonReady = Boolean(runtime?.daemonInfo.ready);
-  const daemonClient = runtime?.daemon ?? null;
   const fetchLiveResources = useCallback(
     async (options: { forceRefresh: boolean; showSpinner: boolean }) => {
       if (!daemonReady) return;
@@ -736,10 +732,9 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
         if (options.showSpinner) {
           setLiveResourcesError(err instanceof Error ? err.message : String(err));
         }
-      } finally {
-        if (options.showSpinner) {
-          setManualResourcesLoading(false);
-        }
+      }
+      if (options.showSpinner) {
+        setManualResourcesLoading(false);
       }
     },
     [daemonClient, daemonReady, refreshSystemResourcesAction, setSystemResourcesSnapshot],
@@ -888,13 +883,11 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
       },
     );
     agyQuotaInflightRef.current = run;
-    try {
-      await run;
-    } finally {
+    await run.finally(() => {
       if (agyQuotaInflightRef.current === run) {
         agyQuotaInflightRef.current = null;
       }
-    }
+    });
   });
 
   // AGY-ONLY on-demand `/v1/quota/credits` fetcher (invoked ONLY when user opens QuotaStatusPopover or manually refreshes while open).
@@ -947,13 +940,11 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
         }
       });
     agyCreditsInflightRef.current = run;
-    try {
-      await run;
-    } finally {
+    await run.finally(() => {
       if (agyCreditsInflightRef.current === run) {
         agyCreditsInflightRef.current = null;
       }
-    }
+    });
   });
 
   // Upstream non-AGY providers (Claude Code / Codex / OpenCode / DSH): 100% unchanged real-time refresh.
@@ -981,32 +972,34 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
   // hydrates `/v1/quota/credits?force=1` sequentially afterward (never concurrently with `/usage`).
   const handleRefreshQuota = async (_force = true) => {
     setQuotaRefreshing(true);
-    try {
-      const shouldRefreshAgy =
-        Boolean(runtime?.daemonInfo.ready) && shouldRefreshAntigravityOnManualClick(allProviders);
-      const tasks: Array<Promise<unknown>> = [refreshUpstreamProvidersQuota()];
-      if (shouldRefreshAgy) {
-        tasks.push(
-          fetchAntigravityQuotaSummary(true).then(() => {
-            const latest = daemonQuotaRef.current;
-            if (
-              quotaOpenRef.current &&
-              latest?.antigravity.available &&
-              latest.antigravity.status === "ok"
-            ) {
-              return fetchAntigravityCredits(true);
-            }
-            return undefined;
-          }),
-        );
-      }
-      await Promise.allSettled(tasks);
-      const refreshedAt = Date.now();
-      setQuotaMinuteTick(refreshedAt);
-      setQuotaLastRefreshedAt(refreshedAt);
-    } finally {
-      setQuotaRefreshing(false);
-    }
+    await Promise.resolve()
+      .then(async () => {
+        const shouldRefreshAgy =
+          Boolean(runtime?.daemonInfo.ready) && shouldRefreshAntigravityOnManualClick(allProviders);
+        const tasks: Array<Promise<unknown>> = [refreshUpstreamProvidersQuota()];
+        if (shouldRefreshAgy) {
+          tasks.push(
+            fetchAntigravityQuotaSummary(true).then(() => {
+              const latest = daemonQuotaRef.current;
+              if (
+                quotaOpenRef.current &&
+                latest?.antigravity.available &&
+                latest.antigravity.status === "ok"
+              ) {
+                return fetchAntigravityCredits(true);
+              }
+              return undefined;
+            }),
+          );
+        }
+        await Promise.allSettled(tasks);
+        const refreshedAt = Date.now();
+        setQuotaMinuteTick(refreshedAt);
+        setQuotaLastRefreshedAt(refreshedAt);
+      })
+      .finally(() => {
+        setQuotaRefreshing(false);
+      });
   };
 
   // Immediate AGY logout/disable cache clearing + Trigger 1 (Cold Start Once when AGY is enabled & authenticated).

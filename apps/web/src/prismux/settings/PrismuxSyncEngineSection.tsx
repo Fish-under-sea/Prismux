@@ -806,20 +806,22 @@ export const PrismuxSyncEngineSection = memo(function PrismuxSyncEngineSection({
   const handleSaveAllSyncConfig = useCallback(async () => {
     setSavingScope("all");
     setTopFeedback(null);
-    try {
-      const result = await persistFullConfig();
-      if (!result.ok) {
-        setTopFeedback({ ok: false, message: result.error });
-        onError?.(result.error);
-        return;
-      }
-      const successMsg =
-        "Prismux 端到端加密同步配置已保存（敏感凭据已加密入库，页面已清空明文输入）。";
-      setTopFeedback({ ok: true, message: successMsg });
-      onStatus?.(successMsg);
-    } finally {
-      setSavingScope(null);
-    }
+    await Promise.resolve()
+      .then(async () => {
+        const result = await persistFullConfig();
+        if (!result.ok) {
+          setTopFeedback({ ok: false, message: result.error });
+          onError?.(result.error);
+          return;
+        }
+        const successMsg =
+          "Prismux 端到端加密同步配置已保存（敏感凭据已加密入库，页面已清空明文输入）。";
+        setTopFeedback({ ok: true, message: successMsg });
+        onStatus?.(successMsg);
+      })
+      .finally(() => {
+        setSavingScope(null);
+      });
   }, [onError, onStatus, persistFullConfig]);
 
   const handleSavePassphrase = useCallback(async () => {
@@ -840,9 +842,8 @@ export const PrismuxSyncEngineSection = memo(function PrismuxSyncEngineSection({
       const msg = err instanceof Error ? err.message : String(err);
       setPassphraseFeedback({ ok: false, message: msg });
       onError?.(msg);
-    } finally {
-      setSavingScope(null);
     }
+    setSavingScope(null);
   }, [daemon, hydrateSyncResponse, onError, onStatus, passphraseInput]);
 
   const persistSingleChannel = useCallback(
@@ -887,20 +888,22 @@ export const PrismuxSyncEngineSection = memo(function PrismuxSyncEngineSection({
       setSavingScope(channel);
       setSingleChannelFeedback(channel, null);
       setTopFeedback(null);
-      try {
-        const result = await persistSingleChannel(channel);
-        if (!result.ok) {
-          setSingleChannelFeedback(channel, { ok: false, message: result.error });
-          onError?.(result.error);
-          return;
-        }
-        const label = channelDisplayName(channel);
-        const successMsg = `${label}通道配置已加密保存（敏感凭据已入库）。`;
-        setSingleChannelFeedback(channel, { ok: true, message: successMsg });
-        onStatus?.(successMsg);
-      } finally {
-        setSavingScope(null);
-      }
+      await Promise.resolve()
+        .then(async () => {
+          const result = await persistSingleChannel(channel);
+          if (!result.ok) {
+            setSingleChannelFeedback(channel, { ok: false, message: result.error });
+            onError?.(result.error);
+            return;
+          }
+          const label = channelDisplayName(channel);
+          const successMsg = `${label}通道配置已加密保存（敏感凭据已入库）。`;
+          setSingleChannelFeedback(channel, { ok: true, message: successMsg });
+          onStatus?.(successMsg);
+        })
+        .finally(() => {
+          setSavingScope(null);
+        });
     },
     [onError, onStatus, persistSingleChannel, setSingleChannelFeedback],
   );
@@ -921,9 +924,8 @@ export const PrismuxSyncEngineSection = memo(function PrismuxSyncEngineSection({
       const msg = err instanceof Error ? err.message : String(err);
       setMatrixFeedback({ ok: false, message: msg });
       onError?.(msg);
-    } finally {
-      setSavingScope(null);
     }
+    setSavingScope(null);
   }, [daemon, hydrateSyncResponse, onError, onStatus, syncMatrix]);
 
   const handleTestSingleChannel = useCallback(
@@ -931,97 +933,101 @@ export const PrismuxSyncEngineSection = memo(function PrismuxSyncEngineSection({
       setTestingScope(channel);
       setSingleChannelFeedback(channel, null);
       setTopFeedback(null);
-      try {
-        const channelDirty =
-          channel === "webdav" ? isWebdavDirty : channel === "s3" ? isS3Dirty : isGithubDirty;
+      await Promise.resolve()
+        .then(async () => {
+          try {
+            const channelDirty =
+              channel === "webdav" ? isWebdavDirty : channel === "s3" ? isS3Dirty : isGithubDirty;
 
-        // Always validate enabled channel before testing; auto-save unsaved channel edits first.
-        const validationErr =
-          channel === "webdav"
-            ? validateWebDavForm(webdav)
-            : channel === "s3"
-              ? validateS3Form(s3)
-              : validateGitHubForm(github);
-        if (validationErr) {
-          setSingleChannelFeedback(channel, { ok: false, message: validationErr });
-          setSyncOperationReport({
-            kind: "test",
-            ok: false,
-            timestamp: Date.now(),
-            message: validationErr,
-            channels: [],
-          });
-          onError?.(validationErr);
-          return;
-        }
+            // Always validate enabled channel before testing; auto-save unsaved channel edits first.
+            const validationErr =
+              channel === "webdav"
+                ? validateWebDavForm(webdav)
+                : channel === "s3"
+                  ? validateS3Form(s3)
+                  : validateGitHubForm(github);
+            if (validationErr) {
+              setSingleChannelFeedback(channel, { ok: false, message: validationErr });
+              setSyncOperationReport({
+                kind: "test",
+                ok: false,
+                timestamp: Date.now(),
+                message: validationErr,
+                channels: [],
+              });
+              onError?.(validationErr);
+              return;
+            }
 
-        if (channelDirty) {
-          const saveRes = await persistSingleChannel(channel);
-          if (!saveRes.ok) {
-            setSingleChannelFeedback(channel, { ok: false, message: saveRes.error });
+            if (channelDirty) {
+              const saveRes = await persistSingleChannel(channel);
+              if (!saveRes.ok) {
+                setSingleChannelFeedback(channel, { ok: false, message: saveRes.error });
+                setSyncOperationReport({
+                  kind: "test",
+                  ok: false,
+                  timestamp: Date.now(),
+                  message: saveRes.error,
+                  channels: [],
+                });
+                onError?.(saveRes.error);
+                return;
+              }
+            }
+
+            const res = await daemon.testSyncConnection({ channels: [channel] });
+            const timestamp =
+              typeof res.testedAt === "number"
+                ? res.testedAt
+                : typeof res.timestamp === "number"
+                  ? res.timestamp
+                  : Date.now();
+            const channels = parseSyncChannelResults(res);
+            const targetResult = channels.find((c) => c.channel === channel) ?? channels[0];
+            const message =
+              targetResult?.error ||
+              targetResult?.message ||
+              res.message ||
+              res.error ||
+              (res.ok
+                ? `${channelDisplayName(channel)}通道连通正常。`
+                : `${channelDisplayName(channel)}通道连通失败，请检查配置。`);
+
+            setSyncOperationReport({
+              kind: "test",
+              ok: Boolean(res.ok),
+              timestamp,
+              message,
+              channels,
+            });
+            setSingleChannelFeedback(channel, {
+              ok: Boolean(res.ok),
+              message:
+                targetResult?.latencyMs !== null && targetResult?.latencyMs !== undefined && res.ok
+                  ? `${message}（${targetResult.latencyMs} ms）`
+                  : message,
+            });
+            if (res.ok) {
+              onStatus?.(message);
+            } else {
+              onError?.(message);
+            }
+          } catch (err) {
+            const msgText = err instanceof Error ? err.message : String(err);
+            setSingleChannelFeedback(channel, { ok: false, message: msgText });
             setSyncOperationReport({
               kind: "test",
               ok: false,
               timestamp: Date.now(),
-              message: saveRes.error,
+              message: msgText,
               channels: [],
             });
-            onError?.(saveRes.error);
-            return;
+            onError?.(msgText);
           }
-        }
-
-        const res = await daemon.testSyncConnection({ channels: [channel] });
-        const timestamp =
-          typeof res.testedAt === "number"
-            ? res.testedAt
-            : typeof res.timestamp === "number"
-              ? res.timestamp
-              : Date.now();
-        const channels = parseSyncChannelResults(res);
-        const targetResult = channels.find((c) => c.channel === channel) ?? channels[0];
-        const message =
-          targetResult?.error ||
-          targetResult?.message ||
-          res.message ||
-          res.error ||
-          (res.ok
-            ? `${channelDisplayName(channel)}通道连通正常。`
-            : `${channelDisplayName(channel)}通道连通失败，请检查配置。`);
-
-        setSyncOperationReport({
-          kind: "test",
-          ok: Boolean(res.ok),
-          timestamp,
-          message,
-          channels,
+        })
+        .finally(() => {
+          setTestingScope(null);
         });
-        setSingleChannelFeedback(channel, {
-          ok: Boolean(res.ok),
-          message:
-            targetResult?.latencyMs !== null && targetResult?.latencyMs !== undefined && res.ok
-              ? `${message}（${targetResult.latencyMs} ms）`
-              : message,
-        });
-        if (res.ok) {
-          onStatus?.(message);
-        } else {
-          onError?.(message);
-        }
-      } catch (err) {
-        const msgText = err instanceof Error ? err.message : String(err);
-        setSingleChannelFeedback(channel, { ok: false, message: msgText });
-        setSyncOperationReport({
-          kind: "test",
-          ok: false,
-          timestamp: Date.now(),
-          message: msgText,
-          channels: [],
-        });
-        onError?.(msgText);
-      } finally {
-        setTestingScope(null);
-      }
     },
     [
       daemon,
@@ -1041,72 +1047,76 @@ export const PrismuxSyncEngineSection = memo(function PrismuxSyncEngineSection({
   const handleTestSyncConnection = useCallback(async () => {
     setTestingScope("all");
     setTopFeedback(null);
-    try {
-      const validationErr = validateEnabledSyncChannels({ webdav, s3, github });
-      if (validationErr) {
-        setSyncOperationReport({
-          kind: "test",
-          ok: false,
-          timestamp: Date.now(),
-          message: validationErr,
-          channels: [],
-        });
-        onError?.(validationErr);
-        return;
-      }
+    await Promise.resolve()
+      .then(async () => {
+        try {
+          const validationErr = validateEnabledSyncChannels({ webdav, s3, github });
+          if (validationErr) {
+            setSyncOperationReport({
+              kind: "test",
+              ok: false,
+              timestamp: Date.now(),
+              message: validationErr,
+              channels: [],
+            });
+            onError?.(validationErr);
+            return;
+          }
 
-      if (isDirty) {
-        const saveRes = await persistFullConfig();
-        if (!saveRes.ok) {
+          if (isDirty) {
+            const saveRes = await persistFullConfig();
+            if (!saveRes.ok) {
+              setSyncOperationReport({
+                kind: "test",
+                ok: false,
+                timestamp: Date.now(),
+                message: saveRes.error,
+                channels: [],
+              });
+              onError?.(saveRes.error);
+              return;
+            }
+          }
+
+          const res = await daemon.testSyncConnection({});
+          const timestamp =
+            typeof res.testedAt === "number"
+              ? res.testedAt
+              : typeof res.timestamp === "number"
+                ? res.timestamp
+                : Date.now();
+          const channels = parseSyncChannelResults(res);
+          const message =
+            res.message ||
+            res.error ||
+            (res.ok ? "已启用通道全部连通。" : "部分或全部同步通道未连通，请检查配置。");
+          setSyncOperationReport({
+            kind: "test",
+            ok: Boolean(res.ok),
+            timestamp,
+            message,
+            channels,
+          });
+          if (res.ok) {
+            onStatus?.(message);
+          } else {
+            onError?.(message);
+          }
+        } catch (err) {
+          const msgText = err instanceof Error ? err.message : String(err);
+          onError?.(msgText);
           setSyncOperationReport({
             kind: "test",
             ok: false,
             timestamp: Date.now(),
-            message: saveRes.error,
+            message: msgText,
             channels: [],
           });
-          onError?.(saveRes.error);
-          return;
         }
-      }
-
-      const res = await daemon.testSyncConnection({});
-      const timestamp =
-        typeof res.testedAt === "number"
-          ? res.testedAt
-          : typeof res.timestamp === "number"
-            ? res.timestamp
-            : Date.now();
-      const channels = parseSyncChannelResults(res);
-      const message =
-        res.message ||
-        res.error ||
-        (res.ok ? "已启用通道全部连通。" : "部分或全部同步通道未连通，请检查配置。");
-      setSyncOperationReport({
-        kind: "test",
-        ok: Boolean(res.ok),
-        timestamp,
-        message,
-        channels,
+      })
+      .finally(() => {
+        setTestingScope(null);
       });
-      if (res.ok) {
-        onStatus?.(message);
-      } else {
-        onError?.(message);
-      }
-    } catch (err) {
-      const msgText = err instanceof Error ? err.message : String(err);
-      onError?.(msgText);
-      setSyncOperationReport({
-        kind: "test",
-        ok: false,
-        timestamp: Date.now(),
-        message: msgText,
-        channels: [],
-      });
-    } finally {
-      setTestingScope(null);
-    }
   }, [daemon, github, isDirty, onError, onStatus, persistFullConfig, s3, webdav]);
 
   const handleTriggerSyncNow = useCallback(
@@ -1114,86 +1124,90 @@ export const PrismuxSyncEngineSection = memo(function PrismuxSyncEngineSection({
       setSyncingDirection(direction);
       setTopFeedback(null);
       const typedPassphrase = passphraseInput;
-      try {
-        const validationErr = validateEnabledSyncChannels({ webdav, s3, github });
-        if (validationErr) {
-          setSyncOperationReport({
-            kind: "sync",
-            ok: false,
-            timestamp: Date.now(),
-            message: validationErr,
-            channels: [],
-          });
-          onError?.(validationErr);
-          return;
-        }
+      await Promise.resolve()
+        .then(async () => {
+          try {
+            const validationErr = validateEnabledSyncChannels({ webdav, s3, github });
+            if (validationErr) {
+              setSyncOperationReport({
+                kind: "sync",
+                ok: false,
+                timestamp: Date.now(),
+                message: validationErr,
+                channels: [],
+              });
+              onError?.(validationErr);
+              return;
+            }
 
-        if (isDirty) {
-          const saveRes = await persistFullConfig();
-          if (!saveRes.ok) {
+            if (isDirty) {
+              const saveRes = await persistFullConfig();
+              if (!saveRes.ok) {
+                setSyncOperationReport({
+                  kind: "sync",
+                  ok: false,
+                  timestamp: Date.now(),
+                  message: saveRes.error,
+                  channels: [],
+                });
+                onError?.(saveRes.error);
+                return;
+              }
+            }
+
+            const res = await daemon.triggerSyncNow({
+              direction,
+              ...(typedPassphrase.length > 0 ? { passphrase: typedPassphrase } : {}),
+            });
+            const timestamp =
+              typeof res.syncedAt === "number"
+                ? res.syncedAt
+                : typeof res.timestamp === "number"
+                  ? res.timestamp
+                  : Date.now();
+            const channels = parseSyncChannelResults(res);
+            const uploaded = typeof res.uploaded === "number" ? res.uploaded : undefined;
+            const downloaded = typeof res.downloaded === "number" ? res.downloaded : undefined;
+            const conflictDetected =
+              typeof res.conflictDetected === "boolean" ? res.conflictDetected : undefined;
+            const etag = typeof res.etag === "string" ? res.etag : null;
+            const message =
+              res.message ||
+              res.error ||
+              (res.ok ? "端到端加密同步已完成。" : "加密同步未全部成功，请检查通道详情。");
+            setSyncOperationReport({
+              kind: "sync",
+              ok: Boolean(res.ok),
+              timestamp,
+              ...(uploaded !== undefined ? { uploaded } : {}),
+              ...(downloaded !== undefined ? { downloaded } : {}),
+              ...(conflictDetected !== undefined ? { conflictDetected } : {}),
+              etag,
+              message,
+              channels,
+            });
+            if (res.ok) {
+              onStatus?.(message);
+              await loadSyncStatus();
+              onSynced?.();
+            } else {
+              onError?.(message);
+            }
+          } catch (err) {
+            const msgText = err instanceof Error ? err.message : String(err);
+            onError?.(msgText);
             setSyncOperationReport({
               kind: "sync",
               ok: false,
               timestamp: Date.now(),
-              message: saveRes.error,
+              message: msgText,
               channels: [],
             });
-            onError?.(saveRes.error);
-            return;
           }
-        }
-
-        const res = await daemon.triggerSyncNow({
-          direction,
-          ...(typedPassphrase.length > 0 ? { passphrase: typedPassphrase } : {}),
+        })
+        .finally(() => {
+          setSyncingDirection(null);
         });
-        const timestamp =
-          typeof res.syncedAt === "number"
-            ? res.syncedAt
-            : typeof res.timestamp === "number"
-              ? res.timestamp
-              : Date.now();
-        const channels = parseSyncChannelResults(res);
-        const uploaded = typeof res.uploaded === "number" ? res.uploaded : undefined;
-        const downloaded = typeof res.downloaded === "number" ? res.downloaded : undefined;
-        const conflictDetected =
-          typeof res.conflictDetected === "boolean" ? res.conflictDetected : undefined;
-        const etag = typeof res.etag === "string" ? res.etag : null;
-        const message =
-          res.message ||
-          res.error ||
-          (res.ok ? "端到端加密同步已完成。" : "加密同步未全部成功，请检查通道详情。");
-        setSyncOperationReport({
-          kind: "sync",
-          ok: Boolean(res.ok),
-          timestamp,
-          ...(uploaded !== undefined ? { uploaded } : {}),
-          ...(downloaded !== undefined ? { downloaded } : {}),
-          ...(conflictDetected !== undefined ? { conflictDetected } : {}),
-          etag,
-          message,
-          channels,
-        });
-        if (res.ok) {
-          onStatus?.(message);
-          await loadSyncStatus();
-          onSynced?.();
-        } else {
-          onError?.(message);
-        }
-      } catch (err) {
-        const msgText = err instanceof Error ? err.message : String(err);
-        onError?.(msgText);
-        setSyncOperationReport({
-          kind: "sync",
-          ok: false,
-          timestamp: Date.now(),
-          message: msgText,
-          channels: [],
-        });
-      } finally {
-        setSyncingDirection(null);
-      }
     },
     [
       daemon,

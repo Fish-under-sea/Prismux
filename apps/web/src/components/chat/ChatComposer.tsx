@@ -2663,8 +2663,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     const targetRunId = queueWorkflow.activeRun.id;
     steerQueueInFlightRef.current = true;
-    void (async () => {
-      try {
+    void Promise.resolve()
+      .then(async () => {
         await promoteQueuedRun({
           environmentId,
           input: {
@@ -2673,10 +2673,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             targetRunId,
           },
         });
-      } finally {
+      })
+      .finally(() => {
         steerQueueInFlightRef.current = false;
-      }
-    })();
+      });
     return true;
   };
   const steerQueuedMessagesStable = useStableCallback(steerQueuedMessages);

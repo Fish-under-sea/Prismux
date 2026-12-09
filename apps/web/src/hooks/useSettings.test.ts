@@ -36,6 +36,7 @@ afterEach(() => {
 describe("client settings hydration", () => {
   const savedSettings = {
     ...DEFAULT_CLIENT_SETTINGS,
+    soundDefaultsMigratedV1: true,
     timestampFormat: "12-hour" as const,
     favorites: [{ provider: ProviderInstanceId.make("codex_work"), model: "gpt-5.6" }],
   };
@@ -163,6 +164,30 @@ describe("client settings hydration", () => {
     const expected = { ...savedSettings, onboardingCompletedAt, wordWrap: true };
     expect(getClientSettings()).toEqual(expected);
     expect(durableSettings).toEqual(expected);
+  });
+
+  it("migrates legacy sound defaults once without overwriting a concurrent update", async () => {
+    const legacySaved: ClientSettings = {
+      ...DEFAULT_CLIENT_SETTINGS,
+      notificationMode: "notifications",
+      soundDefaultsMigratedV1: false,
+    };
+    persistenceMocks.getClientSettings.mockResolvedValueOnce(legacySaved);
+
+    const expected: ClientSettings = {
+      ...legacySaved,
+      notificationMode: "notifications-and-sound",
+      soundDefaultsMigratedV1: true,
+      onboardingCompletedAt,
+    };
+    await expect(persistClientSettingsUpdate(complete)).resolves.toEqual(expected);
+    // Wait for any queued background migration write to flush.
+    await persistClientSettingsUpdate(
+      (current) => current,
+      async () => undefined,
+    );
+    expect(persistenceMocks.setClientSettings).toHaveBeenCalledExactlyOnceWith(expected);
+    expect(getClientSettings()).toEqual(expected);
   });
 });
 

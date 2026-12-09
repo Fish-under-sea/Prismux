@@ -244,27 +244,29 @@ export function SideChatEmptySurface(props: {
       ? extractSideAskTitleFromPrompt(trimmedInput)
       : deriveSideAskTitleSeed(activeCitations, trimmedInput);
     setSubmitting(true);
-    try {
-      if (canStart && onQuickAsk) {
-        const started = await onQuickAsk(question, { titleSeed });
-        if (started !== false) {
-          if (stagedIdToClear) {
-            removeStagedRecord(stagedIdToClear);
-          } else {
-            setDraft("");
-            if (threadRef) clearPendingSideAskCitations(threadRef);
+    await Promise.resolve()
+      .then(async () => {
+        if (canStart && onQuickAsk) {
+          const started = await onQuickAsk(question, { titleSeed });
+          if (started !== false) {
+            if (stagedIdToClear) {
+              removeStagedRecord(stagedIdToClear);
+            } else {
+              setDraft("");
+              if (threadRef) clearPendingSideAskCitations(threadRef);
+            }
+            return;
           }
-          return;
         }
-      }
-      if (!stagedIdToClear) {
-        stageQuestionLocally(question, titleSeed);
-        setDraft("");
-        if (threadRef) clearPendingSideAskCitations(threadRef);
-      }
-    } finally {
-      setSubmitting(false);
-    }
+        if (!stagedIdToClear) {
+          stageQuestionLocally(question, titleSeed);
+          setDraft("");
+          if (threadRef) clearPendingSideAskCitations(threadRef);
+        }
+      })
+      .finally(() => {
+        setSubmitting(false);
+      });
   };
 
   const isDraftMode = !canStart && props.isServerThread === false;

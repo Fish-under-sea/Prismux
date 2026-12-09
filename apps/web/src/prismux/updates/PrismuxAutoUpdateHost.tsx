@@ -54,6 +54,10 @@ let activeHostOwnerId = 0;
 let nextHostOwnerSeq = 1;
 const primaryHostListeners = new Set<() => void>();
 
+function allocateHostOwnerId(): number {
+  return nextHostOwnerSeq++;
+}
+
 function emitPrimaryHostChange(): void {
   for (const listener of primaryHostListeners) {
     listener();
@@ -538,7 +542,7 @@ export const PrismuxAutoUpdateHost = memo(function PrismuxAutoUpdateHost({
   const daemon = daemonOverride ?? runtime?.daemon ?? prismuxDaemonClient;
   const daemonReady = daemonReadyOverride ?? runtime?.daemonInfo.ready ?? false;
   const state = useUpdateNotifierState();
-  const [ownerId] = useState<number>(() => nextHostOwnerSeq++);
+  const [ownerId] = useState<number>(allocateHostOwnerId);
   const daemonManagesScheduleRef = useRef<boolean>(false);
   const primaryOwnerId = useSyncExternalStore(
     subscribePrimaryHost,
@@ -580,9 +584,8 @@ export const PrismuxAutoUpdateHost = memo(function PrismuxAutoUpdateHost({
       }
     } catch {
       // Silent background check failures stay non-intrusive.
-    } finally {
-      prismuxUpdateNotifierStore.setChecking(false);
     }
+    prismuxUpdateNotifierStore.setChecking(false);
   });
 
   // Hydrate initial updater status + subscribe to real-time SSE events when daemon is ready.

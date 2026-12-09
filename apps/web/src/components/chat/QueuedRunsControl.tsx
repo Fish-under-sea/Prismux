@@ -344,16 +344,18 @@ export const QueuedRunsControl = memo(function QueuedRunsControl({
   const clearAll = async () => {
     if (queued.length === 0 || busyRunId !== null || clearingAll) return;
     setClearingAll(true);
-    try {
-      for (const entry of queued) {
-        await cancel({
-          environmentId: props.environmentId,
-          input: { threadId: props.threadId, runId: entry.run.id },
-        });
-      }
-    } finally {
-      setClearingAll(false);
-    }
+    await Promise.resolve()
+      .then(async () => {
+        for (const entry of queued) {
+          await cancel({
+            environmentId: props.environmentId,
+            input: { threadId: props.threadId, runId: entry.run.id },
+          });
+        }
+      })
+      .finally(() => {
+        setClearingAll(false);
+      });
   };
 
   const isHeld = workflow?.isHeld === true;

@@ -408,9 +408,8 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
         title: "切换预设失败",
         description: err instanceof Error ? err.message : String(err),
       });
-    } finally {
-      setBusyKey(null);
     }
+    setBusyKey(null);
   };
 
   const loadCapabilitiesOnly = useCallback(async () => {
@@ -503,9 +502,8 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
         title: "保存失败",
         description: err instanceof Error ? err.message : String(err),
       });
-    } finally {
-      setBusyKey(null);
     }
+    setBusyKey(null);
   };
 
   const handleToggleNeroNetCategory = async (category: string, enabled: boolean) => {
@@ -533,9 +531,8 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
         title: "修改 NeroNet 动作开关被拦截",
         description: err instanceof Error ? err.message : String(err),
       });
-    } finally {
-      setBusyKey(null);
     }
+    setBusyKey(null);
   };
 
   const handleUpdateNeroNetPackConfig = async (
@@ -570,9 +567,8 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
         title: "更新 NeroNet 装配插件配置失败",
         description: err instanceof Error ? err.message : String(err),
       });
-    } finally {
-      setBusyKey(null);
     }
+    setBusyKey(null);
   };
 
   const handleDeployNeroNetPack = async () => {
@@ -601,9 +597,8 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
         title: "同步装配到 NeroNet 失败",
         description: err instanceof Error ? err.message : String(err),
       });
-    } finally {
-      setBusyKey(null);
     }
+    setBusyKey(null);
   };
 
   const handleRestoreNeroNetPanel = async () => {
@@ -631,9 +626,8 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
         title: "还原原版面板失败",
         description: err instanceof Error ? err.message : String(err),
       });
-    } finally {
-      setBusyKey(null);
     }
+    setBusyKey(null);
   };
 
   const handleCleanupLegacyNeroNet = async () => {
@@ -660,23 +654,24 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
         title: "清理旧版缓存与残留失败",
         description: err instanceof Error ? err.message : String(err),
       });
-    } finally {
-      setBusyKey(null);
     }
+    setBusyKey(null);
   };
 
   const handleResetBreaker = async () => {
     setBusyKey("reset-breaker");
-    try {
-      const res = await daemonRequestJson<{ circuitBreaker: CircuitBreakerView }>(
-        `${API_BASE}/governance/reset-breaker`,
-        { method: "POST", body: JSON.stringify({}) },
-      );
-      if (res?.circuitBreaker) setBreaker(res.circuitBreaker);
-      toastManager.add({ type: "success", title: "风控熔断器已手动复位" });
-    } finally {
-      setBusyKey(null);
-    }
+    await Promise.resolve()
+      .then(async () => {
+        const res = await daemonRequestJson<{ circuitBreaker: CircuitBreakerView }>(
+          `${API_BASE}/governance/reset-breaker`,
+          { method: "POST", body: JSON.stringify({}) },
+        );
+        if (res?.circuitBreaker) setBreaker(res.circuitBreaker);
+        toastManager.add({ type: "success", title: "风控熔断器已手动复位" });
+      })
+      .finally(() => {
+        setBusyKey(null);
+      });
   };
 
   const handlePublishGroupNotice = async () => {
@@ -718,9 +713,8 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
         title: "发布群公告失败",
         description: err instanceof Error ? err.message : String(err),
       });
-    } finally {
-      setBusyKey(null);
     }
+    setBusyKey(null);
   };
 
   const handleToggleGroupProgressOptIn = async (checked: boolean) => {
@@ -781,9 +775,8 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
         title: "上传表情包失败",
         description: err instanceof Error ? err.message : String(err),
       });
-    } finally {
-      setBusyKey(null);
     }
+    setBusyKey(null);
   };
 
   const handleStickerDrop = (event: DragEvent<HTMLDivElement>) => {
@@ -815,111 +808,119 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
       return;
     }
     setBusyKey("sticker-scan");
-    try {
-      const res = await daemonRequestJson<{
-        ok?: boolean;
-        imported?: number;
-        deduplicated?: number;
-        skipped?: number;
-        error?: string;
-      }>(`${API_BASE}/stickers/scan-folder`, {
-        method: "POST",
-        body: JSON.stringify({ folderPath: stickerFolderPath.trim(), scope: stickerUploadScope }),
-      });
-      if (res?.ok) {
-        await loadStickers();
-        toastManager.add({
-          type: "success",
-          title: `文件夹扫描完成：新增 ${res.imported ?? 0} 张（去重 ${res.deduplicated ?? 0}，跳过 ${res.skipped ?? 0}）`,
+    await Promise.resolve()
+      .then(async () => {
+        const res = await daemonRequestJson<{
+          ok?: boolean;
+          imported?: number;
+          deduplicated?: number;
+          skipped?: number;
+          error?: string;
+        }>(`${API_BASE}/stickers/scan-folder`, {
+          method: "POST",
+          body: JSON.stringify({ folderPath: stickerFolderPath.trim(), scope: stickerUploadScope }),
         });
-      } else {
-        toastManager.add({ type: "error", title: "扫描目录失败", description: res?.error });
-      }
-    } finally {
-      setBusyKey(null);
-    }
+        if (res?.ok) {
+          await loadStickers();
+          toastManager.add({
+            type: "success",
+            title: `文件夹扫描完成：新增 ${res.imported ?? 0} 张（去重 ${res.deduplicated ?? 0}，跳过 ${res.skipped ?? 0}）`,
+          });
+        } else {
+          toastManager.add({ type: "error", title: "扫描目录失败", description: res?.error });
+        }
+      })
+      .finally(() => {
+        setBusyKey(null);
+      });
   };
 
   const handleSyncQqFavorites = async () => {
     setBusyKey("sticker-qqfav");
-    try {
-      const res = await daemonRequestJson<{
-        ok?: boolean;
-        imported?: number;
-        deduplicated?: number;
-        error?: string;
-      }>(`${API_BASE}/stickers/sync-qq-favorites`, {
-        method: "POST",
-        body: JSON.stringify({ count: 64 }),
+    await Promise.resolve()
+      .then(async () => {
+        const res = await daemonRequestJson<{
+          ok?: boolean;
+          imported?: number;
+          deduplicated?: number;
+          error?: string;
+        }>(`${API_BASE}/stickers/sync-qq-favorites`, {
+          method: "POST",
+          body: JSON.stringify({ count: 64 }),
+        });
+        if (res?.ok) {
+          await loadStickers();
+          toastManager.add({
+            type: "success",
+            title: `已只读同步 QQ 收藏表情：新增 ${res.imported ?? 0} 张`,
+          });
+        } else {
+          toastManager.add({
+            type: "warning",
+            title: "当前后端暂不支持同步 QQ 收藏表情",
+            description: res?.error,
+          });
+        }
+      })
+      .finally(() => {
+        setBusyKey(null);
       });
-      if (res?.ok) {
-        await loadStickers();
-        toastManager.add({
-          type: "success",
-          title: `已只读同步 QQ 收藏表情：新增 ${res.imported ?? 0} 张`,
-        });
-      } else {
-        toastManager.add({
-          type: "warning",
-          title: "当前后端暂不支持同步 QQ 收藏表情",
-          description: res?.error,
-        });
-      }
-    } finally {
-      setBusyKey(null);
-    }
   };
 
   const handleSaveStickerEdit = async () => {
     if (!editingSticker) return;
     setBusyKey("sticker-save");
-    try {
-      const scenes = editScenesText
-        .split(/[,，、\s]+/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-      await daemonRequestJson(`${API_BASE}/stickers/update`, {
-        method: "POST",
-        body: JSON.stringify({
-          id: editingSticker.id,
-          patch: {
-            emotion: editingSticker.emotion,
-            scenes,
-            caption: editingSticker.caption,
-            character: editingSticker.character,
-            scope: editingSticker.scope,
-            weight: editingSticker.weight,
-          },
-        }),
+    await Promise.resolve()
+      .then(async () => {
+        const scenes = editScenesText
+          .split(/[,，、\s]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        await daemonRequestJson(`${API_BASE}/stickers/update`, {
+          method: "POST",
+          body: JSON.stringify({
+            id: editingSticker.id,
+            patch: {
+              emotion: editingSticker.emotion,
+              scenes,
+              caption: editingSticker.caption,
+              character: editingSticker.character,
+              scope: editingSticker.scope,
+              weight: editingSticker.weight,
+            },
+          }),
+        });
+        setEditingSticker(null);
+        await loadStickers();
+        toastManager.add({ type: "success", title: "表情包详细标签已更新" });
+      })
+      .finally(() => {
+        setBusyKey(null);
       });
-      setEditingSticker(null);
-      await loadStickers();
-      toastManager.add({ type: "success", title: "表情包详细标签已更新" });
-    } finally {
-      setBusyKey(null);
-    }
   };
 
   const handleBatchUpdateTags = async () => {
     if (selectedStickerIds.length === 0) return;
     setBusyKey("sticker-batch");
-    try {
-      await daemonRequestJson(`${API_BASE}/stickers/batch-tags`, {
-        method: "POST",
-        body: JSON.stringify({
-          ids: selectedStickerIds,
-          patch: { emotion: batchEmotion, scope: batchScope },
-        }),
+    await Promise.resolve()
+      .then(async () => {
+        await daemonRequestJson(`${API_BASE}/stickers/batch-tags`, {
+          method: "POST",
+          body: JSON.stringify({
+            ids: selectedStickerIds,
+            patch: { emotion: batchEmotion, scope: batchScope },
+          }),
+        });
+        setSelectedStickerIds([]);
+        await loadStickers();
+        toastManager.add({
+          type: "success",
+          title: `已批量更新 ${selectedStickerIds.length} 张表情包标签`,
+        });
+      })
+      .finally(() => {
+        setBusyKey(null);
       });
-      setSelectedStickerIds([]);
-      await loadStickers();
-      toastManager.add({
-        type: "success",
-        title: `已批量更新 ${selectedStickerIds.length} 张表情包标签`,
-      });
-    } finally {
-      setBusyKey(null);
-    }
   };
 
   const handleDeleteSticker = async (id: string) => {
@@ -935,20 +936,22 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
   // --- Hardware Probe & Deploy Prompts ---
   const handleProbeHardware = async () => {
     setBusyKey("hw-probe");
-    try {
-      const res = await daemonRequestJson<{ ok?: boolean; hardware?: QqHardwareReportView }>(
-        `${API_BASE}/hardware/recommend`,
-      );
-      if (res?.hardware) {
-        setHardware(res.hardware);
-        toastManager.add({
-          type: "success",
-          title: `硬件检测完成：${res.hardware.tierLabel}`,
-        });
-      }
-    } finally {
-      setBusyKey(null);
-    }
+    await Promise.resolve()
+      .then(async () => {
+        const res = await daemonRequestJson<{ ok?: boolean; hardware?: QqHardwareReportView }>(
+          `${API_BASE}/hardware/recommend`,
+        );
+        if (res?.hardware) {
+          setHardware(res.hardware);
+          toastManager.add({
+            type: "success",
+            title: `硬件检测完成：${res.hardware.tierLabel}`,
+          });
+        }
+      })
+      .finally(() => {
+        setBusyKey(null);
+      });
   };
 
   const handleGeneratePrompt = async (
@@ -956,24 +959,26 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
     preferredTtsModelId?: string,
   ) => {
     setBusyKey(`prompt-${scenario}`);
-    try {
-      const res = await daemonRequestJson<{ ok?: boolean; result?: DeployPromptView }>(
-        `${API_BASE}/deploy-prompt`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            scenario,
-            preferredTtsModelId,
-            includeHardware: scenario === "tts_deploy",
-          }),
-        },
-      );
-      if (res?.result) {
-        setActivePrompt(res.result);
-      }
-    } finally {
-      setBusyKey(null);
-    }
+    await Promise.resolve()
+      .then(async () => {
+        const res = await daemonRequestJson<{ ok?: boolean; result?: DeployPromptView }>(
+          `${API_BASE}/deploy-prompt`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              scenario,
+              preferredTtsModelId,
+              includeHardware: scenario === "tts_deploy",
+            }),
+          },
+        );
+        if (res?.result) {
+          setActivePrompt(res.result);
+        }
+      })
+      .finally(() => {
+        setBusyKey(null);
+      });
   };
 
   const ttsModeBadge =

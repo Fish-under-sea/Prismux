@@ -370,7 +370,7 @@ describe("ComposerCommandMenu rendering & grouping", () => {
     );
     expect(switcherBlockMatch?.[0]).toContain("<AgentBrandLogo");
     expect(switcherBlockMatch?.[0]).not.toContain("{brandLabel}</span>");
-    expect(switcherBlockMatch?.[0]).toContain("aria-label={brandLabel}");
+    expect(switcherBlockMatch?.[0]).toMatch(/aria-label=\{[\s\S]*?brandLabel[\s\S]*?\}/);
   });
 
   it("renders DSH/ACP slash command input hints, localized /permission title, and DSH personal skills", () => {

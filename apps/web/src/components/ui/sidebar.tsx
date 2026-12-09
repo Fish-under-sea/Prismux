@@ -236,7 +236,10 @@ function SidebarProvider({
     open ? "expanded" : "collapsed",
   );
   const motionPhaseRef = React.useRef<SidebarCollapseMotionPhase>(motionPhase);
-  motionPhaseRef.current = motionPhase;
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- keeps motionPhaseRef synchronized before the collapse transition effect reads it
+  React.useInsertionEffect(() => {
+    motionPhaseRef.current = motionPhase;
+  }, [motionPhase]);
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- choreographs Spec 2 two-stage icon-rail collapse (text fade -> width narrow) and expand (width widen -> text fade-in)
   React.useEffect(() => {

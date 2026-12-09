@@ -188,19 +188,21 @@ export function AgentSessionContinuationDialog({
     const token = { source };
     const signal = abortRef.current?.signal;
     setStartingToken(token);
-    try {
-      try {
-        await navigator.clipboard.writeText(promptPreview);
-      } catch {
-        // Clipboard failure does not block opening the target terminal.
-      }
-      await onLaunchInTerminal(targetPlan, promptPreview);
-      if (!signal?.aborted) {
-        onOpenChange(false);
-      }
-    } finally {
-      setStartingToken((current) => (current === token ? null : current));
-    }
+    await Promise.resolve()
+      .then(async () => {
+        try {
+          await navigator.clipboard.writeText(promptPreview);
+        } catch {
+          // Clipboard failure does not block opening the target terminal.
+        }
+        await onLaunchInTerminal(targetPlan, promptPreview);
+        if (!signal?.aborted) {
+          onOpenChange(false);
+        }
+      })
+      .finally(() => {
+        setStartingToken((current) => (current === token ? null : current));
+      });
   };
 
   const sourceTitle = source?.sourceTitle?.trim() || gt("Current session");

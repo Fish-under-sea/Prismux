@@ -1577,6 +1577,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
 
+  const navigateToThread = (threadRef: ScopedThreadRef) => {
+    if (useThreadSelectionStore.getState().selectedThreadKeys.size > 0) {
+      clearSelection();
+    }
+    setSelectionAnchor(scopedThreadKey(threadRef));
+    if (isMobile) {
+      setOpenMobile(false);
+    }
+    // Navigate directly FIRST; once the route commits to /$environmentId/$threadId,
+    // WorkspaceSplitContainer + DraftRouteLifecycleGuard atomically reclaim any untouched
+    // placeholder new sessions without risking a `<Navigate to="/">` hijack.
+    return router.navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(threadRef),
+    });
+  };
+
   const handleWorkspaceCardContextMenu = useStableCallback(
     (
       group: SidebarProjectSnapshot,
@@ -1912,23 +1929,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
     return mapping;
   })();
-
-  const navigateToThread = (threadRef: ScopedThreadRef) => {
-    if (useThreadSelectionStore.getState().selectedThreadKeys.size > 0) {
-      clearSelection();
-    }
-    setSelectionAnchor(scopedThreadKey(threadRef));
-    if (isMobile) {
-      setOpenMobile(false);
-    }
-    // Navigate directly FIRST; once the route commits to /$environmentId/$threadId,
-    // WorkspaceSplitContainer + DraftRouteLifecycleGuard atomically reclaim any untouched
-    // placeholder new sessions without risking a `<Navigate to="/">` hijack.
-    return router.navigate({
-      to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(threadRef),
-    });
-  };
 
   const handleThreadFileDrop = async (threadRef: ScopedThreadRef, files: File[]) => {
     const dropId = queuePendingFileDrop({ threadRef, files });
@@ -3133,7 +3133,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const childResult = await archiveThread(childEntry.ref);
       if (childResult._tag === "Failure") {
         if (isAtomCommandInterrupted(childResult)) return;
-        firstChildFailure ??= childResult;
+        if (firstChildFailure === null) {
+          firstChildFailure = childResult;
+        }
       }
     }
     let didArchive = false;
@@ -3185,21 +3187,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (archivingSettledBatchRef.current || archivableSettledThreads.length === 0) return;
     archivingSettledBatchRef.current = true;
     setArchivingSettledBatch(true);
-    try {
-      const targets = archivableSettledThreads.map((thread) =>
-        scopeThreadRef(thread.environmentId, thread.id),
-      );
-      const childTargets = targets.flatMap((ref) =>
-        collectDelegatedChildThreadRefs(scopedThreadKey(ref), delegatedChildrenByParentRef.current),
-      );
-      await archiveThreadsBatch(targets, {
-        hiddenSettledCount,
-        childTargets,
+    await Promise.resolve()
+      .then(async () => {
+        const targets = archivableSettledThreads.map((thread) =>
+          scopeThreadRef(thread.environmentId, thread.id),
+        );
+        const childTargets = targets.flatMap((ref) =>
+          collectDelegatedChildThreadRefs(
+            scopedThreadKey(ref),
+            delegatedChildrenByParentRef.current,
+          ),
+        );
+        await archiveThreadsBatch(targets, {
+          hiddenSettledCount,
+          childTargets,
+        });
+      })
+      .finally(() => {
+        archivingSettledBatchRef.current = false;
+        setArchivingSettledBatch(false);
       });
-    } finally {
-      archivingSettledBatchRef.current = false;
-      setArchivingSettledBatch(false);
-    }
   });
 
   const performDeleteThread = useStableCallback(async (threadRef: ScopedThreadRef) => {
@@ -4676,7 +4683,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     [projectGroups],
   );
 
-  const defaultCreateWorkspaceProjectKey = useMemo(() => {
+  const defaultCreateWorkspaceProjectKey = (() => {
     if (
       createWorkspaceRequest?.projectKey &&
       createWorkspaceProjectOptions.some(
@@ -4707,13 +4714,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (matched) return matched.projectKey;
     }
     return createWorkspaceProjectOptions[0]?.projectKey ?? null;
-  }, [
-    createWorkspaceProjectOptions,
-    createWorkspaceRequest?.projectKey,
-    newThreadContext.activeDraftThread,
-    newThreadContext.activeThread,
-    newThreadContext.defaultProjectRef,
-  ]);
+  })();
 
   const cloneDialogEnv =
     orcaEnvironments.find((env) => env.environmentId === cloneDialogEnvId) ?? null;

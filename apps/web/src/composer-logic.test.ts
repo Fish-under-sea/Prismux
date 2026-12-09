@@ -170,12 +170,13 @@ describe("composerSubmissionIntentForKey", () => {
     ).toBe("alternate");
   });
 
-  it("supports both Ctrl+Enter and Shift+Enter for composer.sendAlternate while running, and keeps Shift+Enter as newline when idle", () => {
+  it("supports both Ctrl+Enter and Alt+Enter for composer.sendAlternate while running, and keeps Shift+Enter as newline", () => {
     const shiftEnter = { ...enter, shiftKey: true };
+    const altEnter = { ...enter, altKey: true };
     const ctrlEnter = { ...enter, ctrlKey: true };
     const ctrlShiftEnter = { ...enter, ctrlKey: true, shiftKey: true };
 
-    // Idle: Shift+Enter always inserts a newline across all sendShortcut modes.
+    // Idle: Shift+Enter and Alt+Enter never submit across all sendShortcut modes.
     for (const sendShortcut of ["enter", "mod-enter", "mod-enter-multiline"] as const) {
       expect(
         composerSubmissionIntentForKey({
@@ -186,9 +187,18 @@ describe("composerSubmissionIntentForKey", () => {
           event: shiftEnter,
         }),
       ).toBeNull();
+      expect(
+        composerSubmissionIntentForKey({
+          ...input,
+          isRunning: false,
+          sendShortcut,
+          prompt: "hello",
+          event: altEnter,
+        }),
+      ).toBeNull();
     }
 
-    // Running in enter mode: both Ctrl+Enter and Shift+Enter trigger alternate send.
+    // Running in enter mode: both Ctrl+Enter and Alt+Enter trigger alternate send; Shift+Enter stays newline.
     expect(
       composerSubmissionIntentForKey({
         ...input,
@@ -202,11 +212,19 @@ describe("composerSubmissionIntentForKey", () => {
         ...input,
         isRunning: true,
         sendShortcut: "enter",
-        event: shiftEnter,
+        event: altEnter,
       }),
     ).toBe("alternate");
+    expect(
+      composerSubmissionIntentForKey({
+        ...input,
+        isRunning: true,
+        sendShortcut: "enter",
+        event: shiftEnter,
+      }),
+    ).toBeNull();
 
-    // Running in mod-enter mode: Ctrl+Enter stays foreground; Ctrl+Shift+Enter and Shift+Enter trigger alternate.
+    // Running in mod-enter mode: Ctrl+Enter stays foreground; Ctrl+Shift+Enter and Alt+Enter trigger alternate.
     expect(
       composerSubmissionIntentForKey({
         ...input,
@@ -228,11 +246,19 @@ describe("composerSubmissionIntentForKey", () => {
         ...input,
         isRunning: true,
         sendShortcut: "mod-enter",
-        event: shiftEnter,
+        event: altEnter,
       }),
     ).toBe("alternate");
+    expect(
+      composerSubmissionIntentForKey({
+        ...input,
+        isRunning: true,
+        sendShortcut: "mod-enter",
+        event: shiftEnter,
+      }),
+    ).toBeNull();
 
-    // Unassigning shift+enter restores Shift+Enter newline even while running.
+    // Unassigning alt+enter disables Alt+Enter alternate send while keeping Ctrl+Enter.
     const onlyCtrlEnter = mergeWithDefaultKeybindings(
       compileResolvedKeybindingsConfig([
         {
@@ -241,7 +267,7 @@ describe("composerSubmissionIntentForKey", () => {
           when: "composerFocus && turnRunning",
         },
         {
-          key: "shift+enter",
+          key: "alt+enter",
           command: "composer.sendAlternate",
           when: "false",
         },
@@ -253,7 +279,7 @@ describe("composerSubmissionIntentForKey", () => {
         keybindings: onlyCtrlEnter,
         isRunning: true,
         sendShortcut: "enter",
-        event: shiftEnter,
+        event: altEnter,
       }),
     ).toBeNull();
     expect(
@@ -451,7 +477,7 @@ describe("filterComposerPullRequestMatches", () => {
       host: "github.com",
       number: 7,
       projectId: "project-1",
-      repository: "t3tools/prismux",
+      repository: "prismuxtools/prismux",
       updatedAt: "2026-09-01T12:00:00.000Z",
     },
     {
@@ -465,21 +491,21 @@ describe("filterComposerPullRequestMatches", () => {
       host: "github.com",
       number: 27,
       projectId: "project-1",
-      repository: "t3tools/prismux",
+      repository: "prismuxtools/prismux",
       updatedAt: "2026-09-02T12:00:00.000Z",
     },
     {
       host: "github.com",
       number: 27,
       projectId: "project-1",
-      repository: "t3tools/prismux",
+      repository: "prismuxtools/prismux",
       updatedAt: "2026-09-01T13:00:00.000Z",
     },
     {
       host: "github.com",
       number: 70,
       projectId: "project-2",
-      repository: "t3tools/other",
+      repository: "prismuxtools/other",
       updatedAt: "2026-09-04T12:00:00.000Z",
     },
   ];
@@ -490,7 +516,7 @@ describe("filterComposerPullRequestMatches", () => {
         keyOf: threadPullRequestKeyOf,
         entries,
         projectId: "project-1",
-        repository: "t3tools/prismux",
+        repository: "prismuxtools/prismux",
         query: "7",
         limit: 10,
       }).map((entry) => entry.number),
@@ -502,21 +528,21 @@ describe("filterComposerPullRequestMatches", () => {
       host: "github.com",
       number: 7,
       projectId: "project-1",
-      repository: "t3tools/prismux",
+      repository: "prismuxtools/prismux",
       updatedAt: "2020-01-01T00:00:00.000Z",
     };
     const newerSubstringMatches = Array.from({ length: 12 }, (_unused, index) => ({
       host: "github.com",
       number: 700 + index,
       projectId: "project-1",
-      repository: "t3tools/prismux",
+      repository: "prismuxtools/prismux",
       updatedAt: `2026-09-${String(index + 1).padStart(2, "0")}T12:00:00.000Z`,
     }));
     const matches = filterComposerPullRequestMatches({
       keyOf: threadPullRequestKeyOf,
       entries: [...newerSubstringMatches, exact],
       projectId: "project-1",
-      repository: "t3tools/prismux",
+      repository: "prismuxtools/prismux",
       query: "7",
       limit: 10,
     });

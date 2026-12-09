@@ -137,19 +137,21 @@ export function PortsStatusPopover({
   const handleRefresh = async () => {
     if (!daemonReady || isBusy) return;
     setRefreshingLocal(true);
-    try {
-      await onRefresh();
-      setJustRefreshed(true);
-      if (flashTimerRef.current !== null) {
-        clearTimeout(flashTimerRef.current);
-      }
-      flashTimerRef.current = setTimeout(() => {
-        setJustRefreshed(false);
-        flashTimerRef.current = null;
-      }, 1_400);
-    } finally {
-      setRefreshingLocal(false);
-    }
+    await Promise.resolve()
+      .then(async () => {
+        await onRefresh();
+        setJustRefreshed(true);
+        if (flashTimerRef.current !== null) {
+          clearTimeout(flashTimerRef.current);
+        }
+        flashTimerRef.current = setTimeout(() => {
+          setJustRefreshed(false);
+          flashTimerRef.current = null;
+        }, 1_400);
+      })
+      .finally(() => {
+        setRefreshingLocal(false);
+      });
   };
 
   const copyAddress = async (entry: DaemonSystemPortEntryDto) => {
@@ -203,9 +205,8 @@ export function PortsStatusPopover({
           message: error instanceof Error ? error.message : String(error),
         });
       }
-    } finally {
-      setKillingPid(null);
     }
+    setKillingPid(null);
   };
 
   const renderPortRow = (entry: DaemonSystemPortEntryDto) => {

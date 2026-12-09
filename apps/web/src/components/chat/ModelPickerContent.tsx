@@ -662,7 +662,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     return instanceIds.size > 0 ? instanceIds : undefined;
   })();
 
-  const flatModels = useMemo(() => {
+  const flatModels = (() => {
     const out: ModelPickerItem[] = [];
     const seenKeys = new Set<string>();
     for (const entry of instanceEntries) {
@@ -710,13 +710,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       }
     }
     return out;
-  }, [
-    activeModelSlug,
-    instanceEntries,
-    modelOptionsByInstance,
-    props.activeInstanceId,
-    providerModelPreferences,
-  ]);
+  })();
 
   const subProvidersByInstance = new Map(
     instanceEntries.flatMap((entry) =>
@@ -1014,37 +1008,24 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       ),
     ))();
 
-  const modelJumpLabelByKey = useMemo(
-    () => modelJumpLabelsByKey(modelJumpModelKeys, keybindings, props.terminalOpen),
-    [keybindings, modelJumpModelKeys, props.terminalOpen],
+  const modelJumpLabelByKey = modelJumpLabelsByKey(
+    modelJumpModelKeys,
+    keybindings,
+    props.terminalOpen,
   );
-  const badgedInstanceIds = useMemo(
-    () =>
-      new Set(
-        instanceEntries
-          .filter((entry) => shouldShowInstanceBadge(entry, instanceEntries))
-          .map((entry) => entry.instanceId),
-      ),
-    [instanceEntries],
+  const badgedInstanceIds = new Set(
+    instanceEntries
+      .filter((entry) => shouldShowInstanceBadge(entry, instanceEntries))
+      .map((entry) => entry.instanceId),
   );
-  const modelListExtraData = useMemo(
-    () => ({
-      badgedInstanceIds,
-      favoritesSet,
-      modelJumpLabelByKey,
-      activeModelKey,
-      selectedModelKeySet,
-      complianceBlockByInstance,
-    }),
-    [
-      activeModelKey,
-      badgedInstanceIds,
-      complianceBlockByInstance,
-      favoritesSet,
-      modelJumpLabelByKey,
-      selectedModelKeySet,
-    ],
-  );
+  const modelListExtraData = {
+    badgedInstanceIds,
+    favoritesSet,
+    modelJumpLabelByKey,
+    activeModelKey,
+    selectedModelKeySet,
+    complianceBlockByInstance,
+  };
 
   const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
     if (

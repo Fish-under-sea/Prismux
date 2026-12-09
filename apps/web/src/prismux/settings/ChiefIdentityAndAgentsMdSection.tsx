@@ -11,6 +11,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useInsertionEffect,
   useRef,
   useState,
   type ChangeEvent as ReactChangeEvent,
@@ -144,10 +145,13 @@ export const ChiefIdentityAndAgentsMdSection = memo(function ChiefIdentityAndAge
   const [localError, setLocalError] = useState<string | null>(null);
 
   const mdContentRef = useRef(mdContent);
-  mdContentRef.current = mdContent;
   const savedMdContentRef = useRef(savedMdContent);
-  savedMdContentRef.current = savedMdContent;
   const mdRequestSeqRef = useRef(0);
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- keeps latest AGENTS.md draft refs synced during commit for async handlers
+  useInsertionEffect(() => {
+    mdContentRef.current = mdContent;
+    savedMdContentRef.current = savedMdContent;
+  });
 
   useEffect(() => {
     setNameInput(effectiveName);
@@ -195,10 +199,9 @@ export const ChiefIdentityAndAgentsMdSection = memo(function ChiefIdentityAndAge
           setLocalError(`重新读取 AGENTS.md 失败：${message}`);
           onError?.(message);
         }
-      } finally {
-        if (requestSeq === mdRequestSeqRef.current) {
-          setLoadingMd(false);
-        }
+      }
+      if (requestSeq === mdRequestSeqRef.current) {
+        setLoadingMd(false);
       }
     },
     [daemon, onError],
@@ -256,9 +259,8 @@ export const ChiefIdentityAndAgentsMdSection = memo(function ChiefIdentityAndAge
         const message = err instanceof Error ? err.message : String(err);
         setLocalError(message);
         onError?.(message);
-      } finally {
-        setSavingName(false);
       }
+      setSavingName(false);
     },
     [
       activeDialMode,
@@ -304,10 +306,9 @@ export const ChiefIdentityAndAgentsMdSection = memo(function ChiefIdentityAndAge
       const message = err instanceof Error ? err.message : String(err);
       setLocalError(message);
       onError?.(message);
-    } finally {
-      if (requestSeq === mdRequestSeqRef.current) {
-        setSavingMd(false);
-      }
+    }
+    if (requestSeq === mdRequestSeqRef.current) {
+      setSavingMd(false);
     }
   }, [daemon, mdContent, onError, onStatus]);
 
@@ -341,10 +342,9 @@ export const ChiefIdentityAndAgentsMdSection = memo(function ChiefIdentityAndAge
       const message = err instanceof Error ? err.message : String(err);
       setLocalError(message);
       onError?.(message);
-    } finally {
-      if (requestSeq === mdRequestSeqRef.current) {
-        setResettingMd(false);
-      }
+    }
+    if (requestSeq === mdRequestSeqRef.current) {
+      setResettingMd(false);
     }
   }, [daemon, effectiveName, onError, onStatus]);
 
@@ -399,38 +399,43 @@ export const ChiefIdentityAndAgentsMdSection = memo(function ChiefIdentityAndAge
       setSavingAvatar(true);
       setLocalNotice(null);
       setLocalError(null);
-      try {
-        const res = await daemon.requestJson<DaemonChiefAvatarUploadResponse>("/v1/chief/avatar", {
-          method: "PUT",
-          body: JSON.stringify({ imageBase64: croppedDataUrl }),
+      await Promise.resolve()
+        .then(() =>
+          daemon.requestJson<DaemonChiefAvatarUploadResponse>("/v1/chief/avatar", {
+            method: "PUT",
+            body: JSON.stringify({ imageBase64: croppedDataUrl }),
+          }),
+        )
+        .then((res) => {
+          const nextRevision =
+            typeof res?.avatarRevision === "string" && res.avatarRevision.trim().length > 0
+              ? res.avatarRevision.trim()
+              : null;
+          emitChiefAvatarUpdated(nextRevision);
+          emitChiefSlotUpdated({
+            provider: activeProvider,
+            model: activeModel || null,
+            reasoningEffort: activeEffort || null,
+            dialMode: activeDialMode,
+            secretaryName: effectiveName,
+            avatarRevision: nextRevision,
+            agentsMdPath: resolvedPath,
+          });
+          setCropDialogOpen(false);
+          setCropSourceUrl(null);
+          const msg = "主秘书自定义圆形头像已保存，并同步至工作区胶囊、主会话标签及 QQBOT 卡片。";
+          setLocalNotice(msg);
+          onStatus?.(msg);
+        })
+        .catch((err: unknown) => {
+          const message = err instanceof Error ? err.message : String(err);
+          setLocalError(message);
+          onError?.(message);
+          throw err;
+        })
+        .finally(() => {
+          setSavingAvatar(false);
         });
-        const nextRevision =
-          typeof res?.avatarRevision === "string" && res.avatarRevision.trim().length > 0
-            ? res.avatarRevision.trim()
-            : null;
-        emitChiefAvatarUpdated(nextRevision);
-        emitChiefSlotUpdated({
-          provider: activeProvider,
-          model: activeModel || null,
-          reasoningEffort: activeEffort || null,
-          dialMode: activeDialMode,
-          secretaryName: effectiveName,
-          avatarRevision: nextRevision,
-          agentsMdPath: resolvedPath,
-        });
-        setCropDialogOpen(false);
-        setCropSourceUrl(null);
-        const msg = "主秘书自定义圆形头像已保存，并同步至工作区胶囊、主会话标签及 QQBOT 卡片。";
-        setLocalNotice(msg);
-        onStatus?.(msg);
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        setLocalError(message);
-        onError?.(message);
-        throw err;
-      } finally {
-        setSavingAvatar(false);
-      }
     },
     [
       activeDialMode,
@@ -470,9 +475,8 @@ export const ChiefIdentityAndAgentsMdSection = memo(function ChiefIdentityAndAge
       const message = err instanceof Error ? err.message : String(err);
       setLocalError(message);
       onError?.(message);
-    } finally {
-      setSavingAvatar(false);
     }
+    setSavingAvatar(false);
   }, [
     activeDialMode,
     activeEffort,

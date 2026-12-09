@@ -2044,9 +2044,8 @@ export function PhoneSimulatorBlankStage() {
       }
     } catch (error) {
       setNavError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setOpeningUrl(false);
     }
+    setOpeningUrl(false);
   };
 
   // Deduplicate live localhost listening ports for one-click mobile preview shortcuts.

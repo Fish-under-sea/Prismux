@@ -19,6 +19,7 @@ import { HorizontalRule } from "@tiptap/extension-horizontal-rule";
 import { Italic, starInputRegex, starPasteRegex } from "@tiptap/extension-italic";
 import {
   combineTransactionSteps,
+  Extension,
   getChangedRanges,
   type Command,
   type Editor,
@@ -507,13 +508,20 @@ const ComposerListItemExtension = ListItem.extend({
   },
 });
 
+const ComposerListNormalizationExtension = Extension.create({
+  name: "composerListNormalization",
+  // Run before extension input-rule plugins so handleTextInput can pause eager normalization
+  // while Tiptap 3.35+ dispatches an input rule's preliminary text-insertion transaction.
+  priority: 10_000,
+  addProseMirrorPlugins() {
+    return [listNormalizationPlugin(() => this.editor.view.composing)];
+  },
+});
+
 export const ComposerListExtensions = [
   BulletList.extend({
-    addProseMirrorPlugins() {
-      return [
-        ...(this.parent?.() ?? []),
-        listNormalizationPlugin(() => this.editor.view.composing),
-      ];
+    addExtensions() {
+      return [ComposerListNormalizationExtension];
     },
     addKeyboardShortcuts() {
       return withoutBlockChords(this.parent?.(), ["Mod-Shift-8"]);
@@ -652,10 +660,33 @@ function parseListPrefix(line: string): { prefix: ListLinePrefix; markerLength: 
 /** Only changed top-level paragraphs can acquire a literal list prefix outside an input rule. */
 function listNormalizationPlugin(isComposing: () => boolean) {
   let pending = new Set<number>();
+  let handlingInputRule = false;
   const key = new PluginKey("composerListNormalization");
-  return new Plugin({
+  const plugin: Plugin = new Plugin({
     key,
     props: {
+      // Tiptap 3.35+ dispatches a bare text-insertion transaction before the input-rule
+      // transaction and aborts the rule if appendTransaction alters the document in between.
+      // Delegate to downstream input-rule plugins while pausing eager normalization so
+      // matching list input rules keep their undoInputRule state for Backspace.
+      handleTextInput(view, from, to, text, insert) {
+        if (handlingInputRule) return false;
+        const selfIndex = view.state.plugins.indexOf(plugin);
+        if (selfIndex === -1) return false;
+        handlingInputRule = true;
+        try {
+          for (let index = selfIndex + 1; index < view.state.plugins.length; index += 1) {
+            const candidate = view.state.plugins[index]!;
+            if (!candidate.spec.isInputRules) continue;
+            if (candidate.props.handleTextInput?.call(candidate, view, from, to, text, insert)) {
+              return true;
+            }
+          }
+          return false;
+        } finally {
+          handlingInputRule = false;
+        }
+      },
       handleDOMEvents: {
         // ProseMirror tags the DOM flush after compositionend as composition, so nothing else would normalize.
         compositionend(view) {
@@ -669,6 +700,10 @@ function listNormalizationPlugin(isComposing: () => boolean) {
       },
     },
     appendTransaction(transactions, oldState, state) {
+      if (handlingInputRule) {
+        pending.clear();
+        return null;
+      }
       // Tiptap's undoInputRule (Backspace right after a rule) restores the typed text on purpose.
       const undoesInputRule = oldState.plugins.some(
         (plugin) => plugin.spec.isInputRules && plugin.getState(oldState),
@@ -764,6 +799,7 @@ function listNormalizationPlugin(isComposing: () => boolean) {
       return tr.docChanged ? tr : null;
     },
   });
+  return plugin;
 }
 
 function paragraphText(node: ProseMirrorNode): string {

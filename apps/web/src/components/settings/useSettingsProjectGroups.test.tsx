@@ -99,7 +99,10 @@ describe("Chief Workspace project archive defaults & app icon", () => {
       />,
     );
 
+    expect(chiefHtml).toContain('data-pmx-chief-avatar="true"');
     expect(chiefHtml).toContain("<img");
-    expect(chiefHtml).not.toContain("区区");
+    expect(chiefHtml).toContain('alt="区区的工作区"');
+    expect(chiefHtml).not.toContain('data-slot="project-monogram"');
+    expect(chiefHtml).not.toContain(">区区<");
   });
 });

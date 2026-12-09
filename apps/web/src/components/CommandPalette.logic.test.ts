@@ -273,7 +273,7 @@ describe("buildThreadActionItems", () => {
       ["New thread in prismux"],
     ]);
     expect(search("new thread", false).map(([label]) => label)).not.toContain("Suggestions");
-    expect(search("t3", true)).toEqual([["Projects", ["prismux"]]]);
+    expect(search("pri", true)).toEqual([["Projects", ["prismux"]]]);
     expect(search("add project", true)).toEqual([["Actions", ["Add project"]]]);
   });
 

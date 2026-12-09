@@ -50,8 +50,16 @@ import {
 import { ComposerPrimaryActions } from "./chat/ComposerPrimaryActions";
 
 vi.mock("../prismux/settings/PrismuxAppearanceIntegration", () => ({
-  PrismuxAppearanceIntegration: () =>
-    createElement("section", { id: "prismux-appearance", "data-testid": "prismux-appearance" }),
+  PrismuxAppearanceIntegration: ({
+    themeAdvancedSlot,
+  }: {
+    readonly themeAdvancedSlot?: ReactNode;
+  }) =>
+    createElement(
+      "section",
+      { id: "prismux-appearance", "data-testid": "prismux-appearance" },
+      themeAdvancedSlot,
+    ),
 }));
 
 vi.mock("./settings/TypographySettings", () => ({
@@ -489,7 +497,7 @@ describe("SidebarStageBackdrop default-on rendering & compact button art", () =>
 });
 
 describe("AppearanceSettingsPanel deduplication", () => {
-  it("omits Colors & themes, Glass opacity, and Environment identification while retaining Panel animations and Composer context", async () => {
+  it("omits Colors & themes, Glass opacity, and Environment identification while retaining Panel animations inside PrismuxAppearanceIntegration", async () => {
     initializeGT({ defaultLocale: "en", locales: ["en", "zh"] });
     const zhTranslations = { zh: zhCatalog } as unknown as NonNullable<
       Parameters<typeof GTProvider>[0]["translations"]
@@ -534,11 +542,11 @@ describe("AppearanceSettingsPanel deduplication", () => {
     expect(html).not.toContain('id="environment-identification"');
     expect(html).not.toContain("环境标识");
 
-    // Non-duplicate Advanced controls remain intact and searchable.
-    expect(html).toContain('data-target-ids="panel-animations,composer-context"');
+    // Non-duplicate Advanced controls remain intact and searchable; composer-context moved to /settings/chat.
+    expect(html).toContain('data-target-ids="panel-animations"');
     expect(html).toContain('id="panel-animations"');
     expect(html).toContain('id="panel-animation-duration"');
-    expect(html).toContain('id="composer-context"');
+    expect(html).not.toContain('id="composer-context"');
 
     // Source-level sanity check: dead imports/state were cleaned up.
     const componentsDir = NodePath.dirname(

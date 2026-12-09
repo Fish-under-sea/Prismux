@@ -649,51 +649,25 @@ describe("PrismuxMemorySyncSettingsPage React.memo render isolation", () => {
     expect(container.querySelector("[data-pmx-chief-effort-slider]")).not.toBeNull();
     expect(typeof effortSliderHandler).toBe("function");
 
-    // 0. Selecting unsigned Antigravity is blocked, keeps Codex selected, renders red 需签署免责 badge, and navigates to waiver
-    const blockedAgyOption = container.querySelector(
-      '[data-pmx-chief-provider-blocked="antigravity"]',
-    );
-    expect(blockedAgyOption).not.toBeNull();
-    expect(blockedAgyOption?.getAttribute("aria-disabled")).toBe("true");
-    expect(blockedAgyOption?.textContent).toContain("需签署免责");
+    // 0. Selecting Antigravity is allowed without waiver for first-party Gemini models,
+    //    hides bundled third-party models (such as Claude), surfaces QQ group fallback controls,
+    //    and triggers zero sibling section re-renders.
     await act(async () => {
       selectHandlers.get("provider")?.("antigravity");
     });
-    expect(mockNavigate).toHaveBeenCalledWith({
-      to: "/settings/providers",
-      hash: "subscription-risk-waiver",
-    });
+    expect(mockNavigate).not.toHaveBeenCalled();
     expect(container.querySelector("[data-pmx-chief-provider-select]")?.textContent).toContain(
-      "Codex",
+      "Antigravity",
     );
+    expect(container.querySelector('[data-mock-select-item="gemini-4-hydrogen"]')).not.toBeNull();
+    expect(container.querySelector('[data-mock-select-item="gemini-3-pro"]')).not.toBeNull();
+    expect(container.querySelector('[data-mock-select-item="claude-opus-4-6"]')).toBeNull();
+    expect(container.querySelector("[data-pmx-chief-qq-fallback-provider]")).not.toBeNull();
+    expect(renderCounts.chiefSlot).toBeGreaterThan(baseline.chiefSlot);
     expect(renderCounts.identityAgentsMd).toBe(baseline.identityAgentsMd);
     expect(renderCounts.memory).toBe(baseline.memory);
     expect(renderCounts.sync).toBe(baseline.sync);
-
-    // Clicking the blocked Antigravity option directly also routes straight to the waiver section
-    mockNavigate.mockClear();
-    const blockedPropsKey = Object.keys(
-      blockedAgyOption as unknown as Record<string, unknown>,
-    ).find((key) => key.startsWith("__reactProps$"));
-    const blockedOnClick = blockedPropsKey
-      ? (
-          (blockedAgyOption as unknown as Record<string, unknown>)[blockedPropsKey] as
-            | {
-                onClick?: (event: {
-                  preventDefault: () => void;
-                  stopPropagation: () => void;
-                }) => void;
-              }
-            | undefined
-        )?.onClick
-      : undefined;
-    await act(async () => {
-      blockedOnClick?.({ preventDefault: () => {}, stopPropagation: () => {} });
-    });
-    expect(mockNavigate).toHaveBeenCalledWith({
-      to: "/settings/providers",
-      hash: "subscription-risk-waiver",
-    });
+    expect(requestJson.mock.calls.length).toBe(baselineRequests);
 
     // 1. Switch Provider: Codex -> DeepSeek Harness (canonical dsh)
     await act(async () => {

@@ -78,6 +78,7 @@ let clientSettingsSnapshot = DEFAULT_CLIENT_SETTINGS;
 let clientSettingsHydrationStatus: ClientSettingsHydrationStatus = "pending";
 let clientSettingsHydrationPromise: Promise<void> | null = null;
 let clientSettingsHydrationGeneration = 0;
+let clientSettingsWriteGeneration = 0;
 let clientSettingsPersistenceQueue: Promise<void> = Promise.resolve();
 let deferredClientSettingsPatchCount = 0;
 let unsubscribeOtherTabClientSettings: (() => void) | null = null;
@@ -168,9 +169,16 @@ async function hydrateClientSettings(): Promise<void> {
             soundDefaultsMigratedV1: true,
           };
           replaceClientSettingsSnapshot(migrated);
-          void enqueueClientSettingsPersistence(() =>
-            defaultClientSettingsPersistence(migrated),
-          ).catch(() => undefined);
+          const migrationWriteGeneration = clientSettingsWriteGeneration;
+          void enqueueClientSettingsPersistence(async () => {
+            if (
+              clientSettingsWriteGeneration !== migrationWriteGeneration ||
+              getClientSettingsSnapshot() !== migrated
+            ) {
+              return;
+            }
+            await defaultClientSettingsPersistence(migrated);
+          }).catch(() => undefined);
         } else {
           replaceClientSettingsSnapshot(merged);
         }
@@ -257,6 +265,7 @@ export function persistClientSettingsPatch(
       replaceClientSettingsSnapshot({ ...current, ...patch });
     }
     await persist(getClientSettingsSnapshot());
+    clientSettingsWriteGeneration += 1;
   }).catch((error) => {
     console.error(`${CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE} persist failed`, {
       operation: "persist",
@@ -278,6 +287,7 @@ export async function persistClientSettingsUpdate(
       const current = getClientSettingsSnapshot();
       const next = update(current);
       await persist(next);
+      clientSettingsWriteGeneration += 1;
       if (getClientSettingsSnapshot() === current) {
         replaceClientSettingsSnapshot(next);
         return next;

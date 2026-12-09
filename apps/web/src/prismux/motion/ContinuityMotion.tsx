@@ -2,13 +2,13 @@ import {
   type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
-  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
 
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "../../lib/utils";
 
 /**
@@ -70,59 +70,56 @@ export function useContinuityIndicator<T extends string>(
   const prevXRef = useRef<number | null>(null);
   const moveTimerRef = useRef<number | null>(null);
 
-  const measure = useCallback(
-    (animateMove: boolean) => {
-      const container = containerRef.current;
-      const target = itemRefs.current.get(activeId);
-      if (!container || !target) return;
-      const cRect = container.getBoundingClientRect();
-      const tRect = target.getBoundingClientRect();
-      if (tRect.width === 0 || tRect.height === 0) return;
+  const measure = useStableCallback((animateMove: boolean) => {
+    const container = containerRef.current;
+    const target = itemRefs.current.get(activeId);
+    if (!container || !target) return;
+    const cRect = container.getBoundingClientRect();
+    const tRect = target.getBoundingClientRect();
+    if (tRect.width === 0 || tRect.height === 0) return;
 
-      const nextX = tRect.left - cRect.left + container.scrollLeft;
-      const nextY = tRect.top - cRect.top + container.scrollTop;
-      const prevX = prevXRef.current;
-      prevXRef.current = nextX;
+    const nextX = tRect.left - cRect.left + container.scrollLeft;
+    const nextY = tRect.top - cRect.top + container.scrollTop;
+    const prevX = prevXRef.current;
+    prevXRef.current = nextX;
 
-      if (animateMove && prevX !== null && Math.abs(nextX - prevX) > 2) {
-        setDirection(nextX > prevX ? "right" : "left");
-        setMoving(true);
-        if (moveTimerRef.current !== null && typeof window !== "undefined") {
-          window.clearTimeout(moveTimerRef.current);
-        }
-        if (typeof window !== "undefined") {
-          moveTimerRef.current = window.setTimeout(() => {
-            setMoving(false);
-            moveTimerRef.current = null;
-          }, 150);
-        }
+    if (animateMove && prevX !== null && Math.abs(nextX - prevX) > 2) {
+      setDirection(nextX > prevX ? "right" : "left");
+      setMoving(true);
+      if (moveTimerRef.current !== null && typeof window !== "undefined") {
+        window.clearTimeout(moveTimerRef.current);
       }
+      if (typeof window !== "undefined") {
+        moveTimerRef.current = window.setTimeout(() => {
+          setMoving(false);
+          moveTimerRef.current = null;
+        }, 150);
+      }
+    }
 
-      setGeometry((prev) => {
-        if (
-          prev.ready &&
-          Math.abs(prev.x - nextX) < 0.5 &&
-          Math.abs(prev.y - nextY) < 0.5 &&
-          Math.abs(prev.width - tRect.width) < 0.5 &&
-          Math.abs(prev.height - tRect.height) < 0.5
-        ) {
-          return prev;
-        }
-        return {
-          x: nextX,
-          y: nextY,
-          width: tRect.width,
-          height: tRect.height,
-          ready: true,
-        };
-      });
-    },
-    [activeId, containerRef, itemRefs],
-  );
+    setGeometry((prev) => {
+      if (
+        prev.ready &&
+        Math.abs(prev.x - nextX) < 0.5 &&
+        Math.abs(prev.y - nextY) < 0.5 &&
+        Math.abs(prev.width - tRect.width) < 0.5 &&
+        Math.abs(prev.height - tRect.height) < 0.5
+      ) {
+        return prev;
+      }
+      return {
+        x: nextX,
+        y: nextY,
+        width: tRect.width,
+        height: tRect.height,
+        ready: true,
+      };
+    });
+  });
 
   useLayoutEffect(() => {
     measure(true);
-  }, [measure]);
+  }, [activeId, containerRef, itemRefs, measure]);
 
   useEffect(() => {
     const container = containerRef.current;
