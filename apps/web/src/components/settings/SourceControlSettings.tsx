@@ -116,7 +116,6 @@ export const SOURCE_CONTROL_TAB_ANCHORS = {
     "hide-whitespace-changes",
     "default-diff-file-state",
     "diff-color-scheme",
-    "proactive-panels",
     "pull-request-links-open-in-app",
   ],
 } as const;

@@ -1,11 +1,7 @@
-import { createFileRoute } from "@tanstack/react-router";
-
-import { PrismuxUpdatesSettingsPage } from "../prismux/settings/PrismuxUpdatesSettingsPage";
-
-function SettingsUpdatesRoute() {
-  return <PrismuxUpdatesSettingsPage />;
-}
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/_chat/settings/updates")({
-  component: SettingsUpdatesRoute,
+  beforeLoad: () => {
+    throw redirect({ to: "/settings/about", hash: "prismux-updates", replace: true });
+  },
 });

@@ -1,4 +1,5 @@
 import { BUILT_IN_THEMES } from "@prismux/core-shared/themePalettes";
+import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { MonitorIcon, MoonIcon, PaletteIcon, SunIcon } from "lucide-react";
 
@@ -13,7 +14,6 @@ import {
   type CommandPaletteActionItem,
   type CommandPaletteSubmenuItem,
 } from "./CommandPalette.logic";
-import { toggleThemeEditorForTheme } from "./settings/themeEditorStore";
 import {
   STANDARD_THEME_CARDS,
   getThemeCardDefinition,
@@ -66,6 +66,7 @@ export function useCommandPaletteThemeItems() {
     setThemeHalf,
   } = useTheme();
   const themeCards = useThemeCards();
+  const navigate = useNavigate();
   const gt = useGT();
   const messages = useMessages();
 
@@ -159,16 +160,12 @@ export function useCommandPaletteThemeItems() {
   const themeEditorItem: CommandPaletteActionItem = {
     kind: "action",
     value: "action:theme-editor",
-    searchTerms: ["theme", "appearance", "colors", "palette", "customize"],
-    title: gt("Toggle theme editor"),
+    searchTerms: ["theme", "appearance", "colors", "palette", "customize", "外观", "液态玻璃"],
+    title: gt("Appearance"),
     icon: <PaletteIcon className={ITEM_ICON_CLASS} />,
     shortcutCommand: "themeEditor.toggle",
     run: async () => {
-      toggleThemeEditorForTheme({
-        theme,
-        themeHalves,
-        initialAppearance: resolvedTheme,
-      });
+      await navigate({ to: "/settings/appearance" });
     },
   };
 

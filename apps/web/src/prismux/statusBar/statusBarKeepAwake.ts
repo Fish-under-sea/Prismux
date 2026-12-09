@@ -7,6 +7,7 @@ export type KeepAwakeLocale = "zh" | "en";
 export type KeepAwakeVisualTone = "active" | "standby" | "off";
 
 export const KEEP_AWAKE_MODE_STORAGE_KEY = "prismux.statusBar.keepAwake.v1";
+export const PRISMUX_KEEP_AWAKE_SYNC_EVENT = "prismux:keep-awake-mode-sync" as const;
 export const DEFAULT_KEEP_AWAKE_MODE: KeepAwakeMode = "off";
 
 export interface KeepAwakeOptionDescriptor {
@@ -89,6 +90,11 @@ export function saveKeepAwakeMode(
   if (!storage) return;
   try {
     storage.setItem(KEEP_AWAKE_MODE_STORAGE_KEY, mode);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent<KeepAwakeMode>(PRISMUX_KEEP_AWAKE_SYNC_EVENT, { detail: mode }),
+      );
+    }
   } catch {
     // Ignore storage quota or private mode failures.
   }

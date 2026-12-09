@@ -245,7 +245,7 @@ function PrismuxDaemonUpdateBadge() {
               type="button"
               data-testid="prismux-update-badge"
               aria-label={detail}
-              onClick={() => void navigate({ to: "/settings/updates" as never })}
+              onClick={() => void navigate({ to: "/settings/about", hash: "prismux-updates" })}
               className={cn(
                 "inline-flex h-7 max-w-32 cursor-pointer items-center gap-1 rounded-full border px-2 text-2xs font-medium tabular-nums outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
                 badge.installState === "ready"

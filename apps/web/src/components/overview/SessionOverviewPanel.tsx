@@ -913,7 +913,7 @@ function SessionOverviewPanelContent(
       notifyBeforePanelAction();
       if (task.kind === "automation" && task.taskId) {
         void navigate({
-          to: "/settings/scheduled-tasks",
+          to: "/scheduled-tasks",
           search: { environmentId: props.environmentId, taskId: task.taskId },
         });
         return;

@@ -85,6 +85,7 @@ import {
   countActiveRunningThreads,
   deriveKeepAwakeState,
   loadKeepAwakeMode,
+  PRISMUX_KEEP_AWAKE_SYNC_EVENT,
   resolveKeepAwakeLocale,
   saveKeepAwakeMode,
   type KeepAwakeMode,
@@ -678,6 +679,22 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
     setKeepAwakeMode(nextMode);
     saveKeepAwakeMode(nextMode);
     setKeepAwakeError(null);
+  }, []);
+
+  // Stay in sync when `/settings/maintenance` toggles `keepAwakeWhileAgentsWork`.
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- cross-surface Keep-Awake single-source-of-truth listener
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onKeepAwakeSync = (event: Event) => {
+      const nextMode = (event as CustomEvent<KeepAwakeMode>).detail;
+      if (nextMode === "on" || nextMode === "agent" || nextMode === "off") {
+        setKeepAwakeMode(nextMode);
+      }
+    };
+    window.addEventListener(PRISMUX_KEEP_AWAKE_SYNC_EVENT, onKeepAwakeSync);
+    return () => {
+      window.removeEventListener(PRISMUX_KEEP_AWAKE_SYNC_EVENT, onKeepAwakeSync);
+    };
   }, []);
 
   const handleKeepAwakeOpenChange = useCallback((open: boolean) => {

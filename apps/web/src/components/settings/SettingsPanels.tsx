@@ -1,4 +1,5 @@
 import { NotificationSettings } from "./NotificationSettings";
+import { loadKeepAwakeMode, saveKeepAwakeMode } from "../../prismux/statusBar/statusBarKeepAwake";
 import { PRISMUX_REPOSITORY_URL } from "../../legalLinks";
 import { CheckIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
@@ -2580,9 +2581,16 @@ export function MaintenanceSettingsPanel() {
                 <ScopedSwitch
                   settingKeys={["keepAwakeWhileAgentsWork"]}
                   checked={settings.keepAwakeWhileAgentsWork}
-                  onCheckedChange={(checked) =>
-                    updateSettings({ keepAwakeWhileAgentsWork: Boolean(checked) })
-                  }
+                  onCheckedChange={(checked) => {
+                    const nextEnabled = Boolean(checked);
+                    updateSettings({ keepAwakeWhileAgentsWork: nextEnabled });
+                    const currentDesktopMode = loadKeepAwakeMode();
+                    if (nextEnabled && currentDesktopMode === "off") {
+                      saveKeepAwakeMode("agent");
+                    } else if (!nextEnabled && currentDesktopMode === "agent") {
+                      saveKeepAwakeMode("off");
+                    }
+                  }}
                   aria-label={gt("Keep awake while agents work")}
                 />
               }

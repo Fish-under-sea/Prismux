@@ -16,7 +16,6 @@ export const SETTINGS_NAV_PARENT_ALIASES: Readonly<Record<string, SettingsPath>>
   "/settings/worktrees": "/settings/source-control",
   "/settings/diffs": "/settings/source-control",
   "/settings/devices": "/settings/browser",
-  "/settings/diagnostics": "/settings/maintenance",
   "/settings/threads": "/settings/chat",
 };
 

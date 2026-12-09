@@ -64,6 +64,7 @@ import {
   PullRequestLabelChip,
 } from "../pullRequest/pullRequestPresentation";
 import type { EnvironmentPullRequestEntry } from "../pullRequest/pullRequestList.logic";
+import { useLocation } from "@tanstack/react-router";
 import { useNavigateToMainApp } from "../sidebar/mainAppLocation";
 import { requestOpenCreateWorkspace } from "../sidebar/prismuxSidebarQuickNav.logic";
 import { isChiefWorkspaceProject } from "../sidebar/sidebarWorkspaceGrouping";
@@ -262,7 +263,25 @@ export const TasksPage = memo(function TasksPage() {
   const { scratchWorkspaceRootFor } = useScratchProject();
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [tabMode, setTabMode] = useState<TasksTabMode>("issues");
+  const routeHash = useLocation({ select: (loc) => loc.hash });
+  const initialTabFromHash: TasksTabMode =
+    routeHash === "prs" || routeHash === "pull-requests"
+      ? "prs"
+      : routeHash === "projects"
+        ? "projects"
+        : "issues";
+  const [tabMode, setTabMode] = useState<TasksTabMode>(initialTabFromHash);
+  const [prevRouteHash, setPrevRouteHash] = useState<string>(routeHash);
+  if (prevRouteHash !== routeHash) {
+    setPrevRouteHash(routeHash);
+    if (routeHash === "prs" || routeHash === "pull-requests") {
+      setTabMode("prs");
+    } else if (routeHash === "issues") {
+      setTabMode("issues");
+    } else if (routeHash === "projects") {
+      setTabMode("projects");
+    }
+  }
   const [sortOrder, setSortOrder] = useState<TasksSortOrder>(DEFAULT_TASKS_SORT_ORDER);
   const [issueQuery, setIssueQuery] = useState<string>(DEFAULT_ISSUES_QUERY);
   const [prQuery, setPrQuery] = useState<string>(DEFAULT_PRS_QUERY);

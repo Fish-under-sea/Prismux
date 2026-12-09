@@ -221,7 +221,7 @@ describe("settings sidebar navigation grouping, deduplication & conflict cleanup
     expect(resolveSettingsNavActivePath("/settings/worktrees")).toBe("/settings/source-control");
     expect(resolveSettingsNavActivePath("/settings/diffs")).toBe("/settings/source-control");
     expect(resolveSettingsNavActivePath("/settings/devices")).toBe("/settings/browser");
-    expect(resolveSettingsNavActivePath("/settings/diagnostics")).toBe("/settings/maintenance");
+    expect(resolveSettingsNavActivePath("/settings/diagnostics")).toBe("/settings/diagnostics");
     expect(resolveSettingsNavActivePath("/settings/threads")).toBe("/settings/chat");
 
     expect(resolveSettingsNavActivePath("/settings/open-source-licenses")).toBe("/settings/about");

@@ -1,4 +1,7 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { LabsSettingsPanel } from "../components/settings/LabsSettingsPanel";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
-export const Route = createFileRoute("/_chat/settings/labs")({ component: LabsSettingsPanel });
+export const Route = createFileRoute("/_chat/settings/labs")({
+  beforeLoad: () => {
+    throw redirect({ to: "/settings/general", replace: true });
+  },
+});

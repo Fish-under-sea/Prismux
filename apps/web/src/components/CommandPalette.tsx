@@ -62,8 +62,10 @@ import {
 } from "@prismux/core-contracts";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
+  ActivityIcon,
   ArrowLeftIcon,
   BugIcon,
+  CalendarClockIcon,
   ChartNoAxesColumnIcon,
   CheckIcon,
   ChevronRightIcon,
@@ -72,10 +74,13 @@ import {
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
+  ListChecksIcon,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
+  MoonStarIcon,
   PaletteIcon,
+  RadarIcon,
   RotateCcwIcon,
   SettingsIcon,
   MonitorIcon,
@@ -1674,7 +1679,7 @@ function OpenCommandPaletteDialog(props: {
       title: gt("Open pull requests"),
       icon: <PullRequestGlyph.pullRequest className={ITEM_ICON_CLASS} />,
       run: async () => {
-        await navigate({ to: "/pull-requests", search: readPullRequestListPreferences() });
+        await navigate({ to: "/tasks", hash: "prs" });
       },
     });
   }
@@ -1691,10 +1696,71 @@ function OpenCommandPaletteDialog(props: {
       title: gt("Open issues"),
       icon: <IssueGlyph.issue className={ITEM_ICON_CLASS} />,
       run: async () => {
-        await navigate({ to: "/issues", search: readIssueListPreferences() });
+        await navigate({ to: "/tasks", hash: "issues" });
       },
     });
   }
+
+  actionItems.push(
+    {
+      kind: "action",
+      value: "action:tasks",
+      searchTerms: ["tasks", "任务", "issue", "pr", "pull requests", "projects"],
+      title: gt("Tasks"),
+      icon: <ListChecksIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/tasks" });
+      },
+    },
+    {
+      kind: "action",
+      value: "action:mission-control",
+      searchTerms: [
+        "mission control",
+        "workspace board",
+        "实时指挥台",
+        "工作区板",
+        "agents",
+        "running",
+        "arena",
+      ],
+      title: gt("Mission Control"),
+      icon: <RadarIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/workspace-board" });
+      },
+    },
+    {
+      kind: "action",
+      value: "action:scheduled-tasks",
+      searchTerms: ["scheduled tasks", "automations", "cron", "定时任务", "自动化"],
+      title: gt("Scheduled Tasks"),
+      icon: <CalendarClockIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/scheduled-tasks" });
+      },
+    },
+    {
+      kind: "action",
+      value: "action:overnight-factory",
+      searchTerms: ["overnight factory", "夜间工场", "batch", "worktree", "morning report"],
+      title: gt("Overnight Factory"),
+      icon: <MoonStarIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/overnight-factory" });
+      },
+    },
+    {
+      kind: "action",
+      value: "action:service-diagnostics",
+      searchTerms: ["diagnostics", "service health", "服务诊断", "健康检查", "daemon"],
+      title: gt("Service diagnostics"),
+      icon: <ActivityIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/diagnostics" });
+      },
+    },
+  );
 
   actionItems.push({
     kind: "action",

@@ -240,7 +240,7 @@ export function CustomSnoozeDialog() {
               onClick={() => {
                 finish(null);
                 void navigate({
-                  to: "/settings/threads",
+                  to: "/settings/chat",
                   hash: "snooze-options",
                 });
               }}
