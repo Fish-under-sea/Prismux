@@ -165,6 +165,11 @@ describe("CommandPalette open intents", () => {
     await expect
       .element(page.getByPlaceholder("Search commands, projects, and threads..."))
       .toHaveFocus();
+    // "New workspace" sits between "New thread in Acme" and the "New thread in..." submenu.
+    await userEvent.keyboard("{ArrowDown}");
+    await expect
+      .element(page.getByRole("option", { name: /^New workspace/ }))
+      .toHaveAttribute("data-highlighted");
     await userEvent.keyboard("{ArrowDown}");
     await expect
       .element(page.getByRole("option", { name: /^New thread in\.\.\./ }))
@@ -370,7 +375,9 @@ describe("CommandPalette open intents", () => {
     expect(settingsEl.hasAttribute("data-nested")).toBe(false);
     expect(settingsEl.getAttribute("data-app-modal")).toBe("");
     const palettePopup = document.querySelector<HTMLElement>("[data-command-palette]");
-    expect(palettePopup?.style.getPropertyValue("--nested-dialogs") ?? "").toBe("");
+    // Base UI writes the open nested-dialog count, 0 included; Settings must not add to it.
+    expect(palettePopup?.style.getPropertyValue("--nested-dialogs") || "0").toBe("0");
+    expect(palettePopup?.hasAttribute("data-nested-dialog-open") ?? false).toBe(false);
 
     // Wait deterministically for CommandDialog's exit animation to unmount and AppRouteModal to reach full opacity
     await vi.waitFor(
