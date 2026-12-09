@@ -634,20 +634,29 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(prismux-
    Reduced motion collapses everything to a brief opacity fade.
    ========================================================================== */
 @utility motion-popover {
+  /* Also feed Tailwind's --tw-duration/--tw-ease so a caller that narrows the
+     property list with transition-[…] still inherits this timing. */
+  --tw-duration: var(--pmx-dur-pop-in);
+  --tw-ease: var(--pmx-ease-spring);
   transition-property: scale, opacity, translate;
   transition-duration: var(--pmx-dur-pop-in);
   transition-timing-function: var(--pmx-ease-spring), var(--pmx-ease-out), var(--pmx-ease-spring);
 
   &[data-ending-style] {
+    --tw-duration: var(--pmx-dur-pop-out);
+    --tw-ease: var(--pmx-ease-exit);
     transition-duration: var(--pmx-dur-pop-out);
     transition-timing-function: var(--pmx-ease-exit);
   }
 
   &[data-instant] {
+    --tw-duration: 0ms;
     transition-duration: 0ms;
   }
 
   @media (prefers-reduced-motion: reduce) {
+    --tw-duration: var(--pmx-dur-reduced);
+    --tw-ease: ease;
     transition-property: opacity;
     transition-duration: var(--pmx-dur-reduced);
     transition-timing-function: ease;
@@ -657,17 +666,25 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(prismux-
 /* Popovers also animate content-driven size changes; those settle on the
    non-overshooting curve so a resizing panel never wobbles. */
 @utility motion-popover-resize {
+  /* Also feed Tailwind's --tw-duration/--tw-ease so a caller that narrows the
+     property list with transition-[…] still inherits this timing. */
+  --tw-duration: var(--pmx-dur-pop-in);
+  --tw-ease: var(--pmx-ease-spring);
   transition-property: width, height, scale, opacity;
   transition-duration: var(--pmx-dur-pop-in);
   transition-timing-function:
     var(--pmx-ease-out), var(--pmx-ease-out), var(--pmx-ease-spring), var(--pmx-ease-out);
 
   &[data-ending-style] {
+    --tw-duration: var(--pmx-dur-pop-out);
+    --tw-ease: var(--pmx-ease-exit);
     transition-duration: var(--pmx-dur-pop-out);
     transition-timing-function: var(--pmx-ease-exit);
   }
 
   @media (prefers-reduced-motion: reduce) {
+    --tw-duration: var(--pmx-dur-reduced);
+    --tw-ease: ease;
     transition-property: opacity;
     transition-duration: var(--pmx-dur-reduced);
     transition-timing-function: ease;
@@ -675,16 +692,24 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(prismux-
 }
 
 @utility motion-dialog {
+  /* Also feed Tailwind's --tw-duration/--tw-ease so a caller that narrows the
+     property list with transition-[…] still inherits this timing. */
+  --tw-duration: var(--pmx-dur-modal-in);
+  --tw-ease: var(--pmx-ease-spring);
   transition-property: scale, opacity, translate;
   transition-duration: var(--pmx-dur-modal-in);
   transition-timing-function: var(--pmx-ease-spring), var(--pmx-ease-out), var(--pmx-ease-spring);
 
   &[data-ending-style] {
+    --tw-duration: var(--pmx-dur-modal-out);
+    --tw-ease: var(--pmx-ease-exit);
     transition-duration: var(--pmx-dur-modal-out);
     transition-timing-function: var(--pmx-ease-exit);
   }
 
   @media (prefers-reduced-motion: reduce) {
+    --tw-duration: var(--pmx-dur-reduced);
+    --tw-ease: ease;
     transition-property: opacity;
     transition-duration: var(--pmx-dur-reduced);
     transition-timing-function: ease;
