@@ -534,6 +534,14 @@ const PRISMUX_MCP_TOOLS: Readonly<Record<string, PrismuxMcpToolDefinition>> = {
     ["Check", "Checking", "Checked", "whitelisted inbox"],
     "capabilities",
   ),
+  prismux_chief_enqueue_overnight_task: tool(
+    ["Queue", "Queueing", "Queued", "an overnight factory task"],
+    "capabilities",
+  ),
+  prismux_chief_list_overnight_tasks: tool(
+    ["List", "Listing", "Listed", "overnight factory tasks"],
+    "capabilities",
+  ),
   prismux_chief_group_announce: tool(
     ["Publish", "Publishing", "Published", "a QQ group announcement"],
     "send-to-user",

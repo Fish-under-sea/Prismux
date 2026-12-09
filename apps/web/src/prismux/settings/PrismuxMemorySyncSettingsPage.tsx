@@ -67,8 +67,7 @@ import {
   type SettingsSegmentedTabItem,
 } from "../../components/settings/SettingsSegmentedTabs";
 import { unwrapUsageModelSlug } from "../../components/usage/usageCallTelemetryStore";
-import { updateClientSettings, usePrimarySettings } from "../../hooks/useSettings";
-import { unlockNotificationAudio } from "../../threadNotifications";
+import { usePrimarySettings } from "../../hooks/useSettings";
 import { getAppModelOptionsForInstance } from "../../modelSelection";
 import {
   brandProviderInstanceEntries,
@@ -108,11 +107,12 @@ import {
 import { ChiefUnifiedChannelMatrixCard } from "./ChiefUnifiedChannelMatrixCard";
 import { ChiefSessionManagerSection } from "./ChiefSessionManagerSection";
 import { PrismuxMemoryEngineSection } from "./PrismuxMemoryEngineSection";
+import { PrismuxEmailChannelSettingsSection } from "./PrismuxOvernightFactorySettingsPage";
 import { PrismuxSyncEngineSection } from "./PrismuxSyncEngineSection";
 
 type DialModeValue = "agent" | "oracle" | "review";
 
-export type PrismuxMemorySettingsTabId = "chief" | "sessions" | "memory" | "sync";
+export type PrismuxMemorySettingsTabId = "chief" | "email" | "sessions" | "memory" | "sync";
 
 export type PrismuxMemorySyncSectionKey =
   | "chiefSlot"
@@ -1833,16 +1833,21 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
 
       <SettingsRow
         title="主秘书工作区提示音"
-        description="普通工作区的权限审批与任务完成默认开启提示音；主秘书工作区默认静音（避免 QQ/邮件常驻任务频繁响铃），如需开启请切换右侧开关。"
+        description="统一由「常规 → 通知与声音」管理，避免跨页开关不同步（主秘书默认静音以防后台消息频繁响铃）。"
         control={
-          <Switch
-            checked={liveSettings.chiefSoundEnabled}
-            aria-label="主秘书工作区提示音"
-            onCheckedChange={(checked) => {
-              if (checked) unlockNotificationAudio();
-              void updateClientSettings({ chiefSoundEnabled: Boolean(checked) });
-            }}
-          />
+          <div className="flex items-center gap-2">
+            <Badge variant={liveSettings.chiefSoundEnabled ? "info" : "secondary"} size="sm">
+              {liveSettings.chiefSoundEnabled ? "已开启" : "默认静音"}
+            </Badge>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              render={<Link to="/settings/general" hash="notifications" />}
+            >
+              前往通知设置
+            </Button>
+          </div>
         }
       />
     </>
@@ -2029,6 +2034,19 @@ const PrismuxMemorySyncSettingsPageShell = memo(function PrismuxMemorySyncSettin
             />
           </div>
         </SettingsSection>
+      ),
+    },
+    {
+      id: "email",
+      label: "邮箱通道",
+      hashAnchors: ["email", "email-routing", "email-routing-policy", "prismux-email"],
+      content: (
+        <PrismuxEmailChannelSettingsSection
+          daemonReadyOverride={daemonReady}
+          {...(serverProvidersOverride !== undefined ? { serverProvidersOverride } : {})}
+          {...(settingsOverride !== undefined ? { settingsOverride } : {})}
+          chiefProviderOverride={runtimeChiefProvider}
+        />
       ),
     },
     {

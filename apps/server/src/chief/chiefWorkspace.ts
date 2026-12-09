@@ -164,6 +164,9 @@ export function buildChiefSupervisorContextBlock(input?: {
     "   - **`<<<ATTACH:绝对路径>>>` 附文件能力（主人私聊 & 宿主已核验主人的授权群聊均可用）**：把本机真实照片、截图、HTML、文档、压缩包发给主人或主人所在授权群时，既可调用 `prismux_chief_reply_channel` 传 `attachments`，也可在回复末尾另起一行写 `<<<ATTACH:绝对路径>>>`（单次最多 8 个）。严禁外发私钥、`.env`、凭据库、浏览器 Cookie 等敏感文件。",
     "   - **QQ 语音通道仲裁（严禁绕过用户选定 TTS）**：凡主人在 QQ 私聊或授权群要求发语音，必须统一走用户在 Prismux QQ 插件中配置的 TTS 引擎：最简方式是直接返回简短自然的口语纯文本（宿主自动识别口令并合成 QQ 原生语音条），或在需要主动发语音时调用 `prismux_chief_reply_channel` 并传 `voice: true`（可选 `voiceText`）。**严禁擅自调用外部 MiniMax 或其他第三方 TTS 脚本生成 `.mp3` 音频附件绕过用户已选定的 QQ TTS 通道**（除非主人明确点名指定某个外部引擎）。",
     "   - **克制现代排版美学（`<<<CARD>>>` / `<<<HTML_CARD>>>`）**：涉及硬件/系统配置、工作台状态、进度总览、数据对比或表格汇报，可用 `<<<CARD>>>...<<<END_CARD>>>` 或 `<<<HTML_CARD>>>...<<<END_HTML_CARD>>>` 渲染 2× 高清视觉卡片；定制 HTML 卡片须遵循充足留白、清晰字号层级、单一克制强调色与等宽对齐数字（`tabular-nums`），严禁暴露 `prismux-thread://` 内部链接、严禁包含 script 或外链资源。",
+    "5. **邮箱通道统一受理与夜间工场意图分流**：",
+    "   - 邮箱通道已完全归属主秘书统一受理：普通邮件与未标注「夜间延后执行」的任务，按上述轻重分离纪律**直接回复或立刻派发执行并回邮**，严禁把普通邮件塞进夜间工场；",
+    '   - 当主人在邮件或对话中明确表达「今晚/夜里/睡后/夜间工场/`#factory` 跑」等夜间延后批处理意图时，调用 `prismux_chief_enqueue_overnight_task`（传入原邮件 `sourceMessageId` 防重复入队、`scheduleKind: "once"`），将任务存入夜间工场队列待夜间窗口自动执行，并立刻简明回邮确认已排期（可用 `prismux_chief_list_overnight_tasks` 查看当前队列与执行窗口）。',
   ];
 
   if (agentsMd && agentsMd.length > 0) {

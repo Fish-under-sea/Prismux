@@ -182,6 +182,122 @@ export const layer = McpToolAccess.toLayer(ChiefChannelToolkit, {
     }),
   ),
 
+  prismux_chief_enqueue_overnight_task: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      yield* assertChiefSupervisorScope();
+      const daemon = yield* requireDaemonClient();
+      const scheduleKind = input.scheduleKind ?? "once";
+      const source = input.source ?? (input.sourceMessageId ? "chief_email" : "chief_chat");
+      const res = yield* daemon.postOwnerDaemonJson(
+        "/v1/overnight/tasks",
+        {
+          title: input.title,
+          prompt: input.prompt,
+          ...(input.workspaceDir !== undefined ? { workspaceDir: input.workspaceDir } : {}),
+          ...(input.provider !== undefined ? { provider: input.provider } : {}),
+          ...(input.model !== undefined ? { model: input.model } : {}),
+          ...(input.verifyCommand !== undefined ? { verifyCommand: input.verifyCommand } : {}),
+          triggerMode: "scheduled",
+          scheduleKind,
+          source,
+          ...(input.sourceMessageId !== undefined
+            ? { sourceMessageId: input.sourceMessageId }
+            : {}),
+          sendEmailReport: input.sendEmailReport !== false,
+          ...(input.reportRecipient !== undefined
+            ? { reportRecipient: input.reportRecipient }
+            : {}),
+          enabled: true,
+        },
+        { timeoutMs: 10_000 },
+      );
+      const data = isRecord(res.data) ? res.data : {};
+      if (!res.ok) {
+        const errMsg =
+          typeof data["error"] === "string"
+            ? data["error"]
+            : isRecord(data["error"]) && typeof data["error"]["message"] === "string"
+              ? data["error"]["message"]
+              : `写入夜间工场队列失败（HTTP ${res.status || "unreachable"}）。`;
+        return {
+          queued: false,
+          title: input.title,
+          scheduleKind,
+          detail: errMsg,
+        };
+      }
+      const taskObj = isRecord(data["task"]) ? data["task"] : {};
+      const taskId = typeof taskObj["id"] === "string" ? taskObj["id"] : undefined;
+      const deduplicated = data["deduplicated"] === true;
+      return {
+        queued: true,
+        ...(deduplicated ? { deduplicated: true } : {}),
+        ...(taskId ? { taskId } : {}),
+        title: typeof taskObj["title"] === "string" ? taskObj["title"] : input.title,
+        scheduleKind,
+        detail: deduplicated
+          ? `该邮件对应的夜间工场任务已存在队列中（${taskId ?? input.title}），已跳过重复入队。`
+          : `已存入夜间工场队列（任务 ID：${taskId ?? "-"}，${scheduleKind === "once" ? "单次夜间执行" : "夜间窗口周期执行"}），到达夜间执行窗口后将自动在隔离 Worktree 中运行并回发早报。`,
+      };
+    }),
+  ),
+
+  prismux_chief_list_overnight_tasks: McpToolAccess.readsAsCaller((input) =>
+    Effect.gen(function* () {
+      yield* assertChiefSupervisorScope();
+      const daemon = yield* requireDaemonClient();
+      const [tasksRes, configRes] = yield* Effect.all([
+        daemon.getOwnerDaemonJson("/v1/overnight/tasks", { timeoutMs: 8_000 }),
+        daemon.getOwnerDaemonJson("/v1/overnight/config", { timeoutMs: 8_000 }),
+      ]);
+      const tasksData = isRecord(tasksRes.data) ? tasksRes.data : {};
+      const configData = isRecord(configRes.data) ? configRes.data : {};
+      const cfg = isRecord(configData["config"]) ? configData["config"] : {};
+      const strategy = isRecord(cfg["strategy"]) ? cfg["strategy"] : {};
+      const factoryEnabled = cfg["enabled"] === true;
+      const startHour =
+        typeof strategy["windowStartHour"] === "number" ? strategy["windowStartHour"] : 23;
+      const endHour = typeof strategy["windowEndHour"] === "number" ? strategy["windowEndHour"] : 7;
+      const windowLabel =
+        strategy["allowAllDayExecution"] === true
+          ? "全天可执行"
+          : `${String(startHour).padStart(2, "0")}:00–${String(endHour).padStart(2, "0")}:00`;
+      if (!tasksRes.ok) {
+        return {
+          available: false,
+          factoryEnabled,
+          windowLabel,
+          tasks: [],
+          summary: "暂时无法读取夜间工场任务队列。",
+        };
+      }
+      const limit = input.limit ?? 20;
+      const rawTasks = Array.isArray(tasksData["tasks"]) ? tasksData["tasks"] : [];
+      const tasks = rawTasks
+        .filter((item): item is Record<string, unknown> => isRecord(item))
+        .slice(0, limit)
+        .map((item) => ({
+          id: String(item["id"] ?? ""),
+          title: String(item["title"] ?? ""),
+          workspaceDir: String(item["workspaceDir"] ?? ""),
+          provider: String(item["provider"] ?? ""),
+          enabled: item["enabled"] !== false,
+          triggerMode: String(item["triggerMode"] ?? "scheduled"),
+          scheduleKind: String(item["scheduleKind"] ?? "once"),
+          source: String(item["source"] ?? "manual"),
+          lastRunStatus: typeof item["lastRunStatus"] === "string" ? item["lastRunStatus"] : null,
+        }));
+      const enabledCount = tasks.filter((t) => t.enabled).length;
+      return {
+        available: true,
+        factoryEnabled,
+        windowLabel,
+        tasks,
+        summary: `夜间工场当前${factoryEnabled ? "已开启" : "未开启"}（执行窗口：${windowLabel}），队列中共 ${tasks.length} 项任务（${enabledCount} 项待执行）。`,
+      };
+    }),
+  ),
+
   prismux_chief_group_announce: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       yield* assertChiefSupervisorScope();

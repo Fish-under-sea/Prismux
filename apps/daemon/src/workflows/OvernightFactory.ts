@@ -1289,6 +1289,8 @@ export interface GmailOAuth2Config {
   initialHistoryId?: string;
   apiBaseUrl?: string;
   tokenUrl?: string;
+  /** When true (unified Chief inbox mode), cold-start fallback queries `in:inbox` instead of only `#factory` tags. */
+  includeAllInbox?: boolean;
   fetchFn?: typeof fetch;
   historyFetcher?: (input: {
     startHistoryId?: string;
@@ -1453,7 +1455,10 @@ export class GmailOAuth2InboundAdapter implements MailInboundAdapter {
     }
 
     if (latestHistoryId === undefined) {
-      const listUrl = `${apiBase}/users/me/messages?maxResults=25&q=${encodeURIComponent("+factory OR #factory OR [Idea]")}`;
+      const fallbackQuery = this.config.includeAllInbox
+        ? "in:inbox"
+        : "+factory OR #factory OR [Idea]";
+      const listUrl = `${apiBase}/users/me/messages?maxResults=25&q=${encodeURIComponent(fallbackQuery)}`;
       const listRes = await fetchImpl(listUrl, { headers });
       if (!listRes.ok) {
         throw new Error(`Gmail messages list failed with HTTP ${listRes.status}`);

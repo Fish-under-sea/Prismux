@@ -377,6 +377,7 @@ describe("overnightFactory.logic — 6-card presets, NetEase 163/126 & Tencent A
     const neteaseHtml = renderToStaticMarkup(
       createElement<PrismuxOvernightFactorySettingsPageProps>(PrismuxOvernightFactorySettingsPage, {
         standalone: true,
+        initialViewModeOverride: "email",
         daemonReadyOverride: true,
         serverProvidersOverride: [],
         settingsOverride: null,
@@ -443,6 +444,7 @@ describe("overnightFactory.logic — 6-card presets, NetEase 163/126 & Tencent A
     const agentMailHtml = renderToStaticMarkup(
       createElement<PrismuxOvernightFactorySettingsPageProps>(PrismuxOvernightFactorySettingsPage, {
         standalone: true,
+        initialViewModeOverride: "email",
         daemonReadyOverride: true,
         serverProvidersOverride: [],
         settingsOverride: null,

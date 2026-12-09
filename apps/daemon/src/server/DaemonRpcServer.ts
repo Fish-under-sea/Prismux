@@ -4170,6 +4170,30 @@ export class DaemonRpcServer {
         writeJsonResponse(res, 200, result);
         return true;
       }
+      if (method === "GET" && pathname === "/v1/overnight/email-inbox") {
+        const limitParam = requestUrl.searchParams.get("limit");
+        const parsedLimit =
+          limitParam !== null && limitParam.trim().length > 0
+            ? Number.parseInt(limitParam, 10)
+            : null;
+        const result = this.overnightService.getEmailInbox(
+          parsedLimit !== null && Number.isFinite(parsedLimit) ? parsedLimit : null,
+          trustedCallerScope,
+        );
+        writeJsonResponse(res, 200, result);
+        return true;
+      }
+      const overnightEmailInboxDeleteMatch = /^\/v1\/overnight\/email-inbox\/([^/]+)$/.exec(
+        pathname,
+      );
+      if (method === "DELETE" && overnightEmailInboxDeleteMatch?.[1]) {
+        const result = this.overnightService.deleteEmailInboxRecord(
+          decodeURIComponent(overnightEmailInboxDeleteMatch[1]),
+          trustedCallerScope,
+        );
+        writeJsonResponse(res, 200, result);
+        return true;
+      }
       if (method === "POST" && pathname === "/v1/overnight/run-now") {
         const rawBody = await readJsonBody(req);
         const result = await this.overnightService.runManualTask(rawBody, trustedCallerScope);
@@ -4271,6 +4295,51 @@ export class DaemonRpcServer {
       }
       if (method === "POST" && pathname === "/v1/overnight/oauth/gmail/disconnect") {
         const result = await this.overnightService.disconnectGmail(trustedCallerScope);
+        writeJsonResponse(res, 200, result);
+        return true;
+      }
+    }
+
+    if (pathname.startsWith("/v1/email/")) {
+      if (!this.overnightService) {
+        throw new BusinessRouteError(
+          503,
+          "EMAIL_CHANNEL_UNAVAILABLE",
+          "Email channel service is not configured.",
+        );
+      }
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+
+      if (method === "GET" && pathname === "/v1/email/inbox") {
+        const limitParam = requestUrl.searchParams.get("limit");
+        const parsedLimit =
+          limitParam !== null && limitParam.trim().length > 0
+            ? Number.parseInt(limitParam, 10)
+            : null;
+        const result = this.overnightService.getEmailInbox(
+          parsedLimit !== null && Number.isFinite(parsedLimit) ? parsedLimit : null,
+          trustedCallerScope,
+        );
+        writeJsonResponse(res, 200, result);
+        return true;
+      }
+      const emailInboxDeleteMatch = /^\/v1\/email\/inbox\/([^/]+)$/.exec(pathname);
+      if (method === "DELETE" && emailInboxDeleteMatch?.[1]) {
+        const result = this.overnightService.deleteEmailInboxRecord(
+          decodeURIComponent(emailInboxDeleteMatch[1]),
+          trustedCallerScope,
+        );
+        writeJsonResponse(res, 200, result);
+        return true;
+      }
+      if (method === "POST" && pathname === "/v1/email/poll-now") {
+        const rawBody = await readJsonBody(req);
+        const body = isRecord(rawBody) ? rawBody : {};
+        const result = await this.overnightService.pollNow(
+          { ...body, emailOnly: true, scheduledEmailOnly: true },
+          trustedCallerScope,
+        );
         writeJsonResponse(res, 200, result);
         return true;
       }

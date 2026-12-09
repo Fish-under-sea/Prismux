@@ -1979,4 +1979,192 @@ describe("OvernightRouteService & /v1/overnight/* API (encrypted credentials, OA
       NodeFS.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("isolates Chief inbound emails into email-inbox-history.json, migrates legacy chief-mail-* runs, settles Fast-Ack records, and deduplicates one-shot Chief overnight tasks", async () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "prismux-email-isolation-"));
+    const store = new EncryptedPluginCredentialStore({
+      dataDir: dir,
+      masterKey: NodeCrypto.randomBytes(32),
+    });
+    try {
+      // Seed legacy overnight-factory-runs.json containing one chief-mail-* and one real factory run
+      NodeFS.writeFileSync(
+        NodePath.join(dir, "overnight-factory-runs.json"),
+        JSON.stringify([
+          {
+            id: "run-legacy-chief-1",
+            jobId: "chief-mail-abcd1234",
+            messageId: "<legacy-chief-1@qq.com>",
+            threadId: "chief-thread-1",
+            subject: "给委屈主人的专属抱抱邮件",
+            sender: "owner@qq.com",
+            status: "completed",
+            stage: "completed",
+            source: "email",
+            branchName: null,
+            changedFilesCount: 0,
+            testPassed: null,
+            oracleSummary: "已回复主人",
+            reviewComments: [],
+            deepLink: null,
+            reportSent: true,
+            createdAt: FIXED_TEST_EPOCH_MS - 10_000,
+            completedAt: FIXED_TEST_EPOCH_MS - 9_000,
+            errorMessage: null,
+          },
+          {
+            id: "run-legacy-factory-1",
+            jobId: "fac-manual-9999",
+            messageId: "<manual-1@prismux.local>",
+            threadId: "fac-thread-1",
+            subject: "重构测试模块",
+            sender: "manual@prismux.local",
+            status: "completed",
+            stage: "completed",
+            source: "manual",
+            branchName: "factory/refactor-test",
+            changedFilesCount: 3,
+            testPassed: true,
+            oracleSummary: "已完成重构",
+            reviewComments: [],
+            deepLink: null,
+            reportSent: false,
+            createdAt: FIXED_TEST_EPOCH_MS - 5_000,
+            completedAt: FIXED_TEST_EPOCH_MS - 4_000,
+            errorMessage: null,
+          },
+        ]),
+        "utf8",
+      );
+
+      const fakeChiefIngress = {
+        enqueueOwner: async () => ({
+          ok: true,
+          fastAck: true,
+          threadId: "chief-thread-async",
+          reply: "",
+        }),
+      };
+
+      const svc = new OvernightRouteService({
+        dataDir: dir,
+        credentialStore: store,
+        chiefIngress: fakeChiefIngress as never,
+        networkHooks: {
+          now: () => FIXED_TEST_EPOCH_MS,
+          createInboundAdapter: () => ({
+            mode: "imap",
+            pollIncremental: async () => ({
+              messages: [
+                {
+                  messageId: "<legacy-chief-1@qq.com>",
+                  from: "owner@qq.com",
+                  to: ["bot@qq.com"],
+                  subject: "给委屈主人的专属抱抱邮件",
+                  textBody: "重复拉取应被去重",
+                },
+                {
+                  messageId: "<fresh-fastack-2@qq.com>",
+                  from: "owner@qq.com",
+                  to: ["bot@qq.com"],
+                  subject: "帮我查一下今天的日程",
+                  textBody: "顺便看看邮件",
+                },
+              ],
+            }),
+          }),
+        },
+      });
+
+      // 1. Legacy chief-mail-* migrated out of factory runs into email inbox
+      const runsAfterMigration = svc.getRuns(30, "owner_chief");
+      assert.equal(runsAfterMigration.runs.length, 1);
+      assert.equal(runsAfterMigration.runs[0]!.id, "run-legacy-factory-1");
+      const inboxAfterMigration = svc.getEmailInbox(30, "owner_chief");
+      assert.equal(inboxAfterMigration.records.length, 1);
+      assert.equal(inboxAfterMigration.records[0]!.id, "run-legacy-chief-1");
+
+      // 2. Configure email whitelist & poll; fresh email goes ONLY to emailInbox (never factory runs)
+      await svc.updateConfig(
+        {
+          emailEnabled: true,
+          enabled: false,
+          mode: "imap",
+          imapSmtp: {
+            preset: "qq",
+            email: "bot@qq.com",
+            imapHost: "imap.qq.com",
+            imapPort: 993,
+            imapSecure: true,
+            smtpHost: "smtp.qq.com",
+            smtpPort: 465,
+            smtpSecure: true,
+          },
+          secrets: { imapPassword: "pw" },
+          strategy: {
+            allowedSenders: ["owner@qq.com"],
+          },
+        },
+        "owner_chief",
+      );
+      const pollRes = await svc.pollNow({ emailOnly: true }, "owner_chief");
+      assert.equal(pollRes.skippedDuplicateCount, 1);
+      assert.equal(pollRes.runs.length, 0);
+      assert.equal(pollRes.inboxRecords?.length, 1);
+      assert.equal(svc.getRuns(30, "owner_chief").runs.length, 1);
+
+      // 3. Fast-Ack async turn settlement updates inbox record from running -> completed
+      svc.markInboundEmailSettled({
+        messageId: "<fresh-fastack-2@qq.com>",
+        recipient: "owner@qq.com",
+        ok: true,
+        reply: "今天下午 3 点有评审会喵",
+      });
+      const settledInbox = svc.getEmailInbox(30, "owner_chief");
+      const freshRecord = settledInbox.records.find(
+        (r) => r.messageId === "<fresh-fastack-2@qq.com>",
+      );
+      assert.equal(freshRecord?.status, "completed");
+      assert.equal(freshRecord?.replied, true);
+      assert.match(freshRecord?.summary ?? "", /评审会/);
+
+      // 4. Chief overnight task creation defaults to `once` and deduplicates by sourceMessageId
+      const created1 = svc.createTask(
+        {
+          title: "夜间自动修测试",
+          prompt: "今晚帮我修复单元测试并跑绿",
+          source: "chief_email",
+          sourceMessageId: "<fresh-fastack-2@qq.com>",
+        },
+        "owner_chief",
+      );
+      assert.equal(created1.task.scheduleKind, "once");
+      assert.equal(created1.task.source, "chief_email");
+      assert.equal(created1.task.triggerMode, "scheduled");
+      assert.equal(created1.deduplicated, undefined);
+
+      const created2 = svc.createTask(
+        {
+          title: "夜间自动修测试",
+          prompt: "今晚帮我修复单元测试并跑绿",
+          source: "chief_email",
+          sourceMessageId: "<fresh-fastack-2@qq.com>",
+        },
+        "owner_chief",
+      );
+      assert.equal(created2.deduplicated, true);
+      assert.equal(created2.task.id, created1.task.id);
+
+      // Linked inbox record now reflects routedTaskId
+      const linkedInbox = svc.getEmailInbox(30, "owner_chief");
+      const linkedRecord = linkedInbox.records.find(
+        (r) => r.messageId === "<fresh-fastack-2@qq.com>",
+      );
+      assert.equal(linkedRecord?.routedTaskId, created1.task.id);
+
+      svc.stop();
+    } finally {
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

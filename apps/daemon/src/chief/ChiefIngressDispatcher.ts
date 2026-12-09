@@ -442,6 +442,13 @@ export interface ChiefIngressDispatcherOptions {
     readonly recipient?: string | undefined;
     readonly correlationId?: string | undefined;
   }) => boolean;
+  readonly onInboundEmailSettled?: (input: {
+    readonly messageId?: string | undefined;
+    readonly recipient?: string | undefined;
+    readonly ok: boolean;
+    readonly reply?: string | undefined;
+    readonly error?: string | undefined;
+  }) => void;
   readonly fallbackOwnerReply?: (
     request: PluginChiefReplyRequest,
   ) => Promise<PluginChiefReplyResult>;
@@ -496,6 +503,7 @@ export class ChiefIngressDispatcher {
   private readonly dedupTtlMs: number;
   private readonly explicitInterjectMode?: ChiefInterjectMode;
   private readonly shouldSkipAutoEmailReply?: ChiefIngressDispatcherOptions["shouldSkipAutoEmailReply"];
+  private readonly onInboundEmailSettled?: ChiefIngressDispatcherOptions["onInboundEmailSettled"];
   private readonly fallbackOwnerReply?: (
     request: PluginChiefReplyRequest,
   ) => Promise<PluginChiefReplyResult>;
@@ -527,6 +535,7 @@ export class ChiefIngressDispatcher {
     this.dedupTtlMs = Math.max(1_000, options.dedupTtlMs ?? DEFAULT_DEDUP_TTL_MS);
     this.explicitInterjectMode = options.interjectMode;
     this.shouldSkipAutoEmailReply = options.shouldSkipAutoEmailReply;
+    this.onInboundEmailSettled = options.onInboundEmailSettled;
     this.fallbackOwnerReply = options.fallbackOwnerReply;
     this.onPushOwnerOutbound = options.onPushOwnerOutbound;
   }
@@ -1201,6 +1210,12 @@ export class ChiefIngressDispatcher {
           correlationId: payload.correlationId,
         })
       ) {
+        this.onInboundEmailSettled?.({
+          messageId: target.inReplyTo,
+          recipient: target.recipient,
+          ok: true,
+          reply: text,
+        });
         return {
           pushed: false,
           detail: "Skipped duplicate async email reply (already sent via tool).",
@@ -1216,6 +1231,13 @@ export class ChiefIngressDispatcher {
         subject: target.subject,
         inReplyTo: target.inReplyTo,
         correlationId: payload.correlationId,
+      });
+      this.onInboundEmailSettled?.({
+        messageId: target.inReplyTo,
+        recipient: target.recipient,
+        ok: res.ok,
+        reply: text,
+        ...(res.error ? { error: res.error } : {}),
       });
       return {
         pushed: res.ok,

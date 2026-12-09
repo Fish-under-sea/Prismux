@@ -44,7 +44,7 @@ import {
   XCircleIcon,
   XIcon,
 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import { SettingsPageContainer, SettingsSection } from "../../components/settings/settingsLayout";
 import { useNavigateToMainApp } from "../../components/sidebar/mainAppLocation";
@@ -75,10 +75,10 @@ import { useProjects } from "../../state/entities";
 import { isChiefWorkspaceProject } from "../../components/sidebar/sidebarWorkspaceGrouping";
 import { primaryServerProvidersAtom } from "../../state/server";
 import { AgentBrandLogo } from "../agentBrand";
-import { ContinuityPillGroup } from "../motion/ContinuityMotion";
 import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import {
   prismuxDaemonClient,
+  type DaemonEmailInboxRecordDto,
   type DaemonOvernightCircuitBreakerSnapshotDto,
   type DaemonOvernightConfigSnapshot,
   type DaemonOvernightInboundMode,
@@ -170,6 +170,9 @@ type OvernightDaemonSubset = Pick<
     Pick<
       PrismuxDaemonClient,
       | "fetchOvernightStatus"
+      | "fetchEmailInbox"
+      | "deleteEmailInboxRecord"
+      | "pollEmailChannelNow"
       | "fetchOvernightTasks"
       | "createOvernightTask"
       | "deleteOvernightTask"
@@ -190,6 +193,8 @@ export interface PrismuxOvernightFactorySettingsPageProps {
   readonly standalone?: boolean;
   /** Optional initial decoupled workspace panel mode (`"email"` or `"factory"`). */
   readonly initialViewModeOverride?: OvernightWorkspaceViewMode;
+  /** Lock the view strictly to `"factory"` (pure Nightly Factory) or `"email"` (Chief Email Channel). */
+  readonly lockedViewMode?: OvernightWorkspaceViewMode;
   /** Optional overrides for isolated unit tests without full runtime context. */
   readonly daemonOverride?: OvernightDaemonSubset;
   readonly daemonReadyOverride?: boolean;
@@ -312,6 +317,7 @@ function OvernightSectionCard({
 function PrismuxOvernightFactoryShell({
   standalone,
   initialViewMode,
+  lockedViewMode,
   daemon,
   daemonReady,
   daemonBaseUrl,
@@ -328,6 +334,7 @@ function PrismuxOvernightFactoryShell({
 }: {
   readonly standalone: boolean;
   readonly initialViewMode: OvernightWorkspaceViewMode;
+  readonly lockedViewMode?: OvernightWorkspaceViewMode;
   readonly daemon: OvernightDaemonSubset;
   readonly daemonReady: boolean;
   readonly daemonBaseUrl: string;
@@ -385,6 +392,8 @@ function PrismuxOvernightFactoryShell({
   const [runs, setRuns] = useState<readonly DaemonOvernightRunRecordDto[]>(
     () => initialRunsOverride ?? [],
   );
+  const [emailInbox, setEmailInbox] = useState<readonly DaemonEmailInboxRecordDto[]>([]);
+  const [busyInboxId, setBusyInboxId] = useState<string | null>(null);
   const [tasks, setTasks] = useState<readonly DaemonOvernightTaskDto[]>(
     () => initialTasksOverride ?? [],
   );
@@ -446,16 +455,26 @@ function PrismuxOvernightFactoryShell({
   const [detectingEnv, setDetectingEnv] = useState<boolean>(false);
   const [savingMail, setSavingMail] = useState<boolean>(false);
   const [savingEmailPolicy, setSavingEmailPolicy] = useState<boolean>(false);
-  const [workspaceViewMode, setWorkspaceViewMode] =
-    useState<OvernightWorkspaceViewMode>(initialViewMode);
+  const [workspaceViewMode, setWorkspaceViewMode] = useState<OvernightWorkspaceViewMode>(
+    lockedViewMode ?? initialViewMode,
+  );
   // Sync view mode when external route navigation changes URL hash (`#email` <-> `#factory`).
+  const effectiveInitialMode = lockedViewMode ?? initialViewMode;
   const [prevInitialViewMode, setPrevInitialViewMode] =
-    useState<OvernightWorkspaceViewMode>(initialViewMode);
-  if (prevInitialViewMode !== initialViewMode) {
-    setPrevInitialViewMode(initialViewMode);
-    setWorkspaceViewMode(initialViewMode);
+    useState<OvernightWorkspaceViewMode>(effectiveInitialMode);
+  if (prevInitialViewMode !== effectiveInitialMode) {
+    setPrevInitialViewMode(effectiveInitialMode);
+    setWorkspaceViewMode(effectiveInitialMode);
   }
   const handleSelectWorkspaceViewMode = (nextMode: OvernightWorkspaceViewMode) => {
+    if (lockedViewMode === "factory" && nextMode === "email") {
+      void navigate({ to: "/settings/memory", hash: "email" });
+      return;
+    }
+    if (lockedViewMode === "email" && nextMode === "factory") {
+      void navigate({ to: "/overnight-factory" });
+      return;
+    }
     setWorkspaceViewMode(nextMode);
     if (nextMode === "email") {
       setMailExpanded(true);
@@ -688,16 +707,20 @@ function PrismuxOvernightFactoryShell({
     }
     setErrorMsg(null);
     try {
-      const [snap, runsResp, tasksResp] = await Promise.all([
+      const [snap, runsResp, tasksResp, inboxResp] = await Promise.all([
         daemon.fetchOvernightConfig(forceRefresh),
         daemon.fetchOvernightRuns(30),
         daemon.fetchOvernightTasks
           ? daemon.fetchOvernightTasks().catch(() => ({ ok: true as const, tasks: [] }))
           : Promise.resolve({ ok: true as const, tasks: [] as DaemonOvernightTaskDto[] }),
+        daemon.fetchEmailInbox
+          ? daemon.fetchEmailInbox(30).catch(() => ({ ok: true as const, records: [] }))
+          : Promise.resolve({ ok: true as const, records: [] as DaemonEmailInboxRecordDto[] }),
       ]);
       const nextDraft = applySnapshot(snap, syncCollapse);
       setRuns(runsResp.runs);
       setTasks(tasksResp.tasks);
+      setEmailInbox(inboxResp.records);
       setLastPollAt(runsResp.lastPollAt ?? snap.runtime.lastPollAt);
       setLastPollError(runsResp.lastPollError ?? snap.runtime.lastPollError);
       if (forceRefresh) {
@@ -732,12 +755,15 @@ function PrismuxOvernightFactoryShell({
     let cancelled = false;
     void (async () => {
       try {
-        const [snap, runsResp, tasksResp] = await Promise.all([
+        const [snap, runsResp, tasksResp, inboxResp] = await Promise.all([
           daemon.fetchOvernightConfig(true),
           daemon.fetchOvernightRuns(30),
           daemon.fetchOvernightTasks
             ? daemon.fetchOvernightTasks().catch(() => ({ ok: true as const, tasks: [] }))
             : Promise.resolve({ ok: true as const, tasks: [] as DaemonOvernightTaskDto[] }),
+          daemon.fetchEmailInbox
+            ? daemon.fetchEmailInbox(30).catch(() => ({ ok: true as const, records: [] }))
+            : Promise.resolve({ ok: true as const, records: [] as DaemonEmailInboxRecordDto[] }),
         ]);
         if (cancelled) return;
         const nextDraft = hydrateOvernightDraftFromSnapshot(snap);
@@ -776,6 +802,7 @@ function PrismuxOvernightFactoryShell({
         setOauthTutorialOpen(!snap.config.gmail.connected);
         setRuns(runsResp.runs);
         setTasks(tasksResp.tasks);
+        setEmailInbox(inboxResp.records);
       } catch (err) {
         if (cancelled) return;
         setErrorMsg(
@@ -1409,11 +1436,20 @@ function PrismuxOvernightFactoryShell({
     setErrorMsg(null);
     setStatusMsg(null);
     try {
-      const res = await daemon.pollOvernightNow();
+      const res =
+        workspaceViewMode === "email" && daemon.pollEmailChannelNow
+          ? await daemon.pollEmailChannelNow()
+          : await daemon.pollOvernightNow();
       setLastPollAt(res.polledAt);
       setLastPollError(null);
-      const runsResp = await daemon.fetchOvernightRuns(30);
+      const [runsResp, inboxResp] = await Promise.all([
+        daemon.fetchOvernightRuns(30),
+        daemon.fetchEmailInbox
+          ? daemon.fetchEmailInbox(30).catch(() => ({ ok: true as const, records: [] }))
+          : Promise.resolve({ ok: true as const, records: [] as DaemonEmailInboxRecordDto[] }),
+      ]);
       setRuns(runsResp.runs);
+      setEmailInbox(inboxResp.records);
       setStatusMsg(res.message);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "立即拉取邮件失败。";
@@ -1421,6 +1457,20 @@ function PrismuxOvernightFactoryShell({
       setErrorMsg(msg);
     } finally {
       setPollingNow(false);
+    }
+  };
+
+  const handleDeleteEmailInboxRecord = async (recordId: string) => {
+    if (!daemon.deleteEmailInboxRecord) return;
+    setBusyInboxId(recordId);
+    setErrorMsg(null);
+    try {
+      await daemon.deleteEmailInboxRecord(recordId);
+      setEmailInbox((prev) => prev.filter((item) => item.id !== recordId));
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "删除收件记录失败。");
+    } finally {
+      setBusyInboxId(null);
     }
   };
 
@@ -1799,6 +1849,15 @@ function PrismuxOvernightFactoryShell({
     </>
   );
 
+  const factoryRuns = useMemo(
+    () => runs.filter((item) => !item.jobId.startsWith("chief-mail-")),
+    [runs],
+  );
+  const queuedScheduledTasksCount = useMemo(
+    () => tasks.filter((t) => t.enabled && t.triggerMode === "scheduled").length,
+    [tasks],
+  );
+
   const kpiStrip = (
     <div
       data-testid="overnight-kpi-strip"
@@ -1827,18 +1886,18 @@ function PrismuxOvernightFactoryShell({
         </div>
         <div className="min-w-0 space-y-0.5">
           <div className="truncate text-sm font-semibold text-foreground">
-            {draft.enabled ? "已启用 · 后台值守中" : "默认关闭 · 待命"}
+            {draft.enabled ? "已启用 · 夜间窗口值守中" : "默认关闭 · 待命"}
           </div>
           <div className="truncate text-xs text-muted-foreground tabular-nums">
             {draft.windowMode === "always"
               ? "全天候执行"
-              : `${draft.windowStart}–${draft.windowEnd}`}
-            {` · 每 ${draft.pollIntervalMinutes || "5"} 分钟轮询`}
+              : `窗口 ${draft.windowStart}–${draft.windowEnd}`}
+            {draft.localWorktreeOnlyNoPush ? " · 仅本地 Worktree" : ""}
           </div>
         </div>
       </div>
 
-      {/* KPI 2: 触发规则与白名单 */}
+      {/* KPI 2: 夜间待执行队列 */}
       <div
         data-pmx-work-panel-card="1"
         className="flex min-w-0 flex-col justify-between gap-1.5 rounded-xl border border-border/75 bg-card/75 px-3.5 py-2.5 shadow-xs/5"
@@ -1849,32 +1908,25 @@ function PrismuxOvernightFactoryShell({
               className="size-3.5 shrink-0 text-success-foreground"
               aria-hidden="true"
             />
-            触发规则与白名单
+            夜间待执行队列
           </span>
-          <Badge variant={parsedWhitelistCount > 0 ? "success" : "warning"}>
-            {parsedWhitelistCount > 0 ? `${parsedWhitelistCount} 位白名单` : "未设白名单"}
+          <Badge variant={queuedScheduledTasksCount > 0 ? "info" : "secondary"}>
+            {queuedScheduledTasksCount > 0
+              ? `${queuedScheduledTasksCount} 项待执行`
+              : `${tasks.length} 项任务`}
           </Badge>
         </div>
         <div className="min-w-0 space-y-0.5">
-          <div className="flex items-center gap-1.5 truncate text-sm font-semibold text-foreground">
-            <code className="rounded bg-muted/80 px-1.5 py-0.5 font-mono text-xs text-foreground">
-              {draft.triggerTag || "#factory"}
-            </code>
-            <span className="truncate text-xs font-normal text-muted-foreground tabular-nums">
-              {parsedWhitelistCount > 0
-                ? `允许 ${parsedWhitelistCount} 个发件人立项`
-                : "空名单拦截全部邮件"}
-            </span>
+          <div className="truncate text-sm font-semibold text-foreground tabular-nums">
+            {tasks.length > 0 ? `队列共 ${tasks.length} 项任务` : "队列暂无待执行任务"}
           </div>
           <div className="truncate text-xs text-muted-foreground">
-            {draft.localWorktreeOnlyNoPush
-              ? "安全护栏：仅本地 Worktree，绝不 push"
-              : "注意：已放开仅本地 Worktree 护栏"}
+            支持手动编排，或由主秘书识别邮件/对话夜间意图自动入队
           </div>
         </div>
       </div>
 
-      {/* KPI 3: 运行记录与最近拉取 */}
+      {/* KPI 3: 工场运行记录与熔断状态 */}
       <div
         data-pmx-work-panel-card="1"
         className="flex min-w-0 flex-col justify-between gap-1.5 rounded-xl border border-border/75 bg-card/75 px-3.5 py-2.5 shadow-xs/5"
@@ -1886,30 +1938,37 @@ function PrismuxOvernightFactoryShell({
               style={PMX_ACCENT_ICON_STYLE}
               aria-hidden="true"
             />
-            运行记录与最近拉取
+            工场运行记录与熔断
           </span>
-          <Badge variant={lastPollError ? "error" : runs.length > 0 ? "success" : "secondary"}>
-            {lastPollError ? "拉取异常" : `${runs.length} 条记录`}
+          <Badge
+            variant={
+              circuitBreakerStatus?.tripped || circuitBreakerStatus?.state.pausedUntil
+                ? "error"
+                : factoryRuns.length > 0
+                  ? "success"
+                  : "secondary"
+            }
+          >
+            {circuitBreakerStatus?.tripped || circuitBreakerStatus?.state.pausedUntil
+              ? "熔断暂停中"
+              : `${factoryRuns.length} 条记录`}
           </Badge>
         </div>
         <div className="min-w-0 space-y-0.5">
           <div className="truncate text-sm font-semibold text-foreground tabular-nums">
-            {runs.length > 0 ? `累计 ${runs.length} 次夜间任务` : "暂无执行记录"}
+            {factoryRuns.length > 0
+              ? `累计 ${factoryRuns.length} 次 Worktree 任务`
+              : "暂无执行记录"}
           </div>
-          <div
-            className={cn(
-              "truncate text-xs tabular-nums",
-              lastPollError ? "text-destructive" : "text-muted-foreground",
-            )}
-          >
-            {lastPollError
-              ? `错误：${lastPollError}`
-              : `上次拉取：${formatOvernightTimestamp(lastPollAt)}`}
+          <div className="truncate text-xs text-muted-foreground tabular-nums">
+            {circuitBreakerStatus
+              ? `今日已跑 ${circuitBreakerStatus.state.dailyRuns}/${circuitBreakerStatus.effectiveDailyCapForAgy} 次 · 仅含工场代码任务`
+              : "仅记录真实工场代码任务，不含普通聊天邮件"}
           </div>
         </div>
       </div>
 
-      {/* KPI 4: 关联邮箱通道（已独立解耦，点击直达邮箱管理面板） */}
+      {/* KPI 4: 关联主秘书邮箱通道（已归属主秘书，点击直达设置） */}
       <div
         data-pmx-work-panel-card="1"
         className="flex min-w-0 flex-col justify-between gap-1.5 rounded-xl border border-border/75 bg-card/75 px-3.5 py-2.5 shadow-xs/5"
@@ -1921,13 +1980,13 @@ function PrismuxOvernightFactoryShell({
               style={PMX_ACCENT_ICON_STYLE}
               aria-hidden="true"
             />
-            关联邮箱通道
+            主秘书邮箱通道（早报与转派）
           </span>
           <Badge
             data-testid="overnight-kpi-mail-badge"
             variant={draft.emailEnabled ? "success" : mailConfigured ? "warning" : "secondary"}
           >
-            {draft.emailEnabled ? "已独立开启" : mailConfigured ? "已配置 · 待开启" : "待配置"}
+            {draft.emailEnabled ? "已开启" : mailConfigured ? "已配置 · 待开启" : "待配置"}
           </Badge>
         </div>
         <div className="min-w-0 space-y-1">
@@ -1942,7 +2001,7 @@ function PrismuxOvernightFactoryShell({
           </div>
           <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
             <span className="truncate">
-              {draft.emailEnabled ? "邮箱与工场独立运行" : "可独立前往邮箱面板开启"}
+              {draft.emailEnabled ? "完工后借此发早报 · 主秘书统一收信" : "前往主秘书设置配置邮箱"}
             </span>
             <button
               type="button"
@@ -1958,7 +2017,36 @@ function PrismuxOvernightFactoryShell({
     </div>
   );
 
-  const emailInboundRuns = runs.filter((item) => item.source === "email");
+  const emailInboundRecords: readonly DaemonEmailInboxRecordDto[] = useMemo(() => {
+    if (emailInbox.length > 0) return emailInbox;
+    return runs
+      .filter((item) => item.source === "email")
+      .map((item) => ({
+        id: item.id,
+        messageId: item.messageId,
+        threadId: item.threadId,
+        serverProjectId: item.serverProjectId ?? null,
+        serverThreadId: item.serverThreadId ?? null,
+        subject: item.subject,
+        sender: item.sender,
+        status:
+          item.status === "blocked_whitelist"
+            ? "blocked_whitelist"
+            : item.status === "completed"
+              ? "completed"
+              : item.status === "running" || item.status === "queued"
+                ? "running"
+                : "failed",
+        prompt: item.prompt ?? "",
+        summary: item.oracleSummary ?? "",
+        deepLink: item.deepLink,
+        replied: item.reportSent,
+        recipient: item.reportRecipient ?? item.sender,
+        createdAt: item.createdAt,
+        completedAt: item.completedAt,
+        errorMessage: item.errorMessage,
+      }));
+  }, [emailInbox, runs]);
   const emailDisplayAddress =
     draft.mode === "gmail-oauth2"
       ? draft.gmailBoundEmail || "Gmail OAuth2"
@@ -2014,9 +2102,7 @@ function PrismuxOvernightFactoryShell({
         </div>
         <div className="min-w-0 space-y-0.5">
           <div className="truncate text-sm font-semibold text-foreground">
-            {draft.emailIntakeMode === "unified_chief"
-              ? "统一接入主秘书线程"
-              : `仅处理 ${draft.triggerTag || "#factory"} 邮件`}
+            统一接入主秘书（夜间意图自动转派工场）
           </div>
           <div className="truncate text-xs text-muted-foreground">
             {parsedWhitelistCount > 0
@@ -2100,26 +2186,16 @@ function PrismuxOvernightFactoryShell({
           </p>
 
           <div className="grid gap-3 md:grid-cols-2">
-            <div className="space-y-1.5">
-              <span className="block text-xs font-medium text-foreground">入站邮件受理模式</span>
-              <ToggleGroup
-                variant="segmented"
-                aria-label="入站邮件受理模式"
-                value={[draft.emailIntakeMode]}
-                onValueChange={(next) => {
-                  const val = next[0];
-                  if (val === "unified_chief" || val === "factory_tag_only") {
-                    setDraft((prev) => ({ ...prev, emailIntakeMode: val }));
-                  }
-                }}
-              >
-                <Toggle value="unified_chief">统一接入主秘书</Toggle>
-                <Toggle value="factory_tag_only">仅 #factory 工场</Toggle>
-              </ToggleGroup>
-              <p className="text-[11px] text-muted-foreground">
-                {draft.emailIntakeMode === "unified_chief"
-                  ? "白名单发件人的普通邮件直入主秘书持久对话并自动回邮；开启夜间工场时 #factory 自动立项。"
-                  : "仅匹配触发标签的邮件才会受理（需在「夜间工场」面板开启工场才会执行）。"}
+            <div
+              data-pmx-work-panel-card="1"
+              className="flex flex-col justify-between gap-1 rounded-xl border border-border/65 bg-background/55 px-3 py-2.5"
+            >
+              <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                <MailCheckIcon className="size-3.5 text-primary" />
+                <span>主秘书统一受理与意图分流</span>
+              </div>
+              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                白名单发件人的普通邮件直入主秘书对话并直接处理回邮；识别到「今晚/夜间/睡后/#factory」等夜间批处理意图时，自动存入夜间工场队列定时执行，避免重复处理。
               </p>
             </div>
 
@@ -2166,10 +2242,20 @@ function PrismuxOvernightFactoryShell({
               }
               placeholder={"owner@example.com\nbackup@qq.com"}
             />
-            <p className="text-[11px] text-muted-foreground">
-              安全红线：默认留空时拦截所有外部邮件；使用个人版 Antigravity 主秘书时严禁填写 *@domain
-              域通配符。
-            </p>
+            {agyCompliance.senderWhitelistWarning ? (
+              <p
+                role="alert"
+                data-testid="overnight-agy-wildcard-sender-warning"
+                className="text-xs leading-relaxed text-destructive"
+              >
+                {agyCompliance.senderWhitelistWarning}
+              </p>
+            ) : (
+              <p className="text-[11px] text-muted-foreground">
+                安全红线：默认留空时拦截所有外部邮件；使用个人版 Antigravity 主秘书时严禁填写
+                *@domain 域通配符。
+              </p>
+            )}
           </label>
         </div>
       </OvernightSectionCard>
@@ -2184,23 +2270,23 @@ function PrismuxOvernightFactoryShell({
       icon={<MailIcon className="size-4" style={PMX_ACCENT_ICON_STYLE} />}
       className="flex h-full flex-col"
       headerAction={
-        <Badge variant={emailInboundRuns.length > 0 ? "info" : "secondary"}>
-          {emailInboundRuns.length} 封记录
+        <Badge variant={emailInboundRecords.length > 0 ? "info" : "secondary"}>
+          {emailInboundRecords.length} 封记录
         </Badge>
       }
     >
       <div data-testid="email-inbox-section" className="space-y-3 p-4">
-        {emailInboundRuns.length === 0 ? (
+        {emailInboundRecords.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border/70 bg-muted/15 px-4 py-8 text-center text-xs text-muted-foreground">
             <MailIcon className="size-5 opacity-60" aria-hidden="true" />
             <div className="font-medium text-foreground/85">暂无白名单入站邮件记录</div>
             <p className="max-w-xs leading-relaxed">
-              完成上方邮箱配置、添加白名单发件人并开启「邮箱通道总开关」后，发给该邮箱的邮件将在此展示受理与回邮状态。
+              完成上方邮箱配置、添加白名单发件人并开启「邮箱通道总开关」后，发给该邮箱的邮件将在此展示受理与回邮状态（与夜间工场执行历史完全隔离）。
             </p>
           </div>
         ) : (
           <div className="space-y-2">
-            {emailInboundRuns.slice(0, 12).map((record) => {
+            {emailInboundRecords.slice(0, 12).map((record) => {
               const badge = formatOvernightRunStatusBadge(record.status);
               return (
                 <div
@@ -2215,37 +2301,57 @@ function PrismuxOvernightFactoryShell({
                         来自 {record.sender} · {formatOvernightTimestamp(record.createdAt)}
                       </div>
                     </div>
-                    <Badge variant={badge.variant} size="sm">
-                      {badge.label}
-                    </Badge>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {record.routedTaskId ? (
+                        <Badge variant="info" size="sm">
+                          已转夜间队列
+                        </Badge>
+                      ) : null}
+                      <Badge variant={badge.variant} size="sm">
+                        {badge.label}
+                      </Badge>
+                    </div>
                   </div>
-                  {record.oracleSummary ? (
+                  {record.summary ? (
                     <p className="line-clamp-2 text-[11.5px] leading-relaxed text-muted-foreground">
-                      {record.oracleSummary}
+                      {record.summary}
                     </p>
                   ) : null}
                   {record.errorMessage ? (
                     <p className="text-[11px] text-destructive">{record.errorMessage}</p>
                   ) : null}
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px] text-muted-foreground">
-                    <span>{record.reportSent ? "✓ 已自动回邮" : "等待/未回邮"}</span>
-                    {record.serverThreadId && primaryEnvironmentId ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void navigate({
-                            to: "/$environmentId/$threadId",
-                            params: {
-                              environmentId: primaryEnvironmentId,
-                              threadId: record.serverThreadId!,
-                            },
-                          })
-                        }
-                        className="cursor-pointer font-medium text-primary hover:underline"
-                      >
-                        查看处理会话 →
-                      </button>
-                    ) : null}
+                    <span>{record.replied ? "✓ 已自动回邮" : "等待/未回邮"}</span>
+                    <div className="flex items-center gap-2">
+                      {record.serverThreadId && primaryEnvironmentId ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void navigate({
+                              to: "/$environmentId/$threadId",
+                              params: {
+                                environmentId: primaryEnvironmentId,
+                                threadId: record.serverThreadId!,
+                              },
+                            })
+                          }
+                          className="cursor-pointer font-medium text-primary hover:underline"
+                        >
+                          查看处理会话 →
+                        </button>
+                      ) : null}
+                      {daemon.deleteEmailInboxRecord ? (
+                        <button
+                          type="button"
+                          disabled={busyInboxId === record.id}
+                          onClick={() => void handleDeleteEmailInboxRecord(record.id)}
+                          className="cursor-pointer text-muted-foreground hover:text-destructive"
+                          aria-label={`删除邮件记录 ${record.subject}`}
+                        >
+                          <Trash2Icon className="size-3" />
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
                 </div>
               );
@@ -4188,12 +4294,25 @@ function PrismuxOvernightFactoryShell({
                       <span className="truncate font-semibold text-foreground">{task.title}</span>
                       <Badge variant="outline">{task.provider || "默认代理"}</Badge>
                       <Badge variant="secondary">
-                        {task.triggerMode === "scheduled"
-                          ? "定时值守"
-                          : task.triggerMode === "email"
-                            ? "邮件触发"
-                            : "手动队列"}
+                        {task.source === "chief_email"
+                          ? "主秘书邮件转派"
+                          : task.source === "chief_chat"
+                            ? "主秘书对话转派"
+                            : task.triggerMode === "scheduled"
+                              ? "夜间队列"
+                              : "手动队列"}
                       </Badge>
+                      {task.triggerMode === "scheduled" ? (
+                        <Badge variant={task.enabled ? "info" : "outline"}>
+                          {task.scheduleKind === "recurring"
+                            ? task.enabled
+                              ? "周期执行"
+                              : "已暂停"
+                            : task.enabled
+                              ? "单次待执行"
+                              : "已执行完"}
+                        </Badge>
+                      ) : null}
                       {lastBadge ? (
                         <Badge variant={lastBadge.variant}>{lastBadge.label}</Badge>
                       ) : null}
@@ -4319,172 +4438,61 @@ function PrismuxOvernightFactoryShell({
           </div>
         ) : (
           <div className="space-y-4">
-            <div className="grid gap-4 lg:grid-cols-2 lg:items-stretch">
-              <div className="flex min-w-0 flex-col justify-between gap-3">
-                <div className="grid gap-3 md:grid-cols-2">
-                  <label className="space-y-1">
-                    <span className="text-xs font-medium text-foreground">触发主题前缀 / 标签</span>
-                    <Input
-                      size="sm"
-                      data-pmx-work-panel-control="1"
-                      data-testid="overnight-trigger-tag-input"
-                      value={draft.triggerTag}
-                      onChange={(e) =>
-                        setDraft((prev) => ({ ...prev, triggerTag: e.target.value }))
-                      }
-                      placeholder="#factory"
-                    />
-                  </label>
-
-                  <label className="space-y-1">
-                    <span className="text-xs font-medium text-foreground">轮询间隔（分钟）</span>
-                    <Input
-                      size="sm"
-                      data-pmx-work-panel-control="1"
-                      type="number"
-                      min={1}
-                      max={1440}
-                      value={draft.pollIntervalMinutes}
-                      onChange={(e) =>
-                        setDraft((prev) => ({ ...prev, pollIntervalMinutes: e.target.value }))
-                      }
-                    />
-                  </label>
-                </div>
-
-                {/* Execution Window */}
-                <div
-                  data-pmx-work-panel-card="1"
-                  className="flex flex-wrap items-end justify-between gap-3 rounded-xl border border-border/75 bg-muted/20 p-3.5"
-                >
-                  <div className="space-y-1.5">
-                    <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-                      <Clock3Icon className="size-3.5 text-primary" />
-                      允许执行时段
-                    </div>
-                    <ToggleGroup
-                      variant="segmented"
-                      aria-label="允许执行时段"
-                      value={[draft.windowMode]}
-                      onValueChange={(next) => {
-                        const val = next[0];
-                        if (val === "scheduled" || val === "always") {
-                          setDraft((prev) => ({ ...prev, windowMode: val }));
-                        }
-                      }}
-                    >
-                      <Toggle value="scheduled">指定夜间时段</Toggle>
-                      <Toggle value="always">全天运行</Toggle>
-                    </ToggleGroup>
-                  </div>
-
-                  {draft.windowMode === "scheduled" ? (
-                    <div className="flex items-center gap-2">
-                      <label className="space-y-1">
-                        <span className="block text-xs text-muted-foreground">开始时间</span>
-                        <Input
-                          size="sm"
-                          data-pmx-work-panel-control="1"
-                          type="time"
-                          value={draft.windowStart}
-                          onChange={(e) =>
-                            setDraft((prev) => ({ ...prev, windowStart: e.target.value }))
-                          }
-                          className="w-28"
-                        />
-                      </label>
-                      <span className="pb-1.5 text-xs text-muted-foreground">-</span>
-                      <label className="space-y-1">
-                        <span className="block text-xs text-muted-foreground">结束时间</span>
-                        <Input
-                          size="sm"
-                          data-pmx-work-panel-control="1"
-                          type="time"
-                          value={draft.windowEnd}
-                          onChange={(e) =>
-                            setDraft((prev) => ({ ...prev, windowEnd: e.target.value }))
-                          }
-                          className="w-28"
-                        />
-                      </label>
-                    </div>
-                  ) : null}
-                </div>
-              </div>
-
-              {/* Sender Whitelist */}
-              <div className="flex min-w-0 flex-col space-y-1.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-                    <ShieldAlertIcon className="size-3.5 text-warning" />
-                    发件人白名单（一行一个邮箱，物理防陌生人邮件触发编码）
-                  </span>
-                  <Badge variant={parsedWhitelistCount > 0 ? "success" : "warning"}>
-                    {parsedWhitelistCount > 0
-                      ? `已放行 ${parsedWhitelistCount} 个发件人`
-                      : "空名单将拦截全部邮件"}
-                  </Badge>
-                </div>
-                <Textarea
-                  size="sm"
-                  data-pmx-work-panel-control="1"
-                  data-testid="overnight-whitelist-textarea"
-                  rows={4}
-                  className="min-h-[6.75rem] flex-1"
-                  value={draft.allowedSendersText}
-                  onChange={(e) =>
-                    setDraft((prev) => ({ ...prev, allowedSendersText: e.target.value }))
-                  }
-                  placeholder={"your-email@qq.com\nbackup@gmail.com"}
-                />
-                {agyCompliance.senderWhitelistWarning ? (
-                  <p
-                    role="alert"
-                    data-testid="overnight-agy-wildcard-sender-warning"
-                    className="text-xs leading-relaxed text-destructive"
-                  >
-                    {agyCompliance.senderWhitelistWarning}
-                  </p>
-                ) : agyCompliance.isAgyActive ? (
-                  <p className="text-2xs leading-relaxed text-muted-foreground">
-                    个人版 Antigravity 仅受理白名单内精确个人邮箱（严禁使用 *@domain
-                    通配域名或空名单）。
-                  </p>
-                ) : null}
-              </div>
-            </div>
-
-            {/* Email Intake Mode Continuity Switcher (Chief v5 Unified vs #factory Only) */}
+            {/* Execution Window */}
             <div
-              data-testid="overnight-email-intake-mode"
-              className="pmx-continuity-card flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/65 bg-background/55 px-3.5 py-2.5"
+              data-pmx-work-panel-card="1"
+              className="flex flex-wrap items-end justify-between gap-3 rounded-xl border border-border/75 bg-muted/20 p-3.5"
             >
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-foreground">
-                  <MailCheckIcon className="size-3.5 text-primary" />
-                  <span>白名单邮件受理模式</span>
-                  <Badge variant="success" size="sm">
-                    {draft.emailIntakeMode === "unified_chief" ? "主秘书统一受理" : "仅工场标签"}
-                  </Badge>
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                  <Clock3Icon className="size-3.5 text-primary" />
+                  允许执行时段（队列任务将在此时段内自动顺序拉起）
                 </div>
-                <p className="text-[11px] leading-relaxed text-muted-foreground">
-                  {draft.emailIntakeMode === "unified_chief"
-                    ? "带 #factory 的邮件直接拉起可见 Worktree 编码会话；其余白名单邮件自动转入主秘书持久主线程受理并异步回信，零阻塞。"
-                    : "仅处理标题含 #factory（或自定义触发标签）的白名单邮件，忽略其他普通往来邮件。"}
-                </p>
+                <ToggleGroup
+                  variant="segmented"
+                  aria-label="允许执行时段"
+                  value={[draft.windowMode]}
+                  onValueChange={(next) => {
+                    const val = next[0];
+                    if (val === "scheduled" || val === "always") {
+                      setDraft((prev) => ({ ...prev, windowMode: val }));
+                    }
+                  }}
+                >
+                  <Toggle value="scheduled">指定夜间时段</Toggle>
+                  <Toggle value="always">全天运行</Toggle>
+                </ToggleGroup>
               </div>
-              <ContinuityPillGroup
-                ariaLabel="白名单邮件受理模式"
-                size="sm"
-                value={draft.emailIntakeMode}
-                onChange={(nextMode) =>
-                  setDraft((prev) => ({ ...prev, emailIntakeMode: nextMode }))
-                }
-                options={[
-                  { id: "unified_chief", label: "统一主秘书受理" },
-                  { id: "factory_tag_only", label: "仅 #factory" },
-                ]}
-              />
+
+              {draft.windowMode === "scheduled" ? (
+                <div className="flex items-center gap-2">
+                  <label className="space-y-1">
+                    <span className="block text-xs text-muted-foreground">开始时间</span>
+                    <Input
+                      size="sm"
+                      data-pmx-work-panel-control="1"
+                      type="time"
+                      value={draft.windowStart}
+                      onChange={(e) =>
+                        setDraft((prev) => ({ ...prev, windowStart: e.target.value }))
+                      }
+                      className="w-28"
+                    />
+                  </label>
+                  <span className="pb-1.5 text-xs text-muted-foreground">-</span>
+                  <label className="space-y-1">
+                    <span className="block text-xs text-muted-foreground">结束时间</span>
+                    <Input
+                      size="sm"
+                      data-pmx-work-panel-control="1"
+                      type="time"
+                      value={draft.windowEnd}
+                      onChange={(e) => setDraft((prev) => ({ ...prev, windowEnd: e.target.value }))}
+                      className="w-28"
+                    />
+                  </label>
+                </div>
+              ) : null}
             </div>
 
             {/* Workspace Directory */}
@@ -4982,47 +4990,23 @@ function PrismuxOvernightFactoryShell({
     <OvernightSectionCard
       standalone={standalone}
       id="overnight-runs"
-      title="运行历史与实时日志"
+      title="工场运行历史与实时日志"
       icon={<Clock3Icon className="size-4" style={PMX_ACCENT_ICON_STYLE} />}
       className="flex h-full flex-col"
       headerAction={
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="hidden text-xs text-muted-foreground tabular-nums sm:inline">
-            上次拉取：{formatOvernightTimestamp(lastPollAt)}
-          </span>
-          <Button
-            type="button"
-            size="xs"
-            variant="default"
-            data-testid="overnight-poll-now-btn"
-            disabled={pollingNow}
-            aria-busy={pollingNow}
-            onClick={() => void handlePollNow()}
-          >
-            <RefreshCwIcon
-              className={cn("size-3.5", pollingNow && "animate-spin motion-reduce:animate-none")}
-            />
-            {pollingNow ? "拉取中..." : "立即拉取邮件"}
-          </Button>
-        </div>
+        <Badge variant={factoryRuns.length > 0 ? "info" : "secondary"}>
+          {factoryRuns.length} 条记录
+        </Badge>
       }
     >
       <div data-testid="overnight-runs-section" className="flex flex-1 flex-col gap-3 p-4">
         <p className="text-xs leading-relaxed text-muted-foreground">
-          展示手动触发与入站邮件立项的夜间工场任务、实时执行阶段与步骤日志、Worktree
-          交付分支、Oracle 审校摘要与邮件回执。
+          仅展示手动试跑、定时队列与主秘书夜间转派的隔离 Worktree
+          执行记录、实时阶段日志、审查分支与晨间早报；普通邮件往来请前往「主秘书与记忆 →
+          邮箱通道」查看。
         </p>
-        {lastPollError ? (
-          <div
-            role="alert"
-            className="flex items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/12 px-3 py-2 text-xs text-destructive"
-          >
-            <AlertTriangleIcon className="size-3.5 shrink-0" />
-            <span className="min-w-0 flex-1 break-all">最近一次拉取失败：{lastPollError}</span>
-          </div>
-        ) : null}
 
-        {runs.length === 0 ? (
+        {factoryRuns.length === 0 ? (
           <div
             data-pmx-work-panel-card="1"
             className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-border/80 bg-muted/20 px-4 py-10 text-center"
@@ -5032,11 +5016,9 @@ function PrismuxOvernightFactoryShell({
             </span>
             <div className="mt-2.5 text-xs font-semibold text-foreground">暂无夜间工场执行记录</div>
             <div className="mt-1 max-w-md text-xs leading-relaxed text-muted-foreground">
-              在左侧「立即执行 / 试跑」下发任务，或发送带{" "}
-              <code className="rounded bg-muted/75 px-1 py-0.5 font-mono text-foreground">
-                {draft.triggerTag}
-              </code>{" "}
-              主题的邮件并点击「立即拉取邮件」即可查看实时阶段、步骤日志与完工早报。
+              在左侧「立即执行 /
+              试跑」下发任务，或向主秘书发送带夜间执行意图的邮件/指令由主秘书自动排入队列后，即可在此查看隔离
+              Worktree 执行进度与早报回执。
             </div>
           </div>
         ) : (
@@ -5048,7 +5030,7 @@ function PrismuxOvernightFactoryShell({
                 : "xl:max-h-[40rem] xl:overflow-y-auto xl:pr-1",
             )}
           >
-            {runs.map((run) => {
+            {factoryRuns.map((run) => {
               const badge = formatOvernightRunStatusBadge(run.status);
               const isRunning = run.status === "queued" || run.status === "running";
               const isRunBusy = busyRunId === run.id;
@@ -5303,7 +5285,7 @@ function PrismuxOvernightFactoryShell({
                       ? "邮箱管理中心（Email Channel）"
                       : "夜间全自动工场（Overnight Factory）"}
                   </h1>
-                  {workspaceModeSwitcher}
+                  {lockedViewMode ? null : workspaceModeSwitcher}
                   {statusBadges}
                 </div>
               </div>
@@ -5431,10 +5413,10 @@ function PrismuxOvernightFactoryShell({
           </span>
           <span className="text-sm font-semibold tracking-tight text-foreground">
             {workspaceViewMode === "email"
-              ? "邮箱管理中心（Email Channel）"
+              ? "主秘书邮箱通道（Email Channel）"
               : "夜间全自动工场（Overnight Factory）"}
           </span>
-          {workspaceModeSwitcher}
+          {lockedViewMode ? null : workspaceModeSwitcher}
           {statusBadges}
         </div>
 
@@ -5507,6 +5489,7 @@ function PrismuxOvernightFactoryShell({
 export function PrismuxOvernightFactorySettingsPage({
   standalone,
   initialViewModeOverride,
+  lockedViewMode,
   daemonOverride,
   daemonReadyOverride,
   daemonBaseUrlOverride,
@@ -5562,6 +5545,7 @@ export function PrismuxOvernightFactorySettingsPage({
     <PrismuxOvernightFactoryShell
       standalone={isStandaloneWorkPanel}
       initialViewMode={resolvedInitialViewMode}
+      {...(lockedViewMode !== undefined ? { lockedViewMode } : {})}
       daemon={daemon}
       daemonReady={daemonReady}
       daemonBaseUrl={daemonBaseUrl}
@@ -5577,6 +5561,23 @@ export function PrismuxOvernightFactorySettingsPage({
         : {})}
       workspaceOptions={workspaceOptions}
       onOpenExternalUrl={onOpenExternalUrl ?? defaultOpenExternalUrl}
+    />
+  );
+}
+
+/**
+ * Dedicated Chief Secretary Email Channel settings view embedded inside `/settings/memory#email`,
+ * completely decoupled from the Nightly Factory execution workbench.
+ */
+export function PrismuxEmailChannelSettingsSection(
+  props: Omit<PrismuxOvernightFactorySettingsPageProps, "standalone" | "lockedViewMode"> = {},
+) {
+  return (
+    <PrismuxOvernightFactorySettingsPage
+      {...props}
+      standalone={false}
+      lockedViewMode="email"
+      initialViewModeOverride="email"
     />
   );
 }

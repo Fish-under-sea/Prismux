@@ -1114,6 +1114,9 @@ export interface DaemonOvernightTaskDto {
   model: string;
   verifyCommand: string;
   triggerMode: "manual" | "scheduled" | "email";
+  scheduleKind?: "once" | "recurring";
+  source?: "manual" | "chief_email" | "chief_chat";
+  sourceMessageId?: string | null;
   sendEmailReport: boolean;
   reportRecipient: string;
   allowNoFileChanges: boolean;
@@ -1123,6 +1126,35 @@ export interface DaemonOvernightTaskDto {
   lastRunId: string | null;
   lastRunStatus: DaemonOvernightRunStatus | null;
   lastRunAt: number | null;
+}
+
+export interface DaemonEmailInboxRecordDto {
+  id: string;
+  messageId: string;
+  threadId: string;
+  serverProjectId?: string | null;
+  serverThreadId?: string | null;
+  subject: string;
+  sender: string;
+  status: "running" | "completed" | "failed" | "blocked_whitelist";
+  prompt: string;
+  summary: string;
+  deepLink: string | null;
+  replied: boolean;
+  recipient: string | null;
+  taggedFactory?: boolean;
+  routedTaskId?: string | null;
+  createdAt: number;
+  completedAt: number | null;
+  errorMessage: string | null;
+}
+
+export interface DaemonEmailInboxResponse {
+  ok: true;
+  records: DaemonEmailInboxRecordDto[];
+  total: number;
+  lastPollAt: number | null;
+  lastPollError: string | null;
 }
 
 export interface DaemonOvernightTasksResponse {
@@ -2229,6 +2261,28 @@ export class PrismuxDaemonClient {
     });
   }
 
+  pollEmailChannelNow(
+    payload?: DaemonOvernightConfigPatch,
+  ): Promise<DaemonOvernightPollNowResponse> {
+    return this.requestJson<DaemonOvernightPollNowResponse>("/v1/email/poll-now", {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
+    });
+  }
+
+  fetchEmailInbox(limit = 30): Promise<DaemonEmailInboxResponse> {
+    return this.requestJson<DaemonEmailInboxResponse>(
+      `/v1/email/inbox?limit=${encodeURIComponent(String(limit))}`,
+    );
+  }
+
+  deleteEmailInboxRecord(recordId: string): Promise<{ ok: true; deletedId: string }> {
+    return this.requestJson<{ ok: true; deletedId: string }>(
+      `/v1/email/inbox/${encodeURIComponent(recordId)}`,
+      { method: "DELETE" },
+    );
+  }
+
   fetchOvernightTasks(): Promise<DaemonOvernightTasksResponse> {
     return this.requestJson<DaemonOvernightTasksResponse>("/v1/overnight/tasks");
   }
@@ -2236,6 +2290,9 @@ export class PrismuxDaemonClient {
   createOvernightTask(
     payload: Omit<DaemonOvernightRunNowRequest, "taskId" | "wait"> & {
       triggerMode?: "manual" | "scheduled" | "email";
+      scheduleKind?: "once" | "recurring";
+      source?: "manual" | "chief_email" | "chief_chat";
+      sourceMessageId?: string | null;
       enabled?: boolean;
     },
   ): Promise<DaemonOvernightTaskMutationResponse> {

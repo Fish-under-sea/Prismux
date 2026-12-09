@@ -13,6 +13,8 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 export const CHIEF_CHANNEL_TOOL_NAMES: ReadonlySet<string> = new Set([
   "prismux_chief_reply_channel",
   "prismux_chief_check_email",
+  "prismux_chief_enqueue_overnight_task",
+  "prismux_chief_list_overnight_tasks",
   "prismux_chief_group_announce",
   "prismux_chief_publish_public_status",
   "prismux_chief_qq_action",
@@ -196,9 +198,71 @@ export const ChiefQqActionTool = Tool.make("prismux_chief_qq_action", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.chiefWorkspaceOnly);
 
+export const ChiefEnqueueOvernightTaskTool = Tool.make("prismux_chief_enqueue_overnight_task", {
+  ...shared,
+  description:
+    "Enqueue an overnight/deferred coding or research task into the Prismux Nightly Factory queue (used when the owner sends an email or chat message requesting overnight/nighttime/scheduled-night execution, or tagged with #factory).",
+  parameters: Schema.Struct({
+    title: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+    prompt: TrimmedNonEmptyString.check(Schema.isMaxLength(8_000)),
+    workspaceDir: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(1_024))),
+    provider: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
+    model: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
+    verifyCommand: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(512))),
+    scheduleKind: Schema.optional(Schema.Literals(["once", "recurring"])),
+    source: Schema.optional(Schema.Literals(["chief_email", "chief_chat"])),
+    sourceMessageId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
+    sendEmailReport: Schema.optional(Schema.Boolean),
+    reportRecipient: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(320))),
+  }),
+  success: Schema.Struct({
+    queued: Schema.Boolean,
+    deduplicated: Schema.optional(Schema.Boolean),
+    taskId: Schema.optional(Schema.String),
+    title: Schema.String,
+    scheduleKind: Schema.String,
+    detail: Schema.String,
+  }),
+})
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.chiefWorkspaceOnly);
+
+export const ChiefListOvernightTasksTool = Tool.make("prismux_chief_list_overnight_tasks", {
+  ...shared,
+  description:
+    "List tasks currently queued in Prismux Nightly Factory along with the factory enabled status and scheduled night window.",
+  parameters: Schema.Struct({
+    limit: Schema.optional(clampedPositiveInt(30)),
+  }),
+  success: Schema.Struct({
+    available: Schema.Boolean,
+    factoryEnabled: Schema.Boolean,
+    windowLabel: Schema.String,
+    tasks: Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        title: Schema.String,
+        workspaceDir: Schema.String,
+        provider: Schema.String,
+        enabled: Schema.Boolean,
+        triggerMode: Schema.String,
+        scheduleKind: Schema.String,
+        source: Schema.String,
+        lastRunStatus: Schema.NullOr(Schema.String),
+      }),
+    ),
+    summary: Schema.String,
+  }),
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.chiefWorkspaceOnly);
+
 export const ChiefChannelToolkit = Toolkit.make(
   ChiefReplyChannelTool,
   ChiefCheckEmailTool,
+  ChiefEnqueueOvernightTaskTool,
+  ChiefListOvernightTasksTool,
   ChiefGroupAnnounceTool,
   ChiefPublishPublicStatusTool,
   ChiefQqActionTool,

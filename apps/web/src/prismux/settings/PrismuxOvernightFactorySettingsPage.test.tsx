@@ -903,10 +903,26 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
     );
     expect(agyThirdPartyHtml).toContain('data-testid="overnight-agy-compliance-warning"');
     expect(agyThirdPartyHtml).toContain('data-testid="overnight-agy-waiver-jump-btn"');
-    expect(agyThirdPartyHtml).toContain('data-testid="overnight-agy-wildcard-sender-warning"');
     expect(agyThirdPartyHtml).toContain('data-testid="overnight-circuit-breaker-status-badge"');
     expect(agyThirdPartyHtml).toContain("今日 2/10");
     expect(agyThirdPartyHtml).toContain("连败 1/3");
+
+    // Sender whitelist wildcard AGY warning lives strictly in the decoupled Email Channel view
+    const agyWildcardEmailHtml = renderToStaticMarkup(
+      <PrismuxOvernightFactorySettingsPage
+        standalone={false}
+        lockedViewMode="email"
+        initialViewModeOverride="email"
+        daemonReadyOverride
+        serverProvidersOverride={SAMPLE_LIVE_PROVIDERS}
+        settingsOverride={null}
+        waiverOverride={UNSIGNED_WAIVER}
+        initialSnapshotOverride={agyThirdPartyAndWildcardSnap}
+        initialRunsOverride={[]}
+        workspaceOptionsOverride={[]}
+      />,
+    );
+    expect(agyWildcardEmailHtml).toContain('data-testid="overnight-agy-wildcard-sender-warning"');
 
     // Empty live providers list shows only `chief` + helpful hint linking to `/settings/providers`
     const noProvidersSnap = makeSnapshot({

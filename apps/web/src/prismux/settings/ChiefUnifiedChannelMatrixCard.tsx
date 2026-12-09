@@ -475,9 +475,7 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
                   ? "独立邮箱 MCP 可用（智能受理已暂停）"
                   : "主秘书已关闭 · 可独立开邮箱 MCP"
                 : emailEnabled
-                  ? policy.channels.emailIntakeMode === "factory_tag_only"
-                    ? "已启用 · 仅 #factory"
-                    : "已启用 · 统一主秘书"
+                  ? "已启用 · 统一主秘书受理"
                   : emailConfigured
                     ? "已配置 · 待开启"
                     : "未配置邮箱"}
@@ -491,8 +489,7 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
             ) : (
               "精确白名单发件人受理："
             )}
-            可独立开启 24h
-            收信接入主秘书，无需启用夜间工场；如需无人值守代码工场可在工场面板单独开启。
+            可独立开启 24h 收信统一接入主秘书（普通邮件直接回复，夜间意图自动转入夜间工场队列）。
           </p>
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/45 pt-2">
             <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] font-medium text-foreground">
@@ -510,7 +507,7 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
                 type="button"
                 size="xs"
                 variant="ghost-muted"
-                onClick={() => void navigate({ to: "/overnight-factory", hash: "email-routing" })}
+                onClick={() => void navigate({ to: "/settings/memory", hash: "email" })}
               >
                 邮箱管理
                 <ArrowUpRightIcon className="size-3" />
@@ -519,7 +516,7 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
                 type="button"
                 size="xs"
                 variant="ghost-muted"
-                onClick={() => void navigate({ to: "/overnight-factory", hash: "factory" })}
+                onClick={() => void navigate({ to: "/overnight-factory" })}
               >
                 夜间工场
                 <ArrowUpRightIcon className="size-3" />
@@ -531,7 +528,7 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
 
       {/* Delegation & Concurrency Controls */}
       <div className="rounded-xl border border-border/60 bg-background/45 p-3.5">
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3 lg:items-center">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-center">
           <div className="flex items-center justify-between gap-3 rounded-lg border border-border/50 bg-background/60 px-3 py-2.5">
             <div className="min-w-0">
               <div className="text-xs font-medium text-foreground">重任务自动委派子代理</div>
@@ -575,26 +572,6 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
                 { id: "3", label: "3" },
                 { id: "4", label: "4（推荐）" },
                 { id: "6", label: "6" },
-              ]}
-            />
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <div className="text-[11px] font-medium text-foreground">邮件默认受理策略</div>
-            <ContinuityPillGroup
-              ariaLabel="邮件默认受理策略"
-              size="sm"
-              fullWidth
-              value={policy.channels.emailIntakeMode}
-              onChange={(val) =>
-                setPolicy((prev) => ({
-                  ...prev,
-                  channels: { ...prev.channels, emailIntakeMode: val },
-                }))
-              }
-              options={[
-                { id: "unified_chief", label: "统一主秘书" },
-                { id: "factory_tag_only", label: "仅 #factory" },
               ]}
             />
           </div>

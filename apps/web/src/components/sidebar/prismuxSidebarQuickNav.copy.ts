@@ -11,14 +11,14 @@ export interface PrismuxSidebarQuickNavCopy {
 
 const ZH_COPY: PrismuxSidebarQuickNavCopy = {
   tasks: "任务面板",
-  workspaceBoard: "工作区板",
+  workspaceBoard: "实时指挥台",
   scheduledTasks: "定时任务",
-  overnightFactory: "夜间工场与邮箱",
+  overnightFactory: "夜间工场",
 };
 
 const EN_COPY: PrismuxSidebarQuickNavCopy = {
   tasks: "Tasks",
-  workspaceBoard: "Workspace board",
+  workspaceBoard: "Mission Control",
   scheduledTasks: "Scheduled Tasks",
   overnightFactory: "Overnight Factory",
 };

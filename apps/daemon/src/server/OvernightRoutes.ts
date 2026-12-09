@@ -86,7 +86,9 @@ export const OVERNIGHT_CREDENTIAL_BUCKET = "overnight-factory" as const;
 const OVERNIGHT_CONFIG_FILENAME = "overnight-factory.json" as const;
 const OVERNIGHT_RUNS_FILENAME = "overnight-factory-runs.json" as const;
 const OVERNIGHT_TASKS_FILENAME = "overnight-factory-tasks.json" as const;
+const EMAIL_INBOX_FILENAME = "email-inbox-history.json" as const;
 const MAX_PERSISTED_RUNS = 100;
+const MAX_PERSISTED_EMAIL_INBOX = 100;
 const MAX_PERSISTED_TASKS = 100;
 const MAX_LOGS_PER_RUN = 160;
 const OAUTH_STATE_TTL_MS = 10 * 60_000;
@@ -694,6 +696,12 @@ export interface OvernightTaskDefinition {
   model: string;
   verifyCommand: string;
   triggerMode: "manual" | "scheduled" | "email";
+  /** `"once"` auto-disables after a successful run (default for Chief-dispatched overnight tasks); `"recurring"` repeats per overnight window. */
+  scheduleKind?: "once" | "recurring";
+  /** Origin of this queued overnight task. */
+  source?: "manual" | "chief_email" | "chief_chat";
+  /** Optional inbound email messageId used to prevent duplicate overnight task enqueueing. */
+  sourceMessageId?: string | null;
   sendEmailReport: boolean;
   reportRecipient: string;
   allowNoFileChanges: boolean;
@@ -703,6 +711,27 @@ export interface OvernightTaskDefinition {
   lastRunId: string | null;
   lastRunStatus: OvernightRunStatus | null;
   lastRunAt: number | null;
+}
+
+export interface EmailInboxRecord {
+  id: string;
+  messageId: string;
+  threadId: string;
+  serverProjectId?: string | null;
+  serverThreadId?: string | null;
+  subject: string;
+  sender: string;
+  status: "running" | "completed" | "failed" | "blocked_whitelist";
+  prompt: string;
+  summary: string;
+  deepLink: string | null;
+  replied: boolean;
+  recipient: string | null;
+  taggedFactory?: boolean;
+  routedTaskId?: string | null;
+  createdAt: number;
+  completedAt: number | null;
+  errorMessage: string | null;
 }
 
 export interface OvernightConfigSnapshot {
@@ -724,6 +753,7 @@ export interface OvernightConfigSnapshot {
     runsCount: number;
     activeRunsCount: number;
     tasksCount: number;
+    emailInboxCount?: number;
     circuitBreaker?: OvernightCircuitBreakerSnapshot;
   };
 }
@@ -749,6 +779,7 @@ export interface OvernightPollNowResult {
   blockedByWhitelistCount: number;
   skippedDuplicateCount: number;
   runs: OvernightRunRecord[];
+  inboxRecords?: EmailInboxRecord[];
   message: string;
 }
 
@@ -2408,6 +2439,7 @@ export class OvernightRouteService {
   private readonly configPath: string;
   private readonly runsPath: string;
   private readonly tasksPath: string;
+  private readonly emailInboxPath: string;
   private readonly overnightFactory: OvernightFactory;
   private readonly policyGuard: AntigravityPolicyGuard | undefined;
   private readonly circuitBreaker: OvernightCircuitBreaker;
@@ -2422,6 +2454,7 @@ export class OvernightRouteService {
 
   private config: OvernightFactoryPersistedConfig;
   private runs: OvernightRunRecord[] = [];
+  private emailInbox: EmailInboxRecord[] = [];
   private tasks: OvernightTaskDefinition[] = [];
   private lastPollAt: number | null = null;
   private lastPollError: string | null = null;
@@ -2462,6 +2495,7 @@ export class OvernightRouteService {
     this.configPath = NodePath.join(options.dataDir, OVERNIGHT_CONFIG_FILENAME);
     this.runsPath = NodePath.join(options.dataDir, OVERNIGHT_RUNS_FILENAME);
     this.tasksPath = NodePath.join(options.dataDir, OVERNIGHT_TASKS_FILENAME);
+    this.emailInboxPath = NodePath.join(options.dataDir, EMAIL_INBOX_FILENAME);
     this.overnightFactory =
       options.overnightFactory ??
       new OvernightFactory({
@@ -2487,10 +2521,60 @@ export class OvernightRouteService {
       now: this.now,
     });
     this.runs = this.loadPersistedRuns();
+    this.emailInbox = this.loadPersistedEmailInbox();
     this.tasks = this.loadPersistedTasks();
 
-    // Hydrate processed inbound email IDs from persisted runs so daemon restarts never duplicate work,
-    // and recover any runs stranded in `queued`/`running` state from a prior abrupt shutdown.
+    // Auto-migrate legacy `chief-mail-*` entries out of Nightly Factory runs into the dedicated
+    // Chief Email Inbox ledger so normal Chief emails never pollute Nightly Factory history.
+    let migratedChiefMails = false;
+    const pureFactoryRuns: OvernightRunRecord[] = [];
+    for (const run of this.runs) {
+      if (run.jobId.startsWith("chief-mail-")) {
+        const alreadyInInbox = this.emailInbox.some(
+          (entry) => entry.id === run.id || (run.messageId && entry.messageId === run.messageId),
+        );
+        if (!alreadyInInbox) {
+          this.emailInbox.push({
+            id: run.id,
+            messageId: run.messageId,
+            threadId: run.threadId,
+            serverProjectId: run.serverProjectId ?? null,
+            serverThreadId: run.serverThreadId ?? null,
+            subject: run.subject,
+            sender: run.sender,
+            status:
+              run.status === "blocked_whitelist"
+                ? "blocked_whitelist"
+                : run.status === "completed"
+                  ? "completed"
+                  : run.status === "failed" || run.status === "cancelled"
+                    ? "failed"
+                    : "failed",
+            prompt: run.prompt ?? "",
+            summary: run.oracleSummary || "",
+            deepLink: run.deepLink,
+            replied: run.reportSent,
+            recipient: run.reportRecipient ?? run.sender,
+            createdAt: run.createdAt,
+            completedAt: run.completedAt,
+            errorMessage: run.errorMessage,
+          });
+        }
+        migratedChiefMails = true;
+      } else {
+        pureFactoryRuns.push(run);
+      }
+    }
+    if (migratedChiefMails) {
+      this.runs = pureFactoryRuns;
+      this.emailInbox.sort((a, b) => b.createdAt - a.createdAt);
+      if (this.emailInbox.length > MAX_PERSISTED_EMAIL_INBOX) {
+        this.emailInbox.length = MAX_PERSISTED_EMAIL_INBOX;
+      }
+    }
+
+    // Hydrate processed inbound email IDs from both persisted factory runs and email inbox so
+    // daemon restarts never duplicate work, and recover any runs stranded in `queued`/`running`.
     let recoveredOrphans = false;
     for (const run of this.runs) {
       if (run.messageId && run.source !== "manual") {
@@ -2504,8 +2588,23 @@ export class OvernightRouteService {
         recoveredOrphans = true;
       }
     }
-    if (recoveredOrphans) {
+    let recoveredInboxOrphans = false;
+    for (const entry of this.emailInbox) {
+      if (entry.messageId) {
+        this.overnightFactory.markMessageProcessed(entry.messageId);
+      }
+      if (entry.status === "running") {
+        entry.status = "failed";
+        entry.completedAt = this.now();
+        entry.errorMessage = entry.errorMessage || "Daemon 重启导致上次邮件受理中断。";
+        recoveredInboxOrphans = true;
+      }
+    }
+    if (migratedChiefMails || recoveredOrphans) {
       this.persistRuns();
+    }
+    if (migratedChiefMails || recoveredInboxOrphans) {
+      this.persistEmailInbox();
     }
   }
 
@@ -2582,47 +2681,76 @@ export class OvernightRouteService {
         };
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : String(error);
-        const fallbackRuns = this.runs
-          .filter((r) => r.source === "email")
-          .slice(0, limit)
-          .map((r) => ({
-            messageId: r.messageId,
-            from: r.sender,
-            subject: r.subject,
-            receivedAt: new Date(r.createdAt).toISOString(),
-            snippet: (r.prompt ?? r.oracleSummary ?? "").replace(/\s+/g, " ").trim().slice(0, 220),
-            attachmentCount: 0,
-          }));
+        const fallbackEntries = this.collectCachedEmailSnapshots(limit);
         return {
           available: fast.configured,
           refreshed: false,
           provider: fast.provider,
           address: fast.address,
-          messages: fallbackRuns,
-          summary: `实时拉取失败（${msg}）；返回本地缓存的 ${fallbackRuns.length} 条记录。`,
+          messages: fallbackEntries,
+          summary: `实时拉取失败（${msg}）；返回本地缓存的 ${fallbackEntries.length} 条记录。`,
         };
       }
     }
 
-    const cachedRuns = this.runs
-      .filter((r) => r.source === "email")
-      .slice(0, limit)
-      .map((r) => ({
+    const cachedEntries = this.collectCachedEmailSnapshots(limit);
+    return {
+      available: this.config.emailEnabled || cachedEntries.length > 0,
+      refreshed: false,
+      provider: fast.provider,
+      address: fast.address,
+      messages: cachedEntries,
+      summary: `本地记录中共有 ${cachedEntries.length} 封邮件。`,
+    };
+  }
+
+  private collectCachedEmailSnapshots(limit: number): Array<{
+    readonly messageId: string;
+    readonly from: string;
+    readonly subject: string;
+    readonly receivedAt: string;
+    readonly snippet: string;
+    readonly attachmentCount: number;
+  }> {
+    const seen = new Set<string>();
+    const combined: Array<{
+      readonly messageId: string;
+      readonly from: string;
+      readonly subject: string;
+      readonly receivedAt: string;
+      readonly snippet: string;
+      readonly attachmentCount: number;
+      readonly createdAt: number;
+    }> = [];
+    for (const entry of this.emailInbox) {
+      if (entry.messageId && seen.has(entry.messageId)) continue;
+      if (entry.messageId) seen.add(entry.messageId);
+      combined.push({
+        messageId: entry.messageId,
+        from: entry.sender,
+        subject: entry.subject,
+        receivedAt: new Date(entry.createdAt).toISOString(),
+        snippet: (entry.prompt || entry.summary || "").replace(/\s+/g, " ").trim().slice(0, 220),
+        attachmentCount: 0,
+        createdAt: entry.createdAt,
+      });
+    }
+    for (const r of this.runs) {
+      if (r.source !== "email") continue;
+      if (r.messageId && seen.has(r.messageId)) continue;
+      if (r.messageId) seen.add(r.messageId);
+      combined.push({
         messageId: r.messageId,
         from: r.sender,
         subject: r.subject,
         receivedAt: new Date(r.createdAt).toISOString(),
         snippet: (r.prompt ?? r.oracleSummary ?? "").replace(/\s+/g, " ").trim().slice(0, 220),
         attachmentCount: 0,
-      }));
-    return {
-      available: this.config.emailEnabled || cachedRuns.length > 0,
-      refreshed: false,
-      provider: fast.provider,
-      address: fast.address,
-      messages: cachedRuns,
-      summary: `本地记录中共有 ${cachedRuns.length} 封邮件。`,
-    };
+        createdAt: r.createdAt,
+      });
+    }
+    combined.sort((a, b) => b.createdAt - a.createdAt);
+    return combined.slice(0, limit).map(({ createdAt: _ts, ...rest }) => rest);
   }
 
   /**
@@ -2748,6 +2876,12 @@ export class OvernightRouteService {
           return { refCode: sent.shortCode, title: sent.subject };
         }
       }
+      for (const entry of this.emailInbox) {
+        const bare = entry.messageId.replace(/^<|>$/g, "");
+        if (candidateIds.has(entry.messageId) || candidateIds.has(bare)) {
+          return { refCode: entry.id.slice(-6).toUpperCase(), title: entry.subject };
+        }
+      }
       for (const run of this.runs) {
         const bare = run.messageId.replace(/^<|>$/g, "");
         if (candidateIds.has(run.messageId) || candidateIds.has(bare)) {
@@ -2756,7 +2890,7 @@ export class OvernightRouteService {
       }
     }
 
-    // 2. Normalized subject match against recent sent mails or prior runs
+    // 2. Normalized subject match against recent sent mails, inbox entries, or prior runs
     const targetBase = input.normalizedBaseSubject.trim().toLowerCase();
     if (targetBase.length > 0) {
       const sentMatch = this.sentMailRegistry.find(
@@ -2764,6 +2898,14 @@ export class OvernightRouteService {
       );
       if (sentMatch) {
         return { refCode: sentMatch.shortCode, title: sentMatch.subject };
+      }
+      const inboxMatch = this.emailInbox.find(
+        (entry) =>
+          normalizeBaseEmailSubject(entry.subject).toLowerCase() === targetBase ||
+          entry.subject.trim().toLowerCase() === targetBase,
+      );
+      if (inboxMatch) {
+        return { refCode: inboxMatch.id.slice(-6).toUpperCase(), title: inboxMatch.subject };
       }
       const runMatch = this.runs.find(
         (r) =>
@@ -2988,24 +3130,52 @@ export class OvernightRouteService {
     let polled = false;
     if (input.triggerPoll === true && !this.pollingInFlight) {
       try {
-        await this.pollNow({}, "owner_chief");
+        await this.pollNow({ emailOnly: true }, "owner_chief");
         polled = true;
       } catch {
         // Non-fatal: still return persisted recent email history below.
       }
     }
     const limit = Math.max(1, Math.min(20, input.limit ?? 10));
-    const emailRuns = this.runs
-      .filter((r) => r.source === "email")
-      .slice(0, limit)
-      .map((r) => ({
+    const seenIds = new Set<string>();
+    const emailRecords: Array<{
+      messageId: string;
+      from: string;
+      subject: string;
+      receivedAt: string;
+      snippet: string;
+      status: string;
+      createdAt: number;
+    }> = [];
+    for (const entry of this.emailInbox) {
+      if (entry.messageId && seenIds.has(entry.messageId)) continue;
+      if (entry.messageId) seenIds.add(entry.messageId);
+      emailRecords.push({
+        messageId: entry.messageId,
+        from: entry.sender,
+        subject: entry.subject,
+        receivedAt: new Date(entry.createdAt).toISOString(),
+        snippet: (entry.prompt || entry.summary || "").replace(/\s+/g, " ").trim().slice(0, 180),
+        status: entry.status,
+        createdAt: entry.createdAt,
+      });
+    }
+    for (const r of this.runs) {
+      if (r.source !== "email") continue;
+      if (r.messageId && seenIds.has(r.messageId)) continue;
+      if (r.messageId) seenIds.add(r.messageId);
+      emailRecords.push({
         messageId: r.messageId,
         from: r.sender,
         subject: r.subject,
         receivedAt: new Date(r.createdAt).toISOString(),
         snippet: (r.prompt ?? r.oracleSummary ?? "").replace(/\s+/g, " ").trim().slice(0, 180),
         status: r.status,
-      }));
+        createdAt: r.createdAt,
+      });
+    }
+    emailRecords.sort((a, b) => b.createdAt - a.createdAt);
+    const emailRuns = emailRecords.slice(0, limit).map(({ createdAt: _ts, ...rest }) => rest);
     return {
       available: this.config.emailEnabled || emailRuns.length > 0,
       polled,
@@ -3013,8 +3183,8 @@ export class OvernightRouteService {
       recentEmails: emailRuns,
       summary:
         emailRuns.length === 0
-          ? `邮箱通道当前${this.config.emailEnabled ? "已启用" : "未启用"}（模式：${intakeMode === "unified_chief" ? "统一接入主秘书" : "仅 #factory 夜间工场"}），近期暂无入站白名单邮件记录。`
-          : `最近收到 ${emailRuns.length} 封白名单邮件记录（当前模式：${intakeMode === "unified_chief" ? "统一接入主秘书" : "仅 #factory 夜间工场"}）。`,
+          ? `邮箱通道当前${this.config.emailEnabled ? "已启用" : "未启用"}（统一由主秘书受理，夜间意图自动转入夜间工场队列），近期暂无入站白名单邮件记录。`
+          : `最近收到 ${emailRuns.length} 封白名单邮件记录（统一由主秘书受理）。`,
     };
   }
 
@@ -3449,6 +3619,120 @@ export class OvernightRouteService {
     writeJsonAtomic(this.tasksPath, this.tasks);
   }
 
+  private loadPersistedEmailInbox(): EmailInboxRecord[] {
+    if (!NodeFS.existsSync(this.emailInboxPath)) {
+      return [];
+    }
+    try {
+      const parsed = JSON.parse(NodeFS.readFileSync(this.emailInboxPath, "utf8")) as unknown;
+      if (!Array.isArray(parsed)) return [];
+      return parsed
+        .filter(
+          (item): item is EmailInboxRecord => isPlainRecord(item) && typeof item["id"] === "string",
+        )
+        .slice(0, MAX_PERSISTED_EMAIL_INBOX);
+    } catch {
+      return [];
+    }
+  }
+
+  private persistEmailInbox(): void {
+    if (this.emailInbox.length > MAX_PERSISTED_EMAIL_INBOX) {
+      this.emailInbox = this.emailInbox.slice(0, MAX_PERSISTED_EMAIL_INBOX);
+    }
+    writeJsonAtomic(this.emailInboxPath, this.emailInbox);
+  }
+
+  private appendEmailInboxRecord(record: EmailInboxRecord): void {
+    this.emailInbox.unshift(record);
+    if (this.emailInbox.length > MAX_PERSISTED_EMAIL_INBOX) {
+      this.emailInbox.length = MAX_PERSISTED_EMAIL_INBOX;
+    }
+    this.persistEmailInbox();
+  }
+
+  /**
+   * Called by `ChiefIngressDispatcher.handleTurnSettled` when a Fast-Ack (>12s) async
+   * email turn finishes, ensuring the Email Inbox record never stays stranded in `running`.
+   */
+  markInboundEmailSettled(input: {
+    readonly messageId?: string | undefined;
+    readonly recipient?: string | undefined;
+    readonly ok: boolean;
+    readonly reply?: string | undefined;
+    readonly error?: string | undefined;
+  }): void {
+    const cleanMsgId = input.messageId?.trim();
+    const cleanRecipient = input.recipient?.trim().toLowerCase();
+    const target = this.emailInbox.find((entry) => {
+      if (entry.status !== "running") return false;
+      if (cleanMsgId && entry.messageId === cleanMsgId) return true;
+      if (!cleanMsgId && cleanRecipient && entry.sender.toLowerCase() === cleanRecipient) {
+        return true;
+      }
+      return false;
+    });
+    if (!target) {
+      if (cleanMsgId) {
+        this.activeInboundEmailWindows.delete(cleanMsgId);
+      }
+      return;
+    }
+    target.status = input.ok ? "completed" : "failed";
+    target.replied = input.ok ? true : target.replied;
+    target.completedAt = this.now();
+    if (input.reply && input.reply.trim().length > 0) {
+      target.summary = input.reply.trim().slice(0, 320);
+    } else if (input.ok) {
+      target.summary = target.summary || "主秘书已完成受理并回邮。";
+    }
+    if (!input.ok && input.error) {
+      target.errorMessage = input.error;
+    }
+    if (target.messageId) {
+      this.activeInboundEmailWindows.delete(target.messageId);
+    }
+    this.persistEmailInbox();
+  }
+
+  getEmailInbox(
+    rawLimit: number | null,
+    trustedCallerScope: CallerScope,
+  ): {
+    ok: true;
+    records: EmailInboxRecord[];
+    total: number;
+    lastPollAt: number | null;
+    lastPollError: string | null;
+  } {
+    assertOwnerChief(trustedCallerScope, "/v1/email/inbox");
+    const limit =
+      typeof rawLimit === "number" && Number.isFinite(rawLimit)
+        ? Math.min(MAX_PERSISTED_EMAIL_INBOX, Math.max(1, Math.trunc(rawLimit)))
+        : 30;
+    return {
+      ok: true,
+      records: this.emailInbox.slice(0, limit),
+      total: this.emailInbox.length,
+      lastPollAt: this.lastPollAt,
+      lastPollError: this.lastPollError,
+    };
+  }
+
+  deleteEmailInboxRecord(
+    recordId: string,
+    trustedCallerScope: CallerScope,
+  ): { ok: true; deletedId: string } {
+    assertOwnerChief(trustedCallerScope, "/v1/email/inbox");
+    const idx = this.emailInbox.findIndex((item) => item.id === recordId);
+    if (idx < 0) {
+      throw new BusinessRouteError(404, "EMAIL_RECORD_NOT_FOUND", `未找到收件记录：${recordId}`);
+    }
+    this.emailInbox.splice(idx, 1);
+    this.persistEmailInbox();
+    return { ok: true, deletedId: recordId };
+  }
+
   private loadPersistedRuns(): OvernightRunRecord[] {
     if (!NodeFS.existsSync(this.runsPath)) {
       return [];
@@ -3715,6 +3999,7 @@ export class OvernightRouteService {
         runsCount: this.runs.length,
         activeRunsCount: this.activeRunControllers.size,
         tasksCount: this.tasks.length,
+        emailInboxCount: this.emailInbox.length,
         circuitBreaker: this.circuitBreaker.getSnapshot(this.now()),
       },
     };
@@ -6128,11 +6413,16 @@ export class OvernightRouteService {
           "Gmail OAuth2 尚未绑定，请先完成浏览器 OAuth 登录。",
         );
       }
+      const intakeMode =
+        config.strategy.emailIntakeMode ??
+        this.chiefManager?.getUnifiedPolicy().channels.emailIntakeMode ??
+        "unified_chief";
       return new GmailOAuth2InboundAdapter({
         userEmail: config.gmail.boundEmail || "me",
         clientId: config.gmail.clientId,
         clientSecret: secrets.gmailClientSecret,
         refreshToken: secrets.gmailRefreshToken,
+        includeAllInbox: intakeMode === "unified_chief",
         ...(secrets.gmailAccessToken ? { accessToken: secrets.gmailAccessToken } : {}),
         ...(config.gmail.lastHistoryId ? { initialHistoryId: config.gmail.lastHistoryId } : {}),
         ...(this.hooks.fetchFn ? { fetchFn: this.hooks.fetchFn } : {}),
@@ -6189,6 +6479,7 @@ export class OvernightRouteService {
       let blockedByWhitelistCount = 0;
       let skippedDuplicateCount = 0;
       const newRuns: OvernightRunRecord[] = [];
+      const newInboxRecords: EmailInboxRecord[] = [];
 
       const triggerTag = config.strategy.triggerTag || "#factory";
       const intakeMode =
@@ -6196,7 +6487,8 @@ export class OvernightRouteService {
         this.chiefManager?.getUnifiedPolicy().channels.emailIntakeMode ??
         "unified_chief";
       const waitForCompletion = body["sync"] === true;
-      const scheduledEmailOnly = body["scheduledEmailOnly"] === true;
+      const scheduledEmailOnly = body["scheduledEmailOnly"] === true || body["emailOnly"] === true;
+      const legacyDirectFactoryPoll = body["legacyDirectFactoryPoll"] === true;
       const chiefEnabled = this.chiefManager ? this.chiefManager.isEnabled() : true;
 
       if (!chiefEnabled) {
@@ -6209,25 +6501,31 @@ export class OvernightRouteService {
           blockedByWhitelistCount: 0,
           skippedDuplicateCount: 0,
           runs: [],
+          inboxRecords: [],
           message: `主秘书已关闭，已跳过智能邮件受理与夜间工场执行（共拉取 ${pollResult.messages.length} 封邮件；可在普通对话中直接调用独立邮箱 MCP 收发邮件）。`,
         };
       }
 
       for (const email of pollResult.messages) {
         const rawFactoryTagged = matchesFactoryTrigger(email, triggerTag);
-        // When background polling runs for Email Channel while Nightly Factory is OFF or outside its night window,
-        // never launch Nightly Factory worktree jobs and never consume `#factory` emails prematurely so scheduled
-        // night runs still pick them up when the window opens.
-        if (rawFactoryTagged && scheduledEmailOnly) {
+        // In unified Chief architecture (when ChiefIngressDispatcher is present and not explicitly
+        // requesting legacy direct factory execution), ALL whitelisted emails — including `#factory` —
+        // are received by Chief Secretary first. Chief handles ordinary emails directly and enqueues
+        // overnight-intent emails into the Nightly Factory queue via MCP (`prismux_chief_enqueue_overnight_task`).
+        const routeViaChief =
+          Boolean(this.chiefIngress) && intakeMode === "unified_chief" && !legacyDirectFactoryPoll;
+
+        // When NOT routing via Chief, respect scheduledEmailOnly so `#factory` mails are never consumed
+        // prematurely while Nightly Factory is OFF or outside its execution window.
+        if (!routeViaChief && rawFactoryTagged && scheduledEmailOnly) {
           continue;
         }
-        const isFactoryTagged = rawFactoryTagged;
-        if (!isFactoryTagged && (intakeMode !== "unified_chief" || !this.chiefIngress)) {
+        if (!routeViaChief && !rawFactoryTagged) {
           continue;
         }
 
         if (this.overnightFactory.hasProcessedMessage(email.messageId)) {
-          if (isFactoryTagged) {
+          if (rawFactoryTagged) {
             matchedCount += 1;
           }
           skippedDuplicateCount += 1;
@@ -6235,7 +6533,10 @@ export class OvernightRouteService {
         }
 
         const effectiveProvider = this.resolveEffectiveAgentProvider(config.strategy.agentProvider);
-        const targetIsAgy = isAntigravityProvider(effectiveProvider);
+        const chiefProvider = this.chiefManager?.getSlot().activeProvider ?? effectiveProvider;
+        const targetIsAgy = isAntigravityProvider(
+          routeViaChief ? chiefProvider : effectiveProvider,
+        );
 
         // Physical security boundary: enforce sender whitelist before any execution!
         // Personal Antigravity (AGY) enforces strict exact-email personal whitelist (rejects `*@domain` wildcards).
@@ -6243,16 +6544,37 @@ export class OvernightRouteService {
           ? isStrictPersonalSenderAllowed(email.from, config.strategy.allowedSenders)
           : isSenderAllowed(email.from, config.strategy.allowedSenders);
 
-        // Regular inbox emails (no #factory tag) in unified_chief mode: silently ignore non-whitelisted senders
-        // to avoid flooding factory run history with general inbox spam; accept whitelisted owner mail cleanly.
-        if (!isFactoryTagged) {
+        if (routeViaChief && this.chiefIngress) {
           if (!senderAllowed) {
+            if (rawFactoryTagged) {
+              blockedByWhitelistCount += 1;
+              this.overnightFactory.markMessageProcessed(email.messageId);
+              const blockedInbox: EmailInboxRecord = {
+                id: `mail-${polledAt}-${NodeCrypto.randomUUID().slice(0, 6)}`,
+                messageId: email.messageId,
+                threadId: "",
+                subject: email.subject || "(无主题)",
+                sender: extractEmailAddress(email.from) || email.from,
+                status: "blocked_whitelist",
+                prompt: (email.textBody ?? email.htmlBody ?? "").trim().slice(0, 500),
+                summary: "发件人未命中精确个人白名单，已安全拦截。",
+                deepLink: null,
+                replied: false,
+                recipient: null,
+                taggedFactory: true,
+                createdAt: polledAt,
+                completedAt: this.now(),
+                errorMessage: "发件人未命中白名单（已安全拦截）。",
+              };
+              this.appendEmailInboxRecord(blockedInbox);
+              newInboxRecords.push(blockedInbox);
+            }
             continue;
           }
           matchedCount += 1;
           this.overnightFactory.markMessageProcessed(email.messageId);
           const senderAddr = extractEmailAddress(email.from) || email.from;
-          const runId = `run-${polledAt}-${NodeCrypto.randomUUID().slice(0, 6)}`;
+          const recordId = `mail-${polledAt}-${NodeCrypto.randomUUID().slice(0, 6)}`;
           const emailWithThread = email as InboundEmailMessage & {
             readonly inReplyTo?: string;
             readonly references?: readonly string[];
@@ -6274,9 +6596,8 @@ export class OvernightRouteService {
             : null;
           const cleanBody = stripped.cleanBody || "(邮件正文为空)";
 
-          const chiefMailRecord: OvernightRunRecord = {
-            id: runId,
-            jobId: `chief-mail-${NodeCrypto.randomUUID().slice(0, 8)}`,
+          const inboxRecord: EmailInboxRecord = {
+            id: recordId,
             messageId: email.messageId,
             threadId: this.chiefManager?.getSlot().serverThreadId ?? "",
             serverProjectId: this.chiefManager?.getSlot().serverProjectId ?? null,
@@ -6284,135 +6605,126 @@ export class OvernightRouteService {
             subject: email.subject || "(无主题)",
             sender: senderAddr,
             status: "running",
-            stage: "queued",
-            source: "email",
-            provider: this.chiefManager?.getSlot().activeProvider ?? effectiveProvider,
-            model: this.chiefManager?.getSlot().model ?? null,
             prompt: cleanBody,
-            branchName: null,
-            changedFilesCount: 0,
-            testPassed: null,
-            oracleSummary: "已交由主秘书工作区统一受理（P2 优先级异步队列）。",
-            reviewComments: [],
+            summary: rawFactoryTagged
+              ? "已交由主秘书识别夜间工场意图并排入队列…"
+              : "已交由主秘书工作区统一受理（P2 优先级异步队列）。",
             deepLink: this.chiefManager?.getSlot().serverThreadId
               ? `prismux://thread/${this.chiefManager.getSlot().serverThreadId}`
               : null,
-            reportSent: false,
-            reportRecipient: senderAddr,
+            replied: false,
+            recipient: senderAddr,
+            taggedFactory: rawFactoryTagged,
+            routedTaskId: null,
             createdAt: polledAt,
-            startedAt: polledAt,
-            completedAt: polledAt,
+            completedAt: null,
             errorMessage: null,
           };
-          this.appendRun(chiefMailRecord);
+          this.appendEmailInboxRecord(inboxRecord);
           executedCount += 1;
-          newRuns.push(chiefMailRecord);
+          newInboxRecords.push(inboxRecord);
 
-          if (this.chiefIngress) {
-            const replyRefLine = stripped.isReply
-              ? matchedOriginal
-                ? `回复原件：#${matchedOriginal.refCode}《${matchedOriginal.title}》`
-                : `回复原件：《${stripped.normalizedBaseSubject || email.subject || "(无主题)"}》`
-              : null;
-            const mailPrompt = [
-              `主题：${email.subject || "(无主题)"}`,
-              `发件人：${senderAddr}`,
-              ...(replyRefLine ? [replyRefLine] : []),
-              "",
-              cleanBody,
-            ].join("\n");
+          const replyRefLine = stripped.isReply
+            ? matchedOriginal
+              ? `回复原件：#${matchedOriginal.refCode}《${matchedOriginal.title}》`
+              : `回复原件：《${stripped.normalizedBaseSubject || email.subject || "(无主题)"}》`
+            : null;
+          const overnightHintLine = rawFactoryTagged
+            ? `[系统路由提示：该邮件带有夜间工场标记（messageId: ${email.messageId}），请优先调用 prismux_chief_enqueue_overnight_task 将任务存入夜间工场队列等待夜间执行，并简明回邮确认已排期；无需立即同步执行重代码任务。]`
+            : `[系统路由提示：messageId: ${email.messageId}；若主人明确要求今晚/夜间延后由夜间工场执行，请调用 prismux_chief_enqueue_overnight_task 入队并回邮确认，否则直接受理回复。]`;
+          const mailPrompt = [
+            `主题：${email.subject || "(无主题)"}`,
+            `发件人：${senderAddr}`,
+            ...(replyRefLine ? [replyRefLine] : []),
+            overnightHintLine,
+            "",
+            cleanBody,
+          ].join("\n");
 
-            this.activeInboundEmailWindows.set(email.messageId, {
+          this.activeInboundEmailWindows.set(email.messageId, {
+            messageId: email.messageId,
+            recipient: senderAddr,
+            startedAt: polledAt,
+            repliedViaTool: false,
+          });
+
+          void this.chiefIngress
+            .enqueueOwner({
+              priority: 2,
+              source: "email",
+              text: mailPrompt,
+              ...(email.attachments && email.attachments.length > 0
+                ? { attachments: email.attachments }
+                : {}),
+              senderLabel: senderAddr,
               messageId: email.messageId,
-              recipient: senderAddr,
-              startedAt: polledAt,
-              repliedViaTool: false,
-            });
-
-            void this.chiefIngress
-              .enqueueOwner({
-                priority: 2,
-                source: "email",
-                text: mailPrompt,
-                ...(email.attachments && email.attachments.length > 0
-                  ? { attachments: email.attachments }
-                  : {}),
-                senderLabel: senderAddr,
-                messageId: email.messageId,
-                correlationId: `email-${runId}`,
-                replyTarget: {
-                  kind: "email",
-                  recipient: senderAddr,
-                  subject: email.subject || "(无主题)",
-                  inReplyTo: email.messageId,
-                },
-              })
-              .then(async (res) => {
-                if (res.threadId) {
-                  chiefMailRecord.threadId = res.threadId;
-                  chiefMailRecord.serverThreadId = res.threadId;
-                  chiefMailRecord.deepLink = `prismux://thread/${res.threadId}`;
+              correlationId: `email-${recordId}`,
+              replyTarget: {
+                kind: "email",
+                recipient: senderAddr,
+                subject: email.subject || "(无主题)",
+                inReplyTo: email.messageId,
+              },
+            })
+            .then(async (res) => {
+              if (res.threadId) {
+                inboxRecord.threadId = res.threadId;
+                inboxRecord.serverThreadId = res.threadId;
+                inboxRecord.deepLink = `prismux://thread/${res.threadId}`;
+              }
+              const alreadyRepliedViaTool = this.hasInboundEmailBeenReplied(
+                email.messageId,
+                senderAddr,
+              );
+              if (res.ok && !res.fastAck) {
+                if (alreadyRepliedViaTool) {
+                  inboxRecord.replied = true;
+                  inboxRecord.status = "completed";
+                  inboxRecord.summary =
+                    res.reply.trim().slice(0, 320) || "主秘书已通过邮件工具直接回复。";
+                  inboxRecord.completedAt = this.now();
+                  await adapter.acknowledgeProcessed?.(email.messageId);
+                } else if (res.reply.trim().length > 0) {
+                  const sent = await this.sendChiefOutboundEmail({
+                    recipient: senderAddr,
+                    subject: email.subject || "(无主题)",
+                    text: res.reply,
+                    inReplyTo: email.messageId,
+                    skipIfAlreadyReplied: true,
+                  });
+                  inboxRecord.replied = sent.ok;
+                  inboxRecord.status = "completed";
+                  inboxRecord.summary = res.reply.slice(0, 320);
+                  inboxRecord.completedAt = this.now();
+                  await adapter.acknowledgeProcessed?.(email.messageId);
                 }
-                const alreadyRepliedViaTool = this.hasInboundEmailBeenReplied(
-                  email.messageId,
-                  senderAddr,
-                );
-                if (res.ok && !res.fastAck) {
-                  if (alreadyRepliedViaTool) {
-                    chiefMailRecord.reportSent = true;
-                    chiefMailRecord.status = "completed";
-                    chiefMailRecord.stage = "completed";
-                    chiefMailRecord.oracleSummary =
-                      res.reply.trim().slice(0, 320) || "主秘书已通过邮件工具直接回复。";
-                    chiefMailRecord.completedAt = this.now();
-                    await adapter.acknowledgeProcessed?.(email.messageId);
-                  } else if (res.reply.trim().length > 0) {
-                    const sent = await this.sendChiefOutboundEmail({
-                      recipient: senderAddr,
-                      subject: email.subject || "(无主题)",
-                      text: res.reply,
-                      inReplyTo: email.messageId,
-                      skipIfAlreadyReplied: true,
-                    });
-                    chiefMailRecord.reportSent = sent.ok;
-                    chiefMailRecord.status = "completed";
-                    chiefMailRecord.stage = "completed";
-                    chiefMailRecord.oracleSummary = res.reply.slice(0, 320);
-                    chiefMailRecord.completedAt = this.now();
-                    await adapter.acknowledgeProcessed?.(email.messageId);
-                  }
-                  this.activeInboundEmailWindows.delete(email.messageId);
-                } else if (res.ok && res.fastAck) {
-                  if (alreadyRepliedViaTool) {
-                    chiefMailRecord.reportSent = true;
-                    chiefMailRecord.status = "completed";
-                    chiefMailRecord.stage = "completed";
-                    chiefMailRecord.oracleSummary = "主秘书已通过邮件工具直接回复。";
-                    chiefMailRecord.completedAt = this.now();
-                    await adapter.acknowledgeProcessed?.(email.messageId);
-                    this.activeInboundEmailWindows.delete(email.messageId);
-                  } else {
-                    chiefMailRecord.oracleSummary = "主秘书已受理并委派处理，完成后将自动回邮。";
-                  }
-                } else {
-                  chiefMailRecord.status = "failed";
-                  chiefMailRecord.stage = "failed";
-                  chiefMailRecord.errorMessage = res.error ?? "主秘书受理邮件失败。";
-                  chiefMailRecord.completedAt = this.now();
-                  this.activeInboundEmailWindows.delete(email.messageId);
-                }
-                this.persistRuns();
-                this.syncRunTraceSessionSafe(chiefMailRecord);
-              })
-              .catch((err: unknown) => {
-                chiefMailRecord.status = "failed";
-                chiefMailRecord.stage = "failed";
-                chiefMailRecord.errorMessage = err instanceof Error ? err.message : String(err);
-                chiefMailRecord.completedAt = this.now();
                 this.activeInboundEmailWindows.delete(email.messageId);
-                this.persistRuns();
-              });
-          }
+              } else if (res.ok && res.fastAck) {
+                if (alreadyRepliedViaTool) {
+                  inboxRecord.replied = true;
+                  inboxRecord.status = "completed";
+                  inboxRecord.summary = "主秘书已通过邮件工具直接回复。";
+                  inboxRecord.completedAt = this.now();
+                  await adapter.acknowledgeProcessed?.(email.messageId);
+                  this.activeInboundEmailWindows.delete(email.messageId);
+                } else {
+                  inboxRecord.summary = "主秘书已受理并异步处理，完成后将自动回邮。";
+                }
+              } else {
+                inboxRecord.status = "failed";
+                inboxRecord.errorMessage = res.error ?? "主秘书受理邮件失败。";
+                inboxRecord.completedAt = this.now();
+                this.activeInboundEmailWindows.delete(email.messageId);
+              }
+              this.persistEmailInbox();
+            })
+            .catch((err: unknown) => {
+              inboxRecord.status = "failed";
+              inboxRecord.errorMessage = err instanceof Error ? err.message : String(err);
+              inboxRecord.completedAt = this.now();
+              this.activeInboundEmailWindows.delete(email.messageId);
+              this.persistEmailInbox();
+            });
           continue;
         }
 
@@ -6586,10 +6898,11 @@ export class OvernightRouteService {
         blockedByWhitelistCount,
         skippedDuplicateCount,
         runs: newRuns,
+        inboxRecords: newInboxRecords,
         message:
           matchedCount === 0
-            ? `已扫描 ${pollResult.messages.length} 封邮件，暂无匹配 ${triggerTag} 的新任务。`
-            : `已扫描 ${pollResult.messages.length} 封邮件：匹配 ${matchedCount} 封，执行 ${executedCount} 项，白名单拦截 ${blockedByWhitelistCount} 项。`,
+            ? `已扫描 ${pollResult.messages.length} 封邮件，暂无新的白名单邮件。`
+            : `已扫描 ${pollResult.messages.length} 封邮件：受理 ${executedCount} 封，白名单拦截 ${blockedByWhitelistCount} 封。`,
       };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -7030,7 +7343,7 @@ export class OvernightRouteService {
   createTask(
     rawBody: unknown,
     trustedCallerScope: CallerScope,
-  ): { ok: true; task: OvernightTaskDefinition } {
+  ): { ok: true; task: OvernightTaskDefinition; deduplicated?: boolean } {
     assertOwnerChief(trustedCallerScope, "/v1/overnight/tasks");
     if (!isPlainRecord(rawBody)) {
       throw new BusinessRouteError(400, "INVALID_PARAMS", "任务参数必须为 JSON 对象。");
@@ -7038,6 +7351,18 @@ export class OvernightRouteService {
     const prompt = typeof rawBody["prompt"] === "string" ? rawBody["prompt"].trim() : "";
     if (!prompt) {
       throw new BusinessRouteError(400, "TASK_PROMPT_REQUIRED", "请填写夜间任务目标或执行提示词。");
+    }
+    const sourceMessageId =
+      typeof rawBody["sourceMessageId"] === "string" && rawBody["sourceMessageId"].trim().length > 0
+        ? rawBody["sourceMessageId"].trim()
+        : null;
+    if (sourceMessageId) {
+      const existingTask = this.tasks.find(
+        (item) => item.sourceMessageId && item.sourceMessageId === sourceMessageId,
+      );
+      if (existingTask) {
+        return { ok: true, task: structuredClone(existingTask), deduplicated: true };
+      }
     }
     const workspaceDir =
       typeof rawBody["workspaceDir"] === "string" && rawBody["workspaceDir"].trim().length > 0
@@ -7058,10 +7383,22 @@ export class OvernightRouteService {
       typeof rawBody["title"] === "string" && rawBody["title"].trim().length > 0
         ? rawBody["title"].trim()
         : prompt.split(/\r?\n/)[0]!.slice(0, 60);
+    const source: NonNullable<OvernightTaskDefinition["source"]> =
+      rawBody["source"] === "chief_email" || rawBody["source"] === "chief_chat"
+        ? rawBody["source"]
+        : "manual";
     const triggerMode: OvernightTaskDefinition["triggerMode"] =
       rawBody["triggerMode"] === "scheduled" || rawBody["triggerMode"] === "email"
         ? rawBody["triggerMode"]
-        : "manual";
+        : source === "manual"
+          ? "manual"
+          : "scheduled";
+    const scheduleKind: NonNullable<OvernightTaskDefinition["scheduleKind"]> =
+      rawBody["scheduleKind"] === "once" || rawBody["scheduleKind"] === "recurring"
+        ? rawBody["scheduleKind"]
+        : source === "manual" && triggerMode === "scheduled"
+          ? "recurring"
+          : "once";
     const now = this.now();
     const task: OvernightTaskDefinition = {
       id: `task-${now}-${NodeCrypto.randomUUID().slice(0, 6)}`,
@@ -7076,6 +7413,9 @@ export class OvernightRouteService {
       verifyCommand:
         typeof rawBody["verifyCommand"] === "string" ? rawBody["verifyCommand"].trim() : "",
       triggerMode,
+      scheduleKind,
+      source,
+      sourceMessageId,
       sendEmailReport: rawBody["sendEmailReport"] !== false,
       reportRecipient:
         typeof rawBody["reportRecipient"] === "string"
@@ -7091,6 +7431,13 @@ export class OvernightRouteService {
     };
     this.tasks.unshift(task);
     this.persistTasks();
+    if (sourceMessageId) {
+      const inboxMatch = this.emailInbox.find((entry) => entry.messageId === sourceMessageId);
+      if (inboxMatch) {
+        inboxMatch.routedTaskId = task.id;
+        this.persistEmailInbox();
+      }
+    }
     return { ok: true, task: structuredClone(task) };
   }
 
@@ -7137,6 +7484,9 @@ export class OvernightRouteService {
       rawBody["triggerMode"] === "email"
     ) {
       task.triggerMode = rawBody["triggerMode"];
+    }
+    if (rawBody["scheduleKind"] === "once" || rawBody["scheduleKind"] === "recurring") {
+      task.scheduleKind = rawBody["scheduleKind"];
     }
     if (typeof rawBody["sendEmailReport"] === "boolean") {
       task.sendEmailReport = rawBody["sendEmailReport"];
@@ -7353,6 +7703,9 @@ export class OvernightRouteService {
           linkedTask.lastRunId = record.id;
           linkedTask.lastRunStatus = record.status;
           linkedTask.lastRunAt = record.completedAt;
+          if (linkedTask.scheduleKind === "once" && record.status === "completed") {
+            linkedTask.enabled = false;
+          }
           this.persistTasks();
         }
       }
@@ -7432,6 +7785,13 @@ export class OvernightRouteService {
     const existing = this.runs.find((item) => item.id === runId);
     if (!existing) {
       throw new BusinessRouteError(404, "RUN_NOT_FOUND", `未找到运行记录：${runId}`);
+    }
+    if (existing.jobId.startsWith("chief-mail-")) {
+      throw new BusinessRouteError(
+        400,
+        "INVALID_ACTION",
+        "主秘书普通邮件记录不可作为夜间工场代码任务重跑。",
+      );
     }
     const body = isPlainRecord(rawBody) ? rawBody : {};
     return this.runManualTask(

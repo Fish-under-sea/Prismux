@@ -398,7 +398,7 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
     });
   };
   const openEmailSettings = () => {
-    void navigate({ to: "/overnight-factory", hash: "email-routing" });
+    void navigate({ to: "/settings/memory", hash: "email" });
   };
   const openFactorySettings = () => {
     void navigate({ to: "/overnight-factory", hash: "factory" });

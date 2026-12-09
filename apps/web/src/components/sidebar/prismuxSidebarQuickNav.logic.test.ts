@@ -70,13 +70,13 @@ describe("Orca-aligned Prismux sidebar quick-nav logic", () => {
 
     expect(getPrismuxSidebarQuickNavCopy("zh")).toEqual({
       tasks: "任务面板",
-      workspaceBoard: "工作区板",
+      workspaceBoard: "实时指挥台",
       scheduledTasks: "定时任务",
-      overnightFactory: "夜间工场与邮箱",
+      overnightFactory: "夜间工场",
     });
     expect(getPrismuxSidebarQuickNavCopy("en")).toEqual({
       tasks: "Tasks",
-      workspaceBoard: "Workspace board",
+      workspaceBoard: "Mission Control",
       scheduledTasks: "Scheduled Tasks",
       overnightFactory: "Overnight Factory",
     });

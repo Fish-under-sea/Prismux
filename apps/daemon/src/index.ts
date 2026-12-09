@@ -627,6 +627,9 @@ export class PrismuxDaemon {
       coreBridge: this.coreChiefBridge,
       groupPool: this.groupChatWorkerPool,
       policyGuard: this.subscriptionOrchestrationGuard,
+      shouldSkipAutoEmailReply: (input) =>
+        this.overnightRouteService.hasInboundEmailBeenReplied(input.inReplyTo, input.recipient),
+      onInboundEmailSettled: (input) => this.overnightRouteService.markInboundEmailSettled(input),
       fallbackOwnerReply: (req) => this.chiefResponder.replyDirectFallback(req),
       onPushOwnerOutbound: async (payload) => {
         if (payload.channel === "qq_private") {
@@ -666,6 +669,7 @@ export class PrismuxDaemon {
           subject: payload.subject,
           text: payload.message,
           inReplyTo: payload.inReplyTo,
+          skipIfAlreadyReplied: true,
         });
       },
     });
