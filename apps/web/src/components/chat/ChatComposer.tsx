@@ -4177,13 +4177,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             data-composer-split-arena-button="true"
                             aria-label={gt("Split Arena (dual-model comparison)")}
                             onClick={() => openSplitArenaDialog(promptRef.current)}
-                            className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-transparent px-2 text-xs font-medium text-foreground/78 transition-colors outline-none hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-foreground/25 dark:text-foreground/76 dark:hover:bg-white/10 dark:hover:text-foreground"
+                            className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-transparent text-foreground/78 transition-colors outline-none hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-foreground/25 dark:text-foreground/76 dark:hover:bg-white/10 dark:hover:text-foreground"
                           >
                             <SwordsIcon
                               className="size-3.5 shrink-0 opacity-75"
                               aria-hidden="true"
                             />
-                            <span className="whitespace-nowrap">{gt("Split Arena")}</span>
                           </button>
                         }
                       />

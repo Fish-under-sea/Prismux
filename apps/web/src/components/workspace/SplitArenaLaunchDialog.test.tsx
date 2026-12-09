@@ -49,5 +49,8 @@ describe("SplitArenaLaunchDialog structural & tri-mode UI invariants", () => {
     expect(splitArenaBtnIdx).toBeGreaterThan(topTrayStart);
     expect(splitArenaBtnIdx).toBeLessThan(collabIdx);
     expect(collabIdx).toBeLessThan(innerCardStart);
+    const btnSnippet = composerSource.slice(splitArenaBtnIdx, collabIdx);
+    expect(btnSnippet).toContain("SwordsIcon");
+    expect(btnSnippet).not.toContain('gt("Split Arena")');
   });
 });
