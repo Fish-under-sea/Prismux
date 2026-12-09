@@ -19,6 +19,7 @@ import {
   KeyRoundIcon,
   QrCodeIcon,
   Settings2Icon,
+  SmartphoneIcon,
   WifiOffIcon,
 } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
@@ -185,6 +186,11 @@ export function PrismuxRemoteConnectDialog({
     void navigate({ to: "/settings/connections", hash: "remote-access" });
   };
 
+  const handlePreviewPocketReview = () => {
+    onOpenChange(false);
+    void navigate({ to: "/pocket" });
+  };
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogPopup data-testid="prismux-remote-connect-dialog" className="max-w-lg">
@@ -298,6 +304,9 @@ export function PrismuxRemoteConnectDialog({
                         </span>
                       </Button>
                     ) : null}
+                    <p className="text-2xs leading-relaxed text-muted-foreground">
+                      {copy.mobileWebPocketHint}
+                    </p>
                   </div>
                 </div>
               </>
@@ -331,9 +340,21 @@ export function PrismuxRemoteConnectDialog({
             <Settings2Icon aria-hidden className="size-3.5" />
             <span>{copy.openSharingSettings}</span>
           </Button>
-          <Button type="button" size="sm" variant="outline" onClick={() => onOpenChange(false)}>
-            {copy.close}
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              data-testid="remote-connect-preview-pocket"
+              onClick={handlePreviewPocketReview}
+            >
+              <SmartphoneIcon aria-hidden className="size-3.5" />
+              <span>{copy.previewPocketReview}</span>
+            </Button>
+            <Button type="button" size="sm" variant="outline" onClick={() => onOpenChange(false)}>
+              {copy.close}
+            </Button>
+          </div>
         </DialogFooter>
       </DialogPopup>
     </Dialog>

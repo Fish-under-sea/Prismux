@@ -868,4 +868,28 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
     expect(m(msg("Expand changed files"))).toBe("展开已更改的文件");
     expect(m(msg("Collapse changed files"))).toBe("折叠已更改的文件");
   });
+
+  it("translates Cache Assassin Radar and Pocket Review Mobile Cockpit strings to Simplified Chinese", () => {
+    expect(m(msg("Cache Radar"))).toBe("缓存雷达");
+    expect(m(msg("TTL window"))).toBe("TTL 窗口");
+    expect(m(msg("Prefix drift"))).toBe("前缀漂移");
+    expect(m(msg("Tools / MCP prefix shift"))).toBe("工具 / MCP 前缀变动");
+    expect(m(msg("System prompt shift"))).toBe("系统提示变动");
+    expect(m(msg("TTL expired"))).toBe("TTL 超时过期");
+    expect(m(msg("Model switched"))).toBe("切换模型");
+    expect(m(msg("Cache drop events"))).toBe("缓存掉落次数");
+    expect(m(msg("Estimated extra spend"))).toBe("估算额外开销");
+    expect(m(msg("Top suspect"))).toBe("头号刺客来源");
+    expect(m(msg("Cache hit dropped"))).toBe("缓存命中率骤降");
+    expect(m(msg("Inspect Radar"))).toBe("查看雷达");
+    expect(m(msg("Pocket Review"))).toBe("口袋审码");
+    expect(m(msg("Desktop View"))).toBe("桌面视图");
+    expect(m(msg("Code Diff"))).toBe("代码变更");
+    expect(m(msg("Request changes"))).toBe("请求修改");
+    expect(m(msg("Add unit tests"))).toBe("补齐单测");
+    expect(m(msg("Narrow change scope"))).toBe("缩小改动范围");
+    expect(m(msg("Check edge cases"))).toBe("检查边界条件");
+    expect(m(msg("Active agents"))).toBe("运行中 Agent");
+    expect(m(msg("Cache Assassin Radar"))).toBe("缓存刺客抓捕雷达");
+  });
 });

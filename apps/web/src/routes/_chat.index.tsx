@@ -2,11 +2,15 @@ import { useAtomValue } from "@effect/atom-react";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { scopeProjectRef } from "@prismux/client-runtime/environment";
-import { createFileRoute, useRouter } from "@tanstack/react-router";
+import { createFileRoute, redirect, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { isElectron } from "../env";
+import {
+  readPocketDesktopOptOut,
+  shouldAutoEnterPocketView,
+} from "../components/pocket/pocketReview.logic";
 import { NoProjectsHero } from "../components/NoProjectsHero";
 import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
 import { isChiefWorkspaceProject } from "../components/sidebar/sidebarWorkspaceGrouping";
@@ -297,5 +301,16 @@ function DraftStartError({ onRetry }: { readonly onRetry: () => void }) {
 }
 
 export const Route = createFileRoute("/_chat/")({
+  beforeLoad: () => {
+    if (
+      shouldAutoEnterPocketView({
+        isElectronApp: isElectron,
+        viewportWidth: typeof window !== "undefined" ? window.innerWidth : 1280,
+        desktopOptOut: readPocketDesktopOptOut(),
+      })
+    ) {
+      throw redirect({ to: "/pocket", replace: true });
+    }
+  },
   component: ChatIndexRouteView,
 });

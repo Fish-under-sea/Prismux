@@ -47,6 +47,8 @@ export interface PrismuxRemoteConnectCopy {
   readonly mobileWebCreatingPairing: string;
   readonly mobileWebPairingReadyBadge: string;
   readonly mobileWebConnectedSessions: (count: number) => string;
+  readonly mobileWebPocketHint: string;
+  readonly previewPocketReview: string;
   readonly copyLink: string;
   readonly copied: string;
   readonly openSharingSettings: string;
@@ -65,6 +67,8 @@ const ZH_COPY: PrismuxRemoteConnectCopy = {
   mobileWebCreatingPairing: "正在生成配对码…",
   mobileWebPairingReadyBadge: "已含一次性配对令牌",
   mobileWebConnectedSessions: (count) => `当前已授权设备会话：${count} 台`,
+  mobileWebPocketHint: "手机扫码后默认进入「口袋审码」划卡视图，可随时右上角切换桌面完整视图。",
+  previewPocketReview: "预览口袋审码",
   copyLink: "复制链接",
   copied: "已复制",
   openSharingSettings: "环境与扫码远控设置",
@@ -84,6 +88,9 @@ const EN_COPY: PrismuxRemoteConnectCopy = {
   mobileWebCreatingPairing: "Creating pairing link…",
   mobileWebPairingReadyBadge: "One-time pairing token embedded",
   mobileWebConnectedSessions: (count) => `Authorized client sessions: ${count}`,
+  mobileWebPocketHint:
+    "Phones land directly in Pocket Review swipe view and can switch to the full desktop view anytime.",
+  previewPocketReview: "Preview Pocket Review",
   copyLink: "Copy link",
   copied: "Copied",
   openSharingSettings: "Environments & remote access",
