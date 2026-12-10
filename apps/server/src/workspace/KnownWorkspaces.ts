@@ -13,7 +13,11 @@ import * as ServerConfig from "../config.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { isFilesystemRoot, managedWorktreesDirectories } from "../worktreesDirectory.ts";
+import {
+  isFilesystemRoot,
+  managedProjectWorktreesDirectories,
+  managedWorktreesDirectories,
+} from "../worktreesDirectory.ts";
 
 export class UnknownWorkspaceError extends Schema.TaggedError<UnknownWorkspaceError>()(
   "UnknownWorkspaceError",
@@ -71,18 +75,19 @@ export const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => ({ worktreesDirectory: "", previousWorktreesDirectories: [] })),
       );
       const home = yield* HostProcess.HomeDirectory;
-      const managedDirectories = managedWorktreesDirectories(
-        worktreeSettings,
-        config.worktreesDir,
-        path,
-        home,
-      );
+      const projects = yield* projectStore.listShells().pipe(Effect.orElseSucceed(() => []));
+      const managedDirectories = [
+        ...managedWorktreesDirectories(worktreeSettings, config.worktreesDir, path, home),
+        ...managedProjectWorktreesDirectories(
+          projects.map((project) => project.workspaceRoot),
+          path,
+        ),
+      ];
       const managed = (yield* Effect.forEach(managedDirectories, resolveRoot)).filter(
         (root) => root !== null,
       );
       if (managed.some(within)) return true;
 
-      const projects = yield* projectStore.listShells().pipe(Effect.orElseSucceed(() => []));
       for (const project of projects) {
         if (within(yield* resolveRoot(project.workspaceRoot))) return true;
       }

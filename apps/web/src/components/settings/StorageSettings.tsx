@@ -1,7 +1,9 @@
-import type {
-  StorageCleanupReport,
-  StorageCleanupSettings,
-  WorktreeCleanupRules,
+import {
+  resolveEffectiveWorktreeLocationMode,
+  type StorageCleanupReport,
+  type StorageCleanupSettings,
+  type WorktreeCleanupRules,
+  type WorktreeLocationMode,
 } from "@prismux/core-contracts";
 import { resolvePastedPath } from "@prismux/core-shared/path";
 import { resolveWorktreeCleanup } from "@prismux/core-shared/projectSettings";
@@ -57,7 +59,7 @@ export function WorktreesDirectoryRow() {
   const { connectedEnvironments, targets } = useSettingsScope();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
-  const mixed = useScopedSettingsMixed(["worktreesDirectory"]);
+  const mixed = useScopedSettingsMixed(["worktreeLocationMode", "worktreesDirectory"]);
   const edited = useRef(false);
   const draft = useRef("");
   if (
@@ -68,48 +70,120 @@ export function WorktreesDirectoryRow() {
   )
     return null;
   const scopeKey = targets.map((target) => target.environmentId).join(",");
+  const effectiveMode: WorktreeLocationMode = resolveEffectiveWorktreeLocationMode(settings);
+  const showCustomInput = !mixed && effectiveMode === "custom";
+  const isModified =
+    mixed || effectiveMode !== "project-sibling" || settings.worktreesDirectory !== "";
+
+  const modeLabels: Record<WorktreeLocationMode, string> = {
+    "project-sibling": gt("Project sibling folder (Recommended)"),
+    "project-inside": gt("Inside project folder (.prismux/worktrees)"),
+    "prismux-home": gt("Prismux home folder (~/.prismux/worktrees)"),
+    custom: gt("Custom fixed folder"),
+  };
+
+  const modeDescription =
+    effectiveMode === "project-sibling"
+      ? gt(
+          "Creates new worktrees in a .prismux-worktrees folder beside each project on the same drive. Existing worktrees stay where they are.",
+        )
+      : effectiveMode === "project-inside"
+        ? gt(
+            "Creates new worktrees inside the project's .prismux/worktrees folder and automatically excludes it via .git/info/exclude.",
+          )
+        : effectiveMode === "prismux-home"
+          ? gt(
+              "Creates all new worktrees in the legacy Prismux home directory (~/.prismux/worktrees).",
+            )
+          : gt(
+              "Stores all new worktrees in one fixed absolute folder on any drive, such as D:\\worktrees or ~/worktrees. Existing worktrees stay where they are.",
+            );
 
   return (
-    <SettingsRow
-      {...setting("storage-worktrees-location")}
-      description={gt(
-        "Folder where new worktrees are created, on any drive, such as D:\\worktrees or ~/worktrees. Existing worktrees stay where they are. Leave empty to use the Prismux home folder.",
-      )}
-      serverScoped
-      settingKeys={["worktreesDirectory"]}
-      resetAction={
-        mixed || settings.worktreesDirectory !== "" ? (
-          <SettingResetButton
-            ariaLabel={gt("Reset worktree location to default")}
-            onClick={() => updateSettings({ worktreesDirectory: "" })}
-          />
-        ) : null
-      }
-      control={
-        <Input
-          key={`${scopeKey}:${mixed}:${settings.worktreesDirectory}`}
-          aria-label={gt("Worktree location")}
-          autoCapitalize="none"
-          spellCheck={false}
-          placeholder={mixed ? gt("Mixed") : gt("Default")}
-          defaultValue={mixed ? "" : settings.worktreesDirectory}
-          onFocus={(event) => {
-            draft.current = event.target.value;
-          }}
-          onChange={(event) => {
-            edited.current = true;
-            draft.current = resolvePastedPath(draft.current, event.target.value);
-            event.target.value = draft.current;
-          }}
-          onBlur={(event) => {
-            const value = event.target.value.trim();
-            if (edited.current && (mixed || value !== settings.worktreesDirectory))
-              updateSettings({ worktreesDirectory: value });
-            edited.current = false;
-          }}
-        />
-      }
-    />
+    <div className="flex flex-col">
+      <SettingsRow
+        {...setting("storage-worktrees-location")}
+        description={modeDescription}
+        serverScoped
+        settingKeys={["worktreeLocationMode", "worktreesDirectory"]}
+        resetAction={
+          isModified ? (
+            <SettingResetButton
+              ariaLabel={gt("Reset worktree location to default")}
+              onClick={() => updateSettings({ worktreeLocationMode: null, worktreesDirectory: "" })}
+            />
+          ) : null
+        }
+        control={
+          <Select
+            value={mixed ? "" : effectiveMode}
+            onValueChange={(value) => {
+              if (
+                value !== "project-sibling" &&
+                value !== "project-inside" &&
+                value !== "prismux-home" &&
+                value !== "custom"
+              ) {
+                return;
+              }
+              if (value === "custom") {
+                updateSettings({ worktreeLocationMode: "custom" });
+              } else {
+                updateSettings({ worktreeLocationMode: value, worktreesDirectory: "" });
+              }
+            }}
+          >
+            <SelectTrigger
+              size="sm"
+              className="w-full sm:w-64"
+              aria-label={gt("Worktree location mode")}
+            >
+              <SelectValue>{mixed ? gt("Mixed") : modeLabels[effectiveMode]}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              <SelectItem value="project-sibling">{modeLabels["project-sibling"]}</SelectItem>
+              <SelectItem value="project-inside">{modeLabels["project-inside"]}</SelectItem>
+              <SelectItem value="prismux-home">{modeLabels["prismux-home"]}</SelectItem>
+              <SelectItem value="custom">{modeLabels.custom}</SelectItem>
+            </SelectPopup>
+          </Select>
+        }
+      />
+      <AnimatedHeight>
+        {showCustomInput ? (
+          <div className="px-4 pb-3.5 pt-1">
+            <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
+              <span className="text-xs text-muted-foreground">
+                {gt("Fixed folder path (all new worktrees will be created here)")}
+              </span>
+              <Input
+                key={`${scopeKey}:${mixed}:${settings.worktreesDirectory}`}
+                aria-label={gt("Worktree location")}
+                className="w-full sm:w-72"
+                autoCapitalize="none"
+                spellCheck={false}
+                placeholder={gt("e.g. D:\\worktrees or ~/worktrees")}
+                defaultValue={mixed ? "" : settings.worktreesDirectory}
+                onFocus={(event) => {
+                  draft.current = event.target.value;
+                }}
+                onChange={(event) => {
+                  edited.current = true;
+                  draft.current = resolvePastedPath(draft.current, event.target.value);
+                  event.target.value = draft.current;
+                }}
+                onBlur={(event) => {
+                  const value = event.target.value.trim();
+                  if (edited.current && (mixed || value !== settings.worktreesDirectory))
+                    updateSettings({ worktreeLocationMode: "custom", worktreesDirectory: value });
+                  edited.current = false;
+                }}
+              />
+            </div>
+          </div>
+        ) : null}
+      </AnimatedHeight>
+    </div>
   );
 }
 

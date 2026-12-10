@@ -1477,6 +1477,24 @@ export const CloudSpeechCredentials = Schema.Struct({
   openrouter: CloudSpeechCredential,
 });
 
+export const WorktreeLocationMode = Schema.Literals([
+  "project-sibling",
+  "project-inside",
+  "prismux-home",
+  "custom",
+]);
+export type WorktreeLocationMode = typeof WorktreeLocationMode.Type;
+
+export function resolveEffectiveWorktreeLocationMode(settings: {
+  readonly worktreeLocationMode?: WorktreeLocationMode | null | undefined;
+  readonly worktreesDirectory?: string | undefined;
+}): WorktreeLocationMode {
+  if (settings.worktreeLocationMode != null) {
+    return settings.worktreeLocationMode;
+  }
+  return (settings.worktreesDirectory ?? "").trim() !== "" ? "custom" : "project-sibling";
+}
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1488,6 +1506,9 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(Schema.decodeSync(StorageCleanupSettings)({}))),
   ),
 
+  worktreeLocationMode: Schema.NullOr(WorktreeLocationMode).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   worktreesDirectory: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** macOS only, Labs beta: clone new worktrees from a cached checkout instead of writing every file. */
   fastWorktreeCheckout: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
@@ -2025,6 +2046,7 @@ export const ServerSettingsPatch = Schema.Struct({
       logsAfterDays: Schema.optionalKey(StorageRetentionDays),
     }),
   ),
+  worktreeLocationMode: Schema.optionalKey(Schema.NullOr(WorktreeLocationMode)),
   worktreesDirectory: Schema.optionalKey(TrimmedString),
   fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
   responseStreamingMode: Schema.optionalKey(ResponseStreamingMode),

@@ -60,7 +60,10 @@ import {
 } from "./VcsProcess.ts";
 import { makeWorktreeCheckoutCache } from "./worktreeCheckoutCache.ts";
 import { removeLinkedWorktree } from "./worktreeRemoval.ts";
-import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
+import {
+  ensureInsideWorktreeGitExclude,
+  resolveWorktreeCreationLocation,
+} from "../worktreesDirectory.ts";
 import {
   parseRemoteNames,
   parseRemoteNamesInGitOrder,
@@ -5912,13 +5915,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const repoName = path.basename(path.resolve(input.cwd));
     let worktreePath = input.path;
     if (worktreePath == null) {
-      const parentDir = resolveWorktreesDirectory(
-        options?.worktreesDirectory ?? "",
-        worktreesDir,
+      const location = resolveWorktreeCreationLocation({
+        worktreeLocationMode: options?.worktreeLocationMode,
+        worktreesDirectory: options?.worktreesDirectory ?? "",
+        defaultDir: worktreesDir,
+        projectRoot: input.cwd,
         path,
-        yield* HostProcess.HomeDirectory,
-      );
-      if (parentDir === null) {
+        home: yield* HostProcess.HomeDirectory,
+      });
+      if (location === null) {
         return yield* new GitCommandError({
           operation: "GitVcsDriver.createWorktree",
           command: "git worktree add",
@@ -5926,7 +5931,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           detail: `The worktree location "${options?.worktreesDirectory}" must be an absolute folder on this machine, not a drive root. Change it in Settings → Worktrees.`,
         });
       }
-      const identity = `${yield* readGitCommonDir(input.cwd)}\0${targetBranch}`;
+      const gitCommonDir = yield* readGitCommonDir(input.cwd);
+      if (location.mode === "project-inside" && gitCommonDir !== null) {
+        yield* ensureInsideWorktreeGitExclude(gitCommonDir, fileSystem, path);
+      }
+      const identity = `${gitCommonDir}\0${targetBranch}`;
       const hash = yield* digest.digest(Digest.sha256, new TextEncoder().encode(identity));
       // UTF-8 bytes bound UTF-16 length too, leaving room for files on Windows.
       let prefix = "";
@@ -5934,7 +5943,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         if (Buffer.byteLength(prefix + character) > 23) break;
         prefix += character;
       }
-      const basePath = path.join(parentDir, repoName, `${prefix}-${Hex.encode(hash).slice(0, 16)}`);
+      const basePath = location.includeRepoSubdir
+        ? path.join(location.parentDir, repoName, `${prefix}-${Hex.encode(hash).slice(0, 16)}`)
+        : path.join(location.parentDir, `${prefix}-${Hex.encode(hash).slice(0, 16)}`);
       // The name is stable per branch, so a folder left by an earlier worktree must not block it.
       worktreePath = basePath;
       for (

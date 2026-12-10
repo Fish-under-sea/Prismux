@@ -827,6 +827,7 @@ function isPrismuxManagedWorktree(
   const normalized = normalizeForWorktreeMatch(candidatePath, caseFold);
   return (
     normalized.startsWith(normalizeForWorktreeMatch(worktreesDir, caseFold)) ||
+    normalized.includes("/.prismux-worktrees/") ||
     normalized.includes("/.prismux/worktrees/") ||
     normalized.includes("/.t3/worktrees/")
   );

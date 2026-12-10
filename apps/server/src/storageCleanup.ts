@@ -62,7 +62,11 @@ import * as WorktreeBranchSync from "./orchestration-v2/WorktreeBranchSync.ts";
 import { forkParked } from "./serverActivation.ts";
 import * as Settings from "./serverSettings.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
-import { isFilesystemRoot, managedWorktreesDirectories } from "./worktreesDirectory.ts";
+import {
+  isFilesystemRoot,
+  managedProjectWorktreesDirectories,
+  managedWorktreesDirectories,
+} from "./worktreesDirectory.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
 import { isLinkedWorktree, removeLinkedWorktree } from "./vcs/worktreeRemoval.ts";
@@ -1152,14 +1156,24 @@ const make = Effect.gen(function* () {
     // copied settings can point at the developer's real worktrees.
     const isWorktreeDevHome =
       (yield* resolveWorktreePrismuxHome(config.baseDir)) === path.resolve(config.baseDir);
+    const projectWorkspaceRoots = yield* sql<{ workspaceRoot: string }>`
+      SELECT DISTINCT workspace_root AS "workspaceRoot" FROM projection_projects
+    `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.map((rows) => rows.map((row) => row.workspaceRoot)),
+      Effect.orElseSucceed((): ReadonlyArray<string> => []),
+    );
     for (const directory of isWorktreeDevHome
       ? [config.worktreesDir]
-      : managedWorktreesDirectories(
-          serverSettings,
-          config.worktreesDir,
-          path,
-          yield* HostProcess.HomeDirectory,
-        )) {
+      : [
+          ...managedWorktreesDirectories(
+            serverSettings,
+            config.worktreesDir,
+            path,
+            yield* HostProcess.HomeDirectory,
+          ),
+          ...managedProjectWorktreesDirectories(projectWorkspaceRoots, path),
+        ]) {
       const root = yield* fs.exists(directory).pipe(
         Effect.flatMap((exists) => (exists ? fs.realPath(directory) : Effect.succeed(null))),
         Effect.orElseSucceed(() => null),

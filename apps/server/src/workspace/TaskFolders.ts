@@ -42,7 +42,7 @@ import {
   removeEmptyDirectory,
   type RemoveEmptyDirectoryError,
 } from "../vcs/removeEmptyDirectory.ts";
-import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
+import { resolveWorktreeCreationLocation } from "../worktreesDirectory.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
 import { projectFolders, parseGitmodulesPaths } from "./WorkspaceFolders.ts";
@@ -652,14 +652,18 @@ const make = Effect.gen(function* () {
     taskPlan: TaskFolderPlan,
     branch: string,
   ) {
-    const parent = resolveWorktreesDirectory(
-      (yield* settings.getSettings.pipe(Effect.orElseSucceed(() => ({ worktreesDirectory: "" }))))
-        .worktreesDirectory,
-      config.worktreesDir,
-      path,
-      yield* HostProcess.HomeDirectory,
+    const worktreeSettings = yield* settings.getSettings.pipe(
+      Effect.orElseSucceed(() => ({ worktreeLocationMode: null, worktreesDirectory: "" })),
     );
-    if (parent === null) {
+    const location = resolveWorktreeCreationLocation({
+      worktreeLocationMode: worktreeSettings.worktreeLocationMode,
+      worktreesDirectory: worktreeSettings.worktreesDirectory,
+      defaultDir: config.worktreesDir,
+      projectRoot: taskPlan.anchor,
+      path,
+      home: yield* HostProcess.HomeDirectory,
+    });
+    if (location === null) {
       return yield* new TaskFolderError({
         operation: "create",
         detail:
@@ -676,11 +680,13 @@ const make = Effect.gen(function* () {
       if (Buffer.byteLength(prefix + character) > 23) break;
       prefix += character;
     }
-    const base = path.join(
-      parent,
-      path.basename(taskPlan.anchor) || "workspace",
-      `${prefix}-${Hex.encode(hash).slice(0, 16)}`,
-    );
+    const base = location.includeRepoSubdir
+      ? path.join(
+          location.parentDir,
+          path.basename(taskPlan.anchor) || "workspace",
+          `${prefix}-${Hex.encode(hash).slice(0, 16)}`,
+        )
+      : path.join(location.parentDir, `${prefix}-${Hex.encode(hash).slice(0, 16)}`);
     const allocateFailed = fail("create", "Could not create the worktree folder");
     yield* fileSystem
       .makeDirectory(path.dirname(base), { recursive: true })

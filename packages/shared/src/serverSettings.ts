@@ -660,6 +660,11 @@ export function applyServerSettingsPatch(
               ? [current.worktreesDirectory]
               : []),
           ],
+          ...(patch.worktreeLocationMode === undefined
+            ? {
+                worktreeLocationMode: patch.worktreesDirectory !== "" ? ("custom" as const) : null,
+              }
+            : {}),
         }
       : {}),
     // Per host, a patched field replaces the saved one: deepMerge would keep a cleared account pin.

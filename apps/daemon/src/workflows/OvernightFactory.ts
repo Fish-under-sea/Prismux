@@ -2810,8 +2810,15 @@ export class OvernightFactory {
       email.receivedAt ?? startedAt,
     );
 
-    const worktreeRoot =
-      this.worktreeBaseDir ?? join(tmpdir(), `${BRAND.appSlug}-factory-worktrees`);
+    const defaultProjectWorktreeRoot = (() => {
+      const resolvedRepo = resolve(repoTarget.repoPath);
+      const repoParent = dirname(resolvedRepo);
+      if (repoParent && repoParent !== resolvedRepo) {
+        return join(repoParent, ".prismux-worktrees", basename(resolvedRepo), "factory-jobs");
+      }
+      return join(tmpdir(), `${BRAND.appSlug}-factory-worktrees`);
+    })();
+    const worktreeRoot = this.worktreeBaseDir ?? defaultProjectWorktreeRoot;
     const worktreePath = runOptions?.worktreePath ?? join(worktreeRoot, jobId);
 
     const sourceThreadId = `factory-inbound-${jobId}`;

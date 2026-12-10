@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
@@ -25,6 +26,7 @@ import {
   type ThreadPullRequestKey,
 } from "@prismux/core-contracts";
 import type { ReviewGuideStackLayer } from "@prismux/provider-core/server/textGeneration";
+import * as HostProcess from "@prismux/core-shared/HostProcess";
 import { resolveProjectSettings } from "@prismux/core-shared/projectSettings";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 
@@ -37,6 +39,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { PATCH_RENDER_PREFIX_ARGS } from "../vcs/GitVcsDriverCore.ts";
+import { resolveWorktreeCreationLocation } from "../worktreesDirectory.ts";
 import { listLinkedPullRequestThreads } from "./linkedThreads.ts";
 import * as PullRequestService from "./PullRequestService.ts";
 import { ownPullRequestRepositories, pullRequestSyncKey } from "./pullRequestSyncKey.ts";
@@ -79,6 +82,8 @@ const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const threadsOpt = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
   const sqlOpt = yield* Effect.serviceOption(SqlClient.SqlClient);
+  const pathOpt = yield* Effect.serviceOption(Path.Path);
+  const homeDirOpt = yield* Effect.serviceOption(HostProcess.HomeDirectory);
   const serviceScope = yield* Effect.scope;
   const runs = yield* Ref.make<ReadonlyMap<string, PullRequestReviewGuideRun>>(new Map());
   let runCounter = 0;
@@ -292,8 +297,26 @@ const make = Effect.gen(function* () {
       },
       { concurrency: 4 },
     );
+    const reviewWorktreesBase = yield* Effect.gen(function* () {
+      if (Option.isNone(pathOpt)) return config.worktreesDir;
+      const pathService = pathOpt.value;
+      const currentSettings = yield* serverSettings.getSettings.pipe(
+        Effect.orElseSucceed(() => ({ worktreeLocationMode: null, worktreesDirectory: "" })),
+      );
+      const location = resolveWorktreeCreationLocation({
+        worktreeLocationMode: currentSettings.worktreeLocationMode,
+        worktreesDirectory: currentSettings.worktreesDirectory,
+        defaultDir: config.worktreesDir,
+        projectRoot: workspaceRoot,
+        path: pathService,
+        home: Option.getOrElse(homeDirOpt, () => ""),
+      });
+      if (location === null) return config.worktreesDir;
+      yield* fileSystem.makeDirectory(location.parentDir, { recursive: true }).pipe(Effect.ignore);
+      return location.parentDir;
+    });
     const directory = yield* fileSystem.makeTempDirectoryScoped({
-      directory: config.worktreesDir,
+      directory: reviewWorktreesBase,
       prefix: "review-guide-",
     });
     const path = `${directory}/checkout`;
