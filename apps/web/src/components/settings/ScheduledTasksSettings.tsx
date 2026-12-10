@@ -155,6 +155,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
+import { TimePicker } from "../ui/time-picker";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
@@ -2681,17 +2682,16 @@ function ScheduledTaskEditorForm({
                   <Label htmlFor="scheduled-task-time">
                     <T>Run at</T>
                   </Label>
-                  <Input
-                    type="time"
+                  <TimePicker
                     id="scheduled-task-time"
                     aria-describedby={
                       runAtZone === undefined ? undefined : "scheduled-task-time-zone"
                     }
-                    nativeInput
                     className="w-32"
                     value={draft.timeOfDay}
-                    onChange={(event) =>
-                      setDraft((current) => ({ ...current, timeOfDay: event.target.value }))
+                    presets={["09:00", "12:00", "18:00", "23:00"]}
+                    onValueChange={(next) =>
+                      setDraft((current) => ({ ...current, timeOfDay: next }))
                     }
                   />
                   {runAtZone === undefined ? null : (

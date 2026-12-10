@@ -19,12 +19,14 @@ function parseTimeValue(value: string): { readonly hour: string; readonly minute
 }
 
 export interface TimePickerProps {
+  readonly id?: string | undefined;
   readonly value: string;
   readonly onValueChange: (next: string) => void;
-  readonly ariaLabel?: string;
-  readonly presets?: ReadonlyArray<string>;
-  readonly className?: string;
-  readonly disabled?: boolean;
+  readonly ariaLabel?: string | undefined;
+  readonly "aria-describedby"?: string | undefined;
+  readonly presets?: ReadonlyArray<string> | undefined;
+  readonly className?: string | undefined;
+  readonly disabled?: boolean | undefined;
   readonly "data-pmx-work-panel-control"?: string;
   readonly "data-pmx-chief-dream-nightly-time"?: string;
   readonly "data-pmx-chief-dream-window-start"?: string;
@@ -37,6 +39,7 @@ export interface TimePickerProps {
  * `<input type="time">` popups to prevent AM/PM clipping and OS chrome mismatch.
  */
 export function TimePicker({
+  id,
   value,
   onValueChange,
   ariaLabel,
@@ -75,9 +78,11 @@ export function TimePicker({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
+        id={id}
         type="button"
         disabled={disabled}
         aria-label={ariaLabel}
+        aria-describedby={rest["aria-describedby"]}
         data-pmx-work-panel-control={rest["data-pmx-work-panel-control"]}
         data-pmx-chief-dream-nightly-time={rest["data-pmx-chief-dream-nightly-time"]}
         data-pmx-chief-dream-window-start={rest["data-pmx-chief-dream-window-start"]}

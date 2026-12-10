@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { lstat as lstatAsync, readdir as readdirAsync, rm as rmAsync } from "node:fs/promises";
 import net from "node:net";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import process from "node:process";
 import { StringDecoder } from "node:string_decoder";
@@ -93,6 +93,105 @@ async function computeEntryBytesSafe(targetPath: string, depth = 0): Promise<num
   } catch {
     return 0;
   }
+}
+
+type FactoryWorktreeLocationMode = "project-sibling" | "project-inside" | "prismux-home" | "custom";
+
+function readPrismuxWorktreeSettings(): {
+  readonly mode: FactoryWorktreeLocationMode;
+  readonly customDir: string;
+} {
+  const home = homedir();
+  const prismuxHome = process.env["PRISMUX_HOME"]?.trim() || join(home, `.${BRAND.appSlug}`);
+  for (const candidate of [
+    join(prismuxHome, "userdata", "settings.json"),
+    join(prismuxHome, "dev", "settings.json"),
+  ]) {
+    if (!existsSync(candidate)) continue;
+    try {
+      const parsed = JSON.parse(readFileSync(candidate, "utf8")) as Record<string, unknown>;
+      const rawDir =
+        typeof parsed["worktreesDirectory"] === "string" ? parsed["worktreesDirectory"].trim() : "";
+      const rawMode = parsed["worktreeLocationMode"];
+      const validMode =
+        rawMode === "project-sibling" ||
+        rawMode === "project-inside" ||
+        rawMode === "prismux-home" ||
+        rawMode === "custom"
+          ? rawMode
+          : null;
+      return {
+        mode: validMode ?? (rawDir !== "" ? "custom" : "project-sibling"),
+        customDir: rawDir,
+      };
+    } catch {
+      // Ignore unreadable settings and try fallback.
+    }
+  }
+  return { mode: "project-sibling", customDir: "" };
+}
+
+function ensureInsideFactoryGitExclude(repoPath: string): void {
+  const gitEntry = join(repoPath, ".git");
+  const excludePath = join(gitEntry, "info", "exclude");
+  try {
+    if (!existsSync(gitEntry)) return;
+    const existing = existsSync(excludePath) ? readFileSync(excludePath, "utf8") : "";
+    const lines = existing.split(/\r?\n/).map((line) => line.trim());
+    if (
+      lines.includes("/.prismux/worktrees/") ||
+      lines.includes(".prismux/worktrees/") ||
+      lines.includes(".prismux/worktrees")
+    ) {
+      return;
+    }
+    mkdirSync(dirname(excludePath), { recursive: true });
+    const prefix = existing.length === 0 || existing.endsWith("\n") ? existing : `${existing}\n`;
+    writeFileSync(
+      excludePath,
+      `${prefix}# Prismux managed worktrees\n/.prismux/worktrees/\n`,
+      "utf8",
+    );
+  } catch {
+    // Best-effort local exclude write.
+  }
+}
+
+/** Resolves the factory worktree parent folder aligned with ServerSettings worktreeLocationMode. */
+export function resolveFactoryWorktreeRootForRepo(repoPath: string): string {
+  const resolvedRepo = resolve(repoPath);
+  const repoName = basename(resolvedRepo) || "workspace";
+  const repoParent = dirname(resolvedRepo);
+  const home = homedir();
+  const prismuxHome = process.env["PRISMUX_HOME"]?.trim() || join(home, `.${BRAND.appSlug}`);
+  const defaultHomeWorktrees = join(prismuxHome, "worktrees");
+  const { mode, customDir } = readPrismuxWorktreeSettings();
+
+  if (mode === "custom" && customDir !== "") {
+    const expanded =
+      customDir.startsWith("~/") || customDir.startsWith("~\\")
+        ? join(home, customDir.slice(2))
+        : customDir === "~"
+          ? home
+          : customDir;
+    if (isAbsolute(expanded)) {
+      const resolvedCustom = resolve(expanded);
+      if (dirname(resolvedCustom) !== resolvedCustom) {
+        return join(resolvedCustom, repoName, "factory-jobs");
+      }
+    }
+  }
+  if (mode === "prismux-home") {
+    return join(defaultHomeWorktrees, repoName, "factory-jobs");
+  }
+  if (mode === "project-inside" && repoParent !== resolvedRepo) {
+    ensureInsideFactoryGitExclude(resolvedRepo);
+    return join(resolvedRepo, ".prismux", "worktrees", "factory-jobs");
+  }
+  if (repoParent && repoParent !== resolvedRepo) {
+    return join(repoParent, ".prismux-worktrees", repoName, "factory-jobs");
+  }
+  return join(defaultHomeWorktrees, repoName, "factory-jobs");
 }
 
 /**
@@ -2810,14 +2909,7 @@ export class OvernightFactory {
       email.receivedAt ?? startedAt,
     );
 
-    const defaultProjectWorktreeRoot = (() => {
-      const resolvedRepo = resolve(repoTarget.repoPath);
-      const repoParent = dirname(resolvedRepo);
-      if (repoParent && repoParent !== resolvedRepo) {
-        return join(repoParent, ".prismux-worktrees", basename(resolvedRepo), "factory-jobs");
-      }
-      return join(tmpdir(), `${BRAND.appSlug}-factory-worktrees`);
-    })();
+    const defaultProjectWorktreeRoot = resolveFactoryWorktreeRootForRepo(repoTarget.repoPath);
     const worktreeRoot = this.worktreeBaseDir ?? defaultProjectWorktreeRoot;
     const worktreePath = runOptions?.worktreePath ?? join(worktreeRoot, jobId);
 

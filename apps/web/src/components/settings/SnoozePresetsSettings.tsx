@@ -20,7 +20,7 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import { reconcileSnoozeDraft, sortSnoozeRows } from "./SnoozePresetsSettings.logic";
 import { formatShortTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
+import { TimePicker } from "../ui/time-picker";
 import {
   NumberField,
   NumberFieldDecrement,
@@ -404,16 +404,14 @@ function SnoozePresetFields(props: {
           <span className="text-xs text-muted-foreground">
             {gt("at", { $context: "before a time of day, as in: Monday at 09:00" })}
           </span>
-          <Input
-            nativeInput
-            size="sm"
-            type="time"
+          <TimePicker
             className="w-32"
-            aria-label={gt("Time", { $context: "time of day" })}
+            ariaLabel={gt("Time", { $context: "time of day" })}
             value={preset.time}
-            onChange={(event) => {
-              if (/^\d{2}:\d{2}$/.test(event.target.value)) {
-                onChange({ ...preset, time: event.target.value });
+            presets={["09:00", "14:00", "18:00", "21:00"]}
+            onValueChange={(next) => {
+              if (/^\d{2}:\d{2}$/.test(next)) {
+                onChange({ ...preset, time: next });
               }
             }}
           />

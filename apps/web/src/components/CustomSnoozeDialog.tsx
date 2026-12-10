@@ -18,7 +18,7 @@ import { Calendar } from "./ui/calendar";
 import { weekStartsOn } from "../timestampFormat";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { Popover, PopoverTrigger, PopoverPopup } from "./ui/popover";
-import { Input } from "./ui/input";
+import { TimePicker } from "./ui/time-picker";
 import { Label } from "./ui/label";
 import { Toggle, ToggleGroup } from "./ui/toggle-group";
 import { Select, SelectTrigger, SelectValue, SelectPopup, SelectItem } from "./ui/select";
@@ -160,15 +160,13 @@ export function CustomSnoozeDialog() {
                     </div>
                     <Label className="flex min-w-0 flex-col items-stretch" htmlFor={`${id}-time`}>
                       <T context="time of day">Time</T>
-                      <Input
-                        nativeInput
+                      <TimePicker
                         id={`${id}-time`}
-                        className="h-9 sm:h-8"
-                        type="time"
-                        required
+                        className="h-9 w-full sm:h-8"
                         value={time}
-                        onChange={(event) => {
-                          setTime(event.target.value);
+                        presets={["09:00", "14:00", "18:00", "21:00"]}
+                        onValueChange={(next) => {
+                          setTime(next);
                           setError(null);
                         }}
                       />
