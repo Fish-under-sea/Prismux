@@ -5,9 +5,8 @@
 
 ## 零、开工前先读本机环境档案
 
-1. 读取 `$env:USERNAME`（Linux/macOS 回退 `$USER`/`whoami`），小写化并将空白、`\`、`/`、`:` 及非 ASCII 转为 `-`（合并连续 `-`、去首尾 `-`），读取 `docs/agents/local/<规范化用户名>.md`（如 `Fish` → `docs/agents/local/fish.md`）。
-2. 若缺失，复制 [`docs/agents/local/_template.md`](./docs/agents/local/_template.md) 填写后按精确路径**单独提交**（严禁写入任何 Token/密码/API Key 正文）。
-3. **优先级**：单机路径、缓存、凭据路径与本机网络现象以个人档案为准；工程红线、品牌常量、合规口径与交付门禁以本文件为准。
+- 按 [`docs/agents/README.md`](./docs/agents/README.md) 规范化 `$env:USERNAME` 后读取 `docs/agents/local/<规范化用户名>.md`（如 `Fish` → `docs/agents/local/fish.md`）；缺失时复制 [`docs/agents/local/_template.md`](./docs/agents/local/_template.md) 单独提交（严禁写入任何凭据正文）。
+- **优先级**：单机路径、缓存、凭据路径与本机网络现象以个人档案为准；工程红线、品牌常量、合规口径与交付门禁以本文件为准。
 
 ## 一、品牌常量、仓库地图与工具链
 
@@ -69,9 +68,9 @@
 
 ## 四、提交规范与禁入库物
 
-- Windows 默认 `pwsh`；遵循中文 Conventional Commits（`<type>(<scope>): <简明中文描述>`）原子提交；**严禁 `git add .` / `git add -A`**，一律精确路径暂存。
+- 按精确路径暂存原子提交，**严禁 `git add .` / `git add -A`**。
 - **禁入库物**：`.work/`、任何凭据（`.env`、`.npmrc`、密钥）、构建产物（`dist/`、`dist-electron/`、`target/`、`*.wb-plugin`、`*.sha256`）及未授权修改的 `docs/specs/*`。
-- 个人环境档案（`docs/agents/local/<user>.md`）与业务/发版提交严格分离；`.work/` 临时产物收尾按精确路径仅清理本人产出。
+- 个人环境档案（`docs/agents/local/<user>.md`）与业务/发版提交严格分离。
 
 ## 五、标准发版与四端交付门禁
 
