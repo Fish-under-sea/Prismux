@@ -76,8 +76,9 @@ export const layer: Layer.Layer<
       const context = yield* projections.getCheckpointCaptureContext(input.threadId, input);
       const { run, rootNode, scope, providerThread, preservedCheckpointOrdinals, sideChat } =
         context;
-      // Stopped runs remain terminal; their checkpoint is the next message's rollback point.
-      const stopped = run?.status === "interrupted" || run?.status === "cancelled";
+      // Stopped and failed runs remain terminal; their checkpoint is the next message's rollback point.
+      const stopped =
+        run?.status === "interrupted" || run?.status === "cancelled" || run?.status === "failed";
 
       // A checkpoint on a settled run proves this at-least-once effect already committed.
       if (
@@ -255,7 +256,9 @@ export const layer: Layer.Layer<
             return;
           }
           const stoppedNow =
-            currentRun.status === "interrupted" || currentRun.status === "cancelled";
+            currentRun.status === "interrupted" ||
+            currentRun.status === "cancelled" ||
+            currentRun.status === "failed";
           if (currentRun.status !== "waiting" && !stoppedNow) {
             return;
           }

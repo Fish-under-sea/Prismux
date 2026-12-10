@@ -172,7 +172,6 @@ export const layer: Layer.Layer<
         });
       if (
         providerThread === undefined ||
-        providerThread.providerSessionId === null ||
         checkpoint === undefined ||
         scope === undefined ||
         // A repository's checkpoints follow the thread's; they are not a place to rewind to.
@@ -186,59 +185,49 @@ export const layer: Layer.Layer<
       ) {
         return yield* invalidTarget();
       }
-      if (
-        providerThread.id !== context.thread.activeProviderThreadId ||
-        providerThread.providerInstanceId !== context.thread.modelSelection.instanceId
-      ) {
-        return yield* new CheckpointRollbackExecutionError({
-          reason: "active-provider-changed",
-          threadId: input.threadId,
-          providerThreadId: input.providerThreadId,
-          checkpointId: input.checkpointId,
-        });
-      }
 
       const targetOrdinal = checkpoint.appRunOrdinal ?? 0;
-      const rollbackTarget: ProviderAdapter.ProviderAdapterV2RollbackTarget =
+      const targetTurn =
         targetOrdinal === 0
-          ? {
-              type: "thread_start",
-              checkpointId: checkpoint.id,
-              appRunOrdinal: 0,
-            }
-          : yield* Effect.gen(function* () {
-              const targetTurn =
-                latestProviderTurnForAttempt(context.providerTurns, targetAttempt?.id) ??
-                context.providerTurns.find((turn) => turn.id === targetAttempt?.providerTurnId);
-              if (
-                targetAttempt === undefined ||
-                targetTurn === undefined ||
-                targetTurn.providerThreadId !== providerThread.id
-              ) {
-                return yield* new CheckpointRollbackExecutionError({
-                  reason: "provider-turn-unavailable",
-                  threadId: input.threadId,
-                  providerThreadId: input.providerThreadId,
-                  checkpointId: input.checkpointId,
-                });
-              }
-              const { attempt } = yield* projections.getProviderControlContext(input.threadId, {
-                providerThreadId: providerThread.id,
-                providerTurnId: targetTurn.id,
-                attemptId: targetAttempt.id,
-              });
-              const message =
-                attempt === undefined
-                  ? undefined
-                  : yield* projections.getRunMessage(input.threadId, attempt.runId);
-              return {
-                type: "provider_turn" as const,
+          ? undefined
+          : (latestProviderTurnForAttempt(context.providerTurns, targetAttempt?.id) ??
+            context.providerTurns.find((turn) => turn.id === targetAttempt?.providerTurnId));
+      const canUseNativeSessionRollback =
+        providerThread.providerSessionId !== null &&
+        providerThread.id === context.thread.activeProviderThreadId &&
+        providerThread.providerInstanceId === context.thread.modelSelection.instanceId &&
+        (targetOrdinal === 0 ||
+          (targetAttempt !== undefined &&
+            targetTurn !== undefined &&
+            targetTurn.providerThreadId === providerThread.id));
+
+      const rollbackTarget: ProviderAdapter.ProviderAdapterV2RollbackTarget | null =
+        !canUseNativeSessionRollback
+          ? null
+          : targetOrdinal === 0
+            ? {
+                type: "thread_start",
                 checkpointId: checkpoint.id,
-                appRunOrdinal: targetOrdinal,
-                providerTurn: targetTurn,
-                ...(message === undefined ? {} : { message }),
-              };
-            });
+                appRunOrdinal: 0,
+              }
+            : yield* Effect.gen(function* () {
+                const { attempt } = yield* projections.getProviderControlContext(input.threadId, {
+                  providerThreadId: providerThread.id,
+                  providerTurnId: targetTurn!.id,
+                  attemptId: targetAttempt!.id,
+                });
+                const message =
+                  attempt === undefined
+                    ? undefined
+                    : yield* projections.getRunMessage(input.threadId, attempt.runId);
+                return {
+                  type: "provider_turn" as const,
+                  checkpointId: checkpoint.id,
+                  appRunOrdinal: targetOrdinal,
+                  providerTurn: targetTurn!,
+                  ...(message === undefined ? {} : { message }),
+                };
+              });
 
       const isolated = isCheckpointRestoreIsolated(context.thread, scope, taskFolder, {
         fileSystem,
@@ -389,44 +378,60 @@ export const layer: Layer.Layer<
       ];
       if (restoreFiles && restoreTargets.length === 0) return yield* invalidTarget();
 
-      const modelSelection = context.thread.modelSelection;
-      const resolvedRuntimePolicy = yield* runtimePolicy.resolve({
-        thread: context.thread,
-        modelSelection,
-      });
-      const existingSession = context.providerSession;
-      const session = yield* sessions.open({
-        threadId: input.threadId,
-        providerSessionId: providerThread.providerSessionId,
-        modelSelection,
-        runtimePolicy: resolvedRuntimePolicy,
-        ...(existingSession === undefined ? {} : { resumeFromSession: existingSession }),
-        ...(providerThread.nativeThreadRef?.nativeId == null
-          ? {}
-          : { initialNativeThreadId: providerThread.nativeThreadRef.nativeId }),
-        ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
-          ? {}
-          : {
-              initialProviderItemIdentityVersion: providerThread.nativeMetadata.itemIdentityVersion,
-            }),
-      });
-
-      // Rolled-back turns remain in audit history but no longer exist in the provider conversation.
-      const rolledBackAttemptIds = new Set(context.rolledBackAttemptIds);
-      const providerThreadTurns = context.providerTurns.filter(
-        (turn) =>
-          turn.providerThreadId === providerThread.id &&
-          (turn.runAttemptId === null || !rolledBackAttemptIds.has(turn.runAttemptId)),
-      );
-
       const snapshot =
-        runsToRollback.length === 0
-          ? { providerThread }
-          : yield* session.rollbackThread({
-              providerThread,
-              target: rollbackTarget,
-              providerThreadTurns,
-            });
+        canUseNativeSessionRollback &&
+        rollbackTarget !== null &&
+        providerThread.providerSessionId !== null
+          ? yield* Effect.gen(function* () {
+              const modelSelection = context.thread.modelSelection;
+              const resolvedRuntimePolicy = yield* runtimePolicy.resolve({
+                thread: context.thread,
+                modelSelection,
+              });
+              const existingSession = context.providerSession;
+              const session = yield* sessions.open({
+                threadId: input.threadId,
+                providerSessionId: providerThread.providerSessionId!,
+                modelSelection,
+                runtimePolicy: resolvedRuntimePolicy,
+                ...(existingSession === undefined ? {} : { resumeFromSession: existingSession }),
+                ...(providerThread.nativeThreadRef?.nativeId == null
+                  ? {}
+                  : { initialNativeThreadId: providerThread.nativeThreadRef.nativeId }),
+                ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
+                  ? {}
+                  : {
+                      initialProviderItemIdentityVersion:
+                        providerThread.nativeMetadata.itemIdentityVersion,
+                    }),
+              });
+              if (runsToRollback.length === 0) {
+                return { providerThread };
+              }
+              // Rolled-back turns remain in audit history but no longer exist in the provider conversation.
+              const rolledBackAttemptIds = new Set(context.rolledBackAttemptIds);
+              const providerThreadTurns = context.providerTurns.filter(
+                (turn) =>
+                  turn.providerThreadId === providerThread.id &&
+                  (turn.runAttemptId === null || !rolledBackAttemptIds.has(turn.runAttemptId)),
+              );
+              return yield* session.rollbackThread({
+                providerThread,
+                target: rollbackTarget,
+                providerThreadTurns,
+              });
+            })
+          : runsToRollback.length === 0
+            ? { providerThread }
+            : {
+                providerThread: {
+                  ...providerThread,
+                  providerSessionId: null,
+                  nativeThreadRef: null,
+                  nativeConversationHeadRef: null,
+                  status: "not_loaded" as const,
+                },
+              };
       if (restoreFiles) {
         yield* checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...repositories] });
       }

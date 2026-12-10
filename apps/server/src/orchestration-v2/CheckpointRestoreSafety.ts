@@ -105,7 +105,8 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
           if (turnItems.length === 0) continue;
         }
         const other = yield* projections.getCheckpointContext(otherThread.id);
-        const otherHasUnfinishedRun = other.runs.some((run) =>
+        const otherRuns = other.runs ?? [];
+        const otherHasUnfinishedRun = otherRuns.some((run) =>
           UNFINISHED_RUN_STATUSES.has(run.status),
         );
         if (

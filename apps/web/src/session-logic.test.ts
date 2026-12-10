@@ -403,15 +403,20 @@ describe("V2 session presentation", () => {
       ).toEqual({ "user-1": 0, "user-3": 2 });
     });
 
-    it("hides edit when the predecessor is unavailable or the run is unsettled", () => {
-      expect(targets([1, 2], [checkpoint(2)])).toEqual({ "user-1": 0 });
-      expect(targets([1, 2], [checkpoint(1, "stale"), checkpoint(2)])).toEqual({ "user-1": 0 });
+    it("falls back across missing predecessor checkpoints and keeps unsettled runs editable", () => {
+      // Missing/stale checkpoint on run 1 falls back to thread start (0) so user-2 stays rewindable.
+      expect(targets([1, 2], [checkpoint(2)])).toEqual({ "user-1": 0, "user-2": 0 });
+      expect(targets([1, 2], [checkpoint(1, "stale"), checkpoint(2)])).toEqual({
+        "user-1": 0,
+        "user-2": 0,
+      });
       // Earlier history is paged out, so the first loaded run's predecessor is unknown.
       expect(
         targets([4, 5], [checkpoint(4), checkpoint(5)], { threadStartCheckpointAvailable: false }),
       ).toEqual({ "user-5": 4 });
+      // Active/running turns stay editable (clicking auto-interrupts then rewinds to predecessor).
       expect(targets([1, 2], [checkpoint(1), checkpoint(2)], { unsettledRunId: runId(2) })).toEqual(
-        { "user-1": 0 },
+        { "user-1": 0, "user-2": 1 },
       );
     });
 

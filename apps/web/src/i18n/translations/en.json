@@ -13449,5 +13449,19 @@
   "4017ca72ce872642": "Enter the follow-up instruction to send to all competitors (Ctrl+Enter to send)...",
   "9908580c08aa3bb0": "Send to {count} Branches",
   "caa768beb0e01de6": "Failed to send follow-up prompt to Arena competitor",
-  "e7a4d2a7a842b66b": "Sent follow-up prompt to {count} competitors"
+  "e7a4d2a7a842b66b": "Sent follow-up prompt to {count} competitors",
+  "4c6c2f165516fafc": "No turn available to undo",
+  "4c6e4939fd305a8e": "Reverting conversation history is unavailable on this thread.",
+  "cfcbfb05f70148e2": "Send a message first before using /undo.",
+  "69bf3cd6900b38a6": "Project sibling folder (Recommended)",
+  "eaa4828719748e93": "Inside project folder (.prismux/worktrees)",
+  "d9b8b630b67220d5": "Prismux home folder (~/.prismux/worktrees)",
+  "55e945cf5c2c3d7c": "Custom fixed folder",
+  "b87fefecdb97d0b8": "Creates new worktrees in a .prismux-worktrees folder beside each project on the same drive. Existing worktrees stay where they are.",
+  "e75295f277f2a752": "Creates new worktrees inside the project's .prismux/worktrees folder and automatically excludes it via .git/info/exclude.",
+  "b0f390e9eac59d1d": "Creates all new worktrees in the legacy Prismux home directory (~/.prismux/worktrees).",
+  "3c384cc9891d27fa": "Stores all new worktrees in one fixed absolute folder on any drive, such as D:\\worktrees or ~/worktrees. Existing worktrees stay where they are.",
+  "3a922a08157de1f8": "Worktree location mode",
+  "8fcad3eeca30e20e": "Fixed folder path (all new worktrees will be created here)",
+  "145da0920c845111": "e.g. D:\\worktrees or ~/worktrees"
 }

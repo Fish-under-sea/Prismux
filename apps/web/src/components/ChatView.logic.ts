@@ -1,7 +1,6 @@
 import { toServerClock } from "@prismux/client-runtime/clock";
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
-import { type OrchestrationV2ProviderTurn, type RunAttemptId } from "@prismux/core-contracts";
 import {
   deriveLatestThreadRun,
   deriveThreadRuntime,
@@ -1687,43 +1686,20 @@ export function deriveThreadPendingBackgroundTasks(projection: ThreadStructure |
 }
 
 /**
- * Run ordinals the conversation can be reverted to: those whose provider turn belongs to the
- * active provider thread, plus 0 for the thread start. Empty without a live provider session
- * on the thread's selected instance.
+ * Run ordinals the conversation can be reverted to: 0 for the thread start plus all non-rolled-back
+ * local runs in the thread. Supports cross-provider and detached-session rollbacks seamlessly.
  */
 export function deriveAvailableRevertTurnCounts(projection: ThreadStructure | null) {
   const available = new Set<number>();
-  const providerThread = projection?.providerThreads.find(
-    (candidate) => candidate.id === projection.thread.activeProviderThreadId,
-  );
-  if (
-    !providerThread?.providerSessionId ||
-    providerThread.providerInstanceId !== projection?.thread.modelSelection.instanceId
-  )
-    return available;
+  if (projection === null) return available;
+  const hasProviderThread =
+    projection.thread.activeProviderThreadId !== null || projection.providerThreads.length > 0;
+  if (!hasProviderThread) return available;
   available.add(0);
-  const attemptsById = new Map(projection.attempts.map((attempt) => [attempt.id, attempt]));
-  const providerTurnsById = new Map<
-    OrchestrationV2ProviderTurn["id"],
-    OrchestrationV2ProviderTurn
-  >();
-  const latestTurnByAttempt = new Map<RunAttemptId, OrchestrationV2ProviderTurn>();
-  for (const turn of projection.providerTurns) {
-    providerTurnsById.set(turn.id, turn);
-    if (turn.runAttemptId === null) continue;
-    const latest = latestTurnByAttempt.get(turn.runAttemptId);
-    if (latest === undefined || turn.ordinal > latest.ordinal) {
-      latestTurnByAttempt.set(turn.runAttemptId, turn);
-    }
-  }
   for (const run of projection.runs) {
-    if (run.activeAttemptId === null) continue;
-    const attempt = attemptsById.get(run.activeAttemptId);
-    const providerTurn =
-      latestTurnByAttempt.get(run.activeAttemptId) ??
-      (attempt?.providerTurnId == null ? undefined : providerTurnsById.get(attempt.providerTurnId));
-    // A ready file checkpoint alone cannot restore the provider conversation.
-    if (providerTurn?.providerThreadId === providerThread.id) available.add(run.ordinal);
+    if (run.status !== "rolled_back") {
+      available.add(run.ordinal);
+    }
   }
   return available;
 }

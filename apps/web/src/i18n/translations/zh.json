@@ -13465,5 +13465,19 @@
   "4017ca72ce872642": "输入要同步发送给所有参赛模型的下一轮指令（Ctrl+Enter 发送）...",
   "9908580c08aa3bb0": "同步下发（{count} 路）",
   "caa768beb0e01de6": "向竞技场参赛分支下发下一轮提示词失败",
-  "e7a4d2a7a842b66b": "已同步下发至 {count} 个参赛分支"
+  "e7a4d2a7a842b66b": "已同步下发至 {count} 个参赛分支",
+  "4c6c2f165516fafc": "暂无可撤回的轮次",
+  "4c6e4939fd305a8e": "当前会话暂不支持回退对话历史。",
+  "cfcbfb05f70148e2": "请先发送一条消息后再使用 /undo。",
+  "69bf3cd6900b38a6": "项目同级归属目录（推荐）",
+  "eaa4828719748e93": "项目文件夹内部（.prismux/worktrees）",
+  "d9b8b630b67220d5": "Prismux 数据目录（~/.prismux/worktrees）",
+  "55e945cf5c2c3d7c": "自定义固定目录",
+  "b87fefecdb97d0b8": "在每个项目同级父目录下的 .prismux-worktrees 中创建工作树（同盘不占 C 盘）。已有工作树位置保持不变。",
+  "e75295f277f2a752": "在项目内部的 .prismux/worktrees 目录下创建工作树，并自动写入 .git/info/exclude 忽略追踪。",
+  "b0f390e9eac59d1d": "在原 Prismux 数据目录（~/.prismux/worktrees）下统一创建新工作树。",
+  "3c384cc9891d27fa": "所有新工作树统一存放在下方指定的固定绝对目录（任意盘符，如 D:\\worktrees 或 ~/worktrees）。已有工作树位置保持不变。",
+  "3a922a08157de1f8": "工作树存放策略",
+  "8fcad3eeca30e20e": "固定存放路径（后续工作树均统一存放在此目录）",
+  "145da0920c845111": "例如 D:\\worktrees 或 ~/worktrees"
 }

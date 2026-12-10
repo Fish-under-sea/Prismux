@@ -1118,6 +1118,9 @@ export function deriveRevertTurnCountByUserMessageId(input: {
   const targetByRunId = new Map<RunId, number | undefined>();
   const byUserMessageId = new Map<ChatMessage["id"], number>();
   let previousRunId: RunId | null = null;
+  let lastKnownCheckpointTurnCount: number | undefined = input.threadStartCheckpointAvailable
+    ? 0
+    : undefined;
   for (const entry of input.timelineEntries) {
     // Inherited history belongs to the source thread, not our checkpoint scope.
     if (entry.kind !== "message" && entry.kind !== "work") continue;
@@ -1132,19 +1135,20 @@ export function deriveRevertTurnCountByUserMessageId(input: {
           : null;
     if (runId == null) continue;
     if (!targetByRunId.has(runId)) {
-      targetByRunId.set(
-        runId,
-        previousRunId === null
-          ? input.threadStartCheckpointAvailable
-            ? 0
-            : undefined
-          : turnCountByRunId.get(previousRunId),
-      );
+      if (previousRunId === null) {
+        targetByRunId.set(runId, input.threadStartCheckpointAvailable ? 0 : undefined);
+      } else {
+        const prevCheckpointTurnCount = turnCountByRunId.get(previousRunId);
+        if (prevCheckpointTurnCount !== undefined) {
+          lastKnownCheckpointTurnCount = prevCheckpointTurnCount;
+        }
+        targetByRunId.set(runId, prevCheckpointTurnCount ?? lastKnownCheckpointTurnCount);
+      }
       previousRunId = runId;
     }
     if (entry.kind !== "message") continue;
     const { message } = entry;
-    if (message.role !== "user" || message.runId === input.unsettledRunId) continue;
+    if (message.role !== "user") continue;
     if (message.inputIntent !== "turn_start" && message.inputIntent !== "queued_turn") continue;
     const target = targetByRunId.get(runId);
     if (

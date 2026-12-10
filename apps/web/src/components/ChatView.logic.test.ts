@@ -1536,15 +1536,14 @@ describe("deriveAvailableRevertTurnCounts", () => {
     } as unknown as ReturnType<typeof makeThreadProjectionFixture>;
   }
 
-  it("offers the thread start and runs whose latest turn is on the active provider thread", () => {
+  it("offers the thread start and all non-rolled-back local runs across providers or detached sessions", () => {
     const available = deriveAvailableRevertTurnCounts(
       projection({ providerSessionId: ProviderSessionId.make("session") }),
     );
-    expect([...available].toSorted()).toEqual([0, 1, 3]);
-  });
+    expect([...available].toSorted()).toEqual([0, 1, 2, 3]);
 
-  it("offers nothing without a provider session to rewind", () => {
-    expect(deriveAvailableRevertTurnCounts(projection({ providerSessionId: null })).size).toBe(0);
+    const detached = deriveAvailableRevertTurnCounts(projection({ providerSessionId: null }));
+    expect([...detached].toSorted()).toEqual([0, 1, 2, 3]);
     expect(deriveAvailableRevertTurnCounts(null).size).toBe(0);
   });
 });

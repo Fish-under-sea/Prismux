@@ -200,6 +200,7 @@ import {
   derivePhase,
   deriveActiveWorkStartedAt,
   deriveCanInterruptRunningThread,
+  deriveRevertTurnCountByUserMessageId,
   findRevertCheckpoint,
   isLatestRunSettled,
 } from "../session-logic";
@@ -246,7 +247,7 @@ import { DEFAULT_RESOLVED_KEYBINDINGS } from "@prismux/core-shared/keybindings";
 import { formatShortcutLabelsForCommand, shortcutLabelForCommand } from "../keybindings";
 import { cn } from "~/lib/utils";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
-import { toastManager } from "./ui/toast";
+import { stackedThreadToast, toastManager } from "./ui/toast";
 import { projectScriptIdFromCommand } from "~/projectScripts";
 import { newMessageId } from "~/lib/utils";
 import {
@@ -1560,8 +1561,9 @@ export default function ChatView(props: ChatViewProps) {
     activeProviderStatus;
   const supportsConversationRollback =
     canOperateThread &&
-    conversationProviderStatus !== null &&
-    conversationProviderStatus.supportsConversationRollback !== false;
+    (conversationProviderStatus === null
+      ? serverProjection !== null
+      : conversationProviderStatus.supportsConversationRollback !== false);
   const phase = derivePhase(activeRuntime);
   const serverThreadId = serverThread?.id;
   const serverThreadEnvironmentId = serverThread?.environmentId;
@@ -3378,6 +3380,42 @@ export default function ChatView(props: ChatViewProps) {
       composerDraftTarget,
       setThreadError,
     });
+  const onUndoLastTurn = () => {
+    if (!supportsConversationRollback) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "info",
+          title: gt("No turn available to undo"),
+          description: gt("Reverting conversation history is unavailable on this thread."),
+        }),
+      );
+      return false;
+    }
+    const revertMap = deriveRevertTurnCountByUserMessageId({
+      timelineEntries,
+      checkpoints: turnDiffSummaries,
+      threadStartCheckpointAvailable,
+      availableRevertTurnCounts,
+    });
+    for (let index = timelineEntries.length - 1; index >= 0; index -= 1) {
+      const entry = timelineEntries[index];
+      if (!entry || entry.kind !== "message" || entry.message.role !== "user") continue;
+      const targetTurnCount = revertMap.get(entry.message.id);
+      if (typeof targetTurnCount === "number") {
+        onRevertTimelineTurnStable(targetTurnCount, entry.message.id);
+        return true;
+      }
+    }
+    toastManager.add(
+      stackedThreadToast({
+        type: "info",
+        title: gt("No turn available to undo"),
+        description: gt("Send a message first before using /undo."),
+      }),
+    );
+    return false;
+  };
+  const onUndoLastTurnStable = useStableCallback(onUndoLastTurn);
   const onCompactContext = () => {
     if (compactDisabled) return;
     void sendStandaloneCommand("/compact", gt("Failed to compact context."));
@@ -3503,6 +3541,7 @@ export default function ChatView(props: ChatViewProps) {
     acknowledgeActiveThreadWoke,
     onSideChat: sideChat.available ? sendSideChatStable : undefined,
     sideChatDisabledReason,
+    onUndoLastTurn: onUndoLastTurnStable,
     handleNewThreadInActiveProject,
     persistThreadSettingsForNextTurn,
     linkCheckoutPullRequest,
