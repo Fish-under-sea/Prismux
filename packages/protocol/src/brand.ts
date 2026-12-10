@@ -1,4 +1,4 @@
-export const DEFAULT_APP_VERSION = "0.5.2-rc.3" as const;
+export const DEFAULT_APP_VERSION = "0.5.2-rc.4" as const;
 
 export const BRAND = {
   appName: "Prismux",
