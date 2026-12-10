@@ -15,13 +15,13 @@
 
 ## 二、本仓专用工具链（实测版本）
 
-| 工具                     | 路径与版本                                                                 | 用途                                                     |
-| :----------------------- | :------------------------------------------------------------------------- | :------------------------------------------------------- |
-| Node（常规 / TS / 测试） | `C:\Program Files\nodejs\node.exe`（`v24.14.0`）                           | 默认 `PATH` 入口，直接跑 `scripts/*.ts` 与 `node --test` |
-| Node（npm 大包发布备用） | `D:\Harbor\04_Toolchain\runtimes\node\22.23.4`（`v22.23.4`）               | 发布 npm 大包避开 Node 24 zlib 异常时前置入 `PATH`       |
-| pnpm                     | `12.3.4`                                                                   | Workspace 包管理与任务执行（缓存已通过全局配置落盘 D 盘）|
-| Rust / Cargo             | `D:\Harbor\04_Toolchain\runtimes\rust\1.99.1`（`rustc` / `cargo 1.99.1`）  | 构建与测试 `native/resource-monitor`（传 `-j 1`）        |
-| Git / GitHub CLI         | `git 2.52.0.windows.1`、`gh 2.89.0`                                        | `gh` 已登录账号 `Fish-under-sea`                         |
+| 工具                     | 路径与版本                                                                | 用途                                                      |
+| :----------------------- | :------------------------------------------------------------------------ | :-------------------------------------------------------- |
+| Node（常规 / TS / 测试） | `C:\Program Files\nodejs\node.exe`（`v24.14.0`）                          | 默认 `PATH` 入口，直接跑 `scripts/*.ts` 与 `node --test`  |
+| Node（npm 大包发布备用） | `D:\Harbor\04_Toolchain\runtimes\node\22.23.4`（`v22.23.4`）              | 发布 npm 大包避开 Node 24 zlib 异常时前置入 `PATH`        |
+| pnpm                     | `12.3.4`                                                                  | Workspace 包管理与任务执行（缓存已通过全局配置落盘 D 盘） |
+| Rust / Cargo             | `D:\Harbor\04_Toolchain\runtimes\rust\1.99.1`（`rustc` / `cargo 1.99.1`） | 构建与测试 `native/resource-monitor`（传 `-j 1`）         |
+| Git / GitHub CLI         | `git 2.52.0.windows.1`、`gh 2.89.0`                                       | `gh` 已登录账号 `Fish-under-sea`                          |
 
 ```powershell
 # Rust native/resource-monitor 构建前如未入 PATH，前置 cargo\bin（pwsh）
