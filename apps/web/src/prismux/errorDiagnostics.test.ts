@@ -148,6 +148,33 @@ describe("errorDiagnostics", () => {
     expect(diagnoseModelError("Error: too many tokens in request").category).toBe("context_limit");
   });
 
+  it("diagnoses ACP output token limit separately from context overflow", () => {
+    const raw = "The agent stopped because its reply reached the output token limit.";
+    const diagnosed = diagnoseModelError(raw, { errorCode: "max_tokens", providerName: "DSH" });
+    expect(diagnosed.category).toBe("output_token_limit");
+    expect(diagnosed.titleZh).toBe("单轮回复达到输出 Token 上限");
+    expect(diagnosed.statusBadge).toBe("输出截断");
+    expect(diagnosed.diagnosisZh).toContain("并非上下文窗口已满");
+
+    const withoutCode = diagnoseModelError(raw);
+    expect(withoutCode.category).toBe("output_token_limit");
+    expect(withoutCode.category).not.toBe("context_limit");
+  });
+
+  it("diagnoses agent prompt inactivity timeout cleanly", () => {
+    const raw =
+      "DSH sent nothing for 12 minutes, so Prismux stopped the turn and restarted the agent. Send a message to continue.";
+    const diagnosed = diagnoseModelError(raw, { providerName: "DSH" });
+    expect(diagnosed.category).toBe("inactivity_timeout");
+    expect(diagnosed.titleZh).toBe("模型长时间无输出，已自动重置会话");
+    expect(diagnosed.statusBadge).toBe("静默超时");
+
+    const legacy = diagnoseModelError(
+      "acpRegistry sent nothing for 6 minutes, so Prismux stopped the turn and restarted the agent. Send a message to continue.",
+    );
+    expect(legacy.category).toBe("inactivity_timeout");
+  });
+
   it("diagnoses 500 / 502 / 503 / 504 upstream server errors", () => {
     for (const [sample, badge] of [
       ["HTTP 500 Internal Server Error", "HTTP 500"],

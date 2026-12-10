@@ -434,7 +434,9 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
             );
           },
         }),
-    ...(isDshRuntime ? { promptInactivityTimeout: "6 minutes" as const } : {}),
+    ...(isDshRuntime
+      ? { runtimeHarness: "DSH", promptInactivityTimeout: "12 minutes" as const }
+      : {}),
     ...(isVibe ? { registerExtensions: registerMistralVibeAcpExtensions } : {}),
     ...(isClaude
       ? {

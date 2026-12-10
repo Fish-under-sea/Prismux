@@ -1,5 +1,5 @@
 import { msg } from "gt-react";
-import { CheckIcon, ChevronDownIcon, CopyIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, CopyIcon, PlayIcon } from "lucide-react";
 import { memo, useEffect, useState } from "react";
 
 import { cn } from "~/lib/utils";
@@ -15,10 +15,13 @@ export interface LocalizedErrorCardProps {
   readonly variant?: "error" | "warning" | undefined;
   readonly compact?: boolean | undefined;
   readonly defaultExpanded?: boolean | undefined;
+  readonly onContinue?: (() => void | Promise<void>) | undefined;
   readonly className?: string | undefined;
 }
 
 const ERROR_CARD_COPY = {
+  continueGenerating: "继续生成",
+  continuing: "正在继续…",
   collapseRaw: "收起原始报错",
   expandRaw: "查看原始报错",
   copiedRaw: "已复制原始报错",
@@ -40,12 +43,14 @@ export const LocalizedErrorCard = memo(function LocalizedErrorCard(props: Locali
     variant = "error",
     compact = false,
     defaultExpanded = false,
+    onContinue,
     className,
   } = props;
 
   const [expanded, setExpanded] = useState(defaultExpanded);
   const [rawRendered, setRawRendered] = useState(defaultExpanded);
   const [rawVisible, setRawVisible] = useState(defaultExpanded);
+  const [continuing, setContinuing] = useState(false);
 
   const toggleExpanded = () => {
     setExpanded((prev) => {
@@ -103,6 +108,23 @@ export const LocalizedErrorCard = memo(function LocalizedErrorCard(props: Locali
     "[[data-pmx-glass='1']_&]:border-foreground/15 [[data-pmx-glass='1']_&]:bg-card/70 [[data-pmx-glass='1']_&]:hover:bg-card/90",
   );
 
+  const canContinue =
+    onContinue !== undefined &&
+    (diagnosed.category === "output_token_limit" || diagnosed.category === "inactivity_timeout");
+
+  const handleContinue = () => {
+    if (!onContinue || continuing) return;
+    setContinuing(true);
+    void Promise.resolve(onContinue()).finally(() => {
+      setContinuing(false);
+    });
+  };
+
+  const continueBtnClass = cn(
+    "inline-flex cursor-pointer items-center gap-1 rounded-md border border-primary/45 bg-primary/14 px-2.5 py-0.5 text-2xs font-semibold text-foreground transition-colors duration-200 ease-out hover:bg-primary/22 disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none",
+    "[[data-pmx-glass='1']_&]:border-primary/45 [[data-pmx-glass='1']_&]:bg-primary/18 [[data-pmx-glass='1']_&]:hover:bg-primary/28",
+  );
+
   return (
     <div
       data-localized-error-card="1"
@@ -151,8 +173,23 @@ export const LocalizedErrorCard = memo(function LocalizedErrorCard(props: Locali
         </ul>
       ) : null}
 
-      {/* Default-collapsed raw error toggle + copy raw error button */}
+      {/* Action bar: optional one-click continue + raw error toggle + copy raw error */}
       <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+        {canContinue ? (
+          <button
+            type="button"
+            disabled={continuing}
+            data-localized-error-continue="1"
+            onClick={handleContinue}
+            className={continueBtnClass}
+          >
+            <PlayIcon className="size-3 shrink-0" aria-hidden="true" />
+            <span>
+              {continuing ? ERROR_CARD_COPY.continuing : ERROR_CARD_COPY.continueGenerating}
+            </span>
+          </button>
+        ) : null}
+
         <button
           type="button"
           aria-expanded={expanded}

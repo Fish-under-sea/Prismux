@@ -4,6 +4,8 @@ export type ModelErrorCategory =
   | "rate_limit"
   | "policy_guard"
   | "model_not_found"
+  | "output_token_limit"
+  | "inactivity_timeout"
   | "context_limit"
   | "upstream_5xx"
   | "network"
@@ -488,10 +490,50 @@ export function diagnoseModelError(
     );
   }
 
-  // 5. Context length / token limit exceeded (checked before generic 400!)
+  // 4.5 Output token limit reached (must run BEFORE context_limit so "output token limit" is never misclassified as context overflow!)
+  const isOutputTokenLimit =
+    errorCode === "max_tokens" ||
+    errorCode === "max_output_tokens" ||
+    /\b(?:output token limit|reached the output token limit|max_output_tokens|max output tokens|completion token limit|output_length|stop_reason["':=\s]+max_tokens|finish_reason["':=\s]+length)\b/i.test(
+      combinedLower,
+    );
+
+  if (isOutputTokenLimit) {
+    return build(
+      "output_token_limit",
+      "单轮回复达到输出 Token 上限",
+      `本次中断并非上下文窗口已满，而是单轮回复（含深度思考与大段代码生成）触达了 ${subject} 的单次最大输出配额（max_tokens）。`,
+      [
+        "点击下方「继续生成」按钮（或直接发送「继续」），让模型从截断位置接着写。",
+        "如需单次生成超长文件，建议让模型分步或分文件写入，也可在 DSH（~/.dsh/settings.yaml）或提供方配置中调大 defaultMaxTokens / maxTokens。",
+      ],
+      "输出截断",
+    );
+  }
+
+  // 4.6 Agent prompt inactivity timeout (stopped and restarted after prolonged silence)
+  const isInactivityTimeout =
+    /\b(?:sent nothing for \d+\s+minutes?|stopped the turn and restarted the agent|inactivity timeout)\b/i.test(
+      combinedLower,
+    );
+
+  if (isInactivityTimeout) {
+    return build(
+      "inactivity_timeout",
+      "模型长时间无输出，已自动重置会话",
+      `${subject} 在等待阈值内未返回任何流式数据，Prismux 已安全终止本轮并重启后台代理以防挂死。`,
+      [
+        "点击下方「继续生成」按钮（或直接发送「继续」）接续任务。",
+        "若频繁触发，请检查上游网关负载或网络代理稳定性，并尽量避免单次无增量超长输出。",
+      ],
+      "静默超时",
+    );
+  }
+
+  // 5. Context length / input window exceeded (checked before generic 400; excludes output token limits)
   const isContextLimit =
     signals.httpStatus === 413 ||
-    /\b(?:context_length_exceeded|context_window_exceeded|maximum context length|maximum context|prompt is too long|prompt too long|input is too long|token limit|too many tokens|exceeds the maximum number of tokens|request too large|payload too large|context length)\b/i.test(
+    /\b(?:context_length_exceeded|context_window_exceeded|maximum context length|maximum context|prompt is too long|prompt too long|input is too long|context token limit|input token limit|prompt token limit|too many input tokens|too many tokens|exceeds the maximum number of tokens|request too large|payload too large|context length)\b/i.test(
       combinedLower,
     );
 

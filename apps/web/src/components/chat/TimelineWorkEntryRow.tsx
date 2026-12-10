@@ -1853,6 +1853,8 @@ export function ViewedImagesTimelineRow({
   );
 }
 
+const ERROR_CONTINUE_PROMPT = "请从上次中断的位置继续完成剩余内容，不要重复已完成部分。";
+
 function WorkEntryLogRow(props: WorkEntryRowProps) {
   const {
     workEntry,
@@ -1990,6 +1992,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             errorClass={failureItem.failure.class}
             errorCode={failureItem.failure.code}
             variant={warning ? "warning" : "error"}
+            onContinue={
+              ctx.onSendAppMessage ? () => ctx.onSendAppMessage?.(ERROR_CONTINUE_PROMPT) : undefined
+            }
             compact
           />
         </div>
