@@ -51,6 +51,7 @@ import { useNavigateToMainApp } from "../../components/sidebar/mainAppLocation";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
+import { TimePicker } from "../../components/ui/time-picker";
 import {
   Select,
   SelectItem,
@@ -4438,32 +4439,28 @@ function PrismuxOvernightFactoryShell({
               </div>
 
               {draft.windowMode === "scheduled" ? (
-                <div className="flex items-center gap-2">
-                  <label className="space-y-1">
+                <div className="flex flex-wrap items-end gap-2.5">
+                  <div className="space-y-1">
                     <span className="block text-xs text-muted-foreground">开始时间</span>
-                    <Input
-                      size="sm"
+                    <TimePicker
                       data-pmx-work-panel-control="1"
-                      type="time"
+                      ariaLabel="开始时间"
                       value={draft.windowStart}
-                      onChange={(e) =>
-                        setDraft((prev) => ({ ...prev, windowStart: e.target.value }))
-                      }
-                      className="w-28"
+                      presets={["22:00", "23:00", "00:00", "01:00"]}
+                      onValueChange={(next) => setDraft((prev) => ({ ...prev, windowStart: next }))}
                     />
-                  </label>
-                  <span className="pb-1.5 text-xs text-muted-foreground">-</span>
-                  <label className="space-y-1">
+                  </div>
+                  <span className="pb-2 text-xs text-muted-foreground">-</span>
+                  <div className="space-y-1">
                     <span className="block text-xs text-muted-foreground">结束时间</span>
-                    <Input
-                      size="sm"
+                    <TimePicker
                       data-pmx-work-panel-control="1"
-                      type="time"
+                      ariaLabel="结束时间"
                       value={draft.windowEnd}
-                      onChange={(e) => setDraft((prev) => ({ ...prev, windowEnd: e.target.value }))}
-                      className="w-28"
+                      presets={["06:00", "07:00", "08:00", "09:00"]}
+                      onValueChange={(next) => setDraft((prev) => ({ ...prev, windowEnd: next }))}
                     />
-                  </label>
+                  </div>
                 </div>
               ) : null}
             </div>

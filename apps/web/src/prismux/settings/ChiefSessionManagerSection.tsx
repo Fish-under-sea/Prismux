@@ -26,6 +26,7 @@ import { SettingsSection } from "../../components/settings/settingsLayout";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
+import { TimePicker } from "../../components/ui/time-picker";
 import { Switch } from "../../components/ui/switch";
 import type {
   DaemonChiefDreamMode,
@@ -1034,17 +1035,15 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
           {dreamDraft.mode === "nightly" ? (
             <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border/50 bg-background/60 px-3 py-2 text-xs">
               <span className="font-medium text-foreground">每晚做梦时间</span>
-              <Input
-                nativeInput
-                size="compact"
-                type="time"
+              <TimePicker
+                ariaLabel="每晚做梦时间"
                 data-pmx-chief-dream-nightly-time=""
-                className="w-28 font-mono"
                 value={dreamDraft.nightlyTime}
-                onChange={(event) =>
+                presets={["02:00", "03:00", "04:00", "05:00"]}
+                onValueChange={(next) =>
                   setDreamDraft((prev) => ({
                     ...prev,
-                    nightlyTime: event.target.value || "04:00",
+                    nightlyTime: next || "04:00",
                   }))
                 }
               />
@@ -1054,40 +1053,38 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
             </div>
           ) : dreamDraft.mode === "idle" ? (
             <div className="grid gap-2.5 rounded-lg border border-border/50 bg-background/60 p-2.5 sm:grid-cols-4">
-              <label className="space-y-1 text-[11px] text-muted-foreground">
-                <span>激活时段起</span>
-                <Input
-                  nativeInput
-                  size="compact"
-                  type="time"
+              <div className="space-y-1 text-[11px] text-muted-foreground">
+                <span className="block">激活时段起</span>
+                <TimePicker
+                  ariaLabel="激活时段起"
                   data-pmx-chief-dream-window-start=""
-                  className="font-mono"
+                  className="w-full"
                   value={dreamDraft.activeWindowStart}
-                  onChange={(event) =>
+                  presets={["08:00", "09:00", "10:00"]}
+                  onValueChange={(next) =>
                     setDreamDraft((prev) => ({
                       ...prev,
-                      activeWindowStart: event.target.value || "08:00",
+                      activeWindowStart: next || "08:00",
                     }))
                   }
                 />
-              </label>
-              <label className="space-y-1 text-[11px] text-muted-foreground">
-                <span>激活时段止</span>
-                <Input
-                  nativeInput
-                  size="compact"
-                  type="time"
+              </div>
+              <div className="space-y-1 text-[11px] text-muted-foreground">
+                <span className="block">激活时段止</span>
+                <TimePicker
+                  ariaLabel="激活时段止"
                   data-pmx-chief-dream-window-end=""
-                  className="font-mono"
+                  className="w-full"
                   value={dreamDraft.activeWindowEnd}
-                  onChange={(event) =>
+                  presets={["21:00", "22:00", "23:00"]}
+                  onValueChange={(next) =>
                     setDreamDraft((prev) => ({
                       ...prev,
-                      activeWindowEnd: event.target.value || "23:00",
+                      activeWindowEnd: next || "23:00",
                     }))
                   }
                 />
-              </label>
+              </div>
               <label className="space-y-1 text-[11px] text-muted-foreground">
                 <span>空闲多久触发（分钟）</span>
                 <Input
