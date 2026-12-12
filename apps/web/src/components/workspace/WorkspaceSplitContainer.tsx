@@ -699,6 +699,63 @@ export async function launchSecondaryPaneAgentDraft(input: {
   return { tabId, draftId, threadId };
 }
 
+// 模块级稳定转发函数：避免 renderNode 每次重渲染创建新闭包击穿 WorkspaceTabBar / WorkspacePaneContent 的 React.memo
+const stableMoveTabToNewSplit = (tabId: string, fromPaneId: string, direction: SplitDirection) => {
+  useWorkspaceTabsStore.getState().moveTabToNewSplit(tabId, fromPaneId, direction);
+};
+const stableReorderTab = (paneId: string, tabId: string, targetIndex: number) => {
+  useWorkspaceTabsStore.getState().reorderTab(paneId, tabId, targetIndex);
+};
+const stableCreateTabGroup = (
+  paneId: string,
+  tabIds: ReadonlyArray<string>,
+  options?: Parameters<ReturnType<typeof useWorkspaceTabsStore.getState>["createTabGroup"]>[2],
+) => useWorkspaceTabsStore.getState().createTabGroup(paneId, tabIds, options);
+const stableUpdateTabGroup = (
+  groupId: string,
+  patch: Parameters<ReturnType<typeof useWorkspaceTabsStore.getState>["updateTabGroup"]>[1],
+) => {
+  useWorkspaceTabsStore.getState().updateTabGroup(groupId, patch);
+};
+const stableToggleTabGroupCollapsed = (groupId: string) => {
+  useWorkspaceTabsStore.getState().toggleTabGroupCollapsed(groupId);
+};
+const stableAddTabToGroup = (tabId: string, groupId: string, insertIndex?: number) => {
+  useWorkspaceTabsStore.getState().addTabToGroup(tabId, groupId, insertIndex);
+};
+const stableRemoveTabFromGroup = (tabId: string) => {
+  useWorkspaceTabsStore.getState().removeTabFromGroup(tabId);
+};
+const stableUngroupTabGroup = (groupId: string) => {
+  useWorkspaceTabsStore.getState().ungroupTabGroup(groupId);
+};
+const stableReorderTabGroup = (paneId: string, groupId: string, targetIndex: number) => {
+  useWorkspaceTabsStore.getState().reorderTabGroup(paneId, groupId, targetIndex);
+};
+const stableMoveTabGroupToPane = (
+  groupId: string,
+  fromPaneId: string,
+  toPaneId: string,
+  insertIndex?: number,
+) => {
+  useWorkspaceTabsStore.getState().moveTabGroupToPane(groupId, fromPaneId, toPaneId, insertIndex);
+};
+const stableUpdateTab = (
+  tabId: string,
+  patch: Parameters<ReturnType<typeof useWorkspaceTabsStore.getState>["updateTab"]>[1],
+) => {
+  useWorkspaceTabsStore.getState().updateTab(tabId, patch);
+};
+const stableCommitSplitRatio = (splitId: string, nextRatio: number) => {
+  useWorkspaceTabsStore.getState().setSplitRatio(splitId, nextRatio);
+};
+const stableResetSplitRatio = (splitId: string) => {
+  useWorkspaceTabsStore.getState().resetSplitRatio(splitId);
+};
+const stableSetIsResizingSplit = (resizing: boolean) => {
+  useWorkspaceTabsStore.getState().setIsResizingSplit(resizing);
+};
+
 const HIDDEN_SPLIT_OUTLET_PANE_CONTEXT = {
   inSplit: true,
   edges: ROOT_SPLIT_PANE_EDGES,
@@ -751,11 +808,23 @@ function SplitResizeHandle(props: {
     }
 
     let latestRatio: number | null = null;
+    let rafPending = false;
+    let rafId = 0;
+    // 拖拽开始时缓存容器尺寸并按 rAF 合帧写入 flex，避免高刷屏 pointermove 触发同步布局抖动
+    const cachedRect = parent.getBoundingClientRect();
+    const cachedTotal = isHorizontal ? cachedRect.width : cachedRect.height;
+    const cachedStart = isHorizontal ? cachedRect.left : cachedRect.top;
     const computeRatio = (clientX: number, clientY: number): number => {
-      const rect = parent.getBoundingClientRect();
-      const total = isHorizontal ? rect.width : rect.height;
-      const offset = isHorizontal ? clientX - rect.left : clientY - rect.top;
-      return computeClampedSplitRatio(offset, total, { fallbackRatio: ratio });
+      const offset = (isHorizontal ? clientX : clientY) - cachedStart;
+      return computeClampedSplitRatio(offset, cachedTotal, { fallbackRatio: ratio });
+    };
+
+    const flushFlex = () => {
+      rafPending = false;
+      rafId = 0;
+      if (latestRatio === null) return;
+      firstPane.style.flex = `${latestRatio} 1 0%`;
+      secondPane.style.flex = `${1 - latestRatio} 1 0%`;
     };
 
     const onMove = (moveEvent: PointerEvent) => {
@@ -764,19 +833,27 @@ function SplitResizeHandle(props: {
         cleanup();
         return;
       }
-      const next = computeRatio(moveEvent.clientX, moveEvent.clientY);
-      latestRatio = next;
-      firstPane.style.flex = `${next} 1 0%`;
-      secondPane.style.flex = `${1 - next} 1 0%`;
+      latestRatio = computeRatio(moveEvent.clientX, moveEvent.clientY);
+      if (!rafPending) {
+        rafPending = true;
+        rafId = window.requestAnimationFrame(flushFlex);
+      }
     };
 
     let done = false;
     const cleanup = () => {
       if (done) return;
       done = true;
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      rafPending = false;
       setDragging(false);
       onResizingChange(false);
       if (latestRatio !== null) {
+        firstPane.style.flex = `${latestRatio} 1 0%`;
+        secondPane.style.flex = `${1 - latestRatio} 1 0%`;
         onCommitRatio(splitId, latestRatio);
       }
       try {
@@ -1248,6 +1325,10 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
       activeServerKey && activeChatProvider && routeKey && activeChatProvider.routeKey === routeKey,
     );
     const store = useWorkspaceTabsStore.getState();
+    const pendingPatches: Array<{
+      readonly tabId: string;
+      readonly patch: Parameters<typeof store.updateTab>[1];
+    }> = [];
     for (const tab of Object.values(store.tabs)) {
       if ((tab.kind === "agent" || tab.kind === "draft") && tab.instanceId) {
         const entry = entryById.get(tab.instanceId);
@@ -1257,9 +1338,12 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
         const titleChanged = Boolean(nextTitle && tab.title !== nextTitle);
         const providerChanged = Boolean(nextProviderId && tab.providerId !== nextProviderId);
         if (titleChanged || providerChanged) {
-          store.updateTab(tab.id, {
-            ...(titleChanged ? { title: nextTitle } : {}),
-            ...(providerChanged ? { providerId: nextProviderId } : {}),
+          pendingPatches.push({
+            tabId: tab.id,
+            patch: {
+              ...(titleChanged ? { title: nextTitle } : {}),
+              ...(providerChanged ? { providerId: nextProviderId } : {}),
+            },
           });
         }
         continue;
@@ -1306,14 +1390,20 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
           !isCurrentActiveRouteWithLive && nextModel !== null && tab.model !== nextModel;
 
         if (titleChanged || instanceChanged || providerChanged || modelChanged) {
-          store.updateTab(tab.id, {
-            ...(titleChanged ? { title: nextTitle } : {}),
-            ...(instanceChanged ? { instanceId: effectiveInstanceId } : {}),
-            ...(providerChanged ? { providerId: nextProviderId } : {}),
-            ...(modelChanged ? { model: nextModel } : {}),
+          pendingPatches.push({
+            tabId: tab.id,
+            patch: {
+              ...(titleChanged ? { title: nextTitle } : {}),
+              ...(instanceChanged ? { instanceId: effectiveInstanceId } : {}),
+              ...(providerChanged ? { providerId: nextProviderId } : {}),
+              ...(modelChanged ? { model: nextModel } : {}),
+            },
           });
         }
       }
+    }
+    if (pendingPatches.length > 0) {
+      store.updateTabsBatch(pendingPatches);
     }
   }, [
     activeChatProvider,
@@ -1329,6 +1419,10 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
   useEffect(() => {
     if (!isSplitWorkspace) return;
     const store = useWorkspaceTabsStore.getState();
+    const pendingPatches: Array<{
+      readonly tabId: string;
+      readonly patch: Parameters<typeof store.updateTab>[1];
+    }> = [];
     for (const [paneId, snapshot] of Object.entries(paneChatProviders)) {
       const pane = store.panes[paneId];
       if (!pane?.activeTabId) continue;
@@ -1354,13 +1448,19 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
         activeTab.model !== nextModel ||
         activeTab.title !== nextTitle
       ) {
-        store.updateTab(activeTab.id, {
-          providerId: nextProviderId,
-          instanceId: nextInstanceId,
-          model: nextModel,
-          title: nextTitle,
+        pendingPatches.push({
+          tabId: activeTab.id,
+          patch: {
+            providerId: nextProviderId,
+            instanceId: nextInstanceId,
+            model: nextModel,
+            title: nextTitle,
+          },
         });
       }
+    }
+    if (pendingPatches.length > 0) {
+      store.updateTabsBatch(pendingPatches);
     }
   }, [isSplitWorkspace, paneChatProviders]);
 
@@ -2786,6 +2886,99 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
     handleDropItemIntoPane(payload, paneId, zone);
   };
 
+  const handleOpenTabInGroupStable = useStableCallback((groupId: string, pId: string) => {
+    void handleOpenTabInGroup(groupId, pId);
+  });
+
+  const handleLaunchAgentPromptStable = useStableCallback(
+    (payload: Parameters<typeof handleLaunchAgentPrompt>[0]) => {
+      void handleLaunchAgentPrompt(payload);
+    },
+  );
+
+  const handleOpenQuickToolStable = useStableCallback(
+    (tool: "terminal" | "diff" | "browser" | "simulator", targetPaneId: string) => {
+      handleRunQuickTool(tool, targetPaneId);
+    },
+  );
+
+  const handleOpenConversationInMainChatStable = useStableCallback(
+    (fromPaneId: string, sourceTab: WorkspaceTab) => {
+      const store = useWorkspaceTabsStore.getState();
+      if (fromPaneId !== store.primaryPaneId) {
+        store.closeTab(sourceTab.id, fromPaneId);
+      }
+      if (sourceTab.kind === "thread" && sourceTab.environmentId && sourceTab.threadId) {
+        purgeAllEphemeralNewSessions();
+        useWorkspaceTabsStore.getState().openTab(
+          {
+            kind: "thread",
+            title: sourceTab.title,
+            providerId: sourceTab.providerId ?? null,
+            instanceId: sourceTab.instanceId ?? null,
+            environmentId: sourceTab.environmentId,
+            threadId: sourceTab.threadId,
+          },
+          useWorkspaceTabsStore.getState().primaryPaneId,
+        );
+        void navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(
+            scopeThreadRef(sourceTab.environmentId, sourceTab.threadId),
+          ),
+        });
+        return;
+      }
+      if (sourceTab.kind === "draft" && sourceTab.draftId) {
+        const draftStore = useComposerDraftStore.getState();
+        const promoted =
+          draftStore.getPromotedDraftRedirect(sourceTab.draftId) ??
+          draftStore.getDraftSession(sourceTab.draftId)?.promotedTo ??
+          null;
+        if (promoted) {
+          store.openTab(
+            {
+              kind: "thread",
+              title: sourceTab.title,
+              providerId: sourceTab.providerId ?? null,
+              instanceId: sourceTab.instanceId ?? null,
+              environmentId: promoted.environmentId,
+              threadId: promoted.threadId,
+            },
+            store.primaryPaneId,
+          );
+          void navigate({
+            to: "/$environmentId/$threadId",
+            params: buildThreadRouteParams(promoted),
+          });
+          return;
+        }
+        if (draftStore.getDraftSession(sourceTab.draftId)) {
+          store.openTab(
+            {
+              kind: "draft",
+              title: sourceTab.title,
+              providerId: sourceTab.providerId ?? null,
+              instanceId: sourceTab.instanceId ?? null,
+              model: sourceTab.model ?? null,
+              environmentId: sourceTab.environmentId ?? null,
+              threadId: sourceTab.threadId ?? null,
+              draftId: sourceTab.draftId,
+              reuseExisting: true,
+            },
+            store.primaryPaneId,
+          );
+          void navigate({
+            to: "/draft/$draftId",
+            params: buildDraftThreadRouteParams(sourceTab.draftId),
+          });
+          return;
+        }
+      }
+      void materializePrimaryConversationTab(sourceTab);
+    },
+  );
+
   const renderNode = (
     node: WorkspaceSplitLayoutNode,
     edges: SplitPaneEdges,
@@ -2812,13 +3005,9 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
             splitId={node.id}
             direction={node.direction}
             ratio={node.ratio}
-            onCommitRatio={(splitId, nextRatio) =>
-              useWorkspaceTabsStore.getState().setSplitRatio(splitId, nextRatio)
-            }
-            onResetRatio={(splitId) => useWorkspaceTabsStore.getState().resetSplitRatio(splitId)}
-            onResizingChange={(resizing) =>
-              useWorkspaceTabsStore.getState().setIsResizingSplit(resizing)
-            }
+            onCommitRatio={stableCommitSplitRatio}
+            onResetRatio={stableResetSplitRatio}
+            onResizingChange={stableSetIsResizingSplit}
           />
           <div
             className="flex min-h-0 min-w-0 overflow-hidden rounded-none"
@@ -2928,9 +3117,7 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
             onCloseTab={handleCloseTab}
             onCloseOtherTabs={handleCloseOtherTabs}
             onSplitPane={handleSplitPane}
-            onMoveTabToNewSplit={(tabId, fromPaneId, direction) => {
-              useWorkspaceTabsStore.getState().moveTabToNewSplit(tabId, fromPaneId, direction);
-            }}
+            onMoveTabToNewSplit={stableMoveTabToNewSplit}
             onResetSplitRatio={
               parentSplitId
                 ? () => useWorkspaceTabsStore.getState().resetSplitRatio(parentSplitId)
@@ -2938,40 +3125,18 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
             }
             onClosePane={handleClosePane}
             onMoveTabToPane={handleMoveTabToPane}
-            onReorderTab={(pId, tabId, targetIndex) =>
-              useWorkspaceTabsStore.getState().reorderTab(pId, tabId, targetIndex)
-            }
+            onReorderTab={stableReorderTab}
             onDropItemIntoPane={handleDropItemIntoPane}
-            onCreateTabGroup={(pId, tabIds, options) =>
-              useWorkspaceTabsStore.getState().createTabGroup(pId, tabIds, options)
-            }
-            onUpdateTabGroup={(groupId, patch) =>
-              useWorkspaceTabsStore.getState().updateTabGroup(groupId, patch)
-            }
-            onToggleTabGroupCollapsed={(groupId) =>
-              useWorkspaceTabsStore.getState().toggleTabGroupCollapsed(groupId)
-            }
-            onAddTabToGroup={(tabId, groupId, insertIndex) =>
-              useWorkspaceTabsStore.getState().addTabToGroup(tabId, groupId, insertIndex)
-            }
-            onRemoveTabFromGroup={(tabId) =>
-              useWorkspaceTabsStore.getState().removeTabFromGroup(tabId)
-            }
-            onUngroupTabGroup={(groupId) =>
-              useWorkspaceTabsStore.getState().ungroupTabGroup(groupId)
-            }
+            onCreateTabGroup={stableCreateTabGroup}
+            onUpdateTabGroup={stableUpdateTabGroup}
+            onToggleTabGroupCollapsed={stableToggleTabGroupCollapsed}
+            onAddTabToGroup={stableAddTabToGroup}
+            onRemoveTabFromGroup={stableRemoveTabFromGroup}
+            onUngroupTabGroup={stableUngroupTabGroup}
             onCloseTabGroup={handleCloseTabGroup}
-            onReorderTabGroup={(pId, groupId, targetIndex) =>
-              useWorkspaceTabsStore.getState().reorderTabGroup(pId, groupId, targetIndex)
-            }
-            onMoveTabGroupToPane={(groupId, fromPaneId, toPaneId, insertIndex) =>
-              useWorkspaceTabsStore
-                .getState()
-                .moveTabGroupToPane(groupId, fromPaneId, toPaneId, insertIndex)
-            }
-            onOpenTabInGroup={(groupId, pId) => {
-              void handleOpenTabInGroup(groupId, pId);
-            }}
+            onReorderTabGroup={stableReorderTabGroup}
+            onMoveTabGroupToPane={stableMoveTabGroupToPane}
+            onOpenTabInGroup={handleOpenTabInGroupStable}
           />
 
           <div
@@ -3001,90 +3166,11 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
                   instanceEntries={instanceEntries}
                   modelOptionsByInstance={modelOptionsByInstance}
                   historyThreads={historyThreads}
-                  onUpdateTab={(tabId, patch) =>
-                    useWorkspaceTabsStore.getState().updateTab(tabId, patch)
-                  }
+                  onUpdateTab={stableUpdateTab}
                   onOpenHistoryThreadInPane={handleOpenHistoryThread}
-                  onLaunchAgentPrompt={(payload) => void handleLaunchAgentPrompt(payload)}
-                  onOpenQuickTool={(tool, targetPaneId) => handleRunQuickTool(tool, targetPaneId)}
-                  onOpenConversationInMainChat={(fromPaneId, sourceTab) => {
-                    const store = useWorkspaceTabsStore.getState();
-                    if (fromPaneId !== store.primaryPaneId) {
-                      store.closeTab(sourceTab.id, fromPaneId);
-                    }
-                    if (
-                      sourceTab.kind === "thread" &&
-                      sourceTab.environmentId &&
-                      sourceTab.threadId
-                    ) {
-                      purgeAllEphemeralNewSessions();
-                      useWorkspaceTabsStore.getState().openTab(
-                        {
-                          kind: "thread",
-                          title: sourceTab.title,
-                          providerId: sourceTab.providerId ?? null,
-                          instanceId: sourceTab.instanceId ?? null,
-                          environmentId: sourceTab.environmentId,
-                          threadId: sourceTab.threadId,
-                        },
-                        useWorkspaceTabsStore.getState().primaryPaneId,
-                      );
-                      void navigate({
-                        to: "/$environmentId/$threadId",
-                        params: buildThreadRouteParams(
-                          scopeThreadRef(sourceTab.environmentId, sourceTab.threadId),
-                        ),
-                      });
-                      return;
-                    }
-                    if (sourceTab.kind === "draft" && sourceTab.draftId) {
-                      const draftStore = useComposerDraftStore.getState();
-                      const promoted =
-                        draftStore.getPromotedDraftRedirect(sourceTab.draftId) ??
-                        draftStore.getDraftSession(sourceTab.draftId)?.promotedTo ??
-                        null;
-                      if (promoted) {
-                        store.openTab(
-                          {
-                            kind: "thread",
-                            title: sourceTab.title,
-                            providerId: sourceTab.providerId ?? null,
-                            instanceId: sourceTab.instanceId ?? null,
-                            environmentId: promoted.environmentId,
-                            threadId: promoted.threadId,
-                          },
-                          store.primaryPaneId,
-                        );
-                        void navigate({
-                          to: "/$environmentId/$threadId",
-                          params: buildThreadRouteParams(promoted),
-                        });
-                        return;
-                      }
-                      if (draftStore.getDraftSession(sourceTab.draftId)) {
-                        store.openTab(
-                          {
-                            kind: "draft",
-                            title: sourceTab.title,
-                            providerId: sourceTab.providerId ?? null,
-                            instanceId: sourceTab.instanceId ?? null,
-                            model: sourceTab.model ?? null,
-                            environmentId: sourceTab.environmentId ?? null,
-                            threadId: sourceTab.threadId ?? null,
-                            draftId: sourceTab.draftId,
-                            reuseExisting: true,
-                          },
-                          store.primaryPaneId,
-                        );
-                        void navigate({
-                          to: "/draft/$draftId",
-                          params: buildDraftThreadRouteParams(sourceTab.draftId),
-                        });
-                        return;
-                      }
-                    }
-                    void materializePrimaryConversationTab(sourceTab);
-                  }}
+                  onLaunchAgentPrompt={handleLaunchAgentPromptStable}
+                  onOpenQuickTool={handleOpenQuickToolStable}
+                  onOpenConversationInMainChat={handleOpenConversationInMainChatStable}
                 />
               ) : !isPrimaryPane ? (
                 <PrismuxStageFrame innerClassName="items-center justify-center gap-2 p-6 text-center text-xs text-muted-foreground [[data-pmx-glass='1']_&]:text-foreground/92 dark:[[data-pmx-glass='1']_&]:text-white/92 dark:[[data-pmx-glass='1']_&]:[text-shadow:0_1px_4px_rgba(0,0,0,0.58)]">

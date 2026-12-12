@@ -428,3 +428,145 @@ it.effect(
       assert.isTrue(latestSeq >= 6);
     }).pipe(Effect.provide(makeTestLayer())),
 );
+
+it.live(
+  "forced workspace deletion commits immediately and serializes background worktree removal per repository",
+  () => {
+    let activeRemovals = 0;
+    let maxConcurrentRemovals = 0;
+    const removedPaths: string[] = [];
+
+    const layerDb = NodeSqliteClient.layer({ filename: ":memory:" });
+    const layerInfra = Layer.mergeAll(
+      OrchestrationEventStore.layer,
+      OrchestrationCommandReceipts.layer,
+    );
+    const layerBaseStores = Layer.mergeAll(
+      EventStore.layerFromOrchestrationEventStore,
+      ProjectionStore.layer,
+      ProjectStore.layer,
+      WorkspaceStore.layer,
+    ).pipe(Layer.provideMerge(layerInfra));
+    const layerSink = EventSink.layer.pipe(Layer.provideMerge(layerBaseStores));
+    const layerGitSlow = Layer.mock(GitWorkflowService.GitWorkflowService)({
+      repositoryRoot: (cwd) => Effect.succeed(cwd),
+      currentBranch: () => Effect.succeed("main"),
+      listLocalBranchNames: () => Effect.succeed(["main"]),
+      createWorktree: (input) => {
+        const refName = input.newRefName ?? "worktree-branch";
+        return Effect.succeed({
+          worktree: {
+            path: `${input.cwd}/.worktrees/${refName.replaceAll("/", "-")}`,
+            refName,
+          },
+        } as never);
+      },
+      removeWorktree: (input) =>
+        Effect.gen(function* () {
+          activeRemovals += 1;
+          maxConcurrentRemovals = Math.max(maxConcurrentRemovals, activeRemovals);
+          yield* Effect.sleep("40 millis");
+          removedPaths.push(input.path);
+          activeRemovals -= 1;
+        }),
+    });
+    const layerThreadsMock = Layer.mock(ThreadManagementService.ThreadManagementService)({
+      dispatch: () => Effect.succeed({ storedEvents: [], receipt: {} } as never),
+    });
+    const testLayer = WorkspaceService.layer
+      .pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            layerBaseStores,
+            layerSink,
+            IdAllocator.layer,
+            layerGitSlow,
+            layerThreadsMock,
+          ),
+        ),
+      )
+      .pipe(Layer.provideMerge(layerDb));
+
+    return Effect.gen(function* () {
+      yield* runMigrations();
+      const sink = yield* EventSink.EventSinkV2;
+      const store = yield* WorkspaceStore.WorkspaceStoreV2;
+      const service = yield* WorkspaceService.WorkspaceService;
+      const now = "2026-04-20T00:00:00.000Z";
+      const projectId = ProjectId.make("proj:arena-fast-del");
+
+      yield* sink.commitProjectCommand({
+        commandId: CommandId.make("cmd:proj-arena"),
+        projectId,
+        commandType: "project.create",
+        acceptedAt: DateTime.makeUnsafe(now),
+        event: {
+          eventId: "ev:proj-arena" as never,
+          aggregateKind: "project",
+          aggregateId: projectId,
+          type: "project.created",
+          occurredAt: now,
+          commandId: CommandId.make("cmd:proj-arena"),
+          causationEventId: null,
+          correlationId: CommandId.make("cmd:proj-arena"),
+          metadata: {},
+          payload: {
+            projectId,
+            title: "ArenaRepo",
+            workspaceRoot: "/repo/arena-repo",
+            defaultModelSelection: null,
+            scripts: [],
+            createdAt: now,
+            updatedAt: now,
+          },
+        },
+      });
+
+      const wt1 = yield* service.create({
+        commandId: CommandId.make("cmd:ws-wt-1"),
+        workspaceId: WorkspaceId.make("ws:arena-1"),
+        projectId,
+        kind: "worktree",
+        branch: "arena/a-1234",
+        worktreePath: "/repo/arena-repo/.worktrees/arena-a-1234",
+      });
+      const wt2 = yield* service.create({
+        commandId: CommandId.make("cmd:ws-wt-2"),
+        workspaceId: WorkspaceId.make("ws:arena-2"),
+        projectId,
+        kind: "worktree",
+        branch: "arena/b-1234",
+        worktreePath: "/repo/arena-repo/.worktrees/arena-b-1234",
+      });
+
+      // 并发强制删除两个同仓库 worktree 工作区：必须立即提交逻辑删除返回，不等待 40ms 物理删除
+      yield* Effect.all(
+        [
+          service.delete({
+            commandId: CommandId.make("cmd:del-wt-1"),
+            workspaceId: wt1.id,
+            removeWorktree: true,
+            force: true,
+          }),
+          service.delete({
+            commandId: CommandId.make("cmd:del-wt-2"),
+            workspaceId: wt2.id,
+            removeWorktree: true,
+            force: true,
+          }),
+        ],
+        { concurrency: 2 },
+      );
+
+      assert.isTrue(Option.isNone(yield* store.get(wt1.id)));
+      assert.isTrue(Option.isNone(yield* store.get(wt2.id)));
+      // 返回瞬间物理删除尚未完成，证明未阻塞 RPC 响应
+      assert.isBelow(removedPaths.length, 2);
+
+      // 等待后台串行清理完成，验证两个 worktree 全部移除且同仓库最大并发 === 1
+      yield* Effect.sleep("160 millis");
+      assert.equal(removedPaths.length, 2);
+      assert.equal(maxConcurrentRemovals, 1);
+    }).pipe(Effect.provide(testLayer));
+  },
+);

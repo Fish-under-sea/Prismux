@@ -207,10 +207,62 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   const gitFileContents = yield* fileSystem
     .readFileString(gitFile)
     .pipe(Effect.mapError(() => notAWorktree));
-  yield* fileSystem.remove(worktreePath, { recursive: true }).pipe(
-    Effect.tapError(() => fileSystem.writeFileString(gitFile, gitFileContents).pipe(Effect.ignore)),
-    Effect.mapError((cause) => refuse(`failed to delete '${worktreePath}'`, cause)),
+
+  // Windows 快速通道：先同卷原子重命名到主仓库 `.git/prismux-trash/`（O(1) < 2ms），
+  // 让原目录与父目录立即干净，再由后台 daemon 异步递归清理磁盘，避免大 worktree 卡死删除接口。
+  const trashRoot = path.join(commonDir, "prismux-trash");
+  const trashEntry = path.join(
+    trashRoot,
+    `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}-${path.basename(worktreePath)}`,
   );
+  const tryAtomicStageToTrash = Effect.gen(function* () {
+    yield* fileSystem.makeDirectory(trashRoot, { recursive: true });
+    let lastError: unknown = null;
+    for (const delayMs of [0, 60, 140]) {
+      if (delayMs > 0) {
+        yield* Effect.sleep(`${delayMs} millis`);
+      }
+      const moved = yield* Effect.result(fileSystem.rename(worktreePath, trashEntry));
+      if (moved._tag === "Success") {
+        return true;
+      }
+      lastError = moved.failure;
+      // 跨卷（EXDEV）或路径不存在直接回退，不做无意义等待
+      const errText = String(lastError);
+      if (errText.includes("EXDEV") || errText.includes("ENOENT")) {
+        break;
+      }
+    }
+    return false;
+  }).pipe(Effect.orElseSucceed(() => false));
+
+  const stagedToTrash = yield* tryAtomicStageToTrash;
+  if (stagedToTrash) {
+    yield* Effect.forkDetach(
+      Effect.gen(function* () {
+        for (const delayMs of [0, 150, 450, 1000]) {
+          if (delayMs > 0) {
+            yield* Effect.sleep(`${delayMs} millis`);
+          }
+          const removed = yield* Effect.result(
+            fileSystem.remove(trashEntry, { recursive: true, force: true }),
+          );
+          if (removed._tag === "Success") {
+            break;
+          }
+        }
+        // 若回收目录已空则顺手清理，忽略非空或并发占用错误
+        yield* fileSystem.remove(trashRoot).pipe(Effect.ignore);
+      }).pipe(Effect.ignore),
+    );
+  } else {
+    yield* fileSystem.remove(worktreePath, { recursive: true }).pipe(
+      Effect.tapError(() =>
+        fileSystem.writeFileString(gitFile, gitFileContents).pipe(Effect.ignore),
+      ),
+      Effect.mapError((cause) => refuse(`failed to delete '${worktreePath}'`, cause)),
+    );
+  }
   // The folder is gone, so Git only drops the worktree's metadata.
   return yield* input.run(["worktree", "remove", "--force", "--force", "--", worktreePath]);
 }, Effect.scoped);

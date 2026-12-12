@@ -206,6 +206,8 @@ export const make = Effect.gen(function* () {
   const git = yield* GitWorkflowService.GitWorkflowService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const locks = yield* KeyedLock.make<string>();
+  // 按主仓库根路径分桶串行化物理 worktree 删除，避免竞技场等批量删分支时并发争抢 Git 锁
+  const worktreeRemovalLocks = yield* KeyedLock.make<string>();
 
   const readWorkspace = (
     workspaceId: WorkspaceId,
@@ -571,63 +573,68 @@ export const make = Effect.gen(function* () {
             ),
           );
 
-          for (const row of memberThreadRows) {
-            yield* threads
-              .dispatch({
-                type: "thread.delete",
-                commandId: CommandId.make(`${input.commandId}:thread:${row.thread_id}`),
-                threadId: row.thread_id as never,
-              })
-              .pipe(
-                Effect.catchCause((cause) =>
-                  Effect.logWarning("Failed to delete thread during workspace deletion", {
-                    workspaceId: existing.workspaceId,
-                    threadId: row.thread_id,
-                    cause,
-                  }),
+          yield* Effect.forEach(
+            memberThreadRows,
+            (row) =>
+              threads
+                .dispatch({
+                  type: "thread.delete",
+                  commandId: CommandId.make(`${input.commandId}:thread:${row.thread_id}`),
+                  threadId: row.thread_id as never,
+                })
+                .pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("Failed to delete thread during workspace deletion", {
+                      workspaceId: existing.workspaceId,
+                      threadId: row.thread_id,
+                      cause,
+                    }),
+                  ),
                 ),
-              );
-          }
+            { concurrency: 4 },
+          );
 
-          // Remove physical git worktree if requested (default true for worktree kind).
-          if (
+          const shouldRemovePhysicalWorktree =
             existing.worktreePath !== null &&
             input.removeWorktree !== false &&
-            Option.isSome(projectOpt)
+            Option.isSome(projectOpt);
+          const repoRootForRemoval = Option.isSome(projectOpt)
+            ? projectOpt.value.workspaceRoot
+            : null;
+          const worktreePathForRemoval = existing.worktreePath;
+          const repoLockKey = (repoRootForRemoval ?? "")
+            .trim()
+            .replaceAll("\\", "/")
+            .replace(/\/+$/, "")
+            .toLowerCase();
+
+          // 非强制删除需先校验并移除物理 worktree（有未提交变更时拒绝删除工作区）
+          if (
+            shouldRemovePhysicalWorktree &&
+            input.force !== true &&
+            repoRootForRemoval !== null &&
+            worktreePathForRemoval !== null
           ) {
-            const removePhysicalWorktree = git.removeWorktree({
-              cwd: projectOpt.value.workspaceRoot,
-              path: existing.worktreePath,
-              force: input.force === true,
-            });
-            yield* (
-              input.force === true
-                ? removePhysicalWorktree.pipe(
-                    Effect.catchCause(() =>
-                      Effect.sleep("150 millis").pipe(Effect.andThen(removePhysicalWorktree)),
-                    ),
-                  )
-                : removePhysicalWorktree
-            ).pipe(
-              Effect.catchCause((cause) =>
-                input.force === true
-                  ? Effect.logWarning(
-                      "Failed to remove git worktree during forced workspace deletion",
-                      {
-                        workspaceId: existing.workspaceId,
-                        worktreePath: existing.worktreePath,
-                        cause,
-                      },
-                    )
-                  : Effect.fail(
-                      new WorkspaceOperationError({
-                        operation: "remove-worktree",
-                        workspaceId: existing.workspaceId,
-                        cause,
-                      }),
-                    ),
-              ),
-            );
+            yield* worktreeRemovalLocks
+              .withLock(
+                repoLockKey,
+                git.removeWorktree({
+                  cwd: repoRootForRemoval,
+                  path: worktreePathForRemoval,
+                  force: false,
+                }),
+              )
+              .pipe(
+                Effect.catchCause((cause) =>
+                  Effect.fail(
+                    new WorkspaceOperationError({
+                      operation: "remove-worktree",
+                      workspaceId: existing.workspaceId,
+                      cause,
+                    }),
+                  ),
+                ),
+              );
           }
 
           const now = yield* DateTime.now;
@@ -676,6 +683,48 @@ export const make = Effect.gen(function* () {
                   }),
               ),
             );
+
+          // 强制删除先提交逻辑删除事件立即响应 UI，物理 worktree 交由后台按仓库串行排队清理并退避重试
+          if (
+            shouldRemovePhysicalWorktree &&
+            input.force === true &&
+            repoRootForRemoval !== null &&
+            worktreePathForRemoval !== null
+          ) {
+            const removePhysicalWorktree = git.removeWorktree({
+              cwd: repoRootForRemoval,
+              path: worktreePathForRemoval,
+              force: true,
+            });
+            yield* Effect.forkDetach(
+              worktreeRemovalLocks
+                .withLock(
+                  repoLockKey,
+                  Effect.gen(function* () {
+                    let lastCause: unknown = null;
+                    for (const delayMs of [0, 180, 500]) {
+                      if (delayMs > 0) {
+                        yield* Effect.sleep(`${delayMs} millis`);
+                      }
+                      const attempt = yield* Effect.exit(removePhysicalWorktree);
+                      if (attempt._tag === "Success") {
+                        return;
+                      }
+                      lastCause = attempt.cause;
+                    }
+                    yield* Effect.logWarning(
+                      "Failed to remove git worktree during forced workspace deletion",
+                      {
+                        workspaceId: existing.workspaceId,
+                        worktreePath: worktreePathForRemoval,
+                        cause: lastCause,
+                      },
+                    );
+                  }),
+                )
+                .pipe(Effect.ignore),
+            );
+          }
 
           const deleted = yield* readWorkspace(input.workspaceId, { includeDeleted: true });
           return toWorkspace(Option.getOrElse(deleted, () => ({ ...existing, deletedAt: nowIso })));

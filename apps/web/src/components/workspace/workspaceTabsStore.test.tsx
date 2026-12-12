@@ -2792,4 +2792,79 @@ describe("tabGroups.logic & workspaceTabsStore tab groups", () => {
     store.activateTab(DEFAULT_PRIMARY_PANE_ID, t1);
     expect(useWorkspaceTabsStore.getState().panes[DEFAULT_PRIMARY_PANE_ID]?.activeTabId).toBe(t1);
   });
+
+  it("closes multiple threads and split panes in one atomic state update via closeThreadsAndPanes and batches tab metadata via updateTabsBatch", () => {
+    const store = useWorkspaceTabsStore.getState();
+    const tA = store.openTab({
+      kind: "thread",
+      title: "Arena A",
+      environmentId: ENV_LOCAL,
+      threadId: THREAD_A,
+    });
+    const paneB = store.splitPane(
+      DEFAULT_PRIMARY_PANE_ID,
+      "horizontal",
+      {
+        kind: "thread",
+        title: "Arena B",
+        environmentId: ENV_LOCAL,
+        threadId: THREAD_B,
+      },
+      "after",
+    )!;
+    const paneC = store.splitPane(
+      paneB,
+      "horizontal",
+      {
+        kind: "thread",
+        title: "Arena C",
+        environmentId: ENV_LOCAL,
+        threadId: THREAD_C,
+      },
+      "after",
+    )!;
+    const tB = useWorkspaceTabsStore.getState().panes[paneB]!.activeTabId!;
+    const tC = useWorkspaceTabsStore.getState().panes[paneC]!.activeTabId!;
+
+    let notifyCount = 0;
+    const unsubscribe = useWorkspaceTabsStore.subscribe(() => {
+      notifyCount += 1;
+    });
+    try {
+      // updateTabsBatch 合并多个标签更新，仅触发 1 次 store 通知
+      useWorkspaceTabsStore.getState().updateTabsBatch([
+        { tabId: tA, patch: { title: "Arena A Updated" } },
+        { tabId: tB, patch: { title: "Arena B Updated" } },
+        { tabId: tC, patch: { title: "Arena C Updated" } },
+      ]);
+      expect(notifyCount).toBe(1);
+      expect(useWorkspaceTabsStore.getState().tabs[tA]?.title).toBe("Arena A Updated");
+      expect(useWorkspaceTabsStore.getState().tabs[tB]?.title).toBe("Arena B Updated");
+      expect(useWorkspaceTabsStore.getState().tabs[tC]?.title).toBe("Arena C Updated");
+
+      // closeThreadsAndPanes 一次性原子关闭 3 个竞技场线程和 2 个副分屏，仅触发 1 次 store 通知
+      notifyCount = 0;
+      const closed = useWorkspaceTabsStore.getState().closeThreadsAndPanes({
+        threadRefs: [
+          { environmentId: ENV_LOCAL, threadId: THREAD_A },
+          { environmentId: ENV_LOCAL, threadId: THREAD_B },
+          { environmentId: ENV_LOCAL, threadId: THREAD_C },
+        ],
+        paneIds: [paneB, paneC],
+        keepPaneId: DEFAULT_PRIMARY_PANE_ID,
+        includePinned: true,
+      });
+      expect(notifyCount).toBe(1);
+      expect(closed).toHaveLength(3);
+      const after = useWorkspaceTabsStore.getState();
+      expect(countLeafPanes(after.layout)).toBe(1);
+      expect(after.panes[paneB]).toBeUndefined();
+      expect(after.panes[paneC]).toBeUndefined();
+      expect(after.tabs[tA]).toBeUndefined();
+      expect(after.tabs[tB]).toBeUndefined();
+      expect(after.tabs[tC]).toBeUndefined();
+    } finally {
+      unsubscribe();
+    }
+  });
 });

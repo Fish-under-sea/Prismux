@@ -14,6 +14,7 @@ import {
   extractSubscriptionOrchestrationBlockedError,
   PRISMUX_SUBSCRIPTION_BLOCKED_EVENT,
 } from "~/prismux/SubscriptionOrchestrationBlockedDialog";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { readProjectWorkspaces, readThreadShell } from "~/state/entities";
 import { projectEnvironment } from "~/state/projects";
 import { threadEnvironment } from "~/state/threads";
@@ -69,20 +70,47 @@ export function resolveArenaCompetitorWorkspaceId(
 }
 
 export function closeCompetitorTabs(competitor: ArenaCompetitorState): void {
-  const store = useWorkspaceTabsStore.getState();
-  const { panes, tabs } = store;
-  for (const pane of Object.values(panes)) {
-    for (const tabId of pane.tabIds) {
-      const tab = tabs[tabId];
-      if (
-        tab?.kind === "thread" &&
-        tab.environmentId === competitor.threadRef.environmentId &&
-        tab.threadId === competitor.threadRef.threadId
-      ) {
-        store.closeTab(tabId, pane.id);
-      }
+  useWorkspaceTabsStore.getState().closeThreadsAndPanes({
+    threadRefs: [competitor.threadRef],
+    includePinned: true,
+  });
+}
+
+function closeCompetitorsUiAtomically(
+  competitors: ReadonlyArray<ArenaCompetitorState>,
+  keepPaneId: string,
+): void {
+  const paneIdsToClose: string[] = [];
+  const rightPanelStore = useRightPanelStore.getState();
+  for (const competitor of competitors) {
+    if (competitor.paneId !== keepPaneId) {
+      paneIdsToClose.push(competitor.paneId);
+      rightPanelStore.clearPaneOverview(competitor.paneId);
     }
   }
+  useWorkspaceTabsStore.getState().closeThreadsAndPanes({
+    threadRefs: competitors.map((item) => item.threadRef),
+    paneIds: paneIdsToClose,
+    keepPaneId,
+    includePinned: true,
+  });
+}
+
+const COMPETITOR_CLEANUP_TIMEOUT_MS = 15_000;
+
+function withCleanupTimeout<T>(promise: Promise<T>): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  return Promise.race([
+    promise.finally(() => {
+      if (timer !== null) clearTimeout(timer);
+    }),
+    new Promise<null>((resolve) => {
+      timer = setTimeout(() => {
+        timer = null;
+        resolve(null);
+      }, COMPETITOR_CLEANUP_TIMEOUT_MS);
+    }),
+  ]);
 }
 
 export interface ArenaCompetitorLiveSnapshot {
@@ -128,11 +156,11 @@ export function useSplitArenaActions() {
     reportFailure: false,
   });
 
-  const cleanupCompetitor = async (
+  const cleanupCompetitorBackend = async (
     arena: SplitArenaSession,
     competitor: ArenaCompetitorState,
     live: ArenaCompetitorLiveSnapshot,
-  ) => {
+  ): Promise<void> => {
     const targetWorkspaceId = resolveArenaCompetitorWorkspaceId(
       arena,
       live.workspaceId,
@@ -141,29 +169,59 @@ export function useSplitArenaActions() {
     );
     let workspaceDeleted = false;
     if (targetWorkspaceId !== null) {
-      const deleted = await deleteWorkspace({
-        environmentId: arena.environmentId,
-        input: {
-          workspaceId: targetWorkspaceId,
-          removeWorktree: true,
-          force: true,
-        },
-      });
-      workspaceDeleted = deleted._tag === "Success";
+      const deleted = await withCleanupTimeout(
+        deleteWorkspace({
+          environmentId: arena.environmentId,
+          input: {
+            workspaceId: targetWorkspaceId,
+            removeWorktree: true,
+            force: true,
+          },
+        }),
+      );
+      workspaceDeleted = deleted !== null && deleted._tag === "Success";
     }
     if (!workspaceDeleted) {
+      await withCleanupTimeout(
+        deleteThread({
+          environmentId: competitor.threadRef.environmentId,
+          input: { threadId: competitor.threadRef.threadId },
+        }),
+      );
       if (live.worktreePath) {
-        await removeWorktree({
-          environmentId: arena.environmentId,
-          input: { cwd: arena.projectCwd, path: live.worktreePath, force: true },
-        });
+        await withCleanupTimeout(
+          removeWorktree({
+            environmentId: arena.environmentId,
+            input: { cwd: arena.projectCwd, path: live.worktreePath, force: true },
+          }),
+        );
       }
-      await deleteThread({
-        environmentId: competitor.threadRef.environmentId,
-        input: { threadId: competitor.threadRef.threadId },
-      });
     }
-    closeCompetitorTabs(competitor);
+  };
+
+  /**
+   * 后台顺序清理一组竞技场分支，避免多个 worktree 并发轰炸同一 Git 仓库锁且完全不阻塞前端 UI。
+   */
+  const runSequentialBackgroundCleanup = (
+    arena: SplitArenaSession,
+    targets: ReadonlyArray<{
+      readonly competitor: ArenaCompetitorState;
+      readonly live: ArenaCompetitorLiveSnapshot;
+    }>,
+  ): void => {
+    void (async () => {
+      for (const { competitor, live } of targets) {
+        try {
+          await cleanupCompetitorBackend(arena, competitor, live);
+        } catch (error) {
+          console.warn("Background Arena competitor cleanup failed", {
+            arenaId: arena.id,
+            branch: live.branch,
+            error,
+          });
+        }
+      }
+    })();
   };
 
   const adoptCompetitor = async (
@@ -176,6 +234,10 @@ export function useSplitArenaActions() {
     const competitors = getArenaCompetitors(arena);
     const winnerLive = resolveLiveSnapshot(winner, liveOverridesByKey?.get(winnerKey));
     const losers = competitors.filter((item) => arenaThreadKey(item.threadRef) !== winnerKey);
+    const loserTargets = losers.map((loser) => ({
+      competitor: loser,
+      live: resolveLiveSnapshot(loser, liveOverridesByKey?.get(arenaThreadKey(loser.threadRef))),
+    }));
 
     setBusyKey(`adopt:${winnerKey}`);
     return await Promise.resolve()
@@ -202,23 +264,10 @@ export function useSplitArenaActions() {
           return false;
         }
 
-        // Clean up all N-1 eliminated competitors (workspace, worktree, thread & tabs).
-        await Promise.all(
-          losers.map((loser) => {
-            const loserKey = arenaThreadKey(loser.threadRef);
-            const loserLive = resolveLiveSnapshot(loser, liveOverridesByKey?.get(loserKey));
-            return cleanupCompetitor(arena, loser, loserLive);
-          }),
-        );
-
-        const tabsStore = useWorkspaceTabsStore.getState();
-        const winnerPaneId = winner.paneId;
-        for (const loser of losers) {
-          if (loser.paneId !== winnerPaneId) {
-            tabsStore.closePane(loser.paneId);
-          }
-        }
+        // 合并成功后立即原子关闭淘汰分屏并退出竞技场（释放前端 git status 订阅），后台顺序清理 worktree
+        closeCompetitorsUiAtomically(losers, winner.paneId);
         dismissArena(arena.id);
+        runSequentialBackgroundCleanup(arena, loserTargets);
 
         toastManager.add({
           type: "success",
@@ -249,34 +298,28 @@ export function useSplitArenaActions() {
   ): Promise<void> => {
     if (busyKey !== null) return;
     const competitors = getArenaCompetitors(arena);
-    setBusyKey("cleanup");
-    await Promise.resolve()
-      .then(async () => {
-        await Promise.all(
-          competitors.map((competitor) => {
-            const key = arenaThreadKey(competitor.threadRef);
-            const live = resolveLiveSnapshot(competitor, liveOverridesByKey?.get(key));
-            return cleanupCompetitor(arena, competitor, live);
-          }),
-        );
+    // 在关闭 UI 前先同步采样全部 live 快照，避免组件卸载后丢失 workspaceId / worktreePath
+    const cleanupTargets = competitors.map((competitor) => ({
+      competitor,
+      live: resolveLiveSnapshot(
+        competitor,
+        liveOverridesByKey?.get(arenaThreadKey(competitor.threadRef)),
+      ),
+    }));
 
-        const tabsStore = useWorkspaceTabsStore.getState();
-        const keepPaneId = tabsStore.primaryPaneId;
-        for (const competitor of competitors) {
-          if (competitor.paneId !== keepPaneId) {
-            tabsStore.closePane(competitor.paneId);
-          }
-        }
-        dismissArena(arena.id);
-        toastManager.add({
-          type: "info",
-          title: m(msg("Split Arena discarded")),
-          description: m(msg("All temporary arena worktrees were removed.")),
-        });
-      })
-      .finally(() => {
-        setBusyKey(null);
-      });
+    // 0ms 立即原子关闭所有竞技场分屏与标签并隐藏控制条，立刻解除前端 git status 占用，绝不卡死 UI
+    const keepPaneId = useWorkspaceTabsStore.getState().primaryPaneId;
+    closeCompetitorsUiAtomically(competitors, keepPaneId);
+    dismissArena(arena.id);
+
+    toastManager.add({
+      type: "info",
+      title: m(msg("Split Arena discarded")),
+      description: m(msg("All temporary arena worktrees were removed.")),
+    });
+
+    // 后端顺序清理在后台静默完成（服务端已按仓库加锁并采用原子重命名秒删）
+    runSequentialBackgroundCleanup(arena, cleanupTargets);
   };
 
   const continueArenaRound = async (arena: SplitArenaSession, prompt: string): Promise<boolean> => {

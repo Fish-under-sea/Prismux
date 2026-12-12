@@ -277,6 +277,13 @@ export interface WorkspaceTabsStore extends WorkspaceTabsStateData {
     position?: SplitInsertPosition,
   ) => string | null;
   closePane: (paneId: string, options?: { readonly mergeTabs?: boolean }) => void;
+  /** 单次原子状态更新：批量关闭指定线程标签与多余分屏，避免循环关闭触发多次全树重渲染。 */
+  closeThreadsAndPanes: (input: {
+    readonly threadRefs?: ReadonlyArray<ScopedThreadRef> | undefined;
+    readonly paneIds?: ReadonlyArray<string> | undefined;
+    readonly keepPaneId?: string | null | undefined;
+    readonly includePinned?: boolean | undefined;
+  }) => ReadonlyArray<string>;
   setSplitRatio: (splitId: string, ratio: number) => void;
   resetSplitRatio: (splitId: string) => void;
   updateTab: (
@@ -300,6 +307,31 @@ export interface WorkspaceTabsStore extends WorkspaceTabsStateData {
         | "pinned"
       >
     >,
+  ) => void;
+  /** 单次原子状态更新：批量合并多个标签页元数据补丁，减少分屏同步重渲染次数。 */
+  updateTabsBatch: (
+    patches: ReadonlyArray<{
+      readonly tabId: string;
+      readonly patch: Partial<
+        Pick<
+          WorkspaceTab,
+          | "title"
+          | "kind"
+          | "providerId"
+          | "instanceId"
+          | "model"
+          | "environmentId"
+          | "threadId"
+          | "draftId"
+          | "ephemeral"
+          | "url"
+          | "shell"
+          | "hostThreadRef"
+          | "resourceId"
+          | "pinned"
+        >
+      >;
+    }>,
   ) => void;
   purgeEphemeralDraftTabs: (options?: PurgeEphemeralDraftTabsOptions) => ReadonlyArray<string>;
   closeThreadTabs: (
@@ -3533,6 +3565,93 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
         set((current) => collapsePaneInState(current, paneId, mergeTabs));
       },
 
+      closeThreadsAndPanes(input) {
+        const includePinned = input.includePinned ?? true;
+        const threadKeySet = new Set((input.threadRefs ?? []).map((ref) => scopedThreadKey(ref)));
+        const requestedPaneIds = input.paneIds ?? [];
+        const keepPaneId = input.keepPaneId ?? null;
+        const closedIds: string[] = [];
+
+        set((current) => {
+          const closingTabIds = new Set<string>();
+          if (threadKeySet.size > 0) {
+            for (const pane of Object.values(current.panes)) {
+              for (const tabId of pane.tabIds) {
+                const tab = current.tabs[tabId];
+                if (!tab || tab.kind !== "thread" || !tab.environmentId || !tab.threadId) {
+                  continue;
+                }
+                if (tab.pinned === true && !includePinned) continue;
+                const key = scopedThreadKey({
+                  environmentId: tab.environmentId,
+                  threadId: tab.threadId,
+                });
+                if (threadKeySet.has(key)) {
+                  closingTabIds.add(tabId);
+                  closedIds.push(tabId);
+                }
+              }
+            }
+          }
+
+          let updatedState: WorkspaceTabsStateData = current;
+          const emptiedPaneIds: string[] = [];
+
+          if (closingTabIds.size > 0) {
+            const nextTabs: Record<string, WorkspaceTab> = { ...current.tabs };
+            for (const tabId of closingTabIds) {
+              delete nextTabs[tabId];
+            }
+            const nextPanes: Record<string, WorkspacePane> = { ...current.panes };
+            for (const [paneId, pane] of Object.entries(current.panes)) {
+              if (!pane.tabIds.some((id) => closingTabIds.has(id))) continue;
+              const activeIdx = pane.activeTabId ? pane.tabIds.indexOf(pane.activeTabId) : -1;
+              const nextTabIds = pane.tabIds.filter((id) => !closingTabIds.has(id));
+              const nextActiveTabId =
+                pane.activeTabId && closingTabIds.has(pane.activeTabId)
+                  ? activeIdx >= 0
+                    ? (nextTabIds[Math.min(activeIdx, nextTabIds.length - 1)] ?? null)
+                    : (nextTabIds[0] ?? null)
+                  : pane.activeTabId;
+              nextPanes[paneId] = {
+                ...pane,
+                tabIds: nextTabIds,
+                activeTabId: nextActiveTabId,
+              };
+              if (nextTabIds.length === 0) {
+                emptiedPaneIds.push(paneId);
+              }
+            }
+            updatedState = {
+              ...current,
+              tabs: nextTabs,
+              panes: nextPanes,
+            };
+          }
+
+          const panesToCollapse = new Set<string>();
+          for (const paneId of emptiedPaneIds) {
+            if (paneId !== keepPaneId) panesToCollapse.add(paneId);
+          }
+          for (const paneId of requestedPaneIds) {
+            if (paneId !== keepPaneId) panesToCollapse.add(paneId);
+          }
+
+          for (const paneId of panesToCollapse) {
+            if (updatedState.panes[paneId] && countLeafPanes(updatedState.layout) > 1) {
+              updatedState = collapsePaneInState(updatedState, paneId, false);
+            }
+          }
+
+          if (updatedState === current) {
+            return current;
+          }
+          return reconcileTabGroupsInState(updatedState);
+        });
+
+        return closedIds;
+      },
+
       setSplitRatio(splitId, ratio) {
         set((current) => {
           const nextLayout = updateSplitRatioInTree(current.layout, splitId, ratio);
@@ -3561,6 +3680,25 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
               },
             },
           };
+        });
+      },
+
+      updateTabsBatch(patches) {
+        if (patches.length === 0) return;
+        set((current) => {
+          let nextTabs: Record<string, WorkspaceTab> | null = null;
+          for (const entry of patches) {
+            const existing = (nextTabs ?? current.tabs)[entry.tabId];
+            if (!existing) continue;
+            if (nextTabs === null) {
+              nextTabs = { ...current.tabs };
+            }
+            nextTabs[entry.tabId] = {
+              ...existing,
+              ...entry.patch,
+            };
+          }
+          return nextTabs === null ? current : { ...current, tabs: nextTabs };
         });
       },
 

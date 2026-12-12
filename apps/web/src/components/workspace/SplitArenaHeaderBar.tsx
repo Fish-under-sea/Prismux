@@ -1,5 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react";
 import {
   CheckIcon,
@@ -13,6 +11,7 @@ import {
 import { memo, useState } from "react";
 import { cn } from "~/lib/utils";
 import { useQuietThreadShell } from "~/state/entities";
+import { useEnvironmentQuery } from "~/state/query";
 import { vcsEnvironment } from "~/state/vcs";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Button } from "../ui/button";
@@ -68,12 +67,10 @@ function useCompetitorLiveStatus(
   const workspaceId = shell?.workspaceId ?? null;
   const isRunning =
     shell?.runtime?.activeRunId !== null && shell?.runtime?.activeRunId !== undefined;
-  const statusResult = useAtomValue(
-    worktreePath
-      ? vcsEnvironment.status({ environmentId, input: { cwd: worktreePath } })
-      : vcsEnvironment.status({ environmentId, input: { cwd: "" } }),
+  const statusQuery = useEnvironmentQuery(
+    worktreePath ? vcsEnvironment.status({ environmentId, input: { cwd: worktreePath } }) : null,
   );
-  const gitStatus = worktreePath ? AsyncResult.getOrElse(statusResult, () => null) : null;
+  const gitStatus = worktreePath ? statusQuery.data : null;
   const insertions = gitStatus?.workingTree.insertions ?? 0;
   const deletions = gitStatus?.workingTree.deletions ?? 0;
   const fileCount = gitStatus?.workingTree.files.length ?? 0;
@@ -256,9 +253,9 @@ function SplitArenaHeaderBarInner({
     void adoptCompetitor(arena, winner);
   };
 
-  const handleDiscardAll = async () => {
-    await discardAllCompetitors(arena);
+  const handleDiscardAll = () => {
     setConfirmCleanupAll(false);
+    void discardAllCompetitors(arena);
   };
 
   const handleContinueSubmit = async () => {

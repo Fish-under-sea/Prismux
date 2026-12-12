@@ -145,7 +145,10 @@ import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { registerCommands } from "../shortcuts/dispatcher";
 import { planPostSettleNavigation, registerSettleAndAdvance } from "../settleAndAdvance";
-import { closeWorkspaceTabsForThread } from "../lib/ephemeralNewThread";
+import {
+  closeWorkspaceTabsForThread,
+  closeWorkspaceTabsForThreads,
+} from "../lib/ephemeralNewThread";
 import { prefetchThreadSnapshot } from "../state/threads";
 import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
@@ -4554,6 +4557,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const handleDeleteWorkspaceConfirm = useStableCallback(async (): Promise<boolean> => {
     if (!deletingWorkspace) return false;
     const target = deletingWorkspace;
+    // 删除工作区前先原子关闭其下属会话的打开标签页与空分屏，立即卸载 ChatView 并释放 git status 订阅
+    const memberThreadRefs = visibleThreads
+      .filter(
+        (thread) =>
+          thread.environmentId === target.environmentId &&
+          thread.workspaceId === target.workspaceId,
+      )
+      .map((thread) => scopeThreadRef(thread.environmentId, thread.id));
+    if (memberThreadRefs.length > 0) {
+      closeWorkspaceTabsForThreads(memberThreadRefs, { includePinned: true });
+    }
     const result = await deleteWorkspaceCommand({
       environmentId: target.environmentId,
       input: {

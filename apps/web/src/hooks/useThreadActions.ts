@@ -1103,64 +1103,70 @@ export function useThreadActions() {
       return deleteResult;
     }
 
-    const removeResult = readEnvironmentScope(threadRef.environmentId, AuthSourceControlWriteScope)
-      ? await removeWorktree({
-          environmentId: threadRef.environmentId,
-          input: {
-            cwd: threadProject.workspaceRoot,
-            path: orphanedWorktreePath,
-            force: true,
-          },
-        })
-      : AsyncResult.failure(
-          Cause.fail(
-            new EnvironmentAuthorizationError({
-              message: m(msg("This connection can no longer remove worktrees.")),
-              requiredScope: AuthSourceControlWriteScope,
-            }),
-          ),
-        );
-    const refreshResult =
-      removeResult._tag === "Success"
-        ? await refreshVcsStatus({
+    // 线程已删除且路由已切走，物理 worktree 清理与 VCS 刷新放入后台非阻塞执行，避免卡死删除交互
+    const canWriteScm = readEnvironmentScope(threadRef.environmentId, AuthSourceControlWriteScope);
+    const cleanupWorktreePath = orphanedWorktreePath;
+    const cleanupProjectRoot = threadProject.workspaceRoot;
+    void (async () => {
+      const removeResult = canWriteScm
+        ? await removeWorktree({
             environmentId: threadRef.environmentId,
-            input: { cwd: threadProject.workspaceRoot },
+            input: {
+              cwd: cleanupProjectRoot,
+              path: cleanupWorktreePath,
+              force: true,
+            },
           })
-        : null;
-    const cleanupFailure =
-      removeResult._tag === "Failure"
-        ? removeResult
-        : refreshResult?._tag === "Failure"
-          ? refreshResult
+        : AsyncResult.failure(
+            Cause.fail(
+              new EnvironmentAuthorizationError({
+                message: m(msg("This connection can no longer remove worktrees.")),
+                requiredScope: AuthSourceControlWriteScope,
+              }),
+            ),
+          );
+      const refreshResult =
+        removeResult._tag === "Success"
+          ? await refreshVcsStatus({
+              environmentId: threadRef.environmentId,
+              input: { cwd: cleanupProjectRoot },
+            })
           : null;
-    if (cleanupFailure) {
-      const removalFailed = removeResult._tag === "Failure";
-      const error = squashAtomCommandFailure(cleanupFailure);
-      const message = thrownErrorMessage(error, m) ?? m(msg("An error occurred."));
-      console.error("Worktree cleanup failed after thread deletion", {
-        threadId: threadRef.threadId,
-        projectCwd: threadProject.workspaceRoot,
-        worktreePath: orphanedWorktreePath,
-        error,
-      });
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: removalFailed
-            ? m(msg("Failed to delete worktree"))
-            : m(msg("Worktree deleted, but Git status refresh failed")),
-          description: removalFailed
-            ? m(
-                msg("Could not remove {path}. {message}", {
-                  path: displayWorktreePath ?? orphanedWorktreePath,
-                  message,
-                }),
-              )
-            : message,
-        }),
-      );
-      // Cleanup has its own toast; reporting its failure would falsely imply deletion failed.
-    }
+      const cleanupFailure =
+        removeResult._tag === "Failure"
+          ? removeResult
+          : refreshResult?._tag === "Failure"
+            ? refreshResult
+            : null;
+      if (cleanupFailure) {
+        const removalFailed = removeResult._tag === "Failure";
+        const error = squashAtomCommandFailure(cleanupFailure);
+        const message = thrownErrorMessage(error, m) ?? m(msg("An error occurred."));
+        console.error("Worktree cleanup failed after thread deletion", {
+          threadId: threadRef.threadId,
+          projectCwd: cleanupProjectRoot,
+          worktreePath: cleanupWorktreePath,
+          error,
+        });
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: removalFailed
+              ? m(msg("Failed to delete worktree"))
+              : m(msg("Worktree deleted, but Git status refresh failed")),
+            description: removalFailed
+              ? m(
+                  msg("Could not remove {path}. {message}", {
+                    path: displayWorktreePath ?? cleanupWorktreePath,
+                    message,
+                  }),
+                )
+              : message,
+          }),
+        );
+        // Cleanup has its own toast; reporting its failure would falsely imply deletion failed.
+      }
+    })();
     return deleteResult;
   };
 

@@ -218,3 +218,17 @@ export function closeWorkspaceTabsForThread(
 ): ReadonlyArray<string> {
   return useWorkspaceTabsStore.getState().closeThreadTabs(threadRef, options);
 }
+
+/**
+ * 一次性原子关闭多个已删除线程对应的标签页与空分屏，用于工作区/分支删除时即时卸载对应 ChatView。
+ */
+export function closeWorkspaceTabsForThreads(
+  threadRefs: ReadonlyArray<ScopedThreadRef>,
+  options?: { readonly includePinned?: boolean | undefined },
+): ReadonlyArray<string> {
+  if (threadRefs.length === 0) return [];
+  return useWorkspaceTabsStore.getState().closeThreadsAndPanes({
+    threadRefs,
+    includePinned: options?.includePinned ?? true,
+  });
+}

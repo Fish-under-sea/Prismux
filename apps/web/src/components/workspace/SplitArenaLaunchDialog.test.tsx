@@ -130,6 +130,16 @@ describe("SplitArenaLaunchDialog structural & tri-mode UI invariants", () => {
     expect(actionsSource).toContain("force: true");
     expect(actionsSource).toContain("resolveArenaCompetitorWorkspaceId");
     expect(actionsSource).toContain("closeCompetitorTabs");
+    // 竞技场放弃必须先原子关闭分屏与标签并 dismissArena，再走后台顺序清理，防止卡死 UI 与 Git 锁竞争
+    const closeIdx = actionsSource.indexOf("closeCompetitorsUiAtomically(competitors, keepPaneId)");
+    const dismissIdx = actionsSource.indexOf("dismissArena(arena.id)", closeIdx);
+    const bgCleanupIdx = actionsSource.indexOf(
+      "runSequentialBackgroundCleanup(arena, cleanupTargets)",
+      closeIdx,
+    );
+    expect(closeIdx).toBeGreaterThan(-1);
+    expect(dismissIdx).toBeGreaterThan(closeIdx);
+    expect(bgCleanupIdx).toBeGreaterThan(dismissIdx);
   });
 
   it("renders non-thread route panels visibly in split view while preserving the split grid", () => {
