@@ -322,4 +322,95 @@ describe("buildContextBreakdownSummaryFromItems", () => {
     expect(summary.fullHistoryTurnCount).toBe(0);
     expect(summary.categories.map((c) => c.bucket)).toEqual(["memory"]);
   });
+
+  it("replaces static config injections and drops prior-turn reasoning across 12 turns without cumulative inflation (Issue #39)", () => {
+    const activePt = ProviderThreadId.make("pt:realtime");
+    const items: RawContextTurnItemRow[] = [];
+    let ordinal = 1;
+
+    for (let turn = 1; turn <= 12; turn += 1) {
+      items.push({
+        id: `item:sys:${turn}`,
+        runId: `run:${turn}`,
+        providerThreadId: activePt,
+        ordinal: ordinal++,
+        type: "context_injection",
+        status: "completed",
+        payload: {
+          sourceKind: "system-prompt",
+          label: `system-prompt-v${turn}`,
+          estimatedTokens: 1_800,
+        },
+      });
+      items.push({
+        id: `item:mcp:${turn}`,
+        runId: `run:${turn}`,
+        providerThreadId: activePt,
+        ordinal: ordinal++,
+        type: "context_injection",
+        status: "completed",
+        payload: {
+          sourceKind: "mcp",
+          label: `mcp-tools-${turn}`,
+          entries: [{ name: "prismux", description: "8 tools", estimatedTokens: 1_200 }],
+          estimatedTokens: 1_200,
+        },
+      });
+      items.push({
+        id: `item:mem:${turn}`,
+        runId: `run:${turn}`,
+        providerThreadId: activePt,
+        ordinal: ordinal++,
+        type: "context_injection",
+        status: "completed",
+        payload: {
+          sourceKind: "memory",
+          label: "长期记忆召回",
+          estimatedTokens: 500,
+        },
+      });
+      items.push({
+        id: `item:u:${turn}`,
+        runId: `run:${turn}`,
+        providerThreadId: activePt,
+        ordinal: ordinal++,
+        type: "user_message",
+        status: "completed",
+        payload: { text: `Question ${turn}` },
+      });
+      items.push({
+        id: `item:reason:${turn}`,
+        runId: `run:${turn}`,
+        providerThreadId: activePt,
+        ordinal: ordinal++,
+        type: "reasoning",
+        status: "completed",
+        payload: { text: "R".repeat(4_000) },
+      });
+      items.push({
+        id: `item:a:${turn}`,
+        runId: `run:${turn}`,
+        providerThreadId: activePt,
+        ordinal: ordinal++,
+        type: "assistant_message",
+        status: "completed",
+        payload: { text: `Answer ${turn}` },
+      });
+    }
+
+    const summary = buildContextBreakdownSummaryFromItems({
+      activeProviderThreadId: activePt,
+      runs: Array.from({ length: 12 }, (_, idx) => ({ id: `run:${idx + 1}`, status: "completed" })),
+      items,
+    });
+
+    const byBucket = new Map(summary.categories.map((c) => [c.bucket, c.estimatedTokens]));
+    // Static injections must stay at single-snapshot values, never 12x accumulated
+    expect(byBucket.get("system_prompt")).toBe(1_800);
+    expect(byBucket.get("mcp")).toBe(1_200);
+    expect(byBucket.get("memory")).toBe(500);
+    // Reasoning retains only the final active turn (~1000 tokens), never 12 * 1000
+    const reasoningItem = summary.items.find((i) => i.id === "messages:reasoning");
+    expect(reasoningItem?.estimatedTokens).toBeLessThan(1_500);
+  });
 });

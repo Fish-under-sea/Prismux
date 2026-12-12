@@ -277,6 +277,13 @@ export function buildContextBreakdownSummaryFromItems(input: {
   );
 
   const aggregatedById = new Map<string, MutableAggregatedItem>();
+  const deleteItemsByPrefix = (prefix: string): void => {
+    for (const key of [...aggregatedById.keys()]) {
+      if (key.startsWith(prefix)) {
+        aggregatedById.delete(key);
+      }
+    }
+  };
   const upsertItem = (entry: {
     readonly id: string;
     readonly bucket: OrchestrationV2ContextBreakdownBucketKey;
@@ -336,6 +343,9 @@ export function buildContextBreakdownSummaryFromItems(input: {
     switch (item.type) {
       case "user_message": {
         activeWindowTurnCount += 1;
+        // Prior-turn reasoning chains are not retained in the active prompt window for subsequent turns
+        // (aligned with DSH Magpie retained-surface context breakdown).
+        aggregatedById.delete("messages:reasoning");
         const messageId = asNonEmptyString(raw.messageId);
         const inlineText = typeof raw.text === "string" && raw.text.length > 0 ? raw.text : "";
         const resolvedText =
@@ -419,7 +429,10 @@ export function buildContextBreakdownSummaryFromItems(input: {
         if (totalEst <= 0) break;
         const sourceKind = asNonEmptyString(raw.sourceKind) ?? "other";
         const label = asNonEmptyString(raw.label) ?? sourceKind;
-        const replace = raw.supersedesPrevious === true || raw.baseline === true;
+        // Static harness/configuration injections (system prompt, tool/MCP schemas, skill catalog,
+        // instruction rules, and recalled memory entries) always reflect the latest live retained
+        // surface rather than accumulating across 10+ turns (DSH Magpie parity).
+        const replace = true;
 
         if (isMemoryContextInjection(raw)) {
           const entries = Array.isArray(raw.entries) ? raw.entries : [];
@@ -439,7 +452,7 @@ export function buildContextBreakdownSummaryFromItems(input: {
                 label: name,
                 badge: "sqlite-memory",
                 tokens: entryTokens,
-                replace: raw.supersedesPrevious === true,
+                replace,
               });
             }
           } else {
@@ -449,13 +462,15 @@ export function buildContextBreakdownSummaryFromItems(input: {
               label,
               badge: "sqlite-memory",
               tokens: totalEst,
-              replace: raw.supersedesPrevious === true,
+              replace,
             });
           }
           break;
         }
 
         if (sourceKind === "mcp") {
+          deleteItemsByPrefix("mcp:server:");
+          deleteItemsByPrefix("mcp:catalog:");
           const entries = Array.isArray(raw.entries) ? raw.entries : [];
           const validServers: Array<{
             readonly name: string;
@@ -505,7 +520,7 @@ export function buildContextBreakdownSummaryFromItems(input: {
             }
           } else {
             upsertItem({
-              id: `mcp:${label.toLowerCase()}`,
+              id: `mcp:catalog:${label.toLowerCase()}`,
               bucket: "mcp",
               label,
               badge: "mcp",
@@ -583,7 +598,9 @@ export function buildContextBreakdownSummaryFromItems(input: {
           break;
         }
 
-        // System prompt / Prismux wrapper instructions / runtime-context / time-context
+        // System prompt / Prismux wrapper instructions / runtime-context / time-context:
+        // keep only the latest surviving snapshot per sourceKind (DSH `systems.findLast` semantics).
+        deleteItemsByPrefix(`system_prompt:${sourceKind}:`);
         if (sourceKind === "runtime-context" && Array.isArray(raw.sections)) {
           const sections = raw.sections as ReadonlyArray<Record<string, unknown>>;
           const prismuxSec = sections.find(

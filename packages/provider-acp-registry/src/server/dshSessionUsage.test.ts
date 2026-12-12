@@ -2133,5 +2133,109 @@ describe("dshSessionUsage", () => {
       expect(burstStep?.decodeMs).toBeUndefined();
       expect(burstStep?.durationMs).toBeUndefined();
     });
+
+    it("tracks DSH Magpie real-time retained surface, compaction/prune shadow deductions, and request/context window (Issue #39)", () => {
+      const root = createTempDir("prismux-dsh-surface-");
+      const cwd = "D:\\Harbor\\01_Core\\Prismux";
+      const sessionId = "sess-surface-prune";
+      const sessionDir = NodePath.join(root, "sessions", encodeDshProjectKey(cwd), sessionId);
+      NodeFS.mkdirSync(sessionDir, { recursive: true });
+      const filePath = NodePath.join(sessionDir, "session.v4.jsonl.zstd");
+
+      const base = Date.UTC(2026, 11, 12, 8, 0, 0);
+      NodeFS.writeFileSync(
+        filePath,
+        compressFrame([
+          { type: "session", version: 4, id: sessionId, createdAt: base },
+          { seq: 1, type: "request/context", time: base + 10, data: { contextWindow: 128_000 } },
+          {
+            seq: 2,
+            type: "system/message",
+            surfaceOp: "append",
+            time: base + 20,
+            data: { content: "S".repeat(4_000) },
+          },
+          {
+            seq: 3,
+            type: "user/message",
+            surfaceOp: "append",
+            time: base + 30,
+            data: { content: "U".repeat(20_000) },
+          },
+          {
+            seq: 4,
+            type: "assistant/message",
+            surfaceOp: "append",
+            time: base + 1_000,
+            data: {
+              turn: 1,
+              step: 1,
+              usage: {
+                inputTokens: 10_000,
+                cacheReadTokens: 80_000,
+                cacheWriteTokens: 0,
+                outputTokens: 1_500,
+                totalTokens: 91_500,
+              },
+              message: {
+                source: { provider: "deepseek", model: "deepseek-reasoner" },
+                content: [{ type: "text", text: "A".repeat(4_000) }],
+              },
+            },
+          },
+          // Compaction / prune replaces seq 3..4 (shadowed 60_000 tokens) with compact summary (2_000 chars ~ 500 tok)
+          {
+            seq: 5,
+            type: "compaction/summary",
+            time: base + 2_000,
+            data: {
+              shadowedRange: { start: 3, end: 4 },
+              shadowedSeqs: [3, 4],
+              shadowedTokenCount: 60_000,
+            },
+          },
+          {
+            seq: 6,
+            type: "user/message",
+            surfaceOp: { startSeq: 3, endSeq: 4 },
+            time: base + 2_010,
+            data: { content: "C".repeat(2_000) },
+          },
+        ]),
+      );
+
+      const watcher = makeDshTurnUsageWatcher({
+        dshHome: root,
+        sessionId,
+        cwd,
+        settleWaitMs: 0,
+      });
+      // Simulate watching from before the turn by reading a fresh watcher anchored at seq 0
+      const freshFilePath = NodePath.join(
+        root,
+        "sessions",
+        encodeDshProjectKey(cwd),
+        `${sessionId}-live`,
+        "session.v4.jsonl.zstd",
+      );
+      NodeFS.mkdirSync(NodePath.dirname(freshFilePath), { recursive: true });
+      NodeFS.writeFileSync(
+        freshFilePath,
+        compressFrame([{ type: "session", version: 4, id: `${sessionId}-live`, createdAt: base }]),
+      );
+      const liveWatcher = makeDshTurnUsageWatcher({
+        dshHome: root,
+        sessionId: `${sessionId}-live`,
+        cwd,
+        settleWaitMs: 0,
+      });
+      NodeFS.copyFileSync(filePath, freshFilePath);
+      const delta = liveWatcher.readTurnDelta();
+      expect(watcher.baselineSeq).toBe(6);
+      expect(delta?.liveTokenUsage.contextMaxTokens).toBe(128_000);
+      // Prompt pressure was 90_000; after compaction shadowed 60_000 + assistant 1_000 + summary 500 => ~31_500 (never 91_500 or cumulative)
+      expect(delta?.liveTokenUsage.contextUsedTokens).toBeGreaterThan(25_000);
+      expect(delta?.liveTokenUsage.contextUsedTokens).toBeLessThan(40_000);
+    });
   });
 });

@@ -227,8 +227,8 @@ const ZH_COPY: SessionTelemetryCopy = {
   contextSummaryNative: "原生",
   contextSummaryConversation: "对话",
   contextWaitingData: "等待会话上下文数据…",
-  contextEstimatedFootnote: "拆解按当前活跃上下文内容估算",
-  contextFullHistoryFootnote: "已基于完整会话历史与未裁剪负载汇总",
+  contextEstimatedFootnote: "实时同步当前活跃上下文窗口（仅计入最新存活内容）",
+  contextFullHistoryFootnote: "实时同步当前活跃上下文窗口（仅计入最新存活内容）",
   formatContextWindowTurnsBadge: (activeWindowTurns, fullHistoryTurns, compactionCount) => {
     const parts: string[] = [];
     if (activeWindowTurns !== null && activeWindowTurns > 0) {
@@ -295,8 +295,8 @@ const EN_COPY: SessionTelemetryCopy = {
   contextSummaryNative: "Native",
   contextSummaryConversation: "Chat",
   contextWaitingData: "Waiting for context data…",
-  contextEstimatedFootnote: "Breakdown estimated from active transcript",
-  contextFullHistoryFootnote: "Aggregated from full thread history & unstripped payloads",
+  contextEstimatedFootnote: "Live-synced to current active context window",
+  contextFullHistoryFootnote: "Live-synced to current active context window",
   formatContextWindowTurnsBadge: (activeWindowTurns, fullHistoryTurns, compactionCount) => {
     const parts: string[] = [];
     if (activeWindowTurns !== null && activeWindowTurns > 0) {

@@ -1157,6 +1157,240 @@ function summarizeTranscriptOriginBreakdown(
 const EXPLICIT_COMPACTION_DRIVERS = new Set<string>(["claudeAgent", "codex", "opencode", "pi"]);
 
 /**
+ * Resolves real-time single-window context occupancy (DSH Magpie `contextPressure` semantics).
+ * Never allows multi-turn cumulative billing totals to overflow the model's context window.
+ */
+export function resolveLiveContextWindowTotals(input: {
+  readonly activeContextWindow?: ContextWindowSnapshot | null | undefined;
+  readonly serverProjection?: SessionProjectionLike | null | undefined;
+  readonly rolledBackRunIds?: ReadonlySet<string> | undefined;
+}): {
+  readonly usedTokens: number | null;
+  readonly maxTokens: number | null;
+  readonly remainingTokens: number | null;
+  readonly usedPercent: number | null;
+  readonly remainingPercent: number | null;
+} {
+  const { activeContextWindow = null, serverProjection = null, rolledBackRunIds } = input;
+  const rawUsedTokens =
+    typeof activeContextWindow?.usedTokens === "number" &&
+    Number.isFinite(activeContextWindow.usedTokens) &&
+    activeContextWindow.usedTokens >= 0
+      ? Math.round(activeContextWindow.usedTokens)
+      : null;
+  const maxTokens =
+    typeof activeContextWindow?.maxTokens === "number" &&
+    Number.isFinite(activeContextWindow.maxTokens) &&
+    activeContextWindow.maxTokens > 0
+      ? Math.round(activeContextWindow.maxTokens)
+      : null;
+
+  let usedTokens = rawUsedTokens;
+  if (usedTokens !== null && maxTokens !== null && usedTokens > maxTokens) {
+    // Recover from upstream multi-step / cumulative leakage by checking the newest valid single-step
+    // occupancy in active provider turns or `lastUsedTokens`, then capping to `maxTokens` (DSH parity).
+    let recovered: number | null = null;
+    const activeProviderThreadId = serverProjection?.thread?.activeProviderThreadId ?? null;
+    const turns = serverProjection?.providerTurns ?? [];
+    for (let i = turns.length - 1; i >= 0; i -= 1) {
+      const turn = turns[i]!;
+      if (isDroppedProviderTurn(turn)) continue;
+      if (activeProviderThreadId !== null && turn.providerThreadId !== activeProviderThreadId) {
+        continue;
+      }
+      const turnRunId = (turn as { readonly runId?: string | null }).runId ?? null;
+      if (turnRunId !== null && rolledBackRunIds?.has(turnRunId)) continue;
+      const candidate = turn.tokenUsage?.usedTokens;
+      if (
+        typeof candidate === "number" &&
+        Number.isFinite(candidate) &&
+        candidate > 0 &&
+        candidate <= maxTokens
+      ) {
+        recovered = Math.round(candidate);
+        break;
+      }
+    }
+    if (
+      recovered === null &&
+      typeof activeContextWindow?.lastUsedTokens === "number" &&
+      Number.isFinite(activeContextWindow.lastUsedTokens) &&
+      activeContextWindow.lastUsedTokens > 0 &&
+      activeContextWindow.lastUsedTokens <= maxTokens
+    ) {
+      recovered = Math.round(activeContextWindow.lastUsedTokens);
+    }
+    usedTokens = recovered ?? maxTokens;
+  }
+
+  const remainingTokens =
+    usedTokens !== null && maxTokens !== null
+      ? Math.max(0, maxTokens - usedTokens)
+      : maxTokens !== null
+        ? maxTokens
+        : null;
+  const usedPercent =
+    usedTokens !== null && maxTokens !== null && maxTokens > 0
+      ? Math.min(100, (usedTokens / maxTokens) * 100)
+      : null;
+  const remainingPercent =
+    usedPercent !== null ? Math.max(0, 100 - usedPercent) : maxTokens !== null ? 100 : null;
+
+  return {
+    usedTokens,
+    maxTokens,
+    remainingTokens,
+    usedPercent,
+    remainingPercent,
+  };
+}
+
+/**
+ * Re-syncs a previously derived live breakdown to updated real-time `usedTokens` / `maxTokens`
+ * without dropping category attributions during streaming frames.
+ */
+export function resyncContextBreakdownToWindow(
+  breakdown: SessionContextBreakdown,
+  targetUsedTokens: number | null,
+  targetMaxTokens: number | null,
+): SessionContextBreakdown {
+  if (targetUsedTokens === null || targetUsedTokens <= 0) {
+    return breakdown;
+  }
+  const activeRows = breakdown.categories.filter((c) => c.group !== "free" && c.tokens > 0);
+  if (activeRows.length === 0) {
+    return breakdown;
+  }
+  const effectiveUsed =
+    targetMaxTokens !== null && targetMaxTokens > 0
+      ? Math.min(targetUsedTokens, targetMaxTokens)
+      : targetUsedTokens;
+  const remainingTokens =
+    targetMaxTokens !== null && targetMaxTokens > 0
+      ? Math.max(0, targetMaxTokens - effectiveUsed)
+      : null;
+  const usedPercent =
+    targetMaxTokens !== null && targetMaxTokens > 0
+      ? Math.min(100, (effectiveUsed / targetMaxTokens) * 100)
+      : null;
+  const remainingPercent =
+    usedPercent !== null ? Math.max(0, 100 - usedPercent) : targetMaxTokens !== null ? 100 : null;
+  const pctOfMax = (tokens: number): number | null =>
+    targetMaxTokens !== null && targetMaxTokens > 0
+      ? Number(((tokens / targetMaxTokens) * 100).toFixed(1))
+      : null;
+
+  // Keep static configuration buckets (`system_prompt`, `mcp`, `skills`, `memory`) anchored at their
+  // current live sizes when occupancy grows; scale proportionally only if the window shrinks below them.
+  const STATIC_KEYS = new Set(["system_prompt", "mcp", "skills", "memory"]);
+  const staticSum = activeRows
+    .filter((c) => STATIC_KEYS.has(c.key))
+    .reduce((acc, c) => acc + c.tokens, 0);
+  const dynamicRows = activeRows.filter((c) => !STATIC_KEYS.has(c.key));
+
+  let nextTokensByKey: Map<string, number>;
+  if (
+    breakdown.source === "transcript-estimate" &&
+    dynamicRows.length > 0 &&
+    staticSum > 0 &&
+    staticSum < effectiveUsed
+  ) {
+    nextTokensByKey = new Map();
+    for (const row of activeRows) {
+      if (STATIC_KEYS.has(row.key)) {
+        nextTokensByKey.set(row.key, row.tokens);
+      }
+    }
+    const dynamicBudget = Math.max(0, effectiveUsed - staticSum);
+    const dynamicApportioned = apportionTokensLargestRemainder(
+      dynamicRows.map((c) => c.tokens),
+      dynamicBudget,
+    );
+    for (let i = 0; i < dynamicRows.length; i += 1) {
+      nextTokensByKey.set(dynamicRows[i]!.key, dynamicApportioned[i] ?? 0);
+    }
+  } else {
+    const apportioned = apportionTokensLargestRemainder(
+      activeRows.map((c) => c.tokens),
+      effectiveUsed,
+    );
+    nextTokensByKey = new Map();
+    for (let i = 0; i < activeRows.length; i += 1) {
+      nextTokensByKey.set(activeRows[i]!.key, apportioned[i] ?? 0);
+    }
+  }
+
+  const nextActiveRows: ContextBreakdownCategory[] = activeRows
+    .map((cat) => {
+      const tokens = nextTokensByKey.get(cat.key) ?? 0;
+      return {
+        ...cat,
+        tokens,
+        percent: pctOfMax(tokens),
+      };
+    })
+    .filter((cat) => cat.tokens > 0);
+
+  const nextCategories: ContextBreakdownCategory[] =
+    remainingTokens !== null
+      ? [
+          ...nextActiveRows,
+          {
+            key: "free",
+            label: "free",
+            tokens: remainingTokens,
+            percent: pctOfMax(remainingTokens),
+            group: "free",
+            color: resolveBreakdownColor("free", nextActiveRows.length),
+            estimated: false,
+          },
+        ]
+      : nextActiveRows;
+
+  // Preserve system vs native proportion from the original summary when rescaling.
+  const prevTotal =
+    breakdown.summary.systemTokens +
+    breakdown.summary.nativeTokens +
+    breakdown.summary.conversationTokens;
+  let nextSummary: ContextBreakdownSummary;
+  if (prevTotal > 0 && breakdown.source === "transcript-estimate") {
+    const nextConversation = nextTokensByKey.get("messages") ?? 0;
+    const nonConvBudget = Math.max(0, effectiveUsed - nextConversation);
+    const prevNonConv = breakdown.summary.systemTokens + breakdown.summary.nativeTokens;
+    if (prevNonConv > 0) {
+      const [sysShare, natShare] = apportionTokensLargestRemainder(
+        [breakdown.summary.systemTokens, breakdown.summary.nativeTokens],
+        nonConvBudget,
+      );
+      nextSummary = {
+        systemTokens: sysShare ?? 0,
+        nativeTokens: natShare ?? 0,
+        conversationTokens: nextConversation,
+      };
+    } else {
+      nextSummary = {
+        systemTokens: 0,
+        nativeTokens: nonConvBudget,
+        conversationTokens: nextConversation,
+      };
+    }
+  } else {
+    nextSummary = summarizeContextCategories(nextActiveRows);
+  }
+
+  return {
+    ...breakdown,
+    usedTokens: effectiveUsed,
+    maxTokens: targetMaxTokens,
+    remainingTokens,
+    usedPercent,
+    remainingPercent,
+    summary: nextSummary,
+    categories: nextCategories,
+  };
+}
+
+/**
  * Derives an honest context breakdown from provider categories, active post-compaction
  * transcript items, or measured token splits without fabricating unreported categories.
  */
@@ -1304,31 +1538,13 @@ export function deriveSessionContextBreakdown(input: {
           serverSummaryUsable ? serverSummary.compactionCount : 0,
         );
 
-  // 2. Authoritative window totals
-  const usedTokens =
-    typeof activeContextWindow?.usedTokens === "number" &&
-    Number.isFinite(activeContextWindow.usedTokens) &&
-    activeContextWindow.usedTokens >= 0
-      ? Math.round(activeContextWindow.usedTokens)
-      : null;
-  const maxTokens =
-    typeof activeContextWindow?.maxTokens === "number" &&
-    Number.isFinite(activeContextWindow.maxTokens) &&
-    activeContextWindow.maxTokens > 0
-      ? Math.round(activeContextWindow.maxTokens)
-      : null;
-  const remainingTokens =
-    usedTokens !== null && maxTokens !== null
-      ? Math.max(0, maxTokens - usedTokens)
-      : maxTokens !== null
-        ? maxTokens
-        : null;
-  const usedPercent =
-    usedTokens !== null && maxTokens !== null && maxTokens > 0
-      ? (usedTokens / maxTokens) * 100
-      : null;
-  const remainingPercent =
-    usedPercent !== null ? Math.max(0, 100 - usedPercent) : maxTokens !== null ? 100 : null;
+  // 2. Authoritative real-time window totals (DSH Magpie parity: single-window pressure, never cumulative overflow)
+  const { usedTokens, maxTokens, remainingTokens, usedPercent, remainingPercent } =
+    resolveLiveContextWindowTotals({
+      activeContextWindow,
+      serverProjection,
+      rolledBackRunIds,
+    });
 
   const pctOfMax = (tokens: number): number | null =>
     maxTokens !== null && maxTokens > 0 ? Number(((tokens / maxTokens) * 100).toFixed(1)) : null;
@@ -1451,7 +1667,7 @@ export function deriveSessionContextBreakdown(input: {
     { bucket: "messages", group: "conversation" },
   ];
 
-  const bucketEst: Record<ContextBreakdownBucketKey, number> = {
+  const serverBucketExcess: Record<ContextBreakdownBucketKey, number> = {
     system_prompt: 0,
     mcp: 0,
     skills: 0,
@@ -1469,6 +1685,13 @@ export function deriveSessionContextBreakdown(input: {
     estimatedTokens: number;
   }
   const detailItemsById = new Map<string, MutableLocalItem>();
+  const deleteDetailItemsByPrefix = (prefix: string): void => {
+    for (const key of [...detailItemsById.keys()]) {
+      if (key.startsWith(prefix)) {
+        detailItemsById.delete(key);
+      }
+    }
+  };
   const addDetailItem = (entry: {
     readonly id: string;
     readonly bucket: ContextBreakdownBucketKey;
@@ -1488,9 +1711,6 @@ export function deriveSessionContextBreakdown(input: {
       if (entry.badge && !existing.badge) existing.badge = entry.badge;
       return;
     }
-    if (existing && entry.replace === true) {
-      bucketEst[entry.bucket] = Math.max(0, bucketEst[entry.bucket] - existing.estimatedTokens);
-    }
     detailItemsById.set(entry.id, {
       id: entry.id,
       bucket: entry.bucket,
@@ -1507,11 +1727,17 @@ export function deriveSessionContextBreakdown(input: {
   if (serverSummaryUsable) {
     activeWindowTurnCount = serverSummary.activeWindowTurnCount;
     fullHistoryTurnCount = serverSummary.fullHistoryTurnCount;
-    for (const cat of serverSummary.categories) {
-      bucketEst[cat.bucket] += Math.max(0, cat.estimatedTokens);
-    }
+    const serverItemSumByBucket: Record<ContextBreakdownBucketKey, number> = {
+      system_prompt: 0,
+      mcp: 0,
+      skills: 0,
+      memory: 0,
+      tools: 0,
+      messages: 0,
+    };
     for (const item of serverSummary.items) {
       if (item.estimatedTokens <= 0) continue;
+      serverItemSumByBucket[item.bucket] += item.estimatedTokens;
       detailItemsById.set(item.id, {
         id: item.id,
         bucket: item.bucket,
@@ -1521,6 +1747,10 @@ export function deriveSessionContextBreakdown(input: {
         count: item.count ?? 1,
         estimatedTokens: item.estimatedTokens,
       });
+    }
+    for (const cat of serverSummary.categories) {
+      const catTotal = Math.max(0, cat.estimatedTokens);
+      serverBucketExcess[cat.bucket] = Math.max(0, catTotal - serverItemSumByBucket[cat.bucket]);
     }
   }
 
@@ -1584,6 +1814,8 @@ export function deriveSessionContextBreakdown(input: {
       case "user_message": {
         activeWindowTurnCount += 1;
         fullHistoryTurnCount += 1;
+        // Prior-turn reasoning chains do not remain in subsequent prompt windows.
+        detailItemsById.delete("messages:reasoning");
         const messageId = typeof raw.messageId === "string" ? raw.messageId : null;
         const inlineText = typeof raw.text === "string" && raw.text.length > 0 ? raw.text : "";
         const resolvedText =
@@ -1593,7 +1825,6 @@ export function deriveSessionContextBreakdown(input: {
         if (Array.isArray(raw.attachments) && raw.attachments.length > 0) {
           tokens += raw.attachments.length * ATTACHMENT_TOKEN_ALLOWANCE;
         }
-        bucketEst.messages += tokens;
         addDetailItem({
           id: "messages:user",
           bucket: "messages",
@@ -1610,7 +1841,6 @@ export function deriveSessionContextBreakdown(input: {
           inlineText || (messageId ? (messageTextById.get(messageId) ?? "") : "");
         if (messageId && resolvedText.length > 0) seenMessageIds.add(messageId);
         const tokens = resolvedText.length > 0 ? estimateContextTextTokens(resolvedText) : 0;
-        bucketEst.messages += tokens;
         addDetailItem({
           id: "messages:assistant",
           bucket: "messages",
@@ -1658,7 +1888,8 @@ export function deriveSessionContextBreakdown(input: {
           lowerLabel.includes("记忆") ||
           (typeof raw.content === "string" &&
             (raw.content.includes("<memories") || raw.content.includes("<memory-delta")));
-        const replace = raw.supersedesPrevious === true || raw.baseline === true;
+        // Static harness/configuration injections always supersede previous snapshots (DSH Magpie parity).
+        const replace = true;
 
         if (isMemory) {
           addDetailItem({
@@ -1667,10 +1898,11 @@ export function deriveSessionContextBreakdown(input: {
             label,
             badge: "sqlite-memory",
             tokens: injectedEst,
-            replace: raw.supersedesPrevious === true,
+            replace,
           });
-          bucketEst.memory += injectedEst;
         } else if (sourceKind === "mcp") {
+          deleteDetailItemsByPrefix("mcp:server:");
+          deleteDetailItemsByPrefix("mcp:catalog:");
           const entries = Array.isArray(raw.entries) ? raw.entries : [];
           const validServers: Array<{ readonly name: string; readonly weight: number }> = [];
           for (const entry of entries) {
@@ -1722,7 +1954,7 @@ export function deriveSessionContextBreakdown(input: {
             }
           } else {
             addDetailItem({
-              id: `mcp:${lowerLabel}`,
+              id: `mcp:catalog:${lowerLabel}`,
               bucket: "mcp",
               label,
               badge: "mcp",
@@ -1730,7 +1962,6 @@ export function deriveSessionContextBreakdown(input: {
               replace,
             });
           }
-          bucketEst.mcp += injectedEst;
         } else if (sourceKind === "tool-definitions") {
           const entryCount = Array.isArray(raw.entries) ? raw.entries.length : 0;
           addDetailItem({
@@ -1742,7 +1973,6 @@ export function deriveSessionContextBreakdown(input: {
             replace,
             count: Math.max(1, entryCount),
           });
-          bucketEst.tools += injectedEst;
         } else if (sourceKind === "skill-catalog") {
           const entryCount = Array.isArray(raw.entries) ? raw.entries.length : 0;
           addDetailItem({
@@ -1754,7 +1984,6 @@ export function deriveSessionContextBreakdown(input: {
             replace,
             count: Math.max(1, entryCount),
           });
-          bucketEst.skills += injectedEst;
         } else if (sourceKind === "agent-instructions") {
           const files = Array.isArray(raw.files)
             ? (raw.files as ReadonlyArray<Record<string, unknown>>).filter(
@@ -1788,8 +2017,8 @@ export function deriveSessionContextBreakdown(input: {
               replace,
             });
           }
-          bucketEst.memory += injectedEst;
         } else {
+          deleteDetailItemsByPrefix(`system_prompt:${sourceKind}:`);
           if (sourceKind === "runtime-context" && Array.isArray(raw.sections)) {
             const sections = raw.sections as ReadonlyArray<Record<string, unknown>>;
             const prismuxSec = sections.find(
@@ -1825,7 +2054,6 @@ export function deriveSessionContextBreakdown(input: {
                   replace,
                 });
               }
-              bucketEst.system_prompt += injectedEst;
               break;
             }
           }
@@ -1838,14 +2066,12 @@ export function deriveSessionContextBreakdown(input: {
             tokens: injectedEst,
             replace,
           });
-          bucketEst.system_prompt += injectedEst;
         }
         break;
       }
       case "proposed_plan": {
         const tokens =
           typeof raw.markdown === "string" ? estimateContextTextTokens(raw.markdown) : 0;
-        bucketEst.messages += tokens;
         addDetailItem({
           id: "messages:plans",
           bucket: "messages",
@@ -1859,7 +2085,6 @@ export function deriveSessionContextBreakdown(input: {
         let tokens =
           typeof raw.explanation === "string" ? estimateContextTextTokens(raw.explanation) : 0;
         if (Array.isArray(raw.steps)) tokens += estimateUnknownPayloadTokens(raw.steps, 4_000);
-        bucketEst.messages += tokens;
         addDetailItem({
           id: "messages:plans",
           bucket: "messages",
@@ -1872,7 +2097,6 @@ export function deriveSessionContextBreakdown(input: {
       case "compaction":
       case "handoff": {
         const tokens = typeof raw.summary === "string" ? estimateContextTextTokens(raw.summary) : 0;
-        bucketEst.messages += tokens;
         addDetailItem({
           id: "messages:compaction-summary",
           bucket: "messages",
@@ -1889,7 +2113,6 @@ export function deriveSessionContextBreakdown(input: {
         break;
       case "reasoning": {
         const tokens = typeof raw.text === "string" ? estimateContextTextTokens(raw.text) : 0;
-        bucketEst.messages += tokens;
         addDetailItem({
           id: "messages:reasoning",
           bucket: "messages",
@@ -1916,7 +2139,6 @@ export function deriveSessionContextBreakdown(input: {
         } else if (raw.outputOmitted === true) {
           omittedToolResultCount += 1;
         }
-        bucketEst.tools += tokens;
         addDetailItem({
           id: "tools:cmd",
           bucket: "tools",
@@ -1941,7 +2163,6 @@ export function deriveSessionContextBreakdown(input: {
           tokens += estimateUnknownPayloadTokens(raw.changes, 12_000);
         }
         const base = fileName.replaceAll("\\", "/").split("/").at(-1) ?? fileName;
-        bucketEst.tools += tokens;
         addDetailItem({
           id: `tools:edit:${fileName.toLowerCase()}`,
           bucket: "tools",
@@ -1955,7 +2176,6 @@ export function deriveSessionContextBreakdown(input: {
       case "file_search": {
         let tokens = typeof raw.pattern === "string" ? estimateContextTextTokens(raw.pattern) : 0;
         if (raw.results !== undefined) tokens += estimateUnknownPayloadTokens(raw.results, 12_000);
-        bucketEst.tools += tokens;
         addDetailItem({
           id: "tools:file_search",
           bucket: "tools",
@@ -1969,7 +2189,6 @@ export function deriveSessionContextBreakdown(input: {
         let tokens = 0;
         if (raw.patterns !== undefined) tokens += estimateUnknownPayloadTokens(raw.patterns, 4_000);
         if (raw.results !== undefined) tokens += estimateUnknownPayloadTokens(raw.results, 12_000);
-        bucketEst.tools += tokens;
         addDetailItem({
           id: "tools:web_search",
           bucket: "tools",
@@ -1991,7 +2210,6 @@ export function deriveSessionContextBreakdown(input: {
         }
         const skillName = extractSkillCall(toolName, raw.input);
         if (skillName !== null) {
-          bucketEst.skills += tokens;
           addDetailItem({
             id: `skills:load:${skillName.toLowerCase()}`,
             bucket: "skills",
@@ -2003,7 +2221,6 @@ export function deriveSessionContextBreakdown(input: {
         }
         const mcpInfo = parseMcpName(toolName);
         if (mcpInfo !== null) {
-          bucketEst.mcp += tokens;
           addDetailItem({
             id: `mcp:call:${mcpInfo.server.toLowerCase()}:${mcpInfo.tool.toLowerCase()}`,
             bucket: "mcp",
@@ -2013,7 +2230,6 @@ export function deriveSessionContextBreakdown(input: {
           });
           break;
         }
-        bucketEst.tools += tokens;
         addDetailItem({
           id: `tools:dynamic:${toolName.toLowerCase()}`,
           bucket: "tools",
@@ -2036,7 +2252,6 @@ export function deriveSessionContextBreakdown(input: {
           omittedToolResultCount += 1;
         }
         const title = (typeof raw.title === "string" && raw.title.trim()) || "Subagent";
-        bucketEst.tools += tokens;
         addDetailItem({
           id: `tools:subagent:${title.toLowerCase()}`,
           bucket: "tools",
@@ -2061,7 +2276,6 @@ export function deriveSessionContextBreakdown(input: {
       if (msg.id && seenMessageIds.has(msg.id)) continue;
       if (typeof msg.text === "string" && msg.text.length > 0) {
         const tokens = estimateContextTextTokens(msg.text);
-        bucketEst.messages += tokens;
         addDetailItem({
           id: msg.role === "user" ? "messages:user" : "messages:assistant",
           bucket: "messages",
@@ -2070,6 +2284,22 @@ export function deriveSessionContextBreakdown(input: {
           tokens,
         });
       }
+    }
+  }
+
+  // Single source of truth: derive bucket totals directly from `detailItemsById` (+ any un-itemized
+  // server summary tail) so replace-latest updates can never double-accumulate across turns.
+  const bucketEst: Record<ContextBreakdownBucketKey, number> = {
+    system_prompt: serverBucketExcess.system_prompt,
+    mcp: serverBucketExcess.mcp,
+    skills: serverBucketExcess.skills,
+    memory: serverBucketExcess.memory,
+    tools: serverBucketExcess.tools,
+    messages: serverBucketExcess.messages,
+  };
+  for (const item of detailItemsById.values()) {
+    if (item.estimatedTokens > 0) {
+      bucketEst[item.bucket] += item.estimatedTokens;
     }
   }
 
@@ -3406,24 +3636,17 @@ export function resolveSessionTelemetryDisplay(
     }
   }
 
-  // Context window occupancy
-  const contextUsedTokens =
-    typeof contextWindow?.usedTokens === "number" &&
-    Number.isFinite(contextWindow.usedTokens) &&
-    contextWindow.usedTokens >= 0
-      ? Math.round(contextWindow.usedTokens)
+  // Context window occupancy (DSH Magpie parity: real-time active window pressure, never cumulative overflow)
+  const resolvedWindow = resolveLiveContextWindowTotals({
+    activeContextWindow: contextWindow,
+  });
+  const contextUsedTokens = resolvedWindow.usedTokens;
+  const contextMaxTokens = resolvedWindow.maxTokens;
+  const clampedLiveContextPercent =
+    typeof live?.contextPercent === "number" && Number.isFinite(live.contextPercent)
+      ? Math.max(0, Math.min(100, live.contextPercent))
       : null;
-  const contextMaxTokens =
-    typeof contextWindow?.maxTokens === "number" &&
-    Number.isFinite(contextWindow.maxTokens) &&
-    contextWindow.maxTokens > 0
-      ? Math.round(contextWindow.maxTokens)
-      : null;
-  const derivedContextPercent =
-    contextUsedTokens !== null && contextMaxTokens !== null && contextMaxTokens > 0
-      ? (contextUsedTokens / contextMaxTokens) * 100
-      : null;
-  const contextPercent = derivedContextPercent ?? live?.contextPercent ?? null;
+  const contextPercent = resolvedWindow.usedPercent ?? clampedLiveContextPercent;
 
   // Choose authoritative current-session token source (detail > threadLogs > live > contextWindow).
   // Authoritative `detail` (derived from `serverProjection.providerTurns`) MUST NOT be overridden
@@ -3624,12 +3847,20 @@ export function resolveSessionTelemetryDisplay(
     detail?.contextBreakdown !== undefined &&
     detail.contextBreakdown.usedTokens === contextUsedTokens &&
     detail.contextBreakdown.maxTokens === contextMaxTokens;
+  const detailHasLiveCategories =
+    detail?.contextBreakdown !== undefined &&
+    (detail.contextBreakdown.source === "transcript-estimate" ||
+      detail.contextBreakdown.source === "provider-categories") &&
+    contextUsedTokens !== null &&
+    contextUsedTokens > 0;
   const contextBreakdown = detailBreakdownMatchesWindow
     ? detail.contextBreakdown
-    : deriveSessionContextBreakdown({
-        activeContextWindow: contextWindow,
-        compactionCountOverride: detail?.compactionCount,
-      });
+    : detailHasLiveCategories
+      ? resyncContextBreakdownToWindow(detail.contextBreakdown, contextUsedTokens, contextMaxTokens)
+      : deriveSessionContextBreakdown({
+          activeContextWindow: contextWindow,
+          compactionCountOverride: detail?.compactionCount,
+        });
 
   return {
     tps: triggerTps,

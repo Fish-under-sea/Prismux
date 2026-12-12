@@ -429,6 +429,7 @@ export function acpPerTurnPromptUsage(
 
 export interface AcpTurnLiveTokenUsage {
   readonly contextUsedTokens?: number;
+  readonly contextMaxTokens?: number;
   readonly inputTokens?: number;
   readonly cachedInputTokens?: number;
   readonly cacheCreationTokens?: number;
@@ -652,25 +653,36 @@ export function buildAcpProviderTurnTokenUsage(input: {
     live.contextUsedTokens >= 0
       ? Math.trunc(live.contextUsedTokens)
       : undefined;
-  const fallbackUsed =
+  const maxTokens =
+    ctx?.maxTokens !== undefined && Number.isFinite(ctx.maxTokens) && ctx.maxTokens > 0
+      ? Math.trunc(ctx.maxTokens)
+      : live?.contextMaxTokens !== undefined &&
+          Number.isFinite(live.contextMaxTokens) &&
+          live.contextMaxTokens > 0
+        ? Math.trunc(live.contextMaxTokens)
+        : undefined;
+  const rawFallbackUsed =
     sampleContextUsed ??
     (live === undefined
       ? 0
       : Math.max(0, Math.trunc((live.inputTokens ?? 0) + (live.outputTokens ?? 0))));
+  // Guard against multi-step cumulative turn totals spilling above the model's context window.
+  const fallbackUsed =
+    maxTokens !== undefined && sampleContextUsed === undefined && rawFallbackUsed > maxTokens
+      ? maxTokens
+      : rawFallbackUsed;
   const ctxUsed =
     ctx != null && Number.isFinite(ctx.usedTokens) && ctx.usedTokens >= 0
       ? Math.trunc(ctx.usedTokens)
       : undefined;
+  const ctxOverflowsWindow =
+    ctxUsed !== undefined && maxTokens !== undefined && ctxUsed > maxTokens;
   const usedTokens =
-    input.preferSampleContextUsed === true &&
+    (input.preferSampleContextUsed === true || ctxOverflowsWindow) &&
     sampleContextUsed !== undefined &&
     sampleContextUsed > 0
       ? sampleContextUsed
       : (ctxUsed ?? fallbackUsed);
-  const maxTokens =
-    ctx?.maxTokens !== undefined && Number.isFinite(ctx.maxTokens) && ctx.maxTokens > 0
-      ? Math.trunc(ctx.maxTokens)
-      : undefined;
   return {
     usedTokens,
     ...(maxTokens === undefined ? {} : { maxTokens }),
@@ -722,12 +734,26 @@ function enrichAcpContextUsage(
   live: OrchestrationV2ProviderTurnTokenUsage,
   options: { readonly updateUsedTokens?: boolean } = {},
 ): ThreadTokenUsageSnapshot {
+  const effectiveMaxTokens =
+    base.maxTokens !== undefined && Number.isFinite(base.maxTokens) && base.maxTokens > 0
+      ? base.maxTokens
+      : live.maxTokens !== null &&
+          live.maxTokens !== undefined &&
+          Number.isFinite(live.maxTokens) &&
+          live.maxTokens > 0
+        ? Math.trunc(live.maxTokens)
+        : undefined;
+  const baseOverflowsWindow =
+    effectiveMaxTokens !== undefined && base.usedTokens > effectiveMaxTokens;
   const nextUsedTokens =
-    options.updateUsedTokens === true && Number.isFinite(live.usedTokens) && live.usedTokens > 0
+    (options.updateUsedTokens === true || baseOverflowsWindow) &&
+    Number.isFinite(live.usedTokens) &&
+    live.usedTokens > 0
       ? Math.trunc(live.usedTokens)
       : base.usedTokens;
   return {
     ...base,
+    ...(effectiveMaxTokens === undefined ? {} : { maxTokens: effectiveMaxTokens }),
     usedTokens: nextUsedTokens,
     lastUsedTokens: nextUsedTokens,
     ...(live.inputTokens === undefined

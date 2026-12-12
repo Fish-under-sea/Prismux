@@ -1102,6 +1102,13 @@ export interface DshTurnEndRecord {
   readonly timestampMs?: number;
 }
 
+interface DshSurfacePressureSnapshot {
+  readonly contextWindow?: number;
+  readonly pressureTokens?: number;
+  readonly projectedTokens?: number;
+  readonly lastCompactionSeq?: number;
+}
+
 interface ParsedDshSessionLog {
   readonly sessionId: string | undefined;
   readonly parentSessionId: string | undefined;
@@ -1118,6 +1125,7 @@ interface ParsedDshSessionLog {
     readonly seq: number;
     readonly sessionId: string;
   }>;
+  readonly surfacePressure: DshSurfacePressureSnapshot;
 }
 
 const DSH_MAX_SKILL_CATALOG_ENTRIES = 200;
@@ -1179,6 +1187,7 @@ function parseDshSystemMessageInjection(
     statusLabel: "已载入",
     digest,
     baseline: true,
+    supersedesPrevious: true,
     content,
     estimatedTokens: estimateContextTextTokens(content),
   };
@@ -1215,6 +1224,7 @@ function extractDshPrismuxWrapperInjection(
     statusLabel: "已载入",
     digest,
     baseline: true,
+    supersedesPrevious: true,
     content: combined,
     estimatedTokens: estimateContextTextTokens(combined),
   };
@@ -1283,6 +1293,7 @@ function parseDshRequestHeaderToolInjections(
       statusLabel: "已载入",
       digest,
       baseline: true,
+      supersedesPrevious: true,
       entries,
       content: null,
       estimatedTokens,
@@ -1311,6 +1322,7 @@ function parseDshRequestHeaderToolInjections(
       statusLabel: "已载入",
       digest,
       baseline: true,
+      supersedesPrevious: true,
       entries,
       content: null,
       estimatedTokens,
@@ -1612,6 +1624,85 @@ function parseDshSessionRecords(
   const subagentCallSeqs: Array<number> = [];
   const referencedChildSessions: Array<{ readonly seq: number; readonly sessionId: string }> = [];
 
+  // DSH Magpie (`@deepseek-ai/dsh-token-meter`) real-time retained-surface & pressure state.
+  let surfaceContextWindow: number | undefined;
+  let surfaceTokens = 0;
+  let pressureTokens: number | undefined;
+  let surfaceDeltaSinceSample = 0;
+  let lastCompactionSeq: number | undefined;
+  let survivingSystems: Array<{ readonly seq: number; readonly tokens: number }> = [];
+  let pendingClaim:
+    | {
+        readonly start: number;
+        readonly end: number;
+        readonly tokens: number;
+        readonly systemSeqs: ReadonlySet<number>;
+      }
+    | undefined;
+
+  const estimateSurfaceRecordTokens = (rec: Record<string, unknown>): number => {
+    const recData = asRecord(rec.data);
+    if (recData === undefined) return 0;
+    const text = extractDshMessageContentText(recData);
+    if (text !== null && text.length > 0) {
+      return estimateContextTextTokens(text);
+    }
+    const output = recData.output ?? recData.result;
+    if (typeof output === "string" && output.length > 0) {
+      return estimateContextTextTokens(output);
+    }
+    return 0;
+  };
+
+  const applySurfaceEvent = (
+    rec: Record<string, unknown>,
+    effectiveSeq: number,
+    isSystem: boolean,
+  ): void => {
+    const rawOp = rec.surfaceOp;
+    if (rawOp === undefined) return;
+    const tokens = estimateSurfaceRecordTokens(rec);
+    const claim = pendingClaim;
+    pendingClaim = undefined;
+    if (rawOp === "append") {
+      if (isSystem) {
+        survivingSystems = [...survivingSystems, { seq: effectiveSeq, tokens }];
+      }
+      surfaceTokens = Math.max(0, surfaceTokens + tokens);
+      if (pressureTokens !== undefined) {
+        surfaceDeltaSinceSample += tokens;
+      }
+      return;
+    }
+    const opRec = asRecord(rawOp);
+    const startSeq = asFiniteNumber(opRec?.startSeq);
+    const endSeq = asFiniteNumber(opRec?.endSeq);
+    if (startSeq === undefined || endSeq === undefined) return;
+    if (claim !== undefined && claim.start === startSeq && claim.end === endSeq) {
+      const signedDelta = tokens - claim.tokens;
+      survivingSystems = survivingSystems.filter((sys) => !claim.systemSeqs.has(sys.seq));
+      surfaceTokens = Math.max(0, surfaceTokens + signedDelta);
+      if (pressureTokens !== undefined) {
+        surfaceDeltaSinceSample += signedDelta;
+      }
+      return;
+    }
+    if (startSeq === endSeq) {
+      const idx = survivingSystems.findIndex((sys) => sys.seq === startSeq);
+      if (idx >= 0) {
+        const prev = survivingSystems[idx]!;
+        const signedDelta = tokens - prev.tokens;
+        survivingSystems = isSystem
+          ? survivingSystems.map((sys, i) => (i === idx ? { seq: effectiveSeq, tokens } : sys))
+          : survivingSystems.filter((_, i) => i !== idx);
+        surfaceTokens = Math.max(0, surfaceTokens + signedDelta);
+        if (pressureTokens !== undefined) {
+          surfaceDeltaSinceSample += signedDelta;
+        }
+      }
+    }
+  };
+
   const extractDshErrorText = (
     container: Record<string, unknown> | undefined,
   ): { readonly code?: string; readonly message?: string } => {
@@ -1669,6 +1760,39 @@ function parseDshSessionRecords(
     const time = asFiniteNumber(rec.time);
     const effectiveSeq = seq ?? index;
 
+    if (type === "request/context" && data !== undefined) {
+      const cw = asNonNegInt(data.contextWindow);
+      if (cw > 0) {
+        surfaceContextWindow = cw;
+      }
+      continue;
+    }
+
+    if ((type === "compaction/summary" || type === "compaction/prune") && data !== undefined) {
+      const shadowedRange = asRecord(data.shadowedRange);
+      const start = asFiniteNumber(shadowedRange?.start);
+      const end = asFiniteNumber(shadowedRange?.end);
+      const shadowedTokens = asNonNegInt(data.shadowedTokenCount);
+      const rawShadowedSeqs = Array.isArray(data.shadowedSeqs) ? data.shadowedSeqs : [];
+      const shadowedSet = new Set<number>();
+      for (const s of rawShadowedSeqs) {
+        const n = asFiniteNumber(s);
+        if (n !== undefined) shadowedSet.add(n);
+      }
+      if (start !== undefined && end !== undefined) {
+        pendingClaim = {
+          start,
+          end,
+          tokens: shadowedTokens,
+          systemSeqs: shadowedSet,
+        };
+      }
+      if (type === "compaction/summary") {
+        lastCompactionSeq = effectiveSeq;
+      }
+      continue;
+    }
+
     if (
       (type === "tool/call" || type === "tool/result" || type === "subagent/spawn") &&
       data !== undefined
@@ -1681,9 +1805,13 @@ function parseDshSessionRecords(
           referencedChildSessions.push({ seq: effectiveSeq, sessionId: childId });
         }
       }
+      if (type === "tool/result") {
+        applySurfaceEvent(rec, effectiveSeq, false);
+      }
     }
 
     if (type === "system/message") {
+      applySurfaceEvent(rec, effectiveSeq, true);
       if (
         options?.skipSeededPrefix &&
         isSeeded &&
@@ -1700,6 +1828,7 @@ function parseDshSessionRecords(
     }
 
     if (type === "request/header") {
+      pendingClaim = undefined;
       if (
         options?.skipSeededPrefix &&
         isSeeded &&
@@ -1716,6 +1845,7 @@ function parseDshSessionRecords(
     }
 
     if (type === "user/message") {
+      applySurfaceEvent(rec, effectiveSeq, false);
       if (
         options?.skipSeededPrefix &&
         isSeeded &&
@@ -1881,7 +2011,10 @@ function parseDshSessionRecords(
       }
 
       const usage = asRecord(data.usage);
-      if (usage === undefined) continue;
+      if (usage === undefined) {
+        applySurfaceEvent(rec, effectiveSeq, false);
+        continue;
+      }
 
       const rawInputTokens = asNonNegInt(usage.inputTokens);
       const cachedInputTokens = asNonNegInt(usage.cacheReadTokens);
@@ -1904,6 +2037,14 @@ function parseDshSessionRecords(
           uncachedInputTokens = rawInputTokens - cacheTotal;
         }
       }
+      // Stamp prompt-side pressure BEFORE this assistant/message joins the retained surface
+      // (matching `@deepseek-ai/dsh-token-meter` `contextPressureProjectionDefinition`).
+      const stepPromptPressure = uncachedInputTokens + cachedInputTokens + cacheCreationTokens;
+      if (stepPromptPressure > 0) {
+        pressureTokens = stepPromptPressure;
+        surfaceDeltaSinceSample = 0;
+      }
+      applySurfaceEvent(rec, effectiveSeq, false);
       if (uncachedInputTokens + cachedInputTokens + cacheCreationTokens + outputTokens === 0) {
         continue;
       }
@@ -1988,6 +2129,11 @@ function parseDshSessionRecords(
     }
   }
 
+  const projectedTokens =
+    pressureTokens !== undefined
+      ? Math.max(0, pressureTokens + surfaceDeltaSinceSample)
+      : undefined;
+
   return {
     sessionId,
     parentSessionId,
@@ -2001,11 +2147,18 @@ function parseDshSessionRecords(
     retryEvents,
     subagentCallSeqs,
     referencedChildSessions,
+    surfacePressure: {
+      ...(surfaceContextWindow === undefined ? {} : { contextWindow: surfaceContextWindow }),
+      ...(pressureTokens === undefined ? {} : { pressureTokens }),
+      ...(projectedTokens === undefined ? {} : { projectedTokens }),
+      ...(lastCompactionSeq === undefined ? {} : { lastCompactionSeq }),
+    },
   };
 }
 
 export interface DshLiveTokenUsage {
   readonly contextUsedTokens?: number;
+  readonly contextMaxTokens?: number;
   readonly inputTokens: number;
   readonly cachedInputTokens: number;
   readonly cacheCreationTokens: number;
@@ -2497,13 +2650,23 @@ export function makeDshTurnUsageWatcher(input: MakeDshTurnUsageWatcherInput): Ds
     }
 
     const latestStep = turnSteps.at(-1);
-    const contextUsedTokens =
+    const latestStepContextUsed =
       latestStep === undefined
         ? undefined
         : latestStep.uncachedInputTokens +
           latestStep.cachedInputTokens +
           latestStep.cacheCreationTokens +
           latestStep.outputTokens;
+    // Prefer DSH Magpie's real-time retained-surface projection (`projectedTokens = pressure + Δsurface`)
+    // whenever compaction/pruning or surface tracking is active; otherwise fall back to latest single-step occupancy.
+    const surfaceProjected = parsed.surfacePressure.projectedTokens;
+    const contextUsedTokens =
+      surfaceProjected !== undefined &&
+      (parsed.surfacePressure.lastCompactionSeq !== undefined ||
+        latestStepContextUsed === undefined)
+        ? surfaceProjected
+        : (latestStepContextUsed ?? surfaceProjected);
+    const contextMaxTokens = parsed.surfacePressure.contextWindow;
     const totalInputTokens = uncachedInput + cachedInput + cacheCreation;
     const clampedReasoning = Math.min(outputTokens, reasoningTokens);
     const modelDurationMs = hasModelDuration
@@ -2575,6 +2738,7 @@ export function makeDshTurnUsageWatcher(input: MakeDshTurnUsageWatcherInput): Ds
 
     const liveTokenUsage: DshLiveTokenUsage = {
       ...(contextUsedTokens !== undefined && contextUsedTokens > 0 ? { contextUsedTokens } : {}),
+      ...(contextMaxTokens !== undefined && contextMaxTokens > 0 ? { contextMaxTokens } : {}),
       inputTokens: totalInputTokens,
       cachedInputTokens: cachedInput,
       cacheCreationTokens: cacheCreation,

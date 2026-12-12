@@ -60,6 +60,7 @@ import {
   mergeTimeIntervals,
   publishSessionTelemetryDetail,
   resolveGlobalTodayAndMonthTokens,
+  resolveSessionTelemetryDisplay,
   retainSessionTelemetryDetailOwner,
   type SessionProjectionLike,
 } from "./sessionTelemetry.logic";
@@ -3095,7 +3096,7 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     expect(html).toContain("原生 ");
     expect(html).toContain("对话 ");
     expect(html).toContain("当前窗口 15 轮 · 已压缩 1 次 · 共 29 轮");
-    expect(html).toContain("已基于完整会话历史与未裁剪负载汇总");
+    expect(html).toContain("实时同步当前活跃上下文窗口（仅计入最新存活内容）");
 
     // Verify exact 3-way origin attribution: Prismux (`系统`) vs Native Harness (`原生`) vs Chat (`对话`)
     const originBreakdown = deriveSessionContextBreakdown({
@@ -3210,5 +3211,173 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
         originBreakdown.summary.nativeTokens +
         originBreakdown.summary.conversationTokens,
     ).toBe(15_000);
+  });
+
+  it("prevents multi-turn cumulative overflow beyond model maxTokens and live-resyncs breakdown without losing categories (Issue #39)", () => {
+    // 1. Upstream leaks cumulative 340k > 200k maxTokens after 12 turns; recover latest single-step 88k from providerTurns
+    const breakdownRecovered = deriveSessionContextBreakdown({
+      serverProjection: {
+        thread: { activeProviderThreadId: "pt-live" } as unknown as NonNullable<
+          SessionProjectionLike["thread"]
+        >,
+        runs: [
+          { id: "run-1", status: "completed" },
+        ] as unknown as ReadonlyArray<OrchestrationV2Run>,
+        providerTurns: [
+          {
+            id: "turn-12",
+            providerThreadId: "pt-live",
+            status: "completed",
+            tokenUsage: {
+              usedTokens: 88_000,
+              maxTokens: 200_000,
+              updatedAt: "2026-12-12T08:00:00.000Z",
+            },
+          } as unknown as OrchestrationV2ProviderTurn,
+        ],
+        turnItems: [
+          {
+            id: "ci-sys-1",
+            runId: "run-1",
+            providerThreadId: "pt-live",
+            ordinal: 1,
+            type: "context_injection",
+            sourceKind: "system-prompt",
+            label: "system-prompt",
+            estimatedTokens: 4_000,
+          } as unknown as OrchestrationV2TurnItem,
+          {
+            id: "ci-sys-2",
+            runId: "run-1",
+            providerThreadId: "pt-live",
+            ordinal: 2,
+            type: "context_injection",
+            sourceKind: "system-prompt",
+            label: "system-prompt-updated",
+            estimatedTokens: 4_200,
+          } as unknown as OrchestrationV2TurnItem,
+          {
+            id: "u-1",
+            runId: "run-1",
+            providerThreadId: "pt-live",
+            ordinal: 3,
+            type: "user_message",
+            text: "Hello ".repeat(500),
+            attachments: [],
+          } as unknown as OrchestrationV2TurnItem,
+        ],
+        messages: [],
+      },
+      activeContextWindow: {
+        usedTokens: 340_000,
+        maxTokens: 200_000,
+      } as ContextWindowSnapshot,
+    });
+    expect(breakdownRecovered.usedTokens).toBe(88_000);
+    expect(breakdownRecovered.usedPercent).toBeCloseTo(44, 1);
+    expect(breakdownRecovered.remainingTokens).toBe(112_000);
+
+    // 2. When no valid single-step turn exists, clamp usedTokens to maxTokens (<= 100%)
+    const clampedDisplay = resolveSessionTelemetryDisplay({
+      threadId: "thread-overflow-guard",
+      contextWindow: {
+        usedTokens: 310_000,
+        maxTokens: 200_000,
+        remainingTokens: 0,
+        usedPercentage: 100,
+        remainingPercentage: 0,
+        inputTokens: 290_000,
+        cachedInputTokens: 240_000,
+        cacheCreationTokens: 0,
+        outputTokens: 20_000,
+        reasoningOutputTokens: 0,
+        lastUsedTokens: null,
+        lastInputTokens: null,
+        lastCachedInputTokens: null,
+        lastCacheCreationTokens: null,
+        lastOutputTokens: null,
+        lastReasoningOutputTokens: null,
+        toolUses: null,
+        durationMs: null,
+        compactsAutomatically: true,
+        autoCompactThreshold: null,
+        cost: null,
+        totalProcessedTokens: null,
+        updatedAt: "2026-12-12T08:01:00.000Z",
+      },
+    });
+    expect(clampedDisplay.contextUsedTokens).toBe(200_000);
+    expect(clampedDisplay.contextPercent).toBe(100);
+
+    // 3. Live resync preserves transcript categories when contextWindow updates ahead of detail recompute
+    const liveResynced = resolveSessionTelemetryDisplay({
+      threadId: "thread-live-resync",
+      detail: {
+        threadId: "thread-live-resync",
+        rounds: 5,
+        steps: 8,
+        samples: 8,
+        modelCallDurationMs: 12_000,
+        toolCallDurationMs: null,
+        avgTtftMs: 400,
+        ttftSampleCount: 8,
+        sessionTps: 60,
+        latestRequestTps: 65,
+        textOutputTokens: 2_000,
+        reasoningOutputTokens: 500,
+        uncachedInputTokens: 10_000,
+        cachedInputTokens: 70_000,
+        cacheCreationTokens: 0,
+        outputTokens: 2_500,
+        sessionTotalTokens: 82_500,
+        cacheHitRate: 0.875,
+        subagentCount: 0,
+        subagentTotalTokens: 0,
+        subagentChildThreadIds: [],
+        aggregatedTaskTotalTokens: 82_500,
+        modelDistribution: [],
+        distinctSampledModels: [],
+        latestSampledModelId: null,
+        latestSampledModelDisplayName: null,
+        compactionCount: 0,
+        contextBreakdown: breakdownRecovered,
+        updatedAt: Date.now(),
+      },
+      contextWindow: {
+        usedTokens: 100_000,
+        maxTokens: 200_000,
+        remainingTokens: 100_000,
+        usedPercentage: 50,
+        remainingPercentage: 50,
+        inputTokens: 96_000,
+        cachedInputTokens: 80_000,
+        cacheCreationTokens: 0,
+        outputTokens: 4_000,
+        reasoningOutputTokens: 0,
+        lastUsedTokens: 100_000,
+        lastInputTokens: 96_000,
+        lastCachedInputTokens: 80_000,
+        lastCacheCreationTokens: 0,
+        lastOutputTokens: 4_000,
+        lastReasoningOutputTokens: 0,
+        toolUses: null,
+        durationMs: null,
+        compactsAutomatically: true,
+        autoCompactThreshold: null,
+        cost: null,
+        totalProcessedTokens: null,
+        updatedAt: "2026-12-12T08:02:00.000Z",
+      },
+    });
+    expect(liveResynced.contextBreakdown.source).toBe("transcript-estimate");
+    expect(liveResynced.contextBreakdown.usedTokens).toBe(100_000);
+    expect(liveResynced.contextBreakdown.categories.some((c) => c.key === "system_prompt")).toBe(
+      true,
+    );
+    expect(liveResynced.contextBreakdown.categories.some((c) => c.key === "messages")).toBe(true);
+    const activeSum = liveResynced.contextBreakdown.categories
+      .filter((c) => c.group !== "free")
+      .reduce((acc, c) => acc + c.tokens, 0);
+    expect(activeSum).toBe(100_000);
   });
 });
