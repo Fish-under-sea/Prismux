@@ -144,8 +144,9 @@ export function buildUsageCallLog(input: {
   readonly id: string;
   readonly costUsd: number;
   readonly timing?: UsageRecordTiming | undefined;
+  readonly resolvedThreadId?: string | undefined;
 }): UsageCallLog {
-  const { record, id, costUsd, timing } = input;
+  const { record, id, costUsd, timing, resolvedThreadId } = input;
   const { ttftMs, decodeMs, durationMs, durationIncludesNonDecode } = readOptionalTiming(
     record,
     timing,
@@ -163,7 +164,7 @@ export function buildUsageCallLog(input: {
     cachedInputTokens,
     cacheCreationTokens,
   );
-  const threadId = record.sessionId.trim();
+  const threadId = resolvedThreadId?.trim() || record.sessionId.trim();
   const providerInstanceId = (
     record as UsageRecord & { readonly providerInstanceId?: string | null }
   ).providerInstanceId?.trim();
@@ -465,6 +466,7 @@ function mergeRecordTiming(
 export class UsageAggregator {
   readonly #buckets = new Map<string, MutableBucket>();
   readonly #seen = new Map<string, Contribution>();
+  readonly #sessionThreadIds = new Map<string, string>();
   readonly #callLogCandidates: PendingCallLogCandidate[] = [];
   readonly #callLogOccurrences = new Map<string, number>();
   readonly #maxCallLogs: number;
@@ -579,14 +581,46 @@ export class UsageAggregator {
     return occurrence === 1 ? base : `${base}#${occurrence}`;
   }
 
+  /**
+   * Associates a provider-native `sessionId` with its canonical Prismux `threadId` so
+   * `callLogs` align with live desktop threads (enabling Cache Radar thread navigation & live breakdown).
+   */
+  registerSessionThreadId(
+    provider: UsageRecord["provider"],
+    sessionId: string,
+    threadId: string | null | undefined,
+  ): void {
+    const cleanSession = sessionId.trim();
+    const cleanThread = threadId?.trim() ?? "";
+    if (cleanSession.length === 0 || cleanThread.length === 0) return;
+    this.#sessionThreadIds.set(`${provider}\0${cleanSession}`, cleanThread);
+  }
+
+  #resolveCallLogThreadId(record: UsageRecord): string | undefined {
+    const sessionId = record.sessionId.trim();
+    if (sessionId.length === 0) return undefined;
+    return this.#sessionThreadIds.get(`${record.provider}\0${sessionId}`) ?? sessionId;
+  }
+
   #materializeCandidate(candidate: PendingCallLogCandidate): UsageCallLog {
+    const resolvedThreadId = this.#resolveCallLogThreadId(candidate.record);
     if (candidate.entry === undefined) {
       candidate.entry = buildUsageCallLog({
         record: candidate.record,
         id: this.#callLogId(candidate.record),
         costUsd: candidate.costUsd,
         timing: candidate.timing,
+        resolvedThreadId,
       });
+    } else if (
+      resolvedThreadId !== undefined &&
+      resolvedThreadId.length > 0 &&
+      candidate.entry.threadId !== resolvedThreadId
+    ) {
+      candidate.entry = {
+        ...candidate.entry,
+        threadId: resolvedThreadId,
+      };
     }
     return candidate.entry;
   }

@@ -1648,8 +1648,12 @@ export const make = Effect.gen(function* () {
       });
       if (ledgerRows.length > 0) {
         // Pass 1: seed granular session & per-model step indexes from persisted history
-        // (including deleted sessions) so degraded `live_turn` rows can never double-count them.
+        // (including deleted sessions) so degraded `live_turn` rows can never double-count them,
+        // and collect canonical Prismux `threadId` mappings for native `sessionId` values.
         for (const row of ledgerRows) {
+          if (row.sessionId.length > 0 && row.threadId && row.threadId.trim().length > 0) {
+            aggregator.registerSessionThreadId(row.provider, row.sessionId, row.threadId);
+          }
           if (row.sourceOrigin === "live_turn") continue;
           const lk = `${row.provider}\0${row.recordKey}`;
           if (aggregatedLedgerKeys.has(lk)) continue;

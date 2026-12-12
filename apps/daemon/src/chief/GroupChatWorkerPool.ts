@@ -891,12 +891,12 @@ export class GroupChatWorkerPool {
 
     lines.push(
       "",
-      "### QQ 拟人化输出与原生形态自主决策",
+      "### QQ 真人聊天节奏与原生形态自主决策",
       toneGuide,
-      "- **由你自主拿捏本轮回复积极度与发送形态**：",
-      "  1. 话题有趣、被直接请教或大家聊得正嗨 → 可以积极接话，自然用 `<<<MSG>>>` 分成 2～3 条短气泡；",
-      "  2. 普通日常互动 → 1～2 句自然接茬，点到为止；",
-      "  3. 随口招呼或平淡吐槽 → 慵懒极短几个字回应即可（或仅回一个 `[REACT:76]` / 1 张表情包）；",
+      "- **由你自主拿捏本轮回复积极度与发送形态，像真人在 QQ 聊天一样松弛有度（拒绝每轮都输出一大段）**：",
+      "  1. 话题有趣、聊得正嗨或被详细请教 → 可以话痨一点，像敲回车连发一样用 `<<<MSG>>>` 自然拆成 2～4 条轻快短气泡（每条约 10～45 字，一条一个反应/一句话，`*动作*` 单独留泡），不要把所有内容揉进一条大长段；",
+      "  2. 普通日常互动 → 1 句自然接茬，点到为止，不用强行展开；",
+      "  3. 随口招呼、玩梗或平淡吐槽 → 极短几个字利落回应即可（或仅回一个 `[REACT:76]` / 1 张表情包）；",
       "  4. 插不上嘴、纯刷屏、别人在私聊或没必要搭腔 → 直接只输出 `[SILENT]` 安静潜水；",
       "  5. 若回复较长、包含代码/长清单/多步说明或分析报告 → **主动用合并转发聊天记录**避免群聊刷屏：用 `<<<FORWARD:聊天记录标题>>>` 与 `<<<END_FORWARD>>>` 包裹，内部按逻辑用 `<<<NODE:发送者名>>>` 分条！",
       "- **原生交互指令**：开头可加 `[REPLY]` 精准引用原消息；可加 `[AT:对方QQ]` 精准艾特；可加 `[POKE]` 轻戳对方；可加 `[REACT:76]`（点赞等小黄脸 ID）回应表情。",
@@ -908,7 +908,9 @@ export class GroupChatWorkerPool {
     if (input.availableStickers.length > 0) {
       const uniqueEmotions = Array.from(
         new Set(input.availableStickers.map((s) => s.emotion.trim()).filter((em) => em.length > 0)),
-      ).slice(0, 12);
+      )
+        .toSorted((a, b) => a.localeCompare(b))
+        .slice(0, 12);
       if (uniqueEmotions.length > 0) {
         lines.push(
           `- **表情包配图（零上下文负担）**：仅在情绪特别贴切时，在回复末尾附 1 个 \`[STICKER:<情绪词或场景词>]\`（当前可用情绪：${uniqueEmotions.join(" / ")}，例如 \`[STICKER:${uniqueEmotions[0]}]\`），宿主将按本群可见表情库标签与设定概率自动选图并剥离标记，无需列举 ID。`,
@@ -916,6 +918,8 @@ export class GroupChatWorkerPool {
       }
     }
 
+    // Keep prompt layout strictly static -> semi-static -> append-only history -> volatile per-turn blocks
+    // so prefix KV cache stays as stable as possible across group turns.
     if (input.announcements.length > 0) {
       lines.push(
         "",
@@ -929,6 +933,9 @@ export class GroupChatWorkerPool {
         "【本群精华参考（宿主只读提供）】",
         ...input.essenceHighlights.map((e) => `- ${e}`),
       );
+    }
+    if (input.historyBlock.length > 0) {
+      lines.push("", "【本群近期对话】", input.historyBlock);
     }
     if (input.publicProgressLines.length > 0) {
       lines.push("", "【主人显式公开的脱敏进度（只读）】", ...input.publicProgressLines);
@@ -948,9 +955,6 @@ export class GroupChatWorkerPool {
     }
     if (input.quotedMessageSummary && input.quotedMessageSummary.trim().length > 0) {
       lines.push("", "【本条消息引用的原消息】", input.quotedMessageSummary.trim());
-    }
-    if (input.historyBlock.length > 0) {
-      lines.push("", "【本群近期对话】", input.historyBlock);
     }
 
     lines.push(

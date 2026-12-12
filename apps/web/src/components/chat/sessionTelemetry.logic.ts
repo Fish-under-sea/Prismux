@@ -1280,16 +1280,32 @@ export function resyncContextBreakdownToWindow(
       ? Number(((tokens / targetMaxTokens) * 100).toFixed(1))
       : null;
 
-  // Keep static configuration buckets (`system_prompt`, `mcp`, `skills`, `memory`) anchored at their
-  // current live sizes when occupancy grows; scale proportionally only if the window shrinks below them.
+  // Anchor static configuration buckets (`system_prompt`, `mcp`, `skills`, `memory`).
+  // When occupancy GROWS without new transcript items (e.g. live multimodal images or
+  // assistant tokens streaming in), also keep `tools` anchored so tool calls are NEVER
+  // artificially inflated to absorb unrelated conversation/image growth; attribute net growth
+  // to `messages` instead. When occupancy SHRINKS (e.g. compaction), scale dynamic buckets down.
   const STATIC_KEYS = new Set(["system_prompt", "mcp", "skills", "memory"]);
+  const prevActiveSum = activeRows.reduce((acc, c) => acc + c.tokens, 0);
   const staticSum = activeRows
     .filter((c) => STATIC_KEYS.has(c.key))
     .reduce((acc, c) => acc + c.tokens, 0);
   const dynamicRows = activeRows.filter((c) => !STATIC_KEYS.has(c.key));
+  const hasMessagesRow = activeRows.some((c) => c.key === "messages");
 
   let nextTokensByKey: Map<string, number>;
   if (
+    breakdown.source === "transcript-estimate" &&
+    effectiveUsed >= prevActiveSum &&
+    hasMessagesRow &&
+    prevActiveSum > 0
+  ) {
+    nextTokensByKey = new Map();
+    const growthDelta = effectiveUsed - prevActiveSum;
+    for (const row of activeRows) {
+      nextTokensByKey.set(row.key, row.key === "messages" ? row.tokens + growthDelta : row.tokens);
+    }
+  } else if (
     breakdown.source === "transcript-estimate" &&
     dynamicRows.length > 0 &&
     staticSum > 0 &&
@@ -2331,31 +2347,54 @@ export function deriveSessionContextBreakdown(input: {
     bucketEst.messages;
 
   if (transcriptTotal > 0) {
-    // When an external/legacy session did not expose native system prompt or tool schema payloads
-    // (`transcriptTotal < 78%` of authoritative `usedTokens`), attribute only the unexposed static
-    // harness baseline into `system_prompt` / `tools` before proportional reconciliation so
-    // accurately measured `memory` / `skills` / `messages` are never over-inflated.
-    if (transcriptTotal < usedTokens * 0.78) {
-      let remainingGap = usedTokens - transcriptTotal;
-      const hasObservedExplicitSystemPrompt = [...detailItemsById.keys()].some(
-        (id) =>
-          id.startsWith("system_prompt:system-prompt:") ||
-          id.startsWith("system_prompt:prismux-instructions:"),
-      );
-      const hasObservedToolDefinitions = detailItemsById.has("tools:definitions");
+    // Distinguish two fundamentally different under-estimated cases when `transcriptTotal < usedTokens`:
+    // A) Opaque headless/ACP subprocess (`isOpaqueSingleMessageFallback`): Prismux observed zero
+    //    system/tool/MCP/skill/memory items and only a tiny user prompt (< 100 est. tokens vs huge
+    //    `usedTokens`). Do NOT dump the opaque native harness window into `messages` (Issue #33).
+    // B) Observable structured transcript (Prismux/DSH/Claude/Codex with `serverSummary` or any
+    //    observed system/tool/MCP/skill/memory item or substantive messages): NEVER multiply
+    //    `tools` 10x to absorb unexposed multimodal images or conversation history; keep measured
+    //    non-message buckets at their real sizes (plus modest missing baseline fills) and
+    //    attribute the remaining gap honestly to `messages`.
+    if (transcriptTotal < usedTokens) {
+      const hasObservedNonMessageContext =
+        serverSummaryUsable ||
+        bucketEst.system_prompt > 0 ||
+        bucketEst.mcp > 0 ||
+        bucketEst.skills > 0 ||
+        bucketEst.memory > 0 ||
+        bucketEst.tools > 0;
+      const isOpaqueSingleMessageFallback =
+        !hasObservedNonMessageContext &&
+        bucketEst.messages < 100 &&
+        transcriptTotal < usedTokens * 0.1;
 
-      if (!hasObservedExplicitSystemPrompt && remainingGap > 0) {
-        const basePromptFill = Math.min(
-          remainingGap,
-          Math.min(2_000, Math.max(900, Math.round(remainingGap * 0.15))),
+      let remainingGap = usedTokens - transcriptTotal;
+      if (transcriptTotal < usedTokens * 0.78) {
+        const hasObservedExplicitSystemPrompt = [...detailItemsById.keys()].some(
+          (id) =>
+            id.startsWith("system_prompt:system-prompt:") ||
+            id.startsWith("system_prompt:prismux-instructions:"),
         );
-        bucketEst.system_prompt += basePromptFill;
-        remainingGap -= basePromptFill;
+        const hasObservedToolDefinitions = detailItemsById.has("tools:definitions");
+
+        if (!hasObservedExplicitSystemPrompt && remainingGap > 0) {
+          const basePromptFill = Math.min(
+            remainingGap,
+            Math.min(2_000, Math.max(900, Math.round(remainingGap * 0.15))),
+          );
+          bucketEst.system_prompt += basePromptFill;
+          remainingGap -= basePromptFill;
+        }
+        if (!hasObservedToolDefinitions && remainingGap > 0) {
+          const maxToolSchemaFill = activeWindowTurnCount <= 2 ? 6_500 : 4_500;
+          const toolSchemaFill = Math.min(remainingGap, maxToolSchemaFill);
+          bucketEst.tools += toolSchemaFill;
+          remainingGap -= toolSchemaFill;
+        }
       }
-      if (!hasObservedToolDefinitions && remainingGap > 0) {
-        const maxToolSchemaFill = activeWindowTurnCount <= 2 ? 10_500 : 6_500;
-        const toolSchemaFill = Math.min(remainingGap, maxToolSchemaFill);
-        bucketEst.tools += toolSchemaFill;
+      if (!isOpaqueSingleMessageFallback && remainingGap > 0) {
+        bucketEst.messages += remainingGap;
       }
     }
 

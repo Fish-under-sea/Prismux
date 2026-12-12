@@ -67,6 +67,12 @@ const MIN_PREV_HIT_RATE = 0.4;
 const MIN_HIT_DROP_DELTA = 0.3;
 const LARGE_CACHE_REWRITE_TOKENS = 20_000;
 const LARGE_ZERO_HIT_PROMPT_TOKENS = 25_000;
+/**
+ * When at least 85% of the previous turn's entire prompt prefix was served from KV cache,
+ * a lower headline `cached / total` ratio merely means the current step appended a large
+ * new tool output / file read / attachment — NOT a prompt-cache drop.
+ */
+const HIGH_PREFIX_RETENTION_THRESHOLD = 0.85;
 const FALLBACK_INPUT_PRICE_PER_M = 2.0;
 const FALLBACK_CACHE_READ_PRICE_PER_M = 0.2;
 const FALLBACK_CACHE_WRITE_PRICE_PER_M = 2.5;
@@ -251,7 +257,11 @@ export function analyzeCacheAssassinEvents(
 
   for (const log of logs) {
     if (resolvePromptTokens(log) <= 0) continue;
-    const key = log.threadId ? `thread:${log.threadId}` : `bucket:${log.provider}:${log.model}`;
+    const threadKey = log.threadId?.trim();
+    // Never lump unrelated threads lacking a `threadId` into a shared provider:model bucket;
+    // starting a fresh conversation after a warm thread is NOT a cache drop.
+    if (!threadKey) continue;
+    const key = `thread:${threadKey}`;
     let bucket = groups.get(key);
     if (!bucket) {
       bucket = [];
@@ -269,6 +279,7 @@ export function analyzeCacheAssassinEvents(
     for (let i = 1; i < ordered.length; i += 1) {
       const prev = ordered[i - 1]!;
       const curr = ordered[i]!;
+      const next = ordered[i + 1];
       const prevHitRate = resolveHitRate(prev);
       const currHitRate = resolveHitRate(curr);
       if (prevHitRate === null || currHitRate === null) continue;
@@ -276,6 +287,15 @@ export function analyzeCacheAssassinEvents(
       const prevTotalPrompt = resolvePromptTokens(prev);
       const currTotalPrompt = resolvePromptTokens(curr);
       const dropDelta = prevHitRate - currHitRate;
+
+      // Invariant 1: If the prior turn's prompt prefix was retained (>= 85% cache read of
+      // `prevTotalPrompt`), the headline hit rate only dipped because this turn appended a
+      // large new tool result or file read — cache stayed healthy, so never flag a drop.
+      const prefixRetentionRate =
+        prevTotalPrompt > 0 ? Math.max(0, curr.cachedInputTokens) / prevTotalPrompt : 0;
+      if (prefixRetentionRate >= HIGH_PREFIX_RETENTION_THRESHOLD) {
+        continue;
+      }
 
       const isSharpDrop = prevHitRate >= MIN_PREV_HIT_RATE && dropDelta >= MIN_HIT_DROP_DELTA;
       const isHeavyRewrite =
@@ -289,6 +309,25 @@ export function analyzeCacheAssassinEvents(
 
       const gapMs = curr.timestamp >= prev.timestamp ? curr.timestamp - prev.timestamp : null;
       const gapMinutes = gapMs !== null ? gapMs / 60_000 : null;
+
+      // Invariant 2: Filter upstream gateway telemetry glitches where one step omits
+      // `cacheReadTokens` (`cached=0, write=0`) and the immediate next step reports combined
+      // cache-read tokens covering both steps (`next.cached >= 0.85 * (prev + curr)`).
+      if (
+        next !== undefined &&
+        curr.cachedInputTokens === 0 &&
+        curr.cacheCreationTokens === 0 &&
+        curr.provider === prev.provider &&
+        next.provider === curr.provider &&
+        normalizeModelSlug(curr.model) === normalizeModelSlug(prev.model) &&
+        normalizeModelSlug(next.model) === normalizeModelSlug(curr.model) &&
+        next.timestamp >= curr.timestamp &&
+        next.timestamp - curr.timestamp <= ttlMinutes * 60_000 &&
+        next.cachedInputTokens >= (prevTotalPrompt + currTotalPrompt) * 0.85
+      ) {
+        continue;
+      }
+
       const breakdown = curr.threadId ? options.getThreadBreakdown?.(curr.threadId) : null;
       const segments = resolveSegmentsSnapshot(breakdown);
       const cause = classifyCacheDropCause({
@@ -307,7 +346,10 @@ export function analyzeCacheAssassinEvents(
         Math.max(0, curr.inputTokens),
         Math.max(0, curr.cacheCreationTokens),
       );
-      const actionable = cause !== "ttl-expired" && cause !== "model-switch";
+      // Routine TTL expiration, intentional model switches, and normal context compaction
+      // are expected lifecycle events rather than preventable prefix-drift bugs.
+      const actionable =
+        cause !== "ttl-expired" && cause !== "model-switch" && cause !== "compaction";
 
       events.push({
         id: `${curr.id}:drop`,

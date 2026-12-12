@@ -209,4 +209,113 @@ describe("cacheAssassinRadar", () => {
     expect(unknown.pricingEstimated).toBe(true);
     expect(unknown.usd).toBeGreaterThan(0);
   });
+
+  it("ignores large new tool outputs when >=85% of the prior prompt prefix stayed cached", () => {
+    const t0 = 1_765_000_000_000;
+    const logs = [
+      makeLog({
+        id: "ok-1",
+        threadId: "t-append",
+        timestamp: t0,
+        inputTokens: 2_777,
+        cachedInputTokens: 23_991,
+      }),
+      makeLog({
+        id: "ok-2",
+        threadId: "t-append",
+        timestamp: t0 + 5_000,
+        // All 26,766 tokens of prior prompt (26,768) hit KV cache; only a new 20,350-tok tool output was appended
+        inputTokens: 20_350,
+        cachedInputTokens: 26_766,
+      }),
+    ];
+
+    const report = analyzeCacheAssassinEvents(logs, { ttlMinutes: 5 });
+    expect(report.totalDropCount).toBe(0);
+    expect(report.actionableDropCount).toBe(0);
+  });
+
+  it("filters upstream single-step missing cacheReadTokens glitches when the next step reports combined cache reads", () => {
+    const t0 = 1_765_000_000_000;
+    const logs = [
+      makeLog({
+        id: "m1",
+        provider: "dsh",
+        model: "group/minimax",
+        threadId: "t-dsh",
+        timestamp: t0,
+        inputTokens: 2_475,
+        cachedInputTokens: 342_972,
+      }),
+      makeLog({
+        id: "m2",
+        provider: "dsh",
+        model: "group/minimax",
+        threadId: "t-dsh",
+        timestamp: t0 + 109_000,
+        inputTokens: 348_842,
+        cachedInputTokens: 0,
+        cacheCreationTokens: 0,
+      }),
+      makeLog({
+        id: "m3",
+        provider: "dsh",
+        model: "group/minimax",
+        threadId: "t-dsh",
+        timestamp: t0 + 217_000,
+        inputTokens: 0,
+        cachedInputTokens: 694_244,
+        cacheCreationTokens: 0,
+      }),
+    ];
+
+    const report = analyzeCacheAssassinEvents(logs, { ttlMinutes: 5 });
+    expect(report.totalDropCount).toBe(0);
+  });
+
+  it("does not mix unrelated sessions lacking threadId and keeps normal compaction non-actionable", () => {
+    const t0 = 1_765_000_000_000;
+    const logs = [
+      // Missing threadId should never trigger cross-session false drops
+      {
+        ...makeLog({
+          id: "no-tid-1",
+          timestamp: t0,
+          inputTokens: 2_000,
+          cachedInputTokens: 98_000,
+        }),
+        threadId: undefined,
+      },
+      {
+        ...makeLog({
+          id: "no-tid-2",
+          timestamp: t0 + 15_000,
+          inputTokens: 45_000,
+          cachedInputTokens: 0,
+        }),
+        threadId: undefined,
+      },
+      // Normal compaction is still visible in events but marked non-actionable
+      makeLog({
+        id: "cmp-1",
+        threadId: "t-cmp",
+        timestamp: t0,
+        inputTokens: 5_000,
+        cachedInputTokens: 510_000,
+      }),
+      makeLog({
+        id: "cmp-2",
+        threadId: "t-cmp",
+        timestamp: t0 + 10_000,
+        inputTokens: 34_000,
+        cachedInputTokens: 0,
+      }),
+    ];
+
+    const report = analyzeCacheAssassinEvents(logs, { ttlMinutes: 5 });
+    expect(report.totalDropCount).toBe(1);
+    expect(report.events[0]?.cause).toBe("compaction");
+    expect(report.events[0]?.actionable).toBe(false);
+    expect(report.actionableDropCount).toBe(0);
+  });
 });

@@ -3380,4 +3380,156 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
       .reduce((acc, c) => acc + c.tokens, 0);
     expect(activeSum).toBe(100_000);
   });
+
+  it("never inflates tools bucket 10x to absorb unexposed multimodal/conversation tokens during derive or resync", () => {
+    const breakdown = deriveSessionContextBreakdown({
+      activeContextWindow: {
+        usedTokens: 244_500,
+        maxTokens: 1_000_000,
+        remainingTokens: 755_500,
+        usedPercentage: 24.45,
+        remainingPercentage: 75.55,
+        inputTokens: 240_000,
+        cachedInputTokens: 220_000,
+        cacheCreationTokens: 0,
+        outputTokens: 4_500,
+        reasoningOutputTokens: 0,
+        lastUsedTokens: 244_500,
+        lastInputTokens: 240_000,
+        lastCachedInputTokens: 220_000,
+        lastCacheCreationTokens: 0,
+        lastOutputTokens: 4_500,
+        lastReasoningOutputTokens: 0,
+        toolUses: null,
+        durationMs: null,
+        compactsAutomatically: true,
+        autoCompactThreshold: null,
+        cost: null,
+        totalProcessedTokens: null,
+        updatedAt: "2026-12-12T18:08:00.000Z",
+      },
+      serverProjection: {
+        providerThreads: [{ id: "pt-1" } as never],
+        runs: [{ id: "run-1", status: "completed", ordinal: 1 } as never],
+        turnItems: [],
+        contextBreakdownSummary: {
+          activeProviderThreadId: "pt-1" as never,
+          activeBoundaryOrdinal: 0,
+          lastIncludedOrdinal: 20,
+          lastIncludedItemId: "item-20" as never,
+          activeWindowTurnCount: 2,
+          fullHistoryTurnCount: 2,
+          compactionCount: 0,
+          categories: [
+            { bucket: "system_prompt", estimatedTokens: 1_310, itemCount: 1 },
+            { bucket: "mcp", estimatedTokens: 2_030, itemCount: 2 },
+            { bucket: "skills", estimatedTokens: 2_290, itemCount: 3 },
+            { bucket: "memory", estimatedTokens: 1_090, itemCount: 1 },
+            { bucket: "tools", estimatedTokens: 3_200, itemCount: 14 },
+            { bucket: "messages", estimatedTokens: 6_500, itemCount: 4 },
+          ],
+          items: [
+            {
+              id: "system_prompt:system-prompt:base",
+              bucket: "system_prompt",
+              label: "System prompt",
+              estimatedTokens: 1_310,
+              count: 1,
+            },
+            {
+              id: "tools:definitions",
+              bucket: "tools",
+              label: "Tool definitions (12)",
+              estimatedTokens: 1_800,
+              count: 12,
+            },
+            {
+              id: "tools:cmd",
+              bucket: "tools",
+              label: "Shell commands",
+              estimatedTokens: 1_400,
+              count: 2,
+            },
+            {
+              id: "messages:user",
+              bucket: "messages",
+              label: "User messages",
+              estimatedTokens: 6_500,
+              count: 2,
+            },
+          ],
+        },
+      },
+    });
+
+    const toolsRow = breakdown.categories.find((c) => c.key === "tools");
+    const messagesRow = breakdown.categories.find((c) => c.key === "messages");
+    expect(toolsRow?.tokens).toBe(3_200);
+    expect(messagesRow?.tokens).toBeGreaterThan(230_000);
+
+    // Live resync growth (244.5k -> 300k) must ALSO keep tools anchored instead of blowing it up!
+    const resynced = resolveSessionTelemetryDisplay({
+      threadId: "t-multimodal",
+      detail: {
+        threadId: "t-multimodal",
+        rounds: 2,
+        steps: 5,
+        samples: 2,
+        modelCallDurationMs: 10_000,
+        toolCallDurationMs: 2_000,
+        avgTtftMs: 500,
+        ttftSampleCount: 2,
+        sessionTps: 60,
+        latestRequestTps: 60,
+        textOutputTokens: 4_000,
+        reasoningOutputTokens: 500,
+        uncachedInputTokens: 20_000,
+        cachedInputTokens: 220_000,
+        cacheCreationTokens: 0,
+        outputTokens: 4_500,
+        sessionTotalTokens: 244_500,
+        cacheHitRate: 0.91,
+        subagentCount: 0,
+        subagentTotalTokens: 0,
+        subagentChildThreadIds: [],
+        aggregatedTaskTotalTokens: 244_500,
+        modelDistribution: [],
+        distinctSampledModels: [],
+        latestSampledModelId: null,
+        latestSampledModelDisplayName: null,
+        compactionCount: 0,
+        contextBreakdown: breakdown,
+        updatedAt: Date.now(),
+      },
+      contextWindow: {
+        usedTokens: 300_000,
+        maxTokens: 1_000_000,
+        remainingTokens: 700_000,
+        usedPercentage: 30,
+        remainingPercentage: 70,
+        inputTokens: 295_000,
+        cachedInputTokens: 244_000,
+        cacheCreationTokens: 0,
+        outputTokens: 5_000,
+        reasoningOutputTokens: 0,
+        lastUsedTokens: 300_000,
+        lastInputTokens: 295_000,
+        lastCachedInputTokens: 244_000,
+        lastCacheCreationTokens: 0,
+        lastOutputTokens: 5_000,
+        lastReasoningOutputTokens: 0,
+        toolUses: null,
+        durationMs: null,
+        compactsAutomatically: true,
+        autoCompactThreshold: null,
+        cost: null,
+        totalProcessedTokens: null,
+        updatedAt: "2026-12-12T18:09:00.000Z",
+      },
+    });
+    expect(resynced.contextBreakdown.categories.find((c) => c.key === "tools")?.tokens).toBe(3_200);
+    expect(resynced.contextBreakdown.categories.find((c) => c.key === "messages")?.tokens).toBe(
+      (messagesRow?.tokens ?? 0) + 55_500,
+    );
+  });
 });

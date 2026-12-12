@@ -605,4 +605,35 @@ describe("UsageCallLog aggregation and telemetry math", () => {
       reasoningTokens: 80,
     });
   });
+
+  it("maps provider sessionId to registered Prismux threadId in callLogs", () => {
+    const aggregator = new UsageAggregator({
+      timeZone: "UTC",
+      sinceDay: "2026-08-07",
+      untilDay: "2026-08-07",
+      rates,
+    });
+    aggregator.add(
+      record({
+        provider: "antigravity",
+        model: "gemini-4-hydrogen",
+        sessionId: "native-agy-sess-1",
+        dedupeKey: "ag:step-1",
+      }),
+    );
+    aggregator.add(
+      record({
+        provider: "dsh",
+        model: "group/minimax",
+        sessionId: "native-dsh-sess-2",
+        dedupeKey: "dsh:step-2",
+      }),
+    );
+    aggregator.registerSessionThreadId("antigravity", "native-agy-sess-1", "prismux-thread-42");
+
+    const { callLogs } = aggregator.finish();
+    const byId = new Map(callLogs.map((log) => [log.id, log]));
+    expect(byId.get("antigravity:ag:step-1")?.threadId).toBe("prismux-thread-42");
+    expect(byId.get("dsh:dsh:step-2")?.threadId).toBe("native-dsh-sess-2");
+  });
 });

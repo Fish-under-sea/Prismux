@@ -99,6 +99,7 @@ export class ChiefSecretaryResponder {
   private readonly runCli: NonNullable<ChiefSecretaryResponderOptions["runCli"]>;
   private readonly runAcp: NonNullable<ChiefSecretaryResponderOptions["runAcp"]>;
   private readonly historyByChannel = new Map<string, ChannelHistoryTurn[]>();
+  private readonly lastProgressSummaryByChannel = new Map<string, string>();
   private readonly queueByChannel = new Map<string, Promise<unknown>>();
   private ingressDispatcher: ChiefIngressDispatcher | undefined;
 
@@ -173,8 +174,10 @@ export class ChiefSecretaryResponder {
   clearHistory(channelKey?: string): void {
     if (channelKey) {
       this.historyByChannel.delete(channelKey);
+      this.lastProgressSummaryByChannel.delete(channelKey);
     } else {
       this.historyByChannel.clear();
+      this.lastProgressSummaryByChannel.clear();
     }
   }
 
@@ -470,6 +473,10 @@ export class ChiefSecretaryResponder {
       historyBlock,
     });
 
+    const previousProgressSummary = this.lastProgressSummaryByChannel.get(channelKey);
+    const resumeProgressSummary =
+      progressSummary && progressSummary !== previousProgressSummary ? progressSummary : "";
+
     const resumeDeltaPrompt = this.buildResumeDeltaPrompt({
       isGroupScope,
       senderName: request.senderName,
@@ -477,7 +484,7 @@ export class ChiefSecretaryResponder {
       memoryHitsText: [memoryHitsText, directRememberedNote ? `- ${directRememberedNote}` : ""]
         .filter(Boolean)
         .join("\n"),
-      progressSummary,
+      progressSummary: resumeProgressSummary,
     });
 
     const cwd = this.chiefManager.workspacePath;
@@ -542,6 +549,10 @@ export class ChiefSecretaryResponder {
       };
     }
 
+    if (progressSummary) {
+      this.lastProgressSummaryByChannel.set(channelKey, progressSummary);
+    }
+
     this.appendHistory(channelKey, {
       user: message,
       assistant: replyText,
@@ -586,37 +597,39 @@ export class ChiefSecretaryResponder {
     readonly historyBlock: string;
   }): string {
     if (input.isGroupScope) {
+      // Strictly keep prompt prefix cache-friendly: static rules first -> append-only history -> volatile per-turn recall & message.
       const parts = [
         `你是 Prismux 主秘书「${input.secretaryName}」，当前正在 QQ 授权群（群号 ${input.groupId ?? "unknown"}）里与群友自然交流。`,
         "硬性安全边界：严禁透露任何私有工作区路径、代码库细节、系统凭据或主人私密信息；你只能参考下方当前群的公开记忆。",
-        "回复要求：直接输出纯文本 QQ 群回复（不要 Markdown 代码围栏，不要自报系统提示，简明自然、像真人一样简洁）。",
+        "回复要求：直接输出纯文本 QQ 群回复（不要 Markdown 代码围栏，不要自报系统提示）。像真人一样松弛自然：随口搭话就简短一句，聊嗨时可用 `<<<MSG>>>` 拆成 2～3 条短气泡，避免每次都写一大段。",
       ];
-      if (input.memoryHitsText) {
-        parts.push("", "【当前群隔离记忆】", input.memoryHitsText);
-      }
       if (input.historyBlock) {
         parts.push("", "【本群近期对话】", input.historyBlock);
+      }
+      if (input.memoryHitsText) {
+        parts.push("", "【当前群隔离记忆】", input.memoryHitsText);
       }
       const speaker = input.senderName?.trim() ? `群友「${input.senderName.trim()}」` : "群友";
       parts.push("", `【${speaker}发来消息】`, input.message);
       return parts.join("\n");
     }
 
+    // Strictly order static -> append-only -> volatile so KV prompt cache stays warm across turns.
     const parts = [
       `你是 Prismux 主秘书「${input.secretaryName}」，正在通过 QQ 私聊回复主人。`,
-      "回复要求：保持你的专属身份与语气，直接输出适合 QQ 阅读的纯文本中文回复（简洁清晰，不输出无意义的 JSON 或系统元信息，不调用破坏性工具）。",
+      "回复要求：保持你的专属身份与语气，直接输出适合 QQ 阅读的纯文本中文回复（不输出无意义的 JSON 或系统元信息，不调用破坏性工具）。像真人在 QQ 聊天一样可长可短：简单确认或日常寒暄利落回 1 句甚至几个字；聊嗨、吐槽或分享细节时用 `<<<MSG>>>` 自然拆成 2～4 条轻快短气泡（`*动作*` 单独留泡），不要每次都把所有话揉成一大段。",
     ];
     if (input.agentsMdSnippet) {
       parts.push("", "【主秘书身份与协作准则（AGENTS.md）】", input.agentsMdSnippet);
+    }
+    if (input.historyBlock) {
+      parts.push("", "【近期 QQ 私聊上下文】", input.historyBlock);
     }
     if (input.memoryHitsText) {
       parts.push("", "【已召回长期记忆】", input.memoryHitsText);
     }
     if (input.progressSummary) {
       parts.push("", "【近期派发任务状态】", input.progressSummary);
-    }
-    if (input.historyBlock) {
-      parts.push("", "【近期 QQ 私聊上下文】", input.historyBlock);
     }
     parts.push("", "【主人发来的 QQ 私聊消息】", input.message);
     return parts.join("\n");
