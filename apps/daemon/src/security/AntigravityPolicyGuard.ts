@@ -165,9 +165,10 @@ function isWaiverStore(value: unknown): value is SubscriptionWaiverStore {
  *      `antigravity_commander`, `internal_script`, `overnight_factory`, `cron`):
  *      100% ALLOWED without signing any waiver!
  *    - Owner-only remote secretary (`secretary_qq`, `secretary_gmail`):
- *      ALLOWED directly (`mode: "send"`) by default without waiver; degrades to `stage_draft_only` (HTTP 202)
- *      only when the user explicitly opts into `requireDesktopConfirmationForRemoteAgy: true`.
- * 3. External `subscription_oauth` agents (`codex` / `claudeAgent` / etc.):
+ *      ALLOWED directly (`mode: "send"`) by default without waiver in Chief v5+.
+ * 3. External & Pilot `subscription_oauth` agents (`codex` / `claudeAgent` / `pi` / `gemini` OAuth):
+ *    - Multi-user QQ group, public webhook, or unverified external caller -> PERMANENT HTTP 403
+ *      (`AGY_MULTI_USER_FORBIDDEN` for Google channels `pi`/`gemini`, or `EXTERNAL_SUBSCRIPTION_SWARM_LOCKED`).
  *    - `human_desktop` -> 100% ALLOWED.
  *    - Swarm / cross-agent / automated callers -> HTTP 403 `ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED`
  *      (`reasonCode: "EXTERNAL_SUBSCRIPTION_SWARM_LOCKED"`) unless `waiver.signed && waiver.allowExternalSubscriptionAgentsInSwarm`.
@@ -400,7 +401,34 @@ export class SubscriptionOrchestrationGuard {
       };
     }
 
-    // 4. External `subscription_oauth` agent (e.g. official ChatGPT Codex / Claude Code personal OAuth)
+    // 4. External / Pilot `subscription_oauth` agent (Google AI Ultra Pi / Gemini OAuth / ChatGPT Codex / Claude personal OAuth)
+    const isGroupCaller =
+      typeof input.callerScope === "string" && parseQqGroupScope(input.callerScope) !== null;
+    if (isGroupCaller || input.isWebhook === true || input.ownerVerified === false) {
+      const isGoogleSubscriptionChannel =
+        canonicalProvider === "pi" || canonicalProvider === "gemini";
+      return {
+        allowed: false,
+        decision: "deny",
+        mode: "draft_only",
+        status: "denied",
+        requiresHumanConfirmation: false,
+        httpStatus: 403,
+        code: SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE,
+        reasonCode: isGoogleSubscriptionChannel
+          ? "AGY_MULTI_USER_FORBIDDEN"
+          : "EXTERNAL_SUBSCRIPTION_SWARM_LOCKED",
+        providerId: canonicalProvider,
+        authMode: "subscription_oauth",
+        authLabel,
+        settingsRoute: SUBSCRIPTION_WAIVER_SETTINGS_ROUTE,
+        reason: isGoogleSubscriptionChannel
+          ? `AGY_MULTI_USER_FORBIDDEN: 个人 Google AI Ultra / Google OAuth 订阅通道（${resolveCanonicalProviderDisplayName(canonicalProvider)}）永久禁止用于 QQ 群聊、公网 Webhook 或非本人白名单触发（防踩多用户共享订阅红线）；请改用 GEMINI_API_KEY、DSH 或其他合规 API 通道。`
+          : `个人订阅 OAuth 模式（${resolveCanonicalProviderDisplayName(canonicalProvider)}）禁止用于 QQ 群聊、公网 Webhook 或未核验外部调用；请改用 API Key 或合规端点。`,
+        targetIsAntigravity: false,
+      };
+    }
+
     if (input.callerKind === "human_desktop") {
       return {
         allowed: true,

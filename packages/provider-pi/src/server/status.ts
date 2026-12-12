@@ -50,6 +50,7 @@ import {
   type ProviderMaintenanceCapabilities,
 } from "@prismux/provider-core/server/maintenanceResolver";
 import { EMPTY_PI_MODEL_CAPABILITIES, piModelCapabilities } from "./modelCapabilities.ts";
+import { isPiGoogleSubscriptionSubProvider } from "./subscriptionPolicy.ts";
 import {
   parsePiDiscoveredCommands,
   withPiBuiltinSlashCommands,
@@ -220,7 +221,11 @@ const discoverPiTextGenerationModelSlugs = Effect.fn(
   );
   const modelsData = yield* connection.request({ type: "get_available_models" });
   const models = yield* Effect.fromResult(parseDiscoveredModels(modelsData, undefined));
-  return new Set(models.map((model) => model.slug));
+  return new Set(
+    models
+      .filter((model) => !isPiGoogleSubscriptionSubProvider(model.subProvider))
+      .map((model) => model.slug),
+  );
 }, Effect.scoped);
 
 const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function* (
@@ -278,15 +283,22 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
   const activeModel = recordField(stateData, "model");
   const activeProvider = recordString(activeModel, "provider");
   const activeModelId = recordString(activeModel, "id");
+  const modelsWithTextGenFlag = discoveredModels.map((model) => {
+    const allowedByExtensionFreeDiscovery =
+      textGenerationModelSlugs === undefined || textGenerationModelSlugs.has(model.slug);
+    const blockedGoogleSubscription = isPiGoogleSubscriptionSubProvider(model.subProvider);
+    return allowedByExtensionFreeDiscovery && !blockedGoogleSubscription
+      ? model
+      : { ...model, supportsTextGeneration: false };
+  });
+  const activeDefaultIsGoogleSubscription = isPiGoogleSubscriptionSubProvider(activeProvider);
+  const textGenerationUnavailable =
+    textGenerationModelSlugs?.size === 0 ||
+    activeDefaultIsGoogleSubscription ||
+    (discoveredModels.length > 0 &&
+      modelsWithTextGenFlag.every((model) => model.supportsTextGeneration === false));
   return {
-    models:
-      textGenerationModelSlugs === undefined
-        ? discoveredModels
-        : discoveredModels.map((model) =>
-            textGenerationModelSlugs.has(model.slug)
-              ? model
-              : { ...model, supportsTextGeneration: false },
-          ),
+    models: modelsWithTextGenFlag,
     slashCommands: withPiBuiltinSlashCommands(slashCommands),
     skills,
     authenticated: discoveredModels.length > 0,
@@ -296,7 +308,7 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
       !discoveredModels.some((model) => model.subProvider === activeProvider)
         ? { provider: activeProvider, id: activeModelId }
         : undefined,
-    textGenerationUnavailable: textGenerationModelSlugs?.size === 0,
+    textGenerationUnavailable,
   } satisfies PiDiscovery;
 }, Effect.scoped);
 

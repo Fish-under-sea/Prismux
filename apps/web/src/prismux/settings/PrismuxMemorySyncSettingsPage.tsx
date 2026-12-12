@@ -1649,7 +1649,7 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
       {isSelectedAgy || selectedQqFallbackProvider.trim().length > 0 ? (
         <SettingsRow
           title="QQ 群聊独立合规引擎"
-          description="QQ 群聊属于多人场景，永久禁止调用个人版 Antigravity；当主秘书为 AGY 时，可在此为已授权 QQ 群指定独立合规 API / 本地引擎（留空则群聊自动硬锁拦截）。"
+          description="QQ 群聊属于多人场景，永久禁止调用个人版 Antigravity 及个人 Google AI Ultra / OAuth 订阅通道（含未配置 API Key 的 Pi / Gemini CLI OAuth）；请在此为已授权 QQ 群指定独立合规 API / 本地引擎（留空则群聊自动硬锁拦截）。"
           control={
             <div className="flex flex-wrap items-center justify-end gap-2">
               <div className={`${SETTINGS_CONTROL_MD} max-w-full`}>

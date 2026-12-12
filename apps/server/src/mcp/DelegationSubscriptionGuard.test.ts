@@ -615,5 +615,90 @@ describe("DelegationSubscriptionGuard", () => {
       assert.isTrue(allowed.allowed);
       assert.equal(allowed.dispatchPolicy, "direct");
     });
+
+    it("classifies Pi Google AI Ultra as subscription_oauth, blocks QQ groups/webhooks permanently, and allows explicit API-key Pi directly", () => {
+      const readNone = () => null;
+      const piUltra = {
+        ...makeProvider({
+          instanceId: "pi",
+          driver: "pi",
+          auth: { status: "authenticated" },
+        }),
+        models: [
+          {
+            slug: "google-ai-ultra/gemini-3.1-pro-preview",
+            name: "Gemini 3.1 Pro Preview",
+            isCustom: false,
+          },
+        ],
+      };
+
+      const classified = classifyDelegationTargetAuth({
+        provider: piUltra,
+        targetModel: "google-ai-ultra/gemini-3.1-pro-preview",
+        config: { env: {}, homeDir: "/home/u", platform: "linux", readTextFile: readNone },
+      });
+      assert.equal(classified.authMode, "subscription_oauth");
+      assert.equal(classified.canonicalProviderId, "pi");
+
+      // Multi-user QQ groups and webhooks are permanently hard-blocked even when Switch B is signed
+      for (const multiUserCaller of [
+        { callerScope: "qq_group:888888" },
+        { isWebhook: true },
+        { threadTags: ["qq_group"] },
+      ]) {
+        const denied = evaluateDelegationSubscriptionGuard({
+          provider: piUltra,
+          targetModel: "google-ai-ultra/gemini-3.1-pro-preview",
+          caller: multiUserCaller,
+          config: {
+            env: {},
+            homeDir: "/home/u",
+            platform: "linux",
+            readTextFile: readNone,
+            waiverOverride: SIGNED_EXTERNAL_WAIVER,
+          },
+        });
+        assert.isFalse(denied.allowed);
+        if (!denied.allowed) {
+          assert.equal(denied.reasonCode, AGY_MULTI_USER_FORBIDDEN_CODE);
+          assert.equal(denied.dispatchPolicy, "blocked");
+        }
+      }
+
+      // Single-owner coding delegation unlocks only when Switch B is enabled
+      const allowedWithWaiver = evaluateDelegationSubscriptionGuard({
+        provider: piUltra,
+        targetModel: "google-ai-ultra/gemini-3.1-pro-preview",
+        caller: INTERACTIVE_CALLER,
+        config: {
+          env: {},
+          homeDir: "/home/u",
+          platform: "linux",
+          readTextFile: readNone,
+          waiverOverride: SIGNED_EXTERNAL_WAIVER,
+        },
+      });
+      assert.isTrue(allowedWithWaiver.allowed);
+
+      // Explicit API-key configured Pi passes directly with zero waiver
+      const piApi = makeProvider({
+        instanceId: "pi",
+        driver: "pi",
+        auth: { status: "authenticated" },
+      });
+      const apiDecision = evaluateDelegationSubscriptionGuard({
+        provider: piApi,
+        caller: { callerScope: "qq_group:888888" },
+        config: {
+          env: { GEMINI_API_KEY: "AIza-fake" },
+          homeDir: "/home/u",
+          platform: "linux",
+          readTextFile: readNone,
+        },
+      });
+      assert.isTrue(apiDecision.allowed);
+      assert.equal(apiDecision.authMode, "api_or_custom");
+    });
   });
 });

@@ -759,7 +759,7 @@ export function SubscriptionRiskWaiverSection({
           <p className="max-w-3xl text-xs leading-relaxed text-muted-foreground">
             {isSigned
               ? "已签署个人订阅跨代理风险免责声明。你可以按需独立开启下方高风险开关；若要立即恢复锁定，可随时一键撤销免责。无论是否签署，QQ 群聊与外部 Webhook 仍永久禁止调用个人版 AGY。"
-              : "依据 2026-12-01 Google Antigravity 服务条款第 6 条：个人官方 agy 运行时下的 Gemini 模型单人全链路已免签放行；但 AGY 内置第三方模型（如 Claude）、辅助纯文本生成以及 Anthropic Claude / OpenAI Codex 个人订阅 OAuth 跨代理编排默认保持锁定，付费 API Key 或 CCS / Magpie 自定义端点始终直接放行。"}
+              : "依据 2026-12 Google Antigravity 第 6 条及 Google AI Ultra 第三方试点条款：个人官方 agy 运行时下的 Gemini 模型单人全链路已免签放行；但 AGY 内置第三方模型（如 Claude）、无工具纯文本生成（TextGeneration / --no-tools）以及 Anthropic Claude、OpenAI Codex、Pi / Gemini CLI Google OAuth 等个人订阅态的跨代理自动化默认保持锁定，付费 API Key 或 CCS / Magpie 自定义端点始终直接放行。"}
           </p>
 
           {isSigned ? (
@@ -995,8 +995,11 @@ export function SubscriptionRiskWaiverSection({
               ) : null}
             </div>
             <p className="text-2xs leading-relaxed text-muted-foreground">
-              仅影响官方个人订阅 OAuth 登录态的外部 Agent（如 ChatGPT 登录态 {codexDisplayName}
-              、个人订阅态 {claudeDisplayName}）。若已配置 API Key 或通过 CCS / Magpie
+              仅影响官方个人订阅 OAuth 登录态的外部 / 试点 Agent（如 ChatGPT 登录态{" "}
+              {codexDisplayName}
+              、个人订阅态 {claudeDisplayName}、以及未配置 API Key 的 Google AI Ultra 通道 Pi /
+              Gemini CLI OAuth）。无论是否签署，QQ 群聊、公网 Webhook
+              与无工具纯文本调用仍受硬锁保护；若已配置 API Key 或通过 CCS / Magpie
               注入自定义端点，系统默认直接放行，无需开启此开关。
             </p>
           </div>
@@ -1066,8 +1069,8 @@ export function SubscriptionRiskWaiverSection({
                     统一高风险免责确认：个人订阅跨代理编排与自动化调用
                   </h4>
                   <p className="text-xs text-muted-foreground">
-                    版本 {SUBSCRIPTION_WAIVER_VERSION} · 覆盖 Google Antigravity、Anthropic Claude
-                    与 OpenAI Codex 个人订阅 OAuth 条款
+                    版本 {SUBSCRIPTION_WAIVER_VERSION} · 覆盖 Google Antigravity、Google AI Ultra
+                    （Pi / Gemini CLI OAuth）、Anthropic Claude 与 OpenAI Codex 个人订阅条款
                   </p>
                 </div>
               </div>

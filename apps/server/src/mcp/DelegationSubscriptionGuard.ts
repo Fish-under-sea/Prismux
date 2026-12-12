@@ -87,7 +87,9 @@ export interface DelegationCallerContext {
 export type DelegationGuardTargetProvider = Pick<
   ServerProvider,
   "instanceId" | "driver" | "displayName" | "auth"
->;
+> & {
+  readonly models?: ReadonlyArray<{ readonly slug: string }> | undefined;
+};
 
 export interface DelegationAuthClassification {
   readonly authMode: DelegationAuthMode;
@@ -1005,6 +1007,7 @@ export function classifyDelegationTargetAuth(input: {
   readonly provider: DelegationGuardTargetProvider;
   readonly instanceConfig?: ProviderInstanceConfig | undefined;
   readonly workspacePath?: string | undefined;
+  readonly targetModel?: string | null | undefined;
   readonly config?: DelegationSubscriptionGuardConfigShape | undefined;
 }): DelegationAuthClassification {
   const { provider, instanceConfig } = input;
@@ -1062,8 +1065,8 @@ export function classifyDelegationTargetAuth(input: {
     };
   }
 
-  // 3. DSH (`dsh`) / OpenCode (`opencode`) / Pi (`pi`) -> `api_or_custom` or `local`, direct.
-  if (family === "dsh" || family === "opencode" || family === "pi") {
+  // 3. DSH (`dsh`) / OpenCode (`opencode`) -> `api_or_custom` or `local`, direct.
+  if (family === "dsh" || family === "opencode") {
     const endpoint = sanitizeEndpointUrl(
       auth.endpoint ??
         (family === "dsh"
@@ -1073,6 +1076,85 @@ export function classifyDelegationTargetAuth(input: {
     return {
       authMode: isLocalRuntimeEndpoint(endpoint) ? "local" : "api_or_custom",
       canonicalProviderId: family,
+      targetIsAntigravity: false,
+    };
+  }
+
+  // 3b. Pi (`pi`): Google AI Ultra / Google OAuth / Codex OAuth pilot vs explicit API keys/endpoints (zero auth.json reads).
+  if (family === "pi") {
+    const endpoint = sanitizeEndpointUrl(
+      auth.endpoint ??
+        readCaseInsensitiveEnv(env, "OPENAI_BASE_URL", platform) ??
+        readCaseInsensitiveEnv(env, "ANTHROPIC_BASE_URL", platform) ??
+        readCaseInsensitiveEnv(env, "GEMINI_BASE_URL", platform) ??
+        readCaseInsensitiveEnv(env, "OPENROUTER_BASE_URL", platform) ??
+        readCaseInsensitiveEnv(env, "DEEPSEEK_BASE_URL", platform),
+    );
+    const hasGoogleOrPersonalOAuthModel = (slug: string | null | undefined): boolean => {
+      if (typeof slug !== "string") return false;
+      const lower = slug.trim().toLowerCase();
+      return (
+        lower.startsWith("google-ai-ultra/") ||
+        lower.startsWith("google-gemini-cli/") ||
+        lower.startsWith("antigravity/") ||
+        lower.startsWith("openai-codex/")
+      );
+    };
+    const typeNorm = normalizeCompactToken(auth.type);
+    const targetHasOAuthSubProvider = hasGoogleOrPersonalOAuthModel(input.targetModel);
+    const catalogHasOAuthSubProvider =
+      provider.models?.some((m) => hasGoogleOrPersonalOAuthModel(m.slug)) === true;
+    const explicitPersonalOAuth =
+      targetHasOAuthSubProvider ||
+      typeNorm === "oauth" ||
+      typeNorm === "googleoauth" ||
+      typeNorm === "officialoauth" ||
+      typeNorm === "subscription" ||
+      typeNorm === "subscriptionoauth" ||
+      typeNorm === "pi";
+
+    if (endpoint !== null) {
+      if (isLocalRuntimeEndpoint(endpoint)) {
+        return { authMode: "local", canonicalProviderId: "pi", targetIsAntigravity: false };
+      }
+      if (!targetHasOAuthSubProvider) {
+        return { authMode: "api_or_custom", canonicalProviderId: "pi", targetIsAntigravity: false };
+      }
+    }
+
+    const hasExplicitApiOrCloudEnv =
+      typeNorm === "apikey" ||
+      typeNorm === "vertex" ||
+      hasEnvValue(env, "GEMINI_API_KEY", platform) ||
+      hasEnvValue(env, "GOOGLE_API_KEY", platform) ||
+      hasEnvValue(env, "VERTEX_API_KEY", platform) ||
+      isTruthyEnvValue(env, "GOOGLE_GENAI_USE_VERTEXAI", platform) ||
+      hasEnvValue(env, "OPENAI_API_KEY", platform) ||
+      hasEnvValue(env, "ANTHROPIC_API_KEY", platform) ||
+      hasEnvValue(env, "ANTHROPIC_AUTH_TOKEN", platform) ||
+      hasEnvValue(env, "OPENROUTER_API_KEY", platform) ||
+      hasEnvValue(env, "DEEPSEEK_API_KEY", platform) ||
+      hasEnvValue(env, "XAI_API_KEY", platform);
+
+    if (hasExplicitApiOrCloudEnv && !targetHasOAuthSubProvider) {
+      return {
+        authMode: "api_or_custom",
+        canonicalProviderId: "pi",
+        targetIsAntigravity: false,
+      };
+    }
+
+    if (explicitPersonalOAuth || catalogHasOAuthSubProvider || auth.status === "authenticated") {
+      return {
+        authMode: "subscription_oauth",
+        canonicalProviderId: "pi",
+        targetIsAntigravity: false,
+      };
+    }
+
+    return {
+      authMode: auth.status === "unauthenticated" ? "unauthenticated" : "unknown",
+      canonicalProviderId: "pi",
       targetIsAntigravity: false,
     };
   }
@@ -1344,6 +1426,7 @@ export function evaluateDelegationSubscriptionGuard(input: {
     provider: input.provider,
     instanceConfig: input.instanceConfig,
     workspacePath: input.workspacePath,
+    targetModel: input.targetModel,
     config: input.config,
   });
 
@@ -1412,7 +1495,30 @@ export function evaluateDelegationSubscriptionGuard(input: {
     };
   }
 
-  // External personal subscription OAuth agent (e.g. ChatGPT Codex / Claude personal OAuth)
+  // External / pilot personal subscription OAuth agent (Google AI Ultra Pi / Gemini OAuth / ChatGPT Codex / Claude personal OAuth)
+  if (isMultiUserOrWebhookDelegationCaller(input.caller)) {
+    const isGooglePersonalChannel =
+      classification.canonicalProviderId === "pi" ||
+      classification.canonicalProviderId === "gemini";
+    return {
+      allowed: false,
+      dispatchPolicy: "blocked",
+      code: SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE,
+      reasonCode: isGooglePersonalChannel
+        ? AGY_MULTI_USER_FORBIDDEN_CODE
+        : "EXTERNAL_SUBSCRIPTION_SWARM_LOCKED",
+      settingsRoute: SUBSCRIPTION_WAIVER_SETTINGS_ROUTE,
+      providerId: classification.canonicalProviderId,
+      authMode: "subscription_oauth",
+      targetIsAntigravity: false,
+      constraint:
+        "Blocked in multi-user QQ groups or public/external webhooks (subscription_oauth multi-user sharing redline).",
+      message: isGooglePersonalChannel
+        ? `ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED (${AGY_MULTI_USER_FORBIDDEN_CODE}): Multi-user group chats and public/external webhooks are permanently blocked from using personal Google AI Ultra / Google OAuth channels (${classification.canonicalProviderId}). Use GEMINI_API_KEY, DSH, or another API-key provider instead.`
+        : `ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED (EXTERNAL_SUBSCRIPTION_SWARM_LOCKED): Multi-user group chats and webhooks are blocked from using personal subscription OAuth provider "${classification.canonicalProviderId}".`,
+    };
+  }
+
   if (!(waiver.signed && waiver.allowExternalSubscriptionAgentsInSwarm)) {
     return {
       allowed: false,

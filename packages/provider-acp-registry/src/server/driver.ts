@@ -248,6 +248,52 @@ function isAntigravityAcpSettings(settings: AcpRegistrySettings): boolean {
   return agentId === "antigravity-acp" || agentId === "antigravity" || agentId === "agy";
 }
 
+function isGeminiCliAcpSettings(settings: AcpRegistrySettings): boolean {
+  if (settings.source === "local") {
+    const base = settings.commandPath.trim().split(/[\\/]/u).at(-1) ?? "";
+    return /^gemini(?:\.exe|\.cmd)?$/iu.test(base);
+  }
+  const agentId = settings.agentId.trim().toLowerCase();
+  return agentId === "gemini-cli" || agentId === "gemini";
+}
+
+function isOfficialGoogleGeminiEndpoint(endpoint: string | undefined): boolean {
+  if (!endpoint) return true;
+  try {
+    const host = new URL(endpoint).hostname.toLowerCase();
+    return host === "generativelanguage.googleapis.com" || host === "aiplatform.googleapis.com";
+  } catch {
+    return false;
+  }
+}
+
+/** 判断 Gemini CLI ACP 实例是否明确配置了 API Key / Vertex / 自定义中转（否则视作个人 Google OAuth / Ultra 订阅）。 */
+function isGeminiCliOAuthAcpSettings(
+  settings: AcpRegistrySettings,
+  environment: NodeJS.ProcessEnv,
+): boolean {
+  if (!isGeminiCliAcpSettings(settings)) return false;
+  const authMethodId = settings.authMethodId?.trim().toLowerCase() ?? "";
+  if (
+    authMethodId.includes("api-key") ||
+    authMethodId.includes("apikey") ||
+    authMethodId.includes("vertex")
+  ) {
+    return false;
+  }
+  const hasExplicitKeyOrCloud =
+    Boolean(environment.GEMINI_API_KEY?.trim()) ||
+    Boolean(environment.GOOGLE_API_KEY?.trim()) ||
+    Boolean(environment.VERTEX_API_KEY?.trim()) ||
+    environment.GOOGLE_GENAI_USE_VERTEXAI?.trim().toLowerCase() === "true";
+  if (hasExplicitKeyOrCloud) return false;
+  const customEndpoint = environment.GEMINI_BASE_URL?.trim();
+  if (customEndpoint && !isOfficialGoogleGeminiEndpoint(customEndpoint)) {
+    return false;
+  }
+  return true;
+}
+
 function resolvePrismuxWaiverPath(
   pathService: Path.Path,
   homeDirectory: string,
@@ -288,6 +334,7 @@ const makeAcpRegistryTextGeneration = (input: {
   readonly providerLabel: string;
   readonly isDsh: boolean;
   readonly isAntigravityAcp: boolean;
+  readonly isGeminiCliOAuth: boolean;
   readonly isAntigravityWaiverSigned: Effect.Effect<boolean>;
   readonly catalog: AcpRegistrySupport.AcpRegistryCatalog["Service"];
   readonly fileSystem: FileSystem.FileSystem;
@@ -301,6 +348,7 @@ const makeAcpRegistryTextGeneration = (input: {
     providerLabel,
     isDsh,
     isAntigravityAcp,
+    isGeminiCliOAuth,
     isAntigravityWaiverSigned,
     catalog,
     fileSystem,
@@ -314,6 +362,13 @@ const makeAcpRegistryTextGeneration = (input: {
   )(
     function* <S extends Schema.Top>(request: TextGenerationOperations.Request<S>) {
       const { operation } = request;
+      if (isGeminiCliOAuth) {
+        return yield* new TextGenerationError({
+          operation,
+          detail:
+            "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED: Gemini CLI via personal Google OAuth / AI Ultra requires an agentic tool loop and is locked for tool-disabled text generation. Configure GEMINI_API_KEY / Vertex API or select a standalone text generator API.",
+        });
+      }
       if (isAntigravityAcp && !(yield* isAntigravityWaiverSigned)) {
         return yield* new TextGenerationError({
           operation,
@@ -1171,6 +1226,7 @@ export const AcpRegistryDriver: ProviderDriver<
       environment,
       hostEnvironment,
     );
+    const isGeminiCliOAuth = isGeminiCliOAuthAcpSettings(effectiveConfig, processEnvironment);
     const waiverPath = resolvePrismuxWaiverPath(path, hostHomeDirectory, processEnvironment);
     const isAntigravityWaiverSigned = isAntigravityAcp
       ? readAntigravityWaiverSignedEffect(fileSystem, waiverPath)
@@ -1306,7 +1362,11 @@ export const AcpRegistryDriver: ProviderDriver<
             }),
           );
       const withCommandsAndConfig = overlayDshCommandsForCwd(merged, host.paths.cwd);
-      const waiverAllowsTextGen = isAntigravityAcp ? yield* isAntigravityWaiverSigned : true;
+      const waiverAllowsTextGen = isGeminiCliOAuth
+        ? false
+        : isAntigravityAcp
+          ? yield* isAntigravityWaiverSigned
+          : true;
       const resolvedSupportsTextGen =
         withCommandsAndConfig.installed &&
         withCommandsAndConfig.auth.status !== "unauthenticated" &&
@@ -1803,6 +1863,7 @@ export const AcpRegistryDriver: ProviderDriver<
           (isDsh ? "DeepSeek Harness" : effectiveConfig.agentId || "ACP Registry"),
         isDsh,
         isAntigravityAcp,
+        isGeminiCliOAuth,
         isAntigravityWaiverSigned,
         catalog,
         fileSystem,

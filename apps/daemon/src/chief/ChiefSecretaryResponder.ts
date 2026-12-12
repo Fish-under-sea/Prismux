@@ -16,6 +16,7 @@ import type { AntigravityPolicyGuard } from "../security/AntigravityPolicyGuard.
 import {
   formatProviderDisplay,
   isSupportedHeadlessChiefProvider,
+  resolveCompliantQqGroupProvider,
   resolveHeadlessChiefInvocation,
   runHeadlessAcpSingleTurn,
   runSafeCliCapture,
@@ -191,33 +192,31 @@ export class ChiefSecretaryResponder {
       ? formatQqGroupNamespace(groupId)
       : undefined;
 
-    let effectiveProvider = slot.activeProvider;
-    let effectiveModel = slot.model;
-
-    // Section 6(c) hard-lock: personal Antigravity (AGY) MUST NEVER serve multi-user QQ group chats.
-    // When the owner configures a dedicated compliant QQ group fallback engine (e.g. DSH / Gemini API),
-    // seamlessly route authorized group replies through that engine while keeping personal AGY isolated.
-    if (isGroupScope && isAntigravityProvider(effectiveProvider)) {
-      const fallbackProvider = slot.qqGroupFallbackProvider;
-      if (
-        fallbackProvider &&
-        !isAntigravityProvider(fallbackProvider) &&
-        isSupportedHeadlessChiefProvider(fallbackProvider)
-      ) {
-        effectiveProvider = fallbackProvider;
-        effectiveModel = slot.qqGroupFallbackModel;
-      } else {
-        return {
-          ok: false,
-          reply: "",
-          secretaryName,
-          provider: slot.activeProvider,
-          model: slot.model,
-          error:
-            "AGY_MULTI_USER_FORBIDDEN: QQ 授权群聊永久禁止调用个人版 Antigravity（AGY）以防多用户共享订阅红线。请在 Prismux 设置中配置「QQ 群聊独立合规引擎」（如 DSH / Gemini API / Codex / Claude），或切换主秘书引擎。",
-        };
-      }
+    // Section 6(c) + Google Ultra multi-user hard-lock:
+    // personal Antigravity & Google subscription OAuth MUST NEVER serve multi-user QQ group chats.
+    const resolvedProvider = isGroupScope
+      ? resolveCompliantQqGroupProvider({
+          groupId: groupId!,
+          activeProvider: slot.activeProvider,
+          activeModel: slot.model,
+          fallbackProvider: slot.qqGroupFallbackProvider,
+          fallbackModel: slot.qqGroupFallbackModel,
+          requireHeadlessFallback: true,
+          policyGuard: this.policyGuard,
+        })
+      : { ok: true as const, provider: slot.activeProvider, model: slot.model };
+    if (!resolvedProvider.ok) {
+      return {
+        ok: false,
+        reply: "",
+        secretaryName,
+        provider: slot.activeProvider,
+        model: slot.model,
+        error: resolvedProvider.error,
+      };
     }
+    const effectiveProvider = resolvedProvider.provider;
+    const effectiveModel = resolvedProvider.model;
 
     const providerLabel = formatProviderDisplay(effectiveProvider);
 
@@ -232,10 +231,9 @@ export class ChiefSecretaryResponder {
       };
     }
 
-    // 2026-12-01 Section 6 compliance guard:
+    // 2026-12 Section 6 + Google Ultra compliance guard:
     // - Owner-only QQ private DM (`owner_chief` + `qq_private`) and owner direct calls are allowed
-    //   directly via unmodified official `agy acp` (Gemini models) without signing a waiver,
-    //   unless the user explicitly opted into `requireDesktopConfirmationForRemoteAgy`.
+    //   directly via unmodified official `agy acp` (Gemini models) without signing a waiver (Chief v5+).
     // - Bundled third-party models inside AGY (e.g. Claude) remain locked unless waiver + switch active.
     let policyApproved = false;
     if (isAntigravityProvider(effectiveProvider)) {

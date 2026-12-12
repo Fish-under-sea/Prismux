@@ -13,6 +13,7 @@ import {
   type QqOutboundDeliveryMode,
 } from "@prismux/protocol";
 import type { AntigravityPolicyGuard } from "../security/AntigravityPolicyGuard.js";
+import { resolveCompliantQqGroupProvider } from "./ChiefHeadlessRunner.js";
 import type { ChiefThreadManager } from "./ChiefThreadManager.js";
 import type {
   CoreChiefBridgeClient,
@@ -646,29 +647,30 @@ export class ChiefIngressDispatcher {
 
       // Host-verified owner inside an authorized QQ group:
       // - Receives equivalent Chief Secretary privileges, persona, memory, and tools;
-      // - STILL hard-locked against personal Antigravity (`AGY_MULTI_USER_FORBIDDEN`);
+      // - STILL hard-locked against personal Antigravity & Google subscription OAuth (`AGY_MULTI_USER_FORBIDDEN`);
       // - High-risk approval & Ask-User confirmation cards ALWAYS stay routed to owner's private QQ DM!
       const slot = this.chiefManager.getSlot();
       const secretaryName = slot.secretaryName?.trim() || DEFAULT_CHIEF_SECRETARY_NAME;
-      let effectiveGroupProvider = slot.activeProvider;
-      let effectiveGroupModel = slot.model;
-      if (isAntigravityProvider(effectiveGroupProvider)) {
-        const fallbackProvider = slot.qqGroupFallbackProvider;
-        if (fallbackProvider && !isAntigravityProvider(fallbackProvider)) {
-          effectiveGroupProvider = fallbackProvider;
-          effectiveGroupModel = slot.qqGroupFallbackModel;
-        } else {
-          return {
-            ok: false,
-            reply: "",
-            secretaryName,
-            provider: slot.activeProvider,
-            model: slot.model,
-            error:
-              "AGY_MULTI_USER_FORBIDDEN: QQ 授权群聊（含主人在群内发出的指令）永久禁止调用个人版 Antigravity（AGY）以防多用户共享订阅红线。请在 Prismux 设置中配置「QQ 群聊独立合规引擎」（推荐 Google Gemini CLI / DSH / Codex / Claude），或切换主秘书引擎。",
-          };
-        }
+      const resolvedGroupProvider = resolveCompliantQqGroupProvider({
+        groupId: parsedGroupId,
+        activeProvider: slot.activeProvider,
+        activeModel: slot.model,
+        fallbackProvider: slot.qqGroupFallbackProvider,
+        fallbackModel: slot.qqGroupFallbackModel,
+        policyGuard: this.policyGuard,
+      });
+      if (!resolvedGroupProvider.ok) {
+        return {
+          ok: false,
+          reply: "",
+          secretaryName,
+          provider: slot.activeProvider,
+          model: slot.model,
+          error: resolvedGroupProvider.error,
+        };
       }
+      const effectiveGroupProvider = resolvedGroupProvider.provider;
+      const effectiveGroupModel = resolvedGroupProvider.model;
 
       if (!this.coreBridge?.isConfigured()) {
         return this.groupPool.enqueue(request);
@@ -1355,16 +1357,20 @@ export class ChiefIngressDispatcher {
       return lines.join("\n");
     };
 
-    // AGY 合规红线：若原通道为 QQ 群聊，必须使用非 AGY 的合规群聊引擎，绝不向群聊派发个人版 AGY。
+    // 跨工作区回执若投递回 QQ 群聊，也需避免调用个人 AGY 或个人 Google 订阅 OAuth 引擎
     const slot = this.chiefManager.getSlot();
     let providerOverride: ReturnType<ChiefThreadManager["getSlot"]>["activeProvider"] | undefined;
     let modelOverride: string | undefined;
-    if (target.kind === "qq_group" && isAntigravityProvider(slot.activeProvider)) {
-      const fallbackProvider = slot.qqGroupFallbackProvider;
-      if (fallbackProvider && !isAntigravityProvider(fallbackProvider)) {
-        providerOverride = fallbackProvider;
-        modelOverride = slot.qqGroupFallbackModel;
-      } else {
+    if (target.kind === "qq_group") {
+      const resolvedReceiptProvider = resolveCompliantQqGroupProvider({
+        groupId: target.targetId || "0",
+        activeProvider: slot.activeProvider,
+        activeModel: slot.model,
+        fallbackProvider: slot.qqGroupFallbackProvider,
+        fallbackModel: slot.qqGroupFallbackModel,
+        policyGuard: this.policyGuard,
+      });
+      if (!resolvedReceiptProvider.ok) {
         const direct = await pushDirectReceipt(buildFallbackReceiptText());
         return {
           handled: true,
@@ -1373,6 +1379,10 @@ export class ChiefIngressDispatcher {
             ? "Pushed direct cross-workspace completion receipt to QQ group (AGY guard)."
             : (direct.error ?? "Direct QQ group receipt push failed."),
         };
+      }
+      if (resolvedReceiptProvider.provider !== slot.activeProvider) {
+        providerOverride = resolvedReceiptProvider.provider;
+        modelOverride = resolvedReceiptProvider.model;
       }
     }
 
@@ -2083,18 +2093,25 @@ export class ChiefIngressDispatcher {
           ? undefined
           : slot.model;
 
-    // Permanent Section 6(c) hard-lock: qq_group_owner MUST NEVER invoke personal Antigravity.
-    if (item.source === "qq_group_owner" && isAntigravityProvider(provider)) {
-      return {
-        ok: false,
-        reply: "",
-        secretaryName,
-        provider,
-        model,
-        correlationId: item.correlationId,
-        error:
-          "AGY_MULTI_USER_FORBIDDEN: QQ 授权群聊永久禁止调用个人版 Antigravity（AGY）。请配置非 AGY 群聊合规引擎。",
-      };
+    // Permanent Section 6(c) + Google Ultra multi-user hard-lock for qq_group_owner
+    if (item.source === "qq_group_owner") {
+      const resolvedQueuedProvider = resolveCompliantQqGroupProvider({
+        groupId: item.groupId ?? "0",
+        activeProvider: provider,
+        activeModel: model,
+        policyGuard: this.policyGuard,
+      });
+      if (!resolvedQueuedProvider.ok) {
+        return {
+          ok: false,
+          reply: "",
+          secretaryName,
+          provider,
+          model,
+          correlationId: item.correlationId,
+          error: resolvedQueuedProvider.error,
+        };
+      }
     }
 
     // 1. Enforce 2026-12-01 Section 6 policy guard (Switch A third-party model lock, owner verification).

@@ -106,7 +106,7 @@ function assertValidQqGroupFallbackProvider(provider: unknown): ChiefProviderKin
   const normalized = assertValidProvider(provider);
   if (isAntigravityProvider(normalized)) {
     throw new Error(
-      "AGY_MULTI_USER_FORBIDDEN: QQ 授权群聊独立回退引擎禁止设置为个人版 Antigravity（AGY），请选择 DSH / Gemini API / Codex / Claude 等合规引擎。",
+      "AGY_MULTI_USER_FORBIDDEN: QQ 授权群聊独立回退引擎禁止设置为个人版 Antigravity（AGY），请选择 DSH / GEMINI_API_KEY / API-Key 等合规引擎。",
     );
   }
   return normalized;

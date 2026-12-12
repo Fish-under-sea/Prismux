@@ -856,8 +856,23 @@ export class DaemonBusinessService {
           throw new BusinessRouteError(
             403,
             "AGY_MULTI_USER_FORBIDDEN",
-            "QQ 授权群聊独立回退引擎禁止设置为个人版 Antigravity（AGY），请选择 DSH / Gemini API / Codex / Claude 等合规引擎。",
+            "QQ 授权群聊独立回退引擎禁止设置为个人版 Antigravity（AGY），请选择 DSH / GEMINI_API_KEY / API-Key 等合规引擎。",
           );
+        }
+        if (this.ctx.policyGuard) {
+          const decision = this.ctx.policyGuard.evaluateDispatch({
+            callerKind: "secretary_qq",
+            callerScope: "qq_group:config",
+            targetProvider: parsedFallback,
+            ownerVerified: false,
+          });
+          if (!decision.allowed) {
+            throw new BusinessRouteError(
+              403,
+              decision.reasonCode ?? "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED",
+              decision.reason,
+            );
+          }
         }
         qqGroupFallbackProvider = parsedFallback;
       }
@@ -941,8 +956,23 @@ export class DaemonBusinessService {
           throw new BusinessRouteError(
             403,
             "AGY_MULTI_USER_FORBIDDEN",
-            "QQ 授权群聊独立回退引擎禁止设置为个人版 Antigravity（AGY），请选择 DSH / Gemini API / Codex / Claude 等合规引擎。",
+            "QQ 授权群聊独立回退引擎禁止设置为个人版 Antigravity（AGY），请选择 DSH / GEMINI_API_KEY / API-Key 等合规引擎。",
           );
+        }
+        if (this.ctx.policyGuard) {
+          const decision = this.ctx.policyGuard.evaluateDispatch({
+            callerKind: "secretary_qq",
+            callerScope: "qq_group:config",
+            targetProvider: parsedFallback,
+            ownerVerified: false,
+          });
+          if (!decision.allowed) {
+            throw new BusinessRouteError(
+              403,
+              decision.reasonCode ?? "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED",
+              decision.reason,
+            );
+          }
         }
         qqGroupFallbackProvider = parsedFallback;
       }

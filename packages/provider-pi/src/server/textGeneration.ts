@@ -18,6 +18,11 @@ import { makePiRpcConnection, piRecordField, piRecordString, resolvePiModelSlug 
 import { buildPiRpcLaunch, resolvePiLaunchArgs } from "./mcpInjection.ts";
 import * as TextGenerationOperations from "@prismux/provider-core/server/textGenerationOperations";
 import { isPiThinkingLevel } from "./modelCapabilities.ts";
+import {
+  isPiGoogleSubscriptionModelSlug,
+  isPiGoogleSubscriptionSubProvider,
+  piGoogleSubscriptionTextGenErrorDetail,
+} from "./subscriptionPolicy.ts";
 import { runPiVersionCommand } from "./status.ts";
 
 const PI_TIMEOUT_MS = 180_000;
@@ -43,6 +48,13 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
   const runPiJson: TextGenerationOperations.Runner = Effect.fn("PiTextGeneration.runPiJson")(
     function* (request) {
       const { operation, cwd, prompt, modelSelection } = request;
+      if (isPiGoogleSubscriptionModelSlug(modelSelection.model)) {
+        const subProvider = modelSelection.model.slice(0, modelSelection.model.indexOf("/"));
+        return yield* new TextGenerationError({
+          operation,
+          detail: piGoogleSubscriptionTextGenErrorDetail(subProvider),
+        });
+      }
       const thinking = getModelSelectionStringOptionValue(modelSelection, "thinking");
       if (thinking !== undefined && isPiThinkingLevel(thinking)) {
         const output = yield* runPiVersionCommand(piSettings, environment, cwd).pipe(
@@ -91,7 +103,19 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
         env: launch.env,
       }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 
-      if (modelSelection.model !== "default") {
+      if (modelSelection.model === "default") {
+        // 防止默认激活模型正处于 Google AI Ultra / Google OAuth 时被无工具纯文本生成偷调
+        const stateData = yield* connection
+          .request({ type: "get_state" })
+          .pipe(Effect.orElseSucceed(() => undefined));
+        const activeProvider = piRecordString(piRecordField(stateData, "model"), "provider");
+        if (isPiGoogleSubscriptionSubProvider(activeProvider)) {
+          return yield* new TextGenerationError({
+            operation,
+            detail: piGoogleSubscriptionTextGenErrorDetail(activeProvider),
+          });
+        }
+      } else {
         // Reject unusable custom slugs; silently using Pi's default would misreport the requested model.
         const inventory = yield* connection
           .request({ type: "get_available_models" })

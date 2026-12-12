@@ -2,7 +2,6 @@ import {
   DEFAULT_CHIEF_SECRETARY_NAME,
   MEMORY_LIMITS,
   formatQqGroupNamespace,
-  isAntigravityProvider,
   parseQqGroupScope,
   type CallerScope,
   type ChiefPublicTaskStatusEntry,
@@ -14,12 +13,14 @@ import type { SqliteMemoryStore } from "@prismux/memory-core";
 import {
   formatProviderDisplay,
   isSupportedHeadlessChiefProvider,
+  resolveCompliantQqGroupProvider,
   resolveHeadlessChiefInvocation,
   runHeadlessAcpSingleTurn,
   runSafeCliCapture,
   type HeadlessChiefInvocation,
   type HeadlessChiefRunOutcome,
 } from "./ChiefHeadlessRunner.js";
+import type { AntigravityPolicyGuard } from "../security/AntigravityPolicyGuard.js";
 import type { ChiefSessionManager } from "./ChiefSessionManager.js";
 import type { ChiefThreadManager } from "./ChiefThreadManager.js";
 import type { QqGroupPolicyStore } from "./QqGroupPolicyStore.js";
@@ -202,6 +203,7 @@ export interface GroupChatWorkerPoolOptions {
   readonly sessionManager?: ChiefSessionManager;
   readonly memoryStore?: SqliteMemoryStore;
   readonly policyStore?: QqGroupPolicyStore;
+  readonly policyGuard?: AntigravityPolicyGuard;
   readonly getPublicTaskStatuses?: () => Promise<ReadonlyArray<ChiefPublicTaskStatusEntry>>;
   readonly debounceMs?: number;
   readonly maxQueueDepthPerGroup?: number;
@@ -242,6 +244,7 @@ export class GroupChatWorkerPool {
   private readonly sessionManager?: ChiefSessionManager;
   private readonly memoryStore?: SqliteMemoryStore;
   private readonly policyStore?: QqGroupPolicyStore;
+  private readonly policyGuard?: AntigravityPolicyGuard;
   private readonly getPublicTaskStatuses?: () => Promise<ReadonlyArray<ChiefPublicTaskStatusEntry>>;
   private readonly debounceMs: number;
   private readonly maxQueueDepthPerGroup: number;
@@ -261,6 +264,7 @@ export class GroupChatWorkerPool {
     this.sessionManager = options.sessionManager;
     this.memoryStore = options.memoryStore;
     this.policyStore = options.policyStore;
+    this.policyGuard = options.policyGuard;
     this.getPublicTaskStatuses = options.getPublicTaskStatuses;
     this.debounceMs = Math.max(0, options.debounceMs ?? DEFAULT_GROUP_DEBOUNCE_MS);
     this.maxQueueDepthPerGroup = Math.max(
@@ -507,31 +511,29 @@ export class GroupChatWorkerPool {
     const slot = this.chiefManager.getSlot();
     const secretaryName = slot.secretaryName?.trim() || DEFAULT_CHIEF_SECRETARY_NAME;
 
-    let effectiveProvider = slot.activeProvider;
-    let effectiveModel = slot.model;
-
-    // Permanent Section 6(c) hard-lock: personal Antigravity MUST NEVER serve QQ groups.
-    if (isAntigravityProvider(effectiveProvider)) {
-      const fallbackProvider = slot.qqGroupFallbackProvider;
-      if (
-        fallbackProvider &&
-        !isAntigravityProvider(fallbackProvider) &&
-        isSupportedHeadlessChiefProvider(fallbackProvider)
-      ) {
-        effectiveProvider = fallbackProvider;
-        effectiveModel = slot.qqGroupFallbackModel;
-      } else {
-        return {
-          ok: false,
-          reply: "",
-          secretaryName,
-          provider: slot.activeProvider,
-          model: slot.model,
-          error:
-            "AGY_MULTI_USER_FORBIDDEN: QQ 授权群聊永久禁止调用个人版 Antigravity（AGY）以防多用户共享订阅红线。请在 Prismux 设置中配置「QQ 群聊独立合规引擎」（推荐 Google Gemini CLI 免费额度 / DSH / Codex / Claude），或切换主秘书引擎。",
-        };
-      }
+    // Permanent Section 6(c) + Google Ultra multi-user hard-lock:
+    // personal Antigravity & Google subscription OAuth MUST NEVER serve QQ groups.
+    const resolvedGroupProvider = resolveCompliantQqGroupProvider({
+      groupId,
+      activeProvider: slot.activeProvider,
+      activeModel: slot.model,
+      fallbackProvider: slot.qqGroupFallbackProvider,
+      fallbackModel: slot.qqGroupFallbackModel,
+      requireHeadlessFallback: true,
+      policyGuard: this.policyGuard,
+    });
+    if (!resolvedGroupProvider.ok) {
+      return {
+        ok: false,
+        reply: "",
+        secretaryName,
+        provider: slot.activeProvider,
+        model: slot.model,
+        error: resolvedGroupProvider.error,
+      };
     }
+    const effectiveProvider = resolvedGroupProvider.provider;
+    const effectiveModel = resolvedGroupProvider.model;
 
     const providerLabel = formatProviderDisplay(effectiveProvider);
     if (!isSupportedHeadlessChiefProvider(effectiveProvider)) {
