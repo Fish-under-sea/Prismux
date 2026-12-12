@@ -1835,4 +1835,74 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
       await new Promise<void>((resolveClose) => hungServer.close(() => resolveClose()));
     }
   });
+
+  test("QqRuntimeController yields to active OneBotWsBridge reconnect backoff instead of thrashing duplicate handshakes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "prismux-qq-reconn-grace-"));
+    tempDirs.push(dir);
+    let readyCalls = 0;
+    let bridgeReconnecting = true;
+    const ctrl = new QqRuntimeController({
+      pluginDataDir: dir,
+      isOneBotConnected: () => false,
+      isOneBotReconnecting: () => bridgeReconnecting,
+      winStatusProber: async () => ({
+        reachable: true,
+        ready: true,
+        waitingForLogin: false,
+        state: "ready",
+        reason: null,
+        selfId: "20260001",
+        rawStatusCode: 200,
+      }),
+      metadataReader: async () => ({
+        botUin: "20260001",
+        localToken: "tok",
+        runtimeWsPort: null,
+        onebotWsPort: 3001,
+        onebotAccessToken: "tok",
+        webuiPort: 5100,
+        initialPassword: null,
+        passwordChanged: true,
+        passwordFilePath: null,
+        effectiveDisplay: null,
+      }),
+      onReadyForOneBot: async () => {
+        readyCalls += 1;
+      },
+    });
+    try {
+      ctrl.acceptLicense(true);
+      ctrl.updateSettings({ activeMode: "win-local", winLocalWsPort: 3001 });
+      const internalCtrl = ctrl as unknown as {
+        phase: string;
+        startStatusPolling: (mode: "win-local") => void;
+        clearPollTimer: () => void;
+      };
+      internalCtrl.phase = "ready";
+      // During grace window while bridge is actively reconnecting, polling must NOT spawn duplicate handshakes
+      internalCtrl.startStatusPolling("win-local");
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      internalCtrl.clearPollTimer();
+      assert.equal(readyCalls, 0, "Poller must yield while OneBotWsBridge is already reconnecting");
+
+      // Once bridge stops reconnecting and remains disconnected, poller immediately triggers reconnect
+      bridgeReconnecting = false;
+      internalCtrl.startStatusPolling("win-local");
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      internalCtrl.clearPollTimer();
+      assert.equal(readyCalls, 1, "Poller should reconnect once bridge is no longer reconnecting");
+    } finally {
+      await ctrl.dispose();
+    }
+
+    const idleBridge = new OneBotWsBridge({
+      mode: "forward-ws",
+      wsUrl: "ws://127.0.0.1:3001",
+      ownerQqId: "123456789",
+      authorizedGroups: [],
+    });
+    assert.equal(idleBridge.isReconnecting(), false);
+    await idleBridge.close();
+    assert.equal(idleBridge.isReconnecting(), false);
+  });
 });

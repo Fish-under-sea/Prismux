@@ -1190,7 +1190,7 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                       disabled={!governance.features.enableStickerReply}
                       className="font-mono text-xs"
                       value={Math.round(
-                        (governance.features.stickerReplyProbability ?? 0.25) * 100,
+                        (governance.features.stickerReplyProbability ?? 0.45) * 100,
                       )}
                       onChange={(e) => {
                         const rawPct = Number(e.target.value);

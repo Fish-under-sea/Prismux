@@ -84,7 +84,7 @@ const CONTROL_TOKEN_RE = /\[(?:SILENT|REPLY|POKE|AT:[^\]]*|REACT:[^\]]*|STICKER:
 const FORWARD_BLOCK_RE = /<<<FORWARD(?::([^>\r\n]+))?>>>([\s\S]*?)<<<END_FORWARD>>>/gi;
 const FORWARD_NODE_SPLIT_RE = /(?:^|\n)\s*<<<NODE(?::([^>\r\n]+))?>>>\s*(?:\n|$)/gi;
 const CARD_OR_HTML_BLOCK_RE = /<<<(HTML_CARD|CARD)>>>([\s\S]*?)<<<END_\1>>>/gi;
-const MSG_SPLIT_RE = /(?:^|\r?\n)\s*<<<MSG>>>\s*(?:\r?\n|$)/gi;
+const MSG_SPLIT_RE = /(?:^|\r?\n)\s*<<<MSG>>>\s*(?:\r?\n|$)|\s*<<<MSG>>>\s*/gi;
 
 const SECTION_HEADING_LINE_RE = /^(?:#{1,6}\s+.+|(?:\*\*)?\d{1,2}\s*[.、]\s*[^\s].+)$/;
 const BULLET_LINE_RE = /^\s*[-*•·]\s+.+$/;
@@ -102,9 +102,11 @@ const PROTECTED_PROSE_UNIT_RE =
   /https?:\/\/[^\s，。！？；：、（）()【】[\]"'<>]+|[a-zA-Z0-9_/-]+(?:\.[a-zA-Z0-9_-]+)+|[^\s]{0,3}[oO]\(=[^)\n]{1,14}=\)[^\s]{0,4}|\(\/\/[^)\n]{1,14}\/\/\)|[（(][*^≧≦´'`・•ฅ=><T;；][^）)\n]{1,14}[）)]|ฅ\^[^ฅ\n]{1,10}\^ฅ/g;
 
 const MAX_AUTO_BUBBLES = 6;
-const AUTO_SPLIT_PARAGRAPH_THRESHOLD = 70;
-const TARGET_BUBBLE_CHARS = 58;
-const MAX_BUBBLE_CHARS = 86;
+const AUTO_SPLIT_PARAGRAPH_THRESHOLD = 48;
+const SOFT_CLAUSE_SPLIT_THRESHOLD = 54;
+const TARGET_BUBBLE_CHARS = 42;
+const MAX_BUBBLE_CHARS = 68;
+const EXPLICIT_CHUNK_OVERFLOW_CHARS = 96;
 
 function computeBubbleDelay(
   textSample: string,
@@ -280,15 +282,25 @@ function splitSentencesOutsideEnclosures(paragraph: string): string[] {
   };
 
   const primary = splitPass(masked, false);
-  // If a single long run-on sentence (> AUTO_SPLIT_PARAGRAPH_THRESHOLD) has no sentence-ending
-  // punctuation, gently break at Chinese mood-particle / top-level comma pauses.
-  if (primary.length === 1 && paragraph.length > AUTO_SPLIT_PARAGRAPH_THRESHOLD) {
-    const soft = splitPass(masked, true);
-    if (soft.length > 1) {
-      return soft;
+  // Gently break any individual overlong run-on sentence (> SOFT_CLAUSE_SPLIT_THRESHOLD)
+  // at Chinese mood-particle / top-level semicolon or comma pauses outside enclosures.
+  const refined: string[] = [];
+  for (const sentence of primary) {
+    if (sentence.length > SOFT_CLAUSE_SPLIT_THRESHOLD) {
+      const sentenceMasked = sentence.replace(PROTECTED_PROSE_UNIT_RE, (match) => {
+        const tokenId = `__PMX_UNIT_${protectedTokens.length}__`;
+        protectedTokens.push(match);
+        return tokenId;
+      });
+      const soft = splitPass(sentenceMasked, true);
+      if (soft.length > 1) {
+        refined.push(...soft);
+        continue;
+      }
     }
+    refined.push(sentence);
   }
-  return primary;
+  return refined;
 }
 
 /**
@@ -300,20 +312,19 @@ function packSentencesNaturally(sentences: ReadonlyArray<string>): string[] {
     return [...sentences];
   }
 
-  // First glue trailing kaomoji / tiny sound-effect / short tail interjections to their neighbor.
+  // First glue isolated kaomoji or tiny reaction tails onto their neighbor ONLY when the neighbor
+  // is still compact (never bloat a long sentence past TARGET_BUBBLE_CHARS + 12 with a tail remark).
   const cohesive: string[] = [];
   for (const s of sentences) {
     const trimmed = s.trim();
     if (!trimmed) continue;
+    const isKaomojiOnly = KAOMOJI_ONLY_RE.test(trimmed);
     const isTinyTail =
-      KAOMOJI_ONLY_RE.test(trimmed) ||
-      (trimmed.length <= 12 && /^(?:呼噜|呜|唔|嗯|哎|呀|啦|喵|晚安|早安|好的|收到)/.test(trimmed));
-    if (
-      isTinyTail &&
-      cohesive.length > 0 &&
-      cohesive[cohesive.length - 1]!.length + trimmed.length <= MAX_BUBBLE_CHARS
-    ) {
-      const prev = cohesive[cohesive.length - 1]!;
+      isKaomojiOnly ||
+      (trimmed.length <= 10 && /^(?:呼噜|呜|唔|嗯|哎|呀|啦|喵|晚安|早安|好的|收到)/.test(trimmed));
+    const prev = cohesive.length > 0 ? cohesive[cohesive.length - 1]! : undefined;
+    const maxGlueLen = isKaomojiOnly ? MAX_BUBBLE_CHARS + 16 : TARGET_BUBBLE_CHARS + 10;
+    if (isTinyTail && prev !== undefined && prev.length + trimmed.length <= maxGlueLen) {
       const sep =
         /[a-zA-Z0-9~～!！?？。…]$/.test(prev) && !/^[~～!！?？。…]/.test(trimmed) ? " " : "";
       cohesive[cohesive.length - 1] = `${prev}${sep}${trimmed}`;
@@ -334,12 +345,13 @@ function packSentencesNaturally(sentences: ReadonlyArray<string>): string[] {
       current = unit;
       continue;
     }
-    const combinedLen = current.length + 1 + unit.length;
+    const needsSpace = /[a-zA-Z0-9]$/.test(current) && /^[a-zA-Z0-9]/.test(unit);
+    const combinedLen = current.length + (needsSpace ? 1 : 0) + unit.length;
     if (
-      (current.length < 22 && combinedLen <= MAX_BUBBLE_CHARS) ||
-      (combinedLen <= TARGET_BUBBLE_CHARS && unit.length <= 24)
+      (current.length < 18 && combinedLen <= TARGET_BUBBLE_CHARS + 8) ||
+      (combinedLen <= TARGET_BUBBLE_CHARS && unit.length <= 20)
     ) {
-      current = `${current} ${unit}`;
+      current = `${current}${needsSpace ? " " : ""}${unit}`;
     } else {
       bubbles.push(current);
       current = unit;
@@ -482,42 +494,14 @@ export function detectImplicitStructuredReport(
   return { intro, reportMarkdown };
 }
 
-/**
- * Splits a natural conversational block without mechanical comma/mid-parenthesis chopping
- * and without dumping trailing bubbles into one giant wall-of-text bubble.
- * - Honors explicit `<<<MSG>>>` delimiters written by the Agent 1:1.
- * - Without `<<<MSG>>>`, preserves `*action*` lines and paragraph breaks, splits long
- *   multi-sentence prose paragraphs at enclosure-safe sentence boundaries, merges tiny
- *   isolated interjections/kaomoji into their companion bubble, and balances cleanly.
- */
-function splitConversationalBlock(
-  rawBlock: string,
-  options?: BuildQqDeliveryPlanOptions,
+function splitAutoConversationalSegment(
+  rawSegment: string,
+  stripMd: boolean,
+  maxBubbles: number,
 ): string[] {
-  const stripMd = options?.stripMarkdown !== false;
-  const allowMulti = options?.enableMultiSegment !== false;
-  const trimmed = rawBlock.replace(/\r\n/g, "\n").trim();
+  const trimmed = rawSegment.replace(/\r\n/g, "\n").trim();
   if (!trimmed) return [];
 
-  // 1. Agent explicitly chose bubble breaks with `<<<MSG>>>` -> honor exact choice 1:1!
-  if (trimmed.includes(QQ_MSG_SPLIT_TOKEN)) {
-    const explicitParts = trimmed
-      .split(MSG_SPLIT_RE)
-      .map((part) => cleanTextBubble(part, stripMd))
-      .filter((part) => part.length > 0);
-    if (!allowMulti && explicitParts.length > 1) {
-      return [explicitParts.join("\n\n")];
-    }
-    return explicitParts;
-  }
-
-  if (!allowMulti) {
-    const single = cleanTextBubble(trimmed, stripMd);
-    return single ? [single] : [];
-  }
-
-  // 2. No explicit `<<<MSG>>>`: protect fenced code blocks & Markdown pipe tables atomically,
-  //    then separate paragraphs & standalone `*action*` lines and naturally split long prose paragraphs.
   const atomicBlocks: string[] = [];
   FENCED_CODE_OR_TABLE_RE.lastIndex = 0;
   const shielded = trimmed.replace(FENCED_CODE_OR_TABLE_RE, (match) => {
@@ -542,7 +526,7 @@ function splitConversationalBlock(
       }
       continue;
     }
-    // Check if the paragraph starts with a standalone `*action*` line followed by dialogue on next line
+    // Separate standalone `*action*` lines from dialogue so roleplay actions never glue onto speech.
     const lines = para
       .split("\n")
       .map((l) => l.trim())
@@ -591,12 +575,14 @@ function splitConversationalBlock(
     return expanded;
   }
 
-  // Merge tiny isolated non-action fragments (< 10 chars, e.g. `唔唔……`, `(//ฅωฅ//)`) cleanly.
+  // Merge tiny isolated non-action fragments (< 8 chars or pure kaomoji) cleanly without
+  // bloating an already full bubble.
   const merged: string[] = [];
   let pendingTinyPrefix = "";
   for (const bubble of expanded) {
     const isAction = ROLEPLAY_ACTION_LINE_RE.test(bubble);
-    const isTinyFragment = !isAction && (bubble.length < 10 || KAOMOJI_ONLY_RE.test(bubble));
+    const isKaomoji = KAOMOJI_ONLY_RE.test(bubble);
+    const isTinyFragment = !isAction && (bubble.length < 8 || isKaomoji);
 
     if (isAction) {
       if (pendingTinyPrefix) {
@@ -615,9 +601,15 @@ function splitConversationalBlock(
     }
 
     if (isTinyFragment) {
-      if (merged.length > 0 && !ROLEPLAY_ACTION_LINE_RE.test(merged[merged.length - 1]!)) {
-        const prev = merged[merged.length - 1]!;
-        merged[merged.length - 1] = `${prev}${KAOMOJI_ONLY_RE.test(bubble) ? " " : "\n"}${bubble}`;
+      const prev = merged.length > 0 ? merged[merged.length - 1]! : undefined;
+      if (
+        prev !== undefined &&
+        !ROLEPLAY_ACTION_LINE_RE.test(prev) &&
+        (isKaomoji || prev.length + bubble.length <= TARGET_BUBBLE_CHARS + 12)
+      ) {
+        merged[merged.length - 1] = `${prev}${isKaomoji ? " " : "\n"}${bubble}`;
+      } else if (prev !== undefined && !ROLEPLAY_ACTION_LINE_RE.test(prev)) {
+        merged.push(bubble);
       } else {
         // Tiny interjection right at start or right after `*action*` -> attach onto next dialogue bubble!
         pendingTinyPrefix = bubble;
@@ -630,7 +622,69 @@ function splitConversationalBlock(
     merged.push(pendingTinyPrefix);
   }
 
-  return balanceAutoBubbles(merged, MAX_AUTO_BUBBLES);
+  return balanceAutoBubbles(merged, maxBubbles);
+}
+
+/**
+ * Splits a natural conversational block without mechanical comma/mid-parenthesis chopping
+ * and without dumping trailing bubbles into one giant wall-of-text bubble.
+ * - Honors explicit `<<<MSG>>>` delimiters written by the Agent (both standalone-line & inline),
+ *   while still cleanly detaching standalone `*action*\n\n对话` or overly massive unsplit chunks.
+ * - Without `<<<MSG>>>`, preserves `*action*` lines and paragraph breaks, splits long
+ *   multi-sentence prose paragraphs at enclosure-safe sentence boundaries, merges tiny
+ *   isolated interjections/kaomoji into their companion bubble, and balances cleanly.
+ */
+function splitConversationalBlock(
+  rawBlock: string,
+  options?: BuildQqDeliveryPlanOptions,
+): string[] {
+  const stripMd = options?.stripMarkdown !== false;
+  const allowMulti = options?.enableMultiSegment !== false;
+  const trimmed = rawBlock.replace(/\r\n/g, "\n").trim();
+  if (!trimmed) return [];
+
+  // 1. Agent explicitly chose bubble breaks with `<<<MSG>>>` -> honor primary intent!
+  if (trimmed.includes(QQ_MSG_SPLIT_TOKEN)) {
+    MSG_SPLIT_RE.lastIndex = 0;
+    const rawExplicitParts = trimmed
+      .split(MSG_SPLIT_RE)
+      .map((part) => part.trim())
+      .filter((part) => part.length > 0);
+    if (!allowMulti) {
+      const combined = rawExplicitParts
+        .map((part) => cleanTextBubble(part, stripMd))
+        .filter((part) => part.length > 0);
+      return combined.length > 1 ? [combined.join("\n\n")] : combined;
+    }
+    const resolved: string[] = [];
+    for (const rawPart of rawExplicitParts) {
+      const cleaned = cleanTextBubble(rawPart, stripMd);
+      if (!cleaned) continue;
+      // Preserve intentional short/tight explicit bubbles 1:1; only gently split if an explicit
+      // chunk still lumps a standalone `*action*` + `\n\n` dialogue or exceeds EXPLICIT_CHUNK_OVERFLOW_CHARS.
+      const hasActionParagraphSplit =
+        cleaned.includes("\n\n") &&
+        cleaned.split(/\n{2,}/).some((para) => ROLEPLAY_ACTION_LINE_RE.test(para.trim()));
+      const isOverstuffedProse =
+        cleaned.length > EXPLICIT_CHUNK_OVERFLOW_CHARS &&
+        !cleaned.includes("```") &&
+        !/^\s*[-*•·]\s+/m.test(cleaned);
+      if (hasActionParagraphSplit || isOverstuffedProse) {
+        resolved.push(...splitAutoConversationalSegment(rawPart, stripMd, 4));
+      } else {
+        resolved.push(cleaned);
+      }
+    }
+    return resolved;
+  }
+
+  if (!allowMulti) {
+    const single = cleanTextBubble(trimmed, stripMd);
+    return single ? [single] : [];
+  }
+
+  // 2. No explicit `<<<MSG>>>`: preserve `*action*`, paragraph breaks, and natural sentence cadence.
+  return splitAutoConversationalSegment(trimmed, stripMd, MAX_AUTO_BUBBLES);
 }
 
 type RawDeliveryItem =

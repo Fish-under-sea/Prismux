@@ -258,6 +258,21 @@ export function normalizeStickerEmotion(raw: unknown): StickerEmotion {
   return resolveKnownStickerEmotion(raw) ?? "cute";
 }
 
+/**
+ * Returns `true` when `rawToken` is a broad/generic emotion label (e.g. `happy`, `shocked`,
+ * `surprised`, `开心`, `random`, `auto`) rather than an explicit sticker ID or a concrete
+ * custom scene/trigger keyword (e.g. `小猪`, `qqfav_19f766dc0050`).
+ */
+export function isGenericStickerEmotionToken(rawToken: string): boolean {
+  const trimmed = rawToken.trim();
+  if (!trimmed) return false;
+  const lower = trimmed.toLowerCase();
+  if (lower === "random" || lower === "any" || lower === "auto") {
+    return true;
+  }
+  return resolveKnownStickerEmotion(trimmed) !== null;
+}
+
 export function normalizeStickerScope(raw: unknown): StickerScope {
   if (raw === "global" || raw === "private_only") {
     return raw;
@@ -271,16 +286,26 @@ export function normalizeStickerScope(raw: unknown): StickerScope {
   return "global";
 }
 
-function normalizeScenes(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return [];
+function normalizeScenes(raw: unknown, maxCount = 12): string[] {
+  const rawList: string[] = [];
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === "string") {
+        rawList.push(...item.split(/[,，、;；|]+/));
+      }
+    }
+  } else if (typeof raw === "string") {
+    rawList.push(...raw.split(/[,，、;；|]+/));
+  } else {
+    return [];
+  }
   const deduped = new Set<string>();
-  for (const item of raw) {
-    if (typeof item !== "string") continue;
+  for (const item of rawList) {
     const clean = sanitizeStickerText(item, 32);
     if (clean.length > 0) {
       deduped.add(clean);
     }
-    if (deduped.size >= 8) break;
+    if (deduped.size >= maxCount) break;
   }
   return Array.from(deduped);
 }
@@ -458,7 +483,7 @@ export class StickerLibraryStore {
       counts.set(normalized, (counts.get(normalized) ?? 0) + 1);
     }
     const emotions = Array.from(counts.entries())
-      .sort((a, b) => b[1] - a[1])
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
       .map(([emotion]) => emotion);
     return { total: allowed.length, emotions };
   }
@@ -876,17 +901,37 @@ export class StickerLibraryStore {
             typeof (item as StickerEntry).id === "string",
         )
         .map((item) => {
+          const rawRec = item as unknown as Record<string, unknown>;
           const rawEmotionText =
             typeof item.emotion === "string" ? sanitizeStickerText(item.emotion, 32) : "";
           const normalizedEmotion = normalizeStickerEmotion(item.emotion);
-          const scenes = normalizeScenes(item.scenes);
+          const mergedSceneInputs: unknown[] = [
+            item.scenes,
+            rawRec["triggers"],
+            rawRec["triggerWords"],
+            rawRec["trigger_words"],
+            rawRec["keywords"],
+            rawRec["tags"],
+            rawRec["aliases"],
+          ];
+          const scenes: string[] = [];
+          const seenLower = new Set<string>();
+          for (const sourceVal of mergedSceneInputs) {
+            for (const tag of normalizeScenes(sourceVal, 12)) {
+              const low = tag.toLowerCase();
+              if (!seenLower.has(low) && scenes.length < 12) {
+                seenLower.add(low);
+                scenes.push(tag);
+              }
+            }
+          }
           // Preserve custom raw emotion labels (e.g. `surprised`/`playful`/`lazy`) in searchable scenes
           // when normalized into the 12 canonical emotions so external tagging always hits cleanly.
           if (
             rawEmotionText &&
             rawEmotionText.toLowerCase() !== normalizedEmotion &&
-            !scenes.some((s) => s.toLowerCase() === rawEmotionText.toLowerCase()) &&
-            scenes.length < 8
+            !seenLower.has(rawEmotionText.toLowerCase()) &&
+            scenes.length < 12
           ) {
             scenes.push(rawEmotionText);
           }

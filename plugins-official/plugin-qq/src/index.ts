@@ -121,6 +121,7 @@ import {
   type QqRouteResult,
 } from "./router.js";
 import {
+  isGenericStickerEmotionToken,
   StickerLibraryStore,
   type StickerEmotion,
   type StickerEntry,
@@ -640,6 +641,7 @@ export class QqPluginRuntime {
   private readonly recentInboundMessages = new Map<string, OneBotResolvedMessageRecord>();
   private readonly recentGroupTranscripts = new Map<string, string[]>();
   private readonly recentStickerIds: string[] = [];
+  private readonly remoteStickerBase64Cache = new Map<string, string>();
   private readonly pendingVoiceIntentByTarget = new Map<string, InboundVoiceTriggerIntent>();
   private readonly lastVoiceSentAtByTarget = new Map<string, number>();
   private readonly randomFn: () => number;
@@ -1051,6 +1053,7 @@ export class QqPluginRuntime {
     this.controller = new QqRuntimeController({
       pluginDataDir: this.pluginDataDir,
       isOneBotConnected: () => this.wsBridge?.isConnected() ?? false,
+      isOneBotReconnecting: () => this.wsBridge?.isReconnecting() ?? false,
       onReadyForOneBot: async (wsUrl, selfId, accessToken, readyOptions) => {
         if (this.disposed) return;
         const previousPersistedWsUrl = this.config.wsUrl;
@@ -1588,7 +1591,9 @@ export class QqPluginRuntime {
 
   private static readonly MAX_OUTBOUND_QQ_ATTACHMENTS = 8;
   private static readonly MAX_OUTBOUND_QQ_TOTAL_BYTES = 50 * 1024 * 1024;
-  private static readonly MAX_OUTBOUND_QQ_INLINE_BASE64_BYTES = 10 * 1024 * 1024;
+  // Keep inline base64 frames <= 2 MiB so oversized multi-MB PNGs never blow OneBot WS maxPayload and trigger socket hang up;
+  // larger local files cleanly use file:// or WSL /mnt/... mount paths.
+  private static readonly MAX_OUTBOUND_QQ_INLINE_BASE64_BYTES = 2 * 1024 * 1024;
 
   private isSensitiveQqOutboundPath(rawPath: string): boolean {
     const lower = rawPath.replaceAll("\\", "/").replace(/\/+/g, "/").toLowerCase();
@@ -2562,10 +2567,18 @@ export class QqPluginRuntime {
     ) {
       const stickerProb = Math.max(
         0,
-        Math.min(1, this.governance.features.stickerReplyProbability ?? 0.25),
+        Math.min(1, this.governance.features.stickerReplyProbability ?? 0.45),
       );
+      // In owner private DM, when the AI explicitly requests a concrete sticker ID or custom
+      // scene/trigger keyword (e.g. `[STICKER:小猪]` or `[STICKER:qqfav_xxx]`), honor that
+      // explicit intent whenever sticker replies are enabled (`stickerProb > 0`) instead of
+      // silently dropping it to a low random roll. Generic emotion tokens (`happy`, `shocked`)
+      // and group chats continue to obey `stickerReplyProbability`.
+      const isExplicitOwnerSpecificToken =
+        input.target.kind === "private" && !isGenericStickerEmotionToken(control.stickerId);
       const passesProbability =
-        stickerProb > 0 && (stickerProb >= 1 || this.randomFn() < stickerProb);
+        stickerProb > 0 &&
+        (isExplicitOwnerSpecificToken || stickerProb >= 1 || this.randomFn() < stickerProb);
       if (passesProbability) {
         const stickerScope =
           input.target.kind === "private"
@@ -2581,18 +2594,44 @@ export class QqPluginRuntime {
             input.isOwnerAuthorized === true ||
             this.rateLimiter.tryConsume(input.target.groupId, "sticker").allowed;
           if (allowSticker) {
-            await this.sendStickerToTarget(
+            const stickerDelivered = await this.sendStickerToTarget(
               input.target.kind === "private"
-                ? { userId: input.target.userId, sticker }
-                : { groupId: input.target.groupId, sticker },
-            ).catch(() => undefined);
-            this.recentStickerIds.push(sticker.id);
-            if (this.recentStickerIds.length > 6) {
-              this.recentStickerIds.splice(0, this.recentStickerIds.length - 6);
+                ? { userId: input.target.userId, sticker, bridge: input.bridge }
+                : { groupId: input.target.groupId, sticker, bridge: input.bridge },
+            );
+            if (stickerDelivered) {
+              this.recentStickerIds.push(sticker.id);
+              if (this.recentStickerIds.length > 6) {
+                this.recentStickerIds.splice(0, this.recentStickerIds.length - 6);
+              }
+              sentCount += 1;
             }
-            sentCount += 1;
+          } else {
+            this.controller
+              .getLogBuffer()
+              .push(
+                "info",
+                "sticker",
+                `群聊表情包触发频率受限，已跳过 [STICKER:${control.stickerId}]（${targetKey}）。`,
+              );
           }
+        } else {
+          this.controller
+            .getLogBuffer()
+            .push(
+              "warn",
+              "sticker",
+              `未能从本地表情库匹配到 [STICKER:${control.stickerId}]（作用域 ${stickerScope}），已跳过发送。`,
+            );
         }
+      } else {
+        this.controller
+          .getLogBuffer()
+          .push(
+            "info",
+            "sticker",
+            `表情包 [STICKER:${control.stickerId}] 未命中当前触发概率（${Math.round(stickerProb * 100)}%），本次仅发文字。`,
+          );
       }
     }
 
@@ -3086,27 +3125,168 @@ export class QqPluginRuntime {
     return this.capabilityAdapter.deleteGroupNotice(this.wsBridge, groupId, noticeId);
   }
 
+  private async fetchRemoteStickerAsBase64(remoteUrl: string): Promise<string | null> {
+    const cached = this.remoteStickerBase64Cache.get(remoteUrl);
+    if (cached) {
+      // Refresh LRU position
+      this.remoteStickerBase64Cache.delete(remoteUrl);
+      this.remoteStickerBase64Cache.set(remoteUrl, cached);
+      return cached;
+    }
+    if (!/^https?:\/\//i.test(remoteUrl)) return null;
+    const fetchImpl = this.ttsFetchFn ?? globalThis.fetch;
+    if (typeof fetchImpl !== "function") return null;
+    try {
+      const res = await fetchImpl(remoteUrl, {
+        headers: {
+          "user-agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+        },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) return null;
+      const bytes = Buffer.from(await res.arrayBuffer());
+      if (bytes.byteLength === 0 || bytes.byteLength > 8 * 1024 * 1024) {
+        return null;
+      }
+      const dataRef = `base64://${bytes.toString("base64")}`;
+      this.remoteStickerBase64Cache.set(remoteUrl, dataRef);
+      if (this.remoteStickerBase64Cache.size > 32) {
+        const oldest = this.remoteStickerBase64Cache.keys().next().value;
+        if (oldest !== undefined) {
+          this.remoteStickerBase64Cache.delete(oldest);
+        }
+      }
+      return dataRef;
+    } catch {
+      return null;
+    }
+  }
+
   private async sendStickerToTarget(input: {
     groupId?: string;
     userId?: string;
     sticker: StickerEntry;
-  }): Promise<void> {
-    if (!this.wsBridge?.isConnected()) return;
-    let fileRef = input.sticker.remoteUrl ?? "";
-    if (!fileRef && this.stickerStore) {
+    bridge?: OneBotWsBridge;
+  }): Promise<boolean> {
+    const bridge = input.bridge ?? this.wsBridge;
+    if (!bridge?.isConnected()) return false;
+    let fileRef = "";
+    if (this.stickerStore && input.sticker.relativePath) {
       const absPath = this.stickerStore.getAbsoluteAssetPath(input.sticker);
       if (absPath && existsSync(absPath)) {
         const b64 = readFileSync(absPath).toString("base64");
         fileRef = `base64://${b64}`;
       }
     }
-    if (!fileRef) return;
-    const segs: OneBotMessageSegment[] = [{ type: "image", data: { file: fileRef, subType: "1" } }];
-    if (input.groupId) {
-      this.wsBridge.sendAction(buildOneBotSendGroupMsgAction(input.groupId, segs));
-    } else if (input.userId) {
-      this.wsBridge.sendAction(buildOneBotSendPrivateMsgAction(input.userId, segs));
+    if (!fileRef && input.sticker.remoteUrl) {
+      fileRef = input.sticker.remoteUrl;
     }
+    if (!fileRef) {
+      this.controller
+        .getLogBuffer()
+        .push("warn", "sticker", `表情包 ${input.sticker.id} 缺少本地文件与远程 URL，无法发送。`);
+      return false;
+    }
+
+    const buildSegs = (ref: string, includeSubType: boolean): OneBotMessageSegment[] => [
+      {
+        type: "image",
+        data: includeSubType ? { file: ref, subType: "1" } : { file: ref },
+      },
+    ];
+
+    const sendActionPayload = (segs: OneBotMessageSegment[]) =>
+      input.groupId
+        ? buildOneBotSendGroupMsgAction(input.groupId, segs)
+        : input.userId
+          ? buildOneBotSendPrivateMsgAction(input.userId, segs)
+          : null;
+
+    // Lightweight test mocks only inspect `sendAction`; real `OneBotWsBridge` uses `callAction`
+    // to verify OneBot protocol receipts and automatically fall back to `base64://` download
+    // if the backend rejects a remote `qpic.cn` URL.
+    if (!(bridge instanceof OneBotWsBridge)) {
+      const payload = sendActionPayload(buildSegs(fileRef, true));
+      if (!payload) return false;
+      (bridge as Pick<OneBotWsBridge, "sendAction">).sendAction(payload);
+      return true;
+    }
+
+    const tryCallSend = async (
+      ref: string,
+      includeSubType: boolean,
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const payload = sendActionPayload(buildSegs(ref, includeSubType));
+      if (!payload) return { ok: false, error: "缺少目标 ID" };
+      try {
+        const res = await bridge.callAction(payload.action, payload.params, 15_000);
+        const ok =
+          (res.status === "ok" || res.status === "async") &&
+          (res.retcode === 0 || res.retcode === 1);
+        return ok
+          ? { ok: true }
+          : {
+              ok: false,
+              error: res.wording || res.message || `retcode=${res.retcode}`,
+            };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      }
+    };
+
+    // Prefer cached base64 immediately if we already downloaded this remote URL before.
+    const initialRef =
+      input.sticker.remoteUrl && this.remoteStickerBase64Cache.has(input.sticker.remoteUrl)
+        ? this.remoteStickerBase64Cache.get(input.sticker.remoteUrl)!
+        : fileRef;
+
+    let attempt = await tryCallSend(initialRef, true);
+    if (attempt.ok) {
+      this.controller
+        .getLogBuffer()
+        .push("info", "sticker", `已发送表情包 ${input.sticker.id}（${input.sticker.emotion}）。`);
+      return true;
+    }
+
+    // If a remote URL failed (common when OneBot backend cannot fetch `p.qpic.cn` directly),
+    // download the image locally and retry as `base64://`.
+    let fallbackRef = initialRef;
+    if (input.sticker.remoteUrl && !initialRef.startsWith("base64://")) {
+      const downloaded = await this.fetchRemoteStickerAsBase64(input.sticker.remoteUrl);
+      if (downloaded) {
+        fallbackRef = downloaded;
+        attempt = await tryCallSend(fallbackRef, true);
+        if (attempt.ok) {
+          this.controller
+            .getLogBuffer()
+            .push(
+              "info",
+              "sticker",
+              `表情包 ${input.sticker.id} 远程 URL 直发失败后已自动转 base64 兜底发送成功。`,
+            );
+          return true;
+        }
+      }
+    }
+
+    // Final compatibility fallback: retry without `subType` in case the OneBot implementation rejects it.
+    attempt = await tryCallSend(fallbackRef, false);
+    if (attempt.ok) {
+      this.controller
+        .getLogBuffer()
+        .push("info", "sticker", `表情包 ${input.sticker.id} 已通过标准 image 段降级发送成功。`);
+      return true;
+    }
+
+    this.controller
+      .getLogBuffer()
+      .push(
+        "warn",
+        "sticker",
+        `表情包 ${input.sticker.id} 发送失败：${attempt.error ?? "OneBot 协议端拒绝 image 消息"}。`,
+      );
+    return false;
   }
 
   private handleDeliveryFailure(errorMessage: string): void {
@@ -3911,6 +4091,9 @@ export class QqPluginRuntime {
     if (this.connectTransportInFlight !== null && options?.force !== true) {
       return this.connectTransportInFlight;
     }
+    if (options?.force !== true && this.wsBridge?.isConnected()) {
+      return;
+    }
     const runConnect = async () => {
       if (this.wsBridge !== null) {
         const previousBridge = this.wsBridge;
@@ -4154,7 +4337,26 @@ export class QqPluginRuntime {
       });
       this.wsBridge = bridge;
       try {
-        await bridge.connect();
+        try {
+          await bridge.connect();
+        } catch (firstErr) {
+          const msg = (
+            firstErr instanceof Error ? firstErr.message : String(firstErr)
+          ).toLowerCase();
+          const isTransientHangup =
+            !this.disposed &&
+            this.config.mode === "forward-ws" &&
+            (msg.includes("socket hang up") ||
+              msg.includes("econnreset") ||
+              msg.includes("closed before websocket upgrade"));
+          if (!isTransientHangup) {
+            throw firstErr;
+          }
+          // Absorb brief protocol-side restart / TCP reset jitter with a single 600ms retry.
+          await new Promise((r) => setTimeout(r, 600));
+          if (this.disposed) throw firstErr;
+          await bridge.connect();
+        }
       } catch (err) {
         // Clean up failed/zombie bridge so future retries always start from a clean slate.
         await bridge.close().catch(() => undefined);

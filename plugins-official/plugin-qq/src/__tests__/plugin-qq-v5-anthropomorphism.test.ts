@@ -1566,4 +1566,163 @@ describe("@prismux/plugin-qq v5 anthropomorphism, multi-backend capability & sec
     assert.equal(imgSegs[0]?.type, "image");
     assert.equal(imgSegs[0]?.data?.["file"], diskEntries[0]!["remoteUrl"]);
   });
+
+  test("Natural QQ bubble cadence, inline <<<MSG>>>, action separation, and reliable specific sticker delivery", async () => {
+    // 1. Standalone `*action*\n\n对话` inside an explicit `<<<MSG>>>` block must NOT be glued into one bubble,
+    //    and a 110-char run-on sentence with a short tail must split gracefully instead of dumping one lump.
+    const realWorldReply = [
+      '*猫耳"唰"地竖起来，恍然大悟地拍了一下小爪爪*',
+      "",
+      "哈哈哈原来「祝」是谐音「猪」啊！！本喵之前还以为真的是正经举牌祝贺呢～ (≧▽≦)",
+      "<<<MSG>>>",
+      "已经把 qqfav_19f766dc0050 的标签重新改成 playful（触发词：玩梗, 小猪, 调侃, 斗图, 吐槽）并保存进 stickers.json 啦，以后本喵就用这张来精准吐槽大笨猪！哼哼～ (=^·ω·^=) [STICKER:小猪]",
+    ].join("\n");
+    const plan = buildQqDeliveryPlan(realWorldReply, {
+      enableMultiSegment: true,
+      stripMarkdown: true,
+      channel: "private",
+    });
+    const textBubbles = plan
+      .filter((item): item is Extract<typeof item, { kind: "text" }> => item.kind === "text")
+      .map((item) => item.text);
+    assert.ok(
+      textBubbles.length >= 3,
+      `Expected >= 3 natural bubbles, got ${JSON.stringify(textBubbles)}`,
+    );
+    assert.equal(textBubbles[0], '*猫耳"唰"地竖起来，恍然大悟地拍了一下小爪爪*');
+    assert.ok(textBubbles[1]!.includes("哈哈哈原来「祝」是谐音「猪」啊"));
+    assert.ok(!textBubbles.some((b) => b.includes("[STICKER:")));
+    assert.ok(
+      textBubbles.every((b) => b.length <= 95),
+      `No single casual bubble should dump 100+ chars: ${JSON.stringify(textBubbles)}`,
+    );
+
+    // 2. Inline `<<<MSG>>>` splits cleanly and short crisp replies stay as a single bubble!
+    const inlinePlan = buildQqDeliveryPlan("收到啦！ <<<MSG>>> 马上就去办～", {
+      enableMultiSegment: true,
+      stripMarkdown: true,
+    });
+    assert.deepEqual(
+      inlinePlan.map((i) => (i.kind === "text" ? i.text : "")),
+      ["收到啦！", "马上就去办～"],
+    );
+    const shortPlan = buildQqDeliveryPlan("好哒～", {
+      enableMultiSegment: true,
+      stripMarkdown: true,
+    });
+    assert.deepEqual(
+      shortPlan.map((i) => (i.kind === "text" ? i.text : "")),
+      ["好哒～"],
+    );
+
+    // 3. External `stickers.json` alias fields (`triggers` string / `keywords` array) hot-reload,
+    //    explicit owner-DM specific token `[STICKER:小猪]` fires even under low probability roll,
+    //    and real OneBotWsBridge falls back to base64:// download when remote URL send fails.
+    const dir = mkdtempSync(join(tmpdir(), "pmx-qq-sticker-reliable-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const ctx: PluginContext = {
+      manifest,
+      realm: "daemon",
+      distribution: "managed",
+      dataDir: dir,
+      credentials: {
+        get: async () => null,
+        set: async () => undefined,
+        delete: async () => undefined,
+      },
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+      effect: () => undefined,
+    };
+    let nextRoll = 0.99;
+    let fetchHits = 0;
+    const fakePngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+    const runtime = applyWithOptions(ctx, {
+      pluginDataDir: dir,
+      autoAdoptRunning: false,
+      randomFn: () => nextRoll,
+      ttsFetchFn: (async () => {
+        fetchHits += 1;
+        return new Response(fakePngBytes, {
+          status: 200,
+          headers: { "content-type": "image/png" },
+        });
+      }) as unknown as typeof fetch,
+    });
+    cleanups.push(() => runtime.dispose());
+    runtime.updateGovernance({
+      preset: "restrained_secretary",
+      features: { enableStickerReply: true, stickerReplyProbability: 0.15 },
+    });
+    await runtime.configure({
+      mode: "forward-ws",
+      wsUrl: "ws://127.0.0.1:3001",
+      ownerQqId: "1661715118",
+      botQqId: "999000",
+      authorizedGroups: [],
+    });
+
+    const stickersJsonPath = join(dir, "stickers", "stickers.json");
+    const store = new StickerLibraryStore(dir);
+    store.importQqFavoriteUrls(["https://p.qpic.cn/mock/pig.webp"], { scope: "global" });
+    const rawEntries = JSON.parse(readFileSync(stickersJsonPath, "utf8")) as Array<
+      Record<string, unknown>
+    >;
+    rawEntries[0]!["emotion"] = "playful";
+    rawEntries[0]!["scenes"] = [];
+    rawEntries[0]!["triggers"] = "玩梗, 小猪, 调侃";
+    rawEntries[0]!["keywords"] = ["斗图", "吐槽"];
+    writeFileSync(stickersJsonPath, JSON.stringify(rawEntries, null, 2), "utf8");
+
+    const callHistory: Array<{ action: string; params: Record<string, unknown> }> = [];
+    const realBridge = new OneBotWsBridge({
+      mode: "forward-ws",
+      wsUrl: "ws://127.0.0.1:3001",
+      ownerQqId: "1661715118",
+      authorizedGroups: [],
+    });
+    (realBridge as unknown as { isConnected: () => boolean }).isConnected = () => true;
+    (realBridge as unknown as { sendAction: (a: unknown) => void }).sendAction = () => undefined;
+    (
+      realBridge as unknown as {
+        callAction: (
+          action: string,
+          params: Record<string, unknown>,
+        ) => Promise<{ status: string; retcode: number; message?: string }>;
+      }
+    ).callAction = async (action, params) => {
+      callHistory.push({ action, params });
+      const msg = params["message"] as Array<{ type: string; data: { file?: string } }>;
+      const fileRef = msg?.[0]?.data?.file ?? "";
+      // Simulate NeroNet/NapCat rejecting remote qpic URL, then succeeding on base64:// retry!
+      if (fileRef.startsWith("https://")) {
+        return { status: "failed", retcode: 1200, message: "remote url fetch blocked" };
+      }
+      return { status: "ok", retcode: 0 };
+    };
+    (runtime as unknown as { wsBridge: OneBotWsBridge }).wsBridge = realBridge;
+
+    // Even with nextRoll=0.99 > 0.15, explicit `[STICKER:小猪]` in owner DM MUST deliver via base64 fallback!
+    nextRoll = 0.99;
+    await runtime.sendPrivateToOwner("哼哼大笨猪！[STICKER:小猪]", { immediate: true });
+    assert.equal(callHistory.length, 2, "Should attempt remoteUrl then auto-fallback to base64://");
+    const firstFile = (callHistory[0]!.params["message"] as Array<{ data: { file: string } }>)[0]!
+      .data.file;
+    const secondFile = (callHistory[1]!.params["message"] as Array<{ data: { file: string } }>)[0]!
+      .data.file;
+    assert.equal(firstFile, "https://p.qpic.cn/mock/pig.webp");
+    assert.ok(secondFile.startsWith("base64://"), "Fallback must deliver base64:// image payload");
+    assert.equal(fetchHits, 1);
+
+    // Second send reuses LRU base64 cache with zero extra network fetches!
+    callHistory.length = 0;
+    await runtime.sendPrivateToOwner("再发一次！[STICKER:小猪]", { immediate: true });
+    assert.equal(callHistory.length, 1);
+    assert.equal(fetchHits, 1, "Cached base64 should avoid duplicate download");
+
+    // Hard off-switch (`stickerReplyProbability: 0`) still disables all stickers strictly.
+    callHistory.length = 0;
+    runtime.updateGovernance({ features: { stickerReplyProbability: 0 } });
+    await runtime.sendPrivateToOwner("关闭概率后不发图！[STICKER:小猪]", { immediate: true });
+    assert.equal(callHistory.length, 0);
+  });
 });

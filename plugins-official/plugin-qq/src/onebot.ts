@@ -1431,6 +1431,7 @@ export class OneBotWsBridge {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempt = 0;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private heartbeatProbeInFlight = false;
   private lastInboundActivityAt = 0;
   private activeHandshakeRequest: http.ClientRequest | null = null;
   private readonly pendingEchoes = new Map<string, PendingOneBotEcho>();
@@ -1447,6 +1448,10 @@ export class OneBotWsBridge {
 
   isConnected(): boolean {
     return this.connected;
+  }
+
+  isReconnecting(): boolean {
+    return !this.closedManually && !this.connected && this.reconnectTimer !== null;
   }
 
   getListeningPort(): number | null {
@@ -1486,17 +1491,21 @@ export class OneBotWsBridge {
 
   private startForwardHeartbeat(socket: net.Socket): void {
     this.clearHeartbeatTimer();
-    const intervalMs = Math.max(5_000, this.config.heartbeatIntervalMs ?? 25_000);
-    const staleThresholdMs = intervalMs * 2 + 5_000;
+    const intervalMs = Math.max(5_000, this.config.heartbeatIntervalMs ?? 30_000);
+    // Allow generous silence window (at least 90s by default, or 3x heartbeat interval for custom/test values)
+    // and ALWAYS verify with an application-level `get_status` probe before resetting a healthy link,
+    // because some OneBot backends (e.g. NeroNet) may not answer raw WS Ping frames while idle during long LLM turns.
+    const probeAfterMs = intervalMs * 2;
+    const staleThresholdMs = Math.max(intervalMs * 3 + 10_000, intervalMs >= 20_000 ? 95_000 : 0);
     this.lastInboundActivityAt = Date.now();
+    this.heartbeatProbeInFlight = false;
     this.heartbeatTimer = setInterval(() => {
       if (this.closedManually || !this.connected || socket.destroyed) {
         this.clearHeartbeatTimer();
         return;
       }
-      // Detect half-open / zombie TCP links (e.g., after host update or WSL2 sleep) when peer
-      // stops replying to pings or sending heartbeat events for > 2 heartbeat intervals.
-      if (Date.now() - this.lastInboundActivityAt > staleThresholdMs) {
+      const idleMs = Date.now() - this.lastInboundActivityAt;
+      if (idleMs > staleThresholdMs && !this.heartbeatProbeInFlight) {
         this.clearHeartbeatTimer();
         this.handlers.onError?.(
           new Error(
@@ -1506,8 +1515,22 @@ export class OneBotWsBridge {
         socket.destroy();
         return;
       }
+      if (idleMs >= probeAfterMs && !this.heartbeatProbeInFlight) {
+        this.heartbeatProbeInFlight = true;
+        void this.callAction("get_status", {}, Math.min(6_000, Math.max(1_500, intervalMs)))
+          .then(() => {
+            this.lastInboundActivityAt = Date.now();
+          })
+          .catch(() => {
+            // Peer did not answer app-level probe; next tick past `staleThresholdMs` will reset cleanly.
+          })
+          .finally(() => {
+            this.heartbeatProbeInFlight = false;
+          });
+      }
       try {
-        socket.write(encodeWsFrame(0x09, Buffer.from("pmx"), true));
+        // RFC 6455 empty-payload Ping for maximum compatibility across OneBot implementations.
+        socket.write(encodeWsFrame(0x09, Buffer.alloc(0), true));
       } catch {
         // Error handler on socket will drive reconnect.
       }
@@ -1677,6 +1700,8 @@ export class OneBotWsBridge {
         port,
         path,
         method: "GET",
+        // Never borrow pooled keep-alive sockets for WebSocket upgrades (prevents spurious `socket hang up`).
+        agent: false,
         headers: {
           Connection: "Upgrade",
           Upgrade: "websocket",
@@ -1731,6 +1756,8 @@ export class OneBotWsBridge {
 
         handshakeDone = true;
         clearHandshakeTimer();
+        // Disable Node's default HTTP idle timeout on upgraded WebSocket sockets so long LLM turns never drop.
+        socket.setTimeout(0);
         socket.setNoDelay(true);
         socket.setKeepAlive(true, 15_000);
         this.activeSockets.add(socket);

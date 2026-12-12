@@ -259,6 +259,7 @@ export interface QqAutoStartResult {
 export interface QqRuntimeControllerOptions {
   readonly pluginDataDir?: string;
   readonly isOneBotConnected?: () => boolean;
+  readonly isOneBotReconnecting?: () => boolean;
   readonly onReadyForOneBot?: (
     wsUrl: string,
     selfId: string | null,
@@ -307,6 +308,8 @@ export class QqRuntimeController {
   private readonly logs: QqLogRingBuffer;
   private readonly neronet: NeroNetRuntimeManager;
   private readonly isOneBotConnected?: () => boolean;
+  private readonly isOneBotReconnecting?: () => boolean;
+  private oneBotReconnectingSinceAt = 0;
   private readonly onReadyForOneBot?: (
     wsUrl: string,
     selfId: string | null,
@@ -392,6 +395,7 @@ export class QqRuntimeController {
     this.logs = new QqLogRingBuffer(400);
     this.neronet = new NeroNetRuntimeManager(this.runtimeDataDir, this.logs);
     this.isOneBotConnected = options?.isOneBotConnected;
+    this.isOneBotReconnecting = options?.isOneBotReconnecting;
     this.onReadyForOneBot = options?.onReadyForOneBot;
     this.metadataReader = options?.metadataReader ?? readNeroNetMetadataAndSecrets;
     this.wslStatusProber = options?.wslStatusProber ?? probeNeroNetStatusInsideWsl;
@@ -2654,12 +2658,29 @@ export class QqRuntimeController {
         const wsAlive = this.isOneBotConnected
           ? this.isOneBotConnected()
           : this.oneBotConnectedForRun;
-        if (!wsAlive) {
+        if (wsAlive) {
+          this.oneBotReconnectingSinceAt = 0;
+        } else {
           this.oneBotConnectedForRun = false;
         }
 
+        // Yield for up to 15s while `OneBotWsBridge` is already executing its own smooth
+        // forward-ws backoff reconnect so outer pollers never kill an in-flight handshake
+        // and cause `socket hang up` thrashing.
+        const bridgeAutoReconnecting = !wsAlive && this.isOneBotReconnecting?.() === true;
+        if (bridgeAutoReconnecting) {
+          if (this.oneBotReconnectingSinceAt === 0) {
+            this.oneBotReconnectingSinceAt = Date.now();
+          }
+        } else {
+          this.oneBotReconnectingSinceAt = 0;
+        }
+        const yieldToBridgeReconnect =
+          bridgeAutoReconnecting && Date.now() - this.oneBotReconnectingSinceAt < 15_000;
+
         if (
           !wsAlive &&
+          !yieldToBridgeReconnect &&
           !this.oneBotConnectInFlight &&
           Date.now() - this.lastOneBotConnectAttemptAt >= 4_000
         ) {
