@@ -473,19 +473,18 @@ it.live(
     const layerThreadsMock = Layer.mock(ThreadManagementService.ThreadManagementService)({
       dispatch: () => Effect.succeed({ storedEvents: [], receipt: {} } as never),
     });
-    const testLayer = WorkspaceService.layer
-      .pipe(
-        Layer.provideMerge(
-          Layer.mergeAll(
-            layerBaseStores,
-            layerSink,
-            IdAllocator.layer,
-            layerGitSlow,
-            layerThreadsMock,
-          ),
+    const testLayer = WorkspaceService.layer.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          layerBaseStores,
+          layerSink,
+          IdAllocator.layer,
+          layerGitSlow,
+          layerThreadsMock,
         ),
-      )
-      .pipe(Layer.provideMerge(layerDb));
+      ),
+      Layer.provideMerge(layerDb),
+    );
 
     return Effect.gen(function* () {
       yield* runMigrations();

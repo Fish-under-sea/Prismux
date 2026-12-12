@@ -1,9 +1,11 @@
 import { GitCommandError } from "@prismux/core-contracts";
 import * as HostProcess from "@prismux/core-shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Random from "effect/Random";
 
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
 
@@ -211,9 +213,11 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   // Windows 快速通道：先同卷原子重命名到主仓库 `.git/prismux-trash/`（O(1) < 2ms），
   // 让原目录与父目录立即干净，再由后台 daemon 异步递归清理磁盘，避免大 worktree 卡死删除接口。
   const trashRoot = path.join(commonDir, "prismux-trash");
+  const nowMs = yield* Clock.currentTimeMillis;
+  const nonce = yield* Random.nextIntBetween(0, 0x7fffffff);
   const trashEntry = path.join(
     trashRoot,
-    `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}-${path.basename(worktreePath)}`,
+    `${nowMs.toString(36)}-${nonce.toString(36)}-${path.basename(worktreePath)}`,
   );
   const tryAtomicStageToTrash = Effect.gen(function* () {
     yield* fileSystem.makeDirectory(trashRoot, { recursive: true });

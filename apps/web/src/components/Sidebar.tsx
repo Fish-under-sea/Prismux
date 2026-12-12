@@ -4558,7 +4558,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (!deletingWorkspace) return false;
     const target = deletingWorkspace;
     // 删除工作区前先原子关闭其下属会话的打开标签页与空分屏，立即卸载 ChatView 并释放 git status 订阅
-    const memberThreadRefs = visibleThreads
+    const memberThreadRefs = threads
       .filter(
         (thread) =>
           thread.environmentId === target.environmentId &&
