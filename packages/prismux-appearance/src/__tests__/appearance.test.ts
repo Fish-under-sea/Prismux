@@ -5712,7 +5712,7 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
   it("renders synced BootSplashCard and ThinkingIndicatorCard in both full settings and compact InlineAppearanceStudio with reduced-motion static PNG source & .wb-theme stripping", () => {
     const noop = () => {};
     const customConfig = normalizeAppearanceConfig({
-      skipBootSplash: true,
+      enableCinematicBootSplash: true,
       thinkingIndicator: {
         mode: "custom",
         displaySizePx: 40,
@@ -5797,23 +5797,24 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
     ] as const) {
       assert.ok(html.includes('data-pmx-boot-splash-section="1"'), `${label} missing boot section`);
       assert.ok(
-        html.includes('data-pmx-skip-boot-splash-toggle="1"'),
-        `${label} missing auto-skip toggle`,
+        html.includes('data-pmx-cinematic-boot-splash-toggle="1"'),
+        `${label} missing cinematic toggle`,
       );
       assert.ok(
         html.includes('aria-checked="true"'),
-        `${label} toggle must reflect skipBootSplash=true`,
+        `${label} toggle must reflect enableCinematicBootSplash=true`,
       );
       assert.ok(
         html.includes('data-pmx-preview-boot-splash="1"'),
-        `${label} missing 5s preview button`,
+        `${label} missing preview button`,
       );
-      assert.ok(html.includes("预览开屏演播（5s）"), `${label} missing preview button label`);
+      assert.ok(html.includes("预览 AI 娘星河演播（5s）"), `${label} missing preview button label`);
     }
 
     // Verify .wb-theme export/import strips non-portable binary/revision fields while keeping portable preferences
     const exported = exportWbThemeSnapshot(customConfig, { name: "Test Theme" });
-    assert.equal(exported.appearance.skipBootSplash, true);
+    assert.equal(exported.appearance.enableCinematicBootSplash, true);
+    assert.equal(exported.appearance.skipBootSplash, false);
     assert.equal(exported.appearance.thinkingIndicator.mode, "default");
     assert.equal(exported.appearance.thinkingIndicator.displaySizePx, 40);
     assert.equal(exported.appearance.thinkingIndicator.pixelCrisp, true);
@@ -5824,7 +5825,8 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
     const parsed = importWbThemeSnapshot(JSON.stringify(exported));
     assert.equal(parsed.ok, true);
     if (parsed.ok) {
-      assert.equal(parsed.snapshot.appearance.skipBootSplash, true);
+      assert.equal(parsed.snapshot.appearance.enableCinematicBootSplash, true);
+      assert.equal(parsed.snapshot.appearance.skipBootSplash, false);
       assert.equal(parsed.snapshot.appearance.thinkingIndicator.displaySizePx, 40);
       assert.equal(parsed.snapshot.appearance.thinkingIndicator.pixelCrisp, true);
       assert.equal(parsed.strippedFields.length, 0);
@@ -5848,7 +5850,7 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
     // 1. Default config (no custom GIF imported): all custom-dependent controls disabled with red cross
     const defaultGlassCfg = normalizeAppearanceConfig({
       themeMode: "glass",
-      skipBootSplash: false,
+      enableCinematicBootSplash: false,
     });
     const defaultFullHtml = renderToStaticMarkup(
       createElement(ThinkingIndicatorCard, {
@@ -6006,32 +6008,39 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
       );
     }
 
-    // 3. Minimal boot splash copy alignment (both skipBootSplash=false and skipBootSplash=true)
+    // 3. Default minimal signature boot splash & optional AI-girl cinematic toggle copy alignment
+    const cinematicCfg = normalizeAppearanceConfig({
+      ...importedCfg,
+      enableCinematicBootSplash: true,
+    });
     const bootDefaultHtml = renderToStaticMarkup(
       createElement(BootSplashCard, { config: defaultGlassCfg, onChange: noop }),
     );
-    const bootSkipHtml = renderToStaticMarkup(
-      createElement(BootSplashCard, { config: importedCfg, onChange: noop }),
+    const bootCinematicHtml = renderToStaticMarkup(
+      createElement(BootSplashCard, { config: cinematicCfg, onChange: noop }),
+    );
+    const cinematicInlineHtml = renderToStaticMarkup(
+      createElement(InlineAppearanceStudio, { config: cinematicCfg, onChange: noop }),
     );
     for (const [label, html] of [
       ["BootSplashCard(off)", bootDefaultHtml],
-      ["BootSplashCard(on)", bootSkipHtml],
+      ["BootSplashCard(on)", bootCinematicHtml],
       ["InlineAppearanceStudio(off)", defaultInlineHtml],
-      ["InlineAppearanceStudio(on)", importedInlineHtml],
+      ["InlineAppearanceStudio(on)", cinematicInlineHtml],
     ] as const) {
       assert.ok(
-        html.includes("跳过星河开屏动画（回归极简开屏）"),
-        `${label} must show minimal boot splash fallback switch title`,
+        html.includes("启用 AI 娘星河开屏动画"),
+        `${label} must show AI-girl cinematic boot splash switch title`,
       );
       assert.ok(
-        html.includes("最初的极简轻量开屏画面并瞬时进入工作台"),
-        `${label} must explain returning to the original minimal boot splash`,
+        html.includes("AI 娘三棱镜星河演播"),
+        `${label} must explain enabling the AI-girl prism galaxy splash`,
       );
     }
-    assert.ok(bootDefaultHtml.includes("5s 星河演播"));
-    assert.ok(bootSkipHtml.includes("已回归极简开屏"));
-    assert.ok(defaultInlineHtml.includes("5s 星河演播"));
-    assert.ok(importedInlineHtml.includes("极简开屏"));
+    assert.ok(bootDefaultHtml.includes("极简签名开屏（默认）"));
+    assert.ok(bootCinematicHtml.includes("AI 娘星河演播"));
+    assert.ok(defaultInlineHtml.includes("极简签名开屏"));
+    assert.ok(cinematicInlineHtml.includes("AI 娘星河演播"));
 
     // 4. CSS contract checks: compact segmented capsule, red-cross styles, and layered non-flat .pmx-switch
     const cardsCss = fs.readFileSync(

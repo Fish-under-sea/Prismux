@@ -173,7 +173,11 @@ export {
   type InlineAppearanceStudioProps,
 } from "./InlineAppearanceStudio.js";
 
-export { BootSplashCard, type BootSplashCardProps } from "./BootSplashCard.js";
+export {
+  BootSplashCard,
+  type BootSplashCardProps,
+  type BootSplashPreviewMode,
+} from "./BootSplashCard.js";
 
 export {
   DEFAULT_THINKING_PHRASE_EN,

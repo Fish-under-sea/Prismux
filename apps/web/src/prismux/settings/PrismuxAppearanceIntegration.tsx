@@ -227,8 +227,8 @@ export function PrismuxAppearanceIntegration({
     });
   };
 
-  const handlePreviewBootSplash = useCallback(() => {
-    showPrismuxBootSplashPreview(5000);
+  const handlePreviewBootSplash = useCallback((mode?: "minimal" | "cinematic") => {
+    showPrismuxBootSplashPreview(mode === "cinematic" ? 5000 : undefined, mode);
   }, []);
 
   const handleSnapshotFeedback = useCallback(

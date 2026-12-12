@@ -822,8 +822,11 @@ export function normalizeAppearanceConfig(
     ...(fontWeight !== undefined ? { fontWeight } : {}),
   };
 
-  const skipBootSplash =
-    typeof src.skipBootSplash === "boolean" ? src.skipBootSplash : Boolean(base.skipBootSplash);
+  const enableCinematicBootSplash =
+    typeof src.enableCinematicBootSplash === "boolean"
+      ? src.enableCinematicBootSplash
+      : Boolean(base.enableCinematicBootSplash);
+  const skipBootSplash = !enableCinematicBootSplash;
   const thinkingIndicator = normalizeThinkingIndicatorConfig(
     src.thinkingIndicator,
     base.thinkingIndicator ?? DEFAULT_THINKING_INDICATOR_CONFIG,
@@ -861,6 +864,7 @@ export function normalizeAppearanceConfig(
     uiColorCustom,
     caretColor,
     typography,
+    enableCinematicBootSplash,
     skipBootSplash,
     thinkingIndicator,
     reasoningSlider,
@@ -1925,7 +1929,8 @@ export function applyPrismuxAppearanceToDocument(
     syncAttr(el, "data-pmx-custom-font-mono", cfg.typography.codeFontFamily ? "1" : null);
     syncAttr(el, "data-pmx-gpu", gpuFlag);
     syncAttr(el, "data-pmx-reduced-transparency", reducedTransFlag);
-    syncAttr(el, "data-pmx-skip-boot-splash", cfg.skipBootSplash ? "1" : null);
+    syncAttr(el, "data-pmx-cinematic-boot-splash", cfg.enableCinematicBootSplash ? "1" : null);
+    syncAttr(el, "data-pmx-skip-boot-splash", cfg.enableCinematicBootSplash ? null : "1");
     syncAttr(el, "data-pmx-wallpaper", wallpaperFlag);
     syncAttr(el, "data-pmx-wallpaper-visible", wallpaperFlag);
 

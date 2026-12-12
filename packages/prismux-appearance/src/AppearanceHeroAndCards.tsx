@@ -31,7 +31,11 @@ import {
   serializeWbThemeSnapshot,
 } from "./themeSnapshot.js";
 import { normalizeHex } from "./colorUtils.js";
-import { BootSplashCard, type BootSplashCardProps } from "./BootSplashCard.js";
+import {
+  BootSplashCard,
+  type BootSplashCardProps,
+  type BootSplashPreviewMode,
+} from "./BootSplashCard.js";
 import { CelestialThemeCapsule } from "./CelestialThemeCapsule.js";
 import { FloatingColorPopover } from "./FloatingColorPopover.js";
 import { GlassZoneConfigurator } from "./GlassZoneConfigurator.js";
@@ -46,6 +50,7 @@ export {
   BootSplashCard,
   ThinkingIndicatorCard,
   type BootSplashCardProps,
+  type BootSplashPreviewMode,
   type ThinkingGifResolvedUrls,
   type ThinkingIndicatorCardProps,
 };
@@ -1761,6 +1766,7 @@ function createFactoryDefaultAppearance(): AppearanceConfig {
       light: { ...DEFAULT_APPEARANCE_CONFIG.typography.light },
       dark: { ...DEFAULT_APPEARANCE_CONFIG.typography.dark },
     },
+    enableCinematicBootSplash: DEFAULT_APPEARANCE_CONFIG.enableCinematicBootSplash,
     skipBootSplash: DEFAULT_APPEARANCE_CONFIG.skipBootSplash,
     thinkingIndicator: { ...DEFAULT_THINKING_INDICATOR_CONFIG },
   };
@@ -2012,7 +2018,7 @@ export interface AppearanceHeroAndCardsProps {
     result: ThinkingGifOptimizationResult,
   ) => Promise<AppearanceConfig | void> | AppearanceConfig | void;
   onResetThinkingGif?: () => Promise<AppearanceConfig | void> | AppearanceConfig | void;
-  onPreviewBootSplash?: () => void;
+  onPreviewBootSplash?: (mode?: BootSplashPreviewMode) => void;
   systemFonts?: readonly string[];
   systemFontsLoading?: boolean;
   onRefreshSystemFonts?: () => void;

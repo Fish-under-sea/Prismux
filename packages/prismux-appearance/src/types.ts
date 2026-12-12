@@ -256,6 +256,15 @@ export interface AppearanceConfig {
   /** Independent light/dark text palettes and global/code font families. */
   typography: AppearanceTypography;
   /** Skip the 5s Prismux boot splash immediately on cold start (0ms fast-path, 0 LLM token overhead). */
+  /**
+   * When true, enables the 5s cinematic AI-girl prism galaxy boot splash instead of the
+   * default minimal handwritten-signature smoke-to-logo boot splash.
+   * Pure host visual preference (0 LLM token overhead).
+   */
+  enableCinematicBootSplash: boolean;
+  /**
+   * Legacy mirror of `!enableCinematicBootSplash` kept in sync for backward compatibility.
+   */
   skipBootSplash: boolean;
   /** Custom animated GIF indicator shown beside "正在处理，用时 X秒 ···" in the chat timeline. */
   thinkingIndicator: ThinkingIndicatorConfig;
@@ -670,7 +679,8 @@ export const DEFAULT_APPEARANCE_CONFIG: AppearanceConfig = {
     fontFamily: "",
     codeFontFamily: "",
   },
-  skipBootSplash: false,
+  enableCinematicBootSplash: false,
+  skipBootSplash: true,
   thinkingIndicator: { ...DEFAULT_THINKING_INDICATOR_CONFIG },
   reasoningSlider: { ...DEFAULT_REASONING_SLIDER_CONFIG },
 };

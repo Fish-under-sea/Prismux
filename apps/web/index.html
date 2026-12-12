@@ -307,7 +307,7 @@
                 ? appearanceMode
                 : baseAppearance;
           let prismuxSavedThemeMode = null;
-          let prismuxSkipBootSplash = false;
+          let prismuxCinematicBootSplash = false;
           try {
             const prismuxRaw = JSON.parse(
               window.localStorage.getItem(PRISMUX_APPEARANCE_STORAGE_KEY) ?? "null",
@@ -316,21 +316,27 @@
               if (typeof prismuxRaw.themeMode === "string") {
                 prismuxSavedThemeMode = prismuxRaw.themeMode;
               }
-              if (prismuxRaw.skipBootSplash === true) {
-                prismuxSkipBootSplash = true;
+              if (prismuxRaw.enableCinematicBootSplash === true) {
+                prismuxCinematicBootSplash = true;
               }
             }
           } catch {}
-          if (prismuxSkipBootSplash) {
-            document.documentElement.dataset.pmxSkipBootSplash = "1";
-            document.documentElement.dataset.pmxSplashMode = "minimal";
-            window.__pmxSkipBootSplash = true;
-            window.__pmxBootSplashMode = "minimal";
-          } else {
+          if (prismuxCinematicBootSplash) {
+            document.documentElement.dataset.pmxCinematicBootSplash = "1";
             delete document.documentElement.dataset.pmxSkipBootSplash;
+            delete document.documentElement.dataset.pmxBootBrandPending;
             document.documentElement.dataset.pmxSplashMode = "cinematic";
+            window.__pmxCinematicBootSplash = true;
             window.__pmxSkipBootSplash = false;
             window.__pmxBootSplashMode = "cinematic";
+          } else {
+            delete document.documentElement.dataset.pmxCinematicBootSplash;
+            document.documentElement.dataset.pmxSkipBootSplash = "1";
+            document.documentElement.dataset.pmxBootBrandPending = "1";
+            document.documentElement.dataset.pmxSplashMode = "minimal";
+            window.__pmxCinematicBootSplash = false;
+            window.__pmxSkipBootSplash = true;
+            window.__pmxBootSplashMode = "minimal";
           }
           const hasExplicitLightPreference =
             prismuxSavedThemeMode === "light" ||
@@ -805,54 +811,76 @@
         transition-duration: 180ms;
       }
 
-      /* Minimal legacy mode (skipBootSplash === true): pure CSS prism grating loader + corner cube */
-      #pmx-boot-splash .pmx-boot-loader-wrapper {
+      /* 左上角真实 Logo 在极简签名开屏汇聚前保持留白，待烟雾飞抵再无缝显影交接 */
+      html[data-pmx-boot-brand-pending="1"] [data-pmx-brand-wordmark="true"] {
+        opacity: 0 !important;
+        transition: none !important;
+      }
+
+      html[data-pmx-boot-brand-pending="1"] [data-pmx-brand-logo-icon="true"] {
+        opacity: 0;
+        transform: scale(0.72) translate3d(-4px, 2px, 0);
+        transition:
+          opacity 360ms cubic-bezier(0.22, 1, 0.36, 1),
+          transform 420ms cubic-bezier(0.16, 1, 0.3, 1);
+        will-change: opacity, transform;
+      }
+
+      html[data-pmx-boot-brand-pending="1"][data-pmx-boot-brand-icon-ready="1"]
+        [data-pmx-brand-logo-icon="true"] {
+        opacity: 1;
+        transform: scale(1) translate3d(0, 0, 0);
+      }
+
+      /* 默认极简手写签名-烟雾汇聚模式（enableCinematicBootSplash === false） */
+      #pmx-boot-splash .pmx-boot-loader-wrapper,
+      #pmx-boot-splash .pmx-sig-backdrop,
+      #pmx-boot-splash .pmx-sig-stage,
+      #pmx-boot-splash .pmx-sig-smoke,
+      #pmx-boot-splash .pmx-sig-converge-layer,
+      #pmx-boot-splash .pmx-sig-skip-hint {
         display: none;
       }
 
       #pmx-boot-splash[data-splash-mode="minimal"],
-      html[data-pmx-skip-boot-splash="1"]
+      html:not([data-pmx-cinematic-boot-splash="1"])
         #pmx-boot-splash:not([data-pmx-boot-preview="true"]):not([data-splash-mode="cinematic"]) {
-        --pmx-boot-bg: #0b0e14;
-        --pmx-boot-fg: #ffffff;
-        --pmx-boot-letter-glow: rgba(255, 255, 255, 0.94);
-        --pmx-boot-ambient: radial-gradient(
-          ellipse 58% 44% at 50% 50%,
-          rgba(64, 118, 255, 0.08),
+        --pmx-sig-bg: #090c14;
+        --pmx-sig-fg: #f2f5fc;
+        --pmx-sig-ambient: radial-gradient(
+          ellipse 64% 52% at 50% 48%,
+          rgba(96, 148, 255, 0.09),
           transparent 74%
         );
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        background-color: var(--pmx-boot-bg);
-        background-image: var(--pmx-boot-ambient);
-        color: var(--pmx-boot-fg);
+        --pmx-sig-grain-opacity: 0.045;
+        --pmx-sig-hint-color: rgba(226, 232, 240, 0.56);
+        --pmx-boot-bg: var(--pmx-sig-bg);
+        --pmx-boot-fg: var(--pmx-sig-fg);
+        background-color: transparent;
+        background-image: none;
+        color: var(--pmx-sig-fg);
         transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
         will-change: opacity;
       }
 
       html:not(.dark) #pmx-boot-splash[data-splash-mode="minimal"],
-      html:not(.dark)[data-pmx-skip-boot-splash="1"]
+      html:not(.dark):not([data-pmx-cinematic-boot-splash="1"])
         #pmx-boot-splash:not([data-pmx-boot-preview="true"]):not([data-splash-mode="cinematic"]) {
-        --pmx-boot-bg: #f8fafc;
-        --pmx-boot-fg: #111827;
-        --pmx-boot-letter-glow: rgba(37, 99, 235, 0.45);
-        --pmx-boot-ambient: radial-gradient(
-          ellipse 58% 44% at 50% 50%,
-          rgba(59, 130, 246, 0.08),
+        --pmx-sig-bg: #f3f1ec;
+        --pmx-sig-fg: #171614;
+        --pmx-sig-ambient: radial-gradient(
+          ellipse 64% 52% at 50% 48%,
+          rgba(164, 142, 112, 0.1),
           transparent 74%
         );
-      }
-
-      html[data-theme-selected="true"] #pmx-boot-splash[data-splash-mode="minimal"],
-      html[data-theme-selected="true"][data-pmx-skip-boot-splash="1"]
-        #pmx-boot-splash:not([data-pmx-boot-preview="true"]):not([data-splash-mode="cinematic"]) {
-        --pmx-boot-bg: var(--boot-background, #0b0e14);
-        --pmx-boot-fg: var(--boot-foreground, #ffffff);
+        --pmx-sig-grain-opacity: 0.06;
+        --pmx-sig-hint-color: rgba(23, 22, 20, 0.48);
+        --pmx-boot-bg: var(--pmx-sig-bg);
+        --pmx-boot-fg: var(--pmx-sig-fg);
       }
 
       #pmx-boot-splash[data-splash-mode="minimal"].pmx-boot-splash-leaving,
-      html[data-pmx-skip-boot-splash="1"]
+      html:not([data-pmx-cinematic-boot-splash="1"])
         #pmx-boot-splash:not([data-pmx-boot-preview="true"]):not(
           [data-splash-mode="cinematic"]
         ).pmx-boot-splash-leaving {
@@ -861,27 +889,130 @@
         pointer-events: none;
       }
 
-      #pmx-boot-splash[data-splash-mode="minimal"] .pmx-boot-loader-wrapper,
-      html[data-pmx-skip-boot-splash="1"]
+      #pmx-boot-splash[data-splash-mode="minimal"] .pmx-sig-backdrop,
+      html:not([data-pmx-cinematic-boot-splash="1"])
         #pmx-boot-splash:not([data-pmx-boot-preview="true"]):not([data-splash-mode="cinematic"])
-        .pmx-boot-loader-wrapper {
-        display: inline-flex;
+        .pmx-sig-backdrop {
+        position: absolute;
+        inset: 0;
+        z-index: 1;
+        display: block;
+        background-color: var(--pmx-sig-bg);
+        background-image: var(--pmx-sig-ambient);
+        overflow: hidden;
+        will-change: opacity;
+      }
+
+      #pmx-boot-splash[data-splash-mode="minimal"] .pmx-sig-grain,
+      html:not([data-pmx-cinematic-boot-splash="1"])
+        #pmx-boot-splash:not([data-pmx-boot-preview="true"]):not([data-splash-mode="cinematic"])
+        .pmx-sig-grain {
+        position: absolute;
+        inset: -25%;
+        display: block;
+        pointer-events: none;
+        opacity: var(--pmx-sig-grain-opacity, 0.05);
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .9 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+      }
+
+      #pmx-boot-splash[data-splash-mode="minimal"] .pmx-sig-stage,
+      html:not([data-pmx-cinematic-boot-splash="1"])
+        #pmx-boot-splash:not([data-pmx-boot-preview="true"]):not([data-splash-mode="cinematic"])
+        .pmx-sig-stage {
+        position: absolute;
+        inset: 0;
+        z-index: 2;
+        display: grid;
+        place-items: center;
+        pointer-events: none;
+        color: var(--pmx-sig-fg);
+      }
+
+      .pmx-sig-svg {
+        width: min(68vw, 560px);
+        height: auto;
+        fill: currentColor;
+        stroke: currentColor;
+        stroke-width: 0.9px;
+        stroke-linejoin: round;
+        overflow: visible;
+        will-change: opacity, transform;
+      }
+
+      #pmx-boot-splash[data-splash-mode="minimal"] .pmx-sig-smoke,
+      html:not([data-pmx-cinematic-boot-splash="1"])
+        #pmx-boot-splash:not([data-pmx-boot-preview="true"]):not([data-splash-mode="cinematic"])
+        .pmx-sig-smoke {
+        position: absolute;
+        inset: 0;
+        z-index: 3;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+      }
+
+      #pmx-boot-splash[data-splash-mode="minimal"] .pmx-sig-converge-layer,
+      html:not([data-pmx-cinematic-boot-splash="1"])
+        #pmx-boot-splash:not([data-pmx-boot-preview="true"]):not([data-splash-mode="cinematic"])
+        .pmx-sig-converge-layer {
+        position: fixed;
+        inset: 0;
+        z-index: 6;
+        display: block;
+        pointer-events: none;
+      }
+
+      .pmx-sig-glyph {
+        position: fixed;
+        left: 0;
+        top: 0;
+        display: inline-block;
+        transform-origin: left top;
+        white-space: pre;
+        pointer-events: none;
+        user-select: none;
+        will-change: transform, opacity, filter;
+      }
+
+      #pmx-boot-splash[data-splash-mode="minimal"] .pmx-sig-skip-hint,
+      html:not([data-pmx-cinematic-boot-splash="1"])
+        #pmx-boot-splash:not([data-pmx-boot-preview="true"]):not([data-splash-mode="cinematic"])
+        .pmx-sig-skip-hint {
+        position: absolute;
+        left: clamp(28px, 3.6vw, 48px);
+        bottom: 36px;
+        z-index: 5;
+        display: block;
+        font-size: 11px;
+        font-weight: 500;
+        letter-spacing: 0.06em;
+        color: var(--pmx-sig-hint-color);
+        opacity: 0.52;
+        pointer-events: none;
+        transition: opacity 200ms ease;
+      }
+
+      @media (max-width: 640px) {
+        #pmx-boot-splash[data-splash-mode="minimal"] .pmx-sig-skip-hint {
+          left: 24px;
+          bottom: 24px;
+        }
       }
 
       #pmx-boot-splash[data-splash-mode="minimal"] .pmx-stage-canvas,
       #pmx-boot-splash[data-splash-mode="minimal"] .pmx-agents-stage,
       #pmx-boot-splash[data-splash-mode="minimal"] .pmx-brand-lockup,
       #pmx-boot-splash[data-splash-mode="minimal"] .pmx-boot-skip-dock,
-      html[data-pmx-skip-boot-splash="1"]
+      html:not([data-pmx-cinematic-boot-splash="1"])
         #pmx-boot-splash:not([data-pmx-boot-preview="true"]):not([data-splash-mode="cinematic"])
         .pmx-stage-canvas,
-      html[data-pmx-skip-boot-splash="1"]
+      html:not([data-pmx-cinematic-boot-splash="1"])
         #pmx-boot-splash:not([data-pmx-boot-preview="true"]):not([data-splash-mode="cinematic"])
         .pmx-agents-stage,
-      html[data-pmx-skip-boot-splash="1"]
+      html:not([data-pmx-cinematic-boot-splash="1"])
         #pmx-boot-splash:not([data-pmx-boot-preview="true"]):not([data-splash-mode="cinematic"])
         .pmx-brand-lockup,
-      html[data-pmx-skip-boot-splash="1"]
+      html:not([data-pmx-cinematic-boot-splash="1"])
         #pmx-boot-splash:not([data-pmx-boot-preview="true"]):not([data-splash-mode="cinematic"])
         .pmx-boot-skip-dock {
         display: none !important;
@@ -1756,16 +1887,20 @@
       role="status"
       aria-label="Prismux loading"
     >
-      <div class="pmx-boot-loader-wrapper" data-pmx-prism-loader="true">
-        <span class="pmx-boot-loader-letter" data-pmx-loader-letter="P" aria-hidden="true">P</span>
-        <span class="pmx-boot-loader-letter" data-pmx-loader-letter="r" aria-hidden="true">r</span>
-        <span class="pmx-boot-loader-letter" data-pmx-loader-letter="i" aria-hidden="true">i</span>
-        <span class="pmx-boot-loader-letter" data-pmx-loader-letter="s" aria-hidden="true">s</span>
-        <span class="pmx-boot-loader-letter" data-pmx-loader-letter="m" aria-hidden="true">m</span>
-        <span class="pmx-boot-loader-letter" data-pmx-loader-letter="u" aria-hidden="true">u</span>
-        <span class="pmx-boot-loader-letter" data-pmx-loader-letter="x" aria-hidden="true">x</span>
-        <div class="pmx-boot-loader-beam" data-pmx-loader-beam="true" aria-hidden="true"></div>
+      <div class="pmx-sig-backdrop" data-pmx-sig-backdrop="true" aria-hidden="true">
+        <div class="pmx-sig-grain" data-pmx-sig-grain="true" aria-hidden="true"></div>
       </div>
+      <div class="pmx-sig-stage" data-pmx-sig-stage="true">
+        <svg
+          class="pmx-sig-svg"
+          data-pmx-sig-svg="true"
+          viewBox="0 0 1520 560"
+          aria-hidden="true"
+        ></svg>
+      </div>
+      <canvas class="pmx-sig-smoke" data-pmx-sig-smoke="true" aria-hidden="true"></canvas>
+      <div class="pmx-sig-converge-layer" data-pmx-sig-converge="true" aria-hidden="true"></div>
+      <div class="pmx-sig-skip-hint" data-pmx-sig-skip-hint="true">Click or press Esc to skip</div>
 
       <canvas id="pmx-gl-canvas" class="pmx-stage-canvas" aria-hidden="true"></canvas>
 
@@ -2544,17 +2679,19 @@
           true,
         );
 
-        // Minimal legacy splash path when `skipBootSplash === true`:
-        // Pure CSS theme-matched background + original Prismux prism grating loader + 3D corner cube.
-        // Zero WebGL2, zero Canvas2D, zero 8-agent WebP fetching/decoding, zero rAF loop.
-        const shouldUseMinimalSplash = () => {
-          if (window.__pmxSkipBootSplash === true) return true;
-          if (document.documentElement?.dataset?.pmxSkipBootSplash === "1") return true;
+        // 默认播放新极简手写签名-烟雾汇聚开屏；仅当用户显式开启 `enableCinematicBootSplash === true` 时启用 AI 娘星河演播。
+        const shouldUseCinematicSplash = () => {
+          if (window.__pmxCinematicBootSplash === true) return true;
+          if (document.documentElement?.dataset?.pmxCinematicBootSplash === "1") return true;
           try {
             const raw = window.localStorage?.getItem("prismux.appearance.v1");
             if (raw) {
               const parsed = JSON.parse(raw);
-              if (parsed && typeof parsed === "object" && parsed.skipBootSplash === true) {
+              if (
+                parsed &&
+                typeof parsed === "object" &&
+                parsed.enableCinematicBootSplash === true
+              ) {
                 return true;
               }
             }
@@ -2562,18 +2699,21 @@
           return false;
         };
 
-        if (shouldUseMinimalSplash()) {
+        if (!shouldUseCinematicSplash()) {
+          window.__pmxCinematicBootSplash = false;
           window.__pmxSkipBootSplash = true;
           window.__pmxBootSplashMode = "minimal";
-          window.__pmxBootSplashStartedAt = nowMs();
-          window.__pmxBootSplashDispose = undefined;
+          const coldStartTs = nowMs();
+          window.__pmxBootSplashStartedAt = coldStartTs;
+          window.__pmxSigBootStartedAt = coldStartTs;
           if (splash.dataset) splash.dataset.splashMode = "minimal";
           if (document.documentElement?.dataset) {
             document.documentElement.dataset.pmxSplashMode = "minimal";
+            document.documentElement.dataset.pmxBootBrandPending = "1";
           }
-          setBootSplashActive(false);
+          setBootSplashActive(true);
 
-          // Strip heavy V4.2 stage nodes so minimal mode stays ultra-lightweight.
+          // 移除重型 AI 娘演播节点，保证默认极简开屏 0 WebGL2 棱镜、0 AI 娘 WebP 下载解码
           for (const sel of [
             "#pmx-gl-canvas",
             "#pmx-fg-canvas",
@@ -2584,6 +2724,11 @@
             splash.querySelector?.(sel)?.remove?.();
           }
 
+          const sigSkipHintEl = splash.querySelector('[data-pmx-sig-skip-hint="true"]');
+          if (sigSkipHintEl) {
+            sigSkipHintEl.textContent = SKIP_HINTS[bootLocale] || SKIP_HINTS.en;
+          }
+
           if (isFileProtocol) {
             for (const img of splash.querySelectorAll("img")) {
               const attrSrc = img.getAttribute("src");
@@ -2592,19 +2737,456 @@
               }
             }
           }
+
+          // 冷启动 0ms 即刻启动轻量钢笔落笔器，待 React 挂载后由 prismuxSignatureIntro 无缝接管烟雾与左上角汇聚
+          const reducedInit =
+            typeof window.matchMedia === "function" &&
+            window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+          const sigSvg = splash.querySelector('[data-pmx-sig-svg="true"]');
+          let coldRaf = 0;
+          let coldStopped = false;
+          let coldSkipTimer = 0;
+
+          if (sigSvg) {
+            const evalC = (p0, c1, c2, p1, t) => {
+              const u = 1 - t;
+              const x =
+                u * u * u * p0[0] +
+                3 * u * u * t * c1[0] +
+                3 * u * t * t * c2[0] +
+                t * t * t * p1[0];
+              const y =
+                u * u * u * p0[1] +
+                3 * u * u * t * c1[1] +
+                3 * u * t * t * c2[1] +
+                t * t * t * p1[1];
+              const dx =
+                3 * u * u * (c1[0] - p0[0]) +
+                6 * u * t * (c2[0] - c1[0]) +
+                3 * t * t * (p1[0] - c2[0]);
+              const dy =
+                3 * u * u * (c1[1] - p0[1]) +
+                6 * u * t * (c2[1] - c1[1]) +
+                3 * t * t * (p1[1] - c2[1]);
+              const len = Math.hypot(dx, dy) || 1;
+              return { x, y, tx: dx / len, ty: dy / len, s: 0, hw: 2 };
+            };
+            const sampleS = (segs) => {
+              const raw = [];
+              for (const [p0, c1, c2, p1] of segs) {
+                const len =
+                  Math.hypot(c1[0] - p0[0], c1[1] - p0[1]) +
+                  Math.hypot(c2[0] - c1[0], c2[1] - c1[1]) +
+                  Math.hypot(p1[0] - c2[0], p1[1] - c2[1]);
+                const steps = Math.max(10, Math.ceil(len / 4));
+                for (let i = 0; i <= steps; i++) {
+                  if (i === 0 && raw.length > 0) continue;
+                  raw.push(evalC(p0, c1, c2, p1, i / steps));
+                }
+              }
+              let acc = 0;
+              if (raw.length > 0) raw[0].s = 0;
+              for (let i = 1; i < raw.length; i++) {
+                acc += Math.hypot(raw[i].x - raw[i - 1].x, raw[i].y - raw[i - 1].y);
+                raw[i].s = acc;
+              }
+              const total = acc || 1;
+              const ax = Math.cos(-0.62),
+                ay = Math.sin(-0.62);
+              for (const pt of raw) {
+                const down = Math.max(0, Math.min(1, (pt.ty + 0.35) / 1.35));
+                const nib = Math.abs(pt.tx * ay - pt.ty * ax);
+                const taper = Math.pow(Math.min(1, pt.s / 16, (total - pt.s) / 22), 0.65);
+                pt.hw = Math.max(
+                  1.2,
+                  (2.6 + 5.2 * (0.65 * down + 0.35 * nib)) * (0.28 + 0.72 * taper),
+                );
+              }
+              return raw;
+            };
+            const ribbon = (pts, i0, i1) => {
+              const L = [],
+                R = [];
+              for (let i = i0; i <= i1; i++) {
+                const p = pts[i];
+                L.push([p.x + -p.ty * p.hw, p.y + p.tx * p.hw]);
+                R.push([p.x - -p.ty * p.hw, p.y - p.tx * p.hw]);
+              }
+              if (L.length < 2) return "";
+              const f = (p) => p[0].toFixed(1) + " " + p[1].toFixed(1);
+              let d = "M" + f(L[0]);
+              for (let i = 1; i < L.length; i++) d += "L" + f(L[i]);
+              const lp = pts[i1],
+                fp = pts[i0];
+              d +=
+                "Q" +
+                (lp.x + lp.tx * lp.hw * 0.7).toFixed(1) +
+                " " +
+                (lp.y + lp.ty * lp.hw * 0.7).toFixed(1) +
+                " " +
+                f(R[R.length - 1]);
+              for (let i = R.length - 2; i >= 0; i--) d += "L" + f(R[i]);
+              d +=
+                "Q" +
+                (fp.x - fp.tx * fp.hw * 0.7).toFixed(1) +
+                " " +
+                (fp.y - fp.ty * fp.hw * 0.7).toFixed(1) +
+                " " +
+                f(L[0]) +
+                "Z";
+              return d;
+            };
+            const SPECS = [
+              {
+                segs: [
+                  [
+                    [205, 138],
+                    [192, 200],
+                    [164, 305],
+                    [134, 392],
+                  ],
+                  [
+                    [134, 392],
+                    [118, 434],
+                    [86, 444],
+                    [72, 422],
+                  ],
+                ],
+                start: 0.0,
+                dur: 0.34,
+                slices: 12,
+              },
+              {
+                segs: [
+                  [
+                    [108, 198],
+                    [148, 136],
+                    [240, 102],
+                    [326, 114],
+                  ],
+                  [
+                    [326, 114],
+                    [398, 124],
+                    [412, 198],
+                    [348, 250],
+                  ],
+                  [
+                    [348, 250],
+                    [292, 294],
+                    [202, 292],
+                    [164, 272],
+                  ],
+                ],
+                start: 0.38,
+                dur: 0.44,
+                slices: 16,
+              },
+              {
+                segs: [
+                  [
+                    [305, 360],
+                    [346, 330],
+                    [386, 278],
+                    [404, 252],
+                  ],
+                  [
+                    [404, 252],
+                    [418, 258],
+                    [434, 260],
+                    [450, 256],
+                  ],
+                  [
+                    [450, 256],
+                    [442, 304],
+                    [438, 354],
+                    [452, 376],
+                  ],
+                  [
+                    [452, 376],
+                    [464, 392],
+                    [488, 368],
+                    [516, 326],
+                  ],
+                  [
+                    [516, 326],
+                    [534, 298],
+                    [546, 274],
+                    [554, 256],
+                  ],
+                  [
+                    [554, 256],
+                    [544, 306],
+                    [538, 356],
+                    [552, 378],
+                  ],
+                  [
+                    [552, 378],
+                    [566, 392],
+                    [596, 364],
+                    [628, 314],
+                  ],
+                  [
+                    [628, 314],
+                    [648, 282],
+                    [662, 256],
+                    [670, 244],
+                  ],
+                  [
+                    [670, 244],
+                    [692, 274],
+                    [708, 324],
+                    [684, 366],
+                  ],
+                  [
+                    [684, 366],
+                    [662, 394],
+                    [620, 392],
+                    [608, 366],
+                  ],
+                  [
+                    [608, 366],
+                    [642, 356],
+                    [698, 344],
+                    [744, 302],
+                  ],
+                  [
+                    [744, 302],
+                    [766, 280],
+                    [782, 254],
+                    [790, 248],
+                  ],
+                  [
+                    [790, 248],
+                    [782, 298],
+                    [774, 348],
+                    [774, 378],
+                  ],
+                  [
+                    [774, 378],
+                    [792, 316],
+                    [826, 254],
+                    [858, 252],
+                  ],
+                  [
+                    [858, 252],
+                    [872, 252],
+                    [856, 320],
+                    [848, 378],
+                  ],
+                  [
+                    [848, 378],
+                    [868, 314],
+                    [904, 252],
+                    [936, 252],
+                  ],
+                  [
+                    [936, 252],
+                    [952, 254],
+                    [934, 324],
+                    [938, 372],
+                  ],
+                  [
+                    [938, 372],
+                    [944, 390],
+                    [974, 374],
+                    [1006, 322],
+                  ],
+                  [
+                    [1006, 322],
+                    [1024, 292],
+                    [1036, 266],
+                    [1042, 254],
+                  ],
+                  [
+                    [1042, 254],
+                    [1030, 314],
+                    [1028, 368],
+                    [1046, 384],
+                  ],
+                  [
+                    [1046, 384],
+                    [1068, 396],
+                    [1106, 344],
+                    [1132, 256],
+                  ],
+                  [
+                    [1132, 256],
+                    [1120, 318],
+                    [1118, 366],
+                    [1136, 382],
+                  ],
+                  [
+                    [1136, 382],
+                    [1156, 394],
+                    [1188, 356],
+                    [1214, 308],
+                  ],
+                  [
+                    [1214, 308],
+                    [1234, 272],
+                    [1252, 254],
+                    [1268, 256],
+                  ],
+                  [
+                    [1268, 256],
+                    [1292, 262],
+                    [1316, 346],
+                    [1346, 378],
+                  ],
+                  [
+                    [1346, 378],
+                    [1372, 398],
+                    [1422, 358],
+                    [1468, 298],
+                  ],
+                ],
+                start: 0.88,
+                dur: 1.42,
+                slices: 54,
+              },
+              {
+                segs: [
+                  [
+                    [1378, 254],
+                    [1328, 302],
+                    [1274, 358],
+                    [1222, 412],
+                  ],
+                ],
+                start: 2.38,
+                dur: 0.18,
+                slices: 8,
+              },
+              {
+                segs: [
+                  [
+                    [566, 178],
+                    [574, 186],
+                    [580, 198],
+                    [574, 210],
+                  ],
+                ],
+                start: 2.62,
+                dur: 0.13,
+                slices: 4,
+              },
+            ];
+            const writeScale = 1.62 / 2.75;
+            const coldFrames = [];
+            for (const sp of SPECS) {
+              const pts = sampleS(sp.segs);
+              for (let k = 0; k < sp.slices; k++) {
+                const i0 = Math.max(0, Math.floor((k / sp.slices) * (pts.length - 1)) - 1);
+                const i1 = Math.min(
+                  pts.length - 1,
+                  Math.ceil(((k + 1) / sp.slices) * (pts.length - 1)),
+                );
+                if (i1 > i0) {
+                  const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+                  p.setAttribute("d", ribbon(pts, i0, i1));
+                  p.style.opacity = reducedInit ? "1" : "0";
+                  sigSvg.appendChild(p);
+                  coldFrames.push([
+                    Number((sp.start + (k / sp.slices) * sp.dur).toFixed(3)) * writeScale,
+                    p,
+                  ]);
+                }
+              }
+            }
+
+            if (!reducedInit && typeof requestAnimationFrame === "function") {
+              const tickCold = () => {
+                if (coldStopped) return;
+                const elapsedSec = Math.max(0, (nowMs() - coldStartTs) / 1000);
+                for (let i = 0; i < coldFrames.length; i++) {
+                  const [startAt, el] = coldFrames[i];
+                  const p = Math.max(0, Math.min(1, (elapsedSec - startAt) / 0.085));
+                  el.style.opacity = p.toFixed(3);
+                }
+                if (elapsedSec < 1.8) {
+                  coldRaf = requestAnimationFrame(tickCold);
+                }
+              };
+              coldRaf = requestAnimationFrame(tickCold);
+            }
+          }
+
+          const stopColdWriter = () => {
+            if (coldStopped) return;
+            coldStopped = true;
+            if (coldRaf && typeof cancelAnimationFrame === "function") {
+              cancelAnimationFrame(coldRaf);
+              coldRaf = 0;
+            }
+            if (coldSkipTimer && typeof clearTimeout === "function") {
+              clearTimeout(coldSkipTimer);
+              coldSkipTimer = 0;
+            }
+            splash.removeEventListener("click", onEarlySkipClick);
+            window.removeEventListener("keydown", onEarlySkipKey);
+          };
+
+          const triggerEarlyMinimalSkip = () => {
+            if (coldStopped || splash.classList.contains("pmx-boot-splash-leaving")) return;
+            stopColdWriter();
+            setBootSplashActive(false);
+            if (document.documentElement?.dataset) {
+              delete document.documentElement.dataset.pmxBootBrandPending;
+              delete document.documentElement.dataset.pmxBootBrandIconReady;
+            }
+            splash.classList.add("pmx-boot-splash-skipping");
+            splash.classList.add("pmx-boot-splash-leaving");
+            if (splash.dataset) splash.dataset.pmxBootSplashState = "leaving";
+            if (typeof setTimeout === "function") {
+              coldSkipTimer = setTimeout(
+                () => {
+                  coldSkipTimer = 0;
+                  splash.remove();
+                },
+                reducedInit ? 40 : 180,
+              );
+            } else {
+              splash.remove();
+            }
+          };
+
+          const onEarlySkipClick = () => triggerEarlyMinimalSkip();
+          const onEarlySkipKey = (e) => {
+            if (e && e.key === "Escape") triggerEarlyMinimalSkip();
+          };
+          splash.addEventListener("click", onEarlySkipClick);
+          window.addEventListener("keydown", onEarlySkipKey);
+
+          window.__pmxSigBootStopColdWriter = stopColdWriter;
+          window.__pmxBootSplashDispose = () => {
+            stopColdWriter();
+            setBootSplashActive(false);
+          };
           return;
         }
 
-        // Cinematic V4.2 5s mode: freeze invisible #root animations/blur until fade-out starts.
+        // AI 娘星河复杂开屏模式（enableCinematicBootSplash === true）：冻结不可见的 #root 直到淡出开始
+        window.__pmxCinematicBootSplash = true;
         window.__pmxSkipBootSplash = false;
         window.__pmxBootSplashMode = "cinematic";
         window.__pmxBootSplashStartedAt = nowMs();
         if (splash.dataset) splash.dataset.splashMode = "cinematic";
         if (document.documentElement?.dataset) {
           document.documentElement.dataset.pmxSplashMode = "cinematic";
+          delete document.documentElement.dataset.pmxBootBrandPending;
+          delete document.documentElement.dataset.pmxBootBrandIconReady;
         }
         setBootSplashActive(true);
-        splash.querySelector?.('[data-pmx-prism-loader="true"]')?.remove?.();
+        for (const sel of [
+          '[data-pmx-prism-loader="true"]',
+          '[data-pmx-sig-backdrop="true"]',
+          '[data-pmx-sig-stage="true"]',
+          '[data-pmx-sig-smoke="true"]',
+          '[data-pmx-sig-converge="true"]',
+          '[data-pmx-sig-skip-hint="true"]',
+        ]) {
+          splash.querySelector?.(sel)?.remove?.();
+        }
 
         const skipHintEl = splash.querySelector('[data-pmx-boot-skip-hint="true"]');
         if (skipHintEl) {

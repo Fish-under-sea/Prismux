@@ -1,0 +1,1483 @@
+/** Prismux 默认极简开屏引擎：手写签名落墨 → WebGL Mipmap 烟雾模糊 → 左上角 Logo 汇聚。 */
+
+export const PRISMUX_SIGNATURE_LETTERS = ["P", "r", "i", "s", "m", "u", "x"] as const;
+
+export const PRISMUX_SIGNATURE_WRITE_DURATION_SEC = 1.62;
+export const PRISMUX_SIGNATURE_HOLD_DURATION_SEC = 0.22;
+export const PRISMUX_SIGNATURE_SMOKE_DURATION_SEC = 1.12;
+export const PRISMUX_SIGNATURE_BACKDROP_FADE_DELAY_SEC = 0.14;
+export const PRISMUX_SIGNATURE_BACKDROP_FADE_DURATION_SEC = 0.62;
+export const PRISMUX_SIGNATURE_CONVERGE_DELAY_SEC = 0.26;
+export const PRISMUX_SIGNATURE_CONVERGE_DURATION_SEC = 0.86;
+export const PRISMUX_SIGNATURE_TOTAL_DURATION_MS = Math.round(
+  (PRISMUX_SIGNATURE_WRITE_DURATION_SEC +
+    PRISMUX_SIGNATURE_HOLD_DURATION_SEC +
+    PRISMUX_SIGNATURE_CONVERGE_DELAY_SEC +
+    PRISMUX_SIGNATURE_CONVERGE_DURATION_SEC +
+    0.14) *
+    1000,
+);
+
+type Vec2 = readonly [number, number];
+type CubicSeg = readonly [Vec2, Vec2, Vec2, Vec2];
+
+interface SampledPoint {
+  x: number;
+  y: number;
+  tx: number;
+  ty: number;
+  s: number;
+  hw: number;
+}
+
+interface StrokeSpec {
+  readonly segs: ReadonlyArray<CubicSeg>;
+  readonly start: number;
+  readonly dur: number;
+  readonly slices: number;
+}
+
+export interface SignatureFrame {
+  readonly at: number;
+  readonly d: string;
+}
+
+export interface SignatureGeometry {
+  readonly w: number;
+  readonly h: number;
+  readonly end: number;
+  readonly frames: ReadonlyArray<SignatureFrame>;
+}
+
+export interface SignatureThemePalette {
+  readonly isDark: boolean;
+  readonly inkHex: string;
+  readonly inkRgb: readonly [number, number, number];
+  readonly backdropCss: string;
+}
+
+export interface BrandGlyphTargetRect {
+  readonly letter: string;
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+  readonly centerX: number;
+  readonly centerY: number;
+}
+
+export interface MeasuredBrandTarget {
+  readonly found: boolean;
+  readonly wordmarkEl: HTMLElement | null;
+  readonly iconEl: HTMLElement | null;
+  readonly rect: {
+    readonly left: number;
+    readonly top: number;
+    readonly width: number;
+    readonly height: number;
+    readonly centerX: number;
+    readonly centerY: number;
+  };
+  readonly glyphRects: ReadonlyArray<BrandGlyphTargetRect>;
+  readonly typography: {
+    readonly fontFamily: string;
+    readonly fontSize: string;
+    readonly fontWeight: string;
+    readonly letterSpacing: string;
+    readonly lineHeight: string;
+    readonly color: string;
+    readonly textShadow: string;
+  };
+}
+
+export interface MountSignatureSplashOptions {
+  /** 若冷启动已开始书写，传入冷启动时间戳以便无缝续播 */
+  readonly resumeStartedAtMs?: number | null | undefined;
+  /** 可选覆盖总时长倍率（默认 1） */
+  readonly speed?: number | undefined;
+  /** 是否处于减少动态效果模式 */
+  readonly reducedMotion?: boolean | undefined;
+  /** 当遮罩开始淡出、即将露出主界面时回调（用于提前解除 #root 冻结） */
+  readonly onBeforeRevealWorkbench?: (() => void) | undefined;
+  /** 全流程（含汇聚与无缝交接）彻底完成后回调 */
+  readonly onComplete?: (() => void) | undefined;
+}
+
+export interface SignatureSplashController {
+  readonly stop: (options?: { readonly restoreBrand?: boolean }) => void;
+  readonly fastSkip: (fadeMs?: number) => void;
+}
+
+const SIGNATURE_SPECS: ReadonlyArray<StrokeSpec> = [
+  {
+    segs: [
+      [
+        [205, 138],
+        [192, 200],
+        [164, 305],
+        [134, 392],
+      ],
+      [
+        [134, 392],
+        [118, 434],
+        [86, 444],
+        [72, 422],
+      ],
+    ],
+    start: 0.0,
+    dur: 0.34,
+    slices: 12,
+  },
+  {
+    segs: [
+      [
+        [108, 198],
+        [148, 136],
+        [240, 102],
+        [326, 114],
+      ],
+      [
+        [326, 114],
+        [398, 124],
+        [412, 198],
+        [348, 250],
+      ],
+      [
+        [348, 250],
+        [292, 294],
+        [202, 292],
+        [164, 272],
+      ],
+    ],
+    start: 0.38,
+    dur: 0.44,
+    slices: 16,
+  },
+  {
+    segs: [
+      [
+        [305, 360],
+        [346, 330],
+        [386, 278],
+        [404, 252],
+      ],
+      [
+        [404, 252],
+        [418, 258],
+        [434, 260],
+        [450, 256],
+      ],
+      [
+        [450, 256],
+        [442, 304],
+        [438, 354],
+        [452, 376],
+      ],
+      [
+        [452, 376],
+        [464, 392],
+        [488, 368],
+        [516, 326],
+      ],
+      [
+        [516, 326],
+        [534, 298],
+        [546, 274],
+        [554, 256],
+      ],
+      [
+        [554, 256],
+        [544, 306],
+        [538, 356],
+        [552, 378],
+      ],
+      [
+        [552, 378],
+        [566, 392],
+        [596, 364],
+        [628, 314],
+      ],
+      [
+        [628, 314],
+        [648, 282],
+        [662, 256],
+        [670, 244],
+      ],
+      [
+        [670, 244],
+        [692, 274],
+        [708, 324],
+        [684, 366],
+      ],
+      [
+        [684, 366],
+        [662, 394],
+        [620, 392],
+        [608, 366],
+      ],
+      [
+        [608, 366],
+        [642, 356],
+        [698, 344],
+        [744, 302],
+      ],
+      [
+        [744, 302],
+        [766, 280],
+        [782, 254],
+        [790, 248],
+      ],
+      [
+        [790, 248],
+        [782, 298],
+        [774, 348],
+        [774, 378],
+      ],
+      [
+        [774, 378],
+        [792, 316],
+        [826, 254],
+        [858, 252],
+      ],
+      [
+        [858, 252],
+        [872, 252],
+        [856, 320],
+        [848, 378],
+      ],
+      [
+        [848, 378],
+        [868, 314],
+        [904, 252],
+        [936, 252],
+      ],
+      [
+        [936, 252],
+        [952, 254],
+        [934, 324],
+        [938, 372],
+      ],
+      [
+        [938, 372],
+        [944, 390],
+        [974, 374],
+        [1006, 322],
+      ],
+      [
+        [1006, 322],
+        [1024, 292],
+        [1036, 266],
+        [1042, 254],
+      ],
+      [
+        [1042, 254],
+        [1030, 314],
+        [1028, 368],
+        [1046, 384],
+      ],
+      [
+        [1046, 384],
+        [1068, 396],
+        [1106, 344],
+        [1132, 256],
+      ],
+      [
+        [1132, 256],
+        [1120, 318],
+        [1118, 366],
+        [1136, 382],
+      ],
+      [
+        [1136, 382],
+        [1156, 394],
+        [1188, 356],
+        [1214, 308],
+      ],
+      [
+        [1214, 308],
+        [1234, 272],
+        [1252, 254],
+        [1268, 256],
+      ],
+      [
+        [1268, 256],
+        [1292, 262],
+        [1316, 346],
+        [1346, 378],
+      ],
+      [
+        [1346, 378],
+        [1372, 398],
+        [1422, 358],
+        [1468, 298],
+      ],
+    ],
+    start: 0.88,
+    dur: 1.42,
+    slices: 54,
+  },
+  {
+    segs: [
+      [
+        [1378, 254],
+        [1328, 302],
+        [1274, 358],
+        [1222, 412],
+      ],
+    ],
+    start: 2.38,
+    dur: 0.18,
+    slices: 8,
+  },
+  {
+    segs: [
+      [
+        [566, 178],
+        [574, 186],
+        [580, 198],
+        [574, 210],
+      ],
+    ],
+    start: 2.62,
+    dur: 0.13,
+    slices: 4,
+  },
+];
+
+// 依次对应 P, r, i, s, m, u, x 在 viewBox (1520×560) 内的归一化起飞锚点
+const SIGNATURE_LETTER_ANCHORS_UV: ReadonlyArray<readonly [number, number]> = [
+  [0.16, 0.48],
+  [0.3, 0.56],
+  [0.37, 0.52],
+  [0.44, 0.57],
+  [0.57, 0.56],
+  [0.72, 0.57],
+  [0.86, 0.56],
+];
+
+let cachedSignatureGeometry: SignatureGeometry | null = null;
+
+function evalCubic(p0: Vec2, c1: Vec2, c2: Vec2, p1: Vec2, t: number): SampledPoint {
+  const u = 1 - t;
+  const x = u * u * u * p0[0] + 3 * u * u * t * c1[0] + 3 * u * t * t * c2[0] + t * t * t * p1[0];
+  const y = u * u * u * p0[1] + 3 * u * u * t * c1[1] + 3 * u * t * t * c2[1] + t * t * t * p1[1];
+  const dx =
+    3 * u * u * (c1[0] - p0[0]) + 6 * u * t * (c2[0] - c1[0]) + 3 * t * t * (p1[0] - c2[0]);
+  const dy =
+    3 * u * u * (c1[1] - p0[1]) + 6 * u * t * (c2[1] - c1[1]) + 3 * t * t * (p1[1] - c2[1]);
+  const len = Math.hypot(dx, dy) || 1;
+  return { x, y, tx: dx / len, ty: dy / len, s: 0, hw: 2 };
+}
+
+function sampleStroke(segments: ReadonlyArray<CubicSeg>, stepPx = 4): SampledPoint[] {
+  const raw: SampledPoint[] = [];
+  for (const [p0, c1, c2, p1] of segments) {
+    const approxLen =
+      Math.hypot(c1[0] - p0[0], c1[1] - p0[1]) +
+      Math.hypot(c2[0] - c1[0], c2[1] - c1[1]) +
+      Math.hypot(p1[0] - c2[0], p1[1] - c2[1]);
+    const steps = Math.max(10, Math.ceil(approxLen / stepPx));
+    for (let i = 0; i <= steps; i++) {
+      if (i === 0 && raw.length > 0) continue;
+      raw.push(evalCubic(p0, c1, c2, p1, i / steps));
+    }
+  }
+  let acc = 0;
+  if (raw.length > 0) {
+    raw[0]!.s = 0;
+  }
+  for (let i = 1; i < raw.length; i++) {
+    const cur = raw[i]!;
+    const prev = raw[i - 1]!;
+    acc += Math.hypot(cur.x - prev.x, cur.y - prev.y);
+    cur.s = acc;
+  }
+  const total = acc || 1;
+  const ax = Math.cos(-0.62);
+  const ay = Math.sin(-0.62);
+  for (const pt of raw) {
+    const down = Math.max(0, Math.min(1, (pt.ty + 0.35) / 1.35));
+    const nibCross = Math.abs(pt.tx * ay - pt.ty * ax);
+    const taper = Math.pow(Math.min(1, pt.s / 16, (total - pt.s) / 22), 0.65);
+    const base = 2.6 + 5.2 * (0.65 * down + 0.35 * nibCross);
+    pt.hw = Math.max(1.2, base * (0.28 + 0.72 * taper));
+  }
+  return raw;
+}
+
+function buildRibbonPath(
+  pts: ReadonlyArray<SampledPoint>,
+  startIdx: number,
+  endIdx: number,
+): string {
+  const left: Vec2[] = [];
+  const right: Vec2[] = [];
+  for (let i = startIdx; i <= endIdx; i++) {
+    const p = pts[i]!;
+    left.push([p.x + -p.ty * p.hw, p.y + p.tx * p.hw]);
+    right.push([p.x - -p.ty * p.hw, p.y - p.tx * p.hw]);
+  }
+  if (left.length < 2) return "";
+  const fmt = (p: Vec2) => `${p[0].toFixed(1)} ${p[1].toFixed(1)}`;
+  let d = `M${fmt(left[0]!)}`;
+  for (let i = 1; i < left.length; i++) {
+    d += `L${fmt(left[i]!)}`;
+  }
+  const lastP = pts[endIdx]!;
+  const firstP = pts[startIdx]!;
+  d += `Q${(lastP.x + lastP.tx * lastP.hw * 0.7).toFixed(1)} ${(lastP.y + lastP.ty * lastP.hw * 0.7).toFixed(1)} ${fmt(right[right.length - 1]!)}`;
+  for (let i = right.length - 2; i >= 0; i--) {
+    d += `L${fmt(right[i]!)}`;
+  }
+  d += `Q${(firstP.x - firstP.tx * firstP.hw * 0.7).toFixed(1)} ${(firstP.y - firstP.ty * firstP.hw * 0.7).toFixed(1)} ${fmt(left[0]!)}Z`;
+  return d;
+}
+
+/**
+ * 构建并缓存 `Prismux` 94 帧可变笔锋丝带签名几何数据。
+ */
+export function getPrismuxSignatureGeometry(): SignatureGeometry {
+  if (cachedSignatureGeometry) {
+    return cachedSignatureGeometry;
+  }
+  const frames: SignatureFrame[] = [];
+  for (const spec of SIGNATURE_SPECS) {
+    const pts = sampleStroke(spec.segs, 4);
+    for (let k = 0; k < spec.slices; k++) {
+      const i0 = Math.max(0, Math.floor((k / spec.slices) * (pts.length - 1)) - 1);
+      const i1 = Math.min(pts.length - 1, Math.ceil(((k + 1) / spec.slices) * (pts.length - 1)));
+      if (i1 > i0) {
+        frames.push({
+          at: Number((spec.start + (k / spec.slices) * spec.dur).toFixed(3)),
+          d: buildRibbonPath(pts, i0, i1),
+        });
+      }
+    }
+  }
+  cachedSignatureGeometry = { w: 1520, h: 560, end: 2.75, frames };
+  return cachedSignatureGeometry;
+}
+
+/**
+ * 解析当前明暗模式下的签名墨色与底色配置。
+ */
+export function resolveSignatureIntroPalette(
+  doc: Document | undefined = typeof document !== "undefined" ? document : undefined,
+): SignatureThemePalette {
+  const isDark = doc?.documentElement?.classList?.contains("dark") ?? true;
+  if (isDark) {
+    return {
+      isDark: true,
+      inkHex: "#f2f5fc",
+      inkRgb: [242 / 255, 245 / 255, 252 / 255],
+      backdropCss: "#090c14",
+    };
+  }
+  return {
+    isDark: false,
+    inkHex: "#171614",
+    inkRgb: [23 / 255, 22 / 255, 20 / 255],
+    backdropCss: "#f3f1ec",
+  };
+}
+
+/**
+ * 控制主界面左上角品牌区在极简开屏汇聚期间的隐藏与图标显影状态。
+ */
+export function setBootBrandPendingState(
+  pending: boolean,
+  iconReady = false,
+  doc: Document | undefined = typeof document !== "undefined" ? document : undefined,
+): void {
+  const dataset = doc?.documentElement?.dataset;
+  if (!dataset) return;
+  if (pending) {
+    dataset.pmxBootBrandPending = "1";
+    if (iconReady) {
+      dataset.pmxBootBrandIconReady = "1";
+    } else {
+      delete dataset.pmxBootBrandIconReady;
+    }
+  } else {
+    delete dataset.pmxBootBrandPending;
+    delete dataset.pmxBootBrandIconReady;
+  }
+}
+
+function isRectVisible(rect: DOMRect | undefined): rect is DOMRect {
+  if (!rect) return false;
+  return (
+    Number.isFinite(rect.width) && Number.isFinite(rect.height) && rect.width > 2 && rect.height > 2
+  );
+}
+
+/**
+ * 测量主界面左上角可见的 `Prismux` logo 文案与逐字符屏幕坐标，以及真实渲染字体与文字色。
+ */
+export function measureTopLeftBrandTarget(
+  doc: Document | undefined = typeof document !== "undefined" ? document : undefined,
+): MeasuredBrandTarget {
+  const vw = typeof window !== "undefined" ? window.innerWidth || 1280 : 1280;
+  const fallbackLeft = 42;
+  const fallbackTop = 15;
+  const fallbackWidth = 56;
+  const fallbackHeight = 18;
+  const palette = resolveSignatureIntroPalette(doc);
+
+  const fallbackGlyphs: BrandGlyphTargetRect[] = PRISMUX_SIGNATURE_LETTERS.map((letter, idx) => {
+    const step = fallbackWidth / PRISMUX_SIGNATURE_LETTERS.length;
+    const left = fallbackLeft + idx * step;
+    return {
+      letter,
+      left,
+      top: fallbackTop,
+      width: step,
+      height: fallbackHeight,
+      centerX: left + step * 0.5,
+      centerY: fallbackTop + fallbackHeight * 0.5,
+    };
+  });
+
+  const fallbackResult: MeasuredBrandTarget = {
+    found: false,
+    wordmarkEl: null,
+    iconEl: null,
+    rect: {
+      left: fallbackLeft,
+      top: fallbackTop,
+      width: fallbackWidth,
+      height: fallbackHeight,
+      centerX: fallbackLeft + fallbackWidth * 0.5,
+      centerY: fallbackTop + fallbackHeight * 0.5,
+    },
+    glyphRects: fallbackGlyphs,
+    typography: {
+      fontFamily:
+        '"Inter", "Plus Jakarta Sans", "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif',
+      fontSize: "14px",
+      fontWeight: "600",
+      letterSpacing: "-0.025em",
+      lineHeight: "20px",
+      color: palette.inkHex,
+      textShadow: "none",
+    },
+  };
+
+  if (!doc || typeof doc.querySelectorAll !== "function") {
+    return fallbackResult;
+  }
+
+  const candidates = Array.from(
+    doc.querySelectorAll<HTMLElement>('[data-pmx-brand-wordmark="true"]'),
+  );
+  let chosen: HTMLElement | null = null;
+  let chosenRect: DOMRect | null = null;
+
+  for (const el of candidates) {
+    const rect = el.getBoundingClientRect?.();
+    if (!isRectVisible(rect)) continue;
+    // 跳过屏幕外或被隐藏容器折叠掉的副本
+    if (rect.right <= 0 || rect.left >= vw || rect.bottom <= 0) continue;
+    const style = typeof window !== "undefined" ? window.getComputedStyle?.(el) : null;
+    if (style && (style.display === "none" || style.visibility === "hidden")) continue;
+    chosen = el;
+    chosenRect = rect;
+    break;
+  }
+
+  if (!chosen || !chosenRect) {
+    return fallbackResult;
+  }
+
+  const brandWrap = chosen.closest?.('[data-pmx-brand-mark="true"]');
+  const iconEl =
+    brandWrap?.querySelector?.<HTMLElement>('[data-pmx-brand-logo-icon="true"]') ?? null;
+
+  const computed = typeof window !== "undefined" ? window.getComputedStyle?.(chosen) : null;
+  const typography = {
+    fontFamily: computed?.fontFamily || fallbackResult.typography.fontFamily,
+    fontSize: computed?.fontSize || fallbackResult.typography.fontSize,
+    fontWeight: computed?.fontWeight || fallbackResult.typography.fontWeight,
+    letterSpacing: computed?.letterSpacing || fallbackResult.typography.letterSpacing,
+    lineHeight: computed?.lineHeight || fallbackResult.typography.lineHeight,
+    color: computed?.color || fallbackResult.typography.color,
+    textShadow: computed?.textShadow || "none",
+  };
+
+  // 使用 Range API 逐字符测量真实屏幕坐标，确保每个字母像素级精准落位
+  const glyphRects: BrandGlyphTargetRect[] = [];
+  let textNode: Text | null = null;
+  for (const child of Array.from(chosen.childNodes)) {
+    if (child.nodeType === 3 && (child.textContent ?? "").includes("Prismux")) {
+      textNode = child as Text;
+      break;
+    }
+  }
+
+  let rangeMeasured = false;
+  if (textNode && typeof doc.createRange === "function") {
+    const rawText = textNode.textContent ?? "";
+    const baseOffset = rawText.indexOf("Prismux");
+    if (baseOffset >= 0) {
+      const measured: BrandGlyphTargetRect[] = [];
+      let allValid = true;
+      for (let i = 0; i < PRISMUX_SIGNATURE_LETTERS.length; i++) {
+        try {
+          const range = doc.createRange();
+          range.setStart(textNode, baseOffset + i);
+          range.setEnd(textNode, baseOffset + i + 1);
+          const r = range.getBoundingClientRect?.();
+          if (isRectVisible(r)) {
+            measured.push({
+              letter: PRISMUX_SIGNATURE_LETTERS[i]!,
+              left: r.left,
+              top: r.top,
+              width: r.width,
+              height: r.height,
+              centerX: r.left + r.width * 0.5,
+              centerY: r.top + r.height * 0.5,
+            });
+          } else {
+            allValid = false;
+            break;
+          }
+        } catch {
+          allValid = false;
+          break;
+        }
+      }
+      if (allValid && measured.length === PRISMUX_SIGNATURE_LETTERS.length) {
+        glyphRects.push(...measured);
+        rangeMeasured = true;
+      }
+    }
+  }
+
+  if (!rangeMeasured) {
+    // 按字符视觉字宽权重进行几何兜底分布
+    const weights = [1.12, 0.72, 0.52, 0.92, 1.44, 1.02, 0.96];
+    const totalWeight = weights.reduce((sum, w) => sum + w, 0);
+    let cursorX = chosenRect.left;
+    for (let i = 0; i < PRISMUX_SIGNATURE_LETTERS.length; i++) {
+      const w = (chosenRect.width * weights[i]!) / totalWeight;
+      glyphRects.push({
+        letter: PRISMUX_SIGNATURE_LETTERS[i]!,
+        left: cursorX,
+        top: chosenRect.top,
+        width: w,
+        height: chosenRect.height,
+        centerX: cursorX + w * 0.5,
+        centerY: chosenRect.top + chosenRect.height * 0.5,
+      });
+      cursorX += w;
+    }
+  }
+
+  return {
+    found: true,
+    wordmarkEl: chosen,
+    iconEl,
+    rect: {
+      left: chosenRect.left,
+      top: chosenRect.top,
+      width: chosenRect.width,
+      height: chosenRect.height,
+      centerX: chosenRect.left + chosenRect.width * 0.5,
+      centerY: chosenRect.top + chosenRect.height * 0.5,
+    },
+    glyphRects,
+    typography,
+  };
+}
+
+const SMOKE_VERT = `
+  attribute vec2 p;
+  varying vec2 vUv;
+  void main() {
+    vUv = p * 0.5 + 0.5;
+    gl_Position = vec4(p, 0.0, 1.0);
+  }
+`;
+
+const SMOKE_FRAG = `
+  precision highp float;
+  uniform sampler2D uTex;
+  uniform float uT;
+  uniform float uGather;
+  uniform vec2 uRes;
+  uniform vec2 uTargetUv;
+  uniform vec3 uInk;
+  varying vec2 vUv;
+
+  float hash(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  float noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+      mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
+      f.y
+    );
+  }
+
+  float fbm(vec2 p) {
+    float a = 0.5;
+    float s = 0.0;
+    for (int i = 0; i < 4; i++) {
+      s += a * noise(p);
+      p = p * 2.03 + vec2(1.7, 9.2);
+      a *= 0.5;
+    }
+    return s;
+  }
+
+  float fbm3(vec2 p) {
+    float a = 0.5;
+    float s = 0.0;
+    for (int i = 0; i < 3; i++) {
+      s += a * noise(p);
+      p = p * 2.03 + vec2(1.7, 9.2);
+      a *= 0.5;
+    }
+    return s * 1.07;
+  }
+
+  void main() {
+    float asp = uRes.x / max(1.0, uRes.y);
+    float t = uT;
+    float e = t * t * (3.0 - 2.0 * t);
+    float g = uGather * uGather * (3.0 - 2.0 * uGather);
+
+    // 逆向流场：前段笔迹自然化烟弥散，后段轻烟带着微风向左上角品牌区柔雾牵引收束
+    vec2 driftToTarget = (uTargetUv - vec2(0.5, 0.5)) * g * 0.54;
+    float shrinkScale = mix(1.0, 0.54, g);
+    vec2 uvWarped = uTargetUv + (vUv - driftToTarget - uTargetUv) / shrinkScale;
+
+    vec2 p = vec2(uvWarped.x * asp, uvWarped.y);
+    vec2 w1 = vec2(
+      fbm(p * 2.1 + vec2(0.0, -t * 0.8)),
+      fbm(p * 2.1 + vec2(4.7, 2.3 - t * 0.8))
+    ) - 0.5;
+    float lift = 0.5 + fbm(p * 1.4 + 7.0);
+    float dither = hash(gl_FragCoord.xy + fract(t) * 91.7);
+
+    float a = 0.0;
+    float ws = 0.0;
+    for (int i = 0; i < 8; i++) {
+      float k = (float(i) + dither) / 8.0;
+      float kk = 0.22 + 0.78 * k;
+      vec2 q = p;
+      q.y -= e * kk * 0.22 * lift;
+      q.x -= e * kk * 0.04;
+      vec2 c = vec2(
+        fbm3(q * 4.6 + vec2(1.3, -t * 1.5)),
+        fbm3(q * 4.6 + vec2(8.1, -t * 1.5))
+      ) - 0.5;
+      q += (w1 * 0.24 + c * 0.14) * e * kk;
+      vec2 sampleUv = vec2(q.x / asp, q.y);
+      if (sampleUv.x < 0.0 || sampleUv.x > 1.0 || sampleUv.y < 0.0 || sampleUv.y > 1.0) {
+        ws += 1.0 - 0.45 * k;
+        continue;
+      }
+      float lod = min(log2(1.0 + e * (6.0 + kk * 34.0)) + g * 1.15, 5.0);
+      float w = 1.0 - 0.45 * k;
+      a += texture2D(uTex, sampleUv, lod).a * w;
+      ws += w;
+    }
+
+    a /= max(ws, 0.001);
+    a = min(a * mix(1.0, 3.0, smoothstep(0.0, 0.45, t)), 0.78);
+    a *= 1.0 - smoothstep(0.26, 0.86, t);
+    gl_FragColor = vec4(uInk * a, a);
+  }
+`;
+
+interface SmokeRenderer {
+  capture: (svgEl: SVGSVGElement, frames: ReadonlyArray<SignatureFrame>) => boolean;
+  setInk: (rgb: readonly [number, number, number]) => void;
+  setTargetUv: (u: number, v: number) => void;
+  render: (t: number, gather: number) => void;
+  destroy: () => void;
+}
+
+function createSignatureSmokeRenderer(
+  canvas: HTMLCanvasElement,
+  stageEl: HTMLElement,
+  initialInk: readonly [number, number, number],
+): SmokeRenderer | null {
+  let gl: WebGLRenderingContext | null = null;
+  try {
+    gl = canvas.getContext("webgl", {
+      premultipliedAlpha: true,
+      alpha: true,
+      antialias: false,
+      powerPreference: "high-performance",
+    });
+  } catch {
+    gl = null;
+  }
+  if (!gl) return null;
+
+  const prog = gl.createProgram();
+  if (!prog) return null;
+
+  const shaders: WebGLShader[] = [];
+  for (const [type, src] of [
+    [gl.VERTEX_SHADER, SMOKE_VERT],
+    [gl.FRAGMENT_SHADER, SMOKE_FRAG],
+  ] as const) {
+    const sh = gl.createShader(type);
+    if (!sh) {
+      gl.deleteProgram(prog);
+      return null;
+    }
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+      gl.deleteShader(sh);
+      gl.deleteProgram(prog);
+      return null;
+    }
+    gl.attachShader(prog, sh);
+    shaders.push(sh);
+  }
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    for (const sh of shaders) gl.deleteShader(sh);
+    gl.deleteProgram(prog);
+    return null;
+  }
+
+  gl.useProgram(prog);
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, "p");
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+  const uT = gl.getUniformLocation(prog, "uT");
+  const uGather = gl.getUniformLocation(prog, "uGather");
+  const uRes = gl.getUniformLocation(prog, "uRes");
+  const uTargetUv = gl.getUniformLocation(prog, "uTargetUv");
+  const uInk = gl.getUniformLocation(prog, "uInk");
+  const uTex = gl.getUniformLocation(prog, "uTex");
+
+  gl.uniform3fv(uInk, new Float32Array(initialInk));
+  gl.uniform2f(uTargetUv, 0.08, 0.94);
+  gl.uniform1i(uTex, 0);
+
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+  gl.clearColor(0, 0, 0, 0);
+
+  let curScale = 0;
+  let vp: [number, number] = [0, 0];
+  let destroyed = false;
+
+  const setScale = (scale: number) => {
+    if (!gl || destroyed || scale === curScale) return;
+    curScale = scale;
+    const w = Math.max(2, Math.round(vp[0] * scale));
+    const h = Math.max(2, Math.round(vp[1] * scale));
+    canvas.width = w;
+    canvas.height = h;
+    gl.viewport(0, 0, w, h);
+    gl.uniform2f(uRes, w, h);
+  };
+
+  return {
+    capture(svgEl, frames) {
+      if (!gl || destroyed || typeof Path2D !== "function") return false;
+      const sr = stageEl.getBoundingClientRect();
+      const r = svgEl.getBoundingClientRect();
+      if (sr.width < 2 || sr.height < 2 || r.width < 2 || r.height < 2) return false;
+
+      vp = [sr.width, sr.height];
+      curScale = 0;
+      setScale(1);
+
+      const off = document.createElement("canvas");
+      off.width = 2048;
+      off.height = 1024;
+      const ctx = off.getContext("2d");
+      if (!ctx) return false;
+
+      const vb = svgEl.viewBox?.baseVal;
+      const vbWidth = vb && vb.width > 0 ? vb.width : 1520;
+      const vbX = vb ? vb.x : 0;
+      const vbY = vb ? vb.y : 0;
+      const ratio = r.width / vbWidth;
+
+      ctx.scale(off.width / sr.width, off.height / sr.height);
+      ctx.translate(r.left - sr.left - vbX * ratio, r.top - sr.top - vbY * ratio);
+      ctx.scale(ratio, ratio);
+      ctx.fillStyle = "#000";
+      for (const frame of frames) {
+        if (frame.d) {
+          const ribbonPath = new Path2D(frame.d);
+          ctx.fill(ribbonPath);
+        }
+      }
+
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, off);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      off.width = 0;
+      off.height = 0;
+      return true;
+    },
+    setInk(rgb) {
+      if (!gl || destroyed) return;
+      gl.useProgram(prog);
+      gl.uniform3fv(uInk, new Float32Array(rgb));
+    },
+    setTargetUv(u, v) {
+      if (!gl || destroyed) return;
+      gl.useProgram(prog);
+      gl.uniform2f(uTargetUv, u, v);
+    },
+    render(t, gather) {
+      if (!gl || destroyed) return;
+      if (t > 0.14) setScale(0.72);
+      gl.useProgram(prog);
+      gl.uniform1f(uT, t);
+      gl.uniform1f(uGather, gather);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    },
+    destroy() {
+      if (destroyed) return;
+      destroyed = true;
+      try {
+        if (gl) {
+          if (tex) gl.deleteTexture(tex);
+          if (buf) gl.deleteBuffer(buf);
+          for (const sh of shaders) gl.deleteShader(sh);
+          gl.deleteProgram(prog);
+          gl.getExtension("WEBGL_lose_context")?.loseContext();
+        }
+      } catch {}
+      gl = null;
+      canvas.width = 0;
+      canvas.height = 0;
+    },
+  };
+}
+
+function nowMs(): number {
+  return typeof performance !== "undefined" && typeof performance.now === "function"
+    ? performance.now()
+    : Date.now();
+}
+
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+function easeOutCubic(t: number): number {
+  const u = clamp01(t);
+  return 1 - Math.pow(1 - u, 3);
+}
+
+function easeInOutCubic(t: number): number {
+  const u = clamp01(t);
+  return u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+}
+
+function easeOutQuint(t: number): number {
+  const u = clamp01(t);
+  return 1 - Math.pow(1 - u, 5);
+}
+
+interface ConvergingGlyphState {
+  readonly el: HTMLSpanElement;
+  readonly startX: number;
+  readonly startY: number;
+  readonly ctrlX: number;
+  readonly ctrlY: number;
+  readonly targetX: number;
+  readonly targetY: number;
+  readonly delayFrac: number;
+  readonly startScale: number;
+  readonly startRotDeg: number;
+  readonly targetFound: boolean;
+}
+
+/**
+ * 挂载并运行 Prismux 新极简签名-烟雾-汇聚开屏动效。
+ * 支持从冷启动 `index.html` DOM 无缝接管，也支持设置页一键完整重播预览。
+ */
+export function mountMinimalSignatureSplash(
+  overlayEl: HTMLElement,
+  options: MountSignatureSplashOptions = {},
+): SignatureSplashController {
+  const doc = overlayEl.ownerDocument ?? document;
+  const sigGeometry = getPrismuxSignatureGeometry();
+  const speed = options.speed && options.speed > 0 ? options.speed : 1;
+  const reducedMotion = Boolean(options.reducedMotion);
+
+  let stopped = false;
+  let rafId = 0;
+  let handoffTimer: ReturnType<typeof setTimeout> | null = null;
+  let skipTimer: ReturnType<typeof setTimeout> | null = null;
+  let themeObserver: MutationObserver | null = null;
+  let smokeRenderer: SmokeRenderer | null = null;
+
+  // 确保舞台子节点就绪（优先复用冷启动 DOM 避免重启闪烁）
+  let backdropEl = overlayEl.querySelector<HTMLElement>('[data-pmx-sig-backdrop="true"]');
+  if (!backdropEl) {
+    backdropEl = doc.createElement("div");
+    backdropEl.className = "pmx-sig-backdrop";
+    backdropEl.dataset.pmxSigBackdrop = "true";
+    backdropEl.setAttribute("aria-hidden", "true");
+    overlayEl.prepend(backdropEl);
+  }
+
+  let grainEl = overlayEl.querySelector<HTMLElement>('[data-pmx-sig-grain="true"]');
+  if (!grainEl) {
+    grainEl = doc.createElement("div");
+    grainEl.className = "pmx-sig-grain";
+    grainEl.dataset.pmxSigGrain = "true";
+    grainEl.setAttribute("aria-hidden", "true");
+    backdropEl.appendChild(grainEl);
+  }
+
+  let stageEl = overlayEl.querySelector<HTMLElement>('[data-pmx-sig-stage="true"]');
+  if (!stageEl) {
+    stageEl = doc.createElement("div");
+    stageEl.className = "pmx-sig-stage";
+    stageEl.dataset.pmxSigStage = "true";
+    overlayEl.appendChild(stageEl);
+  }
+
+  let svgEl = stageEl.querySelector<SVGSVGElement>('[data-pmx-sig-svg="true"]');
+  if (!svgEl) {
+    svgEl = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svgEl.setAttribute("class", "pmx-sig-svg");
+    svgEl.setAttribute("data-pmx-sig-svg", "true");
+    svgEl.setAttribute("aria-hidden", "true");
+    stageEl.appendChild(svgEl);
+  }
+  svgEl.setAttribute("viewBox", `0 0 ${sigGeometry.w} ${sigGeometry.h}`);
+
+  let pathEls = Array.from(svgEl.querySelectorAll<SVGPathElement>("path"));
+  if (pathEls.length !== sigGeometry.frames.length) {
+    svgEl.innerHTML = "";
+    pathEls = sigGeometry.frames.map((frame) => {
+      const p = doc.createElementNS("http://www.w3.org/2000/svg", "path");
+      p.setAttribute("d", frame.d);
+      p.style.opacity = reducedMotion ? "1" : "0";
+      svgEl!.appendChild(p);
+      return p;
+    });
+  }
+
+  let smokeCanvas = overlayEl.querySelector<HTMLCanvasElement>('[data-pmx-sig-smoke="true"]');
+  if (!smokeCanvas) {
+    smokeCanvas = doc.createElement("canvas");
+    smokeCanvas.className = "pmx-sig-smoke";
+    smokeCanvas.dataset.pmxSigSmoke = "true";
+    smokeCanvas.setAttribute("aria-hidden", "true");
+    overlayEl.appendChild(smokeCanvas);
+  }
+
+  let convergeLayer = overlayEl.querySelector<HTMLElement>('[data-pmx-sig-converge="true"]');
+  if (!convergeLayer) {
+    convergeLayer = doc.createElement("div");
+    convergeLayer.className = "pmx-sig-converge-layer";
+    convergeLayer.dataset.pmxSigConverge = "true";
+    convergeLayer.setAttribute("aria-hidden", "true");
+    overlayEl.appendChild(convergeLayer);
+  }
+  convergeLayer.innerHTML = "";
+
+  const cubeCornerEl = overlayEl.querySelector<HTMLElement>('[data-pmx-boot-cube-corner="true"]');
+  const skipHintEl = overlayEl.querySelector<HTMLElement>('[data-pmx-sig-skip-hint="true"]');
+
+  let palette = resolveSignatureIntroPalette(doc);
+  smokeRenderer = reducedMotion
+    ? null
+    : createSignatureSmokeRenderer(smokeCanvas, overlayEl, palette.inkRgb);
+
+  if (typeof MutationObserver === "function" && doc.documentElement) {
+    themeObserver = new MutationObserver(() => {
+      palette = resolveSignatureIntroPalette(doc);
+      smokeRenderer?.setInk(palette.inkRgb);
+    });
+    themeObserver.observe(doc.documentElement, {
+      attributes: true,
+      attributeFilter: ["class"],
+    });
+  }
+
+  const cleanupTimers = () => {
+    if (rafId && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    if (handoffTimer !== null) {
+      clearTimeout(handoffTimer);
+      handoffTimer = null;
+    }
+    if (skipTimer !== null) {
+      clearTimeout(skipTimer);
+      skipTimer = null;
+    }
+  };
+
+  const stop = (stopOpts: { readonly restoreBrand?: boolean } = {}) => {
+    if (stopped) return;
+    stopped = true;
+    cleanupTimers();
+    themeObserver?.disconnect();
+    themeObserver = null;
+    smokeRenderer?.destroy();
+    smokeRenderer = null;
+    if (stopOpts.restoreBrand !== false) {
+      setBootBrandPendingState(false, false, doc);
+    }
+  };
+
+  const finishAll = () => {
+    if (stopped) return;
+    setBootBrandPendingState(false, false, doc);
+    stop({ restoreBrand: true });
+    options.onComplete?.();
+  };
+
+  // 减少动态效果模式：静态展示完整签名 → 极速柔和淡出
+  if (reducedMotion) {
+    for (const p of pathEls) p.style.opacity = "1";
+    setBootBrandPendingState(false, false, doc);
+    overlayEl.dataset.pmxSigPhase = "reduced";
+    options.onBeforeRevealWorkbench?.();
+    handoffTimer = setTimeout(() => {
+      handoffTimer = null;
+      if (stopped) return;
+      overlayEl.classList.add("pmx-boot-splash-leaving");
+      skipTimer = setTimeout(() => {
+        skipTimer = null;
+        finishAll();
+      }, 140);
+    }, 180);
+    return {
+      stop,
+      fastSkip() {
+        finishAll();
+      },
+    };
+  }
+
+  // 进入全流程前锁定左上角真实品牌文案为隐藏态，待烟雾汇聚过来再接棒显露
+  setBootBrandPendingState(true, false, doc);
+  overlayEl.dataset.pmxSigPhase = "writing";
+
+  const writeDur = PRISMUX_SIGNATURE_WRITE_DURATION_SEC;
+  const kScale = writeDur / sigGeometry.end;
+  const liftAt = writeDur + PRISMUX_SIGNATURE_HOLD_DURATION_SEC;
+  const smokeDur = PRISMUX_SIGNATURE_SMOKE_DURATION_SEC;
+  const backdropFadeStart = liftAt + PRISMUX_SIGNATURE_BACKDROP_FADE_DELAY_SEC;
+  const backdropFadeDur = PRISMUX_SIGNATURE_BACKDROP_FADE_DURATION_SEC;
+  const convergeStart = liftAt + PRISMUX_SIGNATURE_CONVERGE_DELAY_SEC;
+  const convergeDur = PRISMUX_SIGNATURE_CONVERGE_DURATION_SEC;
+  const handoffAt = convergeStart + convergeDur;
+
+  const initialElapsedSec =
+    typeof options.resumeStartedAtMs === "number" && Number.isFinite(options.resumeStartedAtMs)
+      ? Math.min(liftAt - 0.04, Math.max(0, (nowMs() - options.resumeStartedAtMs) / 1000))
+      : 0;
+
+  let elapsedSec = initialElapsedSec;
+  let lastTickMs: number | null = null;
+  let smokeCaptured = false;
+  let smokeActive = false;
+  let revealedWorkbench = false;
+  let convergeInitialized = false;
+  let iconRevealed = false;
+  let brandHandedOff = false;
+  let convergingGlyphs: ConvergingGlyphState[] = [];
+  let cachedSvgRect: { left: number; top: number; width: number; height: number } | null = null;
+
+  const applyStrokeProgress = (sec: number) => {
+    const strokeFadeWindow = 0.085;
+    for (let i = 0; i < pathEls.length; i++) {
+      const startAt = sigGeometry.frames[i]!.at * kScale;
+      const p = clamp01((sec - startAt) / strokeFadeWindow);
+      pathEls[i]!.style.opacity = p.toFixed(3);
+    }
+  };
+
+  // 先同步一次初始笔画进度（接管冷启动时保证零跳帧）
+  applyStrokeProgress(elapsedSec);
+
+  const initSmokePhase = () => {
+    if (smokeCaptured) return;
+    smokeCaptured = true;
+    overlayEl.dataset.pmxSigPhase = "smoke";
+
+    // 记录签名在屏幕上的真实位置，供后续字母汇聚作为精准起点
+    const sr = svgEl!.getBoundingClientRect?.();
+    if (sr && sr.width > 2 && sr.height > 2) {
+      cachedSvgRect = { left: sr.left, top: sr.top, width: sr.width, height: sr.height };
+    } else {
+      const vw = typeof window !== "undefined" ? window.innerWidth || 1280 : 1280;
+      const vh = typeof window !== "undefined" ? window.innerHeight || 800 : 800;
+      const w = Math.min(vw * 0.66, 560);
+      const h = (w * sigGeometry.h) / sigGeometry.w;
+      cachedSvgRect = { left: (vw - w) * 0.5, top: (vh - h) * 0.5, width: w, height: h };
+    }
+
+    // 测量左上角目标坐标并告诉 WebGL 烟雾往左上角牵引
+    const target = measureTopLeftBrandTarget(doc);
+    const stageRect = overlayEl.getBoundingClientRect?.();
+    const sw = stageRect && stageRect.width > 1 ? stageRect.width : window.innerWidth || 1280;
+    const sh = stageRect && stageRect.height > 1 ? stageRect.height : window.innerHeight || 800;
+    const targetU = clamp01(target.rect.centerX / sw);
+    const targetV = clamp01(1 - target.rect.centerY / sh);
+    smokeRenderer?.setTargetUv(targetU, targetV);
+
+    // 确保全部笔画完全不透明后再光栅化到 WebGL 纹理
+    for (const p of pathEls) p.style.opacity = "1";
+
+    if (smokeRenderer && smokeRenderer.capture(svgEl!, sigGeometry.frames)) {
+      smokeActive = true;
+      smokeRenderer.render(0, 0);
+      smokeCanvas!.style.display = "block";
+    }
+  };
+
+  const initConvergePhase = () => {
+    if (convergeInitialized) return;
+    convergeInitialized = true;
+    overlayEl.dataset.pmxSigPhase = "converging";
+
+    const target = measureTopLeftBrandTarget(doc);
+    const vw = typeof window !== "undefined" ? window.innerWidth || 1280 : 1280;
+    const vh = typeof window !== "undefined" ? window.innerHeight || 800 : 800;
+    const baseBox = cachedSvgRect ?? {
+      left: vw * 0.22,
+      top: vh * 0.38,
+      width: Math.min(vw * 0.56, 520),
+      height: 180,
+    };
+
+    convergeLayer!.innerHTML = "";
+    convergingGlyphs = target.glyphRects.map((glyph, idx) => {
+      const span = doc.createElement("span");
+      span.className = "pmx-sig-glyph";
+      span.dataset.pmxSigGlyph = glyph.letter;
+      span.textContent = glyph.letter;
+      span.style.fontFamily = target.typography.fontFamily;
+      span.style.fontSize = target.typography.fontSize;
+      span.style.fontWeight = target.typography.fontWeight;
+      span.style.lineHeight = `${Math.max(12, glyph.height).toFixed(1)}px`;
+      span.style.color = target.typography.color;
+      if (target.typography.textShadow && target.typography.textShadow !== "none") {
+        span.style.textShadow = target.typography.textShadow;
+      }
+      span.style.opacity = "0";
+      convergeLayer!.appendChild(span);
+
+      const anchorUv = SIGNATURE_LETTER_ANCHORS_UV[idx] ?? [0.5, 0.52];
+      // 从烟雾略微抬升扩散后的中心区域起飞
+      const startX = baseBox.left + baseBox.width * anchorUv[0];
+      const startY = baseBox.top + baseBox.height * anchorUv[1] - 26;
+      const targetX = glyph.left;
+      const targetY = glyph.top;
+
+      // 优美的上扬流光贝塞尔控制点，7 个字母略带弧度错落
+      const midX = startX + (targetX - startX) * 0.42 - idx * 8;
+      const arcLift = Math.min(110, Math.max(36, Math.abs(startY - targetY) * 0.32)) + idx * 6;
+      const ctrlY = Math.min(startY, targetY) + Math.abs(startY - targetY) * 0.18 - arcLift * 0.35;
+
+      return {
+        el: span,
+        startX,
+        startY,
+        ctrlX: midX,
+        ctrlY,
+        targetX,
+        targetY,
+        delayFrac: idx * 0.044,
+        startScale: 2.35 + (idx === 0 ? 0.25 : 0),
+        startRotDeg: (idx - 3) * 4.2,
+        targetFound: target.found,
+      };
+    });
+  };
+
+  const updateConvergeFrame = (rawProgress: number) => {
+    const pGlobal = clamp01(rawProgress);
+
+    // 进度过半时同步点亮左上角 Prismux 图标徽章（在字母落定前夕衔接）
+    if (!iconRevealed && pGlobal >= 0.48) {
+      iconRevealed = true;
+      setBootBrandPendingState(true, true, doc);
+    }
+
+    for (const g of convergingGlyphs) {
+      const spanDur = 1 - 6 * 0.044;
+      const localP = clamp01((pGlobal - g.delayFrac) / Math.max(0.25, spanDur));
+      const posT = easeOutQuint(localP);
+      const inv = 1 - posT;
+
+      const x = inv * inv * g.startX + 2 * inv * posT * g.ctrlX + posT * posT * g.targetX;
+      const y = inv * inv * g.startY + 2 * inv * posT * g.ctrlY + posT * posT * g.targetY;
+      const scale = g.startScale + (1 - g.startScale) * easeOutCubic(localP);
+      const blurPx = Math.max(0, 16 * Math.pow(1 - easeOutCubic(localP), 1.45));
+      const rot = g.startRotDeg * (1 - easeOutCubic(localP));
+
+      let alpha: number;
+      if (g.targetFound) {
+        alpha =
+          localP < 0.24
+            ? easeOutCubic(localP / 0.24) * 0.94
+            : 0.94 + 0.06 * ((localP - 0.24) / 0.76);
+      } else {
+        // 如果侧边栏当前折叠不可见，则飞向左上角收束并柔滑淡出
+        const fadeIn = clamp01(localP / 0.22);
+        const fadeOut = 1 - clamp01((localP - 0.65) / 0.35);
+        alpha = fadeIn * fadeOut * 0.85;
+      }
+
+      g.el.style.opacity = alpha.toFixed(3);
+      g.el.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) scale(${scale.toFixed(4)}) rotate(${rot.toFixed(2)}deg)`;
+      g.el.style.filter = blurPx > 0.25 ? `blur(${blurPx.toFixed(2)}px)` : "none";
+    }
+  };
+
+  const step = (ts: number) => {
+    if (stopped) return;
+    if (lastTickMs === null) {
+      lastTickMs = ts;
+    }
+    const dt = Math.min(0.05, Math.max(0, (ts - lastTickMs) / 1000)) * speed;
+    lastTickMs = ts;
+    elapsedSec += dt;
+
+    // 1. 落笔阶段
+    if (elapsedSec <= liftAt) {
+      applyStrokeProgress(elapsedSec);
+    }
+
+    // 2. 烟雾模糊与牵引阶段
+    if (elapsedSec >= liftAt) {
+      if (!smokeCaptured) {
+        initSmokePhase();
+      }
+      const smokeElapsed = elapsedSec - liftAt;
+      const smokeT = clamp01(smokeElapsed / smokeDur);
+      const gatherT = clamp01((smokeT - 0.24) / 0.76);
+
+      if (smokeActive && smokeRenderer) {
+        const svgFade = clamp01(smokeElapsed / 0.2);
+        svgEl!.style.opacity = (1 - svgFade).toFixed(3);
+        smokeRenderer.render(smokeT, gatherT);
+      } else {
+        // 无 WebGL 时的优雅 CSS 柔焦降级
+        const cssP = easeOutCubic(smokeT);
+        svgEl!.style.opacity = Math.max(0, 1 - cssP * 1.15).toFixed(3);
+        svgEl!.style.filter = `blur(${(18 * cssP).toFixed(1)}px)`;
+        svgEl!.style.transform = `translate3d(${(-48 * gatherT).toFixed(1)}px, ${(-38 * cssP).toFixed(1)}px, 0) scale(${(1 - 0.14 * gatherT).toFixed(4)})`;
+      }
+
+      if (skipHintEl) {
+        const hintFade = clamp01(smokeElapsed / 0.28);
+        skipHintEl.style.opacity = (0.52 * (1 - hintFade)).toFixed(3);
+      }
+    }
+
+    // 3. 遮罩背景 & 右下角立方体同步平滑淡出，露出主界面（此时左上角 logo 仍隐藏待聚）
+    if (elapsedSec >= backdropFadeStart) {
+      if (!revealedWorkbench) {
+        revealedWorkbench = true;
+        options.onBeforeRevealWorkbench?.();
+        overlayEl.style.backgroundColor = "transparent";
+        overlayEl.style.backgroundImage = "none";
+      }
+      const fadeP = easeInOutCubic((elapsedSec - backdropFadeStart) / backdropFadeDur);
+      const invAlpha = Math.max(0, 1 - fadeP);
+      backdropEl!.style.opacity = invAlpha.toFixed(4);
+      if (cubeCornerEl) {
+        cubeCornerEl.style.opacity = invAlpha.toFixed(4);
+        cubeCornerEl.style.transform = `translate3d(0, ${(8 * fadeP).toFixed(1)}px, 0) scale(${(1 - 0.08 * fadeP).toFixed(4)})`;
+      }
+    }
+
+    // 4. 雾气汇聚成左上角真实 Prismux logo 文案
+    if (elapsedSec >= convergeStart) {
+      if (!convergeInitialized) {
+        initConvergePhase();
+      }
+      const convergeP = clamp01((elapsedSec - convergeStart) / convergeDur);
+      updateConvergeFrame(convergeP);
+    }
+
+    // 5. 精准落位 → 无缝交接给真实侧边栏 DOM
+    if (elapsedSec >= handoffAt) {
+      if (!brandHandedOff) {
+        brandHandedOff = true;
+        updateConvergeFrame(1);
+        overlayEl.dataset.pmxSigPhase = "handoff";
+        // 立刻显露真实侧边栏 `Prismux` 与图标，实现零闪烁同像素无缝交棒
+        setBootBrandPendingState(false, false, doc);
+        convergeLayer!.style.transition = "opacity 90ms ease-out";
+        convergeLayer!.style.opacity = "0";
+        if (smokeCanvas) {
+          smokeCanvas.style.transition = "opacity 90ms ease-out";
+          smokeCanvas.style.opacity = "0";
+        }
+        handoffTimer = setTimeout(() => {
+          handoffTimer = null;
+          finishAll();
+        }, 100);
+      }
+      return;
+    }
+
+    if (typeof requestAnimationFrame === "function") {
+      rafId = requestAnimationFrame(step);
+    } else {
+      finishAll();
+    }
+  };
+
+  if (typeof requestAnimationFrame === "function") {
+    rafId = requestAnimationFrame(step);
+  } else {
+    finishAll();
+  }
+
+  return {
+    stop,
+    fastSkip(fadeMs = 180) {
+      if (stopped) return;
+      cleanupTimers();
+      setBootBrandPendingState(false, false, doc);
+      options.onBeforeRevealWorkbench?.();
+      overlayEl.classList.add("pmx-boot-splash-skipping");
+      overlayEl.classList.add("pmx-boot-splash-leaving");
+      if (fadeMs <= 0) {
+        finishAll();
+        return;
+      }
+      skipTimer = setTimeout(() => {
+        skipTimer = null;
+        finishAll();
+      }, fadeMs);
+    },
+  };
+}

@@ -43,8 +43,8 @@ export const PrismuxWallpaperQuickPanel = memo(function PrismuxWallpaperQuickPan
       defaultThinkingStaticSrc={PRTS_NEURON_STATIC_DATA_URL}
       onUploadThinkingGif={uploadThinkingGif}
       onResetThinkingGif={resetThinkingGif}
-      onPreviewBootSplash={() => {
-        showPrismuxBootSplashPreview(5000);
+      onPreviewBootSplash={(mode) => {
+        showPrismuxBootSplashPreview(mode === "cinematic" ? 5000 : undefined, mode);
       }}
       onBack={onBack}
       // oxlint-disable-next-line prismux/no-untranslated-copy -- Prismux Chinese workbench copy verified by PrismuxWallpaperBridge.test.tsx

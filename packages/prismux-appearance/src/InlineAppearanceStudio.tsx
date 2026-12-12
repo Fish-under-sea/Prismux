@@ -14,7 +14,7 @@ import {
   setThemeModeWithGlassAutoWake,
 } from "./glassEngine.js";
 import { normalizeHex } from "./colorUtils.js";
-import { BootSplashCard } from "./BootSplashCard.js";
+import { BootSplashCard, type BootSplashPreviewMode } from "./BootSplashCard.js";
 import { CelestialThemeCapsule } from "./CelestialThemeCapsule.js";
 import { FloatingColorPopover } from "./FloatingColorPopover.js";
 import { GlassZoneConfigurator } from "./GlassZoneConfigurator.js";
@@ -44,7 +44,7 @@ export interface InlineAppearanceStudioProps {
   /** Host reset/delete callback for custom thinking GIF. */
   onResetThinkingGif?: () => Promise<AppearanceConfig | void> | AppearanceConfig | void;
   /** Host trigger to replay the 5s boot splash choreography. */
-  onPreviewBootSplash?: () => void;
+  onPreviewBootSplash?: (mode?: BootSplashPreviewMode) => void;
   /** Callback for top-left "← 返回壁纸" button; omitted hides the back button. */
   onBack?: () => void;
   /** Label for the top back button (defaults to `'返回壁纸'`). */

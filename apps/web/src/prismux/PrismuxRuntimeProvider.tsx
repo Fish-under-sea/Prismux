@@ -1442,8 +1442,12 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
       syncDarkClass: false,
     });
     if (typeof window !== "undefined") {
-      (window as unknown as { __pmxSkipBootSplash?: boolean }).__pmxSkipBootSplash =
-        appearance.skipBootSplash;
+      const hostWin = window as unknown as {
+        __pmxCinematicBootSplash?: boolean;
+        __pmxSkipBootSplash?: boolean;
+      };
+      hostWin.__pmxCinematicBootSplash = appearance.enableCinematicBootSplash;
+      hostWin.__pmxSkipBootSplash = appearance.skipBootSplash;
     }
     syncBrowserChromeTheme();
     // Defense-in-depth for Issue #4: in non-glass Light/Dark modes, Prismux's

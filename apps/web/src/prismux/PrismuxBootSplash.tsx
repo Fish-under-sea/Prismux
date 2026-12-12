@@ -10,6 +10,12 @@ import { msg, useGT, useLocale } from "gt-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { getActiveLocale, m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
+import {
+  mountMinimalSignatureSplash,
+  PRISMUX_SIGNATURE_TOTAL_DURATION_MS,
+  setBootBrandPendingState,
+  type SignatureSplashController,
+} from "./prismuxSignatureIntro";
 import "./prismux-boot-splash.css";
 
 export const PRISMUX_BOOT_SPLASH_ID = "pmx-boot-splash";
@@ -257,8 +263,11 @@ declare global {
     __pmxBootSplashStartedAt?: number;
     __pmxBootSplashDispose?: (() => void) | undefined;
     __pmxBootSplashMode?: PrismuxBootSplashMode;
+    __pmxCinematicBootSplash?: boolean;
     __pmxSkipBootSplash?: boolean;
-    __prismuxShowBootSplash?: (durationMs?: number) => () => void;
+    __pmxSigBootStartedAt?: number;
+    __pmxSigBootStopColdWriter?: (() => void) | undefined;
+    __prismuxShowBootSplash?: (durationMs?: number, mode?: PrismuxBootSplashMode) => () => void;
   }
 }
 
@@ -1192,8 +1201,25 @@ function renderCanvas2DFallback(
 }
 
 const stageDisposers = new WeakMap<HTMLElement, () => void>();
+let activeSignatureController: SignatureSplashController | null = null;
+let activeSignaturePromise: Promise<void> | null = null;
 
 function disposeBootSplashRuntime(splash: HTMLElement | null): void {
+  if (activeSignatureController !== null) {
+    const sigCtrl = activeSignatureController;
+    activeSignatureController = null;
+    activeSignaturePromise = null;
+    try {
+      sigCtrl.stop({ restoreBrand: true });
+    } catch {}
+  }
+  if (typeof window !== "undefined" && typeof window.__pmxSigBootStopColdWriter === "function") {
+    const stopColdWriter = window.__pmxSigBootStopColdWriter;
+    window.__pmxSigBootStopColdWriter = undefined;
+    try {
+      stopColdWriter();
+    } catch {}
+  }
   if (splash) {
     const disposer = stageDisposers.get(splash);
     if (disposer) {
@@ -1210,6 +1236,7 @@ function disposeBootSplashRuntime(splash: HTMLElement | null): void {
       coldStartDispose();
     } catch {}
   }
+  setBootBrandPendingState(false, false);
   setBootSplashActiveFlag(false);
 }
 
@@ -1903,12 +1930,12 @@ export interface PrismuxBootSplashViewProps {
 }
 
 /**
- * Fullscreen Prismux boot splash supporting both:
- * - `"cinematic"` (default): V4.2 WebGL2 volumetric prism + 8 Celestial Crescent sprites + 44px cube
- * - `"minimal"`: Legacy pure-CSS Prismux prism grating loader + 44px cube (zero WebGL2, zero WebP sprites)
+ * 全屏 Prismux 开屏视图，支持两种模式：
+ * - `"minimal"`（默认）：手写 `Prismux` 签名落墨 → WebGL Mipmap 烟雾模糊 → 左上角 Logo 汇聚 + 右下角 3D 立方体
+ * - `"cinematic"`（开启开关时）：V4.2 WebGL2 棱镜星河 + 8 AI 娘演播 + 右下角 3D 立方体
  */
 export function PrismuxBootSplashView({
-  mode = "cinematic",
+  mode = "minimal",
   cubeSize = 44,
   logoSrc,
   leaving = false,
@@ -1923,11 +1950,18 @@ export function PrismuxBootSplashView({
   const resolvedCubeAriaLabel = gt("Prismux loading cube");
   const resolvedSkipHint = resolveBootSplashSkipHint(locale);
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- manages imperative WebGL2/Canvas2D boot stage RAF loop and window listeners until unmount
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 管理开屏动画 WebGL/rAF 舞台生命周期，卸载时自动释放
   useEffect(() => {
-    if (mode === "minimal") return;
     const el = overlayRef.current;
     if (!el) return;
+    if (mode === "minimal") {
+      const ctrl = mountMinimalSignatureSplash(el, {
+        reducedMotion: prefersReducedMotion(),
+      });
+      return () => {
+        ctrl.stop({ restoreBrand: true });
+      };
+    }
     return mountPrismuxBootStage(el);
   }, [mode]);
 
@@ -1942,7 +1976,22 @@ export function PrismuxBootSplashView({
         role="status"
         aria-label={resolvedAriaLabel}
       >
-        <PrismuxPrismLoader ariaLabel={resolvedAriaLabel} />
+        <div className="pmx-sig-backdrop" data-pmx-sig-backdrop="true" aria-hidden="true">
+          <div className="pmx-sig-grain" data-pmx-sig-grain="true" aria-hidden="true" />
+        </div>
+        <div className="pmx-sig-stage" data-pmx-sig-stage="true">
+          <svg
+            className="pmx-sig-svg"
+            data-pmx-sig-svg="true"
+            viewBox="0 0 1520 560"
+            aria-hidden="true"
+          />
+        </div>
+        <canvas className="pmx-sig-smoke" data-pmx-sig-smoke="true" aria-hidden="true" />
+        <div className="pmx-sig-converge-layer" data-pmx-sig-converge="true" aria-hidden="true" />
+        <div className="pmx-sig-skip-hint" data-pmx-sig-skip-hint="true">
+          {resolvedSkipHint}
+        </div>
         <div className="pmx-boot-cube-corner" data-pmx-boot-cube-corner="true">
           <PrismuxLogoCubeSpinner
             size={cubeSize}
@@ -2081,30 +2130,40 @@ function clearBootSplashTimers(): void {
 }
 
 /**
- * Reads persisted `skipBootSplash` flag from `localStorage["prismux.appearance.v1"]` or DOM dataset.
+ * 读取是否开启 AI 娘星河复杂开屏演播（默认 `false`，即默认播放极简手写签名-烟雾汇聚开屏）。
  */
-export function readSkipBootSplashPreference(): boolean {
+export function readCinematicBootSplashPreference(): boolean {
   if (
     typeof document !== "undefined" &&
-    document.documentElement?.dataset?.pmxSkipBootSplash === "1"
+    document.documentElement?.dataset?.pmxCinematicBootSplash === "1"
   ) {
     return true;
   }
   if (typeof window !== "undefined") {
-    if (window.__pmxSkipBootSplash === true) {
+    if (window.__pmxCinematicBootSplash === true) {
       return true;
+    }
+    if (window.__pmxCinematicBootSplash === false) {
+      return false;
     }
     try {
       const raw = window.localStorage?.getItem(PRISMUX_APPEARANCE_STORAGE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw) as { skipBootSplash?: unknown };
-        if (parsed && typeof parsed === "object" && parsed.skipBootSplash === true) {
+        const parsed = JSON.parse(raw) as { enableCinematicBootSplash?: unknown };
+        if (parsed && typeof parsed === "object" && parsed.enableCinematicBootSplash === true) {
           return true;
         }
       }
     } catch {}
   }
   return false;
+}
+
+/**
+ * 读取极简开屏偏好（默认 `true` 表示极简签名开屏；开启 AI 娘星河开关时为 `false`）。
+ */
+export function readSkipBootSplashPreference(): boolean {
+  return !readCinematicBootSplashPreference();
 }
 
 function bindManualSkipListeners(splash: HTMLElement): void {
@@ -2159,9 +2218,66 @@ export interface DismissBootSplashOptions {
   readonly immediate?: boolean;
 }
 
+function runMinimalSignatureHandoff(
+  splash: HTMLElement,
+  options: {
+    readonly resumeStartedAtMs?: number | null;
+    readonly reducedMotion?: boolean;
+    readonly speed?: number;
+  },
+): Promise<void> {
+  // 温和停止冷启动内联写字器（保留已绘制的 SVG 笔画以便无缝续播）
+  if (typeof window !== "undefined" && typeof window.__pmxSigBootStopColdWriter === "function") {
+    const stopCold = window.__pmxSigBootStopColdWriter;
+    window.__pmxSigBootStopColdWriter = undefined;
+    try {
+      stopCold();
+    } catch {}
+  }
+  if (typeof window !== "undefined" && typeof window.__pmxBootSplashDispose === "function") {
+    const coldDispose = window.__pmxBootSplashDispose;
+    window.__pmxBootSplashDispose = undefined;
+    try {
+      coldDispose();
+    } catch {}
+  }
+
+  let resolvePromise: (() => void) | null = null;
+  const donePromise = new Promise<void>((resolve) => {
+    resolvePromise = resolve;
+  });
+
+  const controller = mountMinimalSignatureSplash(splash, {
+    resumeStartedAtMs: options.resumeStartedAtMs,
+    reducedMotion: options.reducedMotion,
+    speed: options.speed,
+    onBeforeRevealWorkbench() {
+      setBootSplashActiveFlag(false);
+    },
+    onComplete() {
+      if (activeSignatureController === controller) {
+        activeSignatureController = null;
+        activeSignaturePromise = null;
+      }
+      clearManualSkipListeners();
+      setBootSplashActiveFlag(false);
+      setBootBrandPendingState(false, false);
+      splash.remove();
+      resolvePromise?.();
+      resolvePromise = null;
+    },
+  });
+
+  activeSignatureController = controller;
+  activeSignaturePromise = donePromise;
+  bindManualSkipListeners(splash);
+  return donePromise;
+}
+
 /**
- * Dismisses `#pmx-boot-splash`: minimal legacy mode fades out immediately (~220ms);
- * cinematic mode holds for 5s (4.4s + 600ms fade) and unfreezes `#root` before fade-out.
+ * 退出并收尾 `#pmx-boot-splash`：
+ * - 默认极简签名模式：无缝接管冷启动落笔，完成 WebGL 烟雾模糊并汇聚至左上角 Logo 后自然退场；
+ * - AI 娘星河模式：保持 5s 演播（4.4s + 600ms 淡出），淡出前提前解冻 `#root`。
  */
 export function dismissPrismuxBootSplash(options: DismissBootSplashOptions = {}): Promise<void> {
   if (typeof document === "undefined") {
@@ -2175,29 +2291,77 @@ export function dismissPrismuxBootSplash(options: DismissBootSplashOptions = {})
     return Promise.resolve();
   }
 
-  const isPreview = splash.dataset?.pmxBootPreview === "true";
   const isMinimalMode =
-    !isPreview &&
-    (splash.dataset?.splashMode === "minimal" ||
-      (splash.dataset?.splashMode !== "cinematic" && readSkipBootSplashPreference()));
+    splash.dataset?.splashMode === "minimal" ||
+    (splash.dataset?.splashMode !== "cinematic" && !readCinematicBootSplashPreference());
+  const reduced = prefersReducedMotion();
+
+  if (isMinimalMode) {
+    clearBootSplashTimers();
+    if (options.immediate) {
+      clearManualSkipListeners();
+      disposeBootSplashRuntime(splash);
+      splash.remove();
+      return Promise.resolve();
+    }
+    const skipFadeMs =
+      options.fadeDurationMs ?? (reduced ? 40 : PRISMUX_BOOT_SPLASH_MANUAL_SKIP_FADE_MS);
+
+    // 若极简签名动画已在运行：手动跳过（minDisplayMs === 0）走极速退场，否则等待自然汇聚收官
+    if (activeSignatureController !== null) {
+      if (options.minDisplayMs === 0) {
+        const promise = activeSignaturePromise ?? Promise.resolve();
+        activeSignatureController.fastSkip(skipFadeMs);
+        return promise;
+      }
+      return activeSignaturePromise ?? Promise.resolve();
+    }
+
+    // 若显式要求立即跳过（minDisplayMs === 0），直接快速淡出
+    if (options.minDisplayMs === 0) {
+      setBootSplashActiveFlag(false);
+      setBootBrandPendingState(false, false);
+      if (splash.dataset) {
+        splash.dataset.pmxBootSplashState = "leaving";
+      }
+      splash.classList?.add("pmx-boot-splash-leaving");
+      return new Promise<void>((resolve) => {
+        activeRemoveTimer = setTimeout(() => {
+          activeRemoveTimer = null;
+          clearManualSkipListeners();
+          disposeBootSplashRuntime(splash);
+          splash.remove();
+          resolve();
+        }, skipFadeMs);
+      });
+    }
+
+    // 冷启动首次接管：从 window.__pmxSigBootStartedAt 无缝续播并汇聚至左上角真实 Logo
+    const coldStartedAt =
+      typeof window !== "undefined" &&
+      typeof window.__pmxSigBootStartedAt === "number" &&
+      Number.isFinite(window.__pmxSigBootStartedAt)
+        ? window.__pmxSigBootStartedAt
+        : typeof window !== "undefined" &&
+            typeof window.__pmxBootSplashStartedAt === "number" &&
+            Number.isFinite(window.__pmxBootSplashStartedAt)
+          ? window.__pmxBootSplashStartedAt
+          : null;
+
+    return runMinimalSignatureHandoff(splash, {
+      resumeStartedAtMs: coldStartedAt,
+      reducedMotion: reduced,
+    });
+  }
 
   clearBootSplashTimers();
 
-  const reduced = prefersReducedMotion();
   const minDisplayMs = options.immediate
     ? 0
-    : (options.minDisplayMs ??
-      (isMinimalMode ? 0 : reduced ? 180 : PRISMUX_BOOT_SPLASH_MIN_DURATION_MS));
+    : (options.minDisplayMs ?? (reduced ? 180 : PRISMUX_BOOT_SPLASH_MIN_DURATION_MS));
   const fadeDurationMs = options.immediate
     ? 0
-    : (options.fadeDurationMs ??
-      (isMinimalMode
-        ? reduced
-          ? 120
-          : PRISMUX_BOOT_SPLASH_MINIMAL_FADE_MS
-        : reduced
-          ? 120
-          : PRISMUX_BOOT_SPLASH_FADE_MS));
+    : (options.fadeDurationMs ?? (reduced ? 120 : PRISMUX_BOOT_SPLASH_FADE_MS));
 
   const startedAt =
     typeof window !== "undefined" &&
@@ -2353,13 +2517,73 @@ function buildBootSplashElement(logoSrc: string, durationMs: number): HTMLDivEle
   return overlay;
 }
 
+function buildMinimalSignatureSplashElement(logoSrc: string): HTMLDivElement {
+  const overlay = document.createElement("div");
+  overlay.id = PRISMUX_BOOT_SPLASH_ID;
+  overlay.className = "pmx-boot-splash-overlay";
+  overlay.dataset.pmxBootSplash = "true";
+  overlay.dataset.pmxBootSplashState = "visible";
+  overlay.dataset.pmxBootPreview = "true";
+  overlay.dataset.splashMode = "minimal";
+  overlay.setAttribute("role", "status");
+  overlay.setAttribute("aria-label", m(msg("Prismux loading")));
+
+  const cubeAria = escapeHtmlAttr(m(msg("Prismux loading cube")));
+  const skipHintText = escapeHtmlAttr(resolveBootSplashSkipHint());
+  const escapedLogoSrc = escapeHtmlAttr(logoSrc);
+
+  const facesHtml = PRISMUX_BOOT_CUBE_FACE_INDICES.map(
+    (faceIndex) =>
+      `<div class="pmx-boot-cube-face" data-pmx-cube-face="${faceIndex}" aria-hidden="true">` +
+      `<img class="pmx-boot-cube-logo" src="${escapedLogoSrc}" alt="" aria-hidden="true" decoding="async" draggable="false" />` +
+      FALLBACK_SVG_MARKUP +
+      `</div>`,
+  ).join("");
+
+  overlay.innerHTML =
+    `<div class="pmx-sig-backdrop" data-pmx-sig-backdrop="true" aria-hidden="true">` +
+    `<div class="pmx-sig-grain" data-pmx-sig-grain="true" aria-hidden="true"></div>` +
+    `</div>` +
+    `<div class="pmx-sig-stage" data-pmx-sig-stage="true">` +
+    `<svg class="pmx-sig-svg" data-pmx-sig-svg="true" viewBox="0 0 1520 560" aria-hidden="true"></svg>` +
+    `</div>` +
+    `<canvas class="pmx-sig-smoke" data-pmx-sig-smoke="true" aria-hidden="true"></canvas>` +
+    `<div class="pmx-sig-converge-layer" data-pmx-sig-converge="true" aria-hidden="true"></div>` +
+    `<div class="pmx-sig-skip-hint" data-pmx-sig-skip-hint="true">${skipHintText}</div>` +
+    `<div class="pmx-boot-cube-corner" data-pmx-boot-cube-corner="true">` +
+    `<div class="pmx-boot-cube" data-pmx-logo-cube="true" role="img" aria-label="${cubeAria}">` +
+    facesHtml +
+    `</div>` +
+    `</div>`;
+
+  overlay.addEventListener(
+    "error",
+    (event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLImageElement)) return;
+      if (target.classList.contains("pmx-boot-cube-logo")) {
+        target.style.display = "none";
+        const fallback = target.nextElementSibling;
+        if (fallback instanceof Element) {
+          fallback.removeAttribute("hidden");
+        }
+      }
+    },
+    true,
+  );
+
+  return overlay;
+}
+
 /**
- * Replays the fullscreen V4.2 5s Prismux boot splash for inspection or live verification
- * (`window.__prismuxShowBootSplash(durationMs)`). Always renders full cinematic choreography
- * even when `skipBootSplash` is enabled. Pass `0` or `Infinity` to hold until dismissed.
+ * 全屏重播开屏动画（`window.__prismuxShowBootSplash(durationMs?, mode?)`）：
+ * - `mode === "minimal"`（或未传且当前为默认极简模式）：完整播放手写签名 → WebGL 烟雾模糊 → 左上角 Logo 汇聚；
+ * - `mode === "cinematic"`（或未传且用户开启了 AI 娘星河开关）：播放 V4.2 5s AI 娘星河棱镜演播。
+ * 传入 `durationMs === 0` 或 `Infinity` 时（仅对 cinematic 模式生效）保持常驻直至手动卸载。
  */
 export function showPrismuxBootSplashPreview(
-  durationMs: number = PRISMUX_BOOT_SPLASH_DEFAULT_PREVIEW_MS,
+  durationMs?: number,
+  mode?: PrismuxBootSplashMode,
 ): () => void {
   if (typeof document === "undefined" || !document.body) {
     return () => {};
@@ -2370,7 +2594,32 @@ export function showPrismuxBootSplashPreview(
   disposeBootSplashRuntime(existing);
   existing?.remove();
 
-  const overlay = buildBootSplashElement(resolvePrismuxLogoSrc(), durationMs);
+  const resolvedMode: PrismuxBootSplashMode =
+    mode ?? (readCinematicBootSplashPreference() ? "cinematic" : "minimal");
+
+  if (resolvedMode === "minimal") {
+    const overlay = buildMinimalSignatureSplashElement(resolvePrismuxLogoSrc());
+    if (typeof window !== "undefined") {
+      window.__pmxBootSplashStartedAt = nowMs();
+      window.__pmxSigBootStartedAt = window.__pmxBootSplashStartedAt;
+    }
+    document.body.appendChild(overlay);
+    const speed =
+      typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs > 0
+        ? Math.max(0.35, Math.min(3, PRISMUX_SIGNATURE_TOTAL_DURATION_MS / durationMs))
+        : 1;
+    void runMinimalSignatureHandoff(overlay, {
+      resumeStartedAtMs: null,
+      reducedMotion: prefersReducedMotion(),
+      speed,
+    });
+    return () => {
+      void dismissPrismuxBootSplash({ immediate: true });
+    };
+  }
+
+  const effectiveDurationMs = durationMs ?? PRISMUX_BOOT_SPLASH_DEFAULT_PREVIEW_MS;
+  const overlay = buildBootSplashElement(resolvePrismuxLogoSrc(), effectiveDurationMs);
   if (typeof window !== "undefined") {
     window.__pmxBootSplashStartedAt = nowMs();
   }
@@ -2378,8 +2627,8 @@ export function showPrismuxBootSplashPreview(
   mountPrismuxBootStage(overlay);
   bindManualSkipListeners(overlay);
 
-  if (Number.isFinite(durationMs) && durationMs > 0) {
-    void dismissPrismuxBootSplash({ minDisplayMs: durationMs });
+  if (Number.isFinite(effectiveDurationMs) && effectiveDurationMs > 0) {
+    void dismissPrismuxBootSplash({ minDisplayMs: effectiveDurationMs });
   }
 
   return () => {

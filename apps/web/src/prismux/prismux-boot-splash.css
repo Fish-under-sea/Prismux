@@ -76,63 +76,96 @@ html:not(.dark) .pmx-boot-splash-overlay {
 }
 
 /* ==========================================================================
- * Minimal Legacy Mode (skipBootSplash === true):
- * Pure CSS theme-matched background + original Prismux prism grating loader
- * + corner 3D cube. Zero WebGL2, zero 8-agent WebP decode, ~220ms fade-out.
+ * Top-Left Sidebar Brand Convergence Lock (Minimal Signature Boot Splash):
+ * Hide the real top-left "Prismux" wordmark & emblem while the signature
+ * splash reveals the workbench, then smoothly focus-in the emblem as the
+ * blurred mist glyphs arc into place.
+ * ========================================================================== */
+
+html[data-pmx-boot-brand-pending="1"] [data-pmx-brand-wordmark="true"] {
+  opacity: 0 !important;
+  transition: none !important;
+}
+
+html[data-pmx-boot-brand-pending="1"] [data-pmx-brand-logo-icon="true"] {
+  opacity: 0;
+  transform: scale(0.72) translate3d(-4px, 2px, 0);
+  transition:
+    opacity 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 420ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: opacity, transform;
+}
+
+html[data-pmx-boot-brand-pending="1"][data-pmx-boot-brand-icon-ready="1"]
+  [data-pmx-brand-logo-icon="true"] {
+  opacity: 1;
+  transform: scale(1) translate3d(0, 0, 0);
+}
+
+/* ==========================================================================
+ * Default Minimal Signature-Smoke-Converge Mode (enableCinematicBootSplash === false):
+ * Handwritten variable-width ribbon "Prismux" signature -> WebGL Mipmap-LOD
+ * smoke blur -> backdrop & 3D cube reveal -> blurred letters converge into the
+ * top-left sidebar logo wordmark. Full light & dark mode adaptation.
  * ========================================================================== */
 
 #pmx-boot-splash .pmx-boot-loader-wrapper,
-.pmx-boot-splash-overlay .pmx-boot-loader-wrapper {
+.pmx-boot-splash-overlay .pmx-boot-loader-wrapper,
+#pmx-boot-splash .pmx-sig-backdrop,
+.pmx-boot-splash-overlay .pmx-sig-backdrop,
+#pmx-boot-splash .pmx-sig-stage,
+.pmx-boot-splash-overlay .pmx-sig-stage,
+#pmx-boot-splash .pmx-sig-smoke,
+.pmx-boot-splash-overlay .pmx-sig-smoke,
+#pmx-boot-splash .pmx-sig-converge-layer,
+.pmx-boot-splash-overlay .pmx-sig-converge-layer,
+#pmx-boot-splash .pmx-sig-skip-hint,
+.pmx-boot-splash-overlay .pmx-sig-skip-hint {
   display: none;
 }
 
 #pmx-boot-splash[data-splash-mode="minimal"],
 .pmx-boot-splash-overlay[data-splash-mode="minimal"],
-html[data-pmx-skip-boot-splash="1"]
+html:not([data-pmx-cinematic-boot-splash="1"])
   #pmx-boot-splash:not([data-pmx-boot-preview="true"]):not([data-splash-mode="cinematic"]) {
-  --pmx-boot-bg: #0b0e14;
-  --pmx-boot-fg: #ffffff;
-  --pmx-boot-letter-glow: rgba(255, 255, 255, 0.94);
-  --pmx-boot-ambient: radial-gradient(
-    ellipse 58% 44% at 50% 50%,
-    rgba(64, 118, 255, 0.08),
+  --pmx-sig-bg: #090c14;
+  --pmx-sig-fg: #f2f5fc;
+  --pmx-sig-ambient: radial-gradient(
+    ellipse 64% 52% at 50% 48%,
+    rgba(96, 148, 255, 0.09),
     transparent 74%
   );
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background-color: var(--pmx-boot-bg);
-  background-image: var(--pmx-boot-ambient);
-  color: var(--pmx-boot-fg);
+  --pmx-sig-grain-opacity: 0.045;
+  --pmx-sig-hint-color: rgba(226, 232, 240, 0.56);
+  --pmx-boot-bg: var(--pmx-sig-bg);
+  --pmx-boot-fg: var(--pmx-sig-fg);
+  background-color: transparent;
+  background-image: none;
+  color: var(--pmx-sig-fg);
   transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
   will-change: opacity;
 }
 
 html:not(.dark) #pmx-boot-splash[data-splash-mode="minimal"],
 html:not(.dark) .pmx-boot-splash-overlay[data-splash-mode="minimal"],
-html:not(.dark)[data-pmx-skip-boot-splash="1"]
+html:not(.dark):not([data-pmx-cinematic-boot-splash="1"])
   #pmx-boot-splash:not([data-pmx-boot-preview="true"]):not([data-splash-mode="cinematic"]) {
-  --pmx-boot-bg: #f8fafc;
-  --pmx-boot-fg: #111827;
-  --pmx-boot-letter-glow: rgba(37, 99, 235, 0.45);
-  --pmx-boot-ambient: radial-gradient(
-    ellipse 58% 44% at 50% 50%,
-    rgba(59, 130, 246, 0.08),
+  --pmx-sig-bg: #f3f1ec;
+  --pmx-sig-fg: #171614;
+  --pmx-sig-ambient: radial-gradient(
+    ellipse 64% 52% at 50% 48%,
+    rgba(164, 142, 112, 0.1),
     transparent 74%
   );
-}
-
-html[data-theme-selected="true"] #pmx-boot-splash[data-splash-mode="minimal"],
-html[data-theme-selected="true"] .pmx-boot-splash-overlay[data-splash-mode="minimal"],
-html[data-theme-selected="true"][data-pmx-skip-boot-splash="1"]
-  #pmx-boot-splash:not([data-pmx-boot-preview="true"]):not([data-splash-mode="cinematic"]) {
-  --pmx-boot-bg: var(--boot-background, #0b0e14);
-  --pmx-boot-fg: var(--boot-foreground, #ffffff);
+  --pmx-sig-grain-opacity: 0.06;
+  --pmx-sig-hint-color: rgba(23, 22, 20, 0.48);
+  --pmx-boot-bg: var(--pmx-sig-bg);
+  --pmx-boot-fg: var(--pmx-sig-fg);
 }
 
 #pmx-boot-splash[data-splash-mode="minimal"].pmx-boot-splash-leaving,
 .pmx-boot-splash-overlay[data-splash-mode="minimal"].pmx-boot-splash-leaving,
-html[data-pmx-skip-boot-splash="1"]
+html:not([data-pmx-cinematic-boot-splash="1"])
   #pmx-boot-splash:not([data-pmx-boot-preview="true"]):not(
     [data-splash-mode="cinematic"]
   ).pmx-boot-splash-leaving {
@@ -141,12 +174,121 @@ html[data-pmx-skip-boot-splash="1"]
   pointer-events: none;
 }
 
-#pmx-boot-splash[data-splash-mode="minimal"] .pmx-boot-loader-wrapper,
-.pmx-boot-splash-overlay[data-splash-mode="minimal"] .pmx-boot-loader-wrapper,
-html[data-pmx-skip-boot-splash="1"]
+#pmx-boot-splash[data-splash-mode="minimal"] .pmx-sig-backdrop,
+.pmx-boot-splash-overlay[data-splash-mode="minimal"] .pmx-sig-backdrop,
+html:not([data-pmx-cinematic-boot-splash="1"])
   #pmx-boot-splash:not([data-pmx-boot-preview="true"]):not([data-splash-mode="cinematic"])
-  .pmx-boot-loader-wrapper {
-  display: inline-flex;
+  .pmx-sig-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: block;
+  background-color: var(--pmx-sig-bg);
+  background-image: var(--pmx-sig-ambient);
+  overflow: hidden;
+  will-change: opacity;
+}
+
+#pmx-boot-splash[data-splash-mode="minimal"] .pmx-sig-grain,
+.pmx-boot-splash-overlay[data-splash-mode="minimal"] .pmx-sig-grain,
+html:not([data-pmx-cinematic-boot-splash="1"])
+  #pmx-boot-splash:not([data-pmx-boot-preview="true"]):not([data-splash-mode="cinematic"])
+  .pmx-sig-grain {
+  position: absolute;
+  inset: -25%;
+  display: block;
+  pointer-events: none;
+  opacity: var(--pmx-sig-grain-opacity, 0.05);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .9 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+#pmx-boot-splash[data-splash-mode="minimal"] .pmx-sig-stage,
+.pmx-boot-splash-overlay[data-splash-mode="minimal"] .pmx-sig-stage,
+html:not([data-pmx-cinematic-boot-splash="1"])
+  #pmx-boot-splash:not([data-pmx-boot-preview="true"]):not([data-splash-mode="cinematic"])
+  .pmx-sig-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  color: var(--pmx-sig-fg);
+}
+
+.pmx-sig-svg {
+  width: min(68vw, 560px);
+  height: auto;
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 0.9px;
+  stroke-linejoin: round;
+  overflow: visible;
+  will-change: opacity, transform;
+}
+
+#pmx-boot-splash[data-splash-mode="minimal"] .pmx-sig-smoke,
+.pmx-boot-splash-overlay[data-splash-mode="minimal"] .pmx-sig-smoke,
+html:not([data-pmx-cinematic-boot-splash="1"])
+  #pmx-boot-splash:not([data-pmx-boot-preview="true"]):not([data-splash-mode="cinematic"])
+  .pmx-sig-smoke {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+#pmx-boot-splash[data-splash-mode="minimal"] .pmx-sig-converge-layer,
+.pmx-boot-splash-overlay[data-splash-mode="minimal"] .pmx-sig-converge-layer,
+html:not([data-pmx-cinematic-boot-splash="1"])
+  #pmx-boot-splash:not([data-pmx-boot-preview="true"]):not([data-splash-mode="cinematic"])
+  .pmx-sig-converge-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 6;
+  display: block;
+  pointer-events: none;
+}
+
+.pmx-sig-glyph {
+  position: fixed;
+  left: 0;
+  top: 0;
+  display: inline-block;
+  transform-origin: left top;
+  white-space: pre;
+  pointer-events: none;
+  user-select: none;
+  will-change: transform, opacity, filter;
+}
+
+#pmx-boot-splash[data-splash-mode="minimal"] .pmx-sig-skip-hint,
+.pmx-boot-splash-overlay[data-splash-mode="minimal"] .pmx-sig-skip-hint,
+html:not([data-pmx-cinematic-boot-splash="1"])
+  #pmx-boot-splash:not([data-pmx-boot-preview="true"]):not([data-splash-mode="cinematic"])
+  .pmx-sig-skip-hint {
+  position: absolute;
+  left: clamp(28px, 3.6vw, 48px);
+  bottom: 36px;
+  z-index: 5;
+  display: block;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: var(--pmx-sig-hint-color);
+  opacity: 0.52;
+  pointer-events: none;
+  transition: opacity 200ms ease;
+}
+
+@media (max-width: 640px) {
+  #pmx-boot-splash[data-splash-mode="minimal"] .pmx-sig-skip-hint,
+  .pmx-boot-splash-overlay[data-splash-mode="minimal"] .pmx-sig-skip-hint {
+    left: 24px;
+    bottom: 24px;
+  }
 }
 
 #pmx-boot-splash[data-splash-mode="minimal"] .pmx-stage-canvas,
@@ -157,16 +299,16 @@ html[data-pmx-skip-boot-splash="1"]
 .pmx-boot-splash-overlay[data-splash-mode="minimal"] .pmx-agents-stage,
 .pmx-boot-splash-overlay[data-splash-mode="minimal"] .pmx-brand-lockup,
 .pmx-boot-splash-overlay[data-splash-mode="minimal"] .pmx-boot-skip-dock,
-html[data-pmx-skip-boot-splash="1"]
+html:not([data-pmx-cinematic-boot-splash="1"])
   #pmx-boot-splash:not([data-pmx-boot-preview="true"]):not([data-splash-mode="cinematic"])
   .pmx-stage-canvas,
-html[data-pmx-skip-boot-splash="1"]
+html:not([data-pmx-cinematic-boot-splash="1"])
   #pmx-boot-splash:not([data-pmx-boot-preview="true"]):not([data-splash-mode="cinematic"])
   .pmx-agents-stage,
-html[data-pmx-skip-boot-splash="1"]
+html:not([data-pmx-cinematic-boot-splash="1"])
   #pmx-boot-splash:not([data-pmx-boot-preview="true"]):not([data-splash-mode="cinematic"])
   .pmx-brand-lockup,
-html[data-pmx-skip-boot-splash="1"]
+html:not([data-pmx-cinematic-boot-splash="1"])
   #pmx-boot-splash:not([data-pmx-boot-preview="true"]):not([data-splash-mode="cinematic"])
   .pmx-boot-skip-dock {
   display: none !important;

@@ -55,6 +55,7 @@ const ALLOWED_APPEARANCE_KEYS = new Set<keyof AppearanceConfig>([
   "uiColorCustom",
   "caretColor",
   "typography",
+  "enableCinematicBootSplash",
   "skipBootSplash",
   "thinkingIndicator",
   "reasoningSlider",

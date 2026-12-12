@@ -825,10 +825,14 @@ export function SidebarBrandMenu({
 
 function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
   return (
-    <span className="inline-flex min-w-0 items-center gap-1.5 text-sm font-semibold tracking-tight">
+    <span
+      className="inline-flex min-w-0 items-center gap-1.5 text-sm font-semibold tracking-tight"
+      data-pmx-brand-mark="true"
+    >
       <img
         alt="Prismux"
         className="size-4 shrink-0 rounded-[4px] object-cover"
+        data-pmx-brand-logo-icon="true"
         src="/prismux-logo.png"
       />
       <span
@@ -836,6 +840,7 @@ function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
           "truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
           onBackdrop ? "text-white drop-shadow-[0_1px_2.5px_rgb(4_12_28/82%)]" : "text-foreground",
         )}
+        data-pmx-brand-wordmark="true"
       >
         {/* oxlint-disable-next-line prismux/no-untranslated-copy -- product wordmark */}
         {"Prismux"}
