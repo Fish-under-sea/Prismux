@@ -406,11 +406,11 @@
     FileWriteUTF16LE $R9 `  }$\r$\n`
     FileWriteUTF16LE $R9 `  return $$killed$\r$\n`
     FileWriteUTF16LE $R9 `}$\r$\n`
-    FileWriteUTF16LE $R9 `if ($$Action -eq 'drain') {$\r$\n`
+    FileWriteUTF16LE $R9 `function Invoke-PmxDrain {$\r$\n`
     FileWriteUTF16LE $R9 `  $$snap = Get-PmxSnapshot$\r$\n`
     FileWriteUTF16LE $R9 `  foreach ($$x in $$snap.Targets) { Stop-PmxTree ([int]$$x.ProcessId) ($$x.Name) }$\r$\n`
     FileWriteUTF16LE $R9 `  $$loggedPids = New-Object 'System.Collections.Generic.HashSet[int]'$\r$\n`
-    FileWriteUTF16LE $R9 `  if ((Stop-PmxCwdHolders $$loggedPids) -gt 0) { Start-Sleep -Milliseconds 250 }$\r$\n`
+    FileWriteUTF16LE $R9 `  $$cwdChecked = $$false$\r$\n`
     FileWriteUTF16LE $R9 `  for ($$i = 0; $$i -lt 40; $$i++) {$\r$\n`
     FileWriteUTF16LE $R9 `    $$chk = Get-PmxLockCandidates$\r$\n`
     FileWriteUTF16LE $R9 `    $$locked = @()$\r$\n`
@@ -422,14 +422,38 @@
     FileWriteUTF16LE $R9 `    }$\r$\n`
     FileWriteUTF16LE $R9 `    if ($$locked.Count -eq 0) {$\r$\n`
     FileWriteUTF16LE $R9 `      Add-PmxLog '  [句柄排空] 安装目录内所有可执行文件、动态库与 ASAR 句柄已全部释放。' '  [控制碼排空] 安裝目錄內所有執行檔、動態庫與 ASAR 控制碼已全部釋放。' '  [drain] All executable, DLL, native addon, and ASAR file handles are free.'$\r$\n`
-    FileWriteUTF16LE $R9 `      Flush-PmxLog; exit 0$\r$\n`
+    FileWriteUTF16LE $R9 `      return$\r$\n`
     FileWriteUTF16LE $R9 `    }$\r$\n`
     FileWriteUTF16LE $R9 `    $$curSnap = Get-PmxSnapshot$\r$\n`
     FileWriteUTF16LE $R9 `    foreach ($$x in $$curSnap.Targets) { Stop-PmxTree ([int]$$x.ProcessId) ($$x.Name) }$\r$\n`
+    FileWriteUTF16LE $R9 `    if (-not $$cwdChecked) { $$cwdChecked = $$true; [void](Stop-PmxCwdHolders $$loggedPids) }$\r$\n`
     FileWriteUTF16LE $R9 `    Stop-PmxLockers ([string[]]$$locked) $$loggedPids$\r$\n`
     FileWriteUTF16LE $R9 `    Start-Sleep -Milliseconds 250$\r$\n`
     FileWriteUTF16LE $R9 `  }$\r$\n`
     FileWriteUTF16LE $R9 `  Add-PmxLog '  [句柄排空] 排空检测完成，继续执行安装步骤。' '  [控制碼排空] 排空偵測完成，繼續執行安裝步驟。' '  [drain] Lock drain finished; proceeding.'$\r$\n`
+    FileWriteUTF16LE $R9 `}$\r$\n`
+    FileWriteUTF16LE $R9 `if ($$Action -eq 'drain') {$\r$\n`
+    FileWriteUTF16LE $R9 `  Invoke-PmxDrain$\r$\n`
+    FileWriteUTF16LE $R9 `  Flush-PmxLog; exit 0$\r$\n`
+    FileWriteUTF16LE $R9 `}$\r$\n`
+    FileWriteUTF16LE $R9 `if ($$Action -eq 'uninstall-prep') {$\r$\n`
+    FileWriteUTF16LE $R9 `  $$snap = Get-PmxSnapshot$\r$\n`
+    FileWriteUTF16LE $R9 `  if ($$snap.Targets.Count -gt 0) {$\r$\n`
+    FileWriteUTF16LE $R9 `    foreach ($$x in $$snap.Targets) {$\r$\n`
+    FileWriteUTF16LE $R9 `      $$gp = Get-Process -Id $$x.ProcessId -ErrorAction SilentlyContinue$\r$\n`
+    FileWriteUTF16LE $R9 `      if ($$gp -and $$gp.MainWindowHandle -ne 0) { $$null = $$gp.CloseMainWindow() }$\r$\n`
+    FileWriteUTF16LE $R9 `    }$\r$\n`
+    FileWriteUTF16LE $R9 `    for ($$i = 0; $$i -lt 8; $$i++) {$\r$\n`
+    FileWriteUTF16LE $R9 `      $$snap = Get-PmxSnapshot$\r$\n`
+    FileWriteUTF16LE $R9 `      if ($$snap.Targets.Count -eq 0) { break }$\r$\n`
+    FileWriteUTF16LE $R9 `      Start-Sleep -Milliseconds 250$\r$\n`
+    FileWriteUTF16LE $R9 `    }$\r$\n`
+    FileWriteUTF16LE $R9 `    if ($$snap.Targets.Count -gt 0) {$\r$\n`
+    FileWriteUTF16LE $R9 `      foreach ($$x in $$snap.Targets) { Stop-PmxTree ([int]$$x.ProcessId) ($$x.Name) }$\r$\n`
+    FileWriteUTF16LE $R9 `      Start-Sleep -Milliseconds 250$\r$\n`
+    FileWriteUTF16LE $R9 `    }$\r$\n`
+    FileWriteUTF16LE $R9 `  }$\r$\n`
+    FileWriteUTF16LE $R9 `  Invoke-PmxDrain$\r$\n`
     FileWriteUTF16LE $R9 `  Flush-PmxLog; exit 0$\r$\n`
     FileWriteUTF16LE $R9 `}$\r$\n`
     FileWriteUTF16LE $R9 `if ($$Action -eq 'post-sweep') {$\r$\n`
@@ -490,6 +514,8 @@
   Var PrismuxHadExistingInstall
   Var PrismuxHadExistingDesktopShortcut
   Var PrismuxOptionsPageVisited
+  Var PrismuxUserTouchedDesktopShortcut
+  Var PrismuxCliNoDesktopShortcut
 
   ; Override electron-builder's desktop shortcut flag predicate so unchecking
   ; "Create desktop shortcut" (or silently updating an install with no desktop shortcut)
@@ -554,6 +580,16 @@
   Push $R2
 
   ${If} "$INSTDIR" == ""
+    Goto prismux_check_done_${_PRISMUX_CHK_ID}
+  ${EndIf}
+
+  ; Fast-path for clean fresh installations: skip PowerShell process & handle scans when
+  ; $INSTDIR does not yet hold any Prismux executable or ASAR payload (saves ~5-8s).
+  ${IfNot} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+  ${AndIfNot} ${FileExists} "$INSTDIR\Prismux.exe"
+  ${AndIfNot} ${FileExists} "$INSTDIR\resources\app.asar"
+  ${AndIfNot} ${FileExists} "$INSTDIR\resources\server.asar"
+    !insertmacro PmxDetailPrint "[1/5] 检测到全新安装目录，跳过旧进程与文件锁扫描，直接准备安装…" "[1/5] 偵測到全新安裝目錄，略過舊處理程序與檔案鎖掃描，直接準備安裝…" "[1/5] Fresh install directory detected; skipping legacy process and file-lock scans..."
     Goto prismux_check_done_${_PRISMUX_CHK_ID}
   ${EndIf}
 
@@ -930,40 +966,51 @@
       Quit
     ${EndIf}
 
-    !insertmacro PmxDetailPrint "[3/5] 旧版本已卸载，正在执行新文件覆盖前二次锁排空…" "[3/5] 舊版本已解除安裝，正在執行新檔案覆寫前二次鎖排空…" "[3/5] Old version uninstalled; running secondary lock drain before extraction..."
-    Push $R8
-    !insertmacro PmxResolvePowerShellPath $R8
-    ${If} ${FileExists} "$R8"
-    ${AndIf} "$INSTDIR" != ""
-      Push $R1
-      Push $R2
-      !insertmacro PmxWriteCloseHelperScript
-      System::Call 'kernel32::GetCurrentProcessId() i .R2'
-      System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_INSTALL_DIR", t "$INSTDIR")'
-      System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_SELF_PID", t "$R2")'
-      System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_LOG_FILE", t "$PLUGINSDIR\pmx-step.log")'
-      System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_APP_EXE", t "${APP_EXECUTABLE_FILENAME}")'
-      System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_LANG_ID", t "$LANGUAGE")'
-      Delete "$PLUGINSDIR\pmx-step.log"
-      nsExec::Exec `"$R8" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\pmx-lock-helper.ps1" -Action drain`
-      Pop $R1
-      !insertmacro PmxPrintUtf16Log "$PLUGINSDIR\pmx-step.log"
-      Call PrismuxSweepObsoleteInstDirFiles
-      Delete "$PLUGINSDIR\pmx-step.log"
-      nsExec::Exec `"$R8" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\pmx-lock-helper.ps1" -Action post-sweep`
-      Pop $R1
-      !insertmacro PmxPrintUtf16Log "$PLUGINSDIR\pmx-step.log"
-      System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_INSTALL_DIR", p 0)'
-      System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_SELF_PID", p 0)'
-      System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_LOG_FILE", p 0)'
-      System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_APP_EXE", p 0)'
-      System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_LANG_ID", p 0)'
-      Pop $R2
-      Pop $R1
+    !insertmacro PmxDetailPrint "[3/5] 旧版本已卸载，正在检查安装目录残留与写权限…" "[3/5] 舊版本已解除安裝，正在檢查安裝目錄殘留與寫入權限…" "[3/5] Old version uninstalled; verifying install directory cleanup and writability..."
+    ; Fast-path: if the uninstaller already removed all core files from $INSTDIR, skip redundant PowerShell cold-starts.
+    ${If} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+    ${OrIf} ${FileExists} "$INSTDIR\Prismux.exe"
+    ${OrIf} ${FileExists} "$INSTDIR\resources\app.asar"
+    ${OrIf} ${FileExists} "$INSTDIR\resources\server.asar"
+    ${OrIf} ${FileExists} "$INSTDIR\resources\prismux-daemon\cli.js"
+    ${OrIf} ${FileExists} "$INSTDIR\ffmpeg.dll"
+    ${OrIf} ${FileExists} "$INSTDIR\Uninstall Prismux.exe"
+      Push $R8
+      !insertmacro PmxResolvePowerShellPath $R8
+      ${If} ${FileExists} "$R8"
+      ${AndIf} "$INSTDIR" != ""
+        Push $R1
+        Push $R2
+        !insertmacro PmxWriteCloseHelperScript
+        System::Call 'kernel32::GetCurrentProcessId() i .R2'
+        System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_INSTALL_DIR", t "$INSTDIR")'
+        System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_SELF_PID", t "$R2")'
+        System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_LOG_FILE", t "$PLUGINSDIR\pmx-step.log")'
+        System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_APP_EXE", t "${APP_EXECUTABLE_FILENAME}")'
+        System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_LANG_ID", t "$LANGUAGE")'
+        Delete "$PLUGINSDIR\pmx-step.log"
+        nsExec::Exec `"$R8" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\pmx-lock-helper.ps1" -Action drain`
+        Pop $R1
+        !insertmacro PmxPrintUtf16Log "$PLUGINSDIR\pmx-step.log"
+        Call PrismuxSweepObsoleteInstDirFiles
+        Delete "$PLUGINSDIR\pmx-step.log"
+        nsExec::Exec `"$R8" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\pmx-lock-helper.ps1" -Action post-sweep`
+        Pop $R1
+        !insertmacro PmxPrintUtf16Log "$PLUGINSDIR\pmx-step.log"
+        System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_INSTALL_DIR", p 0)'
+        System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_SELF_PID", p 0)'
+        System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_LOG_FILE", p 0)'
+        System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_APP_EXE", p 0)'
+        System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_LANG_ID", p 0)'
+        Pop $R2
+        Pop $R1
+      ${Else}
+        Call PrismuxSweepObsoleteInstDirFiles
+      ${EndIf}
+      Pop $R8
     ${Else}
-      Call PrismuxSweepObsoleteInstDirFiles
+      !insertmacro PmxDetailPrint "[4/5] 安装目录已由卸载程序清空，直接准备写入新版文件…" "[4/5] 安裝目錄已由解除安裝程式清空，直接準備寫入新版檔案…" "[4/5] Install directory already clean after uninstall; ready to extract new files..."
     ${EndIf}
-    Pop $R8
 
     Call PrismuxCleanupLegacyRegistryAndShortcuts
   !macroend
@@ -974,10 +1021,13 @@
     StrCpy $PrismuxHadExistingInstall "0"
     StrCpy $PrismuxHadExistingDesktopShortcut "0"
     StrCpy $PrismuxOptionsPageVisited "0"
+    StrCpy $PrismuxUserTouchedDesktopShortcut "0"
+    StrCpy $PrismuxCliNoDesktopShortcut "0"
 
     ; Respect explicit --no-desktop-shortcut CLI flag.
     ${StdUtils.TestParameter} $R9 "no-desktop-shortcut"
     ${If} $R9 == "true"
+      StrCpy $PrismuxCliNoDesktopShortcut "1"
       StrCpy $PrismuxCreateDesktopShortcut "0"
     ${EndIf}
 
@@ -1003,7 +1053,20 @@
         ${EndIf}
       !endif
     !endif
+    ${If} ${isUpdated}
+      StrCpy $PrismuxHadExistingInstall "1"
+    ${EndIf}
+    ReadRegStr $0 HKCU "${INSTALL_REGISTRY_KEY}" "InstallLocation"
+    ${If} "$0" != ""
+      StrCpy $PrismuxHadExistingInstall "1"
+    ${EndIf}
+    ReadRegStr $0 HKCU "${UNINSTALL_REGISTRY_KEY}" "InstallLocation"
+    ${If} "$0" != ""
+      StrCpy $PrismuxHadExistingInstall "1"
+    ${EndIf}
     ${If} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+    ${OrIf} ${FileExists} "$INSTDIR\Prismux.exe"
+    ${OrIf} ${FileExists} "$INSTDIR\resources\app.asar"
       StrCpy $PrismuxHadExistingInstall "1"
     ${EndIf}
 
@@ -1019,12 +1082,19 @@
       ${EndIf}
     ${EndIf}
 
-    ; Silent auto-updates (/S) or --updated installs skip interactive pages and preserve
-    ; the user's existing desktop shortcut state (never force-adding one if absent).
+    ; Smart desktop shortcut default:
+    ; - Fresh installation -> ON by default ("1")
+    ; - Existing / upgrade installation detected -> OFF by default ("0")
+    ; (Interactive wizard users can still toggle it explicitly on the Options page.)
+    ${If} $PrismuxHadExistingInstall == "1"
+      StrCpy $PrismuxCreateDesktopShortcut "0"
+    ${EndIf}
+
+    ; Silent auto-updates (/S) or --updated installs skip interactive pages and never force-create
+    ; a new desktop shortcut when upgrading an existing installation.
     ${If} ${Silent}
     ${OrIf} ${isUpdated}
       ${If} $PrismuxHadExistingInstall == "1"
-      ${AndIf} $PrismuxHadExistingDesktopShortcut == "0"
         StrCpy $PrismuxCreateDesktopShortcut "0"
       ${EndIf}
     ${EndIf}
@@ -1036,6 +1106,7 @@
 
     Function PrismuxDesktopShortcutToggle
       Exch $0
+      StrCpy $PrismuxUserTouchedDesktopShortcut "1"
       ${NSD_GetState} $PrismuxDesktopShortcutCheckbox $0
       ${If} $0 == ${BST_CHECKED}
         StrCpy $PrismuxCreateDesktopShortcut "1"
@@ -1057,28 +1128,60 @@
       Push $3
       Push $4
 
-      ; Adapt copy automatically to Simplified Chinese, Traditional Chinese, or English.
+      ; Re-evaluate existing installation on the chosen $INSTDIR (in case the user changed
+      ; target directory on the Directory page) unless the user already manually toggled the box.
+      ${If} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+      ${OrIf} ${FileExists} "$INSTDIR\Prismux.exe"
+      ${OrIf} ${FileExists} "$INSTDIR\resources\app.asar"
+        StrCpy $PrismuxHadExistingInstall "1"
+      ${EndIf}
+      ${If} $PrismuxUserTouchedDesktopShortcut == "0"
+        ${If} $PrismuxCliNoDesktopShortcut == "1"
+        ${OrIf} $PrismuxHadExistingInstall == "1"
+          StrCpy $PrismuxCreateDesktopShortcut "0"
+        ${Else}
+          StrCpy $PrismuxCreateDesktopShortcut "1"
+        ${EndIf}
+      ${EndIf}
+
+      ; Adapt copy automatically to Simplified Chinese, Traditional Chinese, or English,
+      ; clearly distinguishing fresh install (default ON) vs. upgrade install (default OFF).
       ${If} $LANGUAGE == 2052
       ${OrIf} $LANGUAGE == 4100
         StrCpy $0 "安装选项"
         StrCpy $1 "配置桌面快捷方式等附加安装选项。"
-        StrCpy $2 "请选择安装 ${PRODUCT_NAME} 时要执行的附加任务："
         StrCpy $3 "创建桌面快捷方式"
-        StrCpy $4 "取消勾选后，安装完成将不会在桌面创建快捷图标（仍可通过开始菜单启动）。"
+        ${If} $PrismuxHadExistingInstall == "1"
+          StrCpy $2 "检测到当前系统已安装 ${PRODUCT_NAME}（更新安装），个人数据（~/.prismux）将完好保留："
+          StrCpy $4 "更新安装默认关闭桌面快捷方式创建；如需在桌面重新创建快捷图标，可勾选上方选项（仍可通过开始菜单启动）。"
+        ${Else}
+          StrCpy $2 "当前为全新安装 ${PRODUCT_NAME}，请选择要执行的附加任务："
+          StrCpy $4 "全新安装默认开启创建桌面快捷方式；取消勾选后将不会在桌面创建图标（仍可通过开始菜单启动）。"
+        ${EndIf}
       ${ElseIf} $LANGUAGE == 1028
       ${OrIf} $LANGUAGE == 3076
       ${OrIf} $LANGUAGE == 5124
         StrCpy $0 "安裝選項"
         StrCpy $1 "設定桌面捷徑等附加安裝選項。"
-        StrCpy $2 "請選擇安裝 ${PRODUCT_NAME} 時要執行的附加工作："
         StrCpy $3 "建立桌面捷徑"
-        StrCpy $4 "取消勾選後，安裝完成將不會在桌面建立捷徑圖示（仍可從開始功能表啟動）。"
+        ${If} $PrismuxHadExistingInstall == "1"
+          StrCpy $2 "偵測到系統已安裝 ${PRODUCT_NAME}（更新安裝），個人資料（~/.prismux）將完整保留："
+          StrCpy $4 "更新安裝預設關閉建立桌面捷徑；如需重新建立桌面圖示，可勾選上方選項（仍可從開始功能表啟動）。"
+        ${Else}
+          StrCpy $2 "目前為全新安裝 ${PRODUCT_NAME}，請選擇要執行的附加工作："
+          StrCpy $4 "全新安裝預設開啟建立桌面捷徑；取消勾選後將不會建立桌面圖示（仍可從開始功能表啟動）。"
+        ${EndIf}
       ${Else}
         StrCpy $0 "Installation Options"
         StrCpy $1 "Choose shortcut options before installing ${PRODUCT_NAME}."
-        StrCpy $2 "Select additional tasks to perform while installing ${PRODUCT_NAME}:"
         StrCpy $3 "Create desktop shortcut"
-        StrCpy $4 "Uncheck this option to skip creating a desktop icon (the Start Menu shortcut will still be created)."
+        ${If} $PrismuxHadExistingInstall == "1"
+          StrCpy $2 "Existing ${PRODUCT_NAME} installation detected (upgrade mode; ~/.prismux data is preserved):"
+          StrCpy $4 "Desktop shortcut creation is OFF by default for upgrades. Check the box above if you want to recreate a desktop icon (Start Menu shortcut is always updated)."
+        ${Else}
+          StrCpy $2 "Fresh ${PRODUCT_NAME} installation — select additional tasks:"
+          StrCpy $4 "Desktop shortcut creation is ON by default for fresh installs. Uncheck to skip creating a desktop icon (Start Menu shortcut will still be created)."
+        ${EndIf}
       ${EndIf}
 
       !insertmacro MUI_HEADER_TEXT "$0" "$1"
@@ -1094,10 +1197,10 @@
         Abort
       ${EndIf}
 
-      ${NSD_CreateLabel} 0u 0u 100% 18u "$2"
+      ${NSD_CreateLabel} 0u 0u 100% 20u "$2"
       Pop $R0
 
-      ${NSD_CreateCheckbox} 10u 26u 280u 16u "$3"
+      ${NSD_CreateCheckbox} 10u 28u 280u 16u "$3"
       Pop $PrismuxDesktopShortcutCheckbox
       ${If} $PrismuxCreateDesktopShortcut == "1"
         ${NSD_Check} $PrismuxDesktopShortcutCheckbox
@@ -1106,7 +1209,7 @@
       ${EndIf}
       ${NSD_OnClick} $PrismuxDesktopShortcutCheckbox PrismuxDesktopShortcutToggle
 
-      ${NSD_CreateLabel} 22u 46u 270u 30u "$4"
+      ${NSD_CreateLabel} 22u 48u 270u 34u "$4"
       Pop $R0
 
       StrCpy $PrismuxOptionsPageVisited "1"
@@ -1155,15 +1258,155 @@
     FunctionEnd
   !macroend
 !else
+  Var PrismuxUninstOptionsDialog
+  Var PrismuxUninstPurgeDataCheckbox
+  Var PrismuxUninstPurgeData
+
+  ; Show live garble-free Unicode uninstall progress details & combine process close + handle drain
+  ; into a single fast PowerShell invocation (-Action uninstall-prep) with lazy C# lock inspection.
+  !macro customHeader
+    ShowUninstDetails show
+  !macroend
+
+  !macro customUnInit
+    StrCpy $PrismuxUninstPurgeData "0"
+  !macroend
+
+  ; Interactive uninstall options page (shown right after Welcome, before MUI_UNPAGE_INSTFILES).
+  ; Default is strictly OFF ("0") to preserve user data; silent / --updated upgrades always skip it.
+  !macro customUnWelcomePage
+    !insertmacro MUI_UNPAGE_WELCOME
+    UninstPage custom un.PrismuxUninstallOptionsPageCreate un.PrismuxUninstallOptionsPageLeave
+
+    Function un.PrismuxUninstallDataToggle
+      Exch $0
+      ${NSD_GetState} $PrismuxUninstPurgeDataCheckbox $0
+      ${If} $0 == ${BST_CHECKED}
+        StrCpy $PrismuxUninstPurgeData "1"
+      ${Else}
+        StrCpy $PrismuxUninstPurgeData "0"
+      ${EndIf}
+      Pop $0
+    FunctionEnd
+
+    Function un.PrismuxUninstallOptionsPageCreate
+      ${If} ${Silent}
+      ${OrIf} ${isUpdated}
+        StrCpy $PrismuxUninstPurgeData "0"
+        Abort
+      ${EndIf}
+
+      Push $0
+      Push $1
+      Push $2
+      Push $3
+      Push $4
+
+      ${If} $LANGUAGE == 2052
+      ${OrIf} $LANGUAGE == 4100
+        StrCpy $0 "卸载选项"
+        StrCpy $1 "选择是否同时清除 ${PRODUCT_NAME} 的本地用户数据。"
+        StrCpy $2 "卸载 ${PRODUCT_NAME} 主程序时，默认会完整保留您的个人数据与配置："
+        StrCpy $3 "同时清除 Prismux 用户数据（~/.prismux、应用缓存与便携 data 目录）"
+        StrCpy $4 "注意：默认不勾选以安全保留本地记忆库、对话记录、已装插件与凭据。勾选后上述 Prismux 个人数据将被永久删除且无法恢复（不会影响您的代码仓库）。"
+      ${ElseIf} $LANGUAGE == 1028
+      ${OrIf} $LANGUAGE == 3076
+      ${OrIf} $LANGUAGE == 5124
+        StrCpy $0 "解除安裝選項"
+        StrCpy $1 "選擇是否同時清除 ${PRODUCT_NAME} 的本機使用者資料。"
+        StrCpy $2 "解除安裝 ${PRODUCT_NAME} 主程式時，預設會完整保留您的個人資料與設定："
+        StrCpy $3 "同時清除 Prismux 使用者資料（~/.prismux、應用程式快取與可攜 data 目錄）"
+        StrCpy $4 "注意：預設不勾選以安全保留本機記憶庫、對話紀錄、已安裝外掛與憑證。勾選後上述 Prismux 個人資料將被永久刪除且無法復原（不會影響您的程式碼倉庫）。"
+      ${Else}
+        StrCpy $0 "Uninstall Options"
+        StrCpy $1 "Choose whether to also remove ${PRODUCT_NAME} user data."
+        StrCpy $2 "By default, uninstalling ${PRODUCT_NAME} preserves all of your personal data and settings:"
+        StrCpy $3 "Also remove Prismux user data (~/.prismux, app cache, and portable data folder)"
+        StrCpy $4 "Note: Unchecked by default to keep your local memory database, conversations, plugins, and credentials safe. Checking this permanently deletes Prismux user data (your code repositories are never touched)."
+      ${EndIf}
+
+      !insertmacro MUI_HEADER_TEXT "$0" "$1"
+
+      nsDialogs::Create 1018
+      Pop $PrismuxUninstOptionsDialog
+      ${If} $PrismuxUninstOptionsDialog == error
+        Pop $4
+        Pop $3
+        Pop $2
+        Pop $1
+        Pop $0
+        Abort
+      ${EndIf}
+
+      ${NSD_CreateLabel} 0u 0u 100% 20u "$2"
+      Pop $R0
+
+      ${NSD_CreateCheckbox} 10u 28u 285u 18u "$3"
+      Pop $PrismuxUninstPurgeDataCheckbox
+      ${If} $PrismuxUninstPurgeData == "1"
+        ${NSD_Check} $PrismuxUninstPurgeDataCheckbox
+      ${Else}
+        ${NSD_Uncheck} $PrismuxUninstPurgeDataCheckbox
+      ${EndIf}
+      ${NSD_OnClick} $PrismuxUninstPurgeDataCheckbox un.PrismuxUninstallDataToggle
+
+      ${NSD_CreateLabel} 22u 50u 275u 42u "$4"
+      Pop $R0
+
+      Pop $4
+      Pop $3
+      Pop $2
+      Pop $1
+      Pop $0
+
+      nsDialogs::Show
+    FunctionEnd
+
+    Function un.PrismuxUninstallOptionsPageLeave
+      Push $0
+      Push $1
+      ${NSD_GetState} $PrismuxUninstPurgeDataCheckbox $0
+      ${If} $0 == ${BST_CHECKED}
+        StrCpy $PrismuxUninstPurgeData "1"
+        ; Double confirmation when user explicitly opts into permanent user-data deletion.
+        ${If} $LANGUAGE == 2052
+        ${OrIf} $LANGUAGE == 4100
+          StrCpy $1 "确认要永久删除 Prismux 用户数据吗？$\r$\n$\r$\n将删除：%USERPROFILE%\.prismux、应用缓存与便携 data 目录（记忆库、插件、凭据与对话记录将无法恢复）。"
+        ${ElseIf} $LANGUAGE == 1028
+        ${OrIf} $LANGUAGE == 3076
+        ${OrIf} $LANGUAGE == 5124
+          StrCpy $1 "確定要永久刪除 Prismux 使用者資料嗎？$\r$\n$\r$\n將刪除：%USERPROFILE%\.prismux、應用程式快取與可攜 data 目錄（記憶庫、外掛、憑證與對話紀錄將無法復原）。"
+        ${Else}
+          StrCpy $1 "Permanently delete Prismux user data?$\r$\n$\r$\nThis will remove %USERPROFILE%\.prismux, app cache, and any portable data folder (memory DB, plugins, credentials, and threads cannot be recovered)."
+        ${EndIf}
+        MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "$1" IDYES pmx_uninst_purge_confirmed
+        StrCpy $PrismuxUninstPurgeData "0"
+        ${NSD_Uncheck} $PrismuxUninstPurgeDataCheckbox
+        Pop $1
+        Pop $0
+        Abort
+        pmx_uninst_purge_confirmed:
+      ${Else}
+        StrCpy $PrismuxUninstPurgeData "0"
+      ${EndIf}
+      Pop $1
+      Pop $0
+    FunctionEnd
+  !macroend
+
   ; Resilient uninstaller file removal: avoids un.atomicRMDir cross-drive Rename failures and
   ; transient Defender/shell handle aborts that otherwise make uninstallOldVersion pop up
-  ; "Prismux cannot be closed" 5 times in a row. Always preserves portable $INSTDIR\data and
-  ; NEVER touches $PROFILE\.prismux.
+  ; "Prismux cannot be closed" 5 times in a row. Preserves portable $INSTDIR\data and
+  ; $PROFILE\.prismux by default; only purges them when the user explicitly opts in and confirms
+  ; in the interactive uninstaller (never during silent or --updated upgrades).
   !macro customRemoveFiles
+    SetDetailsView show
+    SetDetailsPrint both
     ${If} "$INSTDIR" != ""
     ${AndIf} "$INSTDIR" != "$PROFILE"
     ${AndIf} "$INSTDIR" != "$PROFILE\.prismux"
     ${AndIf} "$INSTDIR" != "$LOCALAPPDATA"
+      !insertmacro PmxDetailPrint "[1/3] 正在关闭运行中的 Prismux 进程并释放文件句柄…" "[1/3] 正在關閉執行中的 Prismux 處理程序並釋放檔案控制碼…" "[1/3] Closing running Prismux processes and releasing file handles..."
       Push $R8
       !insertmacro PmxResolvePowerShellPath $R8
       ${If} ${FileExists} "$R8"
@@ -1176,10 +1419,10 @@
         System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_LOG_FILE", t "$PLUGINSDIR\pmx-uninst.log")'
         System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_APP_EXE", t "${APP_EXECUTABLE_FILENAME}")'
         System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_LANG_ID", t "$LANGUAGE")'
-        nsExec::Exec `"$R8" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\pmx-lock-helper.ps1" -Action close`
+        Delete "$PLUGINSDIR\pmx-uninst.log"
+        nsExec::Exec `"$R8" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\pmx-lock-helper.ps1" -Action uninstall-prep`
         Pop $R1
-        nsExec::Exec `"$R8" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\pmx-lock-helper.ps1" -Action drain`
-        Pop $R1
+        !insertmacro PmxPrintUtf16Log "$PLUGINSDIR\pmx-uninst.log"
         System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_INSTALL_DIR", p 0)'
         System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_SELF_PID", p 0)'
         System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_LOG_FILE", p 0)'
@@ -1190,6 +1433,7 @@
       ${EndIf}
       Pop $R8
 
+      !insertmacro PmxDetailPrint "[2/3] 正在清理 Prismux 程序文件与运行资源…" "[2/3] 正在清理 Prismux 程式檔案與執行資源…" "[2/3] Removing Prismux application binaries and resources..."
       SetOutPath $TEMP
       ; Retry deletion of known Prismux app payloads while preserving portable $INSTDIR\data.
       Push $R3
@@ -1217,10 +1461,48 @@
           Sleep 300
           Goto pmx_uninst_rm_loop
         ${EndIf}
+        ; Fallback: schedule stubborn OS/AV-locked binaries for reboot cleanup so uninstall never fails.
+        Delete /REBOOTOK "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+        Delete /REBOOTOK "$INSTDIR\Prismux.exe"
+        Delete /REBOOTOK "$INSTDIR\*.dll"
       pmx_uninst_rm_done:
       Pop $R3
-      ${IfNot} ${FileExists} "$INSTDIR\data\*.*"
+
+      ; Optional user-data purge: strictly gated behind interactive non-silent non-upgrade opt-in.
+      ${IfNot} ${Silent}
+      ${AndIfNot} ${isUpdated}
+      ${AndIf} $PrismuxUninstPurgeData == "1"
+        !insertmacro PmxDetailPrint "[3/3] 正在按您的选择清除 Prismux 用户数据与缓存…" "[3/3] 正在依您的選擇清除 Prismux 使用者資料與快取…" "[3/3] Removing Prismux user data and caches as requested..."
+        ${If} "$PROFILE" != ""
+          ${If} ${FileExists} "$PROFILE\.prismux\*.*"
+            RMDir /r "$PROFILE\.prismux"
+          ${EndIf}
+          RMDir "$PROFILE\.prismux"
+        ${EndIf}
+        ${If} "$APPDATA" != ""
+          ${If} ${FileExists} "$APPDATA\Prismux\*.*"
+            RMDir /r "$APPDATA\Prismux"
+          ${EndIf}
+          RMDir "$APPDATA\Prismux"
+        ${EndIf}
+        ${If} "$LOCALAPPDATA" != ""
+          ${If} ${FileExists} "$LOCALAPPDATA\Prismux\*.*"
+            RMDir /r "$LOCALAPPDATA\Prismux"
+          ${EndIf}
+          RMDir "$LOCALAPPDATA\Prismux"
+        ${EndIf}
+        ${If} ${FileExists} "$INSTDIR\data\*.*"
+          RMDir /r "$INSTDIR\data"
+        ${EndIf}
         RMDir /r "$INSTDIR"
+        System::Call 'Shell32::SHChangeNotify(i 0x8000000, i 0, i 0, i 0)'
+        !insertmacro PmxDetailPrint "卸载与用户数据清除已完成。" "解除安裝與使用者資料清除已完成。" "Uninstall and user data cleanup complete."
+      ${Else}
+        ${IfNot} ${FileExists} "$INSTDIR\data\*.*"
+          RMDir /r "$INSTDIR"
+        ${EndIf}
+        System::Call 'Shell32::SHChangeNotify(i 0x8000000, i 0, i 0, i 0)'
+        !insertmacro PmxDetailPrint "[3/3] 卸载清理完成（已安全保留用户个人数据目录 %USERPROFILE%\.prismux）。" "[3/3] 解除安裝清理完成（已安全保留使用者個人資料目錄 %USERPROFILE%\.prismux）。" "[3/3] Uninstall cleanup complete (user data in %USERPROFILE%\.prismux has been safely preserved)."
       ${EndIf}
       ClearErrors
     ${EndIf}

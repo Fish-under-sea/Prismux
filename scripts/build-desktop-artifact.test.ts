@@ -2286,6 +2286,24 @@ it.effect(
       assert.include(script, "${OrIf} ${isUpdated}");
       assert.include(script, "$PrismuxHadExistingInstall");
       assert.include(script, "$PrismuxHadExistingDesktopShortcut");
+      assert.include(script, "$PrismuxUserTouchedDesktopShortcut");
+      assert.include(script, "更新安装默认关闭桌面快捷方式创建");
+      assert.include(script, "全新安装默认开启创建桌面快捷方式");
+
+      // Fast-path fresh install & optimized uninstaller (single PowerShell prep + visible details + reboot fallback + optional opt-in data purge).
+      assert.include(script, "Fresh install directory detected");
+      assert.include(script, "ShowUninstDetails show");
+      assert.include(script, "-Action uninstall-prep");
+      assert.include(script, "Delete /REBOOTOK");
+      assert.include(script, "!macro customUnInit");
+      assert.include(script, "!macro customUnWelcomePage");
+      assert.include(
+        script,
+        "UninstPage custom un.PrismuxUninstallOptionsPageCreate un.PrismuxUninstallOptionsPageLeave",
+      );
+      assert.include(script, 'StrCpy $PrismuxUninstPurgeData "0"');
+      assert.include(script, "同时清除 Prismux 用户数据");
+      assert.include(script, "MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2");
 
       // Default per-user install path resolves dynamically to $LOCALAPPDATA\Programs\Prismux (never hardcoded user or Program Files).
       assert.include(script, 'StrCpy $INSTDIR "$LOCALAPPDATA\\Programs\\${APP_FILENAME}"');
