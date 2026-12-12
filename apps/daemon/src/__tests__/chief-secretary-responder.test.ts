@@ -259,6 +259,36 @@ test("AGY 2026-12-01: ChiefSecretaryResponder hard-blocks personal AGY in QQ gro
       assert.equal(fallbackRes.ok, true);
       assert.equal(fallbackRes.reply, "OK:dsh");
       assert.equal(spawnedProviders.at(-1), "dsh");
+
+      // 7. Personal Pi (Google AI Ultra) is also blocked in QQ groups when no compliant fallback is configured
+      await chiefManager.switchProvider("pi", "google-ai-ultra/gemini-3.1-pro-preview", undefined, {
+        qqGroupFallbackProvider: null,
+        qqGroupFallbackModel: null,
+      });
+      const piGuardResponder = new ChiefSecretaryResponder({
+        chiefManager,
+        dispatchHub,
+        policyGuard: new SubscriptionOrchestrationGuard({
+          store: waiverStore,
+          probeService: {
+            getCachedOrClassifySync: (id: string) =>
+              id === "pi"
+                ? {
+                    authMode: "subscription_oauth",
+                    authLabel: "官方个人订阅 OAuth（默认锁定）",
+                  }
+                : null,
+          } as never,
+        }),
+      });
+      const piGroupBlocked = await piGuardResponder.reply({
+        callerScope: "qq_group:8888",
+        channel: "qq_group",
+        groupId: "8888",
+        message: "尝试在群聊调 Pi Ultra",
+      });
+      assert.equal(piGroupBlocked.ok, false);
+      assert.ok(piGroupBlocked.error?.includes("AGY_MULTI_USER_FORBIDDEN"));
     } finally {
       await server.stop();
     }

@@ -10,6 +10,7 @@ import {
   isAntigravityProvider,
   type ChiefProviderKind,
 } from "@prismux/protocol";
+import type { AntigravityPolicyGuard } from "../security/AntigravityPolicyGuard.js";
 import { sanitizeChildEnv } from "../core/CoreServerSupervisor.js";
 import {
   findPackagedAntigravityCli,
@@ -88,6 +89,61 @@ export function isSupportedHeadlessChiefProvider(provider: ChiefProviderKind): b
     provider === "antigravity" ||
     provider === "pi"
   );
+}
+
+/**
+ * Resolves a compliant engine for authorized QQ multi-user groups:
+ * hard-blocks personal Antigravity (`AGY_MULTI_USER_FORBIDDEN`) AND any provider
+ * classified by `AntigravityPolicyGuard` as personal `subscription_oauth`
+ * (including Google AI Ultra `pi` / personal Google OAuth `gemini`), routing to
+ * `qqGroupFallbackProvider` when configured cleanly.
+ */
+export function resolveCompliantQqGroupProvider(input: {
+  readonly groupId: string;
+  readonly activeProvider: ChiefProviderKind;
+  readonly activeModel?: string | undefined;
+  readonly fallbackProvider?: ChiefProviderKind | undefined;
+  readonly fallbackModel?: string | undefined;
+  readonly requireHeadlessFallback?: boolean | undefined;
+  readonly policyGuard?: Pick<AntigravityPolicyGuard, "evaluateDispatch"> | undefined;
+}):
+  | { readonly ok: true; readonly provider: ChiefProviderKind; readonly model: string | undefined }
+  | { readonly ok: false; readonly error: string } {
+  const checkBlocked = (
+    provider: ChiefProviderKind,
+    model: string | undefined,
+  ): string | undefined => {
+    if (isAntigravityProvider(provider)) {
+      return "AGY_MULTI_USER_FORBIDDEN: QQ 授权群聊永久禁止调用个人版 Antigravity（AGY）以防多用户共享订阅红线。请在 Prismux 设置中配置「QQ 群聊独立合规引擎」（推荐 DSH / GEMINI_API_KEY / API-Key 模式；个人 Google AI Ultra 或 OAuth 订阅同样严禁群聊共享），或切换主秘书引擎。";
+    }
+    if (input.policyGuard) {
+      const decision = input.policyGuard.evaluateDispatch({
+        callerKind: "secretary_qq",
+        callerScope: `qq_group:${input.groupId}`,
+        targetProvider: provider,
+        ...(model ? { targetModelId: model } : {}),
+        ownerVerified: false,
+      });
+      if (!decision.allowed) {
+        return `${decision.reasonCode ?? decision.code ?? "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED"}: ${decision.reason}`;
+      }
+    }
+    return undefined;
+  };
+
+  const primaryError = checkBlocked(input.activeProvider, input.activeModel);
+  if (primaryError === undefined) {
+    return { ok: true, provider: input.activeProvider, model: input.activeModel };
+  }
+  const fallback = input.fallbackProvider;
+  if (
+    fallback &&
+    (input.requireHeadlessFallback !== true || isSupportedHeadlessChiefProvider(fallback)) &&
+    checkBlocked(fallback, input.fallbackModel) === undefined
+  ) {
+    return { ok: true, provider: fallback, model: input.fallbackModel };
+  }
+  return { ok: false, error: primaryError };
 }
 
 function readJsonStringFieldSafe(filePath: string, field: string): string | undefined {

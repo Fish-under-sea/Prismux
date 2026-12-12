@@ -4497,13 +4497,16 @@ export class OvernightRouteService {
         next.strategy.agentModel,
       );
       if (
-        isAntigravityProvider(effectiveProviderAfterUpdate) &&
+        this.requiresStrictPersonalSenderWhitelist(
+          effectiveProviderAfterUpdate,
+          next.strategy.agentModel,
+        ) &&
         next.strategy.allowedSenders.some((entry) => entry.includes("*"))
       ) {
         throw new BusinessRouteError(
           403,
           "AGY_MULTI_USER_FORBIDDEN",
-          "个人版 Antigravity（AGY）仅允许精确本人发件人白名单邮箱（例如 me@gmail.com），禁止配置 *@domain 通配符规则（防踩多用户共享订阅红线）。",
+          "个人版 Antigravity（AGY）及个人订阅 OAuth 通道仅允许精确本人发件人白名单邮箱（例如 me@gmail.com），禁止配置 *@domain 通配符规则（防踩多用户共享订阅红线）。",
         );
       }
     }
@@ -6819,13 +6822,15 @@ export class OvernightRouteService {
 
         const effectiveProvider = this.resolveEffectiveAgentProvider(config.strategy.agentProvider);
         const chiefProvider = this.chiefManager?.getSlot().activeProvider ?? effectiveProvider;
-        const targetIsAgy = isAntigravityProvider(
-          routeViaChief ? chiefProvider : effectiveProvider,
+        const resolvedProvider = routeViaChief ? chiefProvider : effectiveProvider;
+        const targetIsStrictPersonal = this.requiresStrictPersonalSenderWhitelist(
+          resolvedProvider,
+          config.strategy.agentModel,
         );
 
         // Physical security boundary: enforce sender whitelist before any execution!
-        // Personal Antigravity (AGY) enforces strict exact-email personal whitelist (rejects `*@domain` wildcards).
-        const senderAllowed = targetIsAgy
+        // Personal Antigravity & Google subscription OAuth enforce strict exact-email personal whitelist.
+        const senderAllowed = targetIsStrictPersonal
           ? isStrictPersonalSenderAllowed(email.from, config.strategy.allowedSenders)
           : isSenderAllowed(email.from, config.strategy.allowedSenders);
 
@@ -7029,7 +7034,7 @@ export class OvernightRouteService {
             persistNow: true,
           });
           const wildcardBlocked =
-            targetIsAgy &&
+            targetIsStrictPersonal &&
             !isStrictPersonalSenderAllowed(email.from, config.strategy.allowedSenders) &&
             isSenderAllowed(email.from, config.strategy.allowedSenders);
           const blockedRecord: OvernightRunRecord = {
@@ -7238,6 +7243,18 @@ export class OvernightRouteService {
       return "codex";
     }
     return raw;
+  }
+
+  private requiresStrictPersonalSenderWhitelist(provider: string, model?: string): boolean {
+    if (isAntigravityProvider(provider)) return true;
+    if (!this.policyGuard) return false;
+    const decision = this.policyGuard.evaluateDispatch({
+      callerKind: "secretary_gmail",
+      targetProvider: provider,
+      ...(model ? { targetModelId: model } : {}),
+      ownerVerified: false,
+    });
+    return !decision.allowed;
   }
 
   private assertOvernightProviderAndModelAllowed(provider: string, model?: string): void {

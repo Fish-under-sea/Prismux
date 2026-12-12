@@ -247,8 +247,8 @@ export const PRISMUX_AGENT_CLI_CATALOG: Readonly<Record<string, PrismuxAgentCliM
     id: "pi",
     displayName: CANONICAL_PROVIDER_DISPLAY_NAMES.pi,
     cliCommand: "pi",
-    homepageUrl: "https://github.com/badlogic/pi-mono",
-    updateCommandHint: "npm install -g @mariozechner/pi-coding-agent@latest",
+    homepageUrl: "https://github.com/earendil-works/pi",
+    updateCommandHint: "npm install -g @earendil-works/pi-coding-agent@latest",
     supportsCliMode: true,
     supportsResume: true,
     buildResumeCommand: ({ command, sessionId }) => {

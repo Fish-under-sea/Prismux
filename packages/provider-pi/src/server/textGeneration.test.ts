@@ -22,6 +22,7 @@ const makeFakePi = (
   models?: ReadonlyArray<Record<string, unknown>>,
   version = "0.84.3",
   thinkingError?: string,
+  stateModel?: { readonly provider: string; readonly id: string },
 ) =>
   Effect.gen(function* () {
     const stdout = yield* Queue.unbounded<Uint8Array, Cause.Done>();
@@ -46,6 +47,8 @@ const makeFakePi = (
             yield* emit({ ...response, success: true, data: { text: reply } });
           } else if (record["type"] === "get_available_models" && models !== undefined) {
             yield* emit({ ...response, success: true, data: { models } });
+          } else if (record["type"] === "get_state" && stateModel !== undefined) {
+            yield* emit({ ...response, success: true, data: { model: stateModel } });
           } else if (record["type"] === "set_model" && setModelError !== undefined) {
             yield* emit({ ...response, success: false, error: setModelError });
           } else if (record["type"] === "set_thinking_level" && thinkingError !== undefined) {
@@ -289,7 +292,7 @@ it.effect.each([
       assert.deepEqual(
         pi.received.map((record) => record["type"]),
         [
-          ...(model === "default" ? [] : ["get_available_models", "set_model"]),
+          ...(model === "default" ? ["get_state"] : ["get_available_models", "set_model"]),
           ...(expected === undefined ? [] : ["set_thinking_level"]),
           "prompt",
           "get_last_assistant_text",
@@ -339,4 +342,53 @@ it.effect("generates at Pi's default level when Pi rejects the saved thinking le
       ],
     );
   }),
+);
+
+it.effect(
+  "blocks tool-disabled text generation on Google AI Ultra / Google OAuth Pi models before prompting",
+  () =>
+    Effect.gen(function* () {
+      const pi = yield* makeFakePi(
+        JSON.stringify({ subject: "Blocked", body: "" }),
+        undefined,
+        [],
+        [{ provider: "google-ai-ultra", id: "gemini-3.1-pro-preview" }],
+        "1.10.0",
+        undefined,
+        { provider: "google-ai-ultra", id: "gemini-3.1-pro-preview" },
+      );
+      const textGeneration = yield* makePiTextGeneration(
+        { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
+        {},
+      ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, pi.spawner));
+
+      const explicitErr = yield* textGeneration
+        .generateCommitMessage({
+          cwd: process.cwd(),
+          branch: "main",
+          stagedSummary: "M README.md",
+          stagedPatch: "diff --git a/README.md b/README.md",
+          modelSelection: createModelSelection(
+            ProviderInstanceId.make("pi"),
+            "google-ai-ultra/gemini-3.1-pro-preview",
+          ),
+        })
+        .pipe(Effect.flip);
+      assert.include(explicitErr.detail, "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED");
+
+      const defaultErr = yield* textGeneration
+        .generateCommitMessage({
+          cwd: process.cwd(),
+          branch: "main",
+          stagedSummary: "M README.md",
+          stagedPatch: "diff --git a/README.md b/README.md",
+          modelSelection: createModelSelection(ProviderInstanceId.make("pi"), "default"),
+        })
+        .pipe(Effect.flip);
+      assert.include(defaultErr.detail, "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED");
+      assert.equal(
+        pi.received.some((record) => record["type"] === "prompt"),
+        false,
+      );
+    }),
 );

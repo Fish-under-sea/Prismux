@@ -1319,4 +1319,73 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       "0.2.1-rc.3",
     );
   });
+
+  test("Pi Google AI Ultra & Gemini OAuth follow Dec 2026 subscription guard & QQ group hard-lock", () => {
+    const emptyHome = makeTempDir("pmx-pi-ultra-");
+
+    // 1. Pi with google-ai-ultra models -> subscription_oauth
+    const piUltraProbe = classifyProviderAuth({
+      providerId: "pi",
+      installed: true,
+      env: {},
+      homeDir: emptyHome,
+      serverAuth: {
+        status: "authenticated",
+        models: [{ slug: "google-ai-ultra/gemini-3.1-pro-preview" }],
+      },
+    });
+    assert.equal(piUltraProbe.authMode, "subscription_oauth");
+    assert.equal(piUltraProbe.authSource, "official_oauth");
+
+    // 2. Pi with explicit API key -> api_or_custom
+    const piApiKeyProbe = classifyProviderAuth({
+      providerId: "pi",
+      installed: true,
+      env: { GEMINI_API_KEY: "AIza-fake-key" },
+      homeDir: emptyHome,
+      serverAuth: {
+        status: "authenticated",
+        models: [{ slug: "google/gemini-2.5-pro" }],
+      },
+    });
+    assert.equal(piApiKeyProbe.authMode, "api_or_custom");
+
+    // 3. SubscriptionOrchestrationGuard hard-blocks QQ groups & webhooks even with Switch B signed
+    const store = new SubscriptionWaiverStore({ dataDir: emptyHome });
+    store.updateWaiver({
+      signed: true,
+      allowExternalSubscriptionAgentsInSwarm: true,
+      allowAntigravityAsControlledAgent: false,
+    });
+    const guard = new SubscriptionOrchestrationGuard(store);
+
+    for (const target of ["pi", "gemini"] as const) {
+      const groupDenied = guard.evaluateDispatch({
+        callerKind: "secretary_qq",
+        callerScope: "qq_group:8888",
+        targetProvider: target,
+        ownerVerified: false,
+        probeSnapshot: {
+          providerId: target,
+          authMode: "subscription_oauth",
+          authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
+        },
+      });
+      assert.equal(groupDenied.allowed, false);
+      assert.equal(groupDenied.httpStatus, 403);
+      assert.equal(groupDenied.reasonCode, "AGY_MULTI_USER_FORBIDDEN");
+    }
+
+    const desktopAllowed = guard.evaluateDispatch({
+      callerKind: "human_desktop",
+      targetProvider: "pi",
+      ownerVerified: true,
+      probeSnapshot: {
+        providerId: "pi",
+        authMode: "subscription_oauth",
+        authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
+      },
+    });
+    assert.equal(desktopAllowed.allowed, true);
+  });
 });

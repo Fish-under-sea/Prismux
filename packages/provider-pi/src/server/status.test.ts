@@ -184,7 +184,7 @@ const BROKEN_ADVISORY = {
 describe("PiProvider", () => {
   it.effect("reports a version the policy rates broken as an error", () =>
     Effect.gen(function* () {
-      const snapshot = yield* checkPiProviderStatus(settings, undefined, undefined, () =>
+      const snapshot = yield* checkPiProviderStatus(settings, {}, undefined, () =>
         Effect.succeed(BROKEN_ADVISORY),
       ).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, piProbeSpawner("0.84.2")),
@@ -197,7 +197,7 @@ describe("PiProvider", () => {
 
   it.effect("keeps compatible Pi selectable when optional discovery fails", () =>
     Effect.gen(function* () {
-      const snapshot = yield* checkPiProviderStatus(settings).pipe(
+      const snapshot = yield* checkPiProviderStatus(settings, {}).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, piProbeSpawner("0.84.3")),
       );
       assert.equal(snapshot.status, "ready");
@@ -239,7 +239,7 @@ describe("PiProvider", () => {
             : processHandle({ stderr: "RPC startup failed", exitCode: 1 }),
         );
       });
-      const fiber = yield* checkPiProviderStatus(settings).pipe(
+      const fiber = yield* checkPiProviderStatus(settings, {}).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.forkChild,
       );
@@ -255,7 +255,7 @@ describe("PiProvider", () => {
   it.effect("reports a known unauthenticated inventory when Pi returns no usable models", () =>
     Effect.gen(function* () {
       const spawner = yield* piDiscoverySpawner({ models: [] });
-      const snapshot = yield* checkPiProviderStatus(settings).pipe(
+      const snapshot = yield* checkPiProviderStatus(settings, {}).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
       assert.equal(snapshot.status, "warning");
@@ -317,10 +317,13 @@ describe("PiProvider", () => {
         Effect.void,
         { version: row.version, state: { model: row.activeModel }, authCheck: row.authCheck },
       );
-      const snapshot = yield* checkPiProviderStatus({
-        ...settings,
-        launchArgs: row.launchArgs ?? "",
-      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+      const snapshot = yield* checkPiProviderStatus(
+        {
+          ...settings,
+          launchArgs: row.launchArgs ?? "",
+        },
+        {},
+      ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
       assert.equal(snapshot.status, "ready");
       assert.equal(snapshot.auth.status, "authenticated");
       if (row.message === undefined) assert.isUndefined(snapshot.message);
@@ -339,7 +342,7 @@ describe("PiProvider", () => {
         },
         { models: [{ provider: "anthropic", id: "claude-sonnet-4" }] },
       );
-      const snapshot = yield* checkPiProviderStatus(settings).pipe(
+      const snapshot = yield* checkPiProviderStatus(settings, {}).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
       assert.deepEqual(
@@ -363,11 +366,14 @@ describe("PiProvider", () => {
         { models: [{ provider: "demo", id: "extension-model" }] },
         row.extensionFreeInventory,
       );
-      const snapshot = yield* checkPiProviderStatus({
-        ...settings,
-        launchArgs: "--provider demo --model extension-model",
-        customModels: ["local/custom-alias"],
-      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+      const snapshot = yield* checkPiProviderStatus(
+        {
+          ...settings,
+          launchArgs: "--provider demo --model extension-model",
+          customModels: ["local/custom-alias"],
+        },
+        {},
+      ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
       assert.equal(snapshot.status, "ready");
       assert.equal(snapshot.auth.status, "authenticated");
       // Pi default and custom models still run in chat, so the picker keeps them.
@@ -387,7 +393,7 @@ describe("PiProvider", () => {
         null,
         Deferred.succeed(modelRequested, undefined).pipe(Effect.asVoid),
       );
-      const fiber = yield* checkPiProviderStatus(settings).pipe(
+      const fiber = yield* checkPiProviderStatus(settings, {}).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.forkChild,
       );
@@ -427,7 +433,7 @@ describe("PiProvider", () => {
           { provider: "anthropic", id: "claude-sonnet-4", reasoning: true },
         ],
       });
-      const snapshot = yield* checkPiProviderStatus(settings).pipe(
+      const snapshot = yield* checkPiProviderStatus(settings, {}).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
       const descriptors = (slug: string) =>
@@ -480,10 +486,13 @@ describe("PiProvider", () => {
             declinedProjectInventory: { models: [{ provider: "anthropic", id: "claude-opus" }] },
           },
         );
-        const snapshot = yield* checkPiProviderStatus({
-          ...settings,
-          launchArgs: row.launchArgs,
-        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+        const snapshot = yield* checkPiProviderStatus(
+          {
+            ...settings,
+            launchArgs: row.launchArgs,
+          },
+          {},
+        ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
         assert.deepEqual(
           snapshot.models.map((model) => model.slug),
           row.models,
@@ -502,11 +511,49 @@ describe("PiProvider", () => {
   ] as const)("reports unknown authentication when Pi discovery returns %s", (_label, inventory) =>
     Effect.gen(function* () {
       const spawner = yield* piDiscoverySpawner(inventory);
-      const snapshot = yield* checkPiProviderStatus(settings).pipe(
+      const snapshot = yield* checkPiProviderStatus(settings, {}).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
       assert.equal(snapshot.status, "ready");
       assert.equal(snapshot.auth.status, "unknown");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("disables text generation for Google AI Ultra / Google OAuth models in Pi", () =>
+    Effect.gen(function* () {
+      const spawner = yield* piDiscoverySpawner(
+        {
+          models: [
+            { provider: "google-ai-ultra", id: "gemini-3.1-pro-preview" },
+            { provider: "google-gemini-cli", id: "gemini-2.5-pro" },
+            { provider: "antigravity", id: "gemini-4-neon" },
+          ],
+        },
+        {
+          models: [
+            { provider: "google-ai-ultra", id: "gemini-3.1-pro-preview" },
+            { provider: "google-gemini-cli", id: "gemini-2.5-pro" },
+            { provider: "antigravity", id: "gemini-4-neon" },
+          ],
+        },
+        Effect.void,
+        { state: { model: { provider: "google-ai-ultra", id: "gemini-3.1-pro-preview" } } },
+      );
+      const snapshot = yield* checkPiProviderStatus(settings, {}).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      assert.equal(snapshot.status, "ready");
+      assert.equal(snapshot.auth.status, "authenticated");
+      assert.equal(snapshot.supportsTextGeneration, false);
+      assert.deepEqual(
+        snapshot.models.map((model) => [model.slug, model.supportsTextGeneration]),
+        [
+          ["default", undefined],
+          ["google-ai-ultra/gemini-3.1-pro-preview", false],
+          ["google-gemini-cli/gemini-2.5-pro", false],
+          ["antigravity/gemini-4-neon", false],
+        ],
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

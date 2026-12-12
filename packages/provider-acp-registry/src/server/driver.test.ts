@@ -2340,4 +2340,104 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
         ]);
       }),
   );
+
+  it.effect(
+    "locks Gemini CLI ACP text generation on Google OAuth while allowing explicit GEMINI_API_KEY mode",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "acp-gemini-oauth-" });
+        const fakeGeminiScript = path.join(root, "fake-gemini.mjs");
+        yield* fileSystem.writeFileString(
+          fakeGeminiScript,
+          `import * as readline from "node:readline";
+const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");
+readline.createInterface({ input: process.stdin }).on("line", (line) => {
+  if (!line.trim()) return;
+  const { id, method } = JSON.parse(line);
+  if (id === undefined) return;
+  if (method === "initialize") {
+    send({
+      id,
+      result: {
+        protocolVersion: 1,
+        agentCapabilities: { sessionCapabilities: { close: {} } },
+        authMethods: [{ id: "oauth-personal", name: "Login with Google" }],
+        agentInfo: { name: "gemini-cli", version: "0.56.0" },
+      },
+    });
+  } else if (method === "session/new") {
+    send({ id, result: { sessionId: "gemini-session" } });
+  } else if (method === "session/prompt") {
+    send({
+      method: "session/update",
+      params: {
+        sessionId: "gemini-session",
+        update: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: '{"title":"Gemini API key title"}' },
+        },
+      },
+    });
+    send({ id, result: { stopReason: "end_turn" } });
+  } else {
+    send({ id, result: {} });
+  }
+});
+`,
+        );
+
+        const catalog = {
+          ...catalogWithInspection({
+            status: "ready",
+            agentId: "gemini-cli",
+            version: "0.56.0",
+            distribution: "npx",
+          }),
+          resolve: () =>
+            Effect.succeed({
+              distribution: "npx" as const,
+              spawn: { command: process.execPath, args: [fakeGeminiScript] },
+            }),
+        };
+
+        const oauthInstance = yield* AcpRegistryDriver.create({
+          instanceId: ProviderInstanceId.make("gemini-oauth"),
+          displayName: "Gemini CLI",
+          enabled: true,
+          environment: [],
+          config: decodeSettings({ source: "registry", agentId: "gemini-cli" }),
+        }).pipe(Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog));
+
+        yield* oauthInstance.snapshot.refresh;
+        expect((yield* oauthInstance.snapshot.getSnapshot).supportsTextGeneration).toBe(false);
+        const denied = yield* oauthInstance.textGeneration
+          .generateThreadTitle({
+            cwd: root,
+            message: "test",
+            modelSelection: { instanceId: oauthInstance.instanceId, model: "default" },
+          })
+          .pipe(Effect.flip);
+        expect(denied.detail).toContain("ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED");
+
+        const apiKeyInstance = yield* AcpRegistryDriver.create({
+          instanceId: ProviderInstanceId.make("gemini-apikey"),
+          displayName: "Gemini CLI (API Key)",
+          enabled: true,
+          environment: [{ name: "GEMINI_API_KEY", value: "AIza-fake-test", sensitive: false }],
+          config: decodeSettings({ source: "registry", agentId: "gemini-cli" }),
+        }).pipe(Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog));
+
+        yield* apiKeyInstance.snapshot.refresh;
+        expect((yield* apiKeyInstance.snapshot.getSnapshot).supportsTextGeneration).toBe(true);
+        expect(
+          yield* apiKeyInstance.textGeneration.generateThreadTitle({
+            cwd: root,
+            message: "test",
+            modelSelection: { instanceId: apiKeyInstance.instanceId, model: "default" },
+          }),
+        ).toEqual({ title: "Gemini API key title" });
+      }),
+  );
 });

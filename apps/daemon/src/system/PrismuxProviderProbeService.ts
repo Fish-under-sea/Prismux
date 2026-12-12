@@ -122,6 +122,16 @@ export const PRISMUX_PROBE_PROVIDER_SPECS: readonly ProviderProbeSpec[] = [
     fixAction: `安装 ${CANONICAL_PROVIDER_DISPLAY_NAMES.opencode} CLI`,
     fixCommand: "npm install -g opencode-ai",
   },
+  {
+    providerId: "pi",
+    displayName: `${CANONICAL_PROVIDER_DISPLAY_NAMES.pi} (pi)`,
+    command: "pi",
+    args: ["--version"],
+    diagId: "provider.pi",
+    diagName: `${CANONICAL_PROVIDER_DISPLAY_NAMES.pi} CLI (pi)`,
+    fixAction: `安装 ${CANONICAL_PROVIDER_DISPLAY_NAMES.pi} CLI`,
+    fixCommand: "npm install -g @earendil-works/pi-coding-agent",
+  },
 ] as const;
 
 export interface CachedProviderModelEntry {
@@ -228,6 +238,12 @@ const PROVIDER_ALIAS_MAP: Readonly<Record<string, string>> = {
   opencode: "opencode",
   "open-code": "opencode",
   open_code: "opencode",
+  pi: "pi",
+  "pi-coding-agent": "pi",
+  "pi-acp": "pi",
+  omp: "pi",
+  "@earendil-works/pi-coding-agent": "pi",
+  "@mariozechner/pi-coding-agent": "pi",
   local: "local",
   ollama: "local",
   lmstudio: "local",
@@ -1272,6 +1288,109 @@ export function classifyProviderAuth(
     };
   }
 
+  // ── 6b. Pi (`pi`): Google AI Ultra / Google OAuth vs explicit API keys ────
+  if (providerId === "pi") {
+    const endpoint = sanitizeEndpointUrl(
+      serverAuth?.endpoint ??
+        getEnvValue(env, "OPENAI_BASE_URL", platform) ??
+        getEnvValue(env, "ANTHROPIC_BASE_URL", platform) ??
+        getEnvValue(env, "GEMINI_BASE_URL", platform) ??
+        getEnvValue(env, "OPENROUTER_BASE_URL", platform) ??
+        getEnvValue(env, "DEEPSEEK_BASE_URL", platform),
+    );
+    const hasPersonalOAuthModel = (serverAuth?.models ?? []).some((m) => {
+      const slug =
+        typeof m === "string"
+          ? m.trim().toLowerCase()
+          : (m.slug ?? m.id ?? m.model ?? "").trim().toLowerCase();
+      return (
+        slug.startsWith("google-ai-ultra/") ||
+        slug.startsWith("google-gemini-cli/") ||
+        slug.startsWith("antigravity/") ||
+        slug.startsWith("openai-codex/")
+      );
+    });
+    const typeNorm = normalizeToken(serverAuth?.type);
+    const explicitPersonalOAuth =
+      hasPersonalOAuthModel ||
+      typeNorm === "oauth" ||
+      typeNorm === "googleoauth" ||
+      typeNorm === "officialoauth" ||
+      typeNorm === "subscription" ||
+      typeNorm === "subscriptionoauth" ||
+      typeNorm === "pi";
+
+    if (endpoint !== null && !hasPersonalOAuthModel) {
+      return {
+        authMode: isLocalRuntimeEndpoint(endpoint) ? "local" : "api_or_custom",
+        authSource: isLocalRuntimeEndpoint(endpoint)
+          ? "local_runtime"
+          : mentionsCcsOrMagpie(endpoint)
+            ? "ccs_or_magpie"
+            : "custom_endpoint",
+        endpoint,
+        authLabel: isLocalRuntimeEndpoint(endpoint)
+          ? AUTH_LABEL_LOCAL_RUNTIME
+          : AUTH_LABEL_API_CUSTOM,
+        explicitlyUnauthenticated: false,
+      };
+    }
+
+    const hasExplicitApiOrCloudEnv =
+      typeNorm === "apikey" ||
+      typeNorm === "vertex" ||
+      hasEnvValue(env, "GEMINI_API_KEY", platform) ||
+      hasEnvValue(env, "GOOGLE_API_KEY", platform) ||
+      hasEnvValue(env, "VERTEX_API_KEY", platform) ||
+      isTruthyEnvValue(env, "GOOGLE_GENAI_USE_VERTEXAI", platform) ||
+      hasEnvValue(env, "OPENAI_API_KEY", platform) ||
+      hasEnvValue(env, "ANTHROPIC_API_KEY", platform) ||
+      hasEnvValue(env, "ANTHROPIC_AUTH_TOKEN", platform) ||
+      hasEnvValue(env, "OPENROUTER_API_KEY", platform) ||
+      hasEnvValue(env, "DEEPSEEK_API_KEY", platform) ||
+      hasEnvValue(env, "XAI_API_KEY", platform);
+
+    if (hasExplicitApiOrCloudEnv && !hasPersonalOAuthModel) {
+      return {
+        authMode: "api_or_custom",
+        authSource: "env",
+        endpoint,
+        authLabel: AUTH_LABEL_API_KEY,
+        explicitlyUnauthenticated: false,
+      };
+    }
+
+    if (!input.installed) {
+      return {
+        authMode: "unauthenticated",
+        authSource: "none",
+        endpoint: null,
+        authLabel: AUTH_LABEL_NOT_INSTALLED,
+        explicitlyUnauthenticated: false,
+      };
+    }
+
+    if (explicitPersonalOAuth || normalizeToken(serverAuth?.status) === "authenticated") {
+      return {
+        authMode: "subscription_oauth",
+        authSource: "official_oauth",
+        endpoint: null,
+        authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
+        explicitlyUnauthenticated: false,
+      };
+    }
+
+    return {
+      authMode: "unauthenticated",
+      authSource: "none",
+      endpoint: null,
+      authLabel: explicitlyUnauthenticated
+        ? AUTH_LABEL_UNAUTHENTICATED
+        : AUTH_LABEL_UNKNOWN_ALLOWED,
+      explicitlyUnauthenticated,
+    };
+  }
+
   // ── 7. Generic / unknown third-party provider defaults to non-blocking ────
   return {
     authMode: input.installed ? "api_or_custom" : "unauthenticated",
@@ -1368,6 +1487,9 @@ function extractServerAuthFromSummary(
         : {}),
     ...(typeof summary["launchCommand"] === "string"
       ? { launchCommand: summary["launchCommand"] }
+      : {}),
+    ...(Array.isArray(summary["models"])
+      ? { models: extractProviderModelEntriesFromSummary(summary) }
       : {}),
   };
 

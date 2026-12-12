@@ -616,6 +616,7 @@ export class PrismuxDaemon {
       sessionManager: this.chiefSessionManager,
       memoryStore: this.memoryStore,
       policyStore: this.qqGroupPolicyStore,
+      policyGuard: this.subscriptionOrchestrationGuard,
       getPublicTaskStatuses: async () => {
         if (!this.coreChiefBridge.isConfigured()) return [];
         const st = await this.coreChiefBridge.getStatus();
