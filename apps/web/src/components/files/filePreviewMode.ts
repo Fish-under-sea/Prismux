@@ -37,6 +37,12 @@ export function filePreviewReadErrorMessage(
   }
 }
 
+export const DEFAULT_FILE_EXPLORER_OPEN = false;
+
+export function resolveInitialFileExplorerOpen(stored: boolean | null | undefined): boolean {
+  return stored ?? DEFAULT_FILE_EXPLORER_OPEN;
+}
+
 export function shouldShowFileExplorer(input: {
   readonly relativePath: string | null;
   readonly explorerOpen: boolean;

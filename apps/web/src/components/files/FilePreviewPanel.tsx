@@ -126,9 +126,11 @@ import { resolveCenteredFileLineScrollTop } from "./fileLineReveal";
 import { DiffCommentAnnotation } from "../diffs/DiffCommentAnnotation";
 import { projectFileCacheKey } from "./fileContentRevision";
 import {
+  DEFAULT_FILE_EXPLORER_OPEN,
   filePreviewReadErrorMessage,
   isMarkdownPreviewFile,
   resolveFilePreviewPath,
+  resolveInitialFileExplorerOpen,
   shouldShowFileExplorer,
   workspaceAssetResource,
 } from "./filePreviewMode";
@@ -1260,10 +1262,12 @@ function renderedToggleLabel(
 
 function initialExplorerOpen(): boolean {
   try {
-    return getLocalStorageItem(FILE_EXPLORER_STORAGE_KEY, Schema.Boolean) ?? true;
+    return resolveInitialFileExplorerOpen(
+      getLocalStorageItem(FILE_EXPLORER_STORAGE_KEY, Schema.Boolean),
+    );
   } catch (error) {
     console.error(error);
-    return true;
+    return DEFAULT_FILE_EXPLORER_OPEN;
   }
 }
 

@@ -7,9 +7,11 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import { promptFileCommentEntries, remapFileCommentAnnotations } from "./fileCommentAnnotations";
 import {
+  DEFAULT_FILE_EXPLORER_OPEN,
   filePreviewReadErrorMessage,
   isMarkdownPreviewFile,
   resolveFilePreviewPath,
+  resolveInitialFileExplorerOpen,
   shouldShowFileExplorer,
   workspaceAssetResource,
 } from "./filePreviewMode";
@@ -109,6 +111,28 @@ describe("resolveFilePreviewPath", () => {
         shouldShowFileExplorer({ relativePath, explorerOpen: false, attachmentOpen: false }),
       ).toBe(true);
     }
+  });
+
+  it("defaults file explorer collapsed when opening a file unless explicitly enabled", () => {
+    expect(DEFAULT_FILE_EXPLORER_OPEN).toBe(false);
+    expect(resolveInitialFileExplorerOpen(null)).toBe(false);
+    expect(resolveInitialFileExplorerOpen(undefined)).toBe(false);
+    expect(resolveInitialFileExplorerOpen(false)).toBe(false);
+    expect(resolveInitialFileExplorerOpen(true)).toBe(true);
+    expect(
+      shouldShowFileExplorer({
+        relativePath: "docs/specs/demo.md",
+        explorerOpen: resolveInitialFileExplorerOpen(null),
+        attachmentOpen: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldShowFileExplorer({
+        relativePath: "docs/specs/demo.md",
+        explorerOpen: resolveInitialFileExplorerOpen(true),
+        attachmentOpen: false,
+      }),
+    ).toBe(true);
   });
 });
 
