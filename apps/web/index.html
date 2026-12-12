@@ -908,11 +908,15 @@
         #pmx-boot-splash:not([data-pmx-boot-preview="true"]):not([data-splash-mode="cinematic"])
         .pmx-sig-grain {
         position: absolute;
-        inset: -25%;
+        inset: 0;
         display: block;
         pointer-events: none;
         opacity: var(--pmx-sig-grain-opacity, 0.05);
-        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .9 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+        background-image: radial-gradient(
+          circle at 50% 48%,
+          rgba(255, 255, 255, 0.14),
+          transparent 62%
+        );
       }
 
       #pmx-boot-splash[data-splash-mode="minimal"] .pmx-sig-stage,
@@ -3073,6 +3077,10 @@
             ];
             const writeScale = 1.62 / 2.75;
             const coldFrames = [];
+            const coldFrag =
+              typeof document.createDocumentFragment === "function"
+                ? document.createDocumentFragment()
+                : null;
             for (const sp of SPECS) {
               const pts = sampleS(sp.segs);
               for (let k = 0; k < sp.slices; k++) {
@@ -3085,13 +3093,21 @@
                   const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
                   p.setAttribute("d", ribbon(pts, i0, i1));
                   p.style.opacity = reducedInit ? "1" : "0";
-                  sigSvg.appendChild(p);
+                  if (coldFrag) {
+                    coldFrag.appendChild(p);
+                  } else {
+                    sigSvg.appendChild(p);
+                  }
                   coldFrames.push([
                     Number((sp.start + (k / sp.slices) * sp.dur).toFixed(3)) * writeScale,
                     p,
+                    reducedInit ? 1 : 0,
                   ]);
                 }
               }
+            }
+            if (coldFrag) {
+              sigSvg.appendChild(coldFrag);
             }
 
             if (!reducedInit && typeof requestAnimationFrame === "function") {
@@ -3099,9 +3115,11 @@
                 if (coldStopped) return;
                 const elapsedSec = Math.max(0, (nowMs() - coldStartTs) / 1000);
                 for (let i = 0; i < coldFrames.length; i++) {
-                  const [startAt, el] = coldFrames[i];
-                  const p = Math.max(0, Math.min(1, (elapsedSec - startAt) / 0.085));
-                  el.style.opacity = p.toFixed(3);
+                  const item = coldFrames[i];
+                  const p = Math.max(0, Math.min(1, (elapsedSec - item[0]) / 0.085));
+                  if (Math.abs(p - item[2]) < 0.004) continue;
+                  item[2] = p;
+                  item[1].style.opacity = p >= 0.996 ? "1" : p <= 0.004 ? "0" : p.toFixed(3);
                 }
                 if (elapsedSec < 1.8) {
                   coldRaf = requestAnimationFrame(tickCold);

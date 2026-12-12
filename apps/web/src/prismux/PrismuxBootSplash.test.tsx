@@ -1304,4 +1304,24 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     expect(env.storageMap.get("prismux:boot-locale")).toBe("zh");
     expect(splash.getAttribute("aria-label")).toBe("Prismux 正在加载");
   });
+
+  it("keeps minimal signature-smoke splash GPU-light: capped smoke resolution, AABB cull, zero per-frame glyph CSS blur, and zero feTurbulence overlay", () => {
+    const introSrc = NodeFS.readFileSync(
+      NodePath.join(WEB_ROOT, "src/prismux/prismuxSignatureIntro.ts"),
+      "utf8",
+    );
+    const cssSrc = NodeFS.readFileSync(
+      NodePath.join(WEB_ROOT, "src/prismux/prismux-boot-splash.css"),
+      "utf8",
+    );
+    const htmlSrc = NodeFS.readFileSync(NodePath.join(WEB_ROOT, "index.html"), "utf8");
+
+    expect(introSrc).toContain("SMOKE_MAX_RENDER_WIDTH = 768");
+    expect(introSrc).toContain("SMOKE_TEX_WIDTH = 1024");
+    expect(introSrc).toContain("uniform vec4 uBounds;");
+    expect(introSrc).toContain("prewarmSmokeTexture");
+    expect(introSrc).not.toContain("g.el.style.filter");
+    expect(cssSrc).not.toContain("feTurbulence");
+    expect(htmlSrc).not.toContain("feTurbulence");
+  });
 });

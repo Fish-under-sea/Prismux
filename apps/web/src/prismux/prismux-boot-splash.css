@@ -195,11 +195,11 @@ html:not([data-pmx-cinematic-boot-splash="1"])
   #pmx-boot-splash:not([data-pmx-boot-preview="true"]):not([data-splash-mode="cinematic"])
   .pmx-sig-grain {
   position: absolute;
-  inset: -25%;
+  inset: 0;
   display: block;
   pointer-events: none;
   opacity: var(--pmx-sig-grain-opacity, 0.05);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .9 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-image: radial-gradient(circle at 50% 48%, rgba(255, 255, 255, 0.14), transparent 62%);
 }
 
 #pmx-boot-splash[data-splash-mode="minimal"] .pmx-sig-stage,
@@ -261,7 +261,7 @@ html:not([data-pmx-cinematic-boot-splash="1"])
   white-space: pre;
   pointer-events: none;
   user-select: none;
-  will-change: transform, opacity, filter;
+  will-change: transform, opacity;
 }
 
 #pmx-boot-splash[data-splash-mode="minimal"] .pmx-sig-skip-hint,

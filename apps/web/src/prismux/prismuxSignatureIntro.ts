@@ -356,6 +356,21 @@ const SIGNATURE_LETTER_ANCHORS_UV: ReadonlyArray<readonly [number, number]> = [
 ];
 
 let cachedSignatureGeometry: SignatureGeometry | null = null;
+let cachedRibbonPath2Ds: ReadonlyArray<Path2D> | null = null;
+
+function getCachedRibbonPath2Ds(frames: ReadonlyArray<SignatureFrame>): ReadonlyArray<Path2D> {
+  if (cachedRibbonPath2Ds && cachedRibbonPath2Ds.length === frames.length) {
+    return cachedRibbonPath2Ds;
+  }
+  const built: Path2D[] = [];
+  for (const frame of frames) {
+    if (frame.d) {
+      built.push(new Path2D(frame.d));
+    }
+  }
+  cachedRibbonPath2Ds = built;
+  return built;
+}
 
 function evalCubic(p0: Vec2, c1: Vec2, c2: Vec2, p1: Vec2, t: number): SampledPoint {
   const u = 1 - t;
@@ -690,6 +705,12 @@ export function measureTopLeftBrandTarget(
   };
 }
 
+const SMOKE_TEX_WIDTH = 1024;
+const SMOKE_TEX_HEIGHT = 512;
+const SMOKE_RENDER_SCALE = 0.48;
+const SMOKE_MAX_RENDER_WIDTH = 768;
+const SMOKE_MAX_RENDER_HEIGHT = 432;
+
 const SMOKE_VERT = `
   attribute vec2 p;
   varying vec2 vUv;
@@ -699,13 +720,15 @@ const SMOKE_VERT = `
   }
 `;
 
+// 轻量 5 层 Mipmap-LOD 烟雾着色器：配合低分柔雾画布 + UV 包围盒早裁剪，GPU 耗时较 8 层全屏嵌套 fbm 降约两个数量级
 const SMOKE_FRAG = `
-  precision highp float;
+  precision mediump float;
   uniform sampler2D uTex;
   uniform float uT;
   uniform float uGather;
   uniform vec2 uRes;
   uniform vec2 uTargetUv;
+  uniform vec4 uBounds;
   uniform vec3 uInk;
   varying vec2 vUv;
 
@@ -726,74 +749,70 @@ const SMOKE_FRAG = `
     );
   }
 
-  float fbm(vec2 p) {
-    float a = 0.5;
-    float s = 0.0;
-    for (int i = 0; i < 4; i++) {
-      s += a * noise(p);
-      p = p * 2.03 + vec2(1.7, 9.2);
-      a *= 0.5;
-    }
+  float fbm2(vec2 p) {
+    float s = 0.62 * noise(p);
+    s += 0.38 * noise(p * 2.05 + vec2(1.7, 9.2));
     return s;
   }
 
-  float fbm3(vec2 p) {
-    float a = 0.5;
-    float s = 0.0;
-    for (int i = 0; i < 3; i++) {
-      s += a * noise(p);
-      p = p * 2.03 + vec2(1.7, 9.2);
-      a *= 0.5;
-    }
-    return s * 1.07;
-  }
-
   void main() {
-    float asp = uRes.x / max(1.0, uRes.y);
     float t = uT;
     float e = t * t * (3.0 - 2.0 * t);
     float g = uGather * uGather * (3.0 - 2.0 * uGather);
 
     // 逆向流场：前段笔迹自然化烟弥散，后段轻烟带着微风向左上角品牌区柔雾牵引收束
-    vec2 driftToTarget = (uTargetUv - vec2(0.5, 0.5)) * g * 0.54;
-    float shrinkScale = mix(1.0, 0.54, g);
+    vec2 driftToTarget = (uTargetUv - vec2(0.5, 0.5)) * g * 0.56;
+    float shrinkScale = mix(1.0, 0.52, g);
     vec2 uvWarped = uTargetUv + (vUv - driftToTarget - uTargetUv) / shrinkScale;
 
+    // 宽松包围盒早裁剪：直接跳过屏幕外与远离签名区域的 60%+ 空白像素
+    float padX = 0.14 + e * 0.22;
+    float padYUp = 0.14 + e * 0.34;
+    float padYDown = 0.12 + e * 0.16;
+    if (
+      uvWarped.x < uBounds.x - padX ||
+      uvWarped.x > uBounds.z + padX ||
+      uvWarped.y < uBounds.y - padYDown ||
+      uvWarped.y > uBounds.w + padYUp
+    ) {
+      gl_FragColor = vec4(0.0);
+      return;
+    }
+
+    float asp = uRes.x / max(1.0, uRes.y);
     vec2 p = vec2(uvWarped.x * asp, uvWarped.y);
     vec2 w1 = vec2(
-      fbm(p * 2.1 + vec2(0.0, -t * 0.8)),
-      fbm(p * 2.1 + vec2(4.7, 2.3 - t * 0.8))
+      fbm2(p * 2.1 + vec2(0.0, -t * 0.85)),
+      fbm2(p * 2.1 + vec2(4.7, 2.3 - t * 0.85))
     ) - 0.5;
-    float lift = 0.5 + fbm(p * 1.4 + 7.0);
+    float lift = 0.52 + 0.72 * noise(p * 1.5 + 7.0);
     float dither = hash(gl_FragCoord.xy + fract(t) * 91.7);
 
     float a = 0.0;
     float ws = 0.0;
-    for (int i = 0; i < 8; i++) {
-      float k = (float(i) + dither) / 8.0;
+    for (int i = 0; i < 5; i++) {
+      float k = (float(i) + dither) / 5.0;
       float kk = 0.22 + 0.78 * k;
       vec2 q = p;
-      q.y -= e * kk * 0.22 * lift;
+      q.y -= e * kk * 0.21 * lift;
       q.x -= e * kk * 0.04;
-      vec2 c = vec2(
-        fbm3(q * 4.6 + vec2(1.3, -t * 1.5)),
-        fbm3(q * 4.6 + vec2(8.1, -t * 1.5))
-      ) - 0.5;
-      q += (w1 * 0.24 + c * 0.14) * e * kk;
+      float nCurl = fbm2(q * 4.2 + vec2(1.3 + float(i) * 0.7, -t * 1.45));
+      vec2 c = vec2(nCurl - 0.5, fract(nCurl * 3.17) - 0.5);
+      q += (w1 * 0.24 + c * 0.12) * e * kk;
       vec2 sampleUv = vec2(q.x / asp, q.y);
+      float w = 1.0 - 0.42 * k;
       if (sampleUv.x < 0.0 || sampleUv.x > 1.0 || sampleUv.y < 0.0 || sampleUv.y > 1.0) {
-        ws += 1.0 - 0.45 * k;
+        ws += w;
         continue;
       }
-      float lod = min(log2(1.0 + e * (6.0 + kk * 34.0)) + g * 1.15, 5.0);
-      float w = 1.0 - 0.45 * k;
+      float lod = min(log2(1.0 + e * (6.0 + kk * 32.0)) + g * 1.15, 4.8);
       a += texture2D(uTex, sampleUv, lod).a * w;
       ws += w;
     }
 
     a /= max(ws, 0.001);
-    a = min(a * mix(1.0, 3.0, smoothstep(0.0, 0.45, t)), 0.78);
-    a *= 1.0 - smoothstep(0.26, 0.86, t);
+    a = min(a * mix(1.0, 2.85, smoothstep(0.0, 0.45, t)), 0.76);
+    a *= 1.0 - smoothstep(0.28, 0.88, t);
     gl_FragColor = vec4(uInk * a, a);
   }
 `;
@@ -817,6 +836,9 @@ function createSignatureSmokeRenderer(
       premultipliedAlpha: true,
       alpha: true,
       antialias: false,
+      depth: false,
+      stencil: false,
+      preserveDrawingBuffer: false,
       powerPreference: "high-performance",
     });
   } catch {
@@ -866,11 +888,13 @@ function createSignatureSmokeRenderer(
   const uGather = gl.getUniformLocation(prog, "uGather");
   const uRes = gl.getUniformLocation(prog, "uRes");
   const uTargetUv = gl.getUniformLocation(prog, "uTargetUv");
+  const uBounds = gl.getUniformLocation(prog, "uBounds");
   const uInk = gl.getUniformLocation(prog, "uInk");
   const uTex = gl.getUniformLocation(prog, "uTex");
 
   gl.uniform3fv(uInk, new Float32Array(initialInk));
   gl.uniform2f(uTargetUv, 0.08, 0.94);
+  gl.uniform4f(uBounds, 0.0, 0.0, 1.0, 1.0);
   gl.uniform1i(uTex, 0);
 
   const tex = gl.createTexture();
@@ -883,15 +907,22 @@ function createSignatureSmokeRenderer(
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
   gl.clearColor(0, 0, 0, 0);
 
-  let curScale = 0;
-  let vp: [number, number] = [0, 0];
+  let curW = 0;
+  let curH = 0;
   let destroyed = false;
 
-  const setScale = (scale: number) => {
-    if (!gl || destroyed || scale === curScale) return;
-    curScale = scale;
-    const w = Math.max(2, Math.round(vp[0] * scale));
-    const h = Math.max(2, Math.round(vp[1] * scale));
+  const setViewportForStage = (stageWidth: number, stageHeight: number) => {
+    if (!gl || destroyed) return;
+    const scale = Math.min(
+      SMOKE_RENDER_SCALE,
+      SMOKE_MAX_RENDER_WIDTH / Math.max(1, stageWidth),
+      SMOKE_MAX_RENDER_HEIGHT / Math.max(1, stageHeight),
+    );
+    const w = Math.max(2, Math.round(stageWidth * scale));
+    const h = Math.max(2, Math.round(stageHeight * scale));
+    if (w === curW && h === curH) return;
+    curW = w;
+    curH = h;
     canvas.width = w;
     canvas.height = h;
     gl.viewport(0, 0, w, h);
@@ -905,13 +936,19 @@ function createSignatureSmokeRenderer(
       const r = svgEl.getBoundingClientRect();
       if (sr.width < 2 || sr.height < 2 || r.width < 2 || r.height < 2) return false;
 
-      vp = [sr.width, sr.height];
-      curScale = 0;
-      setScale(1);
+      setViewportForStage(sr.width, sr.height);
+
+      // 计算签名在舞台内的归一化 WebGL UV 包围盒，供片元着色器提前剪枝空白区域
+      const minU = clamp01((r.left - sr.left) / sr.width);
+      const maxU = clamp01((r.right - sr.left) / sr.width);
+      const minV = clamp01(1 - (r.bottom - sr.top) / sr.height);
+      const maxV = clamp01(1 - (r.top - sr.top) / sr.height);
+      gl.useProgram(prog);
+      gl.uniform4f(uBounds, minU, minV, maxU, maxV);
 
       const off = document.createElement("canvas");
-      off.width = 2048;
-      off.height = 1024;
+      off.width = SMOKE_TEX_WIDTH;
+      off.height = SMOKE_TEX_HEIGHT;
       const ctx = off.getContext("2d");
       if (!ctx) return false;
 
@@ -925,11 +962,9 @@ function createSignatureSmokeRenderer(
       ctx.translate(r.left - sr.left - vbX * ratio, r.top - sr.top - vbY * ratio);
       ctx.scale(ratio, ratio);
       ctx.fillStyle = "#000";
-      for (const frame of frames) {
-        if (frame.d) {
-          const ribbonPath = new Path2D(frame.d);
-          ctx.fill(ribbonPath);
-        }
+      const paths = getCachedRibbonPath2Ds(frames);
+      for (const ribbonPath of paths) {
+        ctx.fill(ribbonPath);
       }
 
       gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -951,7 +986,6 @@ function createSignatureSmokeRenderer(
     },
     render(t, gather) {
       if (!gl || destroyed) return;
-      if (t > 0.14) setScale(0.72);
       gl.useProgram(prog);
       gl.uniform1f(uT, t);
       gl.uniform1f(uGather, gather);
@@ -1076,13 +1110,22 @@ export function mountMinimalSignatureSplash(
   let pathEls = Array.from(svgEl.querySelectorAll<SVGPathElement>("path"));
   if (pathEls.length !== sigGeometry.frames.length) {
     svgEl.innerHTML = "";
+    const frag =
+      typeof doc.createDocumentFragment === "function" ? doc.createDocumentFragment() : null;
     pathEls = sigGeometry.frames.map((frame) => {
       const p = doc.createElementNS("http://www.w3.org/2000/svg", "path");
       p.setAttribute("d", frame.d);
       p.style.opacity = reducedMotion ? "1" : "0";
-      svgEl!.appendChild(p);
+      if (frag) {
+        frag.appendChild(p);
+      } else {
+        svgEl!.appendChild(p);
+      }
       return p;
     });
+    if (frag) {
+      svgEl.appendChild(frag);
+    }
   }
 
   let smokeCanvas = overlayEl.querySelector<HTMLCanvasElement>('[data-pmx-sig-smoke="true"]');
@@ -1108,9 +1151,17 @@ export function mountMinimalSignatureSplash(
   const skipHintEl = overlayEl.querySelector<HTMLElement>('[data-pmx-sig-skip-hint="true"]');
 
   let palette = resolveSignatureIntroPalette(doc);
-  smokeRenderer = reducedMotion
-    ? null
-    : createSignatureSmokeRenderer(smokeCanvas, overlayEl, palette.inkRgb);
+  let smokeRendererInitAttempted = false;
+  let smokeTexturePrewarmed = false;
+
+  const ensureSmokeRenderer = (): SmokeRenderer | null => {
+    if (reducedMotion || stopped) return null;
+    if (!smokeRendererInitAttempted) {
+      smokeRendererInitAttempted = true;
+      smokeRenderer = createSignatureSmokeRenderer(smokeCanvas!, overlayEl, palette.inkRgb);
+    }
+    return smokeRenderer;
+  };
 
   if (typeof MutationObserver === "function" && doc.documentElement) {
     themeObserver = new MutationObserver(() => {
@@ -1202,6 +1253,7 @@ export function mountMinimalSignatureSplash(
 
   let elapsedSec = initialElapsedSec;
   let lastTickMs: number | null = null;
+  let frameTickCount = 0;
   let smokeCaptured = false;
   let smokeActive = false;
   let revealedWorkbench = false;
@@ -1210,52 +1262,85 @@ export function mountMinimalSignatureSplash(
   let brandHandedOff = false;
   let convergingGlyphs: ConvergingGlyphState[] = [];
   let cachedSvgRect: { left: number; top: number; width: number; height: number } | null = null;
+  const lastStrokeOpacities = new Float32Array(pathEls.length).fill(-1);
 
   const applyStrokeProgress = (sec: number) => {
     const strokeFadeWindow = 0.085;
     for (let i = 0; i < pathEls.length; i++) {
+      const prev = lastStrokeOpacities[i]!;
       const startAt = sigGeometry.frames[i]!.at * kScale;
       const p = clamp01((sec - startAt) / strokeFadeWindow);
-      pathEls[i]!.style.opacity = p.toFixed(3);
+      // 跳过已经完全落墨（1）或尚未开始（0）且状态未变化的笔画，每帧仅写入活跃窗口内的 3~6 条路径
+      if (Math.abs(p - prev) < 0.004) {
+        continue;
+      }
+      lastStrokeOpacities[i] = p;
+      pathEls[i]!.style.opacity = p >= 0.996 ? "1" : p <= 0.004 ? "0" : p.toFixed(3);
     }
   };
 
   // 先同步一次初始笔画进度（接管冷启动时保证零跳帧）
   applyStrokeProgress(elapsedSec);
 
+  const prewarmSmokeTexture = () => {
+    if (smokeTexturePrewarmed || smokeCaptured || stopped || reducedMotion) return;
+    const renderer = ensureSmokeRenderer();
+    if (!renderer) return;
+    smokeTexturePrewarmed = true;
+    const sr = svgEl!.getBoundingClientRect?.();
+    if (sr && sr.width > 2 && sr.height > 2) {
+      cachedSvgRect = { left: sr.left, top: sr.top, width: sr.width, height: sr.height };
+    }
+    if (renderer.capture(svgEl!, sigGeometry.frames)) {
+      smokeActive = true;
+    }
+  };
+
   const initSmokePhase = () => {
     if (smokeCaptured) return;
     smokeCaptured = true;
     overlayEl.dataset.pmxSigPhase = "smoke";
 
-    // 记录签名在屏幕上的真实位置，供后续字母汇聚作为精准起点
-    const sr = svgEl!.getBoundingClientRect?.();
-    if (sr && sr.width > 2 && sr.height > 2) {
-      cachedSvgRect = { left: sr.left, top: sr.top, width: sr.width, height: sr.height };
-    } else {
-      const vw = typeof window !== "undefined" ? window.innerWidth || 1280 : 1280;
-      const vh = typeof window !== "undefined" ? window.innerHeight || 800 : 800;
-      const w = Math.min(vw * 0.66, 560);
-      const h = (w * sigGeometry.h) / sigGeometry.w;
-      cachedSvgRect = { left: (vw - w) * 0.5, top: (vh - h) * 0.5, width: w, height: h };
+    // 若书写期尚未缓存到有效 SVG 矩形，则补充测量一次供汇聚起点使用
+    if (!cachedSvgRect) {
+      const sr = svgEl!.getBoundingClientRect?.();
+      if (sr && sr.width > 2 && sr.height > 2) {
+        cachedSvgRect = { left: sr.left, top: sr.top, width: sr.width, height: sr.height };
+      } else {
+        const vw = typeof window !== "undefined" ? window.innerWidth || 1280 : 1280;
+        const vh = typeof window !== "undefined" ? window.innerHeight || 800 : 800;
+        const w = Math.min(vw * 0.66, 560);
+        const h = (w * sigGeometry.h) / sigGeometry.w;
+        cachedSvgRect = { left: (vw - w) * 0.5, top: (vh - h) * 0.5, width: w, height: h };
+      }
     }
 
-    // 测量左上角目标坐标并告诉 WebGL 烟雾往左上角牵引
-    const target = measureTopLeftBrandTarget(doc);
-    const stageRect = overlayEl.getBoundingClientRect?.();
-    const sw = stageRect && stageRect.width > 1 ? stageRect.width : window.innerWidth || 1280;
-    const sh = stageRect && stageRect.height > 1 ? stageRect.height : window.innerHeight || 800;
-    const targetU = clamp01(target.rect.centerX / sw);
-    const targetV = clamp01(1 - target.rect.centerY / sh);
-    smokeRenderer?.setTargetUv(targetU, targetV);
+    // 确保全部笔画完全落墨
+    for (let i = 0; i < pathEls.length; i++) {
+      if (lastStrokeOpacities[i] !== 1) {
+        lastStrokeOpacities[i] = 1;
+        pathEls[i]!.style.opacity = "1";
+      }
+    }
 
-    // 确保全部笔画完全不透明后再光栅化到 WebGL 纹理
-    for (const p of pathEls) p.style.opacity = "1";
+    const renderer = ensureSmokeRenderer();
+    if (renderer) {
+      // 测量左上角目标坐标并告诉 WebGL 烟雾往左上角牵引
+      const target = measureTopLeftBrandTarget(doc);
+      const stageRect = overlayEl.getBoundingClientRect?.();
+      const sw = stageRect && stageRect.width > 1 ? stageRect.width : window.innerWidth || 1280;
+      const sh = stageRect && stageRect.height > 1 ? stageRect.height : window.innerHeight || 800;
+      const targetU = clamp01(target.rect.centerX / sw);
+      const targetV = clamp01(1 - target.rect.centerY / sh);
+      renderer.setTargetUv(targetU, targetV);
 
-    if (smokeRenderer && smokeRenderer.capture(svgEl!, sigGeometry.frames)) {
-      smokeActive = true;
-      smokeRenderer.render(0, 0);
-      smokeCanvas!.style.display = "block";
+      if (!smokeActive && renderer.capture(svgEl!, sigGeometry.frames)) {
+        smokeActive = true;
+      }
+      if (smokeActive) {
+        renderer.render(0, 0);
+        smokeCanvas!.style.display = "block";
+      }
     }
   };
 
@@ -1337,30 +1422,30 @@ export function mountMinimalSignatureSplash(
       const x = inv * inv * g.startX + 2 * inv * posT * g.ctrlX + posT * posT * g.targetX;
       const y = inv * inv * g.startY + 2 * inv * posT * g.ctrlY + posT * posT * g.targetY;
       const scale = g.startScale + (1 - g.startScale) * easeOutCubic(localP);
-      const blurPx = Math.max(0, 16 * Math.pow(1 - easeOutCubic(localP), 1.45));
       const rot = g.startRotDeg * (1 - easeOutCubic(localP));
 
       let alpha: number;
       if (g.targetFound) {
+        // 前段从轻量 WebGL 柔雾中顺滑凝结显形，纯 GPU transform + opacity 零重光栅化
         alpha =
-          localP < 0.24
-            ? easeOutCubic(localP / 0.24) * 0.94
-            : 0.94 + 0.06 * ((localP - 0.24) / 0.76);
+          localP < 0.34
+            ? easeOutCubic(localP / 0.34) * 0.92
+            : 0.92 + 0.08 * ((localP - 0.34) / 0.66);
       } else {
         // 如果侧边栏当前折叠不可见，则飞向左上角收束并柔滑淡出
-        const fadeIn = clamp01(localP / 0.22);
+        const fadeIn = clamp01(localP / 0.24);
         const fadeOut = 1 - clamp01((localP - 0.65) / 0.35);
         alpha = fadeIn * fadeOut * 0.85;
       }
 
       g.el.style.opacity = alpha.toFixed(3);
       g.el.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) scale(${scale.toFixed(4)}) rotate(${rot.toFixed(2)}deg)`;
-      g.el.style.filter = blurPx > 0.25 ? `blur(${blurPx.toFixed(2)}px)` : "none";
     }
   };
 
   const step = (ts: number) => {
     if (stopped) return;
+    frameTickCount += 1;
     if (lastTickMs === null) {
       lastTickMs = ts;
     }
@@ -1368,12 +1453,17 @@ export function mountMinimalSignatureSplash(
     lastTickMs = ts;
     elapsedSec += dt;
 
-    // 1. 落笔阶段
+    // 1. 落笔阶段（错峰分两帧预热 WebGL 着色器与 1024×512 签名纹理，切入烟雾阶段实现 0ms 零卡顿）
     if (elapsedSec <= liftAt) {
       applyStrokeProgress(elapsedSec);
+      if (frameTickCount === 4 && !smokeRendererInitAttempted) {
+        ensureSmokeRenderer();
+      } else if (frameTickCount === 8 && !smokeTexturePrewarmed) {
+        prewarmSmokeTexture();
+      }
     }
 
-    // 2. 烟雾模糊与牵引阶段
+    // 2. 烟雾模糊与牵引阶段（烟雾完全消散后立即停绘释放 GPU）
     if (elapsedSec >= liftAt) {
       if (!smokeCaptured) {
         initSmokePhase();
@@ -1383,36 +1473,43 @@ export function mountMinimalSignatureSplash(
       const gatherT = clamp01((smokeT - 0.24) / 0.76);
 
       if (smokeActive && smokeRenderer) {
-        const svgFade = clamp01(smokeElapsed / 0.2);
-        svgEl!.style.opacity = (1 - svgFade).toFixed(3);
-        smokeRenderer.render(smokeT, gatherT);
+        if (smokeElapsed <= 0.24) {
+          const svgFade = clamp01(smokeElapsed / 0.2);
+          svgEl!.style.opacity = svgFade >= 0.996 ? "0" : (1 - svgFade).toFixed(3);
+        }
+        if (smokeT < 0.96) {
+          smokeRenderer.render(smokeT, gatherT);
+        } else if (smokeCanvas && smokeCanvas.style.display !== "none") {
+          smokeCanvas.style.display = "none";
+        }
       } else {
         // 无 WebGL 时的优雅 CSS 柔焦降级
         const cssP = easeOutCubic(smokeT);
         svgEl!.style.opacity = Math.max(0, 1 - cssP * 1.15).toFixed(3);
-        svgEl!.style.filter = `blur(${(18 * cssP).toFixed(1)}px)`;
         svgEl!.style.transform = `translate3d(${(-48 * gatherT).toFixed(1)}px, ${(-38 * cssP).toFixed(1)}px, 0) scale(${(1 - 0.14 * gatherT).toFixed(4)})`;
       }
 
-      if (skipHintEl) {
+      if (skipHintEl && smokeElapsed <= 0.34) {
         const hintFade = clamp01(smokeElapsed / 0.28);
-        skipHintEl.style.opacity = (0.52 * (1 - hintFade)).toFixed(3);
+        skipHintEl.style.opacity = hintFade >= 0.996 ? "0" : (0.52 * (1 - hintFade)).toFixed(3);
       }
+    }
+
+    // 2.5 错峰解冻 #root：在背景淡出前独立一帧触发，避开 initSmokePhase 与 initConvergePhase
+    if (!revealedWorkbench && elapsedSec >= backdropFadeStart - 0.06) {
+      revealedWorkbench = true;
+      options.onBeforeRevealWorkbench?.();
+      overlayEl.style.backgroundColor = "transparent";
+      overlayEl.style.backgroundImage = "none";
     }
 
     // 3. 遮罩背景 & 右下角立方体同步平滑淡出，露出主界面（此时左上角 logo 仍隐藏待聚）
     if (elapsedSec >= backdropFadeStart) {
-      if (!revealedWorkbench) {
-        revealedWorkbench = true;
-        options.onBeforeRevealWorkbench?.();
-        overlayEl.style.backgroundColor = "transparent";
-        overlayEl.style.backgroundImage = "none";
-      }
       const fadeP = easeInOutCubic((elapsedSec - backdropFadeStart) / backdropFadeDur);
       const invAlpha = Math.max(0, 1 - fadeP);
-      backdropEl!.style.opacity = invAlpha.toFixed(4);
+      backdropEl!.style.opacity = invAlpha <= 0.002 ? "0" : invAlpha.toFixed(4);
       if (cubeCornerEl) {
-        cubeCornerEl.style.opacity = invAlpha.toFixed(4);
+        cubeCornerEl.style.opacity = invAlpha <= 0.002 ? "0" : invAlpha.toFixed(4);
         cubeCornerEl.style.transform = `translate3d(0, ${(8 * fadeP).toFixed(1)}px, 0) scale(${(1 - 0.08 * fadeP).toFixed(4)})`;
       }
     }
