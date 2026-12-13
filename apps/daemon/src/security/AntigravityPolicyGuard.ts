@@ -43,6 +43,12 @@ export interface AntigravityGuardEvaluationInput {
   callerScope?: string;
   /** When explicitly `false`, indicates an unverified/non-owner external caller (hard-blocked for personal AGY). */
   ownerVerified?: boolean;
+  /**
+   * Host-verified single-owner QQ group mode (`ownerVerified === true` and group responder allowlist
+   * contains ONLY the owner with zero third-party QQs). Exempts personal subscriptions from multi-user
+   * blocking because no third party can trigger the model.
+   */
+  singleOwnerGroupMode?: boolean;
   /** When `true`, indicates a public/external webhook trigger (hard-blocked for personal AGY). */
   isWebhook?: boolean;
   /** Optional explicit probe snapshot override for deterministic tests or pre-resolved auth state. */
@@ -273,10 +279,19 @@ export class SubscriptionOrchestrationGuard {
 
     // 3. Personal Antigravity (`subscription_oauth`) 2026-12-01 Section 6 protection matrix
     if (targetIsAntigravity) {
-      // 3a. Multi-user / QQ group / public webhook / unverified external sender -> PERMANENT HARD-LOCK (Section 6(c)).
+      // 3a. Multi-user / QQ group / public webhook / unverified external sender -> PERMANENT HARD-LOCK (Section 6(c)),
+      // EXCEPT strictly host-verified single-owner QQ group mode (`ownerVerified && singleOwnerGroupMode`, zero third-party access).
       const isGroupCaller =
         typeof input.callerScope === "string" && parseQqGroupScope(input.callerScope) !== null;
-      if (isGroupCaller || input.isWebhook === true || input.ownerVerified === false) {
+      const isSingleOwnerQqGroup =
+        isGroupCaller &&
+        input.isWebhook !== true &&
+        input.ownerVerified === true &&
+        input.singleOwnerGroupMode === true;
+      if (
+        !isSingleOwnerQqGroup &&
+        (isGroupCaller || input.isWebhook === true || input.ownerVerified === false)
+      ) {
         return {
           allowed: false,
           decision: "deny",
@@ -291,7 +306,7 @@ export class SubscriptionOrchestrationGuard {
           authLabel,
           settingsRoute: SUBSCRIPTION_WAIVER_SETTINGS_ROUTE,
           reason:
-            "AGY_MULTI_USER_FORBIDDEN: 个人版 Antigravity（AGY）永久禁止用于 QQ 群聊、公网 Webhook 或非本人白名单触发（防踩多用户共享订阅红线），即使签署免责也强制拦截；请使用 GEMINI_API_KEY、DSH 或其他合规 API 通道。",
+            "AGY_MULTI_USER_FORBIDDEN: 个人版 Antigravity（AGY）禁止向他人共享（群聊仅限「白名单只有主人」单人免签可用；若需回复其他群友或接入公网 Webhook，请配置 DSH / GEMINI_API_KEY / API-Key 合规群聊引擎）。",
           targetIsAntigravity: true,
         };
       }
@@ -404,6 +419,26 @@ export class SubscriptionOrchestrationGuard {
     // 4. External / Pilot `subscription_oauth` agent (Google AI Ultra / Gemini OAuth / ChatGPT Codex / Claude personal OAuth via direct CLI, Pi, or OpenCode)
     const isGroupCaller =
       typeof input.callerScope === "string" && parseQqGroupScope(input.callerScope) !== null;
+    const isSingleOwnerQqGroup =
+      isGroupCaller &&
+      input.isWebhook !== true &&
+      input.ownerVerified === true &&
+      input.singleOwnerGroupMode === true;
+    if (isSingleOwnerQqGroup) {
+      return {
+        allowed: true,
+        decision: "allow",
+        mode: "send",
+        status: "dispatched",
+        requiresHumanConfirmation: false,
+        httpStatus: 200,
+        providerId: canonicalProvider,
+        authMode: "subscription_oauth",
+        authLabel,
+        reason: `Single-owner QQ group mode (ownerVerified + owner-only allowlist) targeting personal subscription "${canonicalProvider}" is allowed without waiver.`,
+        targetIsAntigravity: false,
+      };
+    }
     if (isGroupCaller || input.isWebhook === true || input.ownerVerified === false) {
       const targetModelLower = input.targetModelId?.trim().toLowerCase() ?? "";
       const isGoogleTargetModel =
@@ -418,6 +453,30 @@ export class SubscriptionOrchestrationGuard {
         canonicalProvider === "gemini" ||
         (canonicalProvider === "pi" && (targetModelLower.length === 0 || isGoogleTargetModel)) ||
         (canonicalProvider === "opencode" && isGoogleTargetModel);
+      // Option A: Non-Google external personal OAuth subscriptions may serve allowlisted group
+      // members ONLY after the user explicitly signs the unified risk waiver + Switch B.
+      // Google AI Ultra / Google OAuth channels remain permanently single-owner-only in groups.
+      if (
+        isGroupCaller &&
+        !isGoogleSubscriptionChannel &&
+        input.isWebhook !== true &&
+        waiver.signed &&
+        waiver.allowExternalSubscriptionAgentsInSwarm
+      ) {
+        return {
+          allowed: true,
+          decision: "allow",
+          mode: "send",
+          status: "dispatched",
+          requiresHumanConfirmation: false,
+          httpStatus: 200,
+          providerId: canonicalProvider,
+          authMode: "subscription_oauth",
+          authLabel,
+          reason: `Non-Google personal subscription "${canonicalProvider}" authorized for QQ group under signed waiver + external subscription switch.`,
+          targetIsAntigravity: false,
+        };
+      }
       return {
         allowed: false,
         decision: "deny",
@@ -434,8 +493,8 @@ export class SubscriptionOrchestrationGuard {
         authLabel,
         settingsRoute: SUBSCRIPTION_WAIVER_SETTINGS_ROUTE,
         reason: isGoogleSubscriptionChannel
-          ? `AGY_MULTI_USER_FORBIDDEN: 个人 Google AI Ultra / Google OAuth 订阅通道（${resolveCanonicalProviderDisplayName(canonicalProvider)}）永久禁止用于 QQ 群聊、公网 Webhook 或非本人白名单触发（防踩多用户共享订阅红线）；请改用 GEMINI_API_KEY、DSH 或其他合规 API 通道。`
-          : `个人订阅 OAuth 模式（${resolveCanonicalProviderDisplayName(canonicalProvider)}）禁止用于 QQ 群聊、公网 Webhook 或未核验外部调用；请改用 API Key 或合规端点。`,
+          ? `AGY_MULTI_USER_FORBIDDEN: 个人 Google AI Ultra / Google OAuth 订阅通道（${resolveCanonicalProviderDisplayName(canonicalProvider)}）在群聊中仅限「白名单只有主人」单人免签使用，禁止向其他群友共享或接入公网 Webhook；若需回复群友请改用 DSH / GEMINI_API_KEY / API-Key 通道。`
+          : `个人订阅 OAuth 模式（${resolveCanonicalProviderDisplayName(canonicalProvider)}）未签协议时仅限「白名单只有主人」单人使用；如需回复其他群友，请切换 API 群聊引擎或在设置中签署统一风险协议。`,
         targetIsAntigravity: false,
       };
     }

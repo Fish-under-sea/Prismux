@@ -1646,10 +1646,14 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
         }
       />
 
-      {isSelectedAgy || selectedQqFallbackProvider.trim().length > 0 ? (
+      {isSelectedAgy ||
+      selectedProvider === "pi" ||
+      selectedProvider === "opencode" ||
+      selectedProvider === "gemini" ||
+      selectedQqFallbackProvider.trim().length > 0 ? (
         <SettingsRow
           title="QQ 群聊独立合规引擎"
-          description="QQ 群聊属于多人场景，永久禁止调用个人版 Antigravity 及个人 Google AI Ultra / OAuth 订阅通道（含未配置 API Key 的 Pi / Gemini CLI OAuth）；请在此为已授权 QQ 群指定独立合规 API / 本地引擎（留空则群聊自动硬锁拦截）。"
+          description="个人订阅号（AGY / Pi / OpenCode / Gemini OAuth 等）在群聊白名单仅限主人时可免签直通，无需另配；仅当希望授权群内其他群友也能与机器人互动时，才需在此指定独立 API / 本地合规引擎。"
           control={
             <div className="flex flex-wrap items-center justify-end gap-2">
               <div className={`${SETTINGS_CONTROL_MD} max-w-full`}>
@@ -1669,12 +1673,14 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
                         {selectedQqFallbackProvider
                           ? (activeQqFallbackProviderOption?.label ??
                             formatChiefProviderLabel(selectedQqFallbackProvider))
-                          : "不启用（QQ 群聊拦截个人 AGY）"}
+                          : "不启用（个人订阅仅限回复主人免签直通）"}
                       </span>
                     </SelectValue>
                   </SelectTrigger>
                   <SelectPopup alignItemWithTrigger={false}>
-                    <SelectItem value="__disabled__">不启用（QQ 群聊拦截个人 AGY）</SelectItem>
+                    <SelectItem value="__disabled__">
+                      不启用（个人订阅仅限回复主人免签直通）
+                    </SelectItem>
                     {qqFallbackProviderOptions.map((opt) => (
                       <SelectItem key={opt.value} value={opt.value}>
                         {opt.label}

@@ -111,8 +111,10 @@ import {
 import {
   ANTHROPOMORPHISM_PRESETS,
   DEFAULT_GROUP_PACING_CONFIG,
+  extractNonOwnerResponderQqIds,
   GroupPacingEngine,
   isSenderAllowedForGroupReply,
+  isStrictlyOwnerOnlyGroupPacing,
   normalizeNonAllowedReplyTemplates,
   normalizeResponderQqIds,
   type AnthropomorphismPresetId,
@@ -954,7 +956,7 @@ export class QqPluginRuntime {
               ...(groupCtx.message.attachments ?? []),
               ...extractedMedia.attachments,
             ];
-            const groupBaseText = [groupCtx.text, ...extractedMedia.mediaNotes]
+            const rawGroupBaseText = [groupCtx.text, ...extractedMedia.mediaNotes]
               .map((part) => part.trim())
               .filter((part) => part.length > 0)
               .join("\n");
@@ -981,6 +983,18 @@ export class QqPluginRuntime {
             const quotedSummary = extractedMedia.quotedMessage
               ? `原消息 #${extractedMedia.quotedMessage.messageId} 来自 ${extractedMedia.quotedMessage.senderName || extractedMedia.quotedMessage.senderId || "群友"}${extractedMedia.quotedMessage.senderId ? ` (QQ:${extractedMedia.quotedMessage.senderId})` : ""}${extractedMedia.quotedMessage.isFromOwner ? " [主人]" : extractedMedia.quotedMessage.isFromBot ? " [机器人自己]" : ""}：${extractedMedia.quotedMessage.text || "(含附件)"}`
               : groupCtx.message.quotedMessageSummary;
+            const groupBaseText =
+              rawGroupBaseText.length > 0 || combinedGroupAttachments.length > 0
+                ? rawGroupBaseText
+                : quotedSummary
+                  ? "（引用了上述消息并呼叫了你，未附带额外文字）"
+                  : groupCtx.mentionsBot
+                    ? "（仅 @ 了你，没有附带文字，请像真人一样简短自然地应一声）"
+                    : "";
+            const ownerOnlyResponderMode = isStrictlyOwnerOnlyGroupPacing(
+              this.governance.pacing,
+              this.config.ownerQqId,
+            );
 
             const chiefRes = await chiefRequester({
               callerScope: groupCtx.callerScope,
@@ -1003,6 +1017,7 @@ export class QqPluginRuntime {
                 mentionsBot: groupCtx.mentionsBot,
                 anthropomorphismPreset: this.governance.preset,
                 ownerVerified: groupCtx.isOwner,
+                ownerOnlyResponderMode,
                 ...(groupCtx.ownerQqId ? { ownerQqId: groupCtx.ownerQqId } : {}),
                 ...(recentGroupMessages.length > 0 ? { recentGroupMessages } : {}),
                 ...(quotedSummary ? { quotedMessageSummary: quotedSummary } : {}),
@@ -5100,9 +5115,17 @@ export function applyWithOptions(
       runtime.cleanupLegacyNeroNet(),
     );
     ctx.registerRoute?.("GET", "/plugins/qq/groups/live", async () => runtime.listLiveGroups());
-    ctx.registerRoute?.("GET", "/plugins/qq/group-feed/groups", async () =>
-      runtime.listGroupFeedGroups(),
-    );
+    ctx.registerRoute?.("GET", "/plugins/qq/group-feed/groups", async () => {
+      const feedRes = await runtime.listGroupFeedGroups();
+      const status = runtime.getStatus();
+      const compliance = await ctx.host?.getQqGroupCompliance?.();
+      const botQqId = status.runtime.botUin ?? status.config.botQqId;
+      return {
+        ...feedRes,
+        ...(botQqId ? { botQqId } : {}),
+        ...(compliance ? { compliance } : {}),
+      };
+    });
     ctx.registerRoute?.(
       "GET",
       "/plugins/qq/group-feed/messages",
@@ -5136,24 +5159,57 @@ export function applyWithOptions(
       async (body?: { groupId?: string; text?: string }) =>
         runtime.sendManualGroupMessage(body?.groupId ?? "", body?.text ?? ""),
     );
-    ctx.registerRoute?.("GET", "/plugins/qq/governance", () => ({
-      ok: true,
-      governance: runtime.getGovernance(),
-      presets: Object.values(ANTHROPOMORPHISM_PRESETS),
-      circuitBreaker: runtime.getRateLimiter().getCircuitBreakerStatus(),
-    }));
+    ctx.registerRoute?.("GET", "/plugins/qq/governance", async () => {
+      const compliance = await ctx.host?.getQqGroupCompliance?.();
+      return {
+        ok: true,
+        governance: runtime.getGovernance(),
+        presets: Object.values(ANTHROPOMORPHISM_PRESETS),
+        circuitBreaker: runtime.getRateLimiter().getCircuitBreakerStatus(),
+        ...(compliance ? { compliance } : {}),
+      };
+    });
     ctx.registerRoute?.(
       "POST",
       "/plugins/qq/governance",
-      (body?: {
+      async (body?: {
         preset?: AnthropomorphismPresetId;
         pacing?: Partial<GroupPacingConfig>;
         atmosphere?: Partial<GroupAtmosphereGuardConfig>;
         features?: Partial<QqHumanizeFeaturesConfig>;
-      }) => ({
-        ok: true,
-        governance: runtime.updateGovernance(body ?? {}),
-      }),
+      }) => {
+        const compliance = await ctx.host?.getQqGroupCompliance?.();
+        if (compliance?.ownerOnlyLockRequired && body?.pacing) {
+          const currentPacing = runtime.getGovernance().pacing;
+          const nextMode = body.pacing.responderFilterMode ?? currentPacing.responderFilterMode;
+          const nextIncludeOwner =
+            body.pacing.includeOwnerInAllowedResponders ??
+            currentPacing.includeOwnerInAllowedResponders;
+          const nextAllowedIds =
+            body.pacing.allowedResponderQqIds ?? currentPacing.allowedResponderQqIds;
+          const ownerQq = runtime.getStatus().config.ownerQqId;
+          const nonOwnerIds = extractNonOwnerResponderQqIds(
+            { allowedResponderQqIds: nextAllowedIds },
+            ownerQq,
+          );
+          if (nextMode === "all" || nextIncludeOwner === false || nonOwnerIds.length > 0) {
+            return {
+              ok: false,
+              code: "OWNER_ONLY_SUBSCRIPTION_LOCKED",
+              error:
+                compliance.multiUserBlockedReason ??
+                `${compliance.summary}：禁止切换「全群成员」或添加主人以外的白名单 QQ 号。`,
+              governance: runtime.getGovernance(),
+              compliance,
+            };
+          }
+        }
+        return {
+          ok: true,
+          governance: runtime.updateGovernance(body ?? {}),
+          ...(compliance ? { compliance } : {}),
+        };
+      },
     );
     ctx.registerRoute?.(
       "POST",

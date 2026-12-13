@@ -39,6 +39,7 @@ import { ChiefMemoryDreamEngine } from "./chief/ChiefMemoryDreamEngine.js";
 import { ChiefSessionManager } from "./chief/ChiefSessionManager.js";
 import { ChiefSecretaryResponder } from "./chief/ChiefSecretaryResponder.js";
 import { CoreChiefBridgeClient } from "./chief/CoreChiefBridgeClient.js";
+import { evaluateQqGroupComplianceSnapshot } from "./chief/ChiefHeadlessRunner.js";
 import { ChiefIngressDispatcher } from "./chief/ChiefIngressDispatcher.js";
 import { GroupChatWorkerPool } from "./chief/GroupChatWorkerPool.js";
 import { QqGroupPolicyStore } from "./chief/QqGroupPolicyStore.js";
@@ -462,6 +463,16 @@ export class PrismuxDaemon {
         hostBridge: {
           getDaemonUrl: () => this.readyInfo?.httpUrl,
           getDaemonToken: () => this.options.authToken,
+          getQqGroupCompliance: () => {
+            const slot = this.chiefManager.getSlot();
+            return evaluateQqGroupComplianceSnapshot({
+              activeProvider: slot.activeProvider,
+              activeModel: slot.model,
+              fallbackProvider: slot.qqGroupFallbackProvider,
+              fallbackModel: slot.qqGroupFallbackModel,
+              policyGuard: this.subscriptionOrchestrationGuard,
+            });
+          },
           queryMemory: async (request) => this.memoryStore.query(request),
           askChief: async (request) => this.chiefResponder.reply(request),
           sendQqPrivateMessage: async (userId, text, meta) => {
@@ -839,6 +850,16 @@ export class PrismuxDaemon {
         return this.qqOutboundHandlers.sendGroupAnnouncement(groupId, text, opts);
       },
       getQqChannelStatus: () => this.readLiveQqChannelStatus(),
+      getQqGroupCompliance: () => {
+        const slot = this.chiefManager.getSlot();
+        return evaluateQqGroupComplianceSnapshot({
+          activeProvider: slot.activeProvider,
+          activeModel: slot.model,
+          fallbackProvider: slot.qqGroupFallbackProvider,
+          fallbackModel: slot.qqGroupFallbackModel,
+          policyGuard: this.subscriptionOrchestrationGuard,
+        });
+      },
       onChiefEnabledChanged: (enabled) => {
         if (enabled) {
           this.chiefDreamEngine.startScheduler();

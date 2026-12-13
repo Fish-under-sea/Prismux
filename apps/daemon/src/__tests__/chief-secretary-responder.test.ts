@@ -4,8 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { SqliteMemoryStore } from "@prismux/memory-core";
+import {
+  evaluateQqGroupComplianceSnapshot,
+  resolveCompliantQqGroupProvider,
+} from "../chief/ChiefHeadlessRunner.js";
 import { ChiefSecretaryResponder } from "../chief/ChiefSecretaryResponder.js";
 import { ChiefThreadManager } from "../chief/ChiefThreadManager.js";
+import { GroupChatWorkerPool } from "../chief/GroupChatWorkerPool.js";
 import { ArtifactResultBackdoor } from "../dispatch/ArtifactResultBackdoor.js";
 import { DesktopIpcDispatchHub } from "../dispatch/DesktopIpcDispatchHub.js";
 import { TaskDispatchRouter } from "../dispatch/TaskDispatchRouter.js";
@@ -294,6 +299,154 @@ test("AGY 2026-12-01: ChiefSecretaryResponder hard-blocks personal AGY in QQ gro
     }
   } finally {
     await ptyPool.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("QQ group single-owner personal subscription exemption (Option A) and pure-@ empty message fallback", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "prismux-qq-single-owner-"));
+  try {
+    const waiverStore = new SubscriptionWaiverStore({ dataDir: dir });
+    const probeService = {
+      getCachedOrClassifySync: (id: string) => {
+        if (id === "pi" || id === "opencode" || id === "antigravity") {
+          return {
+            authMode: "subscription_oauth" as const,
+            authLabel: "官方个人订阅 OAuth（默认锁定）",
+          };
+        }
+        return {
+          authMode: "api_or_custom" as const,
+          authLabel: "API / 本地合规引擎",
+        };
+      },
+    };
+    const policyGuard = new SubscriptionOrchestrationGuard({
+      store: waiverStore,
+      probeService: probeService as never,
+    });
+
+    // 1. Unsigned AGY first-party Gemini: allowed in verified single-owner QQ group, blocked in multi-user group
+    const agySingleOwner = resolveCompliantQqGroupProvider({
+      groupId: "945310176",
+      activeProvider: "antigravity",
+      activeModel: "gemini-3.1-pro-high",
+      policyGuard,
+      ownerVerified: true,
+      singleOwnerGroupMode: true,
+    });
+    assert.equal(agySingleOwner.ok, true);
+    if (agySingleOwner.ok) {
+      assert.equal(agySingleOwner.provider, "antigravity");
+    }
+    const agyMultiUser = resolveCompliantQqGroupProvider({
+      groupId: "945310176",
+      activeProvider: "antigravity",
+      activeModel: "gemini-3.1-pro-high",
+      policyGuard,
+      ownerVerified: true,
+      singleOwnerGroupMode: false,
+    });
+    assert.equal(agyMultiUser.ok, false);
+    if (!agyMultiUser.ok) {
+      assert.match(agyMultiUser.error, /AGY_MULTI_USER_FORBIDDEN/);
+    }
+
+    // 2. Unsigned Pi Google AI Ultra: allowed in verified single-owner QQ group, locked for multi-user
+    const piSingleOwner = resolveCompliantQqGroupProvider({
+      groupId: "945310176",
+      activeProvider: "pi",
+      activeModel: "google-ai-ultra/gemini-3.1-pro-preview",
+      policyGuard,
+      ownerVerified: true,
+      singleOwnerGroupMode: true,
+    });
+    assert.equal(piSingleOwner.ok, true);
+    const piSnapshot = evaluateQqGroupComplianceSnapshot({
+      activeProvider: "pi",
+      activeModel: "google-ai-ultra/gemini-3.1-pro-preview",
+      policyGuard,
+    });
+    assert.equal(piSnapshot.isPersonalSubscription, true);
+    assert.equal(piSnapshot.isGooglePersonalSubscription, true);
+    assert.equal(piSnapshot.ownerOnlyLockRequired, true);
+    assert.equal(piSnapshot.canAddOtherResponders, false);
+
+    // 3. Option A: Non-Google external OAuth (opencode) is owner-only when unsigned, unlocks multi-user after signing waiver + Switch B
+    const openCodeUnsigned = evaluateQqGroupComplianceSnapshot({
+      activeProvider: "opencode",
+      activeModel: "openai/gpt-5.4",
+      policyGuard,
+    });
+    assert.equal(openCodeUnsigned.isPersonalSubscription, true);
+    assert.equal(openCodeUnsigned.isGooglePersonalSubscription, false);
+    assert.equal(openCodeUnsigned.ownerOnlyLockRequired, true);
+
+    waiverStore.updateWaiver({
+      signed: true,
+      waiverVersion: "v3-unified-2026",
+      allowAntigravityAsControlledAgent: false,
+      allowExternalSubscriptionAgentsInSwarm: true,
+    });
+    const openCodeSigned = evaluateQqGroupComplianceSnapshot({
+      activeProvider: "opencode",
+      activeModel: "openai/gpt-5.4",
+      policyGuard,
+    });
+    assert.equal(openCodeSigned.ownerOnlyLockRequired, false);
+    assert.equal(openCodeSigned.canAddOtherResponders, true);
+
+    // AGY remains owner-only even after signing waiver!
+    const agySignedSnapshot = evaluateQqGroupComplianceSnapshot({
+      activeProvider: "antigravity",
+      activeModel: "gemini-3.1-pro-high",
+      policyGuard,
+    });
+    assert.equal(agySignedSnapshot.ownerOnlyLockRequired, true);
+    assert.equal(agySignedSnapshot.canAddOtherResponders, false);
+
+    // 4. Pure-@ empty message produces semantic fallback instead of "Inbound group message is empty."
+    const chiefManager = new ChiefThreadManager({
+      dataDir: dir,
+      defaultProvider: "dsh",
+      defaultSecretaryName: "区区",
+    });
+    chiefManager.init();
+    const capturedPrompts: string[] = [];
+    const pool = new GroupChatWorkerPool({
+      chiefManager,
+      debounceMs: 0,
+      resolveInvocation: async ({ prompt }) => {
+        capturedPrompts.push(prompt);
+        return {
+          mode: "acp-single-turn",
+          executablePath: "mock",
+          label: "mock",
+          args: [],
+          prompt,
+          provider: "dsh",
+        };
+      },
+      runAcp: async () => ({
+        ok: true,
+        output: "在哒主人～",
+        timedOut: false,
+      }),
+    });
+    const pureAtRes = await pool.enqueue({
+      callerScope: "qq_group:945310176",
+      channel: "qq_group",
+      groupId: "945310176",
+      message: "   ",
+      groupContext: {
+        mentionsBot: true,
+        ownerOnlyResponderMode: true,
+      },
+    });
+    assert.equal(pureAtRes.ok, true);
+    assert.equal(pureAtRes.reply, "在哒主人～");
+    assert.ok(capturedPrompts[0]?.includes("仅 @ 了你"));
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -368,10 +368,11 @@ export function diagnoseModelError(
     if (isMultiUser) {
       return build(
         "policy_guard",
-        "多人场景禁止使用个人版 Antigravity（403）",
-        "已触发 Prismux 合规硬拦截：QQ 群聊、外部 Webhook 或宽泛通配邮箱禁止使用个人版 Antigravity（防踩多用户共享红线）。",
+        "多人场景禁止共享个人订阅账号（403）",
+        "已触发 Prismux 合规硬拦截：多人 QQ 群聊（含非主人白名单）、外部 Webhook 或宽泛通配邮箱禁止共享个人版 Antigravity / Google 个人订阅（防踩多用户共享红线）。",
         [
-          "QQ 群聊可在「主秘书设置」中配置独立的合规回退引擎（如 DSH / API Key / 本地模型）。",
+          "若 QQ 群仅需回复主人本人，请在 QQ 治理中保持「仅指定人员 · 仅主人」，即可单人免签直连当前引擎。",
+          "如需向其他群友回复，请在「主秘书设置」配置「QQ 群聊独立合规引擎」（如 DSH / API Key / 本地模型）。",
           "Webhook 或团队邮箱请改用 API Key、DSH 或本地运行时提供方。",
         ],
         "合规拦截",

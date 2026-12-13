@@ -2042,4 +2042,135 @@ describe("@prismux/plugin-qq v5 anthropomorphism, multi-backend capability & sec
     assert.equal(reloadedMsgs.length, 2);
     assert.equal(reloadedMsgs[0]?.outcome, "playful_refusal");
   });
+
+  test("pure-@ owner ping uses semantic fallback, passes ownerOnlyResponderMode, and locks non-owner responder edits when personal subscription requires owner-only mode", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "prismux-qq-owner-lock-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+
+    const routes = new Map<
+      string,
+      (body?: unknown, meta?: { query?: Record<string, string> }) => unknown
+    >();
+    const askChiefCalls: Array<{
+      message: string;
+      ownerOnlyResponderMode?: boolean;
+      mentionsBot?: boolean;
+    }> = [];
+
+    const lockedCompliance = {
+      effectiveProvider: "pi",
+      effectiveModel: "google-ai-ultra/gemini-3.1-pro-preview",
+      usesFallbackEngine: false,
+      authMode: "subscription_oauth" as const,
+      isPersonalSubscription: true,
+      isGooglePersonalSubscription: true,
+      waiverSigned: false,
+      allowExternalSubscriptionAgentsInSwarm: false,
+      ownerOnlyLockRequired: true,
+      canAddOtherResponders: false,
+      multiUserBlockedReason: "AGY_MULTI_USER_FORBIDDEN: 仅限单人免签",
+      summary: "Pi（个人订阅 · 免签仅回复主人）",
+    };
+
+    const ctx: PluginContext = {
+      manifest,
+      realm: "daemon",
+      distribution: "managed",
+      dataDir: dir,
+      credentials: {
+        get: async () => null,
+        set: async () => undefined,
+        delete: async () => undefined,
+      },
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+      effect: () => undefined,
+      registerRoute: (method, path, handler) => {
+        routes.set(`${method} ${path}`, handler as (...args: unknown[]) => unknown);
+      },
+      host: {
+        getQqGroupCompliance: () => lockedCompliance,
+        askChief: async (req) => {
+          askChiefCalls.push({
+            message: req.message,
+            ownerOnlyResponderMode: req.groupContext?.ownerOnlyResponderMode,
+            mentionsBot: req.groupContext?.mentionsBot,
+          });
+          return { ok: true, reply: "喵～主人在叫我吗？" };
+        },
+      },
+    };
+
+    const runtime = applyWithOptions(ctx, { autoAdoptRunning: false });
+    cleanups.push(() => runtime.dispose());
+    await runtime.configure({
+      mode: "forward-ws",
+      wsUrl: "ws://127.0.0.1:3001",
+      ownerQqId: "1661715118",
+      botQqId: "3922300018",
+      authorizedGroups: ["945310176"],
+    });
+    runtime.updateGovernance({
+      pacing: {
+        triggerMode: "at_only",
+        responderFilterMode: "allowlist",
+        includeOwnerInAllowedResponders: true,
+        allowedResponderQqIds: [],
+      },
+    });
+
+    // 1. Pure [CQ:at,qq=3922300018] from owner MUST succeed with semantic fallback & ownerOnlyResponderMode=true
+    const pureAtResult = await runtime.handleInboundMessage({
+      messageType: "group",
+      groupId: "945310176",
+      userId: "1661715118",
+      rawMessage: "[CQ:at,qq=3922300018]",
+      timestamp: 500_000,
+    });
+    assert.equal(pureAtResult.route, "authorized_group_reply");
+    assert.equal(pureAtResult.replyText, "喵～主人在叫我吗？");
+    assert.equal(askChiefCalls.length, 1);
+    assert.ok(askChiefCalls[0]!.message.trim().length > 0);
+    assert.equal(askChiefCalls[0]!.ownerOnlyResponderMode, true);
+    assert.equal(askChiefCalls[0]!.mentionsBot, true);
+
+    // 2. POST /plugins/qq/governance hard-locks switching to "all" or adding non-owner QQs
+    const postGov = routes.get("POST /plugins/qq/governance")!;
+    const rejectAll = (await postGov({
+      pacing: { responderFilterMode: "all" },
+    })) as { ok: boolean; code?: string };
+    assert.equal(rejectAll.ok, false);
+    assert.equal(rejectAll.code, "OWNER_ONLY_SUBSCRIPTION_LOCKED");
+
+    const rejectOtherQq = (await postGov({
+      pacing: {
+        responderFilterMode: "allowlist",
+        includeOwnerInAllowedResponders: true,
+        allowedResponderQqIds: ["222001"],
+      },
+    })) as { ok: boolean; code?: string };
+    assert.equal(rejectOtherQq.ok, false);
+    assert.equal(rejectOtherQq.code, "OWNER_ONLY_SUBSCRIPTION_LOCKED");
+
+    const allowOwnerOnly = (await postGov({
+      pacing: {
+        responderFilterMode: "allowlist",
+        includeOwnerInAllowedResponders: true,
+        allowedResponderQqIds: ["1661715118"],
+      },
+    })) as { ok: boolean; compliance?: { ownerOnlyLockRequired: boolean } };
+    assert.equal(allowOwnerOnly.ok, true);
+    assert.equal(allowOwnerOnly.compliance?.ownerOnlyLockRequired, true);
+
+    // 3. GET /plugins/qq/group-feed/groups exposes botQqId & compliance
+    const getGroups = routes.get("GET /plugins/qq/group-feed/groups")!;
+    const groupsPayload = (await getGroups()) as {
+      ok: boolean;
+      botQqId?: string;
+      compliance?: { effectiveProvider: string; ownerOnlyLockRequired: boolean };
+    };
+    assert.equal(groupsPayload.ok, true);
+    assert.equal(groupsPayload.botQqId, "3922300018");
+    assert.equal(groupsPayload.compliance?.effectiveProvider, "pi");
+    assert.equal(groupsPayload.compliance?.ownerOnlyLockRequired, true);
+  });
 });

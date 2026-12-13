@@ -65,6 +65,38 @@ export function isSenderAllowedForGroupReply(
   return allowed.includes(cleanSender);
 }
 
+/** Returns any valid non-owner QQ IDs configured in the group responder allowlist. */
+export function extractNonOwnerResponderQqIds(
+  config: Pick<GroupPacingConfig, "allowedResponderQqIds">,
+  ownerQqId?: string,
+): string[] {
+  const cleanOwner = ownerQqId?.trim() ?? "";
+  return normalizeResponderQqIds(config.allowedResponderQqIds).filter(
+    (id) => !cleanOwner || id !== cleanOwner,
+  );
+}
+
+/**
+ * True ONLY when the group responder filter strictly permits the configured owner alone
+ * (`responderFilterMode === "allowlist"`, owner included, and zero non-owner QQs configured).
+ * Used as the host-verified single-owner gate allowing personal subscriptions without waiver.
+ */
+export function isStrictlyOwnerOnlyGroupPacing(
+  config: Pick<
+    GroupPacingConfig,
+    "responderFilterMode" | "includeOwnerInAllowedResponders" | "allowedResponderQqIds"
+  >,
+  ownerQqId?: string,
+): boolean {
+  if (config.responderFilterMode !== "allowlist") {
+    return false;
+  }
+  if (config.includeOwnerInAllowedResponders === false) {
+    return false;
+  }
+  return extractNonOwnerResponderQqIds(config, ownerQqId).length === 0;
+}
+
 export function pickPlayfulNonAllowedReply(
   config: Pick<GroupPacingConfig, "nonAllowedReplyTemplates">,
   randomFn: () => number = Math.random,

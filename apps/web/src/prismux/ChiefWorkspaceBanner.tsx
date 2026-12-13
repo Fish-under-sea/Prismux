@@ -80,6 +80,12 @@ interface ChiefBannerState {
   readonly qqGroupCount: number;
   readonly qqAuthorizedGroups: ReadonlyArray<string>;
   readonly qqGroupFallbackProvider: string | null;
+  readonly qqGroupCompliance: {
+    readonly effectiveProvider: string;
+    readonly isPersonalSubscription: boolean;
+    readonly ownerOnlyLockRequired: boolean;
+    readonly summary: string;
+  } | null;
   readonly emailEnabled: boolean;
   readonly emailConfigured: boolean;
   readonly emailAddress: string | null;
@@ -137,6 +143,12 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
         qqAuthorizedGroupCount?: number;
         qqAuthorizedGroups?: string[];
         qqGroupFallbackProvider?: string;
+        qqGroupCompliance?: {
+          effectiveProvider?: string;
+          isPersonalSubscription?: boolean;
+          ownerOnlyLockRequired?: boolean;
+          summary?: string;
+        };
         emailEnabled?: boolean;
         emailConfigured?: boolean;
         emailAddress?: string;
@@ -190,6 +202,14 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
         qqGroupCount: groupCount,
         qqAuthorizedGroups: groups,
         qqGroupFallbackProvider: res?.qqGroupFallbackProvider?.trim() || null,
+        qqGroupCompliance: res?.qqGroupCompliance?.effectiveProvider
+          ? {
+              effectiveProvider: res.qqGroupCompliance.effectiveProvider,
+              isPersonalSubscription: res.qqGroupCompliance.isPersonalSubscription === true,
+              ownerOnlyLockRequired: res.qqGroupCompliance.ownerOnlyLockRequired === true,
+              summary: res.qqGroupCompliance.summary ?? "",
+            }
+          : null,
         emailEnabled: res?.emailEnabled === true || res?.channels?.emailEnabled === true,
         emailConfigured:
           res?.emailConfigured === true ||
@@ -386,10 +406,9 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
     : state?.emailConfigured
       ? "已配置·待开启"
       : "未配置";
-  const isGroupAgyBlocked =
-    state !== null &&
-    (state.provider === "antigravity" || state.provider === "agy") &&
-    !state.qqGroupFallbackProvider;
+  const qqGroupOwnerOnlySubscription =
+    state?.qqGroupCompliance?.isPersonalSubscription === true &&
+    state.qqGroupCompliance.ownerOnlyLockRequired === true;
 
   const openQqOwnerDmSettings = () => {
     void navigate({
@@ -480,7 +499,11 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
               type="button"
               data-testid="chief-banner-jump-qq-group"
               onClick={openQqGroupLiveMonitor}
-              title="打开 QQ 群聊实况监视台，透明查看授权群消息与机器人回复"
+              title={
+                qqGroupOwnerOnlySubscription && state?.qqGroupCompliance?.summary
+                  ? `打开 QQ 群聊实况监视台 · ${state.qqGroupCompliance.summary}`
+                  : "打开 QQ 群聊实况监视台，透明查看授权群消息与机器人回复"
+              }
               className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent/55 hover:text-foreground"
             >
               {chiefDisabled ? (
@@ -490,12 +513,23 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
                   className={cn(
                     "size-3",
                     state && state.qqGroupCount > 0
-                      ? "text-emerald-400"
+                      ? qqGroupOwnerOnlySubscription
+                        ? "text-amber-400"
+                        : "text-emerald-400"
                       : "text-muted-foreground/70",
                   )}
                 />
               )}
-              <span>群沙箱 {chiefDisabled ? "已禁用" : `${state?.qqGroupCount ?? 0} 群`}</span>
+              <span>
+                群沙箱{" "}
+                {chiefDisabled
+                  ? "已禁用"
+                  : `${state?.qqGroupCount ?? 0} 群${
+                      qqGroupOwnerOnlySubscription && (state?.qqGroupCount ?? 0) > 0
+                        ? " · 仅主人"
+                        : ""
+                    }`}
+              </span>
             </button>
 
             <button
@@ -678,7 +712,7 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
                     </span>
                     <span className="font-medium text-foreground">
                       {state?.qqGroupCount ?? 0} 个授权群
-                      {isGroupAgyBlocked ? "（待配合规引擎）" : ""}
+                      {qqGroupOwnerOnlySubscription ? "（个人订阅 · 仅主人）" : ""}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2">

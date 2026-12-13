@@ -8,7 +8,10 @@ import {
   CANONICAL_PROVIDER_DISPLAY_NAMES,
   DEFAULT_APP_VERSION,
   isAntigravityProvider,
+  isAntigravityThirdPartyModel,
+  resolveCanonicalProviderDisplayName,
   type ChiefProviderKind,
+  type QqGroupComplianceSnapshot,
 } from "@prismux/protocol";
 import type { AntigravityPolicyGuard } from "../security/AntigravityPolicyGuard.js";
 import { sanitizeChildEnv } from "../core/CoreServerSupervisor.js";
@@ -92,11 +95,13 @@ export function isSupportedHeadlessChiefProvider(provider: ChiefProviderKind): b
 }
 
 /**
- * Resolves a compliant engine for authorized QQ multi-user groups:
- * hard-blocks personal Antigravity (`AGY_MULTI_USER_FORBIDDEN`) AND any provider
- * classified by `AntigravityPolicyGuard` as personal `subscription_oauth`
- * (including Google AI Ultra `pi` / personal Google OAuth `gemini`), routing to
- * `qqGroupFallbackProvider` when configured cleanly.
+ * Resolves a compliant engine for authorized QQ groups:
+ * - Single-owner group mode (`ownerVerified && singleOwnerGroupMode`): personal subscriptions
+ *   (AGY Google first-party, Pi, OpenCode, Gemini, Codex, Claude OAuth) pass directly without
+ *   waiver because zero third-party users can trigger the model (no separate group agent needed!).
+ * - Multi-user group mode: enforces `AGY_MULTI_USER_FORBIDDEN` for AGY / Google OAuth channels
+ *   and waiver-gated Option A rules for external personal OAuth, routing to `qqGroupFallbackProvider`
+ *   when configured cleanly.
  */
 export function resolveCompliantQqGroupProvider(input: {
   readonly groupId: string;
@@ -104,17 +109,39 @@ export function resolveCompliantQqGroupProvider(input: {
   readonly activeModel?: string | undefined;
   readonly fallbackProvider?: ChiefProviderKind | undefined;
   readonly fallbackModel?: string | undefined;
+  readonly ownerVerified?: boolean | undefined;
+  readonly singleOwnerGroupMode?: boolean | undefined;
   readonly requireHeadlessFallback?: boolean | undefined;
   readonly policyGuard?: Pick<AntigravityPolicyGuard, "evaluateDispatch"> | undefined;
 }):
   | { readonly ok: true; readonly provider: ChiefProviderKind; readonly model: string | undefined }
   | { readonly ok: false; readonly error: string } {
+  const isSingleOwner = input.ownerVerified === true && input.singleOwnerGroupMode === true;
+
   const checkBlocked = (
     provider: ChiefProviderKind,
     model: string | undefined,
   ): string | undefined => {
     if (isAntigravityProvider(provider)) {
-      return "AGY_MULTI_USER_FORBIDDEN: QQ 授权群聊永久禁止调用个人版 Antigravity（AGY）以防多用户共享订阅红线。请在 Prismux 设置中配置「QQ 群聊独立合规引擎」（推荐 DSH / GEMINI_API_KEY / API-Key 模式；个人 Google AI Ultra 或 OAuth 订阅同样严禁群聊共享），或切换主秘书引擎。";
+      if (!isSingleOwner) {
+        return "AGY_MULTI_USER_FORBIDDEN: 个人版 Antigravity（AGY）在群聊中仅限「白名单只有主人」单人免签使用，禁止向其他群友共享。如需回复他人，请在 Prismux 设置中配置「QQ 群聊独立合规引擎」（推荐 DSH / GEMINI_API_KEY / API-Key 模式）。";
+      }
+      if (input.policyGuard) {
+        const decision = input.policyGuard.evaluateDispatch({
+          callerKind: "secretary_qq",
+          callerScope: `qq_group:${input.groupId}`,
+          targetProvider: provider,
+          ...(model ? { targetModelId: model } : {}),
+          ownerVerified: true,
+          singleOwnerGroupMode: true,
+        });
+        if (!decision.allowed) {
+          return `${decision.reasonCode ?? decision.code ?? "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED"}: ${decision.reason}`;
+        }
+      } else if (isAntigravityThirdPartyModel(model)) {
+        return `AGY_THIRD_PARTY_MODEL_LOCKED: Antigravity 内置第三方模型（${model}）默认锁定，请切换 Gemini 一方模型或在设置中签署风险免责。`;
+      }
+      return undefined;
     }
     if (input.policyGuard) {
       const decision = input.policyGuard.evaluateDispatch({
@@ -122,7 +149,8 @@ export function resolveCompliantQqGroupProvider(input: {
         callerScope: `qq_group:${input.groupId}`,
         targetProvider: provider,
         ...(model ? { targetModelId: model } : {}),
-        ownerVerified: false,
+        ownerVerified: isSingleOwner,
+        ...(isSingleOwner ? { singleOwnerGroupMode: true } : {}),
       });
       if (!decision.allowed) {
         return `${decision.reasonCode ?? decision.code ?? "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED"}: ${decision.reason}`;
@@ -144,6 +172,113 @@ export function resolveCompliantQqGroupProvider(input: {
     return { ok: true, provider: fallback, model: input.fallbackModel };
   }
   return { ok: false, error: primaryError };
+}
+
+/**
+ * Single source of truth for QQ group subscription compliance & responder allowlist lock state,
+ * consumed uniformly by `GET /v1/chief/status`, QQ plugin governance API, Chief banner, and `/qq-groups`.
+ */
+export function evaluateQqGroupComplianceSnapshot(input: {
+  readonly activeProvider: ChiefProviderKind;
+  readonly activeModel?: string | undefined;
+  readonly fallbackProvider?: ChiefProviderKind | undefined;
+  readonly fallbackModel?: string | undefined;
+  readonly policyGuard?: Pick<AntigravityPolicyGuard, "evaluateDispatch" | "getWaiver"> | undefined;
+}): QqGroupComplianceSnapshot {
+  const hasFallback =
+    typeof input.fallbackProvider === "string" && input.fallbackProvider.trim().length > 0;
+  const effectiveProvider = hasFallback ? input.fallbackProvider! : input.activeProvider;
+  const effectiveModel = hasFallback ? input.fallbackModel : input.activeModel;
+  const providerDisplay = resolveCanonicalProviderDisplayName(effectiveProvider);
+  const waiver = input.policyGuard?.getWaiver();
+  const waiverSigned = waiver?.signed === true;
+  const allowExternalSubscriptionAgentsInSwarm =
+    waiverSigned && waiver?.allowExternalSubscriptionAgentsInSwarm === true;
+
+  if (input.policyGuard) {
+    const multiUserDecision = input.policyGuard.evaluateDispatch({
+      callerKind: "secretary_qq",
+      callerScope: "qq_group:0",
+      targetProvider: effectiveProvider,
+      ...(effectiveModel ? { targetModelId: effectiveModel } : {}),
+      ownerVerified: false,
+      singleOwnerGroupMode: false,
+    });
+    const authMode = multiUserDecision.authMode ?? "unknown";
+    const isPersonalSubscription =
+      isAntigravityProvider(effectiveProvider) || authMode === "subscription_oauth";
+    const isGooglePersonalSubscription =
+      isAntigravityProvider(effectiveProvider) ||
+      multiUserDecision.reasonCode === "AGY_MULTI_USER_FORBIDDEN";
+
+    if (!isPersonalSubscription) {
+      return {
+        effectiveProvider,
+        ...(effectiveModel ? { effectiveModel } : {}),
+        usesFallbackEngine: hasFallback,
+        authMode,
+        isPersonalSubscription: false,
+        isGooglePersonalSubscription: false,
+        waiverSigned,
+        allowExternalSubscriptionAgentsInSwarm,
+        ownerOnlyLockRequired: false,
+        canAddOtherResponders: true,
+        summary: `${providerDisplay}（API / 本地合规引擎）· 支持全群与自定义白名单`,
+      };
+    }
+
+    const ownerOnlyLockRequired = !multiUserDecision.allowed;
+    return {
+      effectiveProvider,
+      ...(effectiveModel ? { effectiveModel } : {}),
+      usesFallbackEngine: hasFallback,
+      authMode: "subscription_oauth",
+      isPersonalSubscription: true,
+      isGooglePersonalSubscription,
+      waiverSigned,
+      allowExternalSubscriptionAgentsInSwarm,
+      ownerOnlyLockRequired,
+      canAddOtherResponders: !ownerOnlyLockRequired,
+      ...(ownerOnlyLockRequired ? { multiUserBlockedReason: multiUserDecision.reason } : {}),
+      summary: ownerOnlyLockRequired
+        ? isGooglePersonalSubscription
+          ? `${providerDisplay}（个人订阅 · 免签仅回复主人）· 如需回复群友请配置 API 群聊引擎`
+          : `${providerDisplay}（个人订阅 · 未签协议仅回复主人）· 配置 API 引擎或签署协议后可添加他人`
+        : `${providerDisplay}（个人订阅 · 已签协议解锁群聊白名单）`,
+    };
+  }
+
+  const isAgy = isAntigravityProvider(effectiveProvider);
+  if (isAgy) {
+    return {
+      effectiveProvider,
+      ...(effectiveModel ? { effectiveModel } : {}),
+      usesFallbackEngine: hasFallback,
+      authMode: "subscription_oauth",
+      isPersonalSubscription: true,
+      isGooglePersonalSubscription: true,
+      waiverSigned: false,
+      allowExternalSubscriptionAgentsInSwarm: false,
+      ownerOnlyLockRequired: true,
+      canAddOtherResponders: false,
+      multiUserBlockedReason:
+        "AGY_MULTI_USER_FORBIDDEN: 个人版 Antigravity（AGY）在群聊中仅限「白名单只有主人」单人免签使用。",
+      summary: `${providerDisplay}（个人订阅 · 免签仅回复主人）· 如需回复群友请配置 API 群聊引擎`,
+    };
+  }
+  return {
+    effectiveProvider,
+    ...(effectiveModel ? { effectiveModel } : {}),
+    usesFallbackEngine: hasFallback,
+    authMode: "api_or_custom",
+    isPersonalSubscription: false,
+    isGooglePersonalSubscription: false,
+    waiverSigned: false,
+    allowExternalSubscriptionAgentsInSwarm: false,
+    ownerOnlyLockRequired: false,
+    canAddOtherResponders: true,
+    summary: `${providerDisplay} · 支持全群与自定义白名单`,
+  };
 }
 
 function readJsonStringFieldSafe(filePath: string, field: string): string | undefined {

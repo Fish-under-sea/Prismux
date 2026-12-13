@@ -149,6 +149,13 @@ export interface PluginChiefReplyGroupContext {
   readonly ownerQqId?: string;
   /** Strictly host-verified (`senderId === ownerQqId`) flag; NEVER set from untrusted user text. */
   readonly ownerVerified?: boolean;
+  /**
+   * Strictly host-verified flag indicating the group responder allowlist currently permits ONLY
+   * the verified owner (`responderFilterMode === "allowlist"`, owner included, zero third-party QQs).
+   * When true alongside `ownerVerified`, single-user personal subscription engines (AGY / Pi / OpenCode / etc.)
+   * are exempt without waiver because zero third-party users can invoke the model.
+   */
+  readonly ownerOnlyResponderMode?: boolean;
   /** Recent group chat lines provided as read-only background context when owner issues a command in group. */
   readonly recentGroupMessages?: readonly string[];
   /** Optional summary of a quoted/replied-to message resolved by the QQ plugin. */
@@ -352,11 +359,36 @@ export interface PluginQqOutboundHandlers {
   };
 }
 
+export interface QqGroupComplianceSnapshot {
+  readonly effectiveProvider: string;
+  readonly effectiveModel?: string;
+  readonly usesFallbackEngine: boolean;
+  readonly authMode:
+    | "api_or_custom"
+    | "local"
+    | "subscription_oauth"
+    | "unauthenticated"
+    | "unknown";
+  readonly isPersonalSubscription: boolean;
+  readonly isGooglePersonalSubscription: boolean;
+  readonly waiverSigned: boolean;
+  readonly allowExternalSubscriptionAgentsInSwarm: boolean;
+  /** True when the effective QQ group engine requires strictly owner-only responder allowlist (cannot add others or switch to "all"). */
+  readonly ownerOnlyLockRequired: boolean;
+  readonly canAddOtherResponders: boolean;
+  readonly multiUserBlockedReason?: string;
+  readonly summary: string;
+}
+
 export interface PluginHostBridge {
   /** Local Daemon HTTP base URL (e.g. `http://127.0.0.1:<port>`). */
   readonly getDaemonUrl?: () => string | undefined;
   /** Local Daemon Bearer token for loopback requests. */
   readonly getDaemonToken?: () => string | undefined;
+  /** Authoritative single source of truth for QQ group subscription compliance & responder allowlist lock. */
+  readonly getQqGroupCompliance?: () =>
+    | Promise<QqGroupComplianceSnapshot>
+    | QqGroupComplianceSnapshot;
   /** Scope-isolated memory query executed against the Daemon SQLite memory engine. */
   readonly queryMemory?: (request: MemoryQueryRequest) => Promise<MemoryQueryResponse>;
   /** Invokes the configured Chief Secretary engine with AGENTS.md identity & scoped memory. */

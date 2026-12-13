@@ -309,9 +309,15 @@ export class GroupChatWorkerPool {
       });
     }
 
-    const message = typeof request.message === "string" ? request.message.trim() : "";
+    let message = typeof request.message === "string" ? request.message.trim() : "";
     if (message.length === 0) {
-      return Promise.resolve({ ok: false, reply: "", error: "Inbound group message is empty." });
+      if (request.groupContext?.quotedMessageSummary?.trim()) {
+        message = "（引用了上述消息并呼叫了你，未附带额外文字）";
+      } else if (request.groupContext?.mentionsBot === true) {
+        message = "（仅 @ 了你，没有附带文字，请像真人一样简短自然地应一声）";
+      } else {
+        return Promise.resolve({ ok: false, reply: "", error: "Inbound group message is empty." });
+      }
     }
 
     // Check per-group chatEnabled policy early.
@@ -511,8 +517,15 @@ export class GroupChatWorkerPool {
     const slot = this.chiefManager.getSlot();
     const secretaryName = slot.secretaryName?.trim() || DEFAULT_CHIEF_SECRETARY_NAME;
 
-    // Permanent Section 6(c) + Google Ultra multi-user hard-lock:
-    // personal Antigravity & Google subscription OAuth MUST NEVER serve QQ groups.
+    const batchOwnerVerified = batch.every((item) => isRequestOwnerVerified(item.request));
+    const batchSingleOwnerGroupMode =
+      batchOwnerVerified &&
+      batch.every((item) => item.request.groupContext?.ownerOnlyResponderMode === true);
+    const configuredOwnerQqId = latest.groupContext?.ownerQqId?.trim() || undefined;
+
+    // Unified Option A compliance gate:
+    // personal subscriptions (AGY Gemini / Pi / OpenCode / etc.) are exempt without waiver ONLY when
+    // host-verified owner is in a strictly single-owner QQ group (`ownerOnlyResponderMode === true`).
     const resolvedGroupProvider = resolveCompliantQqGroupProvider({
       groupId,
       activeProvider: slot.activeProvider,
@@ -521,6 +534,8 @@ export class GroupChatWorkerPool {
       fallbackModel: slot.qqGroupFallbackModel,
       requireHeadlessFallback: true,
       policyGuard: this.policyGuard,
+      ownerVerified: batchOwnerVerified,
+      singleOwnerGroupMode: batchSingleOwnerGroupMode,
     });
     if (!resolvedGroupProvider.ok) {
       return {
@@ -546,9 +561,6 @@ export class GroupChatWorkerPool {
         error: `当前群聊引擎 ${providerLabel} 暂不支持无头陪聊回复，请在 Prismux 设置中配置合规引擎。`,
       };
     }
-
-    const batchOwnerVerified = batch.every((item) => isRequestOwnerVerified(item.request));
-    const configuredOwnerQqId = latest.groupContext?.ownerQqId?.trim() || undefined;
 
     const mergedUserMessages = batch
       .map((item) => {

@@ -382,7 +382,13 @@ export function QqBotPluginWorkspace() {
   const [loopbackResult, setLoopbackResult] = useState<string | null>(null);
   const [loopbackDiagnostic, setLoopbackDiagnostic] = useState<string | null>(null);
   const [loopbackPassed, setLoopbackPassed] = useState<boolean | null>(null);
-  const [chiefGroupAgyBlocked, setChiefGroupAgyBlocked] = useState(false);
+  const [chiefGroupCompliance, setChiefGroupCompliance] = useState<{
+    readonly effectiveProvider: string;
+    readonly isPersonalSubscription: boolean;
+    readonly isGooglePersonalSubscription: boolean;
+    readonly ownerOnlyLockRequired: boolean;
+    readonly summary: string;
+  } | null>(null);
   const [chiefEnabled, setChiefEnabled] = useState(true);
 
   // NeroNet WebUI penetrated console credentials state (loaded on demand from authenticated daemon route)
@@ -537,17 +543,29 @@ export function QqBotPluginWorkspace() {
         enabled?: boolean;
         activeProvider?: string;
         qqGroupFallbackProvider?: string;
+        qqGroupCompliance?: {
+          effectiveProvider?: string;
+          isPersonalSubscription?: boolean;
+          isGooglePersonalSubscription?: boolean;
+          ownerOnlyLockRequired?: boolean;
+          summary?: string;
+        };
       }>("/v1/chief/status");
       setChiefEnabled(chiefStatus?.enabled !== false);
-      const activeProvider = (chiefStatus?.activeProvider ?? "").trim().toLowerCase();
-      const hasFallback =
-        typeof chiefStatus?.qqGroupFallbackProvider === "string" &&
-        chiefStatus.qqGroupFallbackProvider.trim().length > 0;
-      setChiefGroupAgyBlocked(
-        (activeProvider === "antigravity" || activeProvider === "agy") && !hasFallback,
-      );
+      if (chiefStatus?.qqGroupCompliance?.effectiveProvider) {
+        setChiefGroupCompliance({
+          effectiveProvider: chiefStatus.qqGroupCompliance.effectiveProvider,
+          isPersonalSubscription: chiefStatus.qqGroupCompliance.isPersonalSubscription === true,
+          isGooglePersonalSubscription:
+            chiefStatus.qqGroupCompliance.isGooglePersonalSubscription === true,
+          ownerOnlyLockRequired: chiefStatus.qqGroupCompliance.ownerOnlyLockRequired === true,
+          summary: chiefStatus.qqGroupCompliance.summary ?? "",
+        });
+      } else {
+        setChiefGroupCompliance(null);
+      }
     } catch {
-      // Non-fatal: older daemon builds may not expose qqGroupFallbackProvider
+      // Non-fatal: older daemon builds may not expose qqGroupCompliance
     }
   }, [daemon]);
 
@@ -2960,20 +2978,34 @@ export function QqBotPluginWorkspace() {
                 </Button>
               </div>
 
-              {chiefGroupAgyBlocked ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/45 bg-warning/10 px-3 py-2 text-[11.5px] leading-relaxed text-warning-foreground">
-                  <span>
-                    当前主秘书为个人版 Antigravity，且尚未配置「QQ
-                    群聊独立合规引擎」：依据合规红线，群聊回复与群环回测试将被拦截（AGY_MULTI_USER_FORBIDDEN）。
+              {chiefGroupCompliance?.ownerOnlyLockRequired ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/8 px-3 py-2 text-[11.5px] leading-relaxed text-foreground">
+                  <span className="text-muted-foreground">
+                    <strong className="font-medium text-foreground">
+                      个人订阅单人免签模式（{chiefGroupCompliance.effectiveProvider}）
+                    </strong>
+                    ：{chiefGroupCompliance.summary}
                   </span>
-                  <Button
-                    size="xs"
-                    variant="warning-outline"
-                    className="shrink-0 whitespace-nowrap"
-                    render={<Link to="/settings/memory" />}
-                  >
-                    前往配置群聊合规引擎
-                  </Button>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      className="shrink-0 whitespace-nowrap"
+                      render={<Link to="/settings/memory" />}
+                    >
+                      配置 API 群聊引擎
+                    </Button>
+                    {!chiefGroupCompliance.isGooglePersonalSubscription ? (
+                      <Button
+                        size="xs"
+                        variant="ghost-muted"
+                        className="shrink-0 whitespace-nowrap"
+                        render={<Link to="/settings/providers" hash="subscription-risk-waiver" />}
+                      >
+                        签署协议
+                      </Button>
+                    ) : null}
+                  </div>
                 </div>
               ) : null}
 
@@ -2986,7 +3018,9 @@ export function QqBotPluginWorkspace() {
                 <code className="rounded bg-black/20 px-1 py-0.5 font-mono text-[11px]">
                   social/qq-group-&lt;gid&gt;
                 </code>
-                ，严禁群友派发任务且永久禁止个人版 AGY。
+                ，严禁群友派发任务；个人订阅号（AGY / Pi / OpenCode
+                等）在「白名单仅主人」下免签直通，无需另配群聊引擎，如需回复其他群友请配置 API
+                合规引擎。
               </div>
 
               {!ownerQqId.trim() ? (

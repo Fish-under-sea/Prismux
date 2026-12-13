@@ -42,6 +42,7 @@ import {
   type PluginQqNativeActionResult,
   type PluginQqPrivateMessageMeta,
   type PluginRegistryOverride,
+  type QqGroupComplianceSnapshot,
   type QqOutboundDeliveryMode,
   type CoreBridgeStatus,
   type UpdateChannel,
@@ -58,6 +59,7 @@ import {
 import { handleChiefAvatarHttpRoute, isChiefAvatarRoute } from "../chief/ChiefAvatarAssetStore.js";
 import type { ChiefMemoryDreamEngine } from "../chief/ChiefMemoryDreamEngine.js";
 import type { ChiefSessionManager } from "../chief/ChiefSessionManager.js";
+import { evaluateQqGroupComplianceSnapshot } from "../chief/ChiefHeadlessRunner.js";
 import type { ChiefThreadManager } from "../chief/ChiefThreadManager.js";
 import type { ChiefSecretaryResponder } from "../chief/ChiefSecretaryResponder.js";
 import type {
@@ -164,6 +166,7 @@ export interface DaemonRpcServerOptions {
     readonly authorizedGroupCount: number;
     readonly authorizedGroups?: readonly string[];
   };
+  getQqGroupCompliance?: () => QqGroupComplianceSnapshot;
   onChiefEnabledChanged?: (enabled: boolean) => void;
   pairingManager: PairingManager;
   pluginHost?: CordisPluginHost;
@@ -616,6 +619,7 @@ export class DaemonRpcServer {
   private readonly onExecuteQqNativeAction: DaemonRpcServerOptions["onExecuteQqNativeAction"];
   private readonly onSendQqGroupAnnouncement: DaemonRpcServerOptions["onSendQqGroupAnnouncement"];
   private readonly getQqChannelStatus: DaemonRpcServerOptions["getQqChannelStatus"];
+  private readonly getQqGroupCompliance: DaemonRpcServerOptions["getQqGroupCompliance"];
   private readonly onChiefEnabledChanged: DaemonRpcServerOptions["onChiefEnabledChanged"];
   private readonly startedAt: number;
   private readonly pairingRateLimitMaxRequests: number;
@@ -692,6 +696,7 @@ export class DaemonRpcServer {
     this.onExecuteQqNativeAction = options.onExecuteQqNativeAction;
     this.onSendQqGroupAnnouncement = options.onSendQqGroupAnnouncement;
     this.getQqChannelStatus = options.getQqChannelStatus;
+    this.getQqGroupCompliance = options.getQqGroupCompliance;
     this.startedAt = options.startedAt ?? Date.now();
     this.pairingRateLimitMaxRequests = Math.max(
       1,
@@ -1964,6 +1969,14 @@ export class DaemonRpcServer {
         policy.channels.emailIntakeMode;
       const emailEnabled = emailSummary?.enabled ?? overnightCfg?.enabled === true;
       const emailConfigured = emailSummary?.configured === true;
+      const qqGroupCompliance =
+        this.getQqGroupCompliance?.() ??
+        evaluateQqGroupComplianceSnapshot({
+          activeProvider: slot.activeProvider,
+          activeModel: slot.model,
+          fallbackProvider: slot.qqGroupFallbackProvider,
+          fallbackModel: slot.qqGroupFallbackModel,
+        });
       writeJsonResponse(res, 200, {
         ok: true,
         enabled: this.chiefManager.isEnabled(),
@@ -1984,6 +1997,7 @@ export class DaemonRpcServer {
         qqOwnerBound,
         qqAuthorizedGroupCount: qqStatus.authorizedGroupCount,
         qqAuthorizedGroups: qqStatus.authorizedGroups ?? [],
+        qqGroupCompliance,
         pendingApprovalCount: this.chiefIngress?.listPendingApprovals().length ?? 0,
         pendingUserInputCount: this.chiefIngress?.listPendingUserInputs().length ?? 0,
         ...(slot.qqGroupFallbackProvider

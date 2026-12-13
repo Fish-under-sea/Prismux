@@ -758,8 +758,8 @@ export function SubscriptionRiskWaiverSection({
 
           <p className="max-w-3xl text-xs leading-relaxed text-muted-foreground">
             {isSigned
-              ? "已签署个人订阅跨代理风险免责声明。你可以按需独立开启下方高风险开关；若要立即恢复锁定，可随时一键撤销免责。无论是否签署，QQ 群聊与外部 Webhook 仍永久禁止调用个人版 AGY 及经由直接 CLI、Pi 或 OpenCode 登录的个人订阅账号（Prismux 绝不读取 auth.json / opencode.db 或抓取第三方个人额度）。"
-              : "依据 2026-12 Google Antigravity 第 6 条及多上游个人订阅合规红线：个人官方 agy 运行时下的 Gemini 模型单人全链路已免签放行；但 AGY 内置第三方模型（如 Claude）、无工具纯文本生成（TextGeneration / --no-tools）以及经由直接 CLI、Pi 或 OpenCode 登录的 Google / Anthropic Claude / OpenAI Codex 个人订阅 OAuth 账号默认禁止跨代理自动化与群聊共享，付费 API Key、OpenCode Go/自有计费或 CCS / Magpie 自定义端点始终直接放行（Prismux 零读取 auth.json / opencode.db 且不抓取第三方个人额度）。"}
+              ? "已签署个人订阅跨代理风险免责声明。你可以按需独立开启下方高风险开关；若要立即恢复锁定，可随时一键撤销免责。QQ 群聊在「白名单仅主人」单人模式下可免签直连个人订阅；多人共享时，个人版 AGY 与 Google OAuth 仍严格禁止共享，非 Google 外部个人订阅需开启下方外部蜂群开关方可解锁；外部 Webhook 永久硬锁禁止（Prismux 绝不读取 auth.json / opencode.db 或抓取第三方个人额度）。"
+              : "依据 2026-12 Google Antigravity 第 6 条及多上游个人订阅合规红线：个人官方 agy 运行时下的 Gemini 模型单人全链路及 QQ 群「白名单仅主人」单人模式已免签放行；但 AGY 内置第三方模型（如 Claude）、无工具纯文本生成（TextGeneration / --no-tools）以及经由直接 CLI、Pi 或 OpenCode 登录的 Google / Anthropic Claude / OpenAI Codex 个人订阅 OAuth 账号默认禁止跨代理自动化与多人共享（群聊开启多人白名单将自动拦截），付费 API Key、OpenCode Go/自有计费或 CCS / Magpie 自定义端点始终直接放行（Prismux 零读取 auth.json / opencode.db 且不抓取第三方个人额度）。"}
           </p>
 
           {isSigned ? (
@@ -1090,7 +1090,8 @@ export function SubscriptionRiskWaiverSection({
                     ：第一方 Gemini 单人官方 <code className="font-mono">agy</code> 调用已按
                     2026-12-01 条款免签放行；但内置第三方模型（如
                     Claude）仅限合作编辑器，辅助纯文本生成亦存在条款争议，强行开启可能导致
-                    Antigravity 访问暂停或 403 拦截；QQ 群聊与外部 Webhook 永久硬锁禁止。
+                    Antigravity 访问暂停或 403 拦截；多人 QQ 群共享与外部 Webhook 永久硬锁禁止（QQ
+                    群仅限「白名单只有主人」单人免签）。
                   </li>
                   <li>
                     <strong className="font-medium text-foreground">

@@ -1,9 +1,11 @@
 /* oxlint-disable prismux/no-untranslated-copy -- Prismux v5 QQBOT Anthropomorphism, Sticker Studio & Optional Hardware-Tiered Extensions UI */
+import { Link } from "@tanstack/react-router";
 import {
   ArrowDownIcon,
   ArrowRightIcon,
   ArrowUpIcon,
   CheckCircle2Icon,
+  ChevronDownIcon,
   ClipboardCopyIcon,
   FolderSearchIcon,
   ImagePlusIcon,
@@ -16,6 +18,7 @@ import {
   SaveIcon,
   ShieldAlertIcon,
   ShieldCheckIcon,
+  SlidersHorizontalIcon,
   SparklesIcon,
   TagIcon,
   Trash2Icon,
@@ -265,6 +268,16 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
   onRestartRuntime,
 }: QqAnthropomorphismStudioProps) {
   const [governance, setGovernance] = useState<GovernancePayload | null>(null);
+  const [groupCompliance, setGroupCompliance] = useState<{
+    readonly effectiveProvider: string;
+    readonly isPersonalSubscription: boolean;
+    readonly isGooglePersonalSubscription: boolean;
+    readonly ownerOnlyLockRequired: boolean;
+    readonly canAddOtherResponders: boolean;
+    readonly multiUserBlockedReason?: string;
+    readonly summary: string;
+  } | null>(null);
+  const [advancedPacingOpen, setAdvancedPacingOpen] = useState(false);
   const [breaker, setBreaker] = useState<CircuitBreakerView | null>(null);
   const [caps, setCaps] = useState<CapabilitiesResponse | null>(null);
   const [neronetPack, setNeroNetPack] = useState<NeroNetPackSnapshotView | null>(null);
@@ -314,6 +327,15 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
           ok?: boolean;
           governance?: GovernancePayload;
           circuitBreaker?: CircuitBreakerView;
+          compliance?: {
+            effectiveProvider: string;
+            isPersonalSubscription: boolean;
+            isGooglePersonalSubscription: boolean;
+            ownerOnlyLockRequired: boolean;
+            canAddOtherResponders: boolean;
+            multiUserBlockedReason?: string;
+            summary: string;
+          };
         }>(`${API_BASE}/governance`),
         daemonRequestJson<CapabilitiesResponse>(`${API_BASE}/neronet/capabilities`).catch(
           () => null,
@@ -340,6 +362,9 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
       }
       if (govRes?.circuitBreaker) {
         setBreaker(govRes.circuitBreaker);
+      }
+      if (govRes?.compliance) {
+        setGroupCompliance(govRes.compliance);
       }
       if (capRes?.ok) {
         setCaps(capRes);
@@ -464,23 +489,45 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
           .split(/[,，\s\n]/)
           .map((id) => id.trim())
           .filter(Boolean);
-        const res = await daemonRequestJson<{ governance?: GovernancePayload }>(
-          `${API_BASE}/governance`,
-          {
-            method: "POST",
-            body: JSON.stringify({
-              preset: next.preset,
-              pacing: {
-                ...next.pacing,
-                keywords,
-                allowedResponderQqIds,
-                nonAllowedReplyTemplates,
-              },
-              atmosphere: { ...next.atmosphere, botQqBlacklist },
-              features: next.features,
-            }),
-          },
-        );
+        const res = await daemonRequestJson<{
+          ok?: boolean;
+          error?: string;
+          governance?: GovernancePayload;
+          compliance?: {
+            effectiveProvider: string;
+            isPersonalSubscription: boolean;
+            isGooglePersonalSubscription: boolean;
+            ownerOnlyLockRequired: boolean;
+            canAddOtherResponders: boolean;
+            multiUserBlockedReason?: string;
+            summary: string;
+          };
+        }>(`${API_BASE}/governance`, {
+          method: "POST",
+          body: JSON.stringify({
+            preset: next.preset,
+            pacing: {
+              ...next.pacing,
+              keywords,
+              allowedResponderQqIds,
+              nonAllowedReplyTemplates,
+            },
+            atmosphere: { ...next.atmosphere, botQqBlacklist },
+            features: next.features,
+          }),
+        });
+        if (res?.compliance) {
+          setGroupCompliance(res.compliance);
+        }
+        if (res?.ok === false) {
+          setGovernance(res.governance ?? previous);
+          toastManager.add({
+            type: "warning",
+            title: "当前个人订阅号限制仅回复主人",
+            description: res.error ?? "请先配置 API 群聊合规引擎或签署协议后再添加他人。",
+          });
+          return;
+        }
         if (res?.governance) {
           setGovernance(res.governance);
         }
@@ -526,23 +573,51 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
         .split(/[,，\s\n]/)
         .map((id) => id.trim())
         .filter(Boolean);
-      const res = await daemonRequestJson<{ governance?: GovernancePayload }>(
-        `${API_BASE}/governance`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            preset: governance.preset,
-            pacing: {
-              ...governance.pacing,
-              keywords,
-              allowedResponderQqIds,
-              nonAllowedReplyTemplates,
-            },
-            atmosphere: { ...governance.atmosphere, botQqBlacklist },
-            features: governance.features,
-          }),
-        },
-      );
+      const res = await daemonRequestJson<{
+        ok?: boolean;
+        error?: string;
+        governance?: GovernancePayload;
+        compliance?: {
+          effectiveProvider: string;
+          isPersonalSubscription: boolean;
+          isGooglePersonalSubscription: boolean;
+          ownerOnlyLockRequired: boolean;
+          canAddOtherResponders: boolean;
+          multiUserBlockedReason?: string;
+          summary: string;
+        };
+      }>(`${API_BASE}/governance`, {
+        method: "POST",
+        body: JSON.stringify({
+          preset: governance.preset,
+          pacing: {
+            ...governance.pacing,
+            keywords,
+            allowedResponderQqIds: groupCompliance?.ownerOnlyLockRequired
+              ? []
+              : allowedResponderQqIds,
+            nonAllowedReplyTemplates,
+          },
+          atmosphere: { ...governance.atmosphere, botQqBlacklist },
+          features: governance.features,
+        }),
+      });
+      if (res?.compliance) {
+        setGroupCompliance(res.compliance);
+      }
+      if (res?.ok === false) {
+        if (res.governance) {
+          setGovernance(res.governance);
+          setAllowedRespondersText((res.governance.pacing.allowedResponderQqIds ?? []).join(", "));
+        }
+        toastManager.add({
+          type: "warning",
+          title: "保存被单人订阅合规策略拦截",
+          description: res.error ?? "当前个人订阅号仅限回复主人本人。",
+        });
+        setBusyKey(null);
+        return;
+      }
       if (res?.governance) {
         setGovernance(res.governance);
         setAllowedRespondersText((res.governance.pacing.allowedResponderQqIds ?? []).join(", "));
@@ -1095,11 +1170,11 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
             />
           </div>
 
-          {/* 2-Column Aligned Grid: Trigger/Atmosphere + Feature Switches */}
+          {/* 2-Column Equal-Height Grid: Streamlined Trigger/Allowlist + Humanize & Capabilities */}
           {governance ? (
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-              <div className="space-y-3 rounded-xl border border-border/60 bg-background/45 p-3.5">
-                <div className="flex items-center justify-between">
+            <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
+              <div className="pmx-step-card flex h-full flex-col gap-3 rounded-2xl p-4">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-foreground">
                     触发节奏与群氛围保护
                   </span>
@@ -1114,8 +1189,11 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                   </Button>
                 </div>
 
+                {/* 1. Core Trigger Mode */}
                 <div className="space-y-1.5">
-                  <span className="text-[11px] text-muted-foreground">群聊触发模式</span>
+                  <span className="text-[11px] font-medium text-muted-foreground">
+                    群聊触发模式
+                  </span>
                   <ContinuityPillGroup
                     ariaLabel="群聊触发模式"
                     size="sm"
@@ -1144,272 +1222,410 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                   />
                   <p className="text-[10.5px] text-muted-foreground">
                     {(governance.pacing.triggerMode ?? "at_only") === "at_only"
-                      ? "严格仅响应真正的 @机器人，忽略裸提名字、关键词、普通引用与随机接茬。"
+                      ? "严格仅响应真正的 @机器人，忽略关键词与随机接茬。"
                       : governance.pacing.triggerMode === "at_and_keywords"
-                        ? "响应 @机器人、引用机器人消息及命中下方自定义触发词，关闭随机接茬。"
-                        : "支持 @机器人、关键词与低频随机接茬（受冷却时间与 Stale-Cancel 保护）。"}
+                        ? "响应 @机器人、引用机器人及自定义触发词，不随机接茬。"
+                        : "支持 @机器人、关键词与低频随机接茬（受冷却与 Stale-Cancel 保护）。"}
                   </p>
+                  {(governance.pacing.triggerMode ?? "at_only") !== "at_only" ? (
+                    <div className="space-y-1 pt-1">
+                      <label className="text-[10.5px] text-muted-foreground">
+                        自定义群触发词（逗号分隔）
+                      </label>
+                      <Input
+                        className="h-8 text-xs"
+                        value={keywordsText}
+                        onChange={(e) => setKeywordsText(e.target.value)}
+                        placeholder="棱镜, Prismux, 早报"
+                      />
+                    </div>
+                  ) : null}
                 </div>
 
-                {/* Allowed Group Responders (applies uniformly across all 3 trigger modes) */}
-                <div className="space-y-2 rounded-lg border border-border/55 bg-background/50 p-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[11px] font-medium text-foreground">
-                      指定回复人员（三态设置均生效）
-                    </span>
-                    <ContinuityPillGroup
-                      ariaLabel="群聊指定回复人员模式"
-                      size="sm"
-                      value={governance.pacing.responderFilterMode ?? "allowlist"}
-                      onChange={(mode) =>
-                        void persistGovernancePatch((prev) => ({
-                          ...prev,
-                          pacing: {
-                            ...prev.pacing,
-                            responderFilterMode: mode,
-                          },
-                        }))
-                      }
-                      options={[
-                        { id: "allowlist", label: "仅指定人员" },
-                        { id: "all", label: "全群成员" },
-                      ]}
-                    />
-                  </div>
-                  {(governance.pacing.responderFilterMode ?? "allowlist") === "allowlist" ? (
-                    <div className="space-y-2 pt-0.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/50 bg-background/60 px-2.5 py-1.5">
-                        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                          <span className="text-[11px] font-medium text-foreground">
-                            默认纳入主人
-                          </span>
-                          {ownerQqId ? (
-                            <Badge variant="success" size="sm" className="font-mono text-[10px]">
-                              主人 · {ownerQqId}
-                            </Badge>
-                          ) : (
-                            <Badge variant="warning" size="sm" className="text-[10px]">
-                              请先在上方绑定主人 QQ
-                            </Badge>
-                          )}
+                {/* 2. Core Responder Scope & Personal Subscription Owner-Only Gate */}
+                {(() => {
+                  const ownerOnlyLocked = groupCompliance?.ownerOnlyLockRequired === true;
+                  const effectiveResponderMode: GroupResponderFilterMode = ownerOnlyLocked
+                    ? "allowlist"
+                    : (governance.pacing.responderFilterMode ?? "allowlist");
+                  const nonAllowedTemplateCount = nonAllowedRepliesText
+                    .split(/\r?\n/)
+                    .map((line) => line.trim())
+                    .filter(Boolean).length;
+                  const blacklistCount = botBlacklistText
+                    .split(/[,，\s\n]/)
+                    .map((id) => id.trim())
+                    .filter(Boolean).length;
+
+                  return (
+                    <>
+                      <div className="space-y-2 rounded-xl border border-border/60 bg-background/55 p-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[11.5px] font-medium text-foreground">
+                              回复对象
+                            </span>
+                            {ownerOnlyLocked ? (
+                              <Badge variant="success" size="sm" className="gap-1 text-[10px]">
+                                <LockIcon className="size-2.5" />
+                                个人订阅 · 免签仅主人
+                              </Badge>
+                            ) : null}
+                          </div>
+                          <ContinuityPillGroup
+                            ariaLabel="群聊指定回复人员模式"
+                            size="sm"
+                            value={effectiveResponderMode}
+                            onChange={(mode) => {
+                              if (ownerOnlyLocked && mode === "all") {
+                                toastManager.add({
+                                  type: "warning",
+                                  title: "当前个人订阅号仅限回复主人",
+                                  description:
+                                    groupCompliance?.summary ??
+                                    "请先配置 API 群聊合规引擎或签署协议后再开启全群成员。",
+                                });
+                                return;
+                              }
+                              void persistGovernancePatch((prev) => ({
+                                ...prev,
+                                pacing: {
+                                  ...prev.pacing,
+                                  responderFilterMode: mode,
+                                },
+                              }));
+                            }}
+                            options={[
+                              { id: "allowlist", label: "仅指定人员" },
+                              {
+                                id: "all",
+                                label: ownerOnlyLocked ? "全群成员（需 API）" : "全群成员",
+                              },
+                            ]}
+                          />
+                        </div>
+
+                        {effectiveResponderMode === "allowlist" ? (
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between gap-2 rounded-lg border border-border/50 bg-background/65 px-2.5 py-1.5">
+                              <div className="flex min-w-0 items-center gap-1.5">
+                                <span className="text-[11px] font-medium text-foreground">
+                                  纳入主人
+                                </span>
+                                {ownerQqId ? (
+                                  <Badge
+                                    variant="success"
+                                    size="sm"
+                                    className="font-mono text-[10px]"
+                                  >
+                                    {ownerQqId}
+                                  </Badge>
+                                ) : (
+                                  <Badge variant="warning" size="sm" className="text-[10px]">
+                                    待绑定主人 QQ
+                                  </Badge>
+                                )}
+                              </div>
+                              <Switch
+                                size="sm"
+                                aria-label="默认纳入主人 QQ"
+                                disabled={ownerOnlyLocked}
+                                checked={
+                                  ownerOnlyLocked ||
+                                  governance.pacing.includeOwnerInAllowedResponders !== false
+                                }
+                                onCheckedChange={(checked) =>
+                                  void persistGovernancePatch((prev) => ({
+                                    ...prev,
+                                    pacing: {
+                                      ...prev.pacing,
+                                      includeOwnerInAllowedResponders: checked,
+                                    },
+                                  }))
+                                }
+                              />
+                            </div>
+
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <label className="text-[10.5px] text-muted-foreground">
+                                  额外允许回复的 QQ 号（逗号分隔；留空仅回复主人）
+                                </label>
+                              </div>
+                              <Input
+                                className="h-8 font-mono text-xs"
+                                disabled={ownerOnlyLocked}
+                                value={ownerOnlyLocked ? "" : allowedRespondersText}
+                                onChange={(e) => setAllowedRespondersText(e.target.value)}
+                                placeholder={
+                                  ownerOnlyLocked
+                                    ? "个人订阅未签协议锁定：不可添加主人以外的白名单"
+                                    : "留空则群聊只回复主人；可追加如 123456, 789012"
+                                }
+                              />
+                            </div>
+
+                            {ownerOnlyLocked ? (
+                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/55 bg-muted/35 px-2.5 py-1.5 text-[10.5px] text-muted-foreground">
+                                <span className="min-w-0 flex-1 leading-relaxed">
+                                  {groupCompliance?.isGooglePersonalSubscription
+                                    ? `当前群聊复用 ${groupCompliance.effectiveProvider} 个人订阅，免签仅回复主人；非白名单群友 @ 触发 0 Token 俏皮婉拒。`
+                                    : `当前群聊复用 ${groupCompliance?.effectiveProvider} 个人订阅且未签协议，仅回复主人；配置 API 引擎或签协议可加他人。`}
+                                </span>
+                                <div className="flex shrink-0 items-center gap-1">
+                                  <Button
+                                    size="xs"
+                                    variant="outline"
+                                    render={<Link to="/settings/memory" />}
+                                  >
+                                    API 引擎
+                                  </Button>
+                                  {!groupCompliance?.isGooglePersonalSubscription ? (
+                                    <Button
+                                      size="xs"
+                                      variant="ghost-muted"
+                                      render={
+                                        <Link
+                                          to="/settings/providers"
+                                          hash="subscription-risk-waiver"
+                                        />
+                                      }
+                                    >
+                                      签协议
+                                    </Button>
+                                  ) : null}
+                                </div>
+                              </div>
+                            ) : (
+                              <p className="text-[10px] leading-relaxed text-muted-foreground">
+                                非白名单群友普通发言静默记录不打扰，主动 @ 将零 Token
+                                回复俏皮婉拒文案（可在下方高级区自定义）。
+                              </p>
+                            )}
+                          </div>
+                        ) : (
+                          <p className="text-[10.5px] text-muted-foreground">
+                            授权群内所有非黑名单成员均可按触发模式互动，仍受防注入沙箱与频控保护。
+                          </p>
+                        )}
+                      </div>
+
+                      {/* 3. Quiet Hours Compact Row */}
+                      <div className="flex items-center justify-between gap-2 rounded-xl border border-border/55 bg-background/55 px-3 py-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium text-foreground">
+                            群聊夜间静音（{governance.atmosphere.quietStart}–
+                            {governance.atmosphere.quietEnd}）
+                          </div>
+                          <div className="text-[10.5px] text-muted-foreground">
+                            仅抑制群聊打扰，永不阻塞主人私聊
+                          </div>
                         </div>
                         <Switch
                           size="sm"
-                          aria-label="默认纳入主人 QQ"
-                          checked={governance.pacing.includeOwnerInAllowedResponders !== false}
+                          aria-label="群聊夜间静音"
+                          checked={governance.atmosphere.quietHoursEnabled}
                           onCheckedChange={(checked) =>
                             void persistGovernancePatch((prev) => ({
                               ...prev,
-                              pacing: {
-                                ...prev.pacing,
-                                includeOwnerInAllowedResponders: checked,
-                              },
+                              atmosphere: { ...prev.atmosphere, quietHoursEnabled: checked },
                             }))
                           }
                         />
                       </div>
 
-                      <div className="space-y-1">
-                        <label className="text-[10.5px] text-muted-foreground">
-                          额外指定回复人员（逗号分隔 QQ 号；留空则仅回复主人）
-                        </label>
-                        <Input
-                          className="font-mono text-xs"
-                          value={allowedRespondersText}
-                          onChange={(e) => setAllowedRespondersText(e.target.value)}
-                          placeholder="留空则群聊只回复主人；可追加如 123456, 789012"
-                        />
+                      {/* 4. Collapsible Advanced Pacing, Custom Refusal Copy & Anti-Loop Blacklist */}
+                      <div className="mt-auto rounded-xl border border-border/55 bg-background/45">
+                        <button
+                          type="button"
+                          onClick={() => setAdvancedPacingOpen((prev) => !prev)}
+                          aria-expanded={advancedPacingOpen}
+                          className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2 text-left transition-colors hover:bg-background/70 rounded-xl"
+                        >
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <SlidersHorizontalIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                            <span className="text-[11.5px] font-medium text-foreground">
+                              高级节奏与风控微调
+                            </span>
+                            <span className="truncate font-mono text-[10px] text-muted-foreground">
+                              冷却 {Math.round(governance.pacing.cooldownMs / 1000)}s · 过期{" "}
+                              {governance.atmosphere.staleCancelThreshold} 条
+                              {nonAllowedTemplateCount > 0
+                                ? ` · 婉拒 ${nonAllowedTemplateCount} 条`
+                                : ""}
+                              {blacklistCount > 0 ? ` · 黑名单 ${blacklistCount}` : ""}
+                            </span>
+                          </div>
+                          <ChevronDownIcon
+                            className={cn(
+                              "size-3.5 shrink-0 text-muted-foreground transition-transform duration-200",
+                              advancedPacingOpen && "rotate-180",
+                            )}
+                          />
+                        </button>
+
+                        <ContinuityDisclosure open={advancedPacingOpen}>
+                          <div className="space-y-2.5 border-t border-border/50 px-3 pb-3 pt-2.5">
+                            <div className="grid grid-cols-2 gap-2.5">
+                              <div className="space-y-1">
+                                <label className="text-[10.5px] text-muted-foreground">
+                                  群发言冷却（秒）
+                                </label>
+                                <Input
+                                  type="number"
+                                  min={5}
+                                  max={300}
+                                  className="h-8 font-mono text-xs"
+                                  value={Math.round(governance.pacing.cooldownMs / 1000)}
+                                  onChange={(e) =>
+                                    setGovernance((prev) =>
+                                      prev
+                                        ? {
+                                            ...prev,
+                                            pacing: {
+                                              ...prev.pacing,
+                                              cooldownMs:
+                                                Math.max(5, Number(e.target.value) || 15) * 1000,
+                                            },
+                                          }
+                                        : prev,
+                                    )
+                                  }
+                                />
+                              </div>
+                              <div className="space-y-1">
+                                <label className="text-[10.5px] text-muted-foreground">
+                                  Stale-Cancel 过期条数
+                                </label>
+                                <Input
+                                  type="number"
+                                  min={1}
+                                  max={15}
+                                  className="h-8 font-mono text-xs"
+                                  value={governance.atmosphere.staleCancelThreshold}
+                                  onChange={(e) =>
+                                    setGovernance((prev) =>
+                                      prev
+                                        ? {
+                                            ...prev,
+                                            atmosphere: {
+                                              ...prev.atmosphere,
+                                              staleCancelThreshold: Math.max(
+                                                1,
+                                                Number(e.target.value) || 3,
+                                              ),
+                                            },
+                                          }
+                                        : prev,
+                                    )
+                                  }
+                                />
+                              </div>
+                              <div className="space-y-1">
+                                <label className="text-[10.5px] text-muted-foreground">
+                                  低频接茬概率（0–30%）
+                                </label>
+                                <Input
+                                  type="number"
+                                  min={0}
+                                  max={30}
+                                  step={1}
+                                  disabled={
+                                    governance.pacing.triggerMode !== "at_keywords_and_chime"
+                                  }
+                                  className="h-8 font-mono text-xs"
+                                  value={Math.round(
+                                    (governance.pacing.randomChimeProbability ?? 0) * 100,
+                                  )}
+                                  onChange={(e) => {
+                                    const rawPct = Number(e.target.value);
+                                    const clampedPct = Number.isFinite(rawPct)
+                                      ? Math.max(0, Math.min(30, rawPct))
+                                      : 0;
+                                    setGovernance((prev) =>
+                                      prev
+                                        ? {
+                                            ...prev,
+                                            pacing: {
+                                              ...prev.pacing,
+                                              randomChimeProbability: clampedPct / 100,
+                                            },
+                                          }
+                                        : prev,
+                                    );
+                                  }}
+                                />
+                              </div>
+                              <div className="space-y-1">
+                                <label className="text-[10.5px] text-muted-foreground">
+                                  表情包触发概率（0–100%）
+                                </label>
+                                <Input
+                                  type="number"
+                                  min={0}
+                                  max={100}
+                                  step={5}
+                                  disabled={!governance.features.enableStickerReply}
+                                  className="h-8 font-mono text-xs"
+                                  value={Math.round(
+                                    (governance.features.stickerReplyProbability ?? 0.45) * 100,
+                                  )}
+                                  onChange={(e) => {
+                                    const rawPct = Number(e.target.value);
+                                    const clampedPct = Number.isFinite(rawPct)
+                                      ? Math.max(0, Math.min(100, rawPct))
+                                      : 0;
+                                    setGovernance((prev) =>
+                                      prev
+                                        ? {
+                                            ...prev,
+                                            features: {
+                                              ...prev.features,
+                                              stickerReplyProbability: clampedPct / 100,
+                                            },
+                                          }
+                                        : prev,
+                                    );
+                                  }}
+                                />
+                              </div>
+                            </div>
+
+                            <div className="space-y-1">
+                              <label className="text-[10.5px] text-muted-foreground">
+                                非白名单触发时的自定义俏皮婉拒文案（每行一条轮换；留空用内置，0
+                                Token）
+                              </label>
+                              <Textarea
+                                rows={2}
+                                className="min-h-12 text-xs leading-relaxed"
+                                value={nonAllowedRepliesText}
+                                onChange={(e) => setNonAllowedRepliesText(e.target.value)}
+                                placeholder="例如：略略略，才不想理你呢～&#10;哼，主人没把你写进小本本，本喵先装作没看见～"
+                              />
+                            </div>
+
+                            <div className="space-y-1">
+                              <label className="text-[10.5px] text-muted-foreground">
+                                机器人防互回黑名单（逗号分隔 QQ 号）
+                              </label>
+                              <Input
+                                className="h-8 font-mono text-xs"
+                                value={botBlacklistText}
+                                onChange={(e) => setBotBlacklistText(e.target.value)}
+                                placeholder="例如：2854196310"
+                              />
+                            </div>
+                          </div>
+                        </ContinuityDisclosure>
                       </div>
-
-                      <div className="space-y-1">
-                        <label className="text-[10.5px] text-muted-foreground">
-                          非指定人员触发时的固定俏皮文案（每行一条随机轮换；留空使用内置俏皮文案，0
-                          Token 消耗）
-                        </label>
-                        <Textarea
-                          rows={2}
-                          className="min-h-12 text-xs leading-relaxed"
-                          value={nonAllowedRepliesText}
-                          onChange={(e) => setNonAllowedRepliesText(e.target.value)}
-                          placeholder="例如：略略略，才不想理你呢～&#10;哼，主人没把你写进小本本，本喵先装作没看见～"
-                        />
-                      </div>
-                      <p className="text-[10px] leading-relaxed text-muted-foreground">
-                        非白名单成员普通闲聊仅静默记录供主人回顾上下文，不刷屏打扰；当其主动 @
-                        或触发关键词时，直接回复上方俏皮婉拒文案（不调用模型、不耗群冷却）。
-                      </p>
-                    </div>
-                  ) : (
-                    <p className="text-[10.5px] text-muted-foreground">
-                      当前为全群成员模式：授权群内所有非黑名单成员均可按上方三态触发规则与机器人互动（仍受防注入沙箱与频控保护）。
-                    </p>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div className="space-y-1">
-                    <label className="text-[11px] text-muted-foreground">群发言冷却（秒）</label>
-                    <Input
-                      type="number"
-                      min={5}
-                      max={300}
-                      className="font-mono text-xs"
-                      value={Math.round(governance.pacing.cooldownMs / 1000)}
-                      onChange={(e) =>
-                        setGovernance((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                pacing: {
-                                  ...prev.pacing,
-                                  cooldownMs: Math.max(5, Number(e.target.value) || 15) * 1000,
-                                },
-                              }
-                            : prev,
-                        )
-                      }
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-[11px] text-muted-foreground">
-                      Stale-Cancel 过期条数
-                    </label>
-                    <Input
-                      type="number"
-                      min={1}
-                      max={15}
-                      className="font-mono text-xs"
-                      value={governance.atmosphere.staleCancelThreshold}
-                      onChange={(e) =>
-                        setGovernance((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                atmosphere: {
-                                  ...prev.atmosphere,
-                                  staleCancelThreshold: Math.max(1, Number(e.target.value) || 3),
-                                },
-                              }
-                            : prev,
-                        )
-                      }
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-[11px] text-muted-foreground">
-                      低频接茬概率（0–30%）
-                    </label>
-                    <Input
-                      type="number"
-                      min={0}
-                      max={30}
-                      step={1}
-                      disabled={governance.pacing.triggerMode !== "at_keywords_and_chime"}
-                      className="font-mono text-xs"
-                      value={Math.round((governance.pacing.randomChimeProbability ?? 0) * 100)}
-                      onChange={(e) => {
-                        const rawPct = Number(e.target.value);
-                        const clampedPct = Number.isFinite(rawPct)
-                          ? Math.max(0, Math.min(30, rawPct))
-                          : 0;
-                        setGovernance((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                pacing: {
-                                  ...prev.pacing,
-                                  randomChimeProbability: clampedPct / 100,
-                                },
-                              }
-                            : prev,
-                        );
-                      }}
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-[11px] text-muted-foreground">
-                      表情包触发概率（0–100%）
-                    </label>
-                    <Input
-                      type="number"
-                      min={0}
-                      max={100}
-                      step={5}
-                      disabled={!governance.features.enableStickerReply}
-                      className="font-mono text-xs"
-                      value={Math.round(
-                        (governance.features.stickerReplyProbability ?? 0.45) * 100,
-                      )}
-                      onChange={(e) => {
-                        const rawPct = Number(e.target.value);
-                        const clampedPct = Number.isFinite(rawPct)
-                          ? Math.max(0, Math.min(100, rawPct))
-                          : 0;
-                        setGovernance((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                features: {
-                                  ...prev.features,
-                                  stickerReplyProbability: clampedPct / 100,
-                                },
-                              }
-                            : prev,
-                        );
-                      }}
-                    />
-                  </div>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-[11px] text-muted-foreground">
-                    自定义群触发词（逗号分隔；已移除代码/构建等易误触词）
-                  </label>
-                  <Input
-                    className="text-xs"
-                    value={keywordsText}
-                    onChange={(e) => setKeywordsText(e.target.value)}
-                    placeholder="棱镜, Prismux, 早报"
-                  />
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/50 bg-background/50 px-3 py-2">
-                  <div>
-                    <div className="text-xs font-medium text-foreground">
-                      群聊夜间静音（{governance.atmosphere.quietStart}–
-                      {governance.atmosphere.quietEnd}）
-                    </div>
-                    <div className="text-[10.5px] text-muted-foreground">
-                      仅抑制群聊打扰，永不阻塞主人私聊
-                    </div>
-                  </div>
-                  <Switch
-                    aria-label="群聊夜间静音"
-                    checked={governance.atmosphere.quietHoursEnabled}
-                    onCheckedChange={(checked) =>
-                      void persistGovernancePatch((prev) => ({
-                        ...prev,
-                        atmosphere: { ...prev.atmosphere, quietHoursEnabled: checked },
-                      }))
-                    }
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-[11px] text-muted-foreground">
-                    机器人防互回黑名单（逗号分隔 QQ 号）
-                  </label>
-                  <Input
-                    className="font-mono text-xs"
-                    value={botBlacklistText}
-                    onChange={(e) => setBotBlacklistText(e.target.value)}
-                    placeholder="例如：2854196310"
-                  />
-                </div>
+                    </>
+                  );
+                })()}
               </div>
 
               {/* Right Column: Humanize Features + Live Capabilities & NeroNet Actions */}
-              <div className="space-y-3 rounded-xl border border-border/60 bg-background/45 p-3.5">
+              <div className="pmx-step-card flex h-full flex-col gap-3 rounded-2xl p-4">
                 <div className="text-xs font-semibold text-foreground">拟人化行为开关</div>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {(
