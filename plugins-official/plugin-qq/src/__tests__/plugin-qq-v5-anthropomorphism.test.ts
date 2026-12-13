@@ -2243,4 +2243,108 @@ describe("@prismux/plugin-qq v5 anthropomorphism, multi-backend capability & sec
       assert.deepEqual(cached.bytes, pngHeader);
     }
   });
+
+  test("recentGroupMessages excludes the current triggering message itself so it is not duplicated in <untrusted_group_context>", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "prismux-qq-recent-exclude-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+
+    const capturedRecentWindows: Array<readonly string[]> = [];
+    const ctx: PluginContext = {
+      manifest,
+      realm: "daemon",
+      distribution: "managed",
+      dataDir: dir,
+      credentials: {
+        get: async () => null,
+        set: async () => undefined,
+        delete: async () => undefined,
+      },
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+      effect: () => undefined,
+      host: {
+        askChief: async (req) => {
+          capturedRecentWindows.push(req.groupContext?.recentGroupMessages ?? []);
+          return { ok: true, reply: "好听！" };
+        },
+      },
+    };
+
+    const runtime = applyWithOptions(ctx, { autoAdoptRunning: false });
+    cleanups.push(() => runtime.dispose());
+    await runtime.configure({
+      mode: "forward-ws",
+      wsUrl: "ws://127.0.0.1:3001",
+      ownerQqId: "1661715118",
+      botQqId: "3922300018",
+      authorizedGroups: ["945310176"],
+    });
+    runtime.updateGovernance({
+      pacing: { triggerMode: "at_only", cooldownMs: 0 },
+      atmosphere: { quietHoursEnabled: false },
+    });
+    (runtime as unknown as { wsBridge: unknown }).wsBridge = {
+      isConnected: () => true,
+      sendAction: () => undefined,
+      callAction: async () => ({ status: "ok", retcode: 0, data: {} }),
+      close: async () => undefined,
+    };
+
+    const recordInboundEventCache = (
+      runtime as unknown as {
+        recordInboundEventCache: (
+          ev: Record<string, unknown>,
+          segs: ReadonlyArray<Record<string, unknown>>,
+        ) => void;
+      }
+    ).recordInboundEventCache.bind(runtime);
+
+    // 1. Peer background message arrives first
+    recordInboundEventCache(
+      {
+        post_type: "message",
+        message_type: "group",
+        group_id: 945310176,
+        user_id: 459966972,
+        message_id: 1001,
+        sender: { nickname: "fusanbu" },
+      },
+      [{ type: "text", data: { text: "我看到更新150项功能" } }],
+    );
+
+    // 2. Owner triggers bot with @mention (recorded in cache right before handleInboundMessage, matching OneBot listener)
+    const ownerSegments: Array<{ type: string; data: Record<string, string> }> = [
+      { type: "at", data: { qq: "3922300018" } },
+      { type: "text", data: { text: " 我的群id好听吗" } },
+    ];
+    recordInboundEventCache(
+      {
+        post_type: "message",
+        message_type: "group",
+        group_id: 945310176,
+        user_id: 1661715118,
+        message_id: 1002,
+        sender: { nickname: "Fish" },
+      },
+      ownerSegments,
+    );
+    await runtime.handleInboundMessage({
+      messageType: "group",
+      groupId: "945310176",
+      userId: "1661715118",
+      senderNickname: "Fish",
+      messageId: "1002",
+      rawMessage: "[CQ:at,qq=3922300018] 我的群id好听吗",
+      segments: ownerSegments,
+    });
+
+    assert.equal(capturedRecentWindows.length, 1);
+    assert.ok(
+      capturedRecentWindows[0]!.some((line) => line.includes("我看到更新150项功能")),
+      "Background peer chatter must still be included",
+    );
+    assert.ok(
+      !capturedRecentWindows[0]!.some((line) => line.includes("我的群id好听吗")),
+      "Current triggering message (message_id=1002) MUST be excluded from recentGroupMessages",
+    );
+  });
 });

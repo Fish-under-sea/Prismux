@@ -708,11 +708,11 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 text-muted-foreground">
                       <ShieldCheckIcon className="size-3 text-emerald-400" />
-                      群聊防注入沙箱
+                      QQ 群聊通道
                     </span>
                     <span className="font-medium text-foreground">
                       {state?.qqGroupCount ?? 0} 个授权群
-                      {qqGroupOwnerOnlySubscription ? "（个人订阅 · 仅主人）" : ""}
+                      {qqGroupOwnerOnlySubscription ? "（主线直通 · 仅主人）" : ""}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2">

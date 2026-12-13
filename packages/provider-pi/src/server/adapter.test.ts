@@ -6564,6 +6564,77 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "emits the first text_delta immediately without waiting STREAM_FLUSH_MS and measures TTFT from prompt dispatch rather than message_start",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeFakePi;
+        const { runtime, takeEvent } = yield* openRuntime(fake);
+        const providerThread = yield* runtime.ensureThread({
+          threadId: THREAD_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy,
+        });
+        yield* startTurn(runtime, providerThread);
+        yield* fake.takeRequest("prompt");
+        yield* fake.emit({ type: "agent_start" });
+        // Simulate 1200ms of request upload / upstream prefill before Pi emits message_start.
+        yield* TestClock.adjust(Duration.millis(1_200));
+        yield* fake.emit({ type: "message_start", message: { role: "assistant" } });
+        yield* TestClock.adjust(Duration.millis(10));
+        yield* fake.emit({
+          type: "message_update",
+          assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "Hi" },
+        });
+        // Without advancing TestClock by STREAM_FLUSH_MS (50ms), the first streaming item MUST publish immediately!
+        const firstUpdate = yield* takeEvent(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "assistant_message" &&
+            event.turnItem.streaming === true,
+        );
+        assert.equal(
+          firstUpdate.type === "turn_item.updated" &&
+            firstUpdate.turnItem.type === "assistant_message"
+            ? firstUpdate.turnItem.text
+            : "",
+          "Hi",
+        );
+
+        yield* TestClock.adjust(Duration.millis(200));
+        yield* fake.emit({
+          type: "message_update",
+          assistantMessageEvent: { type: "text_end", contentIndex: 0, content: "Hi there!" },
+        });
+        yield* fake.emit({
+          type: "message_end",
+          message: {
+            role: "assistant",
+            provider: "google-ai-ultra",
+            model: "gemini-4-hydrogen",
+            stopReason: "stop",
+            content: [{ type: "text", text: "Hi there!" }],
+            usage: { input: 100, cacheRead: 900, cacheWrite: 0, output: 50, totalTokens: 1050 },
+          },
+        });
+        yield* fake.emit({ type: "agent_settled", aborted: false });
+        const completedTurn = yield* takeEvent(
+          (event) =>
+            event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
+        );
+        const ttftMs =
+          completedTurn.type === "provider_turn.updated"
+            ? completedTurn.providerTurn.turnTokenUsage?.ttftMs
+            : undefined;
+        assert.isDefined(ttftMs);
+        assert.isAtLeast(
+          ttftMs!,
+          1_200,
+          "TTFT must include pre-message_start request upload/prefill time (>= 1200ms)",
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect.each([
     {
       pi: "clears its native queue",

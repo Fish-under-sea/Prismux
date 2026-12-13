@@ -79,10 +79,10 @@ const ISOLATED_SOURCE_FILTERS: ReadonlyArray<{
   readonly label: string;
 }> = [
   { value: "all", label: "全部" },
-  { value: "qq_group", label: "QQ 群聊" },
   { value: "overnight_factory", label: "夜间工场" },
   { value: "dispatch_task", label: "任务派发" },
   { value: "chief_dream", label: "做梦" },
+  { value: "qq_group", label: "群友沙箱/降级" },
   { value: "qq_private", label: "私聊降级" },
   { value: "chief_direct", label: "主线降级" },
 ];
@@ -94,6 +94,7 @@ const ROUTED_SOURCE_FILTERS: ReadonlyArray<{
   { value: "all", label: "全部" },
   { value: "email", label: "邮件" },
   { value: "qq_private", label: "QQ 私聊" },
+  { value: "qq_group", label: "QQ 群聊" },
 ];
 
 const ALL_SOURCE_FILTERS: ReadonlyArray<{
@@ -552,8 +553,8 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
                 ) : null}
               </div>
               <p className="text-[11px] leading-relaxed text-muted-foreground">
-                仅统计未落入主秘书的后台与隔离会话；主秘书主对话及已汇入队列的 QQ
-                私聊、授权邮件由主线程承载，不计入本池配额。
+                仅统计未落入主秘书的后台与隔离会话；主秘书主对话及已汇入主线的 QQ 私聊、主人 QQ
+                群聊与授权邮件由主线程承载，不计入本池配额。
               </p>
             </div>
 
@@ -1164,7 +1165,7 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
                       value: "chief_main_thread",
                       label: "主线留痕",
                       count: storage?.chiefMainRoutedCount ?? 0,
-                      hint: "已汇入主秘书主对话的 QQ/邮件队列投递留痕，不计入本池配额",
+                      hint: "已汇入主秘书主对话的 QQ 私聊/主人群聊/邮件队列投递留痕，不计入本池配额",
                     },
                     {
                       value: "all",
@@ -1345,8 +1346,8 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
             </p>
             <p className="mt-1 text-[11px] text-muted-foreground">
               {routingFilter === "chief_main_thread"
-                ? "主人 QQ 私聊与授权邮件在统一受理模式下会直接汇入主秘书主对话，留痕记录不计入后台归档池配额。"
-                : "主秘书主对话不在此处计算；QQ 群聊防注入沙箱、夜间工场 #factory 工单、任务派发、做梦整理及主线离线降级会话会在此统一复用与归档。"}
+                ? "主人 QQ 私聊、主人 QQ 群聊与授权邮件在统一受理模式下会直接汇入主秘书主对话，留痕记录不计入后台归档池配额。"
+                : "主秘书主对话及主人 QQ 群聊不在此处计算；非主人群友沙箱/群聊降级、夜间工场 #factory 工单、任务派发、做梦整理及主线离线降级会话会在此统一复用与归档。"}
             </p>
           </div>
         ) : (

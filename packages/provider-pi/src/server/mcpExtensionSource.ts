@@ -30,6 +30,193 @@ const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_PRISMUX_SERVICE_TIER_COMMAND)};
 const PROTOCOL = "2025-06-18";
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const FILE_CHANGE_TOOLS = new Set(${JSON.stringify(PI_FILE_CHANGE_TOOLS)});
+// Latency protection: stateless provider APIs (e.g. Google Interactions / Anthropic / OpenAI)
+// re-upload every inline image in conversation history on every LLM step. Prune ancient images
+// beyond a recent window once cumulative image base64 exceeds ~1.2 MB raw, and downscale huge
+// newly attached or tool-returned screenshots so first-token latency stays fast without mutating
+// persisted session JSONL files.
+const HISTORY_IMAGE_PRUNE_THRESHOLD_CHARS = 1_600_000;
+const KEEP_RECENT_IMAGE_USER_TURNS = 2;
+const MAX_RECENT_IMAGE_BASE64_CHARS = 2_400_000;
+const AUTO_RESIZE_IMAGE_TRIGGER_CHARS = 550_000;
+const AUTO_RESIZE_IMAGE_OPTIONS = {
+  maxWidth: 1568,
+  maxHeight: 1568,
+  maxBytes: 400_000,
+  jpegQuality: 80,
+};
+const PRUNED_IMAGE_PLACEHOLDER =
+  "[Earlier image omitted from replay to keep response latency low; inspect the referenced file path again if visual details are still needed.]";
+
+type PiImageResizer = (
+  inputBytes: Uint8Array,
+  mimeType: string,
+  options?: {
+    readonly maxWidth?: number;
+    readonly maxHeight?: number;
+    readonly maxBytes?: number;
+    readonly jpegQuality?: number;
+  },
+) => Promise<{ readonly data: string; readonly mimeType: string; readonly wasResized?: boolean } | null>;
+
+let cachedImageResizerPromise: Promise<PiImageResizer | null> | undefined;
+
+function resolvePiImageResizer(): Promise<PiImageResizer | null> {
+  const override = (globalThis as { __prismuxPiResizeImage?: unknown }).__prismuxPiResizeImage;
+  if (typeof override === "function") {
+    return Promise.resolve(override as PiImageResizer);
+  }
+  if (cachedImageResizerPromise === undefined) {
+    cachedImageResizerPromise = import("@earendil-works/pi-coding-agent")
+      .then((mod) => {
+        const fn = (mod as { resizeImage?: unknown } | undefined)?.resizeImage;
+        return typeof fn === "function" ? (fn as PiImageResizer) : null;
+      })
+      .catch(() => null);
+  }
+  return cachedImageResizerPromise;
+}
+
+function isOversizedImageBlock(block: unknown): block is {
+  readonly type: "image";
+  readonly data: string;
+  readonly mimeType: string;
+  readonly [key: string]: unknown;
+} {
+  if (typeof block !== "object" || block === null) return false;
+  const rec = block as Record<string, unknown>;
+  return (
+    rec.type === "image" &&
+    typeof rec.data === "string" &&
+    typeof rec.mimeType === "string" &&
+    rec.data.length > AUTO_RESIZE_IMAGE_TRIGGER_CHARS
+  );
+}
+
+async function downscaleOversizedImageBlocks<T>(
+  blocks: ReadonlyArray<T>,
+): Promise<{ readonly items: ReadonlyArray<T>; readonly changed: boolean }> {
+  if (!blocks.some((block) => isOversizedImageBlock(block))) {
+    return { items: blocks, changed: false };
+  }
+  const resizer = await resolvePiImageResizer();
+  if (resizer === null) {
+    return { items: blocks, changed: false };
+  }
+  let changed = false;
+  const next: T[] = [];
+  for (const block of blocks) {
+    if (!isOversizedImageBlock(block)) {
+      next.push(block);
+      continue;
+    }
+    try {
+      const inputBytes = Buffer.from(block.data, "base64");
+      const resized = await resizer(inputBytes, block.mimeType, AUTO_RESIZE_IMAGE_OPTIONS);
+      if (
+        resized &&
+        typeof resized.data === "string" &&
+        resized.data.length > 0 &&
+        resized.data.length < block.data.length
+      ) {
+        next.push({
+          ...block,
+          data: resized.data,
+          mimeType: resized.mimeType || block.mimeType,
+        } as T);
+        changed = true;
+        continue;
+      }
+    } catch {
+      // Keep original image block if Photon/WASM resizer fails.
+    }
+    next.push(block);
+  }
+  return changed ? { items: next, changed: true } : { items: blocks, changed: false };
+}
+
+function pruneHistoricalReplayImages(
+  messages: ReadonlyArray<Record<string, unknown>>,
+): Array<Record<string, unknown>> | undefined {
+  let totalImageChars = 0;
+  for (const msg of messages) {
+    const content = msg?.content;
+    if (!Array.isArray(content)) continue;
+    for (const block of content) {
+      if (
+        typeof block === "object" &&
+        block !== null &&
+        (block as Record<string, unknown>).type === "image" &&
+        typeof (block as Record<string, unknown>).data === "string"
+      ) {
+        totalImageChars += ((block as Record<string, unknown>).data as string).length;
+      }
+    }
+  }
+  if (totalImageChars <= HISTORY_IMAGE_PRUNE_THRESHOLD_CHARS) {
+    return undefined;
+  }
+
+  let seenUserTurns = 0;
+  let recentStartIdx = 0;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i]?.role === "user") {
+      seenUserTurns += 1;
+      if (seenUserTurns >= KEEP_RECENT_IMAGE_USER_TURNS) {
+        recentStartIdx = i;
+        break;
+      }
+    }
+  }
+
+  const keptBlocks = new Set<string>();
+  let keptRecentChars = 0;
+  let keptRecentCount = 0;
+  for (let i = messages.length - 1; i >= recentStartIdx; i -= 1) {
+    const content = messages[i]?.content;
+    if (!Array.isArray(content)) continue;
+    for (let j = content.length - 1; j >= 0; j -= 1) {
+      const block = content[j];
+      if (
+        typeof block === "object" &&
+        block !== null &&
+        (block as Record<string, unknown>).type === "image" &&
+        typeof (block as Record<string, unknown>).data === "string"
+      ) {
+        const len = ((block as Record<string, unknown>).data as string).length;
+        if (keptRecentCount === 0 || keptRecentChars + len <= MAX_RECENT_IMAGE_BASE64_CHARS) {
+          keptBlocks.add(\`\${i}:\${j}\`);
+          keptRecentChars += len;
+          keptRecentCount += 1;
+        }
+      }
+    }
+  }
+
+  let prunedAny = false;
+  const nextMessages = messages.map((msg, i) => {
+    const content = msg?.content;
+    if (!Array.isArray(content)) return msg;
+    let msgChanged = false;
+    const nextContent = content.map((block, j) => {
+      if (
+        typeof block === "object" &&
+        block !== null &&
+        (block as Record<string, unknown>).type === "image" &&
+        typeof (block as Record<string, unknown>).data === "string" &&
+        !keptBlocks.has(\`\${i}:\${j}\`)
+      ) {
+        msgChanged = true;
+        prunedAny = true;
+        return { type: "text", text: PRUNED_IMAGE_PLACEHOLDER };
+      }
+      return block;
+    });
+    return msgChanged ? { ...msg, content: nextContent } : msg;
+  });
+
+  return prunedAny ? nextMessages : undefined;
+}
 
 type RuntimeMode = "approval-required" | "auto-accept-edits" | "auto" | "full-access";
 
@@ -268,36 +455,61 @@ export default async function prismuxMcpExtension(pi: ExtensionAPI) {
     );
   });
 
-  // Keep skill chips in the request. Pi expands only one leading /skill:
-  // command, so use its own frontmatter loader for every selected chip here.
+  // Keep skill chips in the request and downscale oversized newly attached screenshots
+  // before Pi stores and uploads them. Pi expands only one leading /skill: command, so
+  // use its own frontmatter loader for every selected chip here.
   pi.on("input", async (event, ctx) => {
-    if (!event.text.includes("$")) return;
-    const commands = pi.getCommands().filter((command) => command.source === "skill");
-    const nativeSkill = /^\\/skill:([^ ]+)(?: |$)/.exec(event.text)?.[1];
-    const seen = new Set<string>(nativeSkill === undefined ? [] : [nativeSkill]);
     const blocks: string[] = [];
-    for (const match of event.text.matchAll(/(^|\\s)\\$([^\\s]+)(?=\\s|$)/g)) {
-      const name = match[2];
-      if (name === undefined || seen.has(name)) continue;
-      const command = commands.find((candidate) => candidate.name === "skill:" + name);
-      if (command === undefined) continue;
-      seen.add(name);
-      const path = command.sourceInfo.path;
-      try {
-        const body = stripFrontmatter(await NodeFSP.readFile(path, "utf8")).trim();
-        blocks.push(
-          \`<skill name="\${name}" location="\${path}">\\nReferences are relative to \${NodePath.dirname(path)}.\\n\\n\${body}\\n</skill>\`,
-        );
-      } catch {
-        ctx.ui.notify(\`Could not load skill \${name} from \${path}.\`, "error");
+    if (event.text.includes("$")) {
+      const commands = pi.getCommands().filter((command) => command.source === "skill");
+      const nativeSkill = /^\\/skill:([^ ]+)(?: |$)/.exec(event.text)?.[1];
+      const seen = new Set<string>(nativeSkill === undefined ? [] : [nativeSkill]);
+      for (const match of event.text.matchAll(/(^|\\s)\\$([^\\s]+)(?=\\s|$)/g)) {
+        const name = match[2];
+        if (name === undefined || seen.has(name)) continue;
+        const command = commands.find((candidate) => candidate.name === "skill:" + name);
+        if (command === undefined) continue;
+        seen.add(name);
+        const path = command.sourceInfo.path;
+        try {
+          const body = stripFrontmatter(await NodeFSP.readFile(path, "utf8")).trim();
+          blocks.push(
+            \`<skill name="\${name}" location="\${path}">\\nReferences are relative to \${NodePath.dirname(path)}.\\n\\n\${body}\\n</skill>\`,
+          );
+        } catch {
+          ctx.ui.notify(\`Could not load skill \${name} from \${path}.\`, "error");
+        }
       }
     }
-    if (blocks.length === 0) return;
+    const imagePass = Array.isArray(event.images)
+      ? await downscaleOversizedImageBlocks(event.images)
+      : { items: event.images, changed: false };
+    if (blocks.length === 0 && !imagePass.changed) return;
     return {
       action: "transform",
-      text: event.text + "\\n\\n" + blocks.join("\\n\\n"),
-      images: event.images,
+      text: blocks.length > 0 ? event.text + "\\n\\n" + blocks.join("\\n\\n") : event.text,
+      images: imagePass.items,
     };
+  });
+
+  // Downscale oversized images returned by read / MCP tools before they bloat session JSONL.
+  pi.on("tool_result", async (event) => {
+    if (!Array.isArray(event.content)) return;
+    const imagePass = await downscaleOversizedImageBlocks(event.content);
+    if (!imagePass.changed) return;
+    return {
+      content: imagePass.items,
+      ...(event.structuredContent === undefined ? {} : { structuredContent: event.structuredContent }),
+    };
+  });
+
+  // Prune ancient historical images from outbound stateless LLM requests so long sessions with
+  // accumulated screenshots keep fast first-token latency while preserving recent visual context.
+  pi.on("context", (event) => {
+    if (!Array.isArray(event.messages)) return;
+    const pruned = pruneHistoricalReplayImages(event.messages as ReadonlyArray<Record<string, unknown>>);
+    if (pruned === undefined) return;
+    return { messages: pruned };
   });
 
   // Pi has no service tier setting, so T3 sets one through this command before each turn.

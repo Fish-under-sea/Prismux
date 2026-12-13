@@ -690,3 +690,190 @@ describe("Pi skill references", () => {
     }
   });
 });
+
+describe("Pi latency optimization: historical image pruning and oversized image downscaling", () => {
+  type ContextHook = (
+    event: {
+      messages: Array<{
+        role: string;
+        content:
+          | string
+          | Array<{
+              type: string;
+              text?: string;
+              data?: string;
+              mimeType?: string;
+            }>;
+      }>;
+    },
+    ctx: unknown,
+  ) =>
+    | Promise<{ messages: Array<Record<string, unknown>> } | undefined>
+    | { messages: Array<Record<string, unknown>> }
+    | undefined;
+
+  type ToolResultHook = (
+    event: {
+      toolName?: string;
+      content?: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
+      structuredContent?: unknown;
+    },
+    ctx: unknown,
+  ) => Promise<
+    { content?: Array<Record<string, unknown>>; structuredContent?: unknown } | undefined
+  >;
+
+  async function loadLatencyHooks(
+    resizer?: (
+      bytes: Uint8Array,
+      mimeType: string,
+      options?: Record<string, unknown>,
+    ) => Promise<{ data: string; mimeType: string; wasResized: boolean } | null>,
+  ) {
+    const handlers = new Map<string, unknown>();
+    const source = NodeModule.stripTypeScriptTypes(
+      PI_PRISMUX_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
+        "export default async function",
+        "async function",
+      ),
+    );
+    await NodeVM.runInNewContext(`${source}\nprismuxMcpExtension(pi)`, {
+      Buffer,
+      Uint8Array,
+      process: { env: {}, argv: [] },
+      NodeFSP,
+      NodePath,
+      stripFrontmatter: (content: string) => content,
+      ...(resizer ? { __prismuxPiResizeImage: resizer } : {}),
+      pi: {
+        on: (name: string, handler: unknown) => handlers.set(name, handler),
+        registerCommand: () => {},
+        getCommands: () => [],
+      },
+    });
+    return handlers;
+  }
+
+  it("prunes historical images older than the last 2 user turns once cumulative image payload exceeds 1.6MB while keeping recent images and small sessions untouched", async () => {
+    const handlers = await loadLatencyHooks();
+    const contextHook = handlers.get("context") as ContextHook | undefined;
+    assert.isDefined(
+      contextHook,
+      "Extension must register a 'context' hook to prune ancient image replays",
+    );
+
+    // 1. Small session (< 1.6MB total images) is untouched for 100% prompt cache preservation.
+    const smallMessages = [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "Turn 1" },
+          { type: "image", data: "A".repeat(200_000), mimeType: "image/png" },
+        ],
+      },
+      { role: "assistant", content: [{ type: "text", text: "Ack 1" }] },
+      { role: "user", content: [{ type: "text", text: "Turn 2" }] },
+      { role: "assistant", content: [{ type: "text", text: "Ack 2" }] },
+      { role: "user", content: [{ type: "text", text: "Turn 3" }] },
+    ];
+    assert.isUndefined(await contextHook!({ messages: smallMessages }, {}));
+
+    // 2. Heavy session (e.g., multi-MB old user & toolResult screenshots) prunes older turns
+    //    deterministically while preserving the latest 2 user turns' images.
+    const bigOldImg = "O".repeat(1_200_000);
+    const bigToolImg = "T".repeat(1_200_000);
+    const recentImg = "R".repeat(300_000);
+    const heavyMessages = [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "Old turn 1 with screenshot" },
+          { type: "image", data: bigOldImg, mimeType: "image/png" },
+        ],
+      },
+      {
+        role: "toolResult",
+        content: [
+          { type: "text", text: "Read screenshot.png" },
+          { type: "image", data: bigToolImg, mimeType: "image/png" },
+        ],
+      },
+      { role: "assistant", content: [{ type: "text", text: "Saw old image" }] },
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "Recent turn 2 with fresh image" },
+          { type: "image", data: recentImg, mimeType: "image/jpeg" },
+        ],
+      },
+      { role: "assistant", content: [{ type: "text", text: "Ack 2" }] },
+      { role: "user", content: [{ type: "text", text: "Latest turn 3 text" }] },
+    ];
+
+    const pruned = await contextHook!({ messages: heavyMessages }, {});
+    assert.isDefined(pruned);
+    const out = pruned!.messages as Array<{
+      role: string;
+      content: Array<{ type: string; text?: string; data?: string }>;
+    }>;
+    assert.equal(out.length, heavyMessages.length);
+    // Old user image & old toolResult image replaced by deterministic text placeholder
+    assert.equal(out[0]!.content[1]!.type, "text");
+    assert.include(out[0]!.content[1]!.text ?? "", "Earlier image omitted");
+    assert.equal(out[1]!.content[1]!.type, "text");
+    assert.include(out[1]!.content[1]!.text ?? "", "Earlier image omitted");
+    // Recent user turn (within last 2 user turns) keeps its image intact!
+    assert.equal(out[3]!.content[1]!.type, "image");
+    assert.equal(out[3]!.content[1]!.data, recentImg);
+  });
+
+  it("downscales oversized newly attached input images and tool_result images via Pi's resizer while preserving structuredContent", async () => {
+    let resizeCalls = 0;
+    const handlers = await loadLatencyHooks(async (_bytes, _mimeType, opts) => {
+      resizeCalls += 1;
+      assert.equal(opts?.maxWidth, 1568);
+      assert.equal(opts?.maxBytes, 400_000);
+      return { data: "COMPRESSED_SMALL_JPEG", mimeType: "image/jpeg", wasResized: true };
+    });
+
+    const inputHook = handlers.get("input") as InputHook;
+    const oversizedBase64 = "X".repeat(700_000);
+    const inputRes = await inputHook(
+      {
+        text: "看看这张4K截图",
+        images: [{ type: "image", data: oversizedBase64, mimeType: "image/png" }],
+      },
+      { ui: { notify: assert.fail } },
+    );
+    assert.equal(inputRes?.action, "transform");
+    assert.equal(inputRes?.text, "看看这张4K截图");
+    assert.deepEqual(inputRes?.images, [
+      { type: "image", data: "COMPRESSED_SMALL_JPEG", mimeType: "image/jpeg" },
+    ]);
+
+    const toolResultHook = handlers.get("tool_result") as ToolResultHook | undefined;
+    assert.isDefined(
+      toolResultHook,
+      "Extension must register a 'tool_result' hook for oversized tool images",
+    );
+    const structured = { meta: "preserve-me" };
+    const toolRes = await toolResultHook!(
+      {
+        toolName: "read",
+        content: [
+          { type: "text", text: "Read photo.png" },
+          { type: "image", data: oversizedBase64, mimeType: "image/png" },
+        ],
+        structuredContent: structured,
+      },
+      {},
+    );
+    assert.isDefined(toolRes);
+    assert.deepEqual(toolRes?.content, [
+      { type: "text", text: "Read photo.png" },
+      { type: "image", data: "COMPRESSED_SMALL_JPEG", mimeType: "image/jpeg" },
+    ]);
+    assert.strictEqual(toolRes?.structuredContent, structured);
+    assert.equal(resizeCalls, 2);
+  });
+});

@@ -705,7 +705,10 @@ export class QqPluginRuntime {
   private readonly seenInboundMessageIds = new Map<string, number>();
   private readonly recentOutboundDigests = new Map<string, number>();
   private readonly recentInboundMessages = new Map<string, OneBotResolvedMessageRecord>();
-  private readonly recentGroupTranscripts = new Map<string, string[]>();
+  private readonly recentGroupTranscripts = new Map<
+    string,
+    Array<{ readonly messageId?: string; readonly line: string }>
+  >();
   private readonly recentStickerIds: string[] = [];
   private readonly remoteStickerBase64Cache = new Map<string, string>();
   private readonly pendingVoiceIntentByTarget = new Map<string, InboundVoiceTriggerIntent>();
@@ -1011,7 +1014,10 @@ export class QqPluginRuntime {
                   }))
                 : undefined;
 
-            const recentGroupMessages = this.getRecentGroupLines(groupCtx.groupId);
+            const recentGroupMessages = this.getRecentGroupLines(
+              groupCtx.groupId,
+              groupCtx.message.messageId,
+            );
             const quotedSummary = extractedMedia.quotedMessage
               ? `原消息 #${extractedMedia.quotedMessage.messageId} 来自 ${extractedMedia.quotedMessage.senderName || extractedMedia.quotedMessage.senderId || "群友"}${extractedMedia.quotedMessage.senderId ? ` (QQ:${extractedMedia.quotedMessage.senderId})` : ""}${extractedMedia.quotedMessage.isFromOwner ? " [主人]" : extractedMedia.quotedMessage.isFromBot ? " [机器人自己]" : ""}：${extractedMedia.quotedMessage.text || "(含附件)"}`
               : groupCtx.message.quotedMessageSummary;
@@ -1785,7 +1791,14 @@ export class QqPluginRuntime {
       if (preview.length > 0) {
         const label = `${isOwner ? "主人·" : ""}${senderName || "群友"}(QQ:${userId})`;
         const list = this.recentGroupTranscripts.get(groupId) ?? [];
-        list.push(`${label}: ${preview}`);
+        const msgId =
+          event.message_id !== undefined && event.message_id !== null
+            ? String(event.message_id)
+            : undefined;
+        list.push({
+          ...(msgId ? { messageId: msgId } : {}),
+          line: `${label}: ${preview}`,
+        });
         if (list.length > 15) {
           list.splice(0, list.length - 15);
         }
@@ -1794,9 +1807,13 @@ export class QqPluginRuntime {
     }
   }
 
-  private getRecentGroupLines(groupId: string): string[] {
+  private getRecentGroupLines(groupId: string, excludeMessageId?: string): string[] {
     const list = this.recentGroupTranscripts.get(groupId);
-    return list ? [...list] : [];
+    if (!list) return [];
+    const normalizedExclude = excludeMessageId?.trim();
+    return list
+      .filter((entry) => !normalizedExclude || entry.messageId !== normalizedExclude)
+      .map((entry) => entry.line);
   }
 
   private isDuplicateOutboundDelivery(

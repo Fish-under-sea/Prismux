@@ -1448,4 +1448,216 @@ describe("Chief v5 concurrency, Fast-Ack pushback, and QQ group anti-injection s
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("ChiefIngressDispatcher syncs QQ group <untrusted_group_context> incrementally per thread without repeating synced lines", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "prismux-group-delta-"));
+    try {
+      const memoryStore = new SqliteMemoryStore({
+        dbPath: join(dir, "memory.db"),
+        machineId: "test-machine",
+        embeddingDimensions: 8,
+        enableWal: false,
+      });
+      const chiefManager = new ChiefThreadManager({
+        dataDir: dir,
+        defaultProvider: "gemini",
+        defaultModel: "gemini-2.5-pro",
+      });
+      chiefManager.init();
+      chiefManager.updateServerBinding({ serverThreadId: "th-chief-v1" });
+
+      const dispatchedTexts: string[] = [];
+      let nextDispatchOk = true;
+      let activeServerThreadId = "th-chief-v1";
+      const fakeBridge = {
+        isConfigured: () => true,
+        dispatchTurn: async (req: Record<string, unknown>) => {
+          dispatchedTexts.push(String(req["text"] ?? ""));
+          if (!nextDispatchOk) {
+            return { ok: false, error: "transient_network_error" };
+          }
+          return {
+            ok: true,
+            settled: true,
+            threadId: activeServerThreadId,
+            runId: `run-${dispatchedTexts.length}`,
+            replyText: "收到～",
+          };
+        },
+      } as unknown as CoreChiefBridgeClient;
+
+      const groupPool = new GroupChatWorkerPool({
+        chiefManager,
+        memoryStore,
+        resolveInvocation: async () => ({
+          mode: "cli-stdin",
+          provider: "gemini",
+          executablePath: "echo",
+          label: "Gemini",
+          args: [],
+        }),
+        runCli: async () => ({ ok: true, output: "ok" }),
+      });
+
+      const dispatcher = new ChiefIngressDispatcher({
+        chiefManager,
+        coreBridge: fakeBridge,
+        groupPool,
+        ownerDebounceMs: 0,
+      });
+
+      // Turn 1: initial sync sends unseen background lines and strips the trailing self-duplicate line.
+      const r1 = await dispatcher.dispatchPluginReply({
+        callerScope: "qq_group:945310176",
+        channel: "qq_group",
+        groupId: "945310176",
+        senderId: "1661715118",
+        senderName: "主人",
+        messageId: "m-1",
+        ownerVerified: true,
+        message: "我的群id好听吗",
+        groupContext: {
+          ownerQqId: "1661715118",
+          ownerVerified: true,
+          ownerOnlyResponderMode: true,
+          groupName: "测试群",
+          recentGroupMessages: [
+            "fusanbu(QQ:459966972): 我看到更新150项功能",
+            "fusanbu(QQ:459966972): 先更新去体验一下看看",
+            "主人·Fish(QQ:1661715118): 我的群id好听吗 [at]",
+          ],
+        },
+      });
+      assert.equal(r1.ok, true);
+      assert.equal(dispatchedTexts.length, 1);
+      assert.match(dispatchedTexts[0]!, /<untrusted_group_context>/);
+      assert.match(dispatchedTexts[0]!, /我看到更新150项功能/);
+      assert.match(dispatchedTexts[0]!, /先更新去体验一下看看/);
+      assert.doesNotMatch(
+        dispatchedTexts[0]!,
+        /<untrusted_group_context>[\s\S]*我的群id好听吗[\s\S]*<\/untrusted_group_context>/,
+        "Current triggering message should not be duplicated inside <untrusted_group_context>",
+      );
+
+      // Turn 2: no new unseen background messages -> MUST omit <untrusted_group_context> completely!
+      const r2 = await dispatcher.dispatchPluginReply({
+        callerScope: "qq_group:945310176",
+        channel: "qq_group",
+        groupId: "945310176",
+        senderId: "1661715118",
+        senderName: "主人",
+        messageId: "m-2",
+        ownerVerified: true,
+        message: "你觉得GPT 6.3 astra怎么样",
+        groupContext: {
+          ownerQqId: "1661715118",
+          ownerVerified: true,
+          ownerOnlyResponderMode: true,
+          groupName: "测试群",
+          recentGroupMessages: [
+            "fusanbu(QQ:459966972): 我看到更新150项功能",
+            "fusanbu(QQ:459966972): 先更新去体验一下看看",
+            "主人·Fish(QQ:1661715118): 我的群id好听吗 [at]",
+            "主人·Fish(QQ:1661715118): 你觉得GPT 6.3 astra怎么样 [at]",
+          ],
+        },
+      });
+      assert.equal(r2.ok, true);
+      assert.equal(dispatchedTexts.length, 2);
+      assert.doesNotMatch(
+        dispatchedTexts[1]!,
+        /<untrusted_group_context>/,
+        "Already synced group context must NOT be resent on Turn 2",
+      );
+      assert.match(dispatchedTexts[1]!, /你觉得GPT 6\.3 astra怎么样/);
+
+      // Turn 3 (failed dispatch): watermark must NOT advance so Turn 4 still delivers the new lines!
+      nextDispatchOk = false;
+      const r3Fail = await dispatcher.dispatchPluginReply({
+        callerScope: "qq_group:945310176",
+        channel: "qq_group",
+        groupId: "945310176",
+        senderId: "1661715118",
+        senderName: "主人",
+        messageId: "m-3-fail",
+        ownerVerified: true,
+        message: "怎么看他们说的",
+        groupContext: {
+          ownerQqId: "1661715118",
+          ownerVerified: true,
+          ownerOnlyResponderMode: true,
+          groupName: "测试群",
+          recentGroupMessages: [
+            "fusanbu(QQ:459966972): 先更新去体验一下看看",
+            "主人·Fish(QQ:1661715118): 你觉得GPT 6.3 astra怎么样 [at]",
+            "路祈(QQ:1530855310): 新版本挺丝滑的",
+            "白鹭(QQ:2350592114): 确实快了不少",
+            "主人·Fish(QQ:1661715118): 怎么看他们说的 [at]",
+          ],
+        },
+      });
+      assert.equal(r3Fail.ok, false);
+
+      // Turn 4 (retry succeeds): sends ONLY the 2 new delta messages ("新版本挺丝滑的", "确实快了不少")
+      nextDispatchOk = true;
+      const r4 = await dispatcher.dispatchPluginReply({
+        callerScope: "qq_group:945310176",
+        channel: "qq_group",
+        groupId: "945310176",
+        senderId: "1661715118",
+        senderName: "主人",
+        messageId: "m-4",
+        ownerVerified: true,
+        message: "怎么看他们说的",
+        groupContext: {
+          ownerQqId: "1661715118",
+          ownerVerified: true,
+          ownerOnlyResponderMode: true,
+          groupName: "测试群",
+          recentGroupMessages: [
+            "fusanbu(QQ:459966972): 先更新去体验一下看看",
+            "主人·Fish(QQ:1661715118): 你觉得GPT 6.3 astra怎么样 [at]",
+            "路祈(QQ:1530855310): 新版本挺丝滑的",
+            "白鹭(QQ:2350592114): 确实快了不少",
+            "主人·Fish(QQ:1661715118): 怎么看他们说的 [at]",
+          ],
+        },
+      });
+      assert.equal(r4.ok, true);
+      assert.match(dispatchedTexts[3]!, /<untrusted_group_context>/);
+      assert.match(dispatchedTexts[3]!, /新版本挺丝滑的/);
+      assert.match(dispatchedTexts[3]!, /确实快了不少/);
+      assert.doesNotMatch(dispatchedTexts[3]!, /先更新去体验一下看看/);
+
+      // Turn 5: after Chief main thread rotates to a brand-new serverThreadId, new thread gets initial sync once!
+      activeServerThreadId = "th-chief-v2";
+      chiefManager.updateServerBinding({ serverThreadId: "th-chief-v2" });
+      const r5 = await dispatcher.dispatchPluginReply({
+        callerScope: "qq_group:945310176",
+        channel: "qq_group",
+        groupId: "945310176",
+        senderId: "1661715118",
+        senderName: "主人",
+        messageId: "m-5",
+        ownerVerified: true,
+        message: "新线程聊聊",
+        groupContext: {
+          ownerQqId: "1661715118",
+          ownerVerified: true,
+          ownerOnlyResponderMode: true,
+          groupName: "测试群",
+          recentGroupMessages: [
+            "路祈(QQ:1530855310): 新版本挺丝滑的",
+            "白鹭(QQ:2350592114): 确实快了不少",
+          ],
+        },
+      });
+      assert.equal(r5.ok, true);
+      assert.match(dispatchedTexts[4]!, /新版本挺丝滑的/);
+
+      memoryStore.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

@@ -24,6 +24,11 @@ import type { AntigravityPolicyGuard } from "../security/AntigravityPolicyGuard.
 import type { ChiefSessionManager } from "./ChiefSessionManager.js";
 import type { ChiefThreadManager } from "./ChiefThreadManager.js";
 import type { QqGroupPolicyStore } from "./QqGroupPolicyStore.js";
+import {
+  computeIncrementalGroupContextLines,
+  transcriptLineMatchesMessage,
+  type GroupContextSyncState,
+} from "./groupContextDelta.js";
 
 const DEFAULT_GROUP_DEBOUNCE_MS = 1_500;
 const DEFAULT_MAX_QUEUE_DEPTH_PER_GROUP = 3;
@@ -256,6 +261,7 @@ export class GroupChatWorkerPool {
   private readonly runAcp: NonNullable<GroupChatWorkerPoolOptions["runAcp"]>;
 
   private readonly mailboxes = new Map<string, GroupMailboxState>();
+  private readonly syncedGroupContextBySession = new Map<string, GroupContextSyncState>();
   private activeWorkers = 0;
   private readonly semaphoreWaiters: Array<() => void> = [];
 
@@ -741,10 +747,39 @@ export class GroupChatWorkerPool {
       .map((t) => `${t.role === "user" ? t.senderName || "群友" : secretaryName}：${t.content}`)
       .join("\n");
 
-    const recentGroupLines = (latest.groupContext?.recentGroupMessages ?? [])
+    const rawRecentGroupLines = (latest.groupContext?.recentGroupMessages ?? [])
       .map((line) => line.replace(/[\r\n]+/g, " ").trim())
       .filter((line) => line.length > 0)
       .slice(-12);
+    // Exclude messages that are already included in the current triggering batch so we never
+    // duplicate the same utterance in both background context and 【最新群消息】.
+    const batchMessageRefs = batch
+      .map((entry) => ({
+        senderId: entry.request.senderId,
+        text: entry.request.message,
+      }))
+      .filter((ref) => ref.text.trim().length > 0);
+    const filteredRecentGroupLines = rawRecentGroupLines.filter(
+      (line) => !batchMessageRefs.some((ref) => transcriptLineMatchesMessage(line, ref)),
+    );
+    // Track incremental background context per persistent group session so repeated turns
+    // never re-send already-synced group messages.
+    const sessionDeltaKey = resolvedSession ? `${resolvedSession.session.id}::${groupId}` : null;
+    const recentGroupDelta =
+      sessionDeltaKey && filteredRecentGroupLines.length > 0
+        ? computeIncrementalGroupContextLines({
+            previousState: resolvedSession?.reused
+              ? this.syncedGroupContextBySession.get(sessionDeltaKey)
+              : undefined,
+            incomingWindow: filteredRecentGroupLines,
+            currentMessageText: latest.message,
+            currentSenderId: latest.senderId,
+            maxLines: 12,
+          })
+        : null;
+    const recentGroupLines = recentGroupDelta
+      ? recentGroupDelta.deltaLines
+      : filteredRecentGroupLines;
 
     const prompt = this.buildSandboxedGroupPrompt({
       secretaryName,
@@ -808,6 +843,16 @@ export class GroupChatWorkerPool {
         model: effectiveModel,
         error: outcome.error ?? `${providerLabel} 未返回有效群聊回复。`,
       };
+    }
+
+    if (sessionDeltaKey && recentGroupDelta) {
+      this.syncedGroupContextBySession.delete(sessionDeltaKey);
+      this.syncedGroupContextBySession.set(sessionDeltaKey, recentGroupDelta.nextState);
+      while (this.syncedGroupContextBySession.size > 128) {
+        const oldestKey = this.syncedGroupContextBySession.keys().next().value;
+        if (oldestKey === undefined) break;
+        this.syncedGroupContextBySession.delete(oldestKey);
+      }
     }
 
     if (this.sessionManager && resolvedSession && sanitizedReply !== "[SILENT]") {

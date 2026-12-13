@@ -3029,11 +3029,12 @@ export function QqBotPluginWorkspace() {
               ) : null}
 
               <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/8 px-3 py-2 text-xs leading-relaxed text-emerald-300/95">
-                主秘书统一口径与防注入隔离：主人唯一 QQ 私聊直连持久主线程（共享桌面工作区与{" "}
+                主秘书统一口径与按人隔离：主人唯一 QQ 私聊与主人 QQ
+                群聊均直连持久主线程（共享桌面工作区与{" "}
                 <code className="rounded bg-black/20 px-1 py-0.5 font-mono text-[11px]">
                   private/chief
                 </code>
-                ，已彻底移除旧式草稿劫持）；授权群聊运行在工具剥离沙箱并硬编码锁定{" "}
+                ，已彻底移除旧式草稿劫持）；非主人群友运行在无工具防注入沙箱并硬编码锁定{" "}
                 <code className="rounded bg-black/20 px-1 py-0.5 font-mono text-[11px]">
                   social/qq-group-&lt;gid&gt;
                 </code>

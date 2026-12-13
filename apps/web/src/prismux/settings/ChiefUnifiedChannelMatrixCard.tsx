@@ -310,9 +310,8 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
             ) : null}
           </div>
           <p className="text-[11.5px] leading-relaxed text-muted-foreground">
-            桌面工作区、本人 QQ
-            私聊与白名单邮件共享唯一持久化主秘书线程，重任务异步委派子代理绝不卡死对话；QQ
-            群聊运行于独立无工具防注入沙箱。
+            桌面工作区、本人 QQ 私聊、主人 QQ
+            群聊与白名单邮件共享唯一持久化主秘书线程，重任务异步委派子代理绝不卡死对话；非主人群友发言走无工具防注入沙箱隔离。
           </p>
         </div>
 
@@ -420,7 +419,7 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
               <ShieldCheckIcon className="size-3.5 text-emerald-500" />
-              授权 QQ 群聊（防注入隔离沙箱）
+              授权 QQ 群聊（主人主线 · 群友沙箱）
             </span>
             {!chiefEnabled ? (
               <Badge variant="error" size="sm" className="gap-1">
@@ -429,13 +428,13 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
               </Badge>
             ) : (
               <Badge variant={qqGroupCount > 0 ? "success" : "outline"} size="sm">
-                {qqGroupCount} 个群 · 禁派任务
+                {qqGroupCount} 个群 · 按人隔离
               </Badge>
             )}
           </div>
           <p className="text-[11px] leading-relaxed text-muted-foreground">
-            独立无工具 Worker 池 + SQLite 单群命名空间物理隔离 + 永久禁个人
-            AGY，仅支持闲聊、公告精华查询与脱敏只读进度。
+            主人核验发言直连主秘书主线程（单人白名单下个人订阅号免签直通）；非主人群友运行于无工具防注入沙箱与
+            SQLite 单群命名空间物理隔离，严禁群友派发任务。
           </p>
           <div className="flex justify-end">
             <Button

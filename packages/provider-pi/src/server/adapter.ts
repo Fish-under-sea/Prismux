@@ -1641,7 +1641,14 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       const scheduleStreamFlush =
         /* Provider events include streaming deltas; avoid a span for each update. */
         Effect.fnUntraced(function* (turn: ActivePiTurn, item: PiStreamItemState) {
-          if (item.flushScheduled || item.completed) return;
+          if (item.completed) return;
+          if (!item.published && item.text.length > 0) {
+            // Publish the first streamed token immediately so users never wait STREAM_FLUSH_MS
+            // before seeing the first character or reasoning token.
+            yield* emitStreamItem(turn, item, true);
+            return;
+          }
+          if (item.flushScheduled) return;
           item.flushScheduled = true;
           yield* Effect.sleep(Duration.millis(STREAM_FLUSH_MS)).pipe(
             Effect.andThen(
@@ -2941,7 +2948,13 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             if (turn !== null) yield* emitToolItem(turn, event, "update");
             return;
           case "tool_execution_end":
-            if (turn !== null) yield* emitToolItem(turn, event, "end");
+            if (turn !== null) {
+              yield* emitToolItem(turn, event, "end");
+              // Mark the start of the post-tool LLM request step so TTFT accurately covers
+              // upstream upload & prefill before message_start arrives (parallel tools safely
+              // advance the anonymous step start until message_start adopts it).
+              turn.stepTiming.startStep(yield* Clock.currentTimeMillis);
+            }
             return;
           case "compaction_start": {
             if (turn === null) return;
@@ -3655,7 +3668,6 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             stateData = undefined;
           }
           stateData ??= yield* request({ type: "get_state" });
-          if (discoveredModels === null) yield* discoverModels();
           contextWindow = rememberModelContextWindow(recordField(stateData, "model"));
           // Capture each baseline before applying selections so our own choices cannot become Pi defaults.
           if (baselineModel === null && appliedModel === null) {
@@ -3729,8 +3741,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             }
             threadState = { providerThread, activeTurn: null, supersededSessionFiles: new Set() };
           }
-          const baselineEntries = yield* request({ type: "get_entries" }).pipe(
-            Effect.orElseSucceed(() => undefined),
+          const [, baselineEntries] = yield* Effect.all(
+            [
+              discoveredModels === null ? discoverModels() : Effect.void,
+              request({ type: "get_entries" }).pipe(Effect.orElseSucceed(() => undefined)),
+            ],
+            { concurrency: "unbounded" },
           );
           lastKnownLeaf = recordString(baselineEntries, "leafId") ?? null;
           leafCursorStale = baselineEntries === undefined;
@@ -4079,6 +4095,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                     kind: "turn_start",
                   });
                 } else if (payload !== null) {
+                  activeTurn.stepTiming.startStep(DateTime.toEpochMillis(startedAt));
                   yield* sendPrompt({
                     providerTurnId: providerTurn.id,
                     kind: "turn_start",
