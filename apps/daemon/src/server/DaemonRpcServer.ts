@@ -3915,7 +3915,21 @@ export class DaemonRpcServer {
     if (pathname.startsWith("/v1/plugins/runtime/")) {
       req.setTimeout(0);
       res.setTimeout(0);
-      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      const upperMethod = method.toUpperCase();
+      const runtimeMatch = /^\/v1\/plugins\/runtime\/([a-z0-9][a-z0-9._-]{0,63})(\/.*)$/i.exec(
+        pathname,
+      );
+      const allowQueryTokenForPluginAsset =
+        runtimeMatch !== null &&
+        runtimeMatch[1] === "qq" &&
+        runtimeMatch[2] === "/avatar" &&
+        (upperMethod === "GET" || upperMethod === "HEAD");
+      const trustedCallerScope = this.authenticateHttpRequest(
+        req,
+        res,
+        allowQueryTokenForPluginAsset ? requestUrl : undefined,
+        allowQueryTokenForPluginAsset,
+      );
       if (trustedCallerScope === null) return true;
       if (trustedCallerScope !== "owner_chief") {
         writeJsonResponse(res, 403, {
@@ -3925,9 +3939,6 @@ export class DaemonRpcServer {
         });
         return true;
       }
-      const runtimeMatch = /^\/v1\/plugins\/runtime\/([a-z0-9][a-z0-9._-]{0,63})(\/.*)$/i.exec(
-        pathname,
-      );
       if (!runtimeMatch) {
         writeJsonResponse(res, 404, {
           ok: false,
@@ -3946,9 +3957,9 @@ export class DaemonRpcServer {
         });
         return true;
       }
-      const upperMethod = method.toUpperCase();
       if (
         upperMethod !== "GET" &&
+        upperMethod !== "HEAD" &&
         upperMethod !== "POST" &&
         upperMethod !== "PUT" &&
         upperMethod !== "DELETE"
@@ -3961,7 +3972,8 @@ export class DaemonRpcServer {
         return true;
       }
       const canonicalPluginPath = `/plugins/${targetPluginId}${subPath}`;
-      const matched = this.pluginHost.matchRoute(upperMethod, canonicalPluginPath);
+      const matchMethod = upperMethod === "HEAD" ? "GET" : upperMethod;
+      const matched = this.pluginHost.matchRoute(matchMethod, canonicalPluginPath);
       if (
         !matched ||
         matched.pluginId !== targetPluginId ||
@@ -4011,6 +4023,31 @@ export class DaemonRpcServer {
             this.qqGroupPolicyStore.upsertPolicy(rawGid.trim(), {});
           }
         }
+      }
+      if (
+        isRecord(output) &&
+        output["__binaryResponse"] === true &&
+        Buffer.isBuffer(output["body"]) &&
+        typeof output["contentType"] === "string"
+      ) {
+        const statusCode = typeof output["statusCode"] === "number" ? output["statusCode"] : 200;
+        const rawBytes = output["body"];
+        const cacheControl =
+          typeof output["cacheControl"] === "string"
+            ? output["cacheControl"]
+            : "private, max-age=86400";
+        res.writeHead(statusCode, {
+          "Content-Type": output["contentType"],
+          "Content-Length": String(rawBytes.length),
+          "Cache-Control": cacheControl,
+          "X-Content-Type-Options": "nosniff",
+        });
+        if (upperMethod === "HEAD") {
+          res.end();
+        } else {
+          res.end(rawBytes);
+        }
+        return true;
       }
       if (
         isRecord(output) &&

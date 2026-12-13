@@ -31,6 +31,13 @@ import type {
   QqOutboundDeliveryMode,
 } from "@prismux/protocol";
 import {
+  buildOfficialQqAvatarUrl,
+  detectImageContentType,
+  QqAvatarCacheProxy,
+  type QqAvatarEntityType,
+  type QqAvatarFetchResult,
+} from "./avatarProxy.js";
+import {
   OneBotCapabilityAdapter,
   type OneBotCapabilitySnapshot,
   type OneBotGroupListEntry,
@@ -5115,6 +5122,29 @@ export function applyWithOptions(
       runtime.cleanupLegacyNeroNet(),
     );
     ctx.registerRoute?.("GET", "/plugins/qq/groups/live", async () => runtime.listLiveGroups());
+    const avatarProxy = new QqAvatarCacheProxy({
+      dataDir: ctx.dataDir ?? join(tmpdir(), "prismux-qq"),
+    });
+    ctx.registerRoute?.(
+      "GET",
+      "/plugins/qq/avatar",
+      async (_body?: unknown, meta?: { query?: Record<string, string> }) => {
+        const result = await avatarProxy.resolveAvatar(meta?.query?.["type"], meta?.query?.["id"]);
+        if (!result.ok) {
+          return {
+            statusCode: result.statusCode,
+            body: { ok: false, error: result.error },
+          };
+        }
+        return {
+          __binaryResponse: true,
+          statusCode: 200,
+          contentType: result.contentType,
+          body: result.bytes,
+          cacheControl: "private, max-age=86400",
+        };
+      },
+    );
     ctx.registerRoute?.("GET", "/plugins/qq/group-feed/groups", async () => {
       const feedRes = await runtime.listGroupFeedGroups();
       const status = runtime.getStatus();
@@ -5501,11 +5531,16 @@ export function apply(ctx: PluginContext): void {
 }
 
 export {
+  buildOfficialQqAvatarUrl,
+  detectImageContentType,
   extractQqInboundMedia,
   extractVideoKeyframesWithFfmpeg,
   QQ_MAX_FILE_BYTES,
   QQ_MAX_IMAGE_BYTES,
+  QqAvatarCacheProxy,
   sniffMimeFromBytes,
   type ExtractQqInboundMediaOptions,
   type ExtractQqInboundMediaResult,
+  type QqAvatarEntityType,
+  type QqAvatarFetchResult,
 };

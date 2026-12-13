@@ -1973,6 +1973,24 @@ export class PrismuxDaemonClient {
     return `${base}/v1/chief/avatar?${params.toString()}`;
   }
 
+  buildQqAvatarUrl(type: "group" | "user", id?: string | null): string | null {
+    const cleanId = typeof id === "string" ? id.trim() : "";
+    if (!/^\d{5,15}$/.test(cleanId)) {
+      return null;
+    }
+    const base = this.cachedInfo.baseUrl ? normalizeBaseUrl(this.cachedInfo.baseUrl) : "";
+    if (!base) {
+      return null;
+    }
+    const params = new URLSearchParams();
+    params.set("type", type);
+    params.set("id", cleanId);
+    if (this.cachedInfo.token) {
+      params.set("token", this.cachedInfo.token);
+    }
+    return `${base}/v1/plugins/runtime/qq/avatar?${params.toString()}`;
+  }
+
   uploadChiefAvatar(payload: { imageBase64: string }): Promise<DaemonChiefAvatarUploadResponse> {
     return this.requestJson<DaemonChiefAvatarUploadResponse>("/v1/chief/avatar", {
       method: "PUT",

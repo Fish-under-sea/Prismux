@@ -2173,4 +2173,74 @@ describe("@prismux/plugin-qq v5 anthropomorphism, multi-backend capability & sec
     assert.equal(groupsPayload.compliance?.effectiveProvider, "pi");
     assert.equal(groupsPayload.compliance?.ownerOnlyLockRequired, true);
   });
+
+  test("QqAvatarCacheProxy enforces strict numeric ID validation, magic-byte sniffing, disk cache hit, and binary route response", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "prismux-qq-avatar-proxy-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+
+    const { QqAvatarCacheProxy, buildOfficialQqAvatarUrl, detectImageContentType } =
+      await import("../avatarProxy.js");
+
+    assert.equal(
+      buildOfficialQqAvatarUrl("group", "945310176"),
+      "https://p.qlogo.cn/gh/945310176/945310176/100",
+    );
+    assert.equal(
+      buildOfficialQqAvatarUrl("user", "1661715118"),
+      "https://q1.qlogo.cn/g?b=qq&nk=1661715118&s=100",
+    );
+
+    const pngHeader = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+      0x52,
+    ]);
+    assert.equal(detectImageContentType(pngHeader), "image/png");
+    assert.equal(detectImageContentType(Buffer.from("<html>not image</html>")), null);
+
+    let fetchCount = 0;
+    const proxy = new QqAvatarCacheProxy({
+      dataDir: dir,
+      fetchImpl: (async (url: string | URL | Request) => {
+        fetchCount += 1;
+        assert.equal(String(url), "https://p.qlogo.cn/gh/945310176/945310176/100");
+        return new Response(pngHeader, {
+          status: 200,
+          headers: { "Content-Type": "image/png" },
+        });
+      }) as typeof fetch,
+    });
+
+    // Reject SSRF / invalid types or IDs
+    const badType = await proxy.resolveAvatar("evil", "945310176");
+    assert.equal(badType.ok, false);
+    if (!badType.ok) assert.equal(badType.statusCode, 400);
+
+    const badId = await proxy.resolveAvatar("group", "123/../../etc/passwd");
+    assert.equal(badId.ok, false);
+    if (!badId.ok) assert.equal(badId.statusCode, 400);
+
+    // First fetch hits upstream and writes disk cache
+    const first = await proxy.resolveAvatar("group", "945310176");
+    assert.equal(first.ok, true);
+    if (first.ok) {
+      assert.equal(first.contentType, "image/png");
+      assert.equal(first.fromCache, false);
+    }
+    assert.equal(fetchCount, 1);
+
+    // Second proxy instance on same dataDir serves directly from disk cache with 0 upstream calls
+    const coldProxy = new QqAvatarCacheProxy({
+      dataDir: dir,
+      fetchImpl: (async () => {
+        throw new Error("should not call upstream when disk cache is fresh");
+      }) as typeof fetch,
+    });
+    const cached = await coldProxy.resolveAvatar("group", "945310176");
+    assert.equal(cached.ok, true);
+    if (cached.ok) {
+      assert.equal(cached.contentType, "image/png");
+      assert.equal(cached.fromCache, true);
+      assert.deepEqual(cached.bytes, pngHeader);
+    }
+  });
 });
