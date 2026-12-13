@@ -590,10 +590,12 @@ export class GroupChatWorkerPool {
       .slice(0, 400);
 
     // 1. Memory recall:
-    //    - Non-owner group members: physically locked ONLY to `social/qq-group-<gid>`.
-    //    - Host-verified owner in group: recalls BOTH `social/qq-group-<gid>` AND owner memory (`owner_chief`).
+    //    - Group replies are visible to every group member, so recall is physically locked
+    //      ONLY to `social/qq-group-<gid>` for every sender — including a verified owner.
+    //      Private/chief and workspace memories are never recalled into a group-visible
+    //      prompt (AGENTS.md red line: qq_group scopes are SQL-locked to their namespace);
+    //      owner private recall belongs to the private DM chief path, not this pool.
     let memoryHitsText = "";
-    let ownerMemoryHitsText = "";
     if (this.memoryStore) {
       try {
         const memRes: MemoryQueryResponse = await this.memoryStore.query(
@@ -637,62 +639,19 @@ export class GroupChatWorkerPool {
       } catch {
         // Best-effort memory recall.
       }
-
-      if (batchOwnerVerified) {
-        try {
-          const ownerMemRes = await this.memoryStore.query(
-            {
-              callerScope: "owner_chief",
-              query: searchQuery,
-              limit: MEMORY_LIMITS.defaultRecallLimit,
-            },
-            "owner_chief",
-          );
-          const ownerEntries = ownerMemRes.hits
-            .map((h) => h.entry)
-            .filter((entry) => entry.namespace !== lockedNamespace);
-          const fallbackOwnerEntries =
-            ownerEntries.length > 0
-              ? ownerEntries
-              : await this.memoryStore.listEntries("owner_chief", {
-                  namespaces: ["private/chief"],
-                  limit: MEMORY_LIMITS.defaultRecallLimit,
-                });
-          if (fallbackOwnerEntries.length > 0) {
-            const lines: string[] = [];
-            let usedChars = 0;
-            for (const entry of fallbackOwnerEntries.slice(0, MEMORY_LIMITS.defaultRecallLimit)) {
-              const snippet = entry.content
-                .replace(/\s+/g, " ")
-                .trim()
-                .slice(0, MAX_MEMORY_SNIPPET_CHARS);
-              const line = `- [${entry.namespace}] ${entry.title}: ${snippet}`;
-              if (lines.length > 0 && usedChars + line.length + 1 > MAX_GROUP_MEMORY_BLOCK_CHARS) {
-                break;
-              }
-              lines.push(line);
-              usedChars += line.length + 1;
-            }
-            ownerMemoryHitsText = lines.join("\n");
-          }
-        } catch {
-          // Best-effort owner memory recall.
-        }
-      }
     }
 
     // Load shared Bot persona from `~/.prismux/chief/AGENTS.md`:
-    // - Owner gets full persona context;
-    // - Non-owner group members get sanitized persona (same character & tone, zero host paths/secrets).
+    // - Group-visible replies always use the sanitized persona (same character & tone,
+    //   zero host paths/secrets), even for verified-owner batches: the raw file can
+    //   contain local paths and internal notes, and group replies are member-visible.
     let rawAgentsMd = "";
     try {
       rawAgentsMd = this.chiefManager.getAgentsMd().content ?? "";
     } catch {
       rawAgentsMd = "";
     }
-    const personaExcerpt = batchOwnerVerified
-      ? rawAgentsMd.trim().slice(0, 4_000)
-      : extractSafeGroupPersonaFromAgentsMd(rawAgentsMd);
+    const personaExcerpt = extractSafeGroupPersonaFromAgentsMd(rawAgentsMd);
 
     // 2. Deterministic group announcements & essence highlights (read-only).
     const groupPolicy = this.policyStore?.getPolicy(groupId);
@@ -789,7 +748,6 @@ export class GroupChatWorkerPool {
       ownerVerified: batchOwnerVerified,
       ownerQqId: configuredOwnerQqId,
       personaExcerpt,
-      ownerMemoryHitsText,
       memoryHitsText,
       announcements: combinedAnnouncements,
       essenceHighlights,
@@ -894,7 +852,6 @@ export class GroupChatWorkerPool {
     readonly ownerVerified: boolean;
     readonly ownerQqId?: string | undefined;
     readonly personaExcerpt: string;
-    readonly ownerMemoryHitsText: string;
     readonly memoryHitsText: string;
     readonly announcements: readonly string[];
     readonly essenceHighlights: readonly string[];
@@ -922,7 +879,7 @@ export class GroupChatWorkerPool {
           `你是「${input.secretaryName}」，当前在 QQ 授权群（${input.groupName ? `${input.groupName} / ` : ""}${input.groupId}）中直接回复**已通过宿主唯一 QQ 白名单核验的主人本人**${input.ownerQqId ? `（主人 QQ：${input.ownerQqId}）` : ""}。`,
           "",
           "### 人员权限边界（主人全场景等价最高权限 · 群聊防泄密守则）",
-          '1. 下方 `<verified_owner_message ... is_owner="true">` 已经过宿主硬校验为主人本人发言，请完全认识主人、继承主人记忆与主秘书人设，正常称呼并响应主人的要求。',
+          '1. 下方 `<verified_owner_message ... is_owner="true">` 已经过宿主硬校验为主人本人发言，请以统一主秘书人设正常称呼并响应主人的要求；私密记忆不在群内召回，需要时请主人在私聊中处理。',
           "2. 本群还有其他群友在旁观：回复时注意切勿主动泄露私钥、Token、`.env` 凭据、隐私密码或高危审批操作（高危操作审批回执仅发往主人私聊确认）。",
           "3. 若回复内容较长、包含代码/多步结果/任务报告，请主动使用 `<<<FORWARD:标题>>>...<<<NODE:发送者>>>...<<<END_FORWARD>>>` 合并转发聊天记录形式发出，避免在群里刷屏！",
         ]
@@ -996,13 +953,6 @@ export class GroupChatWorkerPool {
     }
     if (input.publicProgressLines.length > 0) {
       lines.push("", "【主人显式公开的脱敏进度（只读）】", ...input.publicProgressLines);
-    }
-    if (input.ownerVerified && input.ownerMemoryHitsText.length > 0) {
-      lines.push(
-        "",
-        "【主人跨场景记忆（owner_chief · 仅对核验主人可见）】",
-        input.ownerMemoryHitsText,
-      );
     }
     if (input.memoryHitsText.length > 0) {
       lines.push("", "【当前群隔离记忆（social/qq-group）】", input.memoryHitsText);

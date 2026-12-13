@@ -975,10 +975,18 @@ describe("Chief v5 concurrency, Fast-Ack pushback, and QQ group anti-injection s
       const ownerPrompt = promptsSeen[1] ?? "";
       assert.match(ownerPrompt, /<verified_owner_message/);
       assert.match(ownerPrompt, /is_owner="true"/);
-      assert.match(
-        ownerPrompt,
-        /星夜紫/,
-        "Verified owner MUST recall private/chief memory in group",
+      // Group-visible replies must never recall private/chief memory, even for a
+      // verified owner: the whole group can read the reply. Private recall lives
+      // in the DM chief path only.
+      assert.equal(
+        ownerPrompt.includes("星夜紫"),
+        false,
+        "private/chief memory MUST NEVER enter a group-visible prompt, even for verified owner",
+      );
+      assert.equal(
+        ownerPrompt.includes("secret.db"),
+        false,
+        "Raw host paths must be scrubbed from group persona even for verified owner",
       );
 
       // 3. ChiefIngressDispatcher: owner-in-group STILL enforces AGY_MULTI_USER_FORBIDDEN when AGY has no fallback,

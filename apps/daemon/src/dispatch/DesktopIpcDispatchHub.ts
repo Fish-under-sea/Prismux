@@ -222,14 +222,14 @@ export class DesktopIpcDispatchHub {
     const request = this.validateDispatchRequest(rawRequest);
     const routed = this.router.route(request);
 
+    // Security boundary: auth mode and verified-owner identity are daemon-owned facts; never forward caller-supplied `probeSnapshot`/`ownerVerified`.
+    // A forged `api_or_custom` snapshot previously bypassed every waiver gate; the guard resolves auth mode via its own probe service instead.
     const decision: AntigravityGuardDecision = await this.policyGuard.evaluateDispatchAsync({
       callerKind: request.callerKind,
       targetProvider: routed.provider,
       targetModelId: routed.modelId,
       explicitAntigravityRequested: routed.explicitAntigravityRequested,
       ...(request.callerScope !== undefined ? { callerScope: request.callerScope } : {}),
-      ...(request.ownerVerified !== undefined ? { ownerVerified: request.ownerVerified } : {}),
-      ...(request.probeSnapshot !== undefined ? { probeSnapshot: request.probeSnapshot } : {}),
     });
 
     if (!decision.allowed) {

@@ -910,6 +910,44 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     assert.equal(executedHeadless.length, 2);
   });
 
+  test("DesktopIpcDispatchHub ignores caller-forged probeSnapshot and ownerVerified (daemon-owned auth facts)", async () => {
+    const dataDir = makeTempDir("pmx-forged-probe-");
+    const emptyHome = makeTempDir("pmx-forged-probe-home-");
+    const policyStore = new AntigravityPolicyStore({ dataDir });
+    const policyGuard = new AntigravityPolicyGuard(policyStore);
+    const hub = new DesktopIpcDispatchHub({
+      dataDir,
+      router: new TaskDispatchRouter({ dataDir, homeDir: emptyHome, env: {} }),
+      policyGuard,
+    });
+
+    // Forged snapshot claims `api_or_custom` (zero-waiver pass-through) and the caller
+    // asserts `ownerVerified: true`. Neither may short-circuit the daemon's own probe:
+    // personal AGY + third-party model must stay locked under the unsigned waiver.
+    await assert.rejects(
+      hub.dispatchThread({
+        taskId: "forged-probe-agy-third-party",
+        prompt: "use claude inside agy",
+        workspacePath: dataDir,
+        callerKind: "secretary_qq",
+        provider: "antigravity",
+        modelId: "claude-opus-5-5-thinking",
+        callerScope: "owner_chief",
+        ownerVerified: true,
+        probeSnapshot: {
+          providerId: "antigravity",
+          authMode: "api_or_custom",
+          authSource: "ccs_or_magpie",
+          authLabel: "CCS / Magpie",
+          endpoint: "https://ccs.local/v1",
+        },
+      }),
+      (error: unknown) =>
+        error instanceof AntigravityGuardDeniedError &&
+        error.reasonCode === "AGY_THIRD_PARTY_MODEL_LOCKED",
+    );
+  });
+
   test("OvernightFactory v3: skips heavy Oracle second-review by default, hard-refuses unattended AGY, and stages interactive Gmail AGY requests as Draft-Only", async () => {
     const rootDir = makeTempDir("pmx-v3-overnight-");
     const emptyHome = makeTempDir("pmx-v3-overnight-home-");

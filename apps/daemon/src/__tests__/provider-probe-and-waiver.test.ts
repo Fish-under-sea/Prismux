@@ -743,6 +743,25 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
     const ready = await daemon.start();
     cleanups.push(() => daemon.stop());
 
+    // Auth classification is daemon-owned (the dispatch hub ignores any client-supplied
+    // probeSnapshot), so stub the daemon's own probe service to classify Codex as
+    // subscription_oauth deterministically instead of forging snapshots in requests.
+    const originalProbeProvider = daemon.providerProbeService.probeProvider.bind(
+      daemon.providerProbeService,
+    );
+    daemon.providerProbeService.probeProvider = async (providerId, options) => {
+      const snapshot = await originalProbeProvider(providerId, options);
+      return providerId === "codex"
+        ? {
+            ...snapshot,
+            authMode: "subscription_oauth" as const,
+            authSource: "official_oauth" as const,
+            authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
+            endpoint: null,
+          }
+        : snapshot;
+    };
+
     const headers = {
       Authorization: `Bearer ${token}`,
       "content-type": "application/json",
@@ -800,13 +819,6 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
         workspacePath: dataDir,
         callerKind: "swarm",
         provider: "codex",
-        probeSnapshot: {
-          providerId: "codex",
-          authMode: "subscription_oauth",
-          authSource: "official_oauth",
-          authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
-          endpoint: null,
-        },
       }),
     });
     assert.equal(blockedRes.status, 403);
@@ -843,13 +855,6 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
         workspacePath: dataDir,
         callerKind: "swarm",
         provider: "codex",
-        probeSnapshot: {
-          providerId: "codex",
-          authMode: "subscription_oauth",
-          authSource: "official_oauth",
-          authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
-          endpoint: null,
-        },
       }),
     });
     assert.equal(allowedRes.status, 200);
@@ -873,13 +878,6 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
         workspacePath: dataDir,
         callerKind: "swarm",
         provider: "codex",
-        probeSnapshot: {
-          providerId: "codex",
-          authMode: "subscription_oauth",
-          authSource: "official_oauth",
-          authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
-          endpoint: null,
-        },
       }),
     });
     assert.equal(relockedRes.status, 403);
