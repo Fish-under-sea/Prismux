@@ -178,6 +178,7 @@ export type DshActivityCategory =
   | "webSearch"
   | "webFetch"
   | "subagents"
+  | "taskReceipt"
   | "plan"
   | "questions"
   | "tools"
@@ -624,13 +625,20 @@ export function classifyWorkEntryActivity(entry: WorkLogEntry): DshActivityCateg
   if (entry.itemType === "handoff" || entry.projectedItem?.item.type === "handoff") {
     return "context";
   }
-  if (
-    entry.itemType === "subagent" ||
-    entry.structuredPayload?.type === "notification" ||
-    entry.itemType === "notification" ||
-    entry.projectedItem?.item.type === "thread_created"
-  ) {
+  if (entry.itemType === "subagent" || entry.projectedItem?.item.type === "thread_created") {
     return "subagents";
+  }
+  if (entry.structuredPayload?.type === "notification" || entry.itemType === "notification") {
+    const projectedNotification =
+      entry.projectedItem?.item.type === "notification"
+        ? entry.projectedItem.item
+        : entry.structuredPayload?.type === "notification"
+          ? entry.structuredPayload
+          : null;
+    if (projectedNotification?.source.kind === "subagent") {
+      return "subagents";
+    }
+    return "taskReceipt";
   }
   const toolName = workEntryToolNameLower(entry);
   if (
@@ -731,6 +739,8 @@ export function dshActivityCategoryIconName(category: DshActivityCategory): Work
       return "browser";
     case "subagents":
       return "bot";
+    case "taskReceipt":
+      return "list-todo";
     case "plan":
       return "list-todo";
     case "questions":
@@ -944,6 +954,7 @@ const LIVE_VERB_ZH: Readonly<Record<DshActivityCategory, string>> = {
   webSearch: "正在搜索网页",
   webFetch: "正在获取网页",
   subagents: "正在协调子智能体",
+  taskReceipt: "正在处理任务回执",
   plan: "正在更新计划",
   questions: "正在等待确认",
   context: "正在注入上下文",
@@ -973,6 +984,7 @@ const LIVE_VERB_EN: Readonly<Record<DshActivityCategory, string>> = {
   webSearch: "Searching web",
   webFetch: "Fetching web page",
   subagents: "Coordinating subagent",
+  taskReceipt: "Processing task update",
   plan: "Updating plan",
   questions: "Waiting for confirmation",
   context: "Injecting context",
@@ -1039,6 +1051,7 @@ const CLOSED_CHIP_ZH: Readonly<
   webSearch: { primary: "已搜索网页", secondary: "搜索了网页" },
   webFetch: { primary: "已获取网页", secondary: "获取了网页" },
   subagents: { primary: "已协调子智能体", secondary: "协调了子智能体" },
+  taskReceipt: { primary: "已收到任务回执", secondary: "收到了任务回执" },
   plan: { primary: "已更新计划", secondary: "更新了计划" },
   questions: { primary: "已完成交互", secondary: "完成了交互" },
   context: { primary: "已注入上下文", secondary: "注入了上下文" },
@@ -1058,6 +1071,7 @@ const CLOSED_CHIP_EN: Readonly<Record<DshActivityCategory, string>> = {
   webSearch: "Searched web",
   webFetch: "Fetched web pages",
   subagents: "Coordinated subagents",
+  taskReceipt: "Received task updates",
   plan: "Updated plan",
   questions: "Completed prompts",
   context: "Injected context",
@@ -1949,7 +1963,7 @@ export function localizeWorkStepLabel(rawLabel: string, locale?: string): string
 }
 
 const STEP_ACCENT_LEAD_VERB_PATTERN =
-  /^(正在运行命令|准备运行命令|运行命令|执行了命令|已执行命令|正在思考|思考了|思考|正在读取文件|准备读取文件|正在读取|已读取文件|已读取|正在查看图片|已查看图片|正在搜索代码|准备搜索代码|正在搜索网页|正在搜索|已搜索代码|已搜索网页|已搜索文件|已搜索|正在编辑文件|准备编辑文件|正在修改|修改了文件|已修改|正在写入文件|准备写入文件|正在写入|已写入文件|已写入|已删除|正在运行代码|运行了代码|正在运行|已运行|正在获取网页|已获取网页|网页搜索|网页抓取|正在协调子智能体|准备协调子智能体|已协调子智能体|协调子智能体|子智能体回执|子智能体|正在更新计划|已更新计划|任务清单|任务|正在等待确认|已完成交互|正在注入上下文|已注入上下文|上下文注入|正在加载技能|已加载技能|加载技能|正在调用工具|准备调用工具|已调用工具|工具调用|MCP 工具|已拒绝|已停止|Running command|Preparing command|Run command|Ran commands|Ran command|Analyzing request|Analyzed request|Thinking|Thought|Reading file|Preparing to read file|Reading|Read files|Read|Viewing image|Viewed images|Searching code|Preparing to search code|Searching web|Searching|Searched code|Searched web|Searched files|Searched|Editing file|Preparing to edit file|Editing|Edited files|Edited|Writing file|Preparing to write file|Writing|Wrote files|Wrote|Deleted|Running code|Ran code|Running|Ran|Fetching web page|Fetched web pages|Web search|Web fetch|Coordinating subagent|Preparing subagent|Coordinated subagents|Subagent update|Subagent|Updating plan|Updated plan|Task list|Tasks|Waiting for confirmation|Completed prompts|Injecting context|Injected context|Context injection|Loading skill|Loaded skills|Load skill|Calling tool|Preparing tool call|Used tools|Tool call|MCP tool|Declined|Stopped)(?:\s+(.+))?$/iu;
+  /^(正在运行命令|准备运行命令|运行命令|执行了命令|已执行命令|正在思考|思考了|思考|正在读取文件|准备读取文件|正在读取|已读取文件|已读取|正在查看图片|已查看图片|正在搜索代码|准备搜索代码|正在搜索网页|正在搜索|已搜索代码|已搜索网页|已搜索文件|已搜索|正在编辑文件|准备编辑文件|正在修改|修改了文件|已修改|正在写入文件|准备写入文件|正在写入|已写入文件|已写入|已删除|正在运行代码|运行了代码|正在运行|已运行|正在获取网页|已获取网页|网页搜索|网页抓取|正在协调子智能体|准备协调子智能体|已协调子智能体|协调子智能体|子智能体回执|子智能体|正在处理任务回执|已收到任务回执|委派任务回执|PR 监控回执|监控任务回执|后台命令回执|后台任务回执|任务回执|系统通知|正在更新计划|已更新计划|任务清单|任务|正在等待确认|已完成交互|正在注入上下文|已注入上下文|上下文注入|正在加载技能|已加载技能|加载技能|正在调用工具|准备调用工具|已调用工具|工具调用|MCP 工具|已拒绝|已停止|Running command|Preparing command|Run command|Ran commands|Ran command|Analyzing request|Analyzed request|Thinking|Thought|Reading file|Preparing to read file|Reading|Read files|Read|Viewing image|Viewed images|Searching code|Preparing to search code|Searching web|Searching|Searched code|Searched web|Searched files|Searched|Editing file|Preparing to edit file|Editing|Edited files|Edited|Writing file|Preparing to write file|Writing|Wrote files|Wrote|Deleted|Running code|Ran code|Running|Ran|Fetching web page|Fetched web pages|Web search|Web fetch|Coordinating subagent|Preparing subagent|Coordinated subagents|Subagent update|Subagent|Updating plan|Updated plan|Task list|Tasks|Waiting for confirmation|Completed prompts|Injecting context|Injected context|Context injection|Loading skill|Loaded skills|Load skill|Calling tool|Preparing tool call|Used tools|Tool call|MCP tool|Declined|Stopped)(?:\s+(.+))?$/iu;
 
 /**
  * Splits a work-step inline label into its leading action verb (tinted with `--pmx-accent-text`)

@@ -1,8 +1,16 @@
-import { ArrowUpRightIcon, BotIcon } from "lucide-react";
+import {
+  ActivityIcon,
+  ArrowUpRightIcon,
+  BellIcon,
+  BotIcon,
+  GitPullRequestIcon,
+  ListChecksIcon,
+  TerminalIcon,
+} from "lucide-react";
 import { use, useId, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { notificationChildThreadId } from "@prismux/client-runtime/state/thread-execution";
 import { formatSubagentDisplayTitle } from "@prismux/client-runtime/state/subagent-display";
-import type { ThreadId } from "@prismux/core-contracts";
+import type { OrchestrationV2NotificationSource, ThreadId } from "@prismux/core-contracts";
 import { cn } from "~/lib/utils";
 import { TimelineRowCtx, WorkGroupViewCtx, type TimelineWorkEntry } from "./timelineRowContext";
 import { DshDisclosureLeadingSlot, SmoothDisclosure } from "./TimelineDisclosurePrimitives";
@@ -11,8 +19,14 @@ function getSubagentStepCopy(locale: string | undefined) {
   const zh = !locale || locale.toLowerCase().startsWith("zh");
   return {
     zh,
-    notificationPrefix: zh ? "子智能体回执" : "Subagent update",
-    notificationFallback: zh ? "子智能体回执" : "Subagent notification",
+    subagentNotificationPrefix: zh ? "子智能体回执" : "Subagent update",
+    delegatedTaskNotificationPrefix: zh ? "委派任务回执" : "Delegated task update",
+    prMonitorNotificationPrefix: zh ? "PR 监控回执" : "PR monitor update",
+    monitorNotificationPrefix: zh ? "监控任务回执" : "Monitor update",
+    commandNotificationPrefix: zh ? "后台命令回执" : "Command update",
+    backgroundTaskNotificationPrefix: zh ? "后台任务回执" : "Background task update",
+    systemNotificationPrefix: zh ? "系统通知" : "System notice",
+    taskNotificationFallback: zh ? "任务回执" : "Task update",
     subagentPrefix: zh ? "协调子智能体" : "Subagent",
     subagentFallback: zh ? "子智能体" : "Subagent",
     openSubThread: zh ? "打开子会话" : "Open sub-thread",
@@ -24,6 +38,47 @@ function getSubagentStepCopy(locale: string | undefined) {
     statusStopped: zh ? "已停止" : "Stopped",
     statusCompleted: zh ? "已完成" : "Completed",
   };
+}
+
+type NotificationReceiptCategory =
+  | "subagent"
+  | "delegated_task"
+  | "pr_monitor"
+  | "monitor"
+  | "command"
+  | "background_task"
+  | "system"
+  | "generic_task";
+
+function resolveNotificationReceiptMeta(
+  source: OrchestrationV2NotificationSource | undefined,
+  copy: SubagentStepCopy,
+): {
+  readonly category: NotificationReceiptCategory;
+  readonly prefix: string;
+} {
+  if (!source) {
+    return { category: "generic_task", prefix: copy.taskNotificationFallback };
+  }
+  switch (source.kind) {
+    case "subagent":
+      return { category: "subagent", prefix: copy.subagentNotificationPrefix };
+    case "delegated_task":
+      return { category: "delegated_task", prefix: copy.delegatedTaskNotificationPrefix };
+    case "monitor":
+      if (source.pullRequest || (source.otherPullRequests && source.otherPullRequests.length > 0)) {
+        return { category: "pr_monitor", prefix: copy.prMonitorNotificationPrefix };
+      }
+      return { category: "monitor", prefix: copy.monitorNotificationPrefix };
+    case "command":
+      return { category: "command", prefix: copy.commandNotificationPrefix };
+    case "background_task":
+      return { category: "background_task", prefix: copy.backgroundTaskNotificationPrefix };
+    case "system":
+      return { category: "system", prefix: copy.systemNotificationPrefix };
+    default:
+      return { category: "generic_task", prefix: copy.taskNotificationFallback };
+  }
 }
 
 type SubagentStepCopy = ReturnType<typeof getSubagentStepCopy>;
@@ -52,6 +107,8 @@ function resolveSubagentStepFields(
   copy: SubagentStepCopy,
 ): {
   readonly kind: "subagent" | "notification";
+  readonly receiptCategory: NotificationReceiptCategory;
+  readonly headingPrefix: string;
   readonly heading: string;
   readonly prompt: string | null;
   readonly resultText: string | null;
@@ -87,6 +144,8 @@ function resolveSubagentStepFields(
     const modelLabel = [item.driver, rawModel].filter(Boolean).join(" / ");
     return {
       kind: "subagent",
+      receiptCategory: "subagent",
+      headingPrefix: copy.subagentPrefix,
       heading,
       prompt: item.prompt?.trim() || null,
       resultText: item.result?.trim() || item.progress?.trim() || workEntry.detail?.trim() || null,
@@ -99,6 +158,7 @@ function resolveSubagentStepFields(
 
   if (item?.type === "notification") {
     const childThreadId = notificationChildThreadId(item.source) ?? null;
+    const receiptMeta = resolveNotificationReceiptMeta(item.source, copy);
     const outcome = item.outcome;
     const statusTone: SubagentVisualTone =
       outcome === "failed"
@@ -110,7 +170,9 @@ function resolveSubagentStepFields(
             : "completed";
     return {
       kind: "notification",
-      heading: item.title?.trim() || workEntry.label?.trim() || copy.notificationFallback,
+      receiptCategory: receiptMeta.category,
+      headingPrefix: receiptMeta.prefix,
+      heading: item.title?.trim() || workEntry.label?.trim() || receiptMeta.prefix,
       prompt: null,
       resultText: item.detail?.trim() || workEntry.detail?.trim() || null,
       modelLabel: null,
@@ -131,7 +193,11 @@ function resolveSubagentStepFields(
     const kind = workEntry.itemType === "notification" ? "notification" : "subagent";
     return {
       kind,
-      heading: workEntry.label || copy.subagentFallback,
+      receiptCategory: kind === "notification" ? "generic_task" : "subagent",
+      headingPrefix: kind === "notification" ? copy.taskNotificationFallback : copy.subagentPrefix,
+      heading:
+        workEntry.label ||
+        (kind === "notification" ? copy.taskNotificationFallback : copy.subagentFallback),
       prompt: null,
       resultText: workEntry.detail?.trim() || null,
       modelLabel: null,
@@ -205,8 +271,28 @@ export function SubagentStepRow({
     }
   };
 
-  const headingPrefix =
-    info.kind === "notification" ? copy.notificationPrefix : copy.subagentPrefix;
+  const headingPrefix = info.headingPrefix;
+
+  const leadingIcon =
+    info.receiptCategory === "pr_monitor" ? (
+      <GitPullRequestIcon
+        aria-hidden="true"
+        strokeWidth={1.8}
+        className="block size-3.5 shrink-0"
+      />
+    ) : info.receiptCategory === "monitor" ? (
+      <ActivityIcon aria-hidden="true" strokeWidth={1.8} className="block size-3.5 shrink-0" />
+    ) : info.receiptCategory === "command" ? (
+      <TerminalIcon aria-hidden="true" strokeWidth={1.8} className="block size-3.5 shrink-0" />
+    ) : info.receiptCategory === "delegated_task" ||
+      info.receiptCategory === "background_task" ||
+      info.receiptCategory === "generic_task" ? (
+      <ListChecksIcon aria-hidden="true" strokeWidth={1.8} className="block size-3.5 shrink-0" />
+    ) : info.receiptCategory === "system" ? (
+      <BellIcon aria-hidden="true" strokeWidth={1.8} className="block size-3.5 shrink-0" />
+    ) : (
+      <BotIcon aria-hidden="true" strokeWidth={1.8} className="block size-3.5 shrink-0" />
+    );
 
   const statusDotStyle =
     info.statusTone === "completed"
@@ -242,9 +328,7 @@ export function SubagentStepRow({
           )}
         >
           <DshDisclosureLeadingSlot
-            icon={
-              <BotIcon aria-hidden="true" strokeWidth={1.8} className="block size-3.5 shrink-0" />
-            }
+            icon={leadingIcon}
             expandable={hasExpandableBody}
             expanded={expanded}
             groupScope="disclosure-row"

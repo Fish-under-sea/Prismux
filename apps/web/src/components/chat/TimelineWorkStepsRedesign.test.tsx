@@ -14,7 +14,12 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type ReasoningTranslationProvider,
 } from "@prismux/core-contracts";
-import { resolveWorkStepsPolicy, type WorkStepsPresentationPolicy } from "./dshWorkSteps.logic";
+import {
+  classifyWorkEntryActivity,
+  formatDshStepGroupSummary,
+  resolveWorkStepsPolicy,
+  type WorkStepsPresentationPolicy,
+} from "./dshWorkSteps.logic";
 import * as DateTime from "effect/DateTime";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -1215,6 +1220,54 @@ describe("1:1 DSH NEXT Thinking & Command/Tool hierarchy & disclosure guarantees
     expect(subHtml).toContain('data-open-subthread-action="true"');
     expect(subHtml).toContain("打开子会话");
     expect(subHtml).toContain("All tokens verified.");
+
+    // 7. Task/PR monitor notifications MUST NOT be conflated with "子智能体回执"
+    const prMonitorItem: OrchestrationV2ProjectedTurnItem["item"] = {
+      ...makeProjectedBase("notif-pr-1", "2026-11-25T08:50:00.000Z", "2026-11-25T08:50:01.000Z"),
+      type: "notification",
+      source: {
+        kind: "monitor",
+        pullRequest: {
+          host: "github.com",
+          repository: "Fish-under-sea/Prismux",
+          number: 541,
+          watchStartedAt: "2026-11-25T08:40:00.000Z" as never,
+          headSha: "abc123" as never,
+        },
+      },
+      outcome: "completed",
+      summary: "#541: checks passed",
+      title: "#541: checks passed",
+      detail: "All checks passed",
+    };
+    const prMonitorEntry: WorkLogEntry = {
+      id: "notif-pr-1",
+      createdAt: "2026-11-25T08:50:00.000Z",
+      label: "#541: checks passed",
+      tone: "info",
+      itemType: "notification",
+      toolLifecycleStatus: "completed",
+      structuredPayload: prMonitorItem,
+      projectedItem: {
+        position: 6,
+        visibility: "local",
+        sourceThreadId: ThreadId.make("thread-1"),
+        sourceItemId: prMonitorItem.id,
+        item: prMonitorItem,
+      },
+    };
+    expect(classifyWorkEntryActivity(prMonitorEntry)).toBe("taskReceipt");
+    expect(formatDshStepGroupSummary([prMonitorEntry], "zh-CN")).toBe("已收到任务回执");
+    const prMonitorHtml = renderToStaticMarkup(
+      <TimelineRowCtx value={expandedShared}>
+        <TimelineRowActivityCtx value={DEFAULT_ACTIVITY}>
+          <SimpleWorkEntryRow workEntry={prMonitorEntry} workspaceRoot="D:\\Fish-code\\Prismux" />
+        </TimelineRowActivityCtx>
+      </TimelineRowCtx>,
+    );
+    expect(prMonitorHtml).toContain("PR 监控回执");
+    expect(prMonitorHtml).toContain("#541: checks passed");
+    expect(prMonitorHtml).not.toContain("子智能体回执");
   });
 
   it("left-aligns disclosure chevron at the 16px leading column on wideIcon rows when collapsed and shrinks slot to size-4 when expanded", () => {
