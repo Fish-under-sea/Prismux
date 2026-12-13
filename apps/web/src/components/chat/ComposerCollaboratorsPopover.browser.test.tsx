@@ -461,8 +461,8 @@ describe("ComposerCollaboratorsPopover & inline slash-command chips (real Chrome
         ?.textContent,
     ).toContain("已选 1 个代理 · 2 组模型（最多委派 3 次）");
 
-    // Step row 1 up to reach per-agent cap 6 (1 + 5) -> both + buttons and add-model disable
-    for (let index = 0; index < 3; index += 1) {
+    // Step row 1 up to reach unified per-agent & total cap 10 (1 + 9) -> both + buttons and add-model disable
+    for (let index = 0; index < 7; index += 1) {
       await userEvent.click(
         document.querySelector<HTMLButtonElement>('[data-testid="composer-collab-inc-dsh-1"]')!,
       );

@@ -260,20 +260,21 @@ describe("composerCollaborators.logic — multi-agent, model & count clamping", 
       "gpt-5.3-codex",
     );
 
-    // Increment DSH to max 6 (clamped at 6)
-    for (let index = 0; index < 10; index += 1) {
+    // Increment DSH to max 9 when Codex already uses 1 (total 10/10)
+    for (let index = 0; index < 12; index += 1) {
       state = stepCollaboratorCount(state, dshEntry.instanceId, 1);
     }
     expect(state.find((item) => item.providerInstanceId === dshEntry.instanceId)?.maxCount).toBe(
-      MAX_COLLABORATOR_COUNT_PER_AGENT,
+      MAX_TOTAL_COLLABORATOR_COUNT - 1,
     );
+    expect(getTotalCollaboratorCount(state)).toBe(MAX_TOTAL_COLLABORATOR_COUNT);
+    expect(getRemainingCollaboratorCapacity(state)).toBe(0);
 
-    // Total is 7 (6 + 1), Codex can step to 2 (total 8) but no further
-    state = stepCollaboratorCount(state, codexApiEntry.instanceId, 1);
+    // Stepping Codex cannot exceed unified total cap 10
     state = stepCollaboratorCount(state, codexApiEntry.instanceId, 1);
     expect(
       state.find((item) => item.providerInstanceId === codexApiEntry.instanceId)?.maxCount,
-    ).toBe(2);
+    ).toBe(1);
     expect(getTotalCollaboratorCount(state)).toBe(MAX_TOTAL_COLLABORATOR_COUNT);
     expect(getRemainingCollaboratorCapacity(state)).toBe(0);
 
@@ -284,7 +285,21 @@ describe("composerCollaborators.logic — multi-agent, model & count clamping", 
     });
     expect(blockedAdd).toHaveLength(2);
 
-    // Decrement clamps at 1
+    // Removing Codex frees capacity so DSH alone can reach per-agent cap 10 (10/10)
+    state = removeCollaboratorSelection(state, codexApiEntry.instanceId);
+    state = stepCollaboratorCount(state, dshEntry.instanceId, 1);
+    state = stepCollaboratorCount(state, dshEntry.instanceId, 1);
+    expect(state.find((item) => item.providerInstanceId === dshEntry.instanceId)?.maxCount).toBe(
+      MAX_COLLABORATOR_COUNT_PER_AGENT,
+    );
+    expect(getTotalCollaboratorCount(state)).toBe(MAX_TOTAL_COLLABORATOR_COUNT);
+
+    // Re-add Codex after freeing 1 slot, then verify decrement clamps at 1 and clean removal
+    state = stepCollaboratorCount(state, dshEntry.instanceId, -1);
+    state = toggleCollaboratorSelection(state, {
+      providerInstanceId: codexApiEntry.instanceId,
+      defaultModel: "gpt-5.4",
+    });
     state = stepCollaboratorCount(state, codexApiEntry.instanceId, -1);
     state = stepCollaboratorCount(state, codexApiEntry.instanceId, -1);
     expect(
@@ -309,16 +324,32 @@ describe("composerCollaborators.logic — multi-agent, model & count clamping", 
         id: "dsh#1",
         providerInstanceId: dshEntry.instanceId,
         model: "deepseek-reasoner",
-        maxCount: 6,
+        maxCount: 10,
+      },
+    ]);
+    expect(getTotalCollaboratorCount(normalized)).toBe(10);
+
+    // Cross-provider cap splits cleanly at unified global cap 10
+    const splitNormalized = normalizeCollaboratorSelections([
+      { providerInstanceId: dshEntry.instanceId, model: "deepseek-reasoner", maxCount: 7 },
+      { providerInstanceId: codexApiEntry.instanceId, model: "gpt-5.4", maxCount: 5 },
+      { providerInstanceId: ollamaEntry.instanceId, model: "qwen3-coder:32b", maxCount: 2 },
+    ]);
+    expect(splitNormalized).toEqual([
+      {
+        id: "dsh#1",
+        providerInstanceId: dshEntry.instanceId,
+        model: "deepseek-reasoner",
+        maxCount: 7,
       },
       {
         id: "codex#1",
         providerInstanceId: codexApiEntry.instanceId,
         model: "gpt-5.4",
-        maxCount: 2,
+        maxCount: 3,
       },
     ]);
-    expect(getTotalCollaboratorCount(normalized)).toBe(8);
+    expect(getTotalCollaboratorCount(splitNormalized)).toBe(10);
 
     // Deduplicates duplicate explicit row ids while preserving distinct rows under the same provider
     const multiRow = normalizeCollaboratorSelections([
@@ -326,7 +357,7 @@ describe("composerCollaborators.logic — multi-agent, model & count clamping", 
         id: "row-a",
         providerInstanceId: dshEntry.instanceId,
         model: "deepseek-reasoner",
-        maxCount: 2,
+        maxCount: 4,
       },
       {
         id: "row-a",
@@ -338,7 +369,7 @@ describe("composerCollaborators.logic — multi-agent, model & count clamping", 
         id: "row-b",
         providerInstanceId: dshEntry.instanceId,
         model: "deepseek-chat",
-        maxCount: 5,
+        maxCount: 9,
       },
     ]);
     expect(multiRow).toEqual([
@@ -346,13 +377,13 @@ describe("composerCollaborators.logic — multi-agent, model & count clamping", 
         id: "row-a",
         providerInstanceId: dshEntry.instanceId,
         model: "deepseek-reasoner",
-        maxCount: 2,
+        maxCount: 4,
       },
       {
         id: "row-b",
         providerInstanceId: dshEntry.instanceId,
         model: "deepseek-chat",
-        maxCount: 4,
+        maxCount: 6,
       },
     ]);
     expect(getProviderCollaboratorCount(multiRow, dshEntry.instanceId)).toBe(
@@ -428,23 +459,25 @@ describe("composerCollaborators.logic — multi-agent, model & count clamping", 
       },
     ]);
 
-    // Stepping row 2 cannot push combined provider total past MAX_COLLABORATOR_COUNT_PER_AGENT (6)
-    for (let index = 0; index < 8; index += 1) {
+    // Stepping row 2 cannot push combined provider total past MAX_COLLABORATOR_COUNT_PER_AGENT (10)
+    for (let index = 0; index < 12; index += 1) {
       state = stepCollaboratorCount(state, secondRowId, 1);
     }
     expect(state[0]?.maxCount).toBe(1);
-    expect(state[1]?.maxCount).toBe(5);
-    expect(getProviderCollaboratorCount(state, dshEntry.instanceId)).toBe(6);
+    expect(state[1]?.maxCount).toBe(9);
+    expect(getProviderCollaboratorCount(state, dshEntry.instanceId)).toBe(10);
     expect(getRemainingProviderCollaboratorCapacity(state, dshEntry.instanceId)).toBe(0);
 
-    // Adding a 3rd row when provider is at 6 is a safe no-op
+    // Adding a 3rd row when provider is at 10 is a safe no-op
     const blockedPerAgent = addCollaboratorModelRow(state, {
       providerInstanceId: dshEntry.instanceId,
       fallbackModel: "deepseek-reasoner",
     });
     expect(blockedPerAgent).toHaveLength(2);
 
-    // Fill remaining global slots with Codex (2), then adding a row on Codex is blocked by global cap (8)
+    // Free 2 slots on DSH (8/10), fill remaining 2 global slots with Codex (2), then adding a row on Codex is blocked by global cap (10)
+    state = stepCollaboratorCount(state, secondRowId, -1);
+    state = stepCollaboratorCount(state, secondRowId, -1);
     state = toggleCollaboratorSelection(state, {
       providerInstanceId: codexApiEntry.instanceId,
       defaultModel: "gpt-5.4",
@@ -467,7 +500,7 @@ describe("composerCollaborators.logic — multi-agent, model & count clamping", 
         id: secondRowId,
         providerInstanceId: dshEntry.instanceId,
         model: "deepseek-reasoner",
-        maxCount: 5,
+        maxCount: 7,
       },
     ]);
     state = removeCollaboratorProvider(state, codexApiEntry.instanceId);

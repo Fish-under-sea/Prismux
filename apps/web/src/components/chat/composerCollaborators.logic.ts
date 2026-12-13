@@ -82,8 +82,8 @@ function isDshEntry(entry: {
 }
 
 export const MIN_COLLABORATOR_COUNT = 1 as const;
-export const MAX_COLLABORATOR_COUNT_PER_AGENT = 6 as const;
-export const MAX_TOTAL_COLLABORATOR_COUNT = 8 as const;
+export const MAX_COLLABORATOR_COUNT_PER_AGENT = 10 as const;
+export const MAX_TOTAL_COLLABORATOR_COUNT = 10 as const;
 
 export const COLLABORATORS_DIRECTIVE_CONTEXT_ID =
   "btw-guardrail_collaborators" as ComposerContextId;
