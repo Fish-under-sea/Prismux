@@ -185,6 +185,16 @@ export function useBrowserViewportResize(options: {
     } catch {}
 
     const sourceChanged = () => !isCurrentSource(sourceViewportKey);
+    let dragRafId: number | null = null;
+    const flushDragViewport = () => {
+      dragRafId = null;
+      setDragViewport({
+        sourceKey: sourceViewportKey,
+        width: latest.width,
+        height: latest.height,
+        direction,
+      });
+    };
     const move = (moveEvent: PointerEvent) => {
       if (moveEvent.pointerId !== pointerId) return;
       if (sourceChanged()) {
@@ -206,9 +216,15 @@ export function useBrowserViewportResize(options: {
         aspectRatio ?? undefined,
       );
       latest = { width, height };
-      setDragViewport({ sourceKey: sourceViewportKey, width, height, direction });
+      if (dragRafId === null) {
+        dragRafId = window.requestAnimationFrame(flushDragViewport);
+      }
     };
     function cleanup() {
+      if (dragRafId !== null) {
+        window.cancelAnimationFrame(dragRafId);
+        dragRafId = null;
+      }
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", finish);
       window.removeEventListener("pointercancel", cancel);

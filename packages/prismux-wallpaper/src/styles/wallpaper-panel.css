@@ -373,6 +373,70 @@ html[data-pmx-theme="light"][data-pmx-glass="1"] .pmx-wp-rate--active {
   outline-offset: 2px;
 }
 
+/* ── Settings-Page Design Language Alignment (matches SettingsGroup & SettingsSegmentedTabs) ── */
+.pmx-wp-settings {
+  --pmx-wp-border: color-mix(in srgb, var(--border, rgba(255, 255, 255, 0.14)) 65%, transparent);
+  --pmx-wp-surface-1: color-mix(in srgb, var(--card, #1c1c1e) 42%, transparent);
+  --pmx-wp-ink-2: var(--muted-foreground, var(--pmx-muted-color, #cbd5e1));
+  --pmx-wp-ink-3: var(--muted-foreground, var(--pmx-muted-color, #94a3b8));
+}
+
+html:not(.dark) .pmx-wp-settings,
+html[data-pmx-theme="light"] .pmx-wp-settings {
+  --pmx-wp-border: color-mix(in srgb, var(--border, rgba(15, 23, 42, 0.14)) 70%, transparent);
+  --pmx-wp-surface-1: color-mix(in srgb, var(--card, #ffffff) 62%, transparent);
+}
+
+.pmx-wp-settings .pmx-wp-tabs {
+  padding: 4px;
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--muted, rgba(255, 255, 255, 0.08)) 48%, transparent);
+  border-color: color-mix(in srgb, var(--border, rgba(255, 255, 255, 0.14)) 68%, transparent);
+}
+
+.pmx-wp-settings .pmx-wp-tabs__pill {
+  top: 4px;
+  left: 4px;
+  bottom: 4px;
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--card, #181c26) 95%, transparent);
+  border-color: color-mix(in srgb, var(--border, rgba(255, 255, 255, 0.16)) 75%, transparent);
+  box-shadow: 0 4px 12px -4px rgba(0, 0, 0, 0.52);
+}
+
+html:not(.dark):not([data-pmx-theme="dark"]) .pmx-wp-settings .pmx-wp-tabs__pill,
+html[data-pmx-theme="light"] .pmx-wp-settings .pmx-wp-tabs__pill {
+  background: color-mix(in srgb, var(--background, #ffffff) 96%, transparent);
+  border-color: color-mix(in srgb, var(--border, rgba(15, 23, 42, 0.16)) 75%, transparent);
+  box-shadow: 0 2px 8px -3px rgba(15, 23, 42, 0.18);
+}
+
+.pmx-wp-settings .pmx-wp-tabs__tab {
+  border-radius: 9999px;
+  font-size: 12px;
+  color: var(--muted-foreground, var(--pmx-wp-ink-2));
+}
+
+.pmx-wp-settings .pmx-wp-tabs__tab--active {
+  color: var(--foreground, var(--pmx-wp-ink));
+}
+
+.pmx-wp-settings .pmx-wp-section {
+  border-radius: var(--radius-xl, 12px);
+}
+
+.pmx-wp-settings .pmx-wp-card-name {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.pmx-wp-settings .pmx-wp-card-desc {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted-foreground, var(--pmx-wp-ink-3));
+}
+
 /* ── Sliding-Pill Tab Bar (.pmx-wp-tabs / .pmx-wp-tabs__pill) ──────────── */
 /* High-contrast 3-state (Dark / Light / Glass) recessed track + crisp accent-elevated pill */
 .pmx-wp-tabs {

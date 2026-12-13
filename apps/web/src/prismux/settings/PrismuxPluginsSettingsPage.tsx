@@ -5,7 +5,7 @@ import { PrismuxPluginCenterView } from "./plugins/PrismuxPluginCenterView";
 /**
  * MP-04: /settings/plugins (Issue #8)
  * Cordis dual-track plugin center:
- * - Prominent zero-preinstall declaration for the active official plugin (qq) + retired pet/ssh/fishdock-hook notice
+ * - Prominent zero-preinstall declaration for the active official plugins (qq, composer-mascots)
  * - Four-state segmented tabs (all / installed / available / updates), instant search & category chips
  * - Default 12-item group cap with installed plugins permanently pinned in view
  * - Slide-over detail drawer with capability contributions, inline DeclarativeGlassRenderer, logs & rollback/uninstall

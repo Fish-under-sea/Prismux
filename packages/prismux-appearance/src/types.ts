@@ -228,8 +228,6 @@ export interface AppearanceConfig {
   glassFidelity: number;
   /** 360-degree Fresnel specular border intensity (0-100, default 100). */
   fresnelStrength: number;
-  /** Wallpaper dim scrim percentage (0-100, default 58). */
-  wallpaperDim: number;
   /** Thinking block & markdown prose glass mode. */
   thinkingMode: ThinkingGlassMode;
   /** Independent chrome glass gates. */
@@ -410,8 +408,8 @@ export const GLASS_ZONE_META: readonly GlassZoneDescriptor[] = [
     title: "工作面板",
     compactTitle: "工作面板",
     shortLabel: "工作面板",
-    note: "任务面板、工作区板与定时任务统一调节",
-    compactNote: "任务面板、工作区板与定时任务统一调节",
+    note: "任务面板、实时指挥台与定时任务统一调节",
+    compactNote: "任务面板、实时指挥台与定时任务统一调节",
     defaultRegion: "surface",
     defaultSaturation: 108,
     minOpacity: GLASS_ZONE_LIMITS.opacityMin,
@@ -632,7 +630,6 @@ export const DEFAULT_APPEARANCE_CONFIG: AppearanceConfig = {
   glassDarkColor: "#000000",
   glassFidelity: 100,
   fresnelStrength: 100,
-  wallpaperDim: 58,
   thinkingMode: "off",
   leftSidebarGlass: true,
   titlebarGlass: true,

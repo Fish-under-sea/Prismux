@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { QqGroupAnnouncementEntry, QqGroupPolicyConfig } from "@prismux/protocol";
+import { writeJsonAtomic } from "../utils/atomicWrite.js";
 
 const QQ_GROUP_POLICIES_FILENAME = "qq-group-policies.json";
 const MAX_ANNOUNCEMENTS_PER_GROUP = 30;
@@ -22,23 +23,6 @@ function normalizeGroupId(raw: string): string {
     throw new Error(`Invalid QQ groupId "${raw}". Expected 5-15 numeric digits.`);
   }
   return clean;
-}
-
-function writeJsonAtomic(filePath: string, payload: unknown): void {
-  const dir = dirname(filePath);
-  mkdirSync(dir, { recursive: true });
-  const tmp = join(dir, `.${basename(filePath)}.${process.pid}.${randomUUID()}.tmp`);
-  try {
-    writeFileSync(tmp, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
-    renameSync(tmp, filePath);
-  } catch (err) {
-    try {
-      rmSync(tmp, { force: true });
-    } catch {
-      // ignore cleanup error
-    }
-    throw err;
-  }
 }
 
 export function createDefaultQqGroupPolicy(

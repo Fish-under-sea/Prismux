@@ -70,7 +70,9 @@ import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts"
 import {
   MENU_ACTION_CHANNEL,
   PREVIEW_ANNOTATION_VOICE_EVENT_CHANNEL,
+  PREVIEW_PICTURE_IN_PICTURE_CLOSE_SELF_CHANNEL,
   PREVIEW_PICTURE_IN_PICTURE_FRAME_CHANNEL,
+  PREVIEW_PICTURE_IN_PICTURE_RESTORE_CHANNEL,
 } from "../ipc/channels.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
@@ -91,6 +93,7 @@ import {
   RECORDING_POINTER_CHANNEL,
   START_PICK_CHANNEL,
   THUMB_PRESS_CHANNEL,
+  type PreviewPickLabels,
 } from "./GuestProtocol.ts";
 import { isPreviewAnnotationPayload } from "./PickedElementPayload.ts";
 import { captureFavicon, safeHttpOrigin, selectFaviconCandidates } from "./FaviconCapture.ts";
@@ -172,7 +175,64 @@ const DEFAULT_ANNOTATION_THEME: DesktopPreviewAnnotationTheme = {
   fontMono: "ui-monospace, monospace",
 };
 
+const buildPreviewPickLabels = (): PreviewPickLabels => ({
+  toolSelect: m(msg("Select")),
+  toolSelectTitle: m(msg("Select elements (V)")),
+  toolRegion: m(msg("Region")),
+  toolRegionTitle: m(msg("Draw a region or marquee-select elements (R)")),
+  toolDraw: m(msg("Draw")),
+  toolDrawTitle: m(msg("Draw freehand (D)")),
+  toolErase: m(msg("Erase")),
+  toolEraseTitle: m(msg("Remove an annotation target (E)")),
+  styleValue: m(msg("Style value")),
+  expandEditor: m(msg("Expand annotation editor")),
+  collapseEditor: m(msg("Collapse annotation editor")),
+  commentPlaceholder: m(msg("Describe the change…")),
+  dragEditor: m(msg("Drag annotation editor")),
+  attach: m(msg("Attach")),
+  attachTitle: m(msg("Attach annotation and screenshot (Enter)")),
+  attachAndSendTitle: m(msg("Attach annotation and screenshot (Enter). Send with Cmd/Ctrl+Enter.")),
+  capturing: m(msg("Capturing…")),
+  voiceStart: m(msg("Start voice input")),
+  voiceOpenSettings: m(msg("Open voice settings")),
+  voiceCancel: m(msg("Cancel voice input")),
+  voiceDismissError: m(msg("Dismiss voice input error")),
+  voiceFinish: m(msg("Finish voice input")),
+  voiceBusy: m(msg("Voice input is busy")),
+  voiceSkip: m(msg("Skip")),
+  voiceSkipTitle: m(msg("Skip transcript cleanup")),
+  voiceInput: m(msg("Voice input")),
+  font: m(msg("Font")),
+  fontSize: m(msg("Font size")),
+  fontWeight: m(msg("Font weight")),
+  lineHeight: m(msg("Line height")),
+  valueSuffix: m(msg("value")),
+  textColor: m(msg("Text color")),
+  background: m(msg("Background")),
+  opacity: m(msg("Opacity")),
+  radius: m(msg("Radius")),
+  borderColor: m(msg("Border color")),
+  borderWidth: m(msg("Border width")),
+  width: m(msg("Width")),
+  height: m(msg("Height")),
+  lockAspectRatio: m(msg("Lock aspect ratio")),
+  padding: m(msg("Padding")),
+  margin: m(msg("Margin")),
+  gap: m(msg("Gap")),
+});
+
+const escapeHtmlAttr = (value: string): string =>
+  value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+
 const buildPreviewPictureInPictureDataUrl = (): string => {
+  const altText = escapeHtmlAttr(m(msg("Live browser preview")));
+  const restoreText = escapeHtmlAttr(m(msg("Restore to panel")));
+  const restoreTitle = escapeHtmlAttr(m(msg("Restore preview to side panel")));
+  const closeTitle = escapeHtmlAttr(m(msg("Close separate window")));
   const html = `<!doctype html>
 <html>
   <head>
@@ -183,17 +243,54 @@ const buildPreviewPictureInPictureDataUrl = (): string => {
     >
     <meta name="color-scheme" content="dark">
     <style>
-      html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #111; }
-      body { display: grid; place-items: center; }
+      html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #111; font-family: system-ui, -apple-system, sans-serif; }
+      body { position: relative; display: grid; place-items: center; }
       img { width: 100%; height: 100%; object-fit: contain; user-select: none; -webkit-user-drag: none; }
+      .pip-bar {
+        position: fixed; top: 8px; right: 8px; z-index: 20;
+        display: flex; align-items: center; gap: 4px;
+        padding: 3px; border-radius: 10px;
+        background: rgba(15, 18, 26, 0.78);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+        backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+        opacity: 0.88; transition: opacity 150ms ease, background 150ms ease;
+      }
+      body:hover .pip-bar, .pip-bar:focus-within { opacity: 1; background: rgba(15, 18, 26, 0.92); }
+      .pip-btn {
+        display: inline-flex; align-items: center; gap: 5px;
+        height: 24px; padding: 0 8px; border: 0; border-radius: 7px;
+        background: transparent; color: #f5f5f7; font-size: 11.5px; font-weight: 500;
+        cursor: pointer; transition: background 120ms ease;
+      }
+      .pip-btn:hover { background: rgba(255, 255, 255, 0.14); }
+      .pip-btn-icon { padding: 0; width: 24px; justify-content: center; }
     </style>
   </head>
   <body>
-    <img id="preview-frame" alt="Live browser preview">
+    <div class="pip-bar">
+      <button id="pip-restore" class="pip-btn" type="button" title="${restoreTitle}" aria-label="${restoreTitle}">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>
+        <span>${restoreText}</span>
+      </button>
+      <button id="pip-close" class="pip-btn pip-btn-icon" type="button" title="${closeTitle}" aria-label="${closeTitle}">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>
+    <img id="preview-frame" alt="${altText}">
     <script>
       const frame = document.getElementById("preview-frame");
       window.previewPictureInPicture.onFrame((next) => {
         frame.src = "data:image/jpeg;base64," + next.data;
+      });
+      document.getElementById("pip-restore").addEventListener("click", () => {
+        window.previewPictureInPicture.restoreToPanel();
+      });
+      document.getElementById("pip-close").addEventListener("click", () => {
+        window.previewPictureInPicture.closeWindow();
+      });
+      frame.addEventListener("dblclick", () => {
+        window.previewPictureInPicture.restoreToPanel();
       });
     </script>
   </body>
@@ -451,6 +548,8 @@ type OpenLinkListener = (event: DesktopPreviewOpenLinkEvent) => Effect.Effect<vo
 
 type FindResultListener = (event: DesktopPreviewFindResultEvent) => Effect.Effect<void>;
 
+type PictureInPictureRestoreListener = (tabId: string) => Effect.Effect<void>;
+
 const PAGE_FIRST_FORWARDED_COMMANDS: ReadonlySet<PreviewForwardedShortcut["command"]> = new Set([
   "preview.find",
   "preview.zoomIn",
@@ -592,6 +691,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const pointerEventListenersRef = yield* Ref.make<ReadonlySet<PointerEventListener>>(new Set());
   const openLinkListenersRef = yield* Ref.make<ReadonlySet<OpenLinkListener>>(new Set());
   const findResultListenersRef = yield* Ref.make<ReadonlySet<FindResultListener>>(new Set());
+  const pictureInPictureRestoreListenersRef = yield* Ref.make<
+    ReadonlySet<PictureInPictureRestoreListener>
+  >(new Set());
   const recordingInputListenersRef = yield* Ref.make<ReadonlySet<RecordingInputListener>>(
     new Set(),
   );
@@ -859,7 +961,13 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   });
 
   const deliverEvent = (
-    eventKind: "state-change" | "recording-input" | "pointer-event" | "open-link" | "find-result",
+    eventKind:
+      | "state-change"
+      | "recording-input"
+      | "pointer-event"
+      | "open-link"
+      | "find-result"
+      | "pip-restore",
     tabId: string,
     delivery: () => Effect.Effect<void>,
   ) =>
@@ -2651,6 +2759,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
               annotationTheme,
               annotationSendEnabled.get(tabId) === true,
               voice,
+              buildPreviewPickLabels(),
             );
           });
         });
@@ -2753,7 +2862,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           });
         }
       }
-      if (afterAttach.deviceEmulation?.enabled) {
+      // When `serverTab` is attached, `browserHost.setDeviceEmulation` above already owns
+      // applying the CDP device emulation cascade — avoid firing a duplicate 5-command cascade.
+      if (afterAttach.deviceEmulation?.enabled && !afterAttach.serverTab) {
         yield* attemptPromise(
           { operation: "applyDeviceEmulation", tabId, webContentsId: wc.id },
           () =>
@@ -2763,7 +2874,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
               afterAttach.colorScheme,
             ),
         );
-      } else if (afterAttach.colorScheme !== "system") {
+      } else if (!afterAttach.deviceEmulation?.enabled && afterAttach.colorScheme !== "system") {
         yield* attemptPromise({ operation: "applyColorScheme", tabId, webContentsId: wc.id }, () =>
           control.debugger.sendCommand("Emulation.setEmulatedMedia", {
             features: [
@@ -2851,6 +2962,18 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     if (webContentsId == null) return;
     const wc = webContents.fromId(webContentsId);
     if (!wc || wc.isDestroyed()) return;
+    if (tab.serverTab) {
+      // `browserHost.setDeviceEmulation` already dispatched the deduplicated/dimensions-only CDP update.
+      if (normalized?.enabled && wc.getType() === "webview") {
+        yield* attempt(
+          { operation: "applyDeviceEmulation.resetGuestZoom", tabId, webContentsId: wc.id },
+          () => wc.setZoomFactor(DEFAULT_ZOOM_FACTOR),
+        ).pipe(Effect.ignore);
+      } else if (!normalized?.enabled) {
+        yield* assertTabZoom(tabId);
+      }
+      return;
+    }
     yield* applyDeviceEmulation(tabId, wc, normalized, latestTab?.colorScheme ?? "system");
   });
 
@@ -3432,6 +3555,29 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           );
         };
         const pipWebContents = pictureInPictureWindow.webContents;
+        const onRestoreToPanel = () => {
+          runFork(
+            Effect.gen(function* () {
+              yield* pictureInPictureMutationSemaphore.withPermit(
+                releasePictureInPicture(tabId, session, true),
+              );
+              const mainWindow = yield* Ref.get(mainWindowRef);
+              if (Option.isSome(mainWindow) && !mainWindow.value.isDestroyed()) {
+                if (mainWindow.value.isMinimized()) mainWindow.value.restore();
+                mainWindow.value.show();
+                mainWindow.value.focus();
+              }
+              yield* emitPictureInPictureRestore(tabId);
+            }).pipe(Effect.ignore),
+          );
+        };
+        const onCloseSelf = () => {
+          runFork(
+            pictureInPictureMutationSemaphore
+              .withPermit(releasePictureInPicture(tabId, session, true))
+              .pipe(Effect.ignore),
+          );
+        };
         yield* attempt(
           {
             operation: "pictureInPicture.configure",
@@ -3452,6 +3598,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
               });
             }
             pipWebContents.on("did-finish-load", onDidFinishLoad);
+            pipWebContents.ipc.on(PREVIEW_PICTURE_IN_PICTURE_RESTORE_CHANNEL, onRestoreToPanel);
+            pipWebContents.ipc.on(PREVIEW_PICTURE_IN_PICTURE_CLOSE_SELF_CHANNEL, onCloseSelf);
           },
         ).pipe(
           Effect.onError(() =>
@@ -3470,6 +3618,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           initializationScope,
           Effect.sync(() => {
             pipWebContents.off("did-finish-load", onDidFinishLoad);
+            pipWebContents.ipc.off(PREVIEW_PICTURE_IN_PICTURE_RESTORE_CHANNEL, onRestoreToPanel);
+            pipWebContents.ipc.off(PREVIEW_PICTURE_IN_PICTURE_CLOSE_SELF_CHANNEL, onCloseSelf);
           }).pipe(Effect.ignore),
         );
         yield* SynchronizedRef.update(pictureInPictureSessionsRef, (sessions) =>
@@ -3913,6 +4063,16 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       { discard: true },
     );
   });
+  const emitPictureInPictureRestore = Effect.fn("PreviewManager.emitPictureInPictureRestore")(
+    function* (tabId: string) {
+      const listeners = yield* Ref.get(pictureInPictureRestoreListenersRef);
+      yield* Effect.forEach(
+        listeners,
+        (listener) => deliverEvent("pip-restore", tabId, () => listener(tabId)),
+        { discard: true },
+      );
+    },
+  );
   const subscribe = <A>(
     ref: Ref.Ref<ReadonlySet<A>>,
     listener: A,
@@ -3936,6 +4096,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         Ref.set(pointerEventListenersRef, new Set()),
         Ref.set(openLinkListenersRef, new Set()),
         Ref.set(findResultListenersRef, new Set()),
+        Ref.set(pictureInPictureRestoreListenersRef, new Set()),
         Ref.set(recordingInputListenersRef, new Set()),
       ],
       { discard: true },
@@ -3990,6 +4151,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     subscribeOpenLinks: (listener: OpenLinkListener) => subscribe(openLinkListenersRef, listener),
     subscribeFindResults: (listener: FindResultListener) =>
       subscribe(findResultListenersRef, listener),
+    subscribePictureInPictureRestore: (listener: PictureInPictureRestoreListener) =>
+      subscribe(pictureInPictureRestoreListenersRef, listener),
     subscribeRecordingInputs: (listener: RecordingInputListener) =>
       subscribe(recordingInputListenersRef, listener),
     subscribeStateChanges: (listener: Listener) => subscribe(listenersRef, listener),
@@ -4250,6 +4413,9 @@ export class PreviewManager extends Context.Service<
     readonly subscribeFindResults: (
       listener: FindResultListener,
     ) => Effect.Effect<void, never, Scope.Scope>;
+    readonly subscribePictureInPictureRestore: (
+      listener: PictureInPictureRestoreListener,
+    ) => Effect.Effect<void, never, Scope.Scope>;
     readonly subscribeRecordingInputs: (
       listener: RecordingInputListener,
     ) => Effect.Effect<void, never, Scope.Scope>;
@@ -4405,6 +4571,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     subscribePointerEvents: operations.subscribePointerEvents,
     subscribeOpenLinks: operations.subscribeOpenLinks,
     subscribeFindResults: operations.subscribeFindResults,
+    subscribePictureInPictureRestore: operations.subscribePictureInPictureRestore,
     subscribeRecordingInputs: operations.subscribeRecordingInputs,
   });
 }).pipe(Effect.withSpan("PreviewManager.make"));

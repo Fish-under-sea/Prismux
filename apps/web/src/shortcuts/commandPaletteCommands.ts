@@ -8,7 +8,6 @@ import {
 } from "../commandPaletteStore";
 import { overlayModeForCommand } from "../components/CommandPalette.logic";
 import { APPEARANCE_OPTIONS, notifyThemeSaveFailure } from "../components/CommandPaletteThemeItems";
-import { toggleThemeEditorForTheme } from "../components/settings/themeEditorStore";
 import { toastManager } from "../components/ui/toast";
 import { getThemeSnapshot, setAppearanceMode } from "../hooks/useTheme";
 import { m } from "../i18n/messages";
@@ -91,8 +90,8 @@ export function installCommandPaletteCommands(
       },
       "themeEditor.toggle": (event) => {
         consume(event);
-        const { theme, themeHalves, resolvedTheme } = getThemeSnapshot();
-        toggleThemeEditorForTheme({ theme, themeHalves, initialAppearance: resolvedTheme });
+        dispatchCommandPalette({ _tag: "SetOpen", open: false });
+        void router.navigate({ to: "/settings/appearance" });
       },
       "usage.open": (event) => {
         consume(event);

@@ -117,28 +117,6 @@ function useRowClassName(interactive: boolean, focusable = interactive) {
   );
 }
 
-export function WorkLogButton({
-  icon,
-  wideIcon,
-  label,
-  trailing,
-  wrapLabel = false,
-  ...buttonProps
-}: RowContent & Omit<ComponentProps<"button">, "className" | "style" | "children">) {
-  const className = useRowClassName(true);
-  return (
-    <button {...buttonProps} type="button" className={className}>
-      <WorkLogLine
-        icon={icon}
-        wideIcon={wideIcon}
-        label={label}
-        trailing={trailing}
-        wrapLabel={wrapLabel}
-      />
-    </button>
-  );
-}
-
 type RowProps = Omit<ComponentProps<"div">, "className" | "style"> & {
   toggle?: LineProps | undefined;
 };

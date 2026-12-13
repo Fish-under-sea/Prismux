@@ -1,16 +1,20 @@
 import {
   cpSync,
   existsSync,
-  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   rmSync,
   statSync,
 } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { backupCorruptConfigFileSync, writeFileAtomicSync } from "../version.js";
+import {
+  isNonSymlinkDirectory,
+  isPathStrictlyInside,
+  isRegularNonSymlinkFile,
+} from "./fsSecurity.js";
 import {
   buildNativeNeroNetActionPolicy,
   SAFE_TOGGLEABLE_NERONET_CATEGORIES,
@@ -153,29 +157,6 @@ const FALLBACK_MANIFEST: NeroNetPackManifest = {
   defaultPanelPosition: "top",
   plugins: [],
 };
-
-function isPathStrictlyInside(targetPath: string, parentDir: string): boolean {
-  const rel = relative(resolve(parentDir), resolve(targetPath));
-  return rel.length > 0 && !rel.startsWith("..") && !isAbsolute(rel);
-}
-
-function isRegularNonSymlinkFile(filePath: string): boolean {
-  try {
-    const st = lstatSync(filePath);
-    return !st.isSymbolicLink() && st.isFile();
-  } catch {
-    return false;
-  }
-}
-
-function isNonSymlinkDirectory(dirPath: string): boolean {
-  try {
-    const st = lstatSync(dirPath);
-    return !st.isSymbolicLink() && st.isDirectory();
-  } catch {
-    return false;
-  }
-}
 
 /**
  * Resolves the bundled `assets/neronet-pack/` directory shipped inside `@prismux/plugin-qq`.

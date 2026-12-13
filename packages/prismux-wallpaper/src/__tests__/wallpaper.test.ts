@@ -72,11 +72,7 @@ import {
   pickNextWallpaperId,
   resolveRotationCandidates,
 } from "../store.js";
-import {
-  BUILTIN_WEBWALLGL_SCENES,
-  createBuiltinWallpapers,
-  createDefaultSettings,
-} from "../defaults.js";
+import { createDefaultSettings } from "../defaults.js";
 import type { StorageLike } from "../store.js";
 import type { WallpaperItem } from "../types.js";
 import { weColorToHex, weEvalCondition, weHexToColor } from "../userProps.js";
@@ -580,7 +576,6 @@ describe("@prismux/wallpaper — Store, Filtering, Module Reset, Virtual Window 
       border: 0.75,
       blur: 42,
       glassAlpha: 65,
-      leftSidebarCornerRadius: 20,
       accent: "#ec4899",
       fontCustom: true,
       globalFamily: "KaiTi",
@@ -595,10 +590,9 @@ describe("@prismux/wallpaper — Store, Filtering, Module Reset, Virtual Window 
     store.resetModule("glass");
     assert.equal(store.getSnapshot().settings.blur, 18);
     assert.equal(store.getSnapshot().settings.glassAlpha, 28);
-    assert.equal(store.getSnapshot().settings.leftSidebarCornerRadius, 20);
+    assert.equal(store.getSnapshot().settings.accent, "#ec4899");
 
     store.resetModule("corners");
-    assert.equal(store.getSnapshot().settings.leftSidebarCornerRadius, "native");
     assert.equal(store.getSnapshot().settings.accent, "#ec4899");
 
     store.resetModule("uiColor");
@@ -712,8 +706,6 @@ describe("@prismux/wallpaper — Store, Filtering, Module Reset, Virtual Window 
   });
 
   it("removes all synthetic builtin WebWallGL scenes and migrates legacy builtin selectedId to null", () => {
-    assert.equal(BUILTIN_WEBWALLGL_SCENES.length, 0);
-    assert.deepEqual(createBuiltinWallpapers(), []);
     assert.equal(createDefaultSettings().selectedId, null);
 
     // Even when legacy includeBuiltins: true or legacy builtin-* selectedId is supplied, builtins stay excluded

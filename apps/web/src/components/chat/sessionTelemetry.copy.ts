@@ -33,7 +33,6 @@ export interface SessionTelemetryCopy {
   readonly contextSummaryConversation: string;
   readonly contextWaitingData: string;
   readonly contextEstimatedFootnote: string;
-  readonly contextFullHistoryFootnote: string;
   readonly formatContextWindowTurnsBadge: (
     activeWindowTurns: number | null,
     fullHistoryTurns: number | null,
@@ -230,7 +229,6 @@ const ZH_COPY: SessionTelemetryCopy = {
   contextSummaryConversation: "对话",
   contextWaitingData: "等待会话上下文数据…",
   contextEstimatedFootnote: "实时同步当前活跃上下文窗口（仅计入最新存活内容）",
-  contextFullHistoryFootnote: "实时同步当前活跃上下文窗口（仅计入最新存活内容）",
   formatContextWindowTurnsBadge: (activeWindowTurns, fullHistoryTurns, compactionCount) => {
     const parts: string[] = [];
     if (activeWindowTurns !== null && activeWindowTurns > 0) {
@@ -298,7 +296,6 @@ const EN_COPY: SessionTelemetryCopy = {
   contextSummaryConversation: "Chat",
   contextWaitingData: "Waiting for context data…",
   contextEstimatedFootnote: "Live-synced to current active context window",
-  contextFullHistoryFootnote: "Live-synced to current active context window",
   formatContextWindowTurnsBadge: (activeWindowTurns, fullHistoryTurns, compactionCount) => {
     const parts: string[] = [];
     if (activeWindowTurns !== null && activeWindowTurns > 0) {

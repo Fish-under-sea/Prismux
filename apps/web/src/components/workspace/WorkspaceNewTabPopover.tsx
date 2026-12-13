@@ -34,7 +34,7 @@ import {
   isChiefSessionTab,
   isChiefSessionThreadId,
 } from "../../prismux/ChiefSecretaryAvatar";
-import { useOptionalPrismuxRuntime } from "../../prismux/PrismuxRuntimeProvider";
+import { useOptionalPrismuxChiefSlot } from "../../prismux/PrismuxRuntimeProvider";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { useSubmenuAimCone } from "../ui/submenuAimCone";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -202,7 +202,7 @@ export function shouldPreservePopoverOnSubmenuDismiss(input: {
 export const WorkspaceNewTabPopover = memo(function WorkspaceNewTabPopover(
   props: WorkspaceNewTabPopoverProps,
 ) {
-  const runtime = useOptionalPrismuxRuntime();
+  const chiefSlice = useOptionalPrismuxChiefSlot();
   const {
     paneId,
     openTabs,
@@ -652,7 +652,7 @@ export const WorkspaceNewTabPopover = memo(function WorkspaceNewTabPopover(
                       className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-foreground outline-none transition-colors hover:bg-foreground/[0.07] focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-white/[0.08]"
                     >
                       {tabKindIcon(tab, {
-                        chiefServerThreadId: runtime?.chiefSlot.serverThreadId,
+                        chiefServerThreadId: chiefSlice?.chiefSlot.serverThreadId,
                         chiefThreadIds,
                       })}
                       <span className="min-w-0 flex-1 truncate">{tab.title}</span>
@@ -729,7 +729,7 @@ export const WorkspaceNewTabPopover = memo(function WorkspaceNewTabPopover(
                     >
                       {isChiefSessionThreadId(
                         thread.threadId,
-                        runtime?.chiefSlot.serverThreadId,
+                        chiefSlice?.chiefSlot.serverThreadId,
                         chiefThreadIds,
                       ) ? (
                         <ChiefSecretaryAvatar size={15} alt={thread.title || "主秘书会话"} />

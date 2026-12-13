@@ -1,4 +1,5 @@
 import { settlePromise } from "@prismux/client-runtime/state/runtime";
+import { DEFAULT_SERVER_SETTINGS } from "@prismux/core-contracts";
 import { useGT, useMessages } from "gt-react";
 import { Volume2Icon } from "lucide-react";
 import { useState } from "react";
@@ -13,27 +14,77 @@ import {
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
-import { SettingsRow } from "./settingsLayout";
+import { AdvancedSettings } from "./AdvancedSettings";
+import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 
-const USER_INPUT_WAIT_TIMEOUT_OPTIONS: ReadonlyArray<{
-  readonly seconds: number;
-  readonly label: string;
-}> = [
-  { seconds: 300, label: "5 分钟" },
-  { seconds: 600, label: "10 分钟" },
-  { seconds: 900, label: "15 分钟" },
-  { seconds: 1800, label: "30 分钟（默认）" },
-  { seconds: 3600, label: "60 分钟" },
-  { seconds: 7200, label: "120 分钟（2 小时）" },
-];
+const USER_INPUT_WAIT_TIMEOUT_PRESETS: ReadonlyArray<number> = [300, 600, 900, 1800, 3600, 7200];
 
-function formatUserInputWaitTimeoutLabel(seconds: number): string {
-  const preset = USER_INPUT_WAIT_TIMEOUT_OPTIONS.find((item) => item.seconds === seconds);
-  if (preset) return preset.label;
-  const minutes = Math.max(1, Math.round(seconds / 60));
-  return `${minutes} 分钟`;
+export function UserInputWaitTimeoutSetting() {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const userInputWaitTimeoutSeconds = useScopedSettings(
+    (settings) => settings.userInputWaitTimeoutSeconds,
+  );
+  const updateSettings = useUpdateScopedSettings();
+  const defaultSeconds = DEFAULT_SERVER_SETTINGS.userInputWaitTimeoutSeconds;
+
+  const formatTimeoutLabel = (seconds: number): string => {
+    const minutes = Math.max(1, Math.round(seconds / 60));
+    if (seconds === defaultSeconds) {
+      return gt("{minutes} min (default)", { minutes });
+    }
+    if (seconds >= 3600 && seconds % 3600 === 0) {
+      const hours = seconds / 3600;
+      return gt("{minutes} min ({hours} hr)", { minutes, hours });
+    }
+    return gt("{minutes} min", { minutes });
+  };
+
+  return (
+    <SettingsRow
+      serverScoped
+      settingKeys={["userInputWaitTimeoutSeconds"]}
+      {...searchableSetting("user-input-wait-timeout")}
+      description={gt(
+        "Maximum time an agent waits for your answer on interactive question cards (default 30 min; also acts as a lower bound so prompts do not expire prematurely).",
+      )}
+      resetAction={
+        userInputWaitTimeoutSeconds !== defaultSeconds ? (
+          <SettingResetButton
+            ariaLabel={gt("Reset interactive prompt wait timeout to default")}
+            onClick={() => updateSettings({ userInputWaitTimeoutSeconds: defaultSeconds })}
+          />
+        ) : null
+      }
+      control={
+        <Select
+          value={String(userInputWaitTimeoutSeconds)}
+          onValueChange={(value) => {
+            const parsed = Number.parseInt(String(value ?? ""), 10);
+            if (!Number.isFinite(parsed) || parsed < 60 || parsed > 7200) return;
+            updateSettings({ userInputWaitTimeoutSeconds: parsed });
+          }}
+        >
+          <SelectTrigger
+            size="sm"
+            className="w-full sm:w-56"
+            aria-label={gt("Interactive prompt wait timeout")}
+          >
+            <SelectValue>{formatTimeoutLabel(userInputWaitTimeoutSeconds)}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {USER_INPUT_WAIT_TIMEOUT_PRESETS.map((seconds) => (
+              <SelectItem key={seconds} hideIndicator value={String(seconds)}>
+                {formatTimeoutLabel(seconds)}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
 }
 
 export function NotificationSettings() {
@@ -44,9 +95,6 @@ export function NotificationSettings() {
   const approvalSoundEnabled = useScopedSettings((settings) => settings.approvalSoundEnabled);
   const completionSoundEnabled = useScopedSettings((settings) => settings.completionSoundEnabled);
   const chiefSoundEnabled = useScopedSettings((settings) => settings.chiefSoundEnabled);
-  const userInputWaitTimeoutSeconds = useScopedSettings(
-    (settings) => settings.userInputWaitTimeoutSeconds,
-  );
   const updateSettings = useUpdateScopedSettings();
   const [permissionMessage, setPermissionMessage] = useState<string | null>(null);
   const [requesting, setRequesting] = useState(false);
@@ -134,118 +182,102 @@ export function NotificationSettings() {
         }
       />
 
-      <SettingsRow
-        title="审批与选择框提示音"
-        description="当普通工作区出现权限审批或交互选择卡片时播放提示音（默认开启）。"
-        control={
-          <div className="flex items-center gap-2">
-            <Button
-              size="xs"
-              variant="outline"
-              type="button"
-              onClick={() => {
-                unlockNotificationAudio();
-                void playNotificationSound("approval", () => true);
-              }}
-            >
-              <Volume2Icon className="size-3.5" />
-              试听
-            </Button>
+      <AdvancedSettings
+        targetIds={[
+          searchableSetting("approval-sound").id,
+          searchableSetting("completion-sound").id,
+          searchableSetting("chief-sound").id,
+        ]}
+      >
+        <SettingsRow
+          {...searchableSetting("approval-sound")}
+          description={gt(
+            "Play a sound when a workspace shows an approval request or interactive question card (enabled by default).",
+          )}
+          control={
+            <div className="flex items-center gap-2">
+              <Button
+                size="xs"
+                variant="outline"
+                type="button"
+                onClick={() => {
+                  unlockNotificationAudio();
+                  void playNotificationSound("approval", () => true);
+                }}
+              >
+                <Volume2Icon className="size-3.5" />
+                {gt("Test sound")}
+              </Button>
+              <Switch
+                checked={soundActive && approvalSoundEnabled}
+                aria-label={gt("Approval and prompt sound")}
+                onCheckedChange={(checked) => {
+                  const next = Boolean(checked);
+                  if (next) unlockNotificationAudio();
+                  updateSettings({
+                    ...(next ? ensureSoundModeEnabled() : {}),
+                    approvalSoundEnabled: next,
+                  });
+                }}
+              />
+            </div>
+          }
+        />
+
+        <SettingsRow
+          {...searchableSetting("completion-sound")}
+          description={gt("Play a sound when a workspace task finishes (enabled by default).")}
+          control={
+            <div className="flex items-center gap-2">
+              <Button
+                size="xs"
+                variant="outline"
+                type="button"
+                onClick={() => {
+                  unlockNotificationAudio();
+                  void playNotificationSound("completion", () => true);
+                }}
+              >
+                <Volume2Icon className="size-3.5" />
+                {gt("Test sound")}
+              </Button>
+              <Switch
+                checked={soundActive && completionSoundEnabled}
+                aria-label={gt("Task completion sound")}
+                onCheckedChange={(checked) => {
+                  const next = Boolean(checked);
+                  if (next) unlockNotificationAudio();
+                  updateSettings({
+                    ...(next ? ensureSoundModeEnabled() : {}),
+                    completionSoundEnabled: next,
+                  });
+                }}
+              />
+            </div>
+          }
+        />
+
+        <SettingsRow
+          {...searchableSetting("chief-sound")}
+          description={gt(
+            "Chief runs continuously for QQ, email, and subagent orchestration, so its sound is muted by default to avoid frequent interruptions.",
+          )}
+          control={
             <Switch
-              checked={soundActive && approvalSoundEnabled}
-              aria-label="审批与选择框提示音"
+              checked={soundActive && chiefSoundEnabled}
+              aria-label={gt("Chief workspace sound")}
               onCheckedChange={(checked) => {
                 const next = Boolean(checked);
                 if (next) unlockNotificationAudio();
                 updateSettings({
                   ...(next ? ensureSoundModeEnabled() : {}),
-                  approvalSoundEnabled: next,
+                  chiefSoundEnabled: next,
                 });
               }}
             />
-          </div>
-        }
-      />
-
-      <SettingsRow
-        title="任务完成提示音"
-        description="当普通工作区任务执行完成时播放提示音（默认开启）。"
-        control={
-          <div className="flex items-center gap-2">
-            <Button
-              size="xs"
-              variant="outline"
-              type="button"
-              onClick={() => {
-                unlockNotificationAudio();
-                void playNotificationSound("completion", () => true);
-              }}
-            >
-              <Volume2Icon className="size-3.5" />
-              试听
-            </Button>
-            <Switch
-              checked={soundActive && completionSoundEnabled}
-              aria-label="任务完成提示音"
-              onCheckedChange={(checked) => {
-                const next = Boolean(checked);
-                if (next) unlockNotificationAudio();
-                updateSettings({
-                  ...(next ? ensureSoundModeEnabled() : {}),
-                  completionSoundEnabled: next,
-                });
-              }}
-            />
-          </div>
-        }
-      />
-
-      <SettingsRow
-        title="主秘书工作区提示音"
-        description="主秘书常驻处理 QQ / 邮件与子代理编排，默认静音以免频繁打扰；开启后将在主秘书完成、提问或高危审批时播放音效。"
-        control={
-          <Switch
-            checked={soundActive && chiefSoundEnabled}
-            aria-label="主秘书工作区提示音"
-            onCheckedChange={(checked) => {
-              const next = Boolean(checked);
-              if (next) unlockNotificationAudio();
-              updateSettings({
-                ...(next ? ensureSoundModeEnabled() : {}),
-                chiefSoundEnabled: next,
-              });
-            }}
-          />
-        }
-      />
-
-      <SettingsRow
-        title="选择框与提问等待超时"
-        description="代理弹出交互选择卡片后最长等待你作答的时间（默认 30 分钟，代理传入更短超时也会按此下限兜底，避免未及作答就过期）。"
-        control={
-          <Select
-            value={String(userInputWaitTimeoutSeconds)}
-            onValueChange={(value) => {
-              const parsed = Number.parseInt(String(value ?? ""), 10);
-              if (!Number.isFinite(parsed) || parsed < 60 || parsed > 7200) return;
-              updateSettings({ userInputWaitTimeoutSeconds: parsed });
-            }}
-          >
-            <SelectTrigger size="sm" className="w-full sm:w-56" aria-label="选择框与提问等待超时">
-              <SelectValue>
-                {formatUserInputWaitTimeoutLabel(userInputWaitTimeoutSeconds)}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectPopup align="end" alignItemWithTrigger={false}>
-              {USER_INPUT_WAIT_TIMEOUT_OPTIONS.map((option) => (
-                <SelectItem key={option.seconds} hideIndicator value={String(option.seconds)}>
-                  {option.label}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
-        }
-      />
+          }
+        />
+      </AdvancedSettings>
     </>
   );
 }

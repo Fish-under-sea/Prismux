@@ -307,10 +307,6 @@
       "types": "./src/state/environmentHttpAuth.ts",
       "default": "./src/state/environmentHttpAuth.ts"
     },
-    "./state/connectMcpApproval": {
-      "types": "./src/state/connectMcpApproval.ts",
-      "default": "./src/state/connectMcpApproval.ts"
-    },
     "./state/peerPairingCode": {
       "types": "./src/state/peerPairingCode.ts",
       "default": "./src/state/peerPairingCode.ts"
@@ -422,10 +418,6 @@
     "./state/thread-inbox": {
       "types": "./src/state/threadInbox.ts",
       "default": "./src/state/threadInbox.ts"
-    },
-    "./state/thread-relationships": {
-      "types": "./src/state/threadRelationships.ts",
-      "default": "./src/state/threadRelationships.ts"
     },
     "./state/thread-checkpoints": {
       "types": "./src/state/threadCheckpoints.ts",

@@ -621,7 +621,7 @@ function MiniPlayerShell({
         <section
           aria-label={label}
           data-preview-mini-player={sourceKey}
-          className="pointer-events-none absolute select-none"
+          className="group pointer-events-none absolute select-none"
           style={{
             left: frame.x,
             top: frame.y,
@@ -630,81 +630,78 @@ function MiniPlayerShell({
             borderRadius: radius,
           }}
         >
+          {/* 常驻紧凑磨砂快捷操作条：拖拽移动、一键恢复到右侧栏、弹出独立窗口与关闭，避开右上角缩放热区 */}
           <div
             ref={handleRef}
             data-pill-open={pillOpen ? "" : undefined}
-            className="group pointer-events-auto absolute z-[49] size-3 touch-none cursor-grab active:cursor-grabbing pointer-coarse:-m-2.5 pointer-coarse:size-8"
-            style={{ right: pillInset, top: pillInset }}
+            data-preview-mini-player-controls="true"
+            className="pointer-events-auto absolute z-[50] flex h-8 max-w-[calc(100%-24px)] touch-none cursor-grab items-center gap-0.5 rounded-lg border border-border/80 bg-popover/90 p-0.5 text-popover-foreground shadow-lg/25 backdrop-blur-xl transition-opacity opacity-92 hover:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 active:cursor-grabbing dark:bg-[#0f1218]/88"
+            style={{ right: Math.max(12, pillInset), top: Math.max(10, pillInset) }}
             onPointerDown={(event) => beginGesture(event, null)}
             onPointerMove={handlePointerMove}
             onPointerUp={endGesture}
             onPointerCancel={endGesture}
             onLostPointerCapture={handleLostCapture}
+            onDoubleClick={(event) => {
+              event.stopPropagation();
+              onOpenInPanel();
+            }}
             onClick={() => {
               if (!handleTappedRef.current) return;
               handleTappedRef.current = false;
               setPillOpen((open) => !open);
             }}
           >
-            <div
-              role={recording ? "status" : undefined}
-              aria-label={recording ? gt("Recording preview") : undefined}
-              aria-hidden={!recording}
-              className="absolute right-0 top-0 size-2 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 group-data-pill-open:opacity-0 pointer-coarse:right-2.5 pointer-coarse:top-2.5"
-            >
+            {recording ? (
               <span
-                className={cn(
-                  "block size-2 rounded-full shadow-sm ring-1 ring-background/70",
-                  recording
-                    ? "bg-destructive motion-safe:animate-status-pulse"
-                    : "bg-foreground/25",
-                )}
-              />
-            </div>
-            <div className="pointer-events-none absolute right-0 top-0 flex h-8 cursor-grab items-center gap-0.5 rounded-lg border border-border/80 bg-popover/92 p-0.5 opacity-0 shadow-lg/20 backdrop-blur-xl transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-data-pill-open:pointer-events-auto group-data-pill-open:opacity-100 active:cursor-grabbing pointer-coarse:right-2.5 pointer-coarse:top-2.5">
-              {recording ? (
-                <span aria-hidden className="flex size-6 shrink-0 items-center justify-center">
-                  <span className="size-2 rounded-full bg-destructive motion-safe:animate-status-pulse" />
+                role="status"
+                aria-label={gt("Recording preview")}
+                className="flex size-6 shrink-0 items-center justify-center"
+              >
+                <span className="size-2 rounded-full bg-destructive motion-safe:animate-status-pulse" />
+              </span>
+            ) : null}
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    className="h-6.5 gap-1 px-2 text-[11.5px] font-medium text-foreground/95 hover:bg-accent"
+                    aria-label={gt("Open preview in right panel")}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={onOpenInPanel}
+                  />
+                }
+              >
+                <PanelRightIcon className="size-3.5" />
+                <span>
+                  <T>Restore</T>
                 </span>
-              ) : null}
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label={gt("Open preview in right panel")}
-                      onPointerDown={(event) => event.stopPropagation()}
-                      onClick={onOpenInPanel}
-                    />
-                  }
-                >
-                  <PanelRightIcon />
-                </TooltipTrigger>
-                <TooltipPopup side="top">
-                  <T>Open in right panel</T>
-                </TooltipPopup>
-              </Tooltip>
-              {pillActions}
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label={gt("Close floating preview")}
-                      onPointerDown={(event) => event.stopPropagation()}
-                      onClick={close}
-                    />
-                  }
-                >
-                  <XIcon />
-                </TooltipTrigger>
-                <TooltipPopup side="top">
-                  <T>Close floating preview</T>
-                </TooltipPopup>
-              </Tooltip>
-            </div>
+              </TooltipTrigger>
+              <TooltipPopup side="top">
+                <T>Open in right panel</T>
+              </TooltipPopup>
+            </Tooltip>
+            {pillActions}
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={gt("Close floating preview")}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={close}
+                  />
+                }
+              >
+                <XIcon />
+              </TooltipTrigger>
+              <TooltipPopup side="top">
+                <T>Close floating preview</T>
+              </TooltipPopup>
+            </Tooltip>
           </div>
 
           <div className="absolute inset-0 z-[47] rounded-[inherit] bg-muted shadow-2xl/35" />

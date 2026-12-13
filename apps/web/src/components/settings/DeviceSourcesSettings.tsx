@@ -611,85 +611,90 @@ export function DeviceSourcesSettings(props: {
         ) : null}
       </SettingsSection>
 
-      <FoldedSettingsSection
-        id="experimental-device-sources"
-        title={experimentalTitle}
-        summary={experimentalSummary}
-      >
-        {canAddExperimental ? (
-          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5">
-            <span className="text-xs text-muted-foreground">{experimentalEmptyNote}</span>
-            <Menu>
-              <MenuTrigger
-                render={
-                  <Button size="sm" variant="outline" disabled={disabled || editing !== null} />
-                }
-              >
-                <PlusIcon className="size-3.5" /> <T>Add source</T>
-                <ChevronDownIcon className="size-3.5" />
-              </MenuTrigger>
-              <MenuPopup align="end">
-                {props.supportsEas ? (
-                  <MenuItem
-                    onClick={() =>
-                      primary &&
-                      setEditing({
-                        kind: "eas",
-                        host: newEasDeviceHost(randomUUID()),
-                        isNew: true,
-                        environmentId: primary.environmentId,
-                      })
-                    }
-                  >
-                    <T>Expo Simulators</T>
-                  </MenuItem>
-                ) : null}
-                {props.supportsSimlock && simlockEnabled ? (
-                  <MenuItem
-                    onClick={() =>
-                      setEditing({
-                        kind: "simlock",
-                        host: newSimlockDeviceHost(randomUUID()),
-                        isNew: true,
-                      })
-                    }
-                  >
-                    <T>Simlock pool (alpha)</T>
-                  </MenuItem>
-                ) : null}
-              </MenuPopup>
-            </Menu>
-          </div>
-        ) : null}
-        {experimentalRows.length > 0 ? (
-          experimentalRows.map((row) => <DeviceSourceRow key={row.key} row={row} />)
-        ) : !canAddExperimental && editing?.kind !== "eas" && editing?.kind !== "simlock" ? (
-          <p className="px-4 py-3.5 text-xs text-muted-foreground sm:px-5">
-            {experimentalEmptyNote}
-          </p>
-        ) : null}
-        {editing?.kind === "eas" ? (
-          <EasDeviceHostEditor
-            key={editing.host.id}
-            environmentId={editing.environmentId}
-            host={editing.host}
-            isNew={editing.isNew}
-            busy={busy}
-            onSave={(host) => void saveEas(host, false, editing.isNew ? undefined : editing.host)}
-            onClose={() => setEditing(null)}
-          />
-        ) : editing?.kind === "simlock" ? (
-          <SimlockDeviceHostEditor
-            key={editing.host.id}
-            host={editing.host}
-            isNew={editing.isNew}
-            environments={simlockEnvironments}
-            busy={busy}
-            onSave={(host, tokens) => void saveSimlock(host, tokens)}
-            onClose={() => setEditing(null)}
-          />
-        ) : null}
-      </FoldedSettingsSection>
+      {canAddExperimental ||
+      experimentalRows.length > 0 ||
+      editing?.kind === "eas" ||
+      editing?.kind === "simlock" ? (
+        <FoldedSettingsSection
+          id="experimental-device-sources"
+          title={experimentalTitle}
+          summary={experimentalSummary}
+        >
+          {canAddExperimental ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5">
+              <span className="text-xs text-muted-foreground">{experimentalEmptyNote}</span>
+              <Menu>
+                <MenuTrigger
+                  render={
+                    <Button size="sm" variant="outline" disabled={disabled || editing !== null} />
+                  }
+                >
+                  <PlusIcon className="size-3.5" /> <T>Add source</T>
+                  <ChevronDownIcon className="size-3.5" />
+                </MenuTrigger>
+                <MenuPopup align="end">
+                  {props.supportsEas ? (
+                    <MenuItem
+                      onClick={() =>
+                        primary &&
+                        setEditing({
+                          kind: "eas",
+                          host: newEasDeviceHost(randomUUID()),
+                          isNew: true,
+                          environmentId: primary.environmentId,
+                        })
+                      }
+                    >
+                      <T>Expo Simulators</T>
+                    </MenuItem>
+                  ) : null}
+                  {props.supportsSimlock && simlockEnabled ? (
+                    <MenuItem
+                      onClick={() =>
+                        setEditing({
+                          kind: "simlock",
+                          host: newSimlockDeviceHost(randomUUID()),
+                          isNew: true,
+                        })
+                      }
+                    >
+                      <T>Simlock pool (alpha)</T>
+                    </MenuItem>
+                  ) : null}
+                </MenuPopup>
+              </Menu>
+            </div>
+          ) : null}
+          {experimentalRows.length > 0 ? (
+            experimentalRows.map((row) => <DeviceSourceRow key={row.key} row={row} />)
+          ) : !canAddExperimental && editing?.kind !== "eas" && editing?.kind !== "simlock" ? (
+            <p className="px-4 py-3.5 text-xs text-muted-foreground sm:px-5">
+              {experimentalEmptyNote}
+            </p>
+          ) : null}
+          {editing?.kind === "eas" ? (
+            <EasDeviceHostEditor
+              key={editing.host.id}
+              environmentId={editing.environmentId}
+              host={editing.host}
+              isNew={editing.isNew}
+              busy={busy}
+              onSave={(host) => void saveEas(host, false, editing.isNew ? undefined : editing.host)}
+              onClose={() => setEditing(null)}
+            />
+          ) : editing?.kind === "simlock" ? (
+            <SimlockDeviceHostEditor
+              key={editing.host.id}
+              host={editing.host}
+              isNew={editing.isNew}
+              environments={simlockEnvironments}
+              busy={busy}
+              onSave={(host, tokens) => void saveSimlock(host, tokens)}
+              onClose={() => setEditing(null)}
+            />
+          ) : null}
+        </FoldedSettingsSection>
+      ) : null}
     </>
   );
 }

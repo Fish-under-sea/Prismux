@@ -20,7 +20,7 @@ const DEFAULT_SCAN_TIMEOUT_MS = 2_500;
 const MAX_PORTS = 200;
 const SLOW_SPAWN_SKIP_METADATA_MS = 2_000;
 const METADATA_REPROBE_INTERVAL_SCANS = 10;
-const METADATA_CACHE_TTL_MS = 15_000;
+const METADATA_CACHE_TTL_MS = 180_000;
 const TIMEOUT_BACKOFF_STEPS_MS = [15_000, 30_000, 60_000] as const;
 
 const HTTP_PORTS = new Set<number>([80, 3000, 3001, 4200, 5000, 5173, 5174, 8000, 8080, 8888]);
@@ -611,7 +611,11 @@ export class PortScannerService {
   /**
    * Evaluates whether a target PID + optional process metadata is protected from termination.
    */
-  evaluateKillProtection(pid: number, meta?: ProcessMetadata | null): KillProtectionCheck {
+  evaluateKillProtection(
+    pid: number,
+    meta?: ProcessMetadata | null,
+    cachedHostPids?: ReturnType<PortScannerService["collectProtectedHostPids"]>,
+  ): KillProtectionCheck {
     if (!Number.isInteger(pid) || pid <= 4) {
       return {
         protected: true,
@@ -619,7 +623,7 @@ export class PortScannerService {
       };
     }
 
-    const hostPids = this.collectProtectedHostPids();
+    const hostPids = cachedHostPids ?? this.collectProtectedHostPids();
     if (pid === hostPids.selfPid) {
       return {
         protected: true,
@@ -794,15 +798,28 @@ export class PortScannerService {
         }
       }
       if (pidsToQuery.length > 0) {
-        const freshMap = await this.inspectProcessesFn(pidsToQuery);
-        for (const [pid, meta] of freshMap.entries()) {
-          metadataMap.set(pid, meta);
+        try {
+          const freshMap = await this.inspectProcessesFn(pidsToQuery);
+          for (const [pid, meta] of freshMap.entries()) {
+            metadataMap.set(pid, meta);
+          }
+        } catch (error) {
+          if (isCommandTimeoutError(error)) {
+            const idx = Math.min(this.consecutiveTimeouts, TIMEOUT_BACKOFF_STEPS_MS.length - 1);
+            const backoffMs = TIMEOUT_BACKOFF_STEPS_MS[idx] ?? 15_000;
+            this.consecutiveTimeouts += 1;
+            this.cooldownUntilMs = Date.now() + backoffMs;
+            metadataAvailable = false;
+          } else {
+            throw error;
+          }
         }
       }
+      const queriedPidSet = new Set(pidsToQuery);
       const nextRemembered = new Map<number, RememberedMetadataEntry>();
       for (const [pid, meta] of metadataMap.entries()) {
         const prev = this.rememberedMetadataByPid.get(pid);
-        const wasFreshlyProbed = pidsToQuery.includes(pid) || prev === undefined;
+        const wasFreshlyProbed = queriedPidSet.has(pid) || prev === undefined;
         nextRemembered.set(pid, {
           meta,
           probedAtScan: wasFreshlyProbed ? this.scanSequence : prev.probedAtScan,
@@ -811,7 +828,20 @@ export class PortScannerService {
       }
       this.rememberedMetadataByPid = nextRemembered;
     } else {
-      metadataMap = await this.inspectProcessesFn(pids);
+      try {
+        metadataMap = await this.inspectProcessesFn(pids);
+      } catch (error) {
+        if (!options.requireMetadata && isCommandTimeoutError(error)) {
+          const idx = Math.min(this.consecutiveTimeouts, TIMEOUT_BACKOFF_STEPS_MS.length - 1);
+          const backoffMs = TIMEOUT_BACKOFF_STEPS_MS[idx] ?? 15_000;
+          this.consecutiveTimeouts += 1;
+          this.cooldownUntilMs = Date.now() + backoffMs;
+          metadataAvailable = false;
+          metadataMap = new Map<number, ProcessMetadata>();
+        } else {
+          throw error;
+        }
+      }
       const nextRemembered = new Map<number, RememberedMetadataEntry>();
       for (const [pid, meta] of metadataMap.entries()) {
         nextRemembered.set(pid, {
@@ -839,6 +869,7 @@ export class PortScannerService {
 
     const workspaceAliases =
       normalizedWorkspace !== null ? await expandPathAliases(normalizedWorkspace) : [];
+    const protectedHostPids = this.collectProtectedHostPids();
 
     const entries: ListeningPortEntry[] = uniqueSockets.map((sock) => {
       const meta = metadataMap.get(sock.pid);
@@ -885,6 +916,7 @@ export class PortScannerService {
       const protection = this.evaluateKillProtection(
         sock.pid,
         meta ?? { pid: sock.pid, processName },
+        protectedHostPids,
       );
       const serviceProtocol = inferServiceProtocol(sock.port);
       const hostInfo = resolveConnectHost(sock.address, serviceProtocol);

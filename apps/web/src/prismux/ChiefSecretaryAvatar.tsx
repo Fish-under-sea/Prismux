@@ -4,7 +4,7 @@ import { memo, useEffect, useState } from "react";
 import { cn } from "../lib/utils";
 import { prismuxDaemonClient } from "./daemonClient";
 import { resolvePrismuxLogoSrc } from "./PrismuxBootSplash";
-import { useOptionalPrismuxRuntime } from "./PrismuxRuntimeProvider";
+import { useOptionalPrismuxActions, useOptionalPrismuxChiefSlot } from "./PrismuxRuntimeProvider";
 
 export const CHIEF_AVATAR_UPDATED_EVENT = "prismux:chief-avatar-updated";
 const CHIEF_SLOT_UPDATED_EVENT_NAME = "prismux:chief-slot-updated";
@@ -88,8 +88,9 @@ export function useChiefAvatarSrc(options?: {
   readonly avatarRevision?: string | null | undefined;
   readonly avatarUrl?: string | null | undefined;
 }): UseChiefAvatarResult {
-  const runtime = useOptionalPrismuxRuntime();
-  const runtimeRevision = runtime?.chiefSlot.avatarRevision ?? null;
+  const chiefSlice = useOptionalPrismuxChiefSlot();
+  const actions = useOptionalPrismuxActions();
+  const runtimeRevision = chiefSlice?.chiefSlot.avatarRevision ?? null;
   const [broadcastRevision, setBroadcastRevision] = useState<string | null | undefined>(
     () => lastKnownAvatarRevision,
   );
@@ -145,7 +146,7 @@ export function useChiefAvatarSrc(options?: {
         ? broadcastRevision
         : runtimeRevision;
 
-  const daemon = runtime?.daemon ?? prismuxDaemonClient;
+  const daemon = actions?.daemon ?? prismuxDaemonClient;
   const customUrl = effectiveRevision ? daemon.buildChiefAvatarUrl(effectiveRevision) : null;
 
   if (customUrl) {

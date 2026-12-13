@@ -243,12 +243,12 @@ export interface GroupVisibilityResult<T> {
 }
 
 export const OFFICIAL_TITLE_MAP: Readonly<Record<string, string>> = {
-  qq: "QQ 主秘书与群聊隔离插件",
+  qq: "QQ 主秘书桥接插件",
   "composer-mascots": "灵檐像素伴宠",
 };
 
 export const OFFICIAL_DESCRIPTION_MAP: Readonly<Record<string, string>> = {
-  qq: "官方 OneBot v11 桥接插件：支持私聊直连主秘书、群聊物理隔离陪聊与本机/远端多模式接入。",
+  qq: "官方 OneBot v11 桥接插件：私聊与主人已核验群聊直连主秘书，非主人群友隔离沙箱陪聊，支持本机/WSL/远端多模式接入。",
   "composer-mascots":
     "官方输入框屋檐像素伴宠包：内置 9 大智能体专属像素立绘与状态机，支持随当前智能体自动切换、右键选宠与交互抚摸，对模型 0 Token 开销。",
 };
@@ -281,7 +281,7 @@ const OFFICIAL_DECLARATIVE_UI_MAP: Readonly<Record<string, DeclarativeUiPanelSpe
   qq: {
     ui: "components",
     schemaVersion: 1,
-    title: "QQ 桥接与群聊硬隔离配置",
+    title: "QQ 桥接与群聊防泄密配置",
     description:
       "通过 Cordis 受限声明式液态玻璃组件配置 OneBot v11 连接，保持对模型 0 Token 开销。",
     atoms: [
@@ -306,7 +306,7 @@ const OFFICIAL_DECLARATIVE_UI_MAP: Readonly<Record<string, DeclarativeUiPanelSpe
         {
           type: "Card",
           title: "OneBot v11 通道",
-          subtitle: "仅监听授权本地回环地址，私聊直达主秘书、群聊物理隔离。",
+          subtitle: "仅监听授权本地回环地址，私聊与主人群聊直达主秘书、非主人群友物理隔离。",
           children: [
             {
               type: "Stack",
@@ -454,7 +454,7 @@ const PERMISSION_META: Readonly<
     elevated: false,
   },
   "notifications:push": {
-    label: "推送桌面或灵动岛通知",
+    label: "推送桌面系统通知",
     category: "other",
     elevated: false,
   },

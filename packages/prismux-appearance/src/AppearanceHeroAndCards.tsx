@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef, useState, type ChangeEvent, type ReactNod
 import {
   DEFAULT_APPEARANCE_CONFIG,
   DEFAULT_GLASS_ZONES,
+  DEFAULT_REASONING_SLIDER_CONFIG,
   DEFAULT_THINKING_INDICATOR_CONFIG,
   DEFAULT_TYPOGRAPHY_FALLBACKS,
   GLASS_REGION_LIMITS,
@@ -1752,6 +1753,7 @@ function createFactoryDefaultAppearance(): AppearanceConfig {
     enableCinematicBootSplash: DEFAULT_APPEARANCE_CONFIG.enableCinematicBootSplash,
     skipBootSplash: DEFAULT_APPEARANCE_CONFIG.skipBootSplash,
     thinkingIndicator: { ...DEFAULT_THINKING_INDICATOR_CONFIG },
+    reasoningSlider: { ...DEFAULT_REASONING_SLIDER_CONFIG },
   };
 }
 
@@ -1820,7 +1822,10 @@ export function ThemeSnapshotActions({
 
   const handleReset = () => {
     onChange(createFactoryDefaultAppearance());
-    onFeedback?.({ tone: "ok", message: "已恢复出厂外观默认配置。" });
+    onFeedback?.({
+      tone: "ok",
+      message: "已恢复外观默认配置（主题、玻璃、动效与文字配色；字体族与字号请在排版区单独重置）。",
+    });
   };
 
   return (
@@ -1837,8 +1842,13 @@ export function ThemeSnapshotActions({
         导入
       </button>
       {showReset ? (
-        <button type="button" className="pbtn sm" onClick={handleReset}>
-          恢复默认
+        <button
+          type="button"
+          className="pbtn sm"
+          title="恢复主题、液态玻璃、配色、动效与文字颜色默认值（不影响自定义字体族与字号）"
+          onClick={handleReset}
+        >
+          恢复外观默认
         </button>
       ) : null}
       <input
@@ -1988,7 +1998,6 @@ export interface AppearanceHeroAndCardsProps {
   systemAccent?: string;
   size?: "default" | "compact";
   alwaysShowGlassCard?: boolean;
-  /** @deprecated Corner radius controls removed in favor of fixed default inner-stage radius (`--pmx-inner-stage-radius: 14px`). */
   showCornersCard?: boolean;
   showUiColorsCard?: boolean;
   showSnapshotCard?: boolean;

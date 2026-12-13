@@ -599,7 +599,7 @@ export function SplitArenaLaunchDialog({
                 <ShieldAlertIcon className="mt-0.5 size-3.5 shrink-0 text-warning" />
                 <span>
                   {gt(
-                    "An Antigravity bundled third-party model is selected. Ensure Switch A waiver is enabled in Settings → Providers, otherwise that competitor will be blocked by policy guard.",
+                    "An Antigravity bundled third-party model is selected. Ensure the Antigravity interactive third-party model risk waiver is enabled in Settings → Agents, otherwise that competitor will be blocked by policy guard.",
                   )}
                 </span>
               </div>

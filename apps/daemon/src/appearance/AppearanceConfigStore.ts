@@ -1,6 +1,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import { writeJsonAtomic } from "../utils/atomicWrite.js";
 
 export type AppearanceThemeMode = "light" | "dark" | "glass";
 export type BaseThemePolarity = "light" | "dark";
@@ -166,6 +167,35 @@ export interface PersistedWallpaperState {
   userPropOverrides: Record<string, Record<string, string | number | boolean>>;
 }
 
+export type PersistedReasoningRunnerPreference =
+  | "auto"
+  | "claude"
+  | "codex"
+  | "gemini"
+  | "grok"
+  | "deepseek"
+  | "kimi"
+  | "minimax"
+  | "glm"
+  | "qwen"
+  | "copilot"
+  | "openrouter"
+  | "ollama"
+  | "antigravity"
+  | "pi"
+  | "opencode"
+  | "horse"
+  | "crab"
+  | "cat";
+
+export type PersistedDeepSeekDefaultRunner = "deepseek" | "horse";
+
+export interface PersistedReasoningSliderConfig {
+  preference: PersistedReasoningRunnerPreference;
+  runnerSizePercent: number;
+  deepseekDefaultRunner?: PersistedDeepSeekDefaultRunner;
+}
+
 export interface PersistedAppearanceConfig {
   schemaVersion: 1;
   updatedAt: number;
@@ -181,7 +211,6 @@ export interface PersistedAppearanceConfig {
   glassDarkColor: string;
   glassFidelity: number;
   fresnelStrength: number;
-  wallpaperDim: number;
   thinkingMode: ThinkingGlassMode;
   leftSidebarGlass: boolean;
   titlebarGlass: boolean;
@@ -196,8 +225,10 @@ export interface PersistedAppearanceConfig {
   uiColorCustom: UiCustomColors;
   caretColor: string;
   typography: AppearanceTypography;
+  enableCinematicBootSplash: boolean;
   skipBootSplash: boolean;
   thinkingIndicator: PersistedThinkingIndicatorConfig;
+  reasoningSlider: PersistedReasoningSliderConfig;
   wallpaper: PersistedWallpaperState;
 }
 
@@ -373,6 +404,90 @@ function normalizeCornerRadius(value: unknown, fallback: SidebarCornerRadius): S
   return value === "native" || value === 6 || value === 12 || value === 20 ? value : fallback;
 }
 
+const VALID_REASONING_RUNNER_PREFERENCES = new Set<PersistedReasoningRunnerPreference>([
+  "auto",
+  "claude",
+  "codex",
+  "gemini",
+  "grok",
+  "deepseek",
+  "kimi",
+  "minimax",
+  "glm",
+  "qwen",
+  "copilot",
+  "openrouter",
+  "ollama",
+  "antigravity",
+  "pi",
+  "opencode",
+  "horse",
+  "crab",
+  "cat",
+]);
+
+function createDefaultReasoningSliderConfig(): PersistedReasoningSliderConfig {
+  return {
+    preference: "auto",
+    runnerSizePercent: 100,
+    deepseekDefaultRunner: "deepseek",
+  };
+}
+
+function normalizeReasoningSlider(
+  value: unknown,
+  fallback: PersistedReasoningSliderConfig,
+): PersistedReasoningSliderConfig {
+  if (!isPlainRecord(value)) {
+    return { ...fallback };
+  }
+  const rawPref = typeof value["preference"] === "string" ? value["preference"].trim() : "";
+  const preference: PersistedReasoningRunnerPreference = VALID_REASONING_RUNNER_PREFERENCES.has(
+    rawPref as PersistedReasoningRunnerPreference,
+  )
+    ? (rawPref as PersistedReasoningRunnerPreference)
+    : fallback.preference;
+  const rawSize =
+    typeof value["runnerSizePercent"] === "number" && Number.isFinite(value["runnerSizePercent"])
+      ? value["runnerSizePercent"]
+      : fallback.runnerSizePercent;
+  const clampedSize = Math.max(50, Math.min(125, Math.round(rawSize / 5) * 5));
+  const rawDeepSeek = value["deepseekDefaultRunner"];
+  const deepseekDefaultRunner: PersistedDeepSeekDefaultRunner =
+    rawDeepSeek === "deepseek" || rawDeepSeek === "horse"
+      ? rawDeepSeek
+      : (fallback.deepseekDefaultRunner ?? "deepseek");
+  return {
+    preference,
+    runnerSizePercent: clampedSize,
+    deepseekDefaultRunner,
+  };
+}
+
+function resolveBootSplashFields(
+  rawPatch: Record<string, unknown>,
+  base: PersistedAppearanceConfig,
+): { enableCinematicBootSplash: boolean; skipBootSplash: boolean } {
+  if (typeof rawPatch["enableCinematicBootSplash"] === "boolean") {
+    const enableCinematicBootSplash = rawPatch["enableCinematicBootSplash"];
+    return {
+      enableCinematicBootSplash,
+      skipBootSplash: !enableCinematicBootSplash,
+    };
+  }
+  if (typeof rawPatch["skipBootSplash"] === "boolean") {
+    const skipBootSplash = rawPatch["skipBootSplash"];
+    return {
+      enableCinematicBootSplash: base.enableCinematicBootSplash,
+      skipBootSplash,
+    };
+  }
+  return {
+    enableCinematicBootSplash: base.enableCinematicBootSplash,
+    skipBootSplash: base.skipBootSplash,
+  };
+}
+
 function normalizeFpsCap(value: unknown, fallback: 0 | 30 | 60): 0 | 30 | 60 {
   return value === 0 || value === 30 || value === 60 ? value : fallback;
 }
@@ -534,7 +649,6 @@ export function createDefaultAppearanceConfig(): PersistedAppearanceConfig {
     glassDarkColor: "#000000",
     glassFidelity: 100,
     fresnelStrength: 100,
-    wallpaperDim: 58,
     thinkingMode: "off",
     leftSidebarGlass: true,
     titlebarGlass: true,
@@ -581,8 +695,10 @@ export function createDefaultAppearanceConfig(): PersistedAppearanceConfig {
       fontFamily: "",
       codeFontFamily: "",
     },
-    skipBootSplash: false,
+    enableCinematicBootSplash: false,
+    skipBootSplash: true,
     thinkingIndicator: createDefaultThinkingIndicatorConfig(),
+    reasoningSlider: createDefaultReasoningSliderConfig(),
     wallpaper: {
       selectedId: null,
       playing: true,
@@ -899,7 +1015,6 @@ export function mergeAppearanceConfig(
     glassDarkColor: readString(rawPatch["glassDarkColor"], base.glassDarkColor),
     glassFidelity: clampNumber(rawPatch["glassFidelity"], 0, 100, base.glassFidelity),
     fresnelStrength: clampNumber(rawPatch["fresnelStrength"], 0, 100, base.fresnelStrength),
-    wallpaperDim: clampNumber(rawPatch["wallpaperDim"], 0, 100, base.wallpaperDim),
     thinkingMode: normalizeThinkingMode(rawPatch["thinkingMode"], base.thinkingMode),
     leftSidebarGlass: readBoolean(rawPatch["leftSidebarGlass"], base.leftSidebarGlass),
     titlebarGlass: readBoolean(rawPatch["titlebarGlass"], base.titlebarGlass),
@@ -977,11 +1092,15 @@ export function mergeAppearanceConfig(
       codeFontFamily: readString(typoRaw["codeFontFamily"], base.typography.codeFontFamily),
       ...(nextFontWeight !== undefined ? { fontWeight: nextFontWeight } : {}),
     },
-    skipBootSplash: readBoolean(rawPatch["skipBootSplash"], base.skipBootSplash),
+    ...resolveBootSplashFields(rawPatch, base),
     thinkingIndicator:
       "thinkingIndicator" in rawPatch
         ? normalizeThinkingIndicator(rawPatch["thinkingIndicator"], base.thinkingIndicator)
         : base.thinkingIndicator,
+    reasoningSlider:
+      "reasoningSlider" in rawPatch
+        ? normalizeReasoningSlider(rawPatch["reasoningSlider"], base.reasoningSlider)
+        : base.reasoningSlider,
     wallpaper: {
       selectedId: nextSelectedId,
       ...(nextSelectedWallpaperType !== undefined
@@ -1136,26 +1255,6 @@ export function mergeAppearanceConfig(
           : base.wallpaper.userPropOverrides,
     },
   };
-}
-
-function writeJsonAtomic(filePath: string, payload: unknown): void {
-  const dir = NodePath.dirname(filePath);
-  NodeFS.mkdirSync(dir, { recursive: true });
-  const tmpPath = NodePath.join(
-    dir,
-    `.tmp-${NodePath.basename(filePath)}-${process.pid}-${NodeCrypto.randomUUID()}`,
-  );
-  try {
-    NodeFS.writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
-    NodeFS.renameSync(tmpPath, filePath);
-  } catch (err) {
-    try {
-      NodeFS.rmSync(tmpPath, { force: true });
-    } catch {
-      // ignore cleanup error
-    }
-    throw err;
-  }
 }
 
 /**

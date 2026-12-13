@@ -28,7 +28,11 @@ import {
 } from "react";
 
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
-import { getClientSettings, subscribeClientSettings } from "~/hooks/useSettings";
+import {
+  getClientSettings,
+  subscribeClientSettings,
+  useUpdatePrimarySettings,
+} from "~/hooks/useSettings";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
 import { ensureLocalApi } from "~/localApi";
@@ -673,11 +677,20 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
     };
   }, [keepAwakeState.shouldPreventSleep]);
 
-  const handleSelectKeepAwakeMode = useCallback((nextMode: KeepAwakeMode) => {
-    setKeepAwakeMode(nextMode);
-    saveKeepAwakeMode(nextMode);
-    setKeepAwakeError(null);
-  }, []);
+  const updatePrimarySettings = useUpdatePrimarySettings();
+  const handleSelectKeepAwakeMode = useCallback(
+    (nextMode: KeepAwakeMode) => {
+      setKeepAwakeMode(nextMode);
+      saveKeepAwakeMode(nextMode);
+      setKeepAwakeError(null);
+      try {
+        updatePrimarySettings({ keepAwakeWhileAgentsWork: nextMode !== "off" });
+      } catch {
+        // Best-effort sync when primary environment settings are unavailable.
+      }
+    },
+    [updatePrimarySettings],
+  );
 
   // Stay in sync when `/settings/maintenance` toggles `keepAwakeWhileAgentsWork`.
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- cross-surface Keep-Awake single-source-of-truth listener
@@ -721,8 +734,11 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
       try {
         if (typeof daemonClient?.fetchSystemResources === "function") {
           const res = await daemonClient.fetchSystemResources(options.forceRefresh);
-          setLiveResources(res);
-          setSystemResourcesSnapshot?.(res);
+          if (setSystemResourcesSnapshot) {
+            setSystemResourcesSnapshot(res);
+          } else {
+            setLiveResources(res);
+          }
           setLiveResourcesError(null);
         } else {
           await refreshSystemResourcesAction?.();
@@ -1276,7 +1292,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
       if (open) {
         setUsageOpen(false);
         setQuotaOpen(false);
-        void fetchLiveResources({ forceRefresh: true, showSpinner: false });
+        void fetchLiveResources({ forceRefresh: false, showSpinner: false });
       }
     },
     [fetchLiveResources],
@@ -1685,7 +1701,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
                       return { ok: false, sessionId, error: "Daemon 未连接" };
                     }
                     const res = await target.killStalePty(sessionId);
-                    void fetchLiveResources({ forceRefresh: true, showSpinner: false });
+                    void fetchLiveResources({ forceRefresh: false, showSpinner: false });
                     return res;
                   }}
                   embeddedInPopover

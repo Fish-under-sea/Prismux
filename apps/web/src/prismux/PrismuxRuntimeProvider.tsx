@@ -395,9 +395,6 @@ function appearanceToWallpaperPatch(
   cfg: AppearanceConfig,
   current: WallpaperSettingsState,
 ): Partial<WallpaperSettingsState> {
-  const rightRadius = cfg.rightSidebarCornerRadius ?? cfg.sidebarCornerRadius;
-  const rightSq = cfg.rightSidebarSquareCorners ?? cfg.sidebarSquareCorners;
-
   const patch: Partial<WallpaperSettingsState> = {};
   const setIfChanged = <K extends keyof WallpaperSettingsState>(
     key: K,
@@ -427,16 +424,6 @@ function appearanceToWallpaperPatch(
   setIfChanged("titlebarGlass", cfg.titlebarGlass);
   setIfChanged("sidebarGlass", cfg.rightSidebarGlass);
   setIfChanged("sidebarFullClear", cfg.rightSidebarFullClear);
-  setIfChanged("leftSidebarCornerRadius", cfg.sidebarCornerRadius);
-  setIfChanged("leftSidebarSquareTL", cfg.sidebarSquareCorners.tl);
-  setIfChanged("leftSidebarSquareTR", cfg.sidebarSquareCorners.tr);
-  setIfChanged("leftSidebarSquareBR", cfg.sidebarSquareCorners.br);
-  setIfChanged("leftSidebarSquareBL", cfg.sidebarSquareCorners.bl);
-  setIfChanged("rightSidebarCornerRadius", rightRadius);
-  setIfChanged("rightSidebarSquareTL", rightSq.tl);
-  setIfChanged("rightSidebarSquareTR", rightSq.tr);
-  setIfChanged("rightSidebarSquareBR", rightSq.br);
-  setIfChanged("rightSidebarSquareBL", rightSq.bl);
 
   const nextAccent = cfg.accentMode === "custom" ? cfg.accent : "";
   setIfChanged("accent", nextAccent);
@@ -546,38 +533,6 @@ function diffWallpaperToAppearance(
       titlebarGlass: nextWs.titlebarGlass,
       rightSidebarGlass: nextWs.sidebarGlass,
       rightSidebarFullClear: nextWs.sidebarFullClear,
-    };
-    changed = true;
-  }
-
-  if (
-    nextWs.leftSidebarCornerRadius !== prevWs.leftSidebarCornerRadius ||
-    nextWs.leftSidebarSquareTL !== prevWs.leftSidebarSquareTL ||
-    nextWs.leftSidebarSquareTR !== prevWs.leftSidebarSquareTR ||
-    nextWs.leftSidebarSquareBR !== prevWs.leftSidebarSquareBR ||
-    nextWs.leftSidebarSquareBL !== prevWs.leftSidebarSquareBL ||
-    nextWs.rightSidebarCornerRadius !== prevWs.rightSidebarCornerRadius ||
-    nextWs.rightSidebarSquareTL !== prevWs.rightSidebarSquareTL ||
-    nextWs.rightSidebarSquareTR !== prevWs.rightSidebarSquareTR ||
-    nextWs.rightSidebarSquareBR !== prevWs.rightSidebarSquareBR ||
-    nextWs.rightSidebarSquareBL !== prevWs.rightSidebarSquareBL
-  ) {
-    next = {
-      ...next,
-      sidebarCornerRadius: nextWs.leftSidebarCornerRadius,
-      sidebarSquareCorners: {
-        tl: nextWs.leftSidebarSquareTL,
-        tr: nextWs.leftSidebarSquareTR,
-        br: nextWs.leftSidebarSquareBR,
-        bl: nextWs.leftSidebarSquareBL,
-      },
-      rightSidebarCornerRadius: nextWs.rightSidebarCornerRadius,
-      rightSidebarSquareCorners: {
-        tl: nextWs.rightSidebarSquareTL,
-        tr: nextWs.rightSidebarSquareTR,
-        br: nextWs.rightSidebarSquareBR,
-        bl: nextWs.rightSidebarSquareBL,
-      },
     };
     changed = true;
   }

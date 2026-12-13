@@ -23,6 +23,7 @@ import { SETTINGS_CONTROL_MD, SettingsRow } from "../../components/settings/sett
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
+import { Textarea } from "../../components/ui/textarea";
 import {
   DEFAULT_CHIEF_DISPLAY_NAME,
   isCustomChiefDisplayName,
@@ -703,15 +704,16 @@ export const ChiefIdentityAndAgentsMdSection = memo(function ChiefIdentityAndAge
             </div>
           </div>
 
-          <textarea
+          <Textarea
             data-pmx-chief-agents-md-editor=""
             aria-label="主秘书独立 AGENTS.md 指令编辑器"
+            size="sm"
             rows={9}
             spellCheck={false}
             value={mdContent}
             onChange={(event) => setMdContent(event.target.value)}
             placeholder="在此编写主秘书的人设、语气、汇报格式与长期工作纪律……"
-            className="w-full resize-y rounded-lg border border-border/80 bg-background/70 px-3 py-2 font-mono text-[11.5px] leading-relaxed text-foreground shadow-xs outline-none transition-colors placeholder:text-muted-foreground/70 focus:border-primary/70 focus:ring-2 focus:ring-ring/40"
+            className="font-mono text-[11.5px] leading-relaxed [&_textarea]:max-h-none [&_textarea]:resize-y"
           />
 
           <div className="flex flex-wrap items-center justify-between gap-2">

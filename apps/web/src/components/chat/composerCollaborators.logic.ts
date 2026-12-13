@@ -101,9 +101,7 @@ export type CollaboratorAuthMode =
   | "personal_agy"
   | "subscription_oauth";
 
-export type CollaboratorLockReason =
-  | "agy_waiver_required"
-  | "external_subscription_waiver_required";
+export type CollaboratorLockReason = "external_subscription_waiver_required";
 
 export interface CollaboratorGovernanceState {
   readonly authMode: CollaboratorAuthMode;
@@ -453,6 +451,30 @@ function canonicalProbeAliasesForEntry(entry: ProviderInstanceEntry): ReadonlyAr
     add("dsh");
     add("deepseek-harness");
   }
+  const normalizedAcpId = entry.acpRegistryAgentId?.trim().toLowerCase() ?? "";
+  const normalizedInstanceId = entry.instanceId.trim().toLowerCase();
+  if (
+    normalizedAcpId === "gemini" ||
+    normalizedAcpId === "gemini-cli" ||
+    normalizedInstanceId === "gemini" ||
+    normalizedInstanceId === "gemini-cli"
+  ) {
+    add("gemini");
+    add("gemini-cli");
+  }
+  if (
+    normalizedAcpId === "pi" ||
+    normalizedAcpId === "pi-coding-agent" ||
+    normalizedAcpId === "@earendil-works/pi-coding-agent" ||
+    normalizedInstanceId === "pi"
+  ) {
+    add("pi");
+    add("pi-coding-agent");
+    add("@earendil-works/pi-coding-agent");
+  }
+  if (normalizedAcpId === "opencode" || normalizedInstanceId === "opencode") {
+    add("opencode");
+  }
   return [...aliases];
 }
 
@@ -518,10 +540,14 @@ export function resolveCollaboratorAuthMode(
     if (probe.authMode === "api_or_custom") return "api_or_custom";
   }
 
-  if (
-    (entry.driverKind === "codex" || entry.driverKind === "claudeAgent") &&
-    isExplicitSnapshotSubscriptionOAuth(entry.snapshot)
-  ) {
+  const aliases = canonicalProbeAliasesForEntry(entry);
+  const isSubscriptionCapableHarness =
+    entry.driverKind === "codex" ||
+    entry.driverKind === "claudeAgent" ||
+    aliases.includes("gemini") ||
+    aliases.includes("pi") ||
+    aliases.includes("opencode");
+  if (isSubscriptionCapableHarness && isExplicitSnapshotSubscriptionOAuth(entry.snapshot)) {
     return "subscription_oauth";
   }
 

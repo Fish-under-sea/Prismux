@@ -574,7 +574,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(prismux-
 @utility dropdown-glass {
   background: color-mix(
     in srgb,
-    var(--popover) 18%,
+    var(--popover) 94%,
     color-mix(in srgb, var(--popover) var(--glass-opacity), transparent)
   );
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));

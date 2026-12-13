@@ -2198,6 +2198,7 @@ export interface DshTurnUsageWatcher {
   readonly readTurnDeltaAsync: () => Promise<DshTurnUsageDelta | undefined>;
   readonly pollLiveStatusAsync: () => Promise<DshTurnLiveStatus | undefined>;
   readonly readContextInjections: () => ReadonlyArray<DshContextInjectionEvent>;
+  readonly readContextInjectionsAsync: () => Promise<ReadonlyArray<DshContextInjectionEvent>>;
   readonly collectFinal: () => Promise<DshTurnUsageDelta | undefined>;
 }
 
@@ -2801,6 +2802,12 @@ export function makeDshTurnUsageWatcher(input: MakeDshTurnUsageWatcherInput): Ds
     return state.parsed.contextInjections.filter((entry) => entry.seq > baselineSeq);
   };
 
+  const readContextInjectionsAsync = async (): Promise<ReadonlyArray<DshContextInjectionEvent>> => {
+    const state = await ensureParsedAsync();
+    if (state === undefined) return [];
+    return state.parsed.contextInjections.filter((entry) => entry.seq > baselineSeq);
+  };
+
   const readTurnDelta = (): DshTurnUsageDelta | undefined => {
     const state = ensureParsed();
     if (state === undefined) return undefined;
@@ -2957,6 +2964,7 @@ export function makeDshTurnUsageWatcher(input: MakeDshTurnUsageWatcherInput): Ds
     readTurnDeltaAsync,
     pollLiveStatusAsync,
     readContextInjections,
+    readContextInjectionsAsync,
     collectFinal,
   };
 }

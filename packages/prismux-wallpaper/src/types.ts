@@ -250,19 +250,7 @@ export interface WallpaperSettingsState {
   glassChildren: Partial<Record<GlassChildId, GlassChildOverride>>;
   glassSurfacePolicy: Record<GlassSurfacePolicyId, "auto" | "native">;
 
-  // 4. 侧边栏圆角
-  leftSidebarCornerRadius: SidebarCornerRadius;
-  leftSidebarSquareTL: boolean;
-  leftSidebarSquareTR: boolean;
-  leftSidebarSquareBR: boolean;
-  leftSidebarSquareBL: boolean;
-  rightSidebarCornerRadius: SidebarCornerRadius;
-  rightSidebarSquareTL: boolean;
-  rightSidebarSquareTR: boolean;
-  rightSidebarSquareBR: boolean;
-  rightSidebarSquareBL: boolean;
-
-  // 5. 全局 UI 配色
+  // 4. 全局 UI 配色
   accent: string;
   uiColorCustom: boolean;
   uiColorSend: string;

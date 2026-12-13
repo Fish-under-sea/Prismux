@@ -1,7 +1,6 @@
 import { thrownErrorMessage } from "@prismux/client-runtime/errors";
 import { scopeProjectRef } from "@prismux/client-runtime/environment";
 import { requestCustomSnooze } from "../components/CustomSnoozeHost";
-import { openGuestShareDialog } from "../components/chat/guestShareDialogState";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -270,9 +269,6 @@ export function useThreadActionMenu(input: {
         }
         case "mark-unread":
           markThreadUnread(threadRef);
-          return;
-        case "share-guest":
-          openGuestShareDialog(threadRef);
           return;
         case "turn-into-project": {
           const result = await turnThreadIntoProject(threadRef);

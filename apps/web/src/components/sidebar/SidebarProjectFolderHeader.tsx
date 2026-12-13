@@ -22,7 +22,8 @@ import { memo, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEv
 import { cn } from "~/lib/utils";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { ensureLocalApi } from "../../localApi";
-import { useOptionalPrismuxRuntime } from "../../prismux/PrismuxRuntimeProvider";
+import { useOptionalPrismuxActions } from "../../prismux/PrismuxRuntimeProvider";
+import { useOptionalPrismuxTelemetry } from "../../prismux/PrismuxTelemetryContext";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useProjectClone } from "../../state/projectClones";
 import { useUiStateStore } from "../../uiStateStore";
@@ -63,6 +64,8 @@ export function sidebarFolderRowId(projectKey: string) {
  * count and chevron, with the count and a status dot only while it is closed, so a
  * closed folder still says when a hidden thread needs you.
  */
+const EMPTY_LAST_VISITED_MAP: Readonly<Record<string, string>> = {};
+
 export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHeader(props: {
   group: SidebarProjectSnapshot;
   collapsed: boolean;
@@ -93,10 +96,13 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   const { group, collapsed, hiddenThreads } = props;
   const rowId = sidebarFolderRowId(group.projectKey);
   const activeClone = useProjectClone(scopeProjectRef(group.environmentId, group.id));
-  const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
-  const prismuxRuntime = useOptionalPrismuxRuntime();
+  const localLastVisitedAtById = useUiStateStore((state) =>
+    collapsed ? state.threadLastVisitedAtById : EMPTY_LAST_VISITED_MAP,
+  );
+  const prismuxTelemetry = useOptionalPrismuxTelemetry();
+  const prismuxActions = useOptionalPrismuxActions();
   const folderPorts = findWorkspaceListeningPorts(
-    prismuxRuntime?.portsState.ports ?? [],
+    prismuxTelemetry?.portsState.ports ?? [],
     group.workspaceRoot,
   );
   const folderPortLabel = formatPortMicroBadgeLabel(folderPorts);
@@ -116,7 +122,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
       }
       return;
     }
-    prismuxRuntime?.requestOpenPortsPopover(group.workspaceRoot);
+    prismuxActions?.requestOpenPortsPopover(group.workspaceRoot);
   };
   const dot = collapsed
     ? resolveSidebarFolderDot(
@@ -321,7 +327,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
               stopActivationKeyPropagation(event);
               if (event.key === "Enter" || event.key === " ") {
                 event.preventDefault();
-                prismuxRuntime?.requestOpenPortsPopover(group.workspaceRoot);
+                prismuxActions?.requestOpenPortsPopover(group.workspaceRoot);
               }
             }}
             className="inline-flex h-4 shrink-0 cursor-pointer items-center gap-0.5 rounded-sm bg-emerald-600/15 px-1 font-mono text-[10px] leading-none font-semibold text-emerald-800 tabular-nums transition-colors hover:bg-emerald-600/25 group-hover/project-folder:invisible dark:bg-emerald-400/18 dark:text-emerald-200"

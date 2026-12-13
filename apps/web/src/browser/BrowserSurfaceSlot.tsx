@@ -57,6 +57,27 @@ export function BrowserSurfaceSlot(props: {
         );
       }
     };
+    let rafId: number | null = null;
+    const scheduleUpdate = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        update();
+      });
+    };
+    const handleScroll = (event: Event) => {
+      const target = event.target;
+      // Ignore scroll events from unrelated scrollable panes (chat timeline, sidebar, diffs, settings).
+      if (
+        target !== document &&
+        target !== window &&
+        target instanceof Node &&
+        !target.contains(element)
+      ) {
+        return;
+      }
+      scheduleUpdate();
+    };
     updateRef.current = update;
     update();
     const observed: Element[] = [element];
@@ -65,13 +86,17 @@ export function BrowserSurfaceSlot(props: {
     if (panel) observed.push(panel);
     // Sidebar width changes move the slot without changing its size or column offset.
     observed.push(...document.querySelectorAll('[data-slot="sidebar-gap"]'));
-    const stopObserving = observeResize(observed, update);
-    window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
+    const stopObserving = observeResize(observed, scheduleUpdate);
+    window.addEventListener("resize", scheduleUpdate, { passive: true });
+    window.addEventListener("scroll", handleScroll, { capture: true, passive: true });
     return () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
       stopObserving();
-      window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update, true);
+      window.removeEventListener("resize", scheduleUpdate);
+      window.removeEventListener("scroll", handleScroll, true);
       if (updateRef.current === update) updateRef.current = null;
       lease.release();
     };

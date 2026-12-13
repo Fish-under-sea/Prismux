@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { basename, dirname, join } from "node:path";
 import process from "node:process";
 import { isAntigravityProvider } from "@prismux/protocol";
+import { writeJsonAtomic } from "../utils/atomicWrite.js";
 
 const CIRCUIT_BREAKER_FILENAME = "overnight-circuit-breaker.json" as const;
 
@@ -135,23 +136,6 @@ function createFreshState(nowMs: number): OvernightCircuitBreakerState {
     pausedUntil: null,
     lastTripReason: null,
   };
-}
-
-function writeJsonAtomic(filePath: string, payload: unknown): void {
-  const dir = dirname(filePath);
-  mkdirSync(dir, { recursive: true });
-  const tmpPath = join(dir, `.tmp-${basename(filePath)}-${process.pid}-${randomUUID()}`);
-  try {
-    writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
-    renameSync(tmpPath, filePath);
-  } catch (err) {
-    try {
-      rmSync(tmpPath, { force: true });
-    } catch {
-      // Ignore temp cleanup failure
-    }
-    throw err;
-  }
 }
 
 /**

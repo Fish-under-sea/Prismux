@@ -197,7 +197,7 @@ import {
   BrowserPreviewUnavailableError,
   isBrowserSettingsReadError,
 } from "../browser/openFileInPreview";
-import { resolveLinkTarget } from "../browser/browserLinkTarget";
+import { isWebUrl, resolveLinkTarget } from "../browser/browserLinkTarget";
 import { PullRequestLinkPreview } from "./pullRequest/PullRequestLinkPreview";
 import { IssueLinkPreview, IssueLinkPreviewFallback } from "./issue/IssueLinkPreview";
 import { MarkdownCodeBlock, SuspenseShikiCodeBlock } from "./chat/MarkdownCodeBlock";
@@ -1463,10 +1463,12 @@ const CHAT_MARKDOWN_COMPONENTS = {
               );
               return;
             }
+            // 当用户将「链接打开方式」设为系统默认浏览器时，跳过 PR / Issue 右侧栏专项拦截，直接拉起外部默认浏览器。
             if (
               !href ||
-              openChangeRequestLink(event, href, undefined, environmentId ?? undefined) ||
-              openIssueLink(event, href, environmentId ?? undefined, issueTrackers)
+              (linkTargetPreference === "app" &&
+                (openChangeRequestLink(event, href, undefined, environmentId ?? undefined) ||
+                  openIssueLink(event, href, environmentId ?? undefined, issueTrackers)))
             ) {
               return;
             }
@@ -1479,8 +1481,8 @@ const CHAT_MARKDOWN_COMPONENTS = {
                 canOpenInApp: canOpenInPreview,
               }) !== "app"
             ) {
-              // Open desktop Alt-clicks before Chromium downloads them so link routers can read the held key.
-              if (isElectron && event.altKey) {
+              // 桌面端选「系统默认浏览器」或走外部默认浏览器时，显式调 shell.openExternal 直达外部默认浏览器，避免被任何隐式跳转拦截。
+              if (isElectron && isWebUrl(href)) {
                 event.preventDefault();
                 event.stopPropagation();
                 void readLocalApi()
@@ -1505,6 +1507,20 @@ const CHAT_MARKDOWN_COMPONENTS = {
               if (isBrowserSettingsReadError(squashAtomCommandFailure(result))) return;
               void readLocalApi()?.shell.openExternal(href);
             });
+          }}
+          onAuxClick={(event) => {
+            if (event.button !== 1 || !href || isSameDocumentLink || !isWebUrl(href)) return;
+            if (!isElectron) return;
+            event.preventDefault();
+            event.stopPropagation();
+            void readLocalApi()
+              ?.shell.openExternal(href)
+              .catch((cause) =>
+                reportMarkdownActionFailure(
+                  { operation: "open-link-external", target: href },
+                  cause,
+                ),
+              );
           }}
           onContextMenu={(event) => {
             if (!href || !faviconHost) return;

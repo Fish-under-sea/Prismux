@@ -9,17 +9,13 @@ import {
   type OfficialPluginCatalog,
   type OfficialPluginCatalogEntry,
 } from "@prismux/protocol";
+import { stripSensitiveRedirectHeaders } from "../utils/httpHeaders.js";
 
 const DEFAULT_DOWNLOAD_TIMEOUT_MS = 15_000;
 const DEFAULT_MAX_ARCHIVE_BYTES = 64 * 1024 * 1024;
 const MAX_REDIRECTS = 5;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 const GITEE_SUBDOMAIN_RE = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.gitee\.com$/i;
-const SENSITIVE_REDIRECT_HEADERS = new Set<string>([
-  "authorization",
-  "cookie",
-  "proxy-authorization",
-]);
 
 const OFFICIAL_PLUGIN_ALLOWED_EXACT_HOSTS = new Set<string>([
   "github.com",
@@ -33,16 +29,6 @@ const OFFICIAL_PLUGIN_ALLOWED_EXACT_HOSTS = new Set<string>([
 function isLoopbackHostname(hostname: string): boolean {
   const lower = hostname.trim().toLowerCase();
   return lower === "127.0.0.1" || lower === "localhost" || lower === "[::1]" || lower === "::1";
-}
-
-function stripSensitiveRedirectHeaders(headers: Record<string, string>): Record<string, string> {
-  const sanitized: Record<string, string> = {};
-  for (const [key, value] of Object.entries(headers)) {
-    if (!SENSITIVE_REDIRECT_HEADERS.has(key.toLowerCase())) {
-      sanitized[key] = value;
-    }
-  }
-  return sanitized;
 }
 
 export interface OfficialPluginSourceConfig {

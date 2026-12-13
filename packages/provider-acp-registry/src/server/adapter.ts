@@ -363,7 +363,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
         const dshHome = resolveDshHomeDir(options.environment, hostHomeDirectory, hostPlatform);
         const watcher = makeDshTurnUsageWatcher({ dshHome, sessionId, cwd });
         return {
-          sampleLive: () => Effect.sync(() => watcher.readTurnDelta()),
+          sampleLive: () => Effect.promise(() => watcher.readTurnDeltaAsync()),
           pollLiveStatus: () =>
             Effect.promise(async () => {
               const live = await watcher.pollLiveStatusAsync();
@@ -390,7 +390,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
                 ...(live.terminalError === undefined ? {} : { terminalError: live.terminalError }),
               };
             }),
-          readContextInjections: () => Effect.sync(() => watcher.readContextInjections()),
+          readContextInjections: () => Effect.promise(() => watcher.readContextInjectionsAsync()),
           collectFinal: () => Effect.promise(() => watcher.collectFinal()),
         };
       });

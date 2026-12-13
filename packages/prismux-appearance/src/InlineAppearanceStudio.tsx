@@ -145,11 +145,6 @@ export function InlineAppearanceStudio({
     (preset: GlassPreset) => {
       const next = applyGlassPreset(config, preset);
       if (preset !== "off" && config.themeMode !== "glass") {
-        if (onThemeModeChange) {
-          onChange({ ...next, themeMode: "glass" });
-          onThemeModeChange("glass");
-          return;
-        }
         onChange({ ...next, themeMode: "glass" });
         return;
       }

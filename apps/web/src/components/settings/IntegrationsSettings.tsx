@@ -128,6 +128,8 @@ export const BROWSER_SETTINGS_TAB_ANCHORS = {
     "browser-profiles",
     "browser-default-profile",
     "browser-link-target",
+    "pull-requests",
+    "pull-request-links-open-in-app",
     "browser-auto-show-floating-preview",
     "browser-search-engine",
     "browser-default-viewport",
@@ -144,9 +146,6 @@ export const BROWSER_SETTINGS_TAB_ANCHORS = {
     "agent-device-access",
     "device-sources",
     "device-platform-support",
-    "experimental-device-sources",
-    "eas-device-hosts",
-    "simlock-device-hosts",
   ],
 } as const;
 
@@ -615,9 +614,11 @@ function BrowserRecordingFrameRateSetting({ disabled }: { readonly disabled: boo
   );
 }
 
+const LINK_TARGET_ORDER: ReadonlyArray<BrowserLinkTarget> = ["app", "system"];
+
 const LINK_TARGET_LABELS: Readonly<Record<BrowserLinkTarget, string>> = {
-  system: msg("Your default browser"),
-  app: "Prismux",
+  app: msg("Prismux built-in browser"),
+  system: msg("System default browser"),
 };
 
 function BrowserLinkTargetSetting({ disabled }: { readonly disabled: boolean }) {
@@ -625,14 +626,15 @@ function BrowserLinkTargetSetting({ disabled }: { readonly disabled: boolean }) 
   const gt = useGT();
   const m = useMessages();
   const linkTarget = useClientSettings((settings) => settings.browserLinkTarget);
-  const updateSettings = useUpdateScopedSettings();
+  // 设备级偏好始终直接落盘到主客户端设置，避免在项目作用域打开设置时被静默拒绝写入。
+  const updateSettings = useUpdatePrimarySettings();
 
   return (
     <SettingsRow
       {...searchableSetting("browser-link-target")}
       devicePreference
       description={gt(
-        "Where links in the chat and terminal open. Hold ⌘ or Ctrl while clicking a link to open it in your default browser either way.",
+        "Choose how links in chat, terminal, and cards open. Select System default browser to open links directly in your OS default browser without holding a shortcut.",
       )}
       resetAction={
         !disabled && linkTarget !== DEFAULT_BROWSER_LINK_TARGET ? (
@@ -652,11 +654,11 @@ function BrowserLinkTargetSetting({ disabled }: { readonly disabled: boolean }) 
             }
           }}
         >
-          <SelectTrigger size="sm" className="w-full sm:w-48" aria-label={gt("Open links in")}>
+          <SelectTrigger size="sm" className="w-full sm:w-52" aria-label={gt("Open links in")}>
             <SelectValue>{m(LINK_TARGET_LABELS[linkTarget])}</SelectValue>
           </SelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>
-            {(Object.keys(LINK_TARGET_LABELS) as ReadonlyArray<BrowserLinkTarget>).map((target) => (
+            {LINK_TARGET_ORDER.map((target) => (
               <SelectItem hideIndicator key={target} value={target}>
                 {m(LINK_TARGET_LABELS[target])}
               </SelectItem>
@@ -762,25 +764,35 @@ export function PullRequestLinksOpenInAppSetting() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const openInApp = useClientSettings((settings) => settings.pullRequestLinksOpenInApp);
+  const linkTarget = useClientSettings((settings) => settings.browserLinkTarget);
   const updateSettings = useUpdatePrimarySettings();
+  const bypassedBySystemDefault = linkTarget === "system";
 
   return (
     <SettingsRow
       {...searchableSetting("pull-request-links-open-in-app")}
-      description={gt(
-        "Clicking a pull request link opens it in Prismux. Turn off to open pull request links like any other link, on your git host.",
-      )}
+      devicePreference
+      description={
+        bypassedBySystemDefault
+          ? gt(
+              "System default browser is selected above, so pull request and issue links open directly in your external default browser.",
+            )
+          : gt(
+              "When using the Prismux built-in browser, open pull request and issue links in the dedicated side panel instead of a regular browser tab.",
+            )
+      }
       resetAction={
-        openInApp ? null : (
+        !bypassedBySystemDefault && !openInApp ? (
           <SettingResetButton
             ariaLabel={gt("Reset open pull requests in Prismux to default")}
             onClick={() => updateSettings({ pullRequestLinksOpenInApp: true })}
           />
-        )
+        ) : null
       }
       control={
         <Switch
-          checked={openInApp}
+          disabled={bypassedBySystemDefault}
+          checked={!bypassedBySystemDefault && openInApp}
           onCheckedChange={(checked) =>
             updateSettings({ pullRequestLinksOpenInApp: Boolean(checked) })
           }
@@ -1067,7 +1079,8 @@ function BrowserAutoShowFloatingPreviewSetting({ disabled }: { readonly disabled
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const autoShow = useClientSettings((settings) => settings.browserAutoShowFloatingPreview);
-  const updateSettings = useUpdateScopedSettings();
+  // 设备级偏好始终直接落盘到主客户端设置，不受项目作用域限制。
+  const updateSettings = useUpdatePrimarySettings();
 
   return (
     <SettingsRow
@@ -1471,35 +1484,38 @@ export function BrowserSettingsPanel() {
       hashAnchors: BROWSER_SETTINGS_TAB_ANCHORS.browser,
       content: (
         <>
-          <SettingsSection id="browser-agent-access" title={gt("Agent access")}>
-            <AgentBrowserAccessSetting />
-          </SettingsSection>
-          <SettingsSection id="browser" title={gt("Browsing")}>
+          <SettingsSection id="browser" title={gt("Links & browsing")}>
             <SettingsUnavailableGroup message={desktopOnlyMessage}>
-              <BrowserProfilesSetting disabled={desktopOnly} />
               <BrowserLinkTargetSetting disabled={desktopOnly} />
+              <div id="pull-requests" className="contents">
+                <PullRequestLinksOpenInAppSetting />
+              </div>
               <BrowserAutoShowFloatingPreviewSetting disabled={desktopOnly} />
             </SettingsUnavailableGroup>
             {/* Not desktop-only: web clients search from server-run browser tabs too. */}
             <BrowserSearchEngineSetting />
-            <AdvancedSettings
-              targetIds={[
-                searchableSetting("browser-default-viewport").id,
-                searchableSetting("browser-default-zoom").id,
-                searchableSetting("browser-default-appearance").id,
-              ]}
-            >
-              <SettingsUnavailableGroup message={desktopOnlyMessage}>
-                <BrowserViewportSetting disabled={desktopOnly} />
-                <BrowserZoomSetting disabled={desktopOnly} />
-                <BrowserAppearanceSetting disabled={desktopOnly} />
-              </SettingsUnavailableGroup>
-            </AdvancedSettings>
           </SettingsSection>
-          <SettingsSection id="browser-recordings" title={gt("Recordings")}>
+          <SettingsSection id="browser-agent-access" title={gt("Profiles & agent access")}>
+            <SettingsUnavailableGroup message={desktopOnlyMessage}>
+              <BrowserProfilesSetting disabled={desktopOnly} />
+            </SettingsUnavailableGroup>
+            <AgentBrowserAccessSetting />
+          </SettingsSection>
+          <SettingsSection id="browser-recordings" title={gt("Recordings & viewport")}>
             <SettingsUnavailableGroup message={desktopOnlyMessage}>
               <BrowserRecordingFrameRateSetting disabled={desktopOnly} />
               <BrowserRecordingInputSettings disabled={desktopOnly} />
+              <AdvancedSettings
+                targetIds={[
+                  searchableSetting("browser-default-viewport").id,
+                  searchableSetting("browser-default-zoom").id,
+                  searchableSetting("browser-default-appearance").id,
+                ]}
+              >
+                <BrowserViewportSetting disabled={desktopOnly} />
+                <BrowserZoomSetting disabled={desktopOnly} />
+                <BrowserAppearanceSetting disabled={desktopOnly} />
+              </AdvancedSettings>
             </SettingsUnavailableGroup>
           </SettingsSection>
         </>
@@ -1520,14 +1536,6 @@ export function BrowserSettingsPanel() {
         defaultTabId="browser"
         ariaLabel={gt("Browser and device settings sections")}
       />
-    </SettingsPageContainer>
-  );
-}
-
-export function DevicesSettingsPanel() {
-  return (
-    <SettingsPageContainer>
-      <DeviceIntegrationSettings />
     </SettingsPageContainer>
   );
 }

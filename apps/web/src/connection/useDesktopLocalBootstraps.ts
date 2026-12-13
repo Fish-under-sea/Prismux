@@ -14,13 +14,16 @@ const DESKTOP_LOCAL_BOOTSTRAP_POLL_MS = 2_000;
  */
 const desktopLocalBootstrapsAtom = Atom.make((get) => {
   const refresh = () => get.setSelf(readDesktopSecondaryBootstraps());
-  const interval = setInterval(refresh, DESKTOP_LOCAL_BOOTSTRAP_POLL_MS);
   const unsubscribe =
     typeof window !== "undefined"
       ? window.desktopBridge?.onLocalEnvironmentBootstrapsChange?.(refresh)
       : undefined;
+  // Only fall back to polling when the preload bridge does not provide push notifications,
+  // avoiding a 2s synchronous IPC loop on every Electron session.
+  const interval =
+    unsubscribe === undefined ? setInterval(refresh, DESKTOP_LOCAL_BOOTSTRAP_POLL_MS) : null;
   get.addFinalizer(() => {
-    clearInterval(interval);
+    if (interval !== null) clearInterval(interval);
     unsubscribe?.();
   });
   return readDesktopSecondaryBootstraps();

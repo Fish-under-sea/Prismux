@@ -1179,6 +1179,78 @@ export class SqliteMemoryStore implements MemoryStore {
     return entries;
   }
 
+  /**
+   * Computes namespace & kind distribution counts and latest updated timestamp directly
+   * in SQL (GROUP BY) instead of paginating full entry payloads in JavaScript.
+   */
+  async getStats(trustedCallerScope: CallerScope): Promise<{
+    totalEntries: number;
+    byNamespace: Record<string, number>;
+    byKind: Record<string, number>;
+    latestUpdatedAt: number | null;
+  }> {
+    const db = this.requireDb();
+    const scopeClause = this.buildScopeClause(trustedCallerScope, undefined, false);
+    if (scopeClause === null) {
+      return {
+        totalEntries: 0,
+        byNamespace: {},
+        byKind: {},
+        latestUpdatedAt: null,
+      };
+    }
+
+    const nsRows = this.prepareCached(
+      db,
+      `SELECT m.namespace AS namespace, COUNT(*) AS cnt, MAX(m.updated_at) AS latest_updated_at
+       FROM memory_entries m
+       WHERE ${scopeClause.sql}
+       GROUP BY m.namespace`,
+    ).all(...scopeClause.params) as Array<{
+      namespace?: unknown;
+      cnt?: unknown;
+      latest_updated_at?: unknown;
+    }>;
+
+    const kindRows = this.prepareCached(
+      db,
+      `SELECT m.kind AS kind, COUNT(*) AS cnt
+       FROM memory_entries m
+       WHERE ${scopeClause.sql}
+       GROUP BY m.kind`,
+    ).all(...scopeClause.params) as Array<{ kind?: unknown; cnt?: unknown }>;
+
+    const byNamespace: Record<string, number> = {};
+    let totalEntries = 0;
+    let latestUpdatedAt: number | null = null;
+    const expectedQqNs =
+      scopeClause.kind === "qq_group" ? formatQqGroupNamespace(scopeClause.groupId) : null;
+
+    for (const row of nsRows) {
+      if (typeof row.namespace !== "string") continue;
+      if (expectedQqNs !== null && row.namespace !== expectedQqNs) continue;
+      const count = Number(row.cnt ?? 0);
+      if (count <= 0) continue;
+      byNamespace[row.namespace] = count;
+      totalEntries += count;
+      const updated = Number(row.latest_updated_at ?? 0);
+      if (Number.isFinite(updated) && (latestUpdatedAt === null || updated > latestUpdatedAt)) {
+        latestUpdatedAt = updated;
+      }
+    }
+
+    const byKind: Record<string, number> = {};
+    for (const row of kindRows) {
+      if (typeof row.kind !== "string") continue;
+      const count = Number(row.cnt ?? 0);
+      if (count > 0) {
+        byKind[row.kind] = count;
+      }
+    }
+
+    return { totalEntries, byNamespace, byKind, latestUpdatedAt };
+  }
+
   async query(
     request: MemoryQueryRequest,
     trustedCallerScope?: CallerScope,
@@ -1645,31 +1717,42 @@ export class SqliteMemoryStore implements MemoryStore {
     }
 
     const runLike = (joiner: "AND" | "OR"): DbRow[] => {
-      const matchCountExpr =
-        joiner === "OR"
-          ? `(${termPredicates.map((p) => `CASE WHEN ${p} THEN 1 ELSE 0 END`).join(" + ")})`
-          : `${terms.length}`;
-      const selectParams = joiner === "OR" ? termParams : [];
+      if (joiner === "OR") {
+        // Compute LIKE match count once in a CTE so SQLite never evaluates every LIKE predicate twice
+        // (once in SELECT and again in WHERE), halving CPU for short 2-char CJK multi-term queries.
+        const matchCountExpr = `(${termPredicates.map((p) => `CASE WHEN ${p} THEN 1 ELSE 0 END`).join(" + ")})`;
+        return this.prepareCached(
+          db,
+          `WITH scored AS (
+             SELECT
+               m.id, m.namespace, m.kind, m.title, m.content, m.tags_json, m.source_ref,
+               m.importance, m.machine_id, m.created_at, m.updated_at, m.deleted_at,
+               ${matchCountExpr} AS matched_terms
+             FROM memory_entries m
+             WHERE ${scopeClause.sql}
+               ${kindClause.sql}
+           )
+           SELECT *
+           FROM scored
+           WHERE matched_terms > 0
+           ORDER BY matched_terms DESC, importance DESC, updated_at DESC
+           LIMIT ?`,
+        ).all(...termParams, ...scopeClause.params, ...kindClause.params, candidateLimit);
+      }
 
       return this.prepareCached(
         db,
         `SELECT
            m.id, m.namespace, m.kind, m.title, m.content, m.tags_json, m.source_ref,
            m.importance, m.machine_id, m.created_at, m.updated_at, m.deleted_at,
-           ${matchCountExpr} AS matched_terms
+           ${terms.length} AS matched_terms
          FROM memory_entries m
-         WHERE (${termPredicates.join(` ${joiner} `)})
+         WHERE (${termPredicates.join(" AND ")})
            AND ${scopeClause.sql}
            ${kindClause.sql}
-         ORDER BY matched_terms DESC, m.importance DESC, m.updated_at DESC
+         ORDER BY m.importance DESC, m.updated_at DESC
          LIMIT ?`,
-      ).all(
-        ...selectParams,
-        ...termParams,
-        ...scopeClause.params,
-        ...kindClause.params,
-        candidateLimit,
-      );
+      ).all(...termParams, ...scopeClause.params, ...kindClause.params, candidateLimit);
     };
 
     let usedOrFallback = false;

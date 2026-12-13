@@ -11,7 +11,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { cp, mkdir, rm, writeFile } from "node:fs/promises";
 import * as http from "node:http";
 import * as https from "node:https";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -118,7 +118,7 @@ const PERMISSION_LABELS_ZH: Record<string, { labelZh: string; elevated: boolean 
   "fs:write": { labelZh: "写入或修改本地文件系统", elevated: true },
   "ui:panel": { labelZh: "注册工作台分屏面板", elevated: false },
   "ui:status-bar": { labelZh: "注册状态栏与顶部胶囊组件", elevated: false },
-  "notifications:push": { labelZh: "推送系统或灵动岛通知卡片", elevated: false },
+  "notifications:push": { labelZh: "推送系统通知卡片", elevated: false },
 };
 
 export type AuditSeverity = "info" | "warning";
@@ -2150,7 +2150,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
     const targetDir = resolve(this.pluginsDir, safeId);
 
     try {
-      cpSync(snapDir, stagingDir, { recursive: true, force: true });
+      await cp(snapDir, stagingDir, { recursive: true, force: true });
       const restored: InstalledPluginDetails = {
         ...snapshotRecord,
         distribution: "managed",
@@ -2161,7 +2161,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
           ? { previousVersion: current.manifest.version }
           : {}),
       };
-      writeFileSync(
+      await writeFile(
         join(stagingDir, INSTALL_METADATA_FILENAME),
         `${JSON.stringify(restored, null, 2)}\n`,
         "utf8",
@@ -2175,7 +2175,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
       );
       return restored;
     } finally {
-      rmSync(stagingDir, { recursive: true, force: true });
+      await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
     }
   }
 
@@ -2186,9 +2186,9 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
     if (rel.startsWith("..") || isAbsolute(rel) || rel === "" || rel.includes(sep)) {
       throw new Error(`Unsafe plugin uninstall path: "${targetDir}".`);
     }
-    rmSync(targetDir, { recursive: true, force: true });
+    await rm(targetDir, { recursive: true, force: true });
     const snapDir = resolve(this.pluginsDir, SNAPSHOTS_DIR_NAME, safeId);
-    rmSync(snapDir, { recursive: true, force: true });
+    await rm(snapDir, { recursive: true, force: true });
 
     if (options?.purgeData === true) {
       const dataDir = this.getPluginDataDir(safeId);
@@ -2201,7 +2201,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
       ) {
         throw new Error(`Unsafe plugin data purge path: "${dataDir}".`);
       }
-      rmSync(dataDir, { recursive: true, force: true });
+      await rm(dataDir, { recursive: true, force: true });
     }
   }
 
@@ -2495,7 +2495,11 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
     }
   }
 
-  private saveVersionSnapshot(existingDir: string, pluginId: string, nextVersion: string): void {
+  private async saveVersionSnapshot(
+    existingDir: string,
+    pluginId: string,
+    nextVersion: string,
+  ): Promise<void> {
     const existingMetaPath = join(existingDir, INSTALL_METADATA_FILENAME);
     if (!existsSync(existingMetaPath)) {
       return;
@@ -2510,10 +2514,10 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
       }
 
       const snapRoot = resolve(this.pluginsDir, SNAPSHOTS_DIR_NAME, pluginId);
-      mkdirSync(snapRoot, { recursive: true });
+      await mkdir(snapRoot, { recursive: true });
       const snapTarget = join(snapRoot, sanitizeSnapshotSegment(prevVer));
-      rmSync(snapTarget, { recursive: true, force: true });
-      cpSync(existingDir, snapTarget, { recursive: true, force: true });
+      await rm(snapTarget, { recursive: true, force: true });
+      await cp(existingDir, snapTarget, { recursive: true, force: true });
 
       // Keep at most MAX_PLUGIN_SNAPSHOTS snapshots per plugin (most recent first).
       const allSnaps = readdirSync(snapRoot, { withFileTypes: true })
@@ -2524,7 +2528,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
         })
         .sort((a, b) => b.mtimeMs - a.mtimeMs);
       for (const stale of allSnaps.slice(MAX_PLUGIN_SNAPSHOTS)) {
-        rmSync(stale.dir, { recursive: true, force: true });
+        await rm(stale.dir, { recursive: true, force: true });
       }
     } catch {
       // Snapshot failure should never block an install/upgrade.
@@ -2558,7 +2562,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
       // Best-effort legacy migration should never block an install/upgrade.
     }
 
-    this.saveVersionSnapshot(targetDir, pluginId, nextVersion);
+    await this.saveVersionSnapshot(targetDir, pluginId, nextVersion);
 
     const backupDir = resolve(this.pluginsDir, `.backup-${pluginId}-${randomUUID()}`);
     await moveDirectoryResilient(targetDir, backupDir);
@@ -2574,7 +2578,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
       }
       throw error;
     }
-    rmSync(backupDir, { recursive: true, force: true });
+    await rm(backupDir, { recursive: true, force: true });
   }
 }
 

@@ -46,6 +46,7 @@ import {
   type UpdateSourceId,
   type UpdateSplitArchivePart,
 } from "@prismux/protocol";
+import { stripSensitiveRedirectHeaders } from "../utils/httpHeaders.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -56,11 +57,6 @@ const GITEE_SUBDOMAIN_RE = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.gitee\.com$/i;
 const WINDOWS_RESERVED_FILENAME_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
 const FORBIDDEN_FILENAME_CHARS_RE = /[:*?"<>|]/;
 const TRAILING_DOT_OR_SPACE_RE = /[. ]$/;
-const SENSITIVE_REDIRECT_HEADERS = new Set<string>([
-  "authorization",
-  "cookie",
-  "proxy-authorization",
-]);
 
 export const UPDATER_ALLOWED_EXACT_HOSTS: ReadonlySet<string> = new Set([
   "api.github.com",
@@ -74,16 +70,6 @@ export const UPDATER_ALLOWED_EXACT_HOSTS: ReadonlySet<string> = new Set([
 function isLoopbackHostname(hostname: string): boolean {
   const lower = hostname.trim().toLowerCase();
   return lower === "127.0.0.1" || lower === "localhost" || lower === "[::1]" || lower === "::1";
-}
-
-function stripSensitiveRedirectHeaders(headers: Record<string, string>): Record<string, string> {
-  const sanitized: Record<string, string> = {};
-  for (const [key, value] of Object.entries(headers)) {
-    if (!SENSITIVE_REDIRECT_HEADERS.has(key.toLowerCase())) {
-      sanitized[key] = value;
-    }
-  }
-  return sanitized;
 }
 
 export interface UpdaterHttpSecurityOptions {

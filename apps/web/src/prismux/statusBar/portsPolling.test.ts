@@ -81,15 +81,17 @@ describe("portsPolling adaptive strategy", () => {
     await vi.advanceTimersByTimeAsync(PORTS_IDLE_POLL_INTERVAL_MS - 1);
     expect(fetcher).toHaveBeenCalledTimes(1);
 
-    // At +30s -> idle interval poll runs.
+    // At +30s -> idle interval poll runs silently (no loading flicker, no redundant UI commit when unchanged).
+    const snapshotsBeforeIdleInterval = snapshots.length;
     clock += 1;
     await vi.advanceTimersByTimeAsync(1);
     expect(fetcher).toHaveBeenCalledTimes(2);
     expect(controller.getState().lastTrigger).toBe("interval");
     expect(controller.getState().activeIntervalMs).toBe(PORTS_IDLE_POLL_INTERVAL_MS);
+    expect(snapshots.length).toBe(snapshotsBeforeIdleInterval);
 
     controller.stop();
-    expect(snapshots.length).toBeGreaterThanOrEqual(4);
+    expect(snapshots.length).toBeGreaterThanOrEqual(2);
   });
 
   it("switches to 5s live tracking on popover open (skipping immediate rescan if <5s fresh, scanning immediately if >=5s stale) and reverts to 30s on close", async () => {

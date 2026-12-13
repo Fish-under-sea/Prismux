@@ -12,6 +12,7 @@ import {
 import { registerHooks } from "node:module";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { writeJsonAtomic } from "../utils/atomicWrite.js";
 import {
   ChecksumMismatchError,
   CordisPluginHost,
@@ -239,23 +240,6 @@ export interface DaemonBusinessContext {
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function writeJsonAtomic(filePath: string, payload: unknown): void {
-  const dir = dirname(filePath);
-  mkdirSync(dir, { recursive: true });
-  const tmpPath = join(dir, `.tmp-${basename(filePath)}-${process.pid}-${randomUUID()}`);
-  try {
-    writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
-    renameSync(tmpPath, filePath);
-  } catch (err) {
-    try {
-      rmSync(tmpPath, { force: true });
-    } catch {
-      // ignore cleanup error
-    }
-    throw err;
-  }
 }
 
 export function resolveDefaultOfficialCatalogPath(explicitPath?: string): string | null {
@@ -891,7 +875,7 @@ export class DaemonBusinessService {
         throw new BusinessRouteError(
           403,
           "AGY_THIRD_PARTY_MODEL_LOCKED",
-          `Antigravity 内置第三方模型（${model}）按 2026-12-01 条款限指定合作编辑器调用，默认不开放。请改用 Gemini 系列模型（免签直通），或在「设置 → 智能体 → 风险免责」签署并开启高风险解锁。`,
+          `Antigravity 内置第三方模型（${model}）按 2026-12-01 条款限指定合作编辑器调用，默认不开放。请改用 Gemini 系列模型（免签直通），或在「设置 → 智能体配置 → 个人订阅风险免责」签署并开启高风险解锁。`,
         );
       }
     }
@@ -1056,31 +1040,8 @@ export class DaemonBusinessService {
       );
     }
 
-    const byNamespace: Record<string, number> = {};
-    const byKind: Record<string, number> = {};
-    let totalEntries = 0;
-    let latestUpdatedAt: number | null = null;
-    let offset = 0;
-    const pageSize = 1000;
-
-    while (true) {
-      const batch = await this.ctx.memoryStore.listEntries(trustedCallerScope, {
-        limit: pageSize,
-        offset,
-      });
-      for (const entry of batch) {
-        totalEntries += 1;
-        byNamespace[entry.namespace] = (byNamespace[entry.namespace] ?? 0) + 1;
-        byKind[entry.kind] = (byKind[entry.kind] ?? 0) + 1;
-        if (latestUpdatedAt === null || entry.updatedAt > latestUpdatedAt) {
-          latestUpdatedAt = entry.updatedAt;
-        }
-      }
-      if (batch.length < pageSize) {
-        break;
-      }
-      offset += batch.length;
-    }
+    const { totalEntries, byNamespace, byKind, latestUpdatedAt } =
+      await this.ctx.memoryStore.getStats(trustedCallerScope);
 
     let dbSizeBytes: number | undefined;
     if (this.ctx.memoryDbPath !== undefined && this.ctx.memoryDbPath.length > 0) {

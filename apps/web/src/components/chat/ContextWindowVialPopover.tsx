@@ -983,14 +983,8 @@ export function ContextWindowVialPopover({
             )}
           </div>
 
-          {contextBreakdown.hasFullHistorySummary ? (
-            <div
-              data-context-estimated-note="true"
-              className="mt-1.5 px-1.5 text-2xs text-muted-foreground/80"
-            >
-              {copy.contextFullHistoryFootnote}
-            </div>
-          ) : contextBreakdown.source === "transcript-estimate" ? (
+          {contextBreakdown.hasFullHistorySummary ||
+          contextBreakdown.source === "transcript-estimate" ? (
             <div
               data-context-estimated-note="true"
               className="mt-1.5 px-1.5 text-2xs text-muted-foreground/80"

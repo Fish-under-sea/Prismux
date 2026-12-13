@@ -1,5 +1,7 @@
 import type { DesktopPreviewRecordingInput } from "@prismux/core-contracts";
+import { msg } from "gt-react";
 
+import { m } from "~/i18n/messages";
 import { readPreviewAnnotationTheme } from "./annotationTheme";
 
 interface RecordingDecorationOptions {
@@ -15,7 +17,7 @@ export async function createRecordingCompositor(
 ) {
   const canvas = document.createElement("canvas");
   const context = canvas.getContext("2d", { alpha: false });
-  if (!context) throw new Error("Recording canvas is unavailable.");
+  if (!context) throw new Error(m(msg("Recording canvas is unavailable.")));
   const video = document.createElement("video");
   video.muted = true;
   video.playsInline = true;

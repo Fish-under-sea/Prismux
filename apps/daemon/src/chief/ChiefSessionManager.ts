@@ -11,6 +11,7 @@ import {
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import process from "node:process";
 import type { SqliteMemoryStore } from "@prismux/memory-core";
+import { writeJsonAtomic } from "../utils/atomicWrite.js";
 import {
   CHIEF_SESSION_ROUTING_MODES,
   CHIEF_SESSION_SOURCES,
@@ -301,23 +302,6 @@ export function normalizeChiefSessionClassification(input: {
 function isPathInsideDir(targetPath: string, parentDir: string): boolean {
   const rel = relative(resolve(parentDir), resolve(targetPath));
   return rel.length > 0 && !rel.startsWith("..") && !isAbsolute(rel);
-}
-
-function writeJsonAtomic(filePath: string, payload: unknown): void {
-  const dir = dirname(filePath);
-  mkdirSync(dir, { recursive: true });
-  const tmpPath = join(dir, `.tmp-${basename(filePath)}-${process.pid}-${randomUUID()}`);
-  try {
-    writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
-    renameSync(tmpPath, filePath);
-  } catch (err) {
-    try {
-      rmSync(tmpPath, { force: true });
-    } catch {
-      // Best-effort temp cleanup
-    }
-    throw err;
-  }
 }
 
 function truncateSafe(raw: string, maxChars: number): string {
@@ -909,6 +893,7 @@ export class ChiefSessionManager {
 
   async deleteSession(
     sessionId: string,
+    options?: { readonly deferIndexPersist?: boolean },
   ): Promise<{ deleted: boolean; freedTokens: number; freedBytes: number }> {
     const trimmed = sessionId.trim();
     if (!SAFE_SESSION_ID_RE.test(trimmed)) {
@@ -930,7 +915,9 @@ export class ChiefSessionManager {
       }
     }
     this.summaries.delete(trimmed);
-    this.persistIndexToDisk();
+    if (!options?.deferIndexPersist) {
+      this.persistIndexToDisk();
+    }
 
     if (summary.externalRefId && this.onExternalRefDeleted) {
       try {
@@ -978,12 +965,15 @@ export class ChiefSessionManager {
     let freedBytes = 0;
     const deletedIds: string[] = [];
     for (const id of targets) {
-      const res = await this.deleteSession(id);
+      const res = await this.deleteSession(id, { deferIndexPersist: true });
       if (res.deleted) {
         freedTokens += res.freedTokens;
         freedBytes += res.freedBytes;
         deletedIds.push(id);
       }
+    }
+    if (deletedIds.length > 0) {
+      this.persistIndexToDisk();
     }
     return {
       deletedCount: deletedIds.length,

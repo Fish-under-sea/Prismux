@@ -8,7 +8,7 @@ export type KeepAwakeVisualTone = "active" | "standby" | "off";
 
 export const KEEP_AWAKE_MODE_STORAGE_KEY = "prismux.statusBar.keepAwake.v1";
 export const PRISMUX_KEEP_AWAKE_SYNC_EVENT = "prismux:keep-awake-mode-sync" as const;
-export const DEFAULT_KEEP_AWAKE_MODE: KeepAwakeMode = "off";
+export const DEFAULT_KEEP_AWAKE_MODE: KeepAwakeMode = "agent";
 
 export interface KeepAwakeOptionDescriptor {
   readonly mode: KeepAwakeMode;

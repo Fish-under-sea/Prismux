@@ -694,11 +694,6 @@ export function normalizeAppearanceConfig(
       ? Math.round(clampNumber(Number(src.fresnelStrength), 0, 100))
       : base.fresnelStrength;
 
-  const wallpaperDim =
-    src.wallpaperDim !== undefined && Number.isFinite(Number(src.wallpaperDim))
-      ? Math.round(clampNumber(Number(src.wallpaperDim), 0, 100))
-      : base.wallpaperDim;
-
   const thinkingMode =
     src.thinkingMode && VALID_THINKING_MODES.has(src.thinkingMode)
       ? src.thinkingMode
@@ -849,7 +844,6 @@ export function normalizeAppearanceConfig(
     glassDarkColor,
     glassFidelity,
     fresnelStrength,
-    wallpaperDim,
     thinkingMode,
     leftSidebarGlass,
     titlebarGlass,
@@ -1746,9 +1740,6 @@ const MANAGED_CSS_VARS: readonly string[] = [
   "--pmx-readability-floor",
   "--pmx-fresnel-strength",
   "--prismux-fresnel-strength",
-  "--pmx-wallpaper-dim",
-  "--prismux-wallpaper-dim",
-  "--wall-veil",
   "--dock-glass-tint-surface",
   "--dock-glass-tint-card",
   "--dock-glass-tint-overlay",
@@ -2005,11 +1996,6 @@ export function applyPrismuxAppearanceToDocument(
   const fresnelScalar = clampNumber(cfg.fresnelStrength / 100, 0, 1);
   s.setProperty("--pmx-fresnel-strength", fresnelScalar.toFixed(3));
   s.setProperty("--prismux-fresnel-strength", fresnelScalar.toFixed(3));
-
-  const wallDimScalar = clampNumber(cfg.wallpaperDim / 100, 0, 1);
-  s.setProperty("--pmx-wallpaper-dim", wallDimScalar.toFixed(3));
-  s.setProperty("--prismux-wallpaper-dim", wallDimScalar.toFixed(3));
-  s.setProperty("--wall-veil", `rgba(0, 0, 0, ${wallDimScalar.toFixed(3)})`);
 
   s.setProperty("--dock-glass-tint-surface", runtime.glassTinted ? "14%" : "0%");
   s.setProperty("--dock-glass-tint-card", runtime.glassTinted ? "10%" : "0%");

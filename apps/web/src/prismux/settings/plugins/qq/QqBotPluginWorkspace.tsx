@@ -591,9 +591,15 @@ export function QqBotPluginWorkspace() {
     void loadEnvironment();
     void loadChiefGroupCompliance();
     void checkPluginCatalogVersion(false);
+    let pollInFlight = false;
     const timer = window.setInterval(
       () => {
-        void loadStatusAndLogs();
+        if (pollInFlight) return;
+        if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+        pollInFlight = true;
+        void loadStatusAndLogs().finally(() => {
+          pollInFlight = false;
+        });
       },
       isInstallingNow ? 1200 : 3500,
     );
@@ -1474,11 +1480,17 @@ export function QqBotPluginWorkspace() {
   useEffect(() => {
     if (!qrLightboxOpen || !daemon) return;
     if (phase !== "waiting_login" && phase !== "starting") return;
+    let qrRefreshInFlight = false;
     const timer = window.setInterval(() => {
-      if (qrInteractBusy || busyAction !== null) return;
+      if (qrInteractBusy || busyAction !== null || qrRefreshInFlight) return;
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      qrRefreshInFlight = true;
       void postJson(`${API_BASE}/qr/refresh`, {})
         .then(() => loadStatusAndLogs())
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => {
+          qrRefreshInFlight = false;
+        });
     }, 4000);
     return () => window.clearInterval(timer);
   }, [busyAction, daemon, loadStatusAndLogs, phase, postJson, qrInteractBusy, qrLightboxOpen]);
@@ -1572,7 +1584,7 @@ export function QqBotPluginWorkspace() {
               </div>
               <p className="mt-1 text-xs text-muted-foreground">
                 {realtimeStatus.kind === "online"
-                  ? "纯插件隔离运行：私聊直通 Prismux 主秘书，群聊物理锁死独立 SQLite 命名空间。"
+                  ? "私聊与主人已核验群聊直通 Prismux 主秘书，非主人群聊发言强制隔离于独立 SQLite 命名空间。"
                   : realtimeStatus.headline}
               </p>
             </div>

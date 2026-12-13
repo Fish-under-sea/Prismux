@@ -40,7 +40,6 @@ const ALLOWED_APPEARANCE_KEYS = new Set<keyof AppearanceConfig>([
   "glassDarkColor",
   "glassFidelity",
   "fresnelStrength",
-  "wallpaperDim",
   "thinkingMode",
   "leftSidebarGlass",
   "titlebarGlass",

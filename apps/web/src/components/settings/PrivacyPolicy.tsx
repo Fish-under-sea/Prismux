@@ -37,7 +37,7 @@ const PRIVACY_SECTIONS: readonly PrivacyCommitmentCard[] = [
     summary: "所有持久化状态均以开放格式存放在你的用户目录下，完全由你掌控。",
     points: [
       "混合记忆与状态库：单文件 SQLite 混合记忆库（~/.prismux/data/memory.db）与会话数据库仅保存在本地，零外部数据库依赖。",
-      "三域物理防泄密：主秘书私密记忆（private/chief）、工作区记忆（workspace/*）与外部群聊会话在传输层与 SQL 查询层严格物理隔离。",
+      "三域物理防泄密：主秘书私密记忆（private/chief）、工作区记忆（workspace/*）与非主人群聊沙箱记忆（social/qq-group-*）在传输层与 SQL 查询层严格物理隔离。",
       "零凭据窃读：Provider 鉴权探针仅检测官方 CLI 与受控环境状态，绝不读取 OAuth 令牌正文、浏览器 Cookie 或系统密钥链。",
       "插件与视觉层隔离：官方独立插件按需安装并隔离运行；壁纸、液态玻璃与外观主题层对大模型保持 0 Token 开销，绝不向模型注入额外上下文。",
     ],
@@ -47,7 +47,7 @@ const PRIVACY_SECTIONS: readonly PrivacyCommitmentCard[] = [
     title: "仅在你显式触发时发生的网络通信",
     summary: "Prismux 仅在你主动使用对应功能时连接你指定的目标端点。",
     points: [
-      "AI 模型与智能体提供方：当你发送消息或委派任务时，请求直接经由你本地配置的官方 CLI（如 Claude Code、Codex、DSH、Antigravity、OpenCode、Pi）或自定义 API 端点发送，其数据处理受对应服务商隐私条款约束。",
+      "AI 模型与智能体提供方：当你发送消息或委派任务时，请求直接经由你本地配置的官方 CLI（如 Claude Code、Codex、DSH、Antigravity、Gemini CLI、OpenCode、Pi）或自定义 API 端点发送，其数据处理受对应服务商隐私条款约束。",
       "端到端加密同步（可选）：仅在你手动启用并设置主口令后启用；数据在本机通过 Argon2id + AEAD 加密密封后再同步至你自选的 WebDAV / S3 / Git 仓库，远端仅存储密文。",
       "按需下载与更新（可选）：仅当你点击检查更新、安装独立插件（如 QQBot / NeroNet 运行时）或下载离线翻译模型（Mozilla Bergamot）时才会访问 GitHub / Gitee 或对应上游发布源，并强制执行 SHA-256 校验。",
       "局域网与私网远控（可选）：手机配对仅通过局域网或你本机已登录的 Tailscale 私网直连二维码完成，不经由任何第三方中继云服务。",

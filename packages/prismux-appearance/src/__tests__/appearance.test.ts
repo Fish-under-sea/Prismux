@@ -407,7 +407,6 @@ describe(".wb-theme export, import & sanitization roundtrip", () => {
       glassDarkColor: "#111827",
       glassFidelity: 85,
       fresnelStrength: 90,
-      wallpaperDim: 42,
       thinkingMode: "glass",
       leftSidebarGlass: true,
       titlebarGlass: false,
@@ -2257,7 +2256,7 @@ describe("Unified 5-zone liquid-glass architecture (shellFrame + rightSidebar), 
     assert.equal(GLASS_ZONE_META[1]?.title, "右侧功能边栏");
     assert.equal(GLASS_ZONE_META[3]?.id, "workPanels");
     assert.equal(GLASS_ZONE_META[3]?.title, "工作面板");
-    assert.equal(GLASS_ZONE_META[3]?.note, "任务面板、工作区板与定时任务统一调节");
+    assert.equal(GLASS_ZONE_META[3]?.note, "任务面板、实时指挥台与定时任务统一调节");
     assert.equal(GLASS_ZONE_META[6]?.id, "userBubble");
     assert.equal(GLASS_ZONE_META[6]?.title, "用户消息气泡");
     assert.equal(GLASS_ZONE_META[7]?.id, "overviewPanel");
@@ -2535,14 +2534,14 @@ describe("Unified 5-zone liquid-glass architecture (shellFrame + rightSidebar), 
     assert.match(cardsCss, /\.pmx-gz-root/);
     assert.match(cardsCss, /\.pmx-inline-studio/);
 
-    // Corner radius UI removed from AppearanceHeroAndCards stack.
-    const stackFnStart = heroBuilt.indexOf("export function AppearanceHeroAndCards");
-    assert.ok(stackFnStart > 0);
-    const stackFnBody = heroBuilt.slice(stackFnStart);
+    // SelectPopup glass bridge must never mix translucent var(--background) (prevents bleed-through).
+    const selectPopupIdx = bridgeCss.indexOf('[data-slot="select-popup"]');
+    assert.ok(selectPopupIdx > -1, "prismux-glass-bridge.css must style select-popup");
+    const selectPopupBlock = bridgeCss.slice(selectPopupIdx, selectPopupIdx + 650);
     assert.equal(
-      stackFnBody.includes("SidebarCornersCard"),
+      selectPopupBlock.includes("var(--background)"),
       false,
-      "AppearanceHeroAndCards must not render the removed SidebarCornersCard UI",
+      "select-popup must mix an opaque backdrop instead of translucent var(--background)",
     );
   });
 
@@ -4972,7 +4971,7 @@ describe("RC.3 Liquid Glass Theme Substrates (`GlassThemeBase` 6-substrate syste
     );
     // Omitted glassThemeBase preserves base config's existing glassThemeBase
     assert.equal(
-      normalizeAppearanceConfig({ wallpaperDim: 40 }, nonPureBase).glassThemeBase,
+      normalizeAppearanceConfig({ fresnelStrength: 80 }, nonPureBase).glassThemeBase,
       "starry-violet",
     );
   });

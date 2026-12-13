@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import process from "node:process";
+import { writeJsonAtomic } from "../utils/atomicWrite.js";
 import {
   BRAND,
   CANONICAL_PROVIDER_DISPLAY_NAMES,
@@ -237,7 +238,7 @@ function normalizeDelegationPolicy(raw: unknown): ChiefDelegationPolicy {
   }
   const maxConcurrent =
     typeof raw.maxConcurrentSubagents === "number" && Number.isFinite(raw.maxConcurrentSubagents)
-      ? Math.max(1, Math.min(8, Math.floor(raw.maxConcurrentSubagents)))
+      ? Math.max(1, Math.min(10, Math.floor(raw.maxConcurrentSubagents)))
       : DEFAULT_CHIEF_DELEGATION_POLICY.maxConcurrentSubagents;
   const fastAckTimeoutMs =
     typeof raw.fastAckTimeoutMs === "number" && Number.isFinite(raw.fastAckTimeoutMs)
@@ -264,8 +265,7 @@ function normalizeChannelPolicy(raw: unknown): ChiefChannelPolicy {
   }
   return {
     shareMainThreadAcrossDesktopAndQq: raw.shareMainThreadAcrossDesktopAndQq !== false,
-    emailIntakeMode:
-      raw.emailIntakeMode === "factory_tag_only" ? "factory_tag_only" : "unified_chief",
+    emailIntakeMode: "unified_chief",
     qqGroupReadOnlyStatusEnabled: raw.qqGroupReadOnlyStatusEnabled === true,
   };
 }
@@ -316,25 +316,6 @@ function writeFileIfAbsent(filePath: string, content: string): void {
   } catch (error: unknown) {
     if (isRecord(error) && typeof error.code === "string" && error.code === "EEXIST") {
       return;
-    }
-    throw error;
-  }
-}
-
-function writeJsonAtomic(filePath: string, payload: unknown): void {
-  const parentDir = dirname(filePath);
-  mkdirSync(parentDir, { recursive: true });
-  const tempPath = join(parentDir, `.${CHIEF_SLOT_FILENAME}.${process.pid}.${randomUUID()}.tmp`);
-  const serialized = `${JSON.stringify(payload, null, 2)}\n`;
-
-  try {
-    writeFileSync(tempPath, serialized, "utf8");
-    renameSync(tempPath, filePath);
-  } catch (error: unknown) {
-    try {
-      rmSync(tempPath, { force: true });
-    } catch {
-      // Ignore cleanup failure for temp file.
     }
     throw error;
   }

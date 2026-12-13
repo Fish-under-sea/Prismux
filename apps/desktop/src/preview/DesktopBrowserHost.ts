@@ -190,11 +190,17 @@ function sendCdpCommandWithTimeout(
  * Electron 44 OOPIF `<webview>` guests it attaches Chromium's TouchEmulator to the shared
  * BrowserWindow input router and deadlocks host toolbar mouse click acknowledgements.
  */
+export interface ApplyPreviewDeviceEmulationOptions {
+  /** When true, only `Emulation.setDeviceMetricsOverride` is dispatched (fast path for viewport resizing). */
+  readonly dimensionsOnly?: boolean;
+}
+
 export async function applyPreviewDeviceEmulation(
   cdpDebugger: PreviewCdpDebuggerLike,
   emulation: DesktopPreviewDeviceEmulation | null | undefined,
   fallbackColorScheme: DesktopPreviewColorScheme = "system",
   commandTimeoutMs = CDP_EMULATION_COMMAND_TIMEOUT_MS,
+  options?: ApplyPreviewDeviceEmulationOptions,
 ): Promise<void> {
   if (emulation && emulation.enabled) {
     const width = Math.max(1, Math.round(emulation.width ?? 393));
@@ -236,6 +242,9 @@ export async function applyPreviewDeviceEmulation(
       },
       commandTimeoutMs,
     );
+    if (options?.dimensionsOnly) {
+      return;
+    }
     await sendCdpCommandWithTimeout(
       cdpDebugger,
       "Emulation.setTouchEmulationEnabled",
@@ -383,17 +392,65 @@ export const make = Effect.gen(function* () {
   const drawnTabs = new Set<string>();
   const drawWaiters = new Map<string, Set<() => void>>();
   const emulatedTabs = new Map<string, DesktopPreviewDeviceEmulation>();
+  const lastAppliedEmulationByTab = new Map<
+    string,
+    {
+      readonly width: number;
+      readonly height: number;
+      readonly mobile: boolean;
+      readonly hasTouch: boolean;
+      readonly maxTouchPoints: number;
+      readonly userAgent: string;
+      readonly colorScheme: DesktopPreviewColorScheme;
+    }
+  >();
   const emit = (event: DesktopBrowserEventType) => runFork(PubSub.publish(outbox, event));
 
-  const reapplyStoredDeviceEmulation = (tab: AttachedTab) => {
+  const reapplyStoredDeviceEmulation = (tab: AttachedTab, forceFull = false) => {
     if (tab.debuggee.webContents.isDestroyed()) return;
-    const emulation = emulatedTabs.get(keyOf(tab.key));
+    const id = keyOf(tab.key);
+    const emulation = emulatedTabs.get(id);
     if (!emulation?.enabled) return;
+    const normalized = {
+      width: Math.max(1, Math.round(emulation.width ?? 393)),
+      height: Math.max(1, Math.round(emulation.height ?? 852)),
+      mobile: emulation.mobile !== false,
+      hasTouch: emulation.hasTouch !== false,
+      maxTouchPoints:
+        emulation.hasTouch !== false ? Math.max(1, Math.round(emulation.maxTouchPoints ?? 5)) : 1,
+      userAgent: emulation.userAgent ?? "",
+      colorScheme: (emulation.colorScheme ?? "system") as DesktopPreviewColorScheme,
+    };
+    const prev = forceFull ? undefined : lastAppliedEmulationByTab.get(id);
+    if (
+      prev &&
+      prev.width === normalized.width &&
+      prev.height === normalized.height &&
+      prev.mobile === normalized.mobile &&
+      prev.hasTouch === normalized.hasTouch &&
+      prev.maxTouchPoints === normalized.maxTouchPoints &&
+      prev.userAgent === normalized.userAgent &&
+      prev.colorScheme === normalized.colorScheme
+    ) {
+      return;
+    }
+    const dimensionsOnly =
+      prev !== undefined &&
+      prev.mobile === normalized.mobile &&
+      prev.hasTouch === normalized.hasTouch &&
+      prev.maxTouchPoints === normalized.maxTouchPoints &&
+      prev.userAgent === normalized.userAgent &&
+      prev.colorScheme === normalized.colorScheme;
+    lastAppliedEmulationByTab.set(id, normalized);
     void applyPreviewDeviceEmulation(
       tab.debuggee.debugger,
       emulation,
-      emulation.colorScheme ?? "system",
-    ).catch(() => undefined);
+      normalized.colorScheme,
+      CDP_EMULATION_COMMAND_TIMEOUT_MS,
+      dimensionsOnly ? { dimensionsOnly: true } : undefined,
+    ).catch(() => {
+      lastAppliedEmulationByTab.delete(id);
+    });
   };
 
   const nextScreenshot = (tab: AttachedTab) => {
@@ -759,6 +816,7 @@ export const make = Effect.gen(function* () {
     const tab = tabs.get(id);
     if (!tab) return;
     tabs.delete(id);
+    lastAppliedEmulationByTab.delete(id);
     const announced = tab.stopWaiting === null;
     tab.stopWaiting?.();
     tab.relay = null;
@@ -803,7 +861,7 @@ export const make = Effect.gen(function* () {
       },
       onStartNavigation: (event) => {
         if (event.isMainFrame && !event.isSameDocument) {
-          reapplyStoredDeviceEmulation(tab);
+          reapplyStoredDeviceEmulation(tab, true);
         }
       },
       // A screenshot pending when the page loads a new document, a reload included, can
@@ -813,10 +871,10 @@ export const make = Effect.gen(function* () {
         tab.capturing.clear();
         dropFocusHolds(tab);
         if (tab.screenshotTurn !== null) nextScreenshot(tab);
-        reapplyStoredDeviceEmulation(tab);
+        reapplyStoredDeviceEmulation(tab, true);
       },
       onDocumentReadyOrLoaded: () => {
-        reapplyStoredDeviceEmulation(tab);
+        reapplyStoredDeviceEmulation(tab, true);
       },
       stopWaiting: null,
     };
@@ -901,6 +959,7 @@ export const make = Effect.gen(function* () {
     const hadEmulation = emulatedTabs.has(id);
     if (!emulation || !emulation.enabled) {
       emulatedTabs.delete(id);
+      lastAppliedEmulationByTab.delete(id);
       const attachedTab = tabs.get(id);
       if (hadEmulation && attachedTab && !attachedTab.debuggee.webContents.isDestroyed()) {
         void applyPreviewDeviceEmulation(attachedTab.debuggee.debugger, null).catch(

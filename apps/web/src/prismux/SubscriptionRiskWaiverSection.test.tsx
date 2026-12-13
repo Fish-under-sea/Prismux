@@ -101,7 +101,6 @@ vi.mock("../components/ui/button", () => ({
 
 import {
   AGY_OFFICIAL_CLI_EXEMPT_LABEL,
-  AGY_UNATTENDED_FORBIDDEN_BADGE_TEXT,
   AGY_WAIVER_REQUIRED_BADGE_TEXT,
   AGY_WEBHOOK_FORBIDDEN_BADGE_TEXT,
   AgyWaiverRequiredBadge,
@@ -861,16 +860,6 @@ describe("SubscriptionRiskWaiverSection", () => {
       })?.badgeText,
     ).toBe(AGY_WEBHOOK_FORBIDDEN_BADGE_TEXT);
 
-    // Legacy unattended alias stays blocked with explicit badge
-    expect(
-      resolveAntigravityComplianceBlock({
-        entry: { driverKind: "antigravity", instanceId: "antigravity" },
-        waiver: signedAllowedWaiver,
-        mode: "unattended",
-        onOpenWaiver,
-      })?.badgeText,
-    ).toBe(AGY_UNATTENDED_FORBIDDEN_BADGE_TEXT);
-
     // 2026-12-01 Section 6: third-party AGY models are filtered out across UIs until Switch A is signed
     expect(AGY_OFFICIAL_CLI_EXEMPT_LABEL).toContain("Gemini");
     expect(isAntigravityThirdPartyModelSlug("gemini-3-pro")).toBe(false);
@@ -1054,7 +1043,7 @@ describe("SubscriptionRiskWaiverSection", () => {
   it("enforces dual-layer frosted glass blur, 5s countdown gate, single-line full disclaimer confirmation without copy button/copy hints, and resets on close", async () => {
     expect(WAIVER_READ_WAIT_SECONDS).toBe(5);
     expect(SUBSCRIPTION_WAIVER_CONFIRM_TEXT).toBe(
-      "我已完整阅读并充分知晓：将 Google Antigravity、Anthropic Claude 或 OpenAI Codex 的官方个人订阅 OAuth 账号用于蜂群或跨代理自动化调用，存在违反厂商服务条款、触发限流、账号冻结及 403 封号等高风险；签署本免责不代表免疫任何平台风控，Prismux 作为纯本地工具不承担由此引发的账号或订阅损失责任，本人自愿承担全部后果。",
+      "我已完整阅读并充分知晓：将 Google Antigravity、Google AI Ultra（Pi / Gemini CLI OAuth）、OpenCode、Anthropic Claude 或 OpenAI Codex 的官方个人订阅 OAuth 账号用于蜂群或跨代理自动化调用，存在违反厂商服务条款、触发限流、账号冻结及 403 封号等高风险；签署本免责不代表免疫任何平台风控，Prismux 作为纯本地工具不承担由此引发的账号或订阅损失责任，本人自愿承担全部后果。",
     );
 
     const { container } = installMinimalDom();

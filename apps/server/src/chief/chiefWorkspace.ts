@@ -133,7 +133,7 @@ export function buildChiefSupervisorContextBlock(input?: {
   readonly agentsMdContent?: string | null;
   readonly maxConcurrentSubagents?: number | undefined;
 }): string {
-  const maxConcurrent = Math.max(1, Math.min(8, input?.maxConcurrentSubagents ?? 4));
+  const maxConcurrent = Math.max(1, Math.min(10, input?.maxConcurrentSubagents ?? 4));
   const secretaryName = input?.secretaryName?.trim() || "主秘书";
   const agentsMd = input?.agentsMdContent?.trim();
 

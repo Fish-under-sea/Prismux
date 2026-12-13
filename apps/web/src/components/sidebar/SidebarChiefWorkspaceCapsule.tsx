@@ -7,6 +7,10 @@ import { memo, useCallback, useEffect, useState } from "react";
 import { cn } from "~/lib/utils";
 import { toastManager } from "../ui/toast";
 import { ChiefSecretaryAvatar } from "../../prismux/ChiefSecretaryAvatar";
+import {
+  fetchSharedChiefStatus,
+  invalidateSharedChiefStatusCache,
+} from "../../prismux/chiefStatusCache";
 import { prismuxDaemonClient, type PrismuxDaemonClient } from "../../prismux/daemonClient";
 import { ContinuityDisclosure } from "../../prismux/motion/ContinuityMotion";
 import {
@@ -184,6 +188,8 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
   initialExpanded,
 }: SidebarChiefWorkspaceCapsuleProps) {
   const runtime = useOptionalPrismuxRuntime();
+  const daemonReady = runtime ? runtime.daemonInfo.ready : true;
+  const occluded = runtime?.occluded === true;
   const daemon = daemonOverride ?? prismuxDaemonClient;
   const [status, setStatus] = useState<ChiefStatusSnapshotLite | null>(
     initialStatusOverride ?? null,
@@ -199,10 +205,12 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
 
   const fetchStatus = useCallback(
     async (manual = false) => {
-      if (!daemonOverride && runtime && !runtime.daemonInfo.ready) return;
+      if (!daemonOverride && !daemonReady) return;
       if (manual) setRefreshing(true);
       try {
-        const res = await daemon.requestJson<unknown>("/v1/chief/status");
+        const res = await fetchSharedChiefStatus<unknown>(daemon, {
+          forceRefresh: manual,
+        });
         const parsed = normalizeStatusPayload(res);
         if (parsed) {
           setStatus((prev) =>
@@ -214,7 +222,7 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
       }
       if (manual) setRefreshing(false);
     },
-    [daemon, daemonOverride, runtime],
+    [daemon, daemonOverride, daemonReady],
   );
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- subscribes to Chief slot renames and periodic lightweight status updates
@@ -239,9 +247,11 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
         activeSubagents: prev?.activeSubagents ?? [],
         channelSummary: prev?.channelSummary,
       }));
+      invalidateSharedChiefStatusCache(daemon);
       void fetchStatus();
     };
     const handleQqUpdated = () => {
+      invalidateSharedChiefStatusCache(daemon);
       void fetchStatus();
     };
     const handleSubagentsUpdated = (event: Event) => {
@@ -267,12 +277,14 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
             : prev,
         );
       }
+      invalidateSharedChiefStatusCache(daemon);
       void fetchStatus();
     };
     window.addEventListener(CHIEF_SLOT_UPDATED_EVENT, handleChiefUpdated);
     window.addEventListener(CHIEF_SUBAGENTS_UPDATED_EVENT, handleSubagentsUpdated);
     window.addEventListener("prismux:qq-config-updated", handleQqUpdated);
     const timer = window.setInterval(() => {
+      if (occluded) return;
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
       void fetchStatus();
     }, 25_000);
@@ -282,7 +294,7 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
       window.removeEventListener("prismux:qq-config-updated", handleQqUpdated);
       window.clearInterval(timer);
     };
-  }, [fetchStatus, initialStatusOverride]);
+  }, [daemon, fetchStatus, initialStatusOverride, occluded]);
 
   const title = formatChiefWorkspaceCapsuleTitle(status?.secretaryName);
   const secretaryDisplayName = status?.secretaryName?.trim() || "主秘书";

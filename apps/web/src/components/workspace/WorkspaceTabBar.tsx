@@ -45,7 +45,7 @@ import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { AgentBrandLogo } from "../../prismux/agentBrand";
 import { ChiefSecretaryAvatar, isChiefSessionTab } from "../../prismux/ChiefSecretaryAvatar";
-import { useOptionalPrismuxRuntime } from "../../prismux/PrismuxRuntimeProvider";
+import { useOptionalPrismuxChiefSlot } from "../../prismux/PrismuxRuntimeProvider";
 import { OverviewPanelIcon } from "../../prismux/PrismuxWallpaperBridge";
 import { prefetchThreadSnapshot } from "../../state/threads";
 import {
@@ -685,7 +685,7 @@ function TabGroupManagePopoverContent(props: TabGroupManagePopoverContentProps) 
 }
 
 export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTabBarProps) {
-  const runtime = useOptionalPrismuxRuntime();
+  const chiefSlice = useOptionalPrismuxChiefSlot();
   const {
     pane,
     tabs,
@@ -1836,7 +1836,7 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
         ) : null}
 
         {renderTabLeadingIcon(tab, {
-          chiefServerThreadId: runtime?.chiefSlot.serverThreadId,
+          chiefServerThreadId: chiefSlice?.chiefSlot.serverThreadId,
           chiefThreadIds,
         })}
         <Tooltip>
@@ -2276,7 +2276,7 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
                             className="flex size-4 items-center justify-center rounded-full bg-background/85 ring-1 ring-border/60 dark:bg-card/90"
                           >
                             {renderTabLeadingIcon(previewTab, {
-                              chiefServerThreadId: runtime?.chiefSlot.serverThreadId,
+                              chiefServerThreadId: chiefSlice?.chiefSlot.serverThreadId,
                               chiefThreadIds,
                             })}
                           </span>
@@ -2404,7 +2404,7 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
                   group={activeGroupPopoverGroup}
                   groupTabs={activeGroupPopoverTabs}
                   chiefContext={{
-                    chiefServerThreadId: runtime?.chiefSlot.serverThreadId,
+                    chiefServerThreadId: chiefSlice?.chiefSlot.serverThreadId,
                     chiefThreadIds,
                   }}
                   activeTabId={pane.activeTabId}

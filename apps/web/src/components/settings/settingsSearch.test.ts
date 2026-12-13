@@ -186,12 +186,20 @@ describe("searchSettings", () => {
       "fallback-model",
       "default-reasoning-effort",
       "text-generation-model",
-      "thread-title-instructions",
       "default-launch-mode",
       "compact-idle-threads",
     ]) {
       expect(byId.get(id)?.to, id).toBe("/settings/providers");
     }
+    // Moved to /settings/chat (Threads tab) & /settings/browser (Links & browsing)
+    for (const id of [
+      "thread-title-auto-refresh",
+      "thread-title-instructions",
+      "user-input-wait-timeout",
+    ]) {
+      expect(byId.get(id)?.to, id).toBe("/settings/chat");
+    }
+    expect(byId.get("pull-request-links-open-in-app")?.to).toBe("/settings/browser");
     expect(searchSettings("default reasoning effort")[0]).toMatchObject({
       id: "default-reasoning-effort",
       to: "/settings/providers",
@@ -605,8 +613,17 @@ describe("movedSettingsPath", () => {
     expect(movedSettingsPath("/settings/chat", "text-generation-model")).toBe(
       "/settings/providers",
     );
-    expect(movedSettingsPath("/settings/chat", "thread-title-instructions")).toBe(
-      "/settings/providers",
+    expect(movedSettingsPath("/settings/providers", "thread-title-instructions")).toBe(
+      "/settings/chat",
+    );
+    expect(movedSettingsPath("/settings/providers", "thread-title-auto-refresh")).toBe(
+      "/settings/chat",
+    );
+    expect(movedSettingsPath("/settings/general", "user-input-wait-timeout")).toBe(
+      "/settings/chat",
+    );
+    expect(movedSettingsPath("/settings/source-control", "pull-request-links-open-in-app")).toBe(
+      "/settings/browser",
     );
     expect(movedSettingsPath("/settings/chat", "text-generation")).toBe("/settings/providers");
     expect(movedSettingsPath("/settings/connections", "authorized-clients")).toBeNull();

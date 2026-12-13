@@ -474,7 +474,7 @@ function DictionaryEditor(props: {
       </div>
       {words.length > 0 ? (
         <ul
-          aria-label={`${label} entries`}
+          aria-label={gt("{label} entries", { label })}
           className="mt-2.5 flex flex-col gap-1.5 @min-[32rem]/settings-row:flex-row @min-[32rem]/settings-row:flex-wrap"
         >
           {words.map(({ term, aliases }) => (
@@ -1787,8 +1787,11 @@ export function VoiceSettingsPanel() {
                                   : gt("Off")}
                             {destination.cloudProvider && (
                               <span className="text-muted-foreground">
-                                {" via "}
-                                {chosenEnvironment?.label ?? gt("unavailable environment")}
+                                {" "}
+                                {gt("via {environment}", {
+                                  environment:
+                                    chosenEnvironment?.label ?? gt("unavailable environment"),
+                                })}
                               </span>
                             )}
                           </span>
@@ -2152,7 +2155,7 @@ export function VoiceSettingsPanel() {
             >
               <div className="mt-3 pb-2">
                 <DictionaryEditor
-                  label="dictionary"
+                  label={gt("Dictionary")}
                   words={settings.speechCustomWords}
                   onChange={(words) => void updateClientSettings({ speechCustomWords: words })}
                 />

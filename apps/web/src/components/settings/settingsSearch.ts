@@ -764,6 +764,31 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("notification toast popup completion input approval failure")],
   },
   {
+    id: "approval-sound",
+    title: msg("Approval prompt sound"),
+    to: "/settings/general",
+    searchTerms: [msg("notification audio sound approval permission prompt chime 审批 提示音")],
+  },
+  {
+    id: "completion-sound",
+    title: msg("Completion sound"),
+    to: "/settings/general",
+    searchTerms: [msg("notification audio sound completion finish turn chime 完成 提示音")],
+  },
+  {
+    id: "chief-sound",
+    title: msg("Notification sound for Chief workspace"),
+    to: "/settings/general",
+    searchTerms: [msg("notification audio sound chief secretary reply chime 通知 提示音 主秘书")],
+  },
+  {
+    id: "user-input-wait-timeout",
+    title: msg("Prompt & option wait timeout"),
+    to: "/settings/chat",
+    scope: "project-defaults",
+    searchTerms: [msg("ask_user_question input timeout wait seconds prompt 提问 选择框 超时")],
+  },
+  {
     id: "language",
     title: msg("Language"),
     to: "/settings/general",
@@ -982,18 +1007,24 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "thread-title-auto-refresh",
     title: msg("Auto-refresh thread title"),
-    to: "/settings/providers",
+    to: "/settings/chat",
     scope: "project-defaults",
     searchTerms: [
-      msg("auto refresh regenerate thread title turns interval conversation rename periodic"),
+      msg(
+        "auto refresh regenerate thread title turns interval conversation rename periodic 会话重命名 自动重命名 自动总结标题 标题刷新",
+      ),
     ],
   },
   {
     id: "thread-title-instructions",
     title: msg("Thread title instructions"),
-    to: "/settings/providers",
+    to: "/settings/chat",
     scope: "project-defaults",
-    searchTerms: [msg("generated thread titles prompt custom style naming rename regenerate")],
+    searchTerms: [
+      msg(
+        "generated thread titles prompt custom style naming rename regenerate 会话重命名 标题指令",
+      ),
+    ],
   },
   {
     id: "app-version",
@@ -1252,7 +1283,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "pull-request-links-open-in-app",
     title: msg("Open pull requests in Prismux"),
-    to: "/settings/source-control",
+    to: "/settings/browser",
     searchTerms: [
       `pr commit links ${SOURCE_CONTROL_HOST_LABELS} browser external click default pull request view panel`,
     ],

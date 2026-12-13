@@ -5,7 +5,6 @@ import {
   createReadStream,
   createWriteStream,
   existsSync,
-  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -17,9 +16,14 @@ import {
 import { open as openFileHandle } from "node:fs/promises";
 import * as http from "node:http";
 import * as https from "node:https";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import {
+  isNonSymlinkDirectory,
+  isPathStrictlyInside,
+  isRegularNonSymlinkFile,
+} from "./fsSecurity.js";
 import {
   NERONET_RELEASE_ASSETS,
   NERONET_VERSION,
@@ -875,29 +879,6 @@ const NERONET_STAGING_NAME_RE =
   /^(?:win-x64|linux-x64|linux-x64-with-node)-[0-9A-Za-z._-]+\.staging-\d+$/;
 const NERONET_VERSION_DIR_RE =
   /^(win-x64|linux-x64|linux-x64-with-node)-[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/;
-
-function isPathStrictlyInside(targetPath: string, parentDir: string): boolean {
-  const rel = relative(resolve(parentDir), resolve(targetPath));
-  return rel.length > 0 && !rel.startsWith("..") && !isAbsolute(rel);
-}
-
-function isRegularNonSymlinkFile(filePath: string): boolean {
-  try {
-    const st = lstatSync(filePath);
-    return !st.isSymbolicLink() && st.isFile();
-  } catch {
-    return false;
-  }
-}
-
-function isNonSymlinkDirectory(dirPath: string): boolean {
-  try {
-    const st = lstatSync(dirPath);
-    return !st.isSymbolicLink() && st.isDirectory();
-  } catch {
-    return false;
-  }
-}
 
 function removeEmptyDirSafely(dirPath: string, boundaryDir: string): void {
   if (!isPathStrictlyInside(dirPath, boundaryDir) || !isNonSymlinkDirectory(dirPath)) {

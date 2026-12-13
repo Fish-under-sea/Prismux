@@ -2,6 +2,7 @@ import { T, useGT, Var } from "gt-react";
 import { useId, useState, type KeyboardEvent } from "react";
 
 import { Button } from "../ui/button";
+import { Textarea } from "../ui/textarea";
 
 export function ThemeCssEditor({
   value,
@@ -78,7 +79,8 @@ export function ThemeCssEditor({
   return (
     <div className="space-y-2">
       <div className="overflow-hidden rounded-lg border border-input bg-code text-foreground focus-within:border-ring focus-within:ring-3 focus-within:ring-inset focus-within:ring-ring/24">
-        <textarea
+        <Textarea
+          unstyled
           aria-label={gt("Custom CSS")}
           aria-describedby={hintId}
           autoCapitalize="off"
@@ -86,7 +88,7 @@ export function ThemeCssEditor({
           autoCorrect="off"
           spellCheck={false}
           wrap="off"
-          className="block h-52 w-full resize-none bg-transparent p-3 font-mono text-xs leading-5 outline-none"
+          className="block w-full [&_textarea]:h-52 [&_textarea]:max-h-none [&_textarea]:min-h-0 [&_textarea]:resize-none [&_textarea]:bg-transparent [&_textarea]:p-3 [&_textarea]:font-mono [&_textarea]:text-xs [&_textarea]:leading-5"
           value={value}
           onFocus={() => setTabIndents(true)}
           onChange={(event) => {

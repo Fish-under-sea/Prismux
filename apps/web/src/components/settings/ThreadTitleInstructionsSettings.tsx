@@ -1,4 +1,5 @@
 import {
+  DEFAULT_THREAD_TITLE_AUTO_REFRESH_ENABLED,
   DEFAULT_THREAD_TITLE_AUTO_REFRESH_INTERVAL_TURNS,
   MAX_THREAD_TITLE_AUTO_REFRESH_INTERVAL_TURNS,
   MIN_THREAD_TITLE_AUTO_REFRESH_INTERVAL_TURNS,
@@ -46,7 +47,7 @@ export function ThreadTitleAutoRefreshSettings() {
   const isDirty =
     mixedEnabled ||
     mixedInterval ||
-    enabled !== false ||
+    enabled !== DEFAULT_THREAD_TITLE_AUTO_REFRESH_ENABLED ||
     intervalTurns !== DEFAULT_THREAD_TITLE_AUTO_REFRESH_INTERVAL_TURNS;
 
   return (
@@ -56,7 +57,7 @@ export function ThreadTitleAutoRefreshSettings() {
       mixed={mixedEnabled || mixedInterval}
       {...searchableSetting("thread-title-auto-refresh")}
       description={gt(
-        "Off generates a title only once on the first message. On refreshes the title automatically every N completed turns (never double-firing on turn 1, and always respecting manual renames).",
+        "Enabled by default: after the initial title on message 1, automatically summarizes and refreshes the thread title every N completed turns (default every 3 turns; manual renames are always preserved).",
       )}
       resetAction={
         isDirty ? (
@@ -64,7 +65,7 @@ export function ThreadTitleAutoRefreshSettings() {
             ariaLabel={gt("Reset automatic title refresh to default")}
             onClick={() =>
               updateSettings({
-                threadTitleAutoRefreshEnabled: false,
+                threadTitleAutoRefreshEnabled: DEFAULT_THREAD_TITLE_AUTO_REFRESH_ENABLED,
                 threadTitleAutoRefreshIntervalTurns:
                   DEFAULT_THREAD_TITLE_AUTO_REFRESH_INTERVAL_TURNS,
               })

@@ -260,16 +260,44 @@ export function createPortsPollingController(
     clearPollTimer();
   };
 
+  const portsListEquals = (
+    prev: readonly DaemonSystemPortEntryDto[],
+    next: readonly DaemonSystemPortEntryDto[],
+  ): boolean => {
+    if (prev.length !== next.length) return false;
+    for (let i = 0; i < prev.length; i += 1) {
+      const a = prev[i]!;
+      const b = next[i]!;
+      if (
+        a.port !== b.port ||
+        a.pid !== b.pid ||
+        a.processName !== b.processName ||
+        a.scope !== b.scope ||
+        a.protected !== b.protected ||
+        a.bindHost !== b.bindHost ||
+        a.connectHost !== b.connectHost ||
+        a.cwd !== b.cwd
+      ) {
+        return false;
+      }
+    }
+    return true;
+  };
+
   const runScan = async (trigger: PortsScanTrigger, workspaceOverride?: string): Promise<void> => {
     if (inflight) return inflight;
 
     const scanGeneration = generation;
+    const isSilentBackgroundRefresh =
+      trigger === "interval" && !popoverOpen && state.lastScannedAt !== null;
     const task = (async () => {
-      commit({
-        ...state,
-        loading: true,
-        activeIntervalMs: resolveReportedIntervalMs(),
-      });
+      if (!isSilentBackgroundRefresh) {
+        commit({
+          ...state,
+          loading: true,
+          activeIntervalMs: resolveReportedIntervalMs(),
+        });
+      }
       try {
         const workspace = workspaceOverride ?? options.getWorkspace?.();
         const ports = await options.fetcher(workspace);
@@ -284,8 +312,22 @@ export function createPortsPollingController(
         ) {
           return;
         }
+        const nextInterval = resolveReportedIntervalMs();
+        const nextState = applyPortsScanSuccess(state, ports, nowFn(), trigger, nextInterval);
+        // When background-polling while closed and nothing changed, update internal timestamps
+        // without notifying React consumers (zero periodic StatusBar re-renders).
+        if (
+          isSilentBackgroundRefresh &&
+          state.error === null &&
+          state.failureStreak === 0 &&
+          state.activeIntervalMs === nextInterval &&
+          portsListEquals(state.ports, ports)
+        ) {
+          state = nextState;
+          return;
+        }
         // Reachable empty scan clears immediately (streak resets to 0), matching Orca.
-        commit(applyPortsScanSuccess(state, ports, nowFn(), trigger, resolveReportedIntervalMs()));
+        commit(nextState);
       } catch (err) {
         if (scanGeneration !== generation) {
           return;

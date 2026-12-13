@@ -21,7 +21,7 @@ vi.mock("electron", () => ({
 
 vi.mock("react-grab/primitives", () => ({ getElementContext: async () => null }));
 
-const startAnnotation = (): ShadowRoot => {
+const startAnnotation = (labels?: Record<string, string>): ShadowRoot => {
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -33,7 +33,8 @@ const startAnnotation = (): ShadowRoot => {
   HTMLElement.prototype.showPopover ??= () => {};
   HTMLElement.prototype.hidePopover ??= () => {};
   using attachShadow = vi.spyOn(Element.prototype, "attachShadow");
-  for (const listener of ipcListeners.get(START_PICK_CHANNEL) ?? []) listener({}, undefined, false);
+  for (const listener of ipcListeners.get(START_PICK_CHANNEL) ?? [])
+    listener({}, undefined, false, undefined, labels);
   const shadowRoot = attachShadow.mock.results[0]?.value;
   if (!(shadowRoot instanceof ShadowRoot)) throw new Error("annotation overlay did not start");
   return shadowRoot;
@@ -159,3 +160,30 @@ it.each([
     expect((annotation as { elements: Array<{ rect: unknown }> }).elements[0]?.rect).toEqual(rect);
   },
 );
+
+it("renders localized Simplified Chinese toolbar, editor, and style labels when provided", () => {
+  const shadowRoot = startAnnotation({
+    toolSelect: "选择",
+    toolSelectTitle: "选择元素 (V)",
+    toolRegion: "框选区域",
+    toolRegionTitle: "框选区域或元素 (R)",
+    toolDraw: "自由绘制",
+    toolDrawTitle: "自由手绘标注 (D)",
+    toolErase: "擦除",
+    toolEraseTitle: "擦除标注目标 (E)",
+    commentPlaceholder: "描述要修改的内容…",
+    attach: "附加",
+    padding: "内边距",
+    font: "字体",
+  });
+  const buttonTexts = Array.from(shadowRoot.querySelectorAll("button"), (b) => b.textContent);
+  expect(buttonTexts).toContain("选择");
+  expect(buttonTexts).toContain("框选区域");
+  expect(buttonTexts).toContain("自由绘制");
+  expect(buttonTexts).toContain("擦除");
+  expect(buttonTexts).toContain("附加");
+  const comment = shadowRoot.querySelector("textarea");
+  expect(comment?.placeholder).toBe("描述要修改的内容…");
+  expect(shadowRoot.textContent).toContain("字体");
+  expect(shadowRoot.textContent).toContain("内边距");
+});

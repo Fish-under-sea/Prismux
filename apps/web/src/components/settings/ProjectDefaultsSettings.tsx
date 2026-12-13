@@ -13,7 +13,7 @@ import { resolveProjectSettings } from "@prismux/core-shared/projectSettings";
 import { GaugeIcon } from "lucide-react";
 import { type ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -65,10 +65,10 @@ function isWorktreeSubmodules(value: string | null): value is WorktreeSubmodules
 }
 
 const REASONING_EFFORT_LABELS: Readonly<Record<ReasoningEffortLevel, string>> = {
-  low: "Low",
-  medium: "Medium",
-  high: "High",
-  max: "Max",
+  low: msg("Low"),
+  medium: msg("Medium"),
+  high: msg("High"),
+  max: msg("Max"),
 };
 
 function isReasoningEffortLevel(value: string | null): value is ReasoningEffortLevel {
@@ -467,7 +467,7 @@ export function ProjectDefaultsSettings({
             <SelectValue>
               {(value: string | null) =>
                 isReasoningEffortLevel(value)
-                  ? REASONING_EFFORT_LABELS[value]
+                  ? m(REASONING_EFFORT_LABELS[value])
                   : unavailable
                     ? gt("Unavailable", { $context: "setting value cannot be read" })
                     : gt("Mixed", { $context: "values differ across targets" })
@@ -477,9 +477,86 @@ export function ProjectDefaultsSettings({
           <SelectPopup align="end" alignItemWithTrigger={false}>
             {DEFAULT_REASONING_EFFORT_LEVELS.map((level) => (
               <SelectItem hideIndicator key={level} value={level}>
-                {REASONING_EFFORT_LABELS[level]}
+                {m(REASONING_EFFORT_LABELS[level])}
               </SelectItem>
             ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
+
+  const permissionsRow = (
+    <SettingsRow
+      serverScoped
+      settingKeys={["defaultRuntimeMode"]}
+      mixed={mixedPermissions}
+      {...searchableSetting("default-permissions")}
+      description={
+        isProjectScope
+          ? gt("Permissions for new threads in this project.")
+          : gt("Default permissions for new threads. Projects can override them.")
+      }
+      resetAction={
+        settings.defaultRuntimeMode !== DEFAULT_SERVER_SETTINGS.defaultRuntimeMode ? (
+          <SettingResetButton
+            ariaLabel={gt("Reset default permissions to default")}
+            onClick={() =>
+              updateSettings({
+                defaultRuntimeMode: DEFAULT_SERVER_SETTINGS.defaultRuntimeMode,
+              })
+            }
+          />
+        ) : null
+      }
+      control={
+        <Select
+          value={mixedPermissions ? null : settings.defaultRuntimeMode}
+          onValueChange={(value) => {
+            if (value) updateSettings({ defaultRuntimeMode: value });
+          }}
+        >
+          <SelectTrigger
+            size="sm"
+            className="w-full sm:w-48"
+            aria-label={gt("Default permissions")}
+          >
+            {!mixedPermissions && (
+              <PermissionIcon className="size-3.5 shrink-0 text-muted-foreground" />
+            )}
+            <SelectValue>
+              {mixedPermissions
+                ? gt("Mixed", { $context: "values differ across targets" })
+                : m(runtimeModeConfig[settings.defaultRuntimeMode].label)}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {runtimeModeOptions.map((mode) => {
+              const option = runtimeModeConfig[mode];
+              const Icon = option.icon;
+              const managedReason = firstManagedDenial(
+                connectedEnvironments.map((environment) => environment.serverConfig?.managedPolicy),
+                (policy) => managedRuntimeModeDenial(policy, mode, m),
+              );
+              return (
+                <SelectItem
+                  key={mode}
+                  value={mode}
+                  disabled={managedReason !== undefined}
+                  className="min-w-64"
+                >
+                  <div className="grid gap-0.5">
+                    <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-foreground">
+                      <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                      {m(option.label)}
+                    </span>
+                    <span className="text-[11.5px] font-normal leading-[1.45] text-muted-foreground">
+                      {managedReason ?? m(option.description)}
+                    </span>
+                  </div>
+                </SelectItem>
+              );
+            })}
           </SelectPopup>
         </Select>
       }
@@ -516,86 +593,12 @@ export function ProjectDefaultsSettings({
           {modelRow}
           {fallbackRow}
           {defaultReasoningEffortRow}
+          {permissionsRow}
           {workspaceRow}
         </>
       ) : category === "general" ? (
         <>
-          <SettingsRow
-            serverScoped
-            settingKeys={["defaultRuntimeMode"]}
-            mixed={mixedPermissions}
-            {...searchableSetting("default-permissions")}
-            description={
-              isProjectScope
-                ? gt("Permissions for new threads in this project.")
-                : gt("Default permissions for new threads. Projects can override them.")
-            }
-            resetAction={
-              settings.defaultRuntimeMode !== DEFAULT_SERVER_SETTINGS.defaultRuntimeMode ? (
-                <SettingResetButton
-                  ariaLabel={gt("Reset default permissions to default")}
-                  onClick={() =>
-                    updateSettings({
-                      defaultRuntimeMode: DEFAULT_SERVER_SETTINGS.defaultRuntimeMode,
-                    })
-                  }
-                />
-              ) : null
-            }
-            control={
-              <Select
-                value={mixedPermissions ? null : settings.defaultRuntimeMode}
-                onValueChange={(value) => {
-                  if (value) updateSettings({ defaultRuntimeMode: value });
-                }}
-              >
-                <SelectTrigger
-                  size="sm"
-                  className="w-full sm:w-48"
-                  aria-label={gt("Default permissions")}
-                >
-                  {!mixedPermissions && (
-                    <PermissionIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                  )}
-                  <SelectValue>
-                    {mixedPermissions
-                      ? gt("Mixed", { $context: "values differ across targets" })
-                      : m(runtimeModeConfig[settings.defaultRuntimeMode].label)}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup align="end" alignItemWithTrigger={false}>
-                  {runtimeModeOptions.map((mode) => {
-                    const option = runtimeModeConfig[mode];
-                    const Icon = option.icon;
-                    const managedReason = firstManagedDenial(
-                      connectedEnvironments.map(
-                        (environment) => environment.serverConfig?.managedPolicy,
-                      ),
-                      (policy) => managedRuntimeModeDenial(policy, mode, m),
-                    );
-                    return (
-                      <SelectItem
-                        key={mode}
-                        value={mode}
-                        disabled={managedReason !== undefined}
-                        className="min-w-64"
-                      >
-                        <div className="grid gap-0.5">
-                          <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-foreground">
-                            <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-                            {m(option.label)}
-                          </span>
-                          <span className="text-[11.5px] font-normal leading-[1.45] text-muted-foreground">
-                            {managedReason ?? m(option.description)}
-                          </span>
-                        </div>
-                      </SelectItem>
-                    );
-                  })}
-                </SelectPopup>
-              </Select>
-            }
-          />
+          {permissionsRow}
           {workspaceRow}
           {extraRows}
         </>

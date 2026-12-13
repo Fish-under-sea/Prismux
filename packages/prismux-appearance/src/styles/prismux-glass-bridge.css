@@ -1934,17 +1934,57 @@ html[data-pmx-glass="1"] [data-slot="tooltip-popup"] {
   border: 1px solid var(--pmx-glass-zone-overlays-border, var(--pmx-glass-border));
 }
 
-/* Keep portaled Select dropdowns crisply readable even when layered above a translucent Dialog */
-html[data-pmx-glass="1"] [data-slot="select-popup"] > [data-pmx-glass-zone="overlays"] {
+/* Keep portaled Select & dropdown menus opaque enough over bright underlying controls (e.g., active Switches inside Settings dialogs).
+ * Note: `--background` is overridden to translucent `--pmx-canvas-bg` in glass mode, so mix against a true opaque polarity surface instead. */
+html.dark[data-pmx-glass="1"]
+  :is(
+    [data-slot="select-popup"] > [data-pmx-glass-zone="overlays"],
+    [data-slot="combobox-positioner"] > .dropdown-glass,
+    [data-slot="autocomplete-positioner"] > .dropdown-glass,
+    [data-slot="menu-popup"]:not([data-pmx-overlay-shell])
+  ),
+html[data-pmx-theme="dark"][data-pmx-glass="1"]
+  :is(
+    [data-slot="select-popup"] > [data-pmx-glass-zone="overlays"],
+    [data-slot="combobox-positioner"] > .dropdown-glass,
+    [data-slot="autocomplete-positioner"] > .dropdown-glass,
+    [data-slot="menu-popup"]:not([data-pmx-overlay-shell])
+  ) {
   background: color-mix(
     in srgb,
-    var(--pmx-glass-zone-overlays-bg, var(--pmx-overlay-bg)) 68%,
-    var(--background)
+    var(--pmx-glass-zone-overlays-bg, var(--pmx-overlay-bg)) 22%,
+    rgb(15 18 24 / 96%)
   ) !important;
   background-color: color-mix(
     in srgb,
-    var(--pmx-glass-zone-overlays-bg, var(--pmx-overlay-bg)) 68%,
-    var(--background)
+    var(--pmx-glass-zone-overlays-bg, var(--pmx-overlay-bg)) 22%,
+    rgb(15 18 24 / 96%)
+  ) !important;
+}
+
+html:not(.dark)[data-pmx-glass="1"]
+  :is(
+    [data-slot="select-popup"] > [data-pmx-glass-zone="overlays"],
+    [data-slot="combobox-positioner"] > .dropdown-glass,
+    [data-slot="autocomplete-positioner"] > .dropdown-glass,
+    [data-slot="menu-popup"]:not([data-pmx-overlay-shell])
+  ),
+html[data-pmx-theme="light"][data-pmx-glass="1"]
+  :is(
+    [data-slot="select-popup"] > [data-pmx-glass-zone="overlays"],
+    [data-slot="combobox-positioner"] > .dropdown-glass,
+    [data-slot="autocomplete-positioner"] > .dropdown-glass,
+    [data-slot="menu-popup"]:not([data-pmx-overlay-shell])
+  ) {
+  background: color-mix(
+    in srgb,
+    var(--pmx-glass-zone-overlays-bg, var(--pmx-overlay-bg)) 22%,
+    rgb(252 253 255 / 97%)
+  ) !important;
+  background-color: color-mix(
+    in srgb,
+    var(--pmx-glass-zone-overlays-bg, var(--pmx-overlay-bg)) 22%,
+    rgb(252 253 255 / 97%)
   ) !important;
 }
 

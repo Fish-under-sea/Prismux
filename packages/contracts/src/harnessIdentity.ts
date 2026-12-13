@@ -101,6 +101,7 @@ const HARNESS_ALIAS_MAP: Readonly<Record<string, KnownCanonicalHarnessId>> = {
   "oh-my-pi": "pi",
   "@mariozechner/pi-coding-agent": "pi",
   "@oh-my-pi/pi-coding-agent": "pi",
+  "@earendil-works/pi-coding-agent": "pi",
 
   zcode: "zcode",
   "z-code": "zcode",

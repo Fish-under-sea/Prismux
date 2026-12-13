@@ -367,8 +367,6 @@ export const PROVIDERS_TAB_HASH_ANCHORS = {
     "text-generation",
     "text-generation-model",
     "text-generators",
-    "thread-title-auto-refresh",
-    "thread-title-instructions",
     "default-launch-mode",
     "provider-updates",
     "provider-update-checks",

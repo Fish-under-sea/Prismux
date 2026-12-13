@@ -32,16 +32,15 @@ export function useThreadFind({
   progressive?: boolean;
   skills?: readonly InlineSkill[];
 }) {
-  // Read here rather than passed in: a streamed delta re-renders only the find
-  // provider, which refreshes open results from it.
-  const content = useThreadProjection(enabled ? thread : null)?.projection;
+  const threadKey = thread ? scopedThreadKey(thread) : null;
+  const isOpen = useThreadFindOpen(thread, enabled);
+  // Read here rather than passed in, and ONLY while find is open so token streaming
+  // does not re-render the find provider when Ctrl+F is closed.
+  const content = useThreadProjection(isOpen ? thread : null)?.projection;
   const lastContentRef = useRef(content);
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const refreshAfterSearchRef = useRef(false);
-  const threadKey = thread ? scopedThreadKey(thread) : null;
-  const isOpen = useThreadFindOpen(thread, enabled);
-  const stored = useThreadFindStore();
-  const state = isOpen ? stored : CLOSED_THREAD_FIND;
+  const state = useThreadFindStore((store) => (isOpen ? store : CLOSED_THREAD_FIND));
   const theme = useRenderedAppearance();
   const requestId =
     state.localSelection && state.localSelection.theme !== theme

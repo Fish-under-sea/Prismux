@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { basename, dirname, join, resolve } from "node:path";
 import process from "node:process";
 import type { SqliteMemoryStore } from "@prismux/memory-core";
+import { writeJsonAtomic } from "../utils/atomicWrite.js";
 import {
   CHIEF_DREAM_MODES,
   type ChiefDreamMode,
@@ -437,23 +438,6 @@ export interface ChiefMemoryDreamEngineOptions {
   readonly getLastActivityAt: () => number | null;
   readonly onDreamCompleted?: (report: ChiefDreamRunReport) => void;
   readonly now?: () => number;
-}
-
-function writeJsonAtomic(filePath: string, payload: unknown): void {
-  const dir = dirname(filePath);
-  mkdirSync(dir, { recursive: true });
-  const tmpPath = join(dir, `.tmp-${basename(filePath)}-${process.pid}-${randomUUID()}`);
-  try {
-    writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
-    renameSync(tmpPath, filePath);
-  } catch (err) {
-    try {
-      rmSync(tmpPath, { force: true });
-    } catch {
-      // Best-effort temp cleanup
-    }
-    throw err;
-  }
 }
 
 function formatLocalDateKey(ms: number): string {

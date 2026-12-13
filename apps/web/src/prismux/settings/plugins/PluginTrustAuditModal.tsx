@@ -4,6 +4,7 @@ import { AlertTriangleIcon, LockIcon, ShieldAlertIcon, ShieldCheckIcon, XIcon } 
 
 import { Badge } from "../../../components/ui/badge";
 import { Button } from "../../../components/ui/button";
+import { Checkbox } from "../../../components/ui/checkbox";
 import {
   createBackdropDismissGuardState,
   recordBackdropPointerDown,
@@ -278,13 +279,12 @@ export function PluginTrustAuditModal({
             htmlFor={checkboxId}
             className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-border/60 bg-foreground/[0.03] p-3 transition-colors hover:border-primary/60 dark:bg-white/[0.04]"
           >
-            <input
+            <Checkbox
               id={checkboxId}
-              type="checkbox"
               checked={acknowledged}
               disabled={busy}
-              onChange={(event) => setAcknowledged(event.target.checked)}
-              className="mt-0.5 size-4 shrink-0 cursor-pointer accent-primary"
+              onCheckedChange={(checked) => setAcknowledged(Boolean(checked))}
+              className="mt-0.5 shrink-0 cursor-pointer"
             />
             <span className="leading-relaxed text-foreground">
               我已逐项核对插件分发源、校验摘要与上述权限风险，确认放行本次{actionVerb}操作。

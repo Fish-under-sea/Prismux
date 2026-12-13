@@ -41,7 +41,7 @@ export const PROVIDERS_PROBE_ENDPOINT = "/v1/providers/probe" as const;
 export const SUBSCRIPTION_WAIVER_VERSION = "v3-unified-2026" as const;
 export const WAIVER_READ_WAIT_SECONDS = 5 as const;
 export const SUBSCRIPTION_WAIVER_CONFIRM_TEXT =
-  "我已完整阅读并充分知晓：将 Google Antigravity、Anthropic Claude 或 OpenAI Codex 的官方个人订阅 OAuth 账号用于蜂群或跨代理自动化调用，存在违反厂商服务条款、触发限流、账号冻结及 403 封号等高风险；签署本免责不代表免疫任何平台风控，Prismux 作为纯本地工具不承担由此引发的账号或订阅损失责任，本人自愿承担全部后果。" as const;
+  "我已完整阅读并充分知晓：将 Google Antigravity、Google AI Ultra（Pi / Gemini CLI OAuth）、OpenCode、Anthropic Claude 或 OpenAI Codex 的官方个人订阅 OAuth 账号用于蜂群或跨代理自动化调用，存在违反厂商服务条款、触发限流、账号冻结及 403 封号等高风险；签署本免责不代表免疫任何平台风控，Prismux 作为纯本地工具不承担由此引发的账号或订阅损失责任，本人自愿承担全部后果。" as const;
 export const SUBSCRIPTION_WAIVER_ANCHOR_ID = "subscription-risk-waiver" as const;
 export const SUBSCRIPTION_WAIVER_ROUTE = "/settings/providers#subscription-risk-waiver" as const;
 export const LEGACY_ANTIGRAVITY_LOCK_ANCHOR_ID = "antigravity-controlled-lock" as const;
@@ -49,9 +49,7 @@ export const SUBSCRIPTION_WAIVER_CHANGE_EVENT = "prismux:subscription-waiver-cha
 export const UNIFORM_API_CUSTOM_AUTH_LABEL = "API / 自定义端点注入（已放行）" as const;
 export const AGY_OFFICIAL_CLI_EXEMPT_LABEL = "官方 agy CLI（Gemini 单人免签已放行）" as const;
 export const AGY_WAIVER_REQUIRED_BADGE_TEXT = "需签署免责" as const;
-export const AGY_UNATTENDED_FORBIDDEN_BADGE_TEXT = "无人值守禁止个人 AGY · 查看合规" as const;
 export const AGY_WEBHOOK_FORBIDDEN_BADGE_TEXT = "Webhook 禁止个人 AGY · 查看合规" as const;
-export const AGY_TEXT_GEN_WAIVER_PILL_TEXT = "Antigravity 需签署免责 →" as const;
 
 export type ProviderProbeAuthMode =
   | "api_or_custom"
@@ -170,16 +168,6 @@ export function resolveAntigravityComplianceBlock(input: {
       badgeText: AGY_WEBHOOK_FORBIDDEN_BADGE_TEXT,
       tooltip:
         "外部 Webhook 触发属于对外/多人场景，永久禁止调用个人版 Antigravity（AGY）：请改用 API / 本地引擎或查看合规说明",
-      onOpenWaiver: input.onOpenWaiver,
-    };
-  }
-  if (input.mode === "unattended") {
-    const signed = input.waiver.signed === true;
-    return {
-      badgeText: signed ? AGY_UNATTENDED_FORBIDDEN_BADGE_TEXT : AGY_WAIVER_REQUIRED_BADGE_TEXT,
-      tooltip: signed
-        ? "外部 Webhook / 多人场景永久禁止自动唤醒个人版 Antigravity：点击查看合规设置"
-        : "需签署免责：点击前往签署个人订阅风险免责协议",
       onOpenWaiver: input.onOpenWaiver,
     };
   }
@@ -906,10 +894,10 @@ export function SubscriptionRiskWaiverSection({
               通过本机未修改的官方 <code className="font-mono">agy acp</code> /{" "}
               <code className="font-mono">agy -p</code> 使用 Google 第一方{" "}
               <strong className="font-medium text-foreground">Gemini 模型</strong>
-              时，桌面主秘书工作区、原生子代理/蜂群协作、本人唯一 QQ
-              私聊、精确个人邮箱白名单、四层熔断夜间工场与本机定时任务（间隔 ≥ 15
-              分钟）均默认免签直连执行（已彻底移除旧式模拟输入/草稿劫持）。QQ 群聊与外部 Webhook
-              永久硬锁禁止个人版 AGY。
+              时，桌面主秘书工作区、原生子代理/蜂群协作、本人唯一 QQ 私聊与「白名单仅主人」QQ
+              群聊、精确个人邮箱白名单、四层熔断夜间工场与本机定时任务（间隔 ≥ 15
+              分钟）均默认免签直连执行。面向其他群友的 QQ 群聊与外部 Webhook 永久硬锁禁止个人版
+              AGY。
             </p>
           </div>
         </div>
@@ -960,8 +948,8 @@ export function SubscriptionRiskWaiverSection({
             <p className="text-2xs leading-relaxed text-muted-foreground">
               依据 2026-12-01 条款，Antigravity 内附带的第三方模型（如 Claude）仅限合作编辑器调用，
               纯文本 JSON 生成也偏向无代理循环调用。开启后将在全部界面解锁 AGY
-              内置第三方模型及辅助纯文本生成（Commit/PR、思考翻译、语音整理）；QQ 群聊与外部 Webhook
-              仍永久硬锁禁止。
+              内置第三方模型及辅助纯文本生成（Commit/PR、思考翻译、语音整理）；面向其他群友的 QQ
+              群聊与外部 Webhook 仍永久硬锁禁止。
             </p>
           </div>
           <div className="shrink-0 pt-0.5">
@@ -997,10 +985,10 @@ export function SubscriptionRiskWaiverSection({
             <p className="text-2xs leading-relaxed text-muted-foreground">
               仅影响官方个人订阅 OAuth 登录态的外部 / 试点 Agent（如 ChatGPT 登录态{" "}
               {codexDisplayName}
-              、个人订阅态 {claudeDisplayName}、以及未配置 API Key 的 Google AI Ultra 通道 Pi /
-              Gemini CLI OAuth）。无论是否签署，QQ 群聊、公网 Webhook
-              与无工具纯文本调用仍受硬锁保护；若已配置 API Key 或通过 CCS / Magpie
-              注入自定义端点，系统默认直接放行，无需开启此开关。
+              、个人订阅态 {claudeDisplayName}、以及未配置 API Key 的 Google AI Ultra / OpenCode /
+              Pi / Gemini CLI OAuth）。在「白名单仅主人」单人模式下可免签直通；面向其他群友的 QQ
+              群聊、公网 Webhook 与无工具纯文本调用仍受硬锁保护；若已配置 API Key 或通过 CCS /
+              Magpie 注入自定义端点，系统默认直接放行，无需开启此开关。
             </p>
           </div>
           <div className="shrink-0 pt-0.5">
@@ -1070,7 +1058,8 @@ export function SubscriptionRiskWaiverSection({
                   </h4>
                   <p className="text-xs text-muted-foreground">
                     版本 {SUBSCRIPTION_WAIVER_VERSION} · 覆盖 Google Antigravity、Google AI Ultra
-                    （Pi / Gemini CLI OAuth）、Anthropic Claude 与 OpenAI Codex 个人订阅条款
+                    （Pi / Gemini CLI OAuth）、OpenCode、Anthropic Claude 与 OpenAI Codex
+                    个人订阅条款
                   </p>
                 </div>
               </div>

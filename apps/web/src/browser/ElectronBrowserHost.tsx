@@ -15,11 +15,13 @@ import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { isElectron } from "~/env";
 import { useClientSettingsHydrated } from "~/hooks/useSettings";
 import { useDesktopHostedPreviewSessions } from "~/components/preview/usePreviewSession";
+import { usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
 import {
   readActivePreviewSessions,
   type ThreadPreviewState,
   useActivePreviewSessions,
 } from "~/previewStateStore";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { previewEnvironment } from "~/state/preview";
 import { readPreviewTunnelUrl } from "~/state/previewTunnel";
@@ -66,7 +68,9 @@ function hostedBrowserSessions(
 
 function startAnnotationThemeSync(preview: DesktopPreviewBridge): () => void {
   let lastSerializedTheme = "";
+  let scheduledFrameId: number | null = null;
   const syncTheme = () => {
+    scheduledFrameId = null;
     const theme = readPreviewAnnotationTheme();
     const serializedTheme = JSON.stringify(theme);
     if (serializedTheme === lastSerializedTheme) return;
@@ -75,21 +79,48 @@ function startAnnotationThemeSync(preview: DesktopPreviewBridge): () => void {
       lastSerializedTheme = "";
     });
   };
+  const scheduleSync = () => {
+    if (scheduledFrameId !== null) return;
+    scheduledFrameId = window.requestAnimationFrame(syncTheme);
+  };
+  const isStyleRelevantMutation = (records: MutationRecord[]): boolean =>
+    records.some((record) => {
+      const target = record.target;
+      if (target instanceof HTMLElement) {
+        if (target.tagName === "TITLE" || target.tagName === "META") return false;
+        if (target.tagName === "STYLE" || target.tagName === "LINK") return true;
+      }
+      if (target.parentElement?.tagName === "TITLE") return false;
+      if (target.parentElement?.tagName === "STYLE") return true;
+      for (const node of [...record.addedNodes, ...record.removedNodes]) {
+        if (node instanceof HTMLElement && (node.tagName === "STYLE" || node.tagName === "LINK")) {
+          return true;
+        }
+      }
+      return false;
+    });
   // App services start before the first paint, when the theme styles may not be applied yet.
-  const frameId = window.requestAnimationFrame(syncTheme);
-  const observer = new MutationObserver(syncTheme);
+  scheduleSync();
+  const observer = new MutationObserver(scheduleSync);
   observer.observe(document.documentElement, {
     attributes: true,
     attributeFilter: ["class", "style"],
   });
-  const headObserver = new MutationObserver(syncTheme);
+  const headObserver = new MutationObserver((records) => {
+    if (isStyleRelevantMutation(records)) {
+      scheduleSync();
+    }
+  });
   headObserver.observe(document.head, {
     childList: true,
     subtree: true,
     characterData: true,
   });
   return () => {
-    window.cancelAnimationFrame(frameId);
+    if (scheduledFrameId !== null) {
+      window.cancelAnimationFrame(scheduledFrameId);
+      scheduledFrameId = null;
+    }
     observer.disconnect();
     headObserver.disconnect();
   };
@@ -110,6 +141,16 @@ function openLinkInPreview({ tabId, url, background }: DesktopPreviewOpenLinkEve
   });
 }
 
+function restorePictureInPictureToPanel(tabId: string): void {
+  const source = hostedBrowserSessions(
+    readActivePreviewSessions(),
+    appAtomRegistry.get(primaryEnvironmentIdAtom),
+  ).find((session) => session.runtimeTabId === tabId);
+  if (!source) return;
+  usePreviewMiniPlayerStore.getState().close(source.threadRef);
+  useRightPanelStore.getState().openBrowser(source.threadRef, source.snapshot.tabId);
+}
+
 /** App-lifetime listeners for the desktop preview bridge: annotation theme, agent pointer, links. */
 export function startElectronBrowserHost(): () => void {
   const preview = window.desktopBridge?.preview;
@@ -120,6 +161,7 @@ export function startElectronBrowserHost(): () => void {
       useBrowserPointerStore.getState().apply(event);
     }),
     preview.onOpenLink(openLinkInPreview),
+    preview.pictureInPicture.onRestore(restorePictureInPictureToPanel),
     preview.onTunnelAccessRequest(({ requestId, environmentId }) => {
       void readPreviewTunnelUrl(environmentId).then((url) =>
         preview.resolveTunnelAccess(requestId, url),

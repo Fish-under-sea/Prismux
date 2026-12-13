@@ -1161,7 +1161,8 @@ export class DaemonRpcServer {
           return;
         }
         const rawBody = await readJsonBody(req);
-        const policy = this.executeUpdaterSetPolicy(rawBody);
+        const policy = await this.executeUpdaterSetPolicy(rawBody);
+        this.diagnosticsService?.clearCache();
         writeJsonResponse(res, 200, { policy });
         return;
       }

@@ -12,7 +12,7 @@ import { m } from "../../i18n/messages";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
 import { ensureLocalApi } from "../../localApi";
-import { useOptionalPrismuxRuntime } from "../../prismux/PrismuxRuntimeProvider";
+import { useOptionalPrismuxUpdaterBadge } from "../../prismux/PrismuxRuntimeProvider";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -199,9 +199,8 @@ export async function installLocalUpdate(
 }
 
 function PrismuxDaemonUpdateBadge() {
-  const runtime = useOptionalPrismuxRuntime();
+  const badge = useOptionalPrismuxUpdaterBadge();
   const navigate = useNavigate();
-  const badge = runtime?.updaterBadge;
 
   if (!badge) return null;
   const activeStage =
@@ -275,8 +274,7 @@ function PrismuxDaemonUpdateBadge() {
 }
 
 export function SidebarUpdatePill() {
-  const runtime = useOptionalPrismuxRuntime();
-  const badge = runtime?.updaterBadge;
+  const badge = useOptionalPrismuxUpdaterBadge();
   const showPrismuxBadge = Boolean(
     badge &&
     (badge.hasUpdate ||

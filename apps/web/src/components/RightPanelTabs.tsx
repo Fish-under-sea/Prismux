@@ -134,7 +134,7 @@ import { openUrlInPreview } from "~/browser/openFileInPreview";
 import { AgentBrandLogo } from "~/prismux/agentBrand";
 import { getAuxStrings, normalizeAgentAuxLocale } from "~/prismux/agentAux/agentAux.i18n";
 import { SwarmMiniBeeGlyph } from "~/prismux/agentAux/SwarmBeeSprite";
-import { useOptionalPrismuxRuntime } from "~/prismux/PrismuxRuntimeProvider";
+import { useOptionalPrismuxTelemetry } from "~/prismux/PrismuxTelemetryContext";
 import { resolvePortOpenUrl } from "~/prismux/statusBar/portsPolling";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { previewEnvironment } from "~/state/preview";
@@ -1952,6 +1952,7 @@ function normalizeSimulatorQuickUrl(raw: string): string | null {
  * address bar (`[data-surface-subheader]`) and strictly above the 20px bottom status bar.
  */
 export function PhoneSimulatorBlankStage() {
+  const gt = useGT();
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [stageSize, setStageSize] = useState<{ width: number; height: number }>({
     width: 460,
@@ -1970,7 +1971,7 @@ export function PhoneSimulatorBlankStage() {
   const setBezelEnabled = useRightPanelStore((state) => state.setMobileSimulatorBezelEnabled);
   const colorScheme = useRightPanelStore((state) => state.mobileSimulatorColorScheme);
   const setColorScheme = useRightPanelStore((state) => state.setMobileSimulatorColorScheme);
-  const runtime = useOptionalPrismuxRuntime();
+  const telemetry = useOptionalPrismuxTelemetry();
 
   const currentSetting: Exclude<PreviewViewportSetting, { readonly _tag: "fill" }> =
     pendingSetting ??
@@ -2050,7 +2051,7 @@ export function PhoneSimulatorBlankStage() {
 
   // Deduplicate live localhost listening ports for one-click mobile preview shortcuts.
   const localPorts = (() => {
-    const rawPorts = runtime?.portsState.ports ?? [];
+    const rawPorts = telemetry?.portsState.ports ?? [];
     const seen = new Set<number>();
     const list: Array<(typeof rawPorts)[number]> = [];
     for (const entry of rawPorts) {
@@ -2201,7 +2202,7 @@ export function PhoneSimulatorBlankStage() {
             interactive
             bezelStyle={effectiveBezelStyle}
             colorScheme={colorScheme}
-            label={activePreset?.label ?? "Phone"}
+            label={activePreset?.label ?? gt("Phone")}
             layout={{
               ...chassisLayout,
               // Frame coordinates inside the flex-1 body beneath the toolbar (toolbar offset = 0 here).

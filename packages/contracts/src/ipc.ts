@@ -1661,6 +1661,7 @@ export interface DesktopPreviewBridge {
   pictureInPicture: {
     open: (tabId: string) => Promise<void>;
     close: (tabId: string) => Promise<void>;
+    onRestore: (listener: (tabId: string) => void) => () => void;
   };
   recording: {
     onInput: (listener: (event: DesktopPreviewRecordingInputEvent) => void) => () => void;

@@ -90,9 +90,7 @@ export const SOURCE_CONTROL_TAB_ANCHORS = {
     "source-control-text-generation",
     "source-control-writing-style",
     "follow-change-request-templates",
-    "source-control-writer-model",
     "review-guides",
-    "review-guide-model",
     "review-guide-instructions",
   ],
   worktrees: [
@@ -111,12 +109,10 @@ export const SOURCE_CONTROL_TAB_ANCHORS = {
   diffs: [
     "diffs",
     "diffs-display",
-    "pull-requests",
     "diff-layout",
     "hide-whitespace-changes",
     "default-diff-file-state",
     "diff-color-scheme",
-    "pull-request-links-open-in-app",
   ],
 } as const;
 function optionLabel(value: Option.Option<string>): string | null {

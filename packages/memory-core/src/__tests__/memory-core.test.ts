@@ -1010,3 +1010,66 @@ test("createMonotonicUlidGenerator recovers cleanly from large wall-clock rollba
   assert.equal(isValidUlid(id3), true);
   assert.equal(decodeUlidTimestamp(id3), clock);
 });
+
+test("SqliteMemoryStore.getStats aggregates namespace/kind/machine counts in SQL with strict scope isolation", async () => {
+  const tempRoot = await mkdtemp(join(tmpdir(), "prismux-mem-stats-"));
+  const dbPath = join(tempRoot, "memory.db");
+  const store = new SqliteMemoryStore({
+    dbPath,
+    machineId: "stats-test",
+    embeddingDimensions: 4,
+    enableWal: true,
+    loadVectorExtension: false,
+  });
+  try {
+    await store.initialize();
+    await store.upsert({
+      namespace: "private/chief",
+      kind: "fact",
+      title: "Private secret",
+      content: "Owner private preference",
+      machineId: "win-1",
+    });
+    const deleted = await store.upsert({
+      namespace: "private/chief",
+      kind: "preference",
+      title: "Deleted entry",
+      content: "Should be excluded from stats",
+      machineId: "win-1",
+    });
+    await store.softDelete(deleted.id);
+    await store.upsert({
+      namespace: "social/qq-group-1001",
+      kind: "episodic",
+      title: "Group chat note",
+      content: "Public group episode",
+      machineId: "mac-2",
+    });
+    await store.upsert({
+      namespace: "social/qq-group-2002",
+      kind: "fact",
+      title: "Other group note",
+      content: "Isolated group fact",
+      machineId: "mac-2",
+    });
+
+    const ownerStats = await store.getStats("owner_chief");
+    assert.equal(ownerStats.totalEntries, 3);
+    assert.deepEqual(ownerStats.byNamespace, {
+      "private/chief": 1,
+      "social/qq-group-1001": 1,
+      "social/qq-group-2002": 1,
+    });
+    assert.deepEqual(ownerStats.byKind, { fact: 2, episodic: 1 });
+    assert.equal(typeof ownerStats.latestUpdatedAt, "number");
+
+    const groupStats = await store.getStats("qq_group:1001");
+    assert.equal(groupStats.totalEntries, 1);
+    assert.deepEqual(groupStats.byNamespace, { "social/qq-group-1001": 1 });
+    assert.deepEqual(groupStats.byKind, { episodic: 1 });
+    assert.equal(typeof groupStats.latestUpdatedAt, "number");
+  } finally {
+    await store.close();
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});

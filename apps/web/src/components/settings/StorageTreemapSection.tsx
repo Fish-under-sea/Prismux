@@ -27,6 +27,7 @@ import {
   type DaemonStorageSafetyTier,
 } from "../../prismux/daemonClient";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SettingsSection } from "./settingsLayout";
@@ -797,11 +798,9 @@ export function StorageTreemapSection({
                       className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-border/60 bg-card/80 px-3 py-2 text-xs"
                     >
                       <span className="flex min-w-0 items-center gap-2">
-                        <input
-                          type="checkbox"
+                        <Checkbox
                           checked={checked}
-                          onChange={() => toggleManagedSelection(category.id)}
-                          className="size-3.5 rounded accent-primary"
+                          onCheckedChange={() => toggleManagedSelection(category.id)}
                         />
                         <span className="truncate font-medium text-foreground">
                           {category.name}

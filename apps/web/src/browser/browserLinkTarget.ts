@@ -23,14 +23,15 @@ export interface ResolveLinkTargetInput {
 }
 
 export function resolveLinkTarget(input: ResolveLinkTargetInput): BrowserLinkTarget {
-  if (input.event.metaKey || input.event.ctrlKey || input.event.button === 1) return "system";
+  // 中键点击强制使用外部系统默认浏览器，左键完全按用户的「链接打开方式」设置直达（不再用 Cmd/Ctrl 强制改道产生歧义）。
+  if (input.event.button === 1) return "system";
   if (input.preference !== "app") return "system";
   if (!input.canOpenInApp) return "system";
   if (!isWebUrl(input.url)) return "system";
   return "app";
 }
 
-/** Before hydration, the default "system" would ignore a saved "app" link target. */
+/** Before hydration, wait for persisted client settings so link routing honors the saved choice. */
 export async function resolveBrowserLinkTargetPreference(): Promise<BrowserLinkTarget> {
   await ensureClientSettingsHydrated();
   return getClientSettings().browserLinkTarget;

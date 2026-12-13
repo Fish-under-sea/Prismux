@@ -103,9 +103,29 @@ export class GroupFeedStore {
   private readonly lineCountByGroup = new Map<string, number>();
   private readonly groupNames = new Map<string, string>();
   private readonly loadedGroups = new Set<string>();
+  private readonly dirtyCompactGroups = new Set<string>();
+  private compactFlushTimer: ReturnType<typeof setTimeout> | null = null;
+  private cachedDiskGroupIds: Set<string> | null = null;
+  private cachedDiskGroupIdsAtMs = 0;
 
   constructor(pluginDataDir?: string) {
     this.feedDir = pluginDataDir ? NodePath.join(pluginDataDir, FEED_SUBDIR) : null;
+  }
+
+  /** Immediately flushes any pending debounced group compactions (call on shutdown). */
+  flushPendingCompactions(): void {
+    if (this.compactFlushTimer !== null) {
+      clearTimeout(this.compactFlushTimer);
+      this.compactFlushTimer = null;
+    }
+    if (this.dirtyCompactGroups.size === 0) return;
+    for (const gid of this.dirtyCompactGroups) {
+      const list = this.entriesByGroup.get(gid);
+      if (list) {
+        this.persistCompactNow(gid, list);
+      }
+    }
+    this.dirtyCompactGroups.clear();
   }
 
   setGroupName(groupId: string, groupName: string): void {
@@ -213,7 +233,7 @@ export class GroupFeedStore {
         : {}),
     };
     list[idx] = updated;
-    this.persistCompact(cleanGroupId, list);
+    this.persistAppend(cleanGroupId, updated, list);
     return updated;
   }
 
@@ -230,15 +250,26 @@ export class GroupFeedStore {
     for (const gid of this.entriesByGroup.keys()) {
       if (isValidGroupId(gid)) knownIds.add(gid);
     }
-    if (this.feedDir && NodeFS.existsSync(this.feedDir)) {
-      try {
-        for (const filename of NodeFS.readdirSync(this.feedDir)) {
-          if (!filename.endsWith(".jsonl")) continue;
-          const gid = filename.slice(0, -".jsonl".length);
-          if (isValidGroupId(gid)) knownIds.add(gid);
+    if (this.feedDir) {
+      const now = Date.now();
+      if (this.cachedDiskGroupIds === null || now - this.cachedDiskGroupIdsAtMs > 15_000) {
+        const nextDiskIds = new Set<string>();
+        if (NodeFS.existsSync(this.feedDir)) {
+          try {
+            for (const filename of NodeFS.readdirSync(this.feedDir)) {
+              if (!filename.endsWith(".jsonl")) continue;
+              const gid = filename.slice(0, -".jsonl".length);
+              if (isValidGroupId(gid)) nextDiskIds.add(gid);
+            }
+          } catch {
+            // Ignore directory listing errors.
+          }
         }
-      } catch {
-        // Ignore directory listing errors.
+        this.cachedDiskGroupIds = nextDiskIds;
+        this.cachedDiskGroupIdsAtMs = now;
+      }
+      for (const gid of this.cachedDiskGroupIds) {
+        knownIds.add(gid);
       }
     }
 
@@ -333,6 +364,8 @@ export class GroupFeedStore {
     this.entriesByGroup.set(cleanGroupId, []);
     this.lineCountByGroup.set(cleanGroupId, 0);
     this.loadedGroups.add(cleanGroupId);
+    this.dirtyCompactGroups.delete(cleanGroupId);
+    this.cachedDiskGroupIds?.delete(cleanGroupId);
     if (this.feedDir) {
       const filePath = NodePath.join(this.feedDir, `${cleanGroupId}.jsonl`);
       try {
@@ -355,7 +388,7 @@ export class GroupFeedStore {
     try {
       const raw = NodeFS.readFileSync(filePath, "utf8");
       const lines = raw.split(/\r?\n/).filter((line) => line.trim().length > 0);
-      const parsed: QqGroupFeedEntry[] = [];
+      const parsedById = new Map<string, QqGroupFeedEntry>();
       for (const line of lines) {
         try {
           const obj = JSON.parse(line) as Partial<QqGroupFeedEntry>;
@@ -369,7 +402,7 @@ export class GroupFeedStore {
             typeof obj.text === "string" &&
             typeof obj.timestamp === "number"
           ) {
-            parsed.push(obj as QqGroupFeedEntry);
+            parsedById.set(obj.id, obj as QqGroupFeedEntry);
             if (typeof obj.groupName === "string" && obj.groupName.trim()) {
               this.groupNames.set(groupId, obj.groupName.trim());
             }
@@ -378,6 +411,7 @@ export class GroupFeedStore {
           // Ignore corrupted trailing line.
         }
       }
+      const parsed = Array.from(parsedById.values());
       const trimmed =
         parsed.length > MAX_ENTRIES_PER_GROUP
           ? parsed.slice(parsed.length - MAX_ENTRIES_PER_GROUP)
@@ -398,11 +432,8 @@ export class GroupFeedStore {
     currentList: readonly QqGroupFeedEntry[],
   ): void {
     if (!this.feedDir) return;
+    this.cachedDiskGroupIds?.add(groupId);
     const nextLines = (this.lineCountByGroup.get(groupId) ?? 0) + 1;
-    if (nextLines >= COMPACT_TRIGGER_LINES) {
-      this.persistCompact(groupId, currentList);
-      return;
-    }
     try {
       NodeFS.mkdirSync(this.feedDir, { recursive: true });
       NodeFS.appendFileSync(
@@ -414,9 +445,28 @@ export class GroupFeedStore {
     } catch {
       // Non-fatal disk write error.
     }
+    if (nextLines >= COMPACT_TRIGGER_LINES) {
+      this.persistCompact(groupId, currentList);
+    }
   }
 
-  private persistCompact(groupId: string, list: readonly QqGroupFeedEntry[]): void {
+  private scheduleCompactFlush(): void {
+    if (this.compactFlushTimer !== null) return;
+    this.compactFlushTimer = setTimeout(() => {
+      this.compactFlushTimer = null;
+      this.flushPendingCompactions();
+    }, 250);
+    this.compactFlushTimer.unref?.();
+  }
+
+  private persistCompact(groupId: string, _list: readonly QqGroupFeedEntry[]): void {
+    if (!this.feedDir) return;
+    this.cachedDiskGroupIds?.add(groupId);
+    this.dirtyCompactGroups.add(groupId);
+    this.scheduleCompactFlush();
+  }
+
+  private persistCompactNow(groupId: string, list: readonly QqGroupFeedEntry[]): void {
     if (!this.feedDir) return;
     try {
       NodeFS.mkdirSync(this.feedDir, { recursive: true });

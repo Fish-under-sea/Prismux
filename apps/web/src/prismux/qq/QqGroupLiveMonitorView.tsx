@@ -423,9 +423,7 @@ const QqEntityAvatar = memo(function QqEntityAvatar({
   readonly isOwner?: boolean;
   readonly className?: string;
 }) {
-  const runtime = useOptionalPrismuxRuntime();
-  const daemon = runtime?.daemon ?? prismuxDaemonClient;
-  const avatarUrl = id ? daemon.buildQqAvatarUrl(type, id) : null;
+  const avatarUrl = id ? prismuxDaemonClient.buildQqAvatarUrl(type, id) : null;
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
 
@@ -492,12 +490,9 @@ export const QqGroupLiveMonitorView = memo(function QqGroupLiveMonitorView({
       if (daemonRequestJsonProp) {
         return daemonRequestJsonProp<T>(path, init);
       }
-      if (!runtime) {
-        throw new Error("Prismux Daemon 尚未连接");
-      }
-      return runtime.daemon.requestJson<T>(path, init);
+      return prismuxDaemonClient.requestJson<T>(path, init);
     },
-    [daemonRequestJsonProp, runtime],
+    [daemonRequestJsonProp],
   );
 
   const [groups, setGroups] = useState<QqGroupFeedGroupSummaryView[]>([]);
@@ -533,9 +528,22 @@ export const QqGroupLiveMonitorView = memo(function QqGroupLiveMonitorView({
   const feedScrollRef = useRef<HTMLDivElement | null>(null);
   const chatStageRef = useRef<HTMLElement | null>(null);
   const lastBottomMessageIdRef = useRef<string | null>(null);
+  const groupsInFlightRef = useRef(false);
+  const messagesInFlightRef = useRef(false);
+  const activeResizeCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(
+    () => () => {
+      activeResizeCleanupRef.current?.();
+      activeResizeCleanupRef.current = null;
+    },
+    [],
+  );
 
   const loadGroups = useCallback(
     async (silent = false) => {
+      if (silent && groupsInFlightRef.current) return;
+      groupsInFlightRef.current = true;
       if (!silent) setLoadingGroups(true);
       try {
         const res = await requestJson<{
@@ -545,14 +553,20 @@ export const QqGroupLiveMonitorView = memo(function QqGroupLiveMonitorView({
           compliance?: QqGroupComplianceView;
         }>(`${API_BASE}/group-feed/groups`);
         const nextGroups = Array.isArray(res?.groups) ? res.groups : [];
-        setGroups(nextGroups);
+        setGroups((prev) =>
+          JSON.stringify(prev) === JSON.stringify(nextGroups) ? prev : nextGroups,
+        );
         if (typeof res?.botQqId === "string" && res.botQqId.trim()) {
-          setBotQqId(res.botQqId.trim());
+          const nextBot = res.botQqId.trim();
+          setBotQqId((prev) => (prev === nextBot ? prev : nextBot));
         }
         if (res?.compliance?.effectiveProvider) {
-          setCompliance(res.compliance);
+          const nextCompliance = res.compliance;
+          setCompliance((prev) =>
+            JSON.stringify(prev) === JSON.stringify(nextCompliance) ? prev : nextCompliance,
+          );
         }
-        setPluginUnavailableReason(null);
+        setPluginUnavailableReason((prev) => (prev === null ? prev : null));
         setSelectedGroupId((prev) => {
           if (prev && nextGroups.some((g) => g.groupId === prev)) return prev;
           if (initialGroupId && nextGroups.some((g) => g.groupId === initialGroupId)) {
@@ -564,6 +578,7 @@ export const QqGroupLiveMonitorView = memo(function QqGroupLiveMonitorView({
         const msg = err instanceof Error ? err.message : String(err);
         setPluginUnavailableReason(msg);
       } finally {
+        groupsInFlightRef.current = false;
         if (!silent) setLoadingGroups(false);
       }
     },
@@ -576,6 +591,8 @@ export const QqGroupLiveMonitorView = memo(function QqGroupLiveMonitorView({
         setMessages([]);
         return;
       }
+      if (silent && messagesInFlightRef.current) return;
+      messagesInFlightRef.current = true;
       if (!silent) setLoadingMessages(true);
       try {
         const query = new URLSearchParams({
@@ -588,8 +605,18 @@ export const QqGroupLiveMonitorView = memo(function QqGroupLiveMonitorView({
           messages?: QqGroupFeedEntryView[];
         }>(`${API_BASE}/group-feed/messages?${query.toString()}`);
         const nextMessages = Array.isArray(res?.messages) ? res.messages : [];
-        setMessages(nextMessages);
-        setPluginUnavailableReason(null);
+        setMessages((prev) => {
+          if (
+            prev.length === nextMessages.length &&
+            prev.at(-1)?.id === nextMessages.at(-1)?.id &&
+            prev.at(-1)?.outcome === nextMessages.at(-1)?.outcome &&
+            JSON.stringify(prev) === JSON.stringify(nextMessages)
+          ) {
+            return prev;
+          }
+          return nextMessages;
+        });
+        setPluginUnavailableReason((prev) => (prev === null ? prev : null));
       } catch (err) {
         if (!silent) {
           toastManager.add({
@@ -599,6 +626,7 @@ export const QqGroupLiveMonitorView = memo(function QqGroupLiveMonitorView({
           });
         }
       } finally {
+        messagesInFlightRef.current = false;
         if (!silent) setLoadingMessages(false);
       }
     },
@@ -623,14 +651,14 @@ export const QqGroupLiveMonitorView = memo(function QqGroupLiveMonitorView({
   useEffect(() => {
     if (!autoRefresh) return undefined;
     const timer = window.setInterval(() => {
-      if (document.visibilityState !== "visible") return;
+      if (document.visibilityState !== "visible" || runtime?.occluded) return;
       void loadGroups(true);
       if (selectedGroupId) {
         void loadMessages(selectedGroupId, filter, true);
       }
     }, 3_000);
     return () => window.clearInterval(timer);
-  }, [autoRefresh, filter, loadGroups, loadMessages, selectedGroupId]);
+  }, [autoRefresh, filter, loadGroups, loadMessages, runtime?.occluded, selectedGroupId]);
 
   // Keep timeline pinned near bottom when new messages stream in
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- scrolls timeline smoothly when new bottom entry arrives
@@ -657,6 +685,7 @@ export const QqGroupLiveMonitorView = memo(function QqGroupLiveMonitorView({
   // Drag handle: resize left sidebar width
   const handleSidebarResizeStart = (event: ReactPointerEvent<HTMLDivElement>) => {
     event.preventDefault();
+    activeResizeCleanupRef.current?.();
     const startX = event.clientX;
     const startWidth = sidebarWidth;
     setResizingTarget("sidebar");
@@ -670,6 +699,14 @@ export const QqGroupLiveMonitorView = memo(function QqGroupLiveMonitorView({
       );
       setSidebarWidth(next);
     };
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      if (activeResizeCleanupRef.current === cleanup) {
+        activeResizeCleanupRef.current = null;
+      }
+    };
     const onUp = (upEvt: PointerEvent) => {
       const finalWidth = Math.round(
         Math.min(
@@ -680,18 +717,24 @@ export const QqGroupLiveMonitorView = memo(function QqGroupLiveMonitorView({
       setSidebarWidth(finalWidth);
       writeStoredNumber(STORAGE_SIDEBAR_WIDTH_KEY, finalWidth);
       setResizingTarget(null);
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
+      cleanup();
+    };
+    const onCancel = () => {
+      setResizingTarget(null);
+      cleanup();
     };
 
+    activeResizeCleanupRef.current = cleanup;
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
   };
 
   // Drag handle: symmetrically resize chat reading width (left/right edges of message column)
   const handleContentResizeStart =
     (edge: "left" | "right") => (event: ReactPointerEvent<HTMLDivElement>) => {
       event.preventDefault();
+      activeResizeCleanupRef.current?.();
       const stageWidth = chatStageRef.current?.clientWidth ?? 1120;
       const availableWidth = Math.max(MIN_CONTENT_WIDTH, stageWidth - 48);
       const startX = event.clientX;
@@ -711,17 +754,30 @@ export const QqGroupLiveMonitorView = memo(function QqGroupLiveMonitorView({
       const onMove = (moveEvt: PointerEvent) => {
         setContentMaxWidth(computeNext(moveEvt.clientX));
       };
+      const cleanup = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onCancel);
+        if (activeResizeCleanupRef.current === cleanup) {
+          activeResizeCleanupRef.current = null;
+        }
+      };
       const onUp = (upEvt: PointerEvent) => {
         const finalWidth = computeNext(upEvt.clientX);
         setContentMaxWidth(finalWidth);
         writeStoredNumber(STORAGE_CONTENT_WIDTH_KEY, finalWidth);
         setResizingTarget(null);
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
+        cleanup();
+      };
+      const onCancel = () => {
+        setResizingTarget(null);
+        cleanup();
       };
 
+      activeResizeCleanupRef.current = cleanup;
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onCancel);
     };
 
   const resetContentWidth = () => {

@@ -5025,6 +5025,7 @@ export class QqPluginRuntime {
     await this.controller.dispose(options);
     this.pacingEngine.dispose();
     this.loopback.dispose();
+    this.groupFeedStore.flushPendingCompactions();
     this.notifications.length = 0;
   }
 

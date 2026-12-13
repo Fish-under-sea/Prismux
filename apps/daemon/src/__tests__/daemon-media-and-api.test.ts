@@ -3855,13 +3855,17 @@ test("Appearance skipBootSplash persistence and /v1/appearance/thinking-gif PUT/
   const ready1 = await daemon1.start();
 
   try {
-    // 1. Default appearance has skipBootSplash=false and default thinkingIndicator (displaySizePx=36)
+    // 1. Default appearance has skipBootSplash=true (minimal splash), enableCinematicBootSplash=false, and default thinkingIndicator (displaySizePx=36)
     const initialRes = await fetch(`${ready1.httpUrl}/v1/appearance`, {
       headers: { Authorization: `Bearer ${authToken}` },
     });
     assert.equal(initialRes.status, 200);
     const initialJson = (await initialRes.json()) as Record<string, unknown>;
-    assert.equal(initialJson["skipBootSplash"], false);
+    assert.equal(initialJson["skipBootSplash"], true);
+    assert.equal(initialJson["enableCinematicBootSplash"], false);
+    const initSlider = initialJson["reasoningSlider"] as Record<string, unknown>;
+    assert.equal(initSlider["preference"], "auto");
+    assert.equal(initSlider["runnerSizePercent"], 100);
     const initThinking = initialJson["thinkingIndicator"] as Record<string, unknown>;
     assert.equal(initThinking["mode"], "default");
     assert.equal(initThinking["displaySizePx"], 36);
@@ -3957,23 +3961,36 @@ test("Appearance skipBootSplash persistence and /v1/appearance/thinking-gif PUT/
     const fetchedPngBytes = Buffer.from(await getStaticRes.arrayBuffer());
     assert.deepEqual(fetchedPngBytes, validPng);
 
-    // 7. Persist skipBootSplash = true via PUT /v1/appearance
+    // 7. Persist enableCinematicBootSplash=true & custom reasoningSlider via PUT /v1/appearance
     const putSkipRes = await fetch(`${ready1.httpUrl}/v1/appearance`, {
       method: "PUT",
       headers: {
         "content-type": "application/json",
         Authorization: `Bearer ${authToken}`,
       },
-      body: JSON.stringify({ skipBootSplash: true }),
+      body: JSON.stringify({
+        enableCinematicBootSplash: true,
+        reasoningSlider: {
+          preference: "cat",
+          runnerSizePercent: 115,
+          deepseekDefaultRunner: "horse",
+        },
+      }),
     });
     assert.equal(putSkipRes.status, 200);
     const putSkipJson = (await putSkipRes.json()) as Record<string, unknown>;
-    assert.equal(putSkipJson["skipBootSplash"], true);
+    assert.equal(putSkipJson["enableCinematicBootSplash"], true);
+    assert.equal(putSkipJson["skipBootSplash"], false);
+    assert.deepEqual(putSkipJson["reasoningSlider"], {
+      preference: "cat",
+      runnerSizePercent: 115,
+      deepseekDefaultRunner: "horse",
+    });
   } finally {
     await daemon1.stop();
   }
 
-  // 8. Restart daemon on same dataDir -> skipBootSplash & thinkingIndicator & disk assets survive
+  // 8. Restart daemon on same dataDir -> boot splash, reasoningSlider, thinkingIndicator & disk assets survive
   const daemon2 = new PrismuxDaemon({
     headless: true,
     host: "127.0.0.1",
@@ -3991,7 +4008,13 @@ test("Appearance skipBootSplash persistence and /v1/appearance/thinking-gif PUT/
   });
   assert.equal(persistedRes.status, 200);
   const persistedJson = (await persistedRes.json()) as Record<string, unknown>;
-  assert.equal(persistedJson["skipBootSplash"], true);
+  assert.equal(persistedJson["enableCinematicBootSplash"], true);
+  assert.equal(persistedJson["skipBootSplash"], false);
+  assert.deepEqual(persistedJson["reasoningSlider"], {
+    preference: "cat",
+    runnerSizePercent: 115,
+    deepseekDefaultRunner: "horse",
+  });
   const persistedIndicator = persistedJson["thinkingIndicator"] as Record<string, unknown>;
   assert.equal(persistedIndicator["mode"], "custom");
   assert.equal(persistedIndicator["displaySizePx"], 44);

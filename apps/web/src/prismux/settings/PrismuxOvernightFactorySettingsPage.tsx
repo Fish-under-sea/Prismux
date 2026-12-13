@@ -50,6 +50,7 @@ import { SettingsPageContainer, SettingsSection } from "../../components/setting
 import { useNavigateToMainApp } from "../../components/sidebar/mainAppLocation";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
+import { Checkbox } from "../../components/ui/checkbox";
 import { Input } from "../../components/ui/input";
 import { TimePicker } from "../../components/ui/time-picker";
 import {
@@ -933,7 +934,11 @@ function PrismuxOvernightFactoryShell({
   useEffect(() => {
     if (!draft.agentMailAuthInProgress || initialSnapshotOverride) return;
     let cancelled = false;
+    let inFlight = false;
     const timer = setInterval(() => {
+      if (inFlight) return;
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      inFlight = true;
       void (async () => {
         try {
           const snap = await daemon.fetchOvernightConfig(true);
@@ -986,6 +991,8 @@ function PrismuxOvernightFactoryShell({
           }
         } catch {
           // Transient polling error ignored; next tick retries.
+        } finally {
+          inFlight = false;
         }
       })();
     }, 3000);
@@ -1001,7 +1008,11 @@ function PrismuxOvernightFactoryShell({
   useEffect(() => {
     if (!hasActiveRuns || initialSnapshotOverride) return;
     let cancelled = false;
+    let runsInFlight = false;
     const timer = setInterval(() => {
+      if (runsInFlight) return;
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      runsInFlight = true;
       void (async () => {
         try {
           const [runsResp, tasksResp] = await Promise.all([
@@ -1017,6 +1028,8 @@ function PrismuxOvernightFactoryShell({
           }
         } catch {
           // Transient live polling error ignored; next tick retries.
+        } finally {
+          runsInFlight = false;
         }
       })();
     }, 2000);
@@ -3803,16 +3816,14 @@ function PrismuxOvernightFactoryShell({
                             ) : null}
 
                             <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-border/75 bg-card/80 px-2.5 py-1 text-xs font-medium text-foreground select-none hover:border-primary/45">
-                              <input
-                                type="checkbox"
+                              <Checkbox
                                 data-testid={`overnight-oauth-step-complete-${currentTutorialStepSpec.step}`}
                                 checked={isCurrentStepCompleted}
-                                onChange={() =>
+                                onCheckedChange={() =>
                                   setCompletedTutorialSteps((prev) =>
                                     toggleTutorialStepCompletion(prev, activeTutorialStep),
                                   )
                                 }
-                                className="size-3.5 accent-primary"
                               />
                               <span>标记完成</span>
                             </label>

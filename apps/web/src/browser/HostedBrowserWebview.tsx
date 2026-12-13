@@ -14,6 +14,7 @@ import {
   useEffect,
   useEffectEvent,
   useInsertionEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -668,11 +669,22 @@ export function HostedBrowserWebview(props: {
     webviewGeneration,
   ]);
 
-  const statusBarTop =
-    typeof document !== "undefined"
-      ? (document.querySelector('[data-prismux-status-bar="true"]')?.getBoundingClientRect().top ??
-        null)
-      : null;
+  const [statusBarTop, setStatusBarTop] = useState<number | null>(null);
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- caches status bar geometry out-of-band instead of querying DOM on every render
+  useLayoutEffect(() => {
+    if (typeof document === "undefined" || typeof window === "undefined") return;
+    const measure = () => {
+      const top =
+        document.querySelector('[data-prismux-status-bar="true"]')?.getBoundingClientRect().top ??
+        null;
+      setStatusBarTop((prev) => (prev === top ? prev : top));
+    };
+    measure();
+    window.addEventListener("resize", measure, { passive: true });
+    return () => {
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
   const lastRect = clampBrowserRectAboveStatusBar(
     presentation.rect,
     typeof window !== "undefined" ? window.innerHeight : 900,

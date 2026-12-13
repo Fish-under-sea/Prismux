@@ -26,6 +26,7 @@ import { toastManager } from "../components/ui/toast";
 import { formatChiefWorkspaceCapsuleTitle } from "../components/sidebar/sidebarWorkspaceGrouping";
 import { cn } from "../lib/utils";
 import { AgentBrandLogo } from "./agentBrand";
+import { fetchSharedChiefStatus, invalidateSharedChiefStatusCache } from "./chiefStatusCache";
 import { prismuxDaemonClient } from "./daemonClient";
 import { ContinuityDisclosure } from "./motion/ContinuityMotion";
 import {
@@ -121,6 +122,8 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
 }: ChiefWorkspaceBannerProps) {
   const navigate = useNavigate();
   const runtime = useOptionalPrismuxRuntime();
+  const daemonReady = runtime ? runtime.daemonInfo.ready : true;
+  const occluded = runtime?.occluded === true;
   const [state, setState] = useState<ChiefBannerState | null>(null);
   const [dashboardOpen, setDashboardOpen] = useState(false);
   const [rotating, setRotating] = useState(false);
@@ -128,120 +131,123 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
     () => new Set(),
   );
 
-  const loadStatus = useCallback(async () => {
-    if (runtime && !runtime.daemonInfo.ready) return;
-    try {
-      const res = await prismuxDaemonClient.requestJson<{
-        enabled?: boolean;
-        secretaryName?: string;
-        activeProvider?: string;
-        model?: string;
-        reasoningEffort?: string;
-        dialMode?: string;
-        qqPrivateConnected?: boolean;
-        qqOwnerBound?: boolean;
-        qqAuthorizedGroupCount?: number;
-        qqAuthorizedGroups?: string[];
-        qqGroupFallbackProvider?: string;
-        qqGroupCompliance?: {
-          effectiveProvider?: string;
-          isPersonalSubscription?: boolean;
-          ownerOnlyLockRequired?: boolean;
-          summary?: string;
-        };
-        emailEnabled?: boolean;
-        emailConfigured?: boolean;
-        emailAddress?: string;
-        emailIntakeMode?: string;
-        maxConcurrentSubagents?: number;
-        pendingApprovalCount?: number;
-        updatedAt?: number;
-        channelPolicy?: { emailIntakeMode?: string };
-        slot?: {
+  const loadStatus = useCallback(
+    async (forceRefresh = false) => {
+      if (!daemonReady) return;
+      try {
+        const res = await fetchSharedChiefStatus<{
+          enabled?: boolean;
           secretaryName?: string;
           activeProvider?: string;
-          provider?: string;
           model?: string;
           reasoningEffort?: string;
-          channelPolicy?: { emailIntakeMode?: string };
-        };
-        activeSubagents?: ChiefSubagentItem[];
-        channels?: {
+          dialMode?: string;
           qqPrivateConnected?: boolean;
-          qqDmBound?: boolean;
-          qqGroupCount?: number;
+          qqOwnerBound?: boolean;
+          qqAuthorizedGroupCount?: number;
+          qqAuthorizedGroups?: string[];
+          qqGroupFallbackProvider?: string;
+          qqGroupCompliance?: {
+            effectiveProvider?: string;
+            isPersonalSubscription?: boolean;
+            ownerOnlyLockRequired?: boolean;
+            summary?: string;
+          };
           emailEnabled?: boolean;
           emailConfigured?: boolean;
+          emailAddress?: string;
           emailIntakeMode?: string;
+          maxConcurrentSubagents?: number;
+          pendingApprovalCount?: number;
+          updatedAt?: number;
+          channelPolicy?: { emailIntakeMode?: string };
+          slot?: {
+            secretaryName?: string;
+            activeProvider?: string;
+            provider?: string;
+            model?: string;
+            reasoningEffort?: string;
+            channelPolicy?: { emailIntakeMode?: string };
+          };
+          activeSubagents?: ChiefSubagentItem[];
+          channels?: {
+            qqPrivateConnected?: boolean;
+            qqDmBound?: boolean;
+            qqGroupCount?: number;
+            emailEnabled?: boolean;
+            emailConfigured?: boolean;
+            emailIntakeMode?: string;
+          };
+        }>(prismuxDaemonClient, { forceRefresh });
+        const slot = res?.slot;
+        const groups = Array.isArray(res?.qqAuthorizedGroups) ? res.qqAuthorizedGroups : [];
+        const groupCount = Math.max(
+          groups.length,
+          typeof res?.qqAuthorizedGroupCount === "number"
+            ? res.qqAuthorizedGroupCount
+            : (res?.channels?.qqGroupCount ?? 0),
+        );
+        const qqConnected =
+          res?.qqPrivateConnected === true || res?.channels?.qqPrivateConnected === true;
+        const qqOwnerBound =
+          qqConnected || res?.qqOwnerBound === true || res?.channels?.qqDmBound === true;
+        const nextSnapshot: ChiefBannerState = {
+          enabled: res?.enabled !== false,
+          secretaryName: (res?.secretaryName ?? slot?.secretaryName)?.trim() || "主秘书",
+          provider: res?.activeProvider || slot?.activeProvider || slot?.provider || "codex",
+          model: res?.model || slot?.model || "",
+          reasoningEffort: (res?.reasoningEffort ?? slot?.reasoningEffort)?.trim() || null,
+          dialMode: res?.dialMode || "agent",
+          activeSubagents: Array.isArray(res?.activeSubagents) ? res.activeSubagents : [],
+          maxConcurrentSubagents:
+            typeof res?.maxConcurrentSubagents === "number" ? res.maxConcurrentSubagents : 4,
+          qqPrivateConnected: qqConnected,
+          qqOwnerBound,
+          qqGroupCount: groupCount,
+          qqAuthorizedGroups: groups,
+          qqGroupFallbackProvider: res?.qqGroupFallbackProvider?.trim() || null,
+          qqGroupCompliance: res?.qqGroupCompliance?.effectiveProvider
+            ? {
+                effectiveProvider: res.qqGroupCompliance.effectiveProvider,
+                isPersonalSubscription: res.qqGroupCompliance.isPersonalSubscription === true,
+                ownerOnlyLockRequired: res.qqGroupCompliance.ownerOnlyLockRequired === true,
+                summary: res.qqGroupCompliance.summary ?? "",
+              }
+            : null,
+          emailEnabled: res?.emailEnabled === true || res?.channels?.emailEnabled === true,
+          emailConfigured:
+            res?.emailConfigured === true ||
+            res?.channels?.emailConfigured === true ||
+            Boolean(res?.emailAddress && res.emailAddress.trim().length > 0),
+          emailAddress: res?.emailAddress?.trim() || null,
+          emailIntakeMode:
+            res?.emailIntakeMode ??
+            res?.channels?.emailIntakeMode ??
+            res?.channelPolicy?.emailIntakeMode ??
+            slot?.channelPolicy?.emailIntakeMode ??
+            "unified_chief",
+          pendingApprovalCount:
+            typeof res?.pendingApprovalCount === "number" ? res.pendingApprovalCount : 0,
+          updatedAt: typeof res?.updatedAt === "number" ? res.updatedAt : Date.now(),
         };
-      }>("/v1/chief/status");
-      const slot = res?.slot;
-      const groups = Array.isArray(res?.qqAuthorizedGroups) ? res.qqAuthorizedGroups : [];
-      const groupCount = Math.max(
-        groups.length,
-        typeof res?.qqAuthorizedGroupCount === "number"
-          ? res.qqAuthorizedGroupCount
-          : (res?.channels?.qqGroupCount ?? 0),
-      );
-      const qqConnected =
-        res?.qqPrivateConnected === true || res?.channels?.qqPrivateConnected === true;
-      const qqOwnerBound =
-        qqConnected || res?.qqOwnerBound === true || res?.channels?.qqDmBound === true;
-      const nextSnapshot: ChiefBannerState = {
-        enabled: res?.enabled !== false,
-        secretaryName: (res?.secretaryName ?? slot?.secretaryName)?.trim() || "主秘书",
-        provider: res?.activeProvider || slot?.activeProvider || slot?.provider || "codex",
-        model: res?.model || slot?.model || "",
-        reasoningEffort: (res?.reasoningEffort ?? slot?.reasoningEffort)?.trim() || null,
-        dialMode: res?.dialMode || "agent",
-        activeSubagents: Array.isArray(res?.activeSubagents) ? res.activeSubagents : [],
-        maxConcurrentSubagents:
-          typeof res?.maxConcurrentSubagents === "number" ? res.maxConcurrentSubagents : 4,
-        qqPrivateConnected: qqConnected,
-        qqOwnerBound,
-        qqGroupCount: groupCount,
-        qqAuthorizedGroups: groups,
-        qqGroupFallbackProvider: res?.qqGroupFallbackProvider?.trim() || null,
-        qqGroupCompliance: res?.qqGroupCompliance?.effectiveProvider
-          ? {
-              effectiveProvider: res.qqGroupCompliance.effectiveProvider,
-              isPersonalSubscription: res.qqGroupCompliance.isPersonalSubscription === true,
-              ownerOnlyLockRequired: res.qqGroupCompliance.ownerOnlyLockRequired === true,
-              summary: res.qqGroupCompliance.summary ?? "",
+        setState((prev) => {
+          if (prev) {
+            const { updatedAt: _prevTs, ...prevCore } = prev;
+            const { updatedAt: _nextTs, ...nextCore } = nextSnapshot;
+            if (JSON.stringify(prevCore) === JSON.stringify(nextCore)) {
+              return prev;
             }
-          : null,
-        emailEnabled: res?.emailEnabled === true || res?.channels?.emailEnabled === true,
-        emailConfigured:
-          res?.emailConfigured === true ||
-          res?.channels?.emailConfigured === true ||
-          Boolean(res?.emailAddress && res.emailAddress.trim().length > 0),
-        emailAddress: res?.emailAddress?.trim() || null,
-        emailIntakeMode:
-          res?.emailIntakeMode ??
-          res?.channels?.emailIntakeMode ??
-          res?.channelPolicy?.emailIntakeMode ??
-          slot?.channelPolicy?.emailIntakeMode ??
-          "unified_chief",
-        pendingApprovalCount:
-          typeof res?.pendingApprovalCount === "number" ? res.pendingApprovalCount : 0,
-        updatedAt: typeof res?.updatedAt === "number" ? res.updatedAt : Date.now(),
-      };
-      setState((prev) => {
-        if (prev) {
-          const { updatedAt: _prevTs, ...prevCore } = prev;
-          const { updatedAt: _nextTs, ...nextCore } = nextSnapshot;
-          if (JSON.stringify(prevCore) === JSON.stringify(nextCore)) {
-            return prev;
           }
-        }
-        return nextSnapshot;
-      });
-    } catch {
-      // Non-fatal while daemon warms up.
-    }
-  }, [runtime]);
+          return nextSnapshot;
+        });
+      } catch {
+        // Non-fatal while daemon warms up.
+      }
+    },
+    [daemonReady],
+  );
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- subscribes to live Chief/QQ updates, window focus, and 8s refresh interval
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- subscribes to live Chief/QQ updates, window focus, and 20s refresh interval
   useEffect(() => {
     void loadStatus();
     const onChiefUpdated = (event: Event) => {
@@ -264,9 +270,11 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
             : null,
         );
       }
+      invalidateSharedChiefStatusCache();
       void loadStatus();
     };
     const onQqUpdated = () => {
+      invalidateSharedChiefStatusCache();
       void loadStatus();
     };
     const onSubagentsUpdated = (event: Event) => {
@@ -292,10 +300,11 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
             : prev,
         );
       }
+      invalidateSharedChiefStatusCache();
       void loadStatus();
     };
     const onWindowFocus = () => {
-      if (document.visibilityState === "visible") {
+      if (!occluded && document.visibilityState === "visible") {
         void loadStatus();
       }
     };
@@ -305,7 +314,7 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
     window.addEventListener(PRISMUX_OVERNIGHT_CONFIG_UPDATED_EVENT, onQqUpdated);
     window.addEventListener("focus", onWindowFocus);
     const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") {
+      if (!occluded && document.visibilityState === "visible") {
         void loadStatus();
       }
     }, 20_000);
@@ -317,7 +326,7 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
       window.removeEventListener("focus", onWindowFocus);
       window.clearInterval(timer);
     };
-  }, [loadStatus]);
+  }, [loadStatus, occluded]);
 
   const handleRotate = async () => {
     if (rotating) return;

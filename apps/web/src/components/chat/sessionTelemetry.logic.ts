@@ -1847,12 +1847,18 @@ export function deriveSessionContextBreakdown(input: {
   };
   const extractSkillCall = (toolName: string, toolInput: unknown): string | null => {
     const lower = toolName.trim().toLowerCase();
-    if (lower === "skill" || lower === "load_skill" || lower === "use_skill") {
+    if (
+      lower === "skill" ||
+      lower === "load_skill" ||
+      lower === "use_skill" ||
+      lower === "invoke_skill"
+    ) {
       if (toolInput && typeof toolInput === "object") {
         const rec = toolInput as Record<string, unknown>;
         const name =
           (typeof rec.skill === "string" && rec.skill.trim()) ||
-          (typeof rec.name === "string" && rec.name.trim());
+          (typeof rec.name === "string" && rec.name.trim()) ||
+          (typeof rec.skillName === "string" && rec.skillName.trim());
         if (name) return name;
       }
       return "skill";
@@ -1932,13 +1938,13 @@ export function deriveSessionContextBreakdown(input: {
           }
           if (injectedEst === 0) {
             if (Array.isArray(raw.sections) && raw.sections.length > 0) {
-              injectedEst += estimateUnknownPayloadTokens(raw.sections, 8_000);
+              injectedEst += estimateUnknownPayloadTokens(raw.sections, 32_000);
             }
             if (Array.isArray(raw.entries) && raw.entries.length > 0) {
-              injectedEst += estimateUnknownPayloadTokens(raw.entries, 8_000);
+              injectedEst += estimateUnknownPayloadTokens(raw.entries, 32_000);
             }
             if (Array.isArray(raw.files) && raw.files.length > 0) {
-              injectedEst += estimateUnknownPayloadTokens(raw.files, 4_000);
+              injectedEst += estimateUnknownPayloadTokens(raw.files, 16_000);
             }
           }
           if (raw.contentOmitted === true && injectedEst < 240) {

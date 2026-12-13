@@ -384,18 +384,7 @@ function buildModuleResetPatch(
         glassSurfacePolicy: { ...d.glassSurfacePolicy },
       };
     case "corners":
-      return {
-        leftSidebarCornerRadius: d.leftSidebarCornerRadius,
-        leftSidebarSquareTL: d.leftSidebarSquareTL,
-        leftSidebarSquareTR: d.leftSidebarSquareTR,
-        leftSidebarSquareBR: d.leftSidebarSquareBR,
-        leftSidebarSquareBL: d.leftSidebarSquareBL,
-        rightSidebarCornerRadius: d.rightSidebarCornerRadius,
-        rightSidebarSquareTL: d.rightSidebarSquareTL,
-        rightSidebarSquareTR: d.rightSidebarSquareTR,
-        rightSidebarSquareBR: d.rightSidebarSquareBR,
-        rightSidebarSquareBL: d.rightSidebarSquareBL,
-      };
+      return {};
     case "uiColor":
       return {
         accent: d.accent,

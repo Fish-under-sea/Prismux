@@ -43,6 +43,7 @@ import {
 } from "../../../../components/settings/SettingsSegmentedTabs";
 import { Badge } from "../../../../components/ui/badge";
 import { Button } from "../../../../components/ui/button";
+import { Checkbox } from "../../../../components/ui/checkbox";
 import { Input } from "../../../../components/ui/input";
 import {
   Select,
@@ -2565,18 +2566,19 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                       ) : (
                         <ImagePlusIcon className="size-6 text-muted-foreground/50" />
                       )}
-                      <input
-                        type="checkbox"
+                      <Checkbox
                         aria-label={`选择表情包 ${stk.id}`}
                         checked={selected}
-                        onChange={(e) =>
+                        onCheckedChange={(checked) =>
                           setSelectedStickerIds((prev) =>
-                            e.target.checked
-                              ? [...prev, stk.id]
+                            checked
+                              ? prev.includes(stk.id)
+                                ? prev
+                                : [...prev, stk.id]
                               : prev.filter((item) => item !== stk.id),
                           )
                         }
-                        className="absolute top-1.5 left-1.5 size-3.5 cursor-pointer accent-primary"
+                        className="absolute top-1.5 left-1.5 cursor-pointer"
                       />
                     </div>
                     <div className="flex items-center justify-between gap-1">

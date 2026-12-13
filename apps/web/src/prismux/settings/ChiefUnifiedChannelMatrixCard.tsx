@@ -85,7 +85,6 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
   const [emailEnabled, setEmailEnabled] = useState(false);
   const [emailConfigured, setEmailConfigured] = useState(false);
   const [emailAddress, setEmailAddress] = useState<string | null>(null);
-  const [togglingEmail, setTogglingEmail] = useState(false);
   const [saving, setSaving] = useState(false);
   const [openingWorkspace, setOpeningWorkspace] = useState(false);
   const [rotating, setRotating] = useState(false);
@@ -128,10 +127,7 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
             ...(policyRes.policy.delegation ?? {}),
           },
           channels: {
-            emailIntakeMode:
-              policyRes.policy.channels?.emailIntakeMode === "factory_tag_only"
-                ? "factory_tag_only"
-                : "unified_chief",
+            emailIntakeMode: "unified_chief",
             qqGroupAllowTaskDispatch: false,
             desktopAndQqDmShareMainThread: true,
           },
@@ -190,32 +186,6 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
     };
   }, [loadPolicyAndStatus]);
 
-  const handleToggleEmailChannel = async (nextEnabled: boolean) => {
-    if (togglingEmail) return;
-    setTogglingEmail(true);
-    setEmailEnabled(nextEnabled);
-    try {
-      // Decoupled: toggling Email Channel ONLY updates `emailEnabled` and never forces Nightly Factory ON.
-      await daemon.requestJson("/v1/overnight/config", {
-        method: "PUT",
-        body: JSON.stringify({ emailEnabled: nextEnabled }),
-      });
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new CustomEvent("prismux:overnight-config-updated"));
-      }
-      onStatus(
-        nextEnabled
-          ? "已独立开启邮箱通道与后台收信轮询（无需开启夜间工场）。"
-          : "已暂停邮箱通道后台轮询。",
-      );
-      void loadPolicyAndStatus();
-    } catch (err) {
-      setEmailEnabled(!nextEnabled);
-      onError(err instanceof Error ? err.message : "切换邮箱接入状态失败");
-    }
-    setTogglingEmail(false);
-  };
-
   const handleSavePolicy = async () => {
     if (saving) return;
     setSaving(true);
@@ -224,7 +194,7 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
         method: "PUT",
         body: JSON.stringify({
           delegation: policy.delegation,
-          channels: { emailIntakeMode: policy.channels.emailIntakeMode },
+          channels: { emailIntakeMode: "unified_chief" },
         }),
       });
       onStatus("已保存主秘书多渠道口径与并发子代理治理策略。");
@@ -487,16 +457,11 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
             可独立开启 24h 收信统一接入主秘书（普通邮件直接回复，夜间意图自动转入夜间工场队列）。
           </p>
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/45 pt-2">
-            <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] font-medium text-foreground">
-              <Switch
-                size="sm"
-                aria-label="独立启用邮箱接入与后台轮询"
-                disabled={!daemonReady || togglingEmail}
-                checked={emailEnabled}
-                onCheckedChange={(checked) => void handleToggleEmailChannel(checked)}
-              />
-              <span>{emailEnabled ? "邮箱通道已开启" : "独立开启邮箱通道"}</span>
-            </label>
+            <span className="text-[11px] text-muted-foreground">
+              {emailEnabled
+                ? "后台轮询已运行，可在「邮箱通道」标签统一启停与配置。"
+                : "前往「邮箱通道」标签开启后台轮询与发件白名单。"}
+            </span>
             <div className="flex flex-wrap items-center gap-1">
               <Button
                 type="button"
@@ -567,6 +532,8 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
                 { id: "3", label: "3" },
                 { id: "4", label: "4（推荐）" },
                 { id: "6", label: "6" },
+                { id: "8", label: "8" },
+                { id: "10", label: "10" },
               ]}
             />
           </div>

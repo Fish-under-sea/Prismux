@@ -119,11 +119,11 @@ export function formatQqDispatchReply(result: QqDaemonDispatchResult): string {
   ) {
     return [
       `【个人版 AGY 草稿已就位 · 待桌面确认】`,
-      `当前已开启「远程调用个人版 AGY 需桌面确认」安全开关，已先为您准备好草稿。`,
+      `当前任务需在桌面端完成人工确认，已先为您准备好草稿。`,
       `任务 ID：${env.taskId}`,
       `Worktree / 工作区：${targetPath}`,
       ...(env.memoryContextSummary ? [`已召回记忆：${env.memoryContextSummary}`] : []),
-      `请回到桌面端 Prismux 点击「确认放行并发送」后正式执行（或在设置中关闭该可选开关以直接执行）。`,
+      `请回到桌面端 Prismux 点击「确认放行并发送」后正式执行。`,
     ].join("\n");
   }
 

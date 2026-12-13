@@ -66,6 +66,9 @@ export const installPreviewEventForwarding = Effect.fn(
   yield* manager.subscribeFindResults((event) =>
     electronWindow.sendAll(IpcChannels.PREVIEW_FIND_RESULT_CHANNEL, event),
   );
+  yield* manager.subscribePictureInPictureRestore((tabId) =>
+    electronWindow.sendAll(IpcChannels.PREVIEW_PICTURE_IN_PICTURE_RESTORE_CHANNEL, tabId),
+  );
   const tunnel = yield* LoopbackTunnel.LoopbackTunnel;
   yield* tunnel.subscribeForwards((forwards) =>
     electronWindow.sendAll(IpcChannels.PORT_FORWARD_CHANGE_CHANNEL, forwards),

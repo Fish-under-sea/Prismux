@@ -120,11 +120,3 @@ export function WorktreesSettingsSections() {
     </>
   );
 }
-
-export function WorktreesSettingsPanel() {
-  return (
-    <SettingsPageContainer>
-      <WorktreesSettingsSections />
-    </SettingsPageContainer>
-  );
-}

@@ -1,12 +1,14 @@
+import { setThemeModeWithGlassAutoWake } from "@prismux/appearance";
 import { BUILT_IN_THEMES } from "@prismux/core-shared/themePalettes";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { MonitorIcon, MoonIcon, PaletteIcon, SunIcon } from "lucide-react";
+import { MonitorIcon, MoonIcon, PaletteIcon, SparklesIcon, SunIcon } from "lucide-react";
 
 import { m } from "../i18n/messages";
 import { useCustomThemes } from "../hooks/useCustomThemes";
 import { useEnvironmentThemeDefinitions } from "../hooks/useEnvironmentTheme";
 import { useTheme } from "../hooks/useTheme";
+import { useOptionalPrismuxRuntime } from "../prismux/PrismuxRuntimeProvider";
 import { getThemeDefinition } from "../themePalette";
 import {
   ADDON_ICON_CLASS,
@@ -66,6 +68,7 @@ export function useCommandPaletteThemeItems() {
     setThemeHalf,
   } = useTheme();
   const themeCards = useThemeCards();
+  const prismuxRuntime = useOptionalPrismuxRuntime();
   const navigate = useNavigate();
   const gt = useGT();
   const messages = useMessages();
@@ -125,10 +128,24 @@ export function useCommandPaletteThemeItems() {
     ],
   };
 
+  const activeAppearanceKey =
+    prismuxRuntime?.appearance.themeMode === "glass" ? "glass" : appearanceMode;
+
   const changeAppearanceItem: CommandPaletteSubmenuItem = {
     kind: "submenu",
     value: "action:change-appearance",
-    searchTerms: ["change appearance", "light", "dark", "system", "mode", "toggle"],
+    searchTerms: [
+      "change appearance",
+      "light",
+      "dark",
+      "system",
+      "glass",
+      "liquid glass",
+      "mode",
+      "toggle",
+      "外观",
+      "液态玻璃",
+    ],
     title: gt("Change appearance"),
     icon: <MonitorIcon className={ITEM_ICON_CLASS} />,
     addonIcon: <MonitorIcon className={ADDON_ICON_CLASS} />,
@@ -137,22 +154,64 @@ export function useCommandPaletteThemeItems() {
       {
         value: "appearance",
         label: gt("Change appearance"),
-        items: APPEARANCE_OPTIONS.map(({ mode, label, icon: Icon }) => ({
-          kind: "action",
-          value: `appearance:${mode}`,
-          title: messages(label),
-          searchTerms: [messages(label), label, "appearance", "mode"],
-          icon: <Icon className={ITEM_ICON_CLASS} />,
-          titleTrailingContent:
-            appearanceMode === mode ? (
-              <span className="text-xs text-muted-foreground/70">
-                <T context="the theme or mode in use now">Current</T>
-              </span>
-            ) : undefined,
-          run: async () => {
-            if (!setAppearanceMode(mode)) notifyThemeSaveFailure();
-          },
-        })),
+        items: [
+          ...APPEARANCE_OPTIONS.map(({ mode, label, icon: Icon }) => ({
+            kind: "action" as const,
+            value: `appearance:${mode}`,
+            title: messages(label),
+            searchTerms: [messages(label), label, "appearance", "mode"],
+            icon: <Icon className={ITEM_ICON_CLASS} />,
+            titleTrailingContent:
+              activeAppearanceKey === mode ? (
+                <span className="text-xs text-muted-foreground/70">
+                  <T context="the theme or mode in use now">Current</T>
+                </span>
+              ) : undefined,
+            run: async () => {
+              if (!setAppearanceMode(mode)) {
+                notifyThemeSaveFailure();
+                return;
+              }
+              if (prismuxRuntime) {
+                const targetPolarity =
+                  mode === "system"
+                    ? typeof window !== "undefined" &&
+                      window.matchMedia("(prefers-color-scheme: dark)").matches
+                      ? "dark"
+                      : "light"
+                    : mode;
+                prismuxRuntime.setAppearance((prev) =>
+                  setThemeModeWithGlassAutoWake(
+                    { ...prev, glassBasePolarity: targetPolarity },
+                    targetPolarity,
+                  ),
+                );
+              }
+            },
+          })),
+          ...(prismuxRuntime
+            ? [
+                {
+                  kind: "action" as const,
+                  value: "appearance:glass",
+                  title: gt("Liquid Glass"),
+                  searchTerms: ["liquid glass", "glass", "appearance", "mode", "液态玻璃"],
+                  icon: <SparklesIcon className={ITEM_ICON_CLASS} />,
+                  titleTrailingContent:
+                    activeAppearanceKey === "glass" ? (
+                      <span className="text-xs text-muted-foreground/70">
+                        <T context="the theme or mode in use now">Current</T>
+                      </span>
+                    ) : undefined,
+                  run: async () => {
+                    prismuxRuntime.setAppearance((prev) =>
+                      setThemeModeWithGlassAutoWake(prev, "glass"),
+                    );
+                  },
+                },
+              ]
+            : []),
+        ],
       },
     ],
   };

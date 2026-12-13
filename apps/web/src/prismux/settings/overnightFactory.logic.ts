@@ -1235,8 +1235,7 @@ export function hydrateOvernightDraftFromSnapshot(
     smtpPasswordInput: "",
     useSeparateSmtpPassword: config.imapSmtp.useSeparateSmtpPassword === true,
     triggerTag: config.strategy.triggerTag || "#factory",
-    emailIntakeMode:
-      config.strategy.emailIntakeMode === "factory_tag_only" ? "factory_tag_only" : "unified_chief",
+    emailIntakeMode: "unified_chief",
     allowedSendersText: formatAllowedSendersInput(config.strategy.allowedSenders),
     windowMode: config.strategy.windowMode,
     windowStart: config.strategy.windowStart || "23:00",
@@ -1431,7 +1430,7 @@ export function buildOvernightEmailPolicySavePayload(
   return {
     emailEnabled: draft.emailEnabled,
     strategy: {
-      emailIntakeMode: draft.emailIntakeMode,
+      emailIntakeMode: "unified_chief",
       allowedSenders: parseAllowedSendersInput(draft.allowedSendersText),
       pollIntervalMinutes: parsePollMinutes(draft.pollIntervalMinutes, 5),
     },
@@ -1445,7 +1444,7 @@ export function buildOvernightStrategySavePayload(
     enabled: draft.enabled,
     strategy: {
       triggerTag: draft.triggerTag.trim() || "#factory",
-      emailIntakeMode: draft.emailIntakeMode,
+      emailIntakeMode: "unified_chief",
       allowedSenders: parseAllowedSendersInput(draft.allowedSendersText),
       windowMode: draft.windowMode,
       windowStart: draft.windowStart.trim() || "23:00",

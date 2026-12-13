@@ -80,7 +80,7 @@ describe("MobileAppSettingsRow LAN / Tailscale web endpoints", () => {
     const filePath = path.resolve(import.meta.dirname, "MobileAppSettingsRow.tsx");
     const source = fs.readFileSync(filePath, "utf8");
     expect(source).toContain("MOBILE_APP_STORES");
-    expect(source).toContain("Scan to open Prismux Web");
+    expect(source).toContain("resolveMobileWebEndpoints");
     expect(source).not.toContain("T3 Code");
 
     const cliCmdSource = fs.readFileSync(

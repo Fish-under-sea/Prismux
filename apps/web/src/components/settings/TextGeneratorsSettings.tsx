@@ -14,7 +14,6 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { CheckIcon, MoreVertical, PlusIcon, ServerIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
@@ -32,12 +31,6 @@ import {
   textGeneratorDisplayName,
 } from "../../textGenerators";
 import { getTextGenerationModelOptionsByInstance } from "../../modelSelection";
-import type { ProviderInstanceEntry } from "../../providerInstances";
-import {
-  SUBSCRIPTION_WAIVER_ANCHOR_ID,
-  resolveAntigravityComplianceBlock,
-  useSubscriptionWaiverState,
-} from "../../prismux/SubscriptionRiskWaiverSection";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import {
@@ -628,26 +621,9 @@ function TextGenerationTaskPicker({
   readonly label: string;
 }) {
   const gt = useGT();
-  const navigate = useNavigate();
   const settings = useEnvironmentSettings(environmentId);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
-  const waiver = useSubscriptionWaiverState();
-  const openSubscriptionWaiver = () => {
-    void navigate({
-      to: "/settings/providers",
-      hash: SUBSCRIPTION_WAIVER_ANCHOR_ID,
-    });
-  };
   const isPrimaryTextGenTask = settingKey === "textGenerationModelSelection";
-  const getProviderComplianceBlock = (entry: ProviderInstanceEntry) =>
-    isPrimaryTextGenTask
-      ? null
-      : resolveAntigravityComplianceBlock({
-          entry,
-          waiver,
-          mode: "controlled",
-          onOpenWaiver: openSubscriptionWaiver,
-        });
   const own = settings[settingKey];
   const rawSelection = own ?? settings.textGenerationModelSelection;
   // All standalone text generator tasks strictly use standalone HTTP API generators (never coding agents).
@@ -721,15 +697,8 @@ function TextGenerationTaskPicker({
               selection.model,
               { allowAntigravityTextGeneration: false },
             )}
-            getProviderComplianceBlock={getProviderComplianceBlock}
             triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
             onInstanceModelChange={(instanceId, model) => {
-              const targetEntry = targets.entries.find((entry) => entry.instanceId === instanceId);
-              const complianceBlock = targetEntry ? getProviderComplianceBlock(targetEntry) : null;
-              if (complianceBlock) {
-                complianceBlock.onOpenWaiver();
-                return;
-              }
               updateSettings({ [settingKey]: pickModelSelection(selection, instanceId, model) });
             }}
           />

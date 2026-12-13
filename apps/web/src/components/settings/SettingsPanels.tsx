@@ -1,4 +1,4 @@
-import { NotificationSettings } from "./NotificationSettings";
+import { NotificationSettings, UserInputWaitTimeoutSetting } from "./NotificationSettings";
 import { loadKeepAwakeMode, saveKeepAwakeMode } from "../../prismux/statusBar/statusBarKeepAwake";
 import { PRISMUX_REPOSITORY_URL } from "../../legalLinks";
 import { CheckIcon } from "lucide-react";
@@ -81,7 +81,6 @@ import {
   failAutoSettleDaysField,
   getChangedBrowserSettingLabels,
   getChangedTypographySettingLabels,
-  hasChangedBackgroundActivitySettings,
   isProjectGroupingEnabled,
   projectGroupingModeFromToggle,
   readLastEnabledProjectGroupingMode,
@@ -103,7 +102,6 @@ import { nativeLanguageName, SYSTEM_LANGUAGE } from "@prismux/client-runtime/loc
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
 import { BackgroundActivitySettingsRow } from "./BackgroundActivitySettings";
 import { AdvancedSettings } from "./AdvancedSettings";
-import { PullRequestLinksOpenInAppSetting } from "./IntegrationsSettings";
 import { StorageCleanupSections } from "./StorageSettings";
 import { DiagnosticsSettingsSections } from "./DiagnosticsSettings";
 import { ReasoningTranslationSettingsCard } from "./ReasoningTranslationSettingsCard";
@@ -150,7 +148,6 @@ export const CHAT_TAB_HASH_ANCHORS = {
     "skills-in-slash-menu",
     "composer-context",
     "prompt-suggestions-beta",
-    "follow-ups",
   ] as const,
   display: [
     "chat-display",
@@ -161,6 +158,7 @@ export const CHAT_TAB_HASH_ANCHORS = {
     "reasoning-translation",
     "math-rendering",
     "thread-details-items",
+    "follow-ups",
     "response-streaming",
     "side-thread-open-target",
     "proactive-panels",
@@ -174,6 +172,9 @@ export const CHAT_TAB_HASH_ANCHORS = {
     "project-defaults",
     "default-permissions",
     "new-threads",
+    "user-input-wait-timeout",
+    "thread-title-auto-refresh",
+    "thread-title-instructions",
     "auto-settle",
     "auto-settle-merged-threads",
     "auto-settle-inactive-threads",
@@ -202,7 +203,7 @@ export const MAINTENANCE_TAB_HASH_ANCHORS = {
     "storage-artifacts",
     "storage-delete-now",
   ] as const,
-  telemetry: ["telemetry-export", "processes", "storage-treemap"] as const,
+  telemetry: ["diagnostics", "telemetry-export", "processes", "storage-treemap"] as const,
 } as const;
 
 const RESPONSE_STREAMING_MODE_LABELS: Record<ResponseStreamingMode, string> = {
@@ -254,19 +255,10 @@ export function useSettingsRestore(onRestored?: () => void) {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
 
-  const isTextGenerationModelDirty = !Equal.equals(
-    settings.textGenerationModelSelection ?? null,
-    DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection ?? null,
-  );
-  const isBackgroundActivityDirty = hasChangedBackgroundActivitySettings(settings);
-
   const changedSettingLabels = [
     ...(theme !== "system" ? [gt("Theme")] : []),
     ...(!followSystem ? [gt("Follow system")] : []),
     ...(themeHalves !== null ? [gt("Theme mix")] : []),
-    ...(settings.glassOpacity !== DEFAULT_UNIFIED_SETTINGS.glassOpacity
-      ? [gt("Glass opacity")]
-      : []),
     ...(settings.diffColorScheme !== DEFAULT_UNIFIED_SETTINGS.diffColorScheme
       ? [gt("Diff colors")]
       : []),
@@ -293,10 +285,6 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.panelAnimationDurationMs !== DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs
       ? [gt("Panel animations")]
       : []),
-    ...(settings.environmentIdentificationMode !==
-    DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode
-      ? [gt("Environment identification")]
-      : []),
     ...(settings.language !== DEFAULT_UNIFIED_SETTINGS.language ? [gt("Language")] : []),
     ...(settings.timestampFormat !== DEFAULT_UNIFIED_SETTINGS.timestampFormat
       ? [gt("Time format")]
@@ -309,10 +297,6 @@ export function useSettingsRestore(onRestored?: () => void) {
     settings.chiefSoundEnabled !== DEFAULT_UNIFIED_SETTINGS.chiefSoundEnabled
       ? [gt("Notification sounds")]
       : []),
-    ...(settings.userInputWaitTimeoutSeconds !==
-    DEFAULT_UNIFIED_SETTINGS.userInputWaitTimeoutSeconds
-      ? [gt("Choice wait timeout")]
-      : []),
     ...(settings.inAppNotificationsEnabled !== DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled
       ? [gt("In-app notifications")]
       : []),
@@ -324,22 +308,6 @@ export function useSettingsRestore(onRestored?: () => void) {
       : []),
     ...(settings.sidebarWorkingShelfEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled
       ? [gt("Working section")]
-      : []),
-    ...(settings.sidebarAutoSettleAfterDays !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays
-      ? [gt("Auto-settle inactive threads")]
-      : []),
-    ...(settings.sidebarAutoSettleKeepPullRequests !==
-    DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests
-      ? [gt("Keep threads with a PR")]
-      : []),
-    ...(settings.sidebarAutoSettleOnMerge !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge
-      ? [gt("Auto-settle merged threads")]
-      : []),
-    ...(settings.autoResumeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads
-      ? [gt("Resume after usage limits")]
-      : []),
-    ...(settings.snoozeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads
-      ? [gt("Snooze until limits reset")]
       : []),
     ...(!Equal.equals(settings.snoozePresets, DEFAULT_UNIFIED_SETTINGS.snoozePresets)
       ? [gt("Snooze options")]
@@ -381,33 +349,6 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.screenReaderWindowTitle !== DEFAULT_UNIFIED_SETTINGS.screenReaderWindowTitle
       ? [gt("Screen reader window title")]
       : []),
-    ...(settings.responseStreamingMode !== DEFAULT_UNIFIED_SETTINGS.responseStreamingMode
-      ? [gt("Response streaming")]
-      : []),
-    ...(settings.enableProviderUpdateChecks !== DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks
-      ? [gt("Provider update checks")]
-      : []),
-    ...(settings.continueThreadsAfterServerUpdate !==
-    DEFAULT_UNIFIED_SETTINGS.continueThreadsAfterServerUpdate
-      ? [gt("Continue threads after restarts")]
-      : []),
-    ...(isBackgroundActivityDirty ? [gt("Background activity")] : []),
-    ...(settings.keepAwakeWhileAgentsWork !== DEFAULT_UNIFIED_SETTINGS.keepAwakeWhileAgentsWork
-      ? [gt("Keep awake while agents work")]
-      : []),
-    ...(settings.defaultThreadEnvMode !== DEFAULT_UNIFIED_SETTINGS.defaultThreadEnvMode
-      ? [gt("New thread mode")]
-      : []),
-    ...(settings.newWorktreesStartFromOrigin !==
-    DEFAULT_UNIFIED_SETTINGS.newWorktreesStartFromOrigin
-      ? [gt("New worktrees start from remote")]
-      : []),
-    ...(settings.addProjectBaseDirectory !== DEFAULT_UNIFIED_SETTINGS.addProjectBaseDirectory
-      ? [gt("Add project base directory")]
-      : []),
-    ...(settings.ghqCloneLayout !== DEFAULT_UNIFIED_SETTINGS.ghqCloneLayout
-      ? [gt("Clone into host folders")]
-      : []),
     ...(settings.confirmThreadUnpin !== DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin
       ? [gt("Unpin confirmation")]
       : []),
@@ -425,23 +366,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     settings.minimizeOnClose !== DEFAULT_UNIFIED_SETTINGS.minimizeOnClose
       ? [gt("Minimize to taskbar on close")]
       : []),
-    ...(isTextGenerationModelDirty ? [gt("Text generation model")] : []),
-    ...(settings.defaultReasoningEffort !== DEFAULT_UNIFIED_SETTINGS.defaultReasoningEffort
-      ? [gt("Default reasoning effort")]
-      : []),
-    ...(settings.threadTitleAutoRefreshEnabled !==
-      DEFAULT_UNIFIED_SETTINGS.threadTitleAutoRefreshEnabled ||
-    settings.threadTitleAutoRefreshIntervalTurns !==
-      DEFAULT_UNIFIED_SETTINGS.threadTitleAutoRefreshIntervalTurns
-      ? [gt("Auto-refresh thread title")]
-      : []),
-    ...(settings.threadTitleInstructions !== DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions
-      ? [gt("Thread title instructions")]
-      : []),
     ...getChangedBrowserSettingLabels(settings, messages),
-    ...(settings.enableAgentBrowserAccess !== DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess
-      ? [gt("Agent browser access")]
-      : []),
   ];
 
   const restoreDefaults = async () => {
@@ -496,6 +421,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       notifyThemeRestoreFailure();
       return;
     }
+    // 仅重置本机设备偏好（ClientSettings），绝不越权覆写服务端/工作区共享配置。
     updateSettings({
       diffColorScheme: DEFAULT_UNIFIED_SETTINGS.diffColorScheme,
       effortDisplay: DEFAULT_UNIFIED_SETTINGS.effortDisplay,
@@ -510,7 +436,6 @@ export function useSettingsRestore(onRestored?: () => void) {
       approvalSoundEnabled: DEFAULT_UNIFIED_SETTINGS.approvalSoundEnabled,
       completionSoundEnabled: DEFAULT_UNIFIED_SETTINGS.completionSoundEnabled,
       chiefSoundEnabled: DEFAULT_UNIFIED_SETTINGS.chiefSoundEnabled,
-      userInputWaitTimeoutSeconds: DEFAULT_UNIFIED_SETTINGS.userInputWaitTimeoutSeconds,
       inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
       wordWrap: DEFAULT_UNIFIED_SETTINGS.wordWrap,
       persistComposerContextStrip: DEFAULT_UNIFIED_SETTINGS.persistComposerContextStrip,
@@ -525,42 +450,17 @@ export function useSettingsRestore(onRestored?: () => void) {
       sideThreadOpenTarget: DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget,
       screenReaderAnnouncements: DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements,
       screenReaderWindowTitle: DEFAULT_UNIFIED_SETTINGS.screenReaderWindowTitle,
-      environmentIdentificationMode: DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode,
-      glassOpacity: DEFAULT_UNIFIED_SETTINGS.glassOpacity,
       panelAnimationDurationMs: DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs,
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
       sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
-      sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
-      sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
-      sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
-      autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
-      snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
-      responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
-      enableProviderUpdateChecks: DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks,
-      continueThreadsAfterServerUpdate: DEFAULT_UNIFIED_SETTINGS.continueThreadsAfterServerUpdate,
-      backgroundActivity: DEFAULT_UNIFIED_SETTINGS.backgroundActivity,
-      keepAwakeWhileAgentsWork: DEFAULT_UNIFIED_SETTINGS.keepAwakeWhileAgentsWork,
-      backgroundActivityProfile: DEFAULT_UNIFIED_SETTINGS.backgroundActivityProfile,
-      automaticGitFetchInterval: DEFAULT_UNIFIED_SETTINGS.automaticGitFetchInterval,
-      providerHealthRefreshInterval: DEFAULT_UNIFIED_SETTINGS.providerHealthRefreshInterval,
-      defaultThreadEnvMode: DEFAULT_UNIFIED_SETTINGS.defaultThreadEnvMode,
-      newWorktreesStartFromOrigin: DEFAULT_UNIFIED_SETTINGS.newWorktreesStartFromOrigin,
-      addProjectBaseDirectory: DEFAULT_UNIFIED_SETTINGS.addProjectBaseDirectory,
-      ghqCloneLayout: DEFAULT_UNIFIED_SETTINGS.ghqCloneLayout,
       confirmThreadArchive: DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive,
       confirmTerminalClose: DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose,
       confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
       confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
       confirmQuit: DEFAULT_UNIFIED_SETTINGS.confirmQuit,
       minimizeOnClose: DEFAULT_UNIFIED_SETTINGS.minimizeOnClose,
-      textGenerationModelSelection: DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection,
-      defaultReasoningEffort: DEFAULT_UNIFIED_SETTINGS.defaultReasoningEffort,
-      threadTitleAutoRefreshEnabled: DEFAULT_UNIFIED_SETTINGS.threadTitleAutoRefreshEnabled,
-      threadTitleAutoRefreshIntervalTurns:
-        DEFAULT_UNIFIED_SETTINGS.threadTitleAutoRefreshIntervalTurns,
-      threadTitleInstructions: DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions,
       fontFamilySans: DEFAULT_UNIFIED_SETTINGS.fontFamilySans,
       fontFamilyComposer: DEFAULT_UNIFIED_SETTINGS.fontFamilyComposer,
       fontFamilyCode: DEFAULT_UNIFIED_SETTINGS.fontFamilyCode,
@@ -580,7 +480,6 @@ export function useSettingsRestore(onRestored?: () => void) {
       browserCustomSearchUrl: DEFAULT_UNIFIED_SETTINGS.browserCustomSearchUrl,
       browserAutoShowFloatingPreview: DEFAULT_UNIFIED_SETTINGS.browserAutoShowFloatingPreview,
       pullRequestLinksOpenInApp: DEFAULT_UNIFIED_SETTINGS.pullRequestLinksOpenInApp,
-      enableAgentBrowserAccess: DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess,
     });
     onRestored?.();
   };
@@ -845,109 +744,38 @@ export function GeneralSettingsPanel() {
         />
       </SettingsSection>
 
-      <SettingsSection id="confirmations" title={gt("Confirmations")}>
-        <SettingsRow
-          {...setting("unpin-confirmation")}
-          description={<T>Ask before unpinning a thread from the pinned section.</T>}
-          resetAction={
-            settings.confirmThreadUnpin !== DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin ? (
-              <SettingResetButton
-                ariaLabel={gt("Reset unpin confirmation to default")}
-                onClick={() =>
-                  updateSettings({
-                    confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
-                  })
-                }
+      <SettingsSection id="confirmations" title={gt("Window & confirmations")}>
+        {shouldShowMinimizeOnCloseSetting(isElectron) ? (
+          <SettingsRow
+            {...setting("minimize-on-close")}
+            description={
+              <T>
+                When clicking the close button or closing the window, keep the app minimized in the
+                taskbar to prevent accidental exits. Quit from the tray menu or inside the app to
+                exit completely.
+              </T>
+            }
+            resetAction={
+              settings.minimizeOnClose !== DEFAULT_UNIFIED_SETTINGS.minimizeOnClose ? (
+                <SettingResetButton
+                  ariaLabel={gt("Reset close window behavior to default")}
+                  onClick={() =>
+                    updateSettings({
+                      minimizeOnClose: DEFAULT_UNIFIED_SETTINGS.minimizeOnClose,
+                    })
+                  }
+                />
+              ) : null
+            }
+            control={
+              <Switch
+                checked={settings.minimizeOnClose}
+                onCheckedChange={(checked) => updateSettings({ minimizeOnClose: Boolean(checked) })}
+                aria-label={gt("Minimize to taskbar when closing window")}
               />
-            ) : null
-          }
-          control={
-            <Switch
-              checked={settings.confirmThreadUnpin}
-              onCheckedChange={(checked) =>
-                updateSettings({ confirmThreadUnpin: Boolean(checked) })
-              }
-              aria-label={gt("Confirm thread unpinning")}
-            />
-          }
-        />
-        <SettingsRow
-          {...setting("archive-confirmation")}
-          description={
-            <T>Require a second click on the inline archive action before a thread is archived.</T>
-          }
-          resetAction={
-            settings.confirmThreadArchive !== DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive ? (
-              <SettingResetButton
-                ariaLabel={gt("Reset archive confirmation to default")}
-                onClick={() =>
-                  updateSettings({
-                    confirmThreadArchive: DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive,
-                  })
-                }
-              />
-            ) : null
-          }
-          control={
-            <Switch
-              checked={settings.confirmThreadArchive}
-              onCheckedChange={(checked) =>
-                updateSettings({ confirmThreadArchive: Boolean(checked) })
-              }
-              aria-label={gt("Confirm thread archiving")}
-            />
-          }
-        />
-        <SettingsRow
-          {...setting("delete-confirmation")}
-          description={<T>Ask before deleting a thread and its chat history.</T>}
-          resetAction={
-            settings.confirmThreadDelete !== DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete ? (
-              <SettingResetButton
-                ariaLabel={gt("Reset delete confirmation to default")}
-                onClick={() =>
-                  updateSettings({
-                    confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
-                  })
-                }
-              />
-            ) : null
-          }
-          control={
-            <Switch
-              checked={settings.confirmThreadDelete}
-              onCheckedChange={(checked) =>
-                updateSettings({ confirmThreadDelete: Boolean(checked) })
-              }
-              aria-label={gt("Confirm thread deletion")}
-            />
-          }
-        />
-        <SettingsRow
-          {...setting("terminal-close-confirmation")}
-          description={<T>Ask before closing terminals and stopping their running processes.</T>}
-          resetAction={
-            settings.confirmTerminalClose !== DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose ? (
-              <SettingResetButton
-                ariaLabel={gt("Reset terminal close confirmation to default")}
-                onClick={() =>
-                  updateSettings({
-                    confirmTerminalClose: DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose,
-                  })
-                }
-              />
-            ) : null
-          }
-          control={
-            <Switch
-              checked={settings.confirmTerminalClose}
-              onCheckedChange={(checked) =>
-                updateSettings({ confirmTerminalClose: Boolean(checked) })
-              }
-              aria-label={gt("Confirm terminal closing")}
-            />
-          }
-        />
+            }
+          />
+        ) : null}
         {isElectron ? (
           <SettingsRow
             {...setting("quit-confirmation")}
@@ -991,23 +819,48 @@ export function GeneralSettingsPanel() {
             }
           />
         ) : null}
-        {shouldShowMinimizeOnCloseSetting(isElectron) ? (
+        <SettingsRow
+          {...setting("delete-confirmation")}
+          description={<T>Ask before deleting a thread and its chat history.</T>}
+          resetAction={
+            settings.confirmThreadDelete !== DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete ? (
+              <SettingResetButton
+                ariaLabel={gt("Reset delete confirmation to default")}
+                onClick={() =>
+                  updateSettings({
+                    confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.confirmThreadDelete}
+              onCheckedChange={(checked) =>
+                updateSettings({ confirmThreadDelete: Boolean(checked) })
+              }
+              aria-label={gt("Confirm thread deletion")}
+            />
+          }
+        />
+        <AdvancedSettings
+          targetIds={[
+            setting("unpin-confirmation").id,
+            setting("archive-confirmation").id,
+            setting("terminal-close-confirmation").id,
+          ]}
+        >
           <SettingsRow
-            {...setting("minimize-on-close")}
-            description={
-              <T>
-                When clicking the close button or closing the window, keep the app minimized in the
-                taskbar to prevent accidental exits. Quit from the tray menu or inside the app to
-                exit completely.
-              </T>
-            }
+            {...setting("unpin-confirmation")}
+            description={<T>Ask before unpinning a thread from the pinned section.</T>}
             resetAction={
-              settings.minimizeOnClose !== DEFAULT_UNIFIED_SETTINGS.minimizeOnClose ? (
+              settings.confirmThreadUnpin !== DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin ? (
                 <SettingResetButton
-                  ariaLabel={gt("Reset close window behavior to default")}
+                  ariaLabel={gt("Reset unpin confirmation to default")}
                   onClick={() =>
                     updateSettings({
-                      minimizeOnClose: DEFAULT_UNIFIED_SETTINGS.minimizeOnClose,
+                      confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
                     })
                   }
                 />
@@ -1015,13 +868,69 @@ export function GeneralSettingsPanel() {
             }
             control={
               <Switch
-                checked={settings.minimizeOnClose}
-                onCheckedChange={(checked) => updateSettings({ minimizeOnClose: Boolean(checked) })}
-                aria-label={gt("Minimize to taskbar when closing window")}
+                checked={settings.confirmThreadUnpin}
+                onCheckedChange={(checked) =>
+                  updateSettings({ confirmThreadUnpin: Boolean(checked) })
+                }
+                aria-label={gt("Confirm thread unpinning")}
               />
             }
           />
-        ) : null}
+          <SettingsRow
+            {...setting("archive-confirmation")}
+            description={
+              <T>
+                Require a second click on the inline archive action before a thread is archived.
+              </T>
+            }
+            resetAction={
+              settings.confirmThreadArchive !== DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive ? (
+                <SettingResetButton
+                  ariaLabel={gt("Reset archive confirmation to default")}
+                  onClick={() =>
+                    updateSettings({
+                      confirmThreadArchive: DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive,
+                    })
+                  }
+                />
+              ) : null
+            }
+            control={
+              <Switch
+                checked={settings.confirmThreadArchive}
+                onCheckedChange={(checked) =>
+                  updateSettings({ confirmThreadArchive: Boolean(checked) })
+                }
+                aria-label={gt("Confirm thread archiving")}
+              />
+            }
+          />
+          <SettingsRow
+            {...setting("terminal-close-confirmation")}
+            description={<T>Ask before closing terminals and stopping their running processes.</T>}
+            resetAction={
+              settings.confirmTerminalClose !== DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose ? (
+                <SettingResetButton
+                  ariaLabel={gt("Reset terminal close confirmation to default")}
+                  onClick={() =>
+                    updateSettings({
+                      confirmTerminalClose: DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose,
+                    })
+                  }
+                />
+              ) : null
+            }
+            control={
+              <Switch
+                checked={settings.confirmTerminalClose}
+                onCheckedChange={(checked) =>
+                  updateSettings({ confirmTerminalClose: Boolean(checked) })
+                }
+                aria-label={gt("Confirm terminal closing")}
+              />
+            }
+          />
+        </AdvancedSettings>
       </SettingsSection>
     </SettingsPageContainer>
   );
@@ -1182,27 +1091,31 @@ export function ChatSettingsPanel() {
               </Select>
             }
           />
-          <SettingsRow
-            serverScoped
-            {...setting("prompt-suggestions-beta")}
-            settingKeys={["promptSuggestionsEnabled"]}
-            description={gt(
-              "Show a predicted next message in the empty composer after a Claude or Codex turn. Tab uses it.",
-            )}
-            control={
-              <ScopedSwitch
-                settingKeys={["promptSuggestionsEnabled"]}
-                checked={settings.promptSuggestionsEnabled}
-                onCheckedChange={(checked) =>
-                  updateSettings({ promptSuggestionsEnabled: Boolean(checked) })
-                }
-                aria-label={gt("Suggest next prompt")}
-              />
-            }
-          />
           <AdvancedSettings
-            targetIds={[setting("skills-in-slash-menu").id, setting("composer-context").id]}
+            targetIds={[
+              setting("prompt-suggestions-beta").id,
+              setting("skills-in-slash-menu").id,
+              setting("composer-context").id,
+            ]}
           >
+            <SettingsRow
+              serverScoped
+              {...setting("prompt-suggestions-beta")}
+              settingKeys={["promptSuggestionsEnabled"]}
+              description={gt(
+                "Show a predicted next message in the empty composer after a Claude or Codex turn. Tab uses it.",
+              )}
+              control={
+                <ScopedSwitch
+                  settingKeys={["promptSuggestionsEnabled"]}
+                  checked={settings.promptSuggestionsEnabled}
+                  onCheckedChange={(checked) =>
+                    updateSettings({ promptSuggestionsEnabled: Boolean(checked) })
+                  }
+                  aria-label={gt("Suggest next prompt")}
+                />
+              }
+            />
             <SettingsRow
               {...setting("skills-in-slash-menu")}
               description={gt(
@@ -1270,7 +1183,7 @@ export function ChatSettingsPanel() {
       hashAnchors: CHAT_TAB_HASH_ANCHORS.display,
       content: (
         <>
-          <SettingsSection id="chat-display" title={gt("Interface")}>
+          <SettingsSection id="chat-display" title={gt("Messages & work steps")}>
             <SettingsRow
               {...setting("work-steps-display")}
               description={gt("Choose how much tool call detail to show.")}
@@ -1414,45 +1327,60 @@ export function ChatSettingsPanel() {
               />
             ) : null}
             <SettingsRow
-              {...setting("effort-display")}
-              description={gt(
-                "Show reasoning effort in the composer as its name, such as High, or as bars.",
-              )}
+              serverScoped
+              settingKeys={["responseStreamingMode"]}
+              {...setting("response-streaming")}
+              description={
+                mixedResponseStreamingMode
+                  ? gt("The selected targets use different streaming modes.")
+                  : messages(RESPONSE_STREAMING_MODE_DESCRIPTIONS[settings.responseStreamingMode])
+              }
               resetAction={
-                settings.effortDisplay !== DEFAULT_UNIFIED_SETTINGS.effortDisplay ? (
+                settings.responseStreamingMode !==
+                DEFAULT_UNIFIED_SETTINGS.responseStreamingMode ? (
                   <SettingResetButton
-                    ariaLabel={gt("Reset effort display to default")}
+                    ariaLabel={gt("Reset response streaming to default")}
                     onClick={() =>
-                      updateSettings({ effortDisplay: DEFAULT_UNIFIED_SETTINGS.effortDisplay })
+                      updateSettings({
+                        responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
+                      })
                     }
                   />
                 ) : null
               }
               control={
                 <Select
-                  value={settings.effortDisplay}
+                  value={mixedResponseStreamingMode ? null : settings.responseStreamingMode}
                   onValueChange={(value) => {
-                    if (value === "bars" || value === "label")
-                      updateSettings({ effortDisplay: value });
+                    if (value === "turn" || value === "paragraph") {
+                      updateSettings({ responseStreamingMode: value });
+                    }
                   }}
                 >
                   <SelectTrigger
                     size="sm"
-                    className="w-full sm:w-48"
-                    aria-label={gt("Effort display")}
+                    className="w-full sm:w-60"
+                    aria-label={gt("Response streaming")}
                   >
                     <SelectValue>
-                      {messages(EFFORT_DISPLAY_LABELS[settings.effortDisplay])}
+                      {(value: ResponseStreamingMode | null) =>
+                        value === null
+                          ? gt("Mixed")
+                          : messages(RESPONSE_STREAMING_MODE_LABELS[value])
+                      }
                     </SelectValue>
                   </SelectTrigger>
                   <SelectPopup align="end" alignItemWithTrigger={false}>
-                    <SelectItem value="bars">{gt("Bars (default)")}</SelectItem>
-                    <SelectItem value="label">{messages(EFFORT_DISPLAY_LABELS.label)}</SelectItem>
+                    <SelectItem hideIndicator value="turn">
+                      {messages(RESPONSE_STREAMING_MODE_LABELS.turn)}
+                    </SelectItem>
+                    <SelectItem hideIndicator value="paragraph">
+                      {messages(RESPONSE_STREAMING_MODE_LABELS.paragraph)}
+                    </SelectItem>
                   </SelectPopup>
                 </Select>
               }
             />
-            <ReasoningTranslationSettingsCard />
             <SettingsRow
               {...setting("math-rendering")}
               description={gt(
@@ -1480,10 +1408,13 @@ export function ChatSettingsPanel() {
                 />
               }
             />
-            <ThreadDetailsItemsRow />
           </SettingsSection>
 
-          <SettingsSection id="follow-ups" title={gt("Display")}>
+          <SettingsSection id="reasoning-translation-section" title={gt("Reasoning translation")}>
+            <ReasoningTranslationSettingsCard />
+          </SettingsSection>
+
+          <SettingsSection id="follow-ups" title={gt("Panels & reading details")}>
             <SettingsRow
               {...setting("side-thread-open-target")}
               description={
@@ -1541,61 +1472,6 @@ export function ChatSettingsPanel() {
               }
             />
             <SettingsRow
-              serverScoped
-              settingKeys={["responseStreamingMode"]}
-              {...setting("response-streaming")}
-              description={
-                mixedResponseStreamingMode
-                  ? gt("The selected targets use different streaming modes.")
-                  : messages(RESPONSE_STREAMING_MODE_DESCRIPTIONS[settings.responseStreamingMode])
-              }
-              resetAction={
-                settings.responseStreamingMode !==
-                DEFAULT_UNIFIED_SETTINGS.responseStreamingMode ? (
-                  <SettingResetButton
-                    ariaLabel={gt("Reset response streaming to default")}
-                    onClick={() =>
-                      updateSettings({
-                        responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
-                      })
-                    }
-                  />
-                ) : null
-              }
-              control={
-                <Select
-                  value={mixedResponseStreamingMode ? null : settings.responseStreamingMode}
-                  onValueChange={(value) => {
-                    if (value === "turn" || value === "paragraph") {
-                      updateSettings({ responseStreamingMode: value });
-                    }
-                  }}
-                >
-                  <SelectTrigger
-                    size="sm"
-                    className="w-full sm:w-60"
-                    aria-label={gt("Response streaming")}
-                  >
-                    <SelectValue>
-                      {(value: ResponseStreamingMode | null) =>
-                        value === null
-                          ? gt("Mixed")
-                          : messages(RESPONSE_STREAMING_MODE_LABELS[value])
-                      }
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectPopup align="end" alignItemWithTrigger={false}>
-                    <SelectItem hideIndicator value="turn">
-                      {messages(RESPONSE_STREAMING_MODE_LABELS.turn)}
-                    </SelectItem>
-                    <SelectItem hideIndicator value="paragraph">
-                      {messages(RESPONSE_STREAMING_MODE_LABELS.paragraph)}
-                    </SelectItem>
-                  </SelectPopup>
-                </Select>
-              }
-            />
-            <SettingsRow
               {...setting("proactive-panels")}
               description={gt(
                 "Open linked pull requests first. Otherwise, open Changes for edits to at least 3 files or 50 lines.",
@@ -1625,10 +1501,52 @@ export function ChatSettingsPanel() {
             />
             <AdvancedSettings
               targetIds={[
+                setting("effort-display").id,
+                setting("thread-details-items").id,
                 setting("screen-reader-announcements").id,
                 setting("screen-reader-window-title").id,
               ]}
             >
+              <SettingsRow
+                {...setting("effort-display")}
+                description={gt(
+                  "Show reasoning effort in the composer as its name, such as High, or as bars.",
+                )}
+                resetAction={
+                  settings.effortDisplay !== DEFAULT_UNIFIED_SETTINGS.effortDisplay ? (
+                    <SettingResetButton
+                      ariaLabel={gt("Reset effort display to default")}
+                      onClick={() =>
+                        updateSettings({ effortDisplay: DEFAULT_UNIFIED_SETTINGS.effortDisplay })
+                      }
+                    />
+                  ) : null
+                }
+                control={
+                  <Select
+                    value={settings.effortDisplay}
+                    onValueChange={(value) => {
+                      if (value === "bars" || value === "label")
+                        updateSettings({ effortDisplay: value });
+                    }}
+                  >
+                    <SelectTrigger
+                      size="sm"
+                      className="w-full sm:w-48"
+                      aria-label={gt("Effort display")}
+                    >
+                      <SelectValue>
+                        {messages(EFFORT_DISPLAY_LABELS[settings.effortDisplay])}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup align="end" alignItemWithTrigger={false}>
+                      <SelectItem value="bars">{gt("Bars (default)")}</SelectItem>
+                      <SelectItem value="label">{messages(EFFORT_DISPLAY_LABELS.label)}</SelectItem>
+                    </SelectPopup>
+                  </Select>
+                }
+              />
+              <ThreadDetailsItemsRow />
               <ScreenReaderAnnouncementsRow />
               <ScreenReaderWindowTitleRow />
             </AdvancedSettings>
@@ -1938,19 +1856,7 @@ export function DiffsSettingsSections() {
         />
         <DiffColorsSettingsRow />
       </SettingsSection>
-
-      <SettingsSection id="pull-requests" title={gt("Pull requests")}>
-        <PullRequestLinksOpenInAppSetting />
-      </SettingsSection>
     </>
-  );
-}
-
-export function DiffsSettingsPanel() {
-  return (
-    <SettingsPageContainer>
-      <DiffsSettingsSections />
-    </SettingsPageContainer>
   );
 }
 
@@ -2304,15 +2210,6 @@ function ScopedTextGenerationSettingsSection({
             {parts.generatorRows}
           </SettingsSearchTarget>
         ) : null}
-        <AdvancedSettings
-          targetIds={[
-            setting("thread-title-auto-refresh").id,
-            setting("thread-title-instructions").id,
-          ]}
-        >
-          <ThreadTitleAutoRefreshSettings />
-          <ThreadTitleInstructionsSettings />
-        </AdvancedSettings>
       </SettingsSection>
     );
   };
@@ -2379,9 +2276,18 @@ export function ThreadsSettingsSections() {
 
   return (
     <>
-      <ProjectDefaultsSettings category="general" extraRows={workingShelfRow} />
+      <ProjectDefaultsSettings
+        category="general"
+        extraRows={
+          <>
+            {workingShelfRow}
+            <UserInputWaitTimeoutSetting />
+          </>
+        }
+      />
 
-      <SettingsSection id="auto-settle" title={gt("Auto-settle, snooze & rate limits")}>
+      <SettingsSection id="auto-settle" title={gt("Thread naming & auto-settle")}>
+        <ThreadTitleAutoRefreshSettings />
         {hasServerTargets ? (
           <>
             <SettingsRow
@@ -2466,77 +2372,81 @@ export function ThreadsSettingsSections() {
                 }
               />
             ) : null}
-            {settings.sidebarAutoSettleAfterDays !== null && supportsAutoSettlementScope ? (
-              <SettingsRow
-                serverScoped
-                settingKeys={["sidebarAutoSettleKeepPullRequests"]}
-                title={gt("Keep threads with a PR")}
-                description={gt(
-                  "Inactivity does not settle threads with a pull request. Merge and close still do.",
-                )}
-                control={
-                  <ScopedSwitch
-                    settingKeys={["sidebarAutoSettleKeepPullRequests"]}
-                    checked={settings.sidebarAutoSettleKeepPullRequests}
-                    onCheckedChange={(checked) =>
-                      updateSettings({ sidebarAutoSettleKeepPullRequests: checked })
-                    }
-                    aria-label={gt("Keep threads with a PR")}
-                  />
-                }
-              />
-            ) : null}
           </>
         ) : null}
 
         {!isProjectScope ? <SnoozePresetsRow /> : null}
 
-        <SettingsRow
-          serverScoped
-          {...setting("auto-resume-limited-threads")}
-          description={gt(
-            "Automatically resume threads when their usage limits reset. You can cancel auto-resume in each thread.",
-          )}
-          settingKeys={["autoResumeLimitedThreads"]}
-          control={
-            <ScopedSwitch
-              settingKeys={["autoResumeLimitedThreads"]}
-              checked={settings.autoResumeLimitedThreads}
-              onCheckedChange={(checked) =>
-                updateSettings({ autoResumeLimitedThreads: Boolean(checked) })
+        <AdvancedSettings
+          targetIds={[
+            setting("thread-title-instructions").id,
+            setting("keep-threads-with-pull-requests").id,
+            setting("auto-resume-limited-threads").id,
+            setting("snooze-limited-threads").id,
+          ]}
+        >
+          <ThreadTitleInstructionsSettings />
+          {hasServerTargets &&
+          settings.sidebarAutoSettleAfterDays !== null &&
+          supportsAutoSettlementScope ? (
+            <SettingsRow
+              serverScoped
+              settingKeys={["sidebarAutoSettleKeepPullRequests"]}
+              {...setting("keep-threads-with-pull-requests")}
+              description={gt(
+                "Inactivity does not settle threads with a pull request. Merge and close still do.",
+              )}
+              control={
+                <ScopedSwitch
+                  settingKeys={["sidebarAutoSettleKeepPullRequests"]}
+                  checked={settings.sidebarAutoSettleKeepPullRequests}
+                  onCheckedChange={(checked) =>
+                    updateSettings({ sidebarAutoSettleKeepPullRequests: checked })
+                  }
+                  aria-label={gt("Keep threads with a PR")}
+                />
               }
-              aria-label={gt("Resume after usage limits")}
             />
-          }
-        />
-        <SettingsRow
-          serverScoped
-          {...setting("snooze-limited-threads")}
-          description={gt(
-            "Snooze threads until their usage limits reset. Enable auto-resume to continue the agent after the reset.",
-          )}
-          settingKeys={["snoozeLimitedThreads"]}
-          control={
-            <ScopedSwitch
-              settingKeys={["snoozeLimitedThreads"]}
-              checked={settings.snoozeLimitedThreads}
-              onCheckedChange={(checked) =>
-                updateSettings({ snoozeLimitedThreads: Boolean(checked) })
-              }
-              aria-label={gt("Snooze until limits reset")}
-            />
-          }
-        />
+          ) : null}
+          <SettingsRow
+            serverScoped
+            {...setting("auto-resume-limited-threads")}
+            description={gt(
+              "Automatically resume threads when their usage limits reset. You can cancel auto-resume in each thread.",
+            )}
+            settingKeys={["autoResumeLimitedThreads"]}
+            control={
+              <ScopedSwitch
+                settingKeys={["autoResumeLimitedThreads"]}
+                checked={settings.autoResumeLimitedThreads}
+                onCheckedChange={(checked) =>
+                  updateSettings({ autoResumeLimitedThreads: Boolean(checked) })
+                }
+                aria-label={gt("Resume after usage limits")}
+              />
+            }
+          />
+          <SettingsRow
+            serverScoped
+            {...setting("snooze-limited-threads")}
+            description={gt(
+              "Snooze threads until their usage limits reset. Enable auto-resume to continue the agent after the reset.",
+            )}
+            settingKeys={["snoozeLimitedThreads"]}
+            control={
+              <ScopedSwitch
+                settingKeys={["snoozeLimitedThreads"]}
+                checked={settings.snoozeLimitedThreads}
+                onCheckedChange={(checked) =>
+                  updateSettings({ snoozeLimitedThreads: Boolean(checked) })
+                }
+                aria-label={gt("Snooze until limits reset")}
+              />
+            }
+          />
+        </AdvancedSettings>
       </SettingsSection>
     </>
-  );
-}
-
-export function ThreadsSettingsPanel() {
-  return (
-    <SettingsPageContainer>
-      <ThreadsSettingsSections />
-    </SettingsPageContainer>
   );
 }
 
@@ -2587,7 +2497,7 @@ export function MaintenanceSettingsPanel() {
                     const currentDesktopMode = loadKeepAwakeMode();
                     if (nextEnabled && currentDesktopMode === "off") {
                       saveKeepAwakeMode("agent");
-                    } else if (!nextEnabled && currentDesktopMode === "agent") {
+                    } else if (!nextEnabled && currentDesktopMode !== "off") {
                       saveKeepAwakeMode("off");
                     }
                   }}

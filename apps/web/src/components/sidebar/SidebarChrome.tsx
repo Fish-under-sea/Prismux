@@ -51,7 +51,10 @@ import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn, isMacPlatform } from "../../lib/utils";
 import { prismuxDaemonClient } from "../../prismux/daemonClient";
-import { useOptionalPrismuxRuntime } from "../../prismux/PrismuxRuntimeProvider";
+import {
+  useOptionalPrismuxActions,
+  useOptionalPrismuxUpdaterBadge,
+} from "../../prismux/PrismuxRuntimeProvider";
 import { resolveRuntimeVersion } from "../../prismux/settings/prismuxUpdates.logic";
 import {
   PrismuxAutoUpdateHost,
@@ -608,8 +611,8 @@ export function SidebarBrandMenu({
 }) {
   const gt = useGT();
   const navigate = useNavigate();
-  const runtime = useOptionalPrismuxRuntime();
-  const daemon = runtime?.daemon ?? prismuxDaemonClient;
+  const actions = useOptionalPrismuxActions();
+  const daemon = actions?.daemon ?? prismuxDaemonClient;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const { isMobile, setOpenMobile } = useSidebar();
   const [menuOpen, setMenuOpen] = useState<boolean>(Boolean(defaultOpen));
@@ -1417,11 +1420,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
 });
 
 const SidebarActiveUpdateBanner = memo(function SidebarActiveUpdateBanner() {
-  const runtime = useOptionalPrismuxRuntime();
+  const badge = useOptionalPrismuxUpdaterBadge();
   const desktopUpdateState = useDesktopUpdateState();
   const updateRun = useUpdateEverythingRun();
   const notifierState = useUpdateNotifierState();
-  const badge = runtime?.updaterBadge;
 
   // When the unified Prismux auto-update notifier owns the update (toast / modal / sidebar capsule),
   // suppress the legacy duplicate badge here so only one clean capsule appears above Settings.

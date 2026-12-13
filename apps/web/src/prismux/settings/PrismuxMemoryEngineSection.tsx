@@ -42,6 +42,7 @@ import {
   SelectValue,
 } from "../../components/ui/select";
 import { Switch } from "../../components/ui/switch";
+import { Textarea } from "../../components/ui/textarea";
 import { cn } from "../../lib/utils";
 import {
   PrismuxDaemonError,
@@ -1199,14 +1200,15 @@ export const PrismuxMemoryEngineSection = memo(function PrismuxMemoryEngineSecti
                 onChange={(event) => setCreateTags(event.target.value)}
               />
             </div>
-            <textarea
+            <Textarea
               data-pmx-memory-create-content=""
               aria-label="记忆正文"
+              size="sm"
               rows={3}
               placeholder="输入需要主秘书长期记住的偏好、项目约束或架构决策…"
               value={createContent}
               onChange={(event) => setCreateContent(event.target.value)}
-              className="w-full resize-y rounded-lg border border-border/80 bg-background/70 px-3 py-2 text-xs leading-relaxed text-foreground outline-none transition-colors placeholder:text-muted-foreground/70 focus:border-primary/70 focus:ring-2 focus:ring-ring/40"
+              className="text-xs leading-relaxed [&_textarea]:resize-y"
             />
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-mono text-[10.5px] text-muted-foreground">
@@ -1477,11 +1479,12 @@ export const PrismuxMemoryEngineSection = memo(function PrismuxMemoryEngineSecti
                                 </SelectPopup>
                               </Select>
                             </div>
-                            <textarea
+                            <Textarea
+                              size="sm"
                               rows={3}
                               value={editContent}
                               onChange={(event) => setEditContent(event.target.value)}
-                              className="w-full resize-y rounded-md border border-border/80 bg-background/80 px-2.5 py-1.5 text-xs text-foreground outline-none focus:border-primary/70"
+                              className="text-xs leading-relaxed [&_textarea]:resize-y"
                             />
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <Input

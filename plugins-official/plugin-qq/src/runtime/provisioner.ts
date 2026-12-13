@@ -1,7 +1,6 @@
 import { spawn } from "node:child_process";
 import {
   existsSync,
-  lstatSync,
   mkdirSync,
   readdirSync,
   renameSync,
@@ -11,8 +10,13 @@ import {
 } from "node:fs";
 import * as http from "node:http";
 import * as https from "node:https";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { inspectWslDistroDependencies } from "./environment.js";
+import {
+  isNonSymlinkDirectory,
+  isPathStrictlyInside,
+  isRegularNonSymlinkFile,
+} from "./fsSecurity.js";
 import type { QqLogRingBuffer } from "./logRingBuffer.js";
 import {
   downloadFileAccelerated,
@@ -392,29 +396,6 @@ export async function resolveOfficialLinuxQqDebDownload(): Promise<OfficialQqDow
 }
 
 const WIN_QQ_INSTALLER_NAME_RE = /^QQNT-Setup-[0-9A-Za-z._-]*\.exe(?:\.part)?$/i;
-
-function isPathStrictlyInside(targetPath: string, parentDir: string): boolean {
-  const rel = relative(resolve(parentDir), resolve(targetPath));
-  return rel.length > 0 && !rel.startsWith("..") && !isAbsolute(rel);
-}
-
-function isRegularNonSymlinkFile(filePath: string): boolean {
-  try {
-    const st = lstatSync(filePath);
-    return !st.isSymbolicLink() && st.isFile();
-  } catch {
-    return false;
-  }
-}
-
-function isNonSymlinkDirectory(dirPath: string): boolean {
-  try {
-    const st = lstatSync(dirPath);
-    return !st.isSymbolicLink() && st.isDirectory();
-  } catch {
-    return false;
-  }
-}
 
 function removeDirIfEmpty(dirPath: string, boundaryDir: string): void {
   if (!isPathStrictlyInside(dirPath, boundaryDir) || !isNonSymlinkDirectory(dirPath)) {

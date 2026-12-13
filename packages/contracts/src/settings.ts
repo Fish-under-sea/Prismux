@@ -95,6 +95,7 @@ export const SidebarAutoSettleAfterDays = Schema.Number.check(
 );
 export const MIN_THREAD_TITLE_AUTO_REFRESH_INTERVAL_TURNS = 1;
 export const MAX_THREAD_TITLE_AUTO_REFRESH_INTERVAL_TURNS = 20;
+export const DEFAULT_THREAD_TITLE_AUTO_REFRESH_ENABLED = true;
 export const DEFAULT_THREAD_TITLE_AUTO_REFRESH_INTERVAL_TURNS = 3;
 export const ThreadTitleAutoRefreshIntervalTurns = Schema.Int.check(
   Schema.isBetween({
@@ -321,7 +322,7 @@ export {
 } from "./preview.ts";
 export const BrowserLinkTarget = Schema.Literals(["system", "app"]);
 export type BrowserLinkTarget = typeof BrowserLinkTarget.Type;
-export const DEFAULT_BROWSER_LINK_TARGET: BrowserLinkTarget = "system";
+export const DEFAULT_BROWSER_LINK_TARGET: BrowserLinkTarget = "app";
 /**
  * Where a plain click opens a subagent, a side chat or a linked environment's thread: beside the
  * thread you are in, or in its place. A modified click opens it in the other one.
@@ -1687,9 +1688,9 @@ export const ServerSettings = Schema.Struct({
   textGenerationModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
-  // 关闭时仅在首条消息生成一次标题；开启后每完成可调 N 轮正常对话自动重生成标题（首轮不双调）。
+  // 默认开启：首次消息生成初始标题后，每完成可调 N 轮正常对话（默认 3 轮）自动总结刷新标题（首轮不双调，手动重命名后自动锁定）。
   threadTitleAutoRefreshEnabled: Schema.Boolean.pipe(
-    Schema.withDecodingDefault(Effect.succeed(false)),
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_THREAD_TITLE_AUTO_REFRESH_ENABLED)),
   ),
   threadTitleAutoRefreshIntervalTurns: ThreadTitleAutoRefreshIntervalTurns.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_THREAD_TITLE_AUTO_REFRESH_INTERVAL_TURNS)),

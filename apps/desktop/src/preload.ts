@@ -656,6 +656,18 @@ contextBridge.exposeInMainWorld("desktopBridge", {
         ipcRenderer.invoke(IpcChannels.PREVIEW_PICTURE_IN_PICTURE_OPEN_CHANNEL, { tabId }),
       close: (tabId) =>
         ipcRenderer.invoke(IpcChannels.PREVIEW_PICTURE_IN_PICTURE_CLOSE_CHANNEL, { tabId }),
+      onRestore: (listener) => {
+        const wrappedListener = (_event: Electron.IpcRendererEvent, tabId: unknown) => {
+          if (typeof tabId !== "string") return;
+          listener(tabId);
+        };
+        ipcRenderer.on(IpcChannels.PREVIEW_PICTURE_IN_PICTURE_RESTORE_CHANNEL, wrappedListener);
+        return () =>
+          ipcRenderer.removeListener(
+            IpcChannels.PREVIEW_PICTURE_IN_PICTURE_RESTORE_CHANNEL,
+            wrappedListener,
+          );
+      },
     },
     recording: {
       onInput: (listener) => {

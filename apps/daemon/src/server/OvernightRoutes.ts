@@ -9,6 +9,7 @@ import * as NodeUtil from "node:util";
 import process from "node:process";
 import type { EncryptedPluginCredentialStore } from "@prismux/cordis-kernel";
 import type { SqliteMemoryStore } from "@prismux/memory-core";
+import { writeJsonAtomic } from "../utils/atomicWrite.js";
 import {
   BRAND,
   CANONICAL_PROVIDER_DISPLAY_NAMES,
@@ -909,26 +910,6 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function writeJsonAtomic(filePath: string, payload: unknown): void {
-  const dir = NodePath.dirname(filePath);
-  NodeFS.mkdirSync(dir, { recursive: true });
-  const tmpPath = NodePath.join(
-    dir,
-    `.tmp-${NodePath.basename(filePath)}-${NodeCrypto.randomUUID()}`,
-  );
-  try {
-    NodeFS.writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
-    NodeFS.renameSync(tmpPath, filePath);
-  } catch (err) {
-    try {
-      NodeFS.rmSync(tmpPath, { force: true });
-    } catch {
-      // ignore cleanup error
-    }
-    throw err;
-  }
-}
-
 function assertOwnerChief(trustedCallerScope: CallerScope, resourceName: string): void {
   if (trustedCallerScope !== "owner_chief") {
     throw new BusinessRouteError(
@@ -1276,8 +1257,7 @@ function normalizePersistedConfig(raw: unknown): OvernightFactoryPersistedConfig
       typeof stratRaw["localWorktreeOnlyNoPush"] === "boolean"
         ? stratRaw["localWorktreeOnlyNoPush"]
         : true,
-    emailIntakeMode:
-      stratRaw["emailIntakeMode"] === "factory_tag_only" ? "factory_tag_only" : "unified_chief",
+    emailIntakeMode: "unified_chief",
     circuitBreaker: normalizeOvernightCircuitBreakerConfig(
       stratRaw["circuitBreaker"],
       base.strategy.circuitBreaker,
@@ -3296,10 +3276,7 @@ export class OvernightRouteService {
     readonly intakeMode: "unified_chief" | "factory_tag_only";
   } {
     const provider = this.config.emailProvider;
-    const intakeMode =
-      this.config.strategy.emailIntakeMode === "factory_tag_only"
-        ? "factory_tag_only"
-        : "unified_chief";
+    const intakeMode: "unified_chief" = "unified_chief";
     let configured = false;
     let address: string | null = null;
 
@@ -3354,6 +3331,13 @@ export class OvernightRouteService {
     this.activeRunControllers.clear();
     this.stopActiveAgentMailLogin();
     this.pendingOAuth.clear();
+    if (this.persistRunsTimer !== undefined) {
+      clearTimeout(this.persistRunsTimer);
+      this.persistRunsTimer = undefined;
+      if (this.persistRunsDirty) {
+        this.persistRuns();
+      }
+    }
   }
 
   private stopActiveAgentMailLogin(): void {
@@ -4004,7 +3988,27 @@ export class OvernightRouteService {
     }
   }
 
+  private persistRunsTimer: ReturnType<typeof setTimeout> | undefined;
+  private persistRunsDirty = false;
+
+  private schedulePersistRuns(): void {
+    this.persistRunsDirty = true;
+    if (this.persistRunsTimer !== undefined) return;
+    this.persistRunsTimer = setTimeout(() => {
+      this.persistRunsTimer = undefined;
+      if (this.persistRunsDirty) {
+        this.persistRuns();
+      }
+    }, 250);
+    this.persistRunsTimer.unref?.();
+  }
+
   private persistRuns(): void {
+    if (this.persistRunsTimer !== undefined) {
+      clearTimeout(this.persistRunsTimer);
+      this.persistRunsTimer = undefined;
+    }
+    this.persistRunsDirty = false;
     if (this.runs.length > MAX_PERSISTED_RUNS) {
       this.runs = this.runs.slice(0, MAX_PERSISTED_RUNS);
     }
@@ -4105,7 +4109,7 @@ export class OvernightRouteService {
     }
     record.logs = logs;
     record.stage = stage;
-    this.persistRuns();
+    this.schedulePersistRuns();
     this.syncRunTraceSessionSafe(record);
   }
 
@@ -4481,7 +4485,7 @@ export class OvernightRouteService {
         st["emailIntakeMode"] === "unified_chief" ||
         st["emailIntakeMode"] === "factory_tag_only"
       ) {
-        next.strategy.emailIntakeMode = st["emailIntakeMode"];
+        next.strategy.emailIntakeMode = "unified_chief";
       }
       if (isPlainRecord(st["circuitBreaker"])) {
         next.strategy.circuitBreaker = normalizeOvernightCircuitBreakerConfig(
@@ -7267,7 +7271,7 @@ export class OvernightRouteService {
         throw new BusinessRouteError(
           403,
           "AGY_THIRD_PARTY_MODEL_LOCKED",
-          `个人版 ${CANONICAL_PROVIDER_DISPLAY_NAMES.antigravity}（AGY）内置第三方模型（${model}）按 2026-12-01 条款限合作编辑器调用，默认不开放。请改用 Gemini 系列模型（免签直通），或在「设置 → 智能体 → 风险免责」签署并开启高风险解锁。`,
+          `个人版 ${CANONICAL_PROVIDER_DISPLAY_NAMES.antigravity}（AGY）内置第三方模型（${model}）按 2026-12-01 条款限合作编辑器调用，默认不开放。请改用 Gemini 系列模型（免签直通），或在「设置 → 智能体配置 → 个人订阅风险免责」签署并开启高风险解锁。`,
         );
       }
     }

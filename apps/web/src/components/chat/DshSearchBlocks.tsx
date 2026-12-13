@@ -440,9 +440,11 @@ function httpStatusPillClass(status: number): string {
 function WebSourceRow({
   source,
   index,
+  onOpenLink,
 }: {
   readonly source: DshWebSource;
   readonly index: number;
+  readonly onOpenLink?: ((url: string, event: MouseEvent<HTMLAnchorElement>) => void) | undefined;
 }) {
   return (
     <li
@@ -462,7 +464,13 @@ function WebSourceRow({
               href={source.safeHref}
               target="_blank"
               rel="noopener noreferrer"
-              onClick={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation();
+                if (onOpenLink && source.safeHref) {
+                  event.preventDefault();
+                  onOpenLink(source.safeHref, event);
+                }
+              }}
               className="inline-flex max-w-full items-center gap-1 rounded-sm text-xs font-medium text-foreground transition-colors hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60"
             >
               <span className="truncate">{source.title}</span>
@@ -499,6 +507,7 @@ export interface DshWebBlockProps {
   readonly item?: OrchestrationV2TurnItem | null | undefined;
   readonly outputText?: string | undefined;
   readonly renderMarkdown?: ((markdown: string) => ReactNode) | undefined;
+  readonly onOpenLink?: ((url: string, event: MouseEvent<HTMLAnchorElement>) => void) | undefined;
   readonly className?: string | undefined;
 }
 
@@ -511,6 +520,7 @@ export const DshWebBlock = memo(function DshWebBlock({
   item,
   outputText,
   renderMarkdown,
+  onOpenLink,
   className,
 }: DshWebBlockProps) {
   const [excerptExpanded, setExcerptExpanded] = useState(false);
@@ -549,7 +559,13 @@ export const DshWebBlock = memo(function DshWebBlock({
                 href={data.safeHref}
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  if (onOpenLink && data.safeHref) {
+                    event.preventDefault();
+                    onOpenLink(data.safeHref, event);
+                  }
+                }}
                 className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-sm font-mono text-2xs font-medium text-foreground transition-colors hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60"
               >
                 <span className="truncate">{data.url}</span>
@@ -669,7 +685,7 @@ export const DshWebBlock = memo(function DshWebBlock({
       {data.sources.length > 0 ? (
         <ol className="max-h-80 divide-y divide-border/40 overflow-y-auto [[data-pmx-glass='1']_&]:divide-foreground/10">
           {data.sources.map((source, index) => (
-            <WebSourceRow key={source.url} source={source} index={index} />
+            <WebSourceRow key={source.url} source={source} index={index} onOpenLink={onOpenLink} />
           ))}
         </ol>
       ) : !data.answerMarkdown ? (

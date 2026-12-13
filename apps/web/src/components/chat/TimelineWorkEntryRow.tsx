@@ -119,6 +119,7 @@ import {
   type ReasoningDisplayFormat,
 } from "../../prismux/ReasoningTranslationBody";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
+import { useOpenLink } from "../../browser/useOpenLink";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { AgyTodoChecklist } from "./AgyTodoChecklist";
 import {
@@ -1353,6 +1354,7 @@ const FrostedV2StepInspector = memo(function FrostedV2StepInspector({
   readonly toolDataCwd?: string | null | undefined;
 }) {
   const gt = useGT();
+  const openLink = useOpenLink({ environmentId, threadId: projectedItem.sourceThreadId });
   const [reasoningRenderMode, setReasoningRenderMode] =
     useState<ReasoningDisplayFormat>("markdown");
   const copy = getWorkStepCardCopy(locale);
@@ -1459,6 +1461,9 @@ const FrostedV2StepInspector = memo(function FrostedV2StepInspector({
       <DshWebBlock
         item={item}
         outputText={detail.outputText ?? undefined}
+        onOpenLink={(url, event) => {
+          void openLink(url, { event });
+        }}
         renderMarkdown={(md) => (
           <ChatMarkdown
             text={md}
@@ -2101,6 +2106,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         ? payload.results.length
         : null;
 
+  const openFallbackWebLink = useOpenLink(ctx.threadRef ?? undefined);
   const rawPreviewText = isReasoning
     ? reasoningSummaryLine
       ? `${reasoningTitleLabel} · ${reasoningSummaryLine}`
@@ -2736,6 +2742,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             ) : webFallbackData ? (
               <DshWebBlock
                 data={webFallbackData}
+                onOpenLink={(url, event) => {
+                  void openFallbackWebLink(url, { event });
+                }}
                 renderMarkdown={(md) => (
                   <ChatMarkdown
                     text={md}

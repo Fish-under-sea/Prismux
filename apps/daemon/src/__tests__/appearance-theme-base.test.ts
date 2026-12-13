@@ -152,7 +152,7 @@ NodeTest.describe("AppearanceConfigStore · glassThemeBase persistence & validat
       const sanitizedLoaded = sanitizedStore.get();
       NodeAssert.equal(sanitizedLoaded.recoveredFromCorruption, false);
       NodeAssert.equal(sanitizedLoaded.config.glassThemeBase, "pure");
-      NodeAssert.equal(sanitizedLoaded.config.wallpaperDim, 44);
+      NodeAssert.equal("wallpaperDim" in sanitizedLoaded.config, false);
     },
   );
 });

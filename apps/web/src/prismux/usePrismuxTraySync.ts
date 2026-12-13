@@ -35,7 +35,7 @@ import {
   buildThreadRouteParams,
   resolveThreadRouteRef,
 } from "~/threadRoutes";
-import { useOptionalPrismuxRuntime } from "./PrismuxRuntimeProvider";
+import { useOptionalPrismuxTelemetry } from "./PrismuxTelemetryContext";
 import { countActiveRunningThreads } from "./statusBar/statusBarKeepAwake";
 import { normalizeResourcesSummary } from "./statusBar/statusBarResources";
 
@@ -166,7 +166,7 @@ function openMobileSimulatorForRef(targetRef: ScopedThreadRef): void {
  * "open-mobile-simulator"). Safely no-ops outside Electron desktop.
  */
 export function usePrismuxTraySync(): void {
-  const runtime = useOptionalPrismuxRuntime();
+  const telemetry = useOptionalPrismuxTelemetry();
   const navigate = useNavigate();
 
   const keptRunningThreads = useAtomValue(runningThreadKeepAliveAtom);
@@ -175,8 +175,8 @@ export function usePrismuxTraySync(): void {
     [keptRunningThreads],
   );
   const activeAgentProcessCount = useMemo(
-    () => normalizeResourcesSummary(runtime?.systemResources).activeAgentCount,
-    [runtime?.systemResources],
+    () => normalizeResourcesSummary(telemetry?.systemResources).activeAgentCount,
+    [telemetry?.systemResources],
   );
   const runningAgentsCount = useMemo(
     () =>

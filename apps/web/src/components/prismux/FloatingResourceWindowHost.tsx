@@ -677,6 +677,20 @@ export function FloatingResourceWindowHost(props: FloatingResourceWindowHostProp
                 )}
                 <span className="truncate">{win.title}</span>
               </button>
+              {win.kind === "url" && props.onDockUrl ? (
+                <button
+                  type="button"
+                  title="恢复到右侧面板"
+                  aria-label={`恢复 ${win.title} 到右侧面板`}
+                  onClick={() => {
+                    props.onDockUrl?.(win);
+                    closeWindow(win.id);
+                  }}
+                  className="inline-flex size-4.5 items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
+                >
+                  <PanelRightIcon className="size-3" />
+                </button>
+              ) : null}
               <button
                 type="button"
                 aria-label={`关闭 ${win.title}`}
