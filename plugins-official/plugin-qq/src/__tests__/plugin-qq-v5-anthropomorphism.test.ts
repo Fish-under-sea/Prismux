@@ -1725,4 +1725,96 @@ describe("@prismux/plugin-qq v5 anthropomorphism, multi-backend capability & sec
     await runtime.sendPrivateToOwner("关闭概率后不发图！[STICKER:小猪]", { immediate: true });
     assert.equal(callHistory.length, 0);
   });
+
+  test("Issue #41: sendPrivateToOwner & sendGroupMessage deliver pure attachments with empty text without emitting any text bubble", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "prismux-qq-pure-att-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const imgPath = join(dir, "preview.png");
+    writeFileSync(
+      imgPath,
+      Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=",
+        "base64",
+      ),
+    );
+
+    const ctx: PluginContext = {
+      manifest,
+      realm: "daemon",
+      distribution: "managed",
+      dataDir: dir,
+      credentials: {
+        get: async () => null,
+        set: async () => undefined,
+        delete: async () => undefined,
+      },
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+      effect: () => undefined,
+    };
+
+    const runtime = applyWithOptions(ctx, { pluginDataDir: dir, autoAdoptRunning: false });
+    cleanups.push(() => runtime.dispose());
+    await runtime.configure({
+      mode: "forward-ws",
+      wsUrl: "ws://127.0.0.1:3001",
+      ownerQqId: "1661715118",
+      botQqId: "999000",
+      authorizedGroups: ["945310176"],
+    });
+
+    const sentActions: Array<{ action: string; params: Record<string, unknown> }> = [];
+    const bridge = new OneBotWsBridge({
+      mode: "forward-ws",
+      wsUrl: "ws://127.0.0.1:3001",
+      ownerQqId: "1661715118",
+      authorizedGroups: ["945310176"],
+    });
+    (bridge as unknown as { isConnected: () => boolean }).isConnected = () => true;
+    (
+      bridge as unknown as {
+        sendAction: (payload: { action: string; params: Record<string, unknown> }) => void;
+      }
+    ).sendAction = (payload) => {
+      sentActions.push(payload);
+    };
+    (
+      bridge as unknown as {
+        callAction: (
+          action: string,
+          params: Record<string, unknown>,
+        ) => Promise<{ status: string; retcode: number }>;
+      }
+    ).callAction = async (action, params) => {
+      sentActions.push({ action, params });
+      return { status: "ok", retcode: 0 };
+    };
+    (runtime as unknown as { wsBridge: OneBotWsBridge }).wsBridge = bridge;
+
+    const dmRes = await runtime.sendPrivateToOwner("", {
+      immediate: true,
+      attachments: [{ path: imgPath, name: "preview.png", kind: "image" }],
+    });
+    assert.equal(dmRes.ok, true);
+    assert.equal(
+      sentActions.length,
+      1,
+      "Pure attachment DM must emit exactly 1 image action and 0 text bubbles",
+    );
+    const dmSegments = sentActions[0]!.params["message"] as Array<{ type: string }>;
+    assert.equal(dmSegments[0]?.type, "image");
+
+    sentActions.length = 0;
+    const grpRes = await runtime.sendGroupMessage("945310176", "", {
+      ownerAuthorized: true,
+      attachments: [{ path: imgPath, name: "preview.png", kind: "image" }],
+    });
+    assert.equal(grpRes.ok, true);
+    assert.equal(
+      sentActions.length,
+      1,
+      "Pure attachment group send must emit exactly 1 image action and 0 text bubbles",
+    );
+    const grpSegments = sentActions[0]!.params["message"] as Array<{ type: string }>;
+    assert.equal(grpSegments[0]?.type, "image");
+  });
 });

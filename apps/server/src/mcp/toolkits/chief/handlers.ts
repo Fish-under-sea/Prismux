@@ -53,11 +53,12 @@ export const layer = McpToolAccess.toLayer(ChiefChannelToolkit, {
       yield* assertChiefSupervisorScope();
       const attachments = input.attachments ?? [];
       const voiceText = input.voiceText?.trim() ?? "";
+      const isQqChannel = input.channel === "qq_private" || input.channel === "qq_group";
       const message =
         input.message?.trim() ||
         (input.voice === true && voiceText.length > 0
           ? voiceText
-          : attachments.length > 0
+          : !isQqChannel && attachments.length > 0
             ? `已附上 ${attachments.length} 个文件，请查收。`
             : "");
       if (message.length === 0 && attachments.length === 0) {

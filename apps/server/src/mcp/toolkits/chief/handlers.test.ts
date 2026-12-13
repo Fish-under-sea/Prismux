@@ -244,6 +244,74 @@ describe("ChiefChannelToolkit visibility & execution", () => {
           deliveryMode: "forward",
         });
 
+        // Issue #41: QQ pure-attachment sends MUST NOT inject robotic fallback text; email keeps fallback.
+        const qqPrivateAttOnly = yield* mcp
+          .callTool({
+            name: "prismux_chief_reply_channel",
+            arguments: {
+              channel: "qq_private",
+              attachments: [{ path: "C:/tmp/photo.png", name: "photo.png" }],
+            },
+          })
+          .pipe(
+            Effect.provideService(McpSchema.McpServerClient, testClient),
+            Effect.provideService(
+              McpInvocationContext.McpInvocationContext,
+              makeScope({ isChiefWorkspace: true }),
+            ),
+          );
+        expect(qqPrivateAttOnly.isError).not.toBe(true);
+        expect(postedDaemonCalls[2]?.body).toMatchObject({
+          channel: "qq_private",
+          message: "",
+          attachments: [{ path: "C:/tmp/photo.png", name: "photo.png" }],
+        });
+
+        const qqGroupAttOnly = yield* mcp
+          .callTool({
+            name: "prismux_chief_reply_channel",
+            arguments: {
+              channel: "qq_group",
+              groupId: "945310176",
+              attachments: [{ path: "C:/tmp/meme.gif", name: "meme.gif" }],
+            },
+          })
+          .pipe(
+            Effect.provideService(McpSchema.McpServerClient, testClient),
+            Effect.provideService(
+              McpInvocationContext.McpInvocationContext,
+              makeScope({ isChiefWorkspace: true }),
+            ),
+          );
+        expect(qqGroupAttOnly.isError).not.toBe(true);
+        expect(postedDaemonCalls[3]?.body).toMatchObject({
+          channel: "qq_group",
+          groupId: "945310176",
+          message: "",
+          attachments: [{ path: "C:/tmp/meme.gif", name: "meme.gif" }],
+        });
+
+        const emailAttOnly = yield* mcp
+          .callTool({
+            name: "prismux_chief_reply_channel",
+            arguments: {
+              channel: "email",
+              attachments: [{ path: "C:/tmp/report.pdf", name: "report.pdf" }],
+            },
+          })
+          .pipe(
+            Effect.provideService(McpSchema.McpServerClient, testClient),
+            Effect.provideService(
+              McpInvocationContext.McpInvocationContext,
+              makeScope({ isChiefWorkspace: true }),
+            ),
+          );
+        expect(emailAttOnly.isError).not.toBe(true);
+        expect(postedDaemonCalls[4]?.body).toMatchObject({
+          channel: "email",
+          message: "已附上 1 个文件，请查收。",
+        });
+
         // Native QQ action tool succeeds for Chief and is denied for non-chief workspace
         const qqActRes = yield* mcp
           .callTool({
@@ -262,7 +330,7 @@ describe("ChiefChannelToolkit visibility & execution", () => {
             ),
           );
         expect(qqActRes.isError).not.toBe(true);
-        expect(postedDaemonCalls[2]?.path).toBe("/v1/chief/qq-action");
+        expect(postedDaemonCalls[5]?.path).toBe("/v1/chief/qq-action");
 
         const qqActDenied = yield* Effect.exit(
           mcp
