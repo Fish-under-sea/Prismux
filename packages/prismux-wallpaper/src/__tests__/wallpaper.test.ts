@@ -914,12 +914,14 @@ describe("@prismux/wallpaper — Store, Filtering, Module Reset, Virtual Window 
       stageSrc,
       /filter:\s*filterParts\.length > 0 \? filterParts\.join\(" "\) : "none"/,
     );
-    // Native fade color must stay strictly achromatic (#ffffff / #000000) and adapt to Light / Dark / Glass polarity
-    assert.match(
-      stageSrc,
-      /const isLightSurface =\s*settings\.themeMode === "light" \|\| \(settings\.themeMode === "glass" && docIsLight\);/,
+    // Redundant native fade layer (`原生底色淡化`) is removed so `遮罩暗度` (`scrim`) is the single darkening control
+    assert.equal(stageSrc.includes("pmx-wp-stage__fade"), false);
+    const playbackSrc = await readFile(
+      join(pkgRoot, "src", "renderers", "PlaybackSections.tsx"),
+      "utf8",
     );
-    assert.match(stageSrc, /const nativeFadeColor = isLightSurface \? "#ffffff" : "#000000";/);
+    assert.equal(playbackSrc.includes("原生底色淡化"), false);
+    assert.ok(playbackSrc.includes("遮罩暗度"));
     // Stage media & scrim enforce normal blend mode, filter: none default, pure black scrim, and natural 1.1 menu saturation
     assert.match(
       panelCss,

@@ -580,7 +580,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "linked-environments-beta",
-    title: msg("Linked environments"),
+    title: msg("Enable linked environments"),
     to: "/settings/connections",
     scope: "environment",
     searchTerms: [msg("beta link another machine vps peer agents work there delegate")],

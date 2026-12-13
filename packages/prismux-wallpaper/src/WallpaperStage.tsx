@@ -14,7 +14,6 @@ import {
   findWallpaperById,
   isAdvancedWallpaperType,
   isWallpaperGatedByEngine,
-  normalizeWallpaperFadeOpacity,
   normalizeWallpaperScrim,
   useWallpaperStore,
 } from "./store.js";
@@ -3609,11 +3608,7 @@ export function WallpaperStage({
   const activeGroup = settings.rotationGroups.find((g) => g.id === settings.rotationGroupId);
   const videoLoop = !(settings.rotationEnabled && activeGroup?.trigger === "videoEnd");
   const transitionMs = settings.switchTransition === "cut" ? 0 : 420;
-  const nativeFadeOpacity = normalizeWallpaperFadeOpacity(settings.wallpaperOpacity, 0) / 100;
   const scrimOpacity = normalizeWallpaperScrim(settings.scrim, 0.15);
-  const isLightSurface =
-    settings.themeMode === "light" || (settings.themeMode === "glass" && docIsLight);
-  const nativeFadeColor = isLightSurface ? "#ffffff" : "#000000";
 
   // Extract shader user properties if present
   const propMap = new Map(resolvedProps.map((p) => [p.name, p.value]));
@@ -3784,13 +3779,6 @@ export function WallpaperStage({
             />
           ))}
       </div>
-
-      {nativeFadeOpacity > 0 && (
-        <div
-          className="pmx-wp-stage__fade"
-          style={{ backgroundColor: nativeFadeColor, opacity: nativeFadeOpacity }}
-        />
-      )}
 
       {scrimOpacity > 0 && (
         <div className="pmx-wp-stage__scrim" style={{ opacity: scrimOpacity }} />

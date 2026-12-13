@@ -415,7 +415,7 @@ html.dark:is(
   )[data-pmx-glass="0"][data-theme-id]:not([data-theme-id=""]):not([data-pmx-gpu="0"]):not(
     [data-prismux-gpu="0"]
   ):not([data-pmx-reduced-transparency="1"]) {
-  --pmx-wallpaper-veil: rgba(10, 14, 22, calc(0.42 + var(--pmx-wallpaper-dim, 0.58) * 0.2));
+  --pmx-wallpaper-veil: rgba(10, 14, 22, 0.54);
   --pmx-wallpaper-chrome-veil: rgba(12, 16, 24, 0.82);
   --pmx-wallpaper-card-veil: rgba(16, 20, 30, 0.86);
   --pmx-stage-frame-bg: var(--pmx-wallpaper-chrome-veil);
@@ -450,7 +450,7 @@ html:not(.dark):is(
   )[data-pmx-glass="0"][data-theme-id]:not([data-theme-id=""]):not([data-pmx-gpu="0"]):not(
     [data-prismux-gpu="0"]
   ):not([data-pmx-reduced-transparency="1"]) {
-  --pmx-wallpaper-veil: rgba(248, 250, 255, calc(0.5 + var(--pmx-wallpaper-dim, 0.58) * 0.18));
+  --pmx-wallpaper-veil: rgba(248, 250, 255, 0.6);
   --pmx-wallpaper-chrome-veil: rgba(248, 250, 255, 0.84);
   --pmx-wallpaper-card-veil: rgba(255, 255, 255, 0.88);
   --pmx-stage-frame-bg: var(--pmx-wallpaper-chrome-veil);
@@ -4079,11 +4079,7 @@ html:is(
   )[data-pmx-glass="0"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"])[data-theme-id]:not(
     [data-theme-id=""]
   ):not([data-pmx-gpu="0"]):not([data-prismux-gpu="0"]):not([data-pmx-reduced-transparency="1"]) {
-  --pmx-wallpaper-veil: color-mix(
-    in srgb,
-    var(--pmx-glass-base-canvas-color) calc(46% + var(--pmx-wallpaper-dim, 0.58) * 20%),
-    transparent
-  );
+  --pmx-wallpaper-veil: color-mix(in srgb, var(--pmx-glass-base-canvas-color) 58%, transparent);
   --pmx-wallpaper-chrome-veil: color-mix(
     in srgb,
     var(--pmx-glass-base-shell-solid) 84%,

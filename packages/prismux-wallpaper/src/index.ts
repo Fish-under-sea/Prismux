@@ -47,8 +47,6 @@ export {
   SETTINGS_VP_FIRST,
 } from "./WallpaperSettingsView.js";
 export type { WallpaperSettingsViewProps } from "./WallpaperSettingsView.js";
-export { AppearanceSections } from "./renderers/AppearanceSections.js";
-export type { AppearanceSectionsProps } from "./renderers/AppearanceSections.js";
 export { PlaybackEffectsSection, PlaybackAudioSection } from "./renderers/PlaybackSections.js";
 export type {
   PlaybackEffectsSectionProps,

@@ -6,12 +6,7 @@ import {
   SCENE_LIVE_FPS_VALUES,
 } from "../defaults.js";
 import type { WallpaperStore } from "../store.js";
-import {
-  findWallpaperById,
-  normalizeWallpaperFadeOpacity,
-  normalizeWallpaperScrim,
-  useWallpaperStore,
-} from "../store.js";
+import { findWallpaperById, normalizeWallpaperScrim, useWallpaperStore } from "../store.js";
 import type { ObjectFitMode, RenderSurface, WallpaperHostAdapter } from "../types.js";
 import { CtlText, SectionHead, SliderRow, SwitchRow } from "./controls.js";
 
@@ -312,19 +307,9 @@ export function PlaybackEffectsSection({
         ) : null}
       </section>
 
-      {/* 3. 底色与遮罩 */}
+      {/* 3. 壁纸遮罩 */}
       <section className="pmx-wp-glass-card" data-pmx-playback-card="scrim">
-        <SectionHead label="底色与遮罩" hint="增强可读性" />
-        <SliderRow
-          label="原生底色淡化"
-          min={0}
-          max={90}
-          step={5}
-          value={normalizeWallpaperFadeOpacity(settings.wallpaperOpacity, 0)}
-          unit="%"
-          tooltip="0% 为 100% 清晰原图；调高会向原生主题底色淡出（浅色纯白 / 深色深蓝）"
-          onChange={(v) => store.setSetting("wallpaperOpacity", v)}
-        />
+        <SectionHead label="壁纸遮罩" hint="增强可读性" />
         <SliderRow
           label="遮罩暗度"
           min={0}

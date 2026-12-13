@@ -14,11 +14,11 @@ import {
   setThemeModeWithGlassAutoWake,
 } from "./glassEngine.js";
 import { normalizeHex } from "./colorUtils.js";
-import { BootSplashCard, type BootSplashPreviewMode } from "./BootSplashCard.js";
+import type { BootSplashPreviewMode } from "./BootSplashCard.js";
 import { CelestialThemeCapsule } from "./CelestialThemeCapsule.js";
 import { FloatingColorPopover } from "./FloatingColorPopover.js";
 import { GlassZoneConfigurator } from "./GlassZoneConfigurator.js";
-import { ThinkingIndicatorCard, type ThinkingGifResolvedUrls } from "./ThinkingIndicatorCard.js";
+import type { ThinkingGifResolvedUrls } from "./ThinkingIndicatorCard.js";
 import type { ThinkingGifOptimizationResult } from "./thinkingGifOptimizer.js";
 
 export interface InlineAppearanceStudioProps {
@@ -102,12 +102,6 @@ export function InlineAppearanceStudio({
   onChange,
   onThemeModeChange,
   systemAccent = "",
-  thinkingGifUrls = null,
-  defaultThinkingIconSrc,
-  defaultThinkingStaticSrc,
-  onUploadThinkingGif,
-  onResetThinkingGif,
-  onPreviewBootSplash,
   onBack,
   backLabel = "返回壁纸",
   title = "外观与玻璃",
@@ -290,21 +284,6 @@ export function InlineAppearanceStudio({
 
           <div className="pmx-gz-sliders">
             <label className="pmx-gz-slider-row">
-              <span className="pmx-gz-slider-lbl">底图压暗</span>
-              <input
-                type="range"
-                className="rng"
-                min={0}
-                max={100}
-                step={1}
-                aria-label="壁纸底图压暗浓度"
-                value={config.wallpaperDim}
-                onChange={(e) => onChange({ ...config, wallpaperDim: Number(e.target.value) })}
-              />
-              <output className="rv">{config.wallpaperDim}%</output>
-            </label>
-
-            <label className="pmx-gz-slider-row">
               <span className="pmx-gz-slider-lbl">保真下限</span>
               <input
                 type="range"
@@ -464,26 +443,6 @@ export function InlineAppearanceStudio({
             }
           />
         </section>
-
-        {/* Section 4: Custom Thinking Indicator GIF (synced with /settings/appearance) */}
-        <ThinkingIndicatorCard
-          config={config}
-          onChange={onChange}
-          thinkingGifUrls={thinkingGifUrls}
-          defaultThinkingIconSrc={defaultThinkingIconSrc}
-          defaultThinkingStaticSrc={defaultThinkingStaticSrc}
-          onUploadThinkingGif={onUploadThinkingGif}
-          onResetThinkingGif={onResetThinkingGif}
-          compact
-        />
-
-        {/* Section 5: 5s Boot Splash Auto-Skip & Preview (synced with /settings/appearance) */}
-        <BootSplashCard
-          config={config}
-          onChange={onChange}
-          onPreviewBootSplash={onPreviewBootSplash}
-          compact
-        />
       </div>
 
       {/* Optional Footer Shortcut */}

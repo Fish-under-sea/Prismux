@@ -5756,10 +5756,7 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
       }),
     );
 
-    for (const [label, html] of [
-      ["ThinkingIndicatorCard", fullThinkingHtml],
-      ["InlineAppearanceStudio", inlineHtml],
-    ] as const) {
+    for (const [label, html] of [["ThinkingIndicatorCard", fullThinkingHtml]] as const) {
       assert.ok(
         html.includes('data-pmx-thinking-indicator-section="1"'),
         `${label} missing section`,
@@ -5791,10 +5788,7 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
       assert.ok(html.includes('data-pmx-thinking-reset="1"'), `${label} missing reset button`);
     }
 
-    for (const [label, html] of [
-      ["BootSplashCard", fullBootHtml],
-      ["InlineAppearanceStudio", inlineHtml],
-    ] as const) {
+    for (const [label, html] of [["BootSplashCard", fullBootHtml]] as const) {
       assert.ok(html.includes('data-pmx-boot-splash-section="1"'), `${label} missing boot section`);
       assert.ok(
         html.includes('data-pmx-cinematic-boot-splash-toggle="1"'),
@@ -5810,6 +5804,36 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
       );
       assert.ok(html.includes("预览 AI 娘星河演播（5s）"), `${label} missing preview button label`);
     }
+
+    // InlineAppearanceStudio deduplicates ThinkingIndicatorCard, BootSplashCard, and 底图压暗
+    assert.equal(
+      inlineHtml.includes('data-pmx-thinking-indicator-section="1"'),
+      false,
+      "InlineAppearanceStudio must not duplicate ThinkingIndicatorCard from /settings/appearance",
+    );
+    assert.equal(
+      inlineHtml.includes('data-pmx-boot-splash-section="1"'),
+      false,
+      "InlineAppearanceStudio must not duplicate BootSplashCard from /settings/appearance",
+    );
+    assert.equal(
+      inlineHtml.includes("底图压暗"),
+      false,
+      "InlineAppearanceStudio must not render redundant 底图压暗 slider",
+    );
+    const fullGlassHtml = renderToStaticMarkup(
+      createElement(LiquidGlassCard, {
+        config: customConfig,
+        onChange: noop,
+        onOpenColorPicker: noop,
+        alwaysShow: true,
+      }),
+    );
+    assert.equal(
+      fullGlassHtml.includes("底图压暗"),
+      false,
+      "LiquidGlassCard must not render redundant 底图压暗 slider",
+    );
 
     // Verify .wb-theme export/import strips non-portable binary/revision fields while keeping portable preferences
     const exported = exportWbThemeSnapshot(customConfig, { name: "Test Theme" });
@@ -5865,10 +5889,7 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
       }),
     );
 
-    for (const [label, html] of [
-      ["ThinkingIndicatorCard(default)", defaultFullHtml],
-      ["InlineAppearanceStudio(default)", defaultInlineHtml],
-    ] as const) {
+    for (const [label, html] of [["ThinkingIndicatorCard(default)", defaultFullHtml]] as const) {
       // Compact segmented capsule class applied to both mode and size rows
       assert.ok(
         (html.match(/pmx-thinking-segmented/g) ?? []).length >= 2,
@@ -5977,10 +5998,7 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
       }),
     );
 
-    for (const [label, html] of [
-      ["ThinkingIndicatorCard(imported)", importedFullHtml],
-      ["InlineAppearanceStudio(imported)", importedInlineHtml],
-    ] as const) {
+    for (const [label, html] of [["ThinkingIndicatorCard(imported)", importedFullHtml]] as const) {
       assert.equal(
         html.includes('data-disabled-cross="true"'),
         false,
@@ -6019,14 +6037,9 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
     const bootCinematicHtml = renderToStaticMarkup(
       createElement(BootSplashCard, { config: cinematicCfg, onChange: noop }),
     );
-    const cinematicInlineHtml = renderToStaticMarkup(
-      createElement(InlineAppearanceStudio, { config: cinematicCfg, onChange: noop }),
-    );
     for (const [label, html] of [
       ["BootSplashCard(off)", bootDefaultHtml],
       ["BootSplashCard(on)", bootCinematicHtml],
-      ["InlineAppearanceStudio(off)", defaultInlineHtml],
-      ["InlineAppearanceStudio(on)", cinematicInlineHtml],
     ] as const) {
       assert.ok(
         html.includes("启用 AI 娘星河开屏动画"),
@@ -6039,8 +6052,6 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
     }
     assert.ok(bootDefaultHtml.includes("极简签名开屏（默认）"));
     assert.ok(bootCinematicHtml.includes("AI 娘星河演播"));
-    assert.ok(defaultInlineHtml.includes("极简签名开屏"));
-    assert.ok(cinematicInlineHtml.includes("AI 娘星河演播"));
 
     // 4. CSS contract checks: compact segmented capsule, red-cross styles, and layered non-flat .pmx-switch
     const cardsCss = fs.readFileSync(

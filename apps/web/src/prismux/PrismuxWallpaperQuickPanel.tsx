@@ -2,11 +2,6 @@ import { InlineAppearanceStudio } from "@prismux/appearance";
 import { WallpaperQuickPanel, type InlineAppearanceRenderContext } from "@prismux/wallpaper";
 import { memo, useMemo } from "react";
 
-import {
-  PRTS_NEURON_ICON_DATA_URL,
-  PRTS_NEURON_STATIC_DATA_URL,
-} from "../components/chat/prtsNeuronIcon";
-import { showPrismuxBootSplashPreview } from "./PrismuxBootSplash";
 import { usePrismuxRuntime } from "./PrismuxRuntimeProvider";
 import { createEngineAwareWallpaperHost } from "./PrismuxWallpaperBridge";
 
@@ -15,17 +10,8 @@ import { createEngineAwareWallpaperHost } from "./PrismuxWallpaperBridge";
  * Split from `PrismuxWallpaperBridge.tsx` so cold boot does not pull settings cards into `main`.
  */
 export const PrismuxWallpaperQuickPanel = memo(function PrismuxWallpaperQuickPanel() {
-  const {
-    appearance,
-    setAppearance,
-    setThemeMode,
-    thinkingGifUrls,
-    uploadThinkingGif,
-    resetThinkingGif,
-    daemon,
-    wallpaperStore,
-    wallpaperHost,
-  } = usePrismuxRuntime();
+  const { appearance, setAppearance, setThemeMode, daemon, wallpaperStore, wallpaperHost } =
+    usePrismuxRuntime();
 
   // oxlint-disable-next-line prismux/no-manual-memo -- preserves stable WallpaperHostAdapter identity for downstream @prismux/wallpaper effects across renders
   const engineAwareHost = useMemo(
@@ -38,14 +24,6 @@ export const PrismuxWallpaperQuickPanel = memo(function PrismuxWallpaperQuickPan
       config={appearance}
       onChange={setAppearance}
       onThemeModeChange={setThemeMode}
-      thinkingGifUrls={thinkingGifUrls}
-      defaultThinkingIconSrc={PRTS_NEURON_ICON_DATA_URL}
-      defaultThinkingStaticSrc={PRTS_NEURON_STATIC_DATA_URL}
-      onUploadThinkingGif={uploadThinkingGif}
-      onResetThinkingGif={resetThinkingGif}
-      onPreviewBootSplash={(mode) => {
-        showPrismuxBootSplashPreview(mode === "cinematic" ? 5000 : undefined, mode);
-      }}
       onBack={onBack}
       // oxlint-disable-next-line prismux/no-untranslated-copy -- Prismux Chinese workbench copy verified by PrismuxWallpaperBridge.test.tsx
       backLabel="返回壁纸"

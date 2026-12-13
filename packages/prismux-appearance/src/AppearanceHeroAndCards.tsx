@@ -499,23 +499,6 @@ export function LiquidGlassCard({
             <span className="rv">{config.fresnelStrength}%</span>
           </span>
         </div>
-
-        <div className="ilook-slider-row">
-          <span className="ilook-slider-lbl">底图压暗</span>
-          <span className="ilook-rng">
-            <input
-              type="range"
-              className="rng"
-              min={0}
-              max={100}
-              step={1}
-              aria-label="壁纸底图压暗浓度"
-              value={config.wallpaperDim}
-              onChange={(e) => onChange({ ...config, wallpaperDim: Number(e.target.value) })}
-            />
-            <span className="rv">{config.wallpaperDim}%</span>
-          </span>
-        </div>
       </div>
 
       {/* Decoupled 8-Zone Fine-Grained Glass Control */}
