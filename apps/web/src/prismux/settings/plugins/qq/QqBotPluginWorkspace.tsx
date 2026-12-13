@@ -203,6 +203,8 @@ interface QqPluginStatusResponse {
   readonly disposed: boolean;
   readonly pluginVersion?: string;
   readonly wsConnected: boolean;
+  readonly activeTransportWsUrl?: string;
+  readonly isEphemeralTunnel?: boolean;
   readonly config: {
     readonly mode: "forward-ws" | "reverse-ws";
     readonly wsUrl: string;
@@ -951,18 +953,30 @@ export function QqBotPluginWorkspace() {
 
   const handleReconnectOneBot = async () => {
     await runAction("reconnect-onebot", async () => {
-      const res = await postJson<{ ok?: boolean; wsUrl?: string | null; message?: string }>(
-        `${API_BASE}/reconnect`,
-        {},
-      );
-      if (res.wsUrl) {
+      const res = await postJson<{
+        ok?: boolean;
+        wsUrl?: string | null;
+        logicalWsUrl?: string | null;
+        isEphemeralTunnel?: boolean;
+        restartedRuntime?: boolean;
+        message?: string;
+      }>(`${API_BASE}/reconnect`, {});
+      if (res.logicalWsUrl) {
+        setWsUrl(res.logicalWsUrl);
+      } else if (res.wsUrl && !res.isEphemeralTunnel) {
         setWsUrl(res.wsUrl);
       }
-      const msg = res.message
-        ? `OneBot v11 连接已恢复（${res.message}）。`
-        : "OneBot v11 连接已重连。";
+      const msg = res.restartedRuntime
+        ? (res.message ?? "检测到实例离线，已自动重新拉起并等待恢复 OneBot 连接。")
+        : res.message
+          ? `OneBot v11 连接已恢复（${res.message}）。`
+          : "OneBot v11 连接已重连。";
       setFeedback({ tone: "ok", text: msg });
-      toastManager.add({ type: "success", title: "OneBot v11 已重连", description: msg });
+      toastManager.add({
+        type: "success",
+        title: res.restartedRuntime ? "正在自动恢复实例" : "OneBot v11 已重连",
+        description: msg,
+      });
     });
   };
 
@@ -2358,6 +2372,11 @@ export function QqBotPluginWorkspace() {
                       {realtimeStatus.kind === "online" ||
                       realtimeStatus.kind === "reconnecting" ? (
                         <span
+                          title={
+                            status?.isEphemeralTunnel && status.activeTransportWsUrl
+                              ? `经 WSL 专属隧道 ${status.activeTransportWsUrl} 穿透至 ${status.config.wsUrl}`
+                              : undefined
+                          }
                           className={cn(
                             "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap",
                             realtimeStatus.kind === "online"

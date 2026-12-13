@@ -2632,7 +2632,7 @@ export class DaemonBusinessService {
     }
 
     if (this.ctx.pluginHost.isMounted(details.manifest.id)) {
-      await this.ctx.pluginHost.unmountPlugin(details.manifest.id);
+      await this.ctx.pluginHost.unmountPlugin(details.manifest.id, { reason: "upgrade" });
     }
 
     let mounted = false;
@@ -2692,7 +2692,7 @@ export class DaemonBusinessService {
         : undefined;
 
     if (this.ctx.pluginHost.isMounted(pluginId)) {
-      await this.ctx.pluginHost.unmountPlugin(pluginId);
+      await this.ctx.pluginHost.unmountPlugin(pluginId, { reason: "upgrade" });
     }
 
     let restored: InstalledPluginDetails;

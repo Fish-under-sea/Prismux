@@ -1012,7 +1012,7 @@ export class PrismuxDaemon {
     }
 
     if (!enabled) {
-      await this.pluginHost.unmountPlugin(pluginId);
+      await this.pluginHost.unmountPlugin(pluginId, { reason: "disable" });
       this.diagnosticsService.clearCache();
       return { pluginId, enabled: false };
     }
@@ -1132,7 +1132,7 @@ export class PrismuxDaemon {
     for (const record of this.pluginHost.listInstalled()) {
       if (this.pluginHost.isMounted(record.manifest.id)) {
         try {
-          await this.pluginHost.unmountPlugin(record.manifest.id);
+          await this.pluginHost.unmountPlugin(record.manifest.id, { reason: "host_exit" });
         } catch {
           // Continue tearing down remaining plugins during shutdown.
         }

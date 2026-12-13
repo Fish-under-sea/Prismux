@@ -39,6 +39,8 @@ import {
   downloadFileSwarm,
   execWslBashScript,
   extractExecErrorDetail,
+  isLikelyEphemeralLoopbackWsUrl,
+  isLiveWslBlockedByTestGuard,
   listWslDistros,
   manifest,
   NERONET_ATTRIBUTION,
@@ -421,6 +423,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
         login: false,
         script: checkScript,
         timeoutMs: 10_000,
+        allowInTest: true,
       });
     }
 
@@ -434,6 +437,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
       distro: running.name,
       script: echoScript,
       timeoutMs: 10_000,
+      allowInTest: true,
     });
     const outLine = stdout.trim().split(/\r?\n/).pop() ?? "";
     assert.match(
@@ -456,6 +460,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
             login: false,
             script: guardProbe,
             timeoutMs: 10_000,
+            allowInTest: true,
           }),
         (err: unknown) => {
           const e = err as { code?: unknown; stderr?: string; message?: string };
@@ -1904,5 +1909,587 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
     assert.equal(idleBridge.isReconnecting(), false);
     await idleBridge.close();
     assert.equal(idleBridge.isReconnecting(), false);
+  });
+
+  test("unowned wsl-linux dispose() NEVER stops external WSL NeroNet, and upgrade/reload preserves adopted instances", async () => {
+    assert.equal(
+      isLiveWslBlockedByTestGuard(),
+      true,
+      "node --test must block live wsl.exe execution by default",
+    );
+    await assert.rejects(
+      () => execWslBashScript({ distro: "Ubuntu-24.04", script: "echo should-be-blocked" }),
+      /LIVE_WSL_BLOCKED_IN_TEST/,
+    );
+
+    // 1. Unstarted / unadopted wsl-linux controller with autoStopOnHostExit: true MUST NOT probe or stop WSL on dispose()
+    const unownedDir = createTempDir();
+    let probeCalls = 0;
+    let stopCalls = 0;
+    const unownedCtrl = new QqRuntimeController({
+      pluginDataDir: unownedDir,
+      wslStatusProber: async () => {
+        probeCalls += 1;
+        return {
+          reachable: true,
+          ready: true,
+          waitingForLogin: false,
+          state: "ready",
+          reason: null,
+          selfId: "3922300018",
+          rawStatusCode: 200,
+        };
+      },
+      stopSupervisorOverride: async () => {
+        stopCalls += 1;
+      },
+    });
+    unownedCtrl.acceptLicense(true);
+    unownedCtrl.updateSettings({
+      activeMode: "wsl-linux",
+      wslDistro: "Ubuntu-24.04",
+      autoStopOnHostExit: true,
+    });
+    await unownedCtrl.dispose();
+    assert.equal(probeCalls, 0, "unowned dispose() must never probe external WSL");
+    assert.equal(stopCalls, 0, "unowned dispose() must never stop live WSL NeroNet");
+
+    // 2. Adopted wsl-linux controller disposed for hot upgrade/reload MUST preserve external WSL NeroNet
+    const upgradeDir = createTempDir();
+    let upgradeStopCalls = 0;
+    const upgradeCtrl = new QqRuntimeController({
+      pluginDataDir: upgradeDir,
+      wslStatusProber: async () => ({
+        reachable: true,
+        ready: true,
+        waitingForLogin: false,
+        state: "ready",
+        reason: null,
+        selfId: "3922300018",
+        rawStatusCode: 200,
+      }),
+      metadataReader: async () => ({
+        webuiPort: 5099,
+        botUin: "3922300018",
+        localToken: null,
+        runtimeWsPort: 3021,
+        onebotWsPort: 3001,
+        onebotAccessToken: "",
+        initialPassword: null,
+        passwordChanged: true,
+        passwordFilePath: null,
+      }),
+      stopSupervisorOverride: async () => {
+        upgradeStopCalls += 1;
+      },
+    });
+    upgradeCtrl.acceptLicense(true);
+    upgradeCtrl.updateSettings({
+      activeMode: "wsl-linux",
+      wslDistro: "Ubuntu-24.04",
+      autoStopOnHostExit: true,
+    });
+    const adoptedUpgrade = await upgradeCtrl.adoptRunningInstanceIfAvailable();
+    assert.equal(adoptedUpgrade, true);
+    await upgradeCtrl.dispose({ reason: "upgrade" });
+    assert.equal(
+      upgradeStopCalls,
+      0,
+      "upgrade dispose must keep WSL NeroNet running for zero-downtime handoff",
+    );
+
+    // 3. Adopted wsl-linux controller disposed on actual host_exit with autoStopOnHostExit: true DOES stop cleanly
+    const exitDir = createTempDir();
+    let exitStopCalls = 0;
+    const exitCtrl = new QqRuntimeController({
+      pluginDataDir: exitDir,
+      wslStatusProber: async () => ({
+        reachable: true,
+        ready: true,
+        waitingForLogin: false,
+        state: "ready",
+        reason: null,
+        selfId: "3922300018",
+        rawStatusCode: 200,
+      }),
+      metadataReader: async () => ({
+        webuiPort: 5099,
+        botUin: "3922300018",
+        localToken: null,
+        runtimeWsPort: 3021,
+        onebotWsPort: 3001,
+        onebotAccessToken: "",
+        initialPassword: null,
+        passwordChanged: true,
+        passwordFilePath: null,
+      }),
+      stopSupervisorOverride: async () => {
+        exitStopCalls += 1;
+      },
+    });
+    exitCtrl.acceptLicense(true);
+    exitCtrl.updateSettings({
+      activeMode: "wsl-linux",
+      wslDistro: "Ubuntu-24.04",
+      autoStopOnHostExit: true,
+    });
+    const adoptedExit = await exitCtrl.adoptRunningInstanceIfAvailable();
+    assert.equal(adoptedExit, true);
+    await exitCtrl.dispose({ reason: "host_exit" });
+    assert.equal(
+      exitStopCalls,
+      1,
+      "host_exit dispose must stop owned/adopted WSL NeroNet when autoStopOnHostExit=true",
+    );
+  });
+
+  test("startStatusPolling detects unexpected NeroNet offline (no fake ready), triggers bounded auto-recovery, and pre-probes on reconnect", async () => {
+    const dir = createTempDir();
+    let online = true;
+    let offlineNotified = 0;
+    let restartCalls = 0;
+
+    const ctrl: QqRuntimeController = new QqRuntimeController({
+      pluginDataDir: dir,
+      statusPollIntervalMs: 60,
+      unexpectedDownRecoveryCooldownMs: 0,
+      isOneBotConnected: () => online,
+      onRuntimeOffline: () => {
+        offlineNotified += 1;
+      },
+      winStatusProber: async () =>
+        online
+          ? {
+              reachable: true,
+              ready: true,
+              waitingForLogin: false,
+              state: "ready",
+              reason: null,
+              selfId: "3922300018",
+              rawStatusCode: 200,
+            }
+          : {
+              reachable: false,
+              ready: false,
+              waitingForLogin: false,
+              state: "unreachable",
+              reason: "ECONNREFUSED",
+              selfId: null,
+              rawStatusCode: null,
+            },
+      metadataReader: async () => ({
+        webuiPort: 5099,
+        botUin: "3922300018",
+        localToken: null,
+        runtimeWsPort: 3021,
+        onebotWsPort: 3001,
+        onebotAccessToken: "",
+        initialPassword: null,
+        passwordChanged: true,
+        passwordFilePath: null,
+      }),
+      startModeOverride: async () => {
+        restartCalls += 1;
+        // Simulate first 2 recovery attempts leaving runtime still unreachable so we verify budget cap!
+        const internal = ctrl as unknown as { phase: string };
+        internal.phase = "ready";
+        return ctrl.getSnapshot();
+      },
+    });
+    try {
+      ctrl.acceptLicense(true);
+      ctrl.updateSettings({ activeMode: "win-local", autoStartOnLaunch: true });
+      const adopted = await ctrl.adoptRunningInstanceIfAvailable();
+      assert.equal(adopted, true);
+      assert.equal(ctrl.getSnapshot().phase, "ready");
+
+      // Simulate NeroNet unexpectedly stopping
+      online = false;
+      await new Promise((r) => setTimeout(r, 650));
+
+      assert.ok(offlineNotified >= 1, "onRuntimeOffline must be notified when NeroNet disappears");
+      assert.equal(
+        restartCalls,
+        2,
+        "bounded auto-recovery must cap at 2 restarts per 10-minute window",
+      );
+      assert.equal(
+        ctrl.getSnapshot().phase,
+        "error",
+        "after recovery budget exhausted, controller must transition honestly to error instead of fake ready",
+      );
+      assert.match(ctrl.getSnapshot().lastError ?? "", /离线/);
+
+      // Manual triggerOneBotReconnect() while NeroNet is offline must pre-probe and auto-restart instead of socket hang up
+      const reconnectRes = await ctrl.triggerOneBotReconnect();
+      assert.equal(reconnectRes.ok, true);
+      assert.equal(reconnectRes.restartedRuntime, true);
+      assert.equal(restartCalls, 3);
+    } finally {
+      await ctrl.dispose();
+    }
+  });
+
+  test("connectOneBotWithFallback retries authoritative runtimeWsPort once before fallback and skips non-listening static WSL port", async () => {
+    const dir = createTempDir();
+    const triedUrls: string[] = [];
+    let attemptCount = 0;
+    const probedStaticPorts: number[] = [];
+
+    const ctrl = new QqRuntimeController({
+      pluginDataDir: dir,
+      authoritativePortRetryDelayMs: 10,
+      winStatusProber: async () => ({
+        reachable: true,
+        ready: true,
+        waitingForLogin: false,
+        state: "ready",
+        reason: null,
+        selfId: "3922300018",
+        rawStatusCode: 200,
+      }),
+      wslStatusProber: async () => ({
+        reachable: true,
+        ready: true,
+        waitingForLogin: false,
+        state: "ready",
+        reason: null,
+        selfId: "3922300018",
+        rawStatusCode: 200,
+      }),
+      wslPortListeningProber: async (_distro, port) => {
+        probedStaticPorts.push(port);
+        return false; // static 3001 is NOT listening
+      },
+      metadataReader: async () => ({
+        webuiPort: 5099,
+        botUin: "3922300018",
+        localToken: null,
+        runtimeWsPort: 3021,
+        onebotWsPort: 3001,
+        onebotAccessToken: "",
+        initialPassword: null,
+        passwordChanged: true,
+        passwordFilePath: null,
+      }),
+      onReadyForOneBot: async (wsUrl) => {
+        triedUrls.push(wsUrl);
+        attemptCount += 1;
+        if (attemptCount === 1) {
+          throw new Error("socket hang up");
+        }
+      },
+    });
+    try {
+      ctrl.acceptLicense(true);
+      ctrl.updateSettings({ activeMode: "win-local", winLocalWsPort: 3021 });
+      const res = await ctrl.triggerOneBotReconnect();
+      assert.equal(res.ok, true);
+      assert.equal(res.logicalWsUrl, "ws://127.0.0.1:3021");
+      assert.deepEqual(
+        triedUrls,
+        ["ws://127.0.0.1:3021", "ws://127.0.0.1:3021"],
+        "must retry authoritative port 3021 once instead of immediately switching to dead 3001",
+      );
+      assert.deepEqual(probedStaticPorts, []);
+    } finally {
+      await ctrl.dispose();
+    }
+  });
+
+  test("OneBotWsBridge fires onClose strictly once on peer WS Close frame, stays isReconnecting() during in-flight handshake, and hardens WSL TCP bridge script", async () => {
+    const wslTcpScript = buildWslTcpBridgeBashScript(3021);
+    assert.match(wslTcpScript, /setKeepAlive\(true,\s*15000\)/);
+    assert.match(wslTcpScript, /process\.stderr\.write/);
+
+    // Spin up a minimal RFC 6455 WS server that accepts upgrade then sends a Close frame (0x88 0x00) + destroys socket
+    const wsSockets = new Set<net.Socket>();
+    const wsServer = http.createServer();
+    wsServer.on("upgrade", (req, socket) => {
+      wsSockets.add(socket as net.Socket);
+      socket.on("close", () => wsSockets.delete(socket as net.Socket));
+      const key = req.headers["sec-websocket-key"];
+      const accept = createHash("sha1")
+        .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+        .digest("base64");
+      socket.write(
+        [
+          "HTTP/1.1 101 Switching Protocols",
+          "Upgrade: websocket",
+          "Connection: Upgrade",
+          `Sec-WebSocket-Accept: ${accept}`,
+          "\r\n",
+        ].join("\r\n"),
+      );
+      setTimeout(() => {
+        // Send unmasked Close frame (opcode 0x08) then end TCP socket
+        socket.write(Buffer.from([0x88, 0x00]));
+        socket.end();
+      }, 30);
+    });
+    await new Promise<void>((resolveListen) =>
+      wsServer.listen(0, "127.0.0.1", () => resolveListen()),
+    );
+    const wsPort = (wsServer.address() as net.AddressInfo).port;
+
+    let closeCount = 0;
+    const bridge = new OneBotWsBridge(
+      {
+        mode: "forward-ws",
+        wsUrl: `ws://127.0.0.1:${wsPort}`,
+        ownerQqId: "123456789",
+        authorizedGroups: [],
+      },
+      {
+        autoReconnect: false,
+        onClose: () => {
+          closeCount += 1;
+        },
+      },
+    );
+    try {
+      await bridge.connect();
+      await new Promise((r) => setTimeout(r, 140));
+      assert.equal(
+        closeCount,
+        1,
+        "onClose must fire strictly once even when peer sends Close frame + TCP FIN",
+      );
+    } finally {
+      await bridge.close();
+      for (const s of wsSockets) s.destroy();
+      wsServer.closeAllConnections?.();
+      await new Promise<void>((resolveClose) => wsServer.close(() => resolveClose()));
+    }
+
+    // Verify isReconnecting() stays true continuously while an async reconnect handshake is in-flight
+    const slowSockets = new Set<net.Socket>();
+    const slowServer = net.createServer((sock) => {
+      slowSockets.add(sock);
+      sock.on("close", () => slowSockets.delete(sock));
+    });
+    await new Promise<void>((resolveListen) =>
+      slowServer.listen(0, "127.0.0.1", () => resolveListen()),
+    );
+    const slowPort = (slowServer.address() as net.AddressInfo).port;
+
+    const reconnectBridge = new OneBotWsBridge(
+      {
+        mode: "forward-ws",
+        wsUrl: `ws://127.0.0.1:${slowPort}`,
+        ownerQqId: "123456789",
+        authorizedGroups: [],
+        reconnectIntervalMs: 500,
+      },
+      {
+        autoReconnect: true,
+        handshakeTimeoutMs: 600,
+      },
+    );
+    try {
+      // Kick off reconnect timer internally and sample across both waiting & in-flight handshake window
+      (
+        reconnectBridge as unknown as { scheduleForwardReconnect: () => void }
+      ).scheduleForwardReconnect();
+      assert.equal(
+        reconnectBridge.isReconnecting(),
+        true,
+        "isReconnecting must be true while backoff timer pending",
+      );
+      await new Promise((r) => setTimeout(r, 620));
+      assert.equal(
+        reconnectBridge.isReconnecting(),
+        true,
+        "isReconnecting must remain true while connectForwardWs() handshake is in-flight",
+      );
+    } finally {
+      await reconnectBridge.close();
+      for (const s of slowSockets) s.destroy();
+      await new Promise<void>((resolveClose) => slowServer.close(() => resolveClose()));
+    }
+  });
+
+  test("ephemeral WSL tunnel ports never pollute config.wsUrl or onebot-config.json, and legacy polluted configs auto-heal on startup", async () => {
+    assert.equal(isLikelyEphemeralLoopbackWsUrl("ws://127.0.0.1:56325"), true);
+    assert.equal(isLikelyEphemeralLoopbackWsUrl("ws://127.0.0.1:54733"), true);
+    assert.equal(isLikelyEphemeralLoopbackWsUrl("ws://127.0.0.1:3021"), false);
+    assert.equal(isLikelyEphemeralLoopbackWsUrl("ws://127.0.0.1:3001"), false);
+
+    // 1. Pre-seed a legacy polluted onebot-config.json (ws://127.0.0.1:54733) in wsl-linux mode
+    const dir = createTempDir();
+    mkdirSync(join(dir, "runtime-data"), { recursive: true });
+    writeFileSync(
+      join(dir, "runtime-data", "mode-settings.json"),
+      JSON.stringify({ activeMode: "wsl-linux", wslDistro: "Ubuntu-24.04", wslWsPort: 3021 }),
+      "utf8",
+    );
+    writeFileSync(
+      join(dir, "onebot-config.json"),
+      JSON.stringify({
+        mode: "forward-ws",
+        wsUrl: "ws://127.0.0.1:54733",
+        ownerQqId: "1661715118",
+        authorizedGroups: ["945310176"],
+        implementation: "neronet",
+      }),
+      "utf8",
+    );
+
+    const credMap = new Map<string, string>();
+    const ctx = {
+      manifest,
+      realm: "daemon" as const,
+      distribution: "managed" as const,
+      dataDir: dir,
+      logger: { info: () => {}, warn: () => {}, error: () => {} },
+      effect: () => {},
+      credentials: {
+        get: async (k: string) => credMap.get(k) ?? null,
+        set: async (k: string, v: string) => {
+          credMap.set(k, v);
+        },
+        delete: async (k: string) => {
+          credMap.delete(k);
+        },
+      },
+    };
+
+    const runtime = new QqPluginRuntime(ctx, { autoAdoptRunning: false });
+    try {
+      // Self-healed immediately on load
+      assert.equal(runtime.getStatus().config.wsUrl, "ws://127.0.0.1:3021");
+      assert.equal(runtime.getStatus().config.ownerQqId, "1661715118");
+      assert.deepEqual(runtime.getStatus().config.authorizedGroups, ["945310176"]);
+      const diskAfterHeal = JSON.parse(readFileSync(join(dir, "onebot-config.json"), "utf8")) as {
+        wsUrl: string;
+      };
+      assert.equal(diskAfterHeal.wsUrl, "ws://127.0.0.1:3021");
+
+      // 2. Two consecutive ephemeral tunnel callbacks MUST keep config.wsUrl & disk file at 3021
+      //    while exposing activeTransportWsUrl separately
+      const mockWsSockets = new Set<net.Socket>();
+      const mockWsServer = http.createServer();
+      mockWsServer.on("upgrade", (req, socket) => {
+        mockWsSockets.add(socket as net.Socket);
+        socket.on("close", () => mockWsSockets.delete(socket as net.Socket));
+        const key = req.headers["sec-websocket-key"];
+        const accept = createHash("sha1")
+          .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+          .digest("base64");
+        socket.write(
+          [
+            "HTTP/1.1 101 Switching Protocols",
+            "Upgrade: websocket",
+            "Connection: Upgrade",
+            `Sec-WebSocket-Accept: ${accept}`,
+            "\r\n",
+          ].join("\r\n"),
+        );
+      });
+      await new Promise<void>((resolveListen) =>
+        mockWsServer.listen(0, "127.0.0.1", () => resolveListen()),
+      );
+      const mockPort = (mockWsServer.address() as net.AddressInfo).port;
+      try {
+        const ctrlInternal = runtime.getController() as unknown as {
+          onReadyForOneBot?: (
+            wsUrl: string,
+            selfId: string | null,
+            accessToken?: string | null,
+            options?: { force?: boolean; isEphemeralTunnel?: boolean; logicalWsPort?: number },
+          ) => Promise<void>;
+        };
+        await ctrlInternal.onReadyForOneBot?.(`ws://127.0.0.1:${mockPort}`, "3922300018", "", {
+          force: true,
+          isEphemeralTunnel: true,
+          logicalWsPort: 3021,
+        });
+        await ctrlInternal.onReadyForOneBot?.(`ws://127.0.0.1:${mockPort}`, "3922300018", "", {
+          force: true,
+          isEphemeralTunnel: true,
+          logicalWsPort: 3021,
+        });
+
+        const snap = runtime.getStatus();
+        assert.equal(snap.wsConnected, true);
+        assert.equal(snap.config.wsUrl, "ws://127.0.0.1:3021");
+        assert.equal(snap.activeTransportWsUrl, `ws://127.0.0.1:${mockPort}`);
+        assert.equal(snap.isEphemeralTunnel, true);
+        const diskAfterTunnel = JSON.parse(
+          readFileSync(join(dir, "onebot-config.json"), "utf8"),
+        ) as { wsUrl: string };
+        assert.equal(diskAfterTunnel.wsUrl, "ws://127.0.0.1:3021");
+      } finally {
+        await runtime.dispose();
+        for (const s of mockWsSockets) s.destroy();
+        mockWsServer.closeAllConnections?.();
+        await new Promise<void>((resolveClose) => mockWsServer.close(() => resolveClose()));
+      }
+    } finally {
+      await runtime.dispose();
+    }
+  });
+
+  test("sendPrivateToOwner self-heals during brief transient OneBot WS drop when runtime is ready", async () => {
+    const dir = createTempDir();
+    const sentPayloads: string[] = [];
+    const credMap = new Map<string, string>();
+    const ctx = {
+      manifest,
+      realm: "daemon" as const,
+      distribution: "managed" as const,
+      dataDir: dir,
+      logger: { info: () => {}, warn: () => {}, error: () => {} },
+      effect: () => {},
+      credentials: {
+        get: async (k: string) => credMap.get(k) ?? null,
+        set: async (k: string, v: string) => {
+          credMap.set(k, v);
+        },
+        delete: async (k: string) => {
+          credMap.delete(k);
+        },
+      },
+    };
+    const runtime = new QqPluginRuntime(ctx, {
+      autoAdoptRunning: false,
+      initialConfig: {
+        mode: "forward-ws",
+        wsUrl: "ws://127.0.0.1:3021",
+        ownerQqId: "1661715118",
+        authorizedGroups: ["945310176"],
+      },
+    });
+    try {
+      let connected = false;
+      const fakeBridge = {
+        isConnected: () => connected,
+        isReconnecting: () => !connected,
+        sendAction: (payload: unknown) => {
+          sentPayloads.push(JSON.stringify(payload));
+        },
+        callAction: async (action: string, params: Record<string, unknown>) => {
+          sentPayloads.push(JSON.stringify({ action, params }));
+          return { status: "ok", retcode: 0, data: { message_id: 999 } };
+        },
+        close: async () => undefined,
+      };
+      (runtime as unknown as { wsBridge: unknown }).wsBridge = fakeBridge;
+      (runtime.getController() as unknown as { phase: string }).phase = "ready";
+
+      // Simulate brief transient drop recovering after 220ms
+      setTimeout(() => {
+        connected = true;
+      }, 220);
+
+      const res = await runtime.sendPrivateToOwner("重连后自动送达啦～", {
+        segmented: false,
+        immediate: true,
+      });
+      assert.equal(res.ok, true);
+      assert.ok(sentPayloads.some((p) => p.includes("重连后自动送达啦")));
+    } finally {
+      await runtime.dispose();
+    }
   });
 });

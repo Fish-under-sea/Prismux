@@ -169,6 +169,7 @@ import {
   type NeroNetPackConfigPatch,
   type NeroNetPackDeployResult,
   type NeroNetPackSnapshot,
+  type QqControllerDisposeReason,
   type QqControllerSnapshot,
   type QqEnvironmentReport,
   type QqHardwareRecommendationReport,
@@ -373,6 +374,10 @@ export interface QqPluginStatusSnapshot {
   pluginVersion: string;
   realm: PluginContext["realm"];
   wsConnected: boolean;
+  /** Active runtime transport WebSocket URL (may differ from persisted `config.wsUrl` when using an ephemeral WSL TCP tunnel). */
+  activeTransportWsUrl?: string;
+  /** True when the active transport is routing through an ephemeral local WSL loopback tunnel. */
+  isEphemeralTunnel?: boolean;
   chiefBridgeConnected: boolean;
   config: SanitizedOneBotConnectionConfig;
   loopbackHistoryCount: number;
@@ -383,6 +388,24 @@ export interface QqPluginStatusSnapshot {
   governance: QqGovernanceSettings;
   circuitBreaker: CircuitBreakerStatus;
   stickerCount: number;
+}
+
+/**
+ * Returns true if `wsUrl` points at an OS-assigned dynamic/ephemeral loopback port (`49152–65535`),
+ * such as a transient `WslRawTcpTunnel` port that must NEVER be persisted into `onebot-config.json`.
+ */
+export function isLikelyEphemeralLoopbackWsUrl(wsUrl: string): boolean {
+  try {
+    const parsed = new URL(wsUrl.trim());
+    const host = parsed.hostname.toLowerCase();
+    if (host !== "127.0.0.1" && host !== "localhost" && host !== "::1") {
+      return false;
+    }
+    const port = Number.parseInt(parsed.port, 10);
+    return Number.isInteger(port) && port >= 49152 && port <= 65535;
+  } catch {
+    return false;
+  }
 }
 
 const ONEBOT_CONFIG_FILENAME = "onebot-config.json";
@@ -676,6 +699,8 @@ export class QqPluginRuntime {
   private readonly pluginDataDir?: string;
   private readonly chiefBridgeConnected: boolean;
   private wsBridge: OneBotWsBridge | null = null;
+  private activeTransportWsUrl: string | null = null;
+  private activeTransportIsEphemeral = false;
   private connectTransportInFlight: Promise<void> | null = null;
   private readonly seenInboundMessageIds = new Map<string, number>();
   private readonly recentOutboundDigests = new Map<string, number>();
@@ -1140,9 +1165,18 @@ export class QqPluginRuntime {
       pluginDataDir: this.pluginDataDir,
       isOneBotConnected: () => this.wsBridge?.isConnected() ?? false,
       isOneBotReconnecting: () => this.wsBridge?.isReconnecting() ?? false,
+      onRuntimeOffline: async (_reason) => {
+        this.activeTransportWsUrl = null;
+        this.activeTransportIsEphemeral = false;
+        if (this.wsBridge !== null) {
+          const staleBridge = this.wsBridge;
+          this.wsBridge = null;
+          await staleBridge.close().catch(() => undefined);
+        }
+      },
       onReadyForOneBot: async (wsUrl, selfId, accessToken, readyOptions) => {
         if (this.disposed) return;
-        const previousPersistedWsUrl = this.config.wsUrl;
+        const isEphemeral = readyOptions?.isEphemeralTunnel === true;
         // Treat explicit empty string `""` as an intentional no-auth token override (never fall back
         // to a stale cached token when NeroNet explicitly runs without a WS accessToken).
         const resolvedToken =
@@ -1156,9 +1190,34 @@ export class QqPluginRuntime {
             // Non-fatal credential cache failure.
           }
         }
+        // Strictly decouple persisted logical wsUrl (e.g. ws://127.0.0.1:3021) from ephemeral
+        // random WSL tunnel ports (e.g. ws://127.0.0.1:56325) so random ports NEVER leak into
+        // `this.config.wsUrl`, Settings UI, or `onebot-config.json`.
+        const logicalPort =
+          typeof readyOptions?.logicalWsPort === "number" &&
+          Number.isInteger(readyOptions.logicalWsPort) &&
+          readyOptions.logicalWsPort >= 1 &&
+          readyOptions.logicalWsPort <= 65535
+            ? readyOptions.logicalWsPort
+            : null;
+        let persistedWsUrl = this.config.wsUrl;
+        if (isEphemeral) {
+          this.activeTransportWsUrl = wsUrl;
+          this.activeTransportIsEphemeral = true;
+          if (logicalPort !== null) {
+            persistedWsUrl = `ws://127.0.0.1:${logicalPort}`;
+          } else if (isLikelyEphemeralLoopbackWsUrl(persistedWsUrl)) {
+            const fallbackPort = this.controller.getSettings().wslWsPort || 3021;
+            persistedWsUrl = `ws://127.0.0.1:${fallbackPort}`;
+          }
+        } else {
+          this.activeTransportWsUrl = null;
+          this.activeTransportIsEphemeral = false;
+          persistedWsUrl = wsUrl;
+        }
         const nextConfig: OneBotConnectionConfig = {
           ...this.config,
-          wsUrl,
+          wsUrl: persistedWsUrl,
           implementation: "neronet",
           ...(selfId ? { botQqId: selfId } : {}),
         };
@@ -1169,15 +1228,34 @@ export class QqPluginRuntime {
         }
         this.config = nextConfig;
         this.router.updateConfig(this.config);
-        // Never overwrite persisted `onebot-config.json` with an ephemeral random WSL tunnel port
-        // (`ws://127.0.0.1:<random>`) that dies on the next Prismux upgrade/restart!
-        const configToPersist: OneBotConnectionConfig = readyOptions?.isEphemeralTunnel
-          ? { ...nextConfig, wsUrl: previousPersistedWsUrl }
-          : nextConfig;
-        savePersistedOneBotConfig(this.pluginDataDir, configToPersist);
+        savePersistedOneBotConfig(this.pluginDataDir, this.config);
         await this.connectTransport({ force: readyOptions?.force === true });
       },
     });
+
+    // Auto-heal legacy polluted `onebot-config.json` that previously persisted an ephemeral WSL tunnel port
+    // (49152–65535) back to the clean mode logical port without touching ownerQqId or authorizedGroups.
+    if (!options?.initialConfig?.wsUrl && isLikelyEphemeralLoopbackWsUrl(this.config.wsUrl)) {
+      const settings = this.controller.getSettings();
+      const healedPort =
+        settings.activeMode === "wsl-linux"
+          ? settings.wslWsPort
+          : settings.activeMode === "win-isolated"
+            ? settings.winIsolatedWsPort
+            : settings.winLocalWsPort;
+      const pollutedWsUrl = this.config.wsUrl;
+      const healedWsUrl = `ws://127.0.0.1:${healedPort}`;
+      this.config = { ...this.config, wsUrl: healedWsUrl };
+      this.router.updateConfig(this.config);
+      savePersistedOneBotConfig(this.pluginDataDir, this.config);
+      this.controller
+        .getLogBuffer()
+        .push(
+          "info",
+          "onebot",
+          `检测到历史临时穿透端口残留 (${pollutedWsUrl})，已自动修正持久化配置为 ${healedWsUrl}。`,
+        );
+    }
   }
 
   isDisposed(): boolean {
@@ -1210,6 +1288,12 @@ export class QqPluginRuntime {
       pluginVersion: PLUGIN_QQ_VERSION,
       realm: this.ctx.realm,
       wsConnected: this.wsBridge?.isConnected() ?? false,
+      ...(this.activeTransportWsUrl
+        ? {
+            activeTransportWsUrl: this.activeTransportWsUrl,
+            isEphemeralTunnel: this.activeTransportIsEphemeral,
+          }
+        : {}),
       chiefBridgeConnected: this.chiefBridgeConnected,
       config: sanitizeOneBotConfig(this.config),
       loopbackHistoryCount: this.loopback.getTranscript().length,
@@ -2872,6 +2956,33 @@ export class QqPluginRuntime {
     return { ok: true, sentCount, cardCount };
   }
 
+  /**
+   * Short bounded self-healing wait for outbound sends (Chief DM / group replies / native actions):
+   * if NeroNet is ready or `OneBotWsBridge` is mid-reconnect during a transient blip, wait/trigger
+   * a quick reconnect up to `timeoutMs` instead of immediately failing with "OneBot WebSocket 未连接".
+   * Returns `null` immediately (0ms) when the instance is stopped/offline so tests and offline calls never stall.
+   */
+  private async ensureConnectedForOutbound(timeoutMs = 5_000): Promise<OneBotWsBridge | null> {
+    if (this.disposed) return null;
+    if (this.wsBridge?.isConnected()) return this.wsBridge;
+    const phase = this.controller.getSnapshot().phase;
+    const bridgeReconnecting = this.wsBridge?.isReconnecting() === true;
+    if (phase !== "ready" && !bridgeReconnecting) {
+      return null;
+    }
+    const deadline = Date.now() + Math.max(400, timeoutMs);
+    if (!bridgeReconnecting && !this.connectTransportInFlight) {
+      void this.controller.triggerOneBotReconnect().catch(() => undefined);
+    }
+    while (!this.disposed && Date.now() < deadline) {
+      if (this.wsBridge?.isConnected()) {
+        return this.wsBridge;
+      }
+      await new Promise((resolveWait) => setTimeout(resolveWait, 150));
+    }
+    return this.wsBridge?.isConnected() ? this.wsBridge : null;
+  }
+
   async sendPrivateToOwner(
     text: string,
     options?: {
@@ -2888,7 +2999,10 @@ export class QqPluginRuntime {
     if (this.disposed) return { ok: false, error: "QQ 插件已卸载" };
     const ownerId = this.config.ownerQqId.trim();
     if (!ownerId) return { ok: false, error: "未配置唯一主人 QQ 号" };
-    if (!this.wsBridge?.isConnected()) {
+    const bridge = this.wsBridge?.isConnected()
+      ? this.wsBridge
+      : await this.ensureConnectedForOutbound(5_000);
+    if (!bridge) {
       return { ok: false, error: "OneBot WebSocket 未连接" };
     }
     const allowSegment =
@@ -2896,7 +3010,7 @@ export class QqPluginRuntime {
     const allowReportCards = options?.segmented !== false;
     try {
       const res = await this.deliverPlannedReply({
-        bridge: this.wsBridge,
+        bridge,
         target: { kind: "private", userId: ownerId },
         rawText: text,
         allowSegment,
@@ -2933,14 +3047,17 @@ export class QqPluginRuntime {
     if (!cleanGroupId || !this.config.authorizedGroups.includes(cleanGroupId)) {
       return { ok: false, error: `群 ${cleanGroupId || "(空)"} 不在授权白名单内。` };
     }
-    if (!this.wsBridge?.isConnected()) {
+    const bridge = this.wsBridge?.isConnected()
+      ? this.wsBridge
+      : await this.ensureConnectedForOutbound(5_000);
+    if (!bridge) {
       return { ok: false, error: "OneBot WebSocket 未连接" };
     }
     const allowSegment = meta?.segmented !== false && this.governance.features.enableMultiSegment;
     const allowReportCards = meta?.segmented !== false;
     try {
       const res = await this.deliverPlannedReply({
-        bridge: this.wsBridge,
+        bridge,
         target: { kind: "group", groupId: cleanGroupId },
         rawText: text,
         allowSegment,
@@ -2977,10 +3094,12 @@ export class QqPluginRuntime {
     if (this.disposed) {
       return { ok: false, action: request.action, error: "QQ 插件已卸载。" };
     }
-    if (!this.wsBridge?.isConnected()) {
+    const bridge = this.wsBridge?.isConnected()
+      ? this.wsBridge
+      : await this.ensureConnectedForOutbound(5_000);
+    if (!bridge) {
       return { ok: false, action: request.action, error: "OneBot WebSocket 未连接。" };
     }
-    const bridge = this.wsBridge;
     const checkGroupAuthorized = (gid: string | undefined): string | null => {
       const clean = gid?.trim() ?? "";
       if (!clean || !this.config.authorizedGroups.includes(clean)) {
@@ -4272,10 +4391,17 @@ export class QqPluginRuntime {
         : {}),
       ...(effectiveToken !== undefined ? { accessToken: effectiveToken } : {}),
     };
+    const wsUrlChanged = mergedConfig.wsUrl !== this.config.wsUrl;
     const transportChanged =
-      mergedConfig.wsUrl !== this.config.wsUrl ||
+      wsUrlChanged ||
       mergedConfig.mode !== this.config.mode ||
       mergedConfig.accessToken !== this.config.accessToken;
+
+    if (wsUrlChanged || mergedConfig.mode !== this.config.mode) {
+      // User explicitly changed the configured endpoint/mode: drop any active ephemeral tunnel override.
+      this.activeTransportWsUrl = null;
+      this.activeTransportIsEphemeral = false;
+    }
 
     this.config = mergedConfig;
     this.capabilityAdapter.setImplementation(mergedConfig.implementation ?? "neronet");
@@ -4328,14 +4454,23 @@ export class QqPluginRuntime {
       }
       this.capabilityAdapter.setImplementation(this.config.implementation ?? "neronet");
       this.capabilityAdapter.resetForNewConnection();
-      const bridge = new OneBotWsBridge(this.config, {
+      const effectiveTransportWsUrl = this.activeTransportWsUrl ?? this.config.wsUrl;
+      const transportLabel =
+        this.activeTransportIsEphemeral && this.activeTransportWsUrl
+          ? `${this.config.wsUrl} via ${this.activeTransportWsUrl}`
+          : effectiveTransportWsUrl;
+      const bridgeConfig: OneBotConnectionConfig = {
+        ...this.config,
+        wsUrl: effectiveTransportWsUrl,
+      };
+      const bridge = new OneBotWsBridge(bridgeConfig, {
         autoReconnect: this.config.mode === "forward-ws",
         handshakeTimeoutMs: 10_000,
         onOpen: () => {
           if (!this.disposed) {
             this.controller
               .getLogBuffer()
-              .push("info", "onebot", `OneBot WebSocket 通道已连通 (${this.config.wsUrl})。`);
+              .push("info", "onebot", `OneBot WebSocket 通道已连通 (${transportLabel})。`);
             this.capabilityAdapter.resetForNewConnection();
             void this.capabilityAdapter.probe(bridge).catch(() => undefined);
           }
@@ -4347,7 +4482,7 @@ export class QqPluginRuntime {
               .push(
                 "warn",
                 "onebot",
-                `OneBot WebSocket 连接已断开，正在自动重连 (${this.config.wsUrl})…`,
+                `OneBot WebSocket 连接已断开，正在自动重连 (${transportLabel})…`,
               );
           }
         },
@@ -4858,17 +4993,19 @@ export class QqPluginRuntime {
     }
   }
 
-  async dispose(): Promise<void> {
+  async dispose(options?: { readonly reason?: QqControllerDisposeReason }): Promise<void> {
     if (this.disposed) {
       return;
     }
     this.disposed = true;
+    this.activeTransportWsUrl = null;
+    this.activeTransportIsEphemeral = false;
     if (this.wsBridge !== null) {
       const bridge = this.wsBridge;
       this.wsBridge = null;
       await bridge.close().catch(() => undefined);
     }
-    await this.controller.dispose();
+    await this.controller.dispose(options);
     this.pacingEngine.dispose();
     this.loopback.dispose();
     this.notifications.length = 0;
@@ -5499,11 +5636,12 @@ export function applyWithOptions(
     realm: ctx.realm,
   });
 
-  ctx.effect(async () => {
-    await runtime.dispose();
+  ctx.effect(async (reason) => {
+    await runtime.dispose(reason ? { reason } : undefined);
     runtimeByContext.delete(ctx);
     ctx.logger.info("Disposed @prismux/plugin-qq runtime", {
       realm: ctx.realm,
+      ...(reason ? { reason } : {}),
     });
   });
 

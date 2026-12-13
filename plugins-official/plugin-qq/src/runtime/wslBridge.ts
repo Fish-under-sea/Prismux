@@ -34,9 +34,10 @@ export function buildWslTcpBridgeBashScript(targetPort: number): string {
     `const net = require("node:net");`,
     `const s = net.connect({ host: "127.0.0.1", port: ${safePort} });`,
     `s.setNoDelay(true);`,
+    `s.setKeepAlive(true, 15000);`,
     `s.on("connect", () => { process.stdin.pipe(s); s.pipe(process.stdout); });`,
     `const done = () => { try { s.destroy(); } catch {} process.exit(0); };`,
-    `s.on("error", () => process.exit(1));`,
+    `s.on("error", (e) => { try { process.stderr.write(String((e && e.code) || e)); } catch {} process.exit(1); });`,
     `s.on("close", done);`,
     `process.stdin.on("end", () => { try { s.end(); } catch {} });`,
     `process.stdin.on("error", done);`,
@@ -62,9 +63,17 @@ class WslStdioSocketDuplex extends Duplex {
     super();
     this.child = child;
 
+    child.stdin?.on("error", () => {
+      // Ignore EPIPE when the WSL bridge exits mid-write (e.g. large audio/image frame during teardown).
+      if (!this.disposed) {
+        this.destroy();
+      }
+    });
     child.stdout?.on("data", (chunk: Buffer) => {
       if (!this.disposed) {
-        this.push(chunk);
+        if (!this.push(chunk)) {
+          child.stdout?.pause();
+        }
       }
     });
     child.stdout?.on("end", () => {
@@ -85,7 +94,9 @@ class WslStdioSocketDuplex extends Duplex {
   }
 
   override _read(): void {
-    // Driven by child.stdout 'data' events.
+    if (!this.disposed) {
+      this.child.stdout?.resume();
+    }
   }
 
   override _write(
@@ -699,6 +710,7 @@ export class WslRawTcpTunnel {
     const server = net.createServer((clientSocket) => {
       this.activeSockets.add(clientSocket);
       clientSocket.setNoDelay(true);
+      clientSocket.setKeepAlive(true, 15_000);
       const child = spawnWslStdioPipe({
         distro: this.distro,
         script: buildWslTcpBridgeBashScript(this.targetPort),
@@ -815,6 +827,39 @@ export async function probeNeroNetStatusInsideWsl(
       selfId: null,
       rawStatusCode: null,
     };
+  }
+}
+
+/**
+ * Checks whether a loopback TCP port is actively listening inside the given WSL2 distro.
+ * Used before falling back from an authoritative runtime OneBot port (e.g. 3021) to a static
+ * config port (e.g. 3001) so transient handshake errors never switch onto a dead port.
+ */
+export async function probeWslTcpPortListening(distro: string, port: number): Promise<boolean> {
+  const safePort = Math.max(1, Math.min(65535, Math.floor(port)));
+  const js = [
+    `const net = require("node:net");`,
+    `const s = net.connect({ host: "127.0.0.1", port: ${safePort} });`,
+    `s.setTimeout(600);`,
+    `s.on("connect", () => { s.destroy(); process.exit(0); });`,
+    `s.on("timeout", () => { s.destroy(); process.exit(2); });`,
+    `s.on("error", () => process.exit(1));`,
+  ].join(" ");
+  const script = [
+    ...buildWslWorkdirGuardLines(),
+    `NODE_BIN="node"`,
+    `if [ -x "\${WORKDIR:?}/neronet/node" ]; then NODE_BIN="\${WORKDIR:?}/neronet/node"; fi`,
+    `"$NODE_BIN" -e '${js.replace(/'/g, "'\\''")}'`,
+  ].join("\n");
+  try {
+    await execWslBashScript({
+      distro,
+      script,
+      timeoutMs: 4_000,
+    });
+    return true;
+  } catch {
+    return false;
   }
 }
 

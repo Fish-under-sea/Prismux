@@ -1377,6 +1377,9 @@ function attachWsFrameReader(
   });
 
   socket.on("close", () => {
+    if (closed) {
+      return;
+    }
     closed = true;
     onClose();
   });
@@ -1429,6 +1432,7 @@ export class OneBotWsBridge {
   private connected = false;
   private closedManually = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectInFlight = false;
   private reconnectAttempt = 0;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private heartbeatProbeInFlight = false;
@@ -1451,7 +1455,11 @@ export class OneBotWsBridge {
   }
 
   isReconnecting(): boolean {
-    return !this.closedManually && !this.connected && this.reconnectTimer !== null;
+    return (
+      !this.closedManually &&
+      !this.connected &&
+      (this.reconnectTimer !== null || this.reconnectInFlight)
+    );
   }
 
   getListeningPort(): number | null {
@@ -1545,7 +1553,8 @@ export class OneBotWsBridge {
       this.closedManually ||
       this.handlers.autoReconnect !== true ||
       this.config.mode !== "forward-ws" ||
-      this.reconnectTimer !== null
+      this.reconnectTimer !== null ||
+      this.reconnectInFlight
     ) {
       return;
     }
@@ -1555,10 +1564,17 @@ export class OneBotWsBridge {
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       if (this.closedManually || this.connected) return;
-      void this.connectForwardWs().catch((err) => {
-        this.handlers.onError?.(err instanceof Error ? err : new Error(String(err)));
-        this.scheduleForwardReconnect();
-      });
+      this.reconnectInFlight = true;
+      void this.connectForwardWs()
+        .catch((err) => {
+          this.handlers.onError?.(err instanceof Error ? err : new Error(String(err)));
+        })
+        .finally(() => {
+          this.reconnectInFlight = false;
+          if (!this.closedManually && !this.connected) {
+            this.scheduleForwardReconnect();
+          }
+        });
     }, Math.round(delay));
     if (typeof this.reconnectTimer.unref === "function") {
       this.reconnectTimer.unref();

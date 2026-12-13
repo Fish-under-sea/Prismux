@@ -358,6 +358,7 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
             login: false,
             script: `bash -n <<'__PMX_EOF__'\n${s}\n__PMX_EOF__`,
             timeoutMs: 10_000,
+            allowInTest: true,
           });
         }
       }

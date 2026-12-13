@@ -53,6 +53,7 @@ import {
   NERONET_WEBUI_PROXY_PREFERRED_PORT,
   NERONET_WEBUI_USERNAME_HINT,
   probeNeroNetStatusInsideWsl,
+  probeWslTcpPortListening,
   readNeroNetMetadataAndSecrets,
   WslRawTcpTunnel,
   WslWebUiProxy,
@@ -248,6 +249,13 @@ export function toWslMountPath(windowsPath: string): string | null {
   return `/mnt/${drive}/${rest}`;
 }
 
+export type QqControllerDisposeReason =
+  | "host_exit"
+  | "upgrade"
+  | "reload"
+  | "disable"
+  | "uninstall";
+
 export interface QqAutoStartResult {
   readonly started: boolean;
   readonly adopted: boolean;
@@ -264,10 +272,16 @@ export interface QqRuntimeControllerOptions {
     wsUrl: string,
     selfId: string | null,
     accessToken?: string | null,
-    options?: { readonly force?: boolean; readonly isEphemeralTunnel?: boolean },
+    options?: {
+      readonly force?: boolean;
+      readonly isEphemeralTunnel?: boolean;
+      readonly logicalWsPort?: number;
+    },
   ) => Promise<void> | void;
+  readonly onRuntimeOffline?: (reason: string) => Promise<void> | void;
   readonly metadataReader?: typeof readNeroNetMetadataAndSecrets;
   readonly wslStatusProber?: (distro: string, port: number) => Promise<NeroNetStatusProbe>;
+  readonly wslPortListeningProber?: (distro: string, port: number) => Promise<boolean>;
   readonly winStatusProber?: (port: number) => Promise<NeroNetStatusProbe>;
   readonly portPreflightRunner?: typeof portOwnershipGuard.preflightPorts;
   readonly wslDependencyInspector?: (distro: string) => Promise<WslDependencyReport>;
@@ -280,6 +294,9 @@ export interface QqRuntimeControllerOptions {
     }[];
   }>;
   readonly autoStartRetryDelaysMs?: readonly number[];
+  readonly statusPollIntervalMs?: number;
+  readonly unexpectedDownRecoveryCooldownMs?: number;
+  readonly authoritativePortRetryDelayMs?: number;
   readonly winQqProcessLister?: () => Promise<readonly { readonly pid: number }[]>;
   readonly winQqExecutableDetector?: (preferredPath?: string) => Promise<string | null>;
   readonly stopSupervisorOverride?: (
@@ -314,10 +331,16 @@ export class QqRuntimeController {
     wsUrl: string,
     selfId: string | null,
     accessToken?: string | null,
-    options?: { readonly force?: boolean; readonly isEphemeralTunnel?: boolean },
+    options?: {
+      readonly force?: boolean;
+      readonly isEphemeralTunnel?: boolean;
+      readonly logicalWsPort?: number;
+    },
   ) => Promise<void> | void;
+  private readonly onRuntimeOffline?: (reason: string) => Promise<void> | void;
   private readonly metadataReader: typeof readNeroNetMetadataAndSecrets;
   private readonly wslStatusProber: (distro: string, port: number) => Promise<NeroNetStatusProbe>;
+  private readonly wslPortListeningProber: (distro: string, port: number) => Promise<boolean>;
   private readonly winStatusProber: (port: number) => Promise<NeroNetStatusProbe>;
   private readonly portPreflightRunner: typeof portOwnershipGuard.preflightPorts;
   private readonly wslDependencyInspector: (distro: string) => Promise<WslDependencyReport>;
@@ -330,6 +353,9 @@ export class QqRuntimeController {
     }[];
   }>;
   private readonly autoStartRetryDelaysMs: readonly number[];
+  private readonly statusPollIntervalMs: number;
+  private readonly unexpectedDownRecoveryCooldownMs: number;
+  private readonly authoritativePortRetryDelayMs: number;
   private readonly winQqProcessLister: () => Promise<readonly { readonly pid: number }[]>;
   private readonly winQqExecutableDetector: (preferredPath?: string) => Promise<string | null>;
   private readonly stopSupervisorOverride?: (
@@ -345,6 +371,10 @@ export class QqRuntimeController {
   private settings: QqModeRuntimeSettings;
   private phase: QqLifecyclePhase = "stopped";
   private runningMode: QqRuntimeMode | null = null;
+  private ownedOrAdoptedRuntime = false;
+  private consecutiveUnreachablePolls = 0;
+  private unexpectedDownRecoveryInFlight = false;
+  private unexpectedDownRecoveryTimestamps: number[] = [];
   private runningIsolatedHomeDir: string | null = null;
   private runningWslDistro: string | null = null;
   private statusMessage = "未启动（请选择运行模式并点击启动）";
@@ -397,13 +427,21 @@ export class QqRuntimeController {
     this.isOneBotConnected = options?.isOneBotConnected;
     this.isOneBotReconnecting = options?.isOneBotReconnecting;
     this.onReadyForOneBot = options?.onReadyForOneBot;
+    this.onRuntimeOffline = options?.onRuntimeOffline;
     this.metadataReader = options?.metadataReader ?? readNeroNetMetadataAndSecrets;
     this.wslStatusProber = options?.wslStatusProber ?? probeNeroNetStatusInsideWsl;
+    this.wslPortListeningProber = options?.wslPortListeningProber ?? probeWslTcpPortListening;
     this.winStatusProber = options?.winStatusProber ?? probeNeroNetStatusEndpoint;
     this.portPreflightRunner = options?.portPreflightRunner ?? portOwnershipGuard.preflightPorts;
     this.wslDependencyInspector = options?.wslDependencyInspector ?? inspectWslDistroDependencies;
     this.wslDistroLister = options?.wslDistroLister ?? listWslDistros;
     this.autoStartRetryDelaysMs = options?.autoStartRetryDelaysMs ?? [8_000, 16_000];
+    this.statusPollIntervalMs = Math.max(50, options?.statusPollIntervalMs ?? 3_000);
+    this.unexpectedDownRecoveryCooldownMs = Math.max(
+      0,
+      options?.unexpectedDownRecoveryCooldownMs ?? 30_000,
+    );
+    this.authoritativePortRetryDelayMs = Math.max(0, options?.authoritativePortRetryDelayMs ?? 600);
     this.winQqProcessLister = options?.winQqProcessLister ?? listRunningWindowsQqProcesses;
     this.winQqExecutableDetector =
       options?.winQqExecutableDetector ??
@@ -926,7 +964,12 @@ export class QqRuntimeController {
       readonly forceRebuildTunnel?: boolean;
       readonly forceTransport?: boolean;
     },
-  ): Promise<string> {
+  ): Promise<{
+    readonly wsUrl: string;
+    readonly logicalWsUrl: string;
+    readonly isEphemeralTunnel: boolean;
+    readonly wsPort: number;
+  }> {
     const meta = await this.syncNeroNetMetadata(mode, options?.forceMetadata === true);
     const fallbackLocalToken =
       meta.onebotAccessToken === undefined && !meta.localToken
@@ -934,53 +977,121 @@ export class QqRuntimeController {
         : null;
     const portCandidates = this.resolveOneBotPortCandidates(mode, meta);
     const tokenCandidates = this.resolveOneBotTokenCandidates(meta, fallbackLocalToken);
+    const authoritativePort =
+      typeof meta.runtimeWsPort === "number" &&
+      Number.isInteger(meta.runtimeWsPort) &&
+      meta.runtimeWsPort >= 1 &&
+      meta.runtimeWsPort <= 65535
+        ? meta.runtimeWsPort
+        : null;
+    const distro =
+      mode === "wsl-linux" ? (this.runningWslDistro ?? this.settings.wslDistro.trim()) : "";
     let lastErr: unknown = null;
 
     for (let pIdx = 0; pIdx < portCandidates.length; pIdx += 1) {
       const wsPort = portCandidates[pIdx]!;
-      const { wsUrl, isEphemeralTunnel } = await this.resolveOneBotWsUrl(mode, wsPort, {
-        forceRebuildTunnel: options?.forceRebuildTunnel === true || pIdx > 0,
-      });
+      const isAuthoritative =
+        pIdx === 0 && authoritativePort !== null && wsPort === authoritativePort;
 
-      let switchToNextPort = false;
-      for (let tIdx = 0; tIdx < tokenCandidates.length; tIdx += 1) {
-        const token = tokenCandidates[tIdx] ?? null;
-        try {
-          await this.onReadyForOneBot?.(wsUrl, this.botUin ?? meta.botUin, token, {
-            force: options?.forceTransport === true || pIdx > 0 || tIdx > 0,
-            isEphemeralTunnel,
-          });
-          this.effectiveWsPort = wsPort;
-          this.oneBotConnectFailures = 0;
-          this.oneBotConnectedForRun = true;
-          return wsUrl;
-        } catch (err) {
-          lastErr = err;
-          if (tIdx + 1 < tokenCandidates.length && this.isOneBotAuthRejectedError(err)) {
-            this.logs.push(
-              "warn",
-              "onebot",
-              `OneBot WS 鉴权未通过（端口 ${wsPort}，尝试第 ${tIdx + 1}/${tokenCandidates.length} 组令牌），正在自动切换回退令牌重试…`,
-            );
-            continue;
-          }
-          if (pIdx + 1 < portCandidates.length && this.isOneBotPortTransportError(err)) {
-            this.logs.push(
-              "warn",
-              "onebot",
-              `OneBot WS 端口 ${wsPort} 连接未响应（${err instanceof Error ? err.message : String(err)}），正在自动切换候选端口 ${portCandidates[pIdx + 1]} 重试…`,
-            );
-            switchToNextPort = true;
-            break;
-          }
-          throw err;
+      // Never blindly switch away from an authoritative live runtimeWsPort (e.g. 3021) onto a dead
+      // static onebot_<uin>.json port (e.g. 3001) in WSL mode unless that fallback port is actually listening.
+      if (pIdx > 0 && authoritativePort !== null && mode === "wsl-linux" && distro) {
+        const candidateListening = await this.wslPortListeningProber(distro, wsPort).catch(
+          () => false,
+        );
+        if (!candidateListening) {
+          this.logs.push(
+            "info",
+            "onebot",
+            `候选静态端口 ${wsPort} 在 WSL (${distro}) 中未监听，跳过切换以保持权威运行端口 ${authoritativePort}。`,
+          );
+          continue;
         }
       }
+
+      const maxPortAttempts = isAuthoritative ? 2 : 1;
+      let switchToNextPort = false;
+
+      for (let attempt = 0; attempt < maxPortAttempts; attempt += 1) {
+        if (attempt > 0 && this.authoritativePortRetryDelayMs > 0) {
+          await new Promise((resolveWait) =>
+            setTimeout(resolveWait, this.authoritativePortRetryDelayMs),
+          );
+          if (this.disposed) {
+            throw new Error("QQ 控制器已释放，中止 OneBot 连接重试。");
+          }
+        }
+        const { wsUrl, isEphemeralTunnel } = await this.resolveOneBotWsUrl(mode, wsPort, {
+          forceRebuildTunnel: options?.forceRebuildTunnel === true || pIdx > 0 || attempt > 0,
+        });
+
+        let retrySamePort = false;
+        for (let tIdx = 0; tIdx < tokenCandidates.length; tIdx += 1) {
+          const token = tokenCandidates[tIdx] ?? null;
+          try {
+            await this.onReadyForOneBot?.(wsUrl, this.botUin ?? meta.botUin, token, {
+              force: options?.forceTransport === true || pIdx > 0 || tIdx > 0 || attempt > 0,
+              isEphemeralTunnel,
+              logicalWsPort: wsPort,
+            });
+            this.effectiveWsPort = wsPort;
+            this.oneBotConnectFailures = 0;
+            this.oneBotConnectedForRun = true;
+            return {
+              wsUrl,
+              logicalWsUrl: `ws://127.0.0.1:${wsPort}`,
+              isEphemeralTunnel,
+              wsPort,
+            };
+          } catch (err) {
+            lastErr = err;
+            if (tIdx + 1 < tokenCandidates.length && this.isOneBotAuthRejectedError(err)) {
+              this.logs.push(
+                "warn",
+                "onebot",
+                `OneBot WS 鉴权未通过（端口 ${wsPort}，尝试第 ${tIdx + 1}/${tokenCandidates.length} 组令牌），正在自动切换回退令牌重试…`,
+              );
+              continue;
+            }
+            if (this.isOneBotPortTransportError(err)) {
+              if (attempt + 1 < maxPortAttempts) {
+                this.logs.push(
+                  "warn",
+                  "onebot",
+                  `权威 OneBot WS 端口 ${wsPort} 首次连接未响应（${err instanceof Error ? err.message : String(err)}），正在重建隧道快速重试一次…`,
+                );
+                retrySamePort = true;
+                break;
+              }
+              if (pIdx + 1 < portCandidates.length) {
+                this.logs.push(
+                  "warn",
+                  "onebot",
+                  `OneBot WS 端口 ${wsPort} 连接未响应（${err instanceof Error ? err.message : String(err)}），正在核查候选端口 ${portCandidates[pIdx + 1]}…`,
+                );
+                switchToNextPort = true;
+                break;
+              }
+            }
+            if (mode === "wsl-linux") {
+              await this.closeWslOneBotTunnel();
+            }
+            throw err;
+          }
+        }
+        if (!retrySamePort) {
+          break;
+        }
+      }
+
       if (!switchToNextPort) {
         break;
       }
     }
 
+    if (mode === "wsl-linux") {
+      await this.closeWslOneBotTunnel();
+    }
     throw lastErr instanceof Error ? lastErr : new Error(String(lastErr ?? "OneBot 连接失败"));
   }
 
@@ -1046,19 +1157,92 @@ export class QqRuntimeController {
     return probe;
   }
 
-  async triggerOneBotReconnect(): Promise<{ ok: boolean; wsUrl: string | null; message: string }> {
+  async triggerOneBotReconnect(): Promise<{
+    ok: boolean;
+    wsUrl: string | null;
+    logicalWsUrl?: string;
+    isEphemeralTunnel?: boolean;
+    restartedRuntime?: boolean;
+    message: string;
+  }> {
     this.assertActive();
     const mode = this.runningMode ?? this.settings.activeMode;
+    const probe = await this.probeStatusForMode(mode);
+    if (this.disposed) {
+      throw new Error("QQ 控制器已释放。");
+    }
+    this.neronetProbe = probe;
+
+    if (!probe.reachable) {
+      this.oneBotConnectedForRun = false;
+      this.oneBotConnectInFlight = false;
+      this.oneBotReconnectingSinceAt = 0;
+      await this.closeWslOneBotTunnel();
+      await this.onRuntimeOffline?.("NeroNet 状态端口无响应，运行实例已离线");
+      const logicalWsUrl = `ws://127.0.0.1:${this.resolveActiveWsPort(mode)}`;
+      if (this.settings.licenseAccepted) {
+        this.logs.push(
+          "warn",
+          "onebot",
+          "点击重连 OneBot 时检测到 NeroNet 实例已离线，正在自动重新拉起实例…",
+        );
+        if (this.startModeOverride) {
+          await this.startModeOverride(mode);
+        } else {
+          await this.startMode(mode);
+        }
+        return {
+          ok: true,
+          wsUrl: null,
+          logicalWsUrl,
+          isEphemeralTunnel: false,
+          restartedRuntime: true,
+          message:
+            "检测到 NeroNet 运行实例已离线，已自动重新拉起；请稍候约 5–10 秒自动连通 OneBot。",
+        };
+      }
+      const errMsg =
+        "NeroNet 运行实例当前已离线（5100 状态端口无响应），请先确认许可协议并启动实例。";
+      this.phase = "error";
+      this.lastError = errMsg;
+      this.statusMessage = errMsg;
+      throw new Error(errMsg);
+    }
+
+    if (probe.waitingForLogin) {
+      this.phase = "waiting_login";
+      this.statusMessage = "等待扫码登录机器人 QQ…";
+      throw new Error("NeroNet 正在等待 QQ 扫码登录，登录成功后将自动连通 OneBot。");
+    }
+
+    if (!probe.ready) {
+      this.phase = "starting";
+      this.statusMessage = probe.reason ? `初始化中：${probe.reason}` : `状态：${probe.state}`;
+      throw new Error(`NeroNet 正在初始化中（state=${probe.state}），请稍候几秒再试。`);
+    }
+
     this.oneBotConnectedForRun = false;
     this.oneBotConnectInFlight = false;
     this.lastOneBotConnectAttemptAt = Date.now();
-    const wsUrl = await this.connectOneBotWithFallback(mode, {
+    const connected = await this.connectOneBotWithFallback(mode, {
       forceMetadata: true,
       forceRebuildTunnel: true,
       forceTransport: true,
     });
-    this.logs.push("info", "onebot", `已重新建立 OneBot v11 WebSocket 连接 (${wsUrl})。`);
-    return { ok: true, wsUrl, message: `已连接 ${wsUrl}` };
+    this.logs.push(
+      "info",
+      "onebot",
+      connected.isEphemeralTunnel
+        ? `已重新建立 OneBot v11 WebSocket 连接 (${connected.logicalWsUrl} via ${connected.wsUrl})。`
+        : `已重新建立 OneBot v11 WebSocket 连接 (${connected.logicalWsUrl})。`,
+    );
+    return {
+      ok: true,
+      wsUrl: connected.isEphemeralTunnel ? connected.logicalWsUrl : connected.wsUrl,
+      logicalWsUrl: connected.logicalWsUrl,
+      isEphemeralTunnel: connected.isEphemeralTunnel,
+      message: `已连接 ${connected.logicalWsUrl}`,
+    };
   }
 
   private clearAutoStartRetryTimer(): void {
@@ -1162,6 +1346,8 @@ export class QqRuntimeController {
       return false;
     }
     this.runningMode = mode;
+    this.ownedOrAdoptedRuntime = true;
+    this.consecutiveUnreachablePolls = 0;
     if (mode === "wsl-linux") {
       this.runningWslDistro = this.settings.wslDistro.trim();
     } else if (mode === "win-isolated") {
@@ -1775,6 +1961,8 @@ export class QqRuntimeController {
       const existingProbe = await this.probeStatusForMode("wsl-linux");
       if (existingProbe.reachable) {
         this.runningMode = "wsl-linux";
+        this.ownedOrAdoptedRuntime = true;
+        this.consecutiveUnreachablePolls = 0;
         this.runningWslDistro = this.settings.wslDistro.trim();
         this.neronetProbe = existingProbe;
         const mismatchSignal = detectAccountMismatchInStatusProbe(existingProbe);
@@ -1837,6 +2025,8 @@ export class QqRuntimeController {
       } else {
         await this.startWslLinuxMode();
       }
+      this.ownedOrAdoptedRuntime = true;
+      this.consecutiveUnreachablePolls = 0;
       this.startStatusPolling(mode);
       return this.getSnapshot();
     } catch (err) {
@@ -1865,6 +2055,8 @@ export class QqRuntimeController {
     const prevIsolatedHome = this.runningIsolatedHomeDir;
     const prevWslDistro = this.runningWslDistro;
     this.runningMode = null;
+    this.ownedOrAdoptedRuntime = false;
+    this.consecutiveUnreachablePolls = 0;
     this.runningIsolatedHomeDir = null;
     this.runningWslDistro = null;
 
@@ -1881,7 +2073,9 @@ export class QqRuntimeController {
     }
 
     const skipWslStop = options?.preserveExternalWslSupervisor === true;
-    const allowStrayCheck = !this.disposed || options?.forceStopOnDispose === true;
+    // Only explicit (pre-dispose) stopMode() calls may probe and stop an external unowned WSL supervisor.
+    // Disposing a controller that never launched/adopted a runtime must NEVER assassinate a live WSL instance.
+    const allowStrayCheck = !this.disposed;
     if (prevMode) {
       if (!(skipWslStop && prevMode === "wsl-linux")) {
         await this.stopManagedNeroNetSupervisor(prevMode, prevIsolatedHome, prevWslDistro);
@@ -2086,25 +2280,37 @@ export class QqRuntimeController {
     return { ...this.qr };
   }
 
-  async dispose(): Promise<void> {
+  async dispose(options?: { readonly reason?: QqControllerDisposeReason }): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
     this.clearAutoStartRetryTimer();
-    if (this.settings.autoStopOnHostExit) {
+    const reason = options?.reason;
+    const isHotReplace = reason === "upgrade" || reason === "reload";
+    const ownsLiveRuntime = this.runningMode !== null || this.ownedOrAdoptedRuntime;
+
+    if (!isHotReplace && this.settings.autoStopOnHostExit && ownsLiveRuntime) {
       this.logs.push(
         "info",
         "controller",
-        "「关闭软件自动释放并关闭 QQBOT」已开启，正在释放全部受管进程、隧道与端口…",
+        "「关闭软件自动释放并关闭 QQBOT」已开启，正在释放本实例托管的运行进程、隧道与端口…",
       );
       await this.stopMode({
         preserveExternalWslSupervisor: false,
-        forceStopOnDispose: true,
       });
       return;
     }
 
-    // autoStopOnHostExit === false: detach Prismux-side pollers/proxies/handles cleanly
-    // while leaving external NeroNet / QQ / WSL2 background processes running for 24h hosting.
+    if (isHotReplace && ownsLiveRuntime) {
+      this.logs.push(
+        "info",
+        "controller",
+        "检测到插件热升级或重载，已保留外部 NeroNet 运行实例，待新版本挂载后秒级无损接管。",
+      );
+    }
+
+    // Detach Prismux-side pollers/proxies/handles cleanly while leaving external
+    // NeroNet / QQ / WSL2 background processes intact (e.g. plugin upgrade, 24h hosting,
+    // or disposing a controller that never started/adopted any runtime).
     this.clearPollTimer();
     await this.closeWebUiProxy();
     await this.closeWslOneBotTunnel();
@@ -2125,6 +2331,8 @@ export class QqRuntimeController {
       this.isolatedQqChild = null;
     }
     this.runningMode = null;
+    this.ownedOrAdoptedRuntime = false;
+    this.consecutiveUnreachablePolls = 0;
     this.runningIsolatedHomeDir = null;
     this.runningWslDistro = null;
     this.oneBotConnectedForRun = false;
@@ -2626,10 +2834,95 @@ export class QqRuntimeController {
     }
   }
 
+  private async handleUnexpectedRuntimeOffline(mode: QqRuntimeMode): Promise<void> {
+    if (this.disposed || this.unexpectedDownRecoveryInFlight) return;
+    this.oneBotConnectedForRun = false;
+    this.oneBotConnectInFlight = false;
+    this.oneBotReconnectingSinceAt = 0;
+    await this.closeWslOneBotTunnel();
+    await this.onRuntimeOffline?.("NeroNet 状态端口连续无响应，运行实例已离线");
+
+    const now = Date.now();
+    // Bounded recovery budget: at most 2 automatic restarts per 10-minute sliding window, with cooldown.
+    this.unexpectedDownRecoveryTimestamps = this.unexpectedDownRecoveryTimestamps.filter(
+      (ts) => now - ts < 10 * 60_000,
+    );
+    const lastRecoveryAt = this.unexpectedDownRecoveryTimestamps.at(-1) ?? 0;
+    const withinCooldown =
+      lastRecoveryAt > 0 && now - lastRecoveryAt < this.unexpectedDownRecoveryCooldownMs;
+    const canAutoRecover =
+      !this.disposed &&
+      this.settings.autoStartOnLaunch &&
+      this.settings.licenseAccepted &&
+      this.unexpectedDownRecoveryTimestamps.length < 2 &&
+      !withinCooldown;
+
+    if (canAutoRecover) {
+      this.unexpectedDownRecoveryInFlight = true;
+      this.unexpectedDownRecoveryTimestamps.push(now);
+      const attemptNum = this.unexpectedDownRecoveryTimestamps.length;
+      this.phase = "starting";
+      this.lastError = null;
+      this.statusMessage = `检测到 NeroNet 运行实例意外离线，正在自动重新拉起恢复（第 ${attemptNum}/2 次）…`;
+      this.logs.push(
+        "warn",
+        "controller",
+        `检测到 NeroNet 状态端口连续无响应（实例可能意外退出），正在自动重新拉起 ${mode} 实例（10 分钟内第 ${attemptNum}/2 次）…`,
+      );
+      try {
+        if (this.startModeOverride) {
+          await this.startModeOverride(mode);
+        } else {
+          await this.startMode(mode);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const display = `NeroNet 意外离线且自动恢复失败：${msg}`;
+        this.phase = "error";
+        this.lastError = display;
+        this.statusMessage = display;
+        this.qr = {
+          ...this.qr,
+          phase: "error",
+          message: display,
+          updatedAt: Date.now(),
+        };
+        this.logs.push("error", "controller", display);
+      } finally {
+        this.unexpectedDownRecoveryInFlight = false;
+      }
+      return;
+    }
+
+    const offlineMessage =
+      "NeroNet 运行实例已离线（5100 状态端口连续无响应），请点击「重启实例」或「立即重连 OneBot」恢复。";
+    this.phase = "error";
+    this.lastError = offlineMessage;
+    this.statusMessage = offlineMessage;
+    this.qr = {
+      ...this.qr,
+      phase: "error",
+      message: offlineMessage,
+      updatedAt: Date.now(),
+    };
+    this.logs.push("error", "controller", offlineMessage);
+  }
+
   private startStatusPolling(mode: QqRuntimeMode): void {
     this.clearPollTimer();
+    let pollInFlight = false;
 
     const poll = async (): Promise<void> => {
+      if (pollInFlight || this.isInactive()) return;
+      pollInFlight = true;
+      try {
+        await runPollTick();
+      } finally {
+        pollInFlight = false;
+      }
+    };
+
+    const runPollTick = async (): Promise<void> => {
       if (this.isInactive()) return;
       const probe = await this.probeStatusForMode(mode);
       if (this.isInactive()) return;
@@ -2640,6 +2933,7 @@ export class QqRuntimeController {
         return;
       }
       if (probe.ready) {
+        this.consecutiveUnreachablePolls = 0;
         this.phase = "ready";
         this.lastError = null;
         this.accountMismatch = null;
@@ -2690,7 +2984,7 @@ export class QqRuntimeController {
             const shouldForceRebuild =
               this.oneBotConnectFailures > 0 ||
               (mode === "wsl-linux" && this.wslOneBotTunnel === null);
-            const wsUrl = await this.connectOneBotWithFallback(mode, {
+            const connected = await this.connectOneBotWithFallback(mode, {
               forceMetadata:
                 this.oneBotConnectFailures > 0 ||
                 meta.runtimeWsPort === null ||
@@ -2698,7 +2992,13 @@ export class QqRuntimeController {
               forceRebuildTunnel: shouldForceRebuild,
               forceTransport: this.oneBotConnectFailures > 0,
             });
-            this.logs.push("info", "onebot", `OneBot v11 WebSocket 已自动连接并就绪 (${wsUrl})。`);
+            this.logs.push(
+              "info",
+              "onebot",
+              connected.isEphemeralTunnel
+                ? `OneBot v11 WebSocket 已自动连接并就绪 (${connected.logicalWsUrl} via ${connected.wsUrl})。`
+                : `OneBot v11 WebSocket 已自动连接并就绪 (${connected.logicalWsUrl})。`,
+            );
           } catch (err) {
             this.oneBotConnectedForRun = false;
             this.oneBotConnectFailures += 1;
@@ -2744,11 +3044,22 @@ export class QqRuntimeController {
           }
         }
       } else if (probe.waitingForLogin) {
+        this.consecutiveUnreachablePolls = 0;
         this.phase = "waiting_login";
         this.statusMessage = "等待扫码登录机器人 QQ…";
       } else if (probe.reachable) {
+        this.consecutiveUnreachablePolls = 0;
         this.phase = "starting";
         this.statusMessage = probe.reason ? `初始化中：${probe.reason}` : `状态：${probe.state}`;
+      } else {
+        this.consecutiveUnreachablePolls += 1;
+        if (
+          (this.phase === "ready" || this.phase === "waiting_login") &&
+          this.consecutiveUnreachablePolls >= 2
+        ) {
+          await this.handleUnexpectedRuntimeOffline(mode);
+          return;
+        }
       }
 
       // Automatically sync virtual screen / isolated QR window while waiting for login so the
@@ -2776,7 +3087,7 @@ export class QqRuntimeController {
     void poll();
     this.pollTimer = setInterval(() => {
       void poll();
-    }, 3000);
+    }, this.statusPollIntervalMs);
     if (typeof this.pollTimer.unref === "function") {
       this.pollTimer.unref();
     }

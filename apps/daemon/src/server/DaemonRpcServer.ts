@@ -5251,7 +5251,7 @@ export class DaemonRpcServer {
               `Cannot enable plugin "${pluginId}" without daemon plugin toggle handler.`,
             );
           }
-          await this.pluginHost.unmountPlugin(pluginId);
+          await this.pluginHost.unmountPlugin(pluginId, { reason: "disable" });
           return {
             response: {
               id: envelope.id,

@@ -125,7 +125,9 @@ export interface InstalledPluginRecord {
   sha256?: string;
 }
 
-export type PluginDisposable = () => void | Promise<void>;
+export type PluginUnmountReason = "host_exit" | "upgrade" | "reload" | "disable" | "uninstall";
+
+export type PluginDisposable = (reason?: PluginUnmountReason) => void | Promise<void>;
 
 export interface PluginCredentialsHandle {
   get(key: string): Promise<string | null>;

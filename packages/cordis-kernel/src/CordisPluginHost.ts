@@ -13,6 +13,7 @@ import type {
   PluginLogger,
   PluginManifest,
   PluginRealm,
+  PluginUnmountReason,
   PrismuxPluginModule,
 } from "@prismux/protocol";
 import {
@@ -199,7 +200,7 @@ export class ReversibleEffectScope {
     this.disposables.push(disposable);
   }
 
-  async disposeAll(): Promise<void> {
+  async disposeAll(reason?: PluginUnmountReason): Promise<void> {
     if (this.disposed) {
       return;
     }
@@ -210,7 +211,7 @@ export class ReversibleEffectScope {
       const dispose = this.disposables.pop();
       if (dispose !== undefined) {
         try {
-          await dispose();
+          await dispose(reason);
         } catch (error) {
           errors.push(error);
         }
@@ -540,7 +541,7 @@ export class CordisPluginHost {
     credentials: PluginCredentialsHandle,
   ): Promise<void> {
     if (this.scopes.has(pluginId)) {
-      await this.unmountPluginLocked(pluginId);
+      await this.unmountPluginLocked(pluginId, "reload");
     }
 
     const scope = new ReversibleEffectScope();
@@ -607,9 +608,9 @@ export class CordisPluginHost {
       effect: (disposable: PluginDisposable): void => {
         const effectId = nextSeq();
         pluginEffectSet.add(effectId);
-        scope.add(async () => {
+        scope.add(async (reason) => {
           pluginEffectSet.delete(effectId);
-          await disposable();
+          await disposable(reason);
         });
       },
 
@@ -832,7 +833,7 @@ export class CordisPluginHost {
       await module.apply(ctx);
     } catch (error) {
       try {
-        await scope.disposeAll();
+        await scope.disposeAll("reload");
       } catch {
         // Ensure original apply() failure is surfaced after full rollback attempt.
       } finally {
@@ -844,15 +845,18 @@ export class CordisPluginHost {
     }
   }
 
-  async unmountPlugin(pluginId: string): Promise<void> {
-    return this.withPluginLock(pluginId, () => this.unmountPluginLocked(pluginId));
+  async unmountPlugin(
+    pluginId: string,
+    options?: { readonly reason?: PluginUnmountReason },
+  ): Promise<void> {
+    return this.withPluginLock(pluginId, () => this.unmountPluginLocked(pluginId, options?.reason));
   }
 
-  private async unmountPluginLocked(pluginId: string): Promise<void> {
+  private async unmountPluginLocked(pluginId: string, reason?: PluginUnmountReason): Promise<void> {
     const scope = this.scopes.get(pluginId);
     try {
       if (scope !== undefined) {
-        await scope.disposeAll();
+        await scope.disposeAll(reason);
       }
     } finally {
       this.scopes.delete(pluginId);
@@ -866,7 +870,7 @@ export class CordisPluginHost {
 
   async uninstallPlugin(pluginId: string): Promise<void> {
     return this.withPluginLock(pluginId, async () => {
-      await this.unmountPluginLocked(pluginId);
+      await this.unmountPluginLocked(pluginId, "uninstall");
       this.records.delete(pluginId);
     });
   }

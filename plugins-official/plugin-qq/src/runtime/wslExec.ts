@@ -2,6 +2,29 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeOS from "node:os";
 
 /**
+ * 防止单元测试在宿主机 Windows 上误触发真实 `wsl.exe` 命令（特别是 `stop.sh`），
+ * 避免开发/CI 跑单测时意外杀停用户正在运行的生产 WSL NeroNet 实例。
+ * 若需在集成测试中显式调用真实 WSL，可设置 `PRISMUX_QQ_ALLOW_LIVE_WSL_IN_TESTS=1`。
+ */
+export function isLiveWslBlockedByTestGuard(): boolean {
+  if (process.env["PRISMUX_QQ_DISABLE_LIVE_WSL"] === "1") {
+    return true;
+  }
+  const isNodeTestRunner =
+    Boolean(process.env["NODE_TEST_CONTEXT"]) ||
+    process.execArgv.some((arg) => arg === "--test" || arg.startsWith("--test-"));
+  return isNodeTestRunner && process.env["PRISMUX_QQ_ALLOW_LIVE_WSL_IN_TESTS"] !== "1";
+}
+
+function assertLiveWslAllowedInProcess(allowInTest?: boolean): void {
+  if (!allowInTest && isLiveWslBlockedByTestGuard()) {
+    throw new Error(
+      "LIVE_WSL_BLOCKED_IN_TEST: Live wsl.exe execution is blocked under test runner (set PRISMUX_QQ_ALLOW_LIVE_WSL_IN_TESTS=1 to opt in explicitly).",
+    );
+  }
+}
+
+/**
  * 返回独立于 Prismux 安装目录的中性工作目录，避免 `wsl.exe` / 脱离式 `wslhost.exe`
  * 继承 `$INSTDIR\resources\prismux-daemon` 目录句柄从而阻塞 Windows NSIS 覆盖升级。
  */
@@ -20,6 +43,8 @@ export interface ExecWslBashScriptOptions extends WslBashCommandOptions {
   readonly timeoutMs?: number;
   readonly maxBufferBytes?: number;
   readonly onOutputLine?: (line: string, stream: "stdout" | "stderr") => void;
+  /** Explicit opt-in ONLY for read-only bash syntax check tests running under `node --test`. */
+  readonly allowInTest?: boolean;
 }
 
 export interface ExecWslBashResult {
@@ -135,6 +160,7 @@ export function spawnWslBashScript(
   options: WslBashCommandOptions & { readonly script: string },
 ): NodeChildProcess.ChildProcess {
   const args = buildWslBashArgs(options);
+  assertLiveWslAllowedInProcess();
   const child = NodeChildProcess.spawn("wsl.exe", args, {
     cwd: resolveNeutralWslCwd(),
     windowsHide: true,
@@ -157,6 +183,7 @@ export function spawnWslStdioPipe(options: {
   readonly script: string;
 }): NodeChildProcess.ChildProcess {
   const distro = validateWslDistroName(options.distro);
+  assertLiveWslAllowedInProcess();
   const child = NodeChildProcess.spawn(
     "wsl.exe",
     ["-d", distro, "--exec", "bash", "-c", options.script],
@@ -180,6 +207,7 @@ export async function execWslBashScript(
   options: ExecWslBashScriptOptions,
 ): Promise<ExecWslBashResult> {
   const args = buildWslBashArgs(options);
+  assertLiveWslAllowedInProcess(options.allowInTest);
   const timeoutMs = options.timeoutMs ?? 120_000;
   const maxBufferBytes = options.maxBufferBytes ?? 10 * 1024 * 1024;
   const scriptPayload = normalizeWslScript(options.script);

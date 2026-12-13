@@ -1676,3 +1676,52 @@ test("CordisPluginHost & CordisStreamingInstaller: plugin upgrades preserve pers
     rmSync(workDir, { recursive: true, force: true });
   }
 });
+
+test("CordisPluginHost forwards unmount reason (upgrade vs host_exit vs disable vs uninstall) to effect disposers", async () => {
+  const workDir = mkdtempSync(join(tmpdir(), "prismux-unmount-reason-"));
+  try {
+    const credStore = new EncryptedPluginCredentialStore({
+      dataDir: workDir,
+      masterKey: "unit-test-master-key-32-bytes-ok",
+    });
+    const host = new CordisPluginHost("daemon");
+    const observedReasons: Array<string | undefined> = [];
+
+    const demoManifest: PluginManifest = {
+      id: "demo-reason",
+      version: "0.1.0",
+      realms: ["daemon"],
+      permissions: ["hooks:subscribe"],
+      modelVisible: false,
+    };
+    const record: InstalledPluginRecord = {
+      manifest: demoManifest,
+      packageName: "@prismux/plugin-demo-reason",
+      distribution: "managed",
+      enabled: true,
+      installPath: join(workDir, "plugins", "demo-reason"),
+      installedAt: Date.now(),
+    };
+    const mod: CordisPluginModule = {
+      manifest: demoManifest,
+      apply(ctx) {
+        ctx.effect((reason) => {
+          observedReasons.push(reason);
+        });
+      },
+    };
+
+    await host.mountPlugin(record, mod, credStore.openForPlugin("demo-reason"));
+    await host.unmountPlugin("demo-reason", { reason: "upgrade" });
+    await host.mountPlugin(record, mod, credStore.openForPlugin("demo-reason"));
+    await host.unmountPlugin("demo-reason", { reason: "host_exit" });
+    await host.mountPlugin(record, mod, credStore.openForPlugin("demo-reason"));
+    await host.unmountPlugin("demo-reason", { reason: "disable" });
+    await host.mountPlugin(record, mod, credStore.openForPlugin("demo-reason"));
+    await host.uninstallPlugin("demo-reason");
+
+    assert.deepEqual(observedReasons, ["upgrade", "host_exit", "disable", "uninstall"]);
+  } finally {
+    rmSync(workDir, { recursive: true, force: true });
+  }
+});
