@@ -1,6 +1,6 @@
 {
   "id": "composer-mascots",
-  "version": "0.5.4-rc.4",
+  "version": "0.5.4-rc.5",
   "icon": "assets/icon.png",
   "realms": ["daemon", "ui"],
   "permissions": ["ui:panel"],
