@@ -23,10 +23,11 @@ const MAX_CONTENT_CHARS = 160_000;
 
 const BUCKET_ORDER: ReadonlyArray<OrchestrationV2ContextBreakdownBucketKey> = [
   "system_prompt",
-  "mcp",
   "skills",
-  "memory",
   "tools",
+  "mcp",
+  "memory",
+  "tool_calls",
   "messages",
 ];
 
@@ -682,8 +683,8 @@ export function buildContextBreakdownSummaryFromItems(input: {
           );
         const cmdLabel = extractCommandGroupLabel(cmdInput);
         upsertItem({
-          id: `tools:cmd:${cmdLabel.toLowerCase()}`,
-          bucket: "tools",
+          id: `tool_calls:cmd:${cmdLabel.toLowerCase()}`,
+          bucket: "tool_calls",
           label: cmdLabel,
           badge: "command",
           tokens,
@@ -707,8 +708,8 @@ export function buildContextBreakdownSummaryFromItems(input: {
         }
         const baseName = fileName.replaceAll("\\", "/").split("/").at(-1) ?? fileName;
         upsertItem({
-          id: `tools:edit:${fileName.toLowerCase()}`,
-          bucket: "tools",
+          id: `tool_calls:edit:${fileName.toLowerCase()}`,
+          bucket: "tool_calls",
           label: baseName,
           path: fileName,
           badge: "edit",
@@ -720,8 +721,8 @@ export function buildContextBreakdownSummaryFromItems(input: {
         let tokens = typeof raw.pattern === "string" ? estimateContextTextTokens(raw.pattern) : 0;
         if (raw.results !== undefined) tokens += estimateUnknownPayloadTokens(raw.results, 48_000);
         upsertItem({
-          id: "tools:file_search",
-          bucket: "tools",
+          id: "tool_calls:file_search",
+          bucket: "tool_calls",
           label: "File search",
           badge: "search",
           tokens,
@@ -733,8 +734,8 @@ export function buildContextBreakdownSummaryFromItems(input: {
         if (raw.patterns !== undefined) tokens += estimateUnknownPayloadTokens(raw.patterns, 8_000);
         if (raw.results !== undefined) tokens += estimateUnknownPayloadTokens(raw.results, 48_000);
         upsertItem({
-          id: "tools:web_search",
-          bucket: "tools",
+          id: "tool_calls:web_search",
+          bucket: "tool_calls",
           label: "Web search",
           badge: "web",
           tokens,
@@ -751,8 +752,8 @@ export function buildContextBreakdownSummaryFromItems(input: {
         const skillName = extractSkillNameFromToolCall(toolName, raw.input);
         if (skillName !== null) {
           upsertItem({
-            id: `skills:load:${skillName.toLowerCase()}`,
-            bucket: "skills",
+            id: `tool_calls:skill:${skillName.toLowerCase()}`,
+            bucket: "tool_calls",
             label: skillName,
             badge: "skills",
             tokens,
@@ -762,8 +763,8 @@ export function buildContextBreakdownSummaryFromItems(input: {
         const mcpInfo = parseMcpToolName(toolName);
         if (mcpInfo !== null) {
           upsertItem({
-            id: `mcp:call:${mcpInfo.server.toLowerCase()}:${mcpInfo.tool.toLowerCase()}`,
-            bucket: "mcp",
+            id: `tool_calls:mcp:${mcpInfo.server.toLowerCase()}:${mcpInfo.tool.toLowerCase()}`,
+            bucket: "tool_calls",
             label: `${mcpInfo.server} · ${mcpInfo.tool}`,
             badge: "mcp",
             tokens,
@@ -771,8 +772,8 @@ export function buildContextBreakdownSummaryFromItems(input: {
           break;
         }
         upsertItem({
-          id: `tools:dynamic:${toolName.toLowerCase()}`,
-          bucket: "tools",
+          id: `tool_calls:dynamic:${toolName.toLowerCase()}`,
+          bucket: "tool_calls",
           label: toolName,
           badge: "tool",
           tokens,
@@ -797,8 +798,8 @@ export function buildContextBreakdownSummaryFromItems(input: {
           );
         }
         upsertItem({
-          id: `tools:subagent:${title.toLowerCase()}`,
-          bucket: "tools",
+          id: `tool_calls:subagent:${title.toLowerCase()}`,
+          bucket: "tool_calls",
           label: title,
           badge: "subagent",
           tokens,

@@ -61,6 +61,7 @@ import {
   publishSessionTelemetryDetail,
   resolveGlobalTodayAndMonthTokens,
   resolveSessionTelemetryDisplay,
+  resyncContextBreakdownToWindow,
   retainSessionTelemetryDetailOwner,
   type SessionProjectionLike,
 } from "./sessionTelemetry.logic";
@@ -2966,10 +2967,11 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
           compactionCount: 1,
           categories: [
             { bucket: "system_prompt", estimatedTokens: 4_200, itemCount: 2 },
-            { bucket: "mcp", estimatedTokens: 2_800, itemCount: 3 },
             { bucket: "skills", estimatedTokens: 1_500, itemCount: 2 },
+            { bucket: "tools", estimatedTokens: 5_200, itemCount: 24 },
+            { bucket: "mcp", estimatedTokens: 2_800, itemCount: 3 },
             { bucket: "memory", estimatedTokens: 1_900, itemCount: 2 },
-            { bucket: "tools", estimatedTokens: 18_600, itemCount: 12 },
+            { bucket: "tool_calls", estimatedTokens: 13_400, itemCount: 12 },
             { bucket: "messages", estimatedTokens: 21_000, itemCount: 28 },
           ],
           items: [
@@ -3047,7 +3049,15 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     expect(breakdown.fullHistoryTurnCount).toBe(29);
     expect(breakdown.compactionCount).toBe(1);
     const activeKeys = breakdown.categories.filter((c) => c.group !== "free").map((c) => c.key);
-    expect(activeKeys).toEqual(["system_prompt", "mcp", "skills", "memory", "tools", "messages"]);
+    expect(activeKeys).toEqual([
+      "system_prompt",
+      "skills",
+      "tools",
+      "mcp",
+      "memory",
+      "tool_calls",
+      "messages",
+    ]);
     // Exact sum invariant
     expect(
       breakdown.categories.filter((c) => c.group !== "free").reduce((acc, c) => acc + c.tokens, 0),
@@ -3082,13 +3092,29 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     expect(html).toContain('data-context-gauge-mode="vial"');
     expect(html).toContain('data-context-gauge-toggle="true"');
     expect(html).toContain("系统提示词");
-    expect(html).toContain("MCP 工具");
     expect(html).toContain("技能定义");
+    expect(html).toContain("工具定义");
+    expect(html).toContain("MCP 工具");
     expect(html).toContain("记忆上下文");
-    expect(html).toContain("工具定义与调用");
+    expect(html).toContain("工具调用与输出");
     expect(html).toContain("会话内容");
+    expect(html).not.toContain("工具定义与调用");
     expect(html).not.toContain("未归类");
     expect(html).toContain("剩余空间");
+    // Verify exact display order in rendered markup
+    const labelOrder = [
+      "系统提示词",
+      "技能定义",
+      "工具定义",
+      "MCP 工具",
+      "记忆上下文",
+      "工具调用与输出",
+      "会话内容",
+      "剩余空间",
+    ];
+    for (let i = 1; i < labelOrder.length; i += 1) {
+      expect(html.indexOf(labelOrder[i - 1]!)).toBeLessThan(html.indexOf(labelOrder[i]!));
+    }
     expect(html).toContain('data-context-summary-system="true"');
     expect(html).toContain('data-context-summary-native="true"');
     expect(html).toContain('data-context-summary-conversation="true"');
@@ -3530,6 +3556,128 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     expect(resynced.contextBreakdown.categories.find((c) => c.key === "tools")?.tokens).toBe(3_200);
     expect(resynced.contextBreakdown.categories.find((c) => c.key === "messages")?.tokens).toBe(
       (messagesRow?.tokens ?? 0) + 55_500,
+    );
+  });
+
+  it("splits static tool/MCP definitions from dynamic tool_calls & outputs, counts tool_calls into conversation summary, and preserves exact user display order", () => {
+    const breakdown = deriveSessionContextBreakdown({
+      activeContextWindow: {
+        usedTokens: 700_000,
+        maxTokens: 1_048_576,
+      } as ContextWindowSnapshot,
+      serverProjection: {
+        thread: { activeProviderThreadId: "pt-split" } as unknown as NonNullable<
+          SessionProjectionLike["thread"]
+        >,
+        providerThreads: [{ id: "pt-split" } as never],
+        runs: [{ id: "run-1", status: "completed", ordinal: 1 } as never],
+        turnItems: [
+          {
+            id: "ci-sys",
+            runId: "run-1",
+            providerThreadId: "pt-split",
+            ordinal: 1,
+            type: "context_injection",
+            sourceKind: "system-prompt",
+            label: "system-prompt",
+            estimatedTokens: 2_000,
+          },
+          {
+            id: "ci-skills",
+            runId: "run-1",
+            providerThreadId: "pt-split",
+            ordinal: 2,
+            type: "context_injection",
+            sourceKind: "skill-catalog",
+            label: "skill-catalog",
+            entries: [{ name: "tdd" }],
+            estimatedTokens: 280,
+          },
+          {
+            id: "ci-tools",
+            runId: "run-1",
+            providerThreadId: "pt-split",
+            ordinal: 3,
+            type: "context_injection",
+            sourceKind: "tool-definitions",
+            label: "tool-definitions (24)",
+            entries: [{ name: "read" }, { name: "edit" }],
+            estimatedTokens: 5_500,
+          },
+          {
+            id: "ci-mcp",
+            runId: "run-1",
+            providerThreadId: "pt-split",
+            ordinal: 4,
+            type: "context_injection",
+            sourceKind: "mcp",
+            label: "mcp-catalog",
+            entries: [{ name: "prismux", description: "5 tools" }],
+            estimatedTokens: 2_100,
+          },
+          {
+            id: "cmd-heavy",
+            runId: "run-1",
+            providerThreadId: "pt-split",
+            ordinal: 5,
+            type: "command_execution",
+            input: "pnpm test",
+            output: "x".repeat(400_000),
+          },
+          {
+            id: "mcp-heavy",
+            runId: "run-1",
+            providerThreadId: "pt-split",
+            ordinal: 6,
+            type: "dynamic_tool",
+            toolName: "mcp__prismux__prismux_chief_reply_channel",
+            input: { channel: "qq_private" },
+            output: "y".repeat(60_000),
+          },
+          {
+            id: "msg-user",
+            runId: "run-1",
+            providerThreadId: "pt-split",
+            ordinal: 7,
+            type: "user_message",
+            text: "请帮我排查所有模块".repeat(200),
+          },
+        ] as unknown as ReadonlyArray<OrchestrationV2TurnItem>,
+        messages: [],
+      },
+    });
+
+    // Exact display order (without memory when absent)
+    expect(breakdown.categories.map((c) => c.key)).toEqual([
+      "system_prompt",
+      "skills",
+      "tools",
+      "mcp",
+      "tool_calls",
+      "messages",
+      "free",
+    ]);
+
+    const byKey = new Map(breakdown.categories.map((c) => [c.key, c.tokens]));
+    // Static definitions stay strictly bounded (never inflated by dynamic tool/MCP calls!)
+    expect(byKey.get("tools")).toBe(5_500);
+    expect(byKey.get("mcp")).toBe(2_100);
+    expect(byKey.get("skills")).toBe(280);
+    // Dynamic command + MCP call outputs land cleanly in `tool_calls`
+    expect(byKey.get("tool_calls")).toBeGreaterThan(100_000);
+    // Top-bar static totals (`系统 + 原生`) stay strictly static (< 15k), while `对话` includes `tool_calls + messages`!
+    expect(breakdown.summary.systemTokens).toBe(2_100);
+    expect(breakdown.summary.nativeTokens).toBe(2_000 + 280 + 5_500);
+    expect(breakdown.summary.conversationTokens).toBe(
+      (byKey.get("tool_calls") ?? 0) + (byKey.get("messages") ?? 0),
+    );
+
+    // Resync preserves `conversationTokens = tool_calls + messages` and keeps `tools` anchored
+    const resynced = resyncContextBreakdownToWindow(breakdown, 750_000, 1_048_576);
+    const resyncedByKey = new Map(resynced.categories.map((c) => [c.key, c.tokens]));
+    expect(resyncedByKey.get("tools")).toBe(5_500);
+    expect(resynced.summary.conversationTokens).toBe(
+      (resyncedByKey.get("tool_calls") ?? 0) + (resyncedByKey.get("messages") ?? 0),
     );
   });
 });

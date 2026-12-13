@@ -114,6 +114,7 @@ export const CONTEXT_BREAKDOWN_COLORS: Readonly<Record<string, string>> = {
   plugins: "#10b981",
   rules: "#ec4899",
   tools: "#f97316",
+  tool_calls: "#ec4899",
   reasoning: "#38bdf8",
   messages: "#3b82f6",
   cached_context: "#6366f1",
@@ -943,6 +944,15 @@ function normalizeBreakdownCategoryKey(
   if (src === "skills" || src.includes("skill")) return "skills";
   if (src.includes("plugin")) return "plugins";
   if (src.includes("rule")) return "rules";
+  if (
+    src === "tool_calls" ||
+    src === "tool-calls" ||
+    src.includes("tool output") ||
+    src.includes("tool call") ||
+    src.includes("工具调用")
+  ) {
+    return "tool_calls";
+  }
   if (src === "tools" || src.includes("tool")) return "tools";
   if (src.includes("think") || src.includes("reason")) return "reasoning";
   if (src.includes("message") || src.includes("chat")) return "messages";
@@ -953,6 +963,9 @@ function normalizeBreakdownCategoryKey(
 function classifyBreakdownGroup(key: string, label: string): ContextBreakdownGroup {
   if (key === "free") return "free";
   const normalized = `${key} ${label}`.toLowerCase();
+  if (key === "tool_calls" || /tool_calls|tool.?call|tool.?output/.test(normalized)) {
+    return "conversation";
+  }
   if (/system|skill|rule|plugin|prompt|cached_context|memory/.test(normalized)) {
     return "system";
   }
@@ -1108,7 +1121,7 @@ function summarizeTranscriptOriginBreakdown(
 
   for (const [key, bucketTokens] of apportionedByKey.entries()) {
     if (bucketTokens <= 0) continue;
-    if (key === "messages") {
+    if (key === "messages" || key === "tool_calls") {
       conversationTokens += bucketTokens;
       continue;
     }
@@ -1280,12 +1293,13 @@ export function resyncContextBreakdownToWindow(
       ? Number(((tokens / targetMaxTokens) * 100).toFixed(1))
       : null;
 
-  // Anchor static configuration buckets (`system_prompt`, `mcp`, `skills`, `memory`).
+  // Anchor static configuration buckets (`system_prompt`, `skills`, `tools`, `mcp`, `memory`).
   // When occupancy GROWS without new transcript items (e.g. live multimodal images or
-  // assistant tokens streaming in), also keep `tools` anchored so tool calls are NEVER
-  // artificially inflated to absorb unrelated conversation/image growth; attribute net growth
-  // to `messages` instead. When occupancy SHRINKS (e.g. compaction), scale dynamic buckets down.
-  const STATIC_KEYS = new Set(["system_prompt", "mcp", "skills", "memory"]);
+  // assistant tokens streaming in), also keep already-measured `tool_calls` anchored so
+  // tool outputs are NEVER artificially inflated to absorb unrelated conversation/image growth;
+  // attribute net growth to `messages` instead. When occupancy SHRINKS (e.g. compaction),
+  // scale dynamic buckets (`tool_calls`, `messages`) down proportionally.
+  const STATIC_KEYS = new Set(["system_prompt", "skills", "tools", "mcp", "memory"]);
   const prevActiveSum = activeRows.reduce((acc, c) => acc + c.tokens, 0);
   const staticSum = activeRows
     .filter((c) => STATIC_KEYS.has(c.key))
@@ -1370,7 +1384,8 @@ export function resyncContextBreakdownToWindow(
     breakdown.summary.conversationTokens;
   let nextSummary: ContextBreakdownSummary;
   if (prevTotal > 0 && breakdown.source === "transcript-estimate") {
-    const nextConversation = nextTokensByKey.get("messages") ?? 0;
+    const nextConversation =
+      (nextTokensByKey.get("messages") ?? 0) + (nextTokensByKey.get("tool_calls") ?? 0);
     const nonConvBudget = Math.max(0, effectiveUsed - nextConversation);
     const prevNonConv = breakdown.summary.systemTokens + breakdown.summary.nativeTokens;
     if (prevNonConv > 0) {
@@ -1676,19 +1691,21 @@ export function deriveSessionContextBreakdown(input: {
     readonly group: ContextBreakdownGroup;
   }> = [
     { bucket: "system_prompt", group: "system" },
-    { bucket: "mcp", group: "tools" },
     { bucket: "skills", group: "system" },
-    { bucket: "memory", group: "system" },
     { bucket: "tools", group: "tools" },
+    { bucket: "mcp", group: "tools" },
+    { bucket: "memory", group: "system" },
+    { bucket: "tool_calls", group: "conversation" },
     { bucket: "messages", group: "conversation" },
   ];
 
   const serverBucketExcess: Record<ContextBreakdownBucketKey, number> = {
     system_prompt: 0,
-    mcp: 0,
     skills: 0,
-    memory: 0,
     tools: 0,
+    mcp: 0,
+    memory: 0,
+    tool_calls: 0,
     messages: 0,
   };
   interface MutableLocalItem {
@@ -1745,10 +1762,11 @@ export function deriveSessionContextBreakdown(input: {
     fullHistoryTurnCount = serverSummary.fullHistoryTurnCount;
     const serverItemSumByBucket: Record<ContextBreakdownBucketKey, number> = {
       system_prompt: 0,
-      mcp: 0,
       skills: 0,
-      memory: 0,
       tools: 0,
+      mcp: 0,
+      memory: 0,
+      tool_calls: 0,
       messages: 0,
     };
     for (const item of serverSummary.items) {
@@ -2156,8 +2174,8 @@ export function deriveSessionContextBreakdown(input: {
           omittedToolResultCount += 1;
         }
         addDetailItem({
-          id: "tools:cmd",
-          bucket: "tools",
+          id: "tool_calls:cmd",
+          bucket: "tool_calls",
           label: "Shell commands",
           badge: "command",
           tokens,
@@ -2180,8 +2198,8 @@ export function deriveSessionContextBreakdown(input: {
         }
         const base = fileName.replaceAll("\\", "/").split("/").at(-1) ?? fileName;
         addDetailItem({
-          id: `tools:edit:${fileName.toLowerCase()}`,
-          bucket: "tools",
+          id: `tool_calls:edit:${fileName.toLowerCase()}`,
+          bucket: "tool_calls",
           label: base,
           path: fileName,
           badge: "edit",
@@ -2193,8 +2211,8 @@ export function deriveSessionContextBreakdown(input: {
         let tokens = typeof raw.pattern === "string" ? estimateContextTextTokens(raw.pattern) : 0;
         if (raw.results !== undefined) tokens += estimateUnknownPayloadTokens(raw.results, 12_000);
         addDetailItem({
-          id: "tools:file_search",
-          bucket: "tools",
+          id: "tool_calls:file_search",
+          bucket: "tool_calls",
           label: "File search",
           badge: "search",
           tokens,
@@ -2206,8 +2224,8 @@ export function deriveSessionContextBreakdown(input: {
         if (raw.patterns !== undefined) tokens += estimateUnknownPayloadTokens(raw.patterns, 4_000);
         if (raw.results !== undefined) tokens += estimateUnknownPayloadTokens(raw.results, 12_000);
         addDetailItem({
-          id: "tools:web_search",
-          bucket: "tools",
+          id: "tool_calls:web_search",
+          bucket: "tool_calls",
           label: "Web search",
           badge: "web",
           tokens,
@@ -2227,8 +2245,8 @@ export function deriveSessionContextBreakdown(input: {
         const skillName = extractSkillCall(toolName, raw.input);
         if (skillName !== null) {
           addDetailItem({
-            id: `skills:load:${skillName.toLowerCase()}`,
-            bucket: "skills",
+            id: `tool_calls:skill:${skillName.toLowerCase()}`,
+            bucket: "tool_calls",
             label: skillName,
             badge: "skills",
             tokens,
@@ -2238,8 +2256,8 @@ export function deriveSessionContextBreakdown(input: {
         const mcpInfo = parseMcpName(toolName);
         if (mcpInfo !== null) {
           addDetailItem({
-            id: `mcp:call:${mcpInfo.server.toLowerCase()}:${mcpInfo.tool.toLowerCase()}`,
-            bucket: "mcp",
+            id: `tool_calls:mcp:${mcpInfo.server.toLowerCase()}:${mcpInfo.tool.toLowerCase()}`,
+            bucket: "tool_calls",
             label: `${mcpInfo.server} · ${mcpInfo.tool}`,
             badge: "mcp",
             tokens,
@@ -2247,8 +2265,8 @@ export function deriveSessionContextBreakdown(input: {
           break;
         }
         addDetailItem({
-          id: `tools:dynamic:${toolName.toLowerCase()}`,
-          bucket: "tools",
+          id: `tool_calls:dynamic:${toolName.toLowerCase()}`,
+          bucket: "tool_calls",
           label: toolName,
           badge: "tool",
           tokens,
@@ -2269,8 +2287,8 @@ export function deriveSessionContextBreakdown(input: {
         }
         const title = (typeof raw.title === "string" && raw.title.trim()) || "Subagent";
         addDetailItem({
-          id: `tools:subagent:${title.toLowerCase()}`,
-          bucket: "tools",
+          id: `tool_calls:subagent:${title.toLowerCase()}`,
+          bucket: "tool_calls",
           label: title,
           badge: "subagent",
           tokens,
@@ -2307,10 +2325,11 @@ export function deriveSessionContextBreakdown(input: {
   // server summary tail) so replace-latest updates can never double-accumulate across turns.
   const bucketEst: Record<ContextBreakdownBucketKey, number> = {
     system_prompt: serverBucketExcess.system_prompt,
-    mcp: serverBucketExcess.mcp,
     skills: serverBucketExcess.skills,
-    memory: serverBucketExcess.memory,
     tools: serverBucketExcess.tools,
+    mcp: serverBucketExcess.mcp,
+    memory: serverBucketExcess.memory,
+    tool_calls: serverBucketExcess.tool_calls,
     messages: serverBucketExcess.messages,
   };
   for (const item of detailItemsById.values()) {
@@ -2321,10 +2340,11 @@ export function deriveSessionContextBreakdown(input: {
 
   const observedBeforeOmitted =
     bucketEst.system_prompt +
-    bucketEst.mcp +
     bucketEst.skills +
-    bucketEst.memory +
     bucketEst.tools +
+    bucketEst.mcp +
+    bucketEst.memory +
+    bucketEst.tool_calls +
     bucketEst.messages;
 
   // Account conservatively for wire-omitted live tool results not covered by serverSummary.
@@ -2335,15 +2355,16 @@ export function deriveSessionContextBreakdown(input: {
       Math.max(220, Math.round(remainingBudget / (omittedToolResultCount * 3))),
     );
     const omittedTokens = omittedToolResultCount * conservativePerOmitted;
-    bucketEst.tools += omittedTokens;
+    bucketEst.tool_calls += omittedTokens;
   }
 
   const transcriptTotal =
     bucketEst.system_prompt +
-    bucketEst.mcp +
     bucketEst.skills +
-    bucketEst.memory +
     bucketEst.tools +
+    bucketEst.mcp +
+    bucketEst.memory +
+    bucketEst.tool_calls +
     bucketEst.messages;
 
   if (transcriptTotal > 0) {
@@ -2353,17 +2374,18 @@ export function deriveSessionContextBreakdown(input: {
     //    `usedTokens`). Do NOT dump the opaque native harness window into `messages` (Issue #33).
     // B) Observable structured transcript (Prismux/DSH/Claude/Codex with `serverSummary` or any
     //    observed system/tool/MCP/skill/memory item or substantive messages): NEVER multiply
-    //    `tools` 10x to absorb unexposed multimodal images or conversation history; keep measured
-    //    non-message buckets at their real sizes (plus modest missing baseline fills) and
-    //    attribute the remaining gap honestly to `messages`.
+    //    static `tools` definitions to absorb unexposed multimodal images or conversation history;
+    //    keep measured non-message buckets at their real sizes (plus modest missing baseline fills)
+    //    and attribute the remaining gap honestly to `messages`.
     if (transcriptTotal < usedTokens) {
       const hasObservedNonMessageContext =
         serverSummaryUsable ||
         bucketEst.system_prompt > 0 ||
-        bucketEst.mcp > 0 ||
         bucketEst.skills > 0 ||
+        bucketEst.tools > 0 ||
+        bucketEst.mcp > 0 ||
         bucketEst.memory > 0 ||
-        bucketEst.tools > 0;
+        bucketEst.tool_calls > 0;
       const isOpaqueSingleMessageFallback =
         !hasObservedNonMessageContext &&
         bucketEst.messages < 100 &&

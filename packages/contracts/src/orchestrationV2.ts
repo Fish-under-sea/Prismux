@@ -2385,10 +2385,11 @@ export type OrchestrationV2DomainEvent = typeof OrchestrationV2DomainEvent.Type;
 
 export const OrchestrationV2ContextBreakdownBucketKey = Schema.Literals([
   "system_prompt",
-  "mcp",
   "skills",
-  "memory",
   "tools",
+  "mcp",
+  "memory",
+  "tool_calls",
   "messages",
 ]);
 export type OrchestrationV2ContextBreakdownBucketKey =

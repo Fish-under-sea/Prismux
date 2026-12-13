@@ -206,19 +206,38 @@ describe("buildContextBreakdownSummaryFromItems", () => {
     expect(summary.lastIncludedItemId).toBe(TurnItemId.make("item:assistant:15"));
 
     const byBucket = new Map(summary.categories.map((c) => [c.bucket, c]));
+    // Exact display order: system_prompt -> skills -> tools -> mcp -> memory -> tool_calls -> messages
+    expect(summary.categories.map((c) => c.bucket)).toEqual([
+      "system_prompt",
+      "skills",
+      "tools",
+      "mcp",
+      "memory",
+      "tool_calls",
+      "messages",
+    ]);
     expect(byBucket.get("system_prompt")?.estimatedTokens).toBeGreaterThan(900);
-    expect(byBucket.get("mcp")?.estimatedTokens).toBeGreaterThan(200);
+    // Static MCP catalog stays small (dynamic MCP calls belong in `tool_calls`, NOT `mcp`)
+    expect(byBucket.get("mcp")?.estimatedTokens).toBeGreaterThan(0);
+    expect(byBucket.get("mcp")?.estimatedTokens).toBeLessThan(100);
     expect(byBucket.get("skills")?.estimatedTokens).toBeGreaterThan(0);
     // AGENTS.md + CLAUDE.md + SQLite memory all land in `memory` bucket
     expect(byBucket.get("memory")?.estimatedTokens).toBeGreaterThan(950);
     expect(
       summary.items.some((i) => i.id === "memory:file:agents.md" && i.bucket === "memory"),
     ).toBe(true);
+    // Built-in tool definitions stay strictly static at 5560; dynamic command/MCP outputs live in `tool_calls`
     expect(
       summary.items.some((i) => i.id === "tools:definitions" && i.estimatedTokens === 5560),
     ).toBe(true);
+    expect(byBucket.get("tools")?.estimatedTokens).toBe(5560);
     expect(summary.items.some((i) => i.id.includes("preparing"))).toBe(false);
-    expect(byBucket.get("tools")?.estimatedTokens).toBeGreaterThan(1000);
+    expect(byBucket.get("tool_calls")?.estimatedTokens).toBeGreaterThan(1000);
+    expect(
+      summary.items.some(
+        (i) => i.id === "tool_calls:mcp:github:get_issue" && i.bucket === "tool_calls",
+      ),
+    ).toBe(true);
     expect(byBucket.get("messages")?.estimatedTokens).toBeGreaterThan(1000);
     // Notice must not appear anywhere
     expect(summary.items.some((item) => item.label.includes("Switched model"))).toBe(false);
