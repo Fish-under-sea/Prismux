@@ -398,6 +398,10 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
       hash: "owner-dm",
     });
   };
+  const openQqGroupLiveMonitor = () => {
+    void navigate({ to: "/qq-groups" });
+  };
+
   const openQqGroupSandboxSettings = () => {
     void navigate({
       to: "/settings/plugin/$pluginId",
@@ -475,8 +479,8 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
             <button
               type="button"
               data-testid="chief-banner-jump-qq-group"
-              onClick={openQqGroupSandboxSettings}
-              title="精准定位至授权 QQ 群沙箱与白名单配置"
+              onClick={openQqGroupLiveMonitor}
+              title="打开 QQ 群聊实况监视台，透明查看授权群消息与机器人回复"
               className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent/55 hover:text-foreground"
             >
               {chiefDisabled ? (
@@ -628,10 +632,18 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
                     <span className="text-border/80">·</span>
                     <button
                       type="button"
+                      onClick={openQqGroupLiveMonitor}
+                      className="cursor-pointer whitespace-nowrap text-[10.5px] font-medium text-primary hover:underline"
+                    >
+                      群聊实况
+                    </button>
+                    <span className="text-border/80">·</span>
+                    <button
+                      type="button"
                       onClick={openQqGroupSandboxSettings}
                       className="cursor-pointer whitespace-nowrap text-[10.5px] font-medium text-primary hover:underline"
                     >
-                      群沙箱
+                      群沙箱设置
                     </button>
                     <span className="text-border/80">·</span>
                     <button

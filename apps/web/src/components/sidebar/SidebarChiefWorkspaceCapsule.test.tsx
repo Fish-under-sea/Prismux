@@ -132,4 +132,32 @@ describe("SidebarChiefWorkspaceCapsule & chief workspace path helpers", () => {
       { threadId: "sub-2", title: "补单测", status: "running", provider: "codex" },
     ]);
   });
+
+  it("renders QQ group live monitor entry when authorized QQ groups exist without altering thread count", () => {
+    const html = renderToStaticMarkup(
+      <SidebarChiefWorkspaceCapsule
+        activeThreadId="thread-chief-1"
+        onNavigateToThread={() => undefined}
+        onOpenQqGroups={() => undefined}
+        qqGroupsActive={true}
+        initialExpanded={true}
+        initialStatusOverride={{
+          secretaryName: "兰度若",
+          provider: "codex",
+          model: "gpt-6.3-astra",
+          serverEnvironmentId: "primary",
+          serverProjectId: "proj-chief",
+          serverThreadId: "thread-chief-1",
+          activeSubagents: [],
+          channelSummary: {
+            qqPrivateConnected: true,
+            qqGroupCount: 2,
+          },
+        }}
+      />,
+    );
+    expect(html).toContain('data-testid="sidebar-chief-qq-groups-trigger"');
+    expect(html).toContain("QQ 群聊实况");
+    expect(html).toContain("2 群");
+  });
 });

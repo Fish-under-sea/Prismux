@@ -1,5 +1,82 @@
 export type GroupTriggerMode = "at_only" | "at_and_keywords" | "at_keywords_and_chime";
 
+export type GroupResponderFilterMode = "all" | "allowlist";
+
+export const DEFAULT_NON_ALLOWED_GROUP_REPLIES: readonly string[] = [
+  "略略略，才不想理你呢～",
+  "哼，主人没把你写进小本本，本喵今天先装作没看见～",
+  "呜哇，信号不好听不见听不见～（其实是不想理你啦）",
+  "本喵今天只认名单里的人哦，你先排队去吧～",
+  "唔……本喵正在摸鱼，暂时不想搭理你呢～",
+];
+
+const VALID_RESPONDER_QQ_RE = /^\d{5,15}$/;
+
+export function normalizeResponderQqIds(ids: readonly string[] | undefined): string[] {
+  if (!Array.isArray(ids)) return [];
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const raw of ids) {
+    if (typeof raw !== "string") continue;
+    const clean = raw.trim();
+    if (!VALID_RESPONDER_QQ_RE.test(clean) || seen.has(clean)) continue;
+    seen.add(clean);
+    normalized.push(clean);
+  }
+  return normalized;
+}
+
+export function normalizeNonAllowedReplyTemplates(
+  templates: readonly string[] | undefined,
+): string[] {
+  if (!Array.isArray(templates)) return [];
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const raw of templates) {
+    if (typeof raw !== "string") continue;
+    const clean = raw.replace(/\s+/g, " ").trim().slice(0, 160);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    normalized.push(clean);
+    if (normalized.length >= 20) break;
+  }
+  return normalized;
+}
+
+export function isSenderAllowedForGroupReply(
+  userId: string,
+  config: Pick<
+    GroupPacingConfig,
+    "responderFilterMode" | "includeOwnerInAllowedResponders" | "allowedResponderQqIds"
+  >,
+  ownerQqId?: string,
+): boolean {
+  if (config.responderFilterMode !== "allowlist") {
+    return true;
+  }
+  const cleanSender = userId.trim();
+  if (!cleanSender) return false;
+  const includeOwner = config.includeOwnerInAllowedResponders !== false;
+  const cleanOwner = ownerQqId?.trim() ?? "";
+  if (includeOwner && VALID_RESPONDER_QQ_RE.test(cleanOwner) && cleanSender === cleanOwner) {
+    return true;
+  }
+  const allowed = normalizeResponderQqIds(config.allowedResponderQqIds);
+  return allowed.includes(cleanSender);
+}
+
+export function pickPlayfulNonAllowedReply(
+  config: Pick<GroupPacingConfig, "nonAllowedReplyTemplates">,
+  randomFn: () => number = Math.random,
+): string {
+  const custom = normalizeNonAllowedReplyTemplates(config.nonAllowedReplyTemplates);
+  const pool = custom.length > 0 ? custom : DEFAULT_NON_ALLOWED_GROUP_REPLIES;
+  const roll = randomFn();
+  const clamped = Number.isFinite(roll) ? Math.max(0, Math.min(0.999999, roll)) : 0;
+  const idx = Math.floor(clamped * pool.length);
+  return pool[idx] ?? DEFAULT_NON_ALLOWED_GROUP_REPLIES[0]!;
+}
+
 export type AnthropomorphismPresetId =
   | "restrained_secretary"
   | "group_buddy"
@@ -88,6 +165,10 @@ export const ANTHROPOMORPHISM_PRESETS: Readonly<
 
 export interface GroupPacingConfig {
   triggerMode?: GroupTriggerMode;
+  responderFilterMode?: GroupResponderFilterMode;
+  includeOwnerInAllowedResponders?: boolean;
+  allowedResponderQqIds?: string[];
+  nonAllowedReplyTemplates?: string[];
   cooldownMs: number;
   keywords: string[];
   randomChimeProbability: number;
@@ -103,6 +184,8 @@ export interface GroupMessageSignal {
   userId: string;
   text: string;
   mentionsBot: boolean;
+  ownerQqId?: string;
+  bypassResponderFilter?: boolean;
   timestamp?: number;
 }
 
@@ -110,6 +193,7 @@ export type GroupPacingTriggerReason =
   | "at_mention"
   | "keyword_match"
   | "random_chime"
+  | "sender_not_allowed"
   | "cooldown_suppressed"
   | "no_trigger";
 
@@ -117,6 +201,8 @@ export interface GroupPacingDecision {
   shouldReply: boolean;
   reason: GroupPacingTriggerReason;
   matchedKeyword?: string;
+  /** Zero-token playful refusal reply when a non-allowlisted member explicitly triggers the bot. */
+  playfulRefusalText?: string;
   cooldownRemainingMs: number;
   bypassedCooldown: boolean;
 }
@@ -138,6 +224,10 @@ export interface SplitHumanSegmentsOptions {
 
 export const DEFAULT_GROUP_PACING_CONFIG: GroupPacingConfig = {
   triggerMode: "at_only",
+  responderFilterMode: "all",
+  includeOwnerInAllowedResponders: true,
+  allowedResponderQqIds: [],
+  nonAllowedReplyTemplates: [],
   cooldownMs: 25_000,
   keywords: ["棱镜", "Prismux", "早报"],
   randomChimeProbability: 0,
@@ -525,6 +615,7 @@ export interface GroupPacingEvaluateOptions {
 export class GroupPacingEngine {
   private config: GroupPacingConfig;
   private readonly lastReplyByGroup = new Map<string, number>();
+  private readonly lastRefusalByGroupUser = new Map<string, number>();
   private readonly activeTimers = new Set<ReturnType<typeof setTimeout>>();
   private disposed = false;
 
@@ -539,6 +630,16 @@ export class GroupPacingEngine {
 
     this.config = {
       triggerMode: inferredTriggerMode,
+      responderFilterMode:
+        config?.responderFilterMode === "allowlist" || config?.responderFilterMode === "all"
+          ? config.responderFilterMode
+          : (DEFAULT_GROUP_PACING_CONFIG.responderFilterMode ?? "all"),
+      includeOwnerInAllowedResponders:
+        config?.includeOwnerInAllowedResponders !== undefined
+          ? config.includeOwnerInAllowedResponders !== false
+          : true,
+      allowedResponderQqIds: normalizeResponderQqIds(config?.allowedResponderQqIds),
+      nonAllowedReplyTemplates: normalizeNonAllowedReplyTemplates(config?.nonAllowedReplyTemplates),
       cooldownMs: Math.max(0, config?.cooldownMs ?? DEFAULT_GROUP_PACING_CONFIG.cooldownMs),
       keywords: [...(config?.keywords ?? DEFAULT_GROUP_PACING_CONFIG.keywords)],
       randomChimeProbability: clampProbability(
@@ -558,6 +659,8 @@ export class GroupPacingEngine {
     return {
       ...this.config,
       keywords: [...this.config.keywords],
+      allowedResponderQqIds: [...(this.config.allowedResponderQqIds ?? [])],
+      nonAllowedReplyTemplates: [...(this.config.nonAllowedReplyTemplates ?? [])],
     };
   }
 
@@ -583,6 +686,22 @@ export class GroupPacingEngine {
       ...this.config,
       ...partial,
       triggerMode: nextMode,
+      responderFilterMode:
+        partial.responderFilterMode === "allowlist" || partial.responderFilterMode === "all"
+          ? partial.responderFilterMode
+          : (this.config.responderFilterMode ?? "all"),
+      includeOwnerInAllowedResponders:
+        partial.includeOwnerInAllowedResponders !== undefined
+          ? partial.includeOwnerInAllowedResponders !== false
+          : (this.config.includeOwnerInAllowedResponders ?? true),
+      allowedResponderQqIds:
+        partial.allowedResponderQqIds !== undefined
+          ? normalizeResponderQqIds(partial.allowedResponderQqIds)
+          : [...(this.config.allowedResponderQqIds ?? [])],
+      nonAllowedReplyTemplates:
+        partial.nonAllowedReplyTemplates !== undefined
+          ? normalizeNonAllowedReplyTemplates(partial.nonAllowedReplyTemplates)
+          : [...(this.config.nonAllowedReplyTemplates ?? [])],
       cooldownMs:
         partial.cooldownMs !== undefined ? Math.max(0, partial.cooldownMs) : this.config.cooldownMs,
       keywords: partial.keywords !== undefined ? [...partial.keywords] : [...this.config.keywords],
@@ -615,6 +734,64 @@ export class GroupPacingEngine {
     const cooldownRemainingMs = this.getCooldownRemainingMs(signal.groupId, now);
     const inCooldown = cooldownRemainingMs > 0;
     const dryRun = options?.dryRun === true;
+    const triggerMode = this.config.triggerMode ?? "at_only";
+    const randomFn = options?.randomFn ?? Math.random;
+
+    const findMatchedKeyword = (): string | undefined => {
+      if (triggerMode === "at_only") return undefined;
+      const lowerText = signal.text.toLowerCase();
+      for (const keyword of this.config.keywords) {
+        const normalized = keyword.trim();
+        if (normalized.length > 0 && lowerText.includes(normalized.toLowerCase())) {
+          return normalized;
+        }
+      }
+      return undefined;
+    };
+
+    const senderAllowed =
+      signal.bypassResponderFilter === true ||
+      isSenderAllowedForGroupReply(signal.userId, this.config, signal.ownerQqId);
+
+    if (!senderAllowed) {
+      // Non-allowlisted member: ordinary chatter that does NOT trigger stays completely silent
+      // (`no_trigger`) and never consumes group cooldown; explicit triggers (`@bot`, or keyword/quote
+      // in keyword/chime modes) receive a zero-token playful refusal reply (rate-limited per user).
+      const matchedKeyword = !signal.mentionsBot ? findMatchedKeyword() : undefined;
+      const explicitlyTriggered = signal.mentionsBot || matchedKeyword !== undefined;
+      if (!explicitlyTriggered) {
+        return {
+          shouldReply: false,
+          reason: "no_trigger",
+          cooldownRemainingMs: 0,
+          bypassedCooldown: false,
+        };
+      }
+      const refusalKey = `${signal.groupId}:${signal.userId.trim()}`;
+      const refusalCooldownMs = Math.max(20_000, this.config.cooldownMs);
+      const lastRefusalAt = this.lastRefusalByGroupUser.get(refusalKey);
+      const inRefusalCooldown =
+        lastRefusalAt !== undefined && now - lastRefusalAt < refusalCooldownMs;
+      if (!inRefusalCooldown && !dryRun) {
+        this.lastRefusalByGroupUser.set(refusalKey, now);
+        if (this.lastRefusalByGroupUser.size > 500) {
+          const oldest = this.lastRefusalByGroupUser.keys().next().value;
+          if (oldest !== undefined) this.lastRefusalByGroupUser.delete(oldest);
+        }
+      }
+      return {
+        shouldReply: false,
+        reason: "sender_not_allowed",
+        ...(matchedKeyword !== undefined ? { matchedKeyword } : {}),
+        ...(!inRefusalCooldown
+          ? { playfulRefusalText: pickPlayfulNonAllowedReply(this.config, randomFn) }
+          : {}),
+        cooldownRemainingMs: inRefusalCooldown
+          ? Math.max(0, refusalCooldownMs - (now - lastRefusalAt!))
+          : 0,
+        bypassedCooldown: false,
+      };
+    }
 
     if (signal.mentionsBot) {
       if (!dryRun) {
@@ -637,7 +814,6 @@ export class GroupPacingEngine {
       };
     }
 
-    const triggerMode = this.config.triggerMode ?? "at_only";
     if (triggerMode === "at_only") {
       return {
         shouldReply: false,
@@ -647,25 +823,21 @@ export class GroupPacingEngine {
       };
     }
 
-    const lowerText = signal.text.toLowerCase();
-    for (const keyword of this.config.keywords) {
-      const normalized = keyword.trim();
-      if (normalized.length > 0 && lowerText.includes(normalized.toLowerCase())) {
-        if (!dryRun) {
-          this.lastReplyByGroup.set(signal.groupId, now);
-        }
-        return {
-          shouldReply: true,
-          reason: "keyword_match",
-          matchedKeyword: normalized,
-          cooldownRemainingMs: 0,
-          bypassedCooldown: false,
-        };
+    const matchedKeyword = findMatchedKeyword();
+    if (matchedKeyword !== undefined) {
+      if (!dryRun) {
+        this.lastReplyByGroup.set(signal.groupId, now);
       }
+      return {
+        shouldReply: true,
+        reason: "keyword_match",
+        matchedKeyword,
+        cooldownRemainingMs: 0,
+        bypassedCooldown: false,
+      };
     }
 
     if (triggerMode === "at_keywords_and_chime") {
-      const randomFn = options?.randomFn ?? Math.random;
       const probability = this.config.randomChimeProbability;
       if (probability > 0 && signal.text.trim().length > 0 && randomFn() < probability) {
         if (!dryRun) {
@@ -733,6 +905,7 @@ export class GroupPacingEngine {
     }
     this.activeTimers.clear();
     this.lastReplyByGroup.clear();
+    this.lastRefusalByGroupUser.clear();
   }
 
   private waitDelay(delayMs: number): Promise<boolean> {

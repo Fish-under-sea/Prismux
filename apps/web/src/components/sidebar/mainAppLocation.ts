@@ -19,7 +19,8 @@ export function isSidebarUtilityPage(pathname: string) {
     pathname === "/workspace-board" ||
     pathname === "/scheduled-tasks" ||
     pathname === "/automations" ||
-    pathname === "/overnight-factory"
+    pathname === "/overnight-factory" ||
+    pathname === "/qq-groups"
   );
 }
 
@@ -37,6 +38,7 @@ export function isSidebarToggleablePanelPage(pathname: string): boolean {
     normalized === "/scheduled-tasks" ||
     normalized === "/automations" ||
     normalized === "/overnight-factory" ||
+    normalized === "/qq-groups" ||
     normalized === "/issues" ||
     normalized === "/pull-requests"
   );

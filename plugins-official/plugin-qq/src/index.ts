@@ -101,9 +101,20 @@ import {
   type SanitizedOneBotConnectionConfig,
 } from "./onebot.js";
 import {
+  GroupFeedStore,
+  type QqGroupFeedEntry,
+  type QqGroupFeedFilter,
+  type QqGroupFeedGroupSummary,
+  type QqGroupFeedInboundOutcome,
+  type QqGroupFeedOutboundOrigin,
+} from "./groupFeedStore.js";
+import {
   ANTHROPOMORPHISM_PRESETS,
   DEFAULT_GROUP_PACING_CONFIG,
   GroupPacingEngine,
+  isSenderAllowedForGroupReply,
+  normalizeNonAllowedReplyTemplates,
+  normalizeResponderQqIds,
   type AnthropomorphismPresetId,
   type GroupPacingConfig,
 } from "./pacing.js";
@@ -223,6 +234,7 @@ import {
 export * from "./onebot.js";
 export * from "./capabilityAdapter.js";
 export * from "./deliveryPlan.js";
+export * from "./groupFeedStore.js";
 export * from "./humanize.js";
 export * from "./pacing.js";
 export * from "./reportCardRenderer.js";
@@ -320,6 +332,10 @@ export function buildDefaultGovernanceSettings(
     pacing: {
       ...DEFAULT_GROUP_PACING_CONFIG,
       triggerMode: preset.triggerMode,
+      responderFilterMode: "allowlist",
+      includeOwnerInAllowedResponders: true,
+      allowedResponderQqIds: [],
+      nonAllowedReplyTemplates: [],
       cooldownMs: preset.cooldownMs,
       randomChimeProbability: preset.randomChimeProbability,
     },
@@ -384,6 +400,19 @@ function loadPersistedGovernance(dataDir: string | undefined): QqGovernanceSetti
       pacing: {
         ...defaults.pacing,
         ...(raw.pacing ?? {}),
+        responderFilterMode:
+          raw.pacing?.responderFilterMode === "all" ||
+          raw.pacing?.responderFilterMode === "allowlist"
+            ? raw.pacing.responderFilterMode
+            : defaults.pacing.responderFilterMode,
+        includeOwnerInAllowedResponders:
+          raw.pacing?.includeOwnerInAllowedResponders !== undefined
+            ? raw.pacing.includeOwnerInAllowedResponders !== false
+            : true,
+        allowedResponderQqIds: normalizeResponderQqIds(raw.pacing?.allowedResponderQqIds),
+        nonAllowedReplyTemplates: normalizeNonAllowedReplyTemplates(
+          raw.pacing?.nonAllowedReplyTemplates,
+        ),
         keywords: Array.isArray(raw.pacing?.keywords)
           ? raw.pacing.keywords.filter(
               (k): k is string => typeof k === "string" && k.trim().length > 0,
@@ -625,6 +654,9 @@ export class QqPluginRuntime {
   private readonly atmosphereGuard: GroupAtmosphereGuard;
   private readonly rateLimiter: AntiRiskRateLimiter;
   private readonly stickerStore: StickerLibraryStore | null;
+  private readonly groupFeedStore: GroupFeedStore;
+  private readonly pendingInboundFeedByKey = new Map<string, string>();
+  private readonly lastOwnerPendingFeedByGroup = new Map<string, string>();
   private governance: QqGovernanceSettings;
   private governanceMtimeMs: number | null = null;
   private readonly initialPacingOverride?: Partial<GroupPacingConfig>;
@@ -682,6 +714,7 @@ export class QqPluginRuntime {
     this.atmosphereGuard = new GroupAtmosphereGuard(this.governance.atmosphere);
     this.rateLimiter = new AntiRiskRateLimiter();
     this.stickerStore = this.pluginDataDir ? new StickerLibraryStore(this.pluginDataDir) : null;
+    this.groupFeedStore = new GroupFeedStore(this.pluginDataDir);
 
     const resolveDaemonUrl = (): string | undefined =>
       options?.daemonUrl ??
@@ -838,10 +871,25 @@ export class QqPluginRuntime {
       (chiefRequester
         ? async (groupCtx) => {
             const isLoopback = groupCtx.message.isLoopback === true;
+            const feedLookupKey = `${groupCtx.groupId}:${groupCtx.message.messageId ?? groupCtx.userId}`;
+            const markGroupFeedOutcome = (
+              outcome: QqGroupFeedInboundOutcome,
+              detail?: string,
+            ): void => {
+              if (isLoopback) return;
+              const entryId = this.pendingInboundFeedByKey.get(feedLookupKey);
+              if (!entryId) return;
+              this.groupFeedStore.updateEntry(groupCtx.groupId, entryId, {
+                outcome,
+                triggerReason: groupCtx.pacingDecision.reason,
+                ...(detail ? { detail } : {}),
+              });
+            };
             if (
               !isLoopback &&
               this.atmosphereGuard.isBlacklistedBot(groupCtx.userId, this.config.botQqId)
             ) {
+              markGroupFeedOutcome("skipped_blacklisted_bot", "命中机器人防互回黑名单");
               return "";
             }
             if (
@@ -849,6 +897,7 @@ export class QqPluginRuntime {
               !groupCtx.isOwner &&
               this.atmosphereGuard.shouldSuppressForQuietHours(groupCtx.mentionsBot)
             ) {
+              markGroupFeedOutcome("skipped_quiet_hours", "群聊夜间静音时段已拦截");
               return "";
             }
             const currentGroupSeq = this.atmosphereGuard.getGroupSequence(groupCtx.groupId);
@@ -979,12 +1028,24 @@ export class QqPluginRuntime {
               this.controller
                 .getLogBuffer()
                 .push("warn", "group-chat", `群 ${groupCtx.groupId} 回复受阻：${errMsg}`);
+              markGroupFeedOutcome("error", errMsg);
               groupCtx.reportDiagnostic?.(errMsg);
               return "";
             }
 
             // Silent Fast-Ack (async owner Chief turn running in background) or intentional empty reply.
             if (chiefRes.reply.trim().length === 0) {
+              if (!isLoopback && groupCtx.isOwner) {
+                const pendingId = this.pendingInboundFeedByKey.get(feedLookupKey);
+                if (pendingId) {
+                  this.lastOwnerPendingFeedByGroup.set(groupCtx.groupId, pendingId);
+                  this.groupFeedStore.updateEntry(groupCtx.groupId, pendingId, {
+                    outcome: "pending",
+                    triggerReason: groupCtx.pacingDecision.reason,
+                    detail: "主秘书后台处理中，完成后将自动回复本群",
+                  });
+                }
+              }
               return "";
             }
 
@@ -1001,11 +1062,13 @@ export class QqPluginRuntime {
                   "humanize",
                   `群 ${groupCtx.groupId} 话题已滚动，自动取消过期回复（Stale-Cancel）。`,
                 );
+              markGroupFeedOutcome("skipped_stale_cancel", "群话题已滚动，Stale-Cancel 自动取消");
               return "";
             }
 
             const probe = humanizeReplyText(chiefRes.reply, { stripMarkdown: false });
             if (probe.silent) {
+              markGroupFeedOutcome("silent", "模型主动选择 [SILENT] 潜水不刷屏");
               return "";
             }
 
@@ -1026,6 +1089,7 @@ export class QqPluginRuntime {
                     "ratelimit",
                     msgLimit.reason ?? `群 ${groupCtx.groupId} 消息频控拦截`,
                   );
+                markGroupFeedOutcome("skipped_rate_limit", msgLimit.reason ?? "反风控频控拦截");
                 return "";
               }
             }
@@ -1153,6 +1217,66 @@ export class QqPluginRuntime {
     return this.stickerStore;
   }
 
+  getGroupFeedStore(): GroupFeedStore {
+    return this.groupFeedStore;
+  }
+
+  async listGroupFeedGroups(): Promise<{ ok: true; groups: QqGroupFeedGroupSummary[] }> {
+    this.assertActive();
+    if (this.wsBridge?.isConnected()) {
+      const missingName = this.config.authorizedGroups.some(
+        (gid) => !this.groupFeedStore.getGroupName(gid),
+      );
+      if (missingName) {
+        const live = await this.capabilityAdapter.listGroups(this.wsBridge).catch(() => null);
+        if (live?.ok && Array.isArray(live.groups)) {
+          this.groupFeedStore.syncGroupNames(live.groups);
+        }
+      }
+    }
+    return {
+      ok: true,
+      groups: this.groupFeedStore.listGroups(this.config.authorizedGroups),
+    };
+  }
+
+  getGroupFeedMessages(
+    groupId: string,
+    options?: { limit?: number; filter?: QqGroupFeedFilter; beforeTimestamp?: number },
+  ): { ok: true; groupId: string; groupName?: string; messages: QqGroupFeedEntry[] } {
+    this.assertActive();
+    const cleanGroupId = groupId.trim();
+    const groupName = this.groupFeedStore.getGroupName(cleanGroupId);
+    return {
+      ok: true,
+      groupId: cleanGroupId,
+      ...(groupName ? { groupName } : {}),
+      messages: this.groupFeedStore.getMessages(cleanGroupId, options),
+    };
+  }
+
+  clearGroupFeed(groupId: string): { ok: boolean } {
+    this.assertActive();
+    return { ok: this.groupFeedStore.clearGroup(groupId) };
+  }
+
+  async sendManualGroupMessage(
+    groupId: string,
+    text: string,
+  ): Promise<{ ok: boolean; error?: string }> {
+    this.assertActive();
+    const cleanText = text.trim();
+    if (!cleanText) {
+      return { ok: false, error: "发送内容不能为空。" };
+    }
+    return this.sendGroupMessage(groupId, cleanText, {
+      ownerAuthorized: true,
+      segmented: false,
+      deliveryMode: "text",
+      feedOrigin: "manual_desktop",
+    });
+  }
+
   private readGovernanceFileMtimeMs(): number | null {
     if (!this.pluginDataDir) return null;
     const filePath = join(this.pluginDataDir, GOVERNANCE_CONFIG_FILENAME);
@@ -1262,12 +1386,16 @@ export class QqPluginRuntime {
     this.assertActive();
     const next = buildDefaultGovernanceSettings(presetId);
     const preservedTts = normalizeQqTtsConfig(this.governance.tts);
-    // Preserve user's custom keywords, quiet hours times, bot blacklist, and optional TTS config.
+    // Preserve user's custom keywords, responder allowlist, quiet hours times, bot blacklist, and optional TTS config.
     const merged: QqGovernanceSettings = {
       preset: next.preset,
       pacing: {
         ...next.pacing,
         keywords: this.governance.pacing.keywords,
+        responderFilterMode: this.governance.pacing.responderFilterMode,
+        includeOwnerInAllowedResponders: this.governance.pacing.includeOwnerInAllowedResponders,
+        allowedResponderQqIds: this.governance.pacing.allowedResponderQqIds,
+        nonAllowedReplyTemplates: this.governance.pacing.nonAllowedReplyTemplates,
       },
       atmosphere: {
         ...next.atmosphere,
@@ -1492,7 +1620,11 @@ export class QqPluginRuntime {
 
   async listLiveGroups(): Promise<{ ok: boolean; groups: OneBotGroupListEntry[]; error?: string }> {
     this.assertActive();
-    return this.capabilityAdapter.listGroups(this.wsBridge);
+    const res = await this.capabilityAdapter.listGroups(this.wsBridge);
+    if (res.ok && Array.isArray(res.groups)) {
+      this.groupFeedStore.syncGroupNames(res.groups);
+    }
+    return res;
   }
 
   async listGroupNotices(groupId: string): Promise<{
@@ -2121,6 +2253,7 @@ export class QqPluginRuntime {
     readonly voice?: boolean;
     readonly voiceText?: string;
     readonly attachments?: ReadonlyArray<OutboundFileAttachment>;
+    readonly feedOrigin?: QqGroupFeedOutboundOrigin;
   }): Promise<{
     ok: boolean;
     sentCount: number;
@@ -2635,6 +2768,76 @@ export class QqPluginRuntime {
       }
     }
 
+    if (
+      input.target.kind === "group" &&
+      (sentCount > 0 || control.reactEmojiId || control.shouldPoke)
+    ) {
+      const gid = input.target.groupId;
+      const mediaTags: string[] = [];
+      for (const item of plan) {
+        if (item.kind === "forward" && !mediaTags.includes("合并转发")) mediaTags.push("合并转发");
+        if (
+          (item.kind === "report_card" || item.kind === "html_card") &&
+          !mediaTags.includes("图片卡片")
+        ) {
+          mediaTags.push("图片卡片");
+        }
+        if (item.kind === "attachment" && !mediaTags.includes("附件")) mediaTags.push("附件");
+      }
+      if (explicitAttachments.length > 0 && !mediaTags.includes("附件")) mediaTags.push("附件");
+      if (control.stickerId && this.governance.features.enableStickerReply) {
+        mediaTags.push("表情包");
+      }
+      if (control.reactEmojiId && this.governance.features.enableEmojiReaction) {
+        mediaTags.push("贴表情");
+      }
+      if (control.shouldPoke && this.governance.features.enablePokeReply) {
+        mediaTags.push("戳一戳");
+      }
+      if (input.voice === true) mediaTags.push("语音");
+
+      const textParts: string[] = [];
+      for (const item of plan) {
+        if (item.kind === "text" && item.text.trim()) {
+          textParts.push(item.text.trim());
+        } else if (item.kind === "forward") {
+          textParts.push(`[合并转发 · ${item.title}]`);
+        } else if (item.kind === "report_card" || item.kind === "html_card") {
+          textParts.push(`[图片卡片 · ${item.title || "汇报卡片"}]`);
+        }
+      }
+      const cleanSummary =
+        textParts.join("\n").trim() ||
+        control.text.trim() ||
+        (mediaTags.length > 0 ? mediaTags.map((t) => `[${t}]`).join(" ") : "");
+      if (cleanSummary) {
+        this.groupFeedStore.append({
+          groupId: gid,
+          direction: "outbound",
+          senderId: this.config.botQqId?.trim() || "bot",
+          senderName: this.lastKnownSecretaryName || "主秘书",
+          senderRole: "bot",
+          isOwner: false,
+          text: cleanSummary,
+          ...(mediaTags.length > 0 ? { mediaTags } : {}),
+          ...(input.replyToMessageId ? { replyToMessageId: input.replyToMessageId } : {}),
+          origin:
+            input.feedOrigin ??
+            (input.isOwnerAuthorized === true ? "owner_chief_async" : "auto_group_sandbox"),
+          ...(input.deliveryMode ? { deliveryMode: input.deliveryMode } : {}),
+          segmentCount: sentCount,
+        });
+        const pendingOwnerEntryId = this.lastOwnerPendingFeedByGroup.get(gid);
+        if (pendingOwnerEntryId && input.isOwnerAuthorized === true) {
+          this.lastOwnerPendingFeedByGroup.delete(gid);
+          this.groupFeedStore.updateEntry(gid, pendingOwnerEntryId, {
+            outcome: "replied",
+            detail: "主秘书已完成回复并送达本群",
+          });
+        }
+      }
+    }
+
     if (inlineAttachmentErrors.length > 0) {
       return {
         ok: false,
@@ -2701,7 +2904,7 @@ export class QqPluginRuntime {
   async sendGroupMessage(
     groupId: string,
     text: string,
-    meta?: PluginQqGroupMessageMeta,
+    meta?: PluginQqGroupMessageMeta & { readonly feedOrigin?: QqGroupFeedOutboundOrigin },
   ): Promise<{ ok: boolean; error?: string }> {
     if (this.disposed) return { ok: false, error: "QQ 插件已卸载" };
     const cleanGroupId = groupId.trim();
@@ -2729,6 +2932,7 @@ export class QqPluginRuntime {
         ...(meta?.atUserId ? { pokeTargetUserId: meta.atUserId } : {}),
         ...(meta?.voice === true ? { voice: true } : {}),
         ...(meta?.voiceText ? { voiceText: meta.voiceText } : {}),
+        ...(meta?.feedOrigin ? { feedOrigin: meta.feedOrigin } : {}),
         attachments: meta?.attachments,
       });
       if (res.sentCount > 0) {
@@ -4139,6 +4343,15 @@ export class QqPluginRuntime {
           const groupId = notice.group_id ? String(notice.group_id) : undefined;
           if (groupId) {
             if (!this.config.authorizedGroups.includes(groupId)) return;
+            if (
+              !isSenderAllowedForGroupReply(
+                String(notice.user_id),
+                this.pacingEngine.getConfig(),
+                this.config.ownerQqId,
+              )
+            ) {
+              return;
+            }
             const lim = this.rateLimiter.tryConsume(groupId, "poke");
             if (!lim.allowed) return;
             await this.capabilityAdapter.sendPoke(bridge, {
@@ -4245,11 +4458,80 @@ export class QqPluginRuntime {
             }
           }
 
+          const inboundMessageIdStr =
+            event.message_id !== undefined && event.message_id !== null
+              ? String(event.message_id)
+              : undefined;
+          const groupIdStr = event.group_id !== undefined ? String(event.group_id) : undefined;
+          const isAuthorizedInboundGroup = Boolean(
+            event.message_type === "group" &&
+            groupIdStr &&
+            this.config.authorizedGroups.includes(groupIdStr),
+          );
+          let inboundFeedEntryId: string | null = null;
+          let inboundFeedKey: string | null = null;
+          if (isAuthorizedInboundGroup && groupIdStr) {
+            const plainPreview = extractPlainTextFromSegments(segments).trim();
+            const mediaTags = Array.from(
+              new Set(
+                segments
+                  .filter((s) => s.type !== "text" && s.type !== "at")
+                  .map((s) =>
+                    s.type === "image"
+                      ? "图片"
+                      : s.type === "face" || s.type === "mface"
+                        ? "表情"
+                        : s.type === "record"
+                          ? "语音"
+                          : s.type === "video"
+                            ? "视频"
+                            : s.type === "file"
+                              ? "文件"
+                              : s.type === "reply"
+                                ? "引用"
+                                : s.type === "forward"
+                                  ? "合并转发"
+                                  : s.type,
+                  ),
+              ),
+            );
+            const entry = this.groupFeedStore.append({
+              groupId: groupIdStr,
+              direction: "inbound",
+              ...(inboundMessageIdStr ? { messageId: inboundMessageIdStr } : {}),
+              senderId: String(event.user_id),
+              senderName:
+                (event.sender?.card || event.sender?.nickname || "").trim() ||
+                `QQ:${String(event.user_id)}`,
+              senderRole:
+                event.sender?.role === "owner" || event.sender?.role === "admin"
+                  ? event.sender.role
+                  : "member",
+              isOwner: inboundSenderIsOwner,
+              text:
+                plainPreview ||
+                (mediaTags.length > 0 ? mediaTags.map((t) => `[${t}]`).join(" ") : rawMessage),
+              ...(mediaTags.length > 0 ? { mediaTags } : {}),
+              quotedFromBot,
+              timestamp: event.time !== undefined ? event.time * 1000 : Date.now(),
+              outcome: "pending",
+            });
+            if (entry) {
+              inboundFeedEntryId = entry.id;
+              inboundFeedKey = `${groupIdStr}:${inboundMessageIdStr ?? String(event.user_id)}`;
+              this.pendingInboundFeedByKey.set(inboundFeedKey, entry.id);
+              if (this.pendingInboundFeedByKey.size > 400) {
+                const oldestKey = this.pendingInboundFeedByKey.keys().next().value;
+                if (oldestKey !== undefined) this.pendingInboundFeedByKey.delete(oldestKey);
+              }
+            }
+          }
+
           const routed = await this.router.routeMessage({
-            messageId: event.message_id !== undefined ? String(event.message_id) : undefined,
+            messageId: inboundMessageIdStr,
             messageType: event.message_type,
             userId: String(event.user_id),
-            groupId: event.group_id !== undefined ? String(event.group_id) : undefined,
+            groupId: groupIdStr,
             rawMessage,
             segments,
             botQqId,
@@ -4261,13 +4543,92 @@ export class QqPluginRuntime {
                 : "member",
             timestamp: event.time !== undefined ? event.time * 1000 : Date.now(),
           });
+          if (inboundFeedKey) {
+            this.pendingInboundFeedByKey.delete(inboundFeedKey);
+          }
           if (!routed.handled || !bridge.isConnected()) {
             return;
           }
-          const inboundMessageIdStr =
-            event.message_id !== undefined && event.message_id !== null
-              ? String(event.message_id)
-              : undefined;
+          if (routed.route === "authorized_group_suppressed" && groupIdStr) {
+            const reason = routed.pacingDecision?.reason;
+            if (reason === "sender_not_allowed") {
+              const uid = String(event.user_id);
+              const isBlacklisted = this.atmosphereGuard.isBlacklistedBot(uid, this.config.botQqId);
+              const inQuietHours = this.atmosphereGuard.shouldSuppressForQuietHours(false);
+              const playfulText = routed.replyText?.trim() ?? "";
+              if (isBlacklisted) {
+                if (inboundFeedEntryId) {
+                  this.groupFeedStore.updateEntry(groupIdStr, inboundFeedEntryId, {
+                    outcome: "skipped_blacklisted_bot",
+                    detail: "命中机器人防互回黑名单",
+                  });
+                }
+                return;
+              }
+              if (inQuietHours) {
+                if (inboundFeedEntryId) {
+                  this.groupFeedStore.updateEntry(groupIdStr, inboundFeedEntryId, {
+                    outcome: "skipped_quiet_hours",
+                    detail: "非指定回复人员 · 群聊夜间静音不打扰",
+                  });
+                }
+                return;
+              }
+              if (playfulText) {
+                const msgLimit = this.rateLimiter.tryConsume(groupIdStr, "message");
+                if (msgLimit.allowed) {
+                  try {
+                    const delivered = await this.deliverPlannedReply({
+                      bridge,
+                      target: { kind: "group", groupId: groupIdStr },
+                      rawText: playfulText,
+                      allowSegment: false,
+                      allowReportCards: false,
+                      allowAttachments: false,
+                      isOwnerAuthorized: false,
+                      deliveryMode: "text",
+                      ...(inboundMessageIdStr ? { replyToMessageId: inboundMessageIdStr } : {}),
+                      feedOrigin: "playful_refusal",
+                    });
+                    if (inboundFeedEntryId) {
+                      this.groupFeedStore.updateEntry(groupIdStr, inboundFeedEntryId, {
+                        outcome:
+                          delivered.sentCount > 0 ? "playful_refusal" : "skipped_not_allowed",
+                        triggerReason: routed.pacingDecision?.matchedKeyword
+                          ? "keyword_match"
+                          : "at_mention",
+                        detail:
+                          delivered.sentCount > 0
+                            ? "非指定回复人员触发 · 已发送俏皮婉拒文案（0 Token）"
+                            : "非指定回复人员触发 · 已跳过",
+                      });
+                    }
+                  } catch (err) {
+                    this.handleDeliveryFailure(err instanceof Error ? err.message : String(err));
+                  }
+                } else if (inboundFeedEntryId) {
+                  this.groupFeedStore.updateEntry(groupIdStr, inboundFeedEntryId, {
+                    outcome: "skipped_rate_limit",
+                    detail: msgLimit.reason ?? "非指定回复人员 · 反风控频控跳过",
+                  });
+                }
+              } else if (inboundFeedEntryId) {
+                this.groupFeedStore.updateEntry(groupIdStr, inboundFeedEntryId, {
+                  outcome: "skipped_not_allowed",
+                  detail: "非指定回复人员 · 冷却期内静默跳过",
+                });
+              }
+              return;
+            }
+            if (inboundFeedEntryId) {
+              this.groupFeedStore.updateEntry(groupIdStr, inboundFeedEntryId, {
+                outcome:
+                  reason === "cooldown_suppressed" ? "skipped_cooldown" : "skipped_no_trigger",
+                ...(reason ? { triggerReason: reason } : {}),
+              });
+            }
+            return;
+          }
           if (routed.route === "authorized_group_reply" && event.group_id !== undefined) {
             const gid = String(event.group_id);
             const rawReply = routed.replyText ?? "";
@@ -4288,12 +4649,27 @@ export class QqPluginRuntime {
                   deliveryMode: "auto",
                   ...(inboundMessageIdStr ? { replyToMessageId: inboundMessageIdStr } : {}),
                   pokeTargetUserId: String(event.user_id),
+                  feedOrigin: senderIsOwner ? "owner_chief_async" : "auto_group_sandbox",
                 });
                 if (delivered.sentCount > 0) {
                   this.pacingEngine.markReplied(gid);
                 }
+                if (inboundFeedEntryId) {
+                  this.groupFeedStore.updateEntry(gid, inboundFeedEntryId, {
+                    outcome: delivered.sentCount > 0 ? "replied" : "silent",
+                    ...(routed.pacingDecision?.reason
+                      ? { triggerReason: routed.pacingDecision.reason }
+                      : {}),
+                  });
+                }
               } catch (err) {
                 this.handleDeliveryFailure(err instanceof Error ? err.message : String(err));
+                if (inboundFeedEntryId) {
+                  this.groupFeedStore.updateEntry(gid, inboundFeedEntryId, {
+                    outcome: "error",
+                    detail: err instanceof Error ? err.message : String(err),
+                  });
+                }
               }
             }
             return;
@@ -4681,6 +5057,7 @@ export function applyWithOptions(
           .simulateGroupMessage(body.groupId ?? "", body.text ?? "", {
             userId: body.userId,
             mentionsBot: body.mentionsBot,
+            bypassResponderFilterForLoopback: !body.userId,
           });
         const diagnostic =
           entry.routeResult.diagnosticError ??
@@ -4723,6 +5100,42 @@ export function applyWithOptions(
       runtime.cleanupLegacyNeroNet(),
     );
     ctx.registerRoute?.("GET", "/plugins/qq/groups/live", async () => runtime.listLiveGroups());
+    ctx.registerRoute?.("GET", "/plugins/qq/group-feed/groups", async () =>
+      runtime.listGroupFeedGroups(),
+    );
+    ctx.registerRoute?.(
+      "GET",
+      "/plugins/qq/group-feed/messages",
+      (_body?: unknown, meta?: { query?: Record<string, string> }) => {
+        const groupId = meta?.query?.["groupId"]?.trim() ?? "";
+        if (!groupId) {
+          return { ok: false, groupId: "", messages: [], error: "缺少 groupId 参数" };
+        }
+        const limitRaw = meta?.query?.["limit"];
+        const limit = limitRaw ? Number.parseInt(limitRaw, 10) : 120;
+        const rawFilter = meta?.query?.["filter"];
+        const filter: QqGroupFeedFilter =
+          rawFilter === "replies" || rawFilter === "skipped" ? rawFilter : "all";
+        const beforeRaw = meta?.query?.["beforeTimestamp"];
+        const beforeTimestamp = beforeRaw ? Number.parseInt(beforeRaw, 10) : undefined;
+        return runtime.getGroupFeedMessages(groupId, {
+          ...(Number.isFinite(limit) && limit > 0 ? { limit } : {}),
+          filter,
+          ...(typeof beforeTimestamp === "number" && Number.isFinite(beforeTimestamp)
+            ? { beforeTimestamp }
+            : {}),
+        });
+      },
+    );
+    ctx.registerRoute?.("POST", "/plugins/qq/group-feed/clear", (body?: { groupId?: string }) =>
+      runtime.clearGroupFeed(body?.groupId ?? ""),
+    );
+    ctx.registerRoute?.(
+      "POST",
+      "/plugins/qq/group-feed/send",
+      async (body?: { groupId?: string; text?: string }) =>
+        runtime.sendManualGroupMessage(body?.groupId ?? "", body?.text ?? ""),
+    );
     ctx.registerRoute?.("GET", "/plugins/qq/governance", () => ({
       ok: true,
       governance: runtime.getGovernance(),

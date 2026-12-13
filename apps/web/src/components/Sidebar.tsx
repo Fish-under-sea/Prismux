@@ -5319,6 +5319,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                     activeEnvironmentId={routeThreadRef?.environmentId ?? null}
                                     primaryEnvironmentId={primaryEnvId}
                                     onNavigateToThread={navigateToThread}
+                                    qqGroupsActive={router.state.location.pathname === "/qq-groups"}
+                                    onOpenQqGroups={() => {
+                                      void router.navigate({ to: "/qq-groups" });
+                                    }}
                                   />,
                                 );
                                 if (useOrcaCompactTree && orcaHostGroups !== null) {

@@ -1,7 +1,7 @@
 /* oxlint-disable prismux/no-untranslated-copy -- Prismux v5 Chief Secretary unified workspace capsule */
 import { scopeThreadRef } from "@prismux/client-runtime/environment";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@prismux/core-contracts";
-import { Loader2Icon, RefreshCwIcon, Trash2Icon } from "lucide-react";
+import { Loader2Icon, MessageSquareIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
 import { memo, useCallback, useEffect, useState } from "react";
 
 import { cn } from "~/lib/utils";
@@ -86,6 +86,8 @@ export interface SidebarChiefWorkspaceCapsuleProps {
   readonly activeEnvironmentId?: EnvironmentId | null;
   readonly primaryEnvironmentId?: EnvironmentId | null;
   readonly onNavigateToThread: (ref: ScopedThreadRef) => void;
+  readonly onOpenQqGroups?: () => void;
+  readonly qqGroupsActive?: boolean;
   readonly daemonOverride?: Pick<PrismuxDaemonClient, "requestJson">;
   readonly initialStatusOverride?: ChiefStatusSnapshotLite | null;
   readonly initialExpanded?: boolean;
@@ -175,6 +177,8 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
   activeThreadId,
   primaryEnvironmentId,
   onNavigateToThread,
+  onOpenQqGroups,
+  qqGroupsActive = false,
   daemonOverride,
   initialStatusOverride,
   initialExpanded,
@@ -287,6 +291,7 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
     Boolean(status?.serverThreadId) &&
     activeThreadId === status?.serverThreadId;
   const activeSubagentCount = status?.activeSubagents.length ?? 0;
+  const qqGroupCount = status?.channelSummary?.qqGroupCount ?? 0;
   const hasRunningSubagent =
     status?.activeSubagents.some((sub) => isChiefSubagentRunning(sub.status)) ?? false;
   const totalThreadCount = 1 + activeSubagentCount;
@@ -551,6 +556,30 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
                 <RefreshCwIcon className={cn("size-3", refreshing && "animate-spin")} />
               </button>
             </div>
+
+            {qqGroupCount > 0 && onOpenQqGroups ? (
+              <div className="mt-1 pl-3">
+                <button
+                  type="button"
+                  tabIndex={expanded ? 0 : -1}
+                  data-testid="sidebar-chief-qq-groups-trigger"
+                  onClick={onOpenQqGroups}
+                  title={`打开 QQ 群聊实况监视台（共 ${qqGroupCount} 个授权群）`}
+                  className={cn(
+                    "flex w-full cursor-pointer items-center gap-2 rounded-md border px-2 py-1 text-left text-[11px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                    qqGroupsActive
+                      ? "border-primary/40 bg-primary/14 font-medium text-foreground"
+                      : "border-transparent text-sidebar-muted-foreground hover:border-sidebar-border/50 hover:bg-sidebar-control-surface/45 hover:text-sidebar-foreground",
+                  )}
+                >
+                  <MessageSquareIcon className="size-3 shrink-0 text-emerald-400" />
+                  <span className="min-w-0 flex-1 truncate">QQ 群聊实况</span>
+                  <span className="shrink-0 font-mono text-[10px] opacity-80">
+                    {qqGroupCount} 群
+                  </span>
+                </button>
+              </div>
+            ) : null}
 
             {activeSubagentCount > 0 && status ? (
               <div data-testid="sidebar-chief-active-subagents" className="mt-1 space-y-0.5 pl-3">

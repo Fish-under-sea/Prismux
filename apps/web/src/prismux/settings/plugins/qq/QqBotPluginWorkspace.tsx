@@ -3215,6 +3215,7 @@ export function QqBotPluginWorkspace() {
           <QqAnthropomorphismStudio
             daemonRequestJson={stableDaemonRequestJson}
             authorizedGroups={stableAuthorizedGroups}
+            ownerQqId={ownerQqId.trim() || status?.config.ownerQqId || ""}
             wsConnected={status?.wsConnected === true}
             onRestartRuntime={stableRestartRuntime}
           />

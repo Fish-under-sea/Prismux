@@ -839,6 +839,7 @@ describe("@prismux/plugin-qq", () => {
     assert.equal(dispatchedRequests[1]?.explicitAntigravityRequested, true);
 
     // 3. Group chat MUST NEVER invoke Daemon dispatch AND preserves qq_group:<gid> isolation 100%!
+    runtime.updateGovernance({ pacing: { responderFilterMode: "all" } });
     const groupRes = await runtime.handleInboundMessage({
       messageType: "group",
       userId: "20002",
@@ -926,6 +927,7 @@ describe("@prismux/plugin-qq", () => {
         authorizedGroups: ["665544"],
         implementation: "neronet",
       });
+      runtime1.updateGovernance({ pacing: { responderFilterMode: "all" } });
 
       const pmRes = await runtime1.handleInboundMessage({
         messageType: "private",

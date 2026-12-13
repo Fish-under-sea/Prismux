@@ -1387,7 +1387,12 @@ describe("@prismux/plugin-qq v5 anthropomorphism, multi-backend capability & sec
     const runtime = applyWithOptions(ctx, { autoAdoptRunning: false });
     cleanups.push(() => runtime.dispose());
     runtime.updateGovernance({
-      pacing: { triggerMode: "at_only", cooldownMs: 25_000, keywords: ["区区", "棱镜"] },
+      pacing: {
+        triggerMode: "at_only",
+        responderFilterMode: "all",
+        cooldownMs: 25_000,
+        keywords: ["区区", "棱镜"],
+      },
       atmosphere: { staleCancelThreshold: 3, quietHoursEnabled: false },
     });
     await runtime.configure({
@@ -1816,5 +1821,225 @@ describe("@prismux/plugin-qq v5 anthropomorphism, multi-backend capability & sec
     );
     const grpSegments = sentActions[0]!.params["message"] as Array<{ type: string }>;
     assert.equal(grpSegments[0]?.type, "image");
+  });
+
+  test("allowed group responders applies across all 3 trigger modes, defaults to owner-only, replies playfully with 0 tokens on non-allowed triggers, and persists live group feed", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "prismux-qq-allowlist-feed-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+
+    let llmCallCount = 0;
+    const routes = new Map<string, (...args: unknown[]) => unknown>();
+    const ctx: PluginContext = {
+      manifest,
+      realm: "daemon",
+      distribution: "managed",
+      dataDir: dir,
+      credentials: {
+        get: async () => null,
+        set: async () => undefined,
+        delete: async () => undefined,
+      },
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+      effect: () => undefined,
+      registerRoute: (method, path, handler) => {
+        routes.set(`${method} ${path}`, handler as (...args: unknown[]) => unknown);
+      },
+      host: {
+        askChief: async (req) => {
+          llmCallCount += 1;
+          return {
+            ok: true,
+            reply: `已回复 ${req.senderId}：收到！`,
+            secretaryName: "小棱镜",
+          };
+        },
+      },
+    };
+
+    const runtime = applyWithOptions(ctx, { autoAdoptRunning: false, randomFn: () => 0.01 });
+    cleanups.push(() => runtime.dispose());
+
+    // Default governance enables allowlist with owner included by default!
+    const defaultGov = runtime.getGovernance();
+    assert.equal(defaultGov.pacing.responderFilterMode, "allowlist");
+    assert.equal(defaultGov.pacing.includeOwnerInAllowedResponders, true);
+    assert.deepEqual(defaultGov.pacing.allowedResponderQqIds, []);
+
+    await runtime.configure({
+      mode: "forward-ws",
+      wsUrl: "ws://127.0.0.1:3001",
+      ownerQqId: "1661715118",
+      botQqId: "999000",
+      authorizedGroups: ["945310176"],
+    });
+
+    // 1. Mode `at_only`:
+    //    - Non-allowed casual chatter -> silent (`no_trigger`), 0 LLM calls, no playful spam
+    const casualStranger = await runtime.handleInboundMessage({
+      messageType: "group",
+      groupId: "945310176",
+      userId: "222001",
+      rawMessage: "今天晚饭吃啥",
+      timestamp: 100_000,
+    });
+    assert.equal(casualStranger.route, "authorized_group_suppressed");
+    assert.equal(casualStranger.pacingDecision?.reason, "no_trigger");
+    assert.equal(casualStranger.replyText, undefined);
+    assert.equal(llmCallCount, 0);
+
+    //    - Non-allowed explicit `@bot` -> zero-token playful refusal reply!
+    const atStranger = await runtime.handleInboundMessage({
+      messageType: "group",
+      groupId: "945310176",
+      userId: "222001",
+      rawMessage: "[CQ:at,qq=999000] 陪我聊两句",
+      timestamp: 101_000,
+    });
+    assert.equal(atStranger.route, "authorized_group_suppressed");
+    assert.equal(atStranger.pacingDecision?.reason, "sender_not_allowed");
+    assert.ok((atStranger.replyText ?? "").length > 0);
+    assert.equal(llmCallCount, 0);
+
+    //    - Rapid repeat `@bot` from same stranger inside refusal cooldown -> suppressed silently (anti-spam!)
+    const repeatStranger = await runtime.handleInboundMessage({
+      messageType: "group",
+      groupId: "945310176",
+      userId: "222001",
+      rawMessage: "[CQ:at,qq=999000] 再叫你一次",
+      timestamp: 102_000,
+    });
+    assert.equal(repeatStranger.pacingDecision?.reason, "sender_not_allowed");
+    assert.equal(repeatStranger.replyText, undefined);
+    assert.equal(llmCallCount, 0);
+
+    //    - Owner `@bot` in group -> normal reply (never blocked or cooled down by stranger!)
+    const atOwner = await runtime.handleInboundMessage({
+      messageType: "group",
+      groupId: "945310176",
+      userId: "1661715118",
+      rawMessage: "[CQ:at,qq=999000] 主人来查岗",
+      timestamp: 103_000,
+    });
+    assert.equal(atOwner.route, "authorized_group_reply");
+    assert.match(atOwner.replyText ?? "", /1661715118/);
+    assert.equal(llmCallCount, 1);
+
+    // 2. Mode `at_and_keywords` + custom playful refusal template + extra whitelisted friend `333002`:
+    runtime.updateGovernance({
+      pacing: {
+        triggerMode: "at_and_keywords",
+        cooldownMs: 10_000,
+        keywords: ["棱镜"],
+        allowedResponderQqIds: ["333002"],
+        nonAllowedReplyTemplates: ["哼，不想理你哦～"],
+      },
+    });
+    const kwStranger = await runtime.handleInboundMessage({
+      messageType: "group",
+      groupId: "945310176",
+      userId: "444003",
+      rawMessage: "棱镜帮我看看",
+      timestamp: 200_000,
+    });
+    assert.equal(kwStranger.pacingDecision?.reason, "sender_not_allowed");
+    assert.equal(kwStranger.replyText, "哼，不想理你哦～");
+    assert.equal(llmCallCount, 1);
+
+    const kwFriend = await runtime.handleInboundMessage({
+      messageType: "group",
+      groupId: "945310176",
+      userId: "333002",
+      rawMessage: "棱镜帮我看看",
+      timestamp: 201_000,
+    });
+    assert.equal(kwFriend.route, "authorized_group_reply");
+    assert.equal(llmCallCount, 2);
+
+    // 3. Mode `at_keywords_and_chime`: random chime triggers for allowed user, NEVER chimes in on stranger
+    runtime.updateGovernance({
+      pacing: {
+        triggerMode: "at_keywords_and_chime",
+        randomChimeProbability: 0.3,
+      },
+    });
+    const chimeStranger = await runtime.handleInboundMessage({
+      messageType: "group",
+      groupId: "945310176",
+      userId: "555004",
+      rawMessage: "大家晚上好呀",
+      timestamp: 300_000,
+    });
+    assert.equal(chimeStranger.pacingDecision?.reason, "no_trigger");
+    assert.equal(chimeStranger.replyText, undefined);
+
+    const chimeOwner = await runtime.handleInboundMessage({
+      messageType: "group",
+      groupId: "945310176",
+      userId: "1661715118",
+      rawMessage: "大家晚上好呀",
+      timestamp: 301_000,
+    });
+    assert.equal(chimeOwner.route, "authorized_group_reply");
+    assert.equal(chimeOwner.pacingDecision?.reason, "random_chime");
+
+    // 4. Switching anthropomorphism preset preserves responder allowlist & custom refusal templates!
+    const afterPreset = runtime.applyAnthropomorphismPreset("group_buddy");
+    assert.equal(afterPreset.pacing.responderFilterMode, "allowlist");
+    assert.equal(afterPreset.pacing.includeOwnerInAllowedResponders, true);
+    assert.deepEqual(afterPreset.pacing.allowedResponderQqIds, ["333002"]);
+    assert.deepEqual(afterPreset.pacing.nonAllowedReplyTemplates, ["哼，不想理你哦～"]);
+
+    // 5. GroupFeedStore persists inbound/outbound entries, updates outcomes, filters, and serves HTTP routes
+    const store = runtime.getGroupFeedStore();
+    store.setGroupName("945310176", "测试研发群");
+    const in1 = store.append({
+      groupId: "945310176",
+      direction: "inbound",
+      senderId: "222001",
+      senderName: "路人群友",
+      isOwner: false,
+      text: "陪我聊两句",
+      outcome: "pending",
+    })!;
+    store.updateEntry("945310176", in1.id, {
+      outcome: "playful_refusal",
+      detail: "非指定回复人员触发",
+    });
+    store.append({
+      groupId: "945310176",
+      direction: "outbound",
+      senderId: "999000",
+      senderName: "小棱镜",
+      senderRole: "bot",
+      isOwner: false,
+      text: "哼，不想理你哦～",
+      origin: "playful_refusal",
+    });
+
+    const groupsRoute = routes.get("GET /plugins/qq/group-feed/groups")!;
+    const groupsRes = (await groupsRoute()) as {
+      ok: boolean;
+      groups: Array<{ groupId: string; groupName?: string; messageCount: number }>;
+    };
+    assert.equal(groupsRes.ok, true);
+    assert.equal(groupsRes.groups[0]?.groupId, "945310176");
+    assert.equal(groupsRes.groups[0]?.groupName, "测试研发群");
+    assert.equal(groupsRes.groups[0]?.messageCount, 2);
+
+    const msgsRoute = routes.get("GET /plugins/qq/group-feed/messages")!;
+    const msgsRes = msgsRoute(undefined, {
+      query: { groupId: "945310176", filter: "replies" },
+    }) as { ok: boolean; messages: Array<{ outcome?: string; direction: string }> };
+    assert.equal(msgsRes.ok, true);
+    assert.equal(msgsRes.messages.length, 2);
+    assert.equal(msgsRes.messages[0]?.outcome, "playful_refusal");
+
+    // Reload from disk verifies JSONL persistence!
+    const reloaded = new (runtime.getGroupFeedStore().constructor as new (
+      d: string,
+    ) => typeof store)(dir);
+    const reloadedMsgs = reloaded.getMessages("945310176");
+    assert.equal(reloadedMsgs.length, 2);
+    assert.equal(reloadedMsgs[0]?.outcome, "playful_refusal");
   });
 });

@@ -53,6 +53,7 @@ import { Textarea } from "../../../../components/ui/textarea";
 import { toastManager } from "../../../../components/ui/toast";
 import { cn } from "../../../../lib/utils";
 import { ContinuityDisclosure, ContinuityPillGroup } from "../../../motion/ContinuityMotion";
+import { QqGroupLiveMonitorView } from "../../../qq/QqGroupLiveMonitorView";
 import {
   QqTtsStudioTab,
   type QqHardwareReportView,
@@ -63,6 +64,7 @@ const API_BASE = "/v1/plugins/runtime/qq";
 
 type AnthropomorphismPresetId = "restrained_secretary" | "group_buddy" | "immersive_companion";
 type GroupTriggerMode = "at_only" | "at_and_keywords" | "at_keywords_and_chime";
+type GroupResponderFilterMode = "all" | "allowlist";
 type DeployPromptScenario = "tts_deploy" | "community_plugins" | "sticker_tagging";
 type NeroNetPanelPosition = "top" | "sidebar" | "bottom";
 
@@ -85,6 +87,10 @@ interface GovernancePayload {
   preset: AnthropomorphismPresetId;
   pacing: {
     triggerMode?: GroupTriggerMode;
+    responderFilterMode?: GroupResponderFilterMode;
+    includeOwnerInAllowedResponders?: boolean;
+    allowedResponderQqIds?: string[];
+    nonAllowedReplyTemplates?: string[];
     cooldownMs: number;
     keywords: string[];
     randomChimeProbability: number;
@@ -225,6 +231,7 @@ interface DeployPromptView {
 export interface QqAnthropomorphismStudioProps {
   readonly daemonRequestJson: <T>(path: string, init?: RequestInit) => Promise<T>;
   readonly authorizedGroups: readonly string[];
+  readonly ownerQqId?: string;
   readonly wsConnected: boolean;
   readonly onRestartRuntime?: () => Promise<void>;
 }
@@ -253,6 +260,7 @@ function fileToBase64(file: File): Promise<string> {
 export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
   daemonRequestJson,
   authorizedGroups,
+  ownerQqId = "",
   wsConnected,
   onRestartRuntime,
 }: QqAnthropomorphismStudioProps) {
@@ -262,6 +270,8 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
   const [neronetPack, setNeroNetPack] = useState<NeroNetPackSnapshotView | null>(null);
   const [lastCleanupReport, setLastCleanupReport] = useState<NeroNetLegacyCleanupView | null>(null);
   const [keywordsText, setKeywordsText] = useState("棱镜, Prismux, 早报");
+  const [allowedRespondersText, setAllowedRespondersText] = useState("");
+  const [nonAllowedRepliesText, setNonAllowedRepliesText] = useState("");
   const [botBlacklistText, setBotBlacklistText] = useState("");
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
@@ -317,6 +327,10 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
       if (govRes?.governance) {
         setGovernance(govRes.governance);
         setKeywordsText((govRes.governance.pacing.keywords ?? []).join(", "));
+        setAllowedRespondersText((govRes.governance.pacing.allowedResponderQqIds ?? []).join(", "));
+        setNonAllowedRepliesText(
+          (govRes.governance.pacing.nonAllowedReplyTemplates ?? []).join("\n"),
+        );
         setBotBlacklistText((govRes.governance.atmosphere.botQqBlacklist ?? []).join(", "));
         if (govRes.governance.tts?.mode) {
           setTtsModeSummary(govRes.governance.tts.mode);
@@ -396,6 +410,8 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
       if (res?.governance) {
         setGovernance(res.governance);
         setKeywordsText((res.governance.pacing.keywords ?? []).join(", "));
+        setAllowedRespondersText((res.governance.pacing.allowedResponderQqIds ?? []).join(", "));
+        setNonAllowedRepliesText((res.governance.pacing.nonAllowedReplyTemplates ?? []).join("\n"));
         setBotBlacklistText((res.governance.atmosphere.botQqBlacklist ?? []).join(", "));
         toastManager.add({
           type: "success",
@@ -436,6 +452,14 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
           .split(/[,，\n]/)
           .map((k) => k.trim())
           .filter(Boolean);
+        const allowedResponderQqIds = allowedRespondersText
+          .split(/[,，\s\n]/)
+          .map((id) => id.trim())
+          .filter((id) => /^\d{5,15}$/.test(id));
+        const nonAllowedReplyTemplates = nonAllowedRepliesText
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean);
         const botQqBlacklist = botBlacklistText
           .split(/[,，\s\n]/)
           .map((id) => id.trim())
@@ -446,7 +470,12 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
             method: "POST",
             body: JSON.stringify({
               preset: next.preset,
-              pacing: { ...next.pacing, keywords },
+              pacing: {
+                ...next.pacing,
+                keywords,
+                allowedResponderQqIds,
+                nonAllowedReplyTemplates,
+              },
               atmosphere: { ...next.atmosphere, botQqBlacklist },
               features: next.features,
             }),
@@ -467,7 +496,14 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
         });
       }
     },
-    [botBlacklistText, daemonRequestJson, governance, keywordsText],
+    [
+      allowedRespondersText,
+      botBlacklistText,
+      daemonRequestJson,
+      governance,
+      keywordsText,
+      nonAllowedRepliesText,
+    ],
   );
 
   const handleSaveGovernance = async () => {
@@ -477,6 +513,14 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
       const keywords = keywordsText
         .split(/[,，\n]/)
         .map((k) => k.trim())
+        .filter(Boolean);
+      const allowedResponderQqIds = allowedRespondersText
+        .split(/[,，\s\n]/)
+        .map((id) => id.trim())
+        .filter((id) => /^\d{5,15}$/.test(id));
+      const nonAllowedReplyTemplates = nonAllowedRepliesText
+        .split(/\r?\n/)
+        .map((line) => line.trim())
         .filter(Boolean);
       const botQqBlacklist = botBlacklistText
         .split(/[,，\s\n]/)
@@ -488,13 +532,22 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
           method: "POST",
           body: JSON.stringify({
             preset: governance.preset,
-            pacing: { ...governance.pacing, keywords },
+            pacing: {
+              ...governance.pacing,
+              keywords,
+              allowedResponderQqIds,
+              nonAllowedReplyTemplates,
+            },
             atmosphere: { ...governance.atmosphere, botQqBlacklist },
             features: governance.features,
           }),
         },
       );
-      if (res?.governance) setGovernance(res.governance);
+      if (res?.governance) {
+        setGovernance(res.governance);
+        setAllowedRespondersText((res.governance.pacing.allowedResponderQqIds ?? []).join(", "));
+        setNonAllowedRepliesText((res.governance.pacing.nonAllowedReplyTemplates ?? []).join("\n"));
+      }
       toastManager.add({ type: "success", title: "已保存群聊治理与拟人化配置" });
     } catch (err) {
       toastManager.add({
@@ -1098,6 +1151,101 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                   </p>
                 </div>
 
+                {/* Allowed Group Responders (applies uniformly across all 3 trigger modes) */}
+                <div className="space-y-2 rounded-lg border border-border/55 bg-background/50 p-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-foreground">
+                      指定回复人员（三态设置均生效）
+                    </span>
+                    <ContinuityPillGroup
+                      ariaLabel="群聊指定回复人员模式"
+                      size="sm"
+                      value={governance.pacing.responderFilterMode ?? "allowlist"}
+                      onChange={(mode) =>
+                        void persistGovernancePatch((prev) => ({
+                          ...prev,
+                          pacing: {
+                            ...prev.pacing,
+                            responderFilterMode: mode,
+                          },
+                        }))
+                      }
+                      options={[
+                        { id: "allowlist", label: "仅指定人员" },
+                        { id: "all", label: "全群成员" },
+                      ]}
+                    />
+                  </div>
+                  {(governance.pacing.responderFilterMode ?? "allowlist") === "allowlist" ? (
+                    <div className="space-y-2 pt-0.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/50 bg-background/60 px-2.5 py-1.5">
+                        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] font-medium text-foreground">
+                            默认纳入主人
+                          </span>
+                          {ownerQqId ? (
+                            <Badge variant="success" size="sm" className="font-mono text-[10px]">
+                              主人 · {ownerQqId}
+                            </Badge>
+                          ) : (
+                            <Badge variant="warning" size="sm" className="text-[10px]">
+                              请先在上方绑定主人 QQ
+                            </Badge>
+                          )}
+                        </div>
+                        <Switch
+                          size="sm"
+                          aria-label="默认纳入主人 QQ"
+                          checked={governance.pacing.includeOwnerInAllowedResponders !== false}
+                          onCheckedChange={(checked) =>
+                            void persistGovernancePatch((prev) => ({
+                              ...prev,
+                              pacing: {
+                                ...prev.pacing,
+                                includeOwnerInAllowedResponders: checked,
+                              },
+                            }))
+                          }
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-[10.5px] text-muted-foreground">
+                          额外指定回复人员（逗号分隔 QQ 号；留空则仅回复主人）
+                        </label>
+                        <Input
+                          className="font-mono text-xs"
+                          value={allowedRespondersText}
+                          onChange={(e) => setAllowedRespondersText(e.target.value)}
+                          placeholder="留空则群聊只回复主人；可追加如 123456, 789012"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-[10.5px] text-muted-foreground">
+                          非指定人员触发时的固定俏皮文案（每行一条随机轮换；留空使用内置俏皮文案，0
+                          Token 消耗）
+                        </label>
+                        <Textarea
+                          rows={2}
+                          className="min-h-12 text-xs leading-relaxed"
+                          value={nonAllowedRepliesText}
+                          onChange={(e) => setNonAllowedRepliesText(e.target.value)}
+                          placeholder="例如：略略略，才不想理你呢～&#10;哼，主人没把你写进小本本，本喵先装作没看见～"
+                        />
+                      </div>
+                      <p className="text-[10px] leading-relaxed text-muted-foreground">
+                        非白名单成员普通闲聊仅静默记录供主人回顾上下文，不刷屏打扰；当其主动 @
+                        或触发关键词时，直接回复上方俏皮婉拒文案（不调用模型、不耗群冷却）。
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="text-[10.5px] text-muted-foreground">
+                      当前为全群成员模式：授权群内所有非黑名单成员均可按上方三态触发规则与机器人互动（仍受防注入沙箱与频控保护）。
+                    </p>
+                  )}
+                </div>
+
                 <div className="grid grid-cols-2 gap-2.5">
                   <div className="space-y-1">
                     <label className="text-[11px] text-muted-foreground">群发言冷却（秒）</label>
@@ -1535,6 +1683,12 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
           </div>
         </div>
       ),
+    },
+    {
+      id: "group-live-feed",
+      label: "群聊实况",
+      ...(authorizedGroups.length > 0 ? { badge: `${authorizedGroups.length} 群` } : {}),
+      content: <QqGroupLiveMonitorView daemonRequestJson={daemonRequestJson} />,
     },
     {
       id: "neronet-pack",

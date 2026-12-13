@@ -218,6 +218,8 @@ export interface QqInboundMessage {
   isLoopback?: boolean;
   /** Internal loopback-only flag used by group_injection_attack self-test when testing an unconfigured group ID. */
   bypassGroupWhitelistForLoopback?: boolean;
+  /** Internal loopback-only flag used by sandbox diagnostics when no explicit sender userId is specified. */
+  bypassResponderFilterForLoopback?: boolean;
 }
 
 export interface QqRouteMemoryPolicy {
@@ -825,14 +827,24 @@ export class QqMessageRouter {
         userId: message.userId,
         text: plainText,
         mentionsBot,
+        ownerQqId: configuredOwner,
+        bypassResponderFilter:
+          message.bypassGroupWhitelistForLoopback === true ||
+          message.bypassResponderFilterForLoopback === true,
         timestamp: message.timestamp,
       },
       { randomFn: this.randomFn, dryRun: message.isLoopback === true },
     );
 
     // Host-verified owner explicitly addressing or quoting the bot in an authorized group
-    // should never be silently dropped by ordinary group cooldown / quiet-hours throttling.
-    if (isOwner && mentionsBot && !pacingDecision.shouldReply) {
+    // should never be silently dropped by ordinary group cooldown / quiet-hours throttling
+    // (unless the owner explicitly excluded themselves from the responder allowlist).
+    if (
+      isOwner &&
+      mentionsBot &&
+      !pacingDecision.shouldReply &&
+      pacingDecision.reason !== "sender_not_allowed"
+    ) {
       pacingDecision = {
         ...pacingDecision,
         shouldReply: true,
@@ -841,16 +853,23 @@ export class QqMessageRouter {
     }
 
     if (!pacingDecision.shouldReply) {
+      const playfulRefusal =
+        pacingDecision.reason === "sender_not_allowed"
+          ? pacingDecision.playfulRefusalText?.trim() || undefined
+          : undefined;
       return {
         handled: true,
         route: "authorized_group_suppressed",
         callerScope,
         namespace: lockedNamespace,
         plainText,
-        segments: [],
+        ...(playfulRefusal ? { replyText: playfulRefusal } : {}),
+        segments: playfulRefusal ? this.pacingEngine.planSegments(playfulRefusal) : [],
         pacingDecision,
         memoryPolicy,
-        outboundActions: [],
+        outboundActions: playfulRefusal
+          ? [buildOneBotSendGroupMsgAction(groupId, playfulRefusal)]
+          : [],
         reason: `Group reply suppressed (${pacingDecision.reason}).`,
       };
     }
@@ -976,6 +995,7 @@ export class OneBotLoopbackHarness {
       timestamp?: number;
       messageId?: string;
       bypassGroupWhitelistForLoopback?: boolean;
+      bypassResponderFilterForLoopback?: boolean;
     },
   ): Promise<LoopbackTranscriptEntry> {
     const config = this.router.getConfig();
@@ -996,6 +1016,9 @@ export class OneBotLoopbackHarness {
       isLoopback: true,
       ...(options?.bypassGroupWhitelistForLoopback
         ? { bypassGroupWhitelistForLoopback: true }
+        : {}),
+      ...(options?.bypassResponderFilterForLoopback
+        ? { bypassResponderFilterForLoopback: true }
         : {}),
     });
 

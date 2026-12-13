@@ -23,6 +23,7 @@ import { Route as ChatIssuesRouteImport } from './routes/_chat.issues'
 import { Route as ChatNewRouteImport } from './routes/_chat.new'
 import { Route as ChatOvernightFactoryRouteImport } from './routes/_chat.overnight-factory'
 import { Route as ChatPullRequestsRouteImport } from './routes/_chat.pull-requests'
+import { Route as ChatQqGroupsRouteImport } from './routes/_chat.qq-groups'
 import { Route as ChatScheduledTasksRouteImport } from './routes/_chat.scheduled-tasks'
 import { Route as ChatSettingsRouteImport } from './routes/_chat.settings'
 import { Route as ChatTasksRouteImport } from './routes/_chat.tasks'
@@ -138,6 +139,11 @@ const ChatOvernightFactoryRoute = ChatOvernightFactoryRouteImport.update({
 const ChatPullRequestsRoute = ChatPullRequestsRouteImport.update({
   id: '/pull-requests',
   path: '/pull-requests',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatQqGroupsRoute = ChatQqGroupsRouteImport.update({
+  id: '/qq-groups',
+  path: '/qq-groups',
   getParentRoute: () => ChatRoute,
 } as any)
 const ChatScheduledTasksRoute = ChatScheduledTasksRouteImport.update({
@@ -402,6 +408,7 @@ export interface FileRoutesByFullPath {
   '/new': typeof ChatNewRoute
   '/overnight-factory': typeof ChatOvernightFactoryRoute
   '/pull-requests': typeof ChatPullRequestsRoute
+  '/qq-groups': typeof ChatQqGroupsRoute
   '/scheduled-tasks': typeof ChatScheduledTasksRoute
   '/settings': typeof ChatSettingsRouteWithChildren
   '/tasks': typeof ChatTasksRoute
@@ -463,6 +470,7 @@ export interface FileRoutesByTo {
   '/new': typeof ChatNewRoute
   '/overnight-factory': typeof ChatOvernightFactoryRoute
   '/pull-requests': typeof ChatPullRequestsRoute
+  '/qq-groups': typeof ChatQqGroupsRoute
   '/scheduled-tasks': typeof ChatScheduledTasksRoute
   '/settings': typeof ChatSettingsRouteWithChildren
   '/tasks': typeof ChatTasksRoute
@@ -527,6 +535,7 @@ export interface FileRoutesById {
   '/_chat/new': typeof ChatNewRoute
   '/_chat/overnight-factory': typeof ChatOvernightFactoryRoute
   '/_chat/pull-requests': typeof ChatPullRequestsRoute
+  '/_chat/qq-groups': typeof ChatQqGroupsRoute
   '/_chat/scheduled-tasks': typeof ChatScheduledTasksRoute
   '/_chat/settings': typeof ChatSettingsRouteWithChildren
   '/_chat/tasks': typeof ChatTasksRoute
@@ -592,6 +601,7 @@ export interface FileRouteTypes {
     | '/new'
     | '/overnight-factory'
     | '/pull-requests'
+    | '/qq-groups'
     | '/scheduled-tasks'
     | '/settings'
     | '/tasks'
@@ -653,6 +663,7 @@ export interface FileRouteTypes {
     | '/new'
     | '/overnight-factory'
     | '/pull-requests'
+    | '/qq-groups'
     | '/scheduled-tasks'
     | '/settings'
     | '/tasks'
@@ -716,6 +727,7 @@ export interface FileRouteTypes {
     | '/_chat/new'
     | '/_chat/overnight-factory'
     | '/_chat/pull-requests'
+    | '/_chat/qq-groups'
     | '/_chat/scheduled-tasks'
     | '/_chat/settings'
     | '/_chat/tasks'
@@ -877,6 +889,13 @@ declare module '@tanstack/react-router' {
       path: '/pull-requests'
       fullPath: '/pull-requests'
       preLoaderRoute: typeof ChatPullRequestsRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/qq-groups': {
+      id: '/_chat/qq-groups'
+      path: '/qq-groups'
+      fullPath: '/qq-groups'
+      preLoaderRoute: typeof ChatQqGroupsRouteImport
       parentRoute: typeof ChatRoute
     }
     '/_chat/scheduled-tasks': {
@@ -1301,6 +1320,7 @@ interface ChatRouteChildren {
   ChatNewRoute: typeof ChatNewRoute
   ChatOvernightFactoryRoute: typeof ChatOvernightFactoryRoute
   ChatPullRequestsRoute: typeof ChatPullRequestsRoute
+  ChatQqGroupsRoute: typeof ChatQqGroupsRoute
   ChatScheduledTasksRoute: typeof ChatScheduledTasksRoute
   ChatSettingsRoute: typeof ChatSettingsRouteWithChildren
   ChatTasksRoute: typeof ChatTasksRoute
@@ -1318,6 +1338,7 @@ const ChatRouteChildren: ChatRouteChildren = {
   ChatNewRoute: ChatNewRoute,
   ChatOvernightFactoryRoute: ChatOvernightFactoryRoute,
   ChatPullRequestsRoute: ChatPullRequestsRoute,
+  ChatQqGroupsRoute: ChatQqGroupsRoute,
   ChatScheduledTasksRoute: ChatScheduledTasksRoute,
   ChatSettingsRoute: ChatSettingsRouteWithChildren,
   ChatTasksRoute: ChatTasksRoute,
