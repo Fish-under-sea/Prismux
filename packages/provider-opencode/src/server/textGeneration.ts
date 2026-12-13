@@ -15,6 +15,10 @@ import * as ProviderHost from "@prismux/provider-core/server/ProviderHost";
 import * as TextGenerationOperations from "@prismux/provider-core/server/textGenerationOperations";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
+import {
+  isOpenCodeGoogleSubscriptionSubProvider,
+  openCodeGoogleSubscriptionTextGenErrorDetail,
+} from "./subscriptionPolicy.ts";
 
 const GENERATION_TIMEOUT = "3 minutes";
 
@@ -194,6 +198,12 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
       return yield* new TextGenerationError({
         operation: input.operation,
         detail: "OpenCode model selection must use the 'provider/model' format.",
+      });
+    }
+    if (isOpenCodeGoogleSubscriptionSubProvider(parsedModel.providerID)) {
+      return yield* new TextGenerationError({
+        operation: input.operation,
+        detail: openCodeGoogleSubscriptionTextGenErrorDetail(parsedModel.providerID),
       });
     }
 

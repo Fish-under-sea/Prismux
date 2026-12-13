@@ -1065,93 +1065,205 @@ export function classifyDelegationTargetAuth(input: {
     };
   }
 
-  // 3. DSH (`dsh`) / OpenCode (`opencode`) -> `api_or_custom` or `local`, direct.
-  if (family === "dsh" || family === "opencode") {
+  // 3. DSH (`dsh`) -> `api_or_custom` or `local`, direct.
+  if (family === "dsh") {
     const endpoint = sanitizeEndpointUrl(
-      auth.endpoint ??
-        (family === "dsh"
-          ? readCaseInsensitiveEnv(env, "DEEPSEEK_BASE_URL", platform)
-          : readCaseInsensitiveEnv(env, "OPENCODE_BASE_URL", platform)),
+      auth.endpoint ?? readCaseInsensitiveEnv(env, "DEEPSEEK_BASE_URL", platform),
     );
     return {
       authMode: isLocalRuntimeEndpoint(endpoint) ? "local" : "api_or_custom",
-      canonicalProviderId: family,
+      canonicalProviderId: "dsh",
       targetIsAntigravity: false,
     };
   }
 
-  // 3b. Pi (`pi`): Google AI Ultra / Google OAuth / Codex OAuth pilot vs explicit API keys/endpoints (zero auth.json reads).
-  if (family === "pi") {
-    const endpoint = sanitizeEndpointUrl(
-      auth.endpoint ??
-        readCaseInsensitiveEnv(env, "OPENAI_BASE_URL", platform) ??
-        readCaseInsensitiveEnv(env, "ANTHROPIC_BASE_URL", platform) ??
-        readCaseInsensitiveEnv(env, "GEMINI_BASE_URL", platform) ??
-        readCaseInsensitiveEnv(env, "OPENROUTER_BASE_URL", platform) ??
-        readCaseInsensitiveEnv(env, "DEEPSEEK_BASE_URL", platform),
-    );
-    const hasGoogleOrPersonalOAuthModel = (slug: string | null | undefined): boolean => {
-      if (typeof slug !== "string") return false;
-      const lower = slug.trim().toLowerCase();
+  // 3b. Multi-upstream CLI harnesses (`pi` and `opencode`): zero-credential per-subProvider
+  // classification covering Google AI Ultra / Gemini OAuth, ChatGPT/Codex OAuth, and Claude OAuth
+  // without ever reading `auth.json` or `opencode.db`, and preventing cross-vendor API-key leaks.
+  if (family === "pi" || family === "opencode") {
+    const extractSubProvider = (slug: string | null | undefined): string | null => {
+      if (typeof slug !== "string") return null;
+      const trimmed = slug.trim().toLowerCase();
+      const slash = trimmed.indexOf("/");
+      if (slash <= 0) return null;
+      return trimmed.slice(0, slash);
+    };
+    const isStrongPersonalOAuthSubProvider = (sub: string | null): boolean => {
+      if (!sub) return false;
       return (
-        lower.startsWith("google-ai-ultra/") ||
-        lower.startsWith("google-gemini-cli/") ||
-        lower.startsWith("antigravity/") ||
-        lower.startsWith("openai-codex/")
+        sub === "google-ai-ultra" ||
+        sub === "google-gemini-cli" ||
+        sub === "antigravity" ||
+        sub === "google-antigravity" ||
+        sub === "google-oauth" ||
+        sub === "openai-codex" ||
+        sub === "chatgpt" ||
+        sub === "codex-oauth" ||
+        sub === "openai-oauth" ||
+        sub === "anthropic-oauth" ||
+        sub === "claude-oauth" ||
+        sub === "claude-pro" ||
+        sub === "claude-max"
       );
     };
+    const isLocalSubProvider = (sub: string | null): boolean =>
+      sub === "ollama" ||
+      sub === "lmstudio" ||
+      sub === "vllm" ||
+      sub === "llamacpp" ||
+      sub === "local";
     const typeNorm = normalizeCompactToken(auth.type);
-    const targetHasOAuthSubProvider = hasGoogleOrPersonalOAuthModel(input.targetModel);
-    const catalogHasOAuthSubProvider =
-      provider.models?.some((m) => hasGoogleOrPersonalOAuthModel(m.slug)) === true;
+    const hasGoogleApiOrCloudBacking = (): boolean => {
+      const geminiEp = sanitizeEndpointUrl(
+        readCaseInsensitiveEnv(env, "GEMINI_BASE_URL", platform),
+      );
+      return (
+        typeNorm === "apikey" ||
+        typeNorm === "vertex" ||
+        hasEnvValue(env, "GEMINI_API_KEY", platform) ||
+        hasEnvValue(env, "GOOGLE_API_KEY", platform) ||
+        hasEnvValue(env, "VERTEX_API_KEY", platform) ||
+        isTruthyEnvValue(env, "GOOGLE_GENAI_USE_VERTEXAI", platform) ||
+        (geminiEp !== null && !isOfficialGoogleGeminiHost(geminiEp))
+      );
+    };
+    const hasOpenAiApiBacking = (): boolean => {
+      const openAiEp = sanitizeEndpointUrl(
+        readCaseInsensitiveEnv(env, "OPENAI_BASE_URL", platform) ??
+          readCaseInsensitiveEnv(env, "OPENAI_API_BASE", platform),
+      );
+      return (
+        typeNorm === "apikey" ||
+        hasEnvValue(env, "OPENAI_API_KEY", platform) ||
+        (openAiEp !== null && !isOfficialOpenAiHost(openAiEp))
+      );
+    };
+    const hasAnthropicApiOrCloudBacking = (): boolean => {
+      const anthEp = sanitizeEndpointUrl(
+        readCaseInsensitiveEnv(env, "ANTHROPIC_BASE_URL", platform) ??
+          readCaseInsensitiveEnv(env, "ANTHROPIC_API_URL", platform),
+      );
+      return (
+        typeNorm === "apikey" ||
+        typeNorm === "bedrock" ||
+        typeNorm === "vertex" ||
+        typeNorm === "foundry" ||
+        hasEnvValue(env, "ANTHROPIC_API_KEY", platform) ||
+        hasEnvValue(env, "ANTHROPIC_AUTH_TOKEN", platform) ||
+        isTruthyEnvValue(env, "CLAUDE_CODE_USE_BEDROCK", platform) ||
+        isTruthyEnvValue(env, "CLAUDE_CODE_USE_VERTEX", platform) ||
+        isTruthyEnvValue(env, "CLAUDE_CODE_USE_FOUNDRY", platform) ||
+        hasEnvValue(env, "AWS_BEARER_TOKEN_BEDROCK", platform) ||
+        (anthEp !== null && !isOfficialAnthropicHost(anthEp))
+      );
+    };
+    const isUnbackedBigThreeSubProvider = (sub: string | null): boolean => {
+      if (!sub) return false;
+      if (sub === "google" || sub === "gemini") return !hasGoogleApiOrCloudBacking();
+      if (sub === "openai") return !hasOpenAiApiBacking();
+      if (sub === "anthropic" || sub === "claude") return !hasAnthropicApiOrCloudBacking();
+      return false;
+    };
+
+    const customEndpoint = sanitizeEndpointUrl(
+      auth.endpoint ??
+        (family === "opencode" ? readCaseInsensitiveEnv(env, "OPENCODE_BASE_URL", platform) : null),
+    );
+    const targetSub = extractSubProvider(input.targetModel);
+    if (targetSub !== null) {
+      if (isStrongPersonalOAuthSubProvider(targetSub)) {
+        return {
+          authMode: "subscription_oauth",
+          canonicalProviderId: family,
+          targetIsAntigravity: false,
+        };
+      }
+      if (isLocalSubProvider(targetSub) || isLocalRuntimeEndpoint(customEndpoint)) {
+        return { authMode: "local", canonicalProviderId: family, targetIsAntigravity: false };
+      }
+      if (isUnbackedBigThreeSubProvider(targetSub)) {
+        return {
+          authMode: "subscription_oauth",
+          canonicalProviderId: family,
+          targetIsAntigravity: false,
+        };
+      }
+      return { authMode: "api_or_custom", canonicalProviderId: family, targetIsAntigravity: false };
+    }
+
+    const catalogSubs = (provider.models ?? [])
+      .map((m) => extractSubProvider(m.slug))
+      .filter((sub): sub is string => sub !== null);
+    const catalogHasStrongOAuth = catalogSubs.some((sub) => isStrongPersonalOAuthSubProvider(sub));
+    const catalogHasUnbackedBigThree = catalogSubs.some((sub) =>
+      isUnbackedBigThreeSubProvider(sub),
+    );
     const explicitPersonalOAuth =
-      targetHasOAuthSubProvider ||
       typeNorm === "oauth" ||
       typeNorm === "googleoauth" ||
       typeNorm === "officialoauth" ||
       typeNorm === "subscription" ||
       typeNorm === "subscriptionoauth" ||
-      typeNorm === "pi";
+      (family === "pi" && typeNorm === "pi");
 
-    if (endpoint !== null) {
-      if (isLocalRuntimeEndpoint(endpoint)) {
-        return { authMode: "local", canonicalProviderId: "pi", targetIsAntigravity: false };
-      }
-      if (!targetHasOAuthSubProvider) {
-        return { authMode: "api_or_custom", canonicalProviderId: "pi", targetIsAntigravity: false };
-      }
-    }
-
-    const hasExplicitApiOrCloudEnv =
-      typeNorm === "apikey" ||
-      typeNorm === "vertex" ||
-      hasEnvValue(env, "GEMINI_API_KEY", platform) ||
-      hasEnvValue(env, "GOOGLE_API_KEY", platform) ||
-      hasEnvValue(env, "VERTEX_API_KEY", platform) ||
-      isTruthyEnvValue(env, "GOOGLE_GENAI_USE_VERTEXAI", platform) ||
-      hasEnvValue(env, "OPENAI_API_KEY", platform) ||
-      hasEnvValue(env, "ANTHROPIC_API_KEY", platform) ||
-      hasEnvValue(env, "ANTHROPIC_AUTH_TOKEN", platform) ||
-      hasEnvValue(env, "OPENROUTER_API_KEY", platform) ||
-      hasEnvValue(env, "DEEPSEEK_API_KEY", platform) ||
-      hasEnvValue(env, "XAI_API_KEY", platform);
-
-    if (hasExplicitApiOrCloudEnv && !targetHasOAuthSubProvider) {
+    if (catalogHasStrongOAuth || catalogHasUnbackedBigThree) {
       return {
-        authMode: "api_or_custom",
-        canonicalProviderId: "pi",
+        authMode: "subscription_oauth",
+        canonicalProviderId: family,
         targetIsAntigravity: false,
       };
     }
 
-    if (explicitPersonalOAuth || catalogHasOAuthSubProvider || auth.status === "authenticated") {
+    if (customEndpoint !== null) {
+      return {
+        authMode: isLocalRuntimeEndpoint(customEndpoint) ? "local" : "api_or_custom",
+        canonicalProviderId: family,
+        targetIsAntigravity: false,
+      };
+    }
+
+    const anyExplicitApiOrCloudEnv =
+      hasGoogleApiOrCloudBacking() ||
+      hasOpenAiApiBacking() ||
+      hasAnthropicApiOrCloudBacking() ||
+      hasEnvValue(env, "OPENCODE_API_KEY", platform) ||
+      hasEnvValue(env, "OPENROUTER_API_KEY", platform) ||
+      hasEnvValue(env, "DEEPSEEK_API_KEY", platform) ||
+      hasEnvValue(env, "XAI_API_KEY", platform) ||
+      sanitizeEndpointUrl(
+        readCaseInsensitiveEnv(env, "OPENROUTER_BASE_URL", platform) ??
+          readCaseInsensitiveEnv(env, "DEEPSEEK_BASE_URL", platform),
+      ) !== null;
+
+    if (family === "opencode") {
+      if (explicitPersonalOAuth) {
+        return {
+          authMode: "subscription_oauth",
+          canonicalProviderId: "opencode",
+          targetIsAntigravity: false,
+        };
+      }
+      return {
+        authMode:
+          catalogSubs.length > 0 && catalogSubs.every((sub) => isLocalSubProvider(sub))
+            ? "local"
+            : "api_or_custom",
+        canonicalProviderId: "opencode",
+        targetIsAntigravity: false,
+      };
+    }
+
+    // Pi without specific targetModel
+    if (anyExplicitApiOrCloudEnv) {
+      return { authMode: "api_or_custom", canonicalProviderId: "pi", targetIsAntigravity: false };
+    }
+    if (explicitPersonalOAuth || auth.status === "authenticated") {
       return {
         authMode: "subscription_oauth",
         canonicalProviderId: "pi",
         targetIsAntigravity: false,
       };
     }
-
     return {
       authMode: auth.status === "unauthenticated" ? "unauthenticated" : "unknown",
       canonicalProviderId: "pi",
@@ -1495,11 +1607,34 @@ export function evaluateDelegationSubscriptionGuard(input: {
     };
   }
 
-  // External / pilot personal subscription OAuth agent (Google AI Ultra Pi / Gemini OAuth / ChatGPT Codex / Claude personal OAuth)
+  // External / pilot personal subscription OAuth agent (Google AI Ultra / Gemini OAuth / ChatGPT Codex / Claude personal OAuth via direct CLI, Pi, or OpenCode)
   if (isMultiUserOrWebhookDelegationCaller(input.caller)) {
+    const targetModelLower = input.targetModel?.trim().toLowerCase() ?? "";
+    const isGoogleModelTarget =
+      targetModelLower.startsWith("google-ai-ultra/") ||
+      targetModelLower.startsWith("google-gemini-cli/") ||
+      targetModelLower.startsWith("antigravity/") ||
+      targetModelLower.startsWith("google-antigravity/") ||
+      targetModelLower.startsWith("google-oauth/") ||
+      targetModelLower.startsWith("google/") ||
+      targetModelLower.startsWith("gemini/");
+    const catalogHasGooglePersonal =
+      input.provider.models?.some((m) => {
+        const s = m.slug.trim().toLowerCase();
+        return (
+          s.startsWith("google-ai-ultra/") ||
+          s.startsWith("google-gemini-cli/") ||
+          s.startsWith("antigravity/") ||
+          s.startsWith("google-antigravity/") ||
+          s.startsWith("google-oauth/")
+        );
+      }) === true;
     const isGooglePersonalChannel =
-      classification.canonicalProviderId === "pi" ||
-      classification.canonicalProviderId === "gemini";
+      classification.canonicalProviderId === "gemini" ||
+      (classification.canonicalProviderId === "pi" &&
+        (targetModelLower.length === 0 || isGoogleModelTarget)) ||
+      (classification.canonicalProviderId === "opencode" &&
+        (isGoogleModelTarget || (targetModelLower.length === 0 && catalogHasGooglePersonal)));
     return {
       allowed: false,
       dispatchPolicy: "blocked",

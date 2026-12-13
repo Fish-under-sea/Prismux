@@ -12,6 +12,10 @@ import { isProviderNativeImageAttachment } from "@prismux/provider-core/server/a
 import * as ProviderHost from "@prismux/provider-core/server/ProviderHost";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
+import {
+  isOpenCodeGoogleSubscriptionSubProvider,
+  openCodeGoogleSubscriptionTextGenErrorDetail,
+} from "../subscriptionPolicy.ts";
 import * as TextGenerationOperations from "@prismux/provider-core/server/textGenerationOperations";
 
 const isTextGenerationError = Schema.is(TextGenerationError);
@@ -38,6 +42,12 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
     return yield* new TextGenerationError({
       operation: input.operation,
       detail: "OpenCode model selection must use the 'provider/model' format.",
+    });
+  }
+  if (isOpenCodeGoogleSubscriptionSubProvider(parsed.providerID)) {
+    return yield* new TextGenerationError({
+      operation: input.operation,
+      detail: openCodeGoogleSubscriptionTextGenErrorDetail(parsed.providerID),
     });
   }
   const variant = OpenCodeRuntime.openCodeVariant(input.modelSelection);

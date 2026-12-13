@@ -1160,13 +1160,10 @@ export function classifyProviderAuth(
     };
   }
 
-  // ── 5. DSH (`dsh`) / OpenCode (`opencode`) ────────────────────────────────
-  if (providerId === "dsh" || providerId === "opencode") {
+  // ── 5. DSH (`dsh`) ────────────────────────────────────────────────────────
+  if (providerId === "dsh") {
     const endpoint = sanitizeEndpointUrl(
-      serverAuth?.endpoint ??
-        (providerId === "dsh"
-          ? getEnvValue(env, "DEEPSEEK_BASE_URL", platform)
-          : getEnvValue(env, "OPENCODE_BASE_URL", platform)),
+      serverAuth?.endpoint ?? getEnvValue(env, "DEEPSEEK_BASE_URL", platform),
     );
     if (!input.installed) {
       return {
@@ -1195,17 +1192,12 @@ export function classifyProviderAuth(
         explicitlyUnauthenticated: false,
       };
     }
-    const hasKey =
-      providerId === "dsh"
-        ? hasEnvValue(env, "DEEPSEEK_API_KEY", platform)
-        : hasEnvValue(env, "OPENCODE_API_KEY", platform) ||
-          hasEnvValue(env, "OPENAI_API_KEY", platform) ||
-          hasEnvValue(env, "ANTHROPIC_API_KEY", platform);
+    const hasKey = hasEnvValue(env, "DEEPSEEK_API_KEY", platform);
     return {
       authMode: "api_or_custom",
       authSource: endpoint ? "custom_endpoint" : hasKey ? "env" : "cli_config",
       endpoint,
-      authLabel: endpoint ? AUTH_LABEL_API_CUSTOM : AUTH_LABEL_API_CUSTOM,
+      authLabel: AUTH_LABEL_API_CUSTOM,
       explicitlyUnauthenticated: false,
     };
   }
@@ -1288,84 +1280,196 @@ export function classifyProviderAuth(
     };
   }
 
-  // ── 6b. Pi (`pi`): Google AI Ultra / Google OAuth vs explicit API keys ────
-  if (providerId === "pi") {
-    const endpoint = sanitizeEndpointUrl(
-      serverAuth?.endpoint ??
-        getEnvValue(env, "OPENAI_BASE_URL", platform) ??
-        getEnvValue(env, "ANTHROPIC_BASE_URL", platform) ??
-        getEnvValue(env, "GEMINI_BASE_URL", platform) ??
-        getEnvValue(env, "OPENROUTER_BASE_URL", platform) ??
-        getEnvValue(env, "DEEPSEEK_BASE_URL", platform),
-    );
-    const hasPersonalOAuthModel = (serverAuth?.models ?? []).some((m) => {
+  // ── 6b. Multi-upstream CLIs (`pi` & `opencode`): zero-credential per-vendor OAuth guard ──
+  if (providerId === "pi" || providerId === "opencode") {
+    const extractSubProvider = (
+      entry: string | { readonly slug?: string; readonly id?: string; readonly model?: string },
+    ): string | null => {
       const slug =
-        typeof m === "string"
-          ? m.trim().toLowerCase()
-          : (m.slug ?? m.id ?? m.model ?? "").trim().toLowerCase();
-      return (
-        slug.startsWith("google-ai-ultra/") ||
-        slug.startsWith("google-gemini-cli/") ||
-        slug.startsWith("antigravity/") ||
-        slug.startsWith("openai-codex/")
-      );
-    });
+        typeof entry === "string"
+          ? entry.trim().toLowerCase()
+          : (entry.slug ?? entry.id ?? entry.model ?? "").trim().toLowerCase();
+      const slash = slug.indexOf("/");
+      return slash > 0 ? slug.slice(0, slash) : null;
+    };
+    const isStrongPersonalOAuthSub = (sub: string): boolean =>
+      sub === "google-ai-ultra" ||
+      sub === "google-gemini-cli" ||
+      sub === "antigravity" ||
+      sub === "google-antigravity" ||
+      sub === "google-oauth" ||
+      sub === "openai-codex" ||
+      sub === "chatgpt" ||
+      sub === "codex-oauth" ||
+      sub === "openai-oauth" ||
+      sub === "anthropic-oauth" ||
+      sub === "claude-oauth" ||
+      sub === "claude-pro" ||
+      sub === "claude-max";
+    const isLocalSub = (sub: string): boolean =>
+      sub === "ollama" ||
+      sub === "lmstudio" ||
+      sub === "vllm" ||
+      sub === "llamacpp" ||
+      sub === "local";
+
     const typeNorm = normalizeToken(serverAuth?.type);
-    const explicitPersonalOAuth =
-      hasPersonalOAuthModel ||
-      typeNorm === "oauth" ||
-      typeNorm === "googleoauth" ||
-      typeNorm === "officialoauth" ||
-      typeNorm === "subscription" ||
-      typeNorm === "subscriptionoauth" ||
-      typeNorm === "pi";
-
-    if (endpoint !== null && !hasPersonalOAuthModel) {
-      return {
-        authMode: isLocalRuntimeEndpoint(endpoint) ? "local" : "api_or_custom",
-        authSource: isLocalRuntimeEndpoint(endpoint)
-          ? "local_runtime"
-          : mentionsCcsOrMagpie(endpoint)
-            ? "ccs_or_magpie"
-            : "custom_endpoint",
-        endpoint,
-        authLabel: isLocalRuntimeEndpoint(endpoint)
-          ? AUTH_LABEL_LOCAL_RUNTIME
-          : AUTH_LABEL_API_CUSTOM,
-        explicitlyUnauthenticated: false,
-      };
-    }
-
-    const hasExplicitApiOrCloudEnv =
+    const geminiEp = sanitizeEndpointUrl(getEnvValue(env, "GEMINI_BASE_URL", platform));
+    const openAiEp = sanitizeEndpointUrl(
+      getEnvValue(env, "OPENAI_BASE_URL", platform) ??
+        getEnvValue(env, "OPENAI_API_BASE", platform),
+    );
+    const anthEp = sanitizeEndpointUrl(
+      getEnvValue(env, "ANTHROPIC_BASE_URL", platform) ??
+        getEnvValue(env, "ANTHROPIC_API_URL", platform),
+    );
+    const hasGoogleApiBacking =
       typeNorm === "apikey" ||
       typeNorm === "vertex" ||
       hasEnvValue(env, "GEMINI_API_KEY", platform) ||
       hasEnvValue(env, "GOOGLE_API_KEY", platform) ||
       hasEnvValue(env, "VERTEX_API_KEY", platform) ||
       isTruthyEnvValue(env, "GOOGLE_GENAI_USE_VERTEXAI", platform) ||
+      (geminiEp !== null && !isOfficialGoogleGeminiHost(geminiEp));
+    const hasOpenAiApiBacking =
+      typeNorm === "apikey" ||
       hasEnvValue(env, "OPENAI_API_KEY", platform) ||
+      (openAiEp !== null && !isOfficialOpenAiHost(openAiEp));
+    const hasAnthropicApiBacking =
+      typeNorm === "apikey" ||
+      typeNorm === "bedrock" ||
+      typeNorm === "vertex" ||
+      typeNorm === "foundry" ||
       hasEnvValue(env, "ANTHROPIC_API_KEY", platform) ||
       hasEnvValue(env, "ANTHROPIC_AUTH_TOKEN", platform) ||
-      hasEnvValue(env, "OPENROUTER_API_KEY", platform) ||
-      hasEnvValue(env, "DEEPSEEK_API_KEY", platform) ||
-      hasEnvValue(env, "XAI_API_KEY", platform);
+      isTruthyEnvValue(env, "CLAUDE_CODE_USE_BEDROCK", platform) ||
+      isTruthyEnvValue(env, "CLAUDE_CODE_USE_VERTEX", platform) ||
+      isTruthyEnvValue(env, "CLAUDE_CODE_USE_FOUNDRY", platform) ||
+      hasEnvValue(env, "AWS_BEARER_TOKEN_BEDROCK", platform) ||
+      (anthEp !== null && !isOfficialAnthropicHost(anthEp));
 
-    if (hasExplicitApiOrCloudEnv && !hasPersonalOAuthModel) {
-      return {
-        authMode: "api_or_custom",
-        authSource: "env",
-        endpoint,
-        authLabel: AUTH_LABEL_API_KEY,
-        explicitlyUnauthenticated: false,
-      };
-    }
+    const isUnbackedBigThreeSub = (sub: string): boolean => {
+      if (sub === "google" || sub === "gemini") return !hasGoogleApiBacking;
+      if (sub === "openai") return !hasOpenAiApiBacking;
+      if (sub === "anthropic" || sub === "claude") return !hasAnthropicApiBacking;
+      return false;
+    };
+
+    const customEndpoint = sanitizeEndpointUrl(
+      serverAuth?.endpoint ??
+        (providerId === "opencode" ? getEnvValue(env, "OPENCODE_BASE_URL", platform) : null),
+    );
 
     if (!input.installed) {
       return {
         authMode: "unauthenticated",
         authSource: "none",
-        endpoint: null,
+        endpoint: customEndpoint,
         authLabel: AUTH_LABEL_NOT_INSTALLED,
+        explicitlyUnauthenticated: false,
+      };
+    }
+
+    const catalogSubs = (serverAuth?.models ?? [])
+      .map(extractSubProvider)
+      .filter((sub): sub is string => sub !== null);
+    const hasStrongOAuthModel = catalogSubs.some(isStrongPersonalOAuthSub);
+    const hasUnbackedBigThreeModel = catalogSubs.some(isUnbackedBigThreeSub);
+    const explicitPersonalOAuth =
+      typeNorm === "oauth" ||
+      typeNorm === "googleoauth" ||
+      typeNorm === "officialoauth" ||
+      typeNorm === "subscription" ||
+      typeNorm === "subscriptionoauth" ||
+      (providerId === "pi" && typeNorm === "pi");
+
+    if (hasStrongOAuthModel || hasUnbackedBigThreeModel) {
+      return {
+        authMode: "subscription_oauth",
+        authSource: "official_oauth",
+        endpoint: null,
+        authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
+        explicitlyUnauthenticated: false,
+      };
+    }
+
+    if (customEndpoint !== null) {
+      return {
+        authMode: isLocalRuntimeEndpoint(customEndpoint) ? "local" : "api_or_custom",
+        authSource: isLocalRuntimeEndpoint(customEndpoint)
+          ? "local_runtime"
+          : mentionsCcsOrMagpie(customEndpoint)
+            ? "ccs_or_magpie"
+            : "custom_endpoint",
+        endpoint: customEndpoint,
+        authLabel: isLocalRuntimeEndpoint(customEndpoint)
+          ? AUTH_LABEL_LOCAL_RUNTIME
+          : AUTH_LABEL_API_CUSTOM,
+        explicitlyUnauthenticated: false,
+      };
+    }
+
+    if (providerId === "opencode") {
+      if (explicitPersonalOAuth) {
+        return {
+          authMode: "subscription_oauth",
+          authSource: "official_oauth",
+          endpoint: null,
+          authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
+          explicitlyUnauthenticated: false,
+        };
+      }
+      if (catalogSubs.length > 0 && catalogSubs.every(isLocalSub)) {
+        return {
+          authMode: "local",
+          authSource: "local_runtime",
+          endpoint: null,
+          authLabel: AUTH_LABEL_LOCAL_RUNTIME,
+          explicitlyUnauthenticated: false,
+        };
+      }
+      if (wrapperIsCcsOrMagpie) {
+        return {
+          authMode: "api_or_custom",
+          authSource: "ccs_or_magpie",
+          endpoint: null,
+          authLabel: AUTH_LABEL_CCS_MAGPIE,
+          explicitlyUnauthenticated: false,
+        };
+      }
+      const hasOpenCodeKey =
+        hasEnvValue(env, "OPENCODE_API_KEY", platform) ||
+        hasGoogleApiBacking ||
+        hasOpenAiApiBacking ||
+        hasAnthropicApiBacking;
+      return {
+        authMode: "api_or_custom",
+        authSource: hasOpenCodeKey ? "env" : "cli_config",
+        endpoint: null,
+        authLabel: AUTH_LABEL_API_CUSTOM,
+        explicitlyUnauthenticated: false,
+      };
+    }
+
+    // Pi without catalog OAuth/unbacked models
+    const anyExplicitApiOrCloudEnv =
+      hasGoogleApiBacking ||
+      hasOpenAiApiBacking ||
+      hasAnthropicApiBacking ||
+      hasEnvValue(env, "OPENROUTER_API_KEY", platform) ||
+      hasEnvValue(env, "DEEPSEEK_API_KEY", platform) ||
+      hasEnvValue(env, "XAI_API_KEY", platform) ||
+      sanitizeEndpointUrl(
+        getEnvValue(env, "OPENROUTER_BASE_URL", platform) ??
+          getEnvValue(env, "DEEPSEEK_BASE_URL", platform),
+      ) !== null;
+
+    if (anyExplicitApiOrCloudEnv) {
+      return {
+        authMode: "api_or_custom",
+        authSource: "env",
+        endpoint: geminiEp ?? openAiEp ?? anthEp,
+        authLabel: AUTH_LABEL_API_KEY,
         explicitlyUnauthenticated: false,
       };
     }

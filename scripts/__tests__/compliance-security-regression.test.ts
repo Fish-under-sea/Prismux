@@ -285,14 +285,24 @@ describe("Wave 2 Compliance & Security Static Regression Suite (All 24 P0/P1/P2 
     assert.match(serverHttpTs, /resolveAllowedBrowserApiCorsOrigins/);
   });
 
-  it("P1-4: OpenCode usageLimits never reads opencode.db or auth.json directly", () => {
-    const openCodeUsageLimitsTs = stripComments(
-      NodeFS.readFileSync(
-        NodePath.join(REPO_ROOT, "packages/provider-opencode/src/server/usageLimits.ts"),
-        "utf8",
-      ),
-    );
-    assert.doesNotMatch(openCodeUsageLimitsTs, /opencode\.db|auth\.json|node:sqlite/);
+  it("P1-4: OpenCode and Pi never read opencode.db, auth.json, or scrape private Google/OpenAI/Anthropic OAuth quotas", () => {
+    const guardedPaths = [
+      "packages/provider-opencode/src/server/usageLimits.ts",
+      "packages/provider-opencode/src/server/v2/usageLimits.ts",
+      "packages/provider-opencode/src/server/subscriptionPolicy.ts",
+      "packages/provider-pi/src/server/status.ts",
+      "packages/provider-pi/src/server/driver.ts",
+      "packages/provider-pi/src/server/subscriptionPolicy.ts",
+      "packages/provider-pi/src/server/textGeneration.ts",
+    ];
+    for (const relPath of guardedPaths) {
+      const src = stripComments(NodeFS.readFileSync(NodePath.join(REPO_ROOT, relPath), "utf8"));
+      assert.doesNotMatch(
+        src,
+        /opencode\.db|auth\.json|node:sqlite|cloudcode-pa\.googleapis\.com|chatgpt\.com\/backend-api\/wham\/usage|api\.anthropic\.com\/api\/oauth\/usage/i,
+        `${relPath} must never touch private auth databases or scrape private OAuth quota endpoints`,
+      );
+    }
   });
 
   it("P1-6, P1-7, P1-8, P2-2, P2-5, P2-6, P2-8: updater, installer, IPC, token broker, and Info.plist hardening", () => {

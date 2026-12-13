@@ -1387,5 +1387,50 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       },
     });
     assert.equal(desktopAllowed.allowed, true);
+
+    // OpenCode with personal Google / Claude OAuth models is classified as subscription_oauth (zero auth.json/opencode.db read)
+    const openCodeOAuthProbe = classifyProviderAuth({
+      providerId: "opencode",
+      installed: true,
+      env: { OPENAI_API_KEY: "sk-unrelated" },
+      homeDir: emptyHome,
+      serverAuth: {
+        status: "authenticated",
+        type: "opencode",
+        models: ["anthropic/claude-opus-4-5", "google-ai-ultra/gemini-3.1-pro-preview"],
+      },
+    });
+    assert.equal(openCodeOAuthProbe.authMode, "subscription_oauth");
+
+    // OpenCode with OpenCode Go / DeepSeek only remains api_or_custom
+    const openCodeBilledProbe = classifyProviderAuth({
+      providerId: "opencode",
+      installed: true,
+      env: {},
+      homeDir: emptyHome,
+      serverAuth: {
+        status: "authenticated",
+        type: "opencode",
+        models: ["opencode-go/deepseek-reasoner", "deepseek/deepseek-chat"],
+      },
+    });
+    assert.equal(openCodeBilledProbe.authMode, "api_or_custom");
+
+    // OpenCode Google personal OAuth is permanently blocked in QQ group even with signed Switch B
+    const openCodeGoogleGroupDenied = guard.evaluateDispatch({
+      callerKind: "secretary_qq",
+      callerScope: "qq_group:8888",
+      targetProvider: "opencode",
+      targetModelId: "google-ai-ultra/gemini-3.1-pro-preview",
+      ownerVerified: false,
+      probeSnapshot: {
+        providerId: "opencode",
+        authMode: "subscription_oauth",
+        authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
+      },
+    });
+    assert.equal(openCodeGoogleGroupDenied.allowed, false);
+    assert.equal(openCodeGoogleGroupDenied.httpStatus, 403);
+    assert.equal(openCodeGoogleGroupDenied.reasonCode, "AGY_MULTI_USER_FORBIDDEN");
   });
 });

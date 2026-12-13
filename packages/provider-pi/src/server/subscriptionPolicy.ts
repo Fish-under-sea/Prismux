@@ -5,6 +5,8 @@ const PI_GOOGLE_SUBSCRIPTION_SUB_PROVIDERS = new Set([
   "google-ai-ultra",
   "google-gemini-cli",
   "antigravity",
+  "google-antigravity",
+  "google-oauth",
 ]);
 
 export function normalizePiSubProvider(subProvider: string | undefined): string | undefined {

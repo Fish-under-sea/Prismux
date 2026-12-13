@@ -700,5 +700,103 @@ describe("DelegationSubscriptionGuard", () => {
       assert.isTrue(apiDecision.allowed);
       assert.equal(apiDecision.authMode, "api_or_custom");
     });
+
+    it("enforces zero-credential per-vendor OAuth compliance for OpenCode and Pi across Google, GPT, and Claude without cross-vendor key leakage", () => {
+      const readNone = () => null;
+      const openCodeMulti = {
+        ...makeProvider({
+          instanceId: "opencode",
+          driver: "opencode",
+          auth: { status: "authenticated", type: "opencode" },
+        }),
+        models: [
+          { slug: "opencode-go/deepseek-reasoner" },
+          { slug: "google-ai-ultra/gemini-3.1-pro-preview" },
+          { slug: "anthropic/claude-opus-4-5" },
+          { slug: "openai/gpt-5.3-codex" },
+        ],
+      };
+
+      // 1. OpenCode with Google AI Ultra -> subscription_oauth + permanent AGY_MULTI_USER_FORBIDDEN in QQ group
+      const googleGroupDenied = evaluateDelegationSubscriptionGuard({
+        provider: openCodeMulti,
+        targetModel: "google-ai-ultra/gemini-3.1-pro-preview",
+        caller: { callerScope: "qq_group:999999" },
+        config: {
+          env: { OPENAI_API_KEY: "sk-unrelated" },
+          homeDir: "/home/u",
+          platform: "linux",
+          readTextFile: readNone,
+          waiverOverride: SIGNED_EXTERNAL_WAIVER,
+        },
+      });
+      assert.isFalse(googleGroupDenied.allowed);
+      if (!googleGroupDenied.allowed) {
+        assert.equal(googleGroupDenied.reasonCode, "AGY_MULTI_USER_FORBIDDEN");
+      }
+
+      // 2. OpenCode Anthropic without ANTHROPIC_API_KEY MUST NOT be allowed just because OPENAI_API_KEY exists!
+      const crossVendorLeakBlocked = evaluateDelegationSubscriptionGuard({
+        provider: openCodeMulti,
+        targetModel: "anthropic/claude-opus-4-5",
+        caller: { createdBy: "agent" },
+        config: {
+          env: { OPENAI_API_KEY: "sk-openai-only" },
+          homeDir: "/home/u",
+          platform: "linux",
+          readTextFile: readNone,
+        },
+      });
+      assert.isFalse(crossVendorLeakBlocked.allowed);
+      assert.equal(crossVendorLeakBlocked.authMode, "subscription_oauth");
+
+      // 3. OpenCode Anthropic WITH explicit ANTHROPIC_API_KEY is allowed directly
+      const anthropicApiAllowed = evaluateDelegationSubscriptionGuard({
+        provider: openCodeMulti,
+        targetModel: "anthropic/claude-opus-4-5",
+        caller: { createdBy: "agent" },
+        config: {
+          env: { ANTHROPIC_API_KEY: "sk-ant-real" },
+          homeDir: "/home/u",
+          platform: "linux",
+          readTextFile: readNone,
+        },
+      });
+      assert.isTrue(anthropicApiAllowed.allowed);
+      assert.equal(anthropicApiAllowed.authMode, "api_or_custom");
+
+      // 4. OpenCode native billed / open sub-providers (`opencode-go/*`) stay allowed directly
+      const openCodeGoAllowed = evaluateDelegationSubscriptionGuard({
+        provider: openCodeMulti,
+        targetModel: "opencode-go/deepseek-reasoner",
+        caller: { callerScope: "qq_group:999999" },
+        config: { env: {}, homeDir: "/home/u", platform: "linux", readTextFile: readNone },
+      });
+      assert.isTrue(openCodeGoAllowed.allowed);
+      assert.equal(openCodeGoAllowed.authMode, "api_or_custom");
+
+      // 5. Pi Anthropic without ANTHROPIC_API_KEY MUST NOT be allowed just because DEEPSEEK_API_KEY is set
+      const piMulti = {
+        ...makeProvider({
+          instanceId: "pi",
+          driver: "pi",
+          auth: { status: "authenticated", type: "pi" },
+        }),
+        models: [{ slug: "anthropic/claude-sonnet-4-5" }],
+      };
+      const piCrossVendorBlocked = evaluateDelegationSubscriptionGuard({
+        provider: piMulti,
+        targetModel: "anthropic/claude-sonnet-4-5",
+        caller: { createdBy: "agent" },
+        config: {
+          env: { DEEPSEEK_API_KEY: "sk-ds-only" },
+          homeDir: "/home/u",
+          platform: "linux",
+          readTextFile: readNone,
+        },
+      });
+      assert.isFalse(piCrossVendorBlocked.allowed);
+      assert.equal(piCrossVendorBlocked.authMode, "subscription_oauth");
+    });
   });
 });

@@ -758,8 +758,8 @@ export function SubscriptionRiskWaiverSection({
 
           <p className="max-w-3xl text-xs leading-relaxed text-muted-foreground">
             {isSigned
-              ? "已签署个人订阅跨代理风险免责声明。你可以按需独立开启下方高风险开关；若要立即恢复锁定，可随时一键撤销免责。无论是否签署，QQ 群聊与外部 Webhook 仍永久禁止调用个人版 AGY。"
-              : "依据 2026-12 Google Antigravity 第 6 条及 Google AI Ultra 第三方试点条款：个人官方 agy 运行时下的 Gemini 模型单人全链路已免签放行；但 AGY 内置第三方模型（如 Claude）、无工具纯文本生成（TextGeneration / --no-tools）以及 Anthropic Claude、OpenAI Codex、Pi / Gemini CLI Google OAuth 等个人订阅态的跨代理自动化默认保持锁定，付费 API Key 或 CCS / Magpie 自定义端点始终直接放行。"}
+              ? "已签署个人订阅跨代理风险免责声明。你可以按需独立开启下方高风险开关；若要立即恢复锁定，可随时一键撤销免责。无论是否签署，QQ 群聊与外部 Webhook 仍永久禁止调用个人版 AGY 及经由直接 CLI、Pi 或 OpenCode 登录的个人订阅账号（Prismux 绝不读取 auth.json / opencode.db 或抓取第三方个人额度）。"
+              : "依据 2026-12 Google Antigravity 第 6 条及多上游个人订阅合规红线：个人官方 agy 运行时下的 Gemini 模型单人全链路已免签放行；但 AGY 内置第三方模型（如 Claude）、无工具纯文本生成（TextGeneration / --no-tools）以及经由直接 CLI、Pi 或 OpenCode 登录的 Google / Anthropic Claude / OpenAI Codex 个人订阅 OAuth 账号默认禁止跨代理自动化与群聊共享，付费 API Key、OpenCode Go/自有计费或 CCS / Magpie 自定义端点始终直接放行（Prismux 零读取 auth.json / opencode.db 且不抓取第三方个人额度）。"}
           </p>
 
           {isSigned ? (

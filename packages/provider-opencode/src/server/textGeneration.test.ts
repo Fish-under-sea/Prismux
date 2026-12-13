@@ -628,6 +628,33 @@ it.layer(layerOpenCodeTextGenerationTest)("OpenCodeTextGeneration", (it) => {
       }),
     ),
   );
+
+  it.effect(
+    "blocks Google AI Ultra / personal Google OAuth OpenCode sub-providers from background text generation",
+    () =>
+      withOpenCodeTextGeneration(DEFAULT_OPENCODE_SETTINGS, (textGeneration) =>
+        Effect.gen(function* () {
+          for (const slug of [
+            "google-ai-ultra/gemini-3.1-pro-preview",
+            "google-gemini-cli/gemini-2.5-pro",
+            "antigravity/gemini-4-neon",
+          ]) {
+            const error = yield* textGeneration
+              .generateCommitMessage({
+                ...DEFAULT_COMMIT_MESSAGE_INPUT,
+                modelSelection: {
+                  ...DEFAULT_TEST_MODEL_SELECTION,
+                  model: slug,
+                },
+              })
+              .pipe(Effect.flip);
+            expect(error.detail).toContain("ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED");
+          }
+          expect(runtimeMock.state.startCalls).toEqual([]);
+          expect(runtimeMock.state.promptInputs).toEqual([]);
+        }),
+      ),
+  );
 });
 
 it.layer(layerOpenCodeTextGenerationExistingServerTest)(

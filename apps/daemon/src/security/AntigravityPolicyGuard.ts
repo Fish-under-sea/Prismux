@@ -401,12 +401,23 @@ export class SubscriptionOrchestrationGuard {
       };
     }
 
-    // 4. External / Pilot `subscription_oauth` agent (Google AI Ultra Pi / Gemini OAuth / ChatGPT Codex / Claude personal OAuth)
+    // 4. External / Pilot `subscription_oauth` agent (Google AI Ultra / Gemini OAuth / ChatGPT Codex / Claude personal OAuth via direct CLI, Pi, or OpenCode)
     const isGroupCaller =
       typeof input.callerScope === "string" && parseQqGroupScope(input.callerScope) !== null;
     if (isGroupCaller || input.isWebhook === true || input.ownerVerified === false) {
+      const targetModelLower = input.targetModelId?.trim().toLowerCase() ?? "";
+      const isGoogleTargetModel =
+        targetModelLower.startsWith("google-ai-ultra/") ||
+        targetModelLower.startsWith("google-gemini-cli/") ||
+        targetModelLower.startsWith("antigravity/") ||
+        targetModelLower.startsWith("google-antigravity/") ||
+        targetModelLower.startsWith("google-oauth/") ||
+        targetModelLower.startsWith("google/") ||
+        targetModelLower.startsWith("gemini/");
       const isGoogleSubscriptionChannel =
-        canonicalProvider === "pi" || canonicalProvider === "gemini";
+        canonicalProvider === "gemini" ||
+        (canonicalProvider === "pi" && (targetModelLower.length === 0 || isGoogleTargetModel)) ||
+        (canonicalProvider === "opencode" && isGoogleTargetModel);
       return {
         allowed: false,
         decision: "deny",
