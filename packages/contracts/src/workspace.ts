@@ -100,6 +100,11 @@ export const WorkspaceMutation = Schema.Union([
     removeWorktree: Schema.optional(Schema.Boolean),
     force: Schema.optional(Schema.Boolean),
   }),
+  Schema.Struct({
+    type: Schema.Literal("workspace.reset_branch"),
+    commandId: CommandId,
+    workspaceId: WorkspaceId,
+  }),
 ]);
 export type WorkspaceMutation = typeof WorkspaceMutation.Type;
 

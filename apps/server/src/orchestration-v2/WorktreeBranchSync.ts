@@ -1,4 +1,4 @@
-import { CommandId } from "@prismux/core-contracts";
+import { CommandId, primaryWorkspaceId } from "@prismux/core-contracts";
 import { randomUuidV4 } from "@prismux/provider-core/server/randomUuid";
 import * as KeyedLock from "@prismux/core-shared/KeyedLock";
 import * as Effect from "effect/Effect";
@@ -11,6 +11,7 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as WorkspaceService from "../workspace/WorkspaceService.ts";
+import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
@@ -86,6 +87,8 @@ export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
     const reconcile = yield* makeReconcile;
+    const workspaceServiceOpt = yield* Effect.serviceOption(WorkspaceService.WorkspaceService);
+    const orchestratorOpt = yield* Effect.serviceOption(Orchestrator.OrchestratorV2);
     // Each update waits on its thread's lock, so a busy thread delays only its own worktree.
     const worktrees = yield* KeyedLock.makeRunner<string>();
     yield* forkParked(
@@ -100,5 +103,59 @@ export const layer = Layer.effectDiscard(
         ),
       ),
     );
+
+    // 主工作区项目收尾自动归位：当普通项目主工作区下最后一个活跃会话被归档或删除时，
+    // 若仓库处于非默认分支且工作树完全干净，后台静默安全切回默认分支（脏工作树绝不强切）。
+    if (Option.isSome(orchestratorOpt) && Option.isSome(workspaceServiceOpt)) {
+      const orchestrator = orchestratorOpt.value;
+      const workspaceService = workspaceServiceOpt.value;
+      const primaryResetLock = yield* KeyedLock.makeRunner<string>();
+      yield* forkParked(
+        Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
+          if (event.type !== "thread.archived" && event.type !== "thread.deleted") {
+            return Effect.void;
+          }
+          const thread = event.payload;
+          const expectedPrimaryId = primaryWorkspaceId(thread.projectId);
+          const belongsToPrimary =
+            thread.worktreePath === null &&
+            (thread.workspaceId === null ||
+              thread.workspaceId === undefined ||
+              thread.workspaceId === expectedPrimaryId);
+          if (!belongsToPrimary) {
+            return Effect.void;
+          }
+          return primaryResetLock
+            .run(
+              String(expectedPrimaryId),
+              workspaceService
+                .resetPrimaryBranchToDefault({
+                  workspaceId: expectedPrimaryId,
+                  requireNoActiveThreads: true,
+                })
+                .pipe(
+                  Effect.tap((result) =>
+                    result.status === "switched"
+                      ? Effect.logInfo("Auto-switched primary workspace back to default branch", {
+                          projectId: thread.projectId,
+                          workspaceId: expectedPrimaryId,
+                          previousBranch: result.previousBranch,
+                          branch: result.branch,
+                        })
+                      : Effect.void,
+                  ),
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("Failed to auto-reset primary workspace branch", {
+                      projectId: thread.projectId,
+                      workspaceId: expectedPrimaryId,
+                      cause,
+                    }),
+                  ),
+                ),
+            )
+            .pipe(Effect.ignoreCause({ log: true }));
+        }),
+      );
+    }
   }),
 );

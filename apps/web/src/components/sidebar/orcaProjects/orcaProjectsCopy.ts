@@ -117,6 +117,10 @@ export interface OrcaProjectsCopy {
   readonly emptyProjectNewSessionLabel: string;
   readonly emptyProjectNewSessionTooltip: string;
   readonly openWorkspaceFilesTooltip: string;
+  readonly resetToDefaultBranchAction: string;
+  readonly resetToDefaultBranchTooltip: string;
+  readonly workspaceBranchResetToast: (branch: string) => string;
+  readonly workspaceBranchResetFailedTitle: string;
   readonly toggleHostGroupTooltip: string;
   readonly renameWorkspaceTitle: string;
   readonly renameWorkspacePlaceholder: string;
@@ -257,6 +261,10 @@ const ZH_COPY: OrcaProjectsCopy = {
   emptyProjectNewSessionLabel: "新建对话",
   emptyProjectNewSessionTooltip: "点击在项目主目录开启新对话，发送首条消息后自动创建主工作区",
   openWorkspaceFilesTooltip: "查看工作区文件与变更",
+  resetToDefaultBranchAction: "切回默认分支",
+  resetToDefaultBranchTooltip: "项目收尾：工作树干净时一键切回默认分支",
+  workspaceBranchResetToast: (branch) => `主工作区已切回默认分支「${branch}」`,
+  workspaceBranchResetFailedTitle: "无法切回默认分支",
   toggleHostGroupTooltip: "折叠或展开宿主机分组",
   renameWorkspaceTitle: "重命名工作区",
   renameWorkspacePlaceholder: "输入新的工作区名称...",
@@ -406,6 +414,10 @@ const EN_COPY: OrcaProjectsCopy = {
   emptyProjectNewSessionTooltip:
     "Start a new session in the project root; the primary workspace is created once you send a message",
   openWorkspaceFilesTooltip: "Inspect workspace files",
+  resetToDefaultBranchAction: "Switch to default branch",
+  resetToDefaultBranchTooltip: "Wrap up: switch back to the default branch when clean",
+  workspaceBranchResetToast: (branch) => `Primary workspace switched to "${branch}"`,
+  workspaceBranchResetFailedTitle: "Could not switch to default branch",
   toggleHostGroupTooltip: "Toggle host group",
   renameWorkspaceTitle: "Rename workspace",
   renameWorkspacePlaceholder: "Enter a new workspace name…",

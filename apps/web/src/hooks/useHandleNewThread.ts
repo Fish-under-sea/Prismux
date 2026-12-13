@@ -160,7 +160,9 @@ export function createNewThreadHandler(router: AnyRouter) {
             ...options,
             workspaceId: effectiveWorkspace.id,
             worktreePath: options?.worktreePath ?? effectiveWorkspace.worktreePath,
-            branch: options?.branch ?? effectiveWorkspace.branch,
+            branch:
+              options?.branch ??
+              (effectiveWorkspace.kind === "primary" ? null : effectiveWorkspace.branch),
             envMode:
               options?.envMode ??
               (effectiveWorkspace.worktreePath !== null

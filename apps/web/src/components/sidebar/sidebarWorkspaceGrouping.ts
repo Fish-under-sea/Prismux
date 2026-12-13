@@ -206,6 +206,13 @@ export interface SidebarWorkspaceGroup<
 const GENERIC_DEFAULT_BRANCHES = new Set(["main", "master", "develop", "dev", "head"]);
 const OPAQUE_WORKTREE_BASENAME_PATTERN = /^(?:prismux|t3)[-_][0-9a-f]{6,}$/i;
 
+export function isDefaultLikeWorkspaceBranch(branch: string | null | undefined): boolean {
+  const trimmed = branch?.trim();
+  if (!trimmed) return true;
+  const leaf = extractBranchLeaf(trimmed).toLowerCase();
+  return trimmed.toLowerCase() === leaf && GENERIC_DEFAULT_BRANCHES.has(leaf);
+}
+
 function normalizeWorkspacePathForMatch(rawPath: string | null | undefined): string | null {
   if (!rawPath) return null;
   const cleaned = rawPath.trim().replace(/\\/g, "/").replace(/\/+$/, "");

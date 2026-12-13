@@ -569,3 +569,236 @@ it.live(
     }).pipe(Effect.provide(testLayer));
   },
 );
+
+it.live(
+  "syncs primary workspace branch by project root and safely resets primary branch to default on wrap-up",
+  () => {
+    let headBranch = "docs/refine-agents-md";
+    let isDirty = false;
+    const switchCalls: string[] = [];
+
+    const layerDb = NodeSqliteClient.layer({ filename: ":memory:" });
+    const layerInfra = Layer.mergeAll(
+      OrchestrationEventStore.layer,
+      OrchestrationCommandReceipts.layer,
+    );
+    const layerBaseStores = Layer.mergeAll(
+      EventStore.layerFromOrchestrationEventStore,
+      ProjectionStore.layer,
+      ProjectStore.layer,
+      WorkspaceStore.layer,
+    ).pipe(Layer.provideMerge(layerInfra));
+    const layerSink = EventSink.layer.pipe(Layer.provideMerge(layerBaseStores));
+    const layerGitMock = Layer.mock(GitWorkflowService.GitWorkflowService)({
+      repositoryRoot: (cwd) => Effect.succeed(cwd),
+      currentBranch: () => Effect.succeed(headBranch),
+      resolvePrimaryRemoteName: () => Effect.succeed("origin"),
+      resolveDefaultBranchName: () => Effect.succeed("main"),
+      localStatus: () =>
+        Effect.succeed({
+          hasWorkingTreeChanges: isDirty,
+        } as never),
+      switchRef: (input) =>
+        Effect.sync(() => {
+          switchCalls.push(input.refName);
+          headBranch = input.refName;
+          return { refName: input.refName } as never;
+        }),
+      invalidateLocalStatus: () => Effect.void,
+    });
+    const layerThreadsMock = Layer.mock(ThreadManagementService.ThreadManagementService)({
+      dispatch: () => Effect.succeed({ storedEvents: [], receipt: {} } as never),
+    });
+    const testLayer = WorkspaceService.layer.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          layerBaseStores,
+          layerSink,
+          IdAllocator.layer,
+          layerGitMock,
+          layerThreadsMock,
+        ),
+      ),
+      Layer.provideMerge(layerDb),
+    );
+
+    return Effect.gen(function* () {
+      yield* runMigrations();
+      const sink = yield* EventSink.EventSinkV2;
+      const store = yield* WorkspaceStore.WorkspaceStoreV2;
+      const service = yield* WorkspaceService.WorkspaceService;
+      const now = "2026-12-13T07:00:00.000Z";
+      const projectId = ProjectId.make("proj:dsh-wp");
+      const primaryId = primaryWorkspaceId(projectId);
+
+      yield* sink.commitProjectCommand({
+        commandId: CommandId.make("cmd:proj-wp"),
+        projectId,
+        commandType: "project.create",
+        acceptedAt: DateTime.makeUnsafe(now),
+        event: {
+          eventId: "ev:proj-wp" as never,
+          aggregateKind: "project",
+          aggregateId: projectId,
+          type: "project.created",
+          occurredAt: now,
+          commandId: CommandId.make("cmd:proj-wp"),
+          causationEventId: null,
+          correlationId: CommandId.make("cmd:proj-wp"),
+          metadata: {},
+          payload: {
+            projectId,
+            title: "dsh-wallpaper-engine",
+            workspaceRoot: "D:\\Harbor\\01_Core\\dsh-wallpaper-engine",
+            defaultModelSelection: null,
+            scripts: [],
+            createdAt: now,
+            updatedAt: now,
+          },
+        },
+      });
+
+      const primary = yield* service.create({
+        commandId: CommandId.make("cmd:create-primary-wp"),
+        workspaceId: primaryId,
+        projectId,
+        kind: "primary",
+      });
+      assert.equal(primary.branch, "docs/refine-agents-md");
+
+      // 1. syncBranchByWorktreePath matches primary workspace via normalized project.workspaceRoot
+      yield* service.syncBranchByWorktreePath({
+        worktreePath: "d:/harbor/01_core/dsh-wallpaper-engine/",
+        branch: "feat/new-branch",
+      });
+      assert.equal(Option.getOrThrow(yield* store.get(primaryId)).branch, "feat/new-branch");
+      headBranch = "docs/refine-agents-md";
+      yield* service.syncBranchByWorktreePath({
+        worktreePath: "D:\\Harbor\\01_Core\\dsh-wallpaper-engine",
+        branch: "docs/refine-agents-md",
+      });
+
+      // 2. When an active thread still exists in primary workspace, requireNoActiveThreads skips reset
+      const activeThreadId = ThreadId.make("t-wp-1");
+      const activeThreadPayload = {
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        id: activeThreadId,
+        projectId,
+        workspaceId: primaryId,
+        title: "Refine AGENTS",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+        runtimeMode: "full-access" as const,
+        interactionMode: "default" as const,
+        branch: "docs/refine-agents-md",
+        worktreePath: null,
+        activeProviderThreadId: null,
+        pullRequests: [],
+        lineage: {
+          parentThreadId: null,
+          relationshipToParent: null,
+          rootThreadId: activeThreadId,
+        },
+        forkedFrom: null,
+        createdAt: DateTime.makeUnsafe(now),
+        updatedAt: DateTime.makeUnsafe(now),
+        archivedAt: null,
+        deletedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        snoozedUntil: null,
+        snoozedAt: null,
+        lastVisitedAt: null,
+      };
+      yield* sink.commitCommand({
+        commandId: CommandId.make("cmd:t-wp-1"),
+        threadId: activeThreadId,
+        commandType: "thread.create",
+        acceptedAt: DateTime.makeUnsafe(now),
+        effects: [],
+        events: [
+          {
+            id: EventId.make("ev:t-wp-1"),
+            threadId: activeThreadId,
+            type: "thread.created",
+            occurredAt: DateTime.makeUnsafe(now),
+            payload: activeThreadPayload,
+          },
+        ],
+      });
+      const skippedActive = yield* service.resetPrimaryBranchToDefault({
+        workspaceId: primaryId,
+        requireNoActiveThreads: true,
+      });
+      assert.equal(skippedActive.status, "skipped");
+      if (skippedActive.status === "skipped") {
+        assert.equal(skippedActive.reason, "active_threads_remaining");
+      }
+      assert.deepEqual(switchCalls, []);
+
+      // 3. Archive the active thread; dirty working tree MUST block auto-switch AND manual mutation
+      yield* sink.commitCommand({
+        commandId: CommandId.make("cmd:t-wp-1-archive"),
+        threadId: activeThreadId,
+        commandType: "thread.archive",
+        acceptedAt: DateTime.makeUnsafe(now),
+        effects: [],
+        events: [
+          {
+            id: EventId.make("ev:t-wp-1-archive"),
+            threadId: activeThreadId,
+            type: "thread.archived",
+            occurredAt: DateTime.makeUnsafe(now),
+            payload: {
+              ...activeThreadPayload,
+              archivedAt: DateTime.makeUnsafe(now),
+            },
+          },
+        ],
+      });
+      isDirty = true;
+      const dirtyAuto = yield* service.resetPrimaryBranchToDefault({
+        workspaceId: primaryId,
+        requireNoActiveThreads: true,
+      });
+      assert.equal(dirtyAuto.status, "dirty");
+      assert.deepEqual(switchCalls, []);
+
+      const dirtyManual = yield* Effect.exit(
+        service.mutate({
+          type: "workspace.reset_branch",
+          commandId: CommandId.make("cmd:reset-dirty"),
+          workspaceId: primaryId,
+        }),
+      );
+      assert.equal(dirtyManual._tag, "Failure");
+      assert.equal(headBranch, "docs/refine-agents-md");
+
+      // 4. Clean working tree switches back to default branch `main` and updates projection
+      isDirty = false;
+      const switched = yield* service.resetPrimaryBranchToDefault({
+        workspaceId: primaryId,
+        requireNoActiveThreads: true,
+      });
+      assert.equal(switched.status, "switched");
+      assert.equal(headBranch, "main");
+      assert.deepEqual(switchCalls, ["main"]);
+      assert.equal(Option.getOrThrow(yield* store.get(primaryId)).branch, "main");
+
+      // 5. Explicit mutation on a feature branch also switches cleanly and returns updated workspace
+      headBranch = "feat/another";
+      yield* service.syncBranchByWorktreePath({
+        worktreePath: "D:\\Harbor\\01_Core\\dsh-wallpaper-engine",
+        branch: "feat/another",
+      });
+      const resetWs = yield* service.mutate({
+        type: "workspace.reset_branch",
+        commandId: CommandId.make("cmd:reset-clean"),
+        workspaceId: primaryId,
+      });
+      assert.equal(resetWs.branch, "main");
+      assert.equal(headBranch, "main");
+    }).pipe(Effect.provide(testLayer));
+  },
+);

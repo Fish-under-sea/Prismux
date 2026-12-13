@@ -433,7 +433,12 @@ export const layer = Layer.mergeAll(
 export const layerProduction = Layer.mergeAll(
   WorktreeBranchSync.layer.pipe(
     Layer.provide(
-      Layer.mergeAll(layerThreadManagementProvided, ProjectionStore.layer, layerWorkspaceService),
+      Layer.mergeAll(
+        layerThreadManagementProvided,
+        layerOrchestratorProvided,
+        ProjectionStore.layer,
+        layerWorkspaceService,
+      ),
     ),
   ),
   layer,

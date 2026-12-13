@@ -117,6 +117,10 @@ export interface DeleteWorkspaceInput extends CommandMetadata {
   readonly force?: boolean;
 }
 
+export interface ResetWorkspaceBranchInput extends CommandMetadata {
+  readonly workspaceId: WorkspaceId;
+}
+
 export interface CreateThreadInput extends CommandMetadata {
   readonly threadId: ThreadId;
   readonly projectId: ProjectId;
@@ -580,6 +584,16 @@ export const deleteWorkspace = Effect.fn("EnvironmentCommands.deleteWorkspace")(
     ...(input.force === undefined ? {} : { force: input.force }),
   });
 });
+
+export const resetWorkspaceBranch = Effect.fn("EnvironmentCommands.resetWorkspaceBranch")(
+  function* (input: ResetWorkspaceBranchInput) {
+    return yield* mutateWorkspace({
+      type: "workspace.reset_branch",
+      commandId: yield* allocateCommandId(input),
+      workspaceId: input.workspaceId,
+    });
+  },
+);
 
 export const createThread = Effect.fn("EnvironmentCommands.createThread")(function* (
   input: CreateThreadInput,

@@ -374,6 +374,7 @@ import {
   isChiefWorkspaceGroup,
   isChiefWorkspacePath,
   isChiefWorkspaceProject,
+  isDefaultLikeWorkspaceBranch,
   type SidebarDropPlacement,
   type SidebarHostDescriptor,
   type SidebarWorkspaceGroup,
@@ -1061,6 +1062,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const deleteWorkspaceCommand = useAtomCommand(projectEnvironment.deleteWorkspace, {
     reportFailure: false,
   });
+  const resetWorkspaceBranchCommand = useAtomCommand(projectEnvironment.resetWorkspaceBranch, {
+    reportFailure: false,
+  });
   const startProjectClone = useAtomCommand(sourceControlEnvironment.startProjectClone, {
     reportFailure: false,
   });
@@ -1297,6 +1301,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     readonly title: string;
     readonly isWorktree: boolean;
   } | null>(null);
+  const [resettingBranchWorkspaceKey, setResettingBranchWorkspaceKey] = useState<string | null>(
+    null,
+  );
   const connectedEnvironmentIds = useConnectedEnvironmentIds();
   const queuePendingFileDrop = useSidebarPendingFileDropStore((s) => s.queuePendingFileDrop);
   const clearPendingFileDrop = useSidebarPendingFileDropStore((s) => s.clearPendingFileDrop);
@@ -1573,11 +1580,53 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       void handleNewThread(scopeProjectRef(envId, projId), {
         workspaceId: workspace.workspaceId ?? primaryWorkspaceId(projId),
         worktreePath: workspace.worktreePath,
-        branch: workspace.branch,
+        ...(workspace.isPrimary ? {} : { branch: workspace.branch }),
         envMode: workspace.worktreePath ? "worktree" : "local",
         forceNew,
         ephemeral: true,
       });
+    },
+  );
+
+  const handleResetPrimaryWorkspaceBranch = useStableCallback(
+    (group: SidebarProjectSnapshot, workspace: SidebarWorkspaceGroup) => {
+      if (!workspace.isPrimary || isChiefWorkspacePath(group.workspaceRoot)) return;
+      const envId = workspace.environmentId ?? group.environmentId;
+      const projId = workspace.projectId ?? group.id;
+      const workspaceId = workspace.workspaceId ?? primaryWorkspaceId(projId);
+      if (resettingBranchWorkspaceKey === workspace.workspaceKey) return;
+      setResettingBranchWorkspaceKey(workspace.workspaceKey);
+      void (async () => {
+        try {
+          const result = await resetWorkspaceBranchCommand({
+            environmentId: envId,
+            input: { workspaceId },
+          });
+          if (result._tag === "Failure") {
+            if (!isAtomCommandInterrupted(result)) {
+              toastManager.add(
+                stackedThreadToast({
+                  type: "error",
+                  title: orcaCopy.workspaceBranchResetFailedTitle,
+                  description:
+                    thrownErrorMessage(squashAtomCommandFailure(result), m) ??
+                    gt("An error occurred."),
+                }),
+              );
+            }
+            return;
+          }
+          const nextBranch = result.value.branch?.trim() || "main";
+          toastManager.add({
+            type: "success",
+            title: orcaCopy.workspaceBranchResetToast(nextBranch),
+          });
+        } finally {
+          setResettingBranchWorkspaceKey((current) =>
+            current === workspace.workspaceKey ? null : current,
+          );
+        }
+      })();
     },
   );
 
@@ -1621,6 +1670,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 label: orcaCopy.isZh ? "在此工作区新建会话" : gt("New session in workspace"),
                 icon: "message-square-plus",
               },
+              ...(workspace.isPrimary &&
+              workspaceId !== null &&
+              !isChiefWorkspacePath(group.workspaceRoot) &&
+              workspace.branch &&
+              !isDefaultLikeWorkspaceBranch(workspace.branch)
+                ? [
+                    {
+                      id: "reset-default-branch",
+                      label: orcaCopy.resetToDefaultBranchAction,
+                      icon: "rotate-ccw" as const,
+                      disabled: !canOperate,
+                    },
+                  ]
+                : []),
               ...(workspaceId !== null
                 ? [
                     {
@@ -1666,6 +1729,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         switch (clicked.value) {
           case "new-session":
             startThreadInWorkspace(group, workspace, true);
+            return;
+          case "reset-default-branch":
+            handleResetPrimaryWorkspaceBranch(group, workspace);
             return;
           case "rename-workspace":
             if (workspaceId !== null) {
@@ -5380,6 +5446,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                             }}
                                             onNewSession={() =>
                                               startThreadInWorkspace(folder.group, workspace, true)
+                                            }
+                                            onResetDefaultBranch={
+                                              workspace.isPrimary &&
+                                              workspace.workspaceId !== null &&
+                                              !isChiefWorkspacePath(folder.group.workspaceRoot)
+                                                ? () =>
+                                                    handleResetPrimaryWorkspaceBranch(
+                                                      folder.group,
+                                                      workspace,
+                                                    )
+                                                : undefined
+                                            }
+                                            isResettingBranch={
+                                              resettingBranchWorkspaceKey === workspace.workspaceKey
                                             }
                                             onOpenWorkspaceFiles={
                                               primaryThread

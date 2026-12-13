@@ -957,5 +957,54 @@ describe("Orca Compact Sidebar UI components & Split Anything HTML5 drag bridge"
     );
     expect(noPrimaryHeaderHtml).toContain('data-testid="sidebar-project-new-thread"');
     expect(noPrimaryHeaderHtml).toContain('data-testid="sidebar-project-new-workspace"');
+
+    // Primary workspace on a non-default feature branch renders one-click wrap-up reset button;
+    // primary on default branch (`main`) or non-primary worktrees do NOT show it.
+    const primaryFeatureCardHtml = wrap(
+      <ul>
+        <SidebarWorkspaceCard
+          workspace={{
+            workspaceKey: "local:primary:p1",
+            title: "dsh-wallpaper-engine",
+            branch: "docs/refine-agents-md",
+            isPrimary: true,
+            isSelected: false,
+            status: "idle",
+            kind: "primary",
+          }}
+          isEmpty
+          onNewSession={vi.fn()}
+          onResetDefaultBranch={vi.fn()}
+        >
+          {null}
+        </SidebarWorkspaceCard>
+      </ul>,
+      "zh",
+    );
+    expect(primaryFeatureCardHtml).toContain('data-testid="sidebar-workspace-reset-branch"');
+    expect(primaryFeatureCardHtml).toContain("切回默认分支");
+
+    const primaryMainCardHtml = wrap(
+      <ul>
+        <SidebarWorkspaceCard
+          workspace={{
+            workspaceKey: "local:primary:p1",
+            title: "dsh-wallpaper-engine",
+            branch: "main",
+            isPrimary: true,
+            isSelected: false,
+            status: "idle",
+            kind: "primary",
+          }}
+          isEmpty
+          onNewSession={vi.fn()}
+          onResetDefaultBranch={vi.fn()}
+        >
+          {null}
+        </SidebarWorkspaceCard>
+      </ul>,
+      "zh",
+    );
+    expect(primaryMainCardHtml).not.toContain('data-testid="sidebar-workspace-reset-branch"');
   });
 });

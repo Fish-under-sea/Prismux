@@ -33,6 +33,7 @@ import {
   createWorkspace,
   deleteProject,
   deleteWorkspace,
+  resetWorkspaceBranch,
   updateProject,
   updateWorkspace,
 } from "../operations/commands.ts";
@@ -45,6 +46,7 @@ export type {
   CreateWorkspaceInput,
   DeleteProjectInput,
   DeleteWorkspaceInput,
+  ResetWorkspaceBranchInput,
   UpdateProjectInput,
   UpdateWorkspaceInput,
 } from "../operations/commands.ts";
@@ -220,6 +222,15 @@ export function createProjectEnvironmentAtoms<R, E>(
     deleteWorkspace: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:workspace:delete",
       execute: deleteWorkspace,
+      scheduler: projectScheduler,
+      concurrency: {
+        mode: "serial" as const,
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.workspaceId]),
+      },
+    }),
+    resetWorkspaceBranch: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:workspace:reset-branch",
+      execute: resetWorkspaceBranch,
       scheduler: projectScheduler,
       concurrency: {
         mode: "serial" as const,

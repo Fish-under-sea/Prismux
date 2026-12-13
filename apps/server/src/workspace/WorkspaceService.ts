@@ -46,6 +46,46 @@ export interface WorkspaceDeleteInput {
   readonly force?: boolean | undefined;
 }
 
+export interface WorkspaceResetPrimaryBranchInput {
+  readonly workspaceId: WorkspaceId;
+  readonly commandId?: CommandId | undefined;
+  readonly requireNoActiveThreads?: boolean | undefined;
+}
+
+export type PrimaryWorkspaceBranchResetResult =
+  | {
+      readonly status: "switched";
+      readonly workspace: Workspace;
+      readonly previousBranch: string;
+      readonly branch: string;
+      readonly defaultBranch: string;
+    }
+  | {
+      readonly status: "already_default";
+      readonly workspace: Workspace;
+      readonly branch: string;
+      readonly defaultBranch: string;
+    }
+  | {
+      readonly status: "dirty";
+      readonly workspace: Workspace;
+      readonly branch: string;
+      readonly defaultBranch: string;
+    }
+  | {
+      readonly status: "skipped";
+      readonly reason:
+        | "not_found"
+        | "not_primary"
+        | "chief_workspace"
+        | "active_threads_remaining"
+        | "not_git_repo"
+        | "detached_head"
+        | "no_default_branch";
+      readonly branch: string | null;
+      readonly defaultBranch: string | null;
+    };
+
 export class WorkspaceNotFoundError extends Schema.TaggedError<WorkspaceNotFoundError>()(
   "WorkspaceNotFoundError",
   { workspaceId: WorkspaceId },
@@ -73,6 +113,7 @@ export class WorkspaceOperationError extends Schema.TaggedError<WorkspaceOperati
       "provision-worktree",
       "remove-worktree",
       "delete-threads",
+      "reset-branch",
       "commit-workspace",
     ]),
     workspaceId: Schema.optional(WorkspaceId),
@@ -188,6 +229,9 @@ export class WorkspaceService extends Context.Service<
       readonly worktreePath: string;
       readonly branch: string;
     }) => Effect.Effect<void, WorkspaceOperationError>;
+    readonly resetPrimaryBranchToDefault: (
+      input: WorkspaceResetPrimaryBranchInput,
+    ) => Effect.Effect<PrimaryWorkspaceBranchResetResult, WorkspaceOperationError>;
     readonly getShell: (
       workspaceId: WorkspaceId,
     ) => Effect.Effect<Option.Option<OrchestrationWorkspaceShell>, WorkspaceOperationError>;
@@ -799,25 +843,71 @@ export const make = Effect.gen(function* () {
     return toWorkspace(created.value);
   });
 
-  const syncBranchByWorktreePath: WorkspaceService["Service"]["syncBranchByWorktreePath"] =
-    Effect.fn("WorkspaceService.syncBranchByWorktreePath")(function* (input) {
-      const existing = yield* workspaces
-        .findActiveByWorktreePath(input.worktreePath)
-        .pipe(
+  const normalizePathKey = (rawPath: string): string =>
+    rawPath.trim().replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
+
+  const emitWorkspaceBranchUpdate = (
+    workspace: WorkspaceStore.WorkspaceRow,
+    branch: string,
+    commandId?: CommandId,
+  ): Effect.Effect<void, WorkspaceOperationError> =>
+    Effect.gen(function* () {
+      if (workspace.branch === branch) return;
+      const now = yield* DateTime.now;
+      const nowIso = DateTime.formatIso(now);
+      const suffix = yield* randomUuidV4;
+      if (commandId !== undefined) {
+        const eventId = yield* idAllocator.allocate.event({ commandId }).pipe(
           Effect.mapError(
-            (cause) => new WorkspaceOperationError({ operation: "read-workspace", cause }),
+            (cause) =>
+              new WorkspaceOperationError({
+                operation: "commit-workspace",
+                workspaceId: workspace.workspaceId,
+                cause,
+              }),
           ),
         );
-      if (Option.isNone(existing) || existing.value.branch === input.branch) {
+        yield* eventSink
+          .commitWorkspaceCommand({
+            commandId,
+            workspaceId: workspace.workspaceId,
+            commandType: "workspace.reset_branch",
+            acceptedAt: now,
+            event: {
+              eventId,
+              aggregateKind: "workspace",
+              aggregateId: workspace.workspaceId,
+              type: "workspace.updated",
+              occurredAt: nowIso,
+              commandId,
+              causationEventId: null,
+              correlationId: commandId,
+              metadata: {},
+              payload: {
+                workspaceId: workspace.workspaceId,
+                projectId: workspace.projectId,
+                branch,
+                updatedAt: nowIso,
+              },
+            },
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new WorkspaceOperationError({
+                  operation: "commit-workspace",
+                  workspaceId: workspace.workspaceId,
+                  cause,
+                }),
+            ),
+          );
         return;
       }
-      const nowIso = DateTime.formatIso(yield* DateTime.now);
-      const suffix = yield* randomUuidV4;
       yield* eventSink
         .appendWorkspaceEvent({
-          eventId: EventId.make(`workspace:branch:${existing.value.workspaceId}:${suffix}`),
+          eventId: EventId.make(`workspace:branch:${workspace.workspaceId}:${suffix}`),
           aggregateKind: "workspace",
-          aggregateId: existing.value.workspaceId,
+          aggregateId: workspace.workspaceId,
           type: "workspace.updated",
           occurredAt: nowIso,
           commandId: null,
@@ -825,9 +915,9 @@ export const make = Effect.gen(function* () {
           correlationId: null,
           metadata: {},
           payload: {
-            workspaceId: existing.value.workspaceId,
-            projectId: existing.value.projectId,
-            branch: input.branch,
+            workspaceId: workspace.workspaceId,
+            projectId: workspace.projectId,
+            branch,
             updatedAt: nowIso,
           },
         })
@@ -836,12 +926,303 @@ export const make = Effect.gen(function* () {
             (cause) =>
               new WorkspaceOperationError({
                 operation: "commit-workspace",
-                workspaceId: existing.value.workspaceId,
+                workspaceId: workspace.workspaceId,
                 cause,
               }),
           ),
         );
     });
+
+  const syncBranchByWorktreePath: WorkspaceService["Service"]["syncBranchByWorktreePath"] =
+    Effect.fn("WorkspaceService.syncBranchByWorktreePath")(function* (input) {
+      const targetKey = normalizePathKey(input.worktreePath);
+      if (targetKey.length === 0) return;
+
+      // 1. 同步匹配独立 worktree 工作区
+      const existingWorktree = yield* workspaces
+        .findActiveByWorktreePath(input.worktreePath)
+        .pipe(
+          Effect.mapError(
+            (cause) => new WorkspaceOperationError({ operation: "read-workspace", cause }),
+          ),
+        );
+      if (Option.isSome(existingWorktree) && existingWorktree.value.branch !== input.branch) {
+        yield* emitWorkspaceBranchUpdate(existingWorktree.value, input.branch);
+      }
+
+      // 2. 同步匹配项目主目录对应的主工作区（primary 的 worktree_path 为 NULL，复用 project.workspaceRoot）
+      const activeProjects = yield* projects
+        .list()
+        .pipe(
+          Effect.mapError(
+            (cause) => new WorkspaceOperationError({ operation: "read-project", cause }),
+          ),
+        );
+      for (const project of activeProjects) {
+        if (normalizePathKey(project.workspaceRoot) !== targetKey) continue;
+        const primaryOpt = yield* readWorkspace(primaryWorkspaceId(project.projectId));
+        if (Option.isSome(primaryOpt) && primaryOpt.value.branch !== input.branch) {
+          yield* emitWorkspaceBranchUpdate(primaryOpt.value, input.branch);
+        }
+      }
+    });
+
+  const resolveProjectDefaultBranch = (cwd: string) =>
+    Effect.gen(function* () {
+      const remoteName = yield* git
+        .resolvePrimaryRemoteName(cwd)
+        .pipe(Effect.orElseSucceed(() => "origin"));
+      const remoteDefault = yield* git
+        .resolveDefaultBranchName(cwd, remoteName)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (remoteDefault !== null && remoteDefault.trim().length > 0) {
+        return remoteDefault.trim();
+      }
+      // 无远端 origin/HEAD 时回退检测本地常见主分支
+      for (const fallback of ["main", "master"] as const) {
+        const exists = yield* git
+          .hasRefNamed({ cwd, refName: `refs/heads/${fallback}` })
+          .pipe(Effect.orElseSucceed(() => false));
+        if (exists) return fallback;
+      }
+      return null;
+    });
+
+  const resetPrimaryBranchToDefault: WorkspaceService["Service"]["resetPrimaryBranchToDefault"] =
+    Effect.fn("WorkspaceService.resetPrimaryBranchToDefault")(function* (input) {
+      return yield* locks.withLock(
+        input.workspaceId,
+        Effect.gen(function* () {
+          const existingOpt = yield* readWorkspace(input.workspaceId);
+          if (Option.isNone(existingOpt)) {
+            return {
+              status: "skipped",
+              reason: "not_found",
+              branch: null,
+              defaultBranch: null,
+            } satisfies PrimaryWorkspaceBranchResetResult;
+          }
+          const existing = existingOpt.value;
+          if (existing.kind !== "primary") {
+            return {
+              status: "skipped",
+              reason: "not_primary",
+              branch: existing.branch,
+              defaultBranch: null,
+            } satisfies PrimaryWorkspaceBranchResetResult;
+          }
+
+          const projectOpt = yield* projects.get(existing.projectId).pipe(
+            Effect.mapError(
+              (cause) =>
+                new WorkspaceOperationError({
+                  operation: "read-project",
+                  workspaceId: existing.workspaceId,
+                  cause,
+                }),
+            ),
+          );
+          if (Option.isNone(projectOpt)) {
+            return {
+              status: "skipped",
+              reason: "not_found",
+              branch: existing.branch,
+              defaultBranch: null,
+            } satisfies PrimaryWorkspaceBranchResetResult;
+          }
+          const project = projectOpt.value;
+          if (isChiefWorkspacePath(project.workspaceRoot)) {
+            return {
+              status: "skipped",
+              reason: "chief_workspace",
+              branch: existing.branch,
+              defaultBranch: null,
+            } satisfies PrimaryWorkspaceBranchResetResult;
+          }
+
+          if (input.requireNoActiveThreads === true) {
+            const activeRows = yield* sql<{ readonly count: number }>`
+              SELECT COUNT(*) AS count
+              FROM orchestration_v2_projection_threads
+              WHERE deleted_at IS NULL
+                AND archived_at IS NULL
+                AND project_id = ${existing.projectId}
+                AND (
+                  workspace_id = ${existing.workspaceId}
+                  OR (
+                    json_valid(payload_json)
+                    AND json_extract(payload_json, '$.workspaceId') = ${existing.workspaceId}
+                  )
+                  OR (
+                    workspace_id IS NULL
+                    AND (
+                      NOT json_valid(payload_json)
+                      OR (
+                        json_extract(payload_json, '$.workspaceId') IS NULL
+                        AND json_extract(payload_json, '$.worktreePath') IS NULL
+                      )
+                    )
+                  )
+                )
+            `.pipe(
+              Effect.mapError(
+                (cause) =>
+                  new WorkspaceOperationError({
+                    operation: "read-workspace",
+                    workspaceId: existing.workspaceId,
+                    cause,
+                  }),
+              ),
+            );
+            const activeCount = Number(activeRows[0]?.count ?? 0);
+            if (activeCount > 0) {
+              return {
+                status: "skipped",
+                reason: "active_threads_remaining",
+                branch: existing.branch,
+                defaultBranch: null,
+              } satisfies PrimaryWorkspaceBranchResetResult;
+            }
+          }
+
+          const cwd = project.workspaceRoot;
+          const repoRoot = yield* git.repositoryRoot(cwd).pipe(Effect.orElseSucceed(() => null));
+          if (repoRoot === null) {
+            return {
+              status: "skipped",
+              reason: "not_git_repo",
+              branch: existing.branch,
+              defaultBranch: null,
+            } satisfies PrimaryWorkspaceBranchResetResult;
+          }
+
+          const currentBranch = yield* git
+            .currentBranch(cwd)
+            .pipe(Effect.orElseSucceed(() => null));
+          if (currentBranch === null) {
+            return {
+              status: "skipped",
+              reason: "detached_head",
+              branch: existing.branch,
+              defaultBranch: null,
+            } satisfies PrimaryWorkspaceBranchResetResult;
+          }
+
+          const defaultBranch = yield* resolveProjectDefaultBranch(cwd);
+          if (defaultBranch === null) {
+            return {
+              status: "skipped",
+              reason: "no_default_branch",
+              branch: currentBranch,
+              defaultBranch: null,
+            } satisfies PrimaryWorkspaceBranchResetResult;
+          }
+
+          if (currentBranch === defaultBranch) {
+            yield* emitWorkspaceBranchUpdate(existing, defaultBranch, input.commandId);
+            const refreshed = yield* readWorkspace(existing.workspaceId);
+            return {
+              status: "already_default",
+              workspace: toWorkspace(
+                Option.getOrElse(refreshed, () => ({ ...existing, branch: defaultBranch })),
+              ),
+              branch: defaultBranch,
+              defaultBranch,
+            } satisfies PrimaryWorkspaceBranchResetResult;
+          }
+
+          // 安全红线：工作树有未提交或未暂存改动时绝不强切分支
+          const localStatus = yield* git.localStatus({ cwd }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new WorkspaceOperationError({
+                  operation: "reset-branch",
+                  workspaceId: existing.workspaceId,
+                  cause,
+                }),
+            ),
+          );
+          if (localStatus.hasWorkingTreeChanges) {
+            if (existing.branch !== currentBranch) {
+              yield* emitWorkspaceBranchUpdate(existing, currentBranch);
+            }
+            const refreshed = yield* readWorkspace(existing.workspaceId);
+            return {
+              status: "dirty",
+              workspace: toWorkspace(
+                Option.getOrElse(refreshed, () => ({ ...existing, branch: currentBranch })),
+              ),
+              branch: currentBranch,
+              defaultBranch,
+            } satisfies PrimaryWorkspaceBranchResetResult;
+          }
+
+          yield* git.switchRef({ cwd, refName: defaultBranch }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new WorkspaceOperationError({
+                  operation: "reset-branch",
+                  workspaceId: existing.workspaceId,
+                  cause,
+                }),
+            ),
+          );
+          yield* git.invalidateLocalStatus(cwd);
+
+          const nextBranch =
+            (yield* git.currentBranch(cwd).pipe(Effect.orElseSucceed(() => defaultBranch))) ??
+            defaultBranch;
+          yield* emitWorkspaceBranchUpdate(existing, nextBranch, input.commandId);
+          const refreshed = yield* readWorkspace(existing.workspaceId);
+          return {
+            status: "switched",
+            workspace: toWorkspace(
+              Option.getOrElse(refreshed, () => ({ ...existing, branch: nextBranch })),
+            ),
+            previousBranch: currentBranch,
+            branch: nextBranch,
+            defaultBranch,
+          } satisfies PrimaryWorkspaceBranchResetResult;
+        }),
+      );
+    });
+
+  const resetBranchMutation = Effect.fn("WorkspaceService.resetBranchMutation")(function* (input: {
+    readonly commandId: CommandId;
+    readonly workspaceId: WorkspaceId;
+  }) {
+    const result = yield* resetPrimaryBranchToDefault({
+      workspaceId: input.workspaceId,
+      commandId: input.commandId,
+      requireNoActiveThreads: false,
+    });
+    switch (result.status) {
+      case "switched":
+      case "already_default":
+        return result.workspace;
+      case "dirty":
+        return yield* new WorkspaceInvalidError({
+          workspaceId: input.workspaceId,
+          detail: `主工作区在分支「${result.branch}」上仍有未提交更改，请先提交或暂存后再切回默认分支「${result.defaultBranch}」。`,
+        });
+      case "skipped":
+        return yield* new WorkspaceInvalidError({
+          workspaceId: input.workspaceId,
+          detail:
+            result.reason === "not_found"
+              ? `Workspace ${input.workspaceId} was not found.`
+              : result.reason === "not_primary"
+                ? "仅主工作区支持一键切回默认分支。"
+                : result.reason === "chief_workspace"
+                  ? "主秘书受管工作区不支持切换默认分支。"
+                  : result.reason === "not_git_repo"
+                    ? "当前项目不是 Git 仓库。"
+                    : result.reason === "detached_head"
+                      ? "当前处于分离头指针（detached HEAD）状态，请手动切换分支。"
+                      : "未能识别该项目默认分支，请手动切换分支。",
+        });
+    }
+  });
 
   const mutate: WorkspaceService["Service"]["mutate"] = (mutation) => {
     const effect =
@@ -849,7 +1230,9 @@ export const make = Effect.gen(function* () {
         ? create(mutation)
         : mutation.type === "workspace.update"
           ? update(mutation)
-          : remove(mutation);
+          : mutation.type === "workspace.reset_branch"
+            ? resetBranchMutation(mutation)
+            : remove(mutation);
     return effect.pipe(
       Effect.mapError(
         (cause) =>
@@ -890,6 +1273,7 @@ export const make = Effect.gen(function* () {
     mutate,
     ensureForWorktree,
     syncBranchByWorktreePath,
+    resetPrimaryBranchToDefault,
     getShell,
     listShells,
   });

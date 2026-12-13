@@ -1,12 +1,16 @@
 import type { ContextMenuSource } from "@prismux/core-contracts";
-import { FileTextIcon, PlusIcon, SquarePenIcon } from "lucide-react";
+import { FileTextIcon, PlusIcon, RotateCcwIcon, SquarePenIcon } from "lucide-react";
 import { memo, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useOrcaProjectsCopy } from "./orcaProjects/orcaProjectsCopy";
-import type { SidebarWorkspaceGroup, SidebarWorkspaceStatus } from "./sidebarWorkspaceGrouping";
+import {
+  isDefaultLikeWorkspaceBranch,
+  type SidebarWorkspaceGroup,
+  type SidebarWorkspaceStatus,
+} from "./sidebarWorkspaceGrouping";
 
 export interface SidebarWorkspaceCardProps {
   readonly workspace: Pick<
@@ -19,6 +23,8 @@ export interface SidebarWorkspaceCardProps {
   readonly onActivateWorkspace?: (() => void) | undefined;
   readonly onNewSession?: (() => void) | undefined;
   readonly onOpenWorkspaceFiles?: (() => void) | undefined;
+  readonly onResetDefaultBranch?: (() => void) | undefined;
+  readonly isResettingBranch?: boolean | undefined;
   readonly onContextMenu?:
     | ((position: { x: number; y: number }, source: ContextMenuSource) => void)
     | undefined;
@@ -81,12 +87,19 @@ export const SidebarWorkspaceCard = memo(function SidebarWorkspaceCard({
   onActivateWorkspace,
   onNewSession,
   onOpenWorkspaceFiles,
+  onResetDefaultBranch,
+  isResettingBranch = false,
   onContextMenu,
   children,
 }: SidebarWorkspaceCardProps) {
   const copy = useOrcaProjectsCopy();
   const isLogical = !workspace.isPrimary && workspace.kind === "logical";
   const newSessionLabel = copy.newSessionInWorkspaceTooltip(workspace.title);
+  const canResetDefaultBranch =
+    workspace.isPrimary &&
+    Boolean(workspace.branch) &&
+    onResetDefaultBranch !== undefined &&
+    !isDefaultLikeWorkspaceBranch(workspace.branch);
 
   return (
     <li
@@ -199,35 +212,72 @@ export const SidebarWorkspaceCard = memo(function SidebarWorkspaceCard({
             >
               {workspace.branch}
             </span>
-            {onOpenWorkspaceFiles ? (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <button
-                      type="button"
-                      data-testid="sidebar-workspace-doc-button"
-                      aria-label={copy.openWorkspaceFilesTooltip}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        onOpenWorkspaceFiles();
-                      }}
-                      className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-sidebar-muted-foreground opacity-60 outline-none transition-opacity hover:text-sidebar-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+            <span className="flex shrink-0 items-center gap-1">
+              {canResetDefaultBranch ? (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        data-testid="sidebar-workspace-reset-branch"
+                        aria-label={copy.resetToDefaultBranchAction}
+                        disabled={isResettingBranch}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onResetDefaultBranch();
+                        }}
+                        className={cn(
+                          "inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-sidebar-muted-foreground outline-none transition-opacity hover:text-sidebar-foreground focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-wait disabled:opacity-50",
+                          isEmpty
+                            ? "opacity-75 group-hover/workspace-card:opacity-100"
+                            : "opacity-0 group-hover/workspace-card:opacity-100 group-focus-within/workspace-card:opacity-100 pointer-coarse:opacity-100",
+                        )}
+                      />
+                    }
+                  >
+                    <RotateCcwIcon
+                      aria-hidden
+                      className={cn(
+                        "size-3",
+                        isResettingBranch && "animate-spin motion-reduce:animate-none",
+                      )}
                     />
-                  }
-                >
-                  <FileTextIcon aria-hidden className="size-3.5" />
-                </TooltipTrigger>
-                <TooltipPopup side="right" sideOffset={6}>
-                  {copy.openWorkspaceFilesTooltip}
-                </TooltipPopup>
-              </Tooltip>
-            ) : (
-              <FileTextIcon
-                aria-hidden
-                data-testid="sidebar-workspace-doc-icon"
-                className="size-3.5 shrink-0 text-sidebar-muted-foreground opacity-55"
-              />
-            )}
+                  </TooltipTrigger>
+                  <TooltipPopup side="right" sideOffset={6}>
+                    {copy.resetToDefaultBranchTooltip}
+                  </TooltipPopup>
+                </Tooltip>
+              ) : null}
+              {onOpenWorkspaceFiles ? (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        data-testid="sidebar-workspace-doc-button"
+                        aria-label={copy.openWorkspaceFilesTooltip}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onOpenWorkspaceFiles();
+                        }}
+                        className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-sidebar-muted-foreground opacity-60 outline-none transition-opacity hover:text-sidebar-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                      />
+                    }
+                  >
+                    <FileTextIcon aria-hidden className="size-3.5" />
+                  </TooltipTrigger>
+                  <TooltipPopup side="right" sideOffset={6}>
+                    {copy.openWorkspaceFilesTooltip}
+                  </TooltipPopup>
+                </Tooltip>
+              ) : (
+                <FileTextIcon
+                  aria-hidden
+                  data-testid="sidebar-workspace-doc-icon"
+                  className="size-3.5 shrink-0 text-sidebar-muted-foreground opacity-55"
+                />
+              )}
+            </span>
           </div>
         ) : null}
 
