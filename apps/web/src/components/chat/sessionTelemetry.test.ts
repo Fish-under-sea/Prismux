@@ -3680,4 +3680,117 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
       (resyncedByKey.get("tool_calls") ?? 0) + (resyncedByKey.get("messages") ?? 0),
     );
   });
+
+  it("attributes dot-separated prismux.* MCP calls to static MCP 工具 and non-zero 系统 summary even without explicit mcp context_injection", () => {
+    const breakdown = deriveSessionContextBreakdown({
+      activeContextWindow: {
+        usedTokens: 453_352,
+        maxTokens: 1_048_576,
+      } as ContextWindowSnapshot,
+      serverProjection: {
+        thread: { activeProviderThreadId: "pt-agy" } as unknown as NonNullable<
+          SessionProjectionLike["thread"]
+        >,
+        runs: [
+          { id: "run-1", status: "completed" },
+        ] as unknown as ReadonlyArray<OrchestrationV2Run>,
+        turnItems: [
+          {
+            id: "ci-rules",
+            runId: "run-1",
+            providerThreadId: "pt-agy",
+            ordinal: 1,
+            type: "context_injection",
+            sourceKind: "agent-instructions",
+            label: "~/.gemini/config/GEMINI.md, AGENTS.md",
+            files: [
+              { action: "set", path: "~/.gemini/config/GEMINI.md", scope: "user-global" },
+              { action: "set", path: "AGENTS.md", scope: "workspace-root" },
+            ],
+            estimatedTokens: 2_260,
+          },
+          {
+            id: "ci-skills",
+            runId: "run-1",
+            providerThreadId: "pt-agy",
+            ordinal: 2,
+            type: "context_injection",
+            sourceKind: "skill-catalog",
+            label: "skill-catalog",
+            entries: [{ name: "tdd" }],
+            estimatedTokens: 690,
+          },
+          {
+            id: "dt-prismux-1",
+            runId: "run-1",
+            providerThreadId: "pt-agy",
+            ordinal: 3,
+            type: "dynamic_tool",
+            toolName: "prismux.prismux_invoke",
+            input: { tool: "pr_read" },
+            output: "x".repeat(40_000),
+          },
+          {
+            id: "dt-prismux-2",
+            runId: "run-1",
+            providerThreadId: "pt-agy",
+            ordinal: 4,
+            type: "dynamic_tool",
+            toolName: "prismux.prismux_memory_search",
+            input: { query: "preferences" },
+            output: "hit",
+          },
+          {
+            id: "dt-prismux-3",
+            runId: "run-1",
+            providerThreadId: "pt-agy",
+            ordinal: 5,
+            type: "dynamic_tool",
+            toolName: "prismux.prismux_memory_save",
+            input: { content: "note" },
+            output: "saved",
+          },
+          {
+            id: "cmd-1",
+            runId: "run-1",
+            providerThreadId: "pt-agy",
+            ordinal: 6,
+            type: "command_execution",
+            input: "pnpm test",
+            output: "y".repeat(200_000),
+          },
+          {
+            id: "u-1",
+            runId: "run-1",
+            providerThreadId: "pt-agy",
+            ordinal: 7,
+            type: "user_message",
+            text: "排查问题".repeat(200),
+          },
+        ] as unknown as ReadonlyArray<OrchestrationV2TurnItem>,
+        messages: [],
+      },
+    });
+
+    const byKey = new Map(breakdown.categories.map((c) => [c.key, c.tokens]));
+    expect(breakdown.categories.map((c) => c.key)).toEqual([
+      "system_prompt",
+      "skills",
+      "tools",
+      "mcp",
+      "memory",
+      "tool_calls",
+      "messages",
+      "free",
+    ]);
+    // Static Prismux MCP schema is inferred (~1.5k) and attributed to `系统`, never 0!
+    expect(byKey.get("mcp")).toBe(1_500);
+    expect(breakdown.summary.systemTokens).toBe(1_500);
+    expect(breakdown.summary.nativeTokens).toBeGreaterThan(0);
+    expect(
+      breakdown.summary.systemTokens +
+        breakdown.summary.nativeTokens +
+        breakdown.summary.conversationTokens,
+    ).toBe(453_352);
+  });
 });

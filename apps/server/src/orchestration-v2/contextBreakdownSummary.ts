@@ -88,36 +88,76 @@ function isMemoryContextInjection(raw: Record<string, unknown>): boolean {
   return content.includes("<memories") || content.includes("<memory-delta");
 }
 
+const STATIC_CONFIG_BUCKETS = new Set<OrchestrationV2ContextBreakdownBucketKey>([
+  "system_prompt",
+  "skills",
+  "tools",
+  "mcp",
+  "memory",
+]);
+
 function parseMcpToolName(
   toolName: string,
 ): { readonly server: string; readonly tool: string } | null {
   const trimmed = toolName.trim();
   if (!trimmed) return null;
-  if (trimmed.startsWith("mcp__")) {
-    const rest = trimmed.slice("mcp__".length);
+  // Unwrap display wrappers like "Run mcp_prismux_prismux_chief_check_email"
+  const unwrapped = trimmed.replace(/^run\s+/i, "");
+  if (unwrapped.startsWith("mcp__")) {
+    const rest = unwrapped.slice("mcp__".length);
     const sepIdx = rest.indexOf("__");
     if (sepIdx > 0) {
       return {
         server: rest.slice(0, sepIdx),
-        tool: rest.slice(sepIdx + 2) || trimmed,
+        tool: rest.slice(sepIdx + 2) || unwrapped,
       };
     }
-    return { server: rest || "mcp", tool: trimmed };
+    return { server: rest || "mcp", tool: unwrapped };
   }
-  if (trimmed.startsWith("prismux_")) {
-    return { server: "prismux", tool: trimmed };
+  // Single-underscore Prismux MCP convention emitted by some ACP/Codex tool wrappers (e.g. `mcp_prismux_...`)
+  if (/^mcp_prismux_/i.test(unwrapped)) {
+    const tool = unwrapped.slice("mcp_prismux_".length);
+    return { server: "prismux", tool: tool || unwrapped };
   }
-  const colonIdx = trimmed.indexOf(":");
-  if (colonIdx > 0 && colonIdx < trimmed.length - 1 && !trimmed.includes(" ")) {
-    const prefix = trimmed.slice(0, colonIdx);
+  // Dot-separated Prismux MCP convention emitted by Antigravity / ACP (e.g. `prismux.prismux_invoke`, `prismux.tool_search`)
+  const dotIdx = unwrapped.indexOf(".");
+  if (dotIdx > 0 && dotIdx < unwrapped.length - 1 && !unwrapped.includes(" ")) {
+    const prefix = unwrapped.slice(0, dotIdx);
+    const rest = unwrapped.slice(dotIdx + 1);
+    if (
+      (prefix.toLowerCase() === "prismux" || prefix.toLowerCase().startsWith("prismux-")) &&
+      /^[a-z0-9_.-]+$/i.test(rest)
+    ) {
+      return { server: prefix.toLowerCase(), tool: rest };
+    }
+  }
+  if (unwrapped.startsWith("prismux_")) {
+    return { server: "prismux", tool: unwrapped };
+  }
+  const colonIdx = unwrapped.indexOf(":");
+  if (colonIdx > 0 && colonIdx < unwrapped.length - 1 && !unwrapped.includes(" ")) {
+    const prefix = unwrapped.slice(0, colonIdx);
     if (
       /^[a-z0-9._-]+$/i.test(prefix) &&
       !["http", "https", "file"].includes(prefix.toLowerCase())
     ) {
-      return { server: prefix, tool: trimmed.slice(colonIdx + 1) };
+      return { server: prefix, tool: unwrapped.slice(colonIdx + 1) };
     }
   }
   return null;
+}
+
+function estimateInferredMcpServerSchemaTokens(
+  serverName: string,
+  distinctToolCount: number,
+): number {
+  const lower = serverName.trim().toLowerCase();
+  const safeCount = Math.max(1, distinctToolCount);
+  // Prismux MCP gateway exposes a calibrated direct core (~1.5k tok; McpToolExposure.ts).
+  if (lower === "prismux" || lower.startsWith("prismux-")) {
+    return Math.min(3_600, Math.max(1_500, safeCount * 200));
+  }
+  return Math.min(3_200, Math.max(360, safeCount * 180));
 }
 
 function extractSkillNameFromToolCall(toolName: string, input: unknown): string | null {
@@ -811,6 +851,40 @@ export function buildContextBreakdownSummaryFromItems(input: {
     }
   }
 
+  // Synthesize one bounded static schema entry per observed MCP server when active MCP calls exist
+  // without an explicit `context_injection(sourceKind: "mcp")` frame, keeping `MCP 工具`/`系统` visible.
+  const hasExplicitMcpCatalog = [...aggregatedById.values()].some(
+    (entry) => entry.bucket === "mcp" && entry.estimatedTokens > 0,
+  );
+  if (!hasExplicitMcpCatalog) {
+    const observedToolsByServer = new Map<string, Set<string>>();
+    for (const entry of aggregatedById.values()) {
+      if (entry.bucket !== "tool_calls" || !entry.id.startsWith("tool_calls:mcp:")) continue;
+      const rest = entry.id.slice("tool_calls:mcp:".length);
+      const sepIdx = rest.indexOf(":");
+      const serverName = (sepIdx > 0 ? rest.slice(0, sepIdx) : rest).trim();
+      const toolName = (sepIdx > 0 ? rest.slice(sepIdx + 1) : entry.label).trim();
+      if (!serverName) continue;
+      let tools = observedToolsByServer.get(serverName);
+      if (!tools) {
+        tools = new Set();
+        observedToolsByServer.set(serverName, tools);
+      }
+      tools.add(toolName || "tool");
+    }
+    for (const [serverName, tools] of observedToolsByServer.entries()) {
+      upsertItem({
+        id: `mcp:server:${serverName.toLowerCase()}`,
+        bucket: "mcp",
+        label: serverName,
+        badge: "mcp",
+        tokens: estimateInferredMcpServerSchemaTokens(serverName, tools.size),
+        replace: true,
+        incrementCount: tools.size,
+      });
+    }
+  }
+
   const totalsByBucket = new Map<
     OrchestrationV2ContextBreakdownBucketKey,
     { estimatedTokens: number; itemCount: number }
@@ -838,13 +912,28 @@ export function buildContextBreakdownSummaryFromItems(input: {
     }
   }
 
-  const sortedItems: Array<OrchestrationV2ContextBreakdownItem> = [...aggregatedById.values()]
-    .filter((entry) => entry.estimatedTokens > 0)
-    .toSorted(
-      (left, right) =>
-        right.estimatedTokens - left.estimatedTokens || left.id.localeCompare(right.id),
-    )
-    .slice(0, MAX_BREAKDOWN_ITEMS)
+  // Always retain static configuration items (`system_prompt` / `skills` / `tools` / `mcp` / `memory`)
+  // ahead of high-cardinality `tool_calls` entries so Prismux-origin attribution items
+  // (`prismux-instructions`, `mcp:server:prismux`, `sqlite-memory`) are never evicted by MAX_BREAKDOWN_ITEMS.
+  const nonEmptyEntries = [...aggregatedById.values()].filter((entry) => entry.estimatedTokens > 0);
+  const byTokensDesc = (left: MutableAggregatedItem, right: MutableAggregatedItem) =>
+    right.estimatedTokens - left.estimatedTokens || left.id.localeCompare(right.id);
+  const staticEntries = nonEmptyEntries
+    .filter((entry) => STATIC_CONFIG_BUCKETS.has(entry.bucket))
+    .toSorted(byTokensDesc);
+  const dynamicEntries = nonEmptyEntries
+    .filter((entry) => !STATIC_CONFIG_BUCKETS.has(entry.bucket))
+    .toSorted(byTokensDesc);
+  const retainedStatic = staticEntries.slice(0, MAX_BREAKDOWN_ITEMS);
+  const retainedDynamic = dynamicEntries.slice(
+    0,
+    Math.max(0, MAX_BREAKDOWN_ITEMS - retainedStatic.length),
+  );
+  const sortedItems: Array<OrchestrationV2ContextBreakdownItem> = [
+    ...retainedStatic,
+    ...retainedDynamic,
+  ]
+    .toSorted(byTokensDesc)
     .map((entry) => ({
       id: entry.id,
       bucket: entry.bucket,

@@ -1062,15 +1062,22 @@ function isPrismuxOriginDetailItem(item: {
   readonly badge?: string | null | undefined;
 }): boolean {
   if (item.bucket === "system_prompt") {
-    return item.badge === "prismux" || item.id.includes("prismux-instructions");
+    const idLower = item.id.toLowerCase();
+    return (
+      item.badge === "prismux" ||
+      idLower.includes("prismux-instructions") ||
+      idLower.includes("chief-supervisor-context")
+    );
   }
   if (item.bucket === "mcp") {
     const idLower = item.id.toLowerCase();
     const labelLower = item.label.toLowerCase();
     return (
       idLower === "mcp:server:prismux" ||
+      idLower.startsWith("mcp:server:prismux-") ||
       idLower.startsWith("mcp:call:prismux:") ||
       labelLower === "prismux" ||
+      labelLower.startsWith("prismux-") ||
       labelLower.startsWith("prismux ·")
     );
   }
@@ -1801,14 +1808,41 @@ export function deriveSessionContextBreakdown(input: {
 
   const parseMcpName = (toolName: string): { server: string; tool: string } | null => {
     const trimmed = toolName.trim();
-    if (trimmed.startsWith("mcp__")) {
-      const rest = trimmed.slice(5);
+    if (!trimmed) return null;
+    const unwrapped = trimmed.replace(/^run\s+/i, "");
+    if (unwrapped.startsWith("mcp__")) {
+      const rest = unwrapped.slice(5);
       const sep = rest.indexOf("__");
       return sep > 0
-        ? { server: rest.slice(0, sep), tool: rest.slice(sep + 2) || trimmed }
-        : { server: rest || "mcp", tool: trimmed };
+        ? { server: rest.slice(0, sep), tool: rest.slice(sep + 2) || unwrapped }
+        : { server: rest || "mcp", tool: unwrapped };
     }
-    if (trimmed.startsWith("prismux_")) return { server: "prismux", tool: trimmed };
+    if (/^mcp_prismux_/i.test(unwrapped)) {
+      const tool = unwrapped.slice("mcp_prismux_".length);
+      return { server: "prismux", tool: tool || unwrapped };
+    }
+    const dotIdx = unwrapped.indexOf(".");
+    if (dotIdx > 0 && dotIdx < unwrapped.length - 1 && !unwrapped.includes(" ")) {
+      const prefix = unwrapped.slice(0, dotIdx);
+      const rest = unwrapped.slice(dotIdx + 1);
+      if (
+        (prefix.toLowerCase() === "prismux" || prefix.toLowerCase().startsWith("prismux-")) &&
+        /^[a-z0-9_.-]+$/i.test(rest)
+      ) {
+        return { server: prefix.toLowerCase(), tool: rest };
+      }
+    }
+    if (unwrapped.startsWith("prismux_")) return { server: "prismux", tool: unwrapped };
+    const colonIdx = unwrapped.indexOf(":");
+    if (colonIdx > 0 && colonIdx < unwrapped.length - 1 && !unwrapped.includes(" ")) {
+      const prefix = unwrapped.slice(0, colonIdx);
+      if (
+        /^[a-z0-9._-]+$/i.test(prefix) &&
+        !["http", "https", "file"].includes(prefix.toLowerCase())
+      ) {
+        return { server: prefix, tool: unwrapped.slice(colonIdx + 1) };
+      }
+    }
     return null;
   };
   const extractSkillCall = (toolName: string, toolInput: unknown): string | null => {
@@ -2318,6 +2352,49 @@ export function deriveSessionContextBreakdown(input: {
           tokens,
         });
       }
+    }
+  }
+
+  // Mirror server-side static MCP schema inference when a provider (e.g. Antigravity / Pi / Codex)
+  // did not emit an explicit `context_injection(sourceKind: "mcp")` frame, yet real MCP tool calls
+  // (e.g. `prismux.prismux_invoke`, `mcp__prismux__*`) were observed in the active window.
+  const hasExplicitMcpSchema =
+    serverBucketExcess.mcp > 0 ||
+    [...detailItemsById.values()].some(
+      (entry) => entry.bucket === "mcp" && entry.estimatedTokens > 0,
+    );
+  if (!hasExplicitMcpSchema) {
+    const observedToolsByServer = new Map<string, Set<string>>();
+    for (const entry of detailItemsById.values()) {
+      if (entry.bucket !== "tool_calls" || !entry.id.startsWith("tool_calls:mcp:")) continue;
+      const rest = entry.id.slice("tool_calls:mcp:".length);
+      const sepIdx = rest.indexOf(":");
+      const serverName = (sepIdx > 0 ? rest.slice(0, sepIdx) : rest).trim();
+      const toolName = (sepIdx > 0 ? rest.slice(sepIdx + 1) : entry.label).trim();
+      if (!serverName) continue;
+      let tools = observedToolsByServer.get(serverName);
+      if (!tools) {
+        tools = new Set();
+        observedToolsByServer.set(serverName, tools);
+      }
+      tools.add(toolName || "tool");
+    }
+    for (const [serverName, tools] of observedToolsByServer.entries()) {
+      const lower = serverName.toLowerCase();
+      const safeCount = Math.max(1, tools.size);
+      const estTokens =
+        lower === "prismux" || lower.startsWith("prismux-")
+          ? Math.min(3_600, Math.max(1_500, safeCount * 200))
+          : Math.min(3_200, Math.max(360, safeCount * 180));
+      addDetailItem({
+        id: `mcp:server:${lower}`,
+        bucket: "mcp",
+        label: serverName,
+        badge: "mcp",
+        tokens: estTokens,
+        replace: true,
+        count: safeCount,
+      });
     }
   }
 

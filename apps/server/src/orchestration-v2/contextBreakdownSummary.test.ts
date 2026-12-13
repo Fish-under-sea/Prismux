@@ -432,4 +432,117 @@ describe("buildContextBreakdownSummaryFromItems", () => {
     const reasoningItem = summary.items.find((i) => i.id === "messages:reasoning");
     expect(reasoningItem?.estimatedTokens).toBeLessThan(1_500);
   });
+
+  it("recognizes dot-separated prismux.* MCP calls, infers bounded static MCP schema, and never evicts static Prismux items behind 40+ large tool calls", () => {
+    const activePt = ProviderThreadId.make("pt:agy-prismux");
+    const items: RawContextTurnItemRow[] = [
+      {
+        id: "item:prismux-inst",
+        runId: "run:1",
+        providerThreadId: activePt,
+        ordinal: 1,
+        type: "context_injection",
+        status: "completed",
+        payload: {
+          sourceKind: "prismux-instructions",
+          label: "prismux-instructions",
+          estimatedTokens: 340,
+        },
+      },
+      {
+        id: "item:mem-sqlite",
+        runId: "run:1",
+        providerThreadId: activePt,
+        ordinal: 2,
+        type: "context_injection",
+        status: "completed",
+        payload: {
+          sourceKind: "memory",
+          label: "长期记忆召回",
+          estimatedTokens: 420,
+        },
+      },
+      // Antigravity dot-separated Prismux MCP tool calls (without explicit sourceKind="mcp")
+      {
+        id: "item:mcp-1",
+        runId: "run:1",
+        providerThreadId: activePt,
+        ordinal: 3,
+        type: "dynamic_tool",
+        status: "completed",
+        payload: {
+          toolName: "prismux.prismux_invoke",
+          input: { tool: "pr_read" },
+          output: "ok".repeat(4_000),
+        },
+      },
+      {
+        id: "item:mcp-2",
+        runId: "run:1",
+        providerThreadId: activePt,
+        ordinal: 4,
+        type: "dynamic_tool",
+        status: "completed",
+        payload: {
+          toolName: "prismux.prismux_memory_search",
+          input: { query: "prefs" },
+          output: "hit".repeat(200),
+        },
+      },
+      {
+        id: "item:mcp-3",
+        runId: "run:1",
+        providerThreadId: activePt,
+        ordinal: 5,
+        type: "dynamic_tool",
+        status: "completed",
+        payload: {
+          toolName: "Run mcp_prismux_prismux_chief_check_email",
+          input: {},
+          output: "none",
+        },
+      },
+    ];
+
+    // Add 48 huge distinct file edits (> MAX_BREAKDOWN_ITEMS = 40) that would previously evict small static Prismux items.
+    for (let i = 0; i < 48; i += 1) {
+      items.push({
+        id: `item:edit:${i}`,
+        runId: "run:1",
+        providerThreadId: activePt,
+        ordinal: 10 + i,
+        type: "file_change",
+        status: "completed",
+        payload: {
+          fileName: `src/module-${i}.ts`,
+          diffStr: "D".repeat(16_000),
+        },
+      });
+    }
+
+    const summary = buildContextBreakdownSummaryFromItems({
+      activeProviderThreadId: activePt,
+      runs: [{ id: "run:1", status: "completed" }],
+      items,
+    });
+
+    const byBucket = new Map(summary.categories.map((c) => [c.bucket, c.estimatedTokens]));
+    // Inferred static Prismux MCP schema is bounded (~1.5k), never inflated by dynamic call output
+    expect(byBucket.get("mcp")).toBe(1_500);
+    // All static Prismux items survive Top-40 retention even with 48 larger file edits
+    expect(summary.items.some((i) => i.id === "mcp:server:prismux" && i.bucket === "mcp")).toBe(
+      true,
+    );
+    expect(
+      summary.items.some(
+        (i) => i.bucket === "system_prompt" && i.badge === "prismux" && i.estimatedTokens === 340,
+      ),
+    ).toBe(true);
+    expect(
+      summary.items.some(
+        (i) => i.bucket === "memory" && i.badge === "sqlite-memory" && i.estimatedTokens === 420,
+      ),
+    ).toBe(true);
+    expect(summary.items.length).toBeLessThanOrEqual(40);
+  });
 });
