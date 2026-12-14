@@ -6,6 +6,7 @@ import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore }
 import { getActiveLocale } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
+import { AgentBrandLogo, resolveAgentBrandId, type AgentBrandId } from "../../prismux/agentBrand";
 import { useOptionalPrismuxRuntime } from "../../prismux/PrismuxRuntimeProvider";
 import {
   PRISMUX_SEASONAL_BRIDGE_API,
@@ -663,6 +664,32 @@ function getStatusLabel(state: MascotFsmState, gt: ReturnType<typeof useGT>): st
   }
 }
 
+/** Map a mascot harness ID to the canonical vendor logo in `agentBrand.ts`. */
+export function resolveMascotBrandId(harnessId: string | null | undefined): AgentBrandId {
+  const normalized = (harnessId ?? "").trim().toLowerCase();
+  switch (normalized) {
+    case "claude":
+      return "claude-code";
+    case "gpt":
+    case "openai":
+      return "codex";
+    case "deepseek":
+      return "dsh";
+    case "gemini":
+    case "glm":
+    case "qwen":
+    case "grok":
+    case "minimax":
+    case "kimi":
+    case "hunyuan":
+    case "muse":
+    case "mimo":
+      return normalized;
+    default:
+      return resolveAgentBrandId(normalized);
+  }
+}
+
 export interface ComposerMascotQuickMenuProps {
   readonly isZh: boolean;
   readonly menuAlignClass: string;
@@ -717,6 +744,9 @@ export function ComposerMascotQuickMenu({
   const gt = useGT();
   const readyMascots = catalog.filter((entry) => entry.hasAtlas);
   const readyCount = readyMascots.length;
+  const activeBrandId = resolveMascotBrandId(activeHarnessId);
+  const detectedBrandId = resolveMascotBrandId(detectedHarnessLabel);
+  const accentHex = targetAccentColor ?? "#60a5fa";
 
   return (
     <div
@@ -725,90 +755,81 @@ export function ComposerMascotQuickMenu({
       data-pmx-glass-zone="overlays"
       aria-label={isZh ? "伴宠设置" : gt("Mascot settings")}
       className={cn(
-        "pointer-events-auto absolute bottom-full z-30 mb-2 w-[300px] rounded-2xl border border-border/80 bg-popover/95 p-3 text-xs text-popover-foreground shadow-xl backdrop-blur-xl",
+        "pointer-events-auto absolute bottom-full z-30 mb-2 w-[324px] rounded-2xl border border-foreground/[0.1] bg-popover/96 p-3 text-xs text-popover-foreground shadow-[0_20px_48px_rgba(0,0,0,0.42)] backdrop-blur-xl [[data-pmx-glass='1']_&]:border-white/16 [[data-pmx-theme='light']_&]:border-black/[0.08] [[data-pmx-theme='light']_&]:shadow-[0_16px_42px_rgba(15,23,42,0.16)]",
         menuAlignClass,
       )}
     >
-      {/* Header identity strip */}
-      <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-border/55 pb-2">
+      {/* Header identity strip — real vendor logo + mode chip + model count */}
+      <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-foreground/[0.07] pb-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <span
-            aria-hidden="true"
-            className="size-2.5 shrink-0 rounded-full ring-2 ring-background/70"
+            className="inline-flex size-6 shrink-0 items-center justify-center rounded-lg"
             style={{
-              backgroundColor: targetAccentColor ?? "var(--color-primary)",
-              boxShadow: targetAccentColor ? `0 0 8px ${targetAccentColor}80` : undefined,
+              backgroundColor: `${accentHex}1a`,
+              boxShadow: `inset 0 0 0 1px ${accentHex}38`,
             }}
-          />
+          >
+            <AgentBrandLogo provider={activeBrandId} size={15} online breathing={false} />
+          </span>
           <span className="truncate text-[13px] font-semibold tracking-tight text-foreground">
             {activeHarnessLabel}
           </span>
           <span
             className={cn(
-              "shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-medium leading-none",
+              "shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-none",
               isMascotOverridden
-                ? "border-primary/50 bg-primary/15 text-primary"
-                : "border-border/70 bg-muted/60 text-muted-foreground",
+                ? "bg-foreground/[0.1] text-foreground"
+                : "bg-foreground/[0.055] text-muted-foreground",
             )}
           >
             {isMascotOverridden ? (isZh ? "固定" : "Pinned") : isZh ? "自动" : "Auto"}
           </span>
         </div>
-        <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+        <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground/85 tabular-nums">
           {isZh ? `${readyCount} 款模型` : `${readyCount} models`}
         </span>
       </div>
 
       <div className="space-y-3">
-        {/* Section 1: Model Companion Selector (balanced 3-col grid for 12 AI model companions) */}
+        {/* Section 1: Auto follow pill + 12 AI companion 3-col grid with real brand logos */}
         <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-[10.5px] text-muted-foreground">
-            <span className="font-medium">{isZh ? "像素伴宠" : "Companion"}</span>
-            <span className="truncate opacity-85">
-              {isMascotOverridden
-                ? isZh
-                  ? `当前模型 · ${detectedHarnessLabel}`
-                  : `Active · ${detectedHarnessLabel}`
-                : isZh
-                  ? "自动跟随当前模型"
-                  : "Following model"}
-            </span>
-          </div>
           <button
             type="button"
             role="menuitemradio"
             aria-checked={!isMascotOverridden}
             onClick={onSelectAuto}
             className={cn(
-              "flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-left text-[11.5px] transition-all",
+              "flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-[11.5px] transition-all",
               !isMascotOverridden
-                ? "border-primary/65 bg-primary/14 text-foreground shadow-2xs"
-                : "border-border/60 bg-muted/30 text-muted-foreground hover:border-border hover:bg-accent/60 hover:text-foreground",
+                ? "bg-foreground/[0.08] text-foreground shadow-2xs ring-1 ring-foreground/[0.12]"
+                : "bg-foreground/[0.03] text-muted-foreground ring-1 ring-foreground/[0.06] hover:bg-foreground/[0.07] hover:text-foreground",
             )}
           >
             <span className="flex min-w-0 items-center gap-1.5 font-medium">
               <SparklesIcon
                 aria-hidden="true"
-                className={cn(
-                  "size-3.5 shrink-0",
-                  !isMascotOverridden ? "text-primary" : "text-muted-foreground",
-                )}
+                className="size-3.5 shrink-0"
+                style={{ color: !isMascotOverridden ? accentHex : undefined }}
               />
               <span className="truncate">{isZh ? "自动 · 跟随模型" : "Auto · Follow Model"}</span>
             </span>
-            <span className="flex shrink-0 items-center gap-1 text-[10.5px] opacity-85">
+            <span className="flex shrink-0 items-center gap-1.5 text-[10.5px] opacity-90">
+              <AgentBrandLogo provider={detectedBrandId} size={13} online breathing={false} />
               <span>{detectedHarnessLabel}</span>
               {!isMascotOverridden ? (
-                <CheckIcon aria-hidden="true" className="size-3 text-primary" />
+                <CheckIcon aria-hidden="true" className="size-3" style={{ color: accentHex }} />
               ) : null}
             </span>
           </button>
+
           <div
             data-composer-mascot-picker-grid="true"
-            className="grid max-h-[164px] grid-cols-3 gap-1.5 overflow-y-auto pr-0.5"
+            className="grid max-h-[188px] grid-cols-3 gap-1.5 overflow-y-auto pr-0.5"
           >
             {readyMascots.map((entry) => {
               const label = resolveMascotDisplayLabel(entry.harnessId, catalog);
+              const brandId = resolveMascotBrandId(entry.harnessId);
+              const entryAccent = entry.accentColor ?? accentHex;
               const isPinnedTarget = isMascotOverridden && activeHarnessId === entry.harnessId;
               const isCurrentAutoTarget =
                 !isMascotOverridden && activeHarnessId === entry.harnessId;
@@ -819,21 +840,38 @@ export function ComposerMascotQuickMenu({
                   role="menuitemradio"
                   aria-checked={isPinnedTarget}
                   aria-label={label}
+                  data-mascot-brand-id={brandId}
                   onClick={() => onSelectMascot(entry.harnessId)}
                   className={cn(
-                    "flex min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] transition-all",
+                    "flex min-w-0 cursor-pointer items-center justify-start gap-1.5 rounded-xl px-1.5 py-1.5 text-[11px] transition-all",
                     isPinnedTarget
-                      ? "border-primary/65 bg-primary/15 font-semibold text-foreground shadow-2xs"
+                      ? "font-semibold text-foreground"
                       : isCurrentAutoTarget
-                        ? "border-primary/35 bg-primary/8 font-medium text-foreground hover:border-primary/55 hover:bg-primary/14"
-                        : "border-border/55 bg-muted/25 text-muted-foreground hover:border-border hover:bg-accent/65 hover:text-foreground",
+                        ? "font-medium text-foreground hover:bg-foreground/[0.08]"
+                        : "text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground",
                   )}
+                  style={
+                    isPinnedTarget
+                      ? {
+                          backgroundColor: `${entryAccent}20`,
+                          boxShadow: `inset 0 0 0 1px ${entryAccent}6e`,
+                        }
+                      : isCurrentAutoTarget
+                        ? {
+                            backgroundColor: `${entryAccent}12`,
+                            boxShadow: `inset 0 0 0 1px ${entryAccent}3d`,
+                          }
+                        : {
+                            backgroundColor:
+                              "color-mix(in srgb, var(--foreground) 3.5%, transparent)",
+                            boxShadow:
+                              "inset 0 0 0 1px color-mix(in srgb, var(--foreground) 6%, transparent)",
+                          }
+                  }
                 >
-                  <span
-                    aria-hidden="true"
-                    className="size-1.5 shrink-0 rounded-full"
-                    style={{ backgroundColor: entry.accentColor ?? "currentColor" }}
-                  />
+                  <span className="inline-flex size-4 shrink-0 items-center justify-center">
+                    <AgentBrandLogo provider={brandId} size={14} online breathing={false} />
+                  </span>
                   <span className="truncate">{label}</span>
                 </button>
               );
@@ -841,22 +879,22 @@ export function ComposerMascotQuickMenu({
           </div>
         </div>
 
-        {/* Section 2: Posture & Size Segmented Controls */}
-        <div className="grid grid-cols-1 gap-2">
-          <div className="space-y-1">
-            <div className="text-[10.5px] font-medium text-muted-foreground">
+        {/* Section 2: Posture & Size — sleek Apple-style segmented controls */}
+        <div className="space-y-2 rounded-xl border border-foreground/[0.06] bg-foreground/[0.025] p-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="shrink-0 pl-0.5 text-[10.5px] font-medium text-muted-foreground">
               {isZh ? "栖息姿态" : "Posture"}
-            </div>
-            <div className="grid grid-cols-2 gap-1 rounded-xl border border-border/55 bg-muted/35 p-0.5">
+            </span>
+            <div className="grid w-[178px] grid-cols-2 gap-0.5 rounded-lg bg-foreground/[0.055] p-0.5">
               <button
                 type="button"
                 role="menuitemradio"
                 aria-checked={config.mode === "peek-first"}
                 onClick={() => onSelectMode("peek-first")}
                 className={cn(
-                  "cursor-pointer rounded-lg border border-transparent px-2 py-1 text-[11px] font-medium transition-all",
+                  "cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium transition-all",
                   config.mode === "peek-first"
-                    ? "border-primary/55 bg-primary/15 text-foreground shadow-2xs"
+                    ? "bg-background text-foreground shadow-xs ring-1 ring-foreground/[0.08]"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -868,9 +906,9 @@ export function ComposerMascotQuickMenu({
                 aria-checked={config.mode === "full"}
                 onClick={() => onSelectMode("full")}
                 className={cn(
-                  "cursor-pointer rounded-lg border border-transparent px-2 py-1 text-[11px] font-medium transition-all",
+                  "cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium transition-all",
                   config.mode === "full"
-                    ? "border-primary/55 bg-primary/15 text-foreground shadow-2xs"
+                    ? "bg-background text-foreground shadow-xs ring-1 ring-foreground/[0.08]"
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -879,11 +917,11 @@ export function ComposerMascotQuickMenu({
             </div>
           </div>
 
-          <div className="space-y-1">
-            <div className="text-[10.5px] font-medium text-muted-foreground">
+          <div className="flex items-center justify-between gap-2">
+            <span className="shrink-0 pl-0.5 text-[10.5px] font-medium text-muted-foreground">
               {isZh ? "体型尺寸" : "Size"}
-            </div>
-            <div className="grid grid-cols-3 gap-1 rounded-xl border border-border/55 bg-muted/35 p-0.5">
+            </span>
+            <div className="grid w-[178px] grid-cols-3 gap-0.5 rounded-lg bg-foreground/[0.055] p-0.5">
               {VALID_MASCOT_SIZES.map((size) => (
                 <button
                   key={size}
@@ -892,9 +930,9 @@ export function ComposerMascotQuickMenu({
                   aria-checked={config.sizePx === size}
                   onClick={() => onSelectSize(size)}
                   className={cn(
-                    "cursor-pointer rounded-lg border border-transparent px-1.5 py-1 font-mono text-[11px] font-medium transition-all tabular-nums",
+                    "cursor-pointer rounded-md px-1.5 py-1 font-mono text-[11px] font-medium transition-all tabular-nums",
                     config.sizePx === size
-                      ? "border-primary/55 bg-primary/15 text-foreground shadow-2xs"
+                      ? "bg-background text-foreground shadow-xs ring-1 ring-foreground/[0.08]"
                       : "text-muted-foreground hover:text-foreground",
                   )}
                 >
@@ -907,7 +945,7 @@ export function ComposerMascotQuickMenu({
 
         {/* Section 3: Seasonal & Festival Interaction Bridge */}
         {seasonalActive ? (
-          <div className="space-y-1.5 border-t border-border/55 pt-2">
+          <div className="space-y-1.5 border-t border-foreground/[0.07] pt-2.5">
             <div className="flex items-center justify-between text-[10.5px] text-muted-foreground">
               <span className="font-medium">
                 {isZh ? `节气互动 · ${seasonalBadgeZh}` : `Seasonal · ${seasonalBadgeEn}`}
@@ -917,12 +955,19 @@ export function ComposerMascotQuickMenu({
                 role="menuitemcheckbox"
                 aria-checked={config.seasonalInteractionEnabled}
                 onClick={onToggleSeasonal}
-                className={cn(
-                  "cursor-pointer rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors",
+                className="cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-medium transition-all"
+                style={
                   config.seasonalInteractionEnabled
-                    ? "border-primary/55 bg-primary/15 text-foreground"
-                    : "border-border/60 bg-muted/35 text-muted-foreground",
-                )}
+                    ? {
+                        backgroundColor: `${accentHex}1f`,
+                        boxShadow: `inset 0 0 0 1px ${accentHex}4d`,
+                        color: "var(--foreground)",
+                      }
+                    : {
+                        backgroundColor: "color-mix(in srgb, var(--foreground) 5%, transparent)",
+                        color: "var(--muted-foreground)",
+                      }
+                }
               >
                 {config.seasonalInteractionEnabled
                   ? isZh
@@ -938,24 +983,32 @@ export function ComposerMascotQuickMenu({
                 type="button"
                 role="menuitem"
                 onClick={onPlayWithSeasonalProp}
-                className="flex w-full cursor-pointer items-center justify-between rounded-xl border border-primary/40 bg-primary/10 px-2.5 py-1.5 text-[11px] font-medium text-foreground transition-colors hover:bg-primary/18"
+                className="flex w-full cursor-pointer items-center justify-between rounded-xl px-2.5 py-1.5 text-[11px] font-medium text-foreground transition-all hover:brightness-110"
+                style={{
+                  background: `linear-gradient(135deg, ${accentHex}1c, color-mix(in srgb, var(--foreground) 4%, transparent))`,
+                  boxShadow: `inset 0 0 0 1px ${accentHex}45`,
+                }}
               >
                 <span>
                   {isZh ? `派去玩「${seasonalPropNameZh}」` : `Play with ${seasonalPropNameEn}`}
                 </span>
-                <SparklesIcon aria-hidden="true" className="size-3 text-primary" />
+                <SparklesIcon
+                  aria-hidden="true"
+                  className="size-3.5"
+                  style={{ color: accentHex }}
+                />
               </button>
             ) : null}
           </div>
         ) : null}
 
         {/* Footer Quick Actions */}
-        <div className="flex items-center justify-between gap-1.5 border-t border-border/55 pt-2">
+        <div className="flex items-center justify-between gap-1.5 border-t border-foreground/[0.07] pt-2">
           <button
             type="button"
             role="menuitem"
             onClick={onResetSpot}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-foreground/[0.07] hover:text-foreground"
           >
             <RotateCcwIcon aria-hidden="true" className="size-3" />
             <span>{isZh ? "重置位置" : "Reset spot"}</span>
@@ -964,7 +1017,7 @@ export function ComposerMascotQuickMenu({
             type="button"
             role="menuitem"
             onClick={onRest}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-foreground/[0.07] hover:text-foreground"
           >
             <MoonStarIcon aria-hidden="true" className="size-3" />
             <span>{isZh ? "去休息" : "Rest"}</span>

@@ -41,11 +41,13 @@ import {
 import {
   PRISMUX_SEASONAL_BRIDGE_API,
   computeSeasonalBuildupLevel,
+  cycleSeasonalGreeting,
   getSeasonalBridgeState,
   publishActiveContextPercent,
   registerActiveComposerMascot,
   registerSeasonalRoofProp,
   requestToggleSeasonalControlPanel,
+  resetSeasonalGreetingCycle,
   setSeasonalPreviewContextPercent,
   subscribeSeasonalBridge,
   subscribeSeasonalControlPanelToggle,
@@ -531,4 +533,32 @@ describe("seasonalSceneBridge (native seasonal buildup + pet plugin interaction 
       expect(burstHtml).toContain("pmx-sprop-burst-particle");
     },
   );
+
+  it("increments greetingCycleSeq monotonically and keeps SeasonalControlPanelDialog 4-col seasons, 3-col festivals, and slogan refresh wired", () => {
+    resetSeasonalGreetingCycle();
+    const seenSeqs: number[] = [];
+    const unsubscribe = subscribeSeasonalBridge((state) => {
+      seenSeqs.push(state.greetingCycleSeq);
+    });
+    try {
+      expect(getSeasonalBridgeState().greetingCycleSeq).toBe(0);
+      expect(cycleSeasonalGreeting()).toBe(1);
+      expect(cycleSeasonalGreeting()).toBe(2);
+      expect(seenSeqs).toEqual([1, 2]);
+    } finally {
+      unsubscribe();
+      resetSeasonalGreetingCycle();
+    }
+
+    const panelSrc = NodeFS.readFileSync(
+      NodePath.join(HERE, "SeasonalControlPanelDialog.tsx"),
+      "utf8",
+    );
+    expect(panelSrc).toContain('data-pmx-seasonal-seasons-grid="4"');
+    expect(panelSrc).toContain('data-pmx-seasonal-chinese-grid="3"');
+    expect(panelSrc).toContain('data-pmx-seasonal-western-grid="3"');
+    expect(panelSrc).toContain('data-pmx-seasonal-refresh-slogan="1"');
+    expect(panelSrc).toContain("cycleSeasonalGreeting()");
+    expect(panelSrc).not.toContain("accent-primary");
+  });
 });

@@ -186,6 +186,7 @@ import {
   loadReasoningRunnerSprite,
   normalizeDeepSeekDefaultRunner,
   normalizeReasoningEffortOptions,
+  preloadReasoningRunnerSprites,
   resolveEffortStopIndex,
   resolveReasoningEffortContinuousIndexFromPointer,
   resolveReasoningEffortStopIndexFromPointer,
@@ -6541,5 +6542,23 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
     assert.ok(denseHtml.includes('data-pmx-re-dense="1"'));
     assert.ok(denseHtml.includes("Persistent"));
     assert.ok(denseHtml.includes("Persist"));
+  });
+
+  it("exposes preloadReasoningRunnerSprites and GPU-composited multi-character handoff morph CSS", () => {
+    assert.equal(typeof preloadReasoningRunnerSprites, "function");
+    // Safe no-op / clean completion with empty or mixed targets
+    preloadReasoningRunnerSprites([
+      { modelId: "gpt-5.4", provider: "codex" },
+      { modelId: "claude-opus-4-6", provider: "claudeAgent" },
+      { modelId: "gemini-3-pro", provider: "antigravity" },
+    ]);
+
+    const cardsCss = fs.readFileSync(
+      new URL("../../src/styles/appearance-cards.css", import.meta.url),
+      "utf8",
+    );
+    assert.ok(cardsCss.includes(".pmx-re-runner-viewport"));
+    assert.ok(cardsCss.includes(".pmx-re-runner-morph"));
+    assert.ok(cardsCss.includes("@keyframes pmx-re-runner-handoff"));
   });
 });

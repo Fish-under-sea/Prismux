@@ -405,12 +405,25 @@ describe("ComposerMascotRoofStage native seasonal pixel engine", () => {
     expect(html).toContain("12 款模型");
     expect(html).toContain('data-composer-mascot-picker-grid="true"');
     expect(html).toContain("grid-cols-3");
-    expect(html).toContain("max-h-[164px]");
+    expect(html).toContain("max-h-[188px]");
     expect(html).toContain("overflow-y-auto");
-    expect(html).toContain("w-[300px]");
+    expect(html).toContain("w-[324px]");
     for (const entry of ALL_12_CATALOG_ENTRIES) {
       expect(html).toContain(`aria-label="${entry.displayName}"`);
     }
+    // Real vendor brand logos rendered via AgentBrandLogo (replacing 12 generic colored dots)
+    expect(html).toContain('data-mascot-brand-id="claude-code"');
+    expect(html).toContain('data-mascot-brand-id="gemini"');
+    expect(html).toContain('data-mascot-brand-id="codex"');
+    expect(html).toContain('data-mascot-brand-id="dsh"');
+    expect(html).toContain('data-mascot-brand-id="glm"');
+    expect(html).toContain('data-mascot-brand-id="qwen"');
+    expect(html).toContain('data-mascot-brand-id="grok"');
+    expect(html).toContain('data-mascot-brand-id="minimax"');
+    expect(html).toContain('data-mascot-brand-id="kimi"');
+    expect(html).toContain('data-mascot-brand-id="hunyuan"');
+    expect(html).toContain('data-mascot-brand-id="muse"');
+    expect(html).toContain('data-mascot-brand-id="mimo"');
     expect(html).not.toContain('aria-label="Pi"');
     expect(html).toContain("派去玩「星光发光圣诞树」");
   });

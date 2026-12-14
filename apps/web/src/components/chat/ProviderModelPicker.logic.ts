@@ -1,3 +1,4 @@
+import { formatEffortLabel } from "@prismux/appearance";
 import type { ProviderDriverKind, ProviderInstanceId } from "@prismux/core-contracts";
 
 import {
@@ -13,11 +14,13 @@ export { orderProviderInstanceEntries };
 
 export const DEFAULT_AGENT_SCOPED_VISIBLE_MODELS = 10;
 /** Maximum number of single-line model rows shown simultaneously before scrolling kicks in. */
-export const MODEL_PICKER_VISIBLE_MODEL_LIMIT = 5;
+export const MODEL_PICKER_VISIBLE_MODEL_LIMIT = 8;
 export const MODEL_PICKER_ROW_HEIGHT_PX = 36;
 export const MODEL_PICKER_DIVIDER_HEIGHT_PX = 28;
-/** Fixed 5-row list viewport height (5 * 36px rows + 4 * 2px gaps + 12px vertical padding). */
-export const MODEL_PICKER_FIVE_ROW_VIEWPORT_HEIGHT_PX = 200;
+/** Fixed 8-row list viewport height (8 * 36px rows + 7 * 2px gaps + 14px vertical padding). */
+export const MODEL_PICKER_EIGHT_ROW_VIEWPORT_HEIGHT_PX = 316;
+/** Legacy export alias kept for existing test compatibility. */
+export const MODEL_PICKER_FIVE_ROW_VIEWPORT_HEIGHT_PX = MODEL_PICKER_EIGHT_ROW_VIEWPORT_HEIGHT_PX;
 
 export interface HarnessSectionOffset {
   readonly instanceId: ProviderInstanceId;
@@ -377,4 +380,80 @@ export function resolveConcreteReasoningValue<
   const high = concreteChoices.find((choice) => choice.id.trim().toLowerCase() === "high");
   if (high) return high.id;
   return concreteChoices[Math.floor((concreteChoices.length - 1) / 2)]?.id ?? null;
+}
+
+const KNOWN_CANONICAL_EFFORT_IDS = new Set([
+  "default",
+  "off",
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "extra_high",
+  "extra-high",
+  "max",
+  "ultra",
+  "persistent",
+  "ultracode",
+  "ultrathink",
+  "extreme",
+  "auto",
+]);
+
+/** Compact English tick labels for reasoning-effort slider stops and badges. */
+export const SHORT_EFFORT_TICK_LABELS: Readonly<Record<string, string>> = {
+  default: "Default",
+  off: "Off",
+  none: "None",
+  minimal: "Mini",
+  low: "Low",
+  medium: "Med",
+  high: "High",
+  xhigh: "XHigh",
+  extra_high: "XHigh",
+  "extra-high": "XHigh",
+  "extra high": "XHigh",
+  max: "Max",
+  ultra: "Ultra",
+  persistent: "∞",
+  ultracode: "Ultracode",
+  ultrathink: "Ultrathink",
+  extreme: "Extreme",
+  auto: "Auto",
+};
+
+const FULL_EFFORT_LABELS: Readonly<Record<string, string>> = {
+  default: "Default",
+  off: "Off",
+  none: "None",
+  minimal: "Minimal",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra High",
+  extra_high: "Extra High",
+  "extra-high": "Extra High",
+  "extra high": "Extra High",
+  max: "Max",
+  ultra: "Ultra",
+  persistent: "Persistent",
+  ultracode: "Ultracode",
+  ultrathink: "Ultrathink",
+  extreme: "Extreme",
+  auto: "Auto",
+};
+
+export function formatEffortTickLabel(
+  id: string,
+  fallbackLabel?: string,
+): { readonly tickLabel: string; readonly fullLabel: string } {
+  const key = id.trim().toLowerCase();
+  const isCanonical = KNOWN_CANONICAL_EFFORT_IDS.has(key);
+  const fullLabel =
+    FULL_EFFORT_LABELS[key] ??
+    (isCanonical ? formatEffortLabel(id) : fallbackLabel?.trim() || formatEffortLabel(id));
+  const tickLabel = SHORT_EFFORT_TICK_LABELS[key] ?? fullLabel;
+  return { tickLabel, fullLabel };
 }

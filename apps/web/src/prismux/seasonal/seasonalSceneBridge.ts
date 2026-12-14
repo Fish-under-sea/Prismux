@@ -57,6 +57,8 @@ export interface ActiveSeasonalBridgeState {
   readonly lastInteraction: SeasonalInteractionEvent | null;
   /** True when a composer mascot pet is currently mounted and able to own speech bubbles. */
   readonly hasActivePet: boolean;
+  /** Monotonic sequence incremented to cycle welcome slogans (festival 5-quote pool or regular). */
+  readonly greetingCycleSeq: number;
 }
 
 export interface SeasonalScenePluginApi {
@@ -87,6 +89,7 @@ let registeredProp: SeasonalPropRegistration | null = null;
 let lastInteraction: SeasonalInteractionEvent | null = null;
 const activeMascotKeys = new Set<string>();
 let interactionSeq = 0;
+let greetingCycleSeq = 0;
 let userMessageCursor = 0;
 let petMessageCursor = 0;
 let currentStateCache: ActiveSeasonalBridgeState | null = null;
@@ -103,6 +106,7 @@ function buildState(): ActiveSeasonalBridgeState {
     registeredProp,
     lastInteraction,
     hasActivePet: activeMascotKeys.size > 0,
+    greetingCycleSeq,
   };
   return currentStateCache;
 }
@@ -160,6 +164,20 @@ export function updateSeasonalAtmosphereConfig(
 
 export function refreshSeasonalClock(now: Date = new Date()): ActiveSeasonalBridgeState {
   return updateSeasonalAtmosphereConfig(currentConfig, now);
+}
+
+/** Advance welcome hero greeting / festival 5-quote pool to the next non-repeating entry. */
+export function cycleSeasonalGreeting(): number {
+  greetingCycleSeq += 1;
+  emit();
+  return greetingCycleSeq;
+}
+
+/** Reset greeting cycle sequence (primarily for deterministic tests). */
+export function resetSeasonalGreetingCycle(): void {
+  if (greetingCycleSeq === 0) return;
+  greetingCycleSeq = 0;
+  emit();
 }
 
 /**

@@ -65,6 +65,8 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
   showFavorites?: boolean;
   /** Compact logo-only vertical Harness rail used in the unified composer model picker. */
   agentScoped?: boolean;
+  /** Omits outer border/width when hosted inside the unified 3-zone left column wrapper. */
+  embeddedInRail?: boolean;
   disabledInstanceIds?: ReadonlySet<ProviderInstanceId>;
   selectableUnavailableInstanceIds?: ReadonlySet<ProviderInstanceId>;
   getDisabledInstanceTooltip?: (entry: ProviderInstanceEntry) => string;
@@ -99,8 +101,10 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
   return (
     <Toolbar.Root
       className={cn(
-        "w-11 shrink-0 overflow-hidden border-r border-border/70",
-        agentScoped ? "bg-muted/20" : "bg-muted/30",
+        props.embeddedInRail
+          ? "min-h-0 flex-1 w-full overflow-hidden"
+          : "w-11 shrink-0 overflow-hidden border-r border-border/70",
+        !props.embeddedInRail && (agentScoped ? "bg-muted/20" : "bg-muted/30"),
       )}
       data-model-picker-sidebar="true"
       data-model-picker-agent-switcher-list={agentScoped ? "true" : undefined}

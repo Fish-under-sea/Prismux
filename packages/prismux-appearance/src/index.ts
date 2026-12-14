@@ -373,6 +373,7 @@ export {
   isPhantomReasoningEffortOption,
   loadAllReasoningRunnerSprites,
   loadReasoningRunnerSprite,
+  preloadReasoningRunnerSprites,
   normalizeDeepSeekDefaultRunner,
   normalizeReasoningEffortOptions,
   normalizeReasoningRunnerPreference,

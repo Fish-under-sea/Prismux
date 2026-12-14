@@ -28,7 +28,9 @@ import {
 } from "./ProviderModelPicker";
 import {
   DEFAULT_AGENT_SCOPED_VISIBLE_MODELS,
+  MODEL_PICKER_EIGHT_ROW_VIEWPORT_HEIGHT_PX,
   MODEL_PICKER_FIVE_ROW_VIEWPORT_HEIGHT_PX,
+  MODEL_PICKER_VISIBLE_MODEL_LIMIT,
   computeHarnessAnchorScrollTop,
   filterConcreteReasoningChoices,
   formatModelSourceSubtitle,
@@ -320,26 +322,35 @@ describe("ProviderModelPicker.logic (Orca agent-scoped picker)", () => {
     expect(resolveModelRowBrandId({ slug: "devstral-small", name: "Devstral Small" })).toBe(
       "mistral-vibe",
     );
+    expect(resolveModelRowBrandId({ slug: "hunyuan-t1", name: "Hunyuan T1" })).toBe("hunyuan");
+    expect(resolveModelRowBrandId({ slug: "mimo-v2-pro", name: "MiMo V2 Pro" })).toBe("mimo");
+    expect(resolveModelRowBrandId({ slug: "musespark-4", name: "MuseSpark 4" })).toBe("muse");
+    expect(resolveModelRowBrandId({ slug: "llama-4-maverick", name: "Llama 4 Maverick" })).toBe(
+      "meta",
+    );
     expect(resolveModelRowBrandId({ slug: "custom-local-7b", name: "Local Finetune" })).toBeNull();
 
-    // Anti-whitespace anchoring: top-anchor when enough content below, clamp to maxScrollTop for short tail (Pi)
-    expect(MODEL_PICKER_FIVE_ROW_VIEWPORT_HEIGHT_PX).toBe(200);
-    const viewportHeight = MODEL_PICKER_FIVE_ROW_VIEWPORT_HEIGHT_PX;
-    const totalHeight = 800;
+    // Anti-whitespace anchoring: fixed 8-row viewport (316px), top-anchor when enough content below, clamp to maxScrollTop for short tail (Pi)
+    expect(MODEL_PICKER_VISIBLE_MODEL_LIMIT).toBe(8);
+    expect(MODEL_PICKER_EIGHT_ROW_VIEWPORT_HEIGHT_PX).toBe(316);
+    expect(MODEL_PICKER_FIVE_ROW_VIEWPORT_HEIGHT_PX).toBe(316);
+    const viewportHeight = MODEL_PICKER_EIGHT_ROW_VIEWPORT_HEIGHT_PX;
+    const totalHeight = 960;
+    const maxScrollTop = totalHeight - viewportHeight; // 644
     expect(computeHarnessAnchorScrollTop({ sectionTop: 0, totalHeight, viewportHeight })).toBe(0);
     expect(computeHarnessAnchorScrollTop({ sectionTop: 260, totalHeight, viewportHeight })).toBe(
       260,
     );
-    // Tail Harness Pi starts at y=660 (only 140px left < 200px viewport) -> clamps to maxScrollTop = 600!
-    expect(computeHarnessAnchorScrollTop({ sectionTop: 660, totalHeight, viewportHeight })).toBe(
-      600,
+    // Tail Harness Pi starts at y=820 (only 140px left < 316px viewport) -> clamps to maxScrollTop = 644!
+    expect(computeHarnessAnchorScrollTop({ sectionTop: 820, totalHeight, viewportHeight })).toBe(
+      maxScrollTop,
     );
 
     const sections = [
       { instanceId: ProviderInstanceId.make("codex"), top: 0 },
       { instanceId: ProviderInstanceId.make("antigravity"), top: 260 },
-      { instanceId: ProviderInstanceId.make("dsh"), top: 480 },
-      { instanceId: ProviderInstanceId.make("pi"), top: 660 },
+      { instanceId: ProviderInstanceId.make("dsh"), top: 520 },
+      { instanceId: ProviderInstanceId.make("pi"), top: 820 },
     ];
     expect(
       resolveActiveHarnessFromScroll({ sections, scrollTop: 0, totalHeight, viewportHeight }),
@@ -348,25 +359,30 @@ describe("ProviderModelPicker.logic (Orca agent-scoped picker)", () => {
       resolveActiveHarnessFromScroll({ sections, scrollTop: 255, totalHeight, viewportHeight }),
     ).toBe(ProviderInstanceId.make("antigravity"));
     expect(
-      resolveActiveHarnessFromScroll({ sections, scrollTop: 480, totalHeight, viewportHeight }),
+      resolveActiveHarnessFromScroll({ sections, scrollTop: 520, totalHeight, viewportHeight }),
     ).toBe(ProviderInstanceId.make("dsh"));
     // Reaching maxScrollTop highlights bottom tail Harness Pi
     expect(
-      resolveActiveHarnessFromScroll({ sections, scrollTop: 600, totalHeight, viewportHeight }),
+      resolveActiveHarnessFromScroll({
+        sections,
+        scrollTop: maxScrollTop,
+        totalHeight,
+        viewportHeight,
+      }),
     ).toBe(ProviderInstanceId.make("pi"));
-    // Clicking tail Harness Pi locks highlight on Pi at clamped targetScrollTop=600
+    // Clicking tail Harness Pi locks highlight on Pi at clamped targetScrollTop=maxScrollTop
     expect(
       resolveActiveHarnessFromScroll({
         sections,
-        scrollTop: 600,
+        scrollTop: maxScrollTop,
         totalHeight,
         viewportHeight,
-        lockedTarget: { instanceId: ProviderInstanceId.make("pi"), targetScrollTop: 600 },
+        lockedTarget: {
+          instanceId: ProviderInstanceId.make("pi"),
+          targetScrollTop: maxScrollTop,
+        },
       }),
     ).toBe(ProviderInstanceId.make("pi"));
-
-    // Verify ModelPickerContent source wires continuous cross-harness dividers, fixed 5-row height, and zero jump shortcuts
-    expect(MODEL_PICKER_FIVE_ROW_VIEWPORT_HEIGHT_PX).toBe(200);
   });
 
   it("forces start alignment for composer-owned pickers even when caller passes popupAlign='end'", () => {
@@ -607,10 +623,13 @@ describe("ProviderModelPicker.logic (Orca agent-scoped picker)", () => {
     expect(dshDefaultHtml).not.toContain("Provider def");
     expect(dshDefaultHtml).not.toContain("Provider default");
     expect(dshDefaultHtml).not.toContain("_t3/empty");
-    // Model picker footer simplifies the bottom by hiding discrete text stop pills while keeping header + slider + chibi runner
+    // Model picker footer renders bottom-left Brain icon + live current effort label beside the compact runner slider (zero top header / zero bottom stop pills)
     expect(dshDefaultHtml).not.toContain("pmx-re-stops");
     expect(dshDefaultHtml).not.toContain("data-pmx-re-stop=");
-    expect(dshDefaultHtml).toContain('data-testid="pmx-re-current-label">High<');
+    expect(dshDefaultHtml).toContain('data-model-picker-brain-badge="true"');
+    expect(dshDefaultHtml).toContain('data-model-picker-brain-effort="High"');
+    expect(dshDefaultHtml).toContain('data-model-picker-brain-label="true"');
+    expect(dshDefaultHtml).toContain(">High<");
     expect(dshDefaultHtml).toContain("pmx-re-runner-strip");
     expect(dshDefaultHtml).toContain('data-pmx-re-value="high"');
     expect(dshDefaultHtml).toContain("--pmx-re-count:3");

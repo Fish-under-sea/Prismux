@@ -19,6 +19,7 @@ export {
   getCachedReasoningRunnerSprite,
   loadAllReasoningRunnerSprites,
   loadReasoningRunnerSprite,
+  preloadReasoningRunnerSprites,
   normalizeDeepSeekDefaultRunner,
   normalizeReasoningRunnerPreference,
   normalizeReasoningRunnerSizePercent,

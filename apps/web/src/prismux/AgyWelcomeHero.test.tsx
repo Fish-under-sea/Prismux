@@ -19,6 +19,7 @@ import {
   resolveWelcomeTopperAnchor,
   resolveWelcomeTopperBrandKey,
 } from "./AgyWelcomeHero";
+import { cycleSeasonalGreeting, resetSeasonalGreetingCycle } from "./seasonal/seasonalSceneBridge";
 
 const HERE = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 
@@ -354,7 +355,7 @@ describe("AgyWelcomeHero real OS username priority (Section 17)", () => {
     expect(triggered.triggered).toBe(true);
     expect(triggered.timestamps).toHaveLength(0);
 
-    // 节日态下触发杂鱼彩蛋时隐藏节日徽章贴图与眉标，完整显示彩蛋文案且保留触发器
+    // 节日态下触发杂鱼彩蛋时保留节日限定外观适配（顶饰、光晕与节日限定彩蛋眉标），完整显示彩蛋文案且保留触发器
     const springSnap = resolveSeasonalSnapshot({
       config: { enabled: true, previewOverride: "festival:spring-festival" },
     });
@@ -368,11 +369,81 @@ describe("AgyWelcomeHero real OS username priority (Section 17)", () => {
       />,
     );
     expect(easterOnFestivalHtml).toContain('data-pmx-welcome-easter-egg="1"');
+    expect(easterOnFestivalHtml).toContain('data-pmx-welcome-easter-festival="spring-festival"');
     expect(easterOnFestivalHtml).toContain(WELCOME_EASTER_EGG_TEXT);
     expect(easterOnFestivalHtml).toContain('data-pmx-welcome-watermark-trigger="1"');
-    expect(easterOnFestivalHtml).not.toContain("data-pmx-welcome-festival-emblem=");
-    expect(easterOnFestivalHtml).not.toContain("data-pmx-welcome-festival-eyebrow=");
+    expect(easterOnFestivalHtml).toContain('data-pmx-welcome-festival-emblem="spring-festival"');
+    expect(easterOnFestivalHtml).toContain('data-pmx-welcome-festival-eyebrow="spring-festival"');
+    expect(easterOnFestivalHtml).toContain("春节限定 · 彩蛋");
     expect(easterOnFestivalHtml).not.toContain("data-pmx-welcome-festival-pill");
+
+    const easterOnFestivalEnHtml = renderToStaticMarkup(
+      <AgyWelcomeGreeting
+        userName="Fish"
+        locale="en"
+        rng={() => 0.5}
+        seasonalSnapshot={springSnap}
+        forceEasterEgg
+      />,
+    );
+    expect(easterOnFestivalEnHtml).toContain("Spring Festival · Secret");
+    expect(easterOnFestivalEnHtml).toContain(WELCOME_EASTER_EGG_TEXT);
+
+    // 全部 12 个节日均支持中英文 5 句专属语录无重复轮换
+    for (const festivalId of ALL_TWELVE_FESTIVAL_IDS) {
+      const descriptor = FESTIVALS_CATALOG[festivalId];
+      const zhSeen = new Set<string>();
+      const enSeen = new Set<string>();
+      for (let seq = 0; seq < 5; seq += 1) {
+        zhSeen.add(
+          resolveWelcomeGreetingFromRolls({
+            rolls: { hour: 10, easterRoll: 0.5, greetingRoll: 0.1, promptRoll: 0.2 },
+            language: "zh",
+            userName: "Fish",
+            festival: descriptor,
+            greetingCycleSeq: seq,
+          }).text,
+        );
+        enSeen.add(
+          resolveWelcomeGreetingFromRolls({
+            rolls: { hour: 10, easterRoll: 0.5, greetingRoll: 0.1, promptRoll: 0.2 },
+            language: "en",
+            userName: "Fish",
+            festival: descriptor,
+            greetingCycleSeq: seq,
+          }).text,
+        );
+      }
+      expect(zhSeen.size, `zh 5-quote pool for ${festivalId}`).toBe(5);
+      expect(enSeen.size, `en 5-quote pool for ${festivalId}`).toBe(5);
+    }
+
+    // 桥接层的 cycleSeasonalGreeting() 驱动 AgyWelcomeGreeting 实时步进下一句语录
+    resetSeasonalGreetingCycle();
+    try {
+      const cny0 = renderToStaticMarkup(
+        <AgyWelcomeGreeting
+          userName="Fish"
+          locale="zh"
+          rng={() => 0.1}
+          seasonalSnapshot={springSnap}
+        />,
+      );
+      cycleSeasonalGreeting();
+      const cny1 = renderToStaticMarkup(
+        <AgyWelcomeGreeting
+          userName="Fish"
+          locale="zh"
+          rng={() => 0.1}
+          seasonalSnapshot={springSnap}
+        />,
+      );
+      expect(cny0).toContain('data-pmx-welcome-slogan-index="0"');
+      expect(cny1).toContain('data-pmx-welcome-slogan-index="1"');
+      expect(cny1).not.toBe(cny0);
+    } finally {
+      resetSeasonalGreetingCycle();
+    }
 
     // 普通非节日日期不挂载任何节日徽章、贴图或眉标
     const regularHtml = renderToStaticMarkup(
