@@ -1415,6 +1415,7 @@ export class PrismuxDaemon {
       void this.overnightFactory.sweepStaleWorktrees().catch(() => {
         // Non-fatal startup worktree sweep
       });
+      this.overnightFactory.startPeriodicWorktreeSweep();
       if (
         !this.options.disableAutoUpdateCheck &&
         process.env["PRISMUX_DISABLE_AUTO_UPDATE_CHECK"] !== "1"
@@ -1440,6 +1441,7 @@ export class PrismuxDaemon {
     this.pluginAutoUpdater.dispose();
     this.chiefDreamEngine.stopScheduler();
     this.chiefSessionManager.stopPeriodicCleanup();
+    this.overnightFactory.stopPeriodicWorktreeSweep();
     this.overnightRouteService.stop();
     this.resourceMonitorService.stop();
     this.appUpdater.stopAutoCheck();

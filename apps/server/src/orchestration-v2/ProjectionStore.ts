@@ -1,5 +1,9 @@
 import type { ProjectThreadAwarenessV2Input } from "@prismux/core-shared/agentAwareness";
-import { applyOrchestrationV2ThreadVisit, pendingGuestMessageCount } from "@prismux/core-contracts";
+import {
+  applyOrchestrationV2ThreadVisit,
+  deriveThreadArchiveCategory,
+  pendingGuestMessageCount,
+} from "@prismux/core-contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
 import { computeThreadContextBreakdownSummarySql } from "./contextBreakdownSummary.ts";
@@ -1251,6 +1255,7 @@ type ShellThreadRow = {
   readonly latest_user_message_at: string | null;
   readonly latest_user_authored_message_at: string | null;
   readonly has_actionable_proposed_plan: number;
+  readonly has_scheduled_task: number;
 };
 
 type ShellRunRow = {
@@ -1890,6 +1895,9 @@ export function threadShellFromProjection(
     runs,
     pullRequests: projection.thread.pullRequests,
   });
+  const hasScheduledTask = projection.messages.some(
+    (message) => message.scheduledTaskId !== undefined,
+  );
   return {
     createdBy: projection.thread.createdBy,
     creationSource: projection.thread.creationSource,
@@ -1898,6 +1906,12 @@ export function threadShellFromProjection(
     ...(projection.thread.workspaceId === undefined
       ? {}
       : { workspaceId: projection.thread.workspaceId }),
+    archiveCategory: deriveThreadArchiveCategory({
+      lineage: projection.thread.lineage,
+      delegatedFrom: projection.thread.delegatedFrom,
+      creationSource: projection.thread.creationSource,
+      scheduledTaskId: hasScheduledTask ? "scheduled" : null,
+    }),
     title: projection.thread.title,
     providerInstanceId: projection.thread.providerInstanceId,
     modelSelection: projection.thread.modelSelection,
@@ -1948,6 +1962,7 @@ export function threadShellFromProjection(
     ...threadErrorSummary(
       latestRootProviderFailure(latestRun, projection.turnItems),
       providerSession?.lastError ?? null,
+      { latestRunStatus: latestRun?.status ?? "idle" },
     ),
     pendingRuntimeRequest,
     pendingGuestMessageCount: pendingGuestMessageCount(projection.thread.guestShare),
@@ -2089,6 +2104,7 @@ type ShellThreadState = {
   readonly latestUserMessageAt: DateTime.Utc | null;
   readonly latestUserAuthoredMessageAt: DateTime.Utc | null;
   readonly hasActionableProposedPlan: boolean;
+  readonly archiveCategory: OrchestrationV2ThreadShell["archiveCategory"];
   readonly pendingBackgroundTasks: OrchestrationV2ThreadShell["pendingBackgroundTasks"];
   readonly providerInstanceHistory: OrchestrationV2ThreadShell["providerInstanceHistory"];
   readonly goal: OrchestrationV2ThreadShell["goal"];
@@ -2215,6 +2231,9 @@ function shellFromState(input: {
     ...(input.state.thread.workspaceId === undefined
       ? {}
       : { workspaceId: input.state.thread.workspaceId }),
+    ...(input.state.archiveCategory === undefined
+      ? {}
+      : { archiveCategory: input.state.archiveCategory }),
     title: input.state.thread.title,
     providerInstanceId: input.state.thread.providerInstanceId,
     modelSelection: input.state.thread.modelSelection,
@@ -5254,6 +5273,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 WHERE sessions.status NOT IN ('stopped', 'error')
                   OR (sessions.status = 'error' AND CASE WHEN json_valid(sessions.payload_json)
                     THEN json_array_length(sessions.payload_json, '$.extensionStatuses') > 0
+                      OR json_extract(sessions.payload_json, '$.lastError') LIKE 'The provider event stream closed unexpectedly%'
                     ELSE 0 END)
                 UNION
                 -- A detach drops the binding but keeps the session's status.
@@ -8560,7 +8580,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 WHERE plan.thread_id = t.thread_id
                   AND plan.kind = 'proposed_plan'
                   AND plan.status = 'active'
-              ) AS has_actionable_proposed_plan
+              ) AS has_actionable_proposed_plan,
+              EXISTS (
+                SELECT 1
+                FROM orchestration_v2_projection_messages scheduled_msg
+                WHERE scheduled_msg.thread_id = t.thread_id
+                  AND json_extract(scheduled_msg.payload_json, '$.scheduledTaskId') IS NOT NULL
+              ) AS has_scheduled_task
             FROM orchestration_v2_projection_threads t
             LEFT JOIN orchestration_v2_projection_runs active ON active.run_id = (
               SELECT r.run_id
@@ -9210,6 +9236,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           ...threadErrorSummary(
             terminalFailureItem?.type === "error" ? terminalFailureItem.failure : null,
             row.last_error,
+            { latestRunStatus },
           ),
           pendingRuntimeRequest,
           latestUserMessageAt:
@@ -9218,6 +9245,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               : DateTime.makeUnsafe(row.latest_user_message_at),
           latestUserAuthoredMessageAt,
           hasActionableProposedPlan: row.has_actionable_proposed_plan === 1,
+          archiveCategory: deriveThreadArchiveCategory({
+            lineage: thread.lineage,
+            delegatedFrom: thread.delegatedFrom,
+            creationSource: thread.creationSource,
+            scheduledTaskId: row.has_scheduled_task === 1 ? "scheduled" : null,
+          }),
           pendingBackgroundTasks,
           providerInstanceHistory: providerInstanceHistoryForShell({
             threadId: thread.id,
