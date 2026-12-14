@@ -1202,7 +1202,7 @@ export function mountMinimalSignatureSplash(
   let brandHandedOff = false;
   let convergingGlyphs: ConvergingGlyphState[] = [];
   let cachedSvgRect: { left: number; top: number; width: number; height: number } | null = null;
-  let cachedBrandTarget: TopLeftBrandTarget | null = null;
+  let cachedBrandTarget: ReturnType<typeof measureTopLeftBrandTarget> | null = null;
   const lastStrokeOpacities = new Float32Array(pathEls.length).fill(-1);
 
   const applyStrokeProgress = (sec: number) => {

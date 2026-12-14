@@ -93,11 +93,8 @@ function FrostCrystalBranch({
   );
 }
 
-export function ComposerSeasonalFrameOverlay({
-  hideRoofBuildup = false,
-  contextRatioOverride,
-  compactionPulseOverride = false,
-}: ComposerSeasonalFrameOverlayProps = {}) {
+export function ComposerSeasonalFrameOverlay(props: ComposerSeasonalFrameOverlayProps) {
+  const { hideRoofBuildup = false, contextRatioOverride, compactionPulseOverride = false } = props;
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const bridge = useSyncExternalStore(
     subscribeSeasonalBridge,

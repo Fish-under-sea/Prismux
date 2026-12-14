@@ -2375,7 +2375,7 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
                   <SeasonalControlPanelDialog
                     config={appearance.seasonalAtmosphere ?? DEFAULT_SEASONAL_ATMOSPHERE_CONFIG}
                     onChange={(seasonalAtmosphere) => {
-                      void setAppearance({ seasonalAtmosphere });
+                      void setAppearance((prev) => ({ ...prev, seasonalAtmosphere }));
                     }}
                   />
                 </PrismuxTelemetryProvider>
