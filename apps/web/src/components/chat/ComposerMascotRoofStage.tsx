@@ -746,13 +746,20 @@ export function ComposerMascotQuickMenu({
   const readyCount = readyMascots.length;
   const activeBrandId = resolveMascotBrandId(activeHarnessId);
   const detectedBrandId = resolveMascotBrandId(detectedHarnessLabel);
-  const accentHex = targetAccentColor ?? "#60a5fa";
+  void targetAccentColor;
+  const themeAccent = "var(--pmx-accent, var(--primary))";
+  const themeAccentText = "var(--pmx-accent-text, var(--primary))";
+  const themeAccentSoft =
+    "var(--pmx-accent-soft, color-mix(in srgb, var(--primary) 14%, transparent))";
+  const themeAccentBorder =
+    "var(--pmx-accent-border, color-mix(in srgb, var(--primary) 42%, transparent))";
 
   return (
     <div
       role="menu"
       data-slot="menu-popup"
       data-pmx-glass-zone="overlays"
+      data-mascot-follows-accent="1"
       aria-label={isZh ? "伴宠设置" : gt("Mascot settings")}
       className={cn(
         "pointer-events-auto absolute bottom-full z-30 mb-2 w-[324px] rounded-2xl border border-foreground/[0.1] bg-popover/96 p-3 text-xs text-popover-foreground shadow-[0_20px_48px_rgba(0,0,0,0.42)] backdrop-blur-xl [[data-pmx-glass='1']_&]:border-white/16 [[data-pmx-theme='light']_&]:border-black/[0.08] [[data-pmx-theme='light']_&]:shadow-[0_16px_42px_rgba(15,23,42,0.16)]",
@@ -765,8 +772,8 @@ export function ComposerMascotQuickMenu({
           <span
             className="inline-flex size-6 shrink-0 items-center justify-center rounded-lg"
             style={{
-              backgroundColor: `${accentHex}1a`,
-              boxShadow: `inset 0 0 0 1px ${accentHex}38`,
+              backgroundColor: themeAccentSoft,
+              boxShadow: `inset 0 0 0 1px ${themeAccentBorder}`,
             }}
           >
             <AgentBrandLogo provider={activeBrandId} size={15} online breathing={false} />
@@ -777,10 +784,17 @@ export function ComposerMascotQuickMenu({
           <span
             className={cn(
               "shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-none",
-              isMascotOverridden
-                ? "bg-foreground/[0.1] text-foreground"
-                : "bg-foreground/[0.055] text-muted-foreground",
+              !isMascotOverridden && "bg-foreground/[0.055] text-muted-foreground",
             )}
+            style={
+              isMascotOverridden
+                ? {
+                    backgroundColor: themeAccentSoft,
+                    boxShadow: `inset 0 0 0 1px ${themeAccentBorder}`,
+                    color: themeAccentText,
+                  }
+                : undefined
+            }
           >
             {isMascotOverridden ? (isZh ? "固定" : "Pinned") : isZh ? "自动" : "Auto"}
           </span>
@@ -801,15 +815,23 @@ export function ComposerMascotQuickMenu({
             className={cn(
               "flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-[11.5px] transition-all",
               !isMascotOverridden
-                ? "bg-foreground/[0.08] text-foreground shadow-2xs ring-1 ring-foreground/[0.12]"
+                ? "text-foreground shadow-2xs"
                 : "bg-foreground/[0.03] text-muted-foreground ring-1 ring-foreground/[0.06] hover:bg-foreground/[0.07] hover:text-foreground",
             )}
+            style={
+              !isMascotOverridden
+                ? {
+                    backgroundColor: themeAccentSoft,
+                    boxShadow: `inset 0 0 0 1px ${themeAccentBorder}`,
+                  }
+                : undefined
+            }
           >
             <span className="flex min-w-0 items-center gap-1.5 font-medium">
               <SparklesIcon
                 aria-hidden="true"
                 className="size-3.5 shrink-0"
-                style={{ color: !isMascotOverridden ? accentHex : undefined }}
+                style={{ color: !isMascotOverridden ? themeAccentText : undefined }}
               />
               <span className="truncate">{isZh ? "自动 · 跟随模型" : "Auto · Follow Model"}</span>
             </span>
@@ -817,7 +839,11 @@ export function ComposerMascotQuickMenu({
               <AgentBrandLogo provider={detectedBrandId} size={13} online breathing={false} />
               <span>{detectedHarnessLabel}</span>
               {!isMascotOverridden ? (
-                <CheckIcon aria-hidden="true" className="size-3" style={{ color: accentHex }} />
+                <CheckIcon
+                  aria-hidden="true"
+                  className="size-3"
+                  style={{ color: themeAccentText }}
+                />
               ) : null}
             </span>
           </button>
@@ -829,7 +855,6 @@ export function ComposerMascotQuickMenu({
             {readyMascots.map((entry) => {
               const label = resolveMascotDisplayLabel(entry.harnessId, catalog);
               const brandId = resolveMascotBrandId(entry.harnessId);
-              const entryAccent = entry.accentColor ?? accentHex;
               const isPinnedTarget = isMascotOverridden && activeHarnessId === entry.harnessId;
               const isCurrentAutoTarget =
                 !isMascotOverridden && activeHarnessId === entry.harnessId;
@@ -853,13 +878,13 @@ export function ComposerMascotQuickMenu({
                   style={
                     isPinnedTarget
                       ? {
-                          backgroundColor: `${entryAccent}20`,
-                          boxShadow: `inset 0 0 0 1px ${entryAccent}6e`,
+                          backgroundColor: themeAccentSoft,
+                          boxShadow: `inset 0 0 0 1px ${themeAccentBorder}`,
                         }
                       : isCurrentAutoTarget
                         ? {
-                            backgroundColor: `${entryAccent}12`,
-                            boxShadow: `inset 0 0 0 1px ${entryAccent}3d`,
+                            backgroundColor: `color-mix(in srgb, ${themeAccent} 10%, transparent)`,
+                            boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${themeAccent} 30%, transparent)`,
                           }
                         : {
                             backgroundColor:
@@ -879,7 +904,7 @@ export function ComposerMascotQuickMenu({
           </div>
         </div>
 
-        {/* Section 2: Posture & Size — sleek Apple-style segmented controls */}
+        {/* Section 2: Posture & Size — sleek Apple-style segmented controls following theme accent */}
         <div className="space-y-2 rounded-xl border border-foreground/[0.06] bg-foreground/[0.025] p-2">
           <div className="flex items-center justify-between gap-2">
             <span className="shrink-0 pl-0.5 text-[10.5px] font-medium text-muted-foreground">
@@ -894,9 +919,17 @@ export function ComposerMascotQuickMenu({
                 className={cn(
                   "cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium transition-all",
                   config.mode === "peek-first"
-                    ? "bg-background text-foreground shadow-xs ring-1 ring-foreground/[0.08]"
+                    ? "text-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground",
                 )}
+                style={
+                  config.mode === "peek-first"
+                    ? {
+                        backgroundColor: `color-mix(in srgb, ${themeAccent} 15%, var(--background))`,
+                        boxShadow: `inset 0 0 0 1px ${themeAccentBorder}`,
+                      }
+                    : undefined
+                }
               >
                 {isZh ? "探头优先" : "Peek first"}
               </button>
@@ -908,9 +941,17 @@ export function ComposerMascotQuickMenu({
                 className={cn(
                   "cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium transition-all",
                   config.mode === "full"
-                    ? "bg-background text-foreground shadow-xs ring-1 ring-foreground/[0.08]"
+                    ? "text-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground",
                 )}
+                style={
+                  config.mode === "full"
+                    ? {
+                        backgroundColor: `color-mix(in srgb, ${themeAccent} 15%, var(--background))`,
+                        boxShadow: `inset 0 0 0 1px ${themeAccentBorder}`,
+                      }
+                    : undefined
+                }
               >
                 {isZh ? "常驻站立" : "Always stand"}
               </button>
@@ -932,9 +973,17 @@ export function ComposerMascotQuickMenu({
                   className={cn(
                     "cursor-pointer rounded-md px-1.5 py-1 font-mono text-[11px] font-medium transition-all tabular-nums",
                     config.sizePx === size
-                      ? "bg-background text-foreground shadow-xs ring-1 ring-foreground/[0.08]"
+                      ? "text-foreground shadow-xs"
                       : "text-muted-foreground hover:text-foreground",
                   )}
+                  style={
+                    config.sizePx === size
+                      ? {
+                          backgroundColor: `color-mix(in srgb, ${themeAccent} 15%, var(--background))`,
+                          boxShadow: `inset 0 0 0 1px ${themeAccentBorder}`,
+                        }
+                      : undefined
+                  }
                 >
                   {size}px
                 </button>
@@ -959,8 +1008,8 @@ export function ComposerMascotQuickMenu({
                 style={
                   config.seasonalInteractionEnabled
                     ? {
-                        backgroundColor: `${accentHex}1f`,
-                        boxShadow: `inset 0 0 0 1px ${accentHex}4d`,
+                        backgroundColor: themeAccentSoft,
+                        boxShadow: `inset 0 0 0 1px ${themeAccentBorder}`,
                         color: "var(--foreground)",
                       }
                     : {
@@ -985,8 +1034,8 @@ export function ComposerMascotQuickMenu({
                 onClick={onPlayWithSeasonalProp}
                 className="flex w-full cursor-pointer items-center justify-between rounded-xl px-2.5 py-1.5 text-[11px] font-medium text-foreground transition-all hover:brightness-110"
                 style={{
-                  background: `linear-gradient(135deg, ${accentHex}1c, color-mix(in srgb, var(--foreground) 4%, transparent))`,
-                  boxShadow: `inset 0 0 0 1px ${accentHex}45`,
+                  background: `linear-gradient(135deg, ${themeAccentSoft}, color-mix(in srgb, var(--foreground) 4%, transparent))`,
+                  boxShadow: `inset 0 0 0 1px ${themeAccentBorder}`,
                 }}
               >
                 <span>
@@ -995,7 +1044,7 @@ export function ComposerMascotQuickMenu({
                 <SparklesIcon
                   aria-hidden="true"
                   className="size-3.5"
-                  style={{ color: accentHex }}
+                  style={{ color: themeAccentText }}
                 />
               </button>
             ) : null}

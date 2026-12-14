@@ -426,5 +426,10 @@ describe("ComposerMascotRoofStage native seasonal pixel engine", () => {
     expect(html).toContain('data-mascot-brand-id="mimo"');
     expect(html).not.toContain('aria-label="Pi"');
     expect(html).toContain("派去玩「星光发光圣诞树」");
+    // Follows global Prismux theme accent tokens rather than hardcoded model accent hex
+    expect(html).toContain('data-mascot-follows-accent="1"');
+    expect(html).toContain("--pmx-accent");
+    expect(html).not.toContain("#6366F11a");
+    expect(html).not.toContain("#6366F11c");
   });
 });
