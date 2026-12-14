@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildGuestScrollbarCss } from "./GuestScrollbarCss";
+import { buildGuestScrollbarCss } from "./GuestScrollbarCss.ts";
 
 describe("buildGuestScrollbarCss", () => {
   it("renders a slim translucent scrollbar without !important so site custom scrollbars win", () => {

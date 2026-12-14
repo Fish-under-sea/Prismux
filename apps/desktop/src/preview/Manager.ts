@@ -30,7 +30,7 @@ import type {
 import * as HostProcess from "@prismux/core-shared/HostProcess";
 import { matchesKeybindingShortcut } from "@prismux/core-shared/keybindings";
 import { normalizePreviewUrl } from "@prismux/core-shared/preview";
-import { buildGuestScrollbarCss } from "./GuestScrollbarCss";
+import { buildGuestScrollbarCss } from "./GuestScrollbarCss.ts";
 import {
   BrowserWindow,
   ClipboardItem,
