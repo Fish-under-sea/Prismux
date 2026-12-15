@@ -84,7 +84,7 @@ import {
   type QqVirtualScreenBounds,
 } from "./qqGuideStepperModel";
 
-type QqRuntimeMode = "win-local" | "win-isolated" | "wsl-linux";
+type QqRuntimeMode = "win-local" | "win-isolated" | "wsl-linux" | "external-onebot";
 
 interface QqProcessInfo {
   readonly pid: number;
@@ -299,6 +299,13 @@ const MODE_CARDS: ReadonlyArray<{
     badge: "24h 挂机 · 彻底隔离",
     desc: "在 WSL2 发行版内通过 Xvfb 虚拟屏幕运行 Linux QQ 与 NeroNet，全程无 Windows 窗口打扰，内置虚拟屏扫码同步。",
     icon: TerminalIcon,
+  },
+  {
+    mode: "external-onebot",
+    title: "外部 OneBot v11 接入",
+    badge: "全平台 · Win / macOS / Linux",
+    desc: "跳过本机 NeroNet 托管与非商协议，直接连接外部 NapCatQQ（Docker / 本机）或 Lagrange.Core 等 OneBot v11 服务；macOS / Linux 首选。",
+    icon: GlobeIcon,
   },
 ];
 
@@ -1171,7 +1178,15 @@ export function QqBotPluginWorkspace() {
 
   const activeModeAvailability = envReport?.modes[activeMode] ?? null;
   const activeModeCard = MODE_CARDS.find((c) => c.mode === activeMode) ?? MODE_CARDS[0]!;
-  const licenseAccepted = settings?.licenseAccepted === true;
+  const isExternalOneBotMode = activeMode === "external-onebot";
+  const isNonWindowsHost = Boolean(envReport?.platform && envReport.platform !== "win32");
+  const orderedModeCards = isNonWindowsHost
+    ? [
+        ...MODE_CARDS.filter((c) => c.mode === "external-onebot"),
+        ...MODE_CARDS.filter((c) => c.mode !== "external-onebot"),
+      ]
+    : MODE_CARDS;
+  const licenseAccepted = isExternalOneBotMode || settings?.licenseAccepted === true;
 
   const stableRestartRuntime = useStableCallback(async () => {
     await runAction("restart-mode", async () => {
@@ -1190,6 +1205,15 @@ export function QqBotPluginWorkspace() {
     readonly actionKind?: "install-win-qq" | "install-win-neronet";
     readonly disabledReason?: string;
   }> = (() => {
+    if (activeMode === "external-onebot") {
+      return [
+        {
+          id: "external-onebot-ready",
+          label: "外部 OneBot v11 模式无需本机 NeroNet / WSL 依赖（全平台通用）",
+          ready: true,
+        },
+      ];
+    }
     if (activeMode === "wsl-linux") {
       const wslReport = envReport?.selectedWslReport ?? null;
       const hasDistro = (envReport?.wslDistros.length ?? 0) > 0;
@@ -1278,6 +1302,7 @@ export function QqBotPluginWorkspace() {
     licenseAccepted,
     modeConfirmed: effectiveModeConfirmed,
     allActiveDepsReady: effectiveAllDepsReady,
+    activeMode,
   });
   const realtimeStatus = deriveQqRealtimeStatus({
     loaded: status !== null,
@@ -1747,6 +1772,33 @@ export function QqBotPluginWorkspace() {
 
         {/* 4-Step Interactive Progressive-Disclosure Stepper + Card-Anchored Animated Drawer */}
         <div className="space-y-2.5">
+          {isExternalOneBotMode ? (
+            <section
+              data-qq-external-onebot-guide="true"
+              className="pmx-step-card flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-emerald-500/30 bg-emerald-500/[0.06] px-4 py-3 text-xs"
+            >
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex items-center gap-2 font-semibold text-foreground">
+                  <GlobeIcon className="size-3.5 shrink-0 text-emerald-400" />
+                  <span>外部 OneBot v11 接入已启用（全平台 Win / macOS / Linux 通用）</span>
+                </div>
+                <p className="leading-relaxed text-muted-foreground">
+                  在 macOS / Linux 或远程服务器上运行 <strong>NapCatQQ（Docker / 原生）</strong> 或{" "}
+                  <strong>Lagrange.Core</strong> 并开启 OneBot v11 正向 / 反向 WebSocket
+                  后，在下方填写 WebSocket 地址与 Access Token 保存即可直连主秘书（支持表情包、免
+                  ffmpeg 语音条与信息图卡片）。
+                </p>
+              </div>
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => setManualStepOverride(2)}
+                className="shrink-0"
+              >
+                切换运行模式
+              </Button>
+            </section>
+          ) : null}
           <section
             aria-label="QQBOT 安装与启动步骤"
             data-qq-guide-stepper="true"
@@ -1759,7 +1811,14 @@ export function QqBotPluginWorkspace() {
                     step: 1 as const,
                     title: "确认非商业许可",
                     done: licenseAccepted,
-                    detail: status === null ? "同步中…" : licenseAccepted ? "已永久确认" : "待确认",
+                    detail:
+                      status === null
+                        ? "同步中…"
+                        : isExternalOneBotMode
+                          ? "外部接入免签"
+                          : licenseAccepted
+                            ? "已永久确认"
+                            : "待确认",
                   },
                   {
                     step: 2 as const,
@@ -1774,13 +1833,15 @@ export function QqBotPluginWorkspace() {
                     detail:
                       status === null || (!effectiveAllDepsReady && !envDetectSettled)
                         ? "检测环境中…"
-                        : effectiveAllDepsReady
-                          ? "依赖已齐"
-                          : `待完成 ${activeDepsChecklist.filter((d) => !d.ready).length} 项`,
+                        : isExternalOneBotMode
+                          ? "全平台免依赖"
+                          : effectiveAllDepsReady
+                            ? "依赖已齐"
+                            : `待完成 ${activeDepsChecklist.filter((d) => !d.ready).length} 项`,
                   },
                   {
                     step: 4 as const,
-                    title: "启动并扫码登录",
+                    title: isExternalOneBotMode ? "连接外部 OneBot" : "启动并扫码登录",
                     done: realtimeStatus.step4Done,
                     detail: realtimeStatus.step4Detail,
                   },
@@ -1934,10 +1995,11 @@ export function QqBotPluginWorkspace() {
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div>
                             <h2 className="text-sm font-semibold text-foreground">
-                              第 2 步 · 选择运行模式（三模式合一）
+                              第 2 步 · 选择运行模式（Windows 托管 / 全平台外部接入）
                             </h2>
                             <span className="text-xs text-muted-foreground">
-                              选择后将回收至上方卡片并展开下一步；随时可点击顶部「选择运行模式」卡片切换
+                              Windows 支持内置三模式一键托管；macOS / Linux 推荐使用「外部 OneBot
+                              v11 接入」（Linux 原生一键托管将于 v1.0.0 补齐）
                             </span>
                           </div>
                           {effectiveModeConfirmed ? (
@@ -1951,8 +2013,8 @@ export function QqBotPluginWorkspace() {
                             </Button>
                           ) : null}
                         </div>
-                        <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
-                          {MODE_CARDS.map((card) => {
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                          {orderedModeCards.map((card) => {
                             const Icon = card.icon;
                             const selected = activeMode === card.mode;
                             const availability = envReport?.modes[card.mode];

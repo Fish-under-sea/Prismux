@@ -82,6 +82,35 @@ describe("qqGuideStepperModel", () => {
         allActiveDepsReady: true,
       }),
     ).toBe(1);
+
+    // Cross-platform external-onebot bypasses NeroNet license & local dependency steps
+    expect(
+      computeInitialModeConfirmed({
+        licenseAccepted: false,
+        isInstanceRunning: false,
+        activeMode: "external-onebot",
+      }),
+    ).toBe(true);
+    expect(
+      computeActiveGuideStep({
+        licenseAccepted: false,
+        modeConfirmed: true,
+        allActiveDepsReady: false,
+        activeMode: "external-onebot",
+      }),
+    ).toBe(4);
+    const extStatus = deriveQqRealtimeStatus({
+      loaded: true,
+      phase: "stopped",
+      wsConnected: false,
+      botUin: null,
+      wsUrl: "ws://127.0.0.1:3001",
+      isInstalling: false,
+      hasQrImage: false,
+      activeMode: "external-onebot",
+      currentGuideStep: 4,
+    });
+    expect(extStatus.badgeLabel).toContain("等待外部 OneBot");
   });
 
   it("allows toggling any Step 1-3 card open/closed on demand and collapses all when clicking Step 4", () => {

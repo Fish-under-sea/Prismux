@@ -1266,7 +1266,6 @@
   "aac0b58b7f4cdf82": "Tilläggspaketet har ZIP64-metadata som inte stöds.",
   "443537afc73d5026": "Tilläggspaketet packas upp till mer än den säkra importgränsen.",
   "62c25956b16b0504": "Tilläggspaketet har ett osäkert komprimeringsförhållande.",
-  "a8f0276db3339399": "{description} saknas i tilläggspaketet.",
   "36b1cd7641264948": "{description} har oläsbar storleksmetadata.",
   "4729ce248a213dfd": "{description} är för stor.",
   "6dad018a9f69b92f": "Temainkluderingarna är för djupt nästlade.",

@@ -1266,7 +1266,6 @@
   "aac0b58b7f4cdf82": "Ce paquet d’extension contient des métadonnées ZIP64 non prises en charge.",
   "443537afc73d5026": "Une fois décompressé, ce paquet d’extension dépasse la limite d’import sûre.",
   "62c25956b16b0504": "Ce paquet d’extension a un taux de compression dangereux.",
-  "a8f0276db3339399": "{description} est absent du paquet de l’extension.",
   "36b1cd7641264948": "Les métadonnées de taille de {description} sont illisibles.",
   "4729ce248a213dfd": "{description} est trop volumineux.",
   "6dad018a9f69b92f": "Les inclusions du thème sont trop imbriquées.",

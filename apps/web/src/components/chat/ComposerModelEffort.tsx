@@ -73,6 +73,7 @@ import {
   resolveConcreteReasoningValue,
   resolveEffortSemanticColors,
   resolveModelRowBrandId,
+  resolveTelemetryLabelSizeClass,
 } from "./ProviderModelPicker.logic";
 
 export { SHORT_EFFORT_TICK_LABELS, formatEffortTickLabel };
@@ -1377,6 +1378,10 @@ function ComposerUnifiedOptionsFooterBody(props: {
       ? `${badgeModelCodeName} · ${brainEffortLabel}（点击切换极简滑块）`
       : `${badgeModelCodeName} · ${brainEffortLabel} (click to switch to minimal slider)`;
 
+  const badgeModelSizeClass = resolveTelemetryLabelSizeClass(badgeModelCodeName);
+  const badgeEffortSizeClass = resolveTelemetryLabelSizeClass(brainEffortLabel);
+  const isUnifiedTelemetryTile = Boolean(picker.isUnifiedLayout);
+
   const telemetryBadgeButton = (
     <Tooltip>
       <TooltipTrigger
@@ -1393,28 +1398,51 @@ function ComposerUnifiedOptionsFooterBody(props: {
             aria-label={brainTooltip}
             style={badgeTelemetryStyle}
             className={cn(
-              "flex w-13 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg border px-1 py-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-              isMinimalSlider
-                ? "border-foreground/[0.18] bg-foreground/[0.06] hover:bg-foreground/[0.1]"
-                : "border-transparent hover:border-foreground/[0.1] hover:bg-foreground/[0.05]",
+              "relative flex cursor-pointer flex-col items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              isUnifiedTelemetryTile
+                ? cn(
+                    "w-15 shrink-0 self-stretch min-h-[66px] gap-0.5 border-r border-border bg-[var(--pmx-picker-rail-surface)] px-1 py-1.5",
+                    isMinimalSlider
+                      ? "bg-foreground/[0.055] hover:bg-foreground/[0.09]"
+                      : "hover:bg-foreground/[0.045]",
+                  )
+                : cn(
+                    "w-15 shrink-0 min-h-[58px] gap-0.5 rounded-lg border px-1 py-1.5",
+                    isMinimalSlider
+                      ? "border-foreground/[0.18] bg-foreground/[0.06] hover:bg-foreground/[0.1]"
+                      : "border-transparent hover:border-foreground/[0.1] hover:bg-foreground/[0.05]",
+                  ),
             )}
           >
+            {isMinimalSlider ? (
+              <span
+                aria-hidden="true"
+                data-model-picker-minimal-indicator="true"
+                className="pointer-events-none absolute top-1.5 right-1.5 size-1.5 rounded-full bg-foreground/55"
+              />
+            ) : null}
             <AgentBrandLogo
               provider={badgeBrandId ?? sliderProvider ?? "custom"}
-              size={15}
-              className="shrink-0"
+              size={18}
+              className="mb-0.5 shrink-0"
               iconClassName="text-foreground"
             />
             <span
               data-model-picker-badge-model="true"
-              className="max-w-full truncate text-3xs font-medium leading-tight tracking-tight text-foreground/82"
+              className={cn(
+                "max-w-full truncate font-semibold leading-tight tracking-tight text-foreground/92",
+                badgeModelSizeClass,
+              )}
             >
               {badgeModelCodeName}
             </span>
             <span
               data-model-picker-brain-label="true"
               data-pmx-effort-badge-color="true"
-              className="max-w-full truncate pb-px text-3xs font-bold leading-snug tracking-tight tabular-nums"
+              className={cn(
+                "max-w-full truncate pb-px font-bold leading-snug tracking-tight tabular-nums",
+                badgeEffortSizeClass,
+              )}
             >
               {brainEffortLabel}
             </span>
@@ -1481,13 +1509,11 @@ function ComposerUnifiedOptionsFooterBody(props: {
       >
         {sliderNode ? (
           <div className="flex items-stretch">
-            {/* Bottom-left live telemetry tile (brand logo + model codename + semantic effort) aligned flush under w-15 rail */}
-            <div className="flex w-15 shrink-0 items-center justify-center border-r border-border bg-[var(--pmx-picker-rail-surface)] py-1">
-              {telemetryBadgeButton}
-            </div>
+            {/* Full-bleed bottom-left live telemetry tile (brand logo + model codename + semantic effort) aligned flush under w-15 rail */}
+            {telemetryBadgeButton}
 
             {/* Bottom-right compact animated reasoning slider with equidistant non-interactive scale ticks */}
-            <div className="flex min-w-0 flex-1 items-center px-3 py-1.5">{sliderNode}</div>
+            <div className="flex min-w-0 flex-1 items-center px-3.5 py-2">{sliderNode}</div>
           </div>
         ) : null}
 

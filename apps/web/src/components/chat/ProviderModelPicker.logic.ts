@@ -672,5 +672,41 @@ export function formatPickerBadgeModelCodeName(
     tokens.find((tok) => !/^(?:gpt|claude|gemini|model|chat)$/i.test(tok)) ??
     tokens[0] ??
     withoutVendor;
-  return meaningful.length > 8 ? meaningful.slice(0, 8) : meaningful;
+  return meaningful.length > 10 ? meaningful.slice(0, 10) : meaningful;
+}
+
+/**
+ * Estimates visual character width units for the 60px Monolith Console bottom-left
+ * telemetry tile so short labels stay crisp at 11px while longer codenames/efforts
+ * shrink gracefully before truncating.
+ */
+export function measureTelemetryVisualUnits(label: string): number {
+  let units = 0;
+  for (const ch of label) {
+    if (/[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]/.test(ch)) {
+      units += 1.75;
+    } else if (/[WM@#%&]/.test(ch)) {
+      units += 1.25;
+    } else if (/[ijlI1.,!|:'\s-]/.test(ch)) {
+      units += 0.55;
+    } else {
+      units += 1;
+    }
+  }
+  return units;
+}
+
+/**
+ * Picks an adaptive Tailwind font-size class for telemetry tile lines inside the 60px corner cell:
+ * - Normal length (<= 6.2 units, e.g. "Astra", "Max", "Sonnet", "Ultra"): 11px (1:1 Monolith Console)
+ * - Medium-long (6.2 < u <= 8.2, e.g. "Hydrogen", "DeepSeek"): 10px
+ * - Long (8.2 < u <= 10.2, e.g. "Ultracode", "Ultrathink"): 9px
+ * - Extreme (> 10.2): 8.5px (plus truncate fallback)
+ */
+export function resolveTelemetryLabelSizeClass(label: string): string {
+  const units = measureTelemetryVisualUnits(label.trim());
+  if (units <= 6.2) return "text-[11px]";
+  if (units <= 8.2) return "text-[10px]";
+  if (units <= 10.2) return "text-[9px]";
+  return "text-[8.5px]";
 }

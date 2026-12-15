@@ -1266,7 +1266,6 @@
   "aac0b58b7f4cdf82": "Ese paquete de extensión tiene metadatos ZIP64 no compatibles.",
   "443537afc73d5026": "Ese paquete de extensión supera el límite seguro de importación al descomprimirse.",
   "62c25956b16b0504": "Ese paquete de extensión tiene una tasa de compresión insegura.",
-  "a8f0276db3339399": "Falta {description} en el paquete de la extensión.",
   "36b1cd7641264948": "{description} tiene metadatos de tamaño ilegibles.",
   "4729ce248a213dfd": "{description} es demasiado grande.",
   "6dad018a9f69b92f": "Los includes del tema están anidados demasiado profundamente.",

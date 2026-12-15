@@ -335,7 +335,7 @@ export async function buildQqEnvironmentReport(options: {
   const selectedWslReport = targetDistro ? await inspectWslDistroDependencies(targetDistro) : null;
 
   const winLocalBlockers: string[] = [];
-  if (!isWin) winLocalBlockers.push("当前系统非 Windows，请改用 Linux / WSL 模式");
+  if (!isWin) winLocalBlockers.push("当前系统非 Windows，推荐直接使用「外部 OneBot v11 接入」模式");
   if (isWin && !windowsQqExecutable && runningQqProcesses.length === 0) {
     winLocalBlockers.push("未检测到本机 Windows NTQQ 客户端");
   }
@@ -418,6 +418,16 @@ export async function buildQqEnvironmentReport(options: {
     blockers: wslBlockers,
   };
 
+  const externalOneBot: QqModeAvailability = {
+    mode: "external-onebot",
+    available: true,
+    readiness: "ready",
+    summary: isWin
+      ? "全平台通用 · 直接连接已有 NapCatQQ / Lagrange.Core / 远端 OneBot v11 服务"
+      : "当前平台推荐 · 免本机 NeroNet 托管，直接连接 NapCatQQ (Docker) / Lagrange.Core 等 OneBot v11 服务",
+    blockers: [],
+  };
+
   return {
     platform: process.platform,
     checkedAt: Date.now(),
@@ -433,6 +443,7 @@ export async function buildQqEnvironmentReport(options: {
       "win-local": winLocal,
       "win-isolated": winIsolated,
       "wsl-linux": wslLinux,
+      "external-onebot": externalOneBot,
     },
   };
 }

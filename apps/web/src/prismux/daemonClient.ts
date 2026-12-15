@@ -666,7 +666,14 @@ export interface DaemonSyncTestResponse {
 
 export type DaemonUpdateChannel = "stable" | "prerelease";
 
-export type DaemonUpdatePackageKind = "setup-exe" | "portable-zip" | "split-7z-exe";
+export type DaemonUpdatePackageKind =
+  | "setup-exe"
+  | "portable-zip"
+  | "split-7z-exe"
+  | "mac-dmg"
+  | "mac-zip"
+  | "linux-appimage"
+  | "linux-deb";
 
 export interface DaemonUpdateSplitPartDto {
   name: string;

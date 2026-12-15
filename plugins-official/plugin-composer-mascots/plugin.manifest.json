@@ -9,5 +9,10 @@
   "behaviors": {
     "autostart": true,
     "requiresConfiguration": false
+  },
+  "platformSupport": {
+    "os": ["win32", "darwin", "linux"],
+    "summaryZh": "全平台（Win / macOS / Linux）",
+    "summaryEn": "All OS (Win / macOS / Linux)"
   }
 }

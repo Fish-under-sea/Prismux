@@ -1548,8 +1548,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                 data-model-picker-unified-rail="true"
                 className="flex w-15 shrink-0 flex-col overflow-hidden border-r border-border bg-[var(--pmx-picker-rail-surface)]"
               >
-                {/* Top-left 5-TIER Mode Cap (52px, flush with search bar / Monolith Console header) */}
-                <div className="flex h-13 shrink-0 items-center justify-center border-b border-border p-1.5">
+                {/* Top-left flush Mode Cap (60x52px, zero side pill, centered bottom active bar — 1:1 Monolith Console) */}
+                <div className="flex h-13 shrink-0 items-stretch border-b border-border">
                   <Tooltip>
                     <TooltipTrigger
                       render={
@@ -1566,29 +1566,39 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                           }
                           onClick={() => props.onToggleCustomGroupView?.()}
                           className={cn(
-                            "relative flex h-full w-full cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                            "relative flex h-full w-full cursor-pointer flex-col items-center justify-center gap-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                             isCustomGroupOpen
-                              ? "border-[var(--pmx-picker-cap-active-border)] bg-[var(--pmx-picker-cap-active-bg)] text-foreground"
+                              ? "bg-[var(--pmx-picker-cap-active-bg)] text-foreground"
                               : customEffortConfig.persistentEnabled && hasConfiguredCustomTiers
-                                ? "border-foreground/[0.1] bg-foreground/[0.045] text-foreground/90 hover:bg-foreground/[0.08]"
-                                : "border-transparent text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground",
+                                ? "bg-foreground/[0.035] text-foreground/90 hover:bg-foreground/[0.07]"
+                                : "text-muted-foreground hover:bg-foreground/[0.055] hover:text-foreground",
                           )}
                         >
+                          <LayersIcon className="size-4 shrink-0" aria-hidden="true" />
+                          <span
+                            className={cn(
+                              "leading-none font-bold",
+                              isZh
+                                ? "text-3xs tracking-wide"
+                                : "font-mono text-4xs tracking-wider uppercase",
+                            )}
+                          >
+                            {gt("5-Tier", { $context: "model picker 5-tier cap label" })}
+                          </span>
                           {isCustomGroupOpen ? (
                             <span
                               aria-hidden="true"
-                              className="pointer-events-none absolute top-1/2 -left-1.5 h-5 w-0.75 -translate-y-1/2 rounded-r-full bg-foreground/85"
+                              data-custom-group-bottom-bar="true"
+                              className="pointer-events-none absolute bottom-0 left-1/2 h-[2.5px] w-7 -translate-x-1/2 rounded-t-full bg-foreground/90"
                             />
                           ) : null}
-                          <LayersIcon className="size-3.5 shrink-0" aria-hidden="true" />
-                          <span className="font-mono text-4xs font-bold leading-none tracking-wider uppercase">
-                            5-TIER
-                          </span>
-                          {customEffortConfig.persistentEnabled && hasConfiguredCustomTiers ? (
+                          {!isCustomGroupOpen &&
+                          customEffortConfig.persistentEnabled &&
+                          hasConfiguredCustomTiers ? (
                             <span
                               aria-hidden="true"
                               data-custom-group-persistent-dot="true"
-                              className="pointer-events-none absolute top-1 right-1 size-1.5 rounded-full bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.75)] dark:bg-emerald-400"
+                              className="pointer-events-none absolute top-1.5 right-1.5 size-1.5 rounded-full bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.75)] dark:bg-emerald-400"
                             />
                           ) : null}
                         </button>

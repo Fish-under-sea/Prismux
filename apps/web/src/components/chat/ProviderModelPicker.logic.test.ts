@@ -3,7 +3,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   formatPickerBadgeModelCodeName,
+  measureTelemetryVisualUnits,
   resolveEffortSemanticColors,
+  resolveTelemetryLabelSizeClass,
   retainedModelWhileProviderLocked,
 } from "./ProviderModelPicker.logic";
 
@@ -44,5 +46,15 @@ describe("Monolith Console badge helpers", () => {
     expect(new Set([low.dark, med.dark, high.dark, max.dark, ultra.dark]).size).toBe(5);
     expect(new Set([low.light, med.light, high.light, max.light, ultra.light]).size).toBe(5);
     expect(max.dark).not.toBe(max.light);
+  });
+
+  it("adaptively shrinks telemetry badge typography only when label width approaches 60px limit", () => {
+    expect(measureTelemetryVisualUnits("Astra")).toBeLessThanOrEqual(6.2);
+    expect(resolveTelemetryLabelSizeClass("Astra")).toBe("text-[11px]");
+    expect(resolveTelemetryLabelSizeClass("Max")).toBe("text-[11px]");
+    expect(resolveTelemetryLabelSizeClass("Sonnet")).toBe("text-[11px]");
+    expect(resolveTelemetryLabelSizeClass("Hydrogen")).toBe("text-[10px]");
+    expect(resolveTelemetryLabelSizeClass("Ultracode")).toBe("text-[9px]");
+    expect(resolveTelemetryLabelSizeClass("SuperLongCodename")).toBe("text-[8.5px]");
   });
 });

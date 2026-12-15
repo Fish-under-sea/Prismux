@@ -45,9 +45,10 @@ export function computeInitialModeConfirmed(input: {
   readonly licenseAccepted: boolean;
   readonly isInstanceRunning: boolean;
   readonly allActiveDepsReady?: boolean | undefined;
-  readonly activeMode?: "win-local" | "win-isolated" | "wsl-linux" | undefined;
+  readonly activeMode?: "win-local" | "win-isolated" | "wsl-linux" | "external-onebot" | undefined;
   readonly wslDistro?: string | undefined;
 }): boolean {
+  if (input.activeMode === "external-onebot") return true;
   if (input.isInstanceRunning) return true;
   if (!input.licenseAccepted) return false;
   if (input.allActiveDepsReady === true) return true;
@@ -58,16 +59,20 @@ export function computeInitialModeConfirmed(input: {
 
 /**
  * Ordered 4-step onboarding state machine:
- * 1. Confirm PolyForm non-commercial license (persisted until explicitly revoked)
- * 2. Select runtime mode (3-in-1)
- * 3. Prepare mode-specific dependencies
- * 4. Start instance & scan QR
+ * 1. Confirm PolyForm non-commercial license (persisted until explicitly revoked; bypassed in external-onebot mode)
+ * 2. Select runtime mode (4-in-1)
+ * 3. Prepare mode-specific dependencies (immediately ready in external-onebot mode)
+ * 4. Start instance & scan QR / Connect external OneBot
  */
 export function computeActiveGuideStep(input: {
   readonly licenseAccepted: boolean;
   readonly modeConfirmed: boolean;
   readonly allActiveDepsReady: boolean;
+  readonly activeMode?: "win-local" | "win-isolated" | "wsl-linux" | "external-onebot" | undefined;
 }): QqGuideStep {
+  if (input.activeMode === "external-onebot") {
+    return input.modeConfirmed ? 4 : 2;
+  }
   if (!input.licenseAccepted) return 1;
   if (!input.modeConfirmed) return 2;
   if (!input.allActiveDepsReady) return 3;
@@ -135,7 +140,7 @@ export function deriveQqRealtimeStatus(input: {
   readonly qrPhase?: string | null | undefined;
   readonly hasQrImage: boolean;
   readonly lastError?: string | null | undefined;
-  readonly activeMode: "win-local" | "win-isolated" | "wsl-linux";
+  readonly activeMode: "win-local" | "win-isolated" | "wsl-linux" | "external-onebot";
   readonly currentGuideStep: QqGuideStep;
 }): QqRealtimeStatusView {
   if (!input.loaded) {
@@ -195,6 +200,21 @@ export function deriveQqRealtimeStatus(input: {
         "OneBot v11 实时链路正常（内置心跳保活与断线自动重连），可在右侧配置主秘书路由或发起本地环回自测。",
       step4Done: true,
       step4Detail: input.botUin ? `已在线 · ${input.botUin}` : "已在线",
+      shouldShowVirtualScreenTrigger: false,
+    };
+  }
+
+  if (input.activeMode === "external-onebot" && !input.wsConnected) {
+    return {
+      kind: "stopped",
+      tone: "muted",
+      pulse: false,
+      badgeLabel: "等待外部 OneBot 连接",
+      headline: "外部 OneBot v11 模式就绪（全平台通用）",
+      description:
+        "请在右侧填写外部 NapCatQQ（Docker / 本机）或 Lagrange.Core 的 OneBot v11 WebSocket 地址与 Token，点击保存后自动建立连接。",
+      step4Done: false,
+      step4Detail: "等待外部连接",
       shouldShowVirtualScreenTrigger: false,
     };
   }

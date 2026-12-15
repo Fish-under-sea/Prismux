@@ -1115,6 +1115,17 @@ export class QqRuntimeController {
   }
 
   async probeStatusForMode(mode: QqRuntimeMode): Promise<NeroNetStatusProbe> {
+    if (mode === "external-onebot") {
+      return {
+        reachable: true,
+        ready: true,
+        waitingForLogin: false,
+        state: "external",
+        reason: null,
+        selfId: this.botUin,
+        rawStatusCode: 200,
+      };
+    }
     const statusPort =
       mode === "win-isolated"
         ? this.settings.winIsolatedStatusPort
@@ -1530,11 +1541,18 @@ export class QqRuntimeController {
     readonly reason: string;
     readonly detail: string;
   }> {
+    if (mode === "external-onebot") {
+      return {
+        ready: false,
+        reason: "external-onebot-direct",
+        detail: "外部 OneBot v11 接入模式无需拉起本机 NeroNet，直接通过 OneBot WebSocket 连接",
+      };
+    }
     if (process.platform !== "win32" && !this.startModeOverride) {
       return {
         ready: false,
         reason: "unsupported-platform",
-        detail: `当前平台 ${process.platform} 需手动接入外部 OneBot`,
+        detail: `当前平台 ${process.platform} 请使用「外部 OneBot v11 接入」模式`,
       };
     }
 
@@ -1626,7 +1644,8 @@ export class QqRuntimeController {
     const nextMode: QqRuntimeMode =
       patch.activeMode === "win-local" ||
       patch.activeMode === "win-isolated" ||
-      patch.activeMode === "wsl-linux"
+      patch.activeMode === "wsl-linux" ||
+      patch.activeMode === "external-onebot"
         ? patch.activeMode
         : this.settings.activeMode;
 
@@ -1948,6 +1967,27 @@ export class QqRuntimeController {
     if (mode !== this.settings.activeMode) {
       this.updateSettings({ activeMode: mode });
     }
+    if (mode === "external-onebot") {
+      await this.stopMode({ preserveExternalWslSupervisor: true });
+      this.runningMode = "external-onebot";
+      this.ownedOrAdoptedRuntime = false;
+      this.phase = "ready";
+      this.lastError = null;
+      this.accountMismatch = null;
+      this.statusMessage = "已切换至外部 OneBot v11 接入模式，请直接配置并连接外部 OneBot 服务。";
+      this.qr = {
+        phase: "idle",
+        mode: "external-onebot",
+        imageDataUrl: null,
+        message:
+          "外部 OneBot v11 模式无需内置扫码，请在外部 NapCatQQ / Lagrange.Core 客户端完成登录。",
+        updatedAt: Date.now(),
+        expiresAt: null,
+        targetPid: null,
+        hintAutoLogin: false,
+      };
+      return this.getSnapshot();
+    }
     if (!this.settings.licenseAccepted) {
       throw new Error(
         `启动前请先确认 ${NERONET_ATTRIBUTION.projectName} (${NERONET_ATTRIBUTION.licenseName}) 许可协议与风险提示。`,
@@ -2076,7 +2116,7 @@ export class QqRuntimeController {
     // Only explicit (pre-dispose) stopMode() calls may probe and stop an external unowned WSL supervisor.
     // Disposing a controller that never launched/adopted a runtime must NEVER assassinate a live WSL instance.
     const allowStrayCheck = !this.disposed;
-    if (prevMode) {
+    if (prevMode && prevMode !== "external-onebot") {
       if (!(skipWslStop && prevMode === "wsl-linux")) {
         await this.stopManagedNeroNetSupervisor(prevMode, prevIsolatedHome, prevWslDistro);
       }
@@ -3115,14 +3155,20 @@ export class QqRuntimeController {
   }
 
   private loadPersistedSettings(): QqModeRuntimeSettings {
+    const platformDefaultMode: QqRuntimeMode =
+      process.platform === "win32" ? DEFAULT_QQ_MODE_SETTINGS.activeMode : "external-onebot";
+    const defaultSettings: QqModeRuntimeSettings = {
+      ...DEFAULT_QQ_MODE_SETTINGS,
+      activeMode: platformDefaultMode,
+    };
     try {
       if (!existsSync(this.settingsFilePath)) {
-        return { ...DEFAULT_QQ_MODE_SETTINGS };
+        return defaultSettings;
       }
       const parsed: unknown = JSON.parse(readFileSync(this.settingsFilePath, "utf8"));
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
         backupCorruptConfigFileSync(this.settingsFilePath);
-        return { ...DEFAULT_QQ_MODE_SETTINGS };
+        return defaultSettings;
       }
       const raw = parsed as Record<string, unknown>;
       const validPort = (v: unknown, fallback: number): number =>
@@ -3133,9 +3179,10 @@ export class QqRuntimeController {
         activeMode:
           raw["activeMode"] === "win-local" ||
           raw["activeMode"] === "win-isolated" ||
-          raw["activeMode"] === "wsl-linux"
+          raw["activeMode"] === "wsl-linux" ||
+          raw["activeMode"] === "external-onebot"
             ? raw["activeMode"]
-            : DEFAULT_QQ_MODE_SETTINGS.activeMode,
+            : platformDefaultMode,
         winLocalBotPid: validNullablePid(
           raw["winLocalBotPid"],
           DEFAULT_QQ_MODE_SETTINGS.winLocalBotPid,

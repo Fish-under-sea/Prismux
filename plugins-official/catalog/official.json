@@ -24,7 +24,12 @@
       "modelVisible": false,
       "sha256": "accaa54bcb160b5b777879dd1ab3efd677512c55c60d4efeac7deff75b476d16",
       "bytes": 1131896,
-      "status": "verified"
+      "status": "verified",
+      "platformSupport": {
+        "os": ["win32", "darwin", "linux"],
+        "summaryZh": "全平台外部 OneBot · 一键托管限 Win",
+        "summaryEn": "All OS External OneBot · Managed on Win"
+      }
     },
     {
       "id": "composer-mascots",
@@ -39,7 +44,12 @@
       "modelVisible": false,
       "sha256": "060336b3d6ae1f7ff8f9900dc49278e8f49895fdfb91b279cf0a6fd2447b1ab5",
       "bytes": 8155498,
-      "status": "verified"
+      "status": "verified",
+      "platformSupport": {
+        "os": ["win32", "darwin", "linux"],
+        "summaryZh": "全平台（Win / macOS / Linux）",
+        "summaryEn": "All OS (Win / macOS / Linux)"
+      }
     }
   ],
   "retiredPlugins": [

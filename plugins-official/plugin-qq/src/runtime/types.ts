@@ -1,4 +1,4 @@
-export type QqRuntimeMode = "win-local" | "win-isolated" | "wsl-linux";
+export type QqRuntimeMode = "win-local" | "win-isolated" | "wsl-linux" | "external-onebot";
 
 export type QqLifecyclePhase =
   | "stopped"

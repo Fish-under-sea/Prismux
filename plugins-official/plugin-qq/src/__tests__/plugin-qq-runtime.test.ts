@@ -985,6 +985,13 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
               summary: "",
               blockers: [],
             },
+            "external-onebot": {
+              mode: "external-onebot",
+              available: true,
+              readiness: "ready",
+              summary: "",
+              blockers: [],
+            },
           },
         };
       };

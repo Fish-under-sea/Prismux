@@ -260,6 +260,11 @@ function TierEffortSelect(props: {
     : props.value
       ? formatEffortTickLabel(props.value).tickLabel
       : "-";
+  const valueSemantic = resolveEffortSemanticColors(props.value || currentLabel);
+  const valueSemanticStyle = {
+    "--pmx-effort-color-dark": valueSemantic.dark,
+    "--pmx-effort-color-light": valueSemantic.light,
+  } as CSSProperties;
 
   return (
     <Select
@@ -286,7 +291,11 @@ function TierEffortSelect(props: {
             : "border-[var(--pmx-picker-slot-border)] bg-[var(--pmx-picker-slot-bg)] hover:border-[var(--pmx-picker-slot-hover-border)] hover:bg-[var(--pmx-picker-slot-hover-bg)]",
         )}
       >
-        <span className="min-w-0 flex-1 truncate text-left text-2xs font-medium tabular-nums">
+        <span
+          data-pmx-effort-badge-color={props.value ? "true" : undefined}
+          style={props.value ? valueSemanticStyle : undefined}
+          className="min-w-0 flex-1 truncate text-left text-2xs font-semibold tabular-nums"
+        >
           {currentLabel}
         </span>
       </SelectTrigger>
@@ -428,7 +437,7 @@ export const CustomEffortGroupView = memo(function CustomEffortGroupView(props: 
           <span
             data-custom-effort-status-badge={isPresetActive ? "active" : "standby"}
             className={cn(
-              "inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9px] font-semibold tracking-wider uppercase",
+              "inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-semibold tracking-wide",
               isPresetActive
                 ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:border-emerald-400/25 dark:bg-emerald-400/10 dark:text-emerald-300"
                 : "border-foreground/[0.1] bg-foreground/[0.04] text-muted-foreground",
@@ -441,7 +450,9 @@ export const CustomEffortGroupView = memo(function CustomEffortGroupView(props: 
                 isPresetActive ? "bg-emerald-500 dark:bg-emerald-400" : "bg-muted-foreground/45",
               )}
             />
-            {isPresetActive ? "ACTIVE" : "STANDBY"}
+            {isPresetActive
+              ? gt("Active", { $context: "5-tier preset status" })
+              : gt("Standby", { $context: "5-tier preset status" })}
           </span>
         </div>
 
@@ -589,7 +600,7 @@ export const CustomEffortGroupView = memo(function CustomEffortGroupView(props: 
                 "group/tier flex min-h-11 flex-1 items-center gap-2 rounded-xl border px-2.5 transition-colors",
                 isActiveRow
                   ? "border-[var(--pmx-picker-row-active-border)] bg-[var(--pmx-picker-row-active-bg)]"
-                  : "border-transparent bg-foreground/[0.02] hover:border-foreground/[0.08] hover:bg-foreground/[0.035]",
+                  : "border-foreground/[0.055] bg-foreground/[0.02] hover:border-foreground/[0.1] hover:bg-foreground/[0.04]",
               )}
             >
               {/* Progressive vertical intensity pillar + clickable tier label */}
@@ -628,14 +639,14 @@ export const CustomEffortGroupView = memo(function CustomEffortGroupView(props: 
                   }}
                 />
                 <span
-                  data-pmx-effort-badge-color={isActiveRow ? "true" : undefined}
+                  data-pmx-effort-badge-color="true"
                   className={cn(
-                    "text-2xs tracking-tight tabular-nums",
+                    "text-2xs tracking-tight tabular-nums transition-opacity",
                     isActiveRow
-                      ? "font-bold"
+                      ? "font-bold opacity-100"
                       : mapping
-                        ? "font-semibold text-foreground/85"
-                        : "font-medium text-muted-foreground/65",
+                        ? "font-semibold opacity-88"
+                        : "font-medium opacity-50",
                   )}
                 >
                   {meta.label}
