@@ -40,9 +40,9 @@ Uniting a <strong>24/7 persistent Chief Secretary, QQ / Email remote loops &amp;
 <br>
 
 <p>
-  <img src="assets/readme/hero-demo-v02.gif" width="100%" alt="Prismux v1.0.0 live Electron 44 GPU demo: 8-zone Liquid Glass, 16-frame running-chibi effort slider, arbitrary splits, and 24-hour dynamic sky">
+  <img src="assets/readme/hero-demo-v100.gif" width="100%" alt="Prismux v1.0.0 live Electron 44 GPU demo: 8-zone Liquid Glass, four-season &amp; festival physics, Option C 5-tier model picker, 2×2 Split Anything, and pixel AI mascots">
   <br>
-  <sub><strong>Live Electron 44 GPU Capture</strong> (<a href="assets/readme/hero-demo-v02.webp">View 1200×750 Animated WebP</a>): Tune <strong>8-Zone Liquid Glass</strong> live over animated wallpapers, sweep the <strong>16-frame running-chibi effort slider</strong>, and work in <strong>2×2 Split Anything</strong> grids beneath the <strong>24-hour living sky</strong>.</sub>
+  <sub><strong>Live Electron 44 GPU Capture</strong> (<a href="assets/readme/hero-demo-v100.webp">View 1200×750 Animated WebP</a>): Experience <strong>8-Zone Liquid Glass</strong>, the <strong>Option C 5-tier model console &amp; compact effort slider</strong>, <strong>four-season context buildup &amp; festival easter eggs</strong>, <strong>pixel AI companions</strong>, and <strong>2×2 Split Anything</strong> live.</sub>
 </p>
 
 </div>
@@ -74,38 +74,50 @@ The current stable release is **`Prismux v1.0.0`** (tag `v1.0.0`, stable non-pre
 <table>
   <tr>
     <td width="50%" align="center" valign="top">
-      <img src="assets/readme/01-workbench-orca-sidebar-v02.png" width="100%" alt="Prismux compact tree sidebar, 24-hour dynamic sky, and 8-zone liquid glass workbench">
+      <img src="assets/readme/01-workbench-orca-sidebar-v100.png" width="100%" alt="Prismux v1.0.0 compact tree sidebar, 24-hour dynamic sky, spring blossom buildup, and pixel AI mascot workbench">
       <br>
-      <sub><strong>Compact Tree Sidebar &amp; 24-Hour Living Sky</strong>: Host-grouped project workspaces with a permanently pinned Chief Secretary entry, a smooth 24-hour living sky header, and a quiet resource/quota status bar.</sub>
+      <sub><strong>Compact Tree Sidebar &amp; 24-Hour Living Sky</strong>: Host-grouped workspaces with a permanently pinned Chief Secretary entry, a 24-hour living sky header, and seasonal composer roof props alongside pixel AI companions.</sub>
     </td>
     <td width="50%" align="center" valign="top">
-      <img src="assets/readme/02-glass-8zones-bubble-overview-v02.png" width="100%" alt="Prismux 8-zone liquid glass user bubble, translucent Overview panel, and native KaTeX math">
+      <img src="assets/readme/02-glass-8zones-bubble-overview-v100.png" width="100%" alt="Prismux v1.0.0 8-zone liquid glass user bubble, translucent Overview panel, native KaTeX math, and winter snow buildup">
       <br>
-      <sub><strong>8-Zone Liquid Glass &amp; Session Overview</strong>: Directional Fresnel highlight bubbles, default-ON KaTeX math rendering, and a translucent Overview card tracking cited files, skills, MCP tools, and links.</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center" valign="top">
-      <img src="assets/readme/03-split-anything-2x2-v02.png" width="100%" alt="Prismux 2×2 Split Anything grid over live GPU wallpaper">
-      <br>
-      <sub><strong>Split Anything Arbitrary Grids</strong>: Arrange multiple coding agents and live Terminals in recursive horizontal/vertical splits with crisp dividers and zero interior corner clutter over animated wallpapers.</sub>
-    </td>
-    <td width="50%" align="center" valign="top">
-      <img src="assets/readme/04-codex-picker-dsh-effort-v02.png" width="100%" alt="Prismux model picker and 16-frame running-chibi reasoning effort slider">
-      <br>
-      <sub><strong>Instant Agent Switching &amp; 16-Frame Effort Slider</strong>: Switch across all agents from one bar, with model-aware 16-frame animated runner sliders across 9 families, 7 effort levels, and Fast / Ultra Fast toggles.</sub>
+      <sub><strong>8-Zone Liquid Glass &amp; Session Overview</strong>: Directional Fresnel highlight bubbles, default-ON inline/display KaTeX math rendering, translucent Overview card, and frosted winter snow &amp; snowman companion.</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center" valign="top">
-      <img src="assets/readme/05-glass-8zones-drawer-v02.png" width="100%" alt="Prismux right-side live appearance and wallpaper drawer">
+      <img src="assets/readme/03-split-anything-2x2-v100.png" width="100%" alt="Prismux v1.0.0 2×2 Split Anything grid with dual integrated terminals">
       <br>
-      <sub><strong>Live Appearance &amp; Wallpaper Drawer</strong>: Switch between 6 poetic substrates, fine-tune all 8 frosted-glass zones, and manage local images, videos, and Steam Workshop wallpapers without leaving your chat.</sub>
+      <sub><strong>Split Anything Arbitrary Grids</strong>: Arrange multiple coding agents and dual live Terminals in recursive 2×2 splits with crisp dividers, zero interior corner clutter, and autumn maple atmosphere.</sub>
     </td>
     <td width="50%" align="center" valign="top">
-      <img src="assets/readme/06-settings-appearance-v02.png" width="100%" alt="Prismux full-width settings center and live theme preview">
+      <img src="assets/readme/04-model-picker-5tier-effort-v100.png" width="100%" alt="Prismux v1.0.0 Option C cross-harness model picker, 5-tier custom effort groups, and compact effort slider">
       <br>
-      <sub><strong>Full-Width Settings Center</strong>: Unified full-width layout across Agent configuration, Chief Secretary memory, live appearance preview, Plugin Center, legal notices, and dual-route updates.</sub>
+      <sub><strong>Option C Cross-Harness Picker &amp; 5-Tier Effort Console</strong>: Unified left rail for custom 5-tier effort presets &amp; all agent harnesses, continuous cross-harness scrolling with vendor logos, and a compact notchless animated effort slider.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="assets/readme/05-glass-8zones-drawer-v100.png" width="100%" alt="Prismux v1.0.0 right-side live appearance and 8-zone liquid glass drawer">
+      <br>
+      <sub><strong>Live Appearance &amp; 8-Zone Glass Drawer</strong>: Sweep smoothly across Light / Dark / Glass, pick from 6 poetic substrates (Starry Violet, etc.), and tune independent opacity &amp; blur for all 8 surfaces without leaving your chat.</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="assets/readme/06-settings-appearance-v100.png" width="100%" alt="Prismux v1.0.0 full-width settings center and live theme preview">
+      <br>
+      <sub><strong>Full-Width Settings Center</strong>: Reorganized full-width settings covering Appearance, Agents &amp; Chief Memory, on-demand Plugin Center, compliance guardrails, and dual-route Stable / Beta updates.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="assets/readme/07-seasonal-four-seasons-v100.png" width="100%" alt="Prismux v1.0.0 four-season context buildup collage across Spring, Summer, Autumn, and Winter">
+      <br>
+      <sub><strong>24 Solar Terms &amp; Four-Season Physics Engine</strong>: Automatically evolves with your timezone across Spring blossoms, Summer fireflies &amp; chilled melon, Autumn crimson maple, and Winter snowdrifts scaled by live thread context.</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="assets/readme/08-seasonal-festival-control-v100.png" width="100%" alt="Prismux v1.0.0 Seasonal and Festival Control Panel with Spring Festival golden crown easter egg">
+      <br>
+      <sub><strong>12 Chinese &amp; Western Festivals + Control Panel (<code>Ctrl+Alt+S</code>)</strong>: Custom vendor logo wreaths, 5-quote rotating festival greetings, and interactive roof props (shown: Spring Festival golden lanterns), with live buildup &amp; compaction preview.</sub>
     </td>
   </tr>
 </table>

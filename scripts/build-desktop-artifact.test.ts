@@ -616,6 +616,18 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.strictEqual(winConfig.artifactName, "Prismux-${version}-win-${arch}.${ext}");
         assert.strictEqual(macConfig.artifactName, "Prismux-${version}-mac-${arch}.${ext}");
         assert.strictEqual(linuxConfig.artifactName, "Prismux-${version}-linux-${arch}.${ext}");
+        const linuxExtraFiles = (
+          linuxConfig.linux as { extraFiles?: ReadonlyArray<{ from: string; to: string }> }
+        ).extraFiles;
+        assert.ok(
+          Array.isArray(linuxExtraFiles) &&
+            linuxExtraFiles.some(
+              (item) =>
+                item.from.endsWith("io.prismux.desktop.metainfo.xml") &&
+                item.to === "usr/share/metainfo/io.prismux.desktop.metainfo.xml",
+            ),
+          "Linux buildConfig must embed AppStream metainfo into AppImage usr/share/metainfo/",
+        );
       }),
   );
 

@@ -3609,6 +3609,12 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
           StartupWMClass: "io.prismux.desktop",
         },
       },
+      extraFiles: [
+        {
+          from: path.join(repoRoot, "apps/desktop/resources/linux/io.prismux.desktop.metainfo.xml"),
+          to: "usr/share/metainfo/io.prismux.desktop.metainfo.xml",
+        },
+      ],
     };
     // electron-updater replaces an installed AppImage in place only when its name has no x.y.z version.
     if (buildConfig.publish) {

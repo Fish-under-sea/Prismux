@@ -40,9 +40,9 @@
 <br>
 
 <p>
-  <img src="assets/readme/hero-demo-v02.gif" width="100%" alt="Prismux v1.0.0 Electron 44 GPU 实机演示：8 分区液态玻璃、16 帧动态思考强度滑条、任意分屏与 24 小时动态天穹">
+  <img src="assets/readme/hero-demo-v100.gif" width="100%" alt="Prismux v1.0.0 Electron 44 GPU 实机演示：8 分区液态玻璃、春夏秋冬四季流转与春节彩蛋、五档自定义思考分组、2×2 任意分屏与灵檐像素伴宠">
   <br>
-  <sub><strong>实机 Electron 44 GPU 演示</strong>（<a href="assets/readme/hero-demo-v02.webp">查看 1200×750 高清 Animated WebP</a>）：实时调节 <strong>8 分区液态玻璃</strong> 通透折射、滑动 <strong>16 帧奔跑小人推理强度条</strong> 并切换加速模式、以及在 <strong>2×2 任意分屏</strong> 与 <strong>24 小时动态天穹</strong> 下并行协作。</sub>
+  <sub><strong>实机 Electron 44 GPU 演示</strong>（<a href="assets/readme/hero-demo-v100.webp">查看 1200×750 高清 Animated WebP</a>）：实景展示 <strong>8 分区液态玻璃</strong>、<strong>方案 C 五档模型选择与紧凑动态思考条</strong>、<strong>春夏秋冬四季物理堆料与春节彩蛋</strong>、<strong>灵檐像素 AI 娘伴宠</strong> 及 <strong>2×2 任意分屏</strong>。</sub>
 </p>
 
 </div>
@@ -74,38 +74,50 @@
 <table>
   <tr>
     <td width="50%" align="center" valign="top">
-      <img src="assets/readme/01-workbench-orca-sidebar-v02.png" width="100%" alt="Prismux 紧凑树状侧边栏、24 小时动态天穹与 8 分区液态玻璃主工作台">
+      <img src="assets/readme/01-workbench-orca-sidebar-v100.png" width="100%" alt="Prismux v1.0.0 紧凑树状侧边栏、24 小时动态天穹、春樱堆料与灵檐像素伴宠主工作台">
       <br>
-      <sub><strong>紧凑树状侧边栏 + 24 小时动态天穹</strong>：左侧按宿主机与项目分组呈现会话与主秘书常驻入口，顶部 24 小时天穹随真实时间柔和演进，底部精简状态栏实时展示系统资源与额度。</sub>
+      <sub><strong>紧凑树状侧边栏 + 24 小时动态天穹</strong>：左侧按宿主机与项目分组呈现会话与主秘书常驻入口，顶部 24 小时星穹随真实时间柔和演进，输入框屋檐呈现季节堆料与像素 AI 娘伴宠。</sub>
     </td>
     <td width="50%" align="center" valign="top">
-      <img src="assets/readme/02-glass-8zones-bubble-overview-v02.png" width="100%" alt="Prismux 8 分区液态玻璃用户气泡、通透概览面板与原生 KaTeX 数学公式">
+      <img src="assets/readme/02-glass-8zones-bubble-overview-v100.png" width="100%" alt="Prismux v1.0.0 8 分区液态玻璃用户气泡、通透概览面板、原生 KaTeX 数学公式与冬雪彩蛋">
       <br>
-      <sub><strong>8 分区液态玻璃 + 独立会话概览</strong>：方向性 Fresnel 微光气泡、默认开启的 KaTeX 数学渲染，以及右侧清透概览卡片集中展示引用文件、已用技能、MCP 服务与外链。</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center" valign="top">
-      <img src="assets/readme/03-split-anything-2x2-v02.png" width="100%" alt="Prismux 2×2 任意分屏工作台与实时动态壁纸">
-      <br>
-      <sub><strong>任意递归分屏（Split Anything）</strong>：多智能体对话与多终端自由左右/上下拆分，内交界零圆角、细线分隔，在动态壁纸与液态玻璃下流畅稳定运行。</sub>
-    </td>
-    <td width="50%" align="center" valign="top">
-      <img src="assets/readme/04-codex-picker-dsh-effort-v02.png" width="100%" alt="Prismux 模型选择器与 16 帧奔跑小人思考强度滑条">
-      <br>
-      <sub><strong>多代理一键切换 + 16 帧思考强度滑条</strong>：纯 Logo 快速切换全部智能体，模型识别动态思考条内置 9 大家族 10 款 16 帧奔跑小人形象与 7 档推理强度及加速模式切换。</sub>
+      <sub><strong>8 分区液态玻璃 + 独立会话概览</strong>：方向性 Fresnel 微光气泡、开箱即染的 KaTeX 行内/块级数学公式、清透会话概览卡片，以及冬日积雪挂霜与雪人像素伴宠同框。</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center" valign="top">
-      <img src="assets/readme/05-glass-8zones-drawer-v02.png" width="100%" alt="Prismux 右侧外观与壁纸实时调节抽屉">
+      <img src="assets/readme/03-split-anything-2x2-v100.png" width="100%" alt="Prismux v1.0.0 2×2 任意分屏工作台与双集成终端">
       <br>
-      <sub><strong>就地外观与多源壁纸抽屉</strong>：无需离开当前对话即可切换 6 款诗意基底、精调 8 大分区的玻璃通透度与模糊度，并管理本地图片、视频与 Steam 创意工坊壁纸。</sub>
+      <sub><strong>任意递归分屏（Split Anything）</strong>：多智能体对话与双集成终端自由左右/上下拆分，内交界零圆角、细线分隔，在动态壁纸、液态玻璃与秋枫堆料下流畅并行。</sub>
     </td>
     <td width="50%" align="center" valign="top">
-      <img src="assets/readme/06-settings-appearance-v02.png" width="100%" alt="Prismux 全宽低密度设置中心与外观配色预览">
+      <img src="assets/readme/04-model-picker-5tier-effort-v100.png" width="100%" alt="Prismux v1.0.0 方案 C 跨 Harness 模型选择器、五档思考分组与紧凑动态思考滑条">
       <br>
-      <sub><strong>全宽低密度设置中心</strong>：所有设置页面采用统一全宽布局，涵盖智能体配置、秘书记忆、外观配色实时预览、插件市场、合规声明与国内外双源测速更新。</sub>
+      <sub><strong>方案 C 跨 Harness 模型选择器 + 五档思考分组</strong>：左侧固定「五档」与全代理图标导轨、右侧跨 Harness 无缝滚选全厂商模型，底部紧凑无刻度杠动态小人思考滑条支持加速档切换。</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="assets/readme/05-glass-8zones-drawer-v100.png" width="100%" alt="Prismux v1.0.0 右侧外观与 8 分区液态玻璃实时调节抽屉">
+      <br>
+      <sub><strong>就地外观与 8 分区玻璃抽屉</strong>：无需离开当前对话即可在浅色/深色/玻璃间滑动切换、挑选 6 款诗意基底（星语紫夜等）并精调 8 大分区的独立通透度与模糊半径。</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="assets/readme/06-settings-appearance-v100.png" width="100%" alt="Prismux v1.0.0 全宽低密度设置中心与主题配色预览">
+      <br>
+      <sub><strong>全宽低密度设置中心</strong>：重构分级导航的全宽布局，统一承载主题与玻璃、智能体与秘书记忆、按需插件中心、合规护栏及国内外双源正式版 / Beta 测速更新。</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="assets/readme/07-seasonal-four-seasons-v100.png" width="100%" alt="Prismux v1.0.0 春夏秋冬四季物理堆料与互动道具实景四联图">
+      <br>
+      <sub><strong>24 节气春夏秋冬物理堆料引擎</strong>：按本机时区自动演进「春·立春落樱 / 夏·夏至萤火 / 秋·秋分红枫 / 冬·大雪积雪」，堆料厚度随会话上下文动态生长，并与灵檐 AI 娘伴宠原生联动。</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="assets/readme/08-seasonal-festival-control-v100.png" width="100%" alt="Prismux v1.0.0 切换节气与节日控制台与春节鎏金花环专属彩蛋">
+      <br>
+      <sub><strong>12 中西节日彩蛋 + 节气控制台（<code>Ctrl+Alt+S</code>）</strong>：节日当天自动点亮专属厂商花环、随机 5 句节日语录与屋檐彩蛋（如图示春节鎏金灯笼），控制台支持随时试看堆料与压缩抖落。</sub>
     </td>
   </tr>
 </table>
