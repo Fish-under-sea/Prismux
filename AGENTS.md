@@ -75,11 +75,11 @@
 ## 五、标准发版与四端交付门禁
 
 1. **版本递进、双更新通道与命名口径**：
-   - **双更新通道**：软件内更新统一精简为 **「正式版」**（默认，不接收预发布）与 **「先行版」**（发布前测试用，如 `-rc.N` / `-beta.N`，全量验收通过后再打包无后缀正式版）。
-   - **递进与满 9 进 1**：未指定版本时按改动量级抉择——正式版常规新功能/修复按修订号 `+0.0.1`（发布前测试先走 `x.y.z-rc.1..N`；修补/微调仅 RC `+1`）；严禁未经要求 `+0.1` 跳级；**满 9 进 1**（如 `1.0.9` → `1.1.0`，禁 `1.0.10`）；大版本跨级（如 `0.x` → `1.0.0`、`1.x` → `2.0.0`）须用户明确确认。
-   - **正式版 vs 先行版标签与大小写**：
-     - **正式版**（无预发布后缀，如 `1.0.0`）：Tag `v1.0.0`、Release 标题 `Prismux v1.0.0`、GitHub `--latest` + `isPrerelease: false`、Gitee `prerelease: false`、npm 发布不带 prerelease tag（使用默认 `latest`）。
-     - **先行版**（发布前测试，如 `0.6.1-rc.2` / `1.0.1-rc.1`）：SemVer / Tag / `package.json` / npm 用小写 `rc`（npm 带 `--tag rc`），Release 标题 / UI / 文档用大写 `RC`（`Prismux v0.6.1-RC.2`）。在 `v1.0.0` 正式版发布前过渡期 GitHub 暂标 `--latest`；**自 `v1.0.0` 正式版上线起，所有先行版在 GitHub 须标 `--prerelease`（不覆写 `--latest`）、Gitee 标 `prerelease: true`**，保证默认「正式版」通道用户只接收正式版、开启「先行版」才接收测试版。
+   - **双更新通道**：软件内更新统一精简为 **「正式版」**（默认，不接收预发布）与 **「先行版」**（发布前测试用，**仅使用 `beta`**，全量跑通验收后再打包无后缀正式版；`v1.0.0` 正式版上线后正式废除 `rc` / `alpha` / `preview` 后缀，历史旧标签仅作更新器向后兼容识别）。
+   - **递进与满 9 进 1**：未指定版本时按改动量级抉择——正式版常规新功能/修复按修订号 `+0.0.1`（发版前测试先走 `x.y.z-beta.1..N`；测试期修补/微调仅 Beta `+1`）；严禁未经要求 `+0.1` 跳级；**满 9 进 1**（如 `1.0.9` → `1.1.0`，禁 `1.0.10`）；大版本跨级（`1.x` → `2.0.0`）须用户明确确认。
+   - **正式版 vs 先行版（Beta）标签与大小写**：
+     - **正式版**（无预发布后缀，如 `1.0.0` / `1.0.1`）：Tag `v1.0.0`、Release 标题 `Prismux v1.0.0`、GitHub `--latest` + `isPrerelease: false`、Gitee `prerelease: false`、npm 发布不带 prerelease tag（使用默认 `latest`）。
+     - **先行版（仅 Beta）**（发布前测试，如 `1.0.1-beta.1`）：SemVer / Tag / `package.json` / npm 用小写 `beta`（npm 带 `--tag beta`），Release 标题 / UI / 文档用 `Beta`（`Prismux v1.0.1-Beta.1`）；在 GitHub 须标 `--prerelease`（不覆写 `--latest`）、Gitee 标 `prerelease: true`，保证默认「正式版」通道用户只接收正式版、主动切换「先行版」才接收 Beta 测试版。
    - 执行 `node scripts/update-release-package-versions.ts --scope workspace <version>`，更新 `README.md` / `README.en.md` 并跑 `node scripts/render-readme.mjs --version <version>` 肉眼核验版本卡。
 2. **打包前强制本地等价预检（与 `.github/workflows/pr-ci.yml` 100% 对齐，任一失败即阻断）**：
    - 清空代理后跑绿：`pnpm test:scripts`、`pnpm fmt:check`（改 `README*.md` / `official.json` 后必复跑）、`pr-ci.yml` 的 `build-and-typecheck`（含 `vp run build:desktop`、`pnpm typecheck:core` 与 `@prismux/{desktop,web}` 的 `effect-tsgo tsrs --noEmit`）与 `core-unit-tests` + 本次受影响包单测。
@@ -87,7 +87,7 @@
 3. **打包红线（`pnpm release:build`）**：Windows NSIS 保持 `perMachine: false`、默认 `$LOCALAPPDATA\Programs\Prismux`、双语快捷方式页、非 `.asar` `vec0.dll` 与随包 `7za.exe`、**零预装官方插件**；仅打包 `official.json` 中的活跃官方插件。
 4. **打标、双推与四端验收**：
    - 打 Annotated Tag `v<version>`，双推 `main` 与 Tag 至 `origin`（GitHub）和 `gitee`，确认 GitHub `pr-ci.yml` 全绿。
-   - **GitHub Release**：正式版标 `--latest`（`v1.0.0` 后的先行版标 `--prerelease` 不覆写 `--latest`），上传安装包与活跃插件并核验 SHA-256（**严禁删历史 Release/附件**）。
-   - **Gitee Release（每次发版必跑且脚本内置前置自动清理）**：执行 `node scripts/publish-gitee-release.ts` 上传 80 MB `.7z.001..N` 分卷与活跃插件并验匿名 `HEAD 200` 与 SHA-256；脚本在上传前会**自动按 900 MiB 安全预算清理旧版附件（保留全部历史 Release 说明页，且在测试版发版时优先保护最新正式版附件）**，防止触发 Gitee 1 GB 附件配额上限；禁止跳过 Gitee 同步。
+   - **GitHub Release**：正式版标 `--latest`（先行版 Beta 标 `--prerelease` 不覆写 `--latest`），上传安装包与活跃插件并核验 SHA-256（**严禁删历史 Release/附件**）。
+   - **Gitee Release（每次发版必跑且脚本内置前置自动清理）**：执行 `node scripts/publish-gitee-release.ts` 上传 80 MB `.7z.001..N` 分卷与活跃插件并验匿名 `HEAD 200` 与 SHA-256；脚本在上传前会**自动按 900 MiB 安全预算清理旧版附件（保留全部历史 Release 说明页，且在 Beta 先行版发版时优先保护最新正式版附件）**，防止触发 Gitee 1 GB 附件配额上限；禁止跳过 Gitee 同步。
    - **GitHub Packages**：确认 `.github/workflows/publish-github-packages.yml` 成功，Packages 计数严格等于活跃插件数。
-   - **npm**：切 Node 22 LTS 发布活跃插件包（正式版用默认 `latest`，先行版带 `--tag rc`），停用包保持 `npm deprecate`，用 `npm view` 验线上版本。
+   - **npm**：切 Node 22 LTS 发布活跃插件包（正式版用默认 `latest`，先行版 Beta 带 `--tag beta`），停用包保持 `npm deprecate`，用 `npm view` 验线上版本。
