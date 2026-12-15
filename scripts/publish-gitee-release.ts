@@ -1233,7 +1233,10 @@ export async function publishGiteeRelease(options: {
       body,
     });
     if (up.status < 200 || up.status >= 300) {
-      throw new Error(`Upload failed for ${leaf}: HTTP ${up.status}`);
+      const detail = up.body.toString("utf8").replace(/\s+/g, " ").trim().slice(0, 280);
+      throw new Error(
+        `Upload failed for ${leaf}: HTTP ${up.status}${detail ? ` (${detail})` : ""}`,
+      );
     }
     console.log(`Uploaded ${leaf}`);
   }
