@@ -1040,6 +1040,177 @@ export function assertSplitSha256SumsCoversAllVolumes(
   }
 }
 
+export const GITEE_REPO_ATTACHMENT_BUDGET_BYTES = 900 * 1024 * 1024;
+
+export interface GiteeReleaseAttachmentSummary {
+  id: string;
+  tagName: string;
+  isPrerelease: boolean;
+  createdAtMs: number;
+  attachmentBytes: number;
+}
+
+export interface SelectGiteePruneOptions {
+  currentTag: string;
+  plannedUploadBytes: number;
+  maxTotalBytes?: number;
+  keepOldReleases?: number;
+}
+
+/**
+ * Selects older Gitee releases whose binary attachments should be deleted before
+ * uploading the new release so the repository stays safely under Gitee's 1 GB
+ * free attachment quota while preserving all historical Release notes pages.
+ *
+ * Priority when retaining older attachments within budget:
+ * 1. The single newest stable (non-prerelease) release so default 「正式版」
+ *    channel users never lose their stable download during prerelease testing.
+ * 2. Remaining releases newest-first up to `keepOldReleases`.
+ */
+export function selectGiteeReleasesToPruneAttachments(
+  releases: readonly GiteeReleaseAttachmentSummary[],
+  options: SelectGiteePruneOptions,
+): GiteeReleaseAttachmentSummary[] {
+  const maxTotalBytes = options.maxTotalBytes ?? GITEE_REPO_ATTACHMENT_BUDGET_BYTES;
+  const keepOldReleases = Math.max(0, options.keepOldReleases ?? 1);
+  let remainingBudget = Math.max(0, maxTotalBytes - Math.max(0, options.plannedUploadBytes));
+
+  const candidates = releases
+    .filter((rel) => rel.tagName !== options.currentTag && rel.attachmentBytes > 0)
+    .toSorted((a, b) => b.createdAtMs - a.createdAtMs);
+
+  const keptIds = new Set<string>();
+
+  if (keepOldReleases > 0) {
+    const newestStable = candidates.find((rel) => !rel.isPrerelease);
+    if (newestStable && newestStable.attachmentBytes <= remainingBudget) {
+      keptIds.add(newestStable.id);
+      remainingBudget -= newestStable.attachmentBytes;
+    }
+
+    for (const rel of candidates) {
+      if (keptIds.size >= keepOldReleases) break;
+      if (keptIds.has(rel.id)) continue;
+      if (rel.attachmentBytes <= remainingBudget) {
+        keptIds.add(rel.id);
+        remainingBudget -= rel.attachmentBytes;
+      }
+    }
+  }
+
+  return candidates.filter((rel) => !keptIds.has(rel.id));
+}
+
+async function pruneOldGiteeReleaseAttachments(options: {
+  apiBase: string;
+  authHeaders: Record<string, string>;
+  currentTag: string;
+  plannedUploadBytes: number;
+  keepOldReleases: number;
+}): Promise<{ prunedReleases: number; deletedFiles: number; freedBytes: number }> {
+  const allReleases: Array<Record<string, unknown>> = [];
+  for (let page = 1; page <= 5; page += 1) {
+    const listRes = await requestHttps(
+      `${options.apiBase}/releases?page=${page}&per_page=100&direction=desc`,
+      { headers: options.authHeaders },
+    );
+    if (listRes.status < 200 || listRes.status >= 300) {
+      console.warn(
+        `Warning: could not list Gitee releases for quota pruning (HTTP ${listRes.status}); continuing upload.`,
+      );
+      return { prunedReleases: 0, deletedFiles: 0, freedBytes: 0 };
+    }
+    const batch = parseJsonArraySafe(listRes.body);
+    if (batch.length === 0) break;
+    allReleases.push(...batch);
+    if (batch.length < 100) break;
+  }
+
+  // Inspect recent releases (up to 30) plus any older releases whose list payload already signals assets.
+  const summaries: GiteeReleaseAttachmentSummary[] = [];
+  const filesByReleaseId = new Map<string, Array<{ id: string; name: string; size: number }>>();
+
+  for (let idx = 0; idx < allReleases.length; idx += 1) {
+    const rel = allReleases[idx]!;
+    const id = rel["id"] !== undefined ? String(rel["id"]) : "";
+    const tagName = typeof rel["tag_name"] === "string" ? rel["tag_name"] : "";
+    if (!id || !tagName || tagName === options.currentTag) continue;
+
+    // Gitee /releases response includes source zip/tarball in assets; real attach_files live under /attach_files.
+    // Query attach_files for the newest 25 releases so we stay fast and well under Gitee rate limits.
+    if (idx >= 25) continue;
+
+    const attachRes = await requestHttps(`${options.apiBase}/releases/${id}/attach_files`, {
+      headers: options.authHeaders,
+    });
+    if (attachRes.status < 200 || attachRes.status >= 300) continue;
+    const files = parseJsonArraySafe(attachRes.body)
+      .map((entry) => ({
+        id: entry["id"] !== undefined ? String(entry["id"]) : "",
+        name: typeof entry["name"] === "string" ? entry["name"] : "",
+        size: Number(entry["size"]) || 0,
+      }))
+      .filter((entry) => entry.id.length > 0);
+    if (files.length === 0) continue;
+
+    filesByReleaseId.set(id, files);
+    const parsedTag = (() => {
+      try {
+        return normalizeReleaseTag(tagName);
+      } catch {
+        return null;
+      }
+    })();
+    const isPrerelease =
+      rel["prerelease"] === true ||
+      (parsedTag ? parsedTag.isPrerelease : /-(alpha|beta|rc|preview)/i.test(tagName));
+    const createdAtMs =
+      typeof rel["created_at"] === "string" ? Date.parse(rel["created_at"]) || 0 : 0;
+    const attachmentBytes = files.reduce((sum, f) => sum + f.size, 0);
+    summaries.push({ id, tagName, isPrerelease, createdAtMs, attachmentBytes });
+  }
+
+  const toPrune = selectGiteeReleasesToPruneAttachments(summaries, {
+    currentTag: options.currentTag,
+    plannedUploadBytes: options.plannedUploadBytes,
+    keepOldReleases: options.keepOldReleases,
+  });
+
+  let deletedFiles = 0;
+  let freedBytes = 0;
+  for (const rel of toPrune) {
+    const files = filesByReleaseId.get(rel.id) ?? [];
+    if (files.length === 0) continue;
+    console.log(
+      `Pruning ${files.length} old Gitee attachment(s) from ${rel.tagName} (${(rel.attachmentBytes / 1_048_576).toFixed(1)} MB; release notes page preserved)...`,
+    );
+    for (const file of files) {
+      const delRes = await requestHttps(
+        `${options.apiBase}/releases/${rel.id}/attach_files/${file.id}`,
+        {
+          method: "DELETE",
+          headers: options.authHeaders,
+        },
+      );
+      if (delRes.status >= 200 && delRes.status < 300) {
+        deletedFiles += 1;
+        freedBytes += file.size;
+      } else {
+        console.warn(
+          `Warning: failed to delete old Gitee attachment ${rel.tagName}/${file.name} (HTTP ${delRes.status})`,
+        );
+      }
+    }
+  }
+
+  if (deletedFiles > 0) {
+    console.log(
+      `Pruned ${deletedFiles} attachment(s) across ${toPrune.length} old Gitee release(s), freeing ${(freedBytes / 1_048_576).toFixed(1)} MB.`,
+    );
+  }
+  return { prunedReleases: toPrune.length, deletedFiles, freedBytes };
+}
+
 export async function publishGiteeRelease(options: {
   repoRoot?: string;
   releaseDir: string;
@@ -1047,6 +1218,8 @@ export async function publishGiteeRelease(options: {
   notesPath?: string;
   forceUpload?: boolean;
   latest?: boolean;
+  pruneOldAttachments?: boolean;
+  keepOldAttachments?: number;
 }): Promise<void> {
   const here = dirname(fileURLToPath(import.meta.url));
   const repoRoot = resolve(options.repoRoot ?? resolve(here, ".."));
@@ -1206,6 +1379,23 @@ export async function publishGiteeRelease(options: {
     }
   }
 
+  // 4a. Automatically prune older Gitee release attachments before upload to stay within Gitee's 1 GB quota
+  //     while keeping all historical Release notes pages intact and protecting the newest stable release.
+  if (options.pruneOldAttachments !== false) {
+    const plannedUploadBytes = artifacts.reduce((sum, filePath) => {
+      const leaf = basename(filePath);
+      if (existingFiles.has(leaf) && !options.forceUpload) return sum;
+      return sum + statSync(filePath).size;
+    }, 0);
+    await pruneOldGiteeReleaseAttachments({
+      apiBase,
+      authHeaders,
+      currentTag: tag,
+      plannedUploadBytes,
+      keepOldReleases: options.keepOldAttachments ?? 1,
+    });
+  }
+
   for (const filePath of artifacts) {
     const leaf = basename(filePath);
     const existingId = existingFiles.get(leaf);
@@ -1286,6 +1476,8 @@ async function main(): Promise<void> {
       notes: { type: "string" },
       force: { type: "boolean", default: false },
       latest: { type: "boolean", default: false },
+      "no-prune": { type: "boolean", default: false },
+      "keep-old-attachments": { type: "string" },
       help: { type: "boolean", short: "h", default: false },
     },
     allowPositionals: false,
@@ -1293,7 +1485,7 @@ async function main(): Promise<void> {
 
   if (values.help || !values.dir) {
     console.log(
-      "Usage: node scripts/publish-gitee-release.ts --dir <release-dir> [--tag v0.2.8-rc.3] [--notes <md-path>] [--force] [--latest]",
+      "Usage: node scripts/publish-gitee-release.ts --dir <release-dir> [--tag v1.0.0] [--notes <md-path>] [--force] [--latest] [--keep-old-attachments 1] [--no-prune]",
     );
     if (!values.help) {
       process.exitCode = 1;
@@ -1301,12 +1493,23 @@ async function main(): Promise<void> {
     return;
   }
 
+  const parsedKeep =
+    values["keep-old-attachments"] !== undefined
+      ? Number.parseInt(values["keep-old-attachments"], 10)
+      : undefined;
+  const keepOldAttachments =
+    parsedKeep !== undefined && Number.isFinite(parsedKeep) && parsedKeep >= 0
+      ? parsedKeep
+      : undefined;
+
   await publishGiteeRelease({
     releaseDir: values.dir,
     versionOrTag: values.tag,
     notesPath: values.notes,
     forceUpload: values.force,
     latest: values.latest,
+    pruneOldAttachments: !values["no-prune"],
+    ...(keepOldAttachments !== undefined ? { keepOldAttachments } : {}),
   });
 }
 

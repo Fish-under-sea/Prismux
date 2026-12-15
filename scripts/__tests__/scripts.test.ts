@@ -37,6 +37,7 @@ import {
   extractGiteeTokenFromCredentialsText,
   formatReleaseTitle,
   normalizeReleaseTag,
+  selectGiteeReleasesToPruneAttachments,
 } from "../publish-gitee-release.ts";
 import {
   buildPrismuxDesktop,
@@ -870,6 +871,102 @@ describe("release-and-npm-packages", () => {
     assert.throws(
       () => ensureSplitVolumesSha256Sums(badDir, version),
       /must end with '\.exe\.7z\.001\.\.N'/i,
+    );
+  });
+
+  it("auto-prunes old Gitee release attachments before upload under 1 GB quota while protecting newest stable release", () => {
+    const MB = 1024 * 1024;
+    // Pre-1.0 RC cadence: keep newest 1 prior release (v0.6.0-rc.6) and prune rc.2..rc.5
+    const rcPrune = selectGiteeReleasesToPruneAttachments(
+      [
+        {
+          id: "1",
+          tagName: "v0.6.1-rc.2",
+          isPrerelease: true,
+          createdAtMs: 600,
+          attachmentBytes: 0,
+        },
+        {
+          id: "2",
+          tagName: "v0.6.0-rc.6",
+          isPrerelease: true,
+          createdAtMs: 500,
+          attachmentBytes: 206 * MB,
+        },
+        {
+          id: "3",
+          tagName: "v0.6.0-rc.5",
+          isPrerelease: true,
+          createdAtMs: 400,
+          attachmentBytes: 206 * MB,
+        },
+        {
+          id: "4",
+          tagName: "v0.6.0-rc.4",
+          isPrerelease: true,
+          createdAtMs: 300,
+          attachmentBytes: 206 * MB,
+        },
+        {
+          id: "5",
+          tagName: "v0.6.0-rc.3",
+          isPrerelease: true,
+          createdAtMs: 200,
+          attachmentBytes: 206 * MB,
+        },
+      ],
+      {
+        currentTag: "v0.6.1-rc.2",
+        plannedUploadBytes: 206 * MB,
+        keepOldReleases: 1,
+      },
+    );
+    assert.deepEqual(
+      rcPrune.map((r) => r.tagName),
+      ["v0.6.0-rc.5", "v0.6.0-rc.4", "v0.6.0-rc.3"],
+    );
+
+    // Post-1.0 dual-channel cadence: publishing v1.0.1-rc.2 protects newest stable v1.0.0 ahead of older v1.0.1-rc.1
+    const stableProtected = selectGiteeReleasesToPruneAttachments(
+      [
+        {
+          id: "10",
+          tagName: "v1.0.1-rc.2",
+          isPrerelease: true,
+          createdAtMs: 900,
+          attachmentBytes: 0,
+        },
+        {
+          id: "11",
+          tagName: "v1.0.1-rc.1",
+          isPrerelease: true,
+          createdAtMs: 800,
+          attachmentBytes: 206 * MB,
+        },
+        {
+          id: "12",
+          tagName: "v1.0.0",
+          isPrerelease: false,
+          createdAtMs: 700,
+          attachmentBytes: 206 * MB,
+        },
+        {
+          id: "13",
+          tagName: "v0.6.1-rc.2",
+          isPrerelease: true,
+          createdAtMs: 600,
+          attachmentBytes: 206 * MB,
+        },
+      ],
+      {
+        currentTag: "v1.0.1-rc.2",
+        plannedUploadBytes: 206 * MB,
+        keepOldReleases: 1,
+      },
+    );
+    assert.deepEqual(
+      stableProtected.map((r) => r.tagName),
+      ["v1.0.1-rc.1", "v0.6.1-rc.2"],
     );
   });
 });
