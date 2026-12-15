@@ -41,6 +41,7 @@ import {
   resolveEffortSemanticColors,
   resolveModelRowBrandId,
 } from "./ProviderModelPicker.logic";
+import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { getDisplayModelName, type ModelEsque } from "./providerIconUtils";
 
 const FIXED_UPWARD_COLLISION_AVOIDANCE = { side: "none", align: "shift" } as const;
@@ -113,6 +114,7 @@ function TierModelSelect(props: {
   readonly selectedValue: string;
   readonly selectedLabel: string;
   readonly selectedBrandId: ReturnType<typeof resolveModelRowBrandId> | null;
+  readonly selectedEntry: ProviderInstanceEntry | null;
   readonly modelMissingInCatalog: boolean;
   readonly missingModelSlug: string | null;
   readonly groupedByInstance: ReadonlyArray<GroupedModelSection>;
@@ -160,6 +162,18 @@ function TierModelSelect(props: {
               className="shrink-0"
               iconClassName="text-foreground"
             />
+          ) : props.selectedEntry ? (
+            <ProviderInstanceIcon
+              driverKind={props.selectedEntry.driverKind}
+              displayName={props.selectedEntry.displayName}
+              instanceId={props.selectedEntry.instanceId}
+              accentColor={props.selectedEntry.accentColor}
+              acpRegistryAgentId={props.selectedEntry.acpRegistryAgentId}
+              acpRegistryIconUrl={props.selectedEntry.acpRegistryIconUrl}
+              showBadge={false}
+              className="size-3.5 shrink-0"
+              iconClassName="size-3.5"
+            />
           ) : null}
           <span className="min-w-0 flex-1 truncate text-left">{props.selectedLabel}</span>
         </span>
@@ -201,7 +215,10 @@ function TierModelSelect(props: {
             <SelectGroupLabel>{group.label}</SelectGroupLabel>
             {group.items.map((item) => {
               const isCurrent = item.key === props.selectedValue;
-              const brandId = resolveModelRowBrandId({ slug: item.slug });
+              const brandId = resolveModelRowBrandId({
+                slug: item.slug,
+                name: item.displayName,
+              });
               return (
                 <SelectItem
                   key={item.key}
@@ -211,12 +228,26 @@ function TierModelSelect(props: {
                 >
                   <span className="flex min-w-0 items-center justify-between gap-2 text-2xs">
                     <span className="flex min-w-0 items-center gap-2">
-                      <AgentBrandLogo
-                        provider={brandId}
-                        size={14}
-                        className="shrink-0"
-                        iconClassName="text-foreground"
-                      />
+                      {brandId !== null ? (
+                        <AgentBrandLogo
+                          provider={brandId}
+                          size={14}
+                          className="shrink-0"
+                          iconClassName="text-foreground"
+                        />
+                      ) : (
+                        <ProviderInstanceIcon
+                          driverKind={item.entry.driverKind}
+                          displayName={item.entry.displayName}
+                          instanceId={item.entry.instanceId}
+                          accentColor={item.entry.accentColor}
+                          acpRegistryAgentId={item.entry.acpRegistryAgentId}
+                          acpRegistryIconUrl={item.entry.acpRegistryIconUrl}
+                          showBadge={false}
+                          className="size-3.5 shrink-0"
+                          iconClassName="size-3.5"
+                        />
+                      )}
                       <span
                         className={cn(
                           "min-w-0 flex-1 truncate",
@@ -577,7 +608,12 @@ export const CustomEffortGroupView = memo(function CustomEffortGroupView(props: 
           const selectedRecord = selectedModelVal
             ? (selectableByKey.get(selectedModelVal) ?? null)
             : null;
-          const modelBrandId = mapping ? resolveModelRowBrandId({ slug: mapping.model }) : null;
+          const modelBrandId = mapping
+            ? resolveModelRowBrandId({
+                slug: mapping.model,
+                name: selectedRecord?.displayName,
+              })
+            : null;
           const modelMissingInCatalog = mapping !== null && selectedRecord === null;
           const selectedModelLabel = !mapping
             ? gt("Select model...")
@@ -660,6 +696,7 @@ export const CustomEffortGroupView = memo(function CustomEffortGroupView(props: 
                 selectedValue={selectedModelVal}
                 selectedLabel={selectedModelLabel}
                 selectedBrandId={modelBrandId}
+                selectedEntry={selectedRecord?.entry ?? mappedEntry ?? null}
                 modelMissingInCatalog={modelMissingInCatalog}
                 missingModelSlug={mapping?.model ?? null}
                 groupedByInstance={groupedByInstance}

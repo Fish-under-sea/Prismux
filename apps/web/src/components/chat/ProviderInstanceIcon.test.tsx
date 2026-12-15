@@ -449,6 +449,13 @@ describe("ProviderInstanceIcon official ACP brand icons", () => {
     expect(inferAgentBrandFromModel("glm-5")).toBe("glm");
     expect(inferAgentBrandFromModel("kimi-k2")).toBe("kimi");
     expect(inferAgentBrandFromModel("hunyuan-t1")).toBe("hunyuan");
+    expect(inferAgentBrandFromModel("hy4")).toBe("hunyuan");
+    expect(inferAgentBrandFromModel("hy4-f")).toBe("hunyuan");
+    expect(inferAgentBrandFromModel("hy-4-flash")).toBe("hunyuan");
+    expect(inferAgentBrandFromModel("tencent/hy4")).toBe("hunyuan");
+    expect(inferAgentBrandFromModel("hy-t1")).toBe("hunyuan");
+    expect(inferAgentBrandFromModel("gemini-4-hydrogen")).toBe("gemini");
+    expect(inferAgentBrandFromModel("hydrogen-v1")).toBeNull();
     expect(inferAgentBrandFromModel("mimo-v2-pro")).toBe("mimo");
     expect(inferAgentBrandFromModel("musespark-4")).toBe("muse");
     expect(inferAgentBrandFromModel("llama-4-maverick")).toBe("meta");

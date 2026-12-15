@@ -111,6 +111,29 @@ describe("qqGuideStepperModel", () => {
       currentGuideStep: 4,
     });
     expect(extStatus.badgeLabel).toContain("等待外部 OneBot");
+
+    // Stage 2 linux-native mode follows managed onboarding & triggers Linux Xvfb virtual screen
+    expect(
+      computeInitialModeConfirmed({
+        licenseAccepted: true,
+        isInstanceRunning: false,
+        activeMode: "linux-native",
+      }),
+    ).toBe(true);
+    const linuxWaiting = deriveQqRealtimeStatus({
+      loaded: true,
+      phase: "waiting_login",
+      wsConnected: false,
+      botUin: null,
+      wsUrl: "ws://127.0.0.1:3021",
+      isInstalling: false,
+      qrPhase: "qr_ready",
+      hasQrImage: true,
+      activeMode: "linux-native",
+      currentGuideStep: 4,
+    });
+    expect(linuxWaiting.shouldShowVirtualScreenTrigger).toBe(true);
+    expect(linuxWaiting.description).toContain("Linux Xvfb");
   });
 
   it("allows toggling any Step 1-3 card open/closed on demand and collapses all when clicking Step 4", () => {

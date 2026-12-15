@@ -1320,6 +1320,8 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     expect(introSrc).toContain("SMOKE_MAX_RENDER_WIDTH = 640");
     expect(introSrc).toContain("SMOKE_TEX_WIDTH = 512");
     expect(introSrc).toContain("buildPyramidFromBase");
+    expect(introSrc).toContain("blur(");
+    expect(introSrc).not.toContain("[24, 12]");
     expect(introSrc).toContain("prewarmSmokeTexture");
     expect(introSrc).toContain("__pmxSigGeoCache");
     expect(introSrc).not.toContain('getContext("webgl"');

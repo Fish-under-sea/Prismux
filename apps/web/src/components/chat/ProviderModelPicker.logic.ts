@@ -627,7 +627,7 @@ const MODEL_CODENAME_PATTERNS: ReadonlyArray<{
     regex: /\b(grok[-_\s]?\d+(?:\.\d+)?)/i,
     format: (m) => `Grok ${m[1]!.replace(/^grok[-_\s]?/i, "")}`,
   },
-  { regex: /\bhunyuan[-_\s]?(\d+(?:\.\d+)?)/i, format: (m) => `HY${m[1]!}` },
+  { regex: /\b(?:hunyuan|hy)[-_\s]?(\d+(?:\.\d+)?)/i, format: (m) => `HY${m[1]!}` },
   { regex: /\bgpt[-_\s]+(\d+(?:\.\d+)?)/i, format: (m) => `GPT-${m[1]!}` },
   {
     regex: /\bgemini[-_\s]+(\d+(?:\.\d+)?)\s*(pro|flash|ultra|lite)?/i,
@@ -663,7 +663,7 @@ export function formatPickerBadgeModelCodeName(
   if (!fallbackSource) return "-";
   const withoutVendor = fallbackSource
     .replace(
-      /^(?:antigravity|agy|openai|anthropic|google|deepseek|minimax|alibaba|zhipu|xai)[/:_-]+/i,
+      /^(?:antigravity|agy|openai|anthropic|google|deepseek|minimax|alibaba|zhipu|xai|tencent)[/:_-]+/i,
       "",
     )
     .trim();

@@ -638,6 +638,7 @@ const KNOWN_ALIASES: Readonly<Record<string, Exclude<AgentBrandId, "custom">>> =
   "muse-spark": "muse",
   hunyuan: "hunyuan",
   "tencent-hunyuan": "hunyuan",
+  hy: "hunyuan",
   混元: "hunyuan",
   mimo: "mimo",
   xiaomi: "mimo",
@@ -663,6 +664,10 @@ const KNOWN_ALIASES: Readonly<Record<string, Exclude<AgentBrandId, "custom">>> =
   acp_registry: "acp",
   "acp registry": "acp",
 };
+
+/** Matches Tencent Hunyuan shorthand model slugs (`hy4`, `hy4-f`, `hy-4-flash`, `tencent/hy3`, `hy-t1`, `hy-turbos`) without false-matching `hydrogen`/`hybrid`/`python`. */
+const HUNYUAN_SHORTHAND_PATTERN =
+  /(?:^|[/_\-:\s.])hy[-_\s.]?(?:[0-9]|t1(?:$|[/_\-:\s.])|turbo|vision|lite|pro|flash|a13b)/i;
 
 const EXTRA_KNOWN_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   openaicompatible: "OpenAI Compatible",
@@ -869,7 +874,12 @@ function matchSpecificAgentBrand(
     ) {
       return "muse";
     }
-    if (tokenSet.has("hunyuan") || key.includes("hunyuan") || key.includes("混元")) {
+    if (
+      tokenSet.has("hunyuan") ||
+      key.includes("hunyuan") ||
+      key.includes("混元") ||
+      HUNYUAN_SHORTHAND_PATTERN.test(key)
+    ) {
       return "hunyuan";
     }
     if (tokenSet.has("mimo") || tokenSet.has("xiaomi") || key.includes("xiaomimimo")) {
@@ -961,7 +971,12 @@ export function inferAgentBrandFromModel(
   if (tokenSet.has("grok")) {
     return "grok";
   }
-  if (tokenSet.has("hunyuan") || key.includes("hunyuan") || key.includes("混元")) {
+  if (
+    tokenSet.has("hunyuan") ||
+    key.includes("hunyuan") ||
+    key.includes("混元") ||
+    HUNYUAN_SHORTHAND_PATTERN.test(key)
+  ) {
     return "hunyuan";
   }
   if (tokenSet.has("mimo") || tokenSet.has("xiaomi") || key.includes("xiaomimimo")) {

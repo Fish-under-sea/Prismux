@@ -27,8 +27,8 @@
       "status": "verified",
       "platformSupport": {
         "os": ["win32", "darwin", "linux"],
-        "summaryZh": "全平台外部 OneBot · 一键托管限 Win",
-        "summaryEn": "All OS External OneBot · Managed on Win"
+        "summaryZh": "全平台外部 OneBot · 一键托管支持 Win / Linux",
+        "summaryEn": "All OS External OneBot · Managed on Win / Linux"
       }
     },
     {

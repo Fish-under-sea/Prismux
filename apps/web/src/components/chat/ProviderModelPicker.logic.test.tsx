@@ -328,6 +328,12 @@ describe("ProviderModelPicker.logic (Orca agent-scoped picker)", () => {
       "mistral-vibe",
     );
     expect(resolveModelRowBrandId({ slug: "hunyuan-t1", name: "Hunyuan T1" })).toBe("hunyuan");
+    expect(resolveModelRowBrandId({ slug: "hy4-f" })).toBe("hunyuan");
+    expect(resolveModelRowBrandId({ slug: "hy-4-flash", name: "Hunyuan4-Flash" })).toBe("hunyuan");
+    expect(resolveModelRowBrandId({ slug: "hy4" })).toBe("hunyuan");
+    expect(resolveModelRowBrandId({ slug: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen" })).toBe(
+      "gemini",
+    );
     expect(resolveModelRowBrandId({ slug: "mimo-v2-pro", name: "MiMo V2 Pro" })).toBe("mimo");
     expect(resolveModelRowBrandId({ slug: "musespark-4", name: "MuseSpark 4" })).toBe("muse");
     expect(resolveModelRowBrandId({ slug: "llama-4-maverick", name: "Llama 4 Maverick" })).toBe(
