@@ -131,9 +131,9 @@ export function getEffortPresetForFamily(
  */
 export const REASONING_EFFORT_THUMB_INSET_PX = {
   runnerRegular: 18,
-  runnerCompact: 16,
+  runnerCompact: 13,
   orbRegular: 14,
-  orbCompact: 12,
+  orbCompact: 9,
 } as const;
 
 /**

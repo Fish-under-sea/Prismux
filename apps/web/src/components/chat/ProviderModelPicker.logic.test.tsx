@@ -917,5 +917,52 @@ describe("ProviderModelPicker.logic (Orca agent-scoped picker)", () => {
     expect(unifiedHtml).toContain("leading-snug");
     expect(unifiedHtml).not.toContain("leading-none");
     expect(unifiedHtml).toContain("点击切换极简滑块");
+    expect(unifiedHtml).not.toContain("pmx-re-scale-notch");
+  });
+
+  it("centers Harness icons in embedded unified rail with zero left vertical indicator bar", () => {
+    const agyId = ProviderInstanceId.make("antigravity");
+    const entry: ProviderInstanceEntry = {
+      instanceId: agyId,
+      driverKind: ProviderDriverKind.make("antigravity"),
+      displayName: "Antigravity",
+      enabled: true,
+      installed: true,
+      status: "ready",
+      isDefault: true,
+      isAvailable: true,
+      models: [],
+      snapshot: {
+        instanceId: agyId,
+        driver: ProviderDriverKind.make("antigravity"),
+        enabled: true,
+        installed: true,
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-12-15T00:00:00.000Z",
+        models: [],
+        slashCommands: [],
+        skills: [],
+      } as unknown as ProviderInstanceEntry["snapshot"],
+    };
+
+    const html = renderToStaticMarkup(
+      <GTProvider locale="zh" translations={{}}>
+        <TooltipProvider>
+          <ModelPickerSidebar
+            embeddedInRail
+            agentScoped
+            showFavorites={false}
+            selectedInstanceId={agyId}
+            onSelectInstance={vi.fn()}
+            onFocusSearch={vi.fn()}
+            instanceEntries={[entry]}
+          />
+        </TooltipProvider>
+      </GTProvider>,
+    );
+
+    expect(html).not.toContain('data-model-picker-selected-indicator="true"');
+    expect(html).toContain("flex w-full justify-center");
   });
 });

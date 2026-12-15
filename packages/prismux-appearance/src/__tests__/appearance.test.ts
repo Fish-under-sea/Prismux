@@ -6620,6 +6620,11 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
     assert.ok(html.includes('data-pmx-re-scale-ratio="0.500000"'));
     assert.ok(html.includes('data-pmx-re-scale-ratio="0.750000"'));
     assert.ok(html.includes('data-pmx-re-scale-ratio="1.000000"'));
+    assert.equal(
+      html.includes("pmx-re-scale-notch"),
+      false,
+      "vertical tick notches must be removed",
+    );
     assert.equal(html.includes("<button"), false, "scale ticks must be non-interactive");
   });
 });

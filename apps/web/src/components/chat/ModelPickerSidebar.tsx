@@ -85,10 +85,6 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
   const [selectedIndicatorTop, setSelectedIndicatorTop] = useState<number | null>(null);
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- reads the selected provider item's DOM offset to position the selection indicator
   useLayoutEffect(() => {
-    if (props.dimmed) {
-      setSelectedIndicatorTop(null);
-      return;
-    }
     const content = sidebarContentRef.current;
     if (!content) {
       return;
@@ -96,13 +92,26 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
     const selectedItem = Array.from(
       content.querySelectorAll<HTMLElement>("[data-model-picker-provider]"),
     ).find((item) => item.dataset.modelPickerProvider === props.selectedInstanceId);
+    if (props.dimmed || props.embeddedInRail) {
+      setSelectedIndicatorTop(null);
+      if (!props.dimmed && selectedItem) {
+        selectedItem.scrollIntoView?.({ block: "nearest" });
+      }
+      return;
+    }
     if (!selectedItem) {
       setSelectedIndicatorTop(null);
       return;
     }
     setSelectedIndicatorTop(selectedItem.offsetTop + selectedItem.offsetHeight / 2 - 10);
     selectedItem.scrollIntoView?.({ block: "nearest" });
-  }, [props.dimmed, props.instanceEntries, props.selectedInstanceId, showFavorites]);
+  }, [
+    props.dimmed,
+    props.embeddedInRail,
+    props.instanceEntries,
+    props.selectedInstanceId,
+    showFavorites,
+  ]);
 
   return (
     <Toolbar.Root
@@ -131,7 +140,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
           ref={sidebarContentRef}
           className="relative flex min-h-full flex-col items-center gap-1 p-1.5"
         >
-          {selectedIndicatorTop !== null && !props.dimmed ? (
+          {selectedIndicatorTop !== null && !props.dimmed && !props.embeddedInRail ? (
             <div
               data-model-picker-selected-indicator="true"
               className="pointer-events-none absolute top-0 left-0.5 z-10 h-5 w-0.75 rounded-full bg-foreground/80 transition-transform duration-150 ease-out will-change-transform"
@@ -140,7 +149,10 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
           ) : null}
           {showFavorites ? (
             <>
-              <div className="relative w-full" data-model-picker-provider="favorites">
+              <div
+                className="relative flex w-full justify-center"
+                data-model-picker-provider="favorites"
+              >
                 <Tooltip>
                   <TooltipTrigger
                     render={
@@ -296,7 +308,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
             );
 
             const trigger = isDisabled ? (
-              <span className="relative block w-full">{button}</span>
+              <span className="relative flex w-full justify-center">{button}</span>
             ) : (
               button
             );
@@ -304,7 +316,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
             return (
               <div
                 key={entry.instanceId}
-                className="relative w-full"
+                className="relative flex w-full justify-center"
                 data-model-picker-provider={entry.instanceId}
               >
                 <Tooltip>

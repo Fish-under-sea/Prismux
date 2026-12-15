@@ -1452,7 +1452,8 @@ html[data-pmx-reduced-transparency="1"] .pmx-plugin-overlay-surface {
   box-sizing: border-box;
 }
 .pmx-re-root.is-compact {
-  --pmx-thumb-inset: 12px;
+  --pmx-thumb-inset: 9px;
+  gap: 2px;
 }
 .pmx-re-root.is-runner {
   --pmx-thumb-inset: 18px;
@@ -1461,10 +1462,10 @@ html[data-pmx-reduced-transparency="1"] .pmx-plugin-overlay-surface {
   --pmx-re-runner-overhang: max(0px, calc((var(--pmx-re-runner-height) - 49px) / 2));
 }
 .pmx-re-root.is-runner.is-compact {
-  --pmx-thumb-inset: 16px;
-  --pmx-re-runner-width: calc(32px * var(--pmx-re-runner-scale, 1));
-  --pmx-re-runner-height: calc(44px * var(--pmx-re-runner-scale, 1));
-  --pmx-re-runner-overhang: max(0px, calc((var(--pmx-re-runner-height) - 44px) / 2));
+  --pmx-thumb-inset: 13px;
+  --pmx-re-runner-width: calc(26px * var(--pmx-re-runner-scale, 1));
+  --pmx-re-runner-height: calc(34px * var(--pmx-re-runner-scale, 1));
+  --pmx-re-runner-overhang: max(0px, calc((var(--pmx-re-runner-height) - 34px) / 2));
 }
 html.dark .pmx-re-root,
 html[data-pmx-theme="dark"] .pmx-re-root {
@@ -1745,11 +1746,14 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
   min-width: 0;
   height: 30px;
 }
+.pmx-re-root.is-orb.is-compact .pmx-re-stage {
+  height: 16px;
+}
 .pmx-re-root.is-runner .pmx-re-stage {
   height: calc(50px + 2 * var(--pmx-re-runner-overhang, 0px));
 }
 .pmx-re-root.is-runner.is-compact .pmx-re-stage {
-  height: calc(44px + 2 * var(--pmx-re-runner-overhang, 0px));
+  height: calc(32px + 2 * var(--pmx-re-runner-overhang, 0px));
 }
 
 .pmx-re-slider {
@@ -1782,7 +1786,10 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
   animation: pmx-re-breathe-opacity 1.9s ease-in-out infinite;
 }
 .pmx-re-root.is-compact .pmx-re-slider {
-  height: 24px;
+  height: 16px;
+}
+.pmx-re-root.is-orb.is-compact .pmx-re-slider {
+  height: 12px;
 }
 
 /* Base Dark / Glass Track */
@@ -2004,6 +2011,10 @@ html:not(.dark):not([data-pmx-theme="dark"])
     box-shadow 180ms ease;
   pointer-events: none;
 }
+.pmx-re-root.is-orb.is-compact .pmx-re-knob {
+  width: 15px;
+  height: 15px;
+}
 .pmx-re-root.is-orb.is-dragging .pmx-re-knob {
   transform: translate3d(calc(var(--pmx-re-x) - 50%), -50%, 0) scale(1.07);
   transition: box-shadow 140ms ease;
@@ -2025,8 +2036,8 @@ html:not(.dark):not([data-pmx-theme="dark"])
   transform-origin: 50% 68%;
 }
 .pmx-re-root.is-runner.is-compact .pmx-re-knob {
-  width: var(--pmx-re-runner-width, 32px);
-  height: var(--pmx-re-runner-height, 44px);
+  width: var(--pmx-re-runner-width, 26px);
+  height: var(--pmx-re-runner-height, 34px);
 }
 .pmx-re-root.is-runner.is-dragging .pmx-re-knob {
   transform: translate3d(calc(var(--pmx-re-x) - 50%), -50%, 0) scale(1.06);
@@ -2212,57 +2223,38 @@ html[data-pmx-glass="1"] .pmx-re-track {
   outline-offset: 1px;
 }
 
-/* Non-interactive Equidistant Scale Notches & Labels (Monolith Console — 1:1 Proposal C) */
+/* Non-interactive Equidistant Scale Labels (Monolith Console — notchless ultra-compact) */
 .pmx-re-scale {
   position: relative;
   width: 100%;
-  height: 22px;
-  margin-top: 4px;
+  height: 13px;
+  margin-top: 0;
   pointer-events: none;
   user-select: none;
   -webkit-user-select: none;
+}
+.pmx-re-root.is-runner.is-compact .pmx-re-scale {
+  margin-top: -1px;
 }
 .pmx-re-scale-tick {
   position: absolute;
   top: 0;
   left: calc(
-    var(--pmx-scale-inset, 16px) + (100% - 2 * var(--pmx-scale-inset, 16px)) *
+    var(--pmx-scale-inset, 14px) + (100% - 2 * var(--pmx-scale-inset, 14px)) *
       var(--pmx-tick-ratio, 0)
   );
   transform: translateX(-50%);
   display: inline-flex;
-  flex-direction: column;
   align-items: center;
-  gap: 3px;
+  justify-content: center;
   pointer-events: none;
   user-select: none;
   white-space: nowrap;
 }
-.pmx-re-scale-notch {
-  width: 1px;
-  height: 5px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.24);
-  transition:
-    background-color 140ms ease,
-    height 140ms ease,
-    box-shadow 140ms ease;
-}
-.pmx-re-scale-tick.is-active .pmx-re-scale-notch {
-  width: 2px;
-  height: 7px;
-  background: var(--pmx-tick-accent-dark, var(--pmx-re-accent-dark, #e4e4e7));
-  box-shadow: 0 0 8px
-    color-mix(
-      in srgb,
-      var(--pmx-tick-accent-dark, var(--pmx-re-accent-dark, #e4e4e7)) 76%,
-      transparent
-    );
-}
 .pmx-re-scale-label {
   font-size: 10px;
   font-weight: 500;
-  line-height: 1.15;
+  line-height: 1.2;
   letter-spacing: -0.01em;
   font-variant-numeric: tabular-nums;
   color: rgba(255, 255, 255, 0.44);
@@ -2275,18 +2267,6 @@ html[data-pmx-glass="1"] .pmx-re-track {
 .pmx-re-scale-tick.is-active .pmx-re-scale-label {
   font-weight: 700;
   color: var(--pmx-tick-accent-dark, var(--pmx-re-accent-dark, #fafafa));
-}
-html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-scale-notch {
-  background: rgba(15, 23, 42, 0.22);
-}
-html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-scale-tick.is-active .pmx-re-scale-notch {
-  background: var(--pmx-tick-accent-light, var(--pmx-re-accent-light, #18181b));
-  box-shadow: 0 0 5px
-    color-mix(
-      in srgb,
-      var(--pmx-tick-accent-light, var(--pmx-re-accent-light, #18181b)) 42%,
-      transparent
-    );
 }
 html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-scale-label {
   color: rgba(15, 23, 42, 0.48);

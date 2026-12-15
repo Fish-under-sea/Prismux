@@ -1401,13 +1401,13 @@ function ComposerUnifiedOptionsFooterBody(props: {
               "relative flex cursor-pointer flex-col items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               isUnifiedTelemetryTile
                 ? cn(
-                    "w-15 shrink-0 self-stretch min-h-[66px] gap-0.5 border-r border-border bg-[var(--pmx-picker-rail-surface)] px-1 py-1.5",
+                    "w-15 shrink-0 self-stretch gap-0 border-r border-border bg-[var(--pmx-picker-rail-surface)] px-1 py-1",
                     isMinimalSlider
-                      ? "bg-foreground/[0.055] hover:bg-foreground/[0.09]"
-                      : "hover:bg-foreground/[0.045]",
+                      ? "min-h-[46px] bg-foreground/[0.055] hover:bg-foreground/[0.09]"
+                      : "min-h-[52px] hover:bg-foreground/[0.045]",
                   )
                 : cn(
-                    "w-15 shrink-0 min-h-[58px] gap-0.5 rounded-lg border px-1 py-1.5",
+                    "w-15 shrink-0 min-h-[48px] gap-0 rounded-lg border px-1 py-1",
                     isMinimalSlider
                       ? "border-foreground/[0.18] bg-foreground/[0.06] hover:bg-foreground/[0.1]"
                       : "border-transparent hover:border-foreground/[0.1] hover:bg-foreground/[0.05]",
@@ -1418,12 +1418,12 @@ function ComposerUnifiedOptionsFooterBody(props: {
               <span
                 aria-hidden="true"
                 data-model-picker-minimal-indicator="true"
-                className="pointer-events-none absolute top-1.5 right-1.5 size-1.5 rounded-full bg-foreground/55"
+                className="pointer-events-none absolute top-1 right-1 size-1.5 rounded-full bg-foreground/55"
               />
             ) : null}
             <AgentBrandLogo
               provider={badgeBrandId ?? sliderProvider ?? "custom"}
-              size={18}
+              size={isMinimalSlider ? 14 : 15}
               className="mb-0.5 shrink-0"
               iconClassName="text-foreground"
             />
@@ -1512,8 +1512,8 @@ function ComposerUnifiedOptionsFooterBody(props: {
             {/* Full-bleed bottom-left live telemetry tile (brand logo + model codename + semantic effort) aligned flush under w-15 rail */}
             {telemetryBadgeButton}
 
-            {/* Bottom-right compact animated reasoning slider with equidistant non-interactive scale ticks */}
-            <div className="flex min-w-0 flex-1 items-center px-3.5 py-2">{sliderNode}</div>
+            {/* Bottom-right compact animated reasoning slider with equidistant non-interactive scale labels */}
+            <div className="flex min-w-0 flex-1 items-center px-3.5 py-1">{sliderNode}</div>
           </div>
         ) : null}
 

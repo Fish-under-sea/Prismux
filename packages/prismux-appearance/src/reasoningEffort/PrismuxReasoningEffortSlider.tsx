@@ -359,7 +359,7 @@ export function PrismuxReasoningEffortSlider({
         ? `Reasoning effort (${theme.displayName})`
         : `推理强度 (${theme.displayName})`);
 
-  const scaleInsetPx = Math.max(thumbInsetPx, 16);
+  const scaleInsetPx = Math.max(thumbInsetPx, 14);
   const rootStyle = {
     "--pmx-progress": String(progressRatio),
     "--pmx-thumb-inset": `${thumbInsetPx}px`,
@@ -512,7 +512,6 @@ export function PrismuxReasoningEffortSlider({
                 data-pmx-re-scale-ratio={ratio.toFixed(6)}
                 style={tickStyle}
               >
-                <span className="pmx-re-scale-notch" />
                 <span className="pmx-re-scale-label">{tickText}</span>
               </span>
             );
