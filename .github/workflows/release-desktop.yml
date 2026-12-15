@@ -9,6 +9,16 @@ on:
         description: "Release tag to build & attach installers for (e.g. v1.0.0)"
         required: true
         type: string
+      skip_macos:
+        description: "Skip macOS DMG build (reuse already-uploaded macOS DMGs on the release)"
+        required: false
+        type: boolean
+        default: false
+      skip_linux:
+        description: "Skip Linux AppImage/deb build (reuse already-uploaded Linux packages on the release)"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -52,6 +62,7 @@ jobs:
   build-macos:
     name: Build macOS Unsigned DMG (arm64 + x64)
     needs: [resolve-tag]
+    if: ${{ !inputs.skip_macos }}
     runs-on: macos-26
     timeout-minutes: 45
     outputs:
@@ -154,7 +165,8 @@ jobs:
   build-linux:
     name: Build Linux Installers (x64 AppImage + deb)
     needs: [resolve-tag]
-    runs-on: ubuntu-latest
+    if: ${{ !inputs.skip_linux }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     outputs:
       checksums: ${{ steps.upload.outputs.checksums }}
@@ -277,7 +289,8 @@ jobs:
   merge-checksums:
     name: Merge Cross-Platform SHA256SUMS
     needs: [resolve-tag, build-macos, build-linux]
-    runs-on: ubuntu-latest
+    if: ${{ always() && needs.resolve-tag.result == 'success' && (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped') && (needs.build-linux.result == 'success' || needs.build-linux.result == 'skipped') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Checkout release tag
@@ -301,11 +314,17 @@ jobs:
           SUMS_FILE="Prismux-${BUILD_VERSION}-SHA256SUMS.txt"
 
           gh release download "${TAG}" -p "${SUMS_FILE}" -D "${WORK_DIR}" || true
+          gh release view "${TAG}" --json assets > "${WORK_DIR}/release-assets.json"
 
           node -e '
             const fs = require("node:fs");
             const path = require("node:path");
-            const sumsPath = path.join(process.argv[1], process.argv[2]);
+            const { execFileSync } = require("node:child_process");
+            const crypto = require("node:crypto");
+            const workDir = process.argv[1];
+            const sumsName = process.argv[2];
+            const tag = process.argv[3];
+            const sumsPath = path.join(workDir, sumsName);
             const byFile = new Map();
             const ingest = (text) => {
               for (const raw of String(text || "").split(/\r?\n/)) {
@@ -321,6 +340,24 @@ jobs:
             }
             ingest(process.env.MAC_SUMS || "");
             ingest(process.env.LINUX_SUMS || "");
+
+            const releaseData = JSON.parse(fs.readFileSync(path.join(workDir, "release-assets.json"), "utf8"));
+            const installerRe = /\.(exe|dmg|AppImage|deb)$/i;
+            for (const asset of releaseData.assets || []) {
+              const name = String(asset.name || "");
+              if (!installerRe.test(name) || byFile.has(name)) continue;
+              const digest = typeof asset.digest === "string" ? asset.digest.trim() : "";
+              const dm = /^sha256:([0-9a-fA-F]{64})$/i.exec(digest);
+              if (dm) {
+                byFile.set(name, dm[1].toLowerCase());
+                continue;
+              }
+              console.log("Computing SHA-256 for existing release asset: " + name);
+              execFileSync("gh", ["release", "download", tag, "-p", name, "-D", workDir, "--clobber"], { stdio: "inherit" });
+              const sha = crypto.createHash("sha256").update(fs.readFileSync(path.join(workDir, name))).digest("hex");
+              byFile.set(name, sha);
+            }
+
             if (byFile.size === 0) {
               console.error("No checksum entries found to merge.");
               process.exit(1);
@@ -330,7 +367,7 @@ jobs:
               .map(([file, sha]) => `${sha}  ${file}`);
             const content = `${lines.join("\n")}\n`;
             fs.writeFileSync(sumsPath, content, "utf8");
-            console.log("=== Merged " + process.argv[2] + " ===\n" + content);
-          ' "${WORK_DIR}" "${SUMS_FILE}"
+            console.log("=== Merged " + sumsName + " ===\n" + content);
+          ' "${WORK_DIR}" "${SUMS_FILE}" "${TAG}"
 
           gh release upload "${TAG}" "${WORK_DIR}/${SUMS_FILE}" --clobber
