@@ -896,21 +896,31 @@ export function classifyPackageAssetKind(
     return null;
   }
 
-  const portableExact = `prismux-portable-${version.toLowerCase()}-win-x64.zip`;
-  const setupExact = `prismux-setup-${version.toLowerCase()}.exe`;
+  if (lower.includes("-mac-") || lower.includes("-darwin-") || lower.includes("-linux-")) {
+    return null;
+  }
+
+  const lowerVersion = version.toLowerCase();
+  const portableExact = `prismux-portable-${lowerVersion}-win-x64.zip`;
+  const unifiedWinPrefix = `prismux-${lowerVersion}-win-`;
+  const legacySetupExact = `prismux-setup-${lowerVersion}.exe`;
 
   if (
     lower === portableExact ||
     (lower.startsWith("prismux-portable-") && lower.endsWith("-win-x64.zip")) ||
     (lower.includes("portable") && lower.endsWith(".zip"))
   ) {
-    return "portable-zip";
+    return assetMatchesTargetArch(lower, targetArch) ? "portable-zip" : null;
   }
 
   if (
-    lower === setupExact ||
-    (lower.startsWith("prismux-setup-") && lower.endsWith(".exe")) ||
-    (lower.includes("setup") && lower.endsWith(".exe"))
+    lower.endsWith(".exe") &&
+    assetMatchesTargetArch(lower, targetArch) &&
+    (lower.startsWith(unifiedWinPrefix) ||
+      (lower.startsWith("prismux-") && lower.includes("-win-")) ||
+      lower === legacySetupExact ||
+      lower.startsWith("prismux-setup-") ||
+      lower.includes("setup"))
   ) {
     return "setup-exe";
   }

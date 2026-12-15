@@ -1059,7 +1059,7 @@ describe("build-prismux-desktop and release-all (v0.1.0-alpha.1)", () => {
           const outIdx = inv.args.indexOf("--output-dir");
           const stageDir = outIdx >= 0 ? inv.args[outIdx + 1]! : "";
           writeBinaryFile(
-            join(stageDir, "Prismux-Setup-0.1.0-alpha.1.exe"),
+            join(stageDir, "Prismux-0.1.0-alpha.1-win-x64.exe"),
             Buffer.from("NSIS-INSTALLER-PAYLOAD-V0.1.0-ALPHA.1"),
           );
         }
@@ -1091,7 +1091,7 @@ describe("build-prismux-desktop and release-all (v0.1.0-alpha.1)", () => {
     assert.ok(invocations[3]!.args.includes("win"));
     assert.ok(invocations[3]!.args.includes("nsis"));
 
-    const expectedExe = join(outDir, "Prismux-Setup-0.1.0-alpha.1.exe");
+    const expectedExe = join(outDir, "Prismux-0.1.0-alpha.1-win-x64.exe");
     const expectedSoftwareSums = join(outDir, formatSoftwareSumsFilename("0.1.0-alpha.1"));
     assert.equal(result.installerExePath, expectedExe);
     assert.equal(result.checksumPath, expectedSoftwareSums);
@@ -1101,7 +1101,7 @@ describe("build-prismux-desktop and release-all (v0.1.0-alpha.1)", () => {
     assert.ok(existsSync(expectedSoftwareSums));
     assert.ok(
       readFileSync(expectedSoftwareSums, "utf8").includes(
-        `${result.installerSha256}  Prismux-Setup-0.1.0-alpha.1.exe`,
+        `${result.installerSha256}  Prismux-0.1.0-alpha.1-win-x64.exe`,
       ),
     );
 

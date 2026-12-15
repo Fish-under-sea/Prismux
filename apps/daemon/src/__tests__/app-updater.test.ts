@@ -24,6 +24,7 @@ import {
   applyGhProxyPrefix,
   classifyPackageAssetKind,
   extractGiteeReleaseBodyFromHtml,
+  extractInstallerVersionFromFilename,
   normalizeReleaseNotesBody,
   parseGiteeWebReleasesHtml,
   resolve7zaBinary,
@@ -2146,7 +2147,37 @@ test("AppUpdater v2 policy migration defaults legacy prerelease configs to stabl
     null,
   );
   assert.equal(
+    classifyPackageAssetKind("Prismux-1.0.0-win-x64.exe", "1.0.0", "darwin", "arm64"),
+    null,
+  );
+  assert.equal(
+    classifyPackageAssetKind("Prismux-1.0.0-win-x64.exe", "1.0.0", "linux", "x64"),
+    null,
+  );
+  assert.equal(
+    classifyPackageAssetKind("Prismux-1.0.0-win-x64.exe", "1.0.0", "win32", "x64"),
+    "setup-exe",
+  );
+  assert.equal(
+    classifyPackageAssetKind("Prismux-1.0.1-beta.1-win-x64.exe", "1.0.1-beta.1", "win32", "x64"),
+    "setup-exe",
+  );
+  assert.equal(
+    classifyPackageAssetKind("Prismux-1.0.0-win-arm64.exe", "1.0.0", "win32", "x64"),
+    null,
+  );
+  assert.equal(
+    classifyPackageAssetKind("Prismux-1.0.0-win-arm64.exe", "1.0.0", "win32", "arm64"),
+    "setup-exe",
+  );
+  assert.equal(
     classifyPackageAssetKind("Prismux-Setup-1.0.0-win-x64.exe", "1.0.0", "win32", "x64"),
     "setup-exe",
+  );
+  assert.equal(classifyPackageAssetKind("unrelated-helper.exe", "1.0.0", "win32", "x64"), null);
+  assert.equal(extractInstallerVersionFromFilename("Prismux-1.0.0-win-x64.exe"), "1.0.0");
+  assert.equal(
+    extractInstallerVersionFromFilename("Prismux-1.0.1-beta.1-win-x64.exe.7z.001"),
+    "1.0.1-beta.1",
   );
 });

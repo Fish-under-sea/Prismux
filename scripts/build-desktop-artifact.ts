@@ -3470,10 +3470,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
     appId: DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version),
-    artifactName:
-      platform === "win"
-        ? "Prismux-Setup-${version}-win-${arch}.${ext}"
-        : "Prismux-${version}-${arch}.${ext}",
+    artifactName: `Prismux-\${version}-${platform}-\${arch}.\${ext}`,
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     files: [
       ...DESKTOP_FILE_EXCLUSIONS,
