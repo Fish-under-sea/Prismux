@@ -104,6 +104,7 @@ function SelectPopup({
   align = "start",
   alignOffset = 0,
   alignItemWithTrigger = true,
+  collisionAvoidance,
   matchTriggerWidth = true,
   anchor,
   ...props
@@ -113,6 +114,7 @@ function SelectPopup({
   align?: SelectPrimitive.Positioner.Props["align"];
   alignOffset?: SelectPrimitive.Positioner.Props["alignOffset"];
   alignItemWithTrigger?: SelectPrimitive.Positioner.Props["alignItemWithTrigger"];
+  collisionAvoidance?: SelectPrimitive.Positioner.Props["collisionAvoidance"];
   matchTriggerWidth?: boolean;
   anchor?: SelectPrimitive.Positioner.Props["anchor"];
 }) {
@@ -124,6 +126,7 @@ function SelectPopup({
         alignOffset={alignOffset}
         anchor={anchor}
         className="z-[130] select-none"
+        collisionAvoidance={collisionAvoidance}
         data-slot="select-positioner"
         side={side}
         sideOffset={sideOffset}

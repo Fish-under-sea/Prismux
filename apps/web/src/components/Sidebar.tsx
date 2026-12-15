@@ -370,6 +370,7 @@ import {
   computeAdjacentMoveTarget,
   computeSidebarDropPlacement,
   groupProjectFoldersByHost,
+  isChiefProtectedThread,
   isChiefWorkspaceGroup,
   isChiefWorkspacePath,
   isChiefWorkspaceProject,
@@ -3431,6 +3432,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 canShareWithGuestAtom(threadRef.environmentId),
               ),
               canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+              isChiefProtected: isChiefProtectedThread({
+                threadId: thread.id,
+                project:
+                  projects.find(
+                    (candidate) =>
+                      candidate.environmentId === thread.environmentId &&
+                      candidate.id === thread.projectId,
+                  ) ?? null,
+                worktreePath: thread.worktreePath,
+              }),
               canRename: !fromSearch,
               supports: {
                 settlement: configLoaded,

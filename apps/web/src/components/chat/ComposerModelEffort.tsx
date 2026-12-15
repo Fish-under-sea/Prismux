@@ -25,18 +25,20 @@ import {
   isUltrafastServiceTierChoice,
 } from "@prismux/core-shared/model";
 import { msg, T, useGT, useLocale, useMessages } from "gt-react";
+import { CheckIcon, ChevronRightIcon, ChevronUpIcon, WorkflowIcon, ZapIcon } from "lucide-react";
 import {
-  BrainIcon,
-  CheckIcon,
-  ChevronRightIcon,
-  ChevronUpIcon,
-  WorkflowIcon,
-  ZapIcon,
-} from "lucide-react";
-import { type KeyboardEvent, type ReactNode, use, useEffect, useRef, useState } from "react";
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactNode,
+  use,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
+import { AgentBrandLogo } from "~/prismux/agentBrand";
 import {
   useOptionalPrismuxActions,
   useOptionalPrismuxReasoningSlider,
@@ -67,7 +69,10 @@ import {
   SHORT_EFFORT_TICK_LABELS,
   filterConcreteReasoningChoices,
   formatEffortTickLabel,
+  formatPickerBadgeModelCodeName,
   resolveConcreteReasoningValue,
+  resolveEffortSemanticColors,
+  resolveModelRowBrandId,
 } from "./ProviderModelPicker.logic";
 
 export { SHORT_EFFORT_TICK_LABELS, formatEffortTickLabel };
@@ -898,6 +903,7 @@ export function formatChoiceForSlider(choice: {
   readonly description?: string | undefined;
 }): ReasoningEffortOption {
   const { tickLabel, fullLabel } = formatEffortTickLabel(choice.id, choice.label);
+  const semantic = resolveEffortSemanticColors(choice.id);
   const tooltipDescription = choice.description?.trim()
     ? `${fullLabel}: ${choice.description.trim()}`
     : fullLabel;
@@ -906,6 +912,8 @@ export function formatChoiceForSlider(choice: {
     label: tickLabel,
     shortLabel: tickLabel,
     description: tooltipDescription,
+    accentColorDark: semantic.dark,
+    accentColorLight: semantic.light,
   };
 }
 
@@ -1088,12 +1096,17 @@ export function ComposerUnifiedOptionsFooter(props: { traits: TraitsSelectionInp
 }
 
 const PRESET_SLIDER_OPTIONS: ReadonlyArray<ReasoningEffortOption> = CUSTOM_EFFORT_TIERS.map(
-  (tierId) => ({
-    value: tierId,
-    label: CUSTOM_EFFORT_TIER_META[tierId].label,
-    shortLabel: CUSTOM_EFFORT_TIER_META[tierId].label,
-    description: CUSTOM_EFFORT_TIER_META[tierId].label,
-  }),
+  (tierId) => {
+    const semantic = resolveEffortSemanticColors(tierId);
+    return {
+      value: tierId,
+      label: CUSTOM_EFFORT_TIER_META[tierId].label,
+      shortLabel: CUSTOM_EFFORT_TIER_META[tierId].label,
+      description: CUSTOM_EFFORT_TIER_META[tierId].label,
+      accentColorDark: semantic.dark,
+      accentColorLight: semantic.light,
+    };
+  },
 );
 
 const LAST_RUNNER_PREFERENCE_SESSION_KEY = "prismux.reasoningSlider.lastRunnerPref.v1";
@@ -1278,16 +1291,22 @@ function ComposerUnifiedOptionsFooterBody(props: {
     }
   } else if (effort?.kind === "boolean") {
     const on = effort.descriptor.currentValue === true;
+    const offColors = resolveEffortSemanticColors("off");
+    const onColors = resolveEffortSemanticColors("on");
     sliderOptions = [
       {
         value: "off",
         label: ENGLISH_MODE_LABELS.off,
         shortLabel: ENGLISH_MODE_LABELS.off,
+        accentColorDark: offColors.dark,
+        accentColorLight: offColors.light,
       },
       {
         value: "on",
         label: ENGLISH_MODE_LABELS.on,
         shortLabel: ENGLISH_MODE_LABELS.on,
+        accentColorDark: onColors.dark,
+        accentColorLight: onColors.light,
       },
     ];
     sliderValue = on ? "on" : "off";
@@ -1308,6 +1327,19 @@ function ComposerUnifiedOptionsFooterBody(props: {
     if (matchedOption?.shortLabel) return matchedOption.shortLabel;
     return formatEffortTickLabel(displayedEffortValue).tickLabel;
   })();
+
+  const badgeBrandId = resolveModelRowBrandId({
+    slug: sliderModelId ?? "",
+    name: sliderModelName,
+  });
+  const badgeModelCodeName = formatPickerBadgeModelCodeName(sliderModelName, sliderModelId);
+  const badgeEffortSemantic = resolveEffortSemanticColors(displayedEffortValue ?? brainEffortLabel);
+  const badgeTelemetryStyle = {
+    "--pmx-effort-color-dark": badgeEffortSemantic.dark,
+    "--pmx-effort-color-light": badgeEffortSemantic.light,
+    "--pmx-effort-glow-dark": badgeEffortSemantic.glowDark,
+    "--pmx-effort-glow-light": badgeEffortSemantic.glowLight,
+  } as CSSProperties;
 
   const handleBrainClick = () => {
     if (prismuxActions) {
@@ -1339,11 +1371,61 @@ function ComposerUnifiedOptionsFooterBody(props: {
 
   const brainTooltip = isMinimalSlider
     ? isZh
-      ? `当前思考强度：${brainEffortLabel} · 极简滑块（点击切回奔跑小人滑块）`
-      : `Reasoning effort: ${brainEffortLabel} · Minimal slider (click for animated runner)`
+      ? `${badgeModelCodeName} · ${brainEffortLabel} · 极简滑块（点击切回奔跑小人滑块）`
+      : `${badgeModelCodeName} · ${brainEffortLabel} · Minimal slider (click for animated runner)`
     : isZh
-      ? `当前思考强度：${brainEffortLabel}（点击切换极简滑块）`
-      : `Reasoning effort: ${brainEffortLabel} (click to switch to minimal slider)`;
+      ? `${badgeModelCodeName} · ${brainEffortLabel}（点击切换极简滑块）`
+      : `${badgeModelCodeName} · ${brainEffortLabel} (click to switch to minimal slider)`;
+
+  const telemetryBadgeButton = (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            data-model-picker-brain-badge="true"
+            data-model-picker-brain-effort={brainEffortLabel}
+            data-model-picker-badge-model-code={badgeModelCodeName}
+            data-model-picker-slider-style={isMinimalSlider ? "minimal" : "runner"}
+            data-pmx-effort-badge-tile="true"
+            aria-pressed={isMinimalSlider}
+            onClick={handleBrainClick}
+            aria-label={brainTooltip}
+            style={badgeTelemetryStyle}
+            className={cn(
+              "flex w-13 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg border px-1 py-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              isMinimalSlider
+                ? "border-foreground/[0.18] bg-foreground/[0.06] hover:bg-foreground/[0.1]"
+                : "border-transparent hover:border-foreground/[0.1] hover:bg-foreground/[0.05]",
+            )}
+          >
+            <AgentBrandLogo
+              provider={badgeBrandId ?? sliderProvider ?? "custom"}
+              size={15}
+              className="shrink-0"
+              iconClassName="text-foreground"
+            />
+            <span
+              data-model-picker-badge-model="true"
+              className="max-w-full truncate text-3xs font-medium leading-tight tracking-tight text-foreground/82"
+            >
+              {badgeModelCodeName}
+            </span>
+            <span
+              data-model-picker-brain-label="true"
+              data-pmx-effort-badge-color="true"
+              className="max-w-full truncate pb-px text-3xs font-bold leading-snug tracking-tight tabular-nums"
+            >
+              {brainEffortLabel}
+            </span>
+          </button>
+        }
+      />
+      <TooltipPopup side="left" sideOffset={8} align="center">
+        {brainTooltip}
+      </TooltipPopup>
+    </Tooltip>
+  );
 
   const sliderNode =
     sliderOptions && sliderOptions.length > 0 ? (
@@ -1358,6 +1440,7 @@ function ComposerUnifiedOptionsFooterBody(props: {
           locale={sliderLocale}
           label={null}
           showStops={false}
+          showScaleTicks
           showRunner
           runnerPreference={effectiveRunnerPreference}
           runnerSizePercent={reasoningSliderConfig?.runnerSizePercent}
@@ -1398,60 +1481,18 @@ function ComposerUnifiedOptionsFooterBody(props: {
       >
         {sliderNode ? (
           <div className="flex items-stretch">
-            {/* Bottom-left Brain icon + live reasoning effort text aligned under the w-12 left rail */}
-            <div className="flex w-12 shrink-0 items-center justify-center border-r border-border/70 bg-muted/20 py-1">
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <button
-                      type="button"
-                      data-model-picker-brain-badge="true"
-                      data-model-picker-brain-effort={brainEffortLabel}
-                      data-model-picker-slider-style={isMinimalSlider ? "minimal" : "runner"}
-                      aria-pressed={isMinimalSlider}
-                      onClick={handleBrainClick}
-                      aria-label={brainTooltip}
-                      style={
-                        isMinimalSlider
-                          ? {
-                              backgroundColor:
-                                "var(--pmx-accent-soft, color-mix(in srgb, var(--pmx-accent, var(--primary)) 12%, transparent))",
-                              color: "var(--pmx-accent-text, var(--pmx-accent, var(--primary)))",
-                            }
-                          : undefined
-                      }
-                      className={cn(
-                        "flex w-10 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                        isMinimalSlider
-                          ? "hover:brightness-110"
-                          : isPresetMode
-                            ? "text-primary hover:bg-primary/12"
-                            : "text-foreground/85 hover:bg-foreground/8",
-                      )}
-                    >
-                      <BrainIcon className="size-4 shrink-0" aria-hidden="true" />
-                      <span
-                        data-model-picker-brain-label="true"
-                        className="max-w-full overflow-hidden text-ellipsis whitespace-nowrap px-0.5 pb-px text-3xs font-semibold leading-snug tracking-tight tabular-nums"
-                      >
-                        {brainEffortLabel}
-                      </span>
-                    </button>
-                  }
-                />
-                <TooltipPopup side="left" sideOffset={8} align="center">
-                  {brainTooltip}
-                </TooltipPopup>
-              </Tooltip>
+            {/* Bottom-left live telemetry tile (brand logo + model codename + semantic effort) aligned flush under w-15 rail */}
+            <div className="flex w-15 shrink-0 items-center justify-center border-r border-border bg-[var(--pmx-picker-rail-surface)] py-1">
+              {telemetryBadgeButton}
             </div>
 
-            {/* Bottom-right compact animated reasoning slider */}
-            <div className="flex min-w-0 flex-1 items-center px-3 py-1">{sliderNode}</div>
+            {/* Bottom-right compact animated reasoning slider with equidistant non-interactive scale ticks */}
+            <div className="flex min-w-0 flex-1 items-center px-3 py-1.5">{sliderNode}</div>
           </div>
         ) : null}
 
         {hasCuratedSpeedRow ? (
-          <div className={cn("px-3 pb-2", sliderNode && "border-t border-border/55 pt-1.5")}>
+          <div className={cn("px-3 pb-2", sliderNode && "border-t border-border pt-1.5")}>
             <UnifiedSpeedRow traitsInput={traitsInput} traits={traits} />
           </div>
         ) : null}
@@ -1467,47 +1508,7 @@ function ComposerUnifiedOptionsFooterBody(props: {
     >
       {sliderNode ? (
         <div className="flex items-center gap-2.5">
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <button
-                  type="button"
-                  data-model-picker-brain-badge="true"
-                  data-model-picker-brain-effort={brainEffortLabel}
-                  data-model-picker-slider-style={isMinimalSlider ? "minimal" : "runner"}
-                  aria-pressed={isMinimalSlider}
-                  aria-label={brainTooltip}
-                  onClick={handleBrainClick}
-                  style={
-                    isMinimalSlider
-                      ? {
-                          backgroundColor:
-                            "var(--pmx-accent-soft, color-mix(in srgb, var(--pmx-accent, var(--primary)) 12%, transparent))",
-                          color: "var(--pmx-accent-text, var(--pmx-accent, var(--primary)))",
-                        }
-                      : undefined
-                  }
-                  className={cn(
-                    "flex w-10 shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg py-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                    isMinimalSlider
-                      ? "hover:brightness-110"
-                      : "text-foreground/85 hover:bg-foreground/8",
-                  )}
-                >
-                  <BrainIcon className="size-4 shrink-0" aria-hidden="true" />
-                  <span
-                    data-model-picker-brain-label="true"
-                    className="max-w-full overflow-hidden text-ellipsis whitespace-nowrap px-0.5 pb-px text-3xs font-semibold leading-snug tracking-tight tabular-nums"
-                  >
-                    {brainEffortLabel}
-                  </span>
-                </button>
-              }
-            />
-            <TooltipPopup side="left" sideOffset={8} align="center">
-              {brainTooltip}
-            </TooltipPopup>
-          </Tooltip>
+          {telemetryBadgeButton}
           {sliderNode}
         </div>
       ) : null}

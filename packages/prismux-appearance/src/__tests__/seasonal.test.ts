@@ -199,17 +199,50 @@ describe("Prismux native timezone solar terms, Chinese lunar & Western festivals
     assert.ok(cardHtml.includes("春节 · 鎏金灯笼"));
   });
 
-  it("supports all 24 solar-term preview presets and enforces culturally appropriate welcome slogans across all 12 festivals", () => {
+  it("supports all 24 solar-term preview presets and enforces culturally appropriate welcome slogans across all 12 festivals and 24 solar terms", () => {
     for (const term of SOLAR_TERMS) {
       const snap = resolveSeasonalSnapshot({
         timeZone: "Asia/Shanghai",
         config: { enabled: true, previewOverride: `solar-term:${term.id}` },
       });
       assert.equal(snap.isPreview, true);
+      assert.equal(snap.isSolarTermDay, true);
       assert.equal(snap.solarTerm.id, term.id);
       assert.equal(snap.season.id, term.seasonNorth);
       assert.equal(snap.festival, null);
+      assert.equal(
+        term.welcomeSlogansZh.length,
+        5,
+        `solar term ${term.id} should have 5 zh welcome slogans`,
+      );
+      assert.equal(
+        term.welcomeSlogansEn.length,
+        5,
+        `solar term ${term.id} should have 5 en welcome slogans`,
+      );
+      if (term.id === "qingming") {
+        for (const line of term.welcomeSlogansZh) {
+          assert.ok(
+            !/快乐|欢庆|恭喜|欢迎|狂欢/.test(line),
+            `Qingming solar term zh line must stay solemn: ${line}`,
+          );
+        }
+        for (const line of term.welcomeSlogansEn) {
+          assert.ok(
+            !/happy|merry|cheers|welcome|celebrat/i.test(line),
+            `Qingming solar term en line must stay solemn: ${line}`,
+          );
+        }
+      }
     }
+
+    // Pure season preview does NOT mark isSolarTermDay so solar-term slogans only activate on solar terms
+    const pureWinter = resolveSeasonalSnapshot({
+      timeZone: "Asia/Shanghai",
+      config: { enabled: true, previewOverride: "season:winter" },
+    });
+    assert.equal(pureWinter.isSolarTermDay, false);
+    assert.equal(pureWinter.festival, null);
 
     for (const festival of Object.values(FESTIVALS_CATALOG)) {
       assert.equal(

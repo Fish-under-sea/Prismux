@@ -4972,3 +4972,149 @@ html:is(
     animation: none !important;
   }
 }
+
+/* ============================================================================
+ * Model Picker & Custom Effort Group — Monolith Console Neutral Immunity
+ * Completely isolates the model picker popover and its nested Select popups
+ * from global accent colors across Dark, Light, and Liquid Glass themes.
+ * Only vendor logos, effort semantic colors, and the reasoning slider carry hue.
+ * ========================================================================== */
+html [data-model-picker-neutral="true"],
+html.dark [data-model-picker-neutral="true"],
+html[data-pmx-theme="dark"] [data-model-picker-neutral="true"],
+html[data-pmx-glass="1"] [data-model-picker-neutral="true"] {
+  --primary: #e4e4e7;
+  --primary-foreground: #09090b;
+  --ring: rgba(255, 255, 255, 0.24);
+  --border: rgba(255, 255, 255, 0.085);
+  --input: rgba(255, 255, 255, 0.08);
+  --accent: rgba(255, 255, 255, 0.08);
+  --accent-foreground: #fafafa;
+  --muted: rgba(255, 255, 255, 0.035);
+  --muted-foreground: rgba(255, 255, 255, 0.56);
+  --pmx-accent: #e4e4e7;
+  --pmx-accent-ink: #09090b;
+  --pmx-accent-text: #f4f4f5;
+  --pmx-accent-soft: rgba(255, 255, 255, 0.085);
+  --pmx-accent-border: rgba(255, 255, 255, 0.18);
+  --pmx-glass-border: rgba(255, 255, 255, 0.11);
+  --pmx-picker-surface: #121215;
+  --pmx-picker-rail-surface: rgba(0, 0, 0, 0.26);
+  --pmx-picker-footer-surface: rgba(0, 0, 0, 0.28);
+  --pmx-picker-slot-bg: rgba(0, 0, 0, 0.34);
+  --pmx-picker-slot-border: rgba(255, 255, 255, 0.09);
+  --pmx-picker-slot-hover-bg: rgba(255, 255, 255, 0.06);
+  --pmx-picker-slot-hover-border: rgba(255, 255, 255, 0.16);
+  --pmx-picker-row-active-bg: rgba(255, 255, 255, 0.065);
+  --pmx-picker-row-active-border: rgba(255, 255, 255, 0.16);
+  --pmx-picker-cap-active-bg: rgba(255, 255, 255, 0.11);
+  --pmx-picker-cap-active-border: rgba(255, 255, 255, 0.22);
+  --pmx-picker-switch-on-bg: #e4e4e7;
+  --pmx-picker-switch-on-thumb: #09090b;
+}
+
+html:not(.dark):not([data-pmx-theme="dark"]) [data-model-picker-neutral="true"],
+html[data-pmx-theme="light"] [data-model-picker-neutral="true"],
+html[data-pmx-theme="light"][data-pmx-glass="1"] [data-model-picker-neutral="true"] {
+  --primary: #18181b;
+  --primary-foreground: #ffffff;
+  --ring: rgba(24, 24, 27, 0.2);
+  --border: rgba(24, 24, 27, 0.09);
+  --input: rgba(24, 24, 27, 0.07);
+  --accent: rgba(24, 24, 27, 0.065);
+  --accent-foreground: #09090b;
+  --muted: rgba(24, 24, 27, 0.03);
+  --muted-foreground: rgba(24, 24, 27, 0.54);
+  --pmx-accent: #18181b;
+  --pmx-accent-ink: #ffffff;
+  --pmx-accent-text: #18181b;
+  --pmx-accent-soft: rgba(24, 24, 27, 0.07);
+  --pmx-accent-border: rgba(24, 24, 27, 0.16);
+  --pmx-glass-border: rgba(24, 24, 27, 0.11);
+  --pmx-picker-surface: #fbfbfc;
+  --pmx-picker-rail-surface: rgba(24, 24, 27, 0.025);
+  --pmx-picker-footer-surface: rgba(24, 24, 27, 0.03);
+  --pmx-picker-slot-bg: #ffffff;
+  --pmx-picker-slot-border: rgba(24, 24, 27, 0.11);
+  --pmx-picker-slot-hover-bg: rgba(24, 24, 27, 0.04);
+  --pmx-picker-slot-hover-border: rgba(24, 24, 27, 0.2);
+  --pmx-picker-row-active-bg: rgba(24, 24, 27, 0.055);
+  --pmx-picker-row-active-border: rgba(24, 24, 27, 0.16);
+  --pmx-picker-cap-active-bg: rgba(24, 24, 27, 0.09);
+  --pmx-picker-cap-active-border: rgba(24, 24, 27, 0.2);
+  --pmx-picker-switch-on-bg: #18181b;
+  --pmx-picker-switch-on-thumb: #ffffff;
+}
+
+/* Neutral monochrome shell for both outer model picker popover and portaled Select popups */
+html [data-model-picker-neutral="true"][data-slot="popover-popup"],
+html [data-model-picker-neutral="true"] > [data-pmx-glass-zone="overlays"] {
+  background: var(--pmx-picker-surface) !important;
+  border: 1px solid var(--pmx-glass-border) !important;
+  box-shadow:
+    0 24px 56px rgba(0, 0, 0, 0.54),
+    0 0 0 0.5px rgba(255, 255, 255, 0.06) inset !important;
+}
+
+html[data-pmx-glass="1"] [data-model-picker-neutral="true"][data-slot="popover-popup"],
+html[data-pmx-glass="1"] [data-model-picker-neutral="true"] > [data-pmx-glass-zone="overlays"] {
+  background: rgba(18, 18, 22, 0.88) !important;
+  backdrop-filter: blur(24px) saturate(140%) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(140%) !important;
+}
+
+html:not(.dark):not([data-pmx-theme="dark"])
+  [data-model-picker-neutral="true"][data-slot="popover-popup"],
+html:not(.dark):not([data-pmx-theme="dark"])
+  [data-model-picker-neutral="true"]
+  > [data-pmx-glass-zone="overlays"],
+html[data-pmx-theme="light"] [data-model-picker-neutral="true"][data-slot="popover-popup"],
+html[data-pmx-theme="light"] [data-model-picker-neutral="true"] > [data-pmx-glass-zone="overlays"] {
+  background: var(--pmx-picker-surface) !important;
+  border: 1px solid var(--pmx-glass-border) !important;
+  box-shadow:
+    0 18px 44px rgba(15, 23, 42, 0.14),
+    0 0 0 0.5px rgba(15, 23, 42, 0.04) inset !important;
+}
+
+html[data-pmx-theme="light"][data-pmx-glass="1"]
+  [data-model-picker-neutral="true"][data-slot="popover-popup"],
+html[data-pmx-theme="light"][data-pmx-glass="1"]
+  [data-model-picker-neutral="true"]
+  > [data-pmx-glass-zone="overlays"] {
+  background: rgba(251, 251, 252, 0.91) !important;
+  backdrop-filter: blur(24px) saturate(135%) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(135%) !important;
+}
+
+/* Monochrome Switch inside neutral model picker (never inherits global green/colored accent) */
+[data-model-picker-neutral="true"] [data-slot="switch"][data-checked] {
+  background-color: var(--pmx-picker-switch-on-bg) !important;
+}
+[data-model-picker-neutral="true"] [data-slot="switch"][data-checked] [data-slot="switch-thumb"] {
+  background-color: var(--pmx-picker-switch-on-thumb) !important;
+}
+
+/* Effort semantic telemetry colors (automatically adapts Dark vs Light polarity) */
+[data-pmx-effort-badge-color] {
+  color: var(--pmx-effort-color-dark);
+}
+html:not(.dark):not([data-pmx-theme="dark"]) [data-pmx-effort-badge-color],
+html[data-pmx-theme="light"] [data-pmx-effort-badge-color] {
+  color: var(--pmx-effort-color-light);
+}
+[data-pmx-effort-badge-tile="true"] {
+  background-image: radial-gradient(
+    ellipse 88% 58% at 50% 108%,
+    var(--pmx-effort-glow-dark),
+    transparent 74%
+  );
+}
+html:not(.dark):not([data-pmx-theme="dark"]) [data-pmx-effort-badge-tile="true"],
+html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
+  background-image: radial-gradient(
+    ellipse 88% 58% at 50% 108%,
+    var(--pmx-effort-glow-light),
+    transparent 74%
+  );
+}

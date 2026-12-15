@@ -1,6 +1,7 @@
 import { assert, describe, expect, it } from "vite-plus/test";
 import type { ResolvedKeybindingsConfig } from "@prismux/core-contracts";
 import {
+  DEFAULT_RESOLVED_KEYBINDINGS,
   compileResolvedKeybindingsConfig,
   parseKeybindingShortcut,
 } from "@prismux/core-shared/keybindings";
@@ -12,6 +13,7 @@ import {
   buildWhenVariableOptions,
   commandLabel,
   filterKeybindingRows,
+  groupKeybindingRows,
   keybindingConflictLabels,
   keybindingFromKeyboardEvent,
   parseWhenExpressionDraft,
@@ -19,6 +21,7 @@ import {
   shortcutToKeybindingParts,
   unknownWhenVariables,
   whenAstToExpression,
+  whenClausesOverlap,
   withUnboundStaticKeybindingRows,
 } from "./KeybindingsSettings.logic";
 
@@ -553,5 +556,33 @@ describe("KeybindingsSettings.logic", () => {
       defaultKey: "alt+enter",
       defaultWhen: "composerFocus && turnRunning",
     });
+  });
+
+  it("evaluates overlapping vs mutually-exclusive when clauses via SAT and keeps DEFAULT_KEYBINDINGS conflict-free", () => {
+    expect(whenClausesOverlap("!terminalFocus", "!terminalFocus && !previewFocus")).toBe(true);
+    expect(whenClausesOverlap("", "!terminalFocus")).toBe(true);
+    expect(whenClausesOverlap("terminalFocus", "!terminalFocus")).toBe(false);
+    expect(whenClausesOverlap("previewFocus", "!terminalFocus && !previewFocus")).toBe(false);
+    expect(
+      whenClausesOverlap("composerFocus && turnRunning", "composerFocus && draftThreadRoute"),
+    ).toBe(false);
+    expect(whenClausesOverlap("false", "")).toBe(false);
+
+    for (const platform of ["Win32", "MacIntel", "Linux x86_64"]) {
+      const defaultRows = buildKeybindingRows(DEFAULT_RESOLVED_KEYBINDINGS, platform);
+      const conflicting = defaultRows.filter((row) => row.conflicts.length > 0);
+      expect(conflicting).toEqual([]);
+    }
+
+    const defaultRows = buildKeybindingRows(DEFAULT_RESOLVED_KEYBINDINGS, "Win32");
+    const seasonalRow = defaultRows.find((row) => row.command === "seasonalPanel.toggle");
+    expect(seasonalRow).toMatchObject({
+      command: "seasonalPanel.toggle",
+      key: "mod+alt+s",
+      source: "Default",
+    });
+    expect(commandLabel("seasonalPanel.toggle")).toBe("Seasonal & Festival Panel: Toggle");
+    const appearanceGroup = groupKeybindingRows(defaultRows).find((g) => g.id === "appearance");
+    expect(appearanceGroup?.rows.some((r) => r.command === "seasonalPanel.toggle")).toBe(true);
   });
 });

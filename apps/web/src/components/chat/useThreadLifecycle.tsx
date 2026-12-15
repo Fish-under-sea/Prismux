@@ -62,6 +62,7 @@ import { vcsEnvironment } from "../../state/vcs";
 import { useChildThreadInputs, readThreadShell, waitForThreadShell } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { environmentShell } from "../../state/shell";
+import { isChiefProtectedThread } from "../sidebar/sidebarWorkspaceGrouping";
 import { ThreadStatusLine } from "./ThreadStatusLine";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
@@ -706,10 +707,32 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         }),
       );
     };
+  const isActiveChiefProtected = isChiefProtectedThread({
+    threadId: activeThreadRef?.threadId,
+    projectCwd: activeProjectCwd,
+    worktreePath: activeThreadShell?.worktreePath,
+  });
+  const notifyChiefShortcutBlocked = (title: string) => {
+    toastManager.add(
+      stackedThreadToast({
+        type: "info",
+        title,
+        description: m(
+          msg(
+            "Chief Secretary is a permanent system session and cannot be settled, pinned, archived, deleted, or renamed.",
+          ),
+        ),
+      }),
+    );
+  };
   const shortcuts = {
     "thread.settle": () => {
       if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
       if (!activeThreadShell || !activeThreadRef || !serverConfigLoaded) return;
+      if (isActiveChiefProtected) {
+        notifyChiefShortcutBlocked(m(msg("Cannot settle Chief Secretary session")));
+        return;
+      }
       if (activeThreadSettled) {
         void handleUnsettleActiveThread();
         return;
@@ -729,6 +752,10 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       }
       if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
       if (!activeThreadShell || !activeThreadRef || !serverConfigLoaded) return;
+      if (isActiveChiefProtected) {
+        notifyChiefShortcutBlocked(m(msg("Cannot pin Chief Secretary session")));
+        return;
+      }
       void (
         activeThreadPinned ? confirmAndUnpinThread(activeThreadRef) : pinThread(activeThreadRef)
       ).then(
@@ -740,6 +767,10 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     "thread.regenerateTitle": () => {
       if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return false;
       if (!activeThreadShell || !activeThreadRef || !serverConfigLoaded) return;
+      if (isActiveChiefProtected) {
+        notifyChiefShortcutBlocked(m(msg("Cannot regenerate Chief Secretary title")));
+        return;
+      }
       if (activeThreadShell.titleRegeneration != null) return;
       void regenerateThreadTitle({
         environmentId: activeThreadRef.environmentId,

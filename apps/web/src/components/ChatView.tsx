@@ -97,7 +97,10 @@ import { useUsageLimitsPanel } from "./chat/useUsageLimitsPanel";
 import { useWorktreeSetup } from "./chat/useWorktreeSetup";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
 import { ChatBannerLane } from "./chat/ChatBannerLane";
-import { isChiefWorkspaceProject } from "./sidebar/sidebarWorkspaceGrouping";
+import {
+  isChiefProtectedThread,
+  isChiefWorkspaceProject,
+} from "./sidebar/sidebarWorkspaceGrouping";
 import { ChiefWorkspaceBanner } from "../prismux/ChiefWorkspaceBanner";
 import * as Schema from "effect/Schema";
 import {
@@ -3097,6 +3100,23 @@ export default function ChatView(props: ChatViewProps) {
     }
   });
 
+  const isChiefProtectedActiveThread = isChiefProtectedThread({
+    threadId: activeThreadId,
+    project: activeProject,
+    worktreePath: activeThreadShell?.worktreePath,
+  });
+  const notifyChiefComposerShortcutBlocked = (title: string) => {
+    toastManager.add(
+      stackedThreadToast({
+        type: "info",
+        title,
+        description: gt(
+          "Chief Secretary is a permanent system workspace and cannot switch host, workspace, branch, or worktree.",
+        ),
+      }),
+    );
+  };
+
   useChatShortcuts({
     enabled: activeThreadId !== null && !backgroundThread && ownsGlobalSideEffects,
     embedded: embedded || (inSplitWorkspace && !isPaneFocused),
@@ -3115,6 +3135,38 @@ export default function ChatView(props: ChatViewProps) {
       ...terminalShortcuts,
       ...rightPanelShortcuts,
       ...threadLifecycleShortcuts,
+      ...(isChiefProtectedActiveThread
+        ? {
+            "composer.workspace": ({ event }) => {
+              if (!event.repeat) {
+                notifyChiefComposerShortcutBlocked(
+                  gt("Cannot switch workspace in Chief Secretary session"),
+                );
+              }
+            },
+            "composer.branch": ({ event }) => {
+              if (!event.repeat) {
+                notifyChiefComposerShortcutBlocked(
+                  gt("Cannot switch branch in Chief Secretary session"),
+                );
+              }
+            },
+            "composer.previousWorktree": ({ event }) => {
+              if (!event.repeat) {
+                notifyChiefComposerShortcutBlocked(
+                  gt("Cannot switch worktree in Chief Secretary session"),
+                );
+              }
+            },
+            "composer.host": ({ event }) => {
+              if (!event.repeat) {
+                notifyChiefComposerShortcutBlocked(
+                  gt("Cannot switch host in Chief Secretary session"),
+                );
+              }
+            },
+          }
+        : {}),
       "thread.copyReference": ({ event }) => {
         if (!event.repeat) copyActiveThreadReference();
       },
@@ -3124,6 +3176,12 @@ export default function ChatView(props: ChatViewProps) {
         openThreadFind(activeThreadKey);
       },
       "composer.cycleHost": ({ event }) => {
+        if (isChiefProtectedActiveThread) {
+          if (!event.repeat) {
+            notifyChiefComposerShortcutBlocked(gt("Cannot switch host in Chief Secretary session"));
+          }
+          return;
+        }
         if (!canChangeEnvironment) return false;
         if (event.repeat) return;
         const currentId = readPendingEnvironmentChange()?.environmentId ?? environmentId;

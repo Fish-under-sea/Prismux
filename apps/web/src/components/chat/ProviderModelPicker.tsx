@@ -33,6 +33,7 @@ import {
 import {
   countConfiguredCustomEffortTiers,
   setCustomEffortGroupActiveTier,
+  setCustomEffortGroupPersistentEnabled,
   useCustomEffortGroupConfig,
   type CustomEffortTierId,
   type CustomEffortTierMapping,
@@ -290,27 +291,28 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const isMenuOpen = props.open ?? uncontrolledIsMenuOpen;
   const customEffortConfig = useCustomEffortGroupConfig();
   const hasConfiguredCustomTier = countConfiguredCustomEffortTiers(customEffortConfig) > 0;
+  const isPresetActive = customEffortConfig.persistentEnabled && hasConfiguredCustomTier;
   const [customGroupViewOpen, setCustomGroupViewOpen] = useState(false);
-  const [sliderModeOverride, setSliderModeOverride] = useState<DockedPickerSliderMode | null>(null);
   const [previewTierId, setPreviewTierId] = useState<CustomEffortTierId | null>(null);
+  const prevMenuOpenRef = useRef(false);
 
-  // Reset transient view & slider mode override on every popup open so persistentEnabled always
-  // opens on the 8-row model list with the bottom 5-tier preset bar active by default.
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- resets transient popup-local UI state when popup closes/reopens
+  // Strict open-state routing: when 5-tier preset switch is ON, opening the picker directly
+  // expands Custom Effort Group; when OFF, opening defaults to the normal 8-row model list.
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- initializes transient popup view only on open/close transitions
   useEffect(() => {
-    if (!isMenuOpen) {
+    const wasOpen = prevMenuOpenRef.current;
+    prevMenuOpenRef.current = isMenuOpen;
+    if (isMenuOpen && !wasOpen) {
+      setCustomGroupViewOpen(isPresetActive);
+      setPreviewTierId(null);
+    } else if (!isMenuOpen && wasOpen) {
       setCustomGroupViewOpen(false);
-      setSliderModeOverride(null);
       setPreviewTierId(null);
     }
-  }, [isMenuOpen]);
+  }, [isMenuOpen, isPresetActive]);
 
-  const effectiveSliderMode: DockedPickerSliderMode = (() => {
-    if (customGroupViewOpen && hasConfiguredCustomTier) return "preset";
-    if (sliderModeOverride === "preset" && hasConfiguredCustomTier) return "preset";
-    if (sliderModeOverride === "model") return "model";
-    return customEffortConfig.persistentEnabled && hasConfiguredCustomTier ? "preset" : "model";
-  })();
+  // Strict responsibility split: OFF always controls normal model effort; ON always controls 5-tier presets.
+  const effectiveSliderMode: DockedPickerSliderMode = isPresetActive ? "preset" : "model";
   const registry = useContext(RegistryContext);
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
@@ -507,16 +509,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       setIsMenuOpen(false);
       return;
     }
-    // If a manually chosen model matches one of the configured 5-tier presets, sync that tier;
-    // otherwise let the user adjust this picked model's native effort during the current popup.
-    const matchedTier = (["low", "med", "high", "max", "ultra"] as const).find((tierId) => {
-      const slot = customEffortConfig.tiers[tierId];
-      return slot !== null && slot.instanceId === instanceId && slot.model === model;
-    });
-    if (matchedTier) {
-      setCustomEffortGroupActiveTier(matchedTier);
-    } else if (effectiveSliderMode === "preset") {
-      setSliderModeOverride("model");
+    // Picking a regular model cleanly exits 5-tier preset mode so bottom slider & badge stay 100% aligned.
+    if (customEffortConfig.persistentEnabled) {
+      setCustomEffortGroupPersistentEnabled(false);
     }
     // The column renders the new model's levels on commit.
     window.requestAnimationFrame(() => focusEffort("levels"));
@@ -550,7 +545,6 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       return;
     }
     setCustomEffortGroupActiveTier(tierId);
-    setSliderModeOverride("preset");
     if (props.onApplyCustomEffortTier) {
       props.onApplyCustomEffortTier(tierId, mapping);
     } else {
@@ -675,13 +669,6 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                   onToggleCustomGroupView: () => setCustomGroupViewOpen((open) => !open),
                   onCloseCustomGroupView: () => setCustomGroupViewOpen(false),
                   sliderMode: effectiveSliderMode,
-                  onToggleSliderMode: () => {
-                    if (!hasConfiguredCustomTier) {
-                      setCustomGroupViewOpen(true);
-                      return;
-                    }
-                    setSliderModeOverride(effectiveSliderMode === "preset" ? "model" : "preset");
-                  },
                   onActivateCustomTier: handleActivateCustomTier,
                 }
               : {}),
@@ -823,6 +810,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       <PopoverPopup
         {...(props.isComposerOwned ? composerFloatingLayerProps : {})}
         ref={handlePopupRef}
+        data-model-picker-neutral="true"
         initialFocus={isCoarsePointer ? popupRef : searchInputRef}
         align={effectivePopupAlign}
         alignOffset={alignPopupToComposerCard ? computePopupAlignOffset : 0}
@@ -847,7 +835,6 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               customGroupViewOpen,
               setCustomGroupViewOpen,
               sliderMode: effectiveSliderMode,
-              setSliderMode: setSliderModeOverride,
               previewTierId,
               setPreviewTierId,
               instanceEntries: props.instanceEntries,
@@ -859,12 +846,12 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
           >
             <div
               data-model-picker-scoped={isAgentScoped ? "true" : undefined}
-              className="flex max-h-(--available-height) w-[min(26.5rem,calc(100vw-1rem))] min-w-[min(26.5rem,calc(100vw-1rem))] max-w-[min(26.5rem,calc(100vw-1rem))] flex-col overflow-hidden"
+              className="flex max-h-(--available-height) w-[min(27.25rem,calc(100vw-1rem))] min-w-[min(27.25rem,calc(100vw-1rem))] max-w-[min(27.25rem,calc(100vw-1rem))] flex-col overflow-hidden"
             >
               {picker}
               <div
                 data-model-picker-effort
-                className="shrink-0 border-t border-border/70 bg-muted/25 empty:hidden"
+                className="shrink-0 border-t border-border bg-[var(--pmx-picker-footer-surface)] empty:hidden"
               >
                 {props.unifiedFooter}
               </div>

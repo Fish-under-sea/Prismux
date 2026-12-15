@@ -1546,10 +1546,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
             {isUnifiedComposerRail ? (
               <div
                 data-model-picker-unified-rail="true"
-                className="flex w-12 shrink-0 flex-col overflow-hidden border-r border-border/70 bg-muted/20"
+                className="flex w-15 shrink-0 flex-col overflow-hidden border-r border-border bg-[var(--pmx-picker-rail-surface)]"
               >
-                {/* Top-left Custom Grouping button aligned horizontally with search row */}
-                <div className="flex h-10 shrink-0 items-center justify-center border-b border-border/70 p-1">
+                {/* Top-left 5-TIER Mode Cap (52px, flush with search bar / Monolith Console header) */}
+                <div className="flex h-13 shrink-0 items-center justify-center border-b border-border p-1.5">
                   <Tooltip>
                     <TooltipTrigger
                       render={
@@ -1566,20 +1566,29 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                           }
                           onClick={() => props.onToggleCustomGroupView?.()}
                           className={cn(
-                            "relative flex size-8 cursor-pointer items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                            "relative flex h-full w-full cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                             isCustomGroupOpen
-                              ? "bg-primary/18 text-primary ring-1 ring-inset ring-primary/45"
+                              ? "border-[var(--pmx-picker-cap-active-border)] bg-[var(--pmx-picker-cap-active-bg)] text-foreground"
                               : customEffortConfig.persistentEnabled && hasConfiguredCustomTiers
-                                ? "bg-primary/10 text-primary hover:bg-primary/16"
-                                : "text-muted-foreground hover:bg-foreground/10 hover:text-foreground",
+                                ? "border-foreground/[0.1] bg-foreground/[0.045] text-foreground/90 hover:bg-foreground/[0.08]"
+                                : "border-transparent text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground",
                           )}
                         >
-                          <LayersIcon className="size-4 shrink-0" aria-hidden="true" />
+                          {isCustomGroupOpen ? (
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute top-1/2 -left-1.5 h-5 w-0.75 -translate-y-1/2 rounded-r-full bg-foreground/85"
+                            />
+                          ) : null}
+                          <LayersIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                          <span className="font-mono text-4xs font-bold leading-none tracking-wider uppercase">
+                            5-TIER
+                          </span>
                           {customEffortConfig.persistentEnabled && hasConfiguredCustomTiers ? (
                             <span
                               aria-hidden="true"
                               data-custom-group-persistent-dot="true"
-                              className="pointer-events-none absolute top-1 right-1 size-1.5 rounded-full bg-primary shadow-[0_0_6px_var(--primary)]"
+                              className="pointer-events-none absolute top-1 right-1 size-1.5 rounded-full bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.75)] dark:bg-emerald-400"
                             />
                           ) : null}
                         </button>
@@ -1593,13 +1602,14 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                   </Tooltip>
                 </div>
 
-                {/* Middle tall Harness icon rail aligned with 8-row model viewport */}
+                {/* Middle tall Harness icon rail aligned with 8-row model viewport (dimmed while 5-TIER panel is open) */}
                 <div
                   className="flex min-h-0 flex-1 flex-col overflow-hidden"
                   style={{ height: MODEL_LIST_EIGHT_ROW_HEIGHT_CSS }}
                 >
                   <ModelPickerSidebar
                     embeddedInRail
+                    dimmed={isCustomGroupOpen}
                     selectedInstanceId={effectiveSelectedInstanceId}
                     onSelectInstance={handleSelectInstance}
                     onFocusSearch={focusSearchInput}
@@ -1641,8 +1651,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                 />
               ) : (
                 <>
-                  {/* Top search bar (with compact preset mode pill when unified) */}
-                  <div className="relative flex h-10 shrink-0 items-center">
+                  {/* Top search bar aligned flush with 5-TIER Mode Cap */}
+                  <div
+                    className={cn(
+                      "relative flex shrink-0 items-center",
+                      isUnifiedComposerRail ? "h-13 border-b border-border" : "h-10",
+                    )}
+                  >
                     <div className="min-w-0 flex-1">
                       <ComboboxSearchInput
                         ref={searchInputRef}
@@ -1741,36 +1756,6 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                         onTouchStart={(e) => e.stopPropagation()}
                       />
                     </div>
-                    {isUnifiedComposerRail && hasConfiguredCustomTiers ? (
-                      <button
-                        type="button"
-                        data-model-picker-preset-pill="true"
-                        onClick={() => props.onToggleSliderMode?.()}
-                        title={
-                          props.sliderMode === "preset"
-                            ? isZh
-                              ? "当前底部为五档自定义预设条，点击临切单模型思考强度"
-                              : "Using 5-tier preset slider; click for single-model effort"
-                            : isZh
-                              ? "点击切回五档自定义预设思考条"
-                              : "Switch back to 5-tier preset slider"
-                        }
-                        className={cn(
-                          "me-2 shrink-0 cursor-pointer rounded-full border px-2 py-0.5 text-[10px] font-semibold transition-colors",
-                          props.sliderMode === "preset"
-                            ? "border-primary/40 bg-primary/14 text-primary hover:bg-primary/20"
-                            : "border-border/65 bg-muted/40 text-muted-foreground hover:bg-accent hover:text-foreground",
-                        )}
-                      >
-                        {props.sliderMode === "preset"
-                          ? isZh
-                            ? "5 档预设"
-                            : "5-Tier"
-                          : isZh
-                            ? "单模型"
-                            : "Model"}
-                      </button>
-                    ) : null}
                   </div>
 
                   {/* Middle split body: legacy left rail (non-unified) + right 8-row model list */}

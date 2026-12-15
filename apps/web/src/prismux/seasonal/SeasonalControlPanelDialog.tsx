@@ -13,10 +13,14 @@ import {
   type SeasonalPreviewPresetId,
   type SeasonId,
 } from "@prismux/appearance";
+import { useAtomValue } from "@effect/atom-react";
 import { RefreshCwIcon, RotateCcwIcon, SparklesIcon, WindIcon, XIcon } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useLocale } from "gt-react";
 import { isMacPlatform } from "@prismux/core-shared/keybindings";
+import { isCommandPaletteOpen } from "~/commandPaletteBus";
+import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
+import { primaryServerKeybindingsAtom } from "~/state/server";
 import {
   cycleSeasonalGreeting,
   getSeasonalBridgeState,
@@ -72,7 +76,14 @@ export function SeasonalControlPanelDialog({
   const locale = useLocale();
   const isZh = typeof locale === "string" ? locale.toLowerCase().startsWith("zh") : true;
   const platform = typeof navigator !== "undefined" ? navigator.platform : "";
-  const shortcutLabel = isMacPlatform(platform) ? "⌥⌘S" : "Ctrl+Alt+S";
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const resolvedShortcutLabel = shortcutLabelForCommand(keybindings, "seasonalPanel.toggle");
+  const shortcutLabel =
+    keybindings.length > 0
+      ? (resolvedShortcutLabel ?? "")
+      : isMacPlatform(platform)
+        ? "⌥⌘S"
+        : "Ctrl+Alt+S";
 
   const bridge = useSyncExternalStore(
     subscribeSeasonalBridge,
@@ -91,18 +102,34 @@ export function SeasonalControlPanelDialog({
     });
   }, []);
 
-  // Global keyboard shortcut: Ctrl+Alt+S (Windows/Linux) / Option+Cmd+S (macOS) + Escape to close
+  // Global keyboard shortcut resolved via Prismux keybindings (`seasonalPanel.toggle`) + Escape to close
   useEffect(() => {
     if (typeof window === "undefined") return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing) return;
+      if (event.isComposing || event.defaultPrevented) return;
+      if (
+        event.target instanceof Element &&
+        event.target.closest("[data-keybinding-capture]") !== null
+      ) {
+        return;
+      }
       if (event.key === "Escape" && open) {
         event.preventDefault();
         event.stopPropagation();
         setOpen(false);
         return;
       }
-      const isMac = isMacPlatform(navigator.platform || "");
+      if (isCommandPaletteOpen()) return;
+      if (keybindings.length > 0) {
+        const command = resolveShortcutCommand(event, keybindings, { platform });
+        if (command === "seasonalPanel.toggle") {
+          event.preventDefault();
+          event.stopPropagation();
+          setOpen((prev) => !prev);
+        }
+        return;
+      }
+      const isMac = isMacPlatform(platform);
       const modPressed = isMac
         ? event.metaKey && event.altKey && !event.ctrlKey && !event.shiftKey
         : event.ctrlKey && event.altKey && !event.metaKey && !event.shiftKey;
@@ -114,7 +141,7 @@ export function SeasonalControlPanelDialog({
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [open]);
+  }, [keybindings, open, platform]);
 
   // Restore live thread context when the floating inspector closes
   useEffect(() => {
@@ -135,10 +162,13 @@ export function SeasonalControlPanelDialog({
 
   const selectPreset = (presetId: SeasonalPreviewPresetId | null) => {
     const activeFestivalPresetId = snapshot.festival ? `festival:${snapshot.festival.id}` : null;
+    const activeSolarTermPresetId =
+      snapshot.isSolarTermDay && !snapshot.festival ? `solar-term:${snapshot.solarTerm.id}` : null;
     const shouldCycleGreeting =
       presetId !== null &&
       (normalized.previewOverride === presetId ||
-        (activeFestivalPresetId !== null && presetId === activeFestivalPresetId));
+        (activeFestivalPresetId !== null && presetId === activeFestivalPresetId) ||
+        (activeSolarTermPresetId !== null && presetId === activeSolarTermPresetId));
     patch({ enabled: true, previewOverride: presetId });
     if (shouldCycleGreeting) {
       cycleSeasonalGreeting();

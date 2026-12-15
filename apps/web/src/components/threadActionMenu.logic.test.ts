@@ -79,4 +79,34 @@ describe("buildThreadActionMenuItems", () => {
     const items = buildThreadActionMenuItems({ ...baseState, canRename: false });
     expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual(["rename"]);
   });
+
+  it("hides forbidden lifecycle, rename, archive, and delete actions for Chief Secretary threads", () => {
+    const items = buildThreadActionMenuItems({
+      ...baseState,
+      canFind: true,
+      branch: "main",
+      canTurnIntoProject: true,
+      isChiefProtected: true,
+    });
+    const ids = items.map((item) => item.id);
+    expect(ids).toEqual(["find", "mark-unread", "copy"]);
+    for (const forbidden of [
+      "pin",
+      "unpin",
+      "settle",
+      "unsettle",
+      "auto-settle",
+      "snooze",
+      "unsnooze",
+      "rename",
+      "regenerate-title",
+      "turn-into-project",
+      "project-settings",
+      "archive",
+      "delete",
+      "new-thread-on-branch",
+    ]) {
+      expect(ids).not.toContain(forbidden);
+    }
+  });
 });

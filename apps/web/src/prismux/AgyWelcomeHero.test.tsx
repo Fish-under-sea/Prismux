@@ -4,7 +4,12 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { FESTIVALS_CATALOG, resolveSeasonalSnapshot, type FestivalId } from "@prismux/appearance";
+import {
+  FESTIVALS_CATALOG,
+  SOLAR_TERMS,
+  resolveSeasonalSnapshot,
+  type FestivalId,
+} from "@prismux/appearance";
 
 import {
   ALL_WELCOME_TOPPER_BRAND_KEYS,
@@ -463,5 +468,87 @@ describe("AgyWelcomeHero real OS username priority (Section 17)", () => {
     expect(regularHtml).not.toContain("data-pmx-welcome-festival-emblem");
     expect(regularHtml).not.toContain("data-pmx-welcome-festival-eyebrow");
     expect(regularHtml).not.toContain("data-pmx-welcome-festival-pill");
+  });
+
+  it("supports 5 curated bilingual welcome slogans for all 24 solar terms with zero festival logo decoration", () => {
+    for (const term of SOLAR_TERMS) {
+      const zhSeen = new Set<string>();
+      const enSeen = new Set<string>();
+      for (let seq = 0; seq < 5; seq += 1) {
+        const zh = resolveWelcomeGreetingFromRolls({
+          rolls: { hour: 10, easterRoll: 0.5, greetingRoll: 0.1, promptRoll: 0.2 },
+          language: "zh",
+          userName: "Fish",
+          solarTerm: term,
+          greetingCycleSeq: seq,
+        });
+        expect(zh.festivalId).toBeNull();
+        expect(zh.festivalBadge).toBeNull();
+        expect(zh.solarTermId).toBe(term.id);
+        expect(zh.text).toContain("Fish");
+        zhSeen.add(zh.text);
+
+        const en = resolveWelcomeGreetingFromRolls({
+          rolls: { hour: 10, easterRoll: 0.5, greetingRoll: 0.1, promptRoll: 0.2 },
+          language: "en",
+          userName: "Fish",
+          solarTerm: term,
+          greetingCycleSeq: seq,
+        });
+        expect(en.festivalId).toBeNull();
+        expect(en.solarTermId).toBe(term.id);
+        expect(en.text).toContain("Fish");
+        enSeen.add(en.text);
+      }
+      expect(zhSeen.size, `zh 5-quote pool for solar term ${term.id}`).toBe(5);
+      expect(enSeen.size, `en 5-quote pool for solar term ${term.id}`).toBe(5);
+    }
+
+    // Previewing a solar term (e.g. 立夏) swaps ONLY the slogan (zero festival topper/decor) and supports refresh cycling
+    const lixiaSnap = resolveSeasonalSnapshot({
+      timeZone: "Asia/Shanghai",
+      config: { enabled: true, previewOverride: "solar-term:lixia" },
+    });
+    expect(lixiaSnap.isSolarTermDay).toBe(true);
+    expect(lixiaSnap.festival).toBeNull();
+    resetSeasonalGreetingCycle();
+    try {
+      const lixia0 = renderToStaticMarkup(
+        <AgyWelcomeGreeting
+          userName="Fish"
+          locale="zh"
+          rng={() => 0.1}
+          seasonalSnapshot={lixiaSnap}
+        />,
+      );
+      expect(lixia0).toContain("立夏");
+      expect(lixia0).toContain('data-pmx-welcome-festival=""');
+      expect(lixia0).not.toContain("data-pmx-welcome-festival-emblem");
+      expect(lixia0).not.toContain("data-pmx-welcome-festival-pill");
+      cycleSeasonalGreeting();
+      const lixia1 = renderToStaticMarkup(
+        <AgyWelcomeGreeting
+          userName="Fish"
+          locale="zh"
+          rng={() => 0.1}
+          seasonalSnapshot={lixiaSnap}
+        />,
+      );
+      expect(lixia1).not.toBe(lixia0);
+    } finally {
+      resetSeasonalGreetingCycle();
+    }
+
+    // Festival takes priority over solar term when both are passed
+    const cnyOverTerm = resolveWelcomeGreetingFromRolls({
+      rolls: { hour: 10, easterRoll: 0.5, greetingRoll: 0.1, promptRoll: 0.2 },
+      language: "zh",
+      userName: "Fish",
+      festival: FESTIVALS_CATALOG["spring-festival"],
+      solarTerm: SOLAR_TERMS.find((t) => t.id === "lichun"),
+      greetingCycleSeq: 0,
+    });
+    expect(cnyOverTerm.festivalId).toBe("spring-festival");
+    expect(cnyOverTerm.solarTermId).toBeNull();
   });
 });

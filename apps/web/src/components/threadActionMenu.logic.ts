@@ -122,6 +122,8 @@ export interface ThreadActionMenuState {
   readonly canShareWithGuest?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
+  /** True for permanent Chief Secretary system sessions where settle/pin/snooze/archive/delete/rename are forbidden. */
+  readonly isChiefProtected?: boolean;
 }
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
@@ -143,11 +145,12 @@ export function buildThreadActionMenuItems(
   state: ThreadActionMenuState,
   resolve: MessageResolver = m,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
+  const chiefProtected = state.isChiefProtected === true;
   const items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
     ...(state.canFind
       ? [{ id: "find" as const, label: resolve(msg("Find in thread")), icon: "text-search" }]
       : []),
-    ...(state.branch
+    ...(!chiefProtected && state.branch
       ? [
           {
             id: "new-thread-on-branch" as const,
@@ -156,14 +159,14 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    ...(state.supports.pinning
+    ...(!chiefProtected && state.supports.pinning
       ? [
           state.isPinned
             ? { id: "unpin" as const, label: resolve(msg("Unpin thread")), icon: "pin-off" }
             : { id: "pin" as const, label: resolve(msg("Pin thread")), icon: "pin" },
         ]
       : []),
-    ...(state.supports.settlement
+    ...(!chiefProtected && state.supports.settlement
       ? [
           state.isSettled
             ? {
@@ -174,7 +177,7 @@ export function buildThreadActionMenuItems(
             : { id: "settle" as const, label: resolve(msg("Settle thread")), icon: "circle-check" },
         ]
       : []),
-    ...(state.supports.snooze
+    ...(!chiefProtected && state.supports.snooze
       ? [
           state.isSnoozed
             ? { id: "unsnooze" as const, label: resolve(msg("Wake thread")), icon: "clock" }
@@ -198,14 +201,18 @@ export function buildThreadActionMenuItems(
               },
         ]
       : []),
-    {
-      id: "rename",
-      label: resolve(msg("Rename thread")),
-      icon: "pencil",
-      disabled: state.canRename === false,
-      separatorBefore: true,
-    },
-    ...(state.supports.titleRegeneration
+    ...(!chiefProtected
+      ? [
+          {
+            id: "rename" as const,
+            label: resolve(msg("Rename thread")),
+            icon: "pencil",
+            disabled: state.canRename === false,
+            separatorBefore: true,
+          },
+        ]
+      : []),
+    ...(!chiefProtected && state.supports.titleRegeneration
       ? [
           {
             id: "regenerate-title" as const,
@@ -218,7 +225,7 @@ export function buildThreadActionMenuItems(
         ]
       : []),
     { id: "mark-unread", label: resolve(msg("Mark unread")), icon: "mail-open" },
-    ...(state.projectFilter
+    ...(!chiefProtected && state.projectFilter
       ? [
           {
             id: "filter-by-project" as const,
@@ -229,7 +236,7 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    ...(state.canTurnIntoProject
+    ...(!chiefProtected && state.canTurnIntoProject
       ? [
           {
             id: "turn-into-project" as const,
@@ -239,7 +246,7 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    ...(state.supports.autoSettleOptOut
+    ...(!chiefProtected && state.supports.autoSettleOptOut
       ? [
           {
             id: "auto-settle" as const,
@@ -288,20 +295,28 @@ export function buildThreadActionMenuItems(
         { id: "copy-thread-id", label: resolve(msg("Thread ID")), icon: "hash" },
       ],
     },
-    { id: "project-settings", label: resolve(msg("Project settings")), icon: "settings" },
-    {
-      id: "archive",
-      label: resolve(msg("Archive thread")),
-      icon: "archive",
-      disabled: state.isRunning,
-      separatorBefore: true,
-    },
-    {
-      id: "delete",
-      label: resolve(msg("Delete", { $context: "verb, delete the thread" })),
-      destructive: true,
-      icon: "trash",
-    },
+    ...(!chiefProtected
+      ? [
+          {
+            id: "project-settings" as const,
+            label: resolve(msg("Project settings")),
+            icon: "settings",
+          },
+          {
+            id: "archive" as const,
+            label: resolve(msg("Archive thread")),
+            icon: "archive",
+            disabled: state.isRunning,
+            separatorBefore: true,
+          },
+          {
+            id: "delete" as const,
+            label: resolve(msg("Delete", { $context: "verb, delete the thread" })),
+            destructive: true,
+            icon: "trash",
+          },
+        ]
+      : []),
   ];
   return state.canOperate
     ? items

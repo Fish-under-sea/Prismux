@@ -18,6 +18,8 @@ import {
   type FestivalDescriptor,
   type FestivalId,
   type SeasonalSceneSnapshot,
+  type SolarTermDescriptor,
+  type SolarTermId,
 } from "@prismux/appearance";
 import { getI18nSnapshot, subscribeI18n } from "../i18n/runtime";
 import { cn } from "../lib/utils";
@@ -313,6 +315,7 @@ export interface ResolvedWelcomeGreeting {
   readonly festivalId?: FestivalId | null;
   readonly festivalTone?: FestivalAtmosphereTone | null;
   readonly festivalBadge?: string | null;
+  readonly solarTermId?: SolarTermId | null;
   readonly sloganIndex?: number | null;
   readonly sloganCount?: number | null;
 }
@@ -356,11 +359,13 @@ export function resolveWelcomeGreetingFromRolls(input: {
   readonly userName?: string | null | undefined;
   readonly forceEasterEgg?: boolean | undefined;
   readonly festival?: FestivalDescriptor | null | undefined;
+  readonly solarTerm?: SolarTermDescriptor | null | undefined;
   readonly greetingCycleSeq?: number | undefined;
 }): ResolvedWelcomeGreeting {
   const timeBand = resolveWelcomeTimeBand(input.rolls.hour);
   const resolvedUserName = input.userName?.trim() || DEFAULT_WELCOME_USER_FALLBACK;
   const festival = input.festival ?? null;
+  const solarTerm = input.solarTerm ?? null;
   const cycleSeq =
     typeof input.greetingCycleSeq === "number" && Number.isFinite(input.greetingCycleSeq)
       ? Math.max(0, Math.trunc(input.greetingCycleSeq))
@@ -382,6 +387,28 @@ export function resolveWelcomeGreetingFromRolls(input: {
       festivalId: festival.id,
       festivalTone: festival.tone,
       festivalBadge: input.language === "zh" ? festival.badgeZh : festival.badgeEn,
+      solarTermId: null,
+      sloganIndex: picked.index,
+      sloganCount: sloganPool.length,
+    };
+  }
+
+  // On a 24 Solar Term day (00:00..23:59 local timezone, or previewed solar term) with no active
+  // festival, display one of the solar term's 5 curated slogans while keeping default hero chrome.
+  if (solarTerm && !input.forceEasterEgg) {
+    const sloganPool =
+      input.language === "zh" ? solarTerm.welcomeSlogansZh : solarTerm.welcomeSlogansEn;
+    const picked = pickFromPoolWithOffset(sloganPool, input.rolls.greetingRoll, cycleSeq);
+    return {
+      text: formatFestivalWelcomeSlogan(picked.item, resolvedUserName),
+      isEasterEgg: false,
+      timeBand,
+      language: input.language,
+      resolvedUserName,
+      festivalId: null,
+      festivalTone: null,
+      festivalBadge: null,
+      solarTermId: solarTerm.id,
       sloganIndex: picked.index,
       sloganCount: sloganPool.length,
     };
@@ -404,6 +431,7 @@ export function resolveWelcomeGreetingFromRolls(input: {
           ? festival.badgeZh
           : festival.badgeEn
         : null,
+      solarTermId: solarTerm?.id ?? null,
       sloganIndex: null,
       sloganCount: null,
     };
@@ -429,6 +457,7 @@ export function resolveWelcomeGreetingFromRolls(input: {
     festivalId: null,
     festivalTone: null,
     festivalBadge: null,
+    solarTermId: null,
     sloganIndex: pickedGreeting.index,
     sloganCount: greetingPool.length,
   };
@@ -1649,6 +1678,11 @@ export const AgyWelcomeGreeting = memo(function AgyWelcomeGreeting({
       ? effectiveSeasonalSnapshot.festival
       : null;
 
+  const activeSolarTerm =
+    effectiveSeasonalSnapshot.active && !activeFestival && effectiveSeasonalSnapshot.isSolarTermDay
+      ? effectiveSeasonalSnapshot.solarTerm
+      : null;
+
   const greetingCycleSeq = seasonalBridge.greetingCycleSeq;
   const resolvedGreeting = useMemo(
     () =>
@@ -1658,10 +1692,12 @@ export const AgyWelcomeGreeting = memo(function AgyWelcomeGreeting({
         userName,
         forceEasterEgg: forceEasterEggProp || manualEasterEgg,
         festival: activeFestival,
+        solarTerm: activeSolarTerm,
         greetingCycleSeq,
       }),
     [
       activeFestival,
+      activeSolarTerm,
       forceEasterEggProp,
       greetingCycleSeq,
       language,
@@ -1868,7 +1904,7 @@ export const AgyWelcomeGreeting = memo(function AgyWelcomeGreeting({
             key={
               resolvedGreeting.isEasterEgg
                 ? `easter-${activeFestival?.id ?? "base"}-${easterPulseSeq}`
-                : `${resolvedGreeting.festivalId ?? "normal"}-${greetingCycleSeq}`
+                : `${resolvedGreeting.festivalId ?? resolvedGreeting.solarTermId ?? "normal"}-${greetingCycleSeq}`
             }
             data-pmx-welcome-headline="1"
             className={cn(

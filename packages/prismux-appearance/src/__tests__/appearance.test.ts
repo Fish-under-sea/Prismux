@@ -164,6 +164,7 @@ import {
   REASONING_RUNNER_SPRITES,
   computeReasoningEffortFillScale,
   computeReasoningEffortFillWidth,
+  computeReasoningEffortScaleTickRatio,
   computeReasoningEffortStopPercent,
   computeReasoningEffortStopProgress,
   computeReasoningEffortThumbAnchorX,
@@ -6570,5 +6571,55 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
     assert.ok(cardsCss.includes(".pmx-re-runner-viewport"));
     assert.ok(cardsCss.includes(".pmx-re-runner-morph"));
     assert.ok(cardsCss.includes("@keyframes pmx-re-runner-handoff"));
+  });
+
+  it("renders non-interactive Monolith Console scale ticks at mathematically equidistant ratios", () => {
+    for (const count of [2, 3, 5, 8]) {
+      const ratios = Array.from({ length: count }, (_, idx) =>
+        computeReasoningEffortScaleTickRatio(idx, count),
+      );
+      assert.equal(ratios[0], 0);
+      assert.equal(ratios[count - 1], 1);
+      const expectedStep = 1 / (count - 1);
+      for (let i = 1; i < count; i += 1) {
+        assert.ok(
+          Math.abs(ratios[i]! - ratios[i - 1]! - expectedStep) < 1e-12,
+          `count=${count} gap[${i}] must equal ${expectedStep}`,
+        );
+      }
+    }
+    assert.equal(computeReasoningEffortScaleTickRatio(0, 1), 0.5);
+
+    const html = renderToStaticMarkup(
+      createElement(PrismuxReasoningEffortSlider, {
+        options: [
+          { value: "low", label: "Low", accentColorDark: "#38bdf8", accentColorLight: "#0284c7" },
+          { value: "med", label: "Med", accentColorDark: "#34d399", accentColorLight: "#059669" },
+          { value: "high", label: "High", accentColorDark: "#818cf8", accentColorLight: "#4f46e5" },
+          { value: "max", label: "Max", accentColorDark: "#fbbf24", accentColorLight: "#d97706" },
+          {
+            value: "ultra",
+            label: "Ultra",
+            accentColorDark: "#fb7185",
+            accentColorLight: "#e11d48",
+          },
+        ],
+        value: "max",
+        onChange: () => {},
+        modelId: "gpt-6.3-astra",
+        provider: "codex",
+        label: null,
+        showStops: false,
+        showScaleTicks: true,
+        compact: true,
+      }),
+    );
+    assert.ok(html.includes('data-pmx-re-scale="1"'));
+    assert.ok(html.includes('data-pmx-re-scale-ratio="0.000000"'));
+    assert.ok(html.includes('data-pmx-re-scale-ratio="0.250000"'));
+    assert.ok(html.includes('data-pmx-re-scale-ratio="0.500000"'));
+    assert.ok(html.includes('data-pmx-re-scale-ratio="0.750000"'));
+    assert.ok(html.includes('data-pmx-re-scale-ratio="1.000000"'));
+    assert.equal(html.includes("<button"), false, "scale ticks must be non-interactive");
   });
 });

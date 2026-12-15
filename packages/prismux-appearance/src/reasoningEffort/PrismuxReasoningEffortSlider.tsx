@@ -16,6 +16,7 @@ import {
 } from "react";
 import {
   computeReasoningEffortFillScale,
+  computeReasoningEffortScaleTickRatio,
   computeReasoningEffortStopProgress,
   computeReasoningRunnerVisualScale,
   getReasoningEffortThumbInsetPx,
@@ -75,6 +76,8 @@ export interface PrismuxReasoningEffortSliderProps {
   readonly label?: string | null | undefined;
   /** Render clickable discrete stop buttons below the animated track (default true). */
   readonly showStops?: boolean | undefined;
+  /** Render non-interactive equidistant Monolith notch + text scale below the track (default false). */
+  readonly showScaleTicks?: boolean | undefined;
   /** Show the animated chibi runner sprite (default true; renders glowing orb when false). */
   readonly showRunner?: boolean | undefined;
   /** Compact height variant for tight popovers (default false). */
@@ -101,6 +104,7 @@ export function PrismuxReasoningEffortSlider({
   locale = "zh",
   label,
   showStops = true,
+  showScaleTicks = false,
   showRunner = true,
   compact = false,
   ariaLabel,
@@ -355,9 +359,11 @@ export function PrismuxReasoningEffortSlider({
         ? `Reasoning effort (${theme.displayName})`
         : `推理强度 (${theme.displayName})`);
 
+  const scaleInsetPx = Math.max(thumbInsetPx, 16);
   const rootStyle = {
     "--pmx-progress": String(progressRatio),
     "--pmx-thumb-inset": `${thumbInsetPx}px`,
+    "--pmx-scale-inset": `${scaleInsetPx}px`,
     "--pmx-re-progress": `${progressPercent}%`,
     "--pmx-re-fill": isTop ? "100%" : "var(--pmx-re-anchor)",
     "--pmx-re-fill-scale": String(initialFillScale),
@@ -477,6 +483,42 @@ export function PrismuxReasoningEffortSlider({
           </span>
         </div>
       </div>
+
+      {showScaleTicks && !showStops && stopCount > 0 ? (
+        <div
+          className="pmx-re-scale"
+          data-pmx-re-scale="1"
+          data-pmx-re-scale-dense={stopCount >= 7 ? "1" : undefined}
+          aria-hidden="true"
+        >
+          {stops.map((stop, idx) => {
+            const selected = idx === committedIndex;
+            const ratio = computeReasoningEffortScaleTickRatio(idx, stopCount);
+            const denseInfiniteGlyph =
+              compact && stopCount >= 6 && stop.value === "persistent" && stop.label !== "∞";
+            const tickText = denseInfiniteGlyph ? "∞" : stop.label;
+            const tickStyle = {
+              "--pmx-tick-ratio": String(ratio),
+              ...(stop.accentColorDark ? { "--pmx-tick-accent-dark": stop.accentColorDark } : {}),
+              ...(stop.accentColorLight
+                ? { "--pmx-tick-accent-light": stop.accentColorLight }
+                : {}),
+            } as CSSProperties;
+            return (
+              <span
+                key={stop.value}
+                className={`pmx-re-scale-tick${selected ? " is-active" : ""}`}
+                data-pmx-re-scale-tick={stop.value}
+                data-pmx-re-scale-ratio={ratio.toFixed(6)}
+                style={tickStyle}
+              >
+                <span className="pmx-re-scale-notch" />
+                <span className="pmx-re-scale-label">{tickText}</span>
+              </span>
+            );
+          })}
+        </div>
+      ) : null}
 
       {showStops && stopCount > 0 ? (
         <div

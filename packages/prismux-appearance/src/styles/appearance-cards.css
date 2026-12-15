@@ -2212,6 +2212,89 @@ html[data-pmx-glass="1"] .pmx-re-track {
   outline-offset: 1px;
 }
 
+/* Non-interactive Equidistant Scale Notches & Labels (Monolith Console) */
+.pmx-re-scale {
+  position: relative;
+  width: 100%;
+  height: 20px;
+  margin-top: 1px;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.pmx-re-scale-tick {
+  position: absolute;
+  top: 0;
+  left: calc(
+    var(--pmx-scale-inset, 16px) + (100% - 2 * var(--pmx-scale-inset, 16px)) *
+      var(--pmx-tick-ratio, 0)
+  );
+  transform: translateX(-50%);
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2.5px;
+  pointer-events: none;
+  user-select: none;
+  white-space: nowrap;
+}
+.pmx-re-scale-notch {
+  width: 1px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  transition:
+    background-color 140ms ease,
+    height 140ms ease,
+    box-shadow 140ms ease;
+}
+.pmx-re-scale-tick.is-active .pmx-re-scale-notch {
+  width: 1.5px;
+  height: 5px;
+  background: var(--pmx-tick-accent-dark, var(--pmx-re-accent-dark, #e4e4e7));
+  box-shadow: 0 0 6px
+    color-mix(
+      in srgb,
+      var(--pmx-tick-accent-dark, var(--pmx-re-accent-dark, #e4e4e7)) 68%,
+      transparent
+    );
+}
+.pmx-re-scale-label {
+  font-size: 9.5px;
+  font-weight: 500;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.42);
+  transition: color 140ms ease;
+}
+.pmx-re-scale[data-pmx-re-scale-dense="1"] .pmx-re-scale-label {
+  font-size: 8.5px;
+  letter-spacing: -0.03em;
+}
+.pmx-re-scale-tick.is-active .pmx-re-scale-label {
+  font-weight: 700;
+  color: var(--pmx-tick-accent-dark, var(--pmx-re-accent-dark, #fafafa));
+}
+html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-scale-notch {
+  background: rgba(15, 23, 42, 0.22);
+}
+html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-scale-tick.is-active .pmx-re-scale-notch {
+  background: var(--pmx-tick-accent-light, var(--pmx-re-accent-light, #18181b));
+  box-shadow: 0 0 5px
+    color-mix(
+      in srgb,
+      var(--pmx-tick-accent-light, var(--pmx-re-accent-light, #18181b)) 42%,
+      transparent
+    );
+}
+html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-scale-label {
+  color: rgba(15, 23, 42, 0.48);
+}
+html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-scale-tick.is-active .pmx-re-scale-label {
+  color: var(--pmx-tick-accent-light, var(--pmx-re-accent-light, #09090b));
+}
+
 @keyframes pmx-re-runner-run {
   from {
     transform: translate3d(0, 0, 0);

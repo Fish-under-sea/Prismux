@@ -643,8 +643,16 @@ export function SidebarBrandMenu({
   const inFlightRequestIdRef = useRef<number>(0);
   const inlineTimerRef = useRef<number | null>(null);
   const commandPaletteShortcut = shortcutLabelForCommand(keybindings, "commandPalette.toggle");
+  const seasonalPanelShortcut = shortcutLabelForCommand(keybindings, "seasonalPanel.toggle");
   const platform = typeof navigator !== "undefined" ? navigator.platform : "";
-  const developerShortcuts = resolveBrandMenuDeveloperShortcuts(platform);
+  const baseDeveloperShortcuts = resolveBrandMenuDeveloperShortcuts(platform);
+  const developerShortcuts: BrandMenuDeveloperShortcuts =
+    keybindings.length > 0
+      ? {
+          ...baseDeveloperShortcuts,
+          toggleSeasonalPanel: seasonalPanelShortcut ?? "",
+        }
+      : baseDeveloperShortcuts;
   const prismuxBridge =
     typeof window !== "undefined" ? (window.desktopBridge?.prismux ?? null) : null;
   const showDevToolsItem =

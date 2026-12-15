@@ -32,7 +32,9 @@ import {
   SeasonalHeightfield,
   computeFestivalRoofProfile,
   computeSculptedBotanicalProfile,
+  computeSculptedWinterProfile,
   doesRoofLandingMatchTarget,
+  renderPhysicsSnowRidge,
   emitRoofParticleLanding,
   renderPhysicsSummerLushPile,
   resolveRoofVisualThemeId,
@@ -560,5 +562,51 @@ describe("seasonalSceneBridge (native seasonal buildup + pet plugin interaction 
     expect(panelSrc).toContain('data-pmx-seasonal-refresh-slogan="1"');
     expect(panelSrc).toContain("cycleSeasonalGreeting()");
     expect(panelSrc).not.toContain("accent-primary");
+  });
+
+  it("renders winter roof snow with contoured shoulder contact shadow and zero flat protruding fillRect bar", () => {
+    const heightfield = new SeasonalHeightfield(180, 3.2);
+    heightfield.setBaseProfile((xNorm) => computeSculptedWinterProfile(xNorm, 0.72));
+
+    let clipDepth = 0;
+    const unclippedFillRects: Array<readonly [number, number, number, number]> = [];
+    const strokes: number[] = [];
+    const fakeGrad = { addColorStop: () => {} };
+    const fakeCtx = {
+      save: () => {},
+      restore: () => {
+        if (clipDepth > 0) clipDepth -= 1;
+      },
+      beginPath: () => {},
+      closePath: () => {},
+      moveTo: () => {},
+      lineTo: () => {},
+      quadraticCurveTo: () => {},
+      clip: () => {
+        clipDepth += 1;
+      },
+      fill: () => {},
+      stroke: () => {
+        strokes.push(clipDepth);
+      },
+      fillRect: (x: number, y: number, w: number, h: number) => {
+        if (clipDepth === 0) {
+          unclippedFillRects.push([x, y, w, h]);
+        }
+      },
+      createLinearGradient: () => fakeGrad,
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 1,
+      lineCap: "butt",
+      lineJoin: "miter",
+    } as unknown as CanvasRenderingContext2D;
+
+    renderPhysicsSnowRidge(fakeCtx, 620, 30, heightfield, 0.72, true);
+
+    // Every body/grain fillRect must happen strictly inside the contoured snow clip path;
+    // zero flat rectangular contact shadow bar may be drawn outside the clip!
+    expect(unclippedFillRects).toEqual([]);
+    expect(strokes.length).toBeGreaterThanOrEqual(3);
   });
 });

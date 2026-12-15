@@ -527,7 +527,7 @@ export function resolveSeasonalSnapshot(
       const forcedSeason = cfg.previewOverride.slice("season:".length) as SeasonId;
       seasonId = forcedSeason in SEASONS_CATALOG ? forcedSeason : seasonId;
       solarTerm = findSolarTermById(PREVIEW_SEASON_SOLAR_TERM[seasonId]);
-      isSolarTermDay = true;
+      isSolarTermDay = false;
       festival = null;
     } else if (cfg.previewOverride.startsWith("solar-term:")) {
       const forcedTermId = cfg.previewOverride.slice("solar-term:".length) as SolarTermId;

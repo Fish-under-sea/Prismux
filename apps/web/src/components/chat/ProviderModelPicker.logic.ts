@@ -457,3 +457,220 @@ export function formatEffortTickLabel(
   const tickLabel = SHORT_EFFORT_TICK_LABELS[key] ?? fullLabel;
   return { tickLabel, fullLabel };
 }
+
+export interface EffortSemanticColors {
+  readonly dark: string;
+  readonly light: string;
+  readonly glowDark: string;
+  readonly glowLight: string;
+}
+
+const EFFORT_SEMANTIC_PALETTE: Readonly<Record<string, EffortSemanticColors>> = {
+  off: {
+    dark: "#94a3b8",
+    light: "#475569",
+    glowDark: "rgba(148, 163, 184, 0.14)",
+    glowLight: "rgba(71, 85, 105, 0.09)",
+  },
+  none: {
+    dark: "#94a3b8",
+    light: "#475569",
+    glowDark: "rgba(148, 163, 184, 0.14)",
+    glowLight: "rgba(71, 85, 105, 0.09)",
+  },
+  minimal: {
+    dark: "#38bdf8",
+    light: "#0284c7",
+    glowDark: "rgba(56, 189, 248, 0.18)",
+    glowLight: "rgba(2, 132, 199, 0.12)",
+  },
+  mini: {
+    dark: "#38bdf8",
+    light: "#0284c7",
+    glowDark: "rgba(56, 189, 248, 0.18)",
+    glowLight: "rgba(2, 132, 199, 0.12)",
+  },
+  low: {
+    dark: "#38bdf8",
+    light: "#0284c7",
+    glowDark: "rgba(56, 189, 248, 0.18)",
+    glowLight: "rgba(2, 132, 199, 0.12)",
+  },
+  med: {
+    dark: "#34d399",
+    light: "#059669",
+    glowDark: "rgba(52, 211, 153, 0.18)",
+    glowLight: "rgba(5, 150, 105, 0.12)",
+  },
+  medium: {
+    dark: "#34d399",
+    light: "#059669",
+    glowDark: "rgba(52, 211, 153, 0.18)",
+    glowLight: "rgba(5, 150, 105, 0.12)",
+  },
+  on: {
+    dark: "#34d399",
+    light: "#059669",
+    glowDark: "rgba(52, 211, 153, 0.18)",
+    glowLight: "rgba(5, 150, 105, 0.12)",
+  },
+  auto: {
+    dark: "#34d399",
+    light: "#059669",
+    glowDark: "rgba(52, 211, 153, 0.18)",
+    glowLight: "rgba(5, 150, 105, 0.12)",
+  },
+  high: {
+    dark: "#818cf8",
+    light: "#4f46e5",
+    glowDark: "rgba(129, 140, 248, 0.2)",
+    glowLight: "rgba(79, 70, 229, 0.12)",
+  },
+  xhigh: {
+    dark: "#fbbf24",
+    light: "#d97706",
+    glowDark: "rgba(251, 191, 36, 0.2)",
+    glowLight: "rgba(217, 119, 6, 0.13)",
+  },
+  extra_high: {
+    dark: "#fbbf24",
+    light: "#d97706",
+    glowDark: "rgba(251, 191, 36, 0.2)",
+    glowLight: "rgba(217, 119, 6, 0.13)",
+  },
+  "extra-high": {
+    dark: "#fbbf24",
+    light: "#d97706",
+    glowDark: "rgba(251, 191, 36, 0.2)",
+    glowLight: "rgba(217, 119, 6, 0.13)",
+  },
+  max: {
+    dark: "#fbbf24",
+    light: "#d97706",
+    glowDark: "rgba(251, 191, 36, 0.2)",
+    glowLight: "rgba(217, 119, 6, 0.13)",
+  },
+  ultra: {
+    dark: "#fb7185",
+    light: "#e11d48",
+    glowDark: "rgba(251, 113, 133, 0.22)",
+    glowLight: "rgba(225, 29, 72, 0.13)",
+  },
+  ultracode: {
+    dark: "#fb7185",
+    light: "#e11d48",
+    glowDark: "rgba(251, 113, 133, 0.22)",
+    glowLight: "rgba(225, 29, 72, 0.13)",
+  },
+  ultrathink: {
+    dark: "#fb7185",
+    light: "#e11d48",
+    glowDark: "rgba(251, 113, 133, 0.22)",
+    glowLight: "rgba(225, 29, 72, 0.13)",
+  },
+  extreme: {
+    dark: "#fb7185",
+    light: "#e11d48",
+    glowDark: "rgba(251, 113, 133, 0.22)",
+    glowLight: "rgba(225, 29, 72, 0.13)",
+  },
+  persistent: {
+    dark: "#f472b6",
+    light: "#db2777",
+    glowDark: "rgba(244, 114, 182, 0.22)",
+    glowLight: "rgba(219, 39, 119, 0.13)",
+  },
+};
+
+const DEFAULT_EFFORT_SEMANTIC_COLORS: EffortSemanticColors = {
+  dark: "#a1a1aa",
+  light: "#52525b",
+  glowDark: "rgba(161, 161, 170, 0.14)",
+  glowLight: "rgba(82, 82, 91, 0.08)",
+};
+
+/** Resolves Monolith Console semantic effort colors (Dark luminous + Light WCAG AA darkened). */
+export function resolveEffortSemanticColors(
+  effortIdOrLabel: string | null | undefined,
+): EffortSemanticColors {
+  if (!effortIdOrLabel) return DEFAULT_EFFORT_SEMANTIC_COLORS;
+  const key = effortIdOrLabel.trim().toLowerCase().replace(/\s+/g, "_");
+  return EFFORT_SEMANTIC_PALETTE[key] ?? DEFAULT_EFFORT_SEMANTIC_COLORS;
+}
+
+const MODEL_CODENAME_PATTERNS: ReadonlyArray<{
+  readonly regex: RegExp;
+  readonly format: (match: RegExpMatchArray) => string;
+}> = [
+  { regex: /\borchestrator\s*\(([^)]+)\)/i, format: () => "Orch" },
+  { regex: /\borchestrator\b/i, format: () => "Orch" },
+  { regex: /\b(opus|sonnet|haiku|fable)\b/i, format: (m) => capitalizeShortToken(m[1]!) },
+  {
+    regex: /\b(astra|sol|neon|hydrogen|carbon|spark|codex)\b/i,
+    format: (m) => capitalizeShortToken(m[1]!),
+  },
+  {
+    regex: /\bdeepseek[-_\s]+(v\d+(?:\.\d+)?|r\d+(?:\.\d+)?)/i,
+    format: (m) => m[1]!.toUpperCase(),
+  },
+  { regex: /\bminimax[-_\s]+(m\d+(?:\.\d+)?)/i, format: (m) => m[1]!.toUpperCase() },
+  { regex: /\bkimi[-_\s]+(k\d+(?:\.\d+)?)/i, format: (m) => m[1]!.toUpperCase() },
+  {
+    regex: /\b(glm[-_\s]?\d+(?:\.\d+)?)/i,
+    format: (m) => m[1]!.replace(/[-_\s]+/g, "").toUpperCase(),
+  },
+  {
+    regex: /\b(qwen[-_\s]?\d+(?:\.\d+)?)/i,
+    format: (m) => `Qwen${m[1]!.replace(/^qwen[-_\s]?/i, "")}`,
+  },
+  {
+    regex: /\b(grok[-_\s]?\d+(?:\.\d+)?)/i,
+    format: (m) => `Grok ${m[1]!.replace(/^grok[-_\s]?/i, "")}`,
+  },
+  { regex: /\bhunyuan[-_\s]?(\d+(?:\.\d+)?)/i, format: (m) => `HY${m[1]!}` },
+  { regex: /\bgpt[-_\s]+(\d+(?:\.\d+)?)/i, format: (m) => `GPT-${m[1]!}` },
+  {
+    regex: /\bgemini[-_\s]+(\d+(?:\.\d+)?)\s*(pro|flash|ultra|lite)?/i,
+    format: (m) => (m[2] ? capitalizeShortToken(m[2]) : `G${m[1]!}`),
+  },
+];
+
+function capitalizeShortToken(token: string): string {
+  if (!token) return token;
+  return token.charAt(0).toUpperCase() + token.slice(1).toLowerCase();
+}
+
+/**
+ * Formats a compact single-line model codename for the 60px bottom-left telemetry tile
+ * (e.g. "GPT 6.3 Astra" -> "Astra", "Gemini 4 Neon" -> "Neon", "Claude Opus 5.5" -> "Opus",
+ * "DeepSeek-V4.1-Flash" -> "V4.1", "Minimax-M4" -> "M4").
+ */
+export function formatPickerBadgeModelCodeName(
+  modelName: string | null | undefined,
+  modelSlug?: string | null | undefined,
+): string {
+  const candidates = [modelName?.trim() ?? "", modelSlug?.trim() ?? ""].filter(Boolean);
+  for (const raw of candidates) {
+    const cleaned = raw.replace(/\s*\(unavailable\)\s*$/i, "").trim();
+    for (const pattern of MODEL_CODENAME_PATTERNS) {
+      const hit = cleaned.match(pattern.regex);
+      if (hit) {
+        return pattern.format(hit);
+      }
+    }
+  }
+  const fallbackSource = candidates[0] ?? "";
+  if (!fallbackSource) return "-";
+  const withoutVendor = fallbackSource
+    .replace(
+      /^(?:antigravity|agy|openai|anthropic|google|deepseek|minimax|alibaba|zhipu|xai)[/:_-]+/i,
+      "",
+    )
+    .trim();
+  const tokens = withoutVendor.split(/[\s/_-]+/).filter(Boolean);
+  const meaningful =
+    tokens.find((tok) => !/^(?:gpt|claude|gemini|model|chat)$/i.test(tok)) ??
+    tokens[0] ??
+    withoutVendor;
+  return meaningful.length > 8 ? meaningful.slice(0, 8) : meaningful;
+}

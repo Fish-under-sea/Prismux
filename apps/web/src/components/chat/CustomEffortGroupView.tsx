@@ -6,7 +6,7 @@ import {
   ChevronRightIcon,
   RotateCcwIcon,
   SlidersHorizontalIcon,
-  Trash2Icon,
+  XIcon,
 } from "lucide-react";
 import { type CSSProperties, memo, useState } from "react";
 import { cn } from "~/lib/utils";
@@ -36,33 +36,21 @@ import {
   useCustomEffortGroupConfig,
   type CustomEffortTierId,
 } from "./customEffortGroupStore";
-import { formatEffortTickLabel, resolveModelRowBrandId } from "./ProviderModelPicker.logic";
+import {
+  formatEffortTickLabel,
+  resolveEffortSemanticColors,
+  resolveModelRowBrandId,
+} from "./ProviderModelPicker.logic";
 import { getDisplayModelName, type ModelEsque } from "./providerIconUtils";
 
-const UNASSIGNED_MODEL_SENTINEL = "__pmx_custom_tier_unassigned__";
+const FIXED_UPWARD_COLLISION_AVOIDANCE = { side: "none", align: "shift" } as const;
 
-const ACTIVE_TIER_ROW_STYLE: CSSProperties = {
-  backgroundColor:
-    "var(--pmx-accent-soft, color-mix(in srgb, var(--pmx-accent, var(--primary)) 10%, transparent))",
-  borderColor:
-    "var(--pmx-accent-border, color-mix(in srgb, var(--pmx-accent, var(--primary)) 34%, transparent))",
-};
-
-const OPEN_SELECT_TRIGGER_STYLE: CSSProperties = {
-  backgroundColor:
-    "var(--pmx-accent-soft, color-mix(in srgb, var(--pmx-accent, var(--primary)) 11%, transparent))",
-  borderColor:
-    "var(--pmx-accent-border, color-mix(in srgb, var(--pmx-accent, var(--primary)) 36%, transparent))",
-};
-
-const ACTIVE_SELECT_ITEM_STYLE: CSSProperties = {
-  color: "var(--pmx-accent-text, var(--pmx-accent, var(--primary)))",
-  backgroundColor:
-    "var(--pmx-accent-soft, color-mix(in srgb, var(--pmx-accent, var(--primary)) 14%, transparent))",
-};
-
-const ACTIVE_CHECK_ICON_STYLE: CSSProperties = {
-  color: "var(--pmx-accent-text, var(--pmx-accent, var(--primary)))",
+const TIER_PILLAR_HEIGHT_CLASS: Readonly<Record<CustomEffortTierId, string>> = {
+  low: "h-2.5",
+  med: "h-3.5",
+  high: "h-4.5",
+  max: "h-5.5",
+  ultra: "h-6.5",
 };
 
 interface SelectableModelRecord {
@@ -96,7 +84,7 @@ function encodeModelValue(instanceId: ProviderInstanceId, slug: string): string 
 function decodeModelValue(
   raw: string,
 ): { readonly instanceId: ProviderInstanceId; readonly slug: string } | null {
-  if (!raw || raw === UNASSIGNED_MODEL_SENTINEL) return null;
+  if (!raw) return null;
   const sep = raw.indexOf("\u0000");
   if (sep <= 0) return null;
   const instanceId = raw.slice(0, sep) as ProviderInstanceId;
@@ -113,7 +101,7 @@ function SelectDirectionChevron(props: { readonly open: boolean }) {
       data-chevron-direction={props.open ? "up" : "right"}
       className={cn(
         "-me-0.5 size-3 shrink-0 transition-transform duration-200 ease-out motion-reduce:transition-none",
-        props.open ? "-rotate-90 text-foreground" : "rotate-0 text-muted-foreground/75",
+        props.open ? "-rotate-90 text-foreground" : "rotate-0 text-muted-foreground/70",
       )}
     />
   );
@@ -122,7 +110,6 @@ function SelectDirectionChevron(props: { readonly open: boolean }) {
 function TierModelSelect(props: {
   readonly tierId: CustomEffortTierId;
   readonly tierLabel: string;
-  readonly tierDotHex: string;
   readonly selectedValue: string;
   readonly selectedLabel: string;
   readonly selectedBrandId: ReturnType<typeof resolveModelRowBrandId> | null;
@@ -133,17 +120,16 @@ function TierModelSelect(props: {
 }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
-  const resolvedValue = props.selectedValue || UNASSIGNED_MODEL_SENTINEL;
-  const isUnassigned = resolvedValue === UNASSIGNED_MODEL_SENTINEL;
+  const hasSelection = props.selectedValue.length > 0;
 
   return (
     <Select
       modal={false}
       open={open}
       onOpenChange={setOpen}
-      value={resolvedValue}
+      value={hasSelection ? props.selectedValue : null}
       onValueChange={(nextValue) => {
-        if (typeof nextValue !== "string") return;
+        if (typeof nextValue !== "string" || !nextValue) return;
         props.onSelectValue(nextValue);
       }}
     >
@@ -153,14 +139,18 @@ function TierModelSelect(props: {
         data-custom-effort-tier-model={props.tierId}
         data-open={open ? "true" : "false"}
         aria-label={gt("{tier} tier model", { tier: props.tierLabel })}
-        style={open ? OPEN_SELECT_TRIGGER_STYLE : undefined}
         icon={<SelectDirectionChevron open={open} />}
-        className="min-w-0 flex-1"
+        className={cn(
+          "h-7 min-w-0 flex-1 rounded-lg border px-2 transition-colors",
+          open
+            ? "border-[var(--pmx-picker-cap-active-border)] bg-[var(--pmx-picker-cap-active-bg)]"
+            : "border-[var(--pmx-picker-slot-border)] bg-[var(--pmx-picker-slot-bg)] hover:border-[var(--pmx-picker-slot-hover-border)] hover:bg-[var(--pmx-picker-slot-hover-bg)]",
+        )}
       >
         <span
           className={cn(
             "flex min-w-0 flex-1 items-center gap-1.5 text-2xs font-medium",
-            isUnassigned ? "text-muted-foreground" : "text-foreground",
+            hasSelection ? "text-foreground" : "text-muted-foreground/80",
           )}
         >
           {props.selectedBrandId ? (
@@ -170,70 +160,36 @@ function TierModelSelect(props: {
               className="shrink-0"
               iconClassName="text-foreground"
             />
-          ) : (
-            <span
-              aria-hidden="true"
-              className="size-2 shrink-0 rounded-full opacity-70"
-              style={{ backgroundColor: props.tierDotHex }}
-            />
-          )}
+          ) : null}
           <span className="min-w-0 flex-1 truncate text-left">{props.selectedLabel}</span>
         </span>
       </SelectTrigger>
 
       <SelectPopup
-        side="bottom"
+        side="top"
         align="start"
-        sideOffset={5}
+        sideOffset={6}
         alignItemWithTrigger={false}
+        collisionAvoidance={FIXED_UPWARD_COLLISION_AVOIDANCE}
         matchTriggerWidth={false}
+        data-model-picker-neutral="true"
         data-model-picker-option-menu=""
         data-custom-effort-tier-model-popup={props.tierId}
         {...composerFloatingLayerProps}
-        className="max-h-64 min-w-56 max-w-72"
+        className="max-h-60 min-w-56 max-w-72"
       >
-        <SelectItem
-          value={UNASSIGNED_MODEL_SENTINEL}
-          style={isUnassigned ? ACTIVE_SELECT_ITEM_STYLE : undefined}
-        >
-          <span className="flex min-w-0 items-center justify-between gap-2 text-2xs">
-            <span className="flex min-w-0 items-center gap-2">
-              <span
-                aria-hidden="true"
-                className="size-1.5 shrink-0 rounded-full opacity-60"
-                style={{ backgroundColor: props.tierDotHex }}
-              />
-              <span
-                className={cn(
-                  "truncate",
-                  isUnassigned ? "font-semibold" : "font-medium text-muted-foreground",
-                )}
-              >
-                {gt("Unassigned...")}
-              </span>
-            </span>
-            <CheckIcon
-              aria-hidden="true"
-              className={cn(
-                "size-3 shrink-0 transition-opacity",
-                isUnassigned ? "opacity-100" : "opacity-0",
-              )}
-              style={isUnassigned ? ACTIVE_CHECK_ICON_STYLE : undefined}
-              strokeWidth={2.5}
-            />
-          </span>
-        </SelectItem>
-
         {props.modelMissingInCatalog && props.missingModelSlug ? (
-          <SelectItem value={props.selectedValue} style={ACTIVE_SELECT_ITEM_STYLE}>
+          <SelectItem
+            value={props.selectedValue}
+            className="bg-foreground/[0.08] font-semibold text-foreground"
+          >
             <span className="flex min-w-0 items-center justify-between gap-2 text-2xs">
               <span className="truncate font-semibold">
                 {gt("{model} (Unavailable)", { model: props.missingModelSlug })}
               </span>
               <CheckIcon
                 aria-hidden="true"
-                className="size-3 shrink-0"
-                style={ACTIVE_CHECK_ICON_STYLE}
+                className="size-3 shrink-0 text-foreground"
                 strokeWidth={2.5}
               />
             </span>
@@ -244,14 +200,14 @@ function TierModelSelect(props: {
           <SelectGroup key={group.instanceId}>
             <SelectGroupLabel>{group.label}</SelectGroupLabel>
             {group.items.map((item) => {
-              const isCurrent = item.key === resolvedValue;
+              const isCurrent = item.key === props.selectedValue;
               const brandId = resolveModelRowBrandId({ slug: item.slug });
               return (
                 <SelectItem
                   key={item.key}
                   value={item.key}
                   data-custom-effort-model-option={item.slug}
-                  style={isCurrent ? ACTIVE_SELECT_ITEM_STYLE : undefined}
+                  className={cn(isCurrent && "bg-foreground/[0.09] text-foreground")}
                 >
                   <span className="flex min-w-0 items-center justify-between gap-2 text-2xs">
                     <span className="flex min-w-0 items-center gap-2">
@@ -273,10 +229,9 @@ function TierModelSelect(props: {
                     <CheckIcon
                       aria-hidden="true"
                       className={cn(
-                        "size-3 shrink-0 transition-opacity",
+                        "size-3 shrink-0 text-foreground transition-opacity",
                         isCurrent ? "opacity-100" : "opacity-0",
                       )}
-                      style={isCurrent ? ACTIVE_CHECK_ICON_STYLE : undefined}
                       strokeWidth={2.5}
                     />
                   </span>
@@ -323,9 +278,13 @@ function TierEffortSelect(props: {
         data-custom-effort-tier-effort={props.tierId}
         data-open={open ? "true" : "false"}
         aria-label={gt("{tier} target effort", { tier: props.tierLabel })}
-        style={open ? OPEN_SELECT_TRIGGER_STYLE : undefined}
         icon={<SelectDirectionChevron open={open} />}
-        className="w-19 shrink-0"
+        className={cn(
+          "h-7 w-[4.5rem] shrink-0 rounded-lg border px-2 transition-colors",
+          open
+            ? "border-[var(--pmx-picker-cap-active-border)] bg-[var(--pmx-picker-cap-active-bg)]"
+            : "border-[var(--pmx-picker-slot-border)] bg-[var(--pmx-picker-slot-bg)] hover:border-[var(--pmx-picker-slot-hover-border)] hover:bg-[var(--pmx-picker-slot-hover-bg)]",
+        )}
       >
         <span className="min-w-0 flex-1 truncate text-left text-2xs font-medium tabular-nums">
           {currentLabel}
@@ -333,11 +292,13 @@ function TierEffortSelect(props: {
       </SelectTrigger>
 
       <SelectPopup
-        side="bottom"
+        side="top"
         align="end"
-        sideOffset={5}
+        sideOffset={6}
         alignItemWithTrigger={false}
+        collisionAvoidance={FIXED_UPWARD_COLLISION_AVOIDANCE}
         matchTriggerWidth={false}
+        data-model-picker-neutral="true"
         data-model-picker-option-menu=""
         data-custom-effort-tier-effort-popup={props.tierId}
         {...composerFloatingLayerProps}
@@ -350,7 +311,7 @@ function TierEffortSelect(props: {
             <SelectItem
               key={choice.id}
               value={choice.id}
-              style={isCurrent ? ACTIVE_SELECT_ITEM_STYLE : undefined}
+              className={cn(isCurrent && "bg-foreground/[0.09] text-foreground")}
             >
               <span className="flex min-w-0 items-center justify-between gap-2 text-2xs">
                 <span className={cn("truncate", isCurrent ? "font-semibold" : "font-medium")}>
@@ -359,10 +320,9 @@ function TierEffortSelect(props: {
                 <CheckIcon
                   aria-hidden="true"
                   className={cn(
-                    "size-3 shrink-0 transition-opacity",
+                    "size-3 shrink-0 text-foreground transition-opacity",
                     isCurrent ? "opacity-100" : "opacity-0",
                   )}
-                  style={isCurrent ? ACTIVE_CHECK_ICON_STYLE : undefined}
                   strokeWidth={2.5}
                 />
               </span>
@@ -442,26 +402,46 @@ export const CustomEffortGroupView = memo(function CustomEffortGroupView(props: 
   );
 
   const hasAnyMapping = CUSTOM_EFFORT_TIERS.some((tier) => config.tiers[tier] !== null);
+  const isPresetActive = config.persistentEnabled && hasAnyMapping;
 
   return (
     <div
       data-custom-effort-group-view="true"
-      className="flex h-[min(22.25rem,62vh)] min-h-0 flex-col overflow-hidden"
+      data-custom-effort-console-state={isPresetActive ? "active" : "standby"}
+      className="flex h-[calc(3.25rem+min(19.75rem,56vh))] min-h-0 flex-col overflow-hidden"
     >
-      {/* Top header matching search row height */}
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-foreground/[0.08] px-2.5">
+      {/* Monolith Console Header (52px, flush with left rail 5-TIER Mode Cap) */}
+      <div className="flex h-13 shrink-0 items-center justify-between gap-2 border-b border-border px-2.5">
         <div className="flex min-w-0 items-center gap-1.5">
           <button
             type="button"
             data-custom-effort-group-back="true"
             onClick={props.onBack}
-            className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
+            className="inline-flex size-6.5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
             aria-label={gt("Back to models")}
           >
             <ArrowLeftIcon className="size-3.5" aria-hidden="true" />
           </button>
-          <span className="truncate text-xs font-semibold text-foreground">
+          <span className="truncate text-xs font-semibold tracking-tight text-foreground">
             <T>Custom Effort Group</T>
+          </span>
+          <span
+            data-custom-effort-status-badge={isPresetActive ? "active" : "standby"}
+            className={cn(
+              "inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[9px] font-semibold tracking-wider uppercase",
+              isPresetActive
+                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:border-emerald-400/25 dark:bg-emerald-400/10 dark:text-emerald-300"
+                : "border-foreground/[0.1] bg-foreground/[0.04] text-muted-foreground",
+            )}
+          >
+            <span
+              aria-hidden="true"
+              className={cn(
+                "size-1.5 rounded-full",
+                isPresetActive ? "bg-emerald-500 dark:bg-emerald-400" : "bg-muted-foreground/45",
+              )}
+            />
+            {isPresetActive ? "ACTIVE" : "STANDBY"}
           </span>
         </div>
 
@@ -481,19 +461,18 @@ export const CustomEffortGroupView = memo(function CustomEffortGroupView(props: 
                     });
                     replaceCustomEffortGroupTiers(filled);
                   }}
-                  className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-2xs font-medium text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
+                  aria-label={gt("Auto-fill 5 tiers from active model")}
+                  className="inline-flex size-6.5 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/10 hover:text-foreground"
                 />
               }
             >
-              <SlidersHorizontalIcon className="size-3" aria-hidden="true" />
-              <span>
-                <T>Auto-fill</T>
-              </span>
+              <SlidersHorizontalIcon className="size-3.5" aria-hidden="true" />
             </TooltipTrigger>
             <TooltipPopup side="top">
               <T>Auto-fill 5 tiers from active model</T>
             </TooltipPopup>
           </Tooltip>
+
           {hasAnyMapping ? (
             <Tooltip>
               <TooltipTrigger
@@ -502,57 +481,76 @@ export const CustomEffortGroupView = memo(function CustomEffortGroupView(props: 
                     type="button"
                     data-custom-effort-group-clear="true"
                     onClick={() => clearCustomEffortGroupTiers()}
-                    className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/12 hover:text-destructive"
+                    className="inline-flex size-6.5 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/12 hover:text-destructive"
                     aria-label={gt("Clear all mappings")}
                   />
                 }
               >
-                <RotateCcwIcon className="size-3" aria-hidden="true" />
+                <RotateCcwIcon className="size-3.5" aria-hidden="true" />
               </TooltipTrigger>
               <TooltipPopup side="top">
                 <T>Clear all mappings</T>
               </TooltipPopup>
             </Tooltip>
           ) : null}
+
+          <span className="mx-0.5 h-3.5 w-px bg-border" aria-hidden="true" />
+
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <span className="inline-flex items-center">
+                  <Switch
+                    size="sm"
+                    checked={config.persistentEnabled}
+                    data-custom-effort-group-persistent-toggle="true"
+                    aria-label={gt("Default to 5-tier preset slider")}
+                    onCheckedChange={(checked) => {
+                      let tiersSnapshot = config.tiers;
+                      if (checked && !hasAnyMapping) {
+                        const filled = buildSmartDefaultCustomEffortTiers({
+                          instanceEntries: props.instanceEntries,
+                          modelOptionsByInstance: props.modelOptionsByInstance,
+                          activeInstanceId: props.activeInstanceId,
+                          activeModel: props.activeModel,
+                        });
+                        replaceCustomEffortGroupTiers(filled);
+                        tiersSnapshot = filled;
+                      }
+                      setCustomEffortGroupPersistentEnabled(checked);
+                      if (checked) {
+                        const targetTier = tiersSnapshot[config.activeTier]
+                          ? config.activeTier
+                          : (CUSTOM_EFFORT_TIERS.find((tier) => tiersSnapshot[tier] !== null) ??
+                            null);
+                        if (targetTier) {
+                          props.onActivateTier?.(targetTier);
+                        }
+                      }
+                    }}
+                  />
+                </span>
+              }
+            />
+            <TooltipPopup side="top">
+              <T>When on, opening the picker directly uses your 5-tier preset slider</T>
+            </TooltipPopup>
+          </Tooltip>
         </div>
       </div>
 
-      {/* Persistent always-on toggle strip */}
-      <div className="flex shrink-0 items-center justify-between gap-2.5 border-b border-foreground/[0.07] bg-foreground/[0.025] px-3 py-2">
-        <div className="min-w-0">
-          <div className="text-2xs font-semibold leading-tight text-foreground">
-            <T>Default to 5-tier preset slider</T>
-          </div>
-          <div className="mt-0.5 text-3xs leading-snug text-muted-foreground">
-            <T>When on, the bottom slider defaults to your 5-tier routing</T>
-          </div>
-        </div>
-        <Switch
-          size="sm"
-          checked={config.persistentEnabled}
-          data-custom-effort-group-persistent-toggle="true"
-          aria-label={gt("Default to 5-tier preset slider")}
-          onCheckedChange={(checked) => {
-            if (checked && !hasAnyMapping) {
-              const filled = buildSmartDefaultCustomEffortTiers({
-                instanceEntries: props.instanceEntries,
-                modelOptionsByInstance: props.modelOptionsByInstance,
-                activeInstanceId: props.activeInstanceId,
-                activeModel: props.activeModel,
-              });
-              replaceCustomEffortGroupTiers(filled);
-            }
-            setCustomEffortGroupPersistentEnabled(checked);
-          }}
-        />
-      </div>
-
-      {/* 5-tier mapping rows */}
-      <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-2.5 py-2">
+      {/* Monolith Console 5-Tier Ladder (Progressive Vertical Pillars) */}
+      <div
+        className={cn(
+          "flex min-h-0 flex-1 flex-col justify-between gap-1.5 overflow-y-auto px-2.5 py-2.5 transition-opacity duration-200",
+          !isPresetActive && "opacity-70",
+        )}
+      >
         {CUSTOM_EFFORT_TIERS.map((tierId) => {
           const meta = CUSTOM_EFFORT_TIER_META[tierId];
+          const semantic = resolveEffortSemanticColors(tierId);
           const mapping = config.tiers[tierId];
-          const isCurrentTier = config.activeTier === tierId;
+          const isActiveRow = isPresetActive && config.activeTier === tierId && mapping !== null;
           const mappedEntry = mapping ? entryByInstanceId.get(mapping.instanceId) : undefined;
           const reasoning =
             mapping && mappedEntry
@@ -571,49 +569,83 @@ export const CustomEffortGroupView = memo(function CustomEffortGroupView(props: 
           const modelBrandId = mapping ? resolveModelRowBrandId({ slug: mapping.model }) : null;
           const modelMissingInCatalog = mapping !== null && selectedRecord === null;
           const selectedModelLabel = !mapping
-            ? gt("Unassigned...")
+            ? gt("Select model...")
             : selectedRecord
               ? selectedRecord.displayName
               : gt("{model} (Unavailable)", { model: mapping.model });
+
+          const semanticStyle = {
+            "--pmx-effort-color-dark": semantic.dark,
+            "--pmx-effort-color-light": semantic.light,
+          } as CSSProperties;
 
           return (
             <div
               key={tierId}
               data-custom-effort-tier-row={tierId}
-              style={isCurrentTier && mapping ? ACTIVE_TIER_ROW_STYLE : undefined}
+              data-custom-effort-tier-active={isActiveRow ? "true" : undefined}
+              style={semanticStyle}
               className={cn(
-                "flex items-center gap-1.5 rounded-xl border px-2 py-1.5 transition-colors",
-                isCurrentTier && mapping
-                  ? "border-transparent"
-                  : "border-foreground/[0.08] bg-foreground/[0.02] hover:border-foreground/[0.13] hover:bg-foreground/[0.035]",
+                "group/tier flex min-h-11 flex-1 items-center gap-2 rounded-xl border px-2.5 transition-colors",
+                isActiveRow
+                  ? "border-[var(--pmx-picker-row-active-border)] bg-[var(--pmx-picker-row-active-bg)]"
+                  : "border-transparent bg-foreground/[0.02] hover:border-foreground/[0.08] hover:bg-foreground/[0.035]",
               )}
             >
-              {/* Tier pill (clicking previews/activates this tier immediately when mapped) */}
+              {/* Progressive vertical intensity pillar + clickable tier label */}
               <button
                 type="button"
-                disabled={!mapping}
+                disabled={!mapping || !config.persistentEnabled}
                 onClick={() => {
-                  if (mapping) props.onActivateTier?.(tierId);
+                  if (mapping && config.persistentEnabled) {
+                    props.onActivateTier?.(tierId);
+                  }
                 }}
                 aria-label={
                   mapping
-                    ? gt("Activate {tier} preset", { tier: meta.label })
+                    ? config.persistentEnabled
+                      ? gt("Activate {tier} preset", { tier: meta.label })
+                      : gt("Enable 5-tier preset switch to activate {tier}", { tier: meta.label })
                     : gt("Select a model first")
                 }
                 className={cn(
-                  "inline-flex h-6.5 w-12 shrink-0 items-center justify-center rounded-lg border text-2xs font-semibold tracking-tight transition-opacity",
-                  meta.accentClass,
-                  mapping ? "cursor-pointer hover:opacity-90" : "cursor-default opacity-60",
+                  "flex w-13 shrink-0 items-center gap-2 py-1 text-left transition-opacity outline-none",
+                  mapping && config.persistentEnabled
+                    ? "cursor-pointer hover:opacity-95"
+                    : "cursor-default",
                 )}
               >
-                {meta.label}
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "w-[3.5px] shrink-0 rounded-full transition-all",
+                    TIER_PILLAR_HEIGHT_CLASS[tierId],
+                    !mapping && "opacity-35",
+                  )}
+                  style={{
+                    backgroundColor: semantic.dark,
+                    boxShadow: isActiveRow ? `0 0 10px ${semantic.dark}` : undefined,
+                  }}
+                />
+                <span
+                  data-pmx-effort-badge-color={isActiveRow ? "true" : undefined}
+                  className={cn(
+                    "text-2xs tracking-tight tabular-nums",
+                    isActiveRow
+                      ? "font-bold"
+                      : mapping
+                        ? "font-semibold text-foreground/85"
+                        : "font-medium text-muted-foreground/65",
+                  )}
+                >
+                  {meta.label}
+                </span>
               </button>
 
-              {/* Prismux design-language model selector with brand logo & animated right->up chevron */}
+              {/* Recessed monochrome model selector (opens strictly upward, no Unassigned item) */}
               <TierModelSelect
                 tierId={tierId}
                 tierLabel={meta.label}
-                tierDotHex={meta.dotHex}
                 selectedValue={selectedModelVal}
                 selectedLabel={selectedModelLabel}
                 selectedBrandId={modelBrandId}
@@ -622,10 +654,7 @@ export const CustomEffortGroupView = memo(function CustomEffortGroupView(props: 
                 groupedByInstance={groupedByInstance}
                 onSelectValue={(nextRaw) => {
                   const decoded = decodeModelValue(nextRaw);
-                  if (!decoded) {
-                    setCustomEffortTierMapping(tierId, null);
-                    return;
-                  }
+                  if (!decoded) return;
                   const nextEntry = entryByInstanceId.get(decoded.instanceId);
                   const nextReasoning = nextEntry
                     ? resolveModelReasoningChoicesForPicker({
@@ -645,7 +674,7 @@ export const CustomEffortGroupView = memo(function CustomEffortGroupView(props: 
                 }}
               />
 
-              {/* Target model's real dynamic effort selector */}
+              {/* Recessed monochrome target effort selector (opens strictly upward) */}
               {mapping && reasoning && reasoning.choices.length > 0 ? (
                 <TierEffortSelect
                   tierId={tierId}
@@ -663,21 +692,21 @@ export const CustomEffortGroupView = memo(function CustomEffortGroupView(props: 
               ) : (
                 <span
                   data-custom-effort-tier-effort-none={tierId}
-                  className="inline-flex h-6.5 w-19 shrink-0 items-center justify-center rounded-lg border border-foreground/[0.06] bg-foreground/[0.025] text-3xs text-muted-foreground/80"
+                  className="inline-flex h-7 w-[4.5rem] shrink-0 items-center justify-center rounded-lg border border-[var(--pmx-picker-slot-border)] bg-[var(--pmx-picker-slot-bg)] text-3xs text-muted-foreground/65"
                 >
                   {mapping ? gt("Default") : "-"}
                 </span>
               )}
 
-              {/* Quick remove single tier */}
+              {/* Subtle single-slot clear action revealed on row hover/focus */}
               {mapping ? (
                 <button
                   type="button"
                   onClick={() => setCustomEffortTierMapping(tierId, null)}
                   aria-label={gt("Clear {tier}", { tier: meta.label })}
-                  className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground/75 transition-colors hover:bg-destructive/12 hover:text-destructive"
+                  className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground/55 opacity-0 transition-all group-focus-within/tier:opacity-100 group-hover/tier:opacity-100 hover:bg-destructive/12 hover:text-destructive focus-visible:opacity-100"
                 >
-                  <Trash2Icon className="size-3" aria-hidden="true" />
+                  <XIcon className="size-3" aria-hidden="true" />
                 </button>
               ) : (
                 <span className="size-5 shrink-0" aria-hidden="true" />

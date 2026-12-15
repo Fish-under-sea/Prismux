@@ -43,6 +43,7 @@ export {
   REASONING_EFFORT_THUMB_INSET_PX,
   computeReasoningEffortFillScale,
   computeReasoningEffortFillWidth,
+  computeReasoningEffortScaleTickRatio,
   computeReasoningEffortStopPercent,
   computeReasoningEffortStopProgress,
   computeReasoningEffortThumbAnchorX,
