@@ -12,7 +12,7 @@
 </picture>
 
 <p>
-  <a href="https://github.com/Fish-under-sea/Prismux/releases/tag/v0.6.0-rc.5"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/stat-version-zh-dark.png"><img src="assets/readme/stat-version-zh-light.png" alt="VERSION：v0.6.0-RC.5（纯本地零遥测 · Win x64）" width="23%"></picture></a>
+  <a href="https://github.com/Fish-under-sea/Prismux/releases/tag/v0.6.0-rc.6"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/stat-version-zh-dark.png"><img src="assets/readme/stat-version-zh-light.png" alt="VERSION：v0.6.0-RC.6（纯本地零遥测 · Win x64）" width="23%"></picture></a>
   <a href="#preview"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/stat-visual-zh-dark.png"><img src="assets/readme/stat-visual-zh-light.png" alt="VISUAL：0 TOKEN（8 分区液态玻璃）" width="23%"></picture></a>
   <a href="#features"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/stat-memory-zh-dark.png"><img src="assets/readme/stat-memory-zh-light.png" alt="MEMORY：SQLITE VEC（单文件物理隔离）" width="23%"></picture></a>
   <a href="#plugins"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/stat-plugins-zh-dark.png"><img src="assets/readme/stat-plugins-zh-light.png" alt="PLUGINS：2 PLUGINS（默认不预装）" width="23%"></picture></a>
@@ -24,7 +24,7 @@
   <img src="https://img.shields.io/badge/React-19-8fd6a0?style=flat-square&amp;logo=react&amp;logoColor=white&amp;labelColor=5a544a" alt="React 19">
   <img src="https://img.shields.io/badge/Node.js-%3E%3D24.12-8fd6a0?style=flat-square&amp;logo=nodedotjs&amp;logoColor=white&amp;labelColor=5a544a" alt="Node.js >= 24.12">
   <img src="https://img.shields.io/badge/License-MIT-8fd6a0?style=flat-square&amp;labelColor=5a544a" alt="License MIT">
-  <img src="https://img.shields.io/badge/Release-v0.6.0--RC.5-f08a5d?style=flat-square&amp;labelColor=5a544a" alt="Release Prismux v0.6.0-RC.5">
+  <img src="https://img.shields.io/badge/Release-v0.6.0--RC.6-f08a5d?style=flat-square&amp;labelColor=5a544a" alt="Release Prismux v0.6.0-RC.6">
 </p>
 
 <p><strong>Prismux · 你的纯本地 SuperAgent 24h Loop 编排工作台</strong><br>
@@ -33,14 +33,14 @@
 
 <p>
   <a href="#install"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/key-download-zh-dark.png"><img src="assets/readme/key-download-zh-light.png" alt="下载 / Releases" height="40"></picture></a>
-  <a href="https://github.com/Fish-under-sea/Prismux/releases/tag/v0.6.0-rc.5"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/key-release-zh-dark.png"><img src="assets/readme/key-release-zh-light.png" alt="更新记录" height="40"></picture></a>
+  <a href="https://github.com/Fish-under-sea/Prismux/releases/tag/v0.6.0-rc.6"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/key-release-zh-dark.png"><img src="assets/readme/key-release-zh-light.png" alt="更新记录" height="40"></picture></a>
   <a href="https://github.com/Fish-under-sea/Prismux/issues"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/key-issues-zh-dark.png"><img src="assets/readme/key-issues-zh-light.png" alt="反馈 / Issues" height="40"></picture></a>
 </p>
 
 <br>
 
 <p>
-  <img src="assets/readme/hero-demo-v02.gif" width="100%" alt="Prismux v0.6.0-RC.5 Electron 44 GPU 实机演示：8 分区液态玻璃、16 帧动态思考强度滑条、任意分屏与 24 小时动态天穹">
+  <img src="assets/readme/hero-demo-v02.gif" width="100%" alt="Prismux v0.6.0-RC.6 Electron 44 GPU 实机演示：8 分区液态玻璃、16 帧动态思考强度滑条、任意分屏与 24 小时动态天穹">
   <br>
   <sub><strong>实机 Electron 44 GPU 演示</strong>（<a href="assets/readme/hero-demo-v02.webp">查看 1200×750 高清 Animated WebP</a>）：实时调节 <strong>8 分区液态玻璃</strong> 通透折射、滑动 <strong>16 帧奔跑小人推理强度条</strong> 并切换加速模式、以及在 <strong>2×2 任意分屏</strong> 与 <strong>24 小时动态天穹</strong> 下并行协作。</sub>
 </p>
@@ -58,14 +58,14 @@
 - **0 Token 轻载视觉美学与按需零预装插件**：内置 6 款诗意基底、8 分区 360° Fresnel 液态玻璃、16 帧奔跑小人思考滑条与低显存多源动态壁纸（图片 / 视频 / Steam 创意工坊 Web & Scene），对大模型严格 **0 Token 开销**；官方插件默认绝不预装，按需安装 **`qq`**（三模式 OneBot v11 + 主秘书桥接 + 免 `ffmpeg` WAV 语音条）与 **`composer-mascots`（灵檐像素伴宠）**，支持宿主版本更新时零常态轮询静默升级。
 
 > [!TIP]
-> **`Prismux v0.6.0-RC.5` 更新亮点**
+> **`Prismux v0.6.0-RC.6` 更新亮点**
 >
-> - **伴宠快捷菜单强调色联动**：像素伴宠快捷菜单的激活态、勾选态与边框全面接入全局主题强调色 Token（`--pmx-accent` / `--pmx-accent-soft` / `--pmx-accent-border`），随工作台配色自动呼应。
-> - **自定义思考分组玻璃态下拉 + 右→上角标动效**：彻底替换 `CustomEffortGroupView` 中的系统原生 `<select>`，接入 Prismux 设计语言 Base UI `soft` 玻璃态下拉浮层（带真实官方厂商 Logo 与 Harness 分组标题），并新增由向右 `>` 丝滑旋转指向上方 `^` 的微动效角标。
-> - **大脑徽章零截断 + 思考条样式一键切换**：修复模型选择器左下角大脑徽章底部 `High` / `g` 字体轻度截断，并将点击行为绑定为思考条样式一键切换（在记忆的奔跑小人角色与极简发光圆球滑块间快速切换，与外观设置双向同步）。
-> - **节气与节日设置面板重构 + 清扫 5 项冗余失活设置**：全面重构「时区节气、自然堆积与中西节日彩蛋」卡片（右上固定实时状态徽标、清除过时底栏文案、Apple 风格分段胶囊、4 列四季 + 4 列 7 中国传统节日 + 5 列单行 5 西方节日网格，深/浅/液态玻璃全适配）；同时清理全仓 5 项冗余或数学恒假失活设置项（输入框上下文、运行中分组、推理强度显示、全局继承基准与思考块、文本生成器重复的语音润色覆写项），并完整保留旧版配置文件的向后兼容解码。
+> - **方案 C 极简控制台模型选择器 + 强调色免疫 + 严格双模式职责划分**：模型选择器全面隔离全局强调色渗透（深/浅/液态玻璃均保持中性高质感控制台底色），彻底拆分常规模型与五档预设职责（关闭开关回落常规模型、开启直入 `5-TIER` 五档预设且左侧 Harness 导轨置灰消隐指示条），升级 5 档渐进彩柱阶梯、移除下拉中冗余「未配置模型…」并将所有下拉菜单统一强制向上弹出；底部新增全模式通用左下角遥测标（官方厂商 Logo + 精简型号代号 + 换行语义色思考强度）与数学等距非交互刻度尺。
+> - **快捷键体系深度治理、总管秘书跨层守卫与 SAT 冲突硬拦截**：新增注册 `seasonalPanel.toggle`（`Ctrl+Alt+S` / `⌥⌘S`）至快捷键设置中心与顶部菜单动态提示并清扫已失效分支；在快捷键、右键菜单与底层状态变异三层对总管秘书会话实施统一禁令守卫（阻止误触收尾、置顶、归档、删除、重命名及切换工作区/分支/工作树/宿主机）；升级布尔可满足性（SAT）冲突判定并硬拦截重复快捷键保存，明确提示具体冲突指令。
+> - **冬雪输入框左右肩部突出条根治**：重绘 `seasonalPhysicsEngine.ts` 雪堆底部接触影与雪体底缘路径，严格贴合 `rounded-[20px]` 圆角曲率渐隐回落，彻底消除冬雪左右两端多余暗色水平突出条。
+> - **二十四节气全量 5 句双语专属欢迎语录**：为全部 24 个节气逐一配置 5 句中英双语专属语录（清明保持肃穆克制），全天生效且仅做语录切换不叠加节日顶饰，支持重复点击节气卡片或「刷新语录」无缝轮换。
 
-当前最新发行版本为 **`Prismux v0.6.0-RC.5`**（发布标签 `v0.6.0-rc.5`），率先提供 Windows x64 安装包 `Prismux-Setup-0.6.0-rc.5-win-x64.exe`（GitHub Releases 与 Gitee Releases 双源同步发布，校验摘要见 `Prismux-0.6.0-rc.5-SHA256SUMS.txt`），macOS 与 Linux 安装包通道已预留。
+当前最新发行版本为 **`Prismux v0.6.0-RC.6`**（发布标签 `v0.6.0-rc.6`），率先提供 Windows x64 安装包 `Prismux-Setup-0.6.0-rc.6-win-x64.exe`（GitHub Releases 与 Gitee Releases 双源同步发布，校验摘要见 `Prismux-0.6.0-rc.6-SHA256SUMS.txt`），macOS 与 Linux 安装包通道已预留。
 
 <h2 id="preview"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/section-preview-zh-dark.png"><img src="assets/readme/section-preview-zh-light.png" alt="PREVIEW · 界面实景" width="100%"></picture></h2>
 
@@ -168,11 +168,11 @@
 | **`composer-mascots`**<br>灵檐像素伴宠 | `daemon` + `ui`<br>`prismux-plugin-composer-mascots` | **0 Token 对话框屋顶像素伴宠**：内置 12 位纯模型名零偏移真像素 AI 娘（`Claude` / `Gemini` / `GPT` / `DeepSeek` / `GLM` / `Qwen` / `Grok` / `MiniMax` / `Kimi` / `Hunyuan` / `Muse` / `MiMo`，全面取消 `Pi` 并透明兼容旧 Agent 别名）与专属图标，随选定模型家族自动切换；原生配备 17 行 × 6 帧行走/四季/12 大中西节日像素动画图集（彻底告别廉价 DOM 贴图，支持拖拽、右键派去或自主小跑与圣诞树/福字灯笼/南瓜灯等 16 款高清屋檐道具互动）、贴边探头、5 连击摸头彩蛋、液态玻璃换宠与遮挡/失焦 0 FPS 静默挂起 |
 
 <details>
-<summary><strong>展开查看：v0.6.0-RC.5 官方插件归档包、GitHub Packages 与 SHA-256 校验值</strong></summary>
+<summary><strong>展开查看：v0.6.0-RC.6 官方插件归档包、GitHub Packages 与 SHA-256 校验值</strong></summary>
 
-- **`qq`**（`@fish-under-sea/prismux-plugin-qq`）：`prismux-plugin-qq-0.6.0-rc.5.wb-plugin`（`1,131,896 bytes` · SHA-256：`f4b2f26678a02852e7d0299cdbeb50b376a0368acc27a757acf38ae32a14df41`）
-- **`composer-mascots`**（`@fish-under-sea/prismux-plugin-composer-mascots`）：`prismux-plugin-composer-mascots-0.6.0-rc.5.wb-plugin`（`8,155,498 bytes` · SHA-256：`348b7c4fe5c286c2ca87c2d2a20d1fbdb8b6144dee26761630c17062fcc5ac3a`）
-- **权威索引与清单**：`prismux-plugins-official.json`、`prismux-plugins-0.6.0-rc.5-SHA256SUMS.txt`
+- **`qq`**（`@fish-under-sea/prismux-plugin-qq`）：`prismux-plugin-qq-0.6.0-rc.6.wb-plugin`（`1,131,896 bytes` · SHA-256：`accaa54bcb160b5b777879dd1ab3efd677512c55c60d4efeac7deff75b476d16`）
+- **`composer-mascots`**（`@fish-under-sea/prismux-plugin-composer-mascots`）：`prismux-plugin-composer-mascots-0.6.0-rc.6.wb-plugin`（`8,155,498 bytes` · SHA-256：`060336b3d6ae1f7ff8f9900dc49278e8f49895fdfb91b279cf0a6fd2447b1ab5`）
+- **权威索引与清单**：`prismux-plugins-official.json`、`prismux-plugins-0.6.0-rc.6-SHA256SUMS.txt`
 
 </details>
 
@@ -190,19 +190,19 @@
 
 | 分发渠道                        | 适用场景                                                                                 | 入口与下载说明                                                                                                                                                                                                                                                 |
 | :------------------------------ | :--------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **GitHub Releases**（国际直连） | 海外网络 / GitHub CLI 环境                                                               | [Prismux v0.6.0-RC.5 发布页](https://github.com/Fish-under-sea/Prismux/releases/tag/v0.6.0-rc.5) · [直下 `Prismux-Setup-0.6.0-rc.5-win-x64.exe`](https://github.com/Fish-under-sea/Prismux/releases/download/v0.6.0-rc.5/Prismux-Setup-0.6.0-rc.5-win-x64.exe) |
-| **Gitee Releases**（国内镜像）  | 中国大陆直连加速下载                                                                     | [Prismux v0.6.0-RC.5 发布页](https://gitee.com/Fish-under-sea/Prismux/releases/tag/v0.6.0-rc.5)（含 `80 MB` 7z 无损分卷、逐卷 SHA-256 汇总校验与全部活跃官方插件归档）                                                                                         |
+| **GitHub Releases**（国际直连） | 海外网络 / GitHub CLI 环境                                                               | [Prismux v0.6.0-RC.6 发布页](https://github.com/Fish-under-sea/Prismux/releases/tag/v0.6.0-rc.6) · [直下 `Prismux-Setup-0.6.0-rc.6-win-x64.exe`](https://github.com/Fish-under-sea/Prismux/releases/download/v0.6.0-rc.6/Prismux-Setup-0.6.0-rc.6-win-x64.exe) |
+| **Gitee Releases**（国内镜像）  | 中国大陆直连加速下载                                                                     | [Prismux v0.6.0-RC.6 发布页](https://gitee.com/Fish-under-sea/Prismux/releases/tag/v0.6.0-rc.6)（含 `80 MB` 7z 无损分卷、逐卷 SHA-256 汇总校验与全部活跃官方插件归档）                                                                                         |
 | **软件内更新中心**（推荐）      | 延迟+速率加权选源、GitHub 8 路分片 / Gitee 3 路并发分卷、实时进度日志与逐卷 SHA-256 强验 | 在工作台打开 **设置 → 关于与更新**（`/settings/about#prismux-updates`），在 `智能测速 / 国内优先 / 国际优先` 间秒切并一键更新                                                                                                                                  |
 
 ### 平台下载矩阵与完整性校验
 
 | 平台 / 发行资产                            | 文件名 / 状态                                                                                                                       | 说明与隔离策略                                                                                                                                                                                                                             |
 | :----------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Windows x64 安装包（Electron 44 NSIS）** | `Prismux-Setup-0.6.0-rc.5-win-x64.exe`<br>（`206,668,085 bytes` · Gitee 同步提供 `80 MB` `.exe.7z` 扁平分卷）                       | 内含 Electron 44 桌面端、内置守护进程、非 `.asar` `sqlite-vec` (`vec0.dll`)、`7za.exe` 与原生 Rust 资源监控；升级自动优雅清理受管进程并严守 `~/.prismux/` 用户数据零丢失；默认安装至 `%LOCALAPPDATA%\Programs\Prismux`，**官方插件零预装** |
+| **Windows x64 安装包（Electron 44 NSIS）** | `Prismux-Setup-0.6.0-rc.6-win-x64.exe`<br>（`206,674,429 bytes` · Gitee 同步提供 `80 MB` `.exe.7z` 扁平分卷）                       | 内含 Electron 44 桌面端、内置守护进程、非 `.asar` `sqlite-vec` (`vec0.dll`)、`7za.exe` 与原生 Rust 资源监控；升级自动优雅清理受管进程并严守 `~/.prismux/` 用户数据零丢失；默认安装至 `%LOCALAPPDATA%\Programs\Prismux`，**官方插件零预装** |
 | **macOS（Apple Silicon / Intel）**         | `暂未发布（已预留通道）`                                                                                                            | 后续版本将提供 `.dmg` 安装镜像，遵循同一套 `0-Token` 视觉与 `~/.prismux/` 隔离规范                                                                                                                                                         |
 | **Linux（x86_64 / arm64）**                | `暂未发布（已预留通道）`                                                                                                            | 后续版本将提供 `.AppImage` / `.deb` 发行包，同样支持双源更新与独立插件验签导入                                                                                                                                                             |
-| **2 款官方独立插件包**                     | `prismux-plugin-qq-0.6.0-rc.5.wb-plugin`、`prismux-plugin-composer-mascots-0.6.0-rc.5.wb-plugin` 与 `prismux-plugins-official.json` | 确定性 ustar + gzip 归档（`qq`：`1,131,896 bytes`；`composer-mascots`：`8,155,498 bytes`），下载后在 **设置 → 插件中心**（`/settings/plugins`）按需验签导入                                                                                |
-| **分离式合并校验清单**                     | `Prismux-0.6.0-rc.5-SHA256SUMS.txt` 与 `prismux-plugins-0.6.0-rc.5-SHA256SUMS.txt`                                                  | 手动下载后可通过 `Get-FileHash Prismux-Setup-0.6.0-rc.5-win-x64.exe -Algorithm SHA256` 核对完整性（Gitee 另附逐卷 `.exe.7z.001..N` 校验值）                                                                                                |
+| **2 款官方独立插件包**                     | `prismux-plugin-qq-0.6.0-rc.6.wb-plugin`、`prismux-plugin-composer-mascots-0.6.0-rc.6.wb-plugin` 与 `prismux-plugins-official.json` | 确定性 ustar + gzip 归档（`qq`：`1,131,896 bytes`；`composer-mascots`：`8,155,498 bytes`），下载后在 **设置 → 插件中心**（`/settings/plugins`）按需验签导入                                                                                |
+| **分离式合并校验清单**                     | `Prismux-0.6.0-rc.6-SHA256SUMS.txt` 与 `prismux-plugins-0.6.0-rc.6-SHA256SUMS.txt`                                                  | 手动下载后可通过 `Get-FileHash Prismux-Setup-0.6.0-rc.6-win-x64.exe -Algorithm SHA256` 核对完整性（Gitee 另附逐卷 `.exe.7z.001..N` 校验值）                                                                                                |
 
 <h2 id="packages"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/section-packages-zh-dark.png"><img src="assets/readme/section-packages-zh-light.png" alt="PACKAGES · npm 与国内镜像" width="100%"></picture></h2>
 
@@ -210,12 +210,12 @@
 
 ```powershell
 # 1. 从 npm 官方源安装并提取 .wb-plugin 归档（内置 SHA-256 核对，目标文件已存在时不覆盖）
-npm install prismux-plugin-qq@0.6.0-rc.5 prismux-plugin-composer-mascots@0.6.0-rc.5
+npm install prismux-plugin-qq@0.6.0-rc.6 prismux-plugin-composer-mascots@0.6.0-rc.6
 npx prismux-plugin-qq --out ./plugins-stage
 npx prismux-plugin-composer-mascots --out ./plugins-stage
 
 # 2. 中国大陆网络使用 npmmirror 国内镜像加速安装
-npm install prismux-plugin-qq@0.6.0-rc.5 prismux-plugin-composer-mascots@0.6.0-rc.5 --registry=https://registry.npmmirror.com
+npm install prismux-plugin-qq@0.6.0-rc.6 prismux-plugin-composer-mascots@0.6.0-rc.6 --registry=https://registry.npmmirror.com
 ```
 
 - **导入本地归档**：执行上方命令导出 `.wb-plugin` 归档后，在 **设置 → 插件中心**（`/settings/plugins`）选择「导入本地 `.wb-plugin`」即可验签安装（原 `pet` / `ssh` / `fishdock-hook` 已停用并移除）。
@@ -309,10 +309,11 @@ prismux/
 </details>
 
 <details>
-<summary><strong>展开查看：M1–M5 与 v0.1.0 ~ v0.6.0-RC.5 演进里程碑</strong></summary>
+<summary><strong>展开查看：M1–M5 与 v0.1.0 ~ v0.6.0-RC.6 演进里程碑</strong></summary>
 
 | 里程碑                 | 核心交付内容                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | 验收状态             |
 | :--------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------- |
+| **v0.6.0-RC.6**        | **方案 C 极简控制台模型选择器重构（强调色免疫 + 双模式职责清晰拆分 + 统一向上弹出 + 通用左下角遥测标 + 数学等距非交互刻度）+ 快捷键 SAT 冲突硬拦截、总管秘书三层禁令守卫与节气面板快捷键注册 + 冬雪左右圆角突出条根治 + 二十四节气 5 句双语专属语录**：① 以 `[data-model-picker-neutral="true"]` 彻底隔离模型选择器外框与嵌套下拉浮层免受全局强调色渗透，重构 `CustomEffortGroupView` 为极简高质感 Monolith Console（`ACTIVE`/`STANDBY` 等宽徽标、5 档渐进彩柱阶梯、单色开关、移除「未配置模型…」占位项并强制所有 Select 统一向上展开 `side="top"`），严格划分常规/五档职责（关闭开关回落常规模型、开启直入 `5-TIER` 且左侧 Harness 导轨置灰隐去指示条）；② 底部通用升级为官方 `<AgentBrandLogo>` + 精简型号代号（`Astra` / `Neon` / `Opus` 等）+ 换行语义色思考强度遥测标，并在常规与五档模式下均在滑块下方渲染 `maxDelta = 0px` 数学等距非交互刻度线与文字；③ 在契约与默认快捷键中正式注册 `seasonalPanel.toggle`（`mod+alt+s`）并联动顶栏动态提示、清理失效 `modelPicker.jump.` 分支，在快捷键/右键菜单/底层变异三层落地总管秘书禁令守卫（阻止误触收尾、置顶、稍后提醒、归档、删除、重命名与切换工作区/分支/工作树/宿主机），升级布尔可满足性（SAT）`whenClausesOverlap` 冲突判定并硬拦截重复保存；④ 重写 `seasonalPhysicsEngine.ts` 冬雪接触影与底部轮廓路径严格贴合 `rounded-[20px]` 圆角曲线，彻底根除左右暗色水平突出条；⑤ 为全部 24 个节气补齐 5 句中英双语专属欢迎语录（清明严守肃穆克制、纯语录生效不叠加节日顶饰、全天有效且支持重点击与「刷新语录」轮换）                                                                                                                                                                                                                                                                                                                                        | 已完成并通过全仓验证 |
 | **v0.6.0-RC.5**        | **伴宠菜单主题强调色联动 + 自定义思考分组玻璃态下拉与右→上角标动效 + 大脑徽章截断修复与滑块样式一键切换 + 节气设置面板重构及清扫 5 项冗余失活设置**：① `ComposerMascotRoofStage` 伴宠快捷菜单的激活态、勾选态与高亮边框全面接入全局主题强调色 Token（`--pmx-accent` / `--pmx-accent-soft` / `--pmx-accent-border`）；② 重构 `CustomEffortGroupView` 模型与思考强度选择器，用 Prismux Base UI `soft` 玻璃态下拉菜单（含官方 `<AgentBrandLogo>` 与 Harness 分组标题）取代系统原生 `<select>`，并配备由右 `>` 丝滑旋指上方 `^` 的角标微动效；③ 修复 `ComposerModelEffort` 左下角大脑徽章底部字体（`High`/`g`）截断，并将点击行为绑定为奔跑小人角色与极简发光圆球滑块一键切换（记忆上次小人偏好并与设置中心双向同步）；④ 全面重构 `SeasonalAtmosphereCard`「时区节气、自然堆积与中西节日彩蛋」卡片（右上固定实时状态徽标、更新过时底栏文案、Apple 风格分段胶囊、4 列四季 + 4 列 7 中国传统节日 + 5 列单行 5 西方节日网格，完整适配深/浅/液态玻璃）；⑤ 全量审计并移除 5 项冗余/数学恒假失活设置（输入框上下文、运行中分组、推理强度显示、全局继承基准与思考块、文本生成器重复的语音润色覆写项），并保留旧版配置文件向后兼容解码                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | 已完成并通过全仓验证 |
 | **v0.6.0-RC.4**        | **19 枚官方厂商 Logo 单一真相源全局统一 + 8 行三区加高模型选择器与五档自定义思考分组（含常态开启开关与多角色切换过渡）+ 伴宠菜单与节气控制面板精修 + 12 节日 5 句双语语录轮换及节日限定彩蛋外观适配**：① 在 `agentBrand.ts` 一次性补齐并升级 MiniMax、GLM（`Z.AI`）、Kimi、Muse、Hunyuan、MiMo、Meta、Doubao、Seed、Wenxin、StepFun、RWKV 等 19 枚官方矢量 Logo（保留现役紫 Qwen），全局同步覆盖模型选择器、ACP Registry 智能体选择列表、伴宠菜单、侧边栏与设置页；② 模型选择器重构为固定 8 行无留白连续滚动 + 左侧加高三区纵列（左上角自定义分组按钮 / 中段 Harness 导轨 / 左下角大脑图标 + 实时强度文案），新增选择器内 `Low / Med / High / Max / Ultra` 五档跨 Harness 模型与真实动态思考强度映射面板（支持常态开启默认采用五档预设思考条），并落地 `preloadReasoningRunnerSprites` 预热与 200ms GPU 弹性交接动画实现多角色无缝切换；③ 重构伴宠快捷菜单（12 格全换装真实官方品牌 Logo、去除绿框、Apple 级分段控制）与节气控制面板（4 列单行四季 + 3 列两行精巧节日卡、柔和自定义堆料滑块、亮暗双模高对比度优化与「刷新语录」按钮）；④ 打通 `seasonalSceneBridge.cycleSeasonalGreeting()` 驱动 12 节日中英双语 5 句语录无重复轮换（重复点击节日卡与点击「刷新语录」等价），并为节日态 5 连击 `雑魚〜♡` 彩蛋保留节日顶饰、柔和光晕、双语限定彩蛋眉标与双心微饰（清明自动态严守肃穆克制）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | 已完成并通过全仓验证 |
 | **v0.6.0-RC.3**        | **十二节日专属屋檐堆料与双轨粒子 + 盛夏荷风冰露重做与 10% 汇集曲线 + 欢迎页 12×7 定制顶饰 + 12 伴宠精抠与 16 道具互动气泡 + 连续滚动模型选择器与零卡顿思考条/开屏 + 蜂群 Worktree 热复用池、全生命周期治理与全链路分类归档**：① `seasonalPhysicsEngine.ts` 与 `ComposerSeasonalFrameOverlay` 全面升级 12 节日专属屋檐堆料、34 张高清角饰 WebP（新增 21 张）与双层玻璃拆分（外层屋檐零遮挡「邀请协作」、内卡角饰零双框劈断），`ComposerSeasonalPropStage` 实现节日态「基础季节 + 节日专属」双轨环境粒子（预算 ≤ 22），重做盛夏 `summer-dew`（荷叶/薄荷嫩叶 + 晶莹冰露 + 夏夜萤火），并统一 `0%..4%` 角枕 → `10%` 完整薄层 → `100%` 增厚曲线；② `AgyWelcomeHero` 删除旧版 12 张圆形花环，换装 84 张按 6 大厂商及通用轮廓锚点精准落座的 `256×160` 节日顶饰（清明严守素雅静止）；③ 全部 12 位伴宠 24 张图集完成深色背景零白边/零绿品红溢色精修与 16 套 3/4 朝右道具专属多帧交互动作，修复输入重绘重置 `frameIndex` 的 Bug，升级点击道具自动召唤伴宠精准停靠、圆润横向伴宠气泡与 16 款屋檐道具独立爆发特效；④ 模型选择器重构为紧凑单行 + 全模型厂商 Logo（`Orchestrator → Antigravity`）+ 跨 Harness 连续滚动与尾段贴底 5 槽防留白视口并移除 `modelPicker.jump.1..9`；思考强度滑块精简底部文字，以模块级 rAF + GPU `translate3d`/`scaleX` + 未缩放 `contentRect` 根治拖拽卡顿与模糊；开屏双阶段迁至纯 CSS 合成与 WAAPI 并延后 `hydrate()` 至开屏完成后，配合 `/assets/*` 不可变缓存消除冷启与重载掉帧；⑤ 三层拦截空闲流断开引起的重载过期错误横幅（`localStorage` 持久关闭记忆 + 重启自愈 SQLite 状态），新增有界 `WorktreePoolService` 热复用池、`worktree.reclaim` 确定性回收、`prismux_worktree_reclaim` MCP 工具、Daemon 6 小时周期清理、3 分钟空闲子代理温存休眠与级联/自动归档，并在 `/settings/archived` 上线 `主对话 / 蜂群与子代理 / 定时与自动化 / 侧边对话` 分类标签页、搜索、子代理折叠与按类批量删除 | 已完成并通过全仓验证 |
@@ -455,4 +456,4 @@ Prismux 站在众多优秀开源项目与前沿工具社区的肩膀之上，谨
 
 Prismux 本仓核心代码与排版工具链遵循 **MIT License**（见仓库根 [`LICENSE`](LICENSE)）；随视觉资产分发的像素字体 `Jersey20-Regular.ttf` 遵循 [SIL Open Font License 1.1](assets/readme/OFL-Jersey20.txt)；所有开源基础与参考组件均在 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 中严格保留各自原始许可证与版权归属声明。软件内亦可通过 **设置 → 关于与更新** 离线查阅隐私政策（`/settings/privacy-policy`）与完整第三方开源许可清单（`/settings/open-source-licenses`）。
 
-<p align="center"><sub>Prismux v0.6.0-rc.5 · Electron 44 + TypeScript + React 19 · 纯本地 SuperAgent 24h Loop 编排工作台 · 2 款按需官方插件</sub></p>
+<p align="center"><sub>Prismux v0.6.0-rc.6 · Electron 44 + TypeScript + React 19 · 纯本地 SuperAgent 24h Loop 编排工作台 · 2 款按需官方插件</sub></p>
