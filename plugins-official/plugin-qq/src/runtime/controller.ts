@@ -1867,15 +1867,18 @@ export class QqRuntimeController {
       };
     }
 
-    const isNativeLinuxProvision =
-      this.settings.activeMode === "linux-native" || process.platform === "linux";
-    const hintDistro = isNativeLinuxProvision
+    const isNativeLinuxHint =
+      this.settings.activeMode === "linux-native" ||
+      (process.platform === "linux" &&
+        this.settings.activeMode !== "wsl-linux" &&
+        !distroOverride?.trim());
+    const hintDistro = isNativeLinuxHint
       ? "Linux 本机"
       : distroOverride?.trim() || this.settings.wslDistro.trim() || "WSL2";
     this.phase = "installing";
     this.lastError = null;
     this.lastProvisionManualHint = null;
-    this.statusMessage = isNativeLinuxProvision
+    this.statusMessage = isNativeLinuxHint
       ? "正在后台启动本机 Linux 依赖检测与补齐…"
       : `正在后台启动 WSL (${hintDistro}) 依赖检测与补齐…`;
     this.neronet.setExternalProgress({
@@ -1933,8 +1936,11 @@ export class QqRuntimeController {
     distroOverride: string | undefined,
     isCurrentRun: () => boolean,
   ) {
-    const isNativeLinuxProvision =
-      this.settings.activeMode === "linux-native" || process.platform === "linux";
+    let isNativeLinuxProvision =
+      this.settings.activeMode === "linux-native" ||
+      (process.platform === "linux" &&
+        this.settings.activeMode !== "wsl-linux" &&
+        !distroOverride?.trim());
     if (isCurrentRun()) {
       this.phase = "installing";
       this.lastError = null;
@@ -1956,6 +1962,11 @@ export class QqRuntimeController {
 
     try {
       const env = await this.detectEnvironment();
+      isNativeLinuxProvision =
+        this.settings.activeMode === "linux-native" ||
+        (env.platform === "linux" &&
+          this.settings.activeMode !== "wsl-linux" &&
+          !distroOverride?.trim());
       if (isNativeLinuxProvision) {
         const depReport = env.linuxNativeReport ?? (await this.linuxNativeDependencyInspector());
         if (isCurrentRun()) {
