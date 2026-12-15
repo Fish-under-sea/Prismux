@@ -84,10 +84,19 @@
 2. **打包前强制本地等价预检（与 `.github/workflows/pr-ci.yml` 100% 对齐，任一失败即阻断）**：
    - 清空代理后跑绿：`pnpm test:scripts`、`pnpm fmt:check`（改 `README*.md` / `official.json` 后必复跑）、`pr-ci.yml` 的 `build-and-typecheck`（含 `vp run build:desktop`、`pnpm typecheck:core` 与 `@prismux/{desktop,web}` 的 `effect-tsgo tsrs --noEmit`）与 `core-unit-tests` + 本次受影响包单测。
    - 核查 `docs/specs/*` diff 为 0、`core.hookspath` 为空、`~/.gitconfig` 未改；关键 UI 改动跑实机 Electron 44 截屏自审并确认零残留 `electron.exe`。
-3. **打包红线（`pnpm release:build`）**：Windows NSIS 保持 `perMachine: false`、默认 `$LOCALAPPDATA\Programs\Prismux`、双语快捷方式页、非 `.asar` `vec0.dll` 与随包 `7za.exe`、**零预装官方插件**；仅打包 `official.json` 中的活跃官方插件。
-4. **打标、双推与四端验收**：
+3. **打包红线（`pnpm release:build`）与三端统一命名**：
+   - 三端安装包统一严格对齐 `Prismux-<version>-<os>-<arch>.<ext>`（Windows：`Prismux-<ver>-win-x64.exe`；macOS：`Prismux-<ver>-mac-arm64.dmg` / `Prismux-<ver>-mac-x64.dmg`；Linux：`Prismux-<ver>-linux-x64.AppImage` / `Prismux-<ver>-linux-x64.deb`）。
+   - Windows NSIS 保持 `perMachine: false`、默认 `$LOCALAPPDATA\Programs\Prismux`、双语快捷方式页、非 `.asar` `vec0.dll` 与随包 `7za.exe`、**零预装官方插件**；仅打包 `official.json` 中的活跃官方插件。
+4. **发行说明固定模板（统一单一真相源，严禁手写跑偏）**：
+   - GitHub 与 Gitee 发行说明必须通过 `node scripts/render-release-notes.ts --dir <releaseDir> --highlights <highlights.md> [--summary <一句话定位>] [--sync-github]` 生成（底层复用 `scripts/publish-gitee-release.ts` 的 `buildReleaseNotesTemplate` 与 `plugins-official/catalog/official.json`），严格保持 4 段固定顺序：
+     1. **`## ✨ 更新亮点与变更摘要`（永远置顶首位）**：写清本次新增功能、体验优化与问题修复；
+     2. **`## 📦 下载指南：我应该怎么下、下哪个文件？`**：首选软件内一键更新引导 + 按系统/架构分列的 5 行三端下载矩阵（含 Windows NSIS / Gitee 80 MB 分卷、macOS arm64/x64 与 `xattr -cr` 放行、Linux AppImage/deb 安装命令、大小与 SHA-256）；
+     3. **`## 🧩 官方可选插件与平台适配矩阵（默认零预装）`**：列出 `official.json` 中全部活跃插件、定位、适配平台/运行面、直链 `.wb-plugin` 与 npm / npmmirror 命令；
+     4. **`## 🔐 完整性校验与分卷还原命令`**：PowerShell（单文件 / Gitee 逐卷校验与 `7z x` 还原）及 macOS / Linux 终端校验命令。
+   - 跨平台 CI（`.github/workflows/release-desktop.yml`）上传 macOS / Linux 资产并合并 `SHA256SUMS.txt` 后，追加 `--sync-github` 重渲一次并同步更新 GitHub（`gh release edit --notes-file`）与 Gitee（`publish-gitee-release.ts --notes`）说明，使三端真实字节数与 SHA-256 完整落盘。
+5. **打标、双推与四端验收**：
    - 打 Annotated Tag `v<version>`，双推 `main` 与 Tag 至 `origin`（GitHub）和 `gitee`，确认 GitHub `pr-ci.yml` 全绿。
    - **GitHub Release**：正式版标 `--latest`（先行版 Beta 标 `--prerelease` 不覆写 `--latest`），上传安装包与活跃插件并核验 SHA-256（**严禁删历史 Release/附件**）。
-   - **Gitee Release（每次发版必跑且脚本内置前置自动清理）**：执行 `node scripts/publish-gitee-release.ts` 上传 80 MB `.7z.001..N` 分卷与活跃插件并验匿名 `HEAD 200` 与 SHA-256；脚本在上传前会**自动按 900 MiB 安全预算清理旧版附件（保留全部历史 Release 说明页，且在 Beta 先行版发版时优先保护最新正式版附件）**，防止触发 Gitee 1 GB 附件配额上限；禁止跳过 Gitee 同步。
+   - **Gitee Release（每次发版必跑且脚本内置前置自动清理）**：执行 `node scripts/publish-gitee-release.ts --dir <releaseDir> --tag v<version> --notes <release-notes-gitee.md>` 上传 80 MB `.7z.001..N` 分卷与活跃插件并验匿名 `HEAD 200` 与 SHA-256；脚本在上传前会**自动按 900 MiB 安全预算清理旧版附件（保留全部历史 Release 说明页，且在 Beta 先行版发版时优先保护最新正式版附件）**，防止触发 Gitee 1 GB 附件配额上限；禁止跳过 Gitee 同步。
    - **GitHub Packages**：确认 `.github/workflows/publish-github-packages.yml` 成功，Packages 计数严格等于活跃插件数。
    - **npm**：切 Node 22 LTS 发布活跃插件包（正式版用默认 `latest`，先行版 Beta 带 `--tag beta`），停用包保持 `npm deprecate`，用 `npm view` 验线上版本。
