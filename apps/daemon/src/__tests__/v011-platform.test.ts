@@ -268,6 +268,8 @@ test(
     try {
       const dataDir = makeTempDir("prismux-split7z-ok-");
       const updater = new AppUpdater({
+        platform: "win32",
+        arch: "x64",
         currentVersion: "0.1.0",
         dataDir,
         sevenZipPath: sevenZip,
@@ -410,6 +412,8 @@ test(
     try {
       const dataDir = makeTempDir("prismux-split7z-tamper-");
       const updater = new AppUpdater({
+        platform: "win32",
+        arch: "x64",
         currentVersion: "0.1.0",
         dataDir,
         sevenZipPath: sevenZip,
@@ -483,6 +487,8 @@ test("AppUpdater schedules silent background auto-check (15s initial + 4h interv
 
     const dataDir = makeTempDir("prismux-autocheck-");
     const updater = new AppUpdater({
+      platform: "win32",
+      arch: "x64",
       currentVersion: "0.1.0",
       dataDir,
       githubApiBase: `${mockRef.baseUrl}/github`,
@@ -1383,6 +1389,8 @@ test(
 
     try {
       const ghUpdater = new AppUpdater({
+        platform: "win32",
+        arch: "x64",
         currentVersion: "0.1.0-alpha.2",
         dataDir: makeTempDir("prismux-sums-gh-"),
         sevenZipPath: sevenZip,
@@ -1403,6 +1411,8 @@ test(
       assert.equal(ghDl.sha256, exeSha);
 
       const giteeUpdater = new AppUpdater({
+        platform: "win32",
+        arch: "x64",
         currentVersion: "0.1.0-alpha.2",
         dataDir: makeTempDir("prismux-sums-gitee-"),
         sevenZipPath: sevenZip,
@@ -1827,6 +1837,8 @@ test("AppUpdater falls back to Gitee public Web Releases on OpenAPI v5 HTTP 403 
 
   try {
     const updater = new AppUpdater({
+      platform: "win32",
+      arch: "x64",
       currentVersion: "0.1.0-alpha.3",
       dataDir: makeTempDir("prismux-gitee-403-fallback-"),
       githubApiBase: `${mockServer.baseUrl}/github`,

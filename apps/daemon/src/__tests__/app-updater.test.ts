@@ -201,6 +201,8 @@ test("compareSemver and channel filtering recognize 0.0.1-alpha.1 < 0.0.1-alpha.
   try {
     const dataDir = makeTempDir("prismux-updater-semver-");
     const updater = new AppUpdater({
+      platform: "win32",
+      arch: "x64",
       currentVersion: "0.0.1-alpha.1",
       dataDir,
       initialPolicy: { routePreference: "global", includePrerelease: true },
@@ -359,6 +361,8 @@ test("AppUpdater route switching: domestic (Gitee->GitHub fallback), global (Git
   try {
     const dataDir = makeTempDir("prismux-updater-routes-");
     const updater = new AppUpdater({
+      platform: "win32",
+      arch: "x64",
       currentVersion: "0.0.1-alpha.1",
       dataDir,
       portableMode: true,
@@ -490,6 +494,8 @@ test("AppUpdater security gates: rejects missing .sha256 and deletes .part on 1-
     const dataDir = makeTempDir("prismux-updater-sec-");
     const destDir = join(dataDir, "downloads");
     const updater = new AppUpdater({
+      platform: "win32",
+      arch: "x64",
       currentVersion: "0.0.1-alpha.1",
       dataDir,
       downloadsDir: destDir,
@@ -664,6 +670,8 @@ test("AppUpdater supports Range resume, 302 redirects (max 6 hops), and customGh
 
     const dataDir = makeTempDir("prismux-updater-resume-");
     const updater = new AppUpdater({
+      platform: "win32",
+      arch: "x64",
       currentVersion: "0.0.1-alpha.1",
       dataDir,
       initialPolicy: {
@@ -866,6 +874,8 @@ test("AppUpdater downloadUpdate switches to fallback source when primary asset C
   try {
     const dataDir = makeTempDir("prismux-updater-dl-fallback-");
     const updater = new AppUpdater({
+      platform: "win32",
+      arch: "x64",
       currentVersion: "0.0.1-alpha.1",
       dataDir,
       initialPolicy: { routePreference: "domestic", includePrerelease: true },
@@ -1041,6 +1051,8 @@ test(
     try {
       const dataDir = makeTempDir("prismux-updater-head-3part-");
       const updater = new AppUpdater({
+        platform: "win32",
+        arch: "x64",
         currentVersion: "0.1.2-preview.4",
         dataDir,
         sevenZipPath: sevenZip,
@@ -1222,6 +1234,8 @@ test(
     try {
       const dataDir = makeTempDir("prismux-updater-head405-3part-");
       const updater = new AppUpdater({
+        platform: "win32",
+        arch: "x64",
         currentVersion: "0.1.2-preview.4",
         dataDir,
         sevenZipPath: sevenZip,
@@ -1332,6 +1346,8 @@ test("AppUpdater throttles high-frequency chunk SSE broadcasts while preserving 
   try {
     const dataDir = makeTempDir("prismux-updater-throttle-");
     const updater = new AppUpdater({
+      platform: "win32",
+      arch: "x64",
       currentVersion: "0.1.2-preview.4",
       dataDir,
       initialPolicy: { routePreference: "global", includePrerelease: true },
@@ -1650,6 +1666,8 @@ test("AppUpdater preserves full v0.1.3-preview.1 releaseNotes across GitHub API,
 
   try {
     const updater = new AppUpdater({
+      platform: "win32",
+      arch: "x64",
       currentVersion: "0.1.2-preview.4",
       dataDir: makeTempDir("prismux-updater-notes-"),
       githubApiBase: `${mockRef.baseUrl}/gh-api`,
@@ -1802,6 +1820,8 @@ test("AppUpdater falls back to alternate source during check and download when p
 
   try {
     const updater = new AppUpdater({
+      platform: "win32",
+      arch: "x64",
       currentVersion: "0.2.4-rc.4",
       dataDir: makeTempDir("prismux-updater-asset-fallback-"),
       githubApiBase: `${mockRef.baseUrl}/gh-api`,
@@ -1896,6 +1916,8 @@ test("AppUpdater downloadUpdate singleflight deduplicates concurrent downloads a
 
   try {
     const updater = new AppUpdater({
+      platform: "win32",
+      arch: "x64",
       currentVersion: "0.2.8",
       dataDir: makeTempDir("prismux-updater-singleflight-"),
       githubApiBase: `${mockRef.baseUrl}/gh-api`,
@@ -2027,6 +2049,8 @@ test("AppUpdater segmented Range download recovers transiently failed chunk whil
 
   try {
     const updater = new AppUpdater({
+      platform: "win32",
+      arch: "x64",
       currentVersion: "0.2.8",
       dataDir: makeTempDir("prismux-updater-chunk-recover-"),
       githubApiBase: `${mockRef.baseUrl}/gh-api`,
