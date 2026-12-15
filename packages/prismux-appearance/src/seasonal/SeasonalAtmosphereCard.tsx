@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, type CSSProperties } from "react";
 import type { AppearanceConfig } from "../types.js";
 import { resolveSeasonalSnapshot } from "./calendarEngine.js";
 import {
@@ -37,6 +37,20 @@ const SCOPE_OPTIONS: ReadonlyArray<{
   { id: "western", label: "仅西方节日" },
   { id: "solar-only", label: "仅二十四节气" },
 ];
+
+function splitPresetLabel(raw: string): {
+  readonly title: string;
+  readonly motif: string | null;
+} {
+  const parts = raw.split(/\s*[·•]\s*/);
+  if (parts.length >= 2) {
+    return {
+      title: parts[0]!.trim(),
+      motif: parts.slice(1).join(" · ").trim() || null,
+    };
+  }
+  return { title: raw.trim(), motif: null };
+}
 
 /**
  * 原生季节（按时区二十四节气）与中西节日彩蛋控制卡：
@@ -118,7 +132,7 @@ export function SeasonalAtmosphereCard({
           <div className="pmx-boot-toggle-meta">
             <span className="pmx-boot-toggle-lbl">启用原生节气与节日彩蛋</span>
             <span className="pmx-boot-toggle-note">
-              平日随上下文占用率自然堆积落叶 /
+              平日随上下文占用率在输入框顶檐自然堆积落樱 / 清露 / 落叶 /
               积雪（压缩自动重置），节日解锁屋檐精致互动彩蛋；有伴宠插件时自动联动。
             </span>
           </div>
@@ -139,6 +153,8 @@ export function SeasonalAtmosphereCard({
     );
   }
 
+  const isAutoDate = seasonal.previewOverride === null;
+
   return (
     <section
       className={["pmx-appearance", "ilook-sec-card", "pmx-seasonal-card", className ?? ""]
@@ -146,37 +162,55 @@ export function SeasonalAtmosphereCard({
         .join(" ")}
       data-pmx-seasonal-section="1"
     >
-      <div className="ilook-hero-head">
-        <div className="ilook-box-head">
+      {/* Top header: title + copy on left, fixed status pill pinned cleanly on top-right */}
+      <div className="pmx-seasonal-header">
+        <div className="pmx-seasonal-header-copy">
           <span className="ilook-box-title">时区节气、自然堆积与中西节日彩蛋</span>
           <span className="ilook-box-note">
-            按所在时区自动感应二十四节气与四季：平日随上下文占用率在底栏与屋檐自然堆积落樱 / 清露 /
+            按所在时区自动感应二十四节气与四季：平日随上下文占用率在输入框顶檐自然堆积落樱 / 清露 /
             落叶 /
-            积雪（压缩时同步抖落重置）；中西传统节日解锁精细互动小景，无伴宠插件也可独立畅玩，安装灵檐伴宠后自动联动互动。
+            积雪（压缩时同步抖落重置）；中西传统节日解锁精细互动小景，无伴宠插件也可独立畅玩，安装灵檐伴宠后自动联动。
           </span>
         </div>
         <span
-          className="ilook-hero-badge"
+          className="pmx-seasonal-status-badge"
           data-pmx-seasonal-badge="1"
-          style={{
-            borderColor: seasonal.enabled ? `${snapshot.accentHex}55` : undefined,
-            color: seasonal.enabled ? snapshot.accentHex : undefined,
-          }}
+          style={
+            seasonal.enabled
+              ? ({ "--pmx-seasonal-badge-accent": snapshot.accentHex } as CSSProperties)
+              : undefined
+          }
         >
-          {seasonal.enabled
-            ? `${snapshot.badgeZh}${snapshot.isPreview ? " · 预览中" : ""}`
-            : "已关闭"}
+          <span
+            className="pmx-seasonal-status-dot"
+            aria-hidden="true"
+            style={{
+              backgroundColor: seasonal.enabled ? snapshot.accentHex : "var(--g4)",
+            }}
+          />
+          <span>
+            {seasonal.enabled
+              ? `${snapshot.badgeZh}${snapshot.isPreview ? " · 预览中" : ""}`
+              : "已关闭"}
+          </span>
         </span>
       </div>
 
-      <div className="pmx-boot-toggle-row">
-        <div className="pmx-boot-toggle-meta">
+      {/* Master toggle + live timezone / lunar / solar term strip */}
+      <div className="pmx-seasonal-master-strip">
+        <div className="pmx-seasonal-master-meta">
           <span className="pmx-boot-toggle-lbl">启用原生季节与节日氛围</span>
-          <span className="pmx-boot-toggle-note">
-            当前时区：{snapshot.timeZone}（{snapshot.hemisphere === "south" ? "南半球" : "北半球"}）
-            {snapshot.lunarDate ? ` · 农历 ${snapshot.lunarDate.labelZh}` : ""} · 节气「
-            {snapshot.solarTerm.nameZh}」— {snapshot.greetingZh}
-          </span>
+          <div className="pmx-seasonal-meta-row">
+            <span className="pmx-seasonal-meta-pill">
+              {snapshot.timeZone} · {snapshot.hemisphere === "south" ? "南半球" : "北半球"}
+            </span>
+            {snapshot.lunarDate ? (
+              <span className="pmx-seasonal-meta-pill">农历 {snapshot.lunarDate.labelZh}</span>
+            ) : null}
+            <span className="pmx-seasonal-meta-note">
+              节气「{snapshot.solarTerm.nameZh}」 · {snapshot.greetingZh}
+            </span>
+          </div>
         </div>
         <button
           type="button"
@@ -194,14 +228,14 @@ export function SeasonalAtmosphereCard({
 
       {seasonal.enabled ? (
         <>
-          <div className="pmx-seasonal-controls-grid">
-            <div className="pmx-seasonal-control-group">
-              <span className="pmx-seasonal-group-label">呈现强度</span>
-              <div
-                className="pmx-seasonal-pill-row"
-                role="radiogroup"
-                aria-label="季节氛围呈现强度"
-              >
+          {/* Apple-style segmented controls for Intensity & Festival Scope */}
+          <div className="pmx-seasonal-controls-surface">
+            <div className="pmx-seasonal-control-row">
+              <div className="pmx-seasonal-control-label">
+                <span className="pmx-seasonal-group-label">呈现强度</span>
+                <span className="pmx-seasonal-group-hint">控制输入框堆料粒子与屋檐互动小景</span>
+              </div>
+              <div className="pmx-seasonal-seg" role="radiogroup" aria-label="季节氛围呈现强度">
                 {INTENSITY_OPTIONS.map((opt) => {
                   const active = seasonal.intensity === opt.id;
                   return (
@@ -211,7 +245,7 @@ export function SeasonalAtmosphereCard({
                       role="radio"
                       aria-checked={active}
                       data-pmx-seasonal-intensity={opt.id}
-                      className={`pmx-seasonal-pill${active ? " is-active" : ""}`}
+                      className={`pmx-seasonal-seg-btn${active ? " is-active" : ""}`}
                       onClick={() => patchSeasonal({ intensity: opt.id })}
                     >
                       {opt.label}
@@ -221,9 +255,14 @@ export function SeasonalAtmosphereCard({
               </div>
             </div>
 
-            <div className="pmx-seasonal-control-group">
-              <span className="pmx-seasonal-group-label">节日彩蛋范围</span>
-              <div className="pmx-seasonal-pill-row" role="radiogroup" aria-label="节日彩蛋范围">
+            <div className="pmx-seasonal-control-divider" aria-hidden="true" />
+
+            <div className="pmx-seasonal-control-row">
+              <div className="pmx-seasonal-control-label">
+                <span className="pmx-seasonal-group-label">节日彩蛋范围</span>
+                <span className="pmx-seasonal-group-hint">自定义自动触发的中国传统与西方节日</span>
+              </div>
+              <div className="pmx-seasonal-seg" role="radiogroup" aria-label="节日彩蛋范围">
                 {SCOPE_OPTIONS.map((opt) => {
                   const active = seasonal.festivalScope === opt.id;
                   return (
@@ -233,7 +272,7 @@ export function SeasonalAtmosphereCard({
                       role="radio"
                       aria-checked={active}
                       data-pmx-seasonal-scope={opt.id}
-                      className={`pmx-seasonal-pill${active ? " is-active" : ""}`}
+                      className={`pmx-seasonal-seg-btn${active ? " is-active" : ""}`}
                       onClick={() => patchSeasonal({ festivalScope: opt.id })}
                     >
                       {opt.label}
@@ -244,93 +283,144 @@ export function SeasonalAtmosphereCard({
             </div>
           </div>
 
-          <div className="pmx-seasonal-preview-panel">
+          {/* Structured Real-Time Scene Preview Showcase */}
+          <div className="pmx-seasonal-preview-surface">
             <div className="pmx-seasonal-preview-head">
-              <span className="pmx-seasonal-group-label">
-                实时场景预览（随时体验四季与中西节日）
-              </span>
+              <div className="pmx-seasonal-preview-title-wrap">
+                <span className="pmx-seasonal-group-label">实时场景预览</span>
+                <span className="pmx-seasonal-group-hint">
+                  随时在输入框顶檐与欢迎页体验四季与中西节日（支持快捷键 Ctrl+Alt+S）
+                </span>
+              </div>
               <button
                 type="button"
-                className={`pmx-seasonal-pill${seasonal.previewOverride === null ? " is-active" : ""}`}
+                className={`pmx-seasonal-auto-btn${isAutoDate ? " is-active" : ""}`}
                 data-pmx-seasonal-preview="auto"
+                aria-pressed={isAutoDate}
                 onClick={() => handlePreviewSelect(null)}
               >
-                跟随真实时区日期
+                <span className="pmx-seasonal-auto-dot" aria-hidden="true" />
+                <span>{isAutoDate ? "跟随真实时区日期" : "恢复跟随真实时区日期"}</span>
               </button>
             </div>
 
-            <div className="pmx-seasonal-preview-row">
-              <span className="pmx-seasonal-preview-tag">四季常态</span>
-              <div className="pmx-seasonal-preview-chips">
+            {/* Group 1: Four Seasons (4-column single row) */}
+            <div className="pmx-seasonal-section">
+              <div className="pmx-seasonal-section-head">
+                <span className="pmx-seasonal-section-title">四季常态</span>
+                <span className="pmx-seasonal-section-count">{seasonPresets.length}</span>
+              </div>
+              <div
+                className="pmx-seasonal-grid pmx-seasonal-grid-4"
+                data-pmx-seasonal-grid="seasons"
+              >
                 {seasonPresets.map((preset) => {
                   const active = seasonal.previewOverride === preset.id;
+                  const parsed = splitPresetLabel(preset.labelZh);
                   return (
                     <button
                       key={preset.id}
                       type="button"
+                      aria-label={preset.labelZh}
+                      aria-pressed={active}
                       data-pmx-seasonal-preview={preset.id}
-                      className={`pmx-seasonal-chip${active ? " is-active" : ""}`}
-                      style={
-                        active
-                          ? { borderColor: preset.accentHex, color: preset.accentHex }
-                          : undefined
-                      }
+                      className={`pmx-seasonal-tile${active ? " is-active" : ""}`}
+                      style={{ "--pmx-tile-accent": preset.accentHex } as CSSProperties}
                       onClick={() => handlePreviewSelect(active ? null : preset.id)}
                     >
-                      <span className="pmx-seasonal-dot" style={{ background: preset.accentHex }} />
-                      {preset.labelZh}
+                      <span className="pmx-seasonal-tile-top">
+                        <span
+                          className="pmx-seasonal-dot"
+                          aria-hidden="true"
+                          style={{ background: preset.accentHex }}
+                        />
+                        <span className="pmx-seasonal-tile-title">{parsed.title}</span>
+                      </span>
+                      {parsed.motif ? (
+                        <span className="pmx-seasonal-tile-motif">{parsed.motif}</span>
+                      ) : null}
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            <div className="pmx-seasonal-preview-row">
-              <span className="pmx-seasonal-preview-tag">中国传统</span>
-              <div className="pmx-seasonal-preview-chips">
+            {/* Group 2: Chinese Traditional Festivals (7 items — balanced 4-column two-line grid) */}
+            <div className="pmx-seasonal-section">
+              <div className="pmx-seasonal-section-head">
+                <span className="pmx-seasonal-section-title">中国传统节日</span>
+                <span className="pmx-seasonal-section-count">{chinesePresets.length}</span>
+              </div>
+              <div
+                className="pmx-seasonal-grid pmx-seasonal-grid-cn"
+                data-pmx-seasonal-grid="chinese"
+              >
                 {chinesePresets.map((preset) => {
                   const active = seasonal.previewOverride === preset.id;
+                  const parsed = splitPresetLabel(preset.labelZh);
                   return (
                     <button
                       key={preset.id}
                       type="button"
+                      aria-label={preset.labelZh}
+                      aria-pressed={active}
                       data-pmx-seasonal-preview={preset.id}
-                      className={`pmx-seasonal-chip${active ? " is-active" : ""}`}
-                      style={
-                        active
-                          ? { borderColor: preset.accentHex, color: preset.accentHex }
-                          : undefined
-                      }
+                      className={`pmx-seasonal-tile${active ? " is-active" : ""}`}
+                      style={{ "--pmx-tile-accent": preset.accentHex } as CSSProperties}
                       onClick={() => handlePreviewSelect(active ? null : preset.id)}
                     >
-                      <span className="pmx-seasonal-dot" style={{ background: preset.accentHex }} />
-                      {preset.labelZh}
+                      <span className="pmx-seasonal-tile-top">
+                        <span
+                          className="pmx-seasonal-dot"
+                          aria-hidden="true"
+                          style={{ background: preset.accentHex }}
+                        />
+                        <span className="pmx-seasonal-tile-title">{parsed.title}</span>
+                      </span>
+                      {parsed.motif ? (
+                        <span className="pmx-seasonal-tile-motif">{parsed.motif}</span>
+                      ) : null}
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            <div className="pmx-seasonal-preview-row">
-              <span className="pmx-seasonal-preview-tag">西方节日</span>
-              <div className="pmx-seasonal-preview-chips">
+            {/* Group 3: Western Festivals (5 items — balanced 5-column single row on desktop) */}
+            <div className="pmx-seasonal-section">
+              <div className="pmx-seasonal-section-head">
+                <span className="pmx-seasonal-section-title">西方经典节日</span>
+                <span className="pmx-seasonal-section-count">{westernPresets.length}</span>
+              </div>
+              <div
+                className="pmx-seasonal-grid pmx-seasonal-grid-west"
+                data-pmx-seasonal-grid="western"
+              >
                 {westernPresets.map((preset) => {
                   const active = seasonal.previewOverride === preset.id;
+                  const parsed = splitPresetLabel(preset.labelZh);
                   return (
                     <button
                       key={preset.id}
                       type="button"
+                      aria-label={preset.labelZh}
+                      aria-pressed={active}
                       data-pmx-seasonal-preview={preset.id}
-                      className={`pmx-seasonal-chip${active ? " is-active" : ""}`}
-                      style={
-                        active
-                          ? { borderColor: preset.accentHex, color: preset.accentHex }
-                          : undefined
-                      }
+                      className={`pmx-seasonal-tile${active ? " is-active" : ""}`}
+                      style={{ "--pmx-tile-accent": preset.accentHex } as CSSProperties}
                       onClick={() => handlePreviewSelect(active ? null : preset.id)}
                     >
-                      <span className="pmx-seasonal-dot" style={{ background: preset.accentHex }} />
-                      {preset.labelZh}
+                      <span className="pmx-seasonal-tile-top">
+                        <span
+                          className="pmx-seasonal-dot"
+                          aria-hidden="true"
+                          style={{ background: preset.accentHex }}
+                        />
+                        <span className="pmx-seasonal-tile-title">{parsed.title}</span>
+                      </span>
+                      {parsed.motif ? (
+                        <span className="pmx-seasonal-tile-motif">{parsed.motif}</span>
+                      ) : null}
                     </button>
                   );
                 })}

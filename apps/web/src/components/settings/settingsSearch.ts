@@ -424,12 +424,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
-    id: "effort-display",
-    title: msg("Effort display"),
-    to: "/settings/chat",
-    searchTerms: [msg("reasoning effort thinking bars graph word label level composer")],
-  },
-  {
     id: "reasoning-translation",
     title: msg("Reasoning translation"),
     to: "/settings/chat",
@@ -515,11 +509,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("long lines code blocks diffs file previews")],
   },
   {
-    id: "composer-context",
-    title: msg("Composer context"),
-    to: "/settings/chat",
-  },
-  {
     id: "project-grouping",
     title: msg("Project grouping"),
     to: "/settings/general",
@@ -550,12 +539,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("Resume after usage limits"),
     to: "/settings/chat",
     searchTerms: [msg("usage quota rate limit reset recover continue")],
-  },
-  {
-    id: "working-shelf",
-    title: msg("Working section"),
-    to: "/settings/chat",
-    searchTerms: [msg("hide fold running monitoring threads inbox sidebar shelf")],
   },
 
   {

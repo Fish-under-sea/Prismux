@@ -11,7 +11,12 @@ import { beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 import { Combobox } from "../ui/combobox";
 import { TooltipProvider } from "../ui/tooltip";
-import { ComposerUnifiedOptionsFooter, describeComposerEffort } from "./ComposerModelEffort";
+import {
+  ComposerUnifiedOptionsFooter,
+  describeComposerEffort,
+  resolveToggledReasoningSliderPreference,
+} from "./ComposerModelEffort";
+import { CustomEffortGroupView } from "./CustomEffortGroupView";
 import { ModelListRow } from "./ModelListRow";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
 import {
@@ -783,5 +788,134 @@ describe("ProviderModelPicker.logic (Orca agent-scoped picker)", () => {
     );
     expect(unrestrictedHtml).not.toContain('data-model-picker-provider-blocked="true"');
     expect(unrestrictedHtml).not.toContain(AGY_WAIVER_REQUIRED_BADGE_TEXT);
+  });
+
+  it("renders CustomEffortGroupView with Prismux design-language Select triggers (zero native <select>) and right->up animated chevrons", () => {
+    const agyId = ProviderInstanceId.make("antigravity");
+    const model: ServerProviderModel = {
+      slug: "gemini-4-neon",
+      name: "Gemini 4 Neon",
+      isCustom: false,
+      capabilities: createModelCapabilities({
+        optionDescriptors: [
+          {
+            id: "reasoning_effort",
+            label: "Reasoning effort",
+            type: "select",
+            role: "reasoning",
+            currentValue: "high",
+            options: [
+              { id: "low", label: "Low" },
+              { id: "medium", label: "Medium" },
+              { id: "high", label: "High" },
+            ],
+          },
+        ],
+      }),
+    };
+    const entry: ProviderInstanceEntry = {
+      instanceId: agyId,
+      driverKind: ProviderDriverKind.make("antigravity"),
+      displayName: "Antigravity",
+      enabled: true,
+      installed: true,
+      status: "ready",
+      isDefault: true,
+      isAvailable: true,
+      models: [model],
+      snapshot: {
+        instanceId: agyId,
+        driver: ProviderDriverKind.make("antigravity"),
+        enabled: true,
+        installed: true,
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-12-15T00:00:00.000Z",
+        models: [model],
+        slashCommands: [],
+        skills: [],
+      } as unknown as ProviderInstanceEntry["snapshot"],
+    };
+
+    const html = renderToStaticMarkup(
+      <GTProvider locale="zh" translations={{}}>
+        <TooltipProvider>
+          <CustomEffortGroupView
+            instanceEntries={[entry]}
+            modelOptionsByInstance={new Map([[agyId, [{ slug: model.slug, name: model.name }]]])}
+            activeInstanceId={agyId}
+            activeModel={model.slug}
+            lockedProvider={null}
+            onBack={vi.fn()}
+          />
+        </TooltipProvider>
+      </GTProvider>,
+    );
+
+    expect(html).toContain('data-custom-effort-group-view="true"');
+    expect(html).toContain('data-custom-effort-tier-model="low"');
+    expect(html).toContain('data-custom-effort-select-chevron="true"');
+    expect(html).toContain('data-chevron-direction="right"');
+    expect(html).toContain("transition-transform duration-200");
+    // Must never fall back to raw browser OS <select> elements
+    expect(html).not.toContain("<select");
+  });
+
+  it("prevents Brain badge descender clipping and toggles reasoning slider style between runner & minimal orb", () => {
+    expect(resolveToggledReasoningSliderPreference("auto", "auto")).toBe("off");
+    expect(resolveToggledReasoningSliderPreference("claude", "claude")).toBe("off");
+    expect(resolveToggledReasoningSliderPreference("off", "claude")).toBe("claude");
+    expect(resolveToggledReasoningSliderPreference("off", "auto")).toBe("auto");
+    expect(resolveToggledReasoningSliderPreference(undefined, "auto")).toBe("off");
+
+    const claudeModel: ServerProviderModel = {
+      slug: "claude-opus-5-5",
+      name: "Claude Opus 5.5",
+      isCustom: false,
+      capabilities: createModelCapabilities({
+        optionDescriptors: [
+          {
+            id: "effort",
+            label: "Effort",
+            type: "select",
+            role: "reasoning",
+            currentValue: "high",
+            options: [
+              { id: "low", label: "Low" },
+              { id: "medium", label: "Medium" },
+              { id: "high", label: "High" },
+            ],
+          },
+        ],
+      }),
+    };
+
+    const unifiedHtml = renderToStaticMarkup(
+      <GTProvider locale="zh" translations={{}}>
+        <TooltipProvider>
+          <DockedPickerContext.Provider
+            value={{ modelLabel: claudeModel.name, isUnifiedLayout: true }}
+          >
+            <ComposerUnifiedOptionsFooter
+              traits={{
+                provider: ProviderDriverKind.make("claudeAgent"),
+                instanceId: ProviderInstanceId.make("claude"),
+                models: [claudeModel],
+                model: claudeModel.slug,
+                modelOptions: [{ id: "effort", value: "high" }],
+                onModelOptionsChange: vi.fn(),
+              }}
+            />
+          </DockedPickerContext.Provider>
+        </TooltipProvider>
+      </GTProvider>,
+    );
+
+    expect(unifiedHtml).toContain('data-model-picker-brain-badge="true"');
+    expect(unifiedHtml).toContain('data-model-picker-slider-style="runner"');
+    expect(unifiedHtml).toContain('data-model-picker-brain-label="true"');
+    expect(unifiedHtml).toContain("leading-snug");
+    expect(unifiedHtml).not.toContain("leading-none");
+    expect(unifiedHtml).toContain("点击切换极简滑块");
   });
 });

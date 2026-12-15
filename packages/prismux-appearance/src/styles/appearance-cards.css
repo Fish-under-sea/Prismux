@@ -4409,118 +4409,417 @@ html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark)
   justify-content: flex-end;
 }
 
-/* Native seasonal & festival atmosphere settings card */
-.pmx-appearance .pmx-seasonal-controls-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+/* Native seasonal & festival atmosphere settings card — unified soft inner-radius glass layout */
+.pmx-appearance.pmx-seasonal-card,
+.pmx-appearance .pmx-seasonal-card {
+  --pmx-seasonal-surface: rgba(255, 255, 255, 0.032);
+  --pmx-seasonal-hairline: rgba(255, 255, 255, 0.075);
+  --pmx-seasonal-track: rgba(255, 255, 255, 0.05);
+  --pmx-seasonal-seg-active: rgba(255, 255, 255, 0.11);
+  --pmx-seasonal-tile-bg: rgba(255, 255, 255, 0.035);
+  --pmx-seasonal-tile-hover: rgba(255, 255, 255, 0.075);
   gap: 12px;
-  margin-top: 10px;
 }
-.pmx-appearance .pmx-seasonal-control-group {
+
+:root[data-pmx-theme="light"] .pmx-appearance.pmx-seasonal-card,
+:root[data-pmx-theme="light"] .pmx-appearance .pmx-seasonal-card,
+html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark) .pmx-appearance.pmx-seasonal-card,
+html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark) .pmx-appearance .pmx-seasonal-card,
+.pmx-light .pmx-appearance.pmx-seasonal-card,
+.pmx-light .pmx-appearance .pmx-seasonal-card,
+.tb-light .pmx-appearance.pmx-seasonal-card,
+.tb-light .pmx-appearance .pmx-seasonal-card {
+  --pmx-seasonal-surface: rgba(15, 23, 42, 0.028);
+  --pmx-seasonal-hairline: rgba(15, 23, 42, 0.085);
+  --pmx-seasonal-track: rgba(15, 23, 42, 0.055);
+  --pmx-seasonal-seg-active: rgba(255, 255, 255, 0.94);
+  --pmx-seasonal-tile-bg: rgba(255, 255, 255, 0.68);
+  --pmx-seasonal-tile-hover: rgba(255, 255, 255, 0.95);
+}
+
+.pmx-appearance .pmx-seasonal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.pmx-appearance .pmx-seasonal-header-copy {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
 }
-.pmx-appearance .pmx-seasonal-group-label {
+
+.pmx-appearance .pmx-seasonal-status-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
   font-size: 11.5px;
   font-weight: 600;
-  color: var(--fg);
-  opacity: 0.85;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  background: color-mix(in srgb, var(--pmx-seasonal-badge-accent, var(--g4)) 14%, transparent);
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--pmx-seasonal-badge-accent, var(--g4)) 34%, transparent);
+  color: color-mix(in srgb, var(--pmx-seasonal-badge-accent, var(--fg)) 72%, var(--fg) 28%);
 }
-.pmx-appearance .pmx-seasonal-pill-row {
+
+.pmx-appearance .pmx-seasonal-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.pmx-appearance .pmx-seasonal-master-strip {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  background: var(--pmx-seasonal-surface);
+  box-shadow: inset 0 0 0 1px var(--pmx-seasonal-hairline);
+  min-width: 0;
 }
-.pmx-appearance .pmx-seasonal-pill {
+
+.pmx-appearance .pmx-seasonal-master-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pmx-appearance .pmx-seasonal-meta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 7px;
+  min-width: 0;
+}
+
+.pmx-appearance .pmx-seasonal-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1.5px 7px;
+  border-radius: 6px;
+  background: var(--pmx-seasonal-track);
+  color: var(--dock-fg, var(--fg));
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.88;
+}
+
+.pmx-appearance .pmx-seasonal-meta-note {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--dock-muted, var(--pmx-muted-color, var(--g4)));
+}
+
+.pmx-appearance .pmx-seasonal-controls-surface {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  background: var(--pmx-seasonal-surface);
+  box-shadow: inset 0 0 0 1px var(--pmx-seasonal-hairline);
+}
+
+.pmx-appearance .pmx-seasonal-control-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  min-width: 0;
+}
+
+.pmx-appearance .pmx-seasonal-control-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pmx-appearance .pmx-seasonal-control-divider {
+  height: 1px;
+  background: var(--pmx-seasonal-hairline);
+}
+
+.pmx-appearance .pmx-seasonal-group-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dock-heading, var(--dock-fg, var(--fg)));
+}
+
+.pmx-appearance .pmx-seasonal-group-hint {
+  font-size: 11px;
+  line-height: 1.38;
+  color: var(--dock-muted, var(--pmx-muted-color, var(--g4)));
+}
+
+.pmx-appearance .pmx-seasonal-seg {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--pmx-seasonal-track);
+  box-shadow: inset 0 0 0 1px var(--pmx-seasonal-hairline);
+}
+
+.pmx-appearance .pmx-seasonal-seg-btn {
   appearance: none;
-  border: 1px solid var(--g3);
-  background: var(--g1);
-  color: var(--fg);
-  border-radius: 8px;
-  padding: 5px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--dock-muted, var(--pmx-muted-color, var(--g4)));
+  border-radius: 7px;
+  padding: 4px 10px;
   font-size: 11.5px;
   font-weight: 500;
+  line-height: 1.35;
   cursor: pointer;
+  white-space: nowrap;
   transition:
     background-color 140ms ease,
-    border-color 140ms ease,
-    color 140ms ease;
+    color 140ms ease,
+    box-shadow 140ms ease;
 }
-.pmx-appearance .pmx-seasonal-pill:hover {
-  background: var(--g2);
+
+.pmx-appearance .pmx-seasonal-seg-btn:hover:not(.is-active) {
+  color: var(--dock-fg, var(--fg));
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
 }
-.pmx-appearance .pmx-seasonal-pill.is-active {
-  border-color: var(--pmx-accent, #3b82f6);
-  background: color-mix(in srgb, var(--pmx-accent, #3b82f6) 16%, transparent);
-  color: var(--pmx-accent-text, var(--fg));
+
+.pmx-appearance .pmx-seasonal-seg-btn.is-active {
+  background: var(--pmx-seasonal-seg-active);
+  color: var(--pmx-accent-text, var(--dock-fg, var(--fg)));
   font-weight: 600;
+  box-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.14),
+    inset 0 0 0 1px
+      var(--pmx-accent-border, color-mix(in srgb, var(--pmx-accent, #5e9bff) 34%, transparent));
 }
-.pmx-appearance .pmx-seasonal-preview-panel {
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--g2);
+
+.pmx-appearance .pmx-seasonal-seg-btn:focus-visible,
+.pmx-appearance .pmx-seasonal-auto-btn:focus-visible,
+.pmx-appearance .pmx-seasonal-tile:focus-visible {
+  outline: 2px solid var(--pmx-accent, #5e9bff);
+  outline-offset: 1px;
+}
+
+.pmx-appearance .pmx-seasonal-preview-surface {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--pmx-seasonal-surface);
+  box-shadow: inset 0 0 0 1px var(--pmx-seasonal-hairline);
 }
+
 .pmx-appearance .pmx-seasonal-preview-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
   flex-wrap: wrap;
+  gap: 8px 12px;
 }
-.pmx-appearance .pmx-seasonal-preview-row {
+
+.pmx-appearance .pmx-seasonal-preview-title-wrap {
   display: flex;
-  align-items: flex-start;
-  gap: 8px;
-}
-.pmx-appearance .pmx-seasonal-preview-tag {
-  flex: 0 0 56px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--fg);
-  opacity: 0.65;
-  padding-top: 4px;
-}
-.pmx-appearance .pmx-seasonal-preview-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  flex: 1;
+  flex-direction: column;
+  gap: 2px;
   min-width: 0;
 }
-.pmx-appearance .pmx-seasonal-chip {
+
+.pmx-appearance .pmx-seasonal-auto-btn {
   appearance: none;
+  flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  border: 1px solid var(--g3);
-  background: var(--g1);
-  color: var(--fg);
+  gap: 6px;
+  border: 0;
   border-radius: 999px;
-  padding: 3px 9px;
-  font-size: 11px;
+  padding: 5px 11px;
+  font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
+  background: var(--pmx-seasonal-track);
+  color: var(--dock-fg, var(--fg));
+  box-shadow: inset 0 0 0 1px var(--pmx-seasonal-hairline);
   transition:
     background-color 140ms ease,
-    border-color 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.pmx-appearance .pmx-seasonal-auto-btn:hover {
+  background: var(--pmx-seasonal-tile-hover);
+}
+
+.pmx-appearance .pmx-seasonal-auto-btn.is-active {
+  background: var(
+    --pmx-accent-soft,
+    color-mix(in srgb, var(--pmx-accent, #5e9bff) 14%, transparent)
+  );
+  color: var(--pmx-accent-text, var(--dock-fg, var(--fg)));
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px
+    var(--pmx-accent-border, color-mix(in srgb, var(--pmx-accent, #5e9bff) 36%, transparent));
+}
+
+.pmx-appearance .pmx-seasonal-auto-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--g4);
+  flex-shrink: 0;
+}
+
+.pmx-appearance .pmx-seasonal-auto-btn.is-active .pmx-seasonal-auto-dot {
+  background: var(--pmx-accent, #5e9bff);
+}
+
+.pmx-appearance .pmx-seasonal-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pmx-appearance .pmx-seasonal-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pmx-appearance .pmx-seasonal-section-title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--dock-muted, var(--pmx-muted-color, var(--g4)));
+}
+
+.pmx-appearance .pmx-seasonal-section-count {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dock-muted, var(--pmx-muted-color, var(--g4)));
+  opacity: 0.72;
+}
+
+.pmx-appearance .pmx-seasonal-grid {
+  display: grid;
+  gap: 6px;
+}
+
+.pmx-appearance .pmx-seasonal-grid-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.pmx-appearance .pmx-seasonal-grid-cn {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.pmx-appearance .pmx-seasonal-grid-west {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+@media (max-width: 680px) {
+  .pmx-appearance .pmx-seasonal-grid-cn,
+  .pmx-appearance .pmx-seasonal-grid-west {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 460px) {
+  .pmx-appearance .pmx-seasonal-grid-4,
+  .pmx-appearance .pmx-seasonal-grid-cn,
+  .pmx-appearance .pmx-seasonal-grid-west {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.pmx-appearance .pmx-seasonal-tile {
+  appearance: none;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--pmx-seasonal-tile-bg);
+  box-shadow: inset 0 0 0 1px var(--pmx-seasonal-hairline);
+  color: var(--dock-fg, var(--fg));
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  transition:
+    background-color 140ms ease,
+    box-shadow 140ms ease,
     transform 120ms ease;
 }
-.pmx-appearance .pmx-seasonal-chip:hover {
-  background: var(--g2);
+
+.pmx-appearance .pmx-seasonal-tile:hover:not(.is-active) {
+  background: var(--pmx-seasonal-tile-hover);
 }
-.pmx-appearance .pmx-seasonal-chip.is-active {
-  background: var(--g2);
-  font-weight: 600;
+
+.pmx-appearance .pmx-seasonal-tile.is-active {
+  background: color-mix(in srgb, var(--pmx-tile-accent, #5e9bff) 15%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pmx-tile-accent, #5e9bff) 52%, transparent);
 }
+
+.pmx-appearance .pmx-seasonal-tile-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
 .pmx-appearance .pmx-seasonal-dot {
   width: 6px;
   height: 6px;
   border-radius: 999px;
   flex-shrink: 0;
+}
+
+.pmx-appearance .pmx-seasonal-tile.is-active .pmx-seasonal-dot {
+  box-shadow: 0 0 6px color-mix(in srgb, var(--pmx-tile-accent, #5e9bff) 65%, transparent);
+}
+
+.pmx-appearance .pmx-seasonal-tile-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--dock-fg, var(--fg));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pmx-appearance .pmx-seasonal-tile-motif {
+  width: 100%;
+  padding-left: 12px;
+  font-size: 10.5px;
+  line-height: 1.3;
+  color: var(--dock-muted, var(--pmx-muted-color, var(--g4)));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  box-sizing: border-box;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -4534,7 +4833,10 @@ html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark)
   .pmx-appearance .pmx-switch,
   .pmx-appearance .pmx-switch::before,
   .pmx-appearance .pmx-switch-thumb,
-  .pmx-appearance .pmx-thinking-dropzone {
+  .pmx-appearance .pmx-thinking-dropzone,
+  .pmx-appearance .pmx-seasonal-seg-btn,
+  .pmx-appearance .pmx-seasonal-auto-btn,
+  .pmx-appearance .pmx-seasonal-tile {
     transition-duration: 0.01ms !important;
   }
 }

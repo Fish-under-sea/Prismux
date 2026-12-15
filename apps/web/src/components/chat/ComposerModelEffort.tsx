@@ -1,9 +1,12 @@
 import {
+  DEFAULT_REASONING_SLIDER_CONFIG,
   PrismuxReasoningEffortSlider,
   formatEffortLabel,
+  normalizeReasoningSliderConfig,
   preloadReasoningRunnerSprites,
   type ReasoningEffortLocale,
   type ReasoningEffortOption,
+  type ReasoningRunnerPreference,
 } from "@prismux/appearance";
 import {
   buildTraitsTriggerDisplay,
@@ -34,7 +37,10 @@ import { type KeyboardEvent, type ReactNode, use, useEffect, useRef, useState } 
 
 import { m, type MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
-import { useOptionalPrismuxReasoningSlider } from "~/prismux/PrismuxRuntimeProvider";
+import {
+  useOptionalPrismuxActions,
+  useOptionalPrismuxReasoningSlider,
+} from "~/prismux/PrismuxRuntimeProvider";
 import {
   Menu,
   MenuPopup,
@@ -1090,6 +1096,39 @@ const PRESET_SLIDER_OPTIONS: ReadonlyArray<ReasoningEffortOption> = CUSTOM_EFFOR
   }),
 );
 
+const LAST_RUNNER_PREFERENCE_SESSION_KEY = "prismux.reasoningSlider.lastRunnerPref.v1";
+
+function readRememberedRunnerPreference(): Exclude<ReasoningRunnerPreference, "off"> {
+  if (typeof window === "undefined") return "auto";
+  try {
+    const raw = window.sessionStorage.getItem(LAST_RUNNER_PREFERENCE_SESSION_KEY);
+    if (!raw || raw === "off") return "auto";
+    return raw as Exclude<ReasoningRunnerPreference, "off">;
+  } catch {
+    return "auto";
+  }
+}
+
+function writeRememberedRunnerPreference(pref: Exclude<ReasoningRunnerPreference, "off">): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(LAST_RUNNER_PREFERENCE_SESSION_KEY, pref);
+  } catch {
+    // Ignore storage quota or private browsing restrictions.
+  }
+}
+
+/** Computes the next reasoning slider preference when toggling between runner & minimal orb styles. */
+export function resolveToggledReasoningSliderPreference(
+  current: ReasoningRunnerPreference | undefined,
+  rememberedRunner: Exclude<ReasoningRunnerPreference, "off"> = "auto",
+): ReasoningRunnerPreference {
+  if (current === "off") {
+    return rememberedRunner;
+  }
+  return "off";
+}
+
 function ComposerUnifiedOptionsFooterBody(props: {
   traitsInput: TraitsSelectionInput;
   picker: DockedPickerContextValue;
@@ -1100,13 +1139,22 @@ function ComposerUnifiedOptionsFooterBody(props: {
   const { traitsInput, picker, locale, gt, messages } = props;
   const modelLabel = picker.modelLabel;
   const isZh = (locale ?? "zh").toLowerCase().startsWith("zh");
+  const prismuxActions = useOptionalPrismuxActions();
   const reasoningSliderConfig = useOptionalPrismuxReasoningSlider();
+  const [fallbackMinimalSlider, setFallbackMinimalSlider] = useState(false);
   const customEffortConfig = useCustomEffortGroupConfig();
   const hasConfiguredCustomTiers = countConfiguredCustomEffortTiers(customEffortConfig) > 0;
   const isPresetMode = picker.sliderMode === "preset" && hasConfiguredCustomTiers;
   const [livePreviewValue, setLivePreviewValue] = useState<string | null>(null);
   const traits = useTraitsSelection(traitsInput);
   const sliderLocale: ReasoningEffortLocale = isZh ? "zh" : "en";
+  const persistedPreference = reasoningSliderConfig?.preference;
+  const effectiveRunnerPreference: ReasoningRunnerPreference | undefined = prismuxActions
+    ? persistedPreference
+    : fallbackMinimalSlider
+      ? "off"
+      : persistedPreference;
+  const isMinimalSlider = effectiveRunnerPreference === "off";
   const { effort } = columnControls(traits.selectDescriptors, traits.booleanDescriptors);
   const { speedSelect, fastToggle, ultracodeToggle } = splitSpeed(
     traits.selectDescriptors,
@@ -1115,10 +1163,6 @@ function ComposerUnifiedOptionsFooterBody(props: {
   const fastModeControl = getFastModeDescriptor(traits.caps, traitsInput.modelOptions);
 
   // Preload runner sprites for all 5 configured preset tiers so cross-role slider drags never flash.
-  const presetPreloadKey = CUSTOM_EFFORT_TIERS.map((tierId) => {
-    const slot = customEffortConfig.tiers[tierId];
-    return slot ? `${slot.instanceId}:${slot.model}` : "";
-  }).join("|");
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- prewarms lazy WebP runner sprite cache for configured 5-tier presets
   useEffect(() => {
     if (!hasConfiguredCustomTiers) return;
@@ -1140,7 +1184,6 @@ function ComposerUnifiedOptionsFooterBody(props: {
     customEffortConfig.tiers,
     hasConfiguredCustomTiers,
     picker.instanceEntries,
-    presetPreloadKey,
     reasoningSliderConfig?.deepseekDefaultRunner,
   ]);
 
@@ -1254,7 +1297,7 @@ function ComposerUnifiedOptionsFooterBody(props: {
 
   const displayedEffortValue = livePreviewValue ?? sliderValue;
   const brainEffortLabel = (() => {
-    if (!displayedEffortValue) return "—";
+    if (!displayedEffortValue) return "-";
     if (isPresetMode) {
       const meta =
         CUSTOM_EFFORT_TIER_META[displayedEffortValue as CustomEffortTierId] ??
@@ -1267,25 +1310,40 @@ function ComposerUnifiedOptionsFooterBody(props: {
   })();
 
   const handleBrainClick = () => {
-    if (!picker.isUnifiedLayout) return;
-    if (!hasConfiguredCustomTiers) {
-      picker.setCustomGroupViewOpen?.(true);
+    if (prismuxActions) {
+      prismuxActions.setAppearance((prev) => {
+        const current = normalizeReasoningSliderConfig(
+          prev.reasoningSlider,
+          DEFAULT_REASONING_SLIDER_CONFIG,
+        );
+        if (current.preference !== "off") {
+          writeRememberedRunnerPreference(current.preference);
+        }
+        const remembered = readRememberedRunnerPreference();
+        return {
+          ...prev,
+          reasoningSlider: normalizeReasoningSliderConfig({
+            ...current,
+            preference: resolveToggledReasoningSliderPreference(current.preference, remembered),
+          }),
+        };
+      });
       return;
     }
-    picker.setSliderMode?.(isPresetMode ? "model" : "preset");
+    const nextPreference = resolveToggledReasoningSliderPreference(
+      effectiveRunnerPreference,
+      readRememberedRunnerPreference(),
+    );
+    setFallbackMinimalSlider(nextPreference === "off");
   };
 
-  const brainTooltip = isPresetMode
+  const brainTooltip = isMinimalSlider
     ? isZh
-      ? `五档自定义预设：${brainEffortLabel}（点击临切当前模型原生思考强度）`
-      : `5-tier preset: ${brainEffortLabel} (click for model-native effort)`
-    : hasConfiguredCustomTiers
-      ? isZh
-        ? `当前思考强度：${brainEffortLabel}（点击切回五档预设思考条）`
-        : `Reasoning effort: ${brainEffortLabel} (click for 5-tier preset)`
-      : isZh
-        ? `当前思考强度：${brainEffortLabel}`
-        : `Reasoning effort: ${brainEffortLabel}`;
+      ? `当前思考强度：${brainEffortLabel} · 极简滑块（点击切回奔跑小人滑块）`
+      : `Reasoning effort: ${brainEffortLabel} · Minimal slider (click for animated runner)`
+    : isZh
+      ? `当前思考强度：${brainEffortLabel}（点击切换极简滑块）`
+      : `Reasoning effort: ${brainEffortLabel} (click to switch to minimal slider)`;
 
   const sliderNode =
     sliderOptions && sliderOptions.length > 0 ? (
@@ -1301,7 +1359,7 @@ function ComposerUnifiedOptionsFooterBody(props: {
           label={null}
           showStops={false}
           showRunner
-          runnerPreference={reasoningSliderConfig?.preference}
+          runnerPreference={effectiveRunnerPreference}
           runnerSizePercent={reasoningSliderConfig?.runnerSizePercent}
           deepseekDefaultRunner={reasoningSliderConfig?.deepseekDefaultRunner}
           compact
@@ -1335,12 +1393,13 @@ function ComposerUnifiedOptionsFooterBody(props: {
       <div
         data-composer-unified-options="true"
         data-composer-effort-mode={isPresetMode ? "preset" : "model"}
+        data-composer-slider-style={isMinimalSlider ? "minimal" : "runner"}
         className="flex flex-col"
       >
         {sliderNode ? (
           <div className="flex items-stretch">
             {/* Bottom-left Brain icon + live reasoning effort text aligned under the w-12 left rail */}
-            <div className="flex w-12 shrink-0 items-center justify-center border-r border-border/70 bg-muted/20 py-1.5">
+            <div className="flex w-12 shrink-0 items-center justify-center border-r border-border/70 bg-muted/20 py-1">
               <Tooltip>
                 <TooltipTrigger
                   render={
@@ -1348,19 +1407,32 @@ function ComposerUnifiedOptionsFooterBody(props: {
                       type="button"
                       data-model-picker-brain-badge="true"
                       data-model-picker-brain-effort={brainEffortLabel}
+                      data-model-picker-slider-style={isMinimalSlider ? "minimal" : "runner"}
+                      aria-pressed={isMinimalSlider}
                       onClick={handleBrainClick}
                       aria-label={brainTooltip}
+                      style={
+                        isMinimalSlider
+                          ? {
+                              backgroundColor:
+                                "var(--pmx-accent-soft, color-mix(in srgb, var(--pmx-accent, var(--primary)) 12%, transparent))",
+                              color: "var(--pmx-accent-text, var(--pmx-accent, var(--primary)))",
+                            }
+                          : undefined
+                      }
                       className={cn(
-                        "flex w-10 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg py-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                        isPresetMode
-                          ? "text-primary hover:bg-primary/12"
-                          : "text-foreground/85 hover:bg-foreground/8",
+                        "flex w-10 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                        isMinimalSlider
+                          ? "hover:brightness-110"
+                          : isPresetMode
+                            ? "text-primary hover:bg-primary/12"
+                            : "text-foreground/85 hover:bg-foreground/8",
                       )}
                     >
                       <BrainIcon className="size-4 shrink-0" aria-hidden="true" />
                       <span
                         data-model-picker-brain-label="true"
-                        className="max-w-full truncate px-0.5 text-[10px] font-semibold leading-none tracking-tight tabular-nums"
+                        className="max-w-full overflow-hidden text-ellipsis whitespace-nowrap px-0.5 pb-px text-3xs font-semibold leading-snug tracking-tight tabular-nums"
                       >
                         {brainEffortLabel}
                       </span>
@@ -1388,22 +1460,54 @@ function ComposerUnifiedOptionsFooterBody(props: {
   }
 
   return (
-    <div data-composer-unified-options="true" className="flex flex-col gap-2 px-3 py-2.5">
+    <div
+      data-composer-unified-options="true"
+      data-composer-slider-style={isMinimalSlider ? "minimal" : "runner"}
+      className="flex flex-col gap-2 px-3 py-2.5"
+    >
       {sliderNode ? (
         <div className="flex items-center gap-2.5">
-          <div
-            data-model-picker-brain-badge="true"
-            data-model-picker-brain-effort={brainEffortLabel}
-            className="flex w-10 shrink-0 flex-col items-center justify-center gap-0.5 text-foreground/85"
-          >
-            <BrainIcon className="size-4 shrink-0" aria-hidden="true" />
-            <span
-              data-model-picker-brain-label="true"
-              className="max-w-full truncate text-[10px] font-semibold leading-none tracking-tight tabular-nums"
-            >
-              {brainEffortLabel}
-            </span>
-          </div>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  data-model-picker-brain-badge="true"
+                  data-model-picker-brain-effort={brainEffortLabel}
+                  data-model-picker-slider-style={isMinimalSlider ? "minimal" : "runner"}
+                  aria-pressed={isMinimalSlider}
+                  aria-label={brainTooltip}
+                  onClick={handleBrainClick}
+                  style={
+                    isMinimalSlider
+                      ? {
+                          backgroundColor:
+                            "var(--pmx-accent-soft, color-mix(in srgb, var(--pmx-accent, var(--primary)) 12%, transparent))",
+                          color: "var(--pmx-accent-text, var(--pmx-accent, var(--primary)))",
+                        }
+                      : undefined
+                  }
+                  className={cn(
+                    "flex w-10 shrink-0 cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg py-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                    isMinimalSlider
+                      ? "hover:brightness-110"
+                      : "text-foreground/85 hover:bg-foreground/8",
+                  )}
+                >
+                  <BrainIcon className="size-4 shrink-0" aria-hidden="true" />
+                  <span
+                    data-model-picker-brain-label="true"
+                    className="max-w-full overflow-hidden text-ellipsis whitespace-nowrap px-0.5 pb-px text-3xs font-semibold leading-snug tracking-tight tabular-nums"
+                  >
+                    {brainEffortLabel}
+                  </span>
+                </button>
+              }
+            />
+            <TooltipPopup side="left" sideOffset={8} align="center">
+              {brainTooltip}
+            </TooltipPopup>
+          </Tooltip>
           {sliderNode}
         </div>
       ) : null}

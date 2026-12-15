@@ -187,6 +187,14 @@ describe("Prismux native timezone solar terms, Chinese lunar & Western festivals
       }),
     );
     assert.ok(cardHtml.includes('data-pmx-seasonal-section="1"'));
+    assert.ok(cardHtml.includes("pmx-seasonal-header"));
+    assert.ok(cardHtml.includes("pmx-seasonal-master-strip"));
+    assert.ok(cardHtml.includes("pmx-seasonal-seg"));
+    assert.ok(cardHtml.includes('data-pmx-seasonal-grid="seasons"'));
+    assert.ok(cardHtml.includes('data-pmx-seasonal-grid="chinese"'));
+    assert.ok(cardHtml.includes('data-pmx-seasonal-grid="western"'));
+    assert.ok(!cardHtml.includes("在底栏与屋檐"));
+    assert.ok(cardHtml.includes("在输入框顶檐"));
     assert.ok(cardHtml.includes("圣诞节 · 星光圣诞树"));
     assert.ok(cardHtml.includes("春节 · 鎏金灯笼"));
   });

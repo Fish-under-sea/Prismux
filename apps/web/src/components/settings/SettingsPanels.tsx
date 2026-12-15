@@ -16,7 +16,6 @@ import {
   CollapsedAssistantReplyMode,
   DEFAULT_UNIFIED_SETTINGS,
   type DiffLayout,
-  type EffortDisplay,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   type ResponseStreamingMode,
@@ -107,11 +106,6 @@ import { DiagnosticsSettingsSections } from "./DiagnosticsSettings";
 import { ReasoningTranslationSettingsCard } from "./ReasoningTranslationSettingsCard";
 import { PrismuxUpdatesSettingsPage } from "../../prismux/settings/PrismuxUpdatesSettingsPage";
 
-const EFFORT_DISPLAY_LABELS: Record<EffortDisplay, string> = {
-  label: msg("Word", { $context: "show effort as a word" }),
-  bars: msg("Bars", { $context: "show effort as bars" }),
-};
-
 const WORK_STEPS_DISPLAY_LABELS: Record<WorkStepsDisplay, string> = {
   concise: msg("Concise", { $context: "work steps display level" }),
   standard: msg("Standard", { $context: "work steps display level" }),
@@ -146,7 +140,6 @@ export const CHAT_TAB_HASH_ANCHORS = {
     "send-shortcut",
     "follow-up-behavior",
     "skills-in-slash-menu",
-    "composer-context",
     "prompt-suggestions-beta",
   ] as const,
   display: [
@@ -154,7 +147,6 @@ export const CHAT_TAB_HASH_ANCHORS = {
     "work-steps-display",
     "work-steps-collapse-timing",
     "collapsed-assistant-reply-mode",
-    "effort-display",
     "reasoning-translation",
     "math-rendering",
     "thread-details-items",
@@ -168,7 +160,6 @@ export const CHAT_TAB_HASH_ANCHORS = {
   ] as const,
   threads: [
     "threads",
-    "working-shelf",
     "project-defaults",
     "default-permissions",
     "new-threads",
@@ -262,9 +253,6 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.diffColorScheme !== DEFAULT_UNIFIED_SETTINGS.diffColorScheme
       ? [gt("Diff colors")]
       : []),
-    ...(settings.effortDisplay !== DEFAULT_UNIFIED_SETTINGS.effortDisplay
-      ? [gt("Effort display")]
-      : []),
     ...(settings.reasoningTranslationProvider !==
     DEFAULT_UNIFIED_SETTINGS.reasoningTranslationProvider
       ? [gt("Reasoning translation")]
@@ -306,17 +294,10 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarProjectSortOrder !== DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder
       ? [gt("Project order")]
       : []),
-    ...(settings.sidebarWorkingShelfEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled
-      ? [gt("Working section")]
-      : []),
     ...(!Equal.equals(settings.snoozePresets, DEFAULT_UNIFIED_SETTINGS.snoozePresets)
       ? [gt("Snooze options")]
       : []),
     ...(settings.wordWrap !== DEFAULT_UNIFIED_SETTINGS.wordWrap ? [gt("Word wrap")] : []),
-    ...(settings.persistComposerContextStrip !==
-    DEFAULT_UNIFIED_SETTINGS.persistComposerContextStrip
-      ? [gt("Composer context")]
-      : []),
     ...getChangedTypographySettingLabels(settings, messages),
     ...(settings.diffFilesCollapsed !== DEFAULT_UNIFIED_SETTINGS.diffFilesCollapsed
       ? [gt("Default diff file state")]
@@ -424,7 +405,6 @@ export function useSettingsRestore(onRestored?: () => void) {
     // 仅重置本机设备偏好（ClientSettings），绝不越权覆写服务端/工作区共享配置。
     updateSettings({
       diffColorScheme: DEFAULT_UNIFIED_SETTINGS.diffColorScheme,
-      effortDisplay: DEFAULT_UNIFIED_SETTINGS.effortDisplay,
       reasoningTranslationProvider: DEFAULT_UNIFIED_SETTINGS.reasoningTranslationProvider,
       mathRenderingEnabled: DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled,
       workStepsDisplay: DEFAULT_UNIFIED_SETTINGS.workStepsDisplay,
@@ -438,7 +418,6 @@ export function useSettingsRestore(onRestored?: () => void) {
       chiefSoundEnabled: DEFAULT_UNIFIED_SETTINGS.chiefSoundEnabled,
       inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
       wordWrap: DEFAULT_UNIFIED_SETTINGS.wordWrap,
-      persistComposerContextStrip: DEFAULT_UNIFIED_SETTINGS.persistComposerContextStrip,
       diffFilesCollapsed: DEFAULT_UNIFIED_SETTINGS.diffFilesCollapsed,
       diffIgnoreWhitespace: DEFAULT_UNIFIED_SETTINGS.diffIgnoreWhitespace,
       diffLayout: DEFAULT_UNIFIED_SETTINGS.diffLayout,
@@ -453,7 +432,6 @@ export function useSettingsRestore(onRestored?: () => void) {
       panelAnimationDurationMs: DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs,
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
-      sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
       confirmThreadArchive: DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive,
       confirmTerminalClose: DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose,
@@ -1092,11 +1070,7 @@ export function ChatSettingsPanel() {
             }
           />
           <AdvancedSettings
-            targetIds={[
-              setting("prompt-suggestions-beta").id,
-              setting("skills-in-slash-menu").id,
-              setting("composer-context").id,
-            ]}
+            targetIds={[setting("prompt-suggestions-beta").id, setting("skills-in-slash-menu").id]}
           >
             <SettingsRow
               serverScoped
@@ -1141,35 +1115,6 @@ export function ChatSettingsPanel() {
                     updateSettings({ showSkillsInSlashMenu: Boolean(checked) })
                   }
                   aria-label={gt("Show skills in slash menu")}
-                />
-              }
-            />
-            <SettingsRow
-              {...setting("composer-context")}
-              description={gt(
-                "Keep branch and worktree controls below the composer after a thread starts.",
-              )}
-              resetAction={
-                settings.persistComposerContextStrip !==
-                DEFAULT_UNIFIED_SETTINGS.persistComposerContextStrip ? (
-                  <SettingResetButton
-                    ariaLabel={gt("Reset composer context to default")}
-                    onClick={() =>
-                      updateSettings({
-                        persistComposerContextStrip:
-                          DEFAULT_UNIFIED_SETTINGS.persistComposerContextStrip,
-                      })
-                    }
-                  />
-                ) : null
-              }
-              control={
-                <Switch
-                  checked={settings.persistComposerContextStrip}
-                  onCheckedChange={(checked) =>
-                    updateSettings({ persistComposerContextStrip: Boolean(checked) })
-                  }
-                  aria-label={gt("Keep composer context visible in active threads")}
                 />
               }
             />
@@ -1501,51 +1446,11 @@ export function ChatSettingsPanel() {
             />
             <AdvancedSettings
               targetIds={[
-                setting("effort-display").id,
                 setting("thread-details-items").id,
                 setting("screen-reader-announcements").id,
                 setting("screen-reader-window-title").id,
               ]}
             >
-              <SettingsRow
-                {...setting("effort-display")}
-                description={gt(
-                  "Show reasoning effort in the composer as its name, such as High, or as bars.",
-                )}
-                resetAction={
-                  settings.effortDisplay !== DEFAULT_UNIFIED_SETTINGS.effortDisplay ? (
-                    <SettingResetButton
-                      ariaLabel={gt("Reset effort display to default")}
-                      onClick={() =>
-                        updateSettings({ effortDisplay: DEFAULT_UNIFIED_SETTINGS.effortDisplay })
-                      }
-                    />
-                  ) : null
-                }
-                control={
-                  <Select
-                    value={settings.effortDisplay}
-                    onValueChange={(value) => {
-                      if (value === "bars" || value === "label")
-                        updateSettings({ effortDisplay: value });
-                    }}
-                  >
-                    <SelectTrigger
-                      size="sm"
-                      className="w-full sm:w-48"
-                      aria-label={gt("Effort display")}
-                    >
-                      <SelectValue>
-                        {messages(EFFORT_DISPLAY_LABELS[settings.effortDisplay])}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup align="end" alignItemWithTrigger={false}>
-                      <SelectItem value="bars">{gt("Bars (default)")}</SelectItem>
-                      <SelectItem value="label">{messages(EFFORT_DISPLAY_LABELS.label)}</SelectItem>
-                    </SelectPopup>
-                  </Select>
-                }
-              />
               <ThreadDetailsItemsRow />
               <ScreenReaderAnnouncementsRow />
               <ScreenReaderWindowTitleRow />
@@ -2240,51 +2145,9 @@ export function ThreadsSettingsSections() {
     (target) => target.serverConfig?.environment.capabilities.threadAutoSettlementScope === true,
   );
 
-  const workingShelfRow = (
-    <SettingsRow
-      {...setting("working-shelf")}
-      description={
-        <T>
-          Fold working and monitoring threads into a Working section. They return to the top of the
-          inbox when they need you.
-        </T>
-      }
-      resetAction={
-        settings.sidebarWorkingShelfEnabled !==
-        DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled ? (
-          <SettingResetButton
-            ariaLabel={gt("Reset working section to default")}
-            onClick={() =>
-              updateSettings({
-                sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
-              })
-            }
-          />
-        ) : null
-      }
-      control={
-        <Switch
-          checked={settings.sidebarWorkingShelfEnabled}
-          onCheckedChange={(checked) =>
-            updateSettings({ sidebarWorkingShelfEnabled: Boolean(checked) })
-          }
-          aria-label={gt("Working section")}
-        />
-      }
-    />
-  );
-
   return (
     <>
-      <ProjectDefaultsSettings
-        category="general"
-        extraRows={
-          <>
-            {workingShelfRow}
-            <UserInputWaitTimeoutSetting />
-          </>
-        }
-      />
+      <ProjectDefaultsSettings category="general" extraRows={<UserInputWaitTimeoutSetting />} />
 
       <SettingsSection id="auto-settle" title={gt("Thread naming & auto-settle")}>
         <ThreadTitleAutoRefreshSettings />

@@ -6083,6 +6083,16 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
       false,
       "LiquidGlassCard must not render redundant 底图压暗 slider",
     );
+    assert.equal(
+      fullGlassHtml.includes("全局继承基准与思考块"),
+      false,
+      "LiquidGlassCard must not render superseded legacy 全局继承基准与思考块 drawer",
+    );
+    assert.equal(
+      fullGlassHtml.includes("data-pmx-per-surface-toggle"),
+      false,
+      "LiquidGlassCard must not render hollow data-pmx-per-surface-toggle button",
+    );
 
     // Verify .wb-theme export/import strips non-portable binary/revision fields while keeping portable preferences
     const exported = exportWbThemeSnapshot(customConfig, { name: "Test Theme" });
