@@ -4,8 +4,15 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import {
+  CANONICAL_PET_MASCOT_IDS,
   DEFAULT_SEASONAL_ATMOSPHERE_CONFIG,
   FESTIVALS_CATALOG,
+  NEUTRAL_FESTIVAL_QUOTES,
+  NEUTRAL_SOLAR_TERM_QUOTES,
+  PET_FESTIVAL_QUOTES,
+  PET_PERSONA_PROFILES,
+  PET_SEASONAL_COVERAGE_INVENTORY,
+  PET_SOLAR_TERM_QUOTES,
   SEASONAL_PREVIEW_PRESETS,
   SEASONS_CATALOG,
   SOLAR_TERMS,
@@ -14,7 +21,9 @@ import {
   exportWbThemeSnapshot,
   importWbThemeSnapshot,
   normalizeAppearanceConfig,
+  normalizePetMascotId,
   resolveEasterMonthDay,
+  resolveSeasonalInteractionCopy,
   resolveSeasonalSnapshot,
   solarToLunar,
 } from "../index.js";
@@ -277,5 +286,194 @@ describe("Prismux native timezone solar terms, Chinese lunar & Western festivals
     for (const line of dragonBoat.welcomeSlogansZh) {
       assert.ok(!line.includes("快乐"), `Dragon Boat zh line should use 安康 not 快乐: ${line}`);
     }
+  });
+
+  it("provides dedicated persona-authentic quotes across all 12 pets x 24 solar terms & 12 festivals with strict species/solemn hygiene", () => {
+    assert.equal(CANONICAL_PET_MASCOT_IDS.length, 12);
+    assert.equal(PET_SEASONAL_COVERAGE_INVENTORY.solarTermDedicatedCount, 12 * 24);
+    assert.equal(PET_SEASONAL_COVERAGE_INVENTORY.festivalDedicatedCount, 12 * 12);
+
+    // Alias normalization covers legacy harness/agent IDs and falls back cleanly to null
+    assert.equal(normalizePetMascotId("claude-code"), "claude");
+    assert.equal(normalizePetMascotId("antigravity"), "gemini");
+    assert.equal(normalizePetMascotId("agy"), "gemini");
+    assert.equal(normalizePetMascotId("codex"), "gpt");
+    assert.equal(normalizePetMascotId("dsh"), "deepseek");
+    assert.equal(normalizePetMascotId("zcode"), "glm");
+    assert.equal(normalizePetMascotId("qoder"), "qwen");
+    assert.equal(normalizePetMascotId("grokbuild"), "grok");
+    assert.equal(normalizePetMascotId("muse-spark"), "muse");
+    assert.equal(normalizePetMascotId("  GLM  "), "glm");
+    assert.equal(normalizePetMascotId("unknown-pet"), null);
+    assert.equal(normalizePetMascotId(null), null);
+
+    // Default season/festival fallback pools must be strictly neutral (zero catgirl/species leak)
+    const speciesLeakPattern =
+      /本喵|喵呜|喵！|喵～|小鱼干|猫耳|黑猫尾|小螃蟹|小鲸鱼|白龙翼|龙角|小战斧|场记板|羊驼|小企鹅|长兔耳|小白兔/;
+    for (const season of Object.values(SEASONS_CATALOG)) {
+      for (const line of season.petMessagesZh) {
+        assert.ok(
+          !speciesLeakPattern.test(line),
+          `Season fallback ${season.id} leaked species marker: ${line}`,
+        );
+      }
+    }
+    for (const festival of Object.values(FESTIVALS_CATALOG)) {
+      for (const line of festival.petInteractionsZh) {
+        assert.ok(
+          !speciesLeakPattern.test(line),
+          `Festival fallback ${festival.id} leaked species marker: ${line}`,
+        );
+      }
+    }
+    for (const term of SOLAR_TERMS) {
+      const neutral = NEUTRAL_SOLAR_TERM_QUOTES[term.id];
+      assert.ok(neutral.messagesZh.length >= 2 && neutral.messagesEn.length >= 2);
+      for (const line of neutral.messagesZh) {
+        assert.ok(
+          !speciesLeakPattern.test(line),
+          `Neutral solar term ${term.id} leaked species marker: ${line}`,
+        );
+      }
+    }
+    for (const festivalId of Object.keys(FESTIVALS_CATALOG) as Array<
+      keyof typeof FESTIVALS_CATALOG
+    >) {
+      const neutral = NEUTRAL_FESTIVAL_QUOTES[festivalId];
+      assert.ok(neutral.messagesZh.length >= 2 && neutral.messagesEn.length >= 2);
+      for (const line of neutral.messagesZh) {
+        assert.ok(
+          !speciesLeakPattern.test(line),
+          `Neutral festival ${festivalId} leaked species marker: ${line}`,
+        );
+      }
+    }
+
+    // All 12 pets x 24 solar terms & 12 festivals: dedicated, distinct, species-hygienic, solemn on Qingming
+    const catOnlyPattern = /本喵|喵呜|喵！|喵～|小鱼干/;
+    const tailOnlyPattern = /尾巴|甩尾|摇尾/;
+    const qingmingForbiddenZh = /快乐|开心|欢呼|嘻嘻|狂欢|派对|冲呀|耶！|哈哈哈|闹腾/;
+    const qingmingForbiddenEn = /happy|merry|cheers|party|hooray|haha|celebrat/i;
+
+    for (const petId of CANONICAL_PET_MASCOT_IDS) {
+      const profile = PET_PERSONA_PROFILES[petId];
+      assert.ok(profile, `Missing persona profile for ${petId}`);
+
+      for (const term of SOLAR_TERMS) {
+        const quoteSet = PET_SOLAR_TERM_QUOTES[petId][term.id];
+        assert.ok(quoteSet.messagesZh.length >= 2, `${petId}:${term.id} needs >=2 zh quotes`);
+        assert.ok(quoteSet.messagesEn.length >= 2, `${petId}:${term.id} needs >=2 en quotes`);
+        assert.ok(quoteSet.actionLabelZh.trim().length > 0);
+        assert.ok(quoteSet.actionLabelEn.trim().length > 0);
+
+        for (const line of quoteSet.messagesZh) {
+          if (!profile.isCat) {
+            assert.ok(
+              !catOnlyPattern.test(line),
+              `Non-cat ${petId} on ${term.id} used cat copy: ${line}`,
+            );
+          }
+          if (!profile.hasTail) {
+            assert.ok(
+              !tailOnlyPattern.test(line),
+              `Tailless ${petId} on ${term.id} mentioned tail: ${line}`,
+            );
+          }
+          if (term.id === "qingming") {
+            assert.ok(
+              !qingmingForbiddenZh.test(line),
+              `Qingming ${petId} zh must stay solemn: ${line}`,
+            );
+          }
+        }
+        if (term.id === "qingming") {
+          for (const line of quoteSet.messagesEn) {
+            assert.ok(
+              !qingmingForbiddenEn.test(line),
+              `Qingming ${petId} en must stay solemn: ${line}`,
+            );
+          }
+        }
+      }
+
+      for (const festivalId of Object.keys(FESTIVALS_CATALOG) as Array<
+        keyof typeof FESTIVALS_CATALOG
+      >) {
+        const quoteSet = PET_FESTIVAL_QUOTES[petId][festivalId];
+        assert.ok(quoteSet.messagesZh.length >= 2, `${petId}:${festivalId} needs >=2 zh quotes`);
+        assert.ok(quoteSet.messagesEn.length >= 2, `${petId}:${festivalId} needs >=2 en quotes`);
+        assert.ok(quoteSet.actionLabelZh.trim().length > 0);
+        assert.ok(quoteSet.actionLabelEn.trim().length > 0);
+
+        for (const line of quoteSet.messagesZh) {
+          if (!profile.isCat) {
+            assert.ok(
+              !catOnlyPattern.test(line),
+              `Non-cat ${petId} on ${festivalId} used cat copy: ${line}`,
+            );
+          }
+          if (!profile.hasTail) {
+            assert.ok(
+              !tailOnlyPattern.test(line),
+              `Tailless ${petId} on ${festivalId} mentioned tail: ${line}`,
+            );
+          }
+          if (festivalId === "qingming") {
+            assert.ok(
+              !qingmingForbiddenZh.test(line),
+              `Qingming festival ${petId} zh must stay solemn: ${line}`,
+            );
+          }
+        }
+        if (festivalId === "qingming") {
+          for (const line of quoteSet.messagesEn) {
+            assert.ok(
+              !qingmingForbiddenEn.test(line),
+              `Qingming festival ${petId} en must stay solemn: ${line}`,
+            );
+          }
+        }
+      }
+    }
+
+    // Cross-character differentiation check on every solar term (all 12 pets have distinct first quotes)
+    for (const term of SOLAR_TERMS) {
+      const snapshot = resolveSeasonalSnapshot({
+        timeZone: "Asia/Shanghai",
+        config: { enabled: true, previewOverride: `solar-term:${term.id}` },
+      });
+      const firstLines = new Set(
+        CANONICAL_PET_MASCOT_IDS.map(
+          (petId) =>
+            resolveSeasonalInteractionCopy({
+              snapshot,
+              actor: "pet",
+              petHarnessId: petId,
+              cursor: 0,
+            }).messageZh,
+        ),
+      );
+      assert.equal(
+        firstLines.size,
+        12,
+        `All 12 pets must have distinct quotes on solar term ${term.id}`,
+      );
+    }
+
+    // Unknown pet falls back naturally without crashing or leaking species words
+    const lichunSnap = resolveSeasonalSnapshot({
+      timeZone: "Asia/Shanghai",
+      config: { enabled: true, previewOverride: "solar-term:lichun" },
+    });
+    const fallback = resolveSeasonalInteractionCopy({
+      snapshot: lichunSnap,
+      actor: "pet",
+      petHarnessId: "future-mystery-agent",
+      cursor: 0,
+    });
+    assert.equal(fallback.isDedicated, false);
+    assert.equal(fallback.resolvedPetId, null);
+    assert.ok(!speciesLeakPattern.test(fallback.messageZh));
+    assert.ok(fallback.messageEn.length > 5);
   });
 });

@@ -59,13 +59,6 @@ export const COMPOSER_MASCOT_CONFIG_CHANGED_EVENT = "prismux:composer-mascot-con
 const LOCAL_OVERRIDE_STORAGE_KEY = "prismux:composer-mascot:override-harness";
 const MASCOT_PET_BUBBLE_DURATION_MS = 4_200;
 const VALID_MASCOT_SIZES = [48, 64, 80] as const;
-
-const BASE_SEASON_ACTION_LABELS_ZH: Readonly<Record<string, string>> = {
-  "spring-chime": "摇响樱风铃",
-  "summer-watermelon": "啃冰镇西瓜",
-  "autumn-leaves-pile": "踢红枫落叶",
-  "winter-snowman": "堆迷你雪人",
-};
 type MascotPixelSize = (typeof VALID_MASCOT_SIZES)[number];
 type MascotFacingDirection = "right" | "left";
 type SeasonalActivityPhase =
@@ -1144,8 +1137,12 @@ export function ComposerMascotRoofStage({
   const [facingDirection, setFacingDirection] = useState<MascotFacingDirection>("right");
   const [petBubble, setPetBubble] = useState<{
     readonly seq: number;
+    readonly harnessId: string;
+    readonly sceneKey: string;
     readonly messageZh: string;
+    readonly messageEn: string;
     readonly actionLabelZh: string | null;
+    readonly actionLabelEn: string | null;
   } | null>(null);
 
   const seasonalBridge = useSyncExternalStore(
@@ -1169,6 +1166,8 @@ export function ComposerMascotRoofStage({
   const seasonalTimersRef = useRef<number[]>([]);
   const homePositionRatioRef = useRef(config.positionXRatio);
   const seasonalVisitRatioRef = useRef(seasonalVisitRatio);
+  const activeHarnessIdRef = useRef<string>("claude");
+  const latestInteractionSeqRef = useRef<number>(seasonalBridge.lastInteraction?.seq ?? 0);
   const easterTapTimestampsRef = useRef<readonly number[]>([]);
   const lastEasterTriggeredAtRef = useRef<number>(0);
   const dragStateRef = useRef<{
@@ -1536,30 +1535,70 @@ export function ComposerMascotRoofStage({
       fps: renderFps,
     });
 
-  // Register active mascot ownership so ComposerSeasonalPropStage hands speech bubbles to the pet.
+  // Register active mascot ownership & current pet ID so every seasonal interaction adapts immediately.
+  const seasonalSceneKey = `${seasonalBridge.snapshot.festival?.id ?? "none"}:${seasonalBridge.snapshot.solarTerm.id}`;
   const canOwnSeasonalBubble =
     stageEnabled &&
     loadedAtlasImage !== null &&
     config.seasonalInteractionEnabled &&
     !hasTopDrawerOverlap;
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- syncs active mascot mount status to external seasonal bridge registry
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- keeps refs aligned with current pet & bridge seq so async choreography callbacks never emit stale-pet lines
   useEffect(() => {
-    registerActiveComposerMascot(canOwnSeasonalBubble, mascotInstanceKey);
+    activeHarnessIdRef.current = activeHarnessId;
+    latestInteractionSeqRef.current =
+      seasonalBridge.lastInteraction?.seq ?? latestInteractionSeqRef.current;
+  }, [activeHarnessId, seasonalBridge.lastInteraction?.seq]);
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- syncs active mascot mount status and pet ID to external seasonal bridge registry
+  useEffect(() => {
+    registerActiveComposerMascot(canOwnSeasonalBubble, mascotInstanceKey, activeHarnessId);
     return () => {
       registerActiveComposerMascot(false, mascotInstanceKey);
     };
-  }, [canOwnSeasonalBubble, mascotInstanceKey]);
+  }, [activeHarnessId, canOwnSeasonalBubble, mascotInstanceKey]);
 
-  const showPetBubbleMessage = (seq: number, messageZh: string, actionLabelZh: string | null) => {
-    setPetBubble({ seq, messageZh, actionLabelZh });
+  const clearPetBubble = useCallback(() => {
     if (petBubbleTimerRef.current !== null) {
       window.clearTimeout(petBubbleTimerRef.current);
-    }
-    petBubbleTimerRef.current = window.setTimeout(() => {
       petBubbleTimerRef.current = null;
-      setPetBubble((prev) => (prev?.seq === seq ? null : prev));
-    }, MASCOT_PET_BUBBLE_DURATION_MS);
-  };
+    }
+    setPetBubble(null);
+  }, []);
+
+  // Immediately clear stale speech bubbles & in-flight seasonal choreography when switching pets or solar terms.
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- cancels previous pet's seasonal walk timers and speech bubble on pet/scene change
+  useEffect(() => {
+    lastHandledInteractionSeqRef.current = Math.max(
+      lastHandledInteractionSeqRef.current,
+      latestInteractionSeqRef.current,
+    );
+    const id = window.setTimeout(() => {
+      clearPetBubble();
+      cancelSeasonalActivity();
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [activeHarnessId, cancelSeasonalActivity, clearPetBubble, seasonalSceneKey]);
+
+  const showPetBubbleMessage = useCallback(
+    (input: {
+      readonly seq: number;
+      readonly harnessId: string;
+      readonly sceneKey: string;
+      readonly messageZh: string;
+      readonly messageEn: string;
+      readonly actionLabelZh: string | null;
+      readonly actionLabelEn: string | null;
+    }) => {
+      setPetBubble(input);
+      if (petBubbleTimerRef.current !== null) {
+        window.clearTimeout(petBubbleTimerRef.current);
+      }
+      petBubbleTimerRef.current = window.setTimeout(() => {
+        petBubbleTimerRef.current = null;
+        setPetBubble((prev) => (prev?.seq === input.seq ? null : prev));
+      }, MASCOT_PET_BUBBLE_DURATION_MS);
+    },
+    [],
+  );
 
   // Reset active seasonal choreography if seasonal interaction is disabled or work/error interrupts.
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- cancels active seasonal walk/play timers when seasonal mode turns off or high-priority work starts
@@ -1633,7 +1672,7 @@ export function ComposerMascotRoofStage({
         PRISMUX_SEASONAL_BRIDGE_API.interactWithProp({
           propId: prop.propId,
           actor: "pet",
-          petHarnessId: activeHarnessId,
+          petHarnessId: activeHarnessIdRef.current,
           action,
         });
         scheduleSeasonalTimer(startWalkHome, MASCOT_SEASONAL_PLAY_MS);
@@ -1647,7 +1686,7 @@ export function ComposerMascotRoofStage({
           PRISMUX_SEASONAL_BRIDGE_API.interactWithProp({
             propId: prop.propId,
             actor: "pet",
-            petHarnessId: activeHarnessId,
+            petHarnessId: activeHarnessIdRef.current,
             action,
           });
         }, 80);
@@ -1661,7 +1700,6 @@ export function ComposerMascotRoofStage({
       scheduleSeasonalTimer(startPlayAtProp, MASCOT_SEASONAL_WALK_MS);
     },
     [
-      activeHarnessId,
       clearSeasonalTimers,
       config.seasonalInteractionEnabled,
       config.sizePx,
@@ -1674,10 +1712,6 @@ export function ComposerMascotRoofStage({
 
   // Bidirectional prop-pet summoning + pet-owned speech bubble sync on seasonal bridge events.
   const latestInteraction = seasonalBridge.lastInteraction;
-  const activeActionLabelZh =
-    seasonalBridge.snapshot.festival?.petActionLabelZh ??
-    BASE_SEASON_ACTION_LABELS_ZH[seasonalBridge.snapshot.propKind] ??
-    null;
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- reacts to external prop click / pet interaction bridge events to summon pet and display pet-owned speech bubble
   useEffect(() => {
     if (!canOwnSeasonalBubble || !latestInteraction) return;
@@ -1686,11 +1720,15 @@ export function ComposerMascotRoofStage({
 
     if (latestInteraction.actor === "pet") {
       const id = window.setTimeout(() => {
-        showPetBubbleMessage(
-          latestInteraction.seq,
-          latestInteraction.messageZh,
-          activeActionLabelZh,
-        );
+        showPetBubbleMessage({
+          seq: latestInteraction.seq,
+          harnessId: activeHarnessIdRef.current,
+          sceneKey: seasonalSceneKey,
+          messageZh: latestInteraction.messageZh,
+          messageEn: latestInteraction.messageEn,
+          actionLabelZh: latestInteraction.actionLabelZh,
+          actionLabelEn: latestInteraction.actionLabelEn,
+        });
       }, 0);
       return () => window.clearTimeout(id);
     }
@@ -1707,14 +1745,21 @@ export function ComposerMascotRoofStage({
         if (canSummon) {
           triggerSeasonalPlayWithProp("user-summon");
         } else {
-          showPetBubbleMessage(latestInteraction.seq, latestInteraction.messageZh, null);
+          showPetBubbleMessage({
+            seq: latestInteraction.seq,
+            harnessId: activeHarnessIdRef.current,
+            sceneKey: seasonalSceneKey,
+            messageZh: latestInteraction.messageZh,
+            messageEn: latestInteraction.messageEn,
+            actionLabelZh: null,
+            actionLabelEn: null,
+          });
         }
       }, 0);
       return () => window.clearTimeout(id);
     }
     return undefined;
   }, [
-    activeActionLabelZh,
     canOwnSeasonalBubble,
     errorActive,
     isWaiting,
@@ -1722,6 +1767,7 @@ export function ComposerMascotRoofStage({
     latestInteraction,
     seasonalBridge.registeredProp,
     seasonalPhase,
+    seasonalSceneKey,
     showPetBubbleMessage,
     triggerSeasonalPlayWithProp,
   ]);
@@ -2003,7 +2049,12 @@ export function ComposerMascotRoofStage({
   const menuAlignClass = activePositionRatio > 0.55 ? "right-0" : "left-0";
   const isSolemnQingming = seasonalBridge.snapshot.festival?.tone === "solemn";
   const showActivePetSpeechBubble =
-    petBubble !== null && !hasTopDrawerOverlap && !menuOpen && !easterEggActive;
+    petBubble !== null &&
+    petBubble.harnessId === activeHarnessId &&
+    petBubble.sceneKey === seasonalSceneKey &&
+    !hasTopDrawerOverlap &&
+    !menuOpen &&
+    !easterEggActive;
   const playModeAttr =
     seasonalPhase === "play_at_prop"
       ? "play_at_prop"
@@ -2045,8 +2096,14 @@ export function ComposerMascotRoofStage({
         {showActivePetSpeechBubble && petBubble ? (
           <ComposerMascotSpeechBubble
             key={petBubble.seq}
-            message={petBubble.messageZh}
-            actionLabel={seasonalPhase === "play_at_prop" ? petBubble.actionLabelZh : null}
+            message={isZh ? petBubble.messageZh : petBubble.messageEn}
+            actionLabel={
+              seasonalPhase === "play_at_prop"
+                ? isZh
+                  ? petBubble.actionLabelZh
+                  : petBubble.actionLabelEn
+                : null
+            }
             accentColor={targetAtlasEntry?.accentColor}
             positionRatio={activePositionRatio}
             solemn={isSolemnQingming}

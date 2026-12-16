@@ -609,4 +609,56 @@ describe("seasonalSceneBridge (native seasonal buildup + pet plugin interaction 
     expect(unclippedFillRects).toEqual([]);
     expect(strokes.length).toBeGreaterThanOrEqual(3);
   });
+
+  it("tracks active pet identity in seasonal bridge, adapts quotes immediately on pet switch, and clears stale pet bubbles", () => {
+    try {
+      updateSeasonalAtmosphereConfig({ enabled: true, previewOverride: "solar-term:xiaoshu" });
+
+      // Standalone without pet -> neutral user prop click message (no catgirl/species markers)
+      registerActiveComposerMascot(false, "mascot-switch-test");
+      expect(getSeasonalBridgeState().activePetHarnessId).toBeNull();
+      const standaloneEvt = triggerSeasonalPropInteraction({ actor: "user", action: "click" });
+      expect(standaloneEvt).not.toBeNull();
+      expect(standaloneEvt?.resolvedPetId ?? null).toBeNull();
+      expect(standaloneEvt?.messageZh).not.toMatch(/本喵|喵呜|小鱼干/);
+
+      // Mount Claude (crab apron girl) -> both pet and user-triggered interactions adapt to Claude
+      registerActiveComposerMascot(true, "mascot-switch-test", "claude");
+      expect(getSeasonalBridgeState().activePetHarnessId).toBe("claude");
+      const claudeEvt = triggerSeasonalPropInteraction({ actor: "user", action: "panel-test" });
+      expect(claudeEvt?.resolvedPetId).toBe("claude");
+      expect(claudeEvt?.messageZh).not.toMatch(/本喵|喵呜|小鱼干|尾巴/);
+      expect(claudeEvt?.messageEn.length).toBeGreaterThan(5);
+      expect(claudeEvt?.actionLabelZh.length).toBeGreaterThan(1);
+
+      // Immediately switch to GLM (black catgirl) -> activePetHarnessId and quote adapt immediately
+      registerActiveComposerMascot(true, "mascot-switch-test", "glm");
+      expect(getSeasonalBridgeState().activePetHarnessId).toBe("glm");
+      const glmEvt = triggerSeasonalPropInteraction({ actor: "pet", action: "manual-play" });
+      expect(glmEvt?.resolvedPetId).toBe("glm");
+      expect(glmEvt?.messageZh).not.toBe(claudeEvt?.messageZh);
+
+      // Switch to DeepSeek (whale maid, no tail / no cat) -> distinct quote, zero cat/tail markers
+      registerActiveComposerMascot(true, "mascot-switch-test", "dsh");
+      expect(getSeasonalBridgeState().activePetHarnessId).toBe("dsh");
+      const dsEvt = triggerSeasonalPropInteraction({ actor: "pet", action: "autonomous-play" });
+      expect(dsEvt?.resolvedPetId).toBe("deepseek");
+      expect(dsEvt?.messageZh).not.toMatch(/本喵|喵呜|小鱼干|尾巴/);
+      expect(dsEvt?.messageZh).not.toBe(glmEvt?.messageZh);
+
+      // Structural guard: ComposerMascotRoofStage clears stale bubbles/timers on pet or scene switch
+      const mascotSrc = NodeFS.readFileSync(
+        NodePath.join(HERE, "../../components/chat/ComposerMascotRoofStage.tsx"),
+        "utf8",
+      );
+      expect(mascotSrc).toContain(
+        "registerActiveComposerMascot(canOwnSeasonalBubble, mascotInstanceKey, activeHarnessId)",
+      );
+      expect(mascotSrc).not.toContain("BASE_SEASON_ACTION_LABELS_ZH");
+      expect(mascotSrc).toContain("activeHarnessIdRef");
+    } finally {
+      registerActiveComposerMascot(false, "mascot-switch-test");
+      updateSeasonalAtmosphereConfig({ previewOverride: null });
+    }
+  });
 });

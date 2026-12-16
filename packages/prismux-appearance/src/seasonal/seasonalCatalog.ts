@@ -774,7 +774,7 @@ export const SEASONS_CATALOG: Readonly<Record<SeasonId, SeasonDescriptor>> = {
       "一片粉樱落在了输入框屋檐上～",
       "春意正好，代码也像嫩芽一样发芽啦！",
     ],
-    petMessagesZh: ["喵呜～扑到一片软绵绵的樱花瓣！", "叮铃铃～本喵摇响樱花风铃给主人听！"],
+    petMessagesZh: ["轻轻接住一片飘落的樱花瓣，春风真柔和～", "轻拨樱花风铃，檐下响起清脆铃声～"],
   },
   summer: {
     id: "summer",
@@ -797,7 +797,7 @@ export const SEASONS_CATALOG: Readonly<Record<SeasonId, SeasonDescriptor>> = {
       "萤火虫提着小灯笼路过屋檐！",
       "喝口冰汽水，灵感立刻降温提速！",
     ],
-    petMessagesZh: ["咔哧咔哧～偷啃一口冰镇西瓜！", "戴上墨镜追夏夜萤火虫去啦～"],
+    petMessagesZh: ["切开冰镇西瓜，夏日清甜沁人心脾～", "夏夜微风拂过屋檐，萤火点点真好看～"],
   },
   autumn: {
     id: "autumn",
@@ -820,7 +820,10 @@ export const SEASONS_CATALOG: Readonly<Record<SeasonId, SeasonDescriptor>> = {
       "秋风清朗，正是静心写代码的好时节～",
       "捡到一枚脉络完美的金色银杏叶！",
     ],
-    petMessagesZh: ["啪嗒！一头扎进沙沙响的红枫叶堆里！", "头顶一片金秋银杏叶，主人看好看嘛～"],
+    petMessagesZh: [
+      "拨开沙沙作响的红枫叶堆，秋色落满屋檐～",
+      "拾起一枚脉络分明的银杏叶，秋意正浓～",
+    ],
   },
   winter: {
     id: "winter",
@@ -843,7 +846,7 @@ export const SEASONS_CATALOG: Readonly<Record<SeasonId, SeasonDescriptor>> = {
       "上下文越满，输入框屋檐上的雪就堆得越厚哟！",
       "轻轻一抖，簌簌飘起晶莹雪粒～",
     ],
-    petMessagesZh: ["蹭蹭小雪人！雪花抖落了一身～", "本喵用上下文积雪堆了个迷你雪人！"],
+    petMessagesZh: ["轻拍迷你雪人，细碎雪花簌簌飘落～", "用屋檐上的积雪团了个圆滚滚的小雪人～"],
   },
 };
 
@@ -889,8 +892,8 @@ export const FESTIVALS_CATALOG: Readonly<Record<FestivalId, FestivalDescriptor>>
       "🏮 福字灯笼轻轻摇曳：岁岁常欢愉，万事皆胜意！",
     ],
     petInteractionsZh: [
-      "🧨 戴好福字帽啦！本喵帮主人点亮红灯笼放烟花～",
-      "🧧 主人新年好！恭喜发财，小鱼干红包拿来～",
+      "🧨 点亮鎏金福字红灯笼，屋檐绽放一串新春烟花～",
+      "🧧 新春吉兆送达！愿新的一年代码顺遂、灵感满满～",
     ],
   },
   "lantern-festival": {
@@ -934,8 +937,8 @@ export const FESTIVALS_CATALOG: Readonly<Record<FestivalId, FestivalDescriptor>>
       "🏮 灯谜「看不见摸不着，有它代码全跑通（打一物）」→ 谜底：灵感！",
     ],
     petInteractionsZh: [
-      "🏮 提着迷你走马灯转圈圈～主人快猜猜这个灯谜！",
-      "🍡 吹吹热汤圆～芝麻馅甜滋滋的喵！",
+      "🏮 提着迷你花灯轻轻摇晃，一起来猜这则元宵灯谜吧！",
+      "🍡 吹凉热气腾腾的黑芝麻汤圆，甜润又暖胃～",
     ],
   },
   qingming: {
@@ -1156,8 +1159,8 @@ export const FESTIVALS_CATALOG: Readonly<Record<FestivalId, FestivalDescriptor>>
       "🍁 远空一排小归雁掠过秋日屋檐～",
     ],
     petInteractionsZh: [
-      "🌼 凑过去嗅嗅金丝秋菊，尾巴摇得像小风扇～",
-      "🍵 帮主人端来一杯暖呼呼的重阳菊花茶！",
+      "🌼 凑近轻嗅金丝秋菊，清雅花香随秋风散开。",
+      "🍵 斟上一杯温热重阳菊花茶，愿秋日安康顺遂。",
     ],
   },
   "new-year": {
@@ -1332,8 +1335,8 @@ export const FESTIVALS_CATALOG: Readonly<Record<FestivalId, FestivalDescriptor>>
       "🍬 Trick or Treat！获得一颗「代码不闹鬼」护身糖！",
     ],
     petInteractionsZh: [
-      "🧙 戴上尖顶小巫师帽拍拍南瓜灯：不给小鱼干就捣蛋！",
-      "🎃 哇塞南瓜灯喷出紫色糖果雾啦，快接住！",
+      "🧙 戴上小巫师帽轻敲南瓜灯：今夜不给糖就捣蛋！",
+      "🎃 南瓜灯喷出一团紫色糖果星屑，快接住这份好运糖！",
     ],
   },
   christmas: {

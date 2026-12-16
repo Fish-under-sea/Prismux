@@ -46,3 +46,23 @@ export {
   SeasonalAtmosphereCard,
   type SeasonalAtmosphereCardProps,
 } from "./SeasonalAtmosphereCard.js";
+
+export {
+  CANONICAL_PET_MASCOT_IDS,
+  NEUTRAL_FESTIVAL_QUOTES,
+  NEUTRAL_SOLAR_TERM_QUOTES,
+  PET_FESTIVAL_QUOTES,
+  PET_MASCOT_LEGACY_ALIASES,
+  PET_PERSONA_PROFILES,
+  PET_SEASONAL_COVERAGE_INVENTORY,
+  PET_SOLAR_TERM_QUOTES,
+  normalizePetMascotId,
+  resolveSeasonalInteractionCopy,
+  type CanonicalPetMascotId,
+  type PetFestivalQuoteTable,
+  type PetPersonaProfile,
+  type PetSeasonalCoverageEntry,
+  type PetSeasonalQuoteSet,
+  type PetSolarTermQuoteTable,
+  type ResolvedSeasonalInteractionCopy,
+} from "./petSeasonalQuotes.js";

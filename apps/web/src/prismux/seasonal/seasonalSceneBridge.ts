@@ -6,7 +6,9 @@
 import {
   DEFAULT_SEASONAL_ATMOSPHERE_CONFIG,
   normalizeSeasonalAtmosphereConfig,
+  resolveSeasonalInteractionCopy,
   resolveSeasonalSnapshot,
+  type CanonicalPetMascotId,
   type PetAccessoryKind,
   type SeasonalAtmosphereConfig,
   type SeasonalPropKind,
@@ -34,8 +36,12 @@ export interface SeasonalInteractionEvent {
   readonly propKind: SeasonalPropKind;
   readonly actor: SeasonalInteractionActor;
   readonly petHarnessId?: string | null;
+  readonly resolvedPetId: CanonicalPetMascotId | null;
   readonly action: string;
   readonly messageZh: string;
+  readonly messageEn: string;
+  readonly actionLabelZh: string;
+  readonly actionLabelEn: string;
 }
 
 export interface SeasonalContextBuildupState {
@@ -57,6 +63,8 @@ export interface ActiveSeasonalBridgeState {
   readonly lastInteraction: SeasonalInteractionEvent | null;
   /** True when a composer mascot pet is currently mounted and able to own speech bubbles. */
   readonly hasActivePet: boolean;
+  /** Currently displayed composer mascot harness/model ID when an active pet is mounted. */
+  readonly activePetHarnessId: string | null;
   /** Monotonic sequence incremented to cycle welcome slogans (festival 5-quote pool or regular). */
   readonly greetingCycleSeq: number;
 }
@@ -87,15 +95,24 @@ let contextBuildup: SeasonalContextBuildupState = {
 };
 let registeredProp: SeasonalPropRegistration | null = null;
 let lastInteraction: SeasonalInteractionEvent | null = null;
-const activeMascotKeys = new Set<string>();
+const activeMascotEntries = new Map<string, string | null>();
 let interactionSeq = 0;
 let greetingCycleSeq = 0;
-let userMessageCursor = 0;
-let petMessageCursor = 0;
+const interactionCursors = new Map<string, number>();
 let currentStateCache: ActiveSeasonalBridgeState | null = null;
 let liveContextPercent: number | null = null;
 let previewContextOverridePercent: number | null = null;
 const controlPanelToggleListeners = new Set<(action?: "toggle" | "open" | "close") => void>();
+
+function resolveActivePetHarnessId(): string | null {
+  let latest: string | null = null;
+  for (const harnessId of activeMascotEntries.values()) {
+    if (harnessId && harnessId.trim().length > 0) {
+      latest = harnessId;
+    }
+  }
+  return latest;
+}
 
 function buildState(): ActiveSeasonalBridgeState {
   if (currentStateCache) return currentStateCache;
@@ -105,7 +122,8 @@ function buildState(): ActiveSeasonalBridgeState {
     contextBuildup,
     registeredProp,
     lastInteraction,
-    hasActivePet: activeMascotKeys.size > 0,
+    hasActivePet: activeMascotEntries.size > 0,
+    activePetHarnessId: resolveActivePetHarnessId(),
     greetingCycleSeq,
   };
   return currentStateCache;
@@ -284,18 +302,29 @@ export function registerSeasonalRoofProp(prop: SeasonalPropRegistration | null):
 }
 
 /**
- * Registers or unregisters an active composer mascot instance so `ComposerSeasonalPropStage`
- * transfers speech bubble ownership to the pet when mounted.
+ * Registers or unregisters an active composer mascot instance (along with its currently displayed
+ * pet/model ID) so `ComposerSeasonalPropStage` transfers speech bubble ownership to the pet and
+ * every interaction path adapts quotes immediately to the active pet.
  */
-export function registerActiveComposerMascot(active: boolean, instanceKey = "default"): void {
-  const prevHasActive = activeMascotKeys.size > 0;
+export function registerActiveComposerMascot(
+  active: boolean,
+  instanceKey = "default",
+  petHarnessId?: string | null,
+): void {
+  const prevHasActive = activeMascotEntries.size > 0;
+  const prevActivePetId = resolveActivePetHarnessId();
   if (active) {
-    activeMascotKeys.add(instanceKey);
+    const normalizedPetId =
+      typeof petHarnessId === "string" && petHarnessId.trim().length > 0
+        ? petHarnessId.trim()
+        : null;
+    activeMascotEntries.set(instanceKey, normalizedPetId);
   } else {
-    activeMascotKeys.delete(instanceKey);
+    activeMascotEntries.delete(instanceKey);
   }
-  const nextHasActive = activeMascotKeys.size > 0;
-  if (prevHasActive !== nextHasActive) {
+  const nextHasActive = activeMascotEntries.size > 0;
+  const nextActivePetId = resolveActivePetHarnessId();
+  if (prevHasActive !== nextHasActive || prevActivePetId !== nextActivePetId) {
     emit();
   }
 }
@@ -309,14 +338,21 @@ export function triggerSeasonalPropInteraction(input: {
   if (!currentSnapshot.active) return null;
   const targetPropKind = registeredProp?.propKind ?? currentSnapshot.propKind;
   const targetPropId = input.propId ?? registeredProp?.propId ?? `roof:${targetPropKind}`;
-  const pool =
-    input.actor === "pet" && currentSnapshot.petMessagesZh.length > 0
-      ? currentSnapshot.petMessagesZh
-      : currentSnapshot.clickMessagesZh;
-  const messageZh =
-    input.actor === "pet"
-      ? (pool[petMessageCursor++ % Math.max(1, pool.length)] ?? currentSnapshot.greetingZh)
-      : (pool[userMessageCursor++ % Math.max(1, pool.length)] ?? currentSnapshot.greetingZh);
+  const effectivePetHarnessId =
+    input.petHarnessId !== undefined ? input.petHarnessId : resolveActivePetHarnessId();
+  const sceneKey = currentSnapshot.festival
+    ? `festival:${currentSnapshot.festival.id}`
+    : `solar-term:${currentSnapshot.solarTerm.id}`;
+  const cursorKey = `${input.actor}:${effectivePetHarnessId ?? "standalone"}:${sceneKey}`;
+  const cursor = interactionCursors.get(cursorKey) ?? 0;
+  interactionCursors.set(cursorKey, cursor + 1);
+
+  const copy = resolveSeasonalInteractionCopy({
+    snapshot: currentSnapshot,
+    actor: input.actor,
+    petHarnessId: effectivePetHarnessId,
+    cursor,
+  });
 
   interactionSeq += 1;
   const evt: SeasonalInteractionEvent = {
@@ -325,9 +361,13 @@ export function triggerSeasonalPropInteraction(input: {
     propId: targetPropId,
     propKind: targetPropKind,
     actor: input.actor,
-    ...(input.petHarnessId !== undefined ? { petHarnessId: input.petHarnessId } : {}),
+    ...(effectivePetHarnessId !== null ? { petHarnessId: effectivePetHarnessId } : {}),
+    resolvedPetId: copy.resolvedPetId,
     action: input.action ?? (input.actor === "pet" ? "play" : "tap"),
-    messageZh,
+    messageZh: copy.messageZh,
+    messageEn: copy.messageEn,
+    actionLabelZh: copy.actionLabelZh,
+    actionLabelEn: copy.actionLabelEn,
   };
   lastInteraction = evt;
   emit();
