@@ -77,6 +77,44 @@ describe("hasAvailableCompactionProvider", () => {
       }),
     ).toBe(true);
   });
+
+  it("resolves workspace-scoped compact command when top-level slashCommands is empty", () => {
+    const workspaceOnlyProvider: ServerProvider = {
+      ...claudeProvider({
+        instanceId: "claude_ws",
+        continuationGroupKey: "claude:home:/ws",
+      }),
+      slashCommands: [],
+      workspaceSnapshots: [
+        {
+          cwd: "/repo/app",
+          checkedAt: "2026-08-24T12:00:00.000Z",
+          skills: [],
+          slashCommands: [{ name: "Compact", description: "Compact conversation" }],
+        },
+      ],
+    };
+    const providers = deriveProviderInstanceEntries([workspaceOnlyProvider]);
+
+    expect(
+      hasAvailableCompactionProvider({
+        providers,
+        driverKind: ProviderDriverKind.make("claudeAgent"),
+        instanceId: ProviderInstanceId.make("claude_ws"),
+        lockedInstanceId: null,
+        cwd: "/repo/app",
+      }),
+    ).toBe(true);
+    expect(
+      hasAvailableCompactionProvider({
+        providers,
+        driverKind: ProviderDriverKind.make("claudeAgent"),
+        instanceId: ProviderInstanceId.make("claude_ws"),
+        lockedInstanceId: null,
+        cwd: "/repo/other",
+      }),
+    ).toBe(false);
+  });
 });
 
 describe("hasDismissedResumeCompaction", () => {

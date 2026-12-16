@@ -28,11 +28,14 @@ import {
   type PreviewAnnotationPayload,
   type ResponseContextRecord,
   type ScopedThreadRef,
+  type ServerProviderSkill,
+  type ServerProviderSlashCommand,
   type ThreadContextRecord,
   type ThreadId,
   ProviderInteractionMode,
   RuntimeMode,
 } from "@prismux/core-contracts";
+import { evaluateSlashCommandSubmission } from "./slashCommandPolicy";
 import { deriveThreadTitleSeed } from "@prismux/client-runtime/operations";
 import { wasBootstrapThreadDeleted } from "@prismux/client-runtime/errors";
 import {
@@ -293,6 +296,10 @@ interface ComposerSendInput {
   /** Refuses `/side` with this reason and keeps the draft. */
   readonly sideChatDisabledReason: string | null;
   readonly onUndoLastTurn?: (() => boolean) | undefined;
+  readonly undoAvailable?: boolean | undefined;
+  readonly selectedProviderDisplayName?: string | undefined;
+  readonly selectedProviderSlashCommands?: ReadonlyArray<ServerProviderSlashCommand> | undefined;
+  readonly selectedProviderSkills?: ReadonlyArray<ServerProviderSkill> | undefined;
   readonly handleNewThreadInActiveProject: () => void;
   readonly persistThreadSettingsForNextTurn: (input: {
     threadId: ThreadId;
@@ -384,6 +391,10 @@ export function useComposerSend(input: ComposerSendInput) {
     onSideChat,
     sideChatDisabledReason,
     onUndoLastTurn,
+    undoAvailable = false,
+    selectedProviderDisplayName,
+    selectedProviderSlashCommands = [],
+    selectedProviderSkills = [],
     handleNewThreadInActiveProject,
     persistThreadSettingsForNextTurn,
     linkCheckoutPullRequest,
@@ -986,6 +997,28 @@ export function useComposerSend(input: ComposerSendInput) {
         composerRef.current?.resetCursorState();
       }
       return;
+    }
+    if (composerHoldsOnlyText && multipleModelSelections === null) {
+      const slashVerdict = evaluateSlashCommandSubmission({
+        text: trimmed,
+        driverKind: ctxSelectedProvider,
+        providerDisplayName: selectedProviderDisplayName,
+        advertisedSlashCommands: selectedProviderSlashCommands,
+        advertisedSkillNames: selectedProviderSkills.map((skill) => skill.name),
+        freshSessionAvailable,
+        undoAvailable,
+        resolve: m,
+      });
+      if (slashVerdict.blocked) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "warning",
+            title: slashVerdict.title,
+            description: slashVerdict.description,
+          }),
+        );
+        return;
+      }
     }
     // Read once: an arm made while this send is in flight belongs to the next message.
     const freshArm = freshSessionAvailable ? readFreshSessionArm(routeThreadKey) : undefined;

@@ -1,6 +1,10 @@
 import { expect, it } from "@effect/vitest";
 
-import { parsePiDiscoveredCommands } from "./commands.ts";
+import {
+  parsePiCompactCommand,
+  parsePiDiscoveredCommands,
+  withPiBuiltinSlashCommands,
+} from "./commands.ts";
 
 it("maps current Pi skill metadata to T3's user and project skill scopes", () => {
   expect(
@@ -46,4 +50,18 @@ it("maps current Pi skill metadata to T3's user and project skill scopes", () =>
     ],
     slashCommands: [{ name: "hello", description: "Say hello." }],
   });
+});
+
+it("parses Pi /compact command case-insensitively and preserves custom instructions", () => {
+  expect(parsePiCompactCommand("/compact")).toEqual({});
+  expect(parsePiCompactCommand("  /COMPACT   focus on auth flow  ")).toEqual({
+    customInstructions: "focus on auth flow",
+  });
+  expect(parsePiCompactCommand("/compactness")).toBeNull();
+  expect(
+    withPiBuiltinSlashCommands([
+      { name: "Compact", description: "Duplicate" },
+      { name: "hello", description: "Say hello." },
+    ]).map((command) => command.name),
+  ).toEqual(["compact", "hello"]);
 });

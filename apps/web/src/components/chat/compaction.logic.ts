@@ -1,3 +1,4 @@
+import { resolveProviderSlashCommandsForCwd } from "@prismux/client-runtime/providerSkills";
 import type { ProviderDriverKind, ProviderInstanceId } from "@prismux/core-contracts";
 import { msg } from "gt-react";
 
@@ -9,8 +10,12 @@ import {
 
 function providerSupportsManualCompaction(
   provider: ProviderInstanceEntry | null | undefined,
+  cwd?: string | null,
 ): boolean {
-  return provider?.snapshot.slashCommands.some((command) => command.name === "compact") ?? false;
+  if (!provider) return false;
+  return resolveProviderSlashCommandsForCwd(provider.snapshot, cwd ?? null).some(
+    (command) => command.name.trim().toLowerCase() === "compact",
+  );
 }
 
 export function hasAvailableCompactionProvider(input: {
@@ -18,6 +23,7 @@ export function hasAvailableCompactionProvider(input: {
   readonly driverKind: ProviderDriverKind;
   readonly instanceId: ProviderInstanceId | null;
   readonly lockedInstanceId: ProviderInstanceId | null;
+  readonly cwd?: string | null | undefined;
 }): boolean {
   const driverProviders = input.providers.filter(
     (provider) => provider.driverKind === input.driverKind,
@@ -34,6 +40,7 @@ export function hasAvailableCompactionProvider(input: {
 
   return providerSupportsManualCompaction(
     resolveSelectableProviderInstanceEntry(compatibleProviders, input.instanceId ?? undefined),
+    input.cwd,
   );
 }
 

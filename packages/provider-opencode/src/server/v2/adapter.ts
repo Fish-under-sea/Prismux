@@ -4916,7 +4916,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         yield* readGoal(state);
         return yield* finishControl;
       }
-      if (bare && text === "/compact") {
+      if (bare && text.toLowerCase() === "/compact") {
         if (!sending()) return;
         return yield* client.session.compact({ sessionID, id }).pipe(Effect.asVoid);
       }
@@ -4928,7 +4928,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           Effect.map((list) => list.data),
           Effect.orElseSucceed(() => []),
         );
-        if (commands.some((entry) => entry.name === command.name)) {
+        const matched = commands.find(
+          (entry) => entry.name.toLowerCase() === command.name.toLowerCase(),
+        );
+        if (matched !== undefined) {
+          const canonicalCommand = { ...command, name: matched.name };
           // session.command neither accepts nor returns our ID; record the preceding history boundary.
           const newest = yield* client.message.list({ sessionID, order: "desc", limit: 1 });
           const before = newest.data[0]?.id ?? null;
@@ -4936,7 +4940,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (!sending()) return;
           if (goalCommand?.type === "pause" || goalCommand?.type === "clear") {
             // OpenCode rejects pausing or clearing a missing goal; Codex treats that as a no-op.
-            yield* client.session.command({ sessionID, ...command }).pipe(
+            yield* client.session.command({ sessionID, ...canonicalCommand }).pipe(
               Effect.catchIf(
                 (error) =>
                   error._tag === "CommandExecutionError" && error.message === "No goal is set.",
@@ -4945,7 +4949,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             );
             return yield* finishControl;
           }
-          yield* client.session.command({ sessionID, ...command });
+          yield* client.session.command({ sessionID, ...canonicalCommand });
           // A command that never prompts the model starts no execution, so no event ends its turn.
           const idle = () => state.active === turn && !busy.has(sessionId);
           if (!idle()) return;

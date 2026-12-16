@@ -1,0 +1,203 @@
+import { ProviderDriverKind, type ServerProviderSlashCommand } from "@prismux/core-contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import { m } from "../../i18n/messages";
+import {
+  describeUnsupportedSlashCommand,
+  evaluateSlashCommandSubmission,
+  resolveProviderDriverModeLabel,
+} from "./slashCommandPolicy";
+
+const codex = ProviderDriverKind.make("codex");
+const claude = ProviderDriverKind.make("claudeAgent");
+const opencode = ProviderDriverKind.make("opencode");
+const pi = ProviderDriverKind.make("pi");
+const agy = ProviderDriverKind.make("antigravity");
+const acp = ProviderDriverKind.make("acpRegistry");
+
+const passthroughResolve = m;
+
+describe("slashCommandPolicy", () => {
+  it("reports accurate driver mode labels for all six built-in drivers", () => {
+    expect(resolveProviderDriverModeLabel(codex)).toContain("app-server");
+    expect(resolveProviderDriverModeLabel(claude)).toContain("Claude Agent SDK");
+    expect(resolveProviderDriverModeLabel(opencode)).toContain("OpenCode");
+    expect(resolveProviderDriverModeLabel(pi)).toContain("Pi RPC");
+    expect(resolveProviderDriverModeLabel(agy)).toContain("Antigravity ACP");
+    expect(resolveProviderDriverModeLabel(acp, "DSH")).toContain("DSH");
+    expect(resolveProviderDriverModeLabel(acp)).toContain("ACP");
+  });
+
+  it("explains /arena and /vs removal in both menu empty-state and submission guard", () => {
+    const menuHint = describeUnsupportedSlashCommand({
+      query: "arena",
+      driverKind: codex,
+      advertisedSlashCommands: [{ name: "compact", description: "" }],
+      resolve: passthroughResolve,
+    });
+    expect(menuHint).toContain("/arena");
+
+    const blockedArena = evaluateSlashCommandSubmission({
+      text: "/arena compare approaches",
+      driverKind: codex,
+      advertisedSlashCommands: [{ name: "compact", description: "" }],
+      advertisedSkillNames: [],
+      freshSessionAvailable: true,
+      undoAvailable: true,
+      resolve: passthroughResolve,
+    });
+    expect(blockedArena.blocked).toBe(true);
+    if (blockedArena.blocked) {
+      expect(blockedArena.title).toContain("/arena");
+    }
+
+    const blockedVs = evaluateSlashCommandSubmission({
+      text: "/vs",
+      driverKind: claude,
+      advertisedSlashCommands: [{ name: "compact", description: "" }],
+      advertisedSkillNames: [],
+      freshSessionAvailable: true,
+      undoAvailable: false,
+      resolve: passthroughResolve,
+    });
+    expect(blockedVs.blocked).toBe(true);
+  });
+
+  it("blocks unsupported TUI-only native commands across all drivers instead of sending plain text", () => {
+    const cases: ReadonlyArray<{
+      driver: ProviderDriverKind;
+      command: string;
+      advertised: ReadonlyArray<ServerProviderSlashCommand>;
+      providerName?: string;
+    }> = [
+      {
+        driver: codex,
+        command: "/diff",
+        advertised: [
+          { name: "compact", description: "" },
+          { name: "review", description: "" },
+          { name: "goal", description: "" },
+          { name: "feedback", description: "" },
+        ],
+      },
+      {
+        driver: codex,
+        command: "/status",
+        advertised: [{ name: "compact", description: "" }],
+      },
+      {
+        driver: claude,
+        command: "/vim",
+        advertised: [{ name: "compact", description: "" }],
+      },
+      {
+        driver: opencode,
+        command: "/connect",
+        advertised: [{ name: "compact", description: "" }],
+      },
+      {
+        driver: pi,
+        command: "/tree",
+        advertised: [{ name: "compact", description: "" }],
+      },
+      {
+        driver: agy,
+        command: "/compact",
+        advertised: [{ name: "plan", description: "" }],
+      },
+      {
+        driver: acp,
+        command: "/compact focus on API",
+        advertised: [{ name: "plan", description: "" }],
+        providerName: "DSH",
+      },
+    ];
+
+    for (const item of cases) {
+      const verdict = evaluateSlashCommandSubmission({
+        text: item.command,
+        driverKind: item.driver,
+        providerDisplayName: item.providerName,
+        advertisedSlashCommands: item.advertised,
+        advertisedSkillNames: [],
+        freshSessionAvailable: true,
+        undoAvailable: true,
+        resolve: passthroughResolve,
+      });
+      expect(verdict.blocked, `${item.driver} should block ${item.command}`).toBe(true);
+      if (verdict.blocked) {
+        expect(verdict.description.length).toBeGreaterThan(10);
+      }
+    }
+  });
+
+  it("allows commands when the active agent dynamically advertises them, plus skills and paths", () => {
+    const allowedReview = evaluateSlashCommandSubmission({
+      text: "/review --base main",
+      driverKind: codex,
+      advertisedSlashCommands: [{ name: "review", description: "Review changes" }],
+      advertisedSkillNames: [],
+      freshSessionAvailable: true,
+      undoAvailable: true,
+      resolve: passthroughResolve,
+    });
+    expect(allowedReview).toEqual({ blocked: false });
+
+    const allowedDynamicContext = evaluateSlashCommandSubmission({
+      text: "/context",
+      driverKind: claude,
+      advertisedSlashCommands: [{ name: "context", description: "Show context" }],
+      advertisedSkillNames: [],
+      freshSessionAvailable: true,
+      undoAvailable: true,
+      resolve: passthroughResolve,
+    });
+    expect(allowedDynamicContext).toEqual({ blocked: false });
+
+    const allowedSkill = evaluateSlashCommandSubmission({
+      text: "/skill:tdd write tests first",
+      driverKind: codex,
+      advertisedSlashCommands: [],
+      advertisedSkillNames: ["tdd"],
+      freshSessionAvailable: true,
+      undoAvailable: true,
+      resolve: passthroughResolve,
+    });
+    expect(allowedSkill).toEqual({ blocked: false });
+
+    const allowedPath = evaluateSlashCommandSubmission({
+      text: "/src/index.ts is failing",
+      driverKind: codex,
+      advertisedSlashCommands: [],
+      advertisedSkillNames: [],
+      freshSessionAvailable: true,
+      undoAvailable: true,
+      resolve: passthroughResolve,
+    });
+    expect(allowedPath).toEqual({ blocked: false });
+  });
+
+  it("blocks raw /model submission and empty-thread /clear submission with actionable guidance", () => {
+    const rawModel = evaluateSlashCommandSubmission({
+      text: "/model",
+      driverKind: codex,
+      advertisedSlashCommands: [],
+      advertisedSkillNames: [],
+      freshSessionAvailable: true,
+      undoAvailable: true,
+      resolve: passthroughResolve,
+    });
+    expect(rawModel.blocked).toBe(true);
+
+    const emptyClear = evaluateSlashCommandSubmission({
+      text: "/clear",
+      driverKind: codex,
+      advertisedSlashCommands: [],
+      advertisedSkillNames: [],
+      freshSessionAvailable: false,
+      undoAvailable: false,
+      resolve: passthroughResolve,
+    });
+    expect(emptyClear.blocked).toBe(true);
+  });
+});

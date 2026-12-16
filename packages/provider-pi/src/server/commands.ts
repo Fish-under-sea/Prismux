@@ -13,20 +13,19 @@ export interface PiCompactCommand {
 }
 
 export function parsePiCompactCommand(text: string): PiCompactCommand | null {
-  const trimmed = text.trim();
-  if (trimmed === "/compact") return {};
-  if (!trimmed.startsWith("/compact")) return null;
-  const rest = trimmed.slice("/compact".length);
-  if (rest.length === 0) return {};
-  if (!/^\s/.test(rest)) return null;
-  const customInstructions = rest.trim();
+  const match = /^\/compact(?:\s+([\s\S]*))?$/iu.exec(text.trim());
+  if (match === null) return null;
+  const customInstructions = (match[1] ?? "").trim();
   return customInstructions.length === 0 ? {} : { customInstructions };
 }
 
 export function withPiBuiltinSlashCommands(
   commands: ReadonlyArray<ServerProviderSlashCommand>,
 ): ReadonlyArray<ServerProviderSlashCommand> {
-  return [PI_COMPACT_SLASH_COMMAND, ...commands.filter((command) => command.name !== "compact")];
+  return [
+    PI_COMPACT_SLASH_COMMAND,
+    ...commands.filter((command) => command.name.trim().toLowerCase() !== "compact"),
+  ];
 }
 
 export interface PiDiscoveredCommands {

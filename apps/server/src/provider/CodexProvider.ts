@@ -30,6 +30,7 @@ import type {
   ProviderOptionDescriptor,
   ServerProviderModel,
   ServerProviderSkill,
+  ServerProviderSlashCommand,
 } from "@prismux/core-contracts";
 import { PREFERRED_DEFAULT_CODEX_MODELS, ServerSettingsError } from "@prismux/core-contracts";
 
@@ -158,6 +159,25 @@ const CODEX_PRESENTATION = {
   showInteractionModeToggle: true,
   reportsContextWindow: true,
 } as const;
+
+export const CODEX_NATIVE_SLASH_COMMANDS: ReadonlyArray<ServerProviderSlashCommand> = [
+  COMPACT_SLASH_COMMAND,
+  {
+    name: "review",
+    description: "Review local changes, a branch diff, a commit, or custom instructions",
+    input: { hint: "[--base <branch> | --commit <sha> | <instructions>]" },
+  },
+  {
+    name: "goal",
+    description: "Set a goal Codex keeps working toward until it is done",
+    input: { hint: "Objective, or pause, resume, clear" },
+  },
+  {
+    name: "feedback",
+    description: "Send this thread and Codex logs to OpenAI",
+    input: { hint: "Describe the issue (optional)" },
+  },
+];
 
 export interface CodexAppServerProviderSnapshot {
   readonly account: CodexSchema.V2GetAccountResponse;
@@ -1354,19 +1374,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
       (models) => applyConfiguredCodexCyberAccess(models, snapshot),
     ),
     skills: snapshot.skills,
-    slashCommands: [
-      COMPACT_SLASH_COMMAND,
-      {
-        name: "goal",
-        description: "Set a goal Codex keeps working toward until it is done",
-        input: { hint: "Objective, or pause, resume, clear" },
-      },
-      {
-        name: "feedback",
-        description: "Send this thread and Codex logs to OpenAI",
-        input: { hint: "Describe the issue (optional)" },
-      },
-    ],
+    slashCommands: CODEX_NATIVE_SLASH_COMMANDS,
     probe: {
       installed: true,
       version: snapshot.version ?? null,

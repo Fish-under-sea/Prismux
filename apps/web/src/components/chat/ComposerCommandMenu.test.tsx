@@ -125,6 +125,9 @@ describe("ComposerCommandMenu rendering & grouping", () => {
     ];
 
     const html = renderMenu({ items, triggerKind: "slash-command" });
+    // Distinct source sections & badges for Agent native commands vs Prismux extensions
+    expect(html).toContain('data-command-source="agent"');
+    expect(html).toContain('data-command-source="prismux"');
     // Exactly one bee icon (exclusively for `/swarm`, NEVER for `/teamwork`)
     expect(html.match(/data-slash-icon="swarm-bee"/g)).toHaveLength(1);
     expect(html).toContain("蜂群");
@@ -192,13 +195,18 @@ describe("ComposerCommandMenu rendering & grouping", () => {
     ];
 
     const groups = groupComposerCommandMenuItems(items, "slash-command");
-    expect(groups.map((group) => group.label)).toEqual([null, "个人技能", "自带技能"]);
+    expect(groups.map((group) => group.label)).toEqual([
+      "Prismux 扩展命令",
+      null,
+      "个人技能",
+      "自带技能",
+    ]);
 
     const html = renderMenu({ items, triggerKind: "slash-command" });
-    expect(html).toContain('data-composer-section-label="个人技能"');
-    expect(html).toContain('data-composer-section-label="自带技能"');
-    expect(html.indexOf('data-composer-section-label="个人技能"')).toBeLessThan(
-      html.indexOf('data-composer-section-label="自带技能"'),
+    expect(html).toContain('data-composer-section-label="Personal skills"');
+    expect(html).toContain('data-composer-section-label="Built-in skills"');
+    expect(html.indexOf('data-composer-section-label="Personal skills"')).toBeLessThan(
+      html.indexOf('data-composer-section-label="Built-in skills"'),
     );
     // Personal skill preserves original name and English description untouched
     expect(html).toContain("ego-browser");
@@ -274,9 +282,19 @@ describe("ComposerCommandMenu rendering & grouping", () => {
     const claude = ProviderDriverKind.make("claudeAgent");
     const items: ComposerCommandItem[] = [
       {
+        id: "provider-slash-command:claudeAgent:compact",
+        type: "provider-slash-command",
+        provider: claude,
+        command: { name: "compact", description: "Compact conversation" },
+        commandSource: "agent",
+        label: "/compact",
+        description: "总结并压缩当前对话历史，释放上下文窗口",
+      },
+      {
         id: "slash:model",
         type: "slash-command",
         command: "model",
+        commandSource: "prismux",
         label: "/model",
         description: "切换模型",
       },
@@ -284,20 +302,16 @@ describe("ComposerCommandMenu rendering & grouping", () => {
         id: "slash:btw",
         type: "slash-command",
         command: "btw",
+        commandSource: "prismux",
+        overridesNativeCommand: true,
         label: "/btw",
         description: "在不打断主线程的前提下发起旁路支线提问",
-      },
-      {
-        id: "slash:compact",
-        type: "slash-command",
-        command: "compact",
-        label: "/compact",
-        description: "总结并压缩当前对话历史，释放上下文窗口",
       },
       {
         id: "slash:browser",
         type: "slash-command",
         command: "browser",
+        commandSource: "prismux",
         label: "/browser",
         description: "调用 ego-browser 操控真实浏览器，打开网页、填写表单、截屏与交互测试",
         browserDispatchMode: "ego-skill",
@@ -334,8 +348,14 @@ describe("ComposerCommandMenu rendering & grouping", () => {
     ];
 
     const groups = groupComposerCommandMenuItems(items, "slash-command");
-    expect(groups.map((group) => group.label)).toEqual([null, "自带技能"]);
+    expect(groups.map((group) => group.label)).toEqual([
+      "Agent 原生命令",
+      "Prismux 扩展命令",
+      null,
+      "自带技能",
+    ]);
     const html = renderMenu({ items, triggerKind: "slash-command" });
+    expect(html).toContain('data-overrides-native="1"');
     expect(html).toContain("旁路提问");
     expect(html).toContain("上下文压缩");
     expect(html).toContain("浏览器操控");
@@ -436,7 +456,7 @@ describe("ComposerCommandMenu rendering & grouping", () => {
     expect(html).toContain("权限策略");
     expect(html).toContain("&lt;preset&gt;");
     expect(html.match(/data-slash-input-hint="1"/g)).toHaveLength(2);
-    expect(html).toContain("个人技能");
+    expect(html).toContain('data-composer-section-label="Personal skills"');
     expect(html).toContain("tdd");
     expect(html).toContain("【高频】测试驱动开发");
   });

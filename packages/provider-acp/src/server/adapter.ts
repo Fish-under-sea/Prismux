@@ -1532,12 +1532,12 @@ function forkFromTurnMetaFor(input: {
 }
 
 function isCompactionMessage(message: ProviderAdapter.ProviderAdapterV2TurnMessage): boolean {
-  return message.text.trim() === "/compact" && message.attachments.length === 0;
+  return message.text.trim().toLowerCase() === "/compact" && message.attachments.length === 0;
 }
 
 /** `/compact`, optionally followed by preservation instructions that some agents accept. */
 function isCompactCommand(message: ProviderAdapter.ProviderAdapterV2TurnMessage): boolean {
-  return /^\/compact(?:\s|$)/.test(message.text.trim()) && message.attachments.length === 0;
+  return /^\/compact(?:\s|$)/i.test(message.text.trim()) && message.attachments.length === 0;
 }
 
 function negotiatedCapabilities(
@@ -10121,7 +10121,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           yield* terminalizeOpenTodoPlans(context, settledStatus, now);
           const compactedWithoutMarker =
             compactsContext &&
-            isCompactionMessage(context.input.message) &&
+            isCompactCommand(context.input.message) &&
             settledStatus === "completed" &&
             !context.tools.keys().some((id) => id.startsWith("acp-compaction:"));
           if (compactedWithoutMarker) {
@@ -11015,7 +11015,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             // Checked after activation: a loaded session advertises its own commands.
             const compactionSetup = yield* Ref.get(activeSessionSetup);
             const sessionCommandNames =
-              flavor.compactViaAdvertisedCommand === true && isCompactionMessage(turnInput.message)
+              flavor.compactViaAdvertisedCommand === true && isCompactCommand(turnInput.message)
                 ? yield* SubscriptionRef.changes(advertisedCommandNames).pipe(
                     Stream.map((names) => names.get(requestedSessionId)),
                     Stream.filter((names) => names !== undefined),
@@ -11025,7 +11025,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   )
                 : Option.none<ReadonlySet<string>>();
             if (
-              isCompactionMessage(turnInput.message) &&
+              isCompactCommand(turnInput.message) &&
               ((flavor.compactViaAdvertisedCommand === true &&
                 !Option.exists(sessionCommandNames, (names) => names.has("compact"))) ||
                 (flavor.compactSession !== undefined &&

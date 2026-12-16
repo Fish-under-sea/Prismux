@@ -46,7 +46,7 @@ function isHiddenSlashSearchItem(item: SlashSearchItem): boolean {
   return false;
 }
 
-/** Provider commands, `/side`, `/btw`, `/compact`, `/browser`, and `/clear` work only at the message start. */
+/** Provider commands, `/side`, `/btw`, `/undo`, `/browser`, and `/clear` work only at the message start. */
 export function slashCommandItemsForPromptPosition(
   items: ReadonlyArray<SlashSearchItem>,
   isAtPromptStart: boolean,
@@ -61,13 +61,13 @@ export function slashCommandItemsForPromptPosition(
       (item.type === "slash-command" &&
         item.command !== "side" &&
         item.command !== "btw" &&
-        item.command !== "compact" &&
+        item.command !== "undo" &&
         item.command !== "browser" &&
         item.command !== "clear"),
   );
 }
 
-/** Orders slash menu items: native Agent commands -> personal skills -> built-in skills. */
+/** Orders slash menu items: Agent native commands -> Prismux extensions -> personal skills -> built-in skills. */
 export function orderSlashCommandItems(items: ReadonlyArray<SlashSearchItem>): SlashSearchItem[] {
   const builtInCommands: SlashSearchItem[] = [];
   const providerCommands: SlashSearchItem[] = [];
@@ -92,7 +92,7 @@ export function orderSlashCommandItems(items: ReadonlyArray<SlashSearchItem>): S
     providerCommands.push(item);
   }
 
-  return [...builtInCommands, ...providerCommands, ...personalSkills, ...builtinSkills];
+  return [...providerCommands, ...builtInCommands, ...personalSkills, ...builtinSkills];
 }
 
 function stripSkillSearchPrefix(query: string): string {
@@ -302,10 +302,10 @@ export function searchSlashCommandItems(
         item,
         score,
         tieBreaker:
-          item.type === "slash-command"
-            ? `0\u0000${item.command}`
-            : item.type === "provider-slash-command"
-              ? `${skillTier ?? "1"}\u0000${item.command.name}\u0000${item.provider}`
+          item.type === "provider-slash-command"
+            ? `${skillTier ?? "0"}\u0000${item.command.name}\u0000${item.provider}`
+            : item.type === "slash-command"
+              ? `1\u0000${item.command}`
               : `${skillTier ?? "3"}\u0000${item.skill.name}\u0000${item.provider}`,
       },
       Number.POSITIVE_INFINITY,

@@ -324,6 +324,7 @@ import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { threadEnvironment } from "../state/threads";
 import {
   resolveProviderSkillsForCwd,
+  resolveProviderSlashCommandsForCwd,
   resolveProvidersForCwd,
 } from "@prismux/client-runtime/providerSkills";
 import { chatGitStatusAtom, NO_CHAT_GIT_STATUS_ATOM, vcsEnvironment } from "../state/vcs";
@@ -1949,6 +1950,7 @@ export default function ChatView(props: ChatViewProps) {
     lockedInstanceId: lockedProvider
       ? (activeRuntime?.providerInstanceId ?? activeThread?.modelSelection.instanceId ?? null)
       : null,
+    cwd: gitCwd,
   });
   const [resumeCompactionPermanentlyDismissed, setResumeCompactionPermanentlyDismissed] =
     useLocalStorage(
@@ -3600,6 +3602,14 @@ export default function ChatView(props: ChatViewProps) {
     onSideChat: sideChat.available ? sendSideChatStable : undefined,
     sideChatDisabledReason,
     onUndoLastTurn: onUndoLastTurnStable,
+    undoAvailable: supportsConversationRollback,
+    selectedProviderDisplayName: selectedProviderEntry?.displayName,
+    selectedProviderSlashCommands: activeProviderStatus
+      ? resolveProviderSlashCommandsForCwd(activeProviderStatus, gitCwd)
+      : [],
+    selectedProviderSkills: activeProviderStatus
+      ? resolveProviderSkillsForCwd(activeProviderStatus, gitCwd)
+      : [],
     handleNewThreadInActiveProject,
     persistThreadSettingsForNextTurn,
     linkCheckoutPullRequest,
@@ -4766,6 +4776,9 @@ export default function ChatView(props: ChatViewProps) {
                             }
                             onFreshSession={
                               freshSessionCommandAvailable ? armFreshSessionStable : undefined
+                            }
+                            onUndoLastTurn={
+                              supportsConversationRollback ? onUndoLastTurnStable : undefined
                             }
                             onUsageLimitsCommand={
                               usageLimitsOffered &&

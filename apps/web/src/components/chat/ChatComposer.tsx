@@ -265,7 +265,6 @@ import { observeResize } from "~/lib/observeResize";
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 import { toastManager } from "../ui/toast";
 import { m as resolveMessage } from "../../i18n/messages";
-import { parseArenaCommand } from "@prismux/core-shared/composerTrigger";
 import {
   ArrowRightIcon,
   BuildingIcon,
@@ -476,7 +475,7 @@ export interface ChatComposerProps {
   sideChatAvailable?: boolean;
   sideChatOffered?: boolean;
   sideChatDisabledReason?: string | null;
-  /** Enables Split Arena dual-model duel button and `/arena` (`/vs`) slash command. */
+  /** Enables Split Arena multi-model comparison button in the composer toolbar. */
   splitArenaContext?: {
     readonly projectId: ProjectId;
     readonly projectCwd: string;
@@ -484,6 +483,8 @@ export interface ChatComposerProps {
   } | null;
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   onFreshSession?: (() => void) | undefined;
+  /** Reverts the last turn when `/undo` is selected from the slash menu. */
+  onUndoLastTurn?: (() => boolean) | undefined;
   environmentUnavailable: {
     readonly label: string;
     readonly connection: EnvironmentConnectionPresentation;
@@ -1304,10 +1305,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     sideChatAvailable: props.sideChatAvailable === true,
     sideChatOffered: props.sideChatOffered ?? props.sideChatAvailable === true,
     sideChatDisabledReason: props.sideChatDisabledReason ?? null,
-    splitArenaAvailable,
     freshSessionAvailable: props.onFreshSession !== undefined,
+    undoAvailable: props.onUndoLastTurn !== undefined,
     compactSlashCommandAvailable,
     selectedProvider,
+    selectedProviderDisplayName: selectedProviderEntry?.displayName,
     selectedProviderSkills,
     selectedProviderSlashCommands,
     showSkillsInSlashMenu: settings.showSkillsInSlashMenu,
@@ -1319,7 +1321,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const composerMenuOpen = Boolean(composerTrigger);
   const composerMenuSearchKey = composerTrigger
-    ? `${composerSuggestionListId}:${composerTrigger.kind}:${composerTrigger.query.trim().toLowerCase()}`
+    ? `${composerSuggestionListId}:${selectedProviderEntry?.instanceId ?? selectedProvider}:${gitCwd ?? ""}:${composerTrigger.kind}:${composerTrigger.query.trim().toLowerCase()}`
     : null;
   const activeComposerMenuItemId = resolveComposerMenuActiveItemId({
     items: composerMenuItems,
@@ -2186,42 +2188,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
         return;
       }
+      if (item.command === "undo") {
+        const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
+          expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
+        });
+        if (applied) {
+          setComposerHighlightedItemId(null);
+          props.onUndoLastTurn?.();
+        }
+        return;
+      }
       if (item.command === "side" || item.command === "btw") {
         if (props.sideChatDisabledReason) return;
         const replacement = `/${item.command} `;
-        const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
-          snapshot.value,
-          trigger.rangeEnd,
-          replacement,
-        );
-        const applied = applyPromptReplacement(
-          trigger.rangeStart,
-          replacementRangeEnd,
-          replacement,
-          { expectedText: snapshot.value.slice(trigger.rangeStart, replacementRangeEnd) },
-        );
-        if (applied) setComposerHighlightedItemId(null);
-        return;
-      }
-      if (item.command === "arena" || item.command === "vs") {
-        if (!splitArenaAvailable) return;
-        const replacement = `/${item.command} `;
-        const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
-          snapshot.value,
-          trigger.rangeEnd,
-          replacement,
-        );
-        const applied = applyPromptReplacement(
-          trigger.rangeStart,
-          replacementRangeEnd,
-          replacement,
-          { expectedText: snapshot.value.slice(trigger.rangeStart, replacementRangeEnd) },
-        );
-        if (applied) setComposerHighlightedItemId(null);
-        return;
-      }
-      if (item.command === "compact") {
-        const replacement = "/compact ";
         const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
           snapshot.value,
           trigger.rangeEnd,
@@ -2562,12 +2541,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       event?.preventDefault();
       if (isSendBusy || environmentUnavailable !== null) return false;
       onResume();
-      return true;
-    }
-    const arenaCommand = splitArenaAvailable ? parseArenaCommand(promptRef.current) : null;
-    if (arenaCommand !== null) {
-      event?.preventDefault();
-      openSplitArenaDialog(arenaCommand.prompt);
       return true;
     }
     const submission = submitComposerDraft({
@@ -4288,7 +4261,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         }
                       />
                       <TooltipPopup side="top">
-                        {gt("Compare 2–4 models side by side in isolated Git worktrees (/arena)")}
+                        {gt("Compare 2–4 models side by side in isolated Git worktrees")}
                       </TooltipPopup>
                     </Tooltip>
                   ) : null}

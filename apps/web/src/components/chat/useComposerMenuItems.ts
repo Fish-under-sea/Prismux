@@ -70,6 +70,7 @@ import {
   slashCommandItemsForPromptPosition,
 } from "./composerSlashCommandSearch";
 import { isAtLeadingSlashCommandPosition } from "./ComposerSlashCommandChip";
+import { describeUnsupportedSlashCommand } from "./slashCommandPolicy";
 
 const COMPOSER_PULL_REQUEST_LIST_LIMIT = 99;
 const COMPOSER_PULL_REQUEST_RESULT_LIMIT = 12;
@@ -119,8 +120,8 @@ export function buildComposerSlashTriggerItems(input: {
   readonly sideChatAvailable: boolean;
   readonly sideChatOffered?: boolean | undefined;
   readonly sideChatDisabledReason: string | null;
-  readonly splitArenaAvailable?: boolean | undefined;
   readonly freshSessionAvailable: boolean;
+  readonly undoAvailable?: boolean | undefined;
   readonly compactSlashCommandAvailable: boolean;
   readonly selectedProvider: ProviderDriverKind;
   readonly selectedProviderSkills: ServerProvider["skills"];
@@ -131,10 +132,10 @@ export function buildComposerSlashTriggerItems(input: {
   readonly labels: {
     readonly switchModel: string;
     readonly askSideQuestion: string;
-    readonly launchSplitArena?: string | undefined;
     readonly compactConversation: string;
     readonly invokeBrowser: string;
     readonly freshSession: string;
+    readonly undoLastTurn?: string | undefined;
     readonly runProviderCommand: string;
     readonly formatScopedSkill: (scope: string) => string;
   };
@@ -156,8 +157,9 @@ export function buildComposerSlashTriggerItems(input: {
       (command) => normalizeSlashCommandKey(command.name) === "browser",
     ) ?? null;
 
-  // Detect cross-provider `ego-browser` for universal `/browser` promotion, and collect personal
-  // skill names so user skills leaked into `slashCommands` fold cleanly under `个人技能`.
+  // Detect cross-provider `ego-browser` for fallback `/browser` promotion (never overriding an
+  // active Agent's own native `/browser`), and collect personal skill names so user skills leaked
+  // into `slashCommands` fold cleanly under `个人技能`.
   let crossProviderEgoBrowserName: string | null = null;
   const knownPersonalSkillNames = new Set<string>();
   for (const skill of input.selectedProviderSkills) {
@@ -198,18 +200,18 @@ export function buildComposerSlashTriggerItems(input: {
     }
   }
 
-  const browserDispatchMode = egoBrowserSkill
+  // Priority: active Agent's own ego-browser -> active Agent's native /browser (preserved as
+  // Agent native command!) -> cross-provider ego-browser fallback (Prismux extension).
+  const activeAgentUsesEgoBrowser = egoBrowserSkill !== null || egoBrowserSlashCommand !== null;
+  const prismuxBrowserDispatchMode = egoBrowserSkill
     ? ("ego-skill" as const)
     : egoBrowserSlashCommand
       ? ("ego-command" as const)
-      : nativeBrowserSlashCommand
-        ? ("native-command" as const)
+      : nativeBrowserSlashCommand !== null
+        ? null
         : crossProviderEgoBrowserName
           ? ("ego-skill" as const)
           : null;
-  const hasBrowserControl = browserDispatchMode !== null;
-  const usesEgoBrowser =
-    browserDispatchMode === "ego-skill" || browserDispatchMode === "ego-command";
   const resolvedEgoBrowserName =
     egoBrowserSkill?.name ??
     egoBrowserSlashCommand?.name ??
@@ -218,6 +220,7 @@ export function buildComposerSlashTriggerItems(input: {
 
   const showUniversalBtw =
     (input.sideChatOffered ?? input.sideChatAvailable) || input.sideChatAvailable;
+  const undoAvailable = input.undoAvailable === true;
   const btwDescriptionOverride =
     input.sideChatDisabledReason === null
       ? undefined
@@ -227,15 +230,35 @@ export function buildComposerSlashTriggerItems(input: {
   const compactDescriptionOverride = input.compactSlashCommandAvailable
     ? undefined
     : "总结并压缩当前对话历史，释放上下文窗口（有对话记录后可用）";
-  const browserDescription = usesEgoBrowser
-    ? "调用 ego-browser 操控真实浏览器，打开网页、填写表单、截屏与交互测试"
-    : resolveSlashCommandPresentation("browser", input.labels.invokeBrowser).description;
+  const browserDescription = "调用 ego-browser 操控真实浏览器，打开网页、填写表单、截屏与交互测试";
+
+  const allProviderMenuCommands = getProviderSlashCommandsForSlashMenu(
+    input.selectedProviderSlashCommands,
+    rawSlashMenuSkills,
+  );
+  const nativeAdvertisedCommandKeys = new Set<string>();
+  for (const command of allProviderMenuCommands) {
+    const key = normalizeSlashCommandKey(command.name);
+    if (!key || isHiddenSlashCommand(key) || isEgoBrowserIdentifier(key)) continue;
+    if (
+      classifyProviderSlashCommandAsSkill(
+        command.name,
+        command.description ?? "",
+        knownPersonalSkillNames,
+      ) !== null
+    ) {
+      continue;
+    }
+    nativeAdvertisedCommandKeys.add(key);
+  }
 
   const builtInSlashCommandItems = [
     {
       id: "slash:model",
       type: "slash-command",
       command: "model",
+      commandSource: "prismux",
+      ...(nativeAdvertisedCommandKeys.has("model") ? { overridesNativeCommand: true } : {}),
       label: "/model",
       description: resolveSlashCommandPresentation("model", input.labels.switchModel).description,
     },
@@ -245,6 +268,8 @@ export function buildComposerSlashTriggerItems(input: {
             id: "slash:btw",
             type: "slash-command",
             command: "btw",
+            commandSource: "prismux",
+            ...(nativeAdvertisedCommandKeys.has("btw") ? { overridesNativeCommand: true } : {}),
             label: "/btw",
             description: resolveSlashCommandPresentation(
               "btw",
@@ -260,6 +285,10 @@ export function buildComposerSlashTriggerItems(input: {
                   id: "slash:side",
                   type: "slash-command",
                   command: "side",
+                  commandSource: "prismux",
+                  ...(nativeAdvertisedCommandKeys.has("side")
+                    ? { overridesNativeCommand: true }
+                    : {}),
                   label: "/side",
                   description: resolveSlashCommandPresentation(
                     "side",
@@ -274,59 +303,21 @@ export function buildComposerSlashTriggerItems(input: {
             : []),
         ] as const)
       : []),
-    ...(input.splitArenaAvailable
-      ? ([
-          {
-            id: "slash:arena",
-            type: "slash-command",
-            command: "arena",
-            label: "/arena",
-            description: resolveSlashCommandPresentation(
-              "arena",
-              input.labels.launchSplitArena ??
-                "Launch two models side by side in isolated worktrees",
-            ).description,
-          },
-          ...(query.length > 0 && ("vs".includes(query) || "pk".includes(query))
-            ? ([
-                {
-                  id: "slash:vs",
-                  type: "slash-command",
-                  command: "vs",
-                  label: "/vs",
-                  description: resolveSlashCommandPresentation(
-                    "vs",
-                    input.labels.launchSplitArena ??
-                      "Launch two models side by side in isolated worktrees",
-                  ).description,
-                },
-              ] as const)
-            : []),
-        ] as const)
-      : []),
-    {
-      id: "slash:compact",
-      type: "slash-command",
-      command: "compact",
-      label: "/compact",
-      description: resolveSlashCommandPresentation(
-        "compact",
-        input.labels.compactConversation,
-        compactDescriptionOverride,
-      ).description,
-      ...(compactDescriptionOverride ? { descriptionOverride: compactDescriptionOverride } : {}),
-    },
-    ...(browserDispatchMode !== null
+    ...(prismuxBrowserDispatchMode !== null
       ? ([
           {
             id: "slash:browser",
             type: "slash-command",
             command: "browser",
+            commandSource: "prismux",
+            ...(activeAgentUsesEgoBrowser && nativeAdvertisedCommandKeys.has("browser")
+              ? { overridesNativeCommand: true }
+              : {}),
             label: "/browser",
             description: browserDescription,
             descriptionOverride: browserDescription,
-            browserDispatchMode,
-            ...(usesEgoBrowser ? { egoBrowserSkillName: resolvedEgoBrowserName } : {}),
+            browserDispatchMode: prismuxBrowserDispatchMode,
+            egoBrowserSkillName: resolvedEgoBrowserName,
           },
         ] as const)
       : []),
@@ -336,44 +327,69 @@ export function buildComposerSlashTriggerItems(input: {
             id: "slash:clear",
             type: "slash-command",
             command: "clear",
+            commandSource: "prismux",
+            ...(nativeAdvertisedCommandKeys.has("clear") ? { overridesNativeCommand: true } : {}),
             label: "/clear",
             description: resolveSlashCommandPresentation("clear", input.labels.freshSession)
               .description,
           },
         ] as const)
       : []),
+    ...(undoAvailable
+      ? ([
+          {
+            id: "slash:undo",
+            type: "slash-command",
+            command: "undo",
+            commandSource: "prismux",
+            ...(nativeAdvertisedCommandKeys.has("undo") || nativeAdvertisedCommandKeys.has("rewind")
+              ? { overridesNativeCommand: true }
+              : {}),
+            label: "/undo",
+            description: resolveSlashCommandPresentation(
+              "undo",
+              input.labels.undoLastTurn ?? "Undo the last conversation turn or workspace change",
+            ).description,
+          },
+        ] as const)
+      : []),
   ] satisfies ReadonlyArray<Extract<ComposerCommandItem, { type: "slash-command" }>>;
 
-  // Promote `ego-browser` out of the skills folder into top-level `浏览器操控`.
+  // Promote `ego-browser` out of the skills folder into Prismux `/browser`.
   const slashMenuSkills = rawSlashMenuSkills.filter((skill) => !isEgoBrowserIdentifier(skill.name));
-  const providerSlashCommandItems = getProviderSlashCommandsForSlashMenu(
-    input.selectedProviderSlashCommands,
-    rawSlashMenuSkills,
-  )
+  const providerSlashCommandItems = allProviderMenuCommands
     .filter((command) => {
       const normalized = normalizeSlashCommandKey(command.name);
       if (isHiddenSlashCommand(normalized)) return false;
       if (isEgoBrowserIdentifier(normalized)) return false;
-      if (normalized === "browser" && hasBrowserControl) return false;
-      if (normalized === "compact") return false;
+      if (normalized === "browser" && prismuxBrowserDispatchMode !== null) return false;
       if (normalized === "model") return false;
       if ((normalized === "btw" || normalized === "side") && showUniversalBtw) return false;
       if (normalized === "clear" && input.freshSessionAvailable) return false;
+      if ((normalized === "undo" || normalized === "rewind") && undoAvailable) return false;
       return true;
     })
     .map((command) => {
+      const normalized = normalizeSlashCommandKey(command.name);
       const fallbackDescription =
-        command.description ?? command.input?.hint ?? input.labels.runProviderCommand;
+        normalized === "compact"
+          ? command.description || input.labels.compactConversation
+          : normalized === "browser"
+            ? command.description || input.labels.invokeBrowser
+            : (command.description ?? command.input?.hint ?? input.labels.runProviderCommand);
       const skillCategory = classifyProviderSlashCommandAsSkill(
         command.name,
         command.description ?? "",
         knownPersonalSkillNames,
       );
+      const descriptionOverride =
+        skillCategory === null && normalized === "compact" ? compactDescriptionOverride : undefined;
       return {
         id: `provider-slash-command:${input.selectedProvider}:${command.name}`,
         type: "provider-slash-command" as const,
         provider: input.selectedProvider,
         command,
+        ...(skillCategory === null ? { commandSource: "agent" as const } : {}),
         label: `/${command.name}`,
         description:
           skillCategory !== null
@@ -382,7 +398,12 @@ export function buildComposerSlashTriggerItems(input: {
                 fallbackDescription,
                 skillCategory,
               ).description
-            : resolveSlashCommandPresentation(command.name, fallbackDescription).description,
+            : resolveSlashCommandPresentation(
+                command.name,
+                fallbackDescription,
+                descriptionOverride,
+              ).description,
+        ...(descriptionOverride ? { descriptionOverride } : {}),
         ...(skillCategory !== null ? { skillCategory } : {}),
       };
     });
@@ -467,10 +488,11 @@ export function useComposerMenuItems({
   sideChatAvailable,
   sideChatOffered,
   sideChatDisabledReason,
-  splitArenaAvailable = false,
   freshSessionAvailable,
+  undoAvailable = false,
   compactSlashCommandAvailable,
   selectedProvider,
+  selectedProviderDisplayName,
   selectedProviderSkills,
   selectedProviderSlashCommands,
   showSkillsInSlashMenu,
@@ -491,10 +513,11 @@ export function useComposerMenuItems({
   readonly sideChatAvailable: boolean;
   readonly sideChatOffered?: boolean | undefined;
   readonly sideChatDisabledReason: string | null;
-  readonly splitArenaAvailable?: boolean | undefined;
   readonly freshSessionAvailable: boolean;
+  readonly undoAvailable?: boolean | undefined;
   readonly compactSlashCommandAvailable: boolean;
   readonly selectedProvider: ProviderDriverKind;
+  readonly selectedProviderDisplayName?: string | undefined;
   readonly selectedProviderSkills: ServerProvider["skills"];
   readonly selectedProviderSlashCommands: ServerProvider["slashCommands"];
   readonly showSkillsInSlashMenu: boolean;
@@ -672,8 +695,8 @@ export function useComposerMenuItems({
         sideChatAvailable,
         sideChatOffered,
         sideChatDisabledReason,
-        splitArenaAvailable,
         freshSessionAvailable,
+        undoAvailable,
         compactSlashCommandAvailable,
         selectedProvider,
         selectedProviderSkills,
@@ -684,12 +707,10 @@ export function useComposerMenuItems({
         labels: {
           switchModel: gt("Switch response model for this thread"),
           askSideQuestion: gt("Ask a side question in a new side chat"),
-          launchSplitArena: gt(
-            "Launch two models side by side in isolated Git worktrees on the same prompt",
-          ),
           compactConversation: gt("Summarize the conversation and reduce context usage"),
           invokeBrowser: gt("Invoke a browser agent for web tasks."),
           freshSession: gt("Start a fresh session; earlier messages stay visible"),
+          undoLastTurn: gt("Revert the last conversation turn or workspace change"),
           runProviderCommand: gt("Run provider command"),
           formatScopedSkill: (scope) => gt("{scope} skill", { scope }),
         },
@@ -805,6 +826,18 @@ export function useComposerMenuItems({
       return composerTrigger?.query
         ? gt("No pull request matches {query}.", { query: composerTrigger.query })
         : gt("No pull requests found in this repository.");
+    }
+    if (composerTriggerKind === "slash-command") {
+      const unsupportedReason = describeUnsupportedSlashCommand({
+        query: composerTrigger?.query ?? "",
+        driverKind: selectedProvider,
+        providerDisplayName: selectedProviderDisplayName,
+        advertisedSlashCommands: selectedProviderSlashCommands,
+        resolve: messages,
+      });
+      if (unsupportedReason !== null) {
+        return unsupportedReason;
+      }
     }
     return composerTriggerKind === "path"
       ? gt("No matching files or folders.")
