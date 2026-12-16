@@ -2,22 +2,21 @@
 
 export const PRISMUX_SIGNATURE_LETTERS = ["P", "r", "i", "s", "m", "u", "x"] as const;
 
-export const PRISMUX_SIGNATURE_WRITE_DURATION_SEC = 1.62;
-export const PRISMUX_SIGNATURE_HOLD_DURATION_SEC = 0.22;
-export const PRISMUX_SIGNATURE_SMOKE_DURATION_SEC = 1.12;
-export const PRISMUX_SIGNATURE_BACKDROP_FADE_DELAY_SEC = 0.14;
-export const PRISMUX_SIGNATURE_BACKDROP_FADE_DURATION_SEC = 0.62;
-export const PRISMUX_SIGNATURE_CONVERGE_DELAY_SEC = 0.26;
-export const PRISMUX_SIGNATURE_CONVERGE_DURATION_SEC = 0.86;
-export const PRISMUX_SIGNATURE_SETTLE_CLEAN_FRAME_MS = 25;
+export const PRISMUX_SIGNATURE_WRITE_DURATION_SEC = 1.35;
+export const PRISMUX_SIGNATURE_HOLD_DURATION_SEC = 0.04;
+export const PRISMUX_SIGNATURE_SMOKE_DURATION_SEC = 0.58;
+export const PRISMUX_SIGNATURE_BACKDROP_FADE_DELAY_SEC = 0.02;
+export const PRISMUX_SIGNATURE_BACKDROP_FADE_DURATION_SEC = 0.34;
+export const PRISMUX_SIGNATURE_CONVERGE_DELAY_SEC = 0.06;
+export const PRISMUX_SIGNATURE_CONVERGE_DURATION_SEC = 0.44;
+export const PRISMUX_SIGNATURE_SETTLE_CLEAN_FRAME_MS = 32;
 export const PRISMUX_SIGNATURE_SETTLE_REQUIRED_FRAMES = 2;
-export const PRISMUX_SIGNATURE_SETTLE_MAX_WAIT_MS = 650;
+export const PRISMUX_SIGNATURE_SETTLE_MAX_WAIT_MS = 160;
 export const PRISMUX_SIGNATURE_TOTAL_DURATION_MS = Math.round(
   (PRISMUX_SIGNATURE_WRITE_DURATION_SEC +
     PRISMUX_SIGNATURE_HOLD_DURATION_SEC +
     PRISMUX_SIGNATURE_CONVERGE_DELAY_SEC +
-    PRISMUX_SIGNATURE_CONVERGE_DURATION_SEC +
-    0.14) *
+    PRISMUX_SIGNATURE_CONVERGE_DURATION_SEC) *
     1000,
 );
 
@@ -789,12 +788,12 @@ function createSignatureSmokeRenderer(
   };
 
   const buildPyramidFromBase = (base: HTMLCanvasElement): HTMLCanvasElement[] => {
-    // 一次性离屏预烘烤高分辨高斯柔雾金字塔（总耗时 < 3ms，零每帧滤镜、零马赛克颗粒噪点）：
+    // 一次性离屏预烘烤轻量化高分辨柔雾金字塔（像素工作量降低 ~60%，零每帧滤镜、零马赛克颗粒噪点）：
     // 禁止把细笔画无滤镜降采样至 64×32 / 24×12 再放大，避免 Nyquist 混叠产生串珠状色块。
     const specs: ReadonlyArray<readonly [number, number, number]> = [
-      [512, 256, 4.5],
-      [384, 192, 10.5],
-      [256, 128, 18],
+      [384, 192, 3.5],
+      [256, 128, 8],
+      [192, 96, 13],
     ];
     const levels: HTMLCanvasElement[] = [base];
     for (const [lw, lh, blurPx] of specs) {
@@ -1261,9 +1260,26 @@ export function mountMinimalSignatureSplash(
   const convergeDur = PRISMUX_SIGNATURE_CONVERGE_DURATION_SEC;
   const handoffAt = convergeStart + convergeDur;
 
+  // 若冷启动 CSS 笔画仍处于挂起等待可见态，在接管首帧立即同步释放起笔并重置 t=0，保证从第一笔 P 完整呈现
+  const wasColdInkPaused = svgEl.dataset?.pmxSigInkState === "paused";
+  if (wasColdInkPaused && svgEl.dataset) {
+    svgEl.dataset.pmxSigInkState = "playing";
+    if (typeof window !== "undefined") {
+      const startedAt = nowMs();
+      (
+        window as Window & { __pmxSigBootStartedAt?: number; __pmxBootSplashStartedAt?: number }
+      ).__pmxSigBootStartedAt = startedAt;
+      (
+        window as Window & { __pmxSigBootStartedAt?: number; __pmxBootSplashStartedAt?: number }
+      ).__pmxBootSplashStartedAt = startedAt;
+    }
+  }
+
   const initialElapsedSec =
-    typeof options.resumeStartedAtMs === "number" && Number.isFinite(options.resumeStartedAtMs)
-      ? Math.min(liftAt - 0.12, Math.max(0, (nowMs() - options.resumeStartedAtMs) / 1000))
+    !wasColdInkPaused &&
+    typeof options.resumeStartedAtMs === "number" &&
+    Number.isFinite(options.resumeStartedAtMs)
+      ? Math.min(liftAt - 0.08, Math.max(0, (nowMs() - options.resumeStartedAtMs) / 1000))
       : 0;
 
   let elapsedSec = initialElapsedSec;
@@ -1520,20 +1536,20 @@ export function mountMinimalSignatureSplash(
     lastTickMs = ts;
     elapsedSec += dt;
 
-    // 1. 落笔阶段（2D 多级柔雾金字塔零着色器编译，第 2 帧轻预烘烤仅 < 2ms，切入烟雾 0ms 零卡顿）
+    // 1. 落笔阶段（在落墨中段主线程完全空闲时轻量预烘烤 2D 柔雾金字塔，避开起笔首帧且切入烟雾 0ms 零卡顿）
     if (elapsedSec <= liftAt) {
       applyStrokeProgress(elapsedSec);
-      if (frameTickCount === 2 && !smokeTexturePrewarmed) {
+      if (!smokeTexturePrewarmed && (elapsedSec >= writeDur * 0.45 || frameTickCount >= 18)) {
         prewarmSmokeTexture();
       }
     }
 
-    // 1.4 若冷启动主线程打包解析导致 CSS 落墨动画起跑偏晚，等待最后一笔自然落定再切入烟雾（上限 900ms 防卡死）
+    // 1.4 若冷启动主线程打包解析导致 CSS 落墨动画起跑偏晚，短暂等待最后一笔落定（上限 360ms 防滞留）
     if (elapsedSec >= liftAt && !settleGateCleared && isColdCssInkStillRunning()) {
       if (coldInkWaitStartedAtMs === null) {
         coldInkWaitStartedAtMs = ts;
       }
-      if (ts - coldInkWaitStartedAtMs < 900) {
+      if (ts - coldInkWaitStartedAtMs < 360) {
         if (!smokeTexturePrewarmed) {
           prewarmSmokeTexture();
         }
@@ -1655,29 +1671,21 @@ export function mountMinimalSignatureSplash(
       updateConvergeFrame(convergeP);
     }
 
-    // 5. 精准落位 → 无缝交接给真实侧边栏 DOM
+    // 5. 精准落位 → 0ms 瞬间交接给真实侧边栏 DOM（动画完毕即刻秒开，无残留停顿）
     if (elapsedSec >= handoffAt) {
       if (!brandHandedOff) {
         brandHandedOff = true;
         updateConvergeFrame(1);
         overlayEl.dataset.pmxSigPhase = "handoff";
-        // 立刻显露真实侧边栏 `Prismux` 与图标，并在同帧收起汇聚替身，杜绝 90ms 双影叠字
         setBootBrandPendingState(false, false, doc);
-        if (cachedBrandTarget?.found) {
-          convergeLayer!.style.transition = "none";
-          convergeLayer!.style.opacity = "0";
-        } else {
-          convergeLayer!.style.transition = "opacity 90ms ease-out";
-          convergeLayer!.style.opacity = "0";
-        }
+        convergeLayer!.style.transition = "none";
+        convergeLayer!.style.opacity = "0";
         if (smokeCanvas) {
-          smokeCanvas.style.transition = "opacity 90ms ease-out";
+          smokeCanvas.style.transition = "none";
           smokeCanvas.style.opacity = "0";
+          smokeCanvas.style.display = "none";
         }
-        handoffTimer = setTimeout(() => {
-          handoffTimer = null;
-          finishAll();
-        }, 100);
+        finishAll();
       }
       return;
     }
