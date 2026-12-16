@@ -93,6 +93,16 @@ export const SidebarAutoSettleAfterDays = Schema.Number.check(
     maximum: MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   }),
 );
+export const MIN_SIDEBAR_AUTO_ARCHIVE_SETTLED_AFTER_DAYS = 1;
+export const MAX_SIDEBAR_AUTO_ARCHIVE_SETTLED_AFTER_DAYS = 365;
+export const SidebarAutoArchiveSettledAfterDays = Schema.Int.check(
+  Schema.isBetween({
+    minimum: MIN_SIDEBAR_AUTO_ARCHIVE_SETTLED_AFTER_DAYS,
+    maximum: MAX_SIDEBAR_AUTO_ARCHIVE_SETTLED_AFTER_DAYS,
+  }),
+);
+export type SidebarAutoArchiveSettledAfterDays = typeof SidebarAutoArchiveSettledAfterDays.Type;
+export const DEFAULT_SIDEBAR_AUTO_ARCHIVE_SETTLED_AFTER_DAYS: SidebarAutoArchiveSettledAfterDays = 2;
 export const MIN_AUTO_ARCHIVE_DELEGATED_SUBAGENTS_AFTER_HOURS = 0;
 export const MAX_AUTO_ARCHIVE_DELEGATED_SUBAGENTS_AFTER_HOURS = 720;
 export const AutoArchiveDelegatedSubagentsAfterHours = Schema.Number.check(
@@ -132,7 +142,7 @@ export const ThreadTitleAutoRefreshIntervalTurns = Schema.Int.check(
   }),
 );
 export type SidebarAutoSettleAfterDays = typeof SidebarAutoSettleAfterDays.Type;
-const DEFAULT_SIDEBAR_AUTO_SETTLE_AFTER_DAYS: SidebarAutoSettleAfterDays = 7;
+export const DEFAULT_SIDEBAR_AUTO_SETTLE_AFTER_DAYS: SidebarAutoSettleAfterDays = 5;
 
 export const MAX_SNOOZE_PRESET_MINUTES = 30 * 24 * 60;
 export const MAX_SNOOZE_PRESETS = 8;
@@ -1336,6 +1346,7 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "pullRequestMergeMethod",
   "sidebarAutoSettleOnMerge",
   "sidebarAutoSettleAfterDays",
+  "sidebarAutoArchiveSettledAfterDays",
   "sidebarAutoSettleKeepPullRequests",
   "autoArchiveDelegatedSubagentsAfterHours",
   "continueThreadsAfterServerUpdate",
@@ -1378,6 +1389,9 @@ export const ProjectSettingsOverrides = Schema.Struct({
   pullRequestMergeMethod: Schema.optionalKey(Schema.NullOr(PullRequestMergeMethod)),
   sidebarAutoSettleOnMerge: Schema.optionalKey(Schema.Boolean),
   sidebarAutoSettleAfterDays: Schema.optionalKey(Schema.NullOr(SidebarAutoSettleAfterDays)),
+  sidebarAutoArchiveSettledAfterDays: Schema.optionalKey(
+    Schema.NullOr(SidebarAutoArchiveSettledAfterDays),
+  ),
   sidebarAutoSettleKeepPullRequests: Schema.optionalKey(Schema.Boolean),
   autoArchiveDelegatedSubagentsAfterHours: Schema.optionalKey(
     Schema.NullOr(AutoArchiveDelegatedSubagentsAfterHours),
@@ -1416,6 +1430,7 @@ const NULLABLE_PROJECT_SETTINGS_OVERRIDES: ReadonlySet<ProjectScopedServerSettin
   "reviewGuideModelSelection",
   "pullRequestMergeMethod",
   "sidebarAutoSettleAfterDays",
+  "sidebarAutoArchiveSettledAfterDays",
   "autoArchiveDelegatedSubagentsAfterHours",
 ]);
 
@@ -1644,6 +1659,9 @@ export const ServerSettings = Schema.Struct({
   simlockDeviceHostsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   sidebarAutoSettleAfterDays: Schema.NullOr(SidebarAutoSettleAfterDays).pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SIDEBAR_AUTO_SETTLE_AFTER_DAYS)),
+  ),
+  sidebarAutoArchiveSettledAfterDays: Schema.NullOr(SidebarAutoArchiveSettledAfterDays).pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_SIDEBAR_AUTO_ARCHIVE_SETTLED_AFTER_DAYS)),
   ),
   compactIdleThreads: LegacyCompactIdleThreads.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
@@ -2166,6 +2184,9 @@ export const ServerSettingsPatch = Schema.Struct({
   simlockDeviceHosts: Schema.optionalKey(SimlockDeviceHostConfigs),
   simlockDeviceHostsEnabled: Schema.optionalKey(Schema.Boolean),
   sidebarAutoSettleAfterDays: Schema.optionalKey(Schema.NullOr(SidebarAutoSettleAfterDays)),
+  sidebarAutoArchiveSettledAfterDays: Schema.optionalKey(
+    Schema.NullOr(SidebarAutoArchiveSettledAfterDays),
+  ),
   compactIdleThreads: Schema.optionalKey(LegacyCompactIdleThreads),
   idleCompaction: Schema.optionalKey(IdleCompactionMode),
   sidebarAutoSettleKeepPullRequests: Schema.optionalKey(Schema.Boolean),

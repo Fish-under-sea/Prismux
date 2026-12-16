@@ -102,7 +102,7 @@ const interactionCursors = new Map<string, number>();
 let currentStateCache: ActiveSeasonalBridgeState | null = null;
 let liveContextPercent: number | null = null;
 let previewContextOverridePercent: number | null = null;
-const controlPanelToggleListeners = new Set<(action?: "toggle" | "open" | "close") => void>();
+const openExtensionsSidebarListeners = new Set<() => void>();
 
 function resolveActivePetHarnessId(): string | null {
   let latest: string | null = null;
@@ -172,7 +172,13 @@ export function updateSeasonalAtmosphereConfig(
     currentConfig.previewOverride === normalized.previewOverride &&
     currentSnapshot.season.id === nextSnapshot.season.id &&
     currentSnapshot.solarTerm.id === nextSnapshot.solarTerm.id &&
-    currentSnapshot.festival?.id === nextSnapshot.festival?.id;
+    currentSnapshot.isSolarTermDay === nextSnapshot.isSolarTermDay &&
+    currentSnapshot.festival?.id === nextSnapshot.festival?.id &&
+    currentSnapshot.localDate.year === nextSnapshot.localDate.year &&
+    currentSnapshot.localDate.month === nextSnapshot.localDate.month &&
+    currentSnapshot.localDate.day === nextSnapshot.localDate.day &&
+    currentSnapshot.localDate.timeZone === nextSnapshot.localDate.timeZone &&
+    currentSnapshot.lunarDate?.labelZh === nextSnapshot.lunarDate?.labelZh;
   if (unchanged) return buildState();
   currentConfig = normalized;
   currentSnapshot = nextSnapshot;
@@ -307,24 +313,20 @@ function applyEffectiveContextPercent(
   emit();
 }
 
-export function requestToggleSeasonalControlPanel(
-  action: "toggle" | "open" | "close" = "toggle",
-): void {
-  for (const listener of controlPanelToggleListeners) {
+export function requestOpenExtensionsSidebar(): void {
+  for (const listener of openExtensionsSidebarListeners) {
     try {
-      listener(action);
+      listener();
     } catch {
       // Isolate listener faults
     }
   }
 }
 
-export function subscribeSeasonalControlPanelToggle(
-  listener: (action?: "toggle" | "open" | "close") => void,
-): () => void {
-  controlPanelToggleListeners.add(listener);
+export function subscribeOpenExtensionsSidebar(listener: () => void): () => void {
+  openExtensionsSidebarListeners.add(listener);
   return () => {
-    controlPanelToggleListeners.delete(listener);
+    openExtensionsSidebarListeners.delete(listener);
   };
 }
 

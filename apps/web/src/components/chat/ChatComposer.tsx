@@ -473,6 +473,7 @@ export interface ChatComposerProps {
   keepFullHistory: boolean;
   onToggleKeepFullHistory: () => void;
   onUsageLimitsCommand?: (() => void) | undefined;
+  onOpenExtensionsSidebar?: (() => void) | undefined;
   sideChatAvailable?: boolean;
   sideChatOffered?: boolean;
   sideChatDisabledReason?: string | null;
@@ -4184,6 +4185,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             latestRunStatus={latestMascotThreadRun?.status ?? null}
             promptLength={prompt.length}
             promptActive={prompt.trim().length > 0}
+            onOpenExtensionsSidebar={props.onOpenExtensionsSidebar}
             hidden={
               isBtwComposer ||
               shouldHideComposerMascot({

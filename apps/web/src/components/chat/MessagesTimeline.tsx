@@ -316,6 +316,16 @@ interface MessagesTimelineProps {
   onRevertToTurnCount: (targetTurnCount: number, messageId: MessageId) => void;
   onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   onSendAppMessage?: (text: string) => Promise<void>;
+  onExecuteProposedPlan?: (plan: {
+    readonly id: import("@prismux/core-contracts").PlanId;
+    readonly status: "draft" | "active" | "completed" | "superseded" | "stale";
+    readonly planMarkdown: string;
+  }) => void | Promise<void>;
+  onOpenProposedPlanInSidebar?: (plan: {
+    readonly id: import("@prismux/core-contracts").PlanId;
+    readonly planMarkdown: string;
+  }) => void;
+  executingPlanId?: import("@prismux/core-contracts").PlanId | null;
   onRunShellCommand?: (command: string) => void;
   isRevertingCheckpoint: boolean;
   onImageExpand: (preview: ExpandedImagePreview) => void;
@@ -424,6 +434,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onRevertToTurnCount,
   onUseArtifactTemplate = NOOP_USE_ARTIFACT_TEMPLATE,
   onSendAppMessage,
+  onExecuteProposedPlan,
+  onOpenProposedPlanInSidebar,
+  executingPlanId = null,
   onRunShellCommand,
   isRevertingCheckpoint,
   onImageExpand,
@@ -1420,6 +1433,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onFileOpen,
     onUseArtifactTemplate,
     onSendAppMessage,
+    onExecuteProposedPlan,
+    onOpenProposedPlanInSidebar,
+    executingPlanId,
     onAppFullscreenChange,
     onFileDownload,
     openPullRequest,

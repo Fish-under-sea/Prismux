@@ -60,6 +60,7 @@ import { CSS } from "@dnd-kit/utilities";
 import {
   Bot,
   CircleDotIcon,
+  ClipboardList,
   Smartphone,
   ChevronDown,
   ChevronLeft,
@@ -911,6 +912,8 @@ function surfaceTitle(
       return surface.title;
     case "agent-aux":
       return surface.title || getAuxStrings(normalizeAgentAuxLocale(locale)).panelEmptyHeader;
+    case "plan":
+      return surface.title || (isChineseLocale(locale) ? "执行计划" : resolve(msg("Plan")));
     case "thread":
       // Until the thread's own title loads.
       return resolve(msg("Thread"));
@@ -984,6 +987,8 @@ function SurfaceIcon({
   switch (surface.kind) {
     case "session-assets":
       return <Library className="size-3 shrink-0" />;
+    case "plan":
+      return <ClipboardList className="size-3 shrink-0" />;
     case "preview":
       return <PreviewFavicon capturedUrl={previewCapturedUrl} url={previewUrl} />;
     case "diff":

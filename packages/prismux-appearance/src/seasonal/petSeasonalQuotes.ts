@@ -421,10 +421,10 @@ export const NEUTRAL_FESTIVAL_QUOTES: PetFestivalQuoteTable = {
     ],
   },
   "new-year": {
-    actionLabelZh: "拉响元旦新年礼花",
+    actionLabelZh: "拉响新年礼花",
     actionLabelEn: "Pop the New Year confetti cannon",
     messagesZh: [
-      "🎉 元旦快乐！砰，香槟金彩带与星屑漫天飞舞，新岁精彩启封！",
+      "🎉 新年快乐 · Happy New Year！砰，香槟金彩带与星屑漫天飞舞，新岁精彩启封！",
       "🥂 新年已注入 100% 好运 Buff，愿每一步探索都闪闪发光！",
     ],
     messagesEn: [

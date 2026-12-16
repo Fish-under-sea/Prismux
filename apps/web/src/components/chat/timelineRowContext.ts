@@ -10,6 +10,7 @@ import {
   type EnvironmentId,
   type MessageId,
   type OrchestrationV2TurnItem,
+  type PlanId,
   type RunAttemptId,
   type ScopedThreadRef,
   type ServerProviderSkill,
@@ -70,6 +71,17 @@ export interface TimelineRowSharedState {
   onRevertToTurnCount: (targetTurnCount: number, messageId: MessageId) => void;
   onUseArtifactTemplate: (template: CodexArtifactTemplate) => void;
   onSendAppMessage: ((text: string) => Promise<void>) | undefined;
+  onExecuteProposedPlan?:
+    | ((plan: {
+        readonly id: PlanId;
+        readonly status: "draft" | "active" | "completed" | "superseded" | "stale";
+        readonly planMarkdown: string;
+      }) => void | Promise<void>)
+    | undefined;
+  onOpenProposedPlanInSidebar?:
+    | ((plan: { readonly id: PlanId; readonly planMarkdown: string }) => void)
+    | undefined;
+  executingPlanId?: PlanId | null | undefined;
   onAppFullscreenChange: (rowId: string, fullscreen: boolean) => void;
   onRunShellCommand: ((command: string) => void) | undefined;
   findActive: boolean;

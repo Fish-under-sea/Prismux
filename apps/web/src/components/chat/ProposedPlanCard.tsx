@@ -12,6 +12,7 @@ import {
 import {
   AuthFilesystemWriteScope,
   type EnvironmentId,
+  type PlanId,
   type ScopedThreadRef,
 } from "@prismux/core-contracts";
 import {
@@ -21,10 +22,11 @@ import {
   normalizePlanMarkdownForExport,
 } from "../../proposedPlan";
 import ChatMarkdown from "../ChatMarkdown";
-import { EllipsisIcon } from "lucide-react";
+import { CheckCircle2Icon, EllipsisIcon, PanelRightOpenIcon, PlayIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Spinner } from "../ui/spinner";
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
 import {
@@ -43,19 +45,33 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 
 export const ProposedPlanCard = memo(function ProposedPlanCard({
+  planId,
   planMarkdown,
   environmentId,
   threadRef,
   cwd,
   workspaceRoot,
   findActive = false,
+  isImplemented = false,
+  isExecuting = false,
+  isWorking = false,
+  canExecute = true,
+  onExecutePlan,
+  onOpenInSidebar,
 }: {
+  planId?: PlanId | undefined;
   planMarkdown: string;
   environmentId: EnvironmentId;
   threadRef?: ScopedThreadRef | undefined;
   cwd: string | undefined;
   workspaceRoot: string | undefined;
   findActive?: boolean;
+  isImplemented?: boolean;
+  isExecuting?: boolean;
+  isWorking?: boolean;
+  canExecute?: boolean;
+  onExecutePlan?: (() => void | Promise<void>) | undefined;
+  onOpenInSidebar?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -244,6 +260,58 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
           </div>
         ) : null}
       </div>
+
+      {onExecutePlan || onOpenInSidebar ? (
+        <div
+          data-proposed-plan-actions="true"
+          data-plan-id={planId ? String(planId) : undefined}
+          className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-3"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            {isImplemented ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-success/30 bg-success/12 px-2 py-0.5 text-3xs font-medium text-success-foreground">
+                <CheckCircle2Icon className="size-3" aria-hidden="true" />
+                <span>{gt("Executed")}</span>
+              </span>
+            ) : null}
+            {onOpenInSidebar ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                data-plan-open-sidebar-button="true"
+                onClick={onOpenInSidebar}
+              >
+                <PanelRightOpenIcon className="size-3.5" aria-hidden="true" />
+                <span>{gt("Open in sidebar")}</span>
+              </Button>
+            ) : null}
+          </div>
+          {onExecutePlan ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="default"
+              data-plan-execute-button="true"
+              disabled={!canExecute || isExecuting || isWorking}
+              onClick={() => {
+                if (canExecute && !isExecuting && !isWorking) {
+                  void onExecutePlan();
+                }
+              }}
+            >
+              {isExecuting ? (
+                <Spinner className="size-3.5" />
+              ) : (
+                <PlayIcon className="size-3.5 fill-current" aria-hidden="true" />
+              )}
+              <span>
+                {isExecuting ? gt("Executing…") : isImplemented ? gt("Run again") : gt("Proceed")}
+              </span>
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
 
       <Dialog
         open={isSaveDialogOpen}

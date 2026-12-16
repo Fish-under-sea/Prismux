@@ -1,19 +1,26 @@
 import { ComposerMascotCard, type MascotCardInstallState } from "@prismux/appearance";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 import {
   bumpLocalMascotConfigRevision,
   COMPOSER_MASCOTS_PLUGIN_ID,
   COMPOSER_MASCOT_CONFIG_CHANGED_EVENT,
   DEFAULT_MASCOT_PLUGIN_CONFIG,
+  dispatchComposerMascotAction,
   normalizeMascotConfig,
   readLocalOverrideHarnessId,
+  resolveMascotBrandId,
   writeLocalOverrideHarnessId,
   type MascotPluginConfig,
 } from "../../components/chat/ComposerMascotRoofStage";
 import { MASCOT_DEFAULT_POSITION_RATIO } from "../../components/chat/composerMascotFsm";
-import type { MascotCatalogEntry } from "../../components/chat/composerMascotHarness";
+import {
+  resolveMascotDisplayLabel,
+  type MascotCatalogEntry,
+} from "../../components/chat/composerMascotHarness";
+import { AgentBrandLogo } from "../agentBrand";
 import { useOptionalPrismuxRuntime } from "../PrismuxRuntimeProvider";
+import { getSeasonalBridgeState, subscribeSeasonalBridge } from "../seasonal/seasonalSceneBridge";
 import { PRISMUX_PLUGINS_CHANGED_EVENT } from "./plugins/SettingsPluginSidebarFooter";
 
 interface InstalledPluginsResponse {
@@ -36,6 +43,7 @@ interface MascotPluginManifestResponse {
 }
 
 export interface ComposerMascotSettingsCardProps {
+  readonly id?: string;
   readonly compact?: boolean;
   readonly onOpenPluginCenter?: () => void;
   readonly className?: string;
@@ -43,15 +51,22 @@ export interface ComposerMascotSettingsCardProps {
 
 /**
  * Host daemon adapter connecting `@prismux/appearance`'s `ComposerMascotCard` to the live
- * `composer-mascots` plugin runtime routes and cross-surface config sync events.
+ * `composer-mascots` plugin runtime routes, brand logos, seasonal bridge, and roof actions.
+ * Returns `null` when the `composer-mascots` plugin is not installed or inactive.
  */
 export function ComposerMascotSettingsCard({
+  id,
   compact = false,
   onOpenPluginCenter,
   className,
 }: ComposerMascotSettingsCardProps) {
   const runtime = useOptionalPrismuxRuntime();
   const daemon = runtime?.daemon ?? null;
+  const seasonalBridge = useSyncExternalStore(
+    subscribeSeasonalBridge,
+    getSeasonalBridgeState,
+    getSeasonalBridgeState,
+  );
 
   const [installState, setInstallState] = useState<MascotCardInstallState>("loading");
   const [catalog, setCatalog] = useState<ReadonlyArray<MascotCatalogEntry>>([]);
@@ -59,7 +74,7 @@ export function ComposerMascotSettingsCard({
     normalizeMascotConfig(DEFAULT_MASCOT_PLUGIN_CONFIG, readLocalOverrideHarnessId()),
   );
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- subscribes to daemon plugin lifecycle & roof-stage quick menu config updates
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- subscribes to daemon plugin lifecycle & roof-stage config updates
   useEffect(() => {
     if (!daemon) return;
 
@@ -131,6 +146,9 @@ export function ComposerMascotSettingsCard({
   }, [daemon]);
 
   const effectiveInstallState: MascotCardInstallState = daemon ? installState : "offline";
+  if (effectiveInstallState !== "active") {
+    return null;
+  }
 
   const handlePatchConfig = (patch: Partial<MascotPluginConfig>) => {
     bumpLocalMascotConfigRevision();
@@ -154,12 +172,36 @@ export function ComposerMascotSettingsCard({
       .catch(() => undefined);
   };
 
+  const detectedHarnessId = seasonalBridge.activePetHarnessId ?? catalog[0]?.harnessId ?? "claude";
+  const detectedHarnessLabel = resolveMascotDisplayLabel(detectedHarnessId, catalog);
+
   return (
     <ComposerMascotCard
+      {...(id ? { id } : {})}
       installState={effectiveInstallState}
       config={config}
       catalog={catalog}
       defaultPositionRatio={MASCOT_DEFAULT_POSITION_RATIO}
+      detectedHarnessId={detectedHarnessId}
+      detectedHarnessLabel={detectedHarnessLabel}
+      renderBrandIcon={(harnessId, size) => (
+        <AgentBrandLogo
+          provider={resolveMascotBrandId(harnessId)}
+          size={size}
+          online
+          breathing={false}
+        />
+      )}
+      seasonalActive={seasonalBridge.snapshot.active}
+      seasonalBadgeLabel={seasonalBridge.snapshot.badgeZh}
+      seasonalPropLabel={seasonalBridge.snapshot.propNameZh}
+      canPlayWithSeasonalProp={seasonalBridge.registeredProp !== null}
+      onPlayWithSeasonalProp={() => dispatchComposerMascotAction("play-prop")}
+      onResetPosition={() => {
+        dispatchComposerMascotAction("reset-position");
+        handlePatchConfig({ positionXRatio: MASCOT_DEFAULT_POSITION_RATIO });
+      }}
+      onRest={() => dispatchComposerMascotAction("rest")}
       onPatchConfig={handlePatchConfig}
       {...(onOpenPluginCenter ? { onOpenPluginCenter } : {})}
       compact={compact}

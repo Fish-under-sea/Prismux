@@ -12,6 +12,7 @@ import { ChevronDownIcon } from "lucide-react";
 import {
   createContext,
   memo,
+  type CSSProperties,
   type ReactNode,
   useContext,
   useEffect,
@@ -25,8 +26,15 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import {
+  normalizeProviderAccentColor,
+  providerAccentForegroundColor,
+  providerInstanceInitials,
+} from "@prismux/client-runtime/state/provider-instance-display";
+import { AgentBrandLogo } from "../../prismux/agentBrand";
 import { ModelPickerContent, resolveModelPickerSelectedModel } from "./ModelPickerContent";
 import {
+  resolveModelRowBrandId,
   retainedModelWhileProviderLocked,
   shouldScopeModelPickerToActiveAgent,
 } from "./ProviderModelPicker.logic";
@@ -412,6 +420,13 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     : triggerTitle;
   const showInstanceBadge =
     activeEntry !== null && shouldShowInstanceBadge(activeEntry, props.instanceEntries);
+  const selectedModelBrandId = resolveModelRowBrandId({
+    slug: selectedModel?.slug ?? props.model,
+    name: selectedModel?.name,
+  });
+  const activeEntryAccentColor = activeEntry
+    ? normalizeProviderAccentColor(activeEntry.accentColor)
+    : undefined;
 
   const setIsMenuOpen = (open: boolean) => {
     props.onOpenChange?.(open);
@@ -567,6 +582,10 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     return {
       ...selection,
       entry,
+      brandId: resolveModelRowBrandId({
+        slug: model?.slug ?? selection.model,
+        name: model?.name,
+      }),
       label: model
         ? withUnavailable(
             props.displayFullModelName
@@ -740,23 +759,34 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               className="flex shrink-0 items-center -space-x-1"
               aria-hidden="true"
             >
-              {selectedEntries
-                .slice(0, 3)
-                .map((selection) =>
-                  selection.entry ? (
-                    <ProviderInstanceIcon
-                      key={`${selection.instanceId}:${selection.model}`}
-                      driverKind={selection.entry.driverKind}
-                      displayName={selection.entry.displayName}
-                      instanceId={selection.entry.instanceId}
-                      accentColor={selection.entry.accentColor}
-                      acpRegistryAgentId={selection.entry.acpRegistryAgentId}
-                      acpRegistryIconUrl={selection.entry.acpRegistryIconUrl}
-                      className="size-4 rounded-full bg-(--chat-composer-glass-surface,var(--background)) ring-2 ring-(--chat-composer-glass-surface,var(--background))"
-                      iconClassName="size-4"
+              {selectedEntries.slice(0, 3).map((selection) =>
+                selection.brandId !== null ? (
+                  <span
+                    key={`${selection.instanceId}:${selection.model}`}
+                    data-model-trigger-brand={selection.brandId}
+                    className="inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-(--chat-composer-glass-surface,var(--background)) ring-2 ring-(--chat-composer-glass-surface,var(--background))"
+                  >
+                    <AgentBrandLogo
+                      provider={selection.brandId}
+                      size={16}
+                      className="size-4 shrink-0"
+                      iconClassName="size-4 text-foreground"
                     />
-                  ) : null,
-                )}
+                  </span>
+                ) : selection.entry ? (
+                  <ProviderInstanceIcon
+                    key={`${selection.instanceId}:${selection.model}`}
+                    driverKind={selection.entry.driverKind}
+                    displayName={selection.entry.displayName}
+                    instanceId={selection.entry.instanceId}
+                    accentColor={selection.entry.accentColor}
+                    acpRegistryAgentId={selection.entry.acpRegistryAgentId}
+                    acpRegistryIconUrl={selection.entry.acpRegistryIconUrl}
+                    className="size-4 rounded-full bg-(--chat-composer-glass-surface,var(--background)) ring-2 ring-(--chat-composer-glass-surface,var(--background))"
+                    iconClassName="size-4"
+                  />
+                ) : null,
+              )}
               {selectedEntries.length > 3 ? (
                 <span className="relative z-30 flex size-4 items-center justify-center rounded-full bg-(--chat-composer-glass-surface,var(--background)) text-3xs ring-2 ring-(--chat-composer-glass-surface,var(--background))">
                   +{selectedEntries.length - 3}
@@ -765,23 +795,64 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             </span>
           ) : activeEntry && props.triggerLabel === undefined ? (
             // Narrow compacted composers hide the provider icon before truncating the name.
-            <span data-chat-provider-model-picker-icon className="contents">
-              <ProviderInstanceIcon
-                driverKind={activeEntry.driverKind}
-                displayName={activeEntry.displayName}
-                instanceId={activeEntry.instanceId}
-                accentColor={activeEntry.accentColor}
-                acpRegistryAgentId={activeEntry.acpRegistryAgentId}
-                acpRegistryIconUrl={activeEntry.acpRegistryIconUrl}
-                showBadge={showInstanceBadge}
-                className="size-4"
-                iconClassName={cn("size-4", props.activeProviderIconClassName)}
-                indicatorBackground={props.instanceIndicatorBackground ?? "var(--contrast-input)"}
-                badgeClassName={cn(
-                  "right-[-0.125rem] bottom-[-0.125rem] h-3 min-w-3 px-0.5 text-5xs",
-                  size === "xs" && "shadow-none",
-                )}
-              />
+            <span
+              data-chat-provider-model-picker-icon
+              data-model-trigger-brand={selectedModelBrandId ?? "provider"}
+              className="contents"
+            >
+              {selectedModelBrandId !== null ? (
+                <span className="relative isolate z-30 inline-flex size-4 shrink-0 items-center justify-center overflow-visible">
+                  <AgentBrandLogo
+                    provider={selectedModelBrandId}
+                    size={16}
+                    className="size-4 shrink-0"
+                    iconClassName={cn("size-4 text-foreground", props.activeProviderIconClassName)}
+                  />
+                  {showInstanceBadge ? (
+                    <span
+                      className={cn(
+                        "pointer-events-none absolute right-[-0.125rem] bottom-[-0.125rem] z-10 flex h-3 min-w-3 items-center justify-center rounded-full border px-0.5 text-5xs font-semibold leading-none shadow-sm",
+                        activeEntryAccentColor
+                          ? "bg-(--provider-accent) text-(--provider-accent-foreground)"
+                          : "bg-card text-muted-foreground",
+                        size === "xs" && "shadow-none",
+                      )}
+                      style={
+                        {
+                          borderColor: props.instanceIndicatorBackground ?? "var(--contrast-input)",
+                          ...(activeEntryAccentColor
+                            ? {
+                                "--provider-accent": activeEntryAccentColor,
+                                "--provider-accent-foreground":
+                                  providerAccentForegroundColor(activeEntryAccentColor),
+                              }
+                            : {}),
+                        } as CSSProperties
+                      }
+                      aria-hidden
+                    >
+                      {providerInstanceInitials(activeEntry.displayName)}
+                    </span>
+                  ) : null}
+                </span>
+              ) : (
+                <ProviderInstanceIcon
+                  driverKind={activeEntry.driverKind}
+                  displayName={activeEntry.displayName}
+                  instanceId={activeEntry.instanceId}
+                  accentColor={activeEntry.accentColor}
+                  acpRegistryAgentId={activeEntry.acpRegistryAgentId}
+                  acpRegistryIconUrl={activeEntry.acpRegistryIconUrl}
+                  showBadge={showInstanceBadge}
+                  className="size-4"
+                  iconClassName={cn("size-4", props.activeProviderIconClassName)}
+                  indicatorBackground={props.instanceIndicatorBackground ?? "var(--contrast-input)"}
+                  badgeClassName={cn(
+                    "right-[-0.125rem] bottom-[-0.125rem] h-3 min-w-3 px-0.5 text-5xs",
+                    size === "xs" && "shadow-none",
+                  )}
+                />
+              )}
             </span>
           ) : null}
           {props.isComposerOwned ? (

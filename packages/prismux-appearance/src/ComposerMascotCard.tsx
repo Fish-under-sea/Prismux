@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import type { ReactNode } from "react";
 
 export type MascotCardDisplayMode = "peek-first" | "full";
 export type MascotCardPixelSize = 48 | 64 | 80;
@@ -27,12 +27,26 @@ export interface MascotCardCatalogEntry {
 }
 
 export interface ComposerMascotCardProps {
+  readonly id?: string;
   readonly installState: MascotCardInstallState;
   readonly config: MascotCardConfig;
   readonly catalog: ReadonlyArray<MascotCardCatalogEntry>;
   readonly defaultPositionRatio?: number;
   readonly onPatchConfig: (patch: Partial<MascotCardConfig>) => void;
   readonly onOpenPluginCenter?: () => void;
+  /** Live active/detected harness ID so the card mirrors the roof mascot identity strip. */
+  readonly detectedHarnessId?: string | null;
+  readonly detectedHarnessLabel?: string | null;
+  /** Optional host renderer for real AI brand logos (e.g. `<AgentBrandLogo />`). */
+  readonly renderBrandIcon?: (harnessId: string, size: number) => ReactNode;
+  /** Optional seasonal status & roof-prop trigger mirrored from the old quick menu. */
+  readonly seasonalActive?: boolean;
+  readonly seasonalBadgeLabel?: string | null;
+  readonly seasonalPropLabel?: string | null;
+  readonly canPlayWithSeasonalProp?: boolean;
+  readonly onPlayWithSeasonalProp?: () => void;
+  readonly onResetPosition?: () => void;
+  readonly onRest?: () => void;
   /** Compact variant tailored for the narrow 320–420px right sidebar Extensions tab. */
   readonly compact?: boolean;
   readonly className?: string;
@@ -41,482 +55,316 @@ export interface ComposerMascotCardProps {
 const MODE_OPTIONS: ReadonlyArray<{
   readonly id: MascotCardDisplayMode;
   readonly label: string;
-  readonly compactLabel: string;
 }> = [
-  { id: "peek-first", label: "探头优先", compactLabel: "探头" },
-  { id: "full", label: "完整站立", compactLabel: "完整" },
+  { id: "peek-first", label: "探头优先" },
+  { id: "full", label: "常驻站立" },
 ];
 
 const SIZE_OPTIONS: ReadonlyArray<{
   readonly px: MascotCardPixelSize;
   readonly label: string;
-  readonly compactLabel: string;
 }> = [
-  { px: 48, label: "精致 48px", compactLabel: "48px" },
-  { px: 64, label: "推荐 64px", compactLabel: "64px" },
-  { px: 80, label: "醒目 80px", compactLabel: "80px" },
+  { px: 48, label: "48px" },
+  { px: 64, label: "64px" },
+  { px: 80, label: "80px" },
 ];
 
-function resolveMascotStatusLabel(
-  installState: MascotCardInstallState,
-  config: MascotCardConfig,
-  catalog: ReadonlyArray<MascotCardCatalogEntry>,
-): string {
-  if (installState === "not-installed") return "未安装插件";
-  if (installState === "disabled") return "插件已停用";
-  if (installState === "offline") return "等待本地服务";
-  if (installState === "loading") return "同步中…";
-  if (!config.enabled) return "已休息";
-  if (config.overrideHarnessId) {
-    const match = catalog.find((item) => item.harnessId === config.overrideHarnessId);
-    return `${match?.displayName ?? config.overrideHarnessId} · ${config.sizePx}px`;
-  }
-  return `跟随模型 · ${config.sizePx}px`;
-}
-
 /**
- * Pure presentational Composer Pixel Pet (灵檐像素伴宠) settings card.
- * Shared by `/settings/appearance` ("拓展" tab, full mode) and right-sidebar ("拓展" tab, compact mode).
+ * Pure presentational Composer Pixel Pet (灵檐像素伴宠) control card.
+ * Shared by `/settings/appearance` ("拓展" tab) and right-sidebar ("拓展" tab).
+ * Strictly omitted when the `composer-mascots` plugin is not installed (`installState === "not-installed"`).
  */
 export function ComposerMascotCard({
+  id,
   installState,
   config,
   catalog,
   defaultPositionRatio = 0.14,
   onPatchConfig,
-  onOpenPluginCenter,
+  detectedHarnessId = null,
+  detectedHarnessLabel = null,
+  renderBrandIcon,
+  seasonalActive = false,
+  seasonalBadgeLabel = null,
+  seasonalPropLabel = null,
+  canPlayWithSeasonalProp = false,
+  onPlayWithSeasonalProp,
+  onResetPosition,
+  onRest,
   compact = false,
   className,
 }: ComposerMascotCardProps) {
+  // Never render the Pet panel when the plugin is not installed or inactive.
+  if (installState !== "active") {
+    return null;
+  }
+
   const readyMascots = catalog.filter((item) => item.status === "ready" && item.hasAtlas);
-  const statusLabel = resolveMascotStatusLabel(installState, config, catalog);
-  const isActivePlugin = installState === "active";
-  const isAutoFollow = config.overrideHarnessId === null;
+  const isOverridden = config.overrideHarnessId !== null;
+  const effectiveDetectedId = detectedHarnessId ?? readyMascots[0]?.harnessId ?? "claude";
+  const effectiveActiveId = config.overrideHarnessId ?? effectiveDetectedId;
+  const activeEntry = readyMascots.find((item) => item.harnessId === effectiveActiveId) ?? null;
+  const detectedEntry = readyMascots.find((item) => item.harnessId === effectiveDetectedId) ?? null;
+  const activeLabel = activeEntry?.displayName ?? detectedHarnessLabel ?? effectiveActiveId;
+  const detectedLabel = detectedEntry?.displayName ?? detectedHarnessLabel ?? effectiveDetectedId;
 
-  if (compact) {
-    return (
-      <section
-        className={["pmx-inline-section", "pmx-mascot-card", className ?? ""]
-          .filter(Boolean)
-          .join(" ")}
-        data-pmx-mascot-settings-card="1"
-        data-pmx-mascot-install-state={installState}
-      >
-        <div className="pmx-inline-section__head">
-          <span className="pmx-inline-section__title">灵檐像素伴宠（Pet）</span>
-          <span className="pmx-inline-section__hint">{statusLabel}</span>
-        </div>
+  const rootClassName = [
+    compact ? "pmx-inline-section" : "pmx-appearance ilook-sec-card",
+    "pmx-seasonal-card",
+    "pmx-mascot-card",
+    compact ? "is-compact" : "",
+    className ?? "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 
-        {!isActivePlugin ? (
-          <div className="pmx-boot-toggle-row">
-            <div className="pmx-boot-toggle-meta">
-              <span className="pmx-boot-toggle-lbl">
-                {installState === "not-installed"
-                  ? "尚未安装「灵檐像素伴宠」插件"
-                  : installState === "disabled"
-                    ? "「灵檐像素伴宠」插件当前已停用"
-                    : "正在连接灵檐像素伴宠服务"}
+  return (
+    <section
+      id={id}
+      className={rootClassName}
+      data-pmx-mascot-settings-card="1"
+      data-pmx-mascot-install-state={installState}
+      data-pmx-mascot-surface={compact ? "sidebar" : "settings"}
+    >
+      {/* Identity Header Strip: brand icon + active mascot name + Auto/Pinned pill + model count + toggle */}
+      <div className="pmx-mascot-header">
+        <div className="pmx-mascot-identity">
+          <span className="pmx-mascot-brand-chip" aria-hidden="true">
+            {renderBrandIcon ? (
+              renderBrandIcon(effectiveActiveId, 16)
+            ) : (
+              <span
+                className="pmx-seasonal-status-dot"
+                style={{ background: "var(--pmx-accent, #5e9bff)" }}
+              />
+            )}
+          </span>
+          <div className="pmx-mascot-identity-copy">
+            <div className="pmx-mascot-identity-row">
+              <span className={compact ? "pmx-inline-section__title" : "ilook-box-title"}>
+                {activeLabel}
               </span>
-              <span className="pmx-boot-toggle-note">
-                在插件中心启用后，可在输入框顶檐与当前模型及节气彩蛋实时互动。
+              <span className={`pmx-mascot-mode-pill${isOverridden ? " is-pinned" : ""}`}>
+                {isOverridden ? "固定" : "自动"}
               </span>
             </div>
-            {onOpenPluginCenter ? (
-              <button
-                type="button"
-                className="pbtn sm"
-                data-pmx-mascot-open-plugins="1"
-                onClick={onOpenPluginCenter}
-              >
-                插件中心
-              </button>
+            {!compact ? (
+              <span className="pmx-seasonal-meta-note">灵檐像素伴宠（Pet） · 跟随当前对话模型</span>
             ) : null}
           </div>
-        ) : (
-          <>
-            <div className="pmx-boot-toggle-row">
-              <div className="pmx-boot-toggle-meta">
-                <span className="pmx-boot-toggle-lbl">显示输入框顶檐伴宠</span>
-                <span className="pmx-boot-toggle-note">
-                  自动感应当前对话模型切换形象，支持点击抚摸与水平拖拽。
+        </div>
+
+        <div className="pmx-mascot-header-right">
+          <span className="pmx-mascot-count-label">{`${readyMascots.length} 款模型`}</span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={config.enabled}
+            aria-label="显示输入框顶檐伴宠"
+            data-pmx-mascot-enabled-toggle="1"
+            data-checked={config.enabled ? "1" : "0"}
+            className="pmx-switch"
+            onClick={() => onPatchConfig({ enabled: !config.enabled })}
+          >
+            <span className="pmx-switch-thumb" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
+      {config.enabled ? (
+        <div className="pmx-mascot-body">
+          {/* Auto-Follow Banner */}
+          <button
+            type="button"
+            role="radio"
+            aria-checked={!isOverridden}
+            data-pmx-mascot-harness="auto"
+            className={`pmx-mascot-auto-banner${!isOverridden ? " is-active" : ""}`}
+            onClick={() => onPatchConfig({ overrideHarnessId: null })}
+          >
+            <span className="pmx-mascot-auto-left">
+              <span className="pmx-mascot-auto-star" aria-hidden="true">
+                ✦
+              </span>
+              <span>自动 · 跟随模型</span>
+            </span>
+            <span className="pmx-mascot-auto-right">
+              {renderBrandIcon ? (
+                <span className="pmx-mascot-chip-icon" aria-hidden="true">
+                  {renderBrandIcon(effectiveDetectedId, 13)}
                 </span>
+              ) : null}
+              <span>{detectedLabel}</span>
+              {!isOverridden ? (
+                <span className="pmx-mascot-check" aria-hidden="true">
+                  ✓
+                </span>
+              ) : null}
+            </span>
+          </button>
+
+          {/* 12 AI Companion Model Grid with real brand icons */}
+          {readyMascots.length > 0 ? (
+            <div
+              className="pmx-mascot-model-grid"
+              data-pmx-mascot-grid="1"
+              role="radiogroup"
+              aria-label="伴宠形象选择"
+            >
+              {readyMascots.map((entry) => {
+                const isPinnedTarget = isOverridden && config.overrideHarnessId === entry.harnessId;
+                const isAutoTarget = !isOverridden && effectiveDetectedId === entry.harnessId;
+                return (
+                  <button
+                    key={entry.harnessId}
+                    type="button"
+                    role="radio"
+                    aria-checked={isPinnedTarget}
+                    aria-label={entry.displayName}
+                    data-pmx-mascot-harness={entry.harnessId}
+                    className={`pmx-mascot-model-chip${
+                      isPinnedTarget ? " is-pinned" : isAutoTarget ? " is-auto-target" : ""
+                    }`}
+                    onClick={() =>
+                      onPatchConfig({
+                        overrideHarnessId: isPinnedTarget ? null : entry.harnessId,
+                      })
+                    }
+                  >
+                    {renderBrandIcon ? (
+                      <span className="pmx-mascot-chip-icon" aria-hidden="true">
+                        {renderBrandIcon(entry.harnessId, 14)}
+                      </span>
+                    ) : null}
+                    <span className="pmx-mascot-chip-label">{entry.displayName}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+
+          {/* Posture & Size Controls */}
+          <div className="pmx-seasonal-controls-surface">
+            <div className="pmx-seasonal-control-row">
+              <span className="pmx-seasonal-group-label">栖息姿态</span>
+              <div className="pmx-seasonal-seg" role="radiogroup" aria-label="栖息姿态">
+                {MODE_OPTIONS.map((opt) => {
+                  const active = config.mode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      data-pmx-mascot-mode={opt.id}
+                      className={`pmx-seasonal-seg-btn${active ? " is-active" : ""}`}
+                      onClick={() => onPatchConfig({ mode: opt.id })}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="pmx-seasonal-control-divider" aria-hidden="true" />
+
+            <div className="pmx-seasonal-control-row">
+              <span className="pmx-seasonal-group-label">体型尺寸</span>
+              <div className="pmx-seasonal-seg" role="radiogroup" aria-label="体型尺寸">
+                {SIZE_OPTIONS.map((opt) => {
+                  const active = config.sizePx === opt.px;
+                  return (
+                    <button
+                      key={opt.px}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      data-pmx-mascot-size={opt.px}
+                      className={`pmx-seasonal-seg-btn${active ? " is-active" : ""}`}
+                      onClick={() => onPatchConfig({ sizePx: opt.px })}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Seasonal Interaction + Send Pet to Play */}
+          <div className="pmx-seasonal-controls-surface">
+            <div className="pmx-seasonal-control-row">
+              <div className="pmx-mascot-seasonal-title">
+                <span className="pmx-seasonal-group-label">节气互动</span>
+                {seasonalActive && seasonalBadgeLabel ? (
+                  <span className="pmx-seasonal-meta-pill">{seasonalBadgeLabel}</span>
+                ) : null}
               </div>
               <button
                 type="button"
                 role="switch"
-                aria-checked={config.enabled}
-                aria-label="显示输入框顶檐伴宠"
-                data-pmx-mascot-enabled-toggle="1"
-                data-checked={config.enabled ? "1" : "0"}
+                aria-checked={config.seasonalInteractionEnabled}
+                aria-label="伴宠节气与节日互动"
+                data-pmx-mascot-seasonal-toggle="1"
+                data-checked={config.seasonalInteractionEnabled ? "1" : "0"}
                 className="pmx-switch"
-                onClick={() => onPatchConfig({ enabled: !config.enabled })}
+                onClick={() =>
+                  onPatchConfig({
+                    seasonalInteractionEnabled: !config.seasonalInteractionEnabled,
+                  })
+                }
               >
                 <span className="pmx-switch-thumb" aria-hidden="true" />
               </button>
             </div>
 
-            {config.enabled ? (
-              <div
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: "8px",
-                  marginTop: "8px",
-                }}
+            {seasonalActive && config.seasonalInteractionEnabled && onPlayWithSeasonalProp ? (
+              <button
+                type="button"
+                className="pmx-mascot-play-btn"
+                data-pmx-mascot-play-prop="1"
+                disabled={!canPlayWithSeasonalProp}
+                onClick={onPlayWithSeasonalProp}
               >
-                <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
-                  <div
-                    className="pmx-seasonal-seg"
-                    role="radiogroup"
-                    aria-label="伴宠展示姿态"
-                    style={{ flex: 1 }}
-                  >
-                    {MODE_OPTIONS.map((opt) => {
-                      const active = config.mode === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={active}
-                          data-pmx-mascot-mode={opt.id}
-                          className={`pmx-seasonal-seg-btn${active ? " is-active" : ""}`}
-                          onClick={() => onPatchConfig({ mode: opt.id })}
-                        >
-                          {opt.compactLabel}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div
-                    className="pmx-seasonal-seg"
-                    role="radiogroup"
-                    aria-label="伴宠尺寸"
-                    style={{ flex: 1.2 }}
-                  >
-                    {SIZE_OPTIONS.map((opt) => {
-                      const active = config.sizePx === opt.px;
-                      return (
-                        <button
-                          key={opt.px}
-                          type="button"
-                          role="radio"
-                          aria-checked={active}
-                          data-pmx-mascot-size={opt.px}
-                          className={`pmx-seasonal-seg-btn${active ? " is-active" : ""}`}
-                          onClick={() => onPatchConfig({ sizePx: opt.px })}
-                        >
-                          {opt.compactLabel}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {readyMascots.length > 0 ? (
-                  <div
-                    role="group"
-                    aria-label="伴宠形象选择"
-                    style={{ display: "flex", flexWrap: "wrap", gap: "5px" }}
-                  >
-                    <button
-                      type="button"
-                      className={`pbtn sm${isAutoFollow ? " al" : ""}`}
-                      data-pmx-mascot-harness="auto"
-                      aria-pressed={isAutoFollow}
-                      onClick={() => onPatchConfig({ overrideHarnessId: null })}
-                    >
-                      跟随模型
-                    </button>
-                    {readyMascots.map((entry) => {
-                      const active = config.overrideHarnessId === entry.harnessId;
-                      return (
-                        <button
-                          key={entry.harnessId}
-                          type="button"
-                          className={`pbtn sm${active ? " al" : ""}`}
-                          data-pmx-mascot-harness={entry.harnessId}
-                          aria-pressed={active}
-                          onClick={() =>
-                            onPatchConfig({
-                              overrideHarnessId: active ? null : entry.harnessId,
-                            })
-                          }
-                        >
-                          {entry.displayName}
-                        </button>
-                      );
-                    })}
-                  </div>
-                ) : null}
-
-                <div className="pmx-boot-toggle-row">
-                  <div className="pmx-boot-toggle-meta">
-                    <span className="pmx-boot-toggle-lbl">节气与节日互动</span>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={config.seasonalInteractionEnabled}
-                    aria-label="伴宠节气与节日互动"
-                    data-pmx-mascot-seasonal-toggle="1"
-                    data-checked={config.seasonalInteractionEnabled ? "1" : "0"}
-                    className="pmx-switch"
-                    onClick={() =>
-                      onPatchConfig({
-                        seasonalInteractionEnabled: !config.seasonalInteractionEnabled,
-                      })
-                    }
-                  >
-                    <span className="pmx-switch-thumb" aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
+                {seasonalPropLabel ? `派去玩「${seasonalPropLabel}」` : "派去互动屋檐小景"}
+              </button>
             ) : null}
-          </>
-        )}
-      </section>
-    );
-  }
-
-  return (
-    <section
-      className={["pmx-appearance", "ilook-sec-card", "pmx-seasonal-card", className ?? ""]
-        .filter(Boolean)
-        .join(" ")}
-      data-pmx-mascot-settings-card="1"
-      data-pmx-mascot-install-state={installState}
-    >
-      <div className="pmx-seasonal-header">
-        <div className="pmx-seasonal-header-copy">
-          <span className="ilook-box-title">灵檐像素伴宠（Pet）</span>
-          <span className="ilook-box-note">
-            在输入框顶檐常驻可爱的模型像素伴宠：默认自动跟随当前对话模型切换角色，支持抚摸互动、水平拖拽、尺寸姿态调节以及与二十四节气
-            / 中西节日屋檐彩蛋联动。
-          </span>
-        </div>
-        <span className="pmx-seasonal-status-badge" data-pmx-mascot-badge="1">
-          <span
-            className="pmx-seasonal-status-dot"
-            aria-hidden="true"
-            style={{
-              backgroundColor:
-                isActivePlugin && config.enabled ? "var(--pmx-accent, #38bdf8)" : "var(--g4)",
-            }}
-          />
-          <span>{statusLabel}</span>
-        </span>
-      </div>
-
-      {!isActivePlugin ? (
-        <div className="pmx-seasonal-master-strip">
-          <div className="pmx-seasonal-master-meta">
-            <span className="pmx-boot-toggle-lbl">
-              {installState === "not-installed"
-                ? "官方「灵檐像素伴宠」插件尚未安装"
-                : installState === "disabled"
-                  ? "官方「灵檐像素伴宠」插件已停用"
-                  : "正在等待本地服务加载伴宠插件"}
-            </span>
-            <span className="pmx-seasonal-meta-note">
-              在插件中心安装并启用「灵檐像素伴宠」后，即可在此统一管理伴宠外观、尺寸与季节联动。
-            </span>
-          </div>
-          {onOpenPluginCenter ? (
-            <button
-              type="button"
-              className="pbtn sm"
-              data-pmx-mascot-open-plugins="1"
-              onClick={onOpenPluginCenter}
-            >
-              前往插件中心
-            </button>
-          ) : null}
-        </div>
-      ) : (
-        <>
-          <div className="pmx-seasonal-master-strip">
-            <div className="pmx-seasonal-master-meta">
-              <span className="pmx-boot-toggle-lbl">启用输入框顶檐像素伴宠</span>
-              <span className="pmx-seasonal-meta-note">
-                关闭后伴宠将暂时退居后台休息，不占用任何画布与动画开销；再次开启立即回归。
-              </span>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={config.enabled}
-              aria-label="启用输入框顶檐像素伴宠"
-              data-pmx-mascot-enabled-toggle="1"
-              data-checked={config.enabled ? "1" : "0"}
-              className="pmx-switch"
-              onClick={() => onPatchConfig({ enabled: !config.enabled })}
-            >
-              <span className="pmx-switch-thumb" aria-hidden="true" />
-            </button>
           </div>
 
-          {config.enabled ? (
-            <>
-              <div className="pmx-seasonal-controls-surface">
-                <div className="pmx-seasonal-control-row">
-                  <div className="pmx-seasonal-control-label">
-                    <span className="pmx-seasonal-group-label">展示姿态</span>
-                    <span className="pmx-seasonal-group-hint">
-                      选择平时从输入框顶檐探头观察，或完整站立在顶檐之上
-                    </span>
-                  </div>
-                  <div className="pmx-seasonal-seg" role="radiogroup" aria-label="伴宠展示姿态">
-                    {MODE_OPTIONS.map((opt) => {
-                      const active = config.mode === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={active}
-                          data-pmx-mascot-mode={opt.id}
-                          className={`pmx-seasonal-seg-btn${active ? " is-active" : ""}`}
-                          onClick={() => onPatchConfig({ mode: opt.id })}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="pmx-seasonal-control-divider" aria-hidden="true" />
-
-                <div className="pmx-seasonal-control-row">
-                  <div className="pmx-seasonal-control-label">
-                    <span className="pmx-seasonal-group-label">伴宠尺寸</span>
-                    <span className="pmx-seasonal-group-hint">调节像素伴宠在屋檐上的渲染大小</span>
-                  </div>
-                  <div className="pmx-seasonal-seg" role="radiogroup" aria-label="伴宠尺寸">
-                    {SIZE_OPTIONS.map((opt) => {
-                      const active = config.sizePx === opt.px;
-                      return (
-                        <button
-                          key={opt.px}
-                          type="button"
-                          role="radio"
-                          aria-checked={active}
-                          data-pmx-mascot-size={opt.px}
-                          className={`pmx-seasonal-seg-btn${active ? " is-active" : ""}`}
-                          onClick={() => onPatchConfig({ sizePx: opt.px })}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="pmx-seasonal-control-divider" aria-hidden="true" />
-
-                <div className="pmx-seasonal-control-row">
-                  <div className="pmx-seasonal-control-label">
-                    <span className="pmx-seasonal-group-label">节气与节日互动</span>
-                    <span className="pmx-seasonal-group-hint">
-                      开启后伴宠会自动走近屋檐节日彩蛋游玩并触发专属节日动作
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={config.seasonalInteractionEnabled}
-                    aria-label="伴宠节气与节日互动"
-                    data-pmx-mascot-seasonal-toggle="1"
-                    data-checked={config.seasonalInteractionEnabled ? "1" : "0"}
-                    className="pmx-switch"
-                    onClick={() =>
-                      onPatchConfig({
-                        seasonalInteractionEnabled: !config.seasonalInteractionEnabled,
-                      })
-                    }
-                  >
-                    <span className="pmx-switch-thumb" aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-
-              <div className="pmx-seasonal-preview-surface">
-                <div className="pmx-seasonal-preview-head">
-                  <div className="pmx-seasonal-preview-title-wrap">
-                    <span className="pmx-seasonal-group-label">模型伴宠形象</span>
-                    <span className="pmx-seasonal-group-hint">
-                      默认随当前对话模型自动切换；点击下方角色可固定为专属陪伴形象
-                    </span>
-                  </div>
-                  <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-                    <button
-                      type="button"
-                      className={`pmx-seasonal-auto-btn${isAutoFollow ? " is-active" : ""}`}
-                      data-pmx-mascot-harness="auto"
-                      aria-pressed={isAutoFollow}
-                      onClick={() => onPatchConfig({ overrideHarnessId: null })}
-                    >
-                      <span className="pmx-seasonal-auto-dot" aria-hidden="true" />
-                      <span>{isAutoFollow ? "跟随当前模型" : "恢复跟随模型"}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="pbtn sm"
-                      data-pmx-mascot-reset-position="1"
-                      onClick={() => onPatchConfig({ positionXRatio: defaultPositionRatio })}
-                    >
-                      重置位置
-                    </button>
-                  </div>
-                </div>
-
-                {readyMascots.length > 0 ? (
-                  <div className="pmx-seasonal-grid pmx-seasonal-grid-4" data-pmx-mascot-grid="1">
-                    {readyMascots.map((entry) => {
-                      const active = config.overrideHarnessId === entry.harnessId;
-                      return (
-                        <button
-                          key={entry.harnessId}
-                          type="button"
-                          aria-pressed={active}
-                          data-pmx-mascot-harness={entry.harnessId}
-                          className={`pmx-seasonal-tile${active ? " is-active" : ""}`}
-                          style={
-                            entry.accentColor
-                              ? ({ "--pmx-tile-accent": entry.accentColor } as CSSProperties)
-                              : undefined
-                          }
-                          onClick={() =>
-                            onPatchConfig({
-                              overrideHarnessId: active ? null : entry.harnessId,
-                            })
-                          }
-                        >
-                          <span className="pmx-seasonal-tile-top">
-                            <span
-                              className="pmx-seasonal-dot"
-                              aria-hidden="true"
-                              style={{
-                                background: entry.accentColor ?? "var(--pmx-accent, #38bdf8)",
-                              }}
-                            />
-                            <span className="pmx-seasonal-tile-title">{entry.displayName}</span>
-                          </span>
-                          <span className="pmx-seasonal-tile-motif">
-                            {active ? "当前固定" : "点击固定"}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                ) : null}
-              </div>
-            </>
-          ) : null}
-        </>
-      )}
+          {/* Footer quick actions: Reset Position & Rest */}
+          <div className="pmx-mascot-footer-actions">
+            <button
+              type="button"
+              className="pmx-seasonal-action-btn"
+              data-pmx-mascot-reset-position="1"
+              onClick={() => {
+                if (onResetPosition) {
+                  onResetPosition();
+                } else {
+                  onPatchConfig({ positionXRatio: defaultPositionRatio });
+                }
+              }}
+            >
+              重置位置
+            </button>
+            <button
+              type="button"
+              className="pmx-seasonal-action-btn"
+              data-pmx-mascot-rest="1"
+              onClick={() => {
+                if (onRest) {
+                  onRest();
+                } else {
+                  onPatchConfig({ enabled: false });
+                }
+              }}
+            >
+              去休息
+            </button>
+          </div>
+        </div>
+      ) : null}
     </section>
   );
 }

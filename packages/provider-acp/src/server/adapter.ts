@@ -3761,7 +3761,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               runId: context.input.runId,
               nodeId,
               kind: "proposed_plan",
-              status: "completed",
+              status: "active",
               markdown,
             },
           });
@@ -5268,6 +5268,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               yield* rearmDeferredFinalize(context);
               return;
             }
+          }
+          const proposedPlanMarkdown = flavor.extractProposedPlanMarkdown?.(toolCall);
+          if (proposedPlanMarkdown !== undefined && proposedPlanMarkdown.length > 0) {
+            yield* captureProposedPlan({ planMarkdown: proposedPlanMarkdown });
           }
           const todoPlanUpdate =
             flavor.extractTodoPlanUpdate?.(toolCall) ?? extractAcpTodoToolPlanUpdate(toolCall);

@@ -59,6 +59,13 @@ import { MessageSquareIcon, TerminalIcon } from "lucide-react";
 import { Button } from "./ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { type TerminalLaunchContext, useChatTerminalActions } from "./chat/useChatTerminalActions";
+import {
+  buildPlanExecutionPrompt,
+  collectProposedPlanIds,
+  resolveProposedPlanForSidebar,
+  shouldAutoOpenPlanSidebar,
+} from "./chat/planReview.logic";
+import { proposedPlanTitle } from "@prismux/core-shared/proposedPlanText";
 import { useComposerSend } from "./chat/useComposerSend";
 import { useComposerResume } from "./chat/useComposerResume";
 import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
@@ -134,7 +141,6 @@ import {
   deriveThreadActivityRun,
   deriveLatestThreadRun,
   deriveThreadStructureRuntime,
-  limitRecoveryOwnsSnooze,
 } from "@prismux/client-runtime/state/thread-execution";
 import {
   resolveWorkflowOpening,
@@ -1216,13 +1222,6 @@ export default function ChatView(props: ChatViewProps) {
     serverRuntime?.status === "failed" && serverRuntime.lastErrorClass === "usage_limit"
       ? (activeThreadShell?.latestRun ?? null)
       : null;
-  // The recovery banner offers Wake now for a snooze it set.
-  const limitRecoveryHoldsSnooze = limitRecoveryOwnsSnooze({
-    runId: limitRecoveryRun?.runId,
-    resetAt: serverRuntime?.usageLimitResetAt,
-    recovery: activeThreadShell?.limitRecovery,
-    snoozedUntil: activeThreadShell?.snoozedUntil,
-  });
   const timelineThreadError =
     limitRecoveryRun !== null && visibleThreadError === serverRuntime?.lastError
       ? null
@@ -2200,6 +2199,157 @@ export default function ChatView(props: ChatViewProps) {
     }
   };
   const sendAppMessageStable = useStableCallback(sendAppMessage);
+  const [executingPlanId, setExecutingPlanId] = useState<
+    import("@prismux/core-contracts").PlanId | null
+  >(null);
+  const activePlanSurfaceId =
+    renderedRightPanelSurface?.kind === "plan" ? renderedRightPanelSurface.planId : undefined;
+  const resolvedSidebarPlan = resolveProposedPlanForSidebar({
+    plans: serverProjection?.plans,
+    turnItems: serverProjection?.turnItems,
+    runs: serverProjection?.runs,
+    preferredPlanId: activePlanSurfaceId,
+  });
+  const latestThreadProposedPlan = resolveProposedPlanForSidebar({
+    plans: serverProjection?.plans,
+    turnItems: serverProjection?.turnItems,
+    runs: serverProjection?.runs,
+  });
+  const planBaselineByThreadKeyRef = useRef<Map<string, Set<string>>>(new Map());
+  // Auto-open the right sidebar to the Plan review surface as soon as a newly produced plan is ready.
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- tracks per-thread hydration baseline and triggers one-shot right-sidebar reveal when a newly generated plan finishes
+  useEffect(() => {
+    if (embedded || !isServerThread || !activeThreadRef || !activeThreadKey || !serverProjection) {
+      return;
+    }
+    let baseline = planBaselineByThreadKeyRef.current.get(activeThreadKey);
+    if (baseline === undefined) {
+      baseline = collectProposedPlanIds(serverProjection.plans, serverProjection.turnItems);
+      planBaselineByThreadKeyRef.current.set(activeThreadKey, baseline);
+      return;
+    }
+    const panelState = useRightPanelStore.getState().byThreadKey[scopedThreadKey(activeThreadRef)];
+    const autoOpenedPlanIds = panelState?.autoOpenedPlanIds ?? [];
+    const dismissedPlanIds = panelState?.dismissedPlanIds ?? [];
+    if (
+      !shouldAutoOpenPlanSidebar({
+        plan: latestThreadProposedPlan,
+        baselinePlanIds: baseline,
+        autoOpenedPlanIds,
+        dismissedPlanIds,
+        isWorking,
+      }) ||
+      latestThreadProposedPlan === null
+    ) {
+      return;
+    }
+    const didOpen = useRightPanelStore.getState().openPlan(
+      activeThreadRef,
+      {
+        planId: latestThreadProposedPlan.id,
+        title: latestThreadProposedPlan.title ?? undefined,
+      },
+      true,
+    );
+    if (didOpen && inSplitWorkspace) {
+      useRightPanelStore.getState().setSplitGlobalWallpaperOpen(false);
+      useRightPanelStore.getState().setSplitDockOpen(true);
+    }
+  }, [
+    activeThreadKey,
+    activeThreadRef,
+    embedded,
+    inSplitWorkspace,
+    isServerThread,
+    isWorking,
+    latestThreadProposedPlan,
+    serverProjection,
+  ]);
+  const openProposedPlanInSidebarStable = useStableCallback(
+    (plan: {
+      readonly id: import("@prismux/core-contracts").PlanId;
+      readonly planMarkdown: string;
+    }) => {
+      if (!activeThreadRef) return;
+      useRightPanelStore.getState().openPlan(
+        activeThreadRef,
+        {
+          planId: plan.id,
+          title: proposedPlanTitle(plan.planMarkdown) ?? undefined,
+        },
+        false,
+      );
+      if (inSplitWorkspace) {
+        useRightPanelStore.getState().setSplitGlobalWallpaperOpen(false);
+        useRightPanelStore.getState().setSplitDockOpen(true);
+      }
+    },
+  );
+  const executeProposedPlanStable = useStableCallback(
+    async (plan: {
+      readonly id: import("@prismux/core-contracts").PlanId;
+      readonly status: "draft" | "active" | "completed" | "superseded" | "stale";
+      readonly planMarkdown: string;
+    }) => {
+      if (
+        !isServerThread ||
+        activeThreadId === null ||
+        !canOperateThread ||
+        isWorking ||
+        executingPlanId !== null
+      ) {
+        return;
+      }
+      setExecutingPlanId(plan.id);
+      try {
+        if (activeThread?.interactionMode === "plan") {
+          await setThreadInteractionMode({
+            environmentId,
+            input: {
+              threadId: activeThreadId,
+              interactionMode: DEFAULT_INTERACTION_MODE,
+            },
+          });
+        }
+        if (composerDraftTarget) {
+          useComposerDraftStore
+            .getState()
+            .setInteractionMode(composerDraftTarget, DEFAULT_INTERACTION_MODE);
+        }
+        const result = await startThreadTurn({
+          environmentId,
+          input: {
+            threadId: activeThreadId,
+            message: {
+              messageId: newMessageId(),
+              role: "user",
+              text: buildPlanExecutionPrompt(plan.planMarkdown),
+              attachments: [],
+            },
+            ...(reportedModelSelection ? { modelSelection: reportedModelSelection } : {}),
+            runtimeMode,
+            interactionMode: DEFAULT_INTERACTION_MODE,
+            ...(plan.status === "active"
+              ? { sourceProposedPlan: { threadId: activeThreadId, planId: plan.id } }
+              : {}),
+          },
+        });
+        if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+          const error = squashAtomCommandFailure(result);
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt("Failed to execute plan"),
+              description:
+                error instanceof Error ? error.message : gt("Could not start plan execution."),
+            }),
+          );
+        }
+      } finally {
+        setExecutingPlanId((current) => (current === plan.id ? null : current));
+      }
+    },
+  );
   const queuedRunsControlRef = useRef<QueuedRunsControlHandle>(null);
 
   const {
@@ -2707,6 +2857,7 @@ export default function ChatView(props: ChatViewProps) {
     activateRightPanelSurfaceStable,
     addDeviceSurfaceStable,
     addWallpaperSurfaceStable,
+    openExtensionsSidebarStable,
     addDiffSurfaceStable,
     addFilesSurfaceStable,
     addPullRequestSurfaceStable,
@@ -2761,7 +2912,6 @@ export default function ChatView(props: ChatViewProps) {
     useRightPanelStore.getState().openSessionAssets(activeThreadRef);
   });
   const {
-    acknowledgeActiveThreadWoke,
     activeBranchMismatchKey,
     attentionNow,
     workNow,
@@ -2788,8 +2938,6 @@ export default function ChatView(props: ChatViewProps) {
     threadDetailRef: routeThreadDetailRef,
     activeThreadKey,
     activeThreadShell,
-    activeLatestRun,
-    limitRecoveryHoldsSnooze,
     activeProjectCwd,
     serverConfig,
     runtimeMode,
@@ -2940,7 +3088,6 @@ export default function ChatView(props: ChatViewProps) {
           settled: activeThreadShell.settledOverride === "settled",
           requestPending: pendingApprovals.length > 0 || pendingUserInputs.length > 0,
           recovery: activeThreadShell.limitRecovery ?? null,
-          snoozedUntil: activeThreadShell.snoozedUntil,
           timestampFormat,
           onChange: async (limitRecovery) => {
             const result = await updateThreadMetadata({
@@ -3646,7 +3793,6 @@ export default function ChatView(props: ChatViewProps) {
     setThreadError,
     setKeepFullHistory,
     anchorNewTurn,
-    acknowledgeActiveThreadWoke,
     onSideChat: sideChat.available ? sendSideChatStable : undefined,
     sideChatDisabledReason,
     onUndoLastTurn: onUndoLastTurnStable,
@@ -4298,6 +4444,15 @@ export default function ChatView(props: ChatViewProps) {
           },
           onCopyPath: copyRightPanelFilePathStable,
         }}
+        planReview={{
+          plan: resolvedSidebarPlan,
+          cwd: gitCwd ?? undefined,
+          workspaceRoot: activeWorkspaceRoot,
+          isWorking,
+          isExecuting: resolvedSidebarPlan !== null && executingPlanId === resolvedSidebarPlan.id,
+          canOperate: canOperateThread,
+          onExecutePlan: executeProposedPlanStable,
+        }}
       />
     )
   ) : null;
@@ -4587,6 +4742,9 @@ export default function ChatView(props: ChatViewProps) {
               onRevertToTurnCount={onRevertTimelineTurnStable}
               onUseArtifactTemplate={insertArtifactTemplateStable}
               onSendAppMessage={sendAppMessageStable}
+              onExecuteProposedPlan={executeProposedPlanStable}
+              onOpenProposedPlanInSidebar={openProposedPlanInSidebarStable}
+              executingPlanId={executingPlanId}
               isRevertingCheckpoint={isRevertingCheckpoint}
               onImageExpand={onExpandTimelineImageStable}
               onFileOpen={openFileAttachmentStable}
@@ -4742,6 +4900,7 @@ export default function ChatView(props: ChatViewProps) {
                         ) : null}
                         {!composerMounted ? null : (
                           <ChatComposer
+                            onOpenExtensionsSidebar={openExtensionsSidebarStable}
                             canOperateThread={canOperateThread}
                             reportedModelSelection={reportedModelSelection}
                             multipleModelSelections={multipleModelSelections}

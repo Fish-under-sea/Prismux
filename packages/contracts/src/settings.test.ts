@@ -746,6 +746,36 @@ describe("Prismux privacy-safe default server settings", () => {
     ).toBe(false);
   });
 
+  it("defaults and validates auto-settle (5d) and auto-archive settled (2d) server settings", () => {
+    const defaults = decodeServerSettings({});
+    expect(defaults.sidebarAutoSettleAfterDays).toBe(5);
+    expect(defaults.sidebarAutoArchiveSettledAfterDays).toBe(2);
+    expect(PROJECT_SCOPED_SERVER_SETTING_KEYS).toContain("sidebarAutoArchiveSettledAfterDays");
+    expect(
+      decodeServerSettingsPatch({
+        sidebarAutoSettleAfterDays: 5,
+        sidebarAutoArchiveSettledAfterDays: 3,
+      }),
+    ).toEqual({
+      sidebarAutoSettleAfterDays: 5,
+      sidebarAutoArchiveSettledAfterDays: 3,
+    });
+    expect(
+      decodeServerSettingsPatch({
+        sidebarAutoArchiveSettledAfterDays: null,
+      }),
+    ).toEqual({
+      sidebarAutoArchiveSettledAfterDays: null,
+    });
+    expect(
+      decodeServerSettings({
+        projectSettingsOverrides: {
+          project: { sidebarAutoArchiveSettledAfterDays: 7 },
+        },
+      }).projectSettingsOverrides[ProjectId.make("project")]?.sidebarAutoArchiveSettledAfterDays,
+    ).toBe(7);
+  });
+
   it("defaults and validates swarm lifecycle server settings", () => {
     const defaults = decodeServerSettings({});
     expect(defaults.autoArchiveDelegatedSubagentsAfterHours).toBeNull();
