@@ -347,6 +347,7 @@ import {
   useThreadStatus,
   useThreadHistory,
   readThreadShell,
+  readThreadVisibleTurnItems,
   useQuietThreadShell,
   useThreadCheckpointSummaries,
   useThreadShells,
@@ -3514,8 +3515,11 @@ export default function ChatView(props: ChatViewProps) {
       return;
     }
     if (strategy === "prismux-fresh-context") {
+      const liveVisibleItems = routeThreadDetailRef
+        ? readThreadVisibleTurnItems(routeThreadDetailRef).map((entry) => entry.item)
+        : [];
       const digestPrompt = buildPrismuxFreshCompactionPrompt({
-        items: serverVisibleTurnItems,
+        items: liveVisibleItems,
         instructions: trimmedInstructions || undefined,
       });
       void sendStandaloneCommand(digestPrompt, gt("Failed to compact context."), {
