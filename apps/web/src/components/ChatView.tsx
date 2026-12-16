@@ -2345,9 +2345,17 @@ export default function ChatView(props: ChatViewProps) {
             }),
           );
         }
-      } finally {
-        setExecutingPlanId((current) => (current === plan.id ? null : current));
+      } catch (error) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt("Failed to execute plan"),
+            description:
+              error instanceof Error ? error.message : gt("Could not start plan execution."),
+          }),
+        );
       }
+      setExecutingPlanId((current) => (current === plan.id ? null : current));
     },
   );
   const queuedRunsControlRef = useRef<QueuedRunsControlHandle>(null);
