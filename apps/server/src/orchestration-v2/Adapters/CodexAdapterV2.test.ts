@@ -4381,7 +4381,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       yield* harness.runtime.compactThread!(
         makeCodexTestTurnInput({
           threadId: harness.threadId,
-          providerThread: harness.providerThread,
+          providerThread: {
+            ...harness.providerThread,
+            contextUsage: { usedTokens: 140_000, maxTokens: 200_000 },
+          },
           now: yield* DateTime.now,
           attemptId: RunAttemptId.make("compact-attempt"),
           text: "/compact",
@@ -4398,6 +4401,12 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         ["running", "completed"],
       );
       assert.equal(items[0]?.id, items[1]?.id);
+      const clearedThreadUpdates = harness.events.flatMap((event) =>
+        event.type === "provider_thread.updated" && event.providerThread.contextUsage === null
+          ? [event.providerThread]
+          : [],
+      );
+      assert.isAbove(clearedThreadUpdates.length, 0);
       assert.equal(harness.terminalEvents()[0]?.status, "completed");
     }).pipe(
       Effect.provide(

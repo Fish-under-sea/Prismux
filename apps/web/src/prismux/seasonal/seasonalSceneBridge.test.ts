@@ -83,6 +83,38 @@ describe("seasonalSceneBridge (native seasonal buildup + pet plugin interaction 
     expect(computeSeasonalBuildupLevel(afterCompact.ratio)).toBeLessThan(midLevel);
   });
 
+  it("syncs snow buildup and pulses shake-off once on explicit compactionEventKey even below heuristic thresholds or reset to null", () => {
+    updateSeasonalAtmosphereConfig({ enabled: true, previewOverride: "season:winter" });
+    publishActiveContextPercent(12, { threadId: "thread-compact-sync", compactionEventKey: null });
+    const seqBefore = getSeasonalBridgeState().contextBuildup.compactionSeq;
+
+    // Compaction at 12% -> null (e.g. Codex/AGY/OpenCode without afterTokenCount):
+    // Below heuristic 16%/12% thresholds, yet MUST immediately drop snow to 0 and pulse once.
+    publishActiveContextPercent(null, {
+      threadId: "thread-compact-sync",
+      compactionEventKey: "thread-compact-sync:compact-1",
+    });
+    const afterFirst = getSeasonalBridgeState().contextBuildup;
+    expect(afterFirst.compactionSeq).toBe(seqBefore + 1);
+    expect(afterFirst.ratio).toBe(0);
+    expect(afterFirst.contextPercent).toBeNull();
+
+    // Dual-mounted telemetry strips publishing the same compactionEventKey must deduplicate.
+    publishActiveContextPercent(null, {
+      threadId: "thread-compact-sync",
+      compactionEventKey: "thread-compact-sync:compact-1",
+    });
+    expect(getSeasonalBridgeState().contextBuildup.compactionSeq).toBe(seqBefore + 1);
+
+    // Switching to another thread that already has an older compaction must NOT fire a fake shake-off.
+    publishActiveContextPercent(40, {
+      threadId: "thread-already-compacted",
+      compactionEventKey: "thread-already-compacted:old-compact",
+    });
+    expect(getSeasonalBridgeState().contextBuildup.compactionSeq).toBe(seqBefore + 1);
+    expect(getSeasonalBridgeState().contextBuildup.contextPercent).toBe(40);
+  });
+
   it("works standalone without pet plugin and exposes standardized API for pet festival interactions", () => {
     const events: string[] = [];
     const unsubscribe = subscribeSeasonalBridge((state) => {

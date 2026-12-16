@@ -3072,7 +3072,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const tokens = event.data.tokens;
           if (tokens === undefined) return;
           turn.steps += 1;
-          turn.lastStep = tokens;
           turn.usage.input += tokens.input + tokens.cache.read + tokens.cache.write;
           turn.usage.cached += tokens.cache.read;
           turn.usage.cacheWrite += tokens.cache.write;
@@ -3088,6 +3087,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ? { fallbackStartedAtMs: DateTime.toEpochMillis(turn.providerTurn.startedAt) }
               : {}),
           });
+          // During an in-flight compaction step, keep cumulative turn billing above, but do NOT
+          // emit live pre-compaction context `tokenUsage` that would outlive `emitCompaction`.
+          if (turn.compaction !== undefined) {
+            return;
+          }
+          turn.lastStep = tokens;
           const now = yield* DateTime.now;
           const window = windowOf(turn.input.runtimePolicy.cwd, turn.input.modelSelection.model);
           const reportedModel = [...turn.models].at(-1);

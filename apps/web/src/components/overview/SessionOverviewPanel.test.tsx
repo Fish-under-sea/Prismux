@@ -880,4 +880,40 @@ describe("SessionOverviewPanel SSR & Component Markup", () => {
     expect(areDaemonPtySessionsEqual(base, [{ ...base[0]!, pid: 9999 }])).toBe(false);
     expect(areDaemonPtySessionsEqual(base, [])).toBe(false);
   });
+
+  it("preserves +1w review diff stats via gitStatusFallback when overview query is empty and respects branchChanges", () => {
+    const html = renderToStaticMarkup(
+      <SessionOverviewPanel
+        {...makeBaseProps({
+          gitCwd: null,
+          worktreePath: null,
+          gitStatusFallback: {
+            isRepo: true,
+            hasPrimaryRemote: true,
+            isDefaultRef: false,
+            refName: "feat/big-refactor",
+            hasWorkingTreeChanges: true,
+            workingTree: {
+              files: [{ path: "src/new-edit.ts", insertions: 4, deletions: 1 }],
+              insertions: 4,
+              deletions: 1,
+            },
+            branchChanges: {
+              baseRef: "main",
+              insertions: 10_420,
+              deletions: 310,
+            },
+            hasUpstream: true,
+            aheadCount: 3,
+            behindCount: 0,
+            aheadOfDefaultCount: 3,
+            pr: null,
+          } as never,
+        })}
+      />,
+    );
+    expect(html).toContain('data-overview-action="review"');
+    expect(html).toContain("+10420");
+    expect(html).toContain("-310");
+  });
 });

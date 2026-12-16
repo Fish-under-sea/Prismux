@@ -2286,6 +2286,7 @@ interface ActiveAcpTurn {
       }
     | undefined;
   contextUsage: ThreadTokenUsageSnapshot | null;
+  compactedThisTurn: boolean;
   nativeMetadata: OrchestrationV2ProviderThreadNativeMetadata | null;
   readonly tools: Map<string, AcpToolCallState & { readonly backgroundCommandTaskId?: string }>;
   /** Todo-tool call IDs already projected as `todo_list` plan items (suppress raw duplicate `dynamic_tool`). */
@@ -5403,12 +5404,32 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 : { beforeTokenCount: context.contextUsage.usedTokens }),
             };
             if (status === "completed") {
+              context.compactedThisTurn = true;
               context.contextUsage = null;
+              context.liveTokenUsage = undefined;
               yield* Ref.update(contextUsageBySessionId, (current) => {
                 const updated = new Map(current);
                 updated.delete(context.nativeThreadId);
                 return updated;
               });
+              const knownProviderThread = (yield* Ref.get(providerThreadByNativeSessionId)).get(
+                context.nativeThreadId,
+              );
+              if (knownProviderThread !== undefined && knownProviderThread.contextUsage !== null) {
+                const clearedProviderThread: OrchestrationV2ProviderThread = {
+                  ...knownProviderThread,
+                  contextUsage: null,
+                  updatedAt: now,
+                };
+                yield* Ref.update(providerThreadByNativeSessionId, (current) =>
+                  new Map(current).set(context.nativeThreadId, clearedProviderThread),
+                );
+                yield* emitProviderEvent({
+                  type: "provider_thread.updated",
+                  driver,
+                  providerThread: clearedProviderThread,
+                });
+              }
               // A completion projected at turn end must not swallow the agent's later real one.
               yield* markSessionCompacted(
                 context.nativeThreadId,
@@ -5725,7 +5746,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           ].join("|");
 
         const pollWatcherLiveUsage = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
-          if (context.finalized || context.interrupted || context.turnUsageWatcher === undefined) {
+          if (
+            context.finalized ||
+            context.interrupted ||
+            context.turnUsageWatcher === undefined ||
+            context.compactedThisTurn ||
+            isCompactCommand(context.input.message)
+          ) {
             return;
           }
           const sample = yield* context.turnUsageWatcher
@@ -6697,6 +6724,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               const previousContextUsage =
                 (yield* Ref.get(contextUsageBySessionId)).get(notification.sessionId) ??
                 (context?.nativeThreadId === notification.sessionId ? context.contextUsage : null);
+              if (
+                context !== null &&
+                context.nativeThreadId === notification.sessionId &&
+                (context.compactedThisTurn || isCompactCommand(context.input.message))
+              ) {
+                return;
+              }
               let effectiveContextUsage = mergeAcpContextUsageCounters(
                 stateEvent.usage,
                 previousContextUsage,
@@ -10182,6 +10216,23 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               },
             });
           }
+          const compactedThisTurn =
+            context.compactedThisTurn ||
+            compactedWithoutMarker ||
+            (compactsContext &&
+              isCompactCommand(context.input.message) &&
+              settledStatus === "completed") ||
+            context.tools.keys().some((id) => id.startsWith("acp-compaction:"));
+          if (compactedThisTurn) {
+            context.compactedThisTurn = true;
+            context.contextUsage = null;
+            context.liveTokenUsage = undefined;
+            yield* Ref.update(contextUsageBySessionId, (current) => {
+              const updated = new Map(current);
+              updated.delete(context.nativeThreadId);
+              return updated;
+            });
+          }
           yield* reportAgentModeChanges(context.input.threadId);
           if (context.turnUsageWatcher !== undefined) {
             const finalSample = yield* context.turnUsageWatcher
@@ -10192,37 +10243,41 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               if (finalSample.contextInjections !== undefined) {
                 yield* emitContextInjections(context, finalSample.contextInjections);
               }
-              const finalLiveTokenUsage = buildAcpProviderTurnTokenUsage({
-                contextUsage: context.contextUsage,
-                sample: finalSample,
-                updatedAt: DateTime.formatIso(now),
-                preferSampleContextUsed: true,
-              });
-              if (finalLiveTokenUsage !== undefined) {
-                context.liveTokenUsage = finalLiveTokenUsage;
-                const hasStepContextUsed =
-                  finalSample.liveTokenUsage?.contextUsedTokens !== undefined &&
-                  finalSample.liveTokenUsage.contextUsedTokens > 0;
-                const baseContextUsage: ThreadTokenUsageSnapshot | null =
-                  context.contextUsage ??
-                  (finalLiveTokenUsage.usedTokens > 0
-                    ? {
-                        usedTokens: finalLiveTokenUsage.usedTokens,
-                        ...(finalLiveTokenUsage.maxTokens == null
-                          ? {}
-                          : { maxTokens: finalLiveTokenUsage.maxTokens }),
-                      }
-                    : null);
-                if (baseContextUsage !== null) {
-                  const enrichedContextUsage = enrichAcpContextUsage(
-                    baseContextUsage,
-                    finalLiveTokenUsage,
-                    { updateUsedTokens: hasStepContextUsed },
-                  );
-                  context.contextUsage = enrichedContextUsage;
-                  yield* Ref.update(contextUsageBySessionId, (current) =>
-                    new Map(current).set(context.nativeThreadId, enrichedContextUsage),
-                  );
+              // On a compaction turn, preserve observedTurnUsage for turn billing/analytics,
+              // but do NOT let the summarization call's pre-compaction context resurrect live contextUsage.
+              if (!compactedThisTurn) {
+                const finalLiveTokenUsage = buildAcpProviderTurnTokenUsage({
+                  contextUsage: context.contextUsage,
+                  sample: finalSample,
+                  updatedAt: DateTime.formatIso(now),
+                  preferSampleContextUsed: true,
+                });
+                if (finalLiveTokenUsage !== undefined) {
+                  context.liveTokenUsage = finalLiveTokenUsage;
+                  const hasStepContextUsed =
+                    finalSample.liveTokenUsage?.contextUsedTokens !== undefined &&
+                    finalSample.liveTokenUsage.contextUsedTokens > 0;
+                  const baseContextUsage: ThreadTokenUsageSnapshot | null =
+                    context.contextUsage ??
+                    (finalLiveTokenUsage.usedTokens > 0
+                      ? {
+                          usedTokens: finalLiveTokenUsage.usedTokens,
+                          ...(finalLiveTokenUsage.maxTokens == null
+                            ? {}
+                            : { maxTokens: finalLiveTokenUsage.maxTokens }),
+                        }
+                      : null);
+                  if (baseContextUsage !== null) {
+                    const enrichedContextUsage = enrichAcpContextUsage(
+                      baseContextUsage,
+                      finalLiveTokenUsage,
+                      { updateUsedTokens: hasStepContextUsed },
+                    );
+                    context.contextUsage = enrichedContextUsage;
+                    yield* Ref.update(contextUsageBySessionId, (current) =>
+                      new Map(current).set(context.nativeThreadId, enrichedContextUsage),
+                    );
+                  }
                 }
               }
             }
@@ -10251,12 +10306,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
           }
           const turn = providerTurnPayload(context, settledStatus, now);
-          const compactedThisTurn =
-            compactedWithoutMarker ||
-            (compactsContext &&
-              isCompactCommand(context.input.message) &&
-              settledStatus === "completed") ||
-            context.tools.keys().some((id) => id.startsWith("acp-compaction:"));
           if (!compactedThisTurn) {
             const enrichedFromTurn = enrichAcpContextUsageFromTurnTokenUsage(
               context.contextUsage,
@@ -11150,6 +11199,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               assistant: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
               reasoning: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
               contextUsage: rememberedContextUsage ?? turnInput.providerThread.contextUsage ?? null,
+              compactedThisTurn: false,
               nativeMetadata: initialNativeMetadata,
               tools: new Map(),
               todoPlanToolCallIds: new Set(),

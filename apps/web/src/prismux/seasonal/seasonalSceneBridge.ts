@@ -198,23 +198,60 @@ export function resetSeasonalGreetingCycle(): void {
   emit();
 }
 
+let activePublishedThreadId: string | null = null;
+const seenCompactionKeyByThread = new Map<string, string | null>();
+const MAX_TRACKED_COMPACTION_THREADS = 64;
+
 /**
  * Push live thread context usage percentage from ComposerLiveTelemetryStrip (single source of truth).
- * Sharp downward drops (>= 12 percentage points) emit a compaction shake-off reset event.
+ * Sharp downward drops (>= 12 percentage points) OR a new `compactionEventKey` on the active thread
+ * emit a single deduplicated compaction shake-off reset event immediately.
  */
 export function publishActiveContextPercent(
   percent: number | null | undefined,
-  options?: { readonly forceCompactionPulse?: boolean },
+  options?: {
+    readonly forceCompactionPulse?: boolean;
+    readonly threadId?: string | null | undefined;
+    readonly compactionEventKey?: string | null | undefined;
+  },
 ): void {
   const normalized =
     typeof percent === "number" && Number.isFinite(percent)
       ? Math.max(0, Math.min(100, percent))
       : null;
   liveContextPercent = normalized;
-  if (previewContextOverridePercent !== null && !options?.forceCompactionPulse) {
+
+  let forceCompactionPulse = Boolean(options?.forceCompactionPulse);
+  let suppressHeuristicPulse = false;
+  const threadId = options?.threadId?.trim() || null;
+  const compactionEventKey = options?.compactionEventKey?.trim() || null;
+  if (threadId !== null) {
+    const sameActiveThread = activePublishedThreadId === threadId;
+    const hasSeenThread = seenCompactionKeyByThread.has(threadId);
+    const prevCompactionKey = seenCompactionKeyByThread.get(threadId) ?? null;
+    if (activePublishedThreadId !== null && !sameActiveThread) {
+      suppressHeuristicPulse = true;
+    }
+    if (compactionEventKey !== null) {
+      if (sameActiveThread && hasSeenThread && prevCompactionKey !== compactionEventKey) {
+        forceCompactionPulse = true;
+      }
+      seenCompactionKeyByThread.delete(threadId);
+      seenCompactionKeyByThread.set(threadId, compactionEventKey);
+    } else if (!hasSeenThread) {
+      seenCompactionKeyByThread.set(threadId, null);
+    }
+    if (seenCompactionKeyByThread.size > MAX_TRACKED_COMPACTION_THREADS) {
+      const oldestKey = seenCompactionKeyByThread.keys().next().value;
+      if (oldestKey !== undefined) seenCompactionKeyByThread.delete(oldestKey);
+    }
+    activePublishedThreadId = threadId;
+  }
+
+  if (previewContextOverridePercent !== null && !forceCompactionPulse) {
     return;
   }
-  applyEffectiveContextPercent(normalized, options);
+  applyEffectiveContextPercent(normalized, { forceCompactionPulse, suppressHeuristicPulse });
 }
 
 /**
@@ -240,7 +277,10 @@ export function getSeasonalPreviewContextPercent(): number | null {
 
 function applyEffectiveContextPercent(
   normalized: number | null,
-  options?: { readonly forceCompactionPulse?: boolean },
+  options?: {
+    readonly forceCompactionPulse?: boolean;
+    readonly suppressHeuristicPulse?: boolean;
+  },
 ): void {
   const nextRatio = normalized === null ? 0 : Math.min(1, normalized / 100);
   const prevRatio = contextBuildup.ratio;
@@ -255,7 +295,8 @@ function applyEffectiveContextPercent(
 
   const dropDelta = prevRatio - nextRatio;
   const compacted =
-    Boolean(options?.forceCompactionPulse) || (prevRatio >= 0.16 && dropDelta >= 0.12);
+    Boolean(options?.forceCompactionPulse) ||
+    (!options?.suppressHeuristicPulse && prevRatio >= 0.16 && dropDelta >= 0.12);
 
   contextBuildup = {
     ratio: nextRatio,

@@ -3050,6 +3050,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     coveredRuns.map((run) => run.id),
                   )),
                 ],
+                workspaceGitContext: ContextHandoffService.summarizeHandoffWorkspaceGitContext({
+                  branch: projection.thread.branch,
+                  worktreePath: projection.thread.worktreePath,
+                  checkpoints: projection.checkpoints,
+                  turnItems: projection.turnItems,
+                }),
                 createdAt: now,
               })
               .pipe(
@@ -6906,6 +6912,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   .map((run) => run.id),
           ),
           runs: input.projection.runs,
+          workspaceGitContext: ContextHandoffService.summarizeHandoffWorkspaceGitContext({
+            branch: input.projection.thread.branch,
+            worktreePath: input.projection.thread.worktreePath,
+            checkpoints: input.projection.checkpoints,
+            turnItems: input.projection.turnItems,
+          }),
           createdAt: now,
         })
         .pipe(mapDispatchError(input.command));
@@ -9311,6 +9323,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 : "delta_since_target_last_seen",
               items: providerSwitchItems,
               runs: projection.runs,
+              workspaceGitContext: ContextHandoffService.summarizeHandoffWorkspaceGitContext({
+                branch: projection.thread.branch,
+                worktreePath: projection.thread.worktreePath,
+                checkpoints: projection.checkpoints,
+                turnItems: providerSwitchItems,
+              }),
               createdAt: now,
             })
             .pipe(

@@ -27,6 +27,7 @@ import {
   type ProviderInstanceId,
   type MessageId,
   type OrchestrationV2ProviderTurnTokenUsage,
+  type ThreadTokenUsageSnapshot,
   type TurnTokenUsage,
 } from "@prismux/core-contracts";
 import { PiSettings } from "../settings.ts";
@@ -414,6 +415,8 @@ interface ActivePiTurn {
   sawAgentActivity: boolean;
   adoptedWake: boolean;
   promptMayBeCommandOnly: boolean;
+  compactedThisTurn: boolean;
+  completedCompactionEmitted: boolean;
   latestCompactionAfterTokens: number | null;
   lastLiveUsedTokens: number | null;
   lastLiveUsageSignature: string | null;
@@ -1313,15 +1316,23 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         fallbackUsedTokens: number | null,
         messageUsage: PiMessageTokenUsage | undefined,
         updatedAt: DateTime.Utc,
+        compactedThisTurn = false,
       ): OrchestrationV2ProviderTurnTokenUsage | undefined => {
         const contextUsage = recordField(stats, "contextUsage");
         const maxTokens = nonNegativeInteger(contextUsage, "contextWindow");
-        const usedTokens =
-          nonNegativeInteger(contextUsage, "tokens") ?? fallbackUsedTokens ?? undefined;
+        const reportedTokens = nonNegativeInteger(contextUsage, "tokens");
+        const usedTokens = reportedTokens ?? fallbackUsedTokens ?? undefined;
         if (usedTokens === undefined || maxTokens === undefined || maxTokens === 0)
           return undefined;
         // Stats `tokens` are whole-session totals; the breakdown comes from the turn's last message.
-        return { usedTokens, maxTokens, ...messageUsage, updatedAt: DateTime.formatIso(updatedAt) };
+        // After compaction, omit pre-compaction message breakdown when falling back to estimatedTokensAfter.
+        const includeMessageUsage = !compactedThisTurn || reportedTokens !== undefined;
+        return {
+          usedTokens,
+          maxTokens,
+          ...(includeMessageUsage ? messageUsage : undefined),
+          updatedAt: DateTime.formatIso(updatedAt),
+        };
       };
 
       const readTokenUsage = (turn: ActivePiTurn, updatedAt: DateTime.Utc) =>
@@ -1332,6 +1343,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               turn.latestCompactionAfterTokens,
               turn.lastMessageUsage,
               updatedAt,
+              turn.compactedThisTurn,
             ),
           ),
           Effect.orElseSucceed(() => undefined),
@@ -2576,10 +2588,33 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             ...(turn.reportedModel === undefined ? {} : { model: turn.reportedModel }),
           },
         });
+        const knownContextMax =
+          enrichedTokenUsage?.maxTokens ??
+          state.providerThread.contextUsage?.maxTokens ??
+          runtime.getModelContextWindow?.(turn.turnInput.modelSelection);
+        const nextContextUsage: ThreadTokenUsageSnapshot | null | undefined =
+          enrichedTokenUsage !== undefined
+            ? {
+                usedTokens: enrichedTokenUsage.usedTokens,
+                ...(knownContextMax != null && knownContextMax > 0
+                  ? { maxTokens: knownContextMax }
+                  : {}),
+              }
+            : turn.compactedThisTurn
+              ? turn.latestCompactionAfterTokens !== null
+                ? {
+                    usedTokens: turn.latestCompactionAfterTokens,
+                    ...(knownContextMax != null && knownContextMax > 0
+                      ? { maxTokens: knownContextMax }
+                      : {}),
+                  }
+                : null
+              : undefined;
         yield* updateProviderThread(
           state,
           {
             status: "idle",
+            ...(nextContextUsage === undefined ? {} : { contextUsage: nextContextUsage }),
             ...(treeRefs === null
               ? {}
               : {
@@ -3005,16 +3040,37 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             }
             // Clear overflow failures only when compaction will retry; ordinary compaction must retain exhausted retries.
             if (event["willRetry"] === true) turn.failure = null;
-            turn.latestCompactionAfterTokens =
-              nonNegativeInteger(result, "estimatedTokensAfter") ?? null;
+            turn.compactedThisTurn = true;
+            turn.completedCompactionEmitted = true;
             const summary = recordString(result, "summary");
             const beforeTokenCount = nonNegativeInteger(result, "tokensBefore");
             const afterTokenCount = nonNegativeInteger(result, "estimatedTokensAfter");
+            turn.latestCompactionAfterTokens = afterTokenCount ?? null;
             yield* emitCompaction(turn, compaction, "completed", {
               ...(summary === undefined ? {} : { summary }),
               ...(beforeTokenCount === undefined ? {} : { beforeTokenCount }),
               ...(afterTokenCount === undefined ? {} : { afterTokenCount }),
             });
+            if (state !== null) {
+              const knownMaxTokens =
+                state.providerThread.contextUsage?.maxTokens ??
+                runtime.getModelContextWindow?.(turn.turnInput.modelSelection);
+              const postCompactionContextUsage: ThreadTokenUsageSnapshot | null =
+                afterTokenCount !== undefined
+                  ? {
+                      usedTokens: afterTokenCount,
+                      ...(knownMaxTokens != null && knownMaxTokens > 0
+                        ? { maxTokens: knownMaxTokens }
+                        : {}),
+                    }
+                  : null;
+              if (
+                state.providerThread.contextUsage !== postCompactionContextUsage &&
+                (state.providerThread.contextUsage !== null || postCompactionContextUsage !== null)
+              ) {
+                yield* updateProviderThread(state, { contextUsage: postCompactionContextUsage });
+              }
+            }
             if (
               (turn.settleWhenIdle || !turn.sawAgentActivity) &&
               releasedPromptTurnId !== turn.providerTurn.id
@@ -3138,6 +3194,53 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 pendingCompact?.providerTurnId === turn?.providerTurn.id ? turn : null;
               if (compactTurn !== null) compactTurn.manualCompactInFlight = false;
               if (event["success"] === true) {
+                if (compactTurn !== null) {
+                  const data = recordField(event, "data");
+                  const summary = recordString(data, "summary");
+                  const beforeTokenCount = nonNegativeInteger(data, "tokensBefore");
+                  const afterTokenCount = nonNegativeInteger(data, "estimatedTokensAfter");
+                  compactTurn.compactedThisTurn = true;
+                  if (afterTokenCount !== undefined) {
+                    compactTurn.latestCompactionAfterTokens = afterTokenCount;
+                  }
+                  if (!compactTurn.completedCompactionEmitted) {
+                    const observedAt = yield* DateTime.now;
+                    const compaction = compactTurn.activeCompaction ?? {
+                      nativeItemId: compactionNativeItemId(compactTurn),
+                      startedAt: compactTurn.startedAt ?? observedAt,
+                    };
+                    compactTurn.activeCompaction = null;
+                    compactTurn.completedCompactionEmitted = true;
+                    yield* emitCompaction(compactTurn, compaction, "completed", {
+                      ...(summary === undefined ? {} : { summary }),
+                      ...(beforeTokenCount === undefined ? {} : { beforeTokenCount }),
+                      ...(afterTokenCount === undefined ? {} : { afterTokenCount }),
+                    });
+                    if (state !== null) {
+                      const knownMaxTokens =
+                        state.providerThread.contextUsage?.maxTokens ??
+                        runtime.getModelContextWindow?.(compactTurn.turnInput.modelSelection);
+                      const postCompactionContextUsage: ThreadTokenUsageSnapshot | null =
+                        afterTokenCount !== undefined
+                          ? {
+                              usedTokens: afterTokenCount,
+                              ...(knownMaxTokens != null && knownMaxTokens > 0
+                                ? { maxTokens: knownMaxTokens }
+                                : {}),
+                            }
+                          : null;
+                      if (
+                        state.providerThread.contextUsage !== postCompactionContextUsage &&
+                        (state.providerThread.contextUsage !== null ||
+                          postCompactionContextUsage !== null)
+                      ) {
+                        yield* updateProviderThread(state, {
+                          contextUsage: postCompactionContextUsage,
+                        });
+                      }
+                    }
+                  }
+                }
                 if (
                   compactTurn !== null &&
                   (compactTurn.settleWhenIdle ||
@@ -3939,11 +4042,19 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 }),
             ),
           ),
-        compactThread: (turnInput) =>
-          runtime.startTurn({
+        compactThread: (turnInput) => {
+          const trimmed = turnInput.message.text.trim();
+          const compactText =
+            parsePiCompactCommand(trimmed) !== null
+              ? trimmed
+              : trimmed.length > 0
+                ? `/compact ${trimmed}`
+                : "/compact";
+          return runtime.startTurn({
             ...turnInput,
-            message: { ...turnInput.message, text: "/compact" },
-          }),
+            message: { ...turnInput.message, text: compactText },
+          });
+        },
         startTurn: Effect.fn("PiAdapter.startTurn")(
           function* (turnInput) {
             if (registrationInProgress)
@@ -4031,6 +4142,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               adoptedWake: false,
               promptMayBeCommandOnly:
                 compactCommand !== null || (payload?.message.trimStart().startsWith("/") ?? false),
+              compactedThisTurn: false,
+              completedCompactionEmitted: false,
               latestCompactionAfterTokens: null,
               lastLiveUsedTokens: null,
               lastLiveUsageSignature: null,

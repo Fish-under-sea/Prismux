@@ -12,7 +12,7 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { checkPiProviderStatus } from "./status.ts";
+import { buildInitialPiProviderSnapshot, checkPiProviderStatus } from "./status.ts";
 
 const encoder = new TextEncoder();
 const decodeRpcRequest = Schema.decodeSync(
@@ -555,5 +555,26 @@ describe("PiProvider", () => {
         ],
       );
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "advertises built-in Pi /compact in initial snapshot and when RPC discovery fails",
+    () =>
+      Effect.gen(function* () {
+        const initial = yield* buildInitialPiProviderSnapshot(settings);
+        assert.include(
+          initial.slashCommands.map((command) => command.name),
+          "compact",
+        );
+
+        const failingSpawner = yield* piDiscoverySpawner({ models: [{ provider: "invalid" }] });
+        const fallback = yield* checkPiProviderStatus(settings, {}).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, failingSpawner),
+        );
+        assert.include(
+          fallback.slashCommands.map((command) => command.name),
+          "compact",
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

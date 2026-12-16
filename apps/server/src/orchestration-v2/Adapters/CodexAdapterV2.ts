@@ -99,6 +99,7 @@ import type {
   ProviderTurnId,
   ProviderInstanceId,
   RuntimeMode,
+  ThreadTokenUsageSnapshot,
 } from "@prismux/core-contracts";
 import * as CodexClient from "@prismux/effect-codex-app-server/client";
 import * as CodexErrors from "@prismux/effect-codex-app-server/errors";
@@ -1562,6 +1563,8 @@ interface ActiveCodexTurnContext {
   readonly subagent: CodexSubagentThreadContext | null;
   readonly startedAt: DateTime.Utc;
   readonly runningCompactionItemIds: Set<string>;
+  compactedThisTurn?: boolean;
+  latestContextUsage?: ThreadTokenUsageSnapshot | null | undefined;
   readonly runningWebSearchItems: Map<string, CodexWebSearchItem>;
   // Modern approval requests omit paths; keep the kinds without retaining patch bodies.
   readonly fileChangeKindsByItem: Map<string, CodexFileChangeKinds>;
@@ -5477,8 +5480,23 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 fallbackStartedAtMs: DateTime.toEpochMillis(context.startedAt),
               });
             }
+            if (context.runningCompactionItemIds.size > 0) {
+              // Suppress live context tokenUsage emission while compaction is running so the
+              // compaction summarization step does not stamp pre-compaction context as latest.
+              return;
+            }
             const now = yield* DateTime.now;
             const accumulator = usageState.byTurnId.get(payload.turnId);
+            const liveTokenUsage = codexProviderTurnTokenUsage(
+              payload.tokenUsage,
+              DateTime.formatIso(now),
+              accumulator,
+              context.stepTiming.summarize(),
+            );
+            context.latestContextUsage = {
+              usedTokens: liveTokenUsage.usedTokens,
+              ...(liveTokenUsage.maxTokens == null ? {} : { maxTokens: liveTokenUsage.maxTokens }),
+            };
             yield* emitProviderEvent({
               type: "provider_turn.updated",
               driver: CODEX_PROVIDER,
@@ -5497,12 +5515,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 status: "running",
                 startedAt: context.startedAt,
                 completedAt: null,
-                tokenUsage: codexProviderTurnTokenUsage(
-                  payload.tokenUsage,
-                  DateTime.formatIso(now),
-                  accumulator,
-                  context.stepTiming.summarize(),
-                ),
+                tokenUsage: liveTokenUsage,
               },
             });
           }).pipe(Effect.orDie),
@@ -5816,6 +5829,21 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               updatedAt,
             },
           });
+          if (status === "completed") {
+            context.compactedThisTurn = true;
+            context.latestContextUsage = null;
+            if (context.subagent === null && context.providerThread.contextUsage !== null) {
+              yield* emitProviderEvent({
+                type: "provider_thread.updated",
+                driver: CODEX_PROVIDER,
+                providerThread: {
+                  ...context.providerThread,
+                  contextUsage: null,
+                  updatedAt,
+                },
+              });
+            }
+          }
         });
 
         // Unloading an idle thread kills its terminals without completing
