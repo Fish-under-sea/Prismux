@@ -352,7 +352,10 @@ export interface WorkspaceTabsStore extends WorkspaceTabsStateData {
   purgeEphemeralDraftTabs: (options?: PurgeEphemeralDraftTabsOptions) => ReadonlyArray<string>;
   closeThreadTabs: (
     threadRef: ScopedThreadRef,
-    options?: { readonly includePinned?: boolean | undefined },
+    options?: {
+      readonly includePinned?: boolean | undefined;
+      readonly activateFallback?: boolean | undefined;
+    },
   ) => ReadonlyArray<string>;
   pruneDuplicateDraftTabs: (options?: {
     readonly lookup?: WorkspaceDraftStateLookup | null | undefined;
@@ -3739,6 +3742,7 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
 
       closeThreadTabs(threadRef, options) {
         const includePinned = options?.includePinned ?? false;
+        const activateFallback = options?.activateFallback ?? true;
         const closedIds: string[] = [];
         set((current) => {
           const closingSet = new Set<string>();
@@ -3777,9 +3781,11 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
             const nextTabIds = pane.tabIds.filter((id) => !closingSet.has(id));
             const nextActiveTabId =
               pane.activeTabId && closingSet.has(pane.activeTabId)
-                ? activeIdx >= 0
-                  ? (nextTabIds[Math.min(activeIdx, nextTabIds.length - 1)] ?? null)
-                  : (nextTabIds[0] ?? null)
+                ? !activateFallback
+                  ? null
+                  : activeIdx >= 0
+                    ? (nextTabIds[Math.min(activeIdx, nextTabIds.length - 1)] ?? null)
+                    : (nextTabIds[0] ?? null)
                 : pane.activeTabId;
             nextPanes[paneId] = {
               ...pane,

@@ -36,7 +36,10 @@ import {
 } from "../components/sidebar/delegatedThreadTree.logic";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { closeWorkspaceTabsForThread } from "../lib/ephemeralNewThread";
-import { navigateToEphemeralNewSession } from "../settleAndAdvance";
+import {
+  navigateToEphemeralNewSession,
+  resolvePostSettleModelSelection,
+} from "../settleAndAdvance";
 import { environmentSession, readEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentServerConfigsAtom } from "../state/server";
@@ -553,13 +556,15 @@ export function useThreadActions() {
     });
 
     if (shouldNavigateToDraft && router.state.location.href === requestingRouteHref) {
+      const preservedModelSelection = resolvePostSettleModelSelection(thread.modelSelection);
       const navigationResult = await settlePromise(() =>
         handleNewThread(scopeProjectRef(thread.environmentId, thread.projectId), {
           replace: true,
           ephemeral: true,
+          ...(preservedModelSelection ? { modelSelection: preservedModelSelection } : {}),
         }),
       );
-      closeWorkspaceTabsForThread(threadRef, { includePinned: true });
+      closeWorkspaceTabsForThread(threadRef, { includePinned: true, activateFallback: false });
       if (navigationResult._tag === "Failure") {
         return navigationResult;
       }
@@ -1159,9 +1164,14 @@ export function useThreadActions() {
           {
             handleNewThread,
             navigateToIndex: () => router.navigate({ to: "/", replace: true }),
-            closeThreadTab: (ref) => closeWorkspaceTabsForThread(ref, { includePinned: true }),
+            closeThreadTab: (ref) =>
+              closeWorkspaceTabsForThread(ref, { includePinned: true, activateFallback: false }),
           },
-          { replace: true, closedThreadRef: threadRef },
+          {
+            replace: true,
+            closedThreadRef: threadRef,
+            modelSelection: thread.modelSelection,
+          },
         ),
       );
     } else {
