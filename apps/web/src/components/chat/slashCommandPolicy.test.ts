@@ -143,7 +143,18 @@ describe("slashCommandPolicy", () => {
     });
     expect(allowedReview).toEqual({ blocked: false });
 
-    const allowedDynamicContext = evaluateSlashCommandSubmission({
+    const allowedDynamicCodeReview = evaluateSlashCommandSubmission({
+      text: "/code-review medium",
+      driverKind: claude,
+      advertisedSlashCommands: [{ name: "code-review", description: "Review code" }],
+      advertisedSkillNames: [],
+      freshSessionAvailable: true,
+      undoAvailable: true,
+      resolve: passthroughResolve,
+    });
+    expect(allowedDynamicCodeReview).toEqual({ blocked: false });
+
+    const blockedUiDuplicatedContext = evaluateSlashCommandSubmission({
       text: "/context",
       driverKind: claude,
       advertisedSlashCommands: [{ name: "context", description: "Show context" }],
@@ -152,7 +163,45 @@ describe("slashCommandPolicy", () => {
       undoAvailable: true,
       resolve: passthroughResolve,
     });
-    expect(allowedDynamicContext).toEqual({ blocked: false });
+    expect(blockedUiDuplicatedContext.blocked).toBe(true);
+
+    const blockedUiDuplicatedEffort = evaluateSlashCommandSubmission({
+      text: "/effort high",
+      driverKind: claude,
+      advertisedSlashCommands: [{ name: "effort", description: "Set reasoning effort" }],
+      advertisedSkillNames: [],
+      freshSessionAvailable: true,
+      undoAvailable: true,
+      resolve: passthroughResolve,
+    });
+    expect(blockedUiDuplicatedEffort.blocked).toBe(true);
+
+    const blockedChatUnsuitableAdvisor = evaluateSlashCommandSubmission({
+      text: "/advisor opus",
+      driverKind: claude,
+      advertisedSlashCommands: [{ name: "advisor", description: "Advisor model" }],
+      advertisedSkillNames: [],
+      freshSessionAvailable: true,
+      undoAvailable: true,
+      resolve: passthroughResolve,
+    });
+    expect(blockedChatUnsuitableAdvisor.blocked).toBe(true);
+
+    const uiHintContext = describeUnsupportedSlashCommand({
+      query: "context",
+      driverKind: claude,
+      advertisedSlashCommands: [{ name: "context", description: "Show context" }],
+      resolve: passthroughResolve,
+    });
+    expect(uiHintContext).toContain("context");
+
+    const cliHintDebug = describeUnsupportedSlashCommand({
+      query: "debug",
+      driverKind: claude,
+      advertisedSlashCommands: [{ name: "debug", description: "Debug mode" }],
+      resolve: passthroughResolve,
+    });
+    expect(cliHintDebug).toContain("CLI");
 
     const allowedSkill = evaluateSlashCommandSubmission({
       text: "/skill:tdd write tests first",

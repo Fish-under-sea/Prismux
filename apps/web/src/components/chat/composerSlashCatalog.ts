@@ -46,8 +46,6 @@ import {
   SettingsIcon,
   ShieldCheckIcon,
   SlidersHorizontalIcon,
-  // oxlint-disable-next-line prismux/no-sparkles-icon -- design spec explicitly maps /model to SparklesIcon
-  SparklesIcon,
   StethoscopeIcon,
   TerminalIcon,
   TimerIcon,
@@ -95,27 +93,113 @@ const lucide = (icon: LucideIcon): SlashCommandIconSpec => ({ kind: "lucide", ic
 const swarmBee = (): SlashCommandIconSpec => ({ kind: "swarm-bee" });
 
 /**
- * Slash commands hidden from the `/` menu across ALL agents:
- * - usage/rate-limit probes (replaced by Prismux's real-time bottom quota bar)
- * - low-value AGY static documentation / meta-workflow commands
- * - Claude Code internal/removed/CLI-only commands
+ * Slash commands already provided natively by Prismux's Chat UI (model picker, effort selector,
+ * context ring, quota strip, diff viewer, permissions popover, settings, sidebar threads, etc.).
+ * Hidden from `/` menu across ALL agents to eliminate duplication and conflicting controls.
  */
-export const HIDDEN_SLASH_COMMAND_KEYS: ReadonlySet<string> = new Set([
-  "usage-limits",
+export const PRISMUX_UI_DUPLICATED_SLASH_COMMANDS: ReadonlySet<string> = new Set([
+  "model",
+  "models",
+  "scoped-models",
+  "context",
+  "effort",
+  "thinking",
+  "fast",
+  "advisor",
+  "cost",
+  "stats",
   "usage",
+  "usage-limits",
   "limits",
   "rate-limits",
+  "status",
+  "statusline",
+  "diff",
+  "permissions",
+  "permission",
+  "approvals",
+  "config",
+  "settings",
+  "theme",
+  "themes",
+  "color",
+  "voice",
+  "mcp",
+  "memory",
+  "hooks",
+  "agents",
+  "tasks",
+  "plugin",
+  "plugins",
+  "reload-plugins",
+  "reload-skills",
+  "sessions",
+  "session",
+  "resume",
+  "fork",
+  "rename",
+  "new",
+  "export",
+  "share",
+  "unshare",
+  "connect",
+  "add-dir",
+  "skills",
+  "list-agents",
+  "mention",
+  "autocompact",
+  "recap",
+]);
+
+/**
+ * Interactive-TUI-only or internal CLI commands unsuitable for Prismux's Chat mode.
+ */
+export const CHAT_UNSUITABLE_SLASH_COMMANDS: ReadonlySet<string> = new Set([
+  "vim",
+  "ide",
+  "terminal-setup",
+  "install-github-app",
+  "login",
+  "logout",
+  "exit",
+  "quit",
+  "help",
+  "doctor",
+  "bug",
+  "feedback",
+  "debug",
+  "debug-config",
+  "experimental",
+  "personality",
+  "ps",
+  "copy",
+  "editor",
+  "details",
+  "hotkeys",
+  "keybindings",
+  "changelog",
+  "tree",
+  "output-style",
+  "release-notes",
+  "heapdump",
+  "focus",
+  "design-consent",
+  "design-revoke",
   "agy-customizations",
   "antigravity-guide",
   "run-workflow",
   "__remote-workflow",
   "workflow-launch-exec",
-  "agents",
-  "heapdump",
-  "color",
-  "focus",
-  "design-consent",
-  "design-revoke",
+]);
+
+/**
+ * Slash commands hidden from the `/` menu across ALL agents:
+ * - Commands duplicated by Prismux's native Chat UI controls
+ * - Interactive TUI-only / internal CLI commands unsuitable for Chat mode
+ */
+export const HIDDEN_SLASH_COMMAND_KEYS: ReadonlySet<string> = new Set([
+  ...PRISMUX_UI_DUPLICATED_SLASH_COMMANDS,
+  ...CHAT_UNSUITABLE_SLASH_COMMANDS,
 ]);
 
 /**
@@ -227,23 +311,17 @@ const PERMISSIONS_ENTRY: SlashCommandCatalogEntry = {
 };
 
 export const SLASH_COMMAND_CATALOG: Readonly<Record<string, SlashCommandCatalogEntry>> = {
-  model: {
-    icon: lucide(SparklesIcon),
-    zhTitle: "切换模型",
-    description: "切换当前会话使用的回复模型",
-    aliases: ["llm", "模型", "换模型"],
-  },
   side: {
     icon: lucide(MessageSquarePlusIcon),
     zhTitle: "旁路提问",
-    description: "在不打断主线程的前提下发起只读旁路提问（不修改文件、不污染主上下文）",
-    aliases: ["侧聊", "支线", "旁路", "btw", "只读"],
+    description: "在不打断主线程的前提下发起旁路提问（独立对话，不污染主上下文）",
+    aliases: ["侧聊", "支线", "旁路", "btw"],
   },
   btw: {
     icon: lucide(MessageSquarePlusIcon),
     zhTitle: "旁路提问",
-    description: "在不打断主线程的前提下发起只读旁路提问（不修改文件、不污染主上下文）",
-    aliases: ["side", "顺便", "顺便一问", "侧聊", "支线", "旁路", "只读"],
+    description: "在不打断主线程的前提下发起旁路提问（独立对话，不污染主上下文）",
+    aliases: ["side", "顺便", "顺便一问", "侧聊", "支线", "旁路"],
   },
   clear: {
     icon: lucide(RotateCcwIcon),
@@ -316,6 +394,12 @@ export const SLASH_COMMAND_CATALOG: Readonly<Record<string, SlashCommandCatalogE
     zhTitle: "代码审查",
     description: "审查当前代码改动，排查风险与潜在回归缺陷",
     aliases: ["cr", "审查", "评审", "检视"],
+  },
+  "code-review": {
+    icon: lucide(GitCompareArrowsIcon),
+    zhTitle: "代码审查",
+    description: "审查当前改动、PR、分支或指定路径的代码正确性与潜在缺陷",
+    aliases: ["review", "cr", "代码审查", "审查", "评审", "检视"],
   },
   debug: {
     icon: lucide(BugIcon),
@@ -704,7 +788,10 @@ export function resolveSlashCommandPresentation(
 ): SlashCommandPresentation {
   const trimmedName = rawName.trim().replace(/^\/+/, "");
   const key = trimmedName.toLowerCase();
-  const entry = SLASH_COMMAND_CATALOG[key];
+  const entry =
+    SLASH_COMMAND_CATALOG[key] ??
+    SLASH_COMMAND_CATALOG[key.replaceAll("_", "-")] ??
+    SLASH_COMMAND_CATALOG[key.replaceAll("-", "_")];
   const explicitOverride = overrideDescription?.trim();
 
   if (entry) {

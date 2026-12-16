@@ -153,7 +153,6 @@ function makeProviderEntry(
 describe("composerSlashCatalog — native slash commands", () => {
   it("resolves icons, Chinese titles, smaller native English names, and Chinese descriptions for all required commands", () => {
     const requiredCommands = [
-      "model",
       "side",
       "btw",
       "clear",
@@ -164,6 +163,7 @@ describe("composerSlashCatalog — native slash commands", () => {
       "compact",
       "plan",
       "review",
+      "code-review",
       "feedback",
       "usage-limits",
       "usage",
@@ -216,6 +216,26 @@ describe("composerSlashCatalog — native slash commands", () => {
 
     // Usage limits, AGY doc/meta commands & Claude internal/junk commands are hidden across ALL agents
     const hiddenCommands = [
+      "model",
+      "context",
+      "effort",
+      "thinking",
+      "fast",
+      "cost",
+      "status",
+      "diff",
+      "permissions",
+      "permission",
+      "config",
+      "settings",
+      "theme",
+      "mcp",
+      "memory",
+      "hooks",
+      "advisor",
+      "debug",
+      "reload-skills",
+      "reload-plugins",
       "usage-limits",
       "usage_limits",
       "usage",
@@ -236,14 +256,16 @@ describe("composerSlashCatalog — native slash commands", () => {
       "design-revoke",
     ];
     for (const hiddenCmd of hiddenCommands) {
-      expect(isHiddenSlashCommand(hiddenCmd)).toBe(true);
-      expect(isHiddenSlashCommand(`/${hiddenCmd}`)).toBe(true);
+      expect(isHiddenSlashCommand(hiddenCmd), hiddenCmd).toBe(true);
+      expect(isHiddenSlashCommand(`/${hiddenCmd}`), `/${hiddenCmd}`).toBe(true);
     }
     expect(isHiddenSlashCommand("btw")).toBe(false);
     expect(isHiddenSlashCommand("compact")).toBe(false);
     expect(isHiddenSlashCommand("browser")).toBe(false);
     expect(isHiddenSlashCommand("swarm")).toBe(false);
     expect(isHiddenSlashCommand("teamwork")).toBe(false);
+    expect(isHiddenSlashCommand("code-review")).toBe(false);
+    expect(resolveSlashCommandPresentation("code_review").zhTitle).toBe("代码审查");
 
     // ego-browser promotion identifier
     expect(isEgoBrowserIdentifier("ego-browser")).toBe(true);
@@ -456,15 +478,16 @@ describe("composerSlashCommandSearch — ordering, collapsible skills folder & b
       }),
     ),
     {
-      id: "slash:model",
+      id: "slash:btw",
       type: "slash-command",
-      command: "model",
-      label: "/model",
-      description: "Switch response model",
+      command: "btw",
+      label: "/btw",
+      description: "Ask a side question",
     },
     makeSkillItem(makeSkill("pdf", { path: "/u/.codex/plugins/pdf/SKILL.md", scope: "system" })),
     makeProviderSlashItem("goal", "Set a goal Codex keeps working toward until it is done"),
     makeProviderSlashItem("usage-limits", "Show this provider's usage limits"),
+    makeProviderSlashItem("review", "Review code changes"),
     makeProviderSlashItem("feedback", "Send this thread and logs"),
     makeSkillItem(
       makeSkill("brainstorming", {
@@ -491,10 +514,10 @@ describe("composerSlashCommandSearch — ordering, collapsible skills folder & b
     });
 
     expect(collapsed.map((item) => item.id)).toEqual([
+      "slash:btw",
       "provider-slash-command:codex:swarm",
       "provider-slash-command:codex:goal",
-      "provider-slash-command:codex:feedback",
-      "slash:model",
+      "provider-slash-command:codex:review",
       "slash:skills-folder",
     ]);
 
@@ -525,10 +548,10 @@ describe("composerSlashCommandSearch — ordering, collapsible skills folder & b
     });
 
     expect(expanded.map((item) => item.id)).toEqual([
+      "slash:btw",
       "provider-slash-command:codex:swarm",
       "provider-slash-command:codex:goal",
-      "provider-slash-command:codex:feedback",
-      "slash:model",
+      "provider-slash-command:codex:review",
       "slash:skills-folder",
       "skill:codex:ego-browser",
       "skill:codex:brainstorming",
@@ -558,17 +581,21 @@ describe("composerSlashCommandSearch — ordering, collapsible skills folder & b
         ?.id,
     ).toBe("provider-slash-command:codex:goal");
     expect(
-      buildComposerSlashMenuItems({ items: sampleItems, query: "模型", skillsExpanded: false })[0]
+      buildComposerSlashMenuItems({ items: sampleItems, query: "旁路", skillsExpanded: false })[0]
         ?.id,
-    ).toBe("slash:model");
+    ).toBe("slash:btw");
     // usage-limits is hidden across all agents
     expect(
       buildComposerSlashMenuItems({ items: sampleItems, query: "限额", skillsExpanded: false }),
     ).toEqual([]);
     expect(
-      buildComposerSlashMenuItems({ items: sampleItems, query: "反馈", skillsExpanded: false })[0]
+      buildComposerSlashMenuItems({ items: sampleItems, query: "审查", skillsExpanded: false })[0]
         ?.id,
-    ).toBe("provider-slash-command:codex:feedback");
+    ).toBe("provider-slash-command:codex:review");
+    // feedback is hidden in Chat mode
+    expect(
+      buildComposerSlashMenuItems({ items: sampleItems, query: "反馈", skillsExpanded: false }),
+    ).toEqual([]);
     // Auto-expands skills even when skillsExpanded is false
     expect(
       buildComposerSlashMenuItems({ items: sampleItems, query: "ego", skillsExpanded: false }).map(
@@ -587,10 +614,10 @@ describe("composerSlashCommandSearch — ordering, collapsible skills folder & b
       "skill:codex:pdf",
     ]);
     expect(orderSlashCommandItems(sampleItems).map((item) => item.id)).toEqual([
+      "slash:btw",
       "provider-slash-command:codex:swarm",
       "provider-slash-command:codex:goal",
-      "provider-slash-command:codex:feedback",
-      "slash:model",
+      "provider-slash-command:codex:review",
       "skill:codex:ego-browser",
       "skill:codex:brainstorming",
       "skill:codex:agy-customizations",
@@ -785,6 +812,13 @@ describe("useComposerMenuItems — universal /btw, /compact, cross-provider /bro
       selectedProviderSlashCommands: [
         { name: "btw", description: "Native btw" },
         { name: "compact", description: "Native compact" },
+        { name: "code-review", description: "Review the current diff" },
+        { name: "model", description: "Switch model" },
+        { name: "context", description: "Show context" },
+        { name: "effort", description: "Set reasoning effort" },
+        { name: "advisor", description: "Advisor model" },
+        { name: "debug", description: "Debug session" },
+        { name: "reload-skills", description: "Reload skills" },
         { name: "usage-limits", description: "Usage limits" },
         { name: "usage", description: "Usage" },
         { name: "limits", description: "Limits" },
@@ -824,12 +858,27 @@ describe("useComposerMenuItems — universal /btw, /compact, cross-provider /bro
     });
 
     const ids = claudeItems.map((item) => item.id);
-    // Universal Prismux extensions & Agent native /compact are present, distinct, and deduplicated
+    // Universal Prismux extensions appear FIRST before Agent native commands, and /model is removed
     expect(ids.filter((id) => id === "slash:btw")).toHaveLength(1);
     expect(ids.filter((id) => id === "provider-slash-command:claudeAgent:compact")).toHaveLength(1);
-    expect(ids.filter((id) => id === "slash:browser")).toHaveLength(1);
     expect(
-      ids.some((id) => id === "slash:compact" || id === "slash:arena" || id === "slash:vs"),
+      ids.filter((id) => id === "provider-slash-command:claudeAgent:code-review"),
+    ).toHaveLength(1);
+    expect(ids.filter((id) => id === "slash:browser")).toHaveLength(1);
+    expect(ids.indexOf("slash:btw")).toBeLessThan(
+      ids.indexOf("provider-slash-command:claudeAgent:compact"),
+    );
+    expect(ids.indexOf("slash:browser")).toBeLessThan(
+      ids.indexOf("provider-slash-command:claudeAgent:compact"),
+    );
+    expect(
+      ids.some(
+        (id) =>
+          id === "slash:model" ||
+          id === "slash:compact" ||
+          id === "slash:arena" ||
+          id === "slash:vs",
+      ),
     ).toBe(false);
     expect(ids.some((id) => id === "provider-slash-command:claudeAgent:btw")).toBe(false);
     // Same-name collision transparency: Prismux /btw marks that it overrides Claude's native /btw
@@ -857,8 +906,14 @@ describe("useComposerMenuItems — universal /btw, /compact, cross-provider /bro
     });
     expect(browserItem?.description).toContain("ego-browser");
 
-    // All hidden/junk commands excluded
+    // All hidden/UI-duplicated/CLI-only/junk commands excluded
     for (const hidden of [
+      "model",
+      "context",
+      "effort",
+      "advisor",
+      "debug",
+      "reload-skills",
       "usage-limits",
       "usage",
       "limits",

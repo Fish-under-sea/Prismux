@@ -723,17 +723,13 @@ describe("extendReplacementRangeForTrailingSpace", () => {
 
 describe("side chat slash commands", () => {
   it("are not offered after the start of a message", () => {
-    const items = (["side", "btw", "undo", "browser", "clear", "model"] as const).map(
-      (command) => ({
-        id: `slash:${command}`,
-        type: "slash-command" as const,
-        command,
-        label: `/${command}`,
-        description: "",
-      }),
-    );
-    expect(slashCommandItemsForPromptPosition(items, false).map((item) => item.id)).toEqual([
-      "slash:model",
-    ]);
+    const items = (["side", "btw", "undo", "browser", "clear"] as const).map((command) => ({
+      id: `slash:${command}`,
+      type: "slash-command" as const,
+      command,
+      label: `/${command}`,
+      description: "",
+    }));
+    expect(slashCommandItemsForPromptPosition(items, false)).toEqual([]);
   });
 });

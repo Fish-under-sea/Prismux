@@ -3,7 +3,12 @@ import { isPathWord } from "@prismux/core-shared/composerTrigger";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
-import { HIDDEN_SLASH_COMMAND_KEYS, normalizeSlashCommandKey } from "./composerSlashCatalog";
+import {
+  CHAT_UNSUITABLE_SLASH_COMMANDS,
+  HIDDEN_SLASH_COMMAND_KEYS,
+  PRISMUX_UI_DUPLICATED_SLASH_COMMANDS,
+  normalizeSlashCommandKey,
+} from "./composerSlashCatalog";
 
 const REMOVED_ARENA_COMMANDS = new Set(["arena", "vs"]);
 
@@ -206,8 +211,18 @@ const AGENT_SPECIFIC_NATIVE_COMMANDS = new Set([
 ]);
 
 const UI_ALTERNATIVE_CATEGORY_BY_COMMAND: Readonly<
-  Record<string, "diff" | "permissions" | "plan" | "threads" | "status" | "settings">
+  Record<
+    string,
+    "model" | "effort" | "diff" | "permissions" | "plan" | "threads" | "status" | "settings"
+  >
 > = {
+  model: "model",
+  models: "model",
+  "scoped-models": "model",
+  advisor: "model",
+  effort: "effort",
+  thinking: "effort",
+  fast: "effort",
   diff: "diff",
   permissions: "permissions",
   permission: "permissions",
@@ -222,22 +237,33 @@ const UI_ALTERNATIVE_CATEGORY_BY_COMMAND: Readonly<
   rename: "threads",
   name: "threads",
   status: "status",
+  statusline: "status",
   context: "status",
   cost: "status",
+  stats: "status",
   usage: "status",
   "usage-limits": "status",
   limits: "status",
   "rate-limits": "status",
   mcp: "settings",
+  memory: "settings",
+  hooks: "settings",
+  agents: "settings",
+  tasks: "settings",
+  plugin: "settings",
+  plugins: "settings",
+  "reload-plugins": "settings",
+  "reload-skills": "settings",
   config: "settings",
   settings: "settings",
   theme: "settings",
   themes: "settings",
+  color: "settings",
+  voice: "settings",
   login: "settings",
   logout: "settings",
   connect: "settings",
-  models: "settings",
-  "scoped-models": "settings",
+  "add-dir": "settings",
 };
 
 export function resolveProviderDriverModeLabel(
@@ -282,6 +308,12 @@ export function extractLeadingSlashCommandName(text: string): string | null {
 function buildAlternativeHint(commandKey: string, resolve: MessageResolver): string | null {
   const category = UI_ALTERNATIVE_CATEGORY_BY_COMMAND[commandKey];
   switch (category) {
+    case "model":
+      return resolve(msg("Use the model selector below the composer to switch models."));
+    case "effort":
+      return resolve(
+        msg("Use the reasoning effort and speed controls in the model picker below the composer."),
+      );
     case "diff":
       return resolve(msg("Use Prismux's Diff panel to inspect workspace changes."));
     case "permissions":
@@ -344,6 +376,27 @@ export function describeUnsupportedSlashCommand(input: {
         "/{command} slash entry was removed. Use the Split Arena button in the composer toolbar instead.",
         { command: key },
       ),
+    );
+  }
+
+  const normalizedDash = key.replaceAll("_", "-");
+  if (
+    PRISMUX_UI_DUPLICATED_SLASH_COMMANDS.has(key) ||
+    PRISMUX_UI_DUPLICATED_SLASH_COMMANDS.has(normalizedDash)
+  ) {
+    const alt = buildAlternativeHint(normalizedDash, resolve);
+    const base = resolve(
+      msg("/{command} is already provided by Prismux UI controls.", { command: key }),
+    );
+    return alt ? `${base} ${alt}` : base;
+  }
+
+  if (
+    CHAT_UNSUITABLE_SLASH_COMMANDS.has(key) ||
+    CHAT_UNSUITABLE_SLASH_COMMANDS.has(normalizedDash)
+  ) {
+    return resolve(
+      msg("/{command} is for interactive CLI mode and is hidden in Chat mode.", { command: key }),
     );
   }
 
@@ -413,8 +466,38 @@ export function evaluateSlashCommandSubmission(input: {
     return {
       blocked: true,
       title: resolve(msg("Use the model picker to switch models")),
+      description: resolve(msg("Use the model selector below the composer to switch models.")),
+    };
+  }
+
+  const normalizedDash = key.replaceAll("_", "-");
+  if (
+    PRISMUX_UI_DUPLICATED_SLASH_COMMANDS.has(key) ||
+    PRISMUX_UI_DUPLICATED_SLASH_COMMANDS.has(normalizedDash)
+  ) {
+    const alt = buildAlternativeHint(normalizedDash, resolve);
+    const base = resolve(
+      msg("/{command} is already provided by Prismux UI controls.", { command: key }),
+    );
+    return {
+      blocked: true,
+      title: resolve(msg("/{command} is managed in Prismux UI", { command: key })),
+      description: alt ? `${base} ${alt}` : base,
+    };
+  }
+
+  if (
+    CHAT_UNSUITABLE_SLASH_COMMANDS.has(key) ||
+    CHAT_UNSUITABLE_SLASH_COMMANDS.has(normalizedDash)
+  ) {
+    return {
+      blocked: true,
+      title: resolve(msg("/{command} is unavailable in Chat mode", { command: key })),
       description: resolve(
-        msg("Select /model from the slash menu or click the model picker below the composer."),
+        msg(
+          "/{command} is for interactive CLI mode and was not sent as plain text. Launch a CLI mode session from the top + menu if needed.",
+          { command: key },
+        ),
       ),
     };
   }

@@ -67,7 +67,7 @@ export function slashCommandItemsForPromptPosition(
   );
 }
 
-/** Orders slash menu items: Agent native commands -> Prismux extensions -> personal skills -> built-in skills. */
+/** Orders slash menu items: Prismux extensions -> Agent native commands -> personal skills -> built-in skills. */
 export function orderSlashCommandItems(items: ReadonlyArray<SlashSearchItem>): SlashSearchItem[] {
   const builtInCommands: SlashSearchItem[] = [];
   const providerCommands: SlashSearchItem[] = [];
@@ -92,7 +92,7 @@ export function orderSlashCommandItems(items: ReadonlyArray<SlashSearchItem>): S
     providerCommands.push(item);
   }
 
-  return [...providerCommands, ...builtInCommands, ...personalSkills, ...builtinSkills];
+  return [...builtInCommands, ...providerCommands, ...personalSkills, ...builtinSkills];
 }
 
 function stripSkillSearchPrefix(query: string): string {
@@ -302,10 +302,10 @@ export function searchSlashCommandItems(
         item,
         score,
         tieBreaker:
-          item.type === "provider-slash-command"
-            ? `${skillTier ?? "0"}\u0000${item.command.name}\u0000${item.provider}`
-            : item.type === "slash-command"
-              ? `1\u0000${item.command}`
+          item.type === "slash-command"
+            ? `0\u0000${item.command}`
+            : item.type === "provider-slash-command"
+              ? `${skillTier ?? "1"}\u0000${item.command.name}\u0000${item.provider}`
               : `${skillTier ?? "3"}\u0000${item.skill.name}\u0000${item.provider}`,
       },
       Number.POSITIVE_INFINITY,

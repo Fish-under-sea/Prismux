@@ -520,7 +520,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
               {slashInputHint ? (
                 <span
                   data-slash-input-hint="1"
-                  className="truncate font-mono text-2xs text-secondary-label/65"
+                  className="max-w-36 truncate font-mono text-2xs text-secondary-label/65"
                 >
                   {slashInputHint}
                 </span>
@@ -539,7 +539,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
               {slashInputHint ? (
                 <span
                   data-slash-input-hint="1"
-                  className="truncate font-mono text-2xs text-secondary-label/65"
+                  className="max-w-36 truncate font-mono text-2xs text-secondary-label/65"
                 >
                   {slashInputHint}
                 </span>

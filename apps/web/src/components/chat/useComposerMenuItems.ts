@@ -130,7 +130,7 @@ export function buildComposerSlashTriggerItems(input: {
   readonly slashSkillsExpanded: boolean;
   readonly instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
   readonly labels: {
-    readonly switchModel: string;
+    readonly switchModel?: string | undefined;
     readonly askSideQuestion: string;
     readonly compactConversation: string;
     readonly invokeBrowser: string;
@@ -253,15 +253,6 @@ export function buildComposerSlashTriggerItems(input: {
   }
 
   const builtInSlashCommandItems = [
-    {
-      id: "slash:model",
-      type: "slash-command",
-      command: "model",
-      commandSource: "prismux",
-      ...(nativeAdvertisedCommandKeys.has("model") ? { overridesNativeCommand: true } : {}),
-      label: "/model",
-      description: resolveSlashCommandPresentation("model", input.labels.switchModel).description,
-    },
     ...(showUniversalBtw
       ? ([
           {
@@ -705,7 +696,6 @@ export function useComposerMenuItems({
         slashSkillsExpanded,
         instanceEntries: modelMentions.instanceEntries,
         labels: {
-          switchModel: gt("Switch response model for this thread"),
           askSideQuestion: gt("Ask a side question in a new side chat"),
           compactConversation: gt("Summarize the conversation and reduce context usage"),
           invokeBrowser: gt("Invoke a browser agent for web tasks."),
