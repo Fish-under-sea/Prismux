@@ -5,6 +5,7 @@ import {
 } from "@prismux/client-runtime/environment";
 import {
   EnvironmentId,
+  PlanId,
   RunId,
   ThreadId,
   type DesktopPreviewColorScheme,
@@ -45,6 +46,8 @@ import {
   type DeviceTabTarget,
   type OpenAgentAuxInput,
   type OpenAgentSessionInput,
+  type OpenPlanInput,
+  type PlanSurface,
   type PullRequestDetailTab,
   type RightPanelKind,
   type RightPanelSurface,
@@ -59,6 +62,8 @@ export {
   type DeviceTabTarget,
   type OpenAgentAuxInput,
   type OpenAgentSessionInput,
+  type OpenPlanInput,
+  type PlanSurface,
   type PullRequestDetailTab,
   type RightPanelKind,
   type RightPanelSurface,
@@ -427,6 +432,10 @@ export interface ThreadRightPanelState {
   dismissedAgentAuxEntityIds?: string[];
   /** True when the user explicitly closed, collapsed, or switched away from the `agent-aux` panel in this thread. */
   agentAuxUserClosed?: boolean;
+  /** Plan IDs that have already auto-opened the right-sidebar Plan panel once. */
+  autoOpenedPlanIds?: string[];
+  /** Plan IDs explicitly closed/dismissed by the user so they never re-pop automatically. */
+  dismissedPlanIds?: string[];
   maximized?: true;
   proactiveDiffTurnId?: RunId;
 }
@@ -487,6 +496,8 @@ interface RightPanelStoreState {
   ) => void;
   /** Opens or focuses the thread-scoped Session Assets panel (documents, videos, images). */
   openSessionAssets: (ref: ScopedThreadRef) => void;
+  /** Opens or focuses the AGY-style Plan review panel in the right sidebar. */
+  openPlan: (ref: ScopedThreadRef, input?: OpenPlanInput, automatic?: boolean) => boolean;
   /** Opens a quick-launched multi-agent conversation smoothly inside the right sidebar. */
   openAgentSession: (ref: ScopedThreadRef, input: OpenAgentSessionInput) => string;
   /** Updates metadata or binds a created server thread to an open right-sidebar agent session tab. */
@@ -635,6 +646,8 @@ const singletonSurface = (
   switch (kind) {
     case "session-assets":
       return { id: "session-assets", kind };
+    case "plan":
+      return { id: "plan", kind };
     case "diff":
       return { id: "diff", kind };
     case "files":
@@ -804,6 +817,8 @@ const updateThreadStateMap = (
     !next.dismissedDeviceSurfaceIds?.length &&
     !next.dismissedAgentAuxEntityIds?.length &&
     !next.agentAuxUserClosed &&
+    !next.autoOpenedPlanIds?.length &&
+    !next.dismissedPlanIds?.length &&
     next.proactiveDiffTurnId === undefined
   ) {
     if (!(threadKey in byThreadKey)) return byThreadKey;
@@ -959,6 +974,24 @@ const userActionOnThread = (
     ) {
       const { agentAuxUserClosed: _cleared, ...rest } = resolved;
       resolved = rest;
+    }
+
+    const beforePlanSurface = current.surfaces.find(
+      (surface): surface is PlanSurface => surface.kind === "plan",
+    );
+    const afterHasPlan = resolved.surfaces.some((surface) => surface.kind === "plan");
+    const userDismissedPlan =
+      beforePlanSurface !== undefined &&
+      (!afterHasPlan || (current.isOpen && current.activeSurfaceId === "plan" && !resolved.isOpen));
+    if (userDismissedPlan && beforePlanSurface.planId !== undefined) {
+      const planIdStr = String(beforePlanSurface.planId);
+      const nextDismissed = [...new Set([...(resolved.dismissedPlanIds ?? []), planIdStr])].slice(
+        -50,
+      );
+      resolved = {
+        ...resolved,
+        dismissedPlanIds: nextDismissed,
+      };
     }
 
     return resolved;
@@ -1134,6 +1167,23 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                       }
                       return [surface];
                     }
+                    if (surface.kind === "plan") {
+                      if (surface.id !== "plan") return [];
+                      const rawPlanId = (surface as { planId?: unknown }).planId;
+                      const rawTitle = (surface as { title?: unknown }).title;
+                      return [
+                        {
+                          id: "plan",
+                          kind: "plan",
+                          ...(typeof rawPlanId === "string" && rawPlanId.length > 0
+                            ? { planId: PlanId.make(rawPlanId) }
+                            : {}),
+                          ...(typeof rawTitle === "string" && rawTitle.trim().length > 0
+                            ? { title: rawTitle.trim() }
+                            : {}),
+                        },
+                      ];
+                    }
                     if (surface.kind !== "terminal") return [surface];
                     if (
                       !("resourceId" in surface) ||
@@ -1217,6 +1267,20 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                   ...(dismissedAgentAuxEntityIds.length > 0 ? { dismissedAgentAuxEntityIds } : {}),
                   ...(validThreadState?.agentAuxUserClosed === true
                     ? { agentAuxUserClosed: true }
+                    : {}),
+                  ...(Array.isArray(validThreadState?.autoOpenedPlanIds)
+                    ? {
+                        autoOpenedPlanIds: validThreadState.autoOpenedPlanIds
+                          .filter((id): id is string => typeof id === "string" && id.length > 0)
+                          .slice(-50),
+                      }
+                    : {}),
+                  ...(Array.isArray(validThreadState?.dismissedPlanIds)
+                    ? {
+                        dismissedPlanIds: validThreadState.dismissedPlanIds
+                          .filter((id): id is string => typeof id === "string" && id.length > 0)
+                          .slice(-50),
+                      }
                     : {}),
                   ...(validThreadState?.maximized === true ? { maximized: true as const } : {}),
                 },
@@ -1442,6 +1506,54 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             upsertSurface(current, singletonSurface("session-assets")),
           ),
         ),
+      openPlan: (ref, input, automatic = false) => {
+        let opened = false;
+        set((state) =>
+          (automatic ? automaticUpdate : userAction)(state, scopedThreadKey(ref), (current) => {
+            const planIdStr = input?.planId !== undefined ? String(input.planId) : undefined;
+            if (automatic && planIdStr !== undefined) {
+              if (
+                current.dismissedPlanIds?.includes(planIdStr) ||
+                current.autoOpenedPlanIds?.includes(planIdStr)
+              ) {
+                return current;
+              }
+            }
+            opened = true;
+            const nextSurface: PlanSurface = {
+              id: "plan",
+              kind: "plan",
+              ...(input?.planId !== undefined ? { planId: input.planId } : {}),
+              ...(input?.title?.trim() ? { title: input.title.trim() } : {}),
+            };
+            const exists = current.surfaces.some((entry) => entry.id === "plan");
+            const nextAutoOpened =
+              automatic && planIdStr !== undefined
+                ? [...new Set([...(current.autoOpenedPlanIds ?? []), planIdStr])].slice(-50)
+                : current.autoOpenedPlanIds;
+            const nextDismissed =
+              !automatic && planIdStr !== undefined && current.dismissedPlanIds
+                ? current.dismissedPlanIds.filter((id) => id !== planIdStr)
+                : current.dismissedPlanIds;
+            const { dismissedPlanIds: _prevDismissed, ...baseCurrent } = current;
+            return {
+              ...baseCurrent,
+              isOpen: true,
+              activeSurfaceId: "plan",
+              surfaces: exists
+                ? current.surfaces.map((entry) => (entry.id === "plan" ? nextSurface : entry))
+                : [...current.surfaces, nextSurface],
+              ...(nextAutoOpened && nextAutoOpened.length > 0
+                ? { autoOpenedPlanIds: nextAutoOpened }
+                : {}),
+              ...(nextDismissed && nextDismissed.length > 0
+                ? { dismissedPlanIds: nextDismissed }
+                : {}),
+            };
+          }),
+        );
+        return opened;
+      },
       openAgentSession: (ref, input) => {
         const surfaceId: `agent-session:${string}` =
           input.id ??

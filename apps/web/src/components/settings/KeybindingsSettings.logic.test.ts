@@ -573,16 +573,5 @@ describe("KeybindingsSettings.logic", () => {
       const conflicting = defaultRows.filter((row) => row.conflicts.length > 0);
       expect(conflicting).toEqual([]);
     }
-
-    const defaultRows = buildKeybindingRows(DEFAULT_RESOLVED_KEYBINDINGS, "Win32");
-    const seasonalRow = defaultRows.find((row) => row.command === "seasonalPanel.toggle");
-    expect(seasonalRow).toMatchObject({
-      command: "seasonalPanel.toggle",
-      key: "mod+alt+s",
-      source: "Default",
-    });
-    expect(commandLabel("seasonalPanel.toggle")).toBe("Seasonal & Festival Panel: Toggle");
-    const appearanceGroup = groupKeybindingRows(defaultRows).find((g) => g.id === "appearance");
-    expect(appearanceGroup?.rows.some((r) => r.command === "seasonalPanel.toggle")).toBe(true);
   });
 });

@@ -385,16 +385,53 @@ export function ProposedPlanTimelineRow({
   row: Extract<TimelineRow, { kind: "proposed-plan" }>;
 }) {
   const ctx = use(TimelineRowCtx);
+  const { isWorking } = use(TimelineRowActivityCtx);
+  const { proposedPlan } = row;
+  const isImplemented =
+    proposedPlan.status === "completed" ||
+    ctx.runs.some((run) => {
+      const maybeRun = run as {
+        readonly status?: string;
+        readonly sourcePlanRef?: { readonly planId?: string };
+      };
+      return (
+        maybeRun.status !== "rolled_back" && maybeRun.sourcePlanRef?.planId === proposedPlan.id
+      );
+    });
 
   return (
     <div className="min-w-0 px-1 py-0.5">
       <ProposedPlanCard
-        planMarkdown={row.proposedPlan.planMarkdown}
+        planId={proposedPlan.id}
+        planMarkdown={proposedPlan.planMarkdown}
         environmentId={ctx.activeThreadEnvironmentId}
         threadRef={ctx.threadRef ?? undefined}
         cwd={ctx.markdownCwd}
         workspaceRoot={ctx.workspaceRoot}
         findActive={ctx.findActive}
+        isImplemented={isImplemented}
+        isExecuting={ctx.executingPlanId === proposedPlan.id}
+        isWorking={isWorking}
+        canExecute={ctx.canOperateThread}
+        onExecutePlan={
+          ctx.onExecuteProposedPlan
+            ? () =>
+                ctx.onExecuteProposedPlan?.({
+                  id: proposedPlan.id,
+                  status: proposedPlan.status,
+                  planMarkdown: proposedPlan.planMarkdown,
+                })
+            : undefined
+        }
+        onOpenInSidebar={
+          ctx.onOpenProposedPlanInSidebar
+            ? () =>
+                ctx.onOpenProposedPlanInSidebar?.({
+                  id: proposedPlan.id,
+                  planMarkdown: proposedPlan.planMarkdown,
+                })
+            : undefined
+        }
       />
     </div>
   );

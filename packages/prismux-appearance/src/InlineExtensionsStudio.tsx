@@ -1,6 +1,9 @@
 import type { ReactNode } from "react";
 import type { AppearanceConfig } from "./types.js";
-import { SeasonalAtmosphereCard } from "./seasonal/SeasonalAtmosphereCard.js";
+import {
+  SeasonalAtmosphereCard,
+  type SeasonalAtmosphereLiveBridge,
+} from "./seasonal/SeasonalAtmosphereCard.js";
 import { ThinkingIndicatorCard, type ThinkingGifResolvedUrls } from "./ThinkingIndicatorCard.js";
 import type { ThinkingGifOptimizationResult } from "./thinkingGifOptimizer.js";
 
@@ -9,6 +12,7 @@ export interface InlineExtensionsStudioProps {
   readonly onChange: (next: AppearanceConfig) => void;
   /** Compact Pet settings card slot provided by the host (strictly keeps sidebar Extensions to Seasonal, Pet, Thinking GIF). */
   readonly mascotSlot?: ReactNode;
+  readonly seasonalLiveBridge?: SeasonalAtmosphereLiveBridge | null;
   readonly thinkingGifUrls?: ThinkingGifResolvedUrls | null;
   readonly defaultThinkingIconSrc?: string;
   readonly defaultThinkingStaticSrc?: string;
@@ -33,6 +37,7 @@ export function InlineExtensionsStudio({
   config,
   onChange,
   mascotSlot,
+  seasonalLiveBridge = null,
   thinkingGifUrls = null,
   defaultThinkingIconSrc,
   defaultThinkingStaticSrc,
@@ -69,7 +74,12 @@ export function InlineExtensionsStudio({
       </header>
 
       <div className="pmx-inline-studio__body">
-        <SeasonalAtmosphereCard config={config} onChange={onChange} compact />
+        <SeasonalAtmosphereCard
+          config={config}
+          onChange={onChange}
+          liveBridge={seasonalLiveBridge}
+          compact
+        />
 
         {mascotSlot ?? null}
 

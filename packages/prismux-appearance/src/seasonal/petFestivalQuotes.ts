@@ -91,10 +91,10 @@ export const PET_FESTIVAL_QUOTES: Readonly<Record<CanonicalPetMascotId, PetFesti
       ],
     },
     "new-year": {
-      actionLabelZh: "和小螃蟹拉响元旦礼花",
+      actionLabelZh: "和小螃蟹拉响新年礼花",
       actionLabelEn: "Pop New Year confetti with Crab",
       messagesZh: [
-        "元旦快乐！砰，香槟金彩带撒了小螃蟹满身，新岁第一页我们一起开启美好旅程吧！",
+        "新年快乐！砰，香槟金彩带撒了小螃蟹满身，新岁第一页我们一起开启美好旅程吧！",
         "新年充能完毕！愿你 365 天都手顺心安、灵感源源不断～",
       ],
       messagesEn: [
@@ -238,10 +238,10 @@ export const PET_FESTIVAL_QUOTES: Readonly<Record<CanonicalPetMascotId, PetFesti
       ],
     },
     "new-year": {
-      actionLabelZh: "星芒配礼花迎接元旦",
+      actionLabelZh: "星芒配礼花迎接新年",
       actionLabelEn: "Pop New Year confetti with starlight",
       messagesZh: [
-        "元旦快乐！拉响香槟金礼花筒的瞬间，星芒和彩带在屋檐炸出一片迷你银河！",
+        "新年快乐！拉响香槟金礼花筒的瞬间，星芒和彩带在屋檐炸出一片迷你银河！",
         "新的一年星图已重新展开，准备好一起探索更酷的未知领域了吗？",
       ],
       messagesEn: [
@@ -385,10 +385,10 @@ export const PET_FESTIVAL_QUOTES: Readonly<Record<CanonicalPetMascotId, PetFesti
       ],
     },
     "new-year": {
-      actionLabelZh: "优雅拉响元旦香槟礼花",
+      actionLabelZh: "优雅拉响新年香槟礼花",
       actionLabelEn: "Pop the champagne New Year popper",
       messagesZh: [
-        "元旦快乐！香槟金礼花绽放得恰到好处，新岁伊始，让我们继续以最高水准前行。",
+        "新年快乐！香槟金礼花绽放得恰到好处，新岁伊始，让我们继续以最高水准前行。",
         "旧年圆满封存，新年第一份亮眼成果，现在就可以着手雕琢了。",
       ],
       messagesEn: [
@@ -532,10 +532,10 @@ export const PET_FESTIVAL_QUOTES: Readonly<Record<CanonicalPetMascotId, PetFesti
       ],
     },
     "new-year": {
-      actionLabelZh: "水花配香槟彩带贺元旦",
+      actionLabelZh: "水花配香槟彩带贺新年",
       actionLabelEn: "Splash bubbles & New Year confetti",
       messagesZh: [
-        "元旦快乐！小鲸鱼喷出的清澈水花遇上香槟彩带，折射出一道新年专属彩虹！",
+        "新年快乐！小鲸鱼喷出的清澈水花遇上香槟彩带，折射出一道新年专属彩虹！",
         "新程启航，愿今年每一次深度探索都通向星辰大海。",
       ],
       messagesEn: [
@@ -679,10 +679,10 @@ export const PET_FESTIVAL_QUOTES: Readonly<Record<CanonicalPetMascotId, PetFesti
       ],
     },
     "new-year": {
-      actionLabelZh: "戴小礼帽拉响元旦礼花",
+      actionLabelZh: "戴小礼帽拉响新年礼花",
       actionLabelEn: "Pop New Year confetti in party hat",
       messagesZh: [
-        "元旦快乐！戴上小礼帽砰地拉响新年礼花，彩带挂满黑狐耳尖超喜庆！",
+        "新年快乐！戴上小礼帽砰地拉响新年礼花，彩带挂满黑狐耳尖超喜庆！",
         "举着小仙女棒绕屋檐轻盈转一圈，新的一年小狐娘也要满血陪你写出神仙代码～",
       ],
       messagesEn: [
@@ -826,10 +826,10 @@ export const PET_FESTIVAL_QUOTES: Readonly<Record<CanonicalPetMascotId, PetFesti
       ],
     },
     "new-year": {
-      actionLabelZh: "展扇迎元旦礼花新章",
+      actionLabelZh: "展扇迎新年礼花新章",
       actionLabelEn: "Unfold fan to greet New Year confetti",
       messagesZh: [
-        "元旦快乐！礼花彩带伴着小白云轻舞，新岁风雅启封，愿你万象更新、笔底生花！",
+        "新年快乐！礼花彩带伴着小白云轻舞，新岁风雅启封，愿你万象更新、笔底生花！",
         "辞旧迎新之际，清风在袖、明月在怀，一起开启顺遂精彩的新一年吧。",
       ],
       messagesEn: [
@@ -973,10 +973,10 @@ export const PET_FESTIVAL_QUOTES: Readonly<Record<CanonicalPetMascotId, PetFesti
       ],
     },
     "new-year": {
-      actionLabelZh: "拉响元旦香槟炮轰开新局",
+      actionLabelZh: "拉响新年香槟炮轰开新局",
       actionLabelEn: "Blast the New Year confetti cannon",
       messagesZh: [
-        "元旦快乐！砰，香槟礼炮轰开新一年！旧年的遗憾一笔勾销，今年直接开大杀四方！",
+        "新年快乐！砰，香槟礼炮轰开新一年！旧年的遗憾一笔勾销，今年直接开大杀四方！",
         "满分战斗力已续费 365 天，第一个硬核目标直接甩过来吧！",
       ],
       messagesEn: [
@@ -1120,10 +1120,10 @@ export const PET_FESTIVAL_QUOTES: Readonly<Record<CanonicalPetMascotId, PetFesti
       ],
     },
     "new-year": {
-      actionLabelZh: "拉响元旦彩带开启新片季",
+      actionLabelZh: "拉响新年彩带开启新片季",
       actionLabelEn: "Kick off the New Year studio season",
       messagesZh: [
-        "元旦快乐！砰，香槟金彩带漫天飞舞，新一年创作片单正式官宣开机！",
+        "新年快乐！砰，香槟金彩带漫天飞舞，新一年创作片单正式官宣开机！",
         "音符全员奏响新岁序曲，今年一起拍出更多让人惊艳的旗舰功能吧！",
       ],
       messagesEn: [
@@ -1267,10 +1267,10 @@ export const PET_FESTIVAL_QUOTES: Readonly<Record<CanonicalPetMascotId, PetFesti
       ],
     },
     "new-year": {
-      actionLabelZh: "星辰彩带共启元旦新乐章",
+      actionLabelZh: "星辰彩带共启新年新乐章",
       actionLabelEn: "Begin a starry New Year movement",
       messagesZh: [
-        "元旦快乐！香槟金彩带与金色音符在新年第一刻交汇，奏响清澈崭新的序章。",
+        "新年快乐！香槟金彩带与金色音符在新年第一刻交汇，奏响清澈崭新的序章。",
         "翻开新岁空白页，愿今年每一段长程思考都结出闪亮果实。",
       ],
       messagesEn: [
@@ -1414,10 +1414,10 @@ export const PET_FESTIVAL_QUOTES: Readonly<Record<CanonicalPetMascotId, PetFesti
       ],
     },
     "new-year": {
-      actionLabelZh: "和小企鹅拍翅拉响元旦礼炮",
+      actionLabelZh: "和小企鹅拍翅拉响新年礼炮",
       actionLabelEn: "Pop New Year confetti with Penguin",
       messagesZh: [
-        "元旦快乐！砰，香槟金彩带落满红围巾，小企鹅开心地拍着小翅膀祝你新年大吉！",
+        "新年快乐！砰，香槟金彩带落满红围巾，小企鹅开心地拍着小翅膀祝你新年大吉！",
         "新的一年踏实启程，每一步咱们都一起走得热气腾腾、稳稳当当！",
       ],
       messagesEn: [
@@ -1561,10 +1561,10 @@ export const PET_FESTIVAL_QUOTES: Readonly<Record<CanonicalPetMascotId, PetFesti
       ],
     },
     "new-year": {
-      actionLabelZh: "和小白羊驼迎接元旦彩带雨",
+      actionLabelZh: "和小白羊驼迎接新年彩带雨",
       actionLabelEn: "Dance in New Year confetti with Alpaca",
       messagesZh: [
-        "元旦快乐！砰，香槟金彩带落满我和小白羊驼的卷毛，新的一年画布焕然一新啦！",
+        "新年快乐！砰，香槟金彩带落满我和小白羊驼的卷毛，新的一年画布焕然一新啦！",
         "把 365 天都填满让人心动的好设计与小确幸吧～",
       ],
       messagesEn: [
@@ -1708,10 +1708,10 @@ export const PET_FESTIVAL_QUOTES: Readonly<Record<CanonicalPetMascotId, PetFesti
       ],
     },
     "new-year": {
-      actionLabelZh: "鸣响元旦礼炮开启新赛季",
+      actionLabelZh: "鸣响新年礼炮开启新赛季",
       actionLabelEn: "Pop confetti to start the New Year race",
       messagesZh: [
-        "元旦快乐！砰，新年礼花当发令炮，我和小白兔冲出起跑线，新一年全力狂飙吧！",
+        "新年快乐！砰，新年礼花当发令炮，我和小白兔冲出起跑线，新一年全力狂飙吧！",
         "满电好运 Buff 加载完成，愿你今年每个目标都抢先撞线！",
       ],
       messagesEn: [

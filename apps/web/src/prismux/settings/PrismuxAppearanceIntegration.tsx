@@ -34,6 +34,7 @@ import {
 import { TypographySection } from "../../components/settings/TypographySettings";
 import { showPrismuxBootSplashPreview } from "../PrismuxBootSplash";
 import { usePrismuxRuntime } from "../PrismuxRuntimeProvider";
+import { useSeasonalAtmosphereLiveBridge } from "../seasonal/useSeasonalAtmosphereLiveBridge";
 import { ComposerMascotSettingsCard } from "./ComposerMascotSettingsCard";
 
 function isSamePickerSlot(a: ActiveColorPickerSlot | null, b: ActiveColorPickerSlot): boolean {
@@ -141,6 +142,7 @@ export function PrismuxAppearanceIntegration({
   const navigate = useNavigate();
   const { appearance, setAppearance, thinkingGifUrls, uploadThinkingGif, resetThinkingGif } =
     usePrismuxRuntime();
+  const seasonalLiveBridge = useSeasonalAtmosphereLiveBridge();
   const [pickerReq, setPickerReq] = useState<ColorPickerOpenRequest | null>(null);
 
   const handleOpenPluginCenter = useCallback(() => {
@@ -340,12 +342,17 @@ export function PrismuxAppearanceIntegration({
           className="flex flex-col gap-5"
         >
           <div id="seasonal-atmosphere">
-            <MemoizedSeasonalAtmosphereCard config={appearance} onChange={handleAppearanceChange} />
+            <MemoizedSeasonalAtmosphereCard
+              config={appearance}
+              onChange={handleAppearanceChange}
+              liveBridge={seasonalLiveBridge}
+            />
           </div>
 
-          <div id="composer-mascot">
-            <MemoizedComposerMascotSettingsCard onOpenPluginCenter={handleOpenPluginCenter} />
-          </div>
+          <MemoizedComposerMascotSettingsCard
+            id="composer-mascot"
+            onOpenPluginCenter={handleOpenPluginCenter}
+          />
 
           <div id="thinking-indicator">
             <MemoizedThinkingIndicatorCard

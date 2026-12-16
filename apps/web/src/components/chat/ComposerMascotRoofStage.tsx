@@ -1,19 +1,18 @@
 import type { OrchestrationV2RunStatus, ServerProvider } from "@prismux/core-contracts";
 import { useGT, useLocale } from "gt-react";
-import { CheckIcon, MoonStarIcon, RotateCcwIcon, SparklesIcon } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 
 import { getActiveLocale } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
-import { AgentBrandLogo, resolveAgentBrandId, type AgentBrandId } from "../../prismux/agentBrand";
+import { resolveAgentBrandId, type AgentBrandId } from "../../prismux/agentBrand";
 import { useOptionalPrismuxRuntime } from "../../prismux/PrismuxRuntimeProvider";
 import {
   PRISMUX_SEASONAL_BRIDGE_API,
   getSeasonalBridgeState,
   registerActiveComposerMascot,
+  requestOpenExtensionsSidebar,
   subscribeSeasonalBridge,
-  type SeasonalPropRegistration,
 } from "../../prismux/seasonal/seasonalSceneBridge";
 import { PRISMUX_PLUGINS_CHANGED_EVENT } from "../../prismux/settings/plugins/SettingsPluginSidebarFooter";
 import {
@@ -55,6 +54,14 @@ import {
 
 export const COMPOSER_MASCOTS_PLUGIN_ID = "composer-mascots";
 export const COMPOSER_MASCOT_CONFIG_CHANGED_EVENT = "prismux:composer-mascot-config-changed";
+export const COMPOSER_MASCOT_ACTION_EVENT = "prismux:composer-mascot-action";
+
+export type ComposerMascotActionType = "play-prop" | "reset-position" | "rest";
+
+export function dispatchComposerMascotAction(action: ComposerMascotActionType): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(COMPOSER_MASCOT_ACTION_EVENT, { detail: { action } }));
+}
 
 const LOCAL_OVERRIDE_STORAGE_KEY = "prismux:composer-mascot:override-harness";
 const MASCOT_PET_BUBBLE_DURATION_MS = 4_200;
@@ -123,6 +130,7 @@ export interface ComposerMascotRoofStageProps {
   readonly promptLength: number;
   readonly promptActive: boolean;
   readonly hidden: boolean;
+  readonly onOpenExtensionsSidebar?: (() => void) | undefined;
 }
 
 export const DEFAULT_MASCOT_PLUGIN_CONFIG: MascotPluginConfig = {
@@ -688,393 +696,6 @@ export function resolveMascotBrandId(harnessId: string | null | undefined): Agen
   }
 }
 
-export interface ComposerMascotQuickMenuProps {
-  readonly isZh: boolean;
-  readonly menuAlignClass: string;
-  readonly activeHarnessId: string;
-  readonly activeHarnessLabel: string;
-  readonly detectedHarnessLabel: string;
-  readonly isMascotOverridden: boolean;
-  readonly targetAccentColor?: string | undefined;
-  readonly catalog: ReadonlyArray<MascotCatalogEntry>;
-  readonly config: MascotPluginConfig;
-  readonly seasonalActive: boolean;
-  readonly seasonalBadgeZh: string;
-  readonly seasonalBadgeEn: string;
-  readonly seasonalPropNameZh: string;
-  readonly seasonalPropNameEn: string;
-  readonly registeredProp: SeasonalPropRegistration | null;
-  readonly onSelectAuto: () => void;
-  readonly onSelectMascot: (harnessId: string) => void;
-  readonly onSelectMode: (mode: MascotDisplayMode) => void;
-  readonly onSelectSize: (sizePx: MascotPixelSize) => void;
-  readonly onToggleSeasonal: () => void;
-  readonly onPlayWithSeasonalProp: () => void;
-  readonly onResetSpot: () => void;
-  readonly onRest: () => void;
-}
-
-export function ComposerMascotQuickMenu({
-  isZh,
-  menuAlignClass,
-  activeHarnessId,
-  activeHarnessLabel,
-  detectedHarnessLabel,
-  isMascotOverridden,
-  targetAccentColor,
-  catalog,
-  config,
-  seasonalActive,
-  seasonalBadgeZh,
-  seasonalBadgeEn,
-  seasonalPropNameZh,
-  seasonalPropNameEn,
-  registeredProp,
-  onSelectAuto,
-  onSelectMascot,
-  onSelectMode,
-  onSelectSize,
-  onToggleSeasonal,
-  onPlayWithSeasonalProp,
-  onResetSpot,
-  onRest,
-}: ComposerMascotQuickMenuProps) {
-  const gt = useGT();
-  const readyMascots = catalog.filter((entry) => entry.hasAtlas);
-  const readyCount = readyMascots.length;
-  const activeBrandId = resolveMascotBrandId(activeHarnessId);
-  const detectedBrandId = resolveMascotBrandId(detectedHarnessLabel);
-  void targetAccentColor;
-  const themeAccent = "var(--pmx-accent, var(--primary))";
-  const themeAccentText = "var(--pmx-accent-text, var(--primary))";
-  const themeAccentSoft =
-    "var(--pmx-accent-soft, color-mix(in srgb, var(--primary) 14%, transparent))";
-  const themeAccentBorder =
-    "var(--pmx-accent-border, color-mix(in srgb, var(--primary) 42%, transparent))";
-
-  return (
-    <div
-      role="menu"
-      data-slot="menu-popup"
-      data-pmx-glass-zone="overlays"
-      data-mascot-follows-accent="1"
-      aria-label={isZh ? "伴宠设置" : gt("Mascot settings")}
-      className={cn(
-        "pointer-events-auto absolute bottom-full z-30 mb-2 w-[324px] rounded-2xl border border-foreground/[0.1] bg-popover/96 p-3 text-xs text-popover-foreground shadow-[0_20px_48px_rgba(0,0,0,0.42)] backdrop-blur-xl [[data-pmx-glass='1']_&]:border-white/16 [[data-pmx-theme='light']_&]:border-black/[0.08] [[data-pmx-theme='light']_&]:shadow-[0_16px_42px_rgba(15,23,42,0.16)]",
-        menuAlignClass,
-      )}
-    >
-      {/* Header identity strip — real vendor logo + mode chip + model count */}
-      <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-foreground/[0.07] pb-2.5">
-        <div className="flex min-w-0 items-center gap-2">
-          <span
-            className="inline-flex size-6 shrink-0 items-center justify-center rounded-lg"
-            style={{
-              backgroundColor: themeAccentSoft,
-              boxShadow: `inset 0 0 0 1px ${themeAccentBorder}`,
-            }}
-          >
-            <AgentBrandLogo provider={activeBrandId} size={15} online breathing={false} />
-          </span>
-          <span className="truncate text-[13px] font-semibold tracking-tight text-foreground">
-            {activeHarnessLabel}
-          </span>
-          <span
-            className={cn(
-              "shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-none",
-              !isMascotOverridden && "bg-foreground/[0.055] text-muted-foreground",
-            )}
-            style={
-              isMascotOverridden
-                ? {
-                    backgroundColor: themeAccentSoft,
-                    boxShadow: `inset 0 0 0 1px ${themeAccentBorder}`,
-                    color: themeAccentText,
-                  }
-                : undefined
-            }
-          >
-            {isMascotOverridden ? (isZh ? "固定" : "Pinned") : isZh ? "自动" : "Auto"}
-          </span>
-        </div>
-        <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground/85 tabular-nums">
-          {isZh ? `${readyCount} 款模型` : `${readyCount} models`}
-        </span>
-      </div>
-
-      <div className="space-y-3">
-        {/* Section 1: Auto follow pill + 12 AI companion 3-col grid with real brand logos */}
-        <div className="space-y-1.5">
-          <button
-            type="button"
-            role="menuitemradio"
-            aria-checked={!isMascotOverridden}
-            onClick={onSelectAuto}
-            className={cn(
-              "flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-[11.5px] transition-all",
-              !isMascotOverridden
-                ? "text-foreground shadow-2xs"
-                : "bg-foreground/[0.03] text-muted-foreground ring-1 ring-foreground/[0.06] hover:bg-foreground/[0.07] hover:text-foreground",
-            )}
-            style={
-              !isMascotOverridden
-                ? {
-                    backgroundColor: themeAccentSoft,
-                    boxShadow: `inset 0 0 0 1px ${themeAccentBorder}`,
-                  }
-                : undefined
-            }
-          >
-            <span className="flex min-w-0 items-center gap-1.5 font-medium">
-              <SparklesIcon
-                aria-hidden="true"
-                className="size-3.5 shrink-0"
-                style={{ color: !isMascotOverridden ? themeAccentText : undefined }}
-              />
-              <span className="truncate">{isZh ? "自动 · 跟随模型" : "Auto · Follow Model"}</span>
-            </span>
-            <span className="flex shrink-0 items-center gap-1.5 text-[10.5px] opacity-90">
-              <AgentBrandLogo provider={detectedBrandId} size={13} online breathing={false} />
-              <span>{detectedHarnessLabel}</span>
-              {!isMascotOverridden ? (
-                <CheckIcon
-                  aria-hidden="true"
-                  className="size-3"
-                  style={{ color: themeAccentText }}
-                />
-              ) : null}
-            </span>
-          </button>
-
-          <div
-            data-composer-mascot-picker-grid="true"
-            className="grid max-h-[188px] grid-cols-3 gap-1.5 overflow-y-auto pr-0.5"
-          >
-            {readyMascots.map((entry) => {
-              const label = resolveMascotDisplayLabel(entry.harnessId, catalog);
-              const brandId = resolveMascotBrandId(entry.harnessId);
-              const isPinnedTarget = isMascotOverridden && activeHarnessId === entry.harnessId;
-              const isCurrentAutoTarget =
-                !isMascotOverridden && activeHarnessId === entry.harnessId;
-              return (
-                <button
-                  key={entry.harnessId}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={isPinnedTarget}
-                  aria-label={label}
-                  data-mascot-brand-id={brandId}
-                  onClick={() => onSelectMascot(entry.harnessId)}
-                  className={cn(
-                    "flex min-w-0 cursor-pointer items-center justify-start gap-1.5 rounded-xl px-1.5 py-1.5 text-[11px] transition-all",
-                    isPinnedTarget
-                      ? "font-semibold text-foreground"
-                      : isCurrentAutoTarget
-                        ? "font-medium text-foreground hover:bg-foreground/[0.08]"
-                        : "text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground",
-                  )}
-                  style={
-                    isPinnedTarget
-                      ? {
-                          backgroundColor: themeAccentSoft,
-                          boxShadow: `inset 0 0 0 1px ${themeAccentBorder}`,
-                        }
-                      : isCurrentAutoTarget
-                        ? {
-                            backgroundColor: `color-mix(in srgb, ${themeAccent} 10%, transparent)`,
-                            boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${themeAccent} 30%, transparent)`,
-                          }
-                        : {
-                            backgroundColor:
-                              "color-mix(in srgb, var(--foreground) 3.5%, transparent)",
-                            boxShadow:
-                              "inset 0 0 0 1px color-mix(in srgb, var(--foreground) 6%, transparent)",
-                          }
-                  }
-                >
-                  <span className="inline-flex size-4 shrink-0 items-center justify-center">
-                    <AgentBrandLogo provider={brandId} size={14} online breathing={false} />
-                  </span>
-                  <span className="truncate">{label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Section 2: Posture & Size — sleek Apple-style segmented controls following theme accent */}
-        <div className="space-y-2 rounded-xl border border-foreground/[0.06] bg-foreground/[0.025] p-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="shrink-0 pl-0.5 text-[10.5px] font-medium text-muted-foreground">
-              {isZh ? "栖息姿态" : "Posture"}
-            </span>
-            <div className="grid w-[178px] grid-cols-2 gap-0.5 rounded-lg bg-foreground/[0.055] p-0.5">
-              <button
-                type="button"
-                role="menuitemradio"
-                aria-checked={config.mode === "peek-first"}
-                onClick={() => onSelectMode("peek-first")}
-                className={cn(
-                  "cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium transition-all",
-                  config.mode === "peek-first"
-                    ? "text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-                style={
-                  config.mode === "peek-first"
-                    ? {
-                        backgroundColor: `color-mix(in srgb, ${themeAccent} 15%, var(--background))`,
-                        boxShadow: `inset 0 0 0 1px ${themeAccentBorder}`,
-                      }
-                    : undefined
-                }
-              >
-                {isZh ? "探头优先" : "Peek first"}
-              </button>
-              <button
-                type="button"
-                role="menuitemradio"
-                aria-checked={config.mode === "full"}
-                onClick={() => onSelectMode("full")}
-                className={cn(
-                  "cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium transition-all",
-                  config.mode === "full"
-                    ? "text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-                style={
-                  config.mode === "full"
-                    ? {
-                        backgroundColor: `color-mix(in srgb, ${themeAccent} 15%, var(--background))`,
-                        boxShadow: `inset 0 0 0 1px ${themeAccentBorder}`,
-                      }
-                    : undefined
-                }
-              >
-                {isZh ? "常驻站立" : "Always stand"}
-              </button>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between gap-2">
-            <span className="shrink-0 pl-0.5 text-[10.5px] font-medium text-muted-foreground">
-              {isZh ? "体型尺寸" : "Size"}
-            </span>
-            <div className="grid w-[178px] grid-cols-3 gap-0.5 rounded-lg bg-foreground/[0.055] p-0.5">
-              {VALID_MASCOT_SIZES.map((size) => (
-                <button
-                  key={size}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={config.sizePx === size}
-                  onClick={() => onSelectSize(size)}
-                  className={cn(
-                    "cursor-pointer rounded-md px-1.5 py-1 font-mono text-[11px] font-medium transition-all tabular-nums",
-                    config.sizePx === size
-                      ? "text-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                  style={
-                    config.sizePx === size
-                      ? {
-                          backgroundColor: `color-mix(in srgb, ${themeAccent} 15%, var(--background))`,
-                          boxShadow: `inset 0 0 0 1px ${themeAccentBorder}`,
-                        }
-                      : undefined
-                  }
-                >
-                  {size}px
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* Section 3: Seasonal & Festival Interaction Bridge */}
-        {seasonalActive ? (
-          <div className="space-y-1.5 border-t border-foreground/[0.07] pt-2.5">
-            <div className="flex items-center justify-between text-[10.5px] text-muted-foreground">
-              <span className="font-medium">
-                {isZh ? `节气互动 · ${seasonalBadgeZh}` : `Seasonal · ${seasonalBadgeEn}`}
-              </span>
-              <button
-                type="button"
-                role="menuitemcheckbox"
-                aria-checked={config.seasonalInteractionEnabled}
-                onClick={onToggleSeasonal}
-                className="cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-medium transition-all"
-                style={
-                  config.seasonalInteractionEnabled
-                    ? {
-                        backgroundColor: themeAccentSoft,
-                        boxShadow: `inset 0 0 0 1px ${themeAccentBorder}`,
-                        color: "var(--foreground)",
-                      }
-                    : {
-                        backgroundColor: "color-mix(in srgb, var(--foreground) 5%, transparent)",
-                        color: "var(--muted-foreground)",
-                      }
-                }
-              >
-                {config.seasonalInteractionEnabled
-                  ? isZh
-                    ? "已开启"
-                    : "On"
-                  : isZh
-                    ? "已关闭"
-                    : "Off"}
-              </button>
-            </div>
-            {config.seasonalInteractionEnabled && registeredProp ? (
-              <button
-                type="button"
-                role="menuitem"
-                onClick={onPlayWithSeasonalProp}
-                className="flex w-full cursor-pointer items-center justify-between rounded-xl px-2.5 py-1.5 text-[11px] font-medium text-foreground transition-all hover:brightness-110"
-                style={{
-                  background: `linear-gradient(135deg, ${themeAccentSoft}, color-mix(in srgb, var(--foreground) 4%, transparent))`,
-                  boxShadow: `inset 0 0 0 1px ${themeAccentBorder}`,
-                }}
-              >
-                <span>
-                  {isZh ? `派去玩「${seasonalPropNameZh}」` : `Play with ${seasonalPropNameEn}`}
-                </span>
-                <SparklesIcon
-                  aria-hidden="true"
-                  className="size-3.5"
-                  style={{ color: themeAccentText }}
-                />
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-
-        {/* Footer Quick Actions */}
-        <div className="flex items-center justify-between gap-1.5 border-t border-foreground/[0.07] pt-2">
-          <button
-            type="button"
-            role="menuitem"
-            onClick={onResetSpot}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-foreground/[0.07] hover:text-foreground"
-          >
-            <RotateCcwIcon aria-hidden="true" className="size-3" />
-            <span>{isZh ? "重置位置" : "Reset spot"}</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={onRest}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-foreground/[0.07] hover:text-foreground"
-          >
-            <MoonStarIcon aria-hidden="true" className="size-3" />
-            <span>{isZh ? "去休息" : "Rest"}</span>
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 export function ComposerMascotRoofStage({
   selectedModel,
   providerStatus,
@@ -1088,6 +709,7 @@ export function ComposerMascotRoofStage({
   promptLength,
   promptActive,
   hidden,
+  onOpenExtensionsSidebar,
 }: ComposerMascotRoofStageProps) {
   const gt = useGT();
   const locale = useLocale();
@@ -1135,7 +757,6 @@ export function ComposerMascotRoofStage({
   const [switchHopActive, setSwitchHopActive] = useState(false);
   const [showHarnessBadge, setShowHarnessBadge] = useState(false);
   const [easterEggActive, setEasterEggActive] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
   const [dragRatio, setDragRatio] = useState<number | null>(null);
   const [seasonalVisitRatio, setSeasonalVisitRatio] = useState<number | null>(null);
   const [seasonalPhase, setSeasonalPhase] = useState<SeasonalActivityPhase>("none");
@@ -1467,25 +1088,6 @@ export function ComposerMascotRoofStage({
     };
   }, [activeHarnessId, reducedMotion, stageEnabled]);
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- binds window Escape and outside-pointer listeners while the quick settings popover is open
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMenuOpen(false);
-    };
-    const onPointerDown = (event: PointerEvent) => {
-      if (stageRef.current && !stageRef.current.contains(event.target as Node)) {
-        setMenuOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("pointerdown", onPointerDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("pointerdown", onPointerDown);
-    };
-  }, [menuOpen]);
-
   const seasonalRow = resolveSeasonalAtlasActivityRow(seasonalBridge.snapshot);
   const activeSeasonalImage =
     loadedSeasonalAtlas &&
@@ -1793,7 +1395,7 @@ export function ComposerMascotRoofStage({
       return undefined;
     }
     const timer = window.setInterval(() => {
-      if (dragStateRef.current !== null || menuOpen) return;
+      if (dragStateRef.current !== null) return;
       triggerSeasonalPlayWithProp("autonomous-play");
     }, 95_000);
     return () => window.clearInterval(timer);
@@ -1803,7 +1405,6 @@ export function ComposerMascotRoofStage({
     isSleeping,
     isWaiting,
     isWorking,
-    menuOpen,
     reducedMotion,
     seasonalBridge.registeredProp,
     seasonalBridge.snapshot.active,
@@ -1830,7 +1431,7 @@ export function ComposerMascotRoofStage({
     }
 
     const triggerIdleShowcase = () => {
-      if (dragStateRef.current !== null || menuOpen) return;
+      if (dragStateRef.current !== null) return;
       setSeasonalPhase((current) => {
         if (current !== "none") return current;
         scheduleSeasonalTimer(() => {
@@ -1861,7 +1462,6 @@ export function ComposerMascotRoofStage({
     isTyping,
     isWaiting,
     isWorking,
-    menuOpen,
     promptActive,
     reducedMotion,
     scheduleSeasonalTimer,
@@ -1922,6 +1522,31 @@ export function ComposerMascotRoofStage({
       // Keep local optimistic state even if daemon write temporarily fails.
     }
   };
+
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- handles remote mascot actions dispatched from Extensions sidebar & settings panels
+  useEffect(() => {
+    if (!stageEnabled) return undefined;
+    const onMascotAction = (event: Event) => {
+      const action = (
+        event as CustomEvent<{ readonly action?: ComposerMascotActionType } | undefined>
+      ).detail?.action;
+      if (!action) return;
+      if (action === "play-prop") {
+        setIsSleeping(false);
+        triggerSeasonalPlayWithProp("manual-play");
+      } else if (action === "reset-position") {
+        cancelSeasonalActivity();
+      } else if (action === "rest") {
+        cancelSeasonalActivity();
+        setPetActive(false);
+        setIsSleeping(true);
+      }
+    };
+    window.addEventListener(COMPOSER_MASCOT_ACTION_EVENT, onMascotAction);
+    return () => {
+      window.removeEventListener(COMPOSER_MASCOT_ACTION_EVENT, onMascotAction);
+    };
+  }, [cancelSeasonalActivity, stageEnabled, triggerSeasonalPlayWithProp]);
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- clears pending pet, bubble, seasonal, and easter-egg timers on unmount
   useEffect(() => {
@@ -2013,7 +1638,6 @@ export function ComposerMascotRoofStage({
     const deltaX = event.clientX - drag.startClientX;
     if (!drag.moved && Math.abs(deltaX) > 5) {
       drag.moved = true;
-      setMenuOpen(false);
       if (seasonalPhase !== "none") {
         cancelSeasonalActivity();
       }
@@ -2051,14 +1675,12 @@ export function ComposerMascotRoofStage({
     }
   };
 
-  const menuAlignClass = activePositionRatio > 0.55 ? "right-0" : "left-0";
   const isSolemnQingming = seasonalBridge.snapshot.festival?.tone === "solemn";
   const showActivePetSpeechBubble =
     petBubble !== null &&
     petBubble.harnessId === activeHarnessId &&
     petBubble.sceneKey === seasonalSceneKey &&
     !hasTopDrawerOverlap &&
-    !menuOpen &&
     !easterEggActive;
   const playModeAttr =
     seasonalPhase === "play_at_prop"
@@ -2180,7 +1802,11 @@ export function ComposerMascotRoofStage({
             }}
             onContextMenu={(event) => {
               event.preventDefault();
-              setMenuOpen((prev) => !prev);
+              if (onOpenExtensionsSidebar) {
+                onOpenExtensionsSidebar();
+              } else {
+                requestOpenExtensionsSidebar();
+              }
             }}
             className="pointer-events-auto block size-full cursor-grab border-0 bg-transparent p-0 transition-transform duration-300 ease-out active:cursor-grabbing focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none motion-reduce:transition-none"
             style={{
@@ -2197,60 +1823,6 @@ export function ComposerMascotRoofStage({
             />
           </button>
         </div>
-
-        {menuOpen && !hasTopDrawerOverlap ? (
-          <ComposerMascotQuickMenu
-            isZh={isZh}
-            menuAlignClass={menuAlignClass}
-            activeHarnessId={activeHarnessId}
-            activeHarnessLabel={activeHarnessLabel}
-            detectedHarnessLabel={detectedHarnessLabel}
-            isMascotOverridden={isMascotOverridden}
-            targetAccentColor={targetAtlasEntry?.accentColor}
-            catalog={catalog}
-            config={config}
-            seasonalActive={seasonalBridge.snapshot.active}
-            seasonalBadgeZh={seasonalBridge.snapshot.badgeZh}
-            seasonalBadgeEn={seasonalBridge.snapshot.badgeEn}
-            seasonalPropNameZh={seasonalBridge.snapshot.propNameZh}
-            seasonalPropNameEn={seasonalBridge.snapshot.propNameEn}
-            registeredProp={seasonalBridge.registeredProp}
-            onSelectAuto={() => {
-              setIsSleeping(false);
-              void persistConfigPatch({ overrideHarnessId: null });
-            }}
-            onSelectMascot={(harnessId) => {
-              setIsSleeping(false);
-              void persistConfigPatch({ overrideHarnessId: harnessId });
-            }}
-            onSelectMode={(mode) => {
-              void persistConfigPatch({ mode });
-            }}
-            onSelectSize={(sizePx) => {
-              void persistConfigPatch({ sizePx });
-            }}
-            onToggleSeasonal={() => {
-              void persistConfigPatch({
-                seasonalInteractionEnabled: !config.seasonalInteractionEnabled,
-              });
-            }}
-            onPlayWithSeasonalProp={() => {
-              setMenuOpen(false);
-              triggerSeasonalPlayWithProp("manual-play");
-            }}
-            onResetSpot={() => {
-              setMenuOpen(false);
-              cancelSeasonalActivity();
-              void persistConfigPatch({ positionXRatio: MASCOT_DEFAULT_POSITION_RATIO });
-            }}
-            onRest={() => {
-              setMenuOpen(false);
-              cancelSeasonalActivity();
-              setPetActive(false);
-              setIsSleeping(true);
-            }}
-          />
-        ) : null}
       </div>
     </div>
   );

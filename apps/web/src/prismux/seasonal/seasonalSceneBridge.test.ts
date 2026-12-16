@@ -48,11 +48,11 @@ import {
   publishActiveContextPercent,
   registerActiveComposerMascot,
   registerSeasonalRoofProp,
-  requestToggleSeasonalControlPanel,
+  requestOpenExtensionsSidebar,
   resetSeasonalGreetingCycle,
   setSeasonalPreviewContextPercent,
+  subscribeOpenExtensionsSidebar,
   subscribeSeasonalBridge,
-  subscribeSeasonalControlPanelToggle,
   triggerSeasonalPropInteraction,
   updateSeasonalAtmosphereConfig,
 } from "./seasonalSceneBridge";
@@ -188,14 +188,14 @@ describe("seasonalSceneBridge (native seasonal buildup + pet plugin interaction 
   });
 
   it("renders HiDPI composer seasonal frame overlays without preserveAspectRatio distortion and supports compaction shake-off", () => {
-    const toggleActions: string[] = [];
-    const unsubscribeToggle = subscribeSeasonalControlPanelToggle((action) => {
-      toggleActions.push(action ?? "toggle");
+    let openExtensionsCalls = 0;
+    const unsubscribeOpen = subscribeOpenExtensionsSidebar(() => {
+      openExtensionsCalls += 1;
     });
     try {
-      requestToggleSeasonalControlPanel("open");
-      requestToggleSeasonalControlPanel("toggle");
-      expect(toggleActions).toEqual(["open", "toggle"]);
+      requestOpenExtensionsSidebar();
+      requestOpenExtensionsSidebar();
+      expect(openExtensionsCalls).toBe(2);
 
       // Winter overlay: HiDPI Canvas2D roof + frost WebP corners + zero preserveAspectRatio="none"
       updateSeasonalAtmosphereConfig({ enabled: true, previewOverride: "season:winter" });
@@ -251,12 +251,44 @@ describe("seasonalSceneBridge (native seasonal buildup + pet plugin interaction 
       const halloweenHtml = renderToStaticMarkup(createElement(ComposerSeasonalFrameOverlay));
       expect(halloweenHtml).toContain('data-pmx-frame-asset="festival-halloween-corner-tr"');
 
-      // Guardrail: source code never reintroduces preserveAspectRatio="none"
+      // Guardrail: source code never reintroduces preserveAspectRatio="none" and preserves persistent roof controller across ratio updates
       const overlaySrc = NodeFS.readFileSync(
         NodePath.join(HERE, "ComposerSeasonalFrameOverlay.tsx"),
         "utf8",
       );
       expect(overlaySrc).not.toContain('preserveAspectRatio="none"');
+      expect(overlaySrc).toContain("controllerRef");
+      expect(overlaySrc).toContain("createRoofCanvasController");
+
+      // PR #569 fix: intensity === "props-only" hides roof buildup & frame overlays (only roof prop + badge remain)
+      updateSeasonalAtmosphereConfig({
+        enabled: true,
+        intensity: "props-only",
+        previewOverride: "season:winter",
+      });
+      const propsOnlyOverlayHtml = renderToStaticMarkup(
+        createElement(ComposerSeasonalFrameOverlay),
+      );
+      expect(propsOnlyOverlayHtml).toBe("");
+      updateSeasonalAtmosphereConfig({
+        enabled: true,
+        intensity: "full",
+        previewOverride: "season:winter",
+      });
+
+      // PR #569 fix: midnight rollover refreshes localDate & lunarDate even when season/solarTerm/festival stay identical
+      const beforeMidnight = updateSeasonalAtmosphereConfig(
+        { enabled: true, previewOverride: null },
+        new Date("2026-12-10T10:00:00Z"),
+      );
+      const afterMidnight = updateSeasonalAtmosphereConfig(
+        { enabled: true, previewOverride: null },
+        new Date("2026-12-11T10:00:00Z"),
+      );
+      expect(afterMidnight.snapshot.localDate.day).not.toBe(beforeMidnight.snapshot.localDate.day);
+      expect(afterMidnight.snapshot.lunarDate?.labelZh).not.toBe(
+        beforeMidnight.snapshot.lunarDate?.labelZh,
+      );
 
       // Compact overlap mode (pinned queue / top drawer / todo checklist above composer):
       // Keeps seasonal context buildup strip visible in compact non-overlapping z-10 mode
@@ -285,7 +317,7 @@ describe("seasonalSceneBridge (native seasonal buildup + pet plugin interaction 
     } finally {
       setSeasonalPreviewContextPercent(null);
       updateSeasonalAtmosphereConfig({ previewOverride: null });
-      unsubscribeToggle();
+      unsubscribeOpen();
     }
   });
 
@@ -339,7 +371,7 @@ describe("seasonalSceneBridge (native seasonal buildup + pet plugin interaction 
       "utf8",
     );
     expect(overlaySrc).toContain("renderPhysicsSummerLushPile");
-    expect(overlaySrc).toContain("ratio < 0.04");
+    expect(overlaySrc).toContain("targetRatio < 0.04");
     expect(overlaySrc).not.toContain("ratio <= 0.2 && evt.xNorm");
   });
 
@@ -593,7 +625,7 @@ describe("seasonalSceneBridge (native seasonal buildup + pet plugin interaction 
     },
   );
 
-  it("increments greetingCycleSeq monotonically and keeps SeasonalControlPanelDialog 4-col seasons, 3-col festivals, and slogan refresh wired", () => {
+  it("increments greetingCycleSeq monotonically and confirms legacy SeasonalControlPanelDialog has been permanently deleted", () => {
     resetSeasonalGreetingCycle();
     const seenSeqs: number[] = [];
     const unsubscribe = subscribeSeasonalBridge((state) => {
@@ -609,16 +641,7 @@ describe("seasonalSceneBridge (native seasonal buildup + pet plugin interaction 
       resetSeasonalGreetingCycle();
     }
 
-    const panelSrc = NodeFS.readFileSync(
-      NodePath.join(HERE, "SeasonalControlPanelDialog.tsx"),
-      "utf8",
-    );
-    expect(panelSrc).toContain('data-pmx-seasonal-seasons-grid="4"');
-    expect(panelSrc).toContain('data-pmx-seasonal-chinese-grid="3"');
-    expect(panelSrc).toContain('data-pmx-seasonal-western-grid="3"');
-    expect(panelSrc).toContain('data-pmx-seasonal-refresh-slogan="1"');
-    expect(panelSrc).toContain("cycleSeasonalGreeting()");
-    expect(panelSrc).not.toContain("accent-primary");
+    expect(NodeFS.existsSync(NodePath.join(HERE, "SeasonalControlPanelDialog.tsx"))).toBe(false);
   });
 
   it("renders winter roof snow with contoured shoulder contact shadow and zero flat protruding fillRect bar", () => {

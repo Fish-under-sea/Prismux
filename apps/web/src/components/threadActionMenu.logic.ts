@@ -1,5 +1,4 @@
 import type { ContextMenuItem } from "@prismux/core-contracts";
-import type { SnoozePreset } from "@prismux/client-runtime/state/thread-settled";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
@@ -17,9 +16,6 @@ export type ThreadActionMenuId =
   | "auto-settle"
   | "auto-settle:enabled"
   | "auto-settle:disabled"
-  | "snooze"
-  | `snooze:${string}`
-  | "unsnooze"
   | "rename"
   | "regenerate-title"
   | "mark-unread"
@@ -105,24 +101,20 @@ export interface ThreadActionMenuState {
   readonly isPinned: boolean;
   readonly isSettled: boolean;
   readonly autoSettleEnabled: boolean;
-  readonly isSnoozed: boolean;
-  readonly canSnoozeNow: boolean;
   readonly isRegeneratingTitle: boolean;
   /** Archive rejects attached providers, so disable it while running. */
   readonly isRunning: boolean;
   readonly supports: {
     readonly settlement: boolean;
     readonly autoSettleOptOut: boolean;
-    readonly snooze: boolean;
     readonly pinning: boolean;
     readonly titleRegeneration: boolean;
   };
-  readonly snoozePresets: ReadonlyArray<SnoozePreset>;
   /** Guest links need their own grant, so the caller checks it instead of `canOperate`. */
   readonly canShareWithGuest?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
-  /** True for permanent Chief Secretary system sessions where settle/pin/snooze/archive/delete/rename are forbidden. */
+  /** True for permanent Chief Secretary system sessions where settle/pin/archive/delete/rename are forbidden. */
   readonly isChiefProtected?: boolean;
 }
 
@@ -175,30 +167,6 @@ export function buildThreadActionMenuItems(
                 icon: "circle-check",
               }
             : { id: "settle" as const, label: resolve(msg("Settle thread")), icon: "circle-check" },
-        ]
-      : []),
-    ...(!chiefProtected && state.supports.snooze
-      ? [
-          state.isSnoozed
-            ? { id: "unsnooze" as const, label: resolve(msg("Wake thread")), icon: "clock" }
-            : {
-                id: "snooze" as const,
-                label: resolve(msg("Snooze", { $context: "verb, snooze the thread" })),
-                icon: "clock",
-                disabled: !state.canSnoozeNow,
-                children: [
-                  ...state.snoozePresets.map((preset) => ({
-                    id: `snooze:${preset.id}` as const,
-                    label: preset.label,
-                    detail: preset.whenLabel,
-                  })),
-                  {
-                    id: "snooze:custom" as const,
-                    label: resolve(msg("Custom…")),
-                    separatorBefore: state.snoozePresets.length > 0,
-                  },
-                ],
-              },
         ]
       : []),
     ...(!chiefProtected

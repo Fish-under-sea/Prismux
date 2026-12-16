@@ -298,7 +298,8 @@ describe("PrismuxWallpaperBridge — In-place InlineAppearanceStudio & Topbar Ch
     expect(html).not.toContain("Aurora Prism");
     expect(html).not.toContain("极光棱镜");
 
-    // Sidebar Extensions tab strictly includes ONLY Seasonal, Pet, and Thinking GIF (never ReasoningSliderCard)
+    // Sidebar Extensions tab strictly includes Seasonal (with live tools + standalone New Year), Thinking GIF,
+    // hides Pet panel when composer-mascots plugin is not installed/active, and never includes ReasoningSliderCard.
     const sidebarExtensionsHtml = renderToStaticMarkup(
       <GTProvider locale="zh" translations={{}}>
         <PrismuxRuntimeProvider>
@@ -308,7 +309,12 @@ describe("PrismuxWallpaperBridge — In-place InlineAppearanceStudio & Topbar Ch
     );
     expect(sidebarExtensionsHtml).toContain('data-pmx-sidebar-extensions="1"');
     expect(sidebarExtensionsHtml).toContain('data-pmx-seasonal-section="1"');
-    expect(sidebarExtensionsHtml).toContain('data-pmx-mascot-settings-card="1"');
+    expect(sidebarExtensionsHtml).toContain('data-pmx-seasonal-newyear="1"');
+    expect(sidebarExtensionsHtml).toContain('data-pmx-seasonal-live-tools="1"');
+    expect(sidebarExtensionsHtml).toContain("新年快乐");
+    expect(sidebarExtensionsHtml).toContain("Happy New Year");
+    expect(sidebarExtensionsHtml).not.toContain("元旦");
+    expect(sidebarExtensionsHtml).not.toContain('data-pmx-mascot-settings-card="1"');
     expect(sidebarExtensionsHtml).toContain('data-pmx-thinking-indicator-section="1"');
     expect(sidebarExtensionsHtml).not.toContain('data-pmx-reasoning-slider-preview="1"');
   });

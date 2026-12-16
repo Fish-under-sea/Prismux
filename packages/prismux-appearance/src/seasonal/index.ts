@@ -30,6 +30,7 @@ export {
   computeSolarLongitudeDeg,
   detectHemisphereFromTimeZone,
   flipSeasonForSouthernHemisphere,
+  localWallToUtc,
   resolveEasterMonthDay,
   resolveFestivalForDate,
   resolveHostTimeZone,
@@ -37,6 +38,7 @@ export {
   resolveSeasonalSnapshot,
   resolveSolarTerm,
   solarToLunar,
+  solarToLunarFromTable,
   type LocalCalendarDate,
   type LunarCalendarDate,
   type SeasonalSceneSnapshot,
@@ -45,6 +47,7 @@ export {
 export {
   SeasonalAtmosphereCard,
   type SeasonalAtmosphereCardProps,
+  type SeasonalAtmosphereLiveBridge,
 } from "./SeasonalAtmosphereCard.js";
 
 export {

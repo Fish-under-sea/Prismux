@@ -27,6 +27,7 @@ import type { ProviderInstanceEntry } from "../../providerInstances";
 import {
   COMPOSER_PICKER_ANCHOR_CARD_SELECTORS,
   DockedPickerContext,
+  ProviderModelPicker,
   computeComposerPickerAlignOffset,
   findComposerPickerAnchorCard,
   resolveModelPickerPopupAlign,
@@ -970,5 +971,121 @@ describe("ProviderModelPicker.logic (Orca agent-scoped picker)", () => {
 
     expect(html).not.toContain('data-model-picker-selected-indicator="true"');
     expect(html).toContain("flex w-full justify-center");
+  });
+
+  it("renders the actual model brand logo on the trigger pill matching ModelListRow (and falls back to provider icon for unknown models)", () => {
+    const agyId = ProviderInstanceId.make("antigravity");
+    const piId = ProviderInstanceId.make("pi");
+    const agyModels: ServerProviderModel[] = [
+      {
+        slug: "gemini-4-hydrogen",
+        name: "Gemini 4 Hydrogen",
+        shortName: "4 Hydrogen",
+        isCustom: false,
+        capabilities: createModelCapabilities({ optionDescriptors: [] }),
+      },
+      {
+        slug: "gemini-pro-orchestrator-neon",
+        name: "Gemini Pro Orchestrator Neon",
+        isCustom: false,
+        capabilities: createModelCapabilities({ optionDescriptors: [] }),
+      },
+    ];
+    const piModels: ServerProviderModel[] = [
+      {
+        slug: "qwen4-max",
+        name: "Qwen4-Max",
+        isCustom: false,
+        capabilities: createModelCapabilities({ optionDescriptors: [] }),
+      },
+      {
+        slug: "glm-5-4-max",
+        name: "GLM5.4-Max",
+        isCustom: false,
+        capabilities: createModelCapabilities({ optionDescriptors: [] }),
+      },
+      {
+        slug: "hunyuan-4-flash",
+        name: "Hunyuan4-Flash",
+        isCustom: false,
+        capabilities: createModelCapabilities({ optionDescriptors: [] }),
+      },
+      {
+        slug: "mystery-internal-v1",
+        name: "Mystery Internal v1",
+        isCustom: true,
+        capabilities: createModelCapabilities({ optionDescriptors: [] }),
+      },
+    ];
+    const makeEntry = (
+      instanceId: ProviderInstanceId,
+      driverKind: ProviderDriverKind,
+      displayName: string,
+      models: ServerProviderModel[],
+    ): ProviderInstanceEntry => ({
+      instanceId,
+      driverKind,
+      displayName,
+      enabled: true,
+      installed: true,
+      status: "ready",
+      isDefault: true,
+      isAvailable: true,
+      models,
+      snapshot: {
+        instanceId,
+        driver: driverKind,
+        enabled: true,
+        installed: true,
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-12-16T00:00:00.000Z",
+        models,
+        slashCommands: [],
+        skills: [],
+      } as unknown as ProviderInstanceEntry["snapshot"],
+    });
+    const entries = [
+      makeEntry(agyId, ProviderDriverKind.make("antigravity"), "Antigravity", agyModels),
+      makeEntry(piId, ProviderDriverKind.make("pi"), "Pi", piModels),
+    ];
+    const modelOptionsByInstance = new Map<ProviderInstanceId, ReadonlyArray<ServerProviderModel>>([
+      [agyId, agyModels],
+      [piId, piModels],
+    ]);
+
+    const renderTrigger = (instanceId: ProviderInstanceId, model: string) =>
+      renderToStaticMarkup(
+        <GTProvider locale="zh" translations={{}}>
+          <TooltipProvider>
+            <ProviderModelPicker
+              environmentId={null}
+              activeInstanceId={instanceId}
+              model={model}
+              lockedProvider={null}
+              instanceEntries={entries}
+              modelOptionsByInstance={modelOptionsByInstance}
+              onInstanceModelChange={vi.fn()}
+            />
+          </TooltipProvider>
+        </GTProvider>,
+      );
+
+    const hydrogenHtml = renderTrigger(agyId, "gemini-4-hydrogen");
+    expect(hydrogenHtml).toContain('data-agent-brand="gemini"');
+    expect(hydrogenHtml).toContain('data-model-trigger-brand="gemini"');
+    expect(hydrogenHtml).not.toContain('data-agent-brand="antigravity"');
+
+    const orchestratorHtml = renderTrigger(agyId, "gemini-pro-orchestrator-neon");
+    expect(orchestratorHtml).toContain('data-agent-brand="antigravity"');
+    expect(orchestratorHtml).toContain('data-model-trigger-brand="antigravity"');
+
+    expect(renderTrigger(piId, "qwen4-max")).toContain('data-agent-brand="qwen"');
+    expect(renderTrigger(piId, "glm-5-4-max")).toContain('data-agent-brand="glm"');
+    expect(renderTrigger(piId, "hunyuan-4-flash")).toContain('data-agent-brand="hunyuan"');
+
+    const unknownHtml = renderTrigger(piId, "mystery-internal-v1");
+    expect(unknownHtml).toContain('data-model-trigger-brand="provider"');
+    expect(unknownHtml).not.toContain("data-agent-brand=");
   });
 });

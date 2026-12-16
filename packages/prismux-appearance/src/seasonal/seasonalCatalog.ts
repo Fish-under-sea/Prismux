@@ -31,7 +31,7 @@ export type SolarTermId =
   | "daxue"
   | "dongzhi";
 
-export type FestivalCulture = "chinese" | "western";
+export type FestivalCulture = "chinese" | "western" | "global";
 
 /** Emotional & cultural tone for festival copy (`solemn` forbids celebratory words). */
 export type FestivalAtmosphereTone = "festive" | "warm" | "solemn" | "playful";
@@ -1165,45 +1165,45 @@ export const FESTIVALS_CATALOG: Readonly<Record<FestivalId, FestivalDescriptor>>
   },
   "new-year": {
     id: "new-year",
-    culture: "western",
+    culture: "global",
     tone: "festive",
-    nameZh: "元旦",
-    nameEn: "New Year's Day",
-    badgeZh: "新年快乐",
-    badgeEn: "Happy New Year",
+    nameZh: "新年快乐",
+    nameEn: "Happy New Year",
+    badgeZh: "新年快乐 · Happy New Year",
+    badgeEn: "新年快乐 · Happy New Year",
     accentHex: "#facc15",
     secondaryHex: "#38bdf8",
     particleKind: "confetti",
     propKind: "new-year-popper",
     propNameZh: "香槟金礼花筒",
     propNameEn: "Champagne Party Popper",
-    propHintZh: "拉响礼花筒 · 喷洒香槟金彩带",
-    propHintEn: "Pop the confetti cannon for New Year wishes",
+    propHintZh: "拉响礼花筒 · 新年快乐 / Happy New Year",
+    propHintEn: "Pop the confetti cannon · 新年快乐 / Happy New Year",
     petAccessory: "party-cone",
     petActionLabelZh: "拉响新年礼花",
-    greetingZh: "新岁启封，万象更新，新年快乐",
-    greetingEn: "A fresh year begins, cheers to what you will build!",
+    greetingZh: "新岁启封，万象更新，新年快乐 · Happy New Year",
+    greetingEn: "A fresh year begins — 新年快乐 · Happy New Year!",
     welcomeSlogansZh: [
-      "元旦快乐，{name}！新岁启封，愿今年每一步都闪闪发光！",
+      "新年快乐 · Happy New Year，{name}！新岁启封，愿今年每一步都闪闪发光！",
       "新年好，{name}！翻开全新的一页，打算先点亮哪个想法？",
       "香槟礼花已就位，{name}，祝你新年顺遂、灵感爆棚！",
       "辞别旧年奔赴新程，{name}，愿 365 天都满载热爱与收获。",
-      "元旦喜乐，{name}！已为你充能一整年的好运 Buff～",
+      "新年快乐 · Happy New Year，{name}！已为你充能一整年的好运 Buff～",
     ],
     welcomeSlogansEn: [
-      "Happy New Year, {name}! Here's to bold ideas and clean launches all year long.",
+      "新年快乐 · Happy New Year, {name}! Here's to bold ideas and clean launches all year long.",
       "A brand-new chapter starts today, {name}, what shall we build first?",
       "Cheers to the New Year, {name}! Wishing you joy, momentum, and great code.",
-      "Fresh calendar, fresh energy, {name}. Happy New Year's Day!",
+      "Fresh calendar, fresh energy, {name}. 新年快乐 · Happy New Year!",
       "May this new year bring clarity, breakthroughs, and delight, {name}!",
     ],
     clickSurprisesZh: [
-      "🎉 砰！香槟金彩带与星屑漫天飞舞！",
+      "🎉 砰！新年快乐 · Happy New Year！香槟金彩带与星屑漫天飞舞！",
       "🥂 新年第一愿：愿每一行代码都通向星辰大海！",
       "✨ 已为今年注入 100% 好运 Buff！",
     ],
     petInteractionsZh: [
-      "🎉 戴上小礼帽拉响新年礼炮：主人元旦快乐！",
+      "🎉 戴上小礼帽拉响新年礼炮：主人新年快乐 · Happy New Year！",
       "✨ 举着小仙女棒绕着屋檐欢呼转圈～",
     ],
   },
@@ -1389,7 +1389,7 @@ export const FESTIVALS_CATALOG: Readonly<Record<FestivalId, FestivalDescriptor>>
 
 export interface SeasonalPreviewPresetDescriptor {
   readonly id: SeasonalPreviewPresetId;
-  readonly group: "season" | "chinese" | "western";
+  readonly group: "season" | "chinese" | "western" | "global";
   readonly labelZh: string;
   readonly labelEn: string;
   readonly accentHex: string;
@@ -1475,9 +1475,9 @@ export const SEASONAL_PREVIEW_PRESETS: readonly SeasonalPreviewPresetDescriptor[
   },
   {
     id: "festival:new-year",
-    group: "western",
-    labelZh: "元旦 · 香槟礼花",
-    labelEn: "New Year",
+    group: "global",
+    labelZh: "新年快乐 · Happy New Year",
+    labelEn: "新年快乐 · Happy New Year",
     accentHex: FESTIVALS_CATALOG["new-year"].accentHex,
   },
   {

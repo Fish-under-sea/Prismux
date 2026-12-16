@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import {
   CANONICAL_PET_MASCOT_IDS,
+  ComposerMascotCard,
   DEFAULT_SEASONAL_ATMOSPHERE_CONFIG,
   FESTIVALS_CATALOG,
   NEUTRAL_FESTIVAL_QUOTES,
@@ -26,6 +27,7 @@ import {
   resolveSeasonalInteractionCopy,
   resolveSeasonalSnapshot,
   solarToLunar,
+  solarToLunarFromTable,
 } from "../index.js";
 
 const { describe, it } = NodeTest;
@@ -193,19 +195,232 @@ describe("Prismux native timezone solar terms, Chinese lunar & Western festivals
       createElement(SeasonalAtmosphereCard, {
         config: cfg,
         onChange: () => {},
+        liveBridge: {
+          contextPercent: 42,
+          previewContextPercent: null,
+          onPreviewContextPercentChange: () => {},
+          onRefreshSlogan: () => {},
+          onSimulateCompaction: () => {},
+          onTriggerRoofProp: () => {},
+        },
       }),
     );
     assert.ok(cardHtml.includes('data-pmx-seasonal-section="1"'));
     assert.ok(cardHtml.includes("pmx-seasonal-header"));
-    assert.ok(cardHtml.includes("pmx-seasonal-master-strip"));
+    assert.ok(cardHtml.includes("pmx-seasonal-toolbar"));
     assert.ok(cardHtml.includes("pmx-seasonal-seg"));
     assert.ok(cardHtml.includes('data-pmx-seasonal-grid="seasons"'));
     assert.ok(cardHtml.includes('data-pmx-seasonal-grid="chinese"'));
     assert.ok(cardHtml.includes('data-pmx-seasonal-grid="western"'));
-    assert.ok(!cardHtml.includes("在底栏与屋檐"));
-    assert.ok(cardHtml.includes("在输入框顶檐"));
-    assert.ok(cardHtml.includes("圣诞节 · 星光圣诞树"));
-    assert.ok(cardHtml.includes("春节 · 鎏金灯笼"));
+    assert.ok(cardHtml.includes('data-pmx-seasonal-grid="global"'));
+    assert.ok(cardHtml.includes('data-pmx-seasonal-newyear="1"'));
+    assert.ok(cardHtml.includes("新年快乐"));
+    assert.ok(cardHtml.includes("Happy New Year"));
+    assert.ok(!cardHtml.includes("元旦"));
+    assert.ok(!cardHtml.includes("Ctrl+Alt+S"));
+    assert.ok(cardHtml.includes("圣诞节"));
+    assert.ok(cardHtml.includes("星光圣诞树"));
+    assert.ok(cardHtml.includes("春节"));
+    assert.ok(cardHtml.includes("鎏金灯笼"));
+    assert.ok(cardHtml.includes('data-pmx-seasonal-live-tools="1"'));
+
+    // Compact sidebar view keeps full parity (toolbar, standalone New Year, scope, live tools)
+    const compactCardHtml = renderToStaticMarkup(
+      createElement(SeasonalAtmosphereCard, {
+        config: cfg,
+        onChange: () => {},
+        compact: true,
+        liveBridge: {
+          contextPercent: 42,
+          previewContextPercent: null,
+        },
+      }),
+    );
+    assert.ok(compactCardHtml.includes('data-pmx-seasonal-surface="sidebar"'));
+    assert.ok(compactCardHtml.includes('data-pmx-seasonal-newyear="1"'));
+    assert.ok(compactCardHtml.includes('data-pmx-seasonal-live-tools="1"'));
+    assert.ok(compactCardHtml.includes('data-pmx-seasonal-scope="solar-only"'));
+  });
+
+  it("fixes PR #569 leap-month lunar calendar, southern hemisphere IANA zones, fractional UTC offsets, and 4-tier New Year scope", () => {
+    // 1. 2025 has a leap 6th lunar month (闰六月): verify both Intl and table fallback match exact dates
+    const leapChecks: ReadonlyArray<{
+      readonly y: number;
+      readonly m: number;
+      readonly d: number;
+      readonly lunarMonth: number;
+      readonly lunarDay: number;
+      readonly isLeap: boolean;
+      readonly isEve?: boolean;
+    }> = [
+      { y: 2024, m: 2, d: 9, lunarMonth: 12, lunarDay: 30, isLeap: false, isEve: true },
+      { y: 2025, m: 1, d: 28, lunarMonth: 12, lunarDay: 29, isLeap: false, isEve: true },
+      { y: 2025, m: 7, d: 25, lunarMonth: 6, lunarDay: 1, isLeap: true },
+      { y: 2025, m: 10, d: 6, lunarMonth: 8, lunarDay: 15, isLeap: false }, // 2025 中秋
+      { y: 2025, m: 10, d: 29, lunarMonth: 9, lunarDay: 9, isLeap: false }, // 2025 重阳
+      { y: 2026, m: 2, d: 16, lunarMonth: 12, lunarDay: 29, isLeap: false, isEve: true },
+    ];
+    for (const item of leapChecks) {
+      for (const lunar of [
+        solarToLunar(item.y, item.m, item.d),
+        solarToLunarFromTable(item.y, item.m, item.d),
+      ]) {
+        assert.ok(lunar, `Expected lunar result for ${item.y}-${item.m}-${item.d}`);
+        assert.equal(
+          lunar.month,
+          item.lunarMonth,
+          `month mismatch on ${item.y}-${item.m}-${item.d}`,
+        );
+        assert.equal(lunar.day, item.lunarDay, `day mismatch on ${item.y}-${item.m}-${item.d}`);
+        assert.equal(
+          lunar.isLeapMonth,
+          item.isLeap,
+          `leap mismatch on ${item.y}-${item.m}-${item.d}`,
+        );
+        if (item.isEve !== undefined) {
+          assert.equal(
+            lunar.isLunarNewYearEve,
+            item.isEve,
+            `eve mismatch on ${item.y}-${item.m}-${item.d}`,
+          );
+        }
+      }
+    }
+
+    // 2025 Mid-Autumn & Double Ninth resolve via snapshot in Asia/Shanghai
+    assert.equal(
+      resolveSeasonalSnapshot({
+        now: new Date("2025-10-06T04:00:00Z"),
+        timeZone: "Asia/Shanghai",
+      }).festival?.id,
+      "mid-autumn",
+    );
+    assert.equal(
+      resolveSeasonalSnapshot({
+        now: new Date("2025-10-29T04:00:00Z"),
+        timeZone: "Asia/Shanghai",
+      }).festival?.id,
+      "double-ninth",
+    );
+
+    // 2. Comprehensive southern-hemisphere IANA timezone classification (keeping northern Bahia_Banderas north)
+    for (const southZone of [
+      "America/Bahia",
+      "America/Punta_Arenas",
+      "America/Montevideo",
+      "Asia/Jayapura",
+      "Asia/Dili",
+      "Africa/Nairobi",
+      "Africa/Johannesburg",
+      "Pacific/Easter",
+      "Indian/Mauritius",
+    ]) {
+      assert.equal(
+        detectHemisphereFromTimeZone(southZone),
+        "south",
+        `Expected ${southZone} to be classified as southern hemisphere`,
+      );
+    }
+    assert.equal(detectHemisphereFromTimeZone("America/Bahia_Banderas"), "north");
+    assert.equal(detectHemisphereFromTimeZone("America/Mexico_City"), "north");
+
+    // 3. Fractional UTC offset (Asia/Kolkata UTC+5:30): 2028-10-07 Hanlu exact local day
+    const kolkataHanlu = resolveSeasonalSnapshot({
+      now: new Date("2028-10-07T06:30:00Z"),
+      timeZone: "Asia/Kolkata",
+    });
+    assert.equal(kolkataHanlu.solarTerm.id, "hanlu");
+    assert.equal(kolkataHanlu.isSolarTermDay, true);
+
+    // 4. Standalone bilingual New Year & 4-tier festival scope matrix
+    assert.equal(FESTIVALS_CATALOG["new-year"].culture, "global");
+    assert.equal(FESTIVALS_CATALOG["new-year"].badgeZh, "新年快乐 · Happy New Year");
+    assert.equal(FESTIVALS_CATALOG["new-year"].badgeEn, "新年快乐 · Happy New Year");
+    assert.equal(SEASONAL_PREVIEW_PRESETS.filter((p) => p.group === "western").length, 4);
+    assert.equal(SEASONAL_PREVIEW_PRESETS.filter((p) => p.group === "global").length, 1);
+    assert.ok(!JSON.stringify(FESTIVALS_CATALOG["new-year"]).includes("元旦"));
+
+    const jan1Utc = new Date("2026-01-01T04:00:00Z");
+    assert.equal(
+      resolveSeasonalSnapshot({
+        now: jan1Utc,
+        timeZone: "Asia/Shanghai",
+        config: { festivalScope: "all" },
+      }).festival?.id,
+      "new-year",
+    );
+    assert.equal(
+      resolveSeasonalSnapshot({
+        now: jan1Utc,
+        timeZone: "Asia/Shanghai",
+        config: { festivalScope: "chinese" },
+      }).festival?.id,
+      "new-year",
+    );
+    assert.equal(
+      resolveSeasonalSnapshot({
+        now: jan1Utc,
+        timeZone: "Asia/Shanghai",
+        config: { festivalScope: "western" },
+      }).festival?.id,
+      "new-year",
+    );
+    assert.equal(
+      resolveSeasonalSnapshot({
+        now: jan1Utc,
+        timeZone: "Asia/Shanghai",
+        config: { festivalScope: "solar-only" },
+      }).festival,
+      null,
+    );
+
+    // 5. ComposerMascotCard strictly omits rendering when plugin is not installed or inactive
+    const defaultMascotCfg = {
+      enabled: true,
+      mode: "peek-first" as const,
+      sizePx: 64 as const,
+      positionXRatio: 0.14,
+      overrideHarnessId: null,
+      seasonalInteractionEnabled: true,
+    };
+    const sampleCatalog = [
+      { harnessId: "claude", displayName: "Claude", status: "ready" as const, hasAtlas: true },
+      { harnessId: "gemini", displayName: "Gemini", status: "ready" as const, hasAtlas: true },
+    ];
+    for (const hiddenState of ["not-installed", "disabled", "loading", "offline"] as const) {
+      const hiddenHtml = renderToStaticMarkup(
+        createElement(ComposerMascotCard, {
+          installState: hiddenState,
+          config: defaultMascotCfg,
+          catalog: sampleCatalog,
+          onPatchConfig: () => {},
+        }),
+      );
+      assert.equal(hiddenHtml, "", `Expected ComposerMascotCard to render null for ${hiddenState}`);
+    }
+
+    const activeMascotHtml = renderToStaticMarkup(
+      createElement(ComposerMascotCard, {
+        installState: "active",
+        config: defaultMascotCfg,
+        catalog: sampleCatalog,
+        detectedHarnessId: "gemini",
+        detectedHarnessLabel: "Gemini",
+        seasonalActive: true,
+        seasonalBadgeLabel: "冬 · 大雪",
+        seasonalPropLabel: "像素小雪人",
+        canPlayWithSeasonalProp: true,
+        onPlayWithSeasonalProp: () => {},
+        onPatchConfig: () => {},
+      }),
+    );
+    assert.ok(activeMascotHtml.includes('data-pmx-mascot-settings-card="1"'));
+    assert.ok(activeMascotHtml.includes("自动 · 跟随模型"));
+    assert.ok(activeMascotHtml.includes("探头优先"));
+    assert.ok(activeMascotHtml.includes("常驻站立"));
+    assert.ok(activeMascotHtml.includes("派去玩「像素小雪人」"));
+    assert.ok(activeMascotHtml.includes("重置位置"));
+    assert.ok(activeMascotHtml.includes("去休息"));
   });
 
   it("supports all 24 solar-term preview presets and enforces culturally appropriate welcome slogans across all 12 festivals and 24 solar terms", () => {

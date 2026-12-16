@@ -112,6 +112,7 @@ import {
   multipleModelSendBlock,
   referencedThreadContexts,
 } from "./composerSend.logic";
+import { resolveEffectiveTurnInteractionMode } from "./planReview.logic";
 import { useMultipleModelSend } from "./useMultipleModelSend";
 import type { SideChatMessage } from "./useSideChat";
 import {
@@ -291,7 +292,6 @@ interface ComposerSendInput {
   readonly setThreadError: ReturnType<typeof makeThreadErrorSetter>;
   readonly setKeepFullHistory: (threadKey: string, keep: boolean) => void;
   readonly anchorNewTurn: TimelineFollow["anchorNewTurn"];
-  readonly acknowledgeActiveThreadWoke: () => void;
   /** Resolves true once the side chat started and got the message. */
   readonly onSideChat?: ((message: SideChatMessage | undefined) => Promise<boolean>) | undefined;
   /** Refuses `/side` with this reason and keeps the draft. */
@@ -390,7 +390,6 @@ export function useComposerSend(input: ComposerSendInput) {
     setThreadError,
     setKeepFullHistory,
     anchorNewTurn,
-    acknowledgeActiveThreadWoke,
     onSideChat,
     sideChatDisabledReason,
     onUndoLastTurn,
@@ -1081,6 +1080,11 @@ export function useComposerSend(input: ComposerSendInput) {
     // and attach the invisible BTW context guardrail while keeping `message.text` clean.
     const isBtwThread = isBtwSideThread(activeThread);
     const effectiveRuntimeMode = isBtwThread ? resolveBtwRuntimeMode(runtimeMode) : runtimeMode;
+    const effectiveInteractionMode = resolveEffectiveTurnInteractionMode({
+      prompt: trimmed,
+      threadInteractionMode: activeThread.interactionMode,
+      isBtwThread,
+    });
     const threadIdForSend = activeThread.id;
     const sendSnapshot = snapshotComposerSend({
       prompt: promptForSend,
@@ -1568,7 +1572,7 @@ export function useComposerSend(input: ComposerSendInput) {
           ? { branch: localCheckoutBranchMismatch.currentBranch }
           : {}),
         runtimeMode: effectiveRuntimeMode,
-        interactionMode: DEFAULT_INTERACTION_MODE,
+        interactionMode: effectiveInteractionMode,
       });
       if (settingsResult._tag === "Failure") {
         failure = settingsResult;
@@ -1625,7 +1629,7 @@ export function useComposerSend(input: ComposerSendInput) {
                       title,
                       modelSelection: threadCreateModelSelection,
                       runtimeMode: effectiveRuntimeMode,
-                      interactionMode: DEFAULT_INTERACTION_MODE,
+                      interactionMode: effectiveInteractionMode,
                       branch: activeThreadBranch,
                       worktreePath: activeThread.worktreePath,
                       createdAt: activeThread.createdAt,
@@ -1690,7 +1694,7 @@ export function useComposerSend(input: ComposerSendInput) {
           modelSelection: ctxSelectedModelSelection,
           titleSeed: title,
           runtimeMode: effectiveRuntimeMode,
-          interactionMode: DEFAULT_INTERACTION_MODE,
+          interactionMode: effectiveInteractionMode,
           dispatchMode: turnDispatchMode,
           ...(freshArm === undefined ? {} : { freshContext: true }),
           ...(bootstrap ? { bootstrap } : {}),
@@ -1737,7 +1741,6 @@ export function useComposerSend(input: ComposerSendInput) {
         if (turnUsesAttachmentUploads) {
           releaseDraftAttachments(composerAttachmentsSnapshot);
         }
-        acknowledgeActiveThreadWoke();
         // A draft still on screen finalizes once its thread route takes over.
         if (sentDraftThreadRef) {
           if (backgroundDraftOpened || currentRouteThreadKeyRef.current !== routeThreadKey) {

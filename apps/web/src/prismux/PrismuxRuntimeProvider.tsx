@@ -1,7 +1,6 @@
 import {
   DEFAULT_APPEARANCE_CONFIG,
   DEFAULT_REASONING_SLIDER_CONFIG,
-  DEFAULT_SEASONAL_ATMOSPHERE_CONFIG,
   DEFAULT_THINKING_INDICATOR_CONFIG,
   THINKING_GIF_MAX_STORED_BYTES,
   applyPrismuxAppearanceToDocument,
@@ -24,7 +23,6 @@ import {
   refreshSeasonalClock,
   updateSeasonalAtmosphereConfig,
 } from "./seasonal/seasonalSceneBridge";
-import { SeasonalControlPanelDialog } from "./seasonal/SeasonalControlPanelDialog";
 import {
   createBlobUrlRegistry,
   createDefaultSettings,
@@ -2372,12 +2370,6 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
                   mirror={telemetryMirror}
                 >
                   {children}
-                  <SeasonalControlPanelDialog
-                    config={appearance.seasonalAtmosphere ?? DEFAULT_SEASONAL_ATMOSPHERE_CONFIG}
-                    onChange={(seasonalAtmosphere) => {
-                      void setAppearance((prev) => ({ ...prev, seasonalAtmosphere }));
-                    }}
-                  />
                 </PrismuxTelemetryProvider>
               </PrismuxRuntimeContextBridge>
             </PrismuxChiefSlotContext.Provider>

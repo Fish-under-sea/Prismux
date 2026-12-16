@@ -16,7 +16,9 @@ import {
   CollapsedAssistantReplyMode,
   DEFAULT_UNIFIED_SETTINGS,
   type DiffLayout,
+  MAX_SIDEBAR_AUTO_ARCHIVE_SETTLED_AFTER_DAYS,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
+  MIN_SIDEBAR_AUTO_ARCHIVE_SETTLED_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   type ResponseStreamingMode,
   type QuitConfirmationMode,
@@ -55,7 +57,6 @@ import {
   TextGeneratorsController,
   type TextGeneratorsEnvironmentProps,
 } from "./TextGeneratorsSettings";
-import { SnoozePresetsRow } from "./SnoozePresetsSettings";
 import { managedTelemetryOffMessage, usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import {
   getTextGenerationModelOptionsByInstance,
@@ -170,12 +171,11 @@ export const CHAT_TAB_HASH_ANCHORS = {
     "auto-settle-merged-threads",
     "auto-settle-inactive-threads",
     "days-before-auto-settle",
+    "auto-archive-settled-threads",
+    "days-before-auto-archive-settled",
     "keep-threads-with-pull-requests",
-    "snooze",
-    "snooze-options",
     "usage-limits",
     "auto-resume-limited-threads",
-    "snooze-limited-threads",
   ] as const,
 } as const;
 
@@ -293,9 +293,6 @@ export function useSettingsRestore(onRestored?: () => void) {
       : []),
     ...(settings.sidebarProjectSortOrder !== DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder
       ? [gt("Project order")]
-      : []),
-    ...(!Equal.equals(settings.snoozePresets, DEFAULT_UNIFIED_SETTINGS.snoozePresets)
-      ? [gt("Snooze options")]
       : []),
     ...(settings.wordWrap !== DEFAULT_UNIFIED_SETTINGS.wordWrap ? [gt("Word wrap")] : []),
     ...getChangedTypographySettingLabels(settings, messages),
@@ -432,7 +429,6 @@ export function useSettingsRestore(onRestored?: () => void) {
       panelAnimationDurationMs: DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs,
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
-      snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
       confirmThreadArchive: DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive,
       confirmTerminalClose: DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose,
       confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
@@ -468,13 +464,21 @@ export function useSettingsRestore(onRestored?: () => void) {
   };
 }
 
-const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
+const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays ?? 5;
+const AUTO_ARCHIVE_SETTLED_DEFAULT_DAYS =
+  DEFAULT_UNIFIED_SETTINGS.sidebarAutoArchiveSettledAfterDays ?? 2;
 
 function AutoSettleDaysInput({
   value,
+  min = MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
+  max = MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
+  ariaLabel,
   onCommit,
 }: {
   value: number;
+  min?: number;
+  max?: number;
+  ariaLabel?: string;
   onCommit: (days: number, options: { onFailed: () => void }) => void;
 }) {
   const gt = useGT();
@@ -483,7 +487,7 @@ function AutoSettleDaysInput({
   if (field !== stored) setField(field);
 
   const commit = () => {
-    const next = commitAutoSettleDaysField(field);
+    const next = commitAutoSettleDaysField(field, { min, max });
     setField(next.field);
     if (next.submit === null) return;
     const { revision } = next.field;
@@ -496,8 +500,8 @@ function AutoSettleDaysInput({
     <Input
       size="sm"
       type="number"
-      min={MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS}
-      max={MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS}
+      min={min}
+      max={max}
       className="w-full sm:w-24"
       value={field.draft}
       onChange={(event) => setField(editAutoSettleDaysField(field, event.target.value))}
@@ -512,7 +516,7 @@ function AutoSettleDaysInput({
           setField(cancelAutoSettleDaysField(field));
         }
       }}
-      aria-label={gt("Days of inactivity before auto-settle")}
+      aria-label={ariaLabel ?? gt("Days of inactivity before auto-settle")}
     />
   );
 }
@@ -1474,7 +1478,6 @@ export function ChatSettingsPanel() {
   return (
     <SettingsPageContainer
       searchTargetFallbacks={{
-        snooze: "snooze-options",
         "usage-limits": "auto-resume-limited-threads",
       }}
     >
@@ -2138,8 +2141,7 @@ export function ThreadsSettingsSections() {
   const gt = useGT();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
-  const { connectedEnvironments, scope } = useSettingsScope();
-  const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
+  const { connectedEnvironments } = useSettingsScope();
   const hasServerTargets = connectedEnvironments.length > 0;
   const supportsAutoSettlementScope = connectedEnvironments.every(
     (target) => target.serverConfig?.environment.capabilities.threadAutoSettlementScope === true,
@@ -2235,17 +2237,72 @@ export function ThreadsSettingsSections() {
                 }
               />
             ) : null}
+
+            <SettingsRow
+              serverScoped
+              settingKeys={["sidebarAutoArchiveSettledAfterDays"]}
+              {...setting("auto-archive-settled-threads")}
+              description={gt(
+                "Settled threads that stay closed for this long archive automatically.",
+              )}
+              resetAction={
+                settings.sidebarAutoArchiveSettledAfterDays !==
+                DEFAULT_UNIFIED_SETTINGS.sidebarAutoArchiveSettledAfterDays ? (
+                  <SettingResetButton
+                    ariaLabel={gt("Reset auto-archive settled threads to default")}
+                    onClick={() =>
+                      updateSettings({
+                        sidebarAutoArchiveSettledAfterDays:
+                          DEFAULT_UNIFIED_SETTINGS.sidebarAutoArchiveSettledAfterDays,
+                      })
+                    }
+                  />
+                ) : null
+              }
+              control={
+                <ScopedSwitch
+                  settingKeys={["sidebarAutoArchiveSettledAfterDays"]}
+                  checked={settings.sidebarAutoArchiveSettledAfterDays !== null}
+                  onCheckedChange={(checked) =>
+                    updateSettings({
+                      sidebarAutoArchiveSettledAfterDays: checked
+                        ? AUTO_ARCHIVE_SETTLED_DEFAULT_DAYS
+                        : null,
+                    })
+                  }
+                  aria-label={gt("Auto-archive settled threads")}
+                />
+              }
+            />
+            {settings.sidebarAutoArchiveSettledAfterDays !== null ? (
+              <SettingsRow
+                serverScoped
+                settingKeys={["sidebarAutoArchiveSettledAfterDays"]}
+                title={setting("days-before-auto-archive-settled").title}
+                description={gt(
+                  "Pinned threads and active tasks are never archived automatically.",
+                )}
+                control={
+                  <AutoSettleDaysInput
+                    value={settings.sidebarAutoArchiveSettledAfterDays}
+                    min={MIN_SIDEBAR_AUTO_ARCHIVE_SETTLED_AFTER_DAYS}
+                    max={MAX_SIDEBAR_AUTO_ARCHIVE_SETTLED_AFTER_DAYS}
+                    ariaLabel={gt("Days after settling before auto-archive")}
+                    onCommit={(days, options) =>
+                      updateSettings({ sidebarAutoArchiveSettledAfterDays: days }, options)
+                    }
+                  />
+                }
+              />
+            ) : null}
           </>
         ) : null}
-
-        {!isProjectScope ? <SnoozePresetsRow /> : null}
 
         <AdvancedSettings
           targetIds={[
             setting("thread-title-instructions").id,
             setting("keep-threads-with-pull-requests").id,
             setting("auto-resume-limited-threads").id,
-            setting("snooze-limited-threads").id,
           ]}
         >
           <ThreadTitleInstructionsSettings />
@@ -2286,24 +2343,6 @@ export function ThreadsSettingsSections() {
                   updateSettings({ autoResumeLimitedThreads: Boolean(checked) })
                 }
                 aria-label={gt("Resume after usage limits")}
-              />
-            }
-          />
-          <SettingsRow
-            serverScoped
-            {...setting("snooze-limited-threads")}
-            description={gt(
-              "Snooze threads until their usage limits reset. Enable auto-resume to continue the agent after the reset.",
-            )}
-            settingKeys={["snoozeLimitedThreads"]}
-            control={
-              <ScopedSwitch
-                settingKeys={["snoozeLimitedThreads"]}
-                checked={settings.snoozeLimitedThreads}
-                onCheckedChange={(checked) =>
-                  updateSettings({ snoozeLimitedThreads: Boolean(checked) })
-                }
-                aria-label={gt("Snooze until limits reset")}
               />
             }
           />

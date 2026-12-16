@@ -9,6 +9,7 @@ import {
 } from "../components/chat/prtsNeuronIcon";
 import { usePrismuxRuntime } from "./PrismuxRuntimeProvider";
 import { createEngineAwareWallpaperHost } from "./PrismuxWallpaperBridge";
+import { useSeasonalAtmosphereLiveBridge } from "./seasonal/useSeasonalAtmosphereLiveBridge";
 import { ComposerMascotSettingsCard } from "./settings/ComposerMascotSettingsCard";
 
 /**
@@ -26,6 +27,7 @@ export const PrismuxInlineExtensionsStudio = memo(function PrismuxInlineExtensio
   const navigate = useNavigate();
   const { appearance, setAppearance, thinkingGifUrls, uploadThinkingGif, resetThinkingGif } =
     usePrismuxRuntime();
+  const seasonalLiveBridge = useSeasonalAtmosphereLiveBridge();
 
   const handleOpenPluginCenter = () => {
     void navigate({ to: "/settings/plugins" });
@@ -43,6 +45,7 @@ export const PrismuxInlineExtensionsStudio = memo(function PrismuxInlineExtensio
     <InlineExtensionsStudio
       config={appearance}
       onChange={setAppearance}
+      seasonalLiveBridge={seasonalLiveBridge}
       mascotSlot={
         <ComposerMascotSettingsCard compact onOpenPluginCenter={handleOpenPluginCenter} />
       }
