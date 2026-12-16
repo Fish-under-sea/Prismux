@@ -415,10 +415,10 @@ export function resolveQuickLaunchAgentCliCommand(
         if (registryId.includes("kiro")) return "kiro";
         return registryId.replace(/[^a-z0-9._-]/g, "");
       }
-      if (agent.brandId === "deepseek") return "dsh";
+      if (agent.brandId === "dsh") return "dsh";
       if (agent.brandId === "gemini") return "gemini";
-      if (agent.brandId === "claude") return "claude";
-      if (agent.brandId === "codex" || agent.brandId === "openai") return "codex";
+      if (agent.brandId === "claude-code") return "claude";
+      if (agent.brandId === "codex") return "codex";
       if (agent.brandId === "antigravity") return "agy";
       return agent.brandId;
     }
