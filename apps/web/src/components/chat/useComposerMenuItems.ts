@@ -252,7 +252,35 @@ export function buildComposerSlashTriggerItems(input: {
     nativeAdvertisedCommandKeys.add(key);
   }
 
+  const nativeCompactCommand =
+    allProviderMenuCommands.find((command) => {
+      const key = normalizeSlashCommandKey(command.name);
+      return key === "compact" || key === "compress" || key === "compact-context";
+    }) ?? null;
+  const compactSupportsInstructions =
+    input.selectedProvider !== "codex" && input.selectedProvider !== "opencode";
+  const compactInputHint = compactSupportsInstructions
+    ? nativeCompactCommand?.input?.hint?.trim() || "[可选压缩重点]"
+    : undefined;
+
   const builtInSlashCommandItems = [
+    {
+      id: "slash:compact",
+      type: "slash-command",
+      command: "compact",
+      commandSource: "prismux",
+      ...(nativeAdvertisedCommandKeys.has("compact") || nativeCompactCommand !== null
+        ? { overridesNativeCommand: true }
+        : {}),
+      ...(compactInputHint ? { inputHint: compactInputHint } : {}),
+      label: "/compact",
+      description: resolveSlashCommandPresentation(
+        "compact",
+        input.labels.compactConversation,
+        compactDescriptionOverride,
+      ).description,
+      ...(compactDescriptionOverride ? { descriptionOverride: compactDescriptionOverride } : {}),
+    },
     ...(showUniversalBtw
       ? ([
           {
@@ -353,6 +381,8 @@ export function buildComposerSlashTriggerItems(input: {
       const normalized = normalizeSlashCommandKey(command.name);
       if (isHiddenSlashCommand(normalized)) return false;
       if (isEgoBrowserIdentifier(normalized)) return false;
+      if (normalized === "compact" || normalized === "compress" || normalized === "compact-context")
+        return false;
       if (normalized === "browser" && prismuxBrowserDispatchMode !== null) return false;
       if (normalized === "model") return false;
       if ((normalized === "btw" || normalized === "side") && showUniversalBtw) return false;

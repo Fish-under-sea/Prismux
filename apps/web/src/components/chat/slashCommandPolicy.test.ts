@@ -102,12 +102,12 @@ describe("slashCommandPolicy", () => {
       },
       {
         driver: agy,
-        command: "/compact",
+        command: "/diff",
         advertised: [{ name: "plan", description: "" }],
       },
       {
         driver: acp,
-        command: "/compact focus on API",
+        command: "/status",
         advertised: [{ name: "plan", description: "" }],
         providerName: "DSH",
       },
@@ -248,5 +248,30 @@ describe("slashCommandPolicy", () => {
       resolve: passthroughResolve,
     });
     expect(emptyClear.blocked).toBe(true);
+
+    // Universal built-in /compact is allowed across ALL drivers (including AGY/ACP), and blocked only when conversation is empty
+    const allowedAgyCompact = evaluateSlashCommandSubmission({
+      text: "/compact keep architecture notes",
+      driverKind: agy,
+      advertisedSlashCommands: [],
+      advertisedSkillNames: [],
+      freshSessionAvailable: true,
+      undoAvailable: true,
+      compactAvailable: true,
+      resolve: passthroughResolve,
+    });
+    expect(allowedAgyCompact).toEqual({ blocked: false });
+
+    const blockedEmptyCompact = evaluateSlashCommandSubmission({
+      text: "/compact",
+      driverKind: agy,
+      advertisedSlashCommands: [],
+      advertisedSkillNames: [],
+      freshSessionAvailable: false,
+      undoAvailable: false,
+      compactAvailable: false,
+      resolve: passthroughResolve,
+    });
+    expect(blockedEmptyCompact.blocked).toBe(true);
   });
 });

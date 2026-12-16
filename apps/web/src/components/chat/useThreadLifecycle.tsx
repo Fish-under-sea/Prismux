@@ -543,7 +543,11 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     messages,
   );
 
-  const sendStandaloneCommand = async (text: string, failureMessage: string) => {
+  const sendStandaloneCommand = async (
+    text: string,
+    failureMessage: string,
+    options?: { readonly freshContext?: boolean | undefined },
+  ) => {
     if (!activeThread || !clientSettingsHydrated || sendInFlightRef.current) return;
     const context = composerRef.current?.getSendContext();
     if (!context?.providerAvailable) return;
@@ -586,6 +590,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
               modelSelection: context.selectedModelSelection,
               runtimeMode,
               interactionMode: DEFAULT_INTERACTION_MODE,
+              ...(options?.freshContext ? { freshContext: true } : {}),
               createdAt,
             },
           });

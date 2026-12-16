@@ -554,7 +554,7 @@ export interface ChatComposerProps {
   /** True while the pinned message queue dock sits directly above the composer. */
   hasPinnedQueueAbove?: boolean;
 
-  onCompactContext: () => void;
+  onCompactContext: (instructions?: string) => void;
   onSend: (
     e?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
@@ -2177,6 +2177,34 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return;
     }
     if (item.type === "slash-command") {
+      if (item.command === "compact") {
+        if (!compactSlashCommandAvailable) {
+          const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
+            expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
+          });
+          if (applied) setComposerHighlightedItemId(null);
+          toastManager.add({
+            type: "warning",
+            title: gt("Nothing to compact yet"),
+            description: gt("Send a message first before compacting context with /compact."),
+          });
+          return;
+        }
+        const replacement = "/compact ";
+        const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
+          snapshot.value,
+          trigger.rangeEnd,
+          replacement,
+        );
+        const applied = applyPromptReplacement(
+          trigger.rangeStart,
+          replacementRangeEnd,
+          replacement,
+          { expectedText: snapshot.value.slice(trigger.rangeStart, replacementRangeEnd) },
+        );
+        if (applied) setComposerHighlightedItemId(null);
+        return;
+      }
       if (item.command === "clear") {
         const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
           expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),

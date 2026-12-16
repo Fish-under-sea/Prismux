@@ -59,6 +59,7 @@ export type ComposerCommandItem =
       descriptionOverride?: string | undefined;
       commandSource?: "prismux" | undefined;
       overridesNativeCommand?: boolean | undefined;
+      inputHint?: string | undefined;
       browserDispatchMode?: "ego-skill" | "ego-command" | "native-command" | undefined;
       egoBrowserSkillName?: string | undefined;
     }
@@ -392,7 +393,9 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
   const slashInputHint =
     props.item.type === "provider-slash-command" && !isBundledSkillCommand
       ? props.item.command.input?.hint?.trim() || null
-      : null;
+      : props.item.type === "slash-command"
+        ? props.item.inputHint?.trim() || null
+        : null;
   const slashPresentation =
     props.item.type === "slash-command"
       ? resolveSlashCommandPresentation(

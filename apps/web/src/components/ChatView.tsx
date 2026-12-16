@@ -435,7 +435,11 @@ import { ComposerSurface } from "./chat/ComposerSurface";
 import { ComposerLiveTelemetryStrip } from "./chat/ComposerLiveTelemetryStrip";
 import { useSessionCallTelemetry } from "./chat/useSessionCallTelemetry";
 import { resolveThreadSyncPhase } from "../threadSync";
-import { hasAvailableCompactionProvider } from "./chat/compaction.logic";
+import {
+  buildPrismuxFreshCompactionPrompt,
+  hasAvailableCompactionProvider,
+  resolveCompactExecutionStrategy,
+} from "./chat/compaction.logic";
 import {
   deriveLatestContextWindowSnapshot,
   hasDismissedResumeCompaction,
@@ -2828,13 +2832,14 @@ export default function ChatView(props: ChatViewProps) {
     pendingHandoffSelectionUsable ? pendingHandoffSelection : null,
     providerStatuses,
   );
+  const freshContextCapable = serverConfig?.environment.capabilities.freshContext === true;
   const compactThreadUnavailable =
     !canOperateThread ||
     !activeThread ||
     !activeThreadHasCompactableConversation ||
     !activeProject ||
     !isServerThread ||
-    !manualCompactionProviderAvailable ||
+    (!manualCompactionProviderAvailable && !freshContextCapable) ||
     isWorking ||
     isRevertingCheckpoint ||
     threadDetailLoading ||
@@ -2844,8 +2849,7 @@ export default function ChatView(props: ChatViewProps) {
     pendingApprovals.length > 0 ||
     pendingUserInputs.length > 0;
   const compactDisabled = compactThreadUnavailable;
-  const freshSessionAvailable =
-    activeMessageCount > 0 && serverConfig?.environment.capabilities.freshContext === true;
+  const freshSessionAvailable = activeMessageCount > 0 && freshContextCapable;
   const freshSessionArmed = useFreshSessionArmed(routeThreadKey);
   const freshSessionPending = freshSessionAvailable && freshSessionArmed;
   // The context window is the current conversation's, so neither a handoff destination nor
@@ -2861,6 +2865,7 @@ export default function ChatView(props: ChatViewProps) {
     !resumeCompactionPermanentlyDismissed &&
     !nativeResumeCompactionDismissed &&
     !compactDisabled &&
+    manualCompactionProviderAvailable &&
     !hasHeldQueuedRuns &&
     multipleModelSelections === null &&
     shouldOfferResumeCompaction({
@@ -3481,10 +3486,44 @@ export default function ChatView(props: ChatViewProps) {
     return false;
   };
   const onUndoLastTurnStable = useStableCallback(onUndoLastTurn);
-  const onCompactContext = () => {
+  const onCompactContext = (instructions?: string) => {
     if (compactDisabled) return;
-    void sendStandaloneCommand("/compact", gt("Failed to compact context."));
+    const trimmedInstructions = instructions?.trim() ?? "";
+    const strategy = resolveCompactExecutionStrategy({
+      driverKind: selectedProvider,
+      nativeCompactionAvailable: manualCompactionProviderAvailable,
+      freshContextAvailable: freshContextCapable,
+    });
+    if (strategy === "native-bare") {
+      if (trimmedInstructions.length > 0) {
+        toastManager.add({
+          type: "info",
+          title: gt("Running standard native context compaction"),
+          description: gt(
+            "This driver's native compaction API does not accept custom focus instructions; running standard /compact instead.",
+          ),
+        });
+      }
+      void sendStandaloneCommand("/compact", gt("Failed to compact context."));
+      return;
+    }
+    if (strategy === "native-with-instructions") {
+      const commandText =
+        trimmedInstructions.length > 0 ? `/compact ${trimmedInstructions}` : "/compact";
+      void sendStandaloneCommand(commandText, gt("Failed to compact context."));
+      return;
+    }
+    if (strategy === "prismux-fresh-context") {
+      const digestPrompt = buildPrismuxFreshCompactionPrompt({
+        items: serverVisibleTurnItems,
+        instructions: trimmedInstructions || undefined,
+      });
+      void sendStandaloneCommand(digestPrompt, gt("Failed to compact context."), {
+        freshContext: true,
+      });
+    }
   };
+  const onComposerCompactContextStable = useStableCallback(onCompactContext);
 
   const {
     getModelDisabledReason,
@@ -3608,6 +3647,8 @@ export default function ChatView(props: ChatViewProps) {
     sideChatDisabledReason,
     onUndoLastTurn: onUndoLastTurnStable,
     undoAvailable: supportsConversationRollback,
+    compactDisabled,
+    onCompactContext: onComposerCompactContextStable,
     selectedProviderDisplayName: selectedProviderEntry?.displayName,
     selectedProviderSlashCommands: activeProviderStatus
       ? resolveProviderSlashCommandsForCwd(activeProviderStatus, gitCwd)
@@ -3638,7 +3679,6 @@ export default function ChatView(props: ChatViewProps) {
   };
   const sendPreviewAnnotationStable = useStableCallback(sendPreviewAnnotation);
   const onComposerResumeStable = useStableCallback(onResume);
-  const onComposerCompactContextStable = useStableCallback(onCompactContext);
   // Read from the projection the footer renders, so the scroll below sees the new message.
   const pendingGuestMessageIds =
     serverProjection?.thread.guestShare?.messages.flatMap((message) =>

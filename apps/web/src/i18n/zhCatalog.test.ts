@@ -983,5 +983,17 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
     ).toBe(
       "/advisor 仅适用于交互式 CLI 模式，未作为普通文本发送。如需使用，请从顶部 + 菜单新建 CLI 模式会话。",
     );
+    expect(m(msg("Nothing to compact yet"))).toBe("当前暂无可压缩的对话记录");
+    expect(m(msg("Send a message first before compacting context with /compact."))).toBe(
+      "请先发送消息后再使用 /compact 压缩上下文。",
+    );
+    expect(m(msg("Running standard native context compaction"))).toBe("正在执行标准原生上下文压缩");
+    expect(
+      m(
+        msg(
+          "This driver's native compaction API does not accept custom focus instructions; running standard /compact instead.",
+        ),
+      ),
+    ).toBe("当前驱动的原生压缩接口不支持自定义附加指令，已自动执行标准 /compact 压缩。");
   });
 });

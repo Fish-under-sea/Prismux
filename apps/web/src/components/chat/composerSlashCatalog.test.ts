@@ -858,42 +858,39 @@ describe("useComposerMenuItems — universal /btw, /compact, cross-provider /bro
     });
 
     const ids = claudeItems.map((item) => item.id);
-    // Universal Prismux extensions appear FIRST before Agent native commands, and /model is removed
+    // Universal Prismux extensions appear FIRST (with /compact at #1!), deduplicating native /compact & /btw, and /model is removed
+    expect(ids[0]).toBe("slash:compact");
+    expect(ids.filter((id) => id === "slash:compact")).toHaveLength(1);
     expect(ids.filter((id) => id === "slash:btw")).toHaveLength(1);
-    expect(ids.filter((id) => id === "provider-slash-command:claudeAgent:compact")).toHaveLength(1);
     expect(
       ids.filter((id) => id === "provider-slash-command:claudeAgent:code-review"),
     ).toHaveLength(1);
     expect(ids.filter((id) => id === "slash:browser")).toHaveLength(1);
+    expect(ids.indexOf("slash:compact")).toBeLessThan(ids.indexOf("slash:btw"));
     expect(ids.indexOf("slash:btw")).toBeLessThan(
-      ids.indexOf("provider-slash-command:claudeAgent:compact"),
+      ids.indexOf("provider-slash-command:claudeAgent:code-review"),
     );
     expect(ids.indexOf("slash:browser")).toBeLessThan(
-      ids.indexOf("provider-slash-command:claudeAgent:compact"),
+      ids.indexOf("provider-slash-command:claudeAgent:code-review"),
     );
     expect(
-      ids.some(
-        (id) =>
-          id === "slash:model" ||
-          id === "slash:compact" ||
-          id === "slash:arena" ||
-          id === "slash:vs",
-      ),
+      ids.some((id) => id === "slash:model" || id === "slash:arena" || id === "slash:vs"),
     ).toBe(false);
     expect(ids.some((id) => id === "provider-slash-command:claudeAgent:btw")).toBe(false);
-    // Same-name collision transparency: Prismux /btw marks that it overrides Claude's native /btw
+    expect(ids.some((id) => id === "provider-slash-command:claudeAgent:compact")).toBe(false);
+    // Same-name collision transparency: Prismux /compact and /btw mark that they bridge/override native commands
+    const compactItem = claudeItems.find((item) => item.id === "slash:compact");
+    expect(compactItem).toMatchObject({
+      type: "slash-command",
+      command: "compact",
+      commandSource: "prismux",
+      overridesNativeCommand: true,
+    });
     const btwItem = claudeItems.find((item) => item.id === "slash:btw");
     expect(btwItem).toMatchObject({
       type: "slash-command",
       commandSource: "prismux",
       overridesNativeCommand: true,
-    });
-    const compactItem = claudeItems.find(
-      (item) => item.id === "provider-slash-command:claudeAgent:compact",
-    );
-    expect(compactItem).toMatchObject({
-      type: "provider-slash-command",
-      commandSource: "agent",
     });
 
     // Cross-provider ego-browser promotion
@@ -991,7 +988,8 @@ describe("useComposerMenuItems — universal /btw, /compact, cross-provider /bro
     });
     expect(dollarSkills.map((item) => item.id)).toEqual(["skill:codex:brainstorming"]);
 
-    // Native `/browser` stays an Agent native command even when another provider has ego-browser
+    // Native `/browser` stays an Agent native command even when another provider has ego-browser,
+    // while AGY native `/compact` is promoted to Prismux #1 with zero duplication.
     const agyNativeBrowser = buildComposerSlashTriggerItems({
       query: "",
       isAtPromptStart: true,
@@ -1003,6 +1001,7 @@ describe("useComposerMenuItems — universal /btw, /compact, cross-provider /bro
       selectedProvider: agy,
       selectedProviderSkills: [],
       selectedProviderSlashCommands: [
+        { name: "compact", description: "Compact context" },
         { name: "browser", description: "Native browser" },
         { name: "agy-customizations", description: "Docs" },
         { name: "antigravity-guide", description: "Docs" },
@@ -1013,6 +1012,16 @@ describe("useComposerMenuItems — universal /btw, /compact, cross-provider /bro
       instanceEntries: [agyWithEgo],
       labels: defaultSlashLabels,
     });
+    expect(agyNativeBrowser[0]).toMatchObject({
+      id: "slash:compact",
+      type: "slash-command",
+      command: "compact",
+      commandSource: "prismux",
+      overridesNativeCommand: true,
+    });
+    expect(
+      agyNativeBrowser.some((item) => item.id === "provider-slash-command:antigravity:compact"),
+    ).toBe(false);
     expect(
       agyNativeBrowser.find((item) => item.id === "provider-slash-command:antigravity:browser"),
     ).toMatchObject({
@@ -1022,7 +1031,7 @@ describe("useComposerMenuItems — universal /btw, /compact, cross-provider /bro
     });
     expect(agyNativeBrowser.some((item) => item.id === "slash:browser")).toBe(false);
 
-    // No ego-browser on any provider & no native /browser or /compact => neither appears; /undo shows when rollback available
+    // No ego-browser on any provider & no native /browser => /compact still appears FIRST as Prismux built-in
     const noBrowserItems = buildComposerSlashTriggerItems({
       query: "",
       isAtPromptStart: true,
@@ -1040,10 +1049,15 @@ describe("useComposerMenuItems — universal /btw, /compact, cross-provider /bro
       instanceEntries: [claudeEntry],
       labels: defaultSlashLabels,
     });
+    expect(noBrowserItems[0]).toMatchObject({
+      id: "slash:compact",
+      type: "slash-command",
+      command: "compact",
+      commandSource: "prismux",
+    });
     expect(noBrowserItems.some((item) => item.id === "slash:browser")).toBe(false);
     expect(noBrowserItems.some((item) => item.id === "slash:btw")).toBe(true);
     expect(noBrowserItems.some((item) => item.id === "slash:undo")).toBe(true);
-    expect(noBrowserItems.some((item) => item.id.includes("compact"))).toBe(false);
     expect(noBrowserItems.some((item) => item.id.includes("arena") || item.id.includes("vs"))).toBe(
       false,
     );

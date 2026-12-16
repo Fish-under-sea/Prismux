@@ -141,7 +141,6 @@ const TUI_ONLY_NATIVE_COMMANDS_BY_DRIVER: Readonly<Record<string, ReadonlySet<st
     "permissions",
   ]),
   antigravity: new Set([
-    "compact",
     "diff",
     "status",
     "init",
@@ -167,7 +166,6 @@ const TUI_ONLY_NATIVE_COMMANDS_BY_DRIVER: Readonly<Record<string, ReadonlySet<st
     "review",
   ]),
   acpRegistry: new Set([
-    "compact",
     "diff",
     "status",
     "init",
@@ -195,7 +193,6 @@ const TUI_ONLY_NATIVE_COMMANDS_BY_DRIVER: Readonly<Record<string, ReadonlySet<st
 };
 
 const AGENT_SPECIFIC_NATIVE_COMMANDS = new Set([
-  "compact",
   "review",
   "goal",
   "feedback",
@@ -432,6 +429,7 @@ export function evaluateSlashCommandSubmission(input: {
   readonly advertisedSkillNames: ReadonlyArray<string>;
   readonly freshSessionAvailable: boolean;
   readonly undoAvailable: boolean;
+  readonly compactAvailable?: boolean | undefined;
   readonly resolve?: MessageResolver | undefined;
 }): SlashSubmissionGuardVerdict {
   const resolve = input.resolve ?? m;
@@ -500,6 +498,17 @@ export function evaluateSlashCommandSubmission(input: {
         ),
       ),
     };
+  }
+
+  if (key === "compact") {
+    if (input.compactAvailable === false) {
+      return {
+        blocked: true,
+        title: resolve(msg("Nothing to compact yet")),
+        description: resolve(msg("Send a message first before compacting context with /compact.")),
+      };
+    }
+    return { blocked: false };
   }
 
   if (key === "clear" && !input.freshSessionAvailable) {

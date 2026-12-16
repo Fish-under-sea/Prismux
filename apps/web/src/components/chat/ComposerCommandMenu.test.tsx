@@ -284,6 +284,16 @@ describe("ComposerCommandMenu rendering & grouping", () => {
     const claude = ProviderDriverKind.make("claudeAgent");
     const items: ComposerCommandItem[] = [
       {
+        id: "slash:compact",
+        type: "slash-command",
+        command: "compact",
+        commandSource: "prismux",
+        overridesNativeCommand: true,
+        inputHint: "[可选压缩重点]",
+        label: "/compact",
+        description: "总结并压缩当前对话历史，释放上下文窗口",
+      },
+      {
         id: "slash:btw",
         type: "slash-command",
         command: "btw",
@@ -301,15 +311,6 @@ describe("ComposerCommandMenu rendering & grouping", () => {
         description: "调用 ego-browser 操控真实浏览器，打开网页、填写表单、截屏与交互测试",
         browserDispatchMode: "ego-skill",
         egoBrowserSkillName: "ego-browser",
-      },
-      {
-        id: "provider-slash-command:claudeAgent:compact",
-        type: "provider-slash-command",
-        provider: claude,
-        command: { name: "compact", description: "Compact conversation" },
-        commandSource: "agent",
-        label: "/compact",
-        description: "总结并压缩当前对话历史，释放上下文窗口",
       },
       {
         id: "provider-slash-command:claudeAgent:code-review",

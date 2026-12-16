@@ -36,6 +36,7 @@ import {
   RuntimeMode,
 } from "@prismux/core-contracts";
 import { evaluateSlashCommandSubmission } from "./slashCommandPolicy";
+import { parseCompactSlashCommand } from "./compaction.logic";
 import { deriveThreadTitleSeed } from "@prismux/client-runtime/operations";
 import { wasBootstrapThreadDeleted } from "@prismux/client-runtime/errors";
 import {
@@ -297,6 +298,8 @@ interface ComposerSendInput {
   readonly sideChatDisabledReason: string | null;
   readonly onUndoLastTurn?: (() => boolean) | undefined;
   readonly undoAvailable?: boolean | undefined;
+  readonly compactDisabled?: boolean | undefined;
+  readonly onCompactContext?: ((instructions?: string) => void) | undefined;
   readonly selectedProviderDisplayName?: string | undefined;
   readonly selectedProviderSlashCommands?: ReadonlyArray<ServerProviderSlashCommand> | undefined;
   readonly selectedProviderSkills?: ReadonlyArray<ServerProviderSkill> | undefined;
@@ -392,6 +395,8 @@ export function useComposerSend(input: ComposerSendInput) {
     sideChatDisabledReason,
     onUndoLastTurn,
     undoAvailable = false,
+    compactDisabled = false,
+    onCompactContext,
     selectedProviderDisplayName,
     selectedProviderSlashCommands = [],
     selectedProviderSkills = [],
@@ -998,6 +1003,29 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       return;
     }
+    const compactCommand =
+      composerHoldsOnlyText && multipleModelSelections === null
+        ? parseCompactSlashCommand(trimmed)
+        : null;
+    if (compactCommand !== null && onCompactContext) {
+      if (compactDisabled) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "warning",
+            title: m(msg("Nothing to compact yet")),
+            description: m(msg("Send a message first before compacting context with /compact.")),
+          }),
+        );
+        return;
+      }
+      clearComposerDraftContent(composerDraftTarget);
+      if (currentRouteThreadKeyRef.current === routeThreadKey) {
+        promptRef.current = "";
+        composerRef.current?.resetCursorState();
+      }
+      onCompactContext(compactCommand.instructions);
+      return;
+    }
     if (composerHoldsOnlyText && multipleModelSelections === null) {
       const slashVerdict = evaluateSlashCommandSubmission({
         text: trimmed,
@@ -1007,6 +1035,7 @@ export function useComposerSend(input: ComposerSendInput) {
         advertisedSkillNames: selectedProviderSkills.map((skill) => skill.name),
         freshSessionAvailable,
         undoAvailable,
+        compactAvailable: !compactDisabled,
         resolve: m,
       });
       if (slashVerdict.blocked) {
