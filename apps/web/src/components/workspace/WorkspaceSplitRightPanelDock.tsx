@@ -917,9 +917,15 @@ function BoundSplitThreadRightPanel(props: {
               error instanceof Error ? error.message : gt("Could not start plan execution."),
           });
         }
-      } finally {
-        setExecutingPlanId((current) => (current === plan.id ? null : current));
+      } catch (error) {
+        toastManager.add({
+          type: "error",
+          title: gt("Failed to execute plan"),
+          description:
+            error instanceof Error ? error.message : gt("Could not start plan execution."),
+        });
       }
+      setExecutingPlanId((current) => (current === plan.id ? null : current));
     },
   );
 

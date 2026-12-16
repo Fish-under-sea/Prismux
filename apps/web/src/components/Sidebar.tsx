@@ -1541,18 +1541,25 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 }),
               );
             }
-            return;
+          } else {
+            const nextBranch = result.value.branch?.trim() || "main";
+            toastManager.add({
+              type: "success",
+              title: orcaCopy.workspaceBranchResetToast(nextBranch),
+            });
           }
-          const nextBranch = result.value.branch?.trim() || "main";
-          toastManager.add({
-            type: "success",
-            title: orcaCopy.workspaceBranchResetToast(nextBranch),
-          });
-        } finally {
-          setResettingBranchWorkspaceKey((current) =>
-            current === workspace.workspaceKey ? null : current,
+        } catch (error) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: orcaCopy.workspaceBranchResetFailedTitle,
+              description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+            }),
           );
         }
+        setResettingBranchWorkspaceKey((current) =>
+          current === workspace.workspaceKey ? null : current,
+        );
       })();
     },
   );
