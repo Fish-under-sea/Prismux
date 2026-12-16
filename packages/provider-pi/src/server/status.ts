@@ -434,6 +434,7 @@ export const buildInitialPiProviderSnapshot = Effect.fn(
     enabled: true,
     checkedAt,
     models,
+    slashCommands: withPiBuiltinSlashCommands([]),
     probe: {
       installed: true,
       version: null,
@@ -611,6 +612,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
       enabled: piSettings.enabled,
       checkedAt,
       models: fallbackModels,
+      slashCommands: withPiBuiltinSlashCommands([]),
       probe: {
         installed: true,
         version,
@@ -627,6 +629,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
       enabled: piSettings.enabled,
       checkedAt,
       models: fallbackModels,
+      slashCommands: withPiBuiltinSlashCommands([]),
       probe: {
         installed: true,
         version,

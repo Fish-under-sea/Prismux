@@ -14,6 +14,7 @@ import {
   type ResolvedKeybindingsConfig,
   type ScheduledTask,
   type TaskFolder,
+  type VcsStatusResult,
 } from "@prismux/core-contracts";
 import { scopeProjectRef, scopeThreadRef } from "@prismux/client-runtime/environment";
 import { isScratchProject } from "@prismux/client-runtime/state/projects";
@@ -57,6 +58,7 @@ import {
 } from "~/state/entities";
 import { filesystemEnvironment } from "~/state/filesystem";
 import { useEnvironmentQuery } from "~/state/query";
+import { revisionedQuery } from "~/state/revisionedQuery";
 import { serverEnvironment } from "~/state/server";
 import { useKnownTerminalSessions } from "~/state/terminalSessions";
 import { vcsEnvironment } from "~/state/vcs";
@@ -197,6 +199,8 @@ export interface SessionOverviewPanelProps {
   readonly showOpenInPicker: boolean;
   readonly openInShortcutEnabled: boolean;
   readonly gitCwd: string | null;
+  /** Stale-while-revalidate live git status from ChatView so model/agent switches never flash 0. */
+  readonly gitStatusFallback?: VcsStatusResult | null | undefined;
   readonly workspaceMutationId: string | null;
   readonly isGitRepo: boolean;
   readonly envLocked: boolean;
@@ -644,24 +648,31 @@ function SessionOverviewPanelContent(
   });
   const daemonPtys = useDaemonPtySessions(props.daemonPtysOverride);
 
-  const gitStatusQuery = useEnvironmentQuery(
-    props.gitCwd !== null
+  const effectiveGitCwd = props.gitCwd;
+  const gitStatusBaseAtom =
+    effectiveGitCwd !== null
       ? vcsEnvironment.status({
           environmentId: props.environmentId,
-          input: { cwd: props.gitCwd },
+          input: { cwd: effectiveGitCwd },
         })
+      : null;
+  const gitStatusQuery = useEnvironmentQuery(
+    gitStatusBaseAtom !== null
+      ? props.workspaceMutationId !== null
+        ? revisionedQuery(gitStatusBaseAtom, props.workspaceMutationId)
+        : gitStatusBaseAtom
       : null,
   );
-  const gitStatus = gitStatusQuery.data ?? null;
+  const gitStatus = gitStatusQuery.data ?? props.gitStatusFallback ?? null;
 
   const fileScripts = usePrismuxProjectFileScripts(
     props.environmentId,
-    props.activeProjectScripts && visible.scripts ? props.gitCwd : null,
+    props.activeProjectScripts && visible.scripts ? effectiveGitCwd : null,
   );
   const tracksFolders = (project?.trackedFolders?.length ?? 0) > 0;
   const folderIsRepo = props.isGitRepo && taskFolder?.projectIsWorktree !== false;
   const offersGit =
-    props.gitCwd !== null &&
+    effectiveGitCwd !== null &&
     serverConfig !== undefined &&
     project !== null &&
     !isScratchProject(project, serverConfig.scratchWorkspaceRoot);
@@ -683,8 +694,9 @@ function SessionOverviewPanelContent(
         diffStats: props.diffStats,
         gitStatus,
         modifiedFiles,
+        projection,
       }),
-    [gitStatus, modifiedFiles, props.diffStats],
+    [gitStatus, modifiedFiles, projection, props.diffStats],
   );
 
   const subagents = useMemo(
@@ -1204,7 +1216,7 @@ function SessionOverviewPanelContent(
                       keybindings={props.keybindings}
                       environmentId={props.environmentId}
                       availableEditors={props.availableEditors}
-                      openInCwd={props.gitCwd}
+                      openInCwd={effectiveGitCwd}
                       enableShortcut={props.openInShortcutEnabled}
                       displayMode="panel"
                     />
@@ -1238,12 +1250,12 @@ function SessionOverviewPanelContent(
                     {folderIsRepo ? (
                       <BranchToolbar layout="panel" panelSection="branch" {...branchToolbarProps} />
                     ) : null}
-                    {showGitActionsInMenu && props.gitCwd ? (
+                    {showGitActionsInMenu && effectiveGitCwd ? (
                       <GitActionsControl
                         compact={false}
                         showActions
                         showChanges={folderIsRepo}
-                        gitCwd={props.gitCwd}
+                        gitCwd={effectiveGitCwd}
                         name={props.activeProjectName ?? ""}
                         workspaceMutationId={props.workspaceMutationId}
                         activeThreadRef={props.isServerThread ? activeThreadRef : null}
@@ -1259,7 +1271,7 @@ function SessionOverviewPanelContent(
                       threadId={props.threadId}
                       projectId={props.projectId}
                       isServerThread={props.isServerThread}
-                      threadCwd={props.gitCwd}
+                      threadCwd={effectiveGitCwd}
                       taskFolder={taskFolder}
                       reachesTracked={
                         props.worktreePath === null ? tracksFolders : taskFolder !== null
