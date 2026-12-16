@@ -20,11 +20,6 @@ export interface InlineExtensionsStudioProps {
     result: ThinkingGifOptimizationResult,
   ) => Promise<AppearanceConfig | void> | AppearanceConfig | void;
   readonly onResetThinkingGif?: () => Promise<AppearanceConfig | void> | AppearanceConfig | void;
-  readonly onBack?: () => void;
-  readonly backLabel?: string;
-  readonly title?: string;
-  readonly onOpenFullSettings?: () => void;
-  readonly fullSettingsLabel?: string;
   readonly className?: string;
 }
 
@@ -43,11 +38,6 @@ export function InlineExtensionsStudio({
   defaultThinkingStaticSrc,
   onUploadThinkingGif,
   onResetThinkingGif,
-  onBack,
-  backLabel = "返回壁纸",
-  title = "拓展",
-  onOpenFullSettings,
-  fullSettingsLabel = "在设置中查看完整拓展（含思考强度条）",
   className,
 }: InlineExtensionsStudioProps) {
   return (
@@ -56,23 +46,6 @@ export function InlineExtensionsStudio({
       data-pmx-inline-studio="extensions"
       data-pmx-sidebar-extensions="1"
     >
-      <header className="pmx-inline-studio__head">
-        {onBack ? (
-          <button
-            type="button"
-            className="pbtn sm pmx-inline-studio__back"
-            data-pmx-inline-extensions-back="1"
-            onClick={onBack}
-          >
-            {`← ${backLabel}`}
-          </button>
-        ) : null}
-        <div className="pmx-inline-studio__title-wrap">
-          <span className="pmx-inline-studio__title">{title}</span>
-          <span className="pmx-inline-studio__badge">季节 · Pet · 思考动图</span>
-        </div>
-      </header>
-
       <div className="pmx-inline-studio__body">
         <SeasonalAtmosphereCard
           config={config}
@@ -94,19 +67,6 @@ export function InlineExtensionsStudio({
           compact
         />
       </div>
-
-      {onOpenFullSettings ? (
-        <footer className="pmx-inline-studio__foot">
-          <button
-            type="button"
-            className="pbtn sm pmx-inline-full-btn"
-            data-pmx-inline-open-extensions-settings="1"
-            onClick={onOpenFullSettings}
-          >
-            {fullSettingsLabel}
-          </button>
-        </footer>
-      ) : null}
     </div>
   );
 }

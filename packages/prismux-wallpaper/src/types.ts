@@ -327,10 +327,6 @@ export interface GlassPresetsRenderContext {
 }
 
 export interface InlineAppearanceRenderContext {
-  /** Returns to the wallpaper library / playback view inside the right sidebar without route navigation. */
-  onBack: () => void;
-  /** Optional secondary shortcut to open the full /settings/appearance page. */
-  onOpenFullSettings?: () => void;
   /** True when mounted inside the compact right-sidebar panel (320-420px). */
   compact: boolean;
 }
@@ -359,7 +355,7 @@ export interface WallpaperHostAdapter {
   pickLocalFiles?: () => Promise<WallpaperItem[]>;
   refreshSteamLibrary?: (steamRootOverride?: string) => Promise<WallpaperInventoryResult>;
   selectDirectory?: (kind: "steam" | "custom", currentPath?: string) => Promise<string | null>;
-  openSettingsSection?: (section: WallpaperSettingsTabId | "") => void;
+  openSettingsSection?: (section: WallpaperSettingsTabId | "extensions" | "") => void;
   querySystemFonts?: (forceRefresh?: boolean) => Promise<SystemFontsResult>;
   loadUserProperties?: (wallpaper: WallpaperItem) => Promise<UserPropDef[]>;
   saveSettings?: (settings: WallpaperSettingsState) => Promise<void> | void;

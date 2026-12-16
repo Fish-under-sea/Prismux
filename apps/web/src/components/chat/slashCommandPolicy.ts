@@ -139,6 +139,7 @@ const TUI_ONLY_NATIVE_COMMANDS_BY_DRIVER: Readonly<Record<string, ReadonlySet<st
     "status",
     "mcp",
     "permissions",
+    "llama",
   ]),
   antigravity: new Set([
     "diff",
@@ -216,6 +217,7 @@ const UI_ALTERNATIVE_CATEGORY_BY_COMMAND: Readonly<
   model: "model",
   models: "model",
   "scoped-models": "model",
+  llama: "model",
   advisor: "model",
   effort: "effort",
   thinking: "effort",

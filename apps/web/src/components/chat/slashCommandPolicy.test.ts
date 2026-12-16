@@ -101,6 +101,14 @@ describe("slashCommandPolicy", () => {
         advertised: [{ name: "compact", description: "" }],
       },
       {
+        driver: pi,
+        command: "/llama",
+        advertised: [
+          { name: "compact", description: "" },
+          { name: "llama", description: "Manage llama.cpp router models" },
+        ],
+      },
+      {
         driver: agy,
         command: "/diff",
         advertised: [{ name: "plan", description: "" }],

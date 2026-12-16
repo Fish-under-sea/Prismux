@@ -81,6 +81,8 @@ import {
   InlineAppearanceStudio,
   type InlineAppearanceStudioProps,
 } from "../InlineAppearanceStudio.js";
+import { InlineExtensionsStudio } from "../InlineExtensionsStudio.js";
+import { DEFAULT_SEASONAL_ATMOSPHERE_CONFIG, SeasonalAtmosphereCard } from "../seasonal/index.js";
 import {
   BootSplashCard,
   LiquidGlassCard,
@@ -2695,11 +2697,10 @@ describe("Unified 5-zone liquid-glass architecture (shellFrame + rightSidebar), 
     assert.equal(typeof GlassZoneConfigurator, "function");
     // Compile-time verification of InlineAppearanceStudioProps contract without requiring optional peer react-dom at node:test runtime.
     const _studioContractCheck: Partial<InlineAppearanceStudioProps> = {
-      backLabel: "返回壁纸",
-      title: "外观与玻璃",
-      fullSettingsLabel: "打开完整外观设置 ↗",
+      systemAccent: "#5e9bff",
+      className: "custom-inline-studio",
     };
-    assert.equal(_studioContractCheck.title, "外观与玻璃");
+    assert.equal(_studioContractCheck.systemAccent, "#5e9bff");
 
     const here = path.dirname(fileURLToPath(import.meta.url));
     const indexSource = fs.readFileSync(path.resolve(here, "../index.js"), "utf8");
@@ -6002,7 +6003,6 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
       createElement(InlineAppearanceStudio, {
         config: customConfig,
         onChange: noop,
-        thinkingGifUrls: urls,
       }),
     );
 
@@ -6626,5 +6626,73 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
       "vertical tick notches must be removed",
     );
     assert.equal(html.includes("<button"), false, "scale ticks must be non-interactive");
+  });
+
+  it("hides 恢复时区自动 when already in timezone auto mode and removes redundant inline studio headers", () => {
+    const autoHtml = renderToStaticMarkup(
+      createElement(SeasonalAtmosphereCard, {
+        config: {
+          ...DEFAULT_APPEARANCE_CONFIG,
+          seasonalAtmosphere: {
+            ...DEFAULT_SEASONAL_ATMOSPHERE_CONFIG,
+            enabled: true,
+            previewOverride: null,
+          },
+        },
+        onChange: () => {},
+      }),
+    );
+    assert.equal(
+      autoHtml.includes('data-pmx-seasonal-preview="auto"'),
+      false,
+      "恢复时区自动 button must be hidden when already in timezone auto mode",
+    );
+    assert.equal(autoHtml.includes("恢复时区自动"), false);
+
+    const previewHtml = renderToStaticMarkup(
+      createElement(SeasonalAtmosphereCard, {
+        config: {
+          ...DEFAULT_APPEARANCE_CONFIG,
+          seasonalAtmosphere: {
+            ...DEFAULT_SEASONAL_ATMOSPHERE_CONFIG,
+            enabled: true,
+            previewOverride: "season:winter",
+          },
+        },
+        onChange: () => {},
+      }),
+    );
+    assert.ok(previewHtml.includes('data-pmx-seasonal-preview="auto"'));
+    assert.ok(previewHtml.includes("恢复时区自动"));
+
+    const appearanceHtml = renderToStaticMarkup(
+      createElement(InlineAppearanceStudio, {
+        config: DEFAULT_APPEARANCE_CONFIG,
+        onChange: () => {},
+      }),
+    );
+    assert.equal(appearanceHtml.includes("pmx-inline-studio__head"), false);
+    assert.equal(appearanceHtml.includes("pmx-inline-studio__foot"), false);
+    assert.equal(appearanceHtml.includes("返回壁纸"), false);
+    assert.equal(appearanceHtml.includes("打开完整外观设置"), false);
+
+    const extensionsHtml = renderToStaticMarkup(
+      createElement(InlineExtensionsStudio, {
+        config: DEFAULT_APPEARANCE_CONFIG,
+        onChange: () => {},
+      }),
+    );
+    assert.equal(extensionsHtml.includes("pmx-inline-studio__head"), false);
+    assert.equal(extensionsHtml.includes("pmx-inline-studio__foot"), false);
+    assert.equal(extensionsHtml.includes("返回壁纸"), false);
+    assert.equal(extensionsHtml.includes("季节 · Pet · 思考动图"), false);
+    assert.equal(extensionsHtml.includes("在设置中查看完整拓展"), false);
+
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const cardsCss = fs.readFileSync(path.resolve(here, "../styles/appearance-cards.css"), "utf8");
+    assert.equal(cardsCss.includes("pmx-inline-studio__head"), false);
+    assert.equal(cardsCss.includes("pmx-inline-studio__foot"), false);
+    assert.equal(cardsCss.includes("pmx-inline-back-btn"), false);
+    assert.equal(cardsCss.includes("pmx-inline-full-btn"), false);
   });
 });

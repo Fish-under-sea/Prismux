@@ -248,16 +248,16 @@ export function SeasonalAtmosphereCard({
             <span>{seasonal.enabled ? "氛围已开启" : "氛围已关闭"}</span>
           </button>
 
-          <button
-            type="button"
-            className={`pmx-seasonal-auto-btn${isAutoDate ? " is-active" : ""}`}
-            data-pmx-seasonal-preview="auto"
-            aria-pressed={isAutoDate}
-            disabled={isAutoDate}
-            onClick={() => handlePreviewSelect(null)}
-          >
-            <span>恢复时区自动</span>
-          </button>
+          {!isAutoDate ? (
+            <button
+              type="button"
+              className="pmx-seasonal-auto-btn"
+              data-pmx-seasonal-preview="auto"
+              onClick={() => handlePreviewSelect(null)}
+            >
+              <span>恢复时区自动</span>
+            </button>
+          ) : null}
         </div>
 
         <div

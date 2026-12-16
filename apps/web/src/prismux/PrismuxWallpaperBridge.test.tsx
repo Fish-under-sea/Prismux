@@ -57,14 +57,8 @@ function renderQuickPanelWithInlineStudio(
       store={store}
       adapter={adapter}
       dock="official"
-      renderInlineAppearance={({ onBack }) => (
-        <InlineAppearanceStudio
-          config={appearance}
-          onChange={() => {}}
-          onBack={onBack}
-          backLabel="返回壁纸"
-          title="外观与玻璃"
-        />
+      renderInlineAppearance={() => (
+        <InlineAppearanceStudio config={appearance} onChange={() => {}} />
       )}
     />,
   );
@@ -114,14 +108,17 @@ describe("PrismuxWallpaperBridge — In-place InlineAppearanceStudio & Topbar Ch
 
       const wallpaperHtml = renderQuickPanelWithInlineStudio(store, adapter);
       expect(wallpaperHtml).toContain('data-pmx-qp-view="wallpaper"');
-      // Top 3-tab capsule contains 外观与玻璃
+      // Top 4-tab capsule contains 外观 & 拓展 (no 外观与玻璃)
       expect(wallpaperHtml).toContain('data-pmx-qp-tab="wallpaper"');
       expect(wallpaperHtml).toContain('data-pmx-qp-tab="playback"');
       expect(wallpaperHtml).toContain('data-pmx-qp-tab="appearance"');
-      expect(wallpaperHtml).toContain("外观与玻璃");
-      // Bottom footer renders ONLY single 壁纸引擎设置 › button (no duplicate 外观与玻璃 trigger)
+      expect(wallpaperHtml).toContain('data-pmx-qp-tab="extensions"');
+      expect(wallpaperHtml).toContain(">外观<");
+      expect(wallpaperHtml).not.toContain("外观与玻璃");
+      // Bottom footer renders ONLY single 壁纸引擎设置 › button on wallpaper tab
       expect(wallpaperHtml).not.toContain('data-pmx-inline-appearance-trigger="1"');
       expect(wallpaperHtml).not.toContain('data-pmx-open-full-appearance="1"');
+      expect(wallpaperHtml).not.toContain('data-pmx-open-full-extensions="1"');
       expect(wallpaperHtml).toContain('data-pmx-open-wallpaper-settings="1"');
       expect(wallpaperHtml).toContain("壁纸引擎设置 ›");
       // Wallpaper tab keeps top current card, moves rotation into playback tab, and omits 壁纸属性 / audio
@@ -164,8 +161,9 @@ describe("PrismuxWallpaperBridge — In-place InlineAppearanceStudio & Topbar Ch
       expect(inlineHtml).not.toContain("pmx-wp-qp__rotation");
       expect(inlineHtml).toContain('data-pmx-inline-appearance="1"');
       expect(inlineHtml).toContain('data-pmx-inline-appearance-studio="1"');
-      expect(inlineHtml).toContain('data-pmx-inline-back="1"');
-      expect(inlineHtml).toContain("返回壁纸");
+      expect(inlineHtml).not.toContain('data-pmx-inline-back="1"');
+      expect(inlineHtml).not.toContain("pmx-inline-studio__head");
+      expect(inlineHtml).not.toContain("返回壁纸");
       expect(inlineHtml).toContain('data-dtp-stop="glass"');
       // All 5 unified liquid glass zones present inside InlineAppearanceStudio (shellFrame + rightSidebar pinned)
       expect(inlineHtml).toContain('data-pmx-zone-item="shellFrame"');
@@ -178,11 +176,24 @@ describe("PrismuxWallpaperBridge — In-place InlineAppearanceStudio & Topbar Ch
       for (const label of ["窗口外框", "右侧功能边栏", "主画布", "输入框", "弹窗层"]) {
         expect(inlineHtml).toContain(label);
       }
-      // Footer shows secondary full appearance & wallpaper settings without duplicating InlineAppearanceStudio's own footer
+      // Footer shows secondary full appearance & wallpaper settings without any inner studio footer
       expect(inlineHtml).toContain('data-pmx-open-full-appearance="1"');
       expect(inlineHtml).toContain("更多外观设置 ↗");
       expect(inlineHtml).toContain("壁纸引擎设置 ›");
       expect(inlineHtml).not.toContain('data-pmx-inline-open-settings="1"');
+      expect(inlineHtml).not.toContain("pmx-inline-studio__foot");
+      expect(inlineHtml).not.toContain(">打开完整外观设置");
+
+      // Extensions tab renders aligned footer: 更多拓展设置 ↗ + 壁纸引擎设置 › (without inner studio footer)
+      store.setUiState("qpTab", "extensions");
+      const extensionsQuickHtml = renderQuickPanelWithInlineStudio(store, adapter);
+      expect(extensionsQuickHtml).toContain('data-pmx-qp-view="extensions"');
+      expect(extensionsQuickHtml).toContain('data-pmx-open-full-extensions="1"');
+      expect(extensionsQuickHtml).toContain("更多拓展设置 ↗");
+      expect(extensionsQuickHtml).toContain("壁纸引擎设置 ›");
+      expect(extensionsQuickHtml).not.toContain('data-pmx-open-full-appearance="1"');
+      expect(extensionsQuickHtml).not.toContain("pmx-inline-studio__foot");
+      expect(extensionsQuickHtml).not.toContain("在设置中查看完整拓展");
 
       // Return to wallpaper view preserving search filter
       closeInlineAppearanceInStore(store, "wallpaper");
@@ -308,7 +319,13 @@ describe("PrismuxWallpaperBridge — In-place InlineAppearanceStudio & Topbar Ch
       </GTProvider>,
     );
     expect(sidebarExtensionsHtml).toContain('data-pmx-sidebar-extensions="1"');
+    expect(sidebarExtensionsHtml).not.toContain("pmx-inline-studio__head");
+    expect(sidebarExtensionsHtml).not.toContain("pmx-inline-studio__foot");
+    expect(sidebarExtensionsHtml).not.toContain("返回壁纸");
+    expect(sidebarExtensionsHtml).not.toContain("季节 · Pet · 思考动图");
+    expect(sidebarExtensionsHtml).not.toContain("在设置中查看完整拓展");
     expect(sidebarExtensionsHtml).toContain('data-pmx-seasonal-section="1"');
+    expect(sidebarExtensionsHtml).not.toContain("恢复时区自动");
     expect(sidebarExtensionsHtml).toContain('data-pmx-seasonal-newyear="1"');
     expect(sidebarExtensionsHtml).toContain('data-pmx-seasonal-live-tools="1"');
     expect(sidebarExtensionsHtml).toContain("新年快乐");

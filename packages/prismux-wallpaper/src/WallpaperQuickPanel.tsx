@@ -56,7 +56,7 @@ export interface WallpaperQuickPanelProps {
 const QP_TABS: readonly { id: QuickPanelTabId; label: string }[] = [
   { id: "wallpaper", label: "壁纸" },
   { id: "playback", label: "播放" },
-  { id: "appearance", label: "外观与玻璃" },
+  { id: "appearance", label: "外观" },
   { id: "extensions", label: "拓展" },
 ];
 
@@ -261,7 +261,7 @@ function formatTypeMeta(w: WallpaperItem, settings: WallpaperSettingsState): str
 }
 
 /**
- * Right-sidebar QuickPanel (壁纸 / 播放 / 外观与玻璃) with permanent current-wallpaper header
+ * Right-sidebar QuickPanel (壁纸 / 播放 / 外观 / 拓展) with permanent current-wallpaper header
  * and in-place Appearance & Liquid Glass Studio (never navigates away on tab switch).
  */
 export function WallpaperQuickPanel({
@@ -276,7 +276,6 @@ export function WallpaperQuickPanel({
   const snap = useWallpaperStore(store);
   const { settings, ui, wallpapers } = snap;
   const listRef = useRef<HTMLDivElement | null>(null);
-  const lastMediaTabRef = useRef<"wallpaper" | "playback">("wallpaper");
   const savedScrollTopRef = useRef<number>(0);
   const [enablingEngine, setEnablingEngine] = useState(false);
 
@@ -368,32 +367,18 @@ export function WallpaperQuickPanel({
     adapter?.appearanceBridge?.renderInlineExtensions;
 
   const handleOpenInlineAppearance = () => {
-    if (effectiveTab === "wallpaper" || effectiveTab === "playback") {
-      lastMediaTabRef.current = effectiveTab;
-      if (effectiveTab === "wallpaper" && listRef.current) {
-        savedScrollTopRef.current = listRef.current.scrollTop;
-      }
+    if (effectiveTab === "wallpaper" && listRef.current) {
+      savedScrollTopRef.current = listRef.current.scrollTop;
     }
     openInlineAppearanceInStore(store);
   };
 
   const handleOpenInlineExtensions = () => {
-    if (effectiveTab === "wallpaper" || effectiveTab === "playback") {
-      lastMediaTabRef.current = effectiveTab;
-      if (effectiveTab === "wallpaper" && listRef.current) {
-        savedScrollTopRef.current = listRef.current.scrollTop;
-      }
+    if (effectiveTab === "wallpaper" && listRef.current) {
+      savedScrollTopRef.current = listRef.current.scrollTop;
     }
     openInlineExtensionsInStore(store);
   };
-
-  const handleBackToWallpaper = () => {
-    closeInlineAppearanceInStore(store, lastMediaTabRef.current);
-  };
-
-  const handleOpenFullAppearanceSettings = adapter?.openSettingsSection
-    ? () => adapter.openSettingsSection?.("appearance")
-    : undefined;
 
   const handleQuickEnableEngine = async (targetId: string) => {
     if (enablingEngine) return;
@@ -529,7 +514,7 @@ export function WallpaperQuickPanel({
       data-pmx-quick-panel="1"
       data-pmx-qp-view={effectiveTab}
     >
-      {/* ① 当前壁纸顶卡（常驻于 壁纸 / 播放 / 外观与玻璃 / 拓展 全部 4 个页签上方） */}
+      {/* ① 当前壁纸顶卡（常驻于 壁纸 / 播放 / 外观 / 拓展 全部 4 个页签上方） */}
       <div
         className={
           "pmx-wp-glass-card pmx-wp-qp__current" +
@@ -585,7 +570,7 @@ export function WallpaperQuickPanel({
         </div>
       </div>
 
-      {/* ② 滑动胶囊四档页签（壁纸 / 播放 / 外观与玻璃 / 拓展） */}
+      {/* ② 滑动胶囊四档页签（壁纸 / 播放 / 外观 / 拓展） */}
       <div className="pmx-wp-tabs pmx-wp-qp__tabs" role="tablist" aria-label="壁纸面板分区">
         <span
           className="pmx-wp-tabs__pill"
@@ -614,7 +599,6 @@ export function WallpaperQuickPanel({
               } else if (t.id === "extensions") {
                 handleOpenInlineExtensions();
               } else {
-                lastMediaTabRef.current = t.id;
                 store.setUiState("qpTab", t.id);
               }
             }}
@@ -636,26 +620,9 @@ export function WallpaperQuickPanel({
         {isAppearanceView ? (
           <div className="pmx-wp-qp__inline-appearance" data-pmx-inline-appearance="1">
             {inlineAppearanceSlot ? (
-              inlineAppearanceSlot({
-                onBack: handleBackToWallpaper,
-                ...(handleOpenFullAppearanceSettings
-                  ? { onOpenFullSettings: handleOpenFullAppearanceSettings }
-                  : {}),
-                compact: true,
-              })
+              inlineAppearanceSlot({ compact: true })
             ) : (
               <div className="pmx-wp-qp__inline-fallback">
-                <div className="pmx-wp-qp__inline-head">
-                  <button
-                    type="button"
-                    className="pmx-wp-btn pmx-wp-btn--mini"
-                    data-pmx-inline-appearance-back="1"
-                    onClick={handleBackToWallpaper}
-                  >
-                    ← 返回壁纸
-                  </button>
-                  <span className="pmx-wp-qp__inline-title">外观与玻璃</span>
-                </div>
                 <p className="pmx-wp-hint">
                   在当前侧边栏实时调节主题与分区液态玻璃，改动即时生效且不遮挡主界面与壁纸。
                 </p>
@@ -665,26 +632,9 @@ export function WallpaperQuickPanel({
         ) : isExtensionsView ? (
           <div className="pmx-wp-qp__inline-extensions" data-pmx-inline-extensions="1">
             {inlineExtensionsSlot ? (
-              inlineExtensionsSlot({
-                onBack: handleBackToWallpaper,
-                ...(handleOpenFullAppearanceSettings
-                  ? { onOpenFullSettings: handleOpenFullAppearanceSettings }
-                  : {}),
-                compact: true,
-              })
+              inlineExtensionsSlot({ compact: true })
             ) : (
               <div className="pmx-wp-qp__inline-fallback">
-                <div className="pmx-wp-qp__inline-head">
-                  <button
-                    type="button"
-                    className="pmx-wp-btn pmx-wp-btn--mini"
-                    data-pmx-inline-extensions-back="1"
-                    onClick={handleBackToWallpaper}
-                  >
-                    ← 返回壁纸
-                  </button>
-                  <span className="pmx-wp-qp__inline-title">拓展</span>
-                </div>
                 <p className="pmx-wp-hint">
                   在此快捷切换季节氛围、灵檐像素伴宠与思考动图，改动实时生效。
                 </p>
@@ -990,7 +940,7 @@ export function WallpaperQuickPanel({
         )}
       </div>
 
-      {/* ⑤ 底栏：壁纸/播放页仅保留单颗全宽「壁纸引擎设置 ›」；外观与玻璃页额外保留「更多外观设置 ↗」 */}
+      {/* ⑤ 底栏：壁纸/播放页仅保留单颗全宽「壁纸引擎设置 ›」；外观页保留「更多外观设置 ↗」；拓展页保留「更多拓展设置 ↗」 */}
       <div className="pmx-wp-qp__foot">
         {isAppearanceView ? (
           <button
@@ -1002,6 +952,17 @@ export function WallpaperQuickPanel({
             onClick={() => adapter?.openSettingsSection?.("appearance")}
           >
             更多外观设置 ↗
+          </button>
+        ) : isExtensionsView ? (
+          <button
+            type="button"
+            className="pmx-wp-btn pmx-wp-qp__settings"
+            data-pmx-open-full-extensions="1"
+            // oxlint-disable-next-line prismux/no-native-title-tooltip -- standalone @prismux/wallpaper package has no host Tooltip component
+            title="打开完整拓展与彩蛋设置页（含思考强度条）"
+            onClick={() => adapter?.openSettingsSection?.("extensions")}
+          >
+            更多拓展设置 ↗
           </button>
         ) : null}
         <button
