@@ -1,9 +1,5 @@
 import { resolveProviderSlashCommandsForCwd } from "@prismux/client-runtime/providerSkills";
-import type {
-  OrchestrationV2TurnItem,
-  ProviderDriverKind,
-  ProviderInstanceId,
-} from "@prismux/core-contracts";
+import type { ProviderDriverKind, ProviderInstanceId } from "@prismux/core-contracts";
 import { msg } from "gt-react";
 
 import { getActiveLocale, m, type MessageResolver } from "../../i18n/messages";
@@ -57,12 +53,17 @@ function truncateCompactSnippet(text: string, maxLength: number): string {
   return `${collapsed.slice(0, Math.max(0, maxLength - 1)).trimEnd()}…`;
 }
 
+export interface CompactableTurnItemLike {
+  readonly type: string;
+  readonly text?: string | undefined;
+}
+
 /**
  * Builds a bounded deterministic Prismux compaction digest for providers without a native
  * `/compact` protocol command, paired with `freshContext: true` to reclaim the context window.
  */
 export function buildPrismuxFreshCompactionPrompt(input: {
-  readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+  readonly items: ReadonlyArray<CompactableTurnItemLike>;
   readonly instructions?: string | undefined;
   readonly maxChars?: number | undefined;
 }): string {
@@ -70,11 +71,11 @@ export function buildPrismuxFreshCompactionPrompt(input: {
   const turns: Array<{ readonly role: "用户" | "助手"; readonly text: string }> = [];
   for (const item of input.items) {
     if (item.type === "user_message") {
-      const cleaned = item.text.trim();
+      const cleaned = (item.text ?? "").trim();
       if (!cleaned || /^\/compact(?:\s|$)/iu.test(cleaned)) continue;
       turns.push({ role: "用户", text: cleaned });
     } else if (item.type === "assistant_message") {
-      const cleaned = item.text.trim();
+      const cleaned = (item.text ?? "").trim();
       if (!cleaned) continue;
       turns.push({ role: "助手", text: cleaned });
     }

@@ -1,5 +1,4 @@
 import {
-  OrchestrationV2TurnItem,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
@@ -179,7 +178,7 @@ describe("hasAvailableCompactionProvider", () => {
       { type: "assistant_message", text: "已完成 permissionPolicy.ts 声明式边界建模。" },
       { type: "user_message", text: "/compact 保留版本发布清单" },
       { type: "assistant_message", text: "已通过全部 83 项仓库治理守卫测试。" },
-    ] as unknown as ReadonlyArray<OrchestrationV2TurnItem>;
+    ];
 
     const prompt = buildPrismuxFreshCompactionPrompt({
       items: fakeItems,
