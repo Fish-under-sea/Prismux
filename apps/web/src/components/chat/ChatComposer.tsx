@@ -123,6 +123,7 @@ import {
   useComposerThreadDraft,
 } from "../../composerDraftStore";
 import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../../threadRoutes";
+import { resolveBtwRuntimeMode } from "./btwMode";
 import { ComposerStashBadge } from "./ComposerStashBadge";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { useComposerTriggerState } from "./useComposerTriggerState";
@@ -504,7 +505,11 @@ export interface ChatComposerProps {
 
   runtimeMode: RuntimeMode;
   defaultRuntimeMode?: RuntimeMode;
-  /** Locks permission switcher to a read-only BTW lock badge inside side-question tabs. */
+  /** Dedicated simplified composer layout for BTW side-question drawers. */
+  btwMode?: boolean | undefined;
+  /** Parent thread permission ceiling for BTW side-question tabs (inherits parent mode without escalating). */
+  btwParentRuntimeModeCeiling?: RuntimeMode | undefined;
+  /** Legacy read-only lock badge override (prefer `btwMode` + `btwParentRuntimeModeCeiling`). */
   readOnlyBtwLock?: boolean | undefined;
 
   lockedProvider: ProviderDriverKind | null;
@@ -1162,10 +1167,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const arenaSessionsById = useSplitArenaStore((state) => state.sessionsById);
   const activeArenaMembership = findActiveArenaForThread(arenaSessionsById, activeArenaThreadRef);
   const { busyKey: arenaBusyKey, adoptCompetitor: adoptArenaCompetitor } = useSplitArenaActions();
+  const isBtwComposer = props.btwMode === true || props.readOnlyBtwLock === true;
   const splitArenaAvailable =
-    props.splitArenaContext !== null &&
-    props.splitArenaContext !== undefined &&
-    props.readOnlyBtwLock !== true;
+    props.splitArenaContext !== null && props.splitArenaContext !== undefined && !isBtwComposer;
   const openSplitArenaDialog = (seedPrompt?: string) => {
     if (!splitArenaAvailable) return;
     setSplitArenaInitialPrompt(seedPrompt ?? promptRef.current);
@@ -1356,11 +1360,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   ).length;
   const isChiefWorkspace = isChiefWorkspaceProp ?? isChiefWorkspaceCwd(gitCwd);
   const chiefWorkspaceMode =
-    isChiefWorkspace && props.readOnlyBtwLock !== true
+    isChiefWorkspace && !isBtwComposer
       ? { secretaryName: extractChiefSecretaryName(projectName) }
       : undefined;
   const handleEffectiveRuntimeModeChange = (mode: RuntimeMode) => {
     if (chiefWorkspaceMode) return;
+    if (props.btwParentRuntimeModeCeiling) {
+      handleRuntimeModeChange(
+        resolveBtwRuntimeMode(props.btwParentRuntimeModeCeiling, { requestedRuntimeMode: mode }),
+      );
+      return;
+    }
     handleRuntimeModeChange(mode);
   };
   const showComposerApprovalCard =
@@ -2167,17 +2177,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return;
     }
     if (item.type === "slash-command") {
-      if (item.command === "model") {
-        const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
-          expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
-          focusEditorAfterReplace: false,
-        });
-        if (applied) {
-          setComposerHighlightedItemId(null);
-          setIsComposerModelPickerOpen(true);
-        }
-        return;
-      }
       if (item.command === "clear") {
         const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
           expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
@@ -2949,6 +2948,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       defaultRuntimeMode={props.defaultRuntimeMode}
       compatibleRuntimeModeOptions={compatibleRuntimeModeOptions}
       readOnlyBtwLock={props.readOnlyBtwLock}
+      btwModeCeiling={props.btwParentRuntimeModeCeiling}
       chiefWorkspaceMode={chiefWorkspaceMode}
       handleRuntimeModeChange={handleEffectiveRuntimeModeChange}
       composerControlsCollapsed={composerControlsCollapsed}
@@ -2964,7 +2964,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       onOpenProviderSetup={onOpenProviderSetup}
       providerCatalogPending={providerCatalogPending}
       isSendBusy={isSendBusy}
-      multipleModelsEnabled={routeKind === "draft" && supportsMultipleModels}
+      multipleModelsEnabled={!isBtwComposer && routeKind === "draft" && supportsMultipleModels}
       multipleModelSelections={multipleModelSelections}
       onMultipleModelSelectionsChange={handleMultipleModelSelectionsChangeStable}
       selectedModelSelection={selectedModelSelection}
@@ -4156,41 +4156,52 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             latestRunStatus={latestMascotThreadRun?.status ?? null}
             promptLength={prompt.length}
             promptActive={prompt.trim().length > 0}
-            hidden={shouldHideComposerMascot({
-              hiddenThread,
-              backgroundThread,
-              isComposerCollapsedMobile,
-              inVisibleSplitPane,
-            })}
+            hidden={
+              isBtwComposer ||
+              shouldHideComposerMascot({
+                hiddenThread,
+                backgroundThread,
+                isComposerCollapsedMobile,
+                inVisibleSplitPane,
+              })
+            }
           />
           <ComposerSeasonalPropStage
             hasTopDrawerOverlap={
               showComposerTopDrawer || shelfItems.length > 0 || Boolean(props.hasPinnedQueueAbove)
             }
-            hidden={shouldHideComposerMascot({
-              hiddenThread,
-              backgroundThread,
-              isComposerCollapsedMobile,
-              inVisibleSplitPane,
-            })}
+            hidden={
+              isBtwComposer ||
+              shouldHideComposerMascot({
+                hiddenThread,
+                backgroundThread,
+                isComposerCollapsedMobile,
+                inVisibleSplitPane,
+              })
+            }
           />
           <ComposerSurface.Main
             ref={composerMainSurfaceRef}
             data-inline-resting-controls="true"
-            data-pmx-composer-layout="agy"
+            data-pmx-composer-layout={isBtwComposer ? "btw" : "agy"}
+            data-pmx-btw-composer={isBtwComposer ? "1" : undefined}
             data-pmx-composer-active={isTurnRunningForComposer || isSendBusy ? "1" : "0"}
-            className={cn("rounded-[20px] p-1", composerProviderState.composerFrameClassName)}
+            className={cn(
+              isBtwComposer ? "rounded-2xl p-1" : "rounded-3xl p-1",
+              composerProviderState.composerFrameClassName,
+            )}
           >
             <ComposerSeasonalFrameOverlay
               layer="roof"
               hideRoofBuildup={
+                isBtwComposer ||
                 showComposerTopDrawer ||
                 shelfItems.length > 0 ||
                 Boolean(props.hasPinnedQueueAbove) ||
                 isComposerCollapsedMobile
               }
             />
-            {!isComposerCollapsedMobile ? (
+            {!isComposerCollapsedMobile && !isBtwComposer ? (
               <div
                 data-pmx-composer-top-tray="1"
                 className="relative z-[1] flex min-w-0 flex-wrap items-center justify-between gap-1 px-2 pb-1.5 pt-0.5 text-xs"
@@ -4523,7 +4534,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                                   ? gt("Enable a provider in Settings to send a message")
                                   : (runningIdlePlaceholder ??
                                     offeredPromptSuggestion ??
-                                    m(ORCA_COMPOSER_PLACEHOLDER))
+                                    (isBtwComposer
+                                      ? gt("Ask a side question, @ mention files, / commands")
+                                      : m(ORCA_COMPOSER_PLACEHOLDER)))
                         }
                         placeholderSuffix={
                           offeredPromptSuggestion !== null ? (
@@ -4658,6 +4671,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             accessDisplay="icon"
                             emphasized={compatibleRuntimeMode !== props.defaultRuntimeMode}
                             readOnlyBtwLock={props.readOnlyBtwLock === true}
+                            btwModeCeiling={props.btwParentRuntimeModeCeiling}
                             chiefWorkspaceMode={chiefWorkspaceMode}
                             onRuntimeModeChange={handleEffectiveRuntimeModeChange}
                           />

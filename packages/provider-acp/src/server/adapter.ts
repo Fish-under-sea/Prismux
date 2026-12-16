@@ -105,6 +105,7 @@ import {
   type AcpSessionModeState,
   type AcpToolCallState,
 } from "./runtimeModel.ts";
+import { classifyToolOperationCapability } from "@prismux/core-shared/permissionPolicy";
 import {
   acpClientExecuteDisposition,
   acpMcpToolApprovalElicitationDisposition,
@@ -2137,7 +2138,14 @@ function trimCitationUrl(raw: string): string {
   }
 }
 
-function providerRequestKind(kind: string | "unknown"): ProviderRequestKind {
+function providerRequestKind(
+  kind: string | "unknown",
+  context?: {
+    readonly title?: string | null | undefined;
+    readonly rawInput?: unknown;
+    readonly detail?: string | undefined;
+  },
+): ProviderRequestKind {
   switch (kind) {
     case "execute":
       return "command";
@@ -2149,8 +2157,20 @@ function providerRequestKind(kind: string | "unknown"): ProviderRequestKind {
     case "delete":
     case "move":
       return "file-change";
-    default:
+    default: {
+      if (context) {
+        const classified = classifyToolOperationCapability({
+          kind,
+          title: context.title,
+          rawInput: context.rawInput,
+          detail: context.detail,
+        });
+        if (classified.isStructuredMcpTool) {
+          return classified.capability === "read_observe" ? "file-read" : "mcp-elicitation";
+        }
+      }
       return "command";
+    }
   }
 }
 
@@ -7459,7 +7479,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           );
           const now = yield* DateTime.now;
           const nodeId = idAllocator.derive.approvalNode({ requestId });
-          const requestKind = providerRequestKind(parsed.kind);
+          const requestKind = providerRequestKind(parsed.kind, {
+            title: params.toolCall.title,
+            rawInput: params.toolCall.rawInput,
+            detail: parsed.detail,
+          });
           const nativeItemRef = { driver, nativeId: nativeRequestId, strength: "weak" as const };
           const ordinal = yield* resolveItemOrdinal(
             context,
@@ -8496,9 +8520,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     context?.input.runtimePolicy ?? latestRuntimePolicy,
                     effectiveParams,
                   );
-                  const effectiveRequestKind = providerRequestKind(
-                    parsePermissionRequest(effectiveParams).kind,
-                  );
+                  const parsedEffective = parsePermissionRequest(effectiveParams);
+                  const effectiveRequestKind = providerRequestKind(parsedEffective.kind, {
+                    title: effectiveParams.toolCall.title,
+                    rawInput: effectiveParams.toolCall.rawInput,
+                    detail: parsedEffective.detail,
+                  });
                   if (
                     disposition === "allow" ||
                     (disposition === "ask" &&

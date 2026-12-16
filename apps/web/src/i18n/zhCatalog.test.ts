@@ -911,4 +911,77 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
     expect(m(msg("Active agents"))).toBe("运行中 Agent");
     expect(m(msg("Cache Assassin Radar"))).toBe("缓存刺客抓捕雷达");
   });
+
+  it("translates unified permission boundaries, BTW ceiling copy, and Chat/CLI slash command hints to Simplified Chinese", () => {
+    expect(m(msg("Ask a side question, @ mention files, / commands"))).toBe(
+      "输入旁路提问，@ 引用文件，/ 使用命令",
+    );
+    expect(m(msg("Cannot exceed the main thread's current permission ceiling."))).toBe(
+      "不可高于主会话当前的权限上限。",
+    );
+    expect(
+      m(msg("BTW Permissions (inherited from main thread): {mode}. {description}"), {
+        mode: "完全访问",
+        description: "全部放行",
+      }),
+    ).toBe("BTW 权限（继承主会话）：完全访问。全部放行");
+    expect(
+      m(
+        msg(
+          "Auto-allows read-only inspection; asks before workspace edits, shell commands, and mutating tools",
+        ),
+      ),
+    ).toBe("只读检查自动放行；工作区编辑、终端命令与变更工具需询问");
+    expect(
+      m(
+        msg(
+          "Auto-allows reads and workspace file edits; asks before shell commands, out-of-workspace writes, and external mutations",
+        ),
+      ),
+    ).toBe("自动放行读取与工作区内文件编辑；终端命令、工作区外写入与外部变更需询问");
+    expect(
+      m(
+        msg(
+          "Auto-allows reads and workspace edits; reviews shell commands and external mutations automatically",
+        ),
+      ),
+    ).toBe("自动放行读取与工作区编辑；自动审查终端命令与外部变更");
+    expect(
+      m(
+        msg(
+          "Auto-allows workspace edits, commands, and tools without prompts; child agents and BTW inherit up to this ceiling",
+        ),
+      ),
+    ).toBe("工作区编辑、命令与工具均自动放行；子代理与 BTW 最高继承至此上限");
+    expect(m(msg("Use the model selector below the composer to switch models."))).toBe(
+      "请使用输入框下方的模型选择器切换模型。",
+    );
+    expect(
+      m(msg("Use the reasoning effort and speed controls in the model picker below the composer.")),
+    ).toBe("请使用输入框下方模型选择器中的推理强度与速度控制。");
+    expect(
+      m(msg("/{command} is already provided by Prismux UI controls."), { command: "context" }),
+    ).toBe("/context 已由 Prismux 界面控件直接提供。");
+    expect(
+      m(msg("/{command} is for interactive CLI mode and is hidden in Chat mode."), {
+        command: "debug",
+      }),
+    ).toBe("/debug 适用于交互式 CLI 模式，在对话模式下已隐藏。");
+    expect(m(msg("/{command} is managed in Prismux UI"), { command: "effort" })).toBe(
+      "/effort 已由 Prismux 界面接管",
+    );
+    expect(m(msg("/{command} is unavailable in Chat mode"), { command: "advisor" })).toBe(
+      "/advisor 在对话模式下不可用",
+    );
+    expect(
+      m(
+        msg(
+          "/{command} is for interactive CLI mode and was not sent as plain text. Launch a CLI mode session from the top + menu if needed.",
+        ),
+        { command: "advisor" },
+      ),
+    ).toBe(
+      "/advisor 仅适用于交互式 CLI 模式，未作为普通文本发送。如需使用，请从顶部 + 菜单新建 CLI 模式会话。",
+    );
+  });
 });

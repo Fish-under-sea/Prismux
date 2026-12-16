@@ -19,6 +19,10 @@
       "types": "./src/approvalGuide.ts",
       "import": "./src/approvalGuide.ts"
     },
+    "./permissionPolicy": {
+      "types": "./src/permissionPolicy.ts",
+      "import": "./src/permissionPolicy.ts"
+    },
     "./png": {
       "types": "./src/png.ts",
       "import": "./src/png.ts"

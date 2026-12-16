@@ -65,6 +65,7 @@ export function ComposerControlsBar(props: {
   defaultRuntimeMode: RuntimeMode | undefined;
   compatibleRuntimeModeOptions: ReadonlyArray<RuntimeModeOption>;
   readOnlyBtwLock?: boolean | undefined;
+  btwModeCeiling?: RuntimeMode | undefined;
   chiefWorkspaceMode?: ChiefWorkspaceExclusiveMode | undefined;
   handleRuntimeModeChange: (mode: RuntimeMode) => void;
   composerControlsCollapsed: boolean;
@@ -213,6 +214,7 @@ export function ComposerControlsBar(props: {
               accessDisplay={accessDisplay}
               emphasized={!accessMatchesDefault}
               readOnlyBtwLock={props.readOnlyBtwLock === true}
+              btwModeCeiling={props.btwModeCeiling}
               chiefWorkspaceMode={props.chiefWorkspaceMode}
               onRuntimeModeChange={handleRuntimeModeChange}
             />

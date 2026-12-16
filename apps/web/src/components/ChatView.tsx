@@ -1154,8 +1154,13 @@ export default function ChatView(props: ChatViewProps) {
   const isBtwThread = isBtwSideThread(activeThread);
   const defaultRuntimeMode = resolveProjectSettings(settings, activeThread?.projectId ?? null)
     .settings.defaultRuntimeMode;
+  const btwParentRuntimeModeCeiling = isBtwThread
+    ? (sideChatParent?.runtimeMode ?? activeThread?.runtimeMode ?? defaultRuntimeMode)
+    : undefined;
   const runtimeMode = isBtwThread
-    ? resolveBtwRuntimeMode()
+    ? resolveBtwRuntimeMode(btwParentRuntimeModeCeiling, {
+        requestedRuntimeMode: composerRuntimeMode ?? activeThread?.runtimeMode,
+      })
     : (composerRuntimeMode ??
       (isServerThread ? activeThread?.runtimeMode : undefined) ??
       defaultRuntimeMode);
@@ -4797,7 +4802,8 @@ export default function ChatView(props: ChatViewProps) {
                             respondingRequestIds={respondingRequestIds}
                             runtimeMode={runtimeMode}
                             defaultRuntimeMode={defaultRuntimeMode}
-                            readOnlyBtwLock={isBtwThread}
+                            btwMode={isBtwThread}
+                            btwParentRuntimeModeCeiling={btwParentRuntimeModeCeiling}
                             isChiefWorkspace={
                               isChiefWorkspaceProject(activeProject) ||
                               activeThread.id.startsWith("chief-main-")

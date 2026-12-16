@@ -1048,8 +1048,8 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       return;
     }
-    // Follow-up turns inside a BTW side-question tab remain strictly read-only (`approval-required`)
-    // and carry the invisible read-only BTW system guardrail while keeping `message.text` clean.
+    // Follow-up turns inside a BTW side-question tab inherit the active/parent permission ceiling
+    // and attach the invisible BTW context guardrail while keeping `message.text` clean.
     const isBtwThread = isBtwSideThread(activeThread);
     const effectiveRuntimeMode = isBtwThread ? resolveBtwRuntimeMode(runtimeMode) : runtimeMode;
     const threadIdForSend = activeThread.id;
@@ -1632,7 +1632,7 @@ export function useComposerSend(input: ComposerSendInput) {
         boundAttachmentIds(turnAttachmentsResult.value, composerAttachmentsSnapshot),
       );
       const btwWireContext = isBtwThread
-        ? attachBtwReadOnlyGuardrailContext(wireContext)
+        ? attachBtwReadOnlyGuardrailContext(wireContext, { runtimeMode: effectiveRuntimeMode })
         : wireContext;
       const sendCollaborators =
         sendCtx.collaborators ??

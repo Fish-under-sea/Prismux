@@ -132,6 +132,42 @@ describe("acpPermissionDisposition", () => {
     }
   });
 
+  it("auto-allows structured read-only MCP tools (e.g. prismux_thread_read) while still asking for mutating MCP tools", () => {
+    const approvalRequired: AcpRuntimePolicy = { runtimeMode: "approval-required", cwd };
+    const autoAcceptEdits: AcpRuntimePolicy = { runtimeMode: "auto-accept-edits", cwd };
+    const readonlyToolReq: EffectAcpSchema.RequestPermissionRequest = {
+      options: [],
+      sessionId: "btw-session",
+      toolCall: {
+        kind: "other",
+        title: "prismux_thread_read",
+        rawInput: {
+          tool: "prismux_thread_read",
+          arguments: { limit: 5, threadId: "2de7491f-24c5-4aa4-8c58-b4b14754b5b2" },
+        },
+        toolCallId: "tool-thread-read",
+      },
+    };
+    const mutatingToolReq: EffectAcpSchema.RequestPermissionRequest = {
+      options: [],
+      sessionId: "btw-session",
+      toolCall: {
+        kind: "other",
+        title: "prismux_thread_send",
+        rawInput: {
+          tool: "prismux_thread_send",
+          arguments: { threadId: "2de7491f-24c5-4aa4-8c58-b4b14754b5b2", text: "hi" },
+        },
+        toolCallId: "tool-thread-send",
+      },
+    };
+
+    assert.equal(acpPermissionDisposition(approvalRequired, readonlyToolReq), "allow");
+    assert.equal(acpPermissionDisposition(autoAcceptEdits, readonlyToolReq), "allow");
+    assert.equal(acpPermissionDisposition(approvalRequired, mutatingToolReq), "ask");
+    assert.equal(acpPermissionDisposition(autoAcceptEdits, mutatingToolReq), "ask");
+  });
+
   it("Chief Workspace full-access auto-allows normal ops and asks ONLY for extreme high-risk ops", () => {
     const chiefCwd = NodePath.resolve(process.cwd(), ".prismux", "chief-workspace");
     const chiefPolicy: AcpRuntimePolicy = {

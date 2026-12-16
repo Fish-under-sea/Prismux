@@ -4,6 +4,7 @@ import {
   assessExtremeHighRiskOperation,
   isChiefWorkspaceCwd,
 } from "@prismux/core-shared/chiefExtremeRiskGuard";
+import { classifyToolOperationCapability } from "@prismux/core-shared/permissionPolicy";
 import type * as EffectAcpSchema from "@prismux/effect-acp/compat";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -76,6 +77,8 @@ function acpCanonicalPathForContainment(path: string): string | undefined {
 interface AcpPolicyOperation {
   readonly kind: string | null | undefined;
   readonly locations: ReadonlyArray<{ readonly path: string }> | null | undefined;
+  readonly title?: string | null | undefined;
+  readonly rawInput?: unknown;
 }
 
 function acpPolicyRequiresApproval(runtimePolicy: AcpRuntimePolicy): boolean {
@@ -154,6 +157,14 @@ function acpOperationDisposition(
   if (isAcpReadKind(toolKind)) {
     return acpReadDisposition(runtimePolicy);
   }
+  const classified = classifyToolOperationCapability({
+    kind: operation.kind,
+    title: operation.title,
+    rawInput: operation.rawInput,
+  });
+  if (classified.capability === "read_observe" && classified.isStructuredMcpTool) {
+    return acpReadDisposition(runtimePolicy);
+  }
   if (acpPolicyRequiresApproval(runtimePolicy)) {
     return "ask";
   }
@@ -202,6 +213,8 @@ export function acpPermissionDisposition(
   const base = acpOperationDisposition(runtimePolicy, {
     kind: request.toolCall.kind,
     locations: request.toolCall.locations,
+    title: request.toolCall.title,
+    rawInput: request.toolCall.rawInput,
   });
   // Chief Secretary Dedicated Mode: Chief Workspace runs with full-access open for smooth
   // autonomy, EXCEPT genuinely catastrophic / extreme high-risk operations which pause for
