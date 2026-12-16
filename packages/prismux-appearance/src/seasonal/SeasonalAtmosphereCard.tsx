@@ -114,6 +114,15 @@ export function SeasonalAtmosphereCard({
   );
 
   if (compact) {
+    const isAutoDateCompact = seasonal.previewOverride === null;
+    const COMPACT_INTENSITY: ReadonlyArray<{
+      readonly id: SeasonalAtmosphereIntensity;
+      readonly label: string;
+    }> = [
+      { id: "full", label: "完整堆积" },
+      { id: "props-only", label: "仅彩蛋" },
+      { id: "badge-only", label: "仅微标" },
+    ];
     return (
       <section
         className={["pmx-inline-section", "pmx-seasonal-card", className ?? ""]
@@ -124,7 +133,9 @@ export function SeasonalAtmosphereCard({
         <div className="pmx-inline-section__head">
           <span className="pmx-inline-section__title">季节与节日彩蛋</span>
           <span className="pmx-inline-section__hint">
-            {seasonal.enabled ? snapshot.badgeZh : "已关闭"}
+            {seasonal.enabled
+              ? `${snapshot.badgeZh}${snapshot.isPreview ? " · 预览" : ""}`
+              : "已关闭"}
           </span>
         </div>
 
@@ -149,6 +160,64 @@ export function SeasonalAtmosphereCard({
             <span className="pmx-switch-thumb" aria-hidden="true" />
           </button>
         </div>
+
+        {seasonal.enabled ? (
+          <div
+            className="pmx-seasonal-compact-controls"
+            style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "8px" }}
+          >
+            <div className="pmx-seasonal-seg" role="radiogroup" aria-label="季节氛围呈现强度">
+              {COMPACT_INTENSITY.map((opt) => {
+                const active = seasonal.intensity === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    data-pmx-seasonal-intensity={opt.id}
+                    className={`pmx-seasonal-seg-btn${active ? " is-active" : ""}`}
+                    onClick={() => patchSeasonal({ intensity: opt.id })}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div
+              role="group"
+              aria-label="四季快速预览"
+              style={{ display: "flex", flexWrap: "wrap", gap: "6px", alignItems: "center" }}
+            >
+              <button
+                type="button"
+                className={`pbtn sm${isAutoDateCompact ? " al" : ""}`}
+                data-pmx-seasonal-preview="auto"
+                aria-pressed={isAutoDateCompact}
+                onClick={() => handlePreviewSelect(null)}
+              >
+                自动
+              </button>
+              {seasonPresets.map((preset) => {
+                const active = seasonal.previewOverride === preset.id;
+                const parsed = splitPresetLabel(preset.labelZh);
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={`pbtn sm${active ? " al" : ""}`}
+                    data-pmx-seasonal-preview={preset.id}
+                    aria-pressed={active}
+                    onClick={() => handlePreviewSelect(active ? null : preset.id)}
+                  >
+                    {parsed.title}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
       </section>
     );
   }

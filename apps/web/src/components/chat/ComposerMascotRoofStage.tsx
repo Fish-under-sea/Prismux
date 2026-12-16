@@ -125,7 +125,7 @@ export interface ComposerMascotRoofStageProps {
   readonly hidden: boolean;
 }
 
-const DEFAULT_PLUGIN_CONFIG: MascotPluginConfig = {
+export const DEFAULT_MASCOT_PLUGIN_CONFIG: MascotPluginConfig = {
   enabled: true,
   mode: "peek-first",
   sizePx: 64,
@@ -133,6 +133,7 @@ const DEFAULT_PLUGIN_CONFIG: MascotPluginConfig = {
   overrideHarnessId: null,
   seasonalInteractionEnabled: true,
 };
+const DEFAULT_PLUGIN_CONFIG = DEFAULT_MASCOT_PLUGIN_CONFIG;
 
 let memoryOverrideState: { hasValue: boolean; value: string | null } = {
   hasValue: false,
@@ -140,7 +141,11 @@ let memoryOverrideState: { hasValue: boolean; value: string | null } = {
 };
 let localConfigRevision = 0;
 
-function readLocalOverrideHarnessId(): string | null {
+export function bumpLocalMascotConfigRevision(): void {
+  localConfigRevision += 1;
+}
+
+export function readLocalOverrideHarnessId(): string | null {
   if (memoryOverrideState.hasValue) {
     return memoryOverrideState.value;
   }
@@ -156,7 +161,7 @@ function readLocalOverrideHarnessId(): string | null {
   }
 }
 
-function writeLocalOverrideHarnessId(value: string | null): void {
+export function writeLocalOverrideHarnessId(value: string | null): void {
   const normalized = normalizeMascotOverrideHarnessId(value);
   memoryOverrideState = { hasValue: true, value: normalized };
   if (typeof window === "undefined") return;
@@ -533,7 +538,7 @@ function getWindowFocusedSnapshot(): boolean {
   return document.hasFocus();
 }
 
-function normalizeMascotConfig(
+export function normalizeMascotConfig(
   raw?: Partial<MascotPluginConfig> | null,
   fallbackOverrideHarnessId: string | null = null,
 ): MascotPluginConfig {

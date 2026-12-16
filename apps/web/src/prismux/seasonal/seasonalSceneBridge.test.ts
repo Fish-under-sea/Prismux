@@ -225,6 +225,31 @@ describe("seasonalSceneBridge (native seasonal buildup + pet plugin interaction 
         "utf8",
       );
       expect(overlaySrc).not.toContain('preserveAspectRatio="none"');
+
+      // Compact overlap mode (pinned queue / top drawer / todo checklist above composer):
+      // Keeps seasonal context buildup strip visible in compact non-overlapping z-10 mode
+      // while ChatComposer still hides Pet & Seasonal Mascot via hasTopDrawerOverlap.
+      updateSeasonalAtmosphereConfig({ enabled: true, previewOverride: "season:winter" });
+      const compactOverlapHtml = renderToStaticMarkup(
+        createElement(ComposerSeasonalFrameOverlay, {
+          layer: "roof",
+          hideRoofBuildup: false,
+          compactOverlap: true,
+        }),
+      );
+      expect(compactOverlapHtml).toContain('data-pmx-composer-seasonal-roof="winter-snow"');
+      expect(compactOverlapHtml).toContain('data-pmx-composer-seasonal-overlap="compact"');
+      expect(compactOverlapHtml).toContain("z-10");
+      expect(compactOverlapHtml).toContain("scaleY(0.58)");
+
+      const chatComposerSrc = NodeFS.readFileSync(
+        NodePath.join(HERE, "../../components/chat/ChatComposer.tsx"),
+        "utf8",
+      );
+      expect(chatComposerSrc).toContain("compactOverlap={");
+      expect(chatComposerSrc).toContain(
+        "hideRoofBuildup={isBtwComposer || isComposerCollapsedMobile}",
+      );
     } finally {
       setSeasonalPreviewContextPercent(null);
       updateSeasonalAtmosphereConfig({ previewOverride: null });

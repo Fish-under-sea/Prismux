@@ -31,10 +31,17 @@ import {
   createEngineAwareWallpaperHost,
   resolveWallpaperLiveRuntimeUrl,
 } from "./PrismuxWallpaperBridge";
-import { PrismuxWallpaperQuickPanel } from "./PrismuxWallpaperQuickPanel";
+import {
+  PrismuxInlineExtensionsStudio,
+  PrismuxWallpaperQuickPanel,
+} from "./PrismuxWallpaperQuickPanel";
 import { PrismuxDaemonClient } from "./daemonClient";
 import { PrismuxRuntimeProvider } from "./PrismuxRuntimeProvider";
-import { PrismuxAppearanceIntegration } from "./settings/PrismuxAppearanceIntegration";
+import {
+  APPEARANCE_TAB_HASH_ANCHORS,
+  APPEARANCE_TAB_IDS,
+  PrismuxAppearanceIntegration,
+} from "./settings/PrismuxAppearanceIntegration";
 
 vi.mock("@tanstack/react-router", () => ({
   useNavigate: () => () => Promise.resolve(),
@@ -279,18 +286,34 @@ describe("PrismuxWallpaperBridge — In-place InlineAppearanceStudio & Topbar Ch
     expect(idxRight).toBeGreaterThan(idxBottom);
     expect(idxMax).toBeGreaterThan(idxRight);
 
-    // Right sidebar mounts WallpaperQuickPanel cleanly with top 3-tab capsule, no duplicate footer/props/audio, and 0 synthetic builtin scenes
+    // Right sidebar mounts WallpaperQuickPanel cleanly with top 4-tab capsule (壁纸/播放/外观与玻璃/拓展), no duplicate footer/props/audio, and 0 synthetic builtin scenes
     expect(html).toContain("data-pmx-right-sidebar");
     expect(html).toContain('data-pmx-quick-panel="1"');
     expect(html).toContain('data-pmx-qp-tab="appearance"');
+    expect(html).toContain('data-pmx-qp-tab="extensions"');
+    expect(html).toContain("拓展");
     expect(html).not.toContain('data-pmx-inline-appearance-trigger="1"');
     expect(html).not.toContain("壁纸属性");
     expect(html).not.toContain("壁纸音轨");
     expect(html).not.toContain("Aurora Prism");
     expect(html).not.toContain("极光棱镜");
+
+    // Sidebar Extensions tab strictly includes ONLY Seasonal, Pet, and Thinking GIF (never ReasoningSliderCard)
+    const sidebarExtensionsHtml = renderToStaticMarkup(
+      <GTProvider locale="zh" translations={{}}>
+        <PrismuxRuntimeProvider>
+          <PrismuxInlineExtensionsStudio />
+        </PrismuxRuntimeProvider>
+      </GTProvider>,
+    );
+    expect(sidebarExtensionsHtml).toContain('data-pmx-sidebar-extensions="1"');
+    expect(sidebarExtensionsHtml).toContain('data-pmx-seasonal-section="1"');
+    expect(sidebarExtensionsHtml).toContain('data-pmx-mascot-settings-card="1"');
+    expect(sidebarExtensionsHtml).toContain('data-pmx-thinking-indicator-section="1"');
+    expect(sidebarExtensionsHtml).not.toContain('data-pmx-reasoning-slider-preview="1"');
   });
 
-  it("renders /settings/appearance PrismuxAppearanceIntegration 3-tab hub and 8-zone LiquidGlassCard configurator", () => {
+  it("renders /settings/appearance PrismuxAppearanceIntegration 4-tab hub (moving Seasonal/Pet/Thinking/Reasoning to Extensions) and 8-zone LiquidGlassCard configurator", () => {
     initializeGT({ defaultLocale: "zh", locales: ["en", "zh"] });
     const html = renderToStaticMarkup(
       <GTProvider locale="zh" translations={{}}>
@@ -304,9 +327,24 @@ describe("PrismuxWallpaperBridge — In-place InlineAppearanceStudio & Topbar Ch
     expect(html).toContain('data-tab-id="theme"');
     expect(html).toContain('data-tab-id="glass"');
     expect(html).toContain('data-tab-id="typography"');
+    expect(html).toContain('data-tab-id="extensions"');
     expect(html).toContain('data-pmx-snapshot-actions="1"');
     expect(html).toContain("主题与背景");
     expect(html).toContain('data-pmx-theme-palette-card="true"');
+    // Moved extensions must NOT clutter the default Theme & motion tab anymore
+    expect(html).not.toContain('data-pmx-seasonal-section="1"');
+    expect(html).not.toContain('data-pmx-mascot-settings-card="1"');
+    expect(html).not.toContain('data-pmx-thinking-indicator-section="1"');
+    expect(html).not.toContain('data-pmx-reasoning-slider-preview="1"');
+    // Verify hash anchors map all 4 moved cards to the new Extensions tab
+    expect(APPEARANCE_TAB_IDS.extensions).toBe("extensions");
+    expect(APPEARANCE_TAB_HASH_ANCHORS.extensions).toEqual([
+      "appearance-extensions",
+      "seasonal-atmosphere",
+      "composer-mascot",
+      "thinking-indicator",
+      "reasoning-slider",
+    ]);
 
     const glassHtml = renderToStaticMarkup(
       <LiquidGlassCard
@@ -677,9 +715,11 @@ describe("PrismuxWallpaperBridge — In-place InlineAppearanceStudio & Topbar Ch
 
       // SSR sanity check: PrismuxWallpaperBackdrop stays empty when no wallpaper is selected
       const emptyHtml = renderToStaticMarkup(
-        <PrismuxRuntimeProvider>
-          <PrismuxWallpaperBackdrop />
-        </PrismuxRuntimeProvider>,
+        <GTProvider locale="zh" translations={{}}>
+          <PrismuxRuntimeProvider>
+            <PrismuxWallpaperBackdrop />
+          </PrismuxRuntimeProvider>
+        </GTProvider>,
       );
       expect(emptyHtml).toBe("");
     } finally {

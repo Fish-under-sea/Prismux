@@ -4219,14 +4219,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               composerProviderState.composerFrameClassName,
             )}
           >
+            {/* 上方存在排队消息 / 抽屉 / 货架等叠层时，隐藏 Pet 与季节吉祥物以兼容排版，但保留季节/节气上下文堆条 */}
             <ComposerSeasonalFrameOverlay
               layer="roof"
-              hideRoofBuildup={
-                isBtwComposer ||
-                showComposerTopDrawer ||
-                shelfItems.length > 0 ||
-                Boolean(props.hasPinnedQueueAbove) ||
-                isComposerCollapsedMobile
+              hideRoofBuildup={isBtwComposer || isComposerCollapsedMobile}
+              compactOverlap={
+                showComposerTopDrawer || shelfItems.length > 0 || Boolean(props.hasPinnedQueueAbove)
               }
             />
             {!isComposerCollapsedMobile && !isBtwComposer ? (

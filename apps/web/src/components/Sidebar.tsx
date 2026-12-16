@@ -2098,7 +2098,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       threadProjectRef: shell ? scopeProjectRef(shell.environmentId, shell.projectId) : null,
       fallbackProjectRef: newThreadContext.defaultProjectRef,
       closedThreadRef: shell ? scopeThreadRef(shell.environmentId, shell.id) : null,
-      closeThreadTab: (ref) => closeWorkspaceTabsForThread(ref),
+      modelSelection: shell?.modelSelection ?? null,
+      closeThreadTab: (ref) => closeWorkspaceTabsForThread(ref, { activateFallback: false }),
       handleNewThread,
       navigateToIndex: () => router.navigate({ to: "/", replace: true }),
     });
