@@ -190,6 +190,7 @@ export const CHAT_UNSUITABLE_SLASH_COMMANDS: ReadonlySet<string> = new Set([
   "run-workflow",
   "__remote-workflow",
   "workflow-launch-exec",
+  "llama",
 ]);
 
 /**

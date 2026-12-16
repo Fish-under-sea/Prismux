@@ -878,14 +878,15 @@ describe("useComposerMenuItems — universal /btw, /compact, cross-provider /bro
     ).toBe(false);
     expect(ids.some((id) => id === "provider-slash-command:claudeAgent:btw")).toBe(false);
     expect(ids.some((id) => id === "provider-slash-command:claudeAgent:compact")).toBe(false);
-    // Same-name collision transparency: Prismux /compact and /btw mark that they bridge/override native commands
+    // /compact delegates to native compaction for native drivers (shows Native badge, never Prismux override),
+    // while /btw genuinely overrides the Agent's same-name command with Prismux's side-chat drawer.
     const compactItem = claudeItems.find((item) => item.id === "slash:compact");
     expect(compactItem).toMatchObject({
       type: "slash-command",
       command: "compact",
-      commandSource: "prismux",
-      overridesNativeCommand: true,
+      commandSource: "agent",
     });
+    expect(compactItem && "overridesNativeCommand" in compactItem).toBe(false);
     const btwItem = claudeItems.find((item) => item.id === "slash:btw");
     expect(btwItem).toMatchObject({
       type: "slash-command",
@@ -1016,9 +1017,9 @@ describe("useComposerMenuItems — universal /btw, /compact, cross-provider /bro
       id: "slash:compact",
       type: "slash-command",
       command: "compact",
-      commandSource: "prismux",
-      overridesNativeCommand: true,
+      commandSource: "agent",
     });
+    expect(agyNativeBrowser[0] && "overridesNativeCommand" in agyNativeBrowser[0]).toBe(false);
     expect(
       agyNativeBrowser.some((item) => item.id === "provider-slash-command:antigravity:compact"),
     ).toBe(false);
@@ -1053,8 +1054,71 @@ describe("useComposerMenuItems — universal /btw, /compact, cross-provider /bro
       id: "slash:compact",
       type: "slash-command",
       command: "compact",
+      commandSource: "agent",
+    });
+
+    // Pi: native /compact displays as agent-native (not Prismux override), and /llama is filtered out.
+    const pi = ProviderDriverKind.make("pi");
+    const piItems = buildComposerSlashTriggerItems({
+      query: "",
+      isAtPromptStart: true,
+      sideChatAvailable: true,
+      sideChatOffered: true,
+      sideChatDisabledReason: null,
+      freshSessionAvailable: true,
+      undoAvailable: true,
+      compactSlashCommandAvailable: true,
+      selectedProvider: pi,
+      selectedProviderSkills: [],
+      selectedProviderSlashCommands: [
+        {
+          name: "compact",
+          description: "Compact conversation",
+          input: { hint: "Optional instructions" },
+        },
+        { name: "llama", description: "Manage llama.cpp router models" },
+      ],
+      showSkillsInSlashMenu: true,
+      slashSkillsExpanded: false,
+      instanceEntries: [],
+      labels: defaultSlashLabels,
+    });
+    expect(piItems[0]).toMatchObject({
+      id: "slash:compact",
+      type: "slash-command",
+      command: "compact",
+      commandSource: "agent",
+      inputHint: "Optional instructions",
+    });
+    expect(piItems[0] && "overridesNativeCommand" in piItems[0]).toBe(false);
+    expect(piItems.some((item) => item.id.endsWith(":llama"))).toBe(false);
+    expect(piItems.some((item) => item.id === "provider-slash-command:pi:compact")).toBe(false);
+
+    // Generic ACP agent without advertised /compact falls back to Prismux badge (not override)
+    const acp = ProviderDriverKind.make("acpRegistry");
+    const genericAcpItems = buildComposerSlashTriggerItems({
+      query: "",
+      isAtPromptStart: true,
+      sideChatAvailable: false,
+      sideChatOffered: false,
+      sideChatDisabledReason: null,
+      freshSessionAvailable: false,
+      compactSlashCommandAvailable: true,
+      selectedProvider: acp,
+      selectedProviderSkills: [],
+      selectedProviderSlashCommands: [],
+      showSkillsInSlashMenu: false,
+      slashSkillsExpanded: false,
+      instanceEntries: [],
+      labels: defaultSlashLabels,
+    });
+    expect(genericAcpItems[0]).toMatchObject({
+      id: "slash:compact",
+      type: "slash-command",
+      command: "compact",
       commandSource: "prismux",
     });
+    expect(genericAcpItems[0] && "overridesNativeCommand" in genericAcpItems[0]).toBe(false);
     expect(noBrowserItems.some((item) => item.id === "slash:browser")).toBe(false);
     expect(noBrowserItems.some((item) => item.id === "slash:btw")).toBe(true);
     expect(noBrowserItems.some((item) => item.id === "slash:undo")).toBe(true);

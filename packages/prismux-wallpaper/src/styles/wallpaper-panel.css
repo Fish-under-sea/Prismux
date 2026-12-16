@@ -1342,18 +1342,6 @@ html[data-pmx-theme="light"] .pmx-wp-switch-thumb {
   background: var(--pmx-wp-surface-1);
 }
 
-.pmx-wp-qp__inline-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.pmx-wp-qp__inline-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--pmx-wp-ink);
-}
-
 /* ── Right-Sidebar Liquid Glass Surface Polish (Single-Pass, Zero Solid Sludge) ── */
 /* Hosted inside [data-pmx-glass-zone='rightSidebar']: outer shell owns backdrop-filter;
    inner QuickPanel remains transparent with crisp frosted control cards & Fresnel top rims. */

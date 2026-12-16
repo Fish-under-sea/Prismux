@@ -1771,20 +1771,23 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
   );
 
   const navigateToSettings = useCallback(
-    (section: WallpaperSettingsTabId | "") => {
-      const targetPath = section === "appearance" ? "/settings/appearance" : "/settings/wallpaper";
-      const search = section && section !== "appearance" ? ({ tab: section } as never) : undefined;
+    (section: WallpaperSettingsTabId | "extensions" | "") => {
+      const isAppearanceTarget = section === "appearance" || section === "extensions";
+      const targetPath = isAppearanceTarget ? "/settings/appearance" : "/settings/wallpaper";
+      const hash = section === "extensions" ? "appearance-extensions" : undefined;
+      const search = section && !isAppearanceTarget ? ({ tab: section } as never) : undefined;
       if (router) {
         void router.navigate({
           to: targetPath as never,
           ...(search ? { search } : {}),
+          ...(hash ? { hash } : {}),
         });
         return;
       }
       if (typeof window !== "undefined") {
-        const query =
-          section && section !== "appearance" ? `?tab=${encodeURIComponent(section)}` : "";
-        window.location.hash = `#${targetPath}${query}`;
+        const query = section && !isAppearanceTarget ? `?tab=${encodeURIComponent(section)}` : "";
+        const hashSuffix = hash ? `#${hash}` : "";
+        window.location.hash = `#${targetPath}${query}${hashSuffix}`;
       }
     },
     [router],

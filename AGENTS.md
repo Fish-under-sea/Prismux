@@ -89,7 +89,7 @@
    - Windows NSIS 保持 `perMachine: false`、默认 `$LOCALAPPDATA\Programs\Prismux`、双语快捷方式页、非 `.asar` `vec0.dll` 与随包 `7za.exe`、**零预装官方插件**；仅打包 `official.json` 中的活跃官方插件。
 4. **发行说明固定模板（统一单一真相源，严禁手写跑偏）**：
    - GitHub 与 Gitee 发行说明必须通过 `node scripts/render-release-notes.ts --dir <releaseDir> --highlights <highlights.md> [--summary <一句话定位>] [--sync-github]` 生成（底层复用 `scripts/publish-gitee-release.ts` 的 `buildReleaseNotesTemplate` 与 `plugins-official/catalog/official.json`），严格保持 4 段固定顺序：
-     1. **`## ✨ 更新亮点与变更摘要`（永远置顶首位）**：写清本次新增功能、体验优化与问题修复；
+     1. **`## ✨ 更新亮点与变更摘要`（永远置顶首位）**：写清本次新增功能、体验优化与问题修复；**发布无后缀正式版（如 `v1.0.2`）时，必须完整汇总自上一正式版以来所有先行版（`beta.1..N`）及本轮收尾的新增功能、体验优化与问题修复，严禁仅罗列最后一个提交的增量改动**；
      2. **`## 📦 下载指南：我应该怎么下、下哪个文件？`**：首选软件内一键更新引导 + 按系统/架构分列的 5 行三端下载矩阵（含 Windows NSIS / Gitee 80 MB 分卷、macOS arm64/x64 与 `xattr -cr` 放行、Linux AppImage/deb 安装命令、大小与 SHA-256）；
      3. **`## 🧩 官方可选插件与平台适配矩阵（默认零预装）`**：列出 `official.json` 中全部活跃插件、定位、适配平台/运行面、直链 `.wb-plugin` 与 npm / npmmirror 命令；
      4. **`## 🔐 完整性校验与分卷还原命令`**：PowerShell（单文件 / Gitee 逐卷校验与 `7z x` 还原）及 macOS / Linux 终端校验命令。

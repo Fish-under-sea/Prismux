@@ -425,7 +425,7 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
     expect(m(msg("Liquid glass & corners"))).toBe("液态玻璃与圆角");
     expect(m(msg("Glass & corners"))).toBe("玻璃与圆角");
     expect(m(msg("Fonts & typography"))).toBe("字体与排版");
-    expect(m(msg("Extensions", { $context: "appearance settings tab" }))).toBe("拓展");
+    expect(m(msg("Extensions", { $context: "appearance settings tab" }))).toBe("拓展与彩蛋");
     expect(m(msg("Seasonal & festival atmosphere"))).toBe("季节与节日彩蛋");
     expect(m(msg("Composer pixel pet"))).toBe("灵檐像素伴宠（Pet）");
     expect(m(msg("Thinking animation"))).toBe("思考动图");

@@ -57,7 +57,7 @@ export type ComposerCommandItem =
       label: string;
       description: string;
       descriptionOverride?: string | undefined;
-      commandSource?: "prismux" | undefined;
+      commandSource?: "prismux" | "agent" | undefined;
       overridesNativeCommand?: boolean | undefined;
       inputHint?: string | undefined;
       browserDispatchMode?: "ego-skill" | "ego-command" | "native-command" | undefined;
@@ -414,10 +414,12 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
     props.item.type === "provider-slash-command" && !isBundledSkillCommand
       ? ("agent" as const)
       : props.item.type === "slash-command"
-        ? ("prismux" as const)
+        ? (props.item.commandSource ?? ("prismux" as const))
         : null;
   const slashOverridesNative =
-    props.item.type === "slash-command" && props.item.overridesNativeCommand === true;
+    props.item.type === "slash-command" &&
+    slashCommandSource === "prismux" &&
+    props.item.overridesNativeCommand === true;
   const skillPresentation =
     props.item.type === "skill"
       ? resolveSkillPresentation(props.item.skill, props.item.description)

@@ -287,8 +287,7 @@ describe("ComposerCommandMenu rendering & grouping", () => {
         id: "slash:compact",
         type: "slash-command",
         command: "compact",
-        commandSource: "prismux",
-        overridesNativeCommand: true,
+        commandSource: "agent",
         inputHint: "[可选压缩重点]",
         label: "/compact",
         description: "总结并压缩当前对话历史，释放上下文窗口",
@@ -364,6 +363,13 @@ describe("ComposerCommandMenu rendering & grouping", () => {
     ]);
     const html = renderMenu({ items, triggerKind: "slash-command" });
     expect(html).toContain('data-overrides-native="1"');
+    expect(html).toContain('data-composer-item-id="slash:compact"');
+    // `/compact` carries `commandSource: "agent"` so it renders Native rather than Prismux override
+    const compactIdx = html.indexOf('data-composer-item-id="slash:compact"');
+    const btwIdx = html.indexOf('data-composer-item-id="slash:btw"');
+    const compactSlice = html.slice(compactIdx, btwIdx);
+    expect(compactSlice).toContain('data-command-source="agent"');
+    expect(compactSlice).not.toContain('data-overrides-native="1"');
     expect(html).toContain("旁路提问");
     expect(html).toContain("上下文压缩");
     expect(html).toContain("代码审查");

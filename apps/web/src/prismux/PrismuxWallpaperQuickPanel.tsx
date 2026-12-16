@@ -1,5 +1,5 @@
 import { InlineAppearanceStudio, InlineExtensionsStudio } from "@prismux/appearance";
-import { WallpaperQuickPanel, type InlineAppearanceRenderContext } from "@prismux/wallpaper";
+import { WallpaperQuickPanel } from "@prismux/wallpaper";
 import { useNavigate } from "@tanstack/react-router";
 import { memo, useMemo } from "react";
 
@@ -17,13 +17,7 @@ import { ComposerMascotSettingsCard } from "./settings/ComposerMascotSettingsCar
  * Strictly scopes to the 3 live visual extensions: Seasonal Atmosphere, Composer Pixel Pet,
  * and Thinking GIF (intentionally omitting ReasoningSliderCard which belongs in full settings).
  */
-export const PrismuxInlineExtensionsStudio = memo(function PrismuxInlineExtensionsStudio({
-  onBack,
-  onOpenFullSettings,
-}: {
-  readonly onBack?: (() => void) | undefined;
-  readonly onOpenFullSettings?: (() => void) | undefined;
-}) {
+export const PrismuxInlineExtensionsStudio = memo(function PrismuxInlineExtensionsStudio() {
   const navigate = useNavigate();
   const { appearance, setAppearance, thinkingGifUrls, uploadThinkingGif, resetThinkingGif } =
     usePrismuxRuntime();
@@ -31,14 +25,6 @@ export const PrismuxInlineExtensionsStudio = memo(function PrismuxInlineExtensio
 
   const handleOpenPluginCenter = () => {
     void navigate({ to: "/settings/plugins" });
-  };
-
-  const handleOpenExtensionsSettings = () => {
-    if (onOpenFullSettings) {
-      onOpenFullSettings();
-      return;
-    }
-    void navigate({ to: "/settings/appearance", hash: "seasonal-atmosphere" });
   };
 
   return (
@@ -54,8 +40,6 @@ export const PrismuxInlineExtensionsStudio = memo(function PrismuxInlineExtensio
       defaultThinkingStaticSrc={PRTS_NEURON_STATIC_DATA_URL}
       onUploadThinkingGif={uploadThinkingGif}
       onResetThinkingGif={resetThinkingGif}
-      {...(onBack ? { onBack } : {})}
-      onOpenFullSettings={handleOpenExtensionsSettings}
     />
   );
 });
@@ -74,29 +58,15 @@ export const PrismuxWallpaperQuickPanel = memo(function PrismuxWallpaperQuickPan
     [wallpaperHost, daemon, wallpaperStore],
   );
 
-  const renderInlineAppearance = ({
-    onBack,
-    onOpenFullSettings,
-  }: InlineAppearanceRenderContext) => (
+  const renderInlineAppearance = () => (
     <InlineAppearanceStudio
       config={appearance}
       onChange={setAppearance}
       onThemeModeChange={setThemeMode}
-      onBack={onBack}
-      {...(onOpenFullSettings ? { onOpenFullSettings } : {})}
-      // oxlint-disable-next-line prismux/no-untranslated-copy -- Prismux Chinese workbench copy verified by PrismuxWallpaperBridge.test.tsx
-      backLabel="返回壁纸"
-      // oxlint-disable-next-line prismux/no-untranslated-copy -- Prismux Chinese workbench copy verified by PrismuxWallpaperBridge.test.tsx
-      title="外观与玻璃"
     />
   );
 
-  const renderInlineExtensions = ({
-    onBack,
-    onOpenFullSettings,
-  }: InlineAppearanceRenderContext) => (
-    <PrismuxInlineExtensionsStudio onBack={onBack} onOpenFullSettings={onOpenFullSettings} />
-  );
+  const renderInlineExtensions = () => <PrismuxInlineExtensionsStudio />;
 
   return (
     <div

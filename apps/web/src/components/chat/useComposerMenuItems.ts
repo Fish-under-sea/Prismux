@@ -257,6 +257,14 @@ export function buildComposerSlashTriggerItems(input: {
       const key = normalizeSlashCommandKey(command.name);
       return key === "compact" || key === "compress" || key === "compact-context";
     }) ?? null;
+  const compactUsesNativeEngine =
+    input.selectedProvider === "claudeAgent" ||
+    input.selectedProvider === "codex" ||
+    input.selectedProvider === "antigravity" ||
+    input.selectedProvider === "pi" ||
+    input.selectedProvider === "opencode" ||
+    nativeAdvertisedCommandKeys.has("compact") ||
+    nativeCompactCommand !== null;
   const compactSupportsInstructions =
     input.selectedProvider !== "codex" && input.selectedProvider !== "opencode";
   const compactInputHint = compactSupportsInstructions
@@ -268,10 +276,7 @@ export function buildComposerSlashTriggerItems(input: {
       id: "slash:compact",
       type: "slash-command",
       command: "compact",
-      commandSource: "prismux",
-      ...(nativeAdvertisedCommandKeys.has("compact") || nativeCompactCommand !== null
-        ? { overridesNativeCommand: true }
-        : {}),
+      commandSource: compactUsesNativeEngine ? "agent" : "prismux",
       ...(compactInputHint ? { inputHint: compactInputHint } : {}),
       label: "/compact",
       description: resolveSlashCommandPresentation(
