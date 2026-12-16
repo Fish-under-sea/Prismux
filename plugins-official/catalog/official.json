@@ -5,7 +5,7 @@
     {
       "id": "qq",
       "packageName": "@prismux/plugin-qq",
-      "version": "1.0.0",
+      "version": "1.0.1-beta.1",
       "description": "OneBot v11 QQ Chief Supervisor bridge with owner-verified group access and non-owner sandbox isolation.",
       "engines": {
         "prismux": ">=0.1.2-0 <2.0.0 || >=0.1.1-0 <2.0.0 || >=0.1.0-0 <2.0.0 || >=0.0.1-0 <0.1.0"
@@ -22,8 +22,8 @@
         "pty:spawn"
       ],
       "modelVisible": false,
-      "sha256": "f7627ed4b1dbba28df1666e027b01db68e4d01852475bd5bab87670a410088fe",
-      "bytes": 1156197,
+      "sha256": "5e1c0400103ab5dd91a2d21353d6f02b2e9ff1144286f1b557a73c6e408cd005",
+      "bytes": 1156352,
       "status": "verified",
       "platformSupport": {
         "os": ["win32", "darwin", "linux"],
@@ -34,7 +34,7 @@
     {
       "id": "composer-mascots",
       "packageName": "@prismux/plugin-composer-mascots",
-      "version": "1.0.0",
+      "version": "1.0.1-beta.1",
       "description": "Official model-aware pixel AI companion mascot pack for the Prismux Chat Composer roof slot (12 AI model companions, 6-frame native seasonal pixel animations, Peek-First FSM, right-click companion picker, 0 Token).",
       "engines": {
         "prismux": ">=0.1.2-0 <2.0.0 || >=0.1.1-0 <2.0.0 || >=0.1.0-0 <2.0.0 || >=0.0.1-0 <0.1.0"
@@ -42,8 +42,8 @@
       "realms": ["daemon", "ui"],
       "permissions": ["ui:panel"],
       "modelVisible": false,
-      "sha256": "9e830bcd895c022f5fb9ca7044cc02962d658a2ae4d9381b2bc5bb1fc55b21ac",
-      "bytes": 8155599,
+      "sha256": "0e118481050e4d354cb1b10f2df0ab50269f0f63a6ab96429681f5cc5b03dcd1",
+      "bytes": 8155606,
       "status": "verified",
       "platformSupport": {
         "os": ["win32", "darwin", "linux"],
