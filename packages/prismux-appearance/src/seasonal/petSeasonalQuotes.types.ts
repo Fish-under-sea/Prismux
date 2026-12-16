@@ -67,10 +67,11 @@ export const PET_PERSONA_PROFILES: Readonly<Record<CanonicalPetMascotId, PetPers
   glm: {
     id: "glm",
     displayName: "GLM",
-    archetypeZh: "紫黑发黑猫耳女仆少女与猫猫眼罩",
-    archetypeEn: "Violet-black haired catgirl maid with fluffy black tail and sleepy cat eye mask",
-    signaturePropZh: "黑猫耳、黑猫尾、猫猫眼罩",
-    isCat: true,
+    archetypeZh: "紫黑发黑狐耳女仆小狐娘与蓬松白尖狐尾",
+    archetypeEn:
+      "Violet-black haired fox-girl maid with pointed dark fox ears, sleepy eye mask, and fluffy white-tipped fox tail",
+    signaturePropZh: "黑狐耳、白尖大狐尾、眠眼罩",
+    isCat: false,
     hasTail: true,
   },
   qwen: {

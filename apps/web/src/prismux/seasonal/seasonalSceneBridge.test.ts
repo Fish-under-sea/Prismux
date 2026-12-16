@@ -631,11 +631,12 @@ describe("seasonalSceneBridge (native seasonal buildup + pet plugin interaction 
       expect(claudeEvt?.messageEn.length).toBeGreaterThan(5);
       expect(claudeEvt?.actionLabelZh.length).toBeGreaterThan(1);
 
-      // Immediately switch to GLM (black catgirl) -> activePetHarnessId and quote adapt immediately
+      // Immediately switch to GLM (fox-girl maid, non-cat with fluffy fox tail) -> activePetHarnessId and quote adapt immediately
       registerActiveComposerMascot(true, "mascot-switch-test", "glm");
       expect(getSeasonalBridgeState().activePetHarnessId).toBe("glm");
       const glmEvt = triggerSeasonalPropInteraction({ actor: "pet", action: "manual-play" });
       expect(glmEvt?.resolvedPetId).toBe("glm");
+      expect(glmEvt?.messageZh).not.toMatch(/本喵|喵呜|猫耳|小鱼干/);
       expect(glmEvt?.messageZh).not.toBe(claudeEvt?.messageZh);
 
       // Switch to DeepSeek (whale maid, no tail / no cat) -> distinct quote, zero cat/tail markers

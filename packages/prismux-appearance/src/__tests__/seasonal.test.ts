@@ -350,10 +350,25 @@ describe("Prismux native timezone solar terms, Chinese lunar & Western festivals
     }
 
     // All 12 pets x 24 solar terms & 12 festivals: dedicated, distinct, species-hygienic, solemn on Qingming
-    const catOnlyPattern = /本喵|喵呜|喵！|喵～|小鱼干/;
+    const catOnlyPattern = /本喵|喵呜|喵！|喵～|猫耳|小鱼干/;
     const tailOnlyPattern = /尾巴|甩尾|摇尾/;
     const qingmingForbiddenZh = /快乐|开心|欢呼|嘻嘻|狂欢|派对|冲呀|耶！|哈哈哈|闹腾/;
     const qingmingForbiddenEn = /happy|merry|cheers|party|hooray|haha|celebrat/i;
+
+    // GLM is explicitly a fox-girl maid (小狐娘), NOT a catgirl
+    assert.equal(PET_PERSONA_PROFILES.glm.isCat, false);
+    assert.equal(PET_PERSONA_PROFILES.glm.hasTail, true);
+    assert.ok(PET_PERSONA_PROFILES.glm.archetypeZh.includes("小狐娘"));
+    const allGlmZh = [
+      ...SOLAR_TERMS.flatMap((t) => PET_SOLAR_TERM_QUOTES.glm[t.id].messagesZh),
+      ...(Object.keys(FESTIVALS_CATALOG) as Array<keyof typeof FESTIVALS_CATALOG>).flatMap(
+        (fid) => PET_FESTIVAL_QUOTES.glm[fid].messagesZh,
+      ),
+    ];
+    assert.ok(
+      allGlmZh.some((line) => /狐耳|狐尾|小狐狸/.test(line)),
+      "GLM quotes must reflect her fox-girl persona",
+    );
 
     for (const petId of CANONICAL_PET_MASCOT_IDS) {
       const profile = PET_PERSONA_PROFILES[petId];
