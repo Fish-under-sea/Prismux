@@ -421,8 +421,16 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
 
     // RC.2 segmented settings tab & Antigravity compliance labels
     expect(m(msg("Theme & colors"))).toBe("主题与配色");
+    expect(m(msg("Theme & motion"))).toBe("主题与动效");
     expect(m(msg("Liquid glass & corners"))).toBe("液态玻璃与圆角");
+    expect(m(msg("Glass & corners"))).toBe("玻璃与圆角");
     expect(m(msg("Fonts & typography"))).toBe("字体与排版");
+    expect(m(msg("Extensions", { $context: "appearance settings tab" }))).toBe("拓展");
+    expect(m(msg("Seasonal & festival atmosphere"))).toBe("季节与节日彩蛋");
+    expect(m(msg("Composer pixel pet"))).toBe("灵檐像素伴宠（Pet）");
+    expect(m(msg("Thinking animation"))).toBe("思考动图");
+    expect(m(msg("Reasoning effort slider"))).toBe("思考强度条");
+    expect(m(msg("Boot splash screen"))).toBe("开屏动画");
     expect(m(msg("Composer & sending"))).toBe("输入与发送");
     expect(m(msg("Reading & display"))).toBe("阅读与展示");
     expect(m(msg("Threads & defaults"))).toBe("线程与默认配置");

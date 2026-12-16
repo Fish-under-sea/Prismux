@@ -39,8 +39,14 @@ export type ComposerSeasonalOverlayLayer = "all" | "roof" | "frame";
 export interface ComposerSeasonalFrameOverlayProps {
   /** Select `"roof"` for outer shell, `"frame"` for inner glass card, or `"all"` (default). */
   readonly layer?: ComposerSeasonalOverlayLayer;
-  /** Hide top roof buildup when an attached drawer / pinned queue sits directly on top. */
+  /** Hide top roof buildup completely (e.g. BTW read-only side composer or collapsed mobile dock). */
   readonly hideRoofBuildup?: boolean;
+  /**
+   * Compact overlap mode when a pinned queue, expanded todo checklist, or attached top drawer sits
+   * directly above the composer: keeps the context-driven seasonal/solar-term roof strip visible
+   * along the top seam while staying compact and underneath (`z-10`) the overlapping card.
+   */
+  readonly compactOverlap?: boolean;
   /** Optional explicit ratio override for deterministic previews/tests. */
   readonly contextRatioOverride?: number;
   readonly compactionPulseOverride?: boolean;
@@ -1030,6 +1036,7 @@ export function ComposerSeasonalFrameOverlay(props: ComposerSeasonalFrameOverlay
   const {
     layer = "all",
     hideRoofBuildup = false,
+    compactOverlap = false,
     contextRatioOverride,
     compactionPulseOverride = false,
   } = props;
@@ -1086,7 +1093,16 @@ export function ComposerSeasonalFrameOverlay(props: ComposerSeasonalFrameOverlay
           data-pmx-composer-seasonal-theme={themeId}
           data-pmx-composer-seasonal-level={level.toFixed(2)}
           data-pmx-composer-seasonal-compacting={isShaking ? "1" : "0"}
-          className={`pointer-events-none absolute inset-x-[4px] -top-[30px] z-20 h-[46px] overflow-visible select-none ${isShaking && !isSolemnQingming ? "pmx-sbuildup-shake" : ""}`}
+          data-pmx-composer-seasonal-overlap={compactOverlap ? "compact" : "normal"}
+          style={
+            compactOverlap
+              ? {
+                  transformOrigin: `50% ${ROOF_BASELINE_Y}px`,
+                  transform: "scaleY(0.58)",
+                }
+              : undefined
+          }
+          className={`pointer-events-none absolute inset-x-[4px] -top-[30px] ${compactOverlap ? "z-10" : "z-20"} h-[46px] overflow-visible select-none transition-transform duration-200 ease-out ${isShaking && !isSolemnQingming ? "pmx-sbuildup-shake" : ""}`}
         >
           <ComposerSeasonalRoofCanvas
             kind={kind}

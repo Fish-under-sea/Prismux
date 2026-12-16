@@ -23,7 +23,7 @@ export type BuiltinScenePresetId =
   | "midnight-abyss"
   | "liquid-silk"
   | "cyber-twilight";
-export type QuickPanelTabId = "wallpaper" | "appearance" | "playback";
+export type QuickPanelTabId = "wallpaper" | "appearance" | "playback" | "extensions";
 export type QuickPanelViewMode = "cards" | "list";
 export type WallpaperSettingsTabId = "library" | "appearance" | "playback" | "rotation" | "system";
 export type RenderSurface = "sidebar" | "settings";
@@ -345,6 +345,8 @@ export interface AppearanceBridge {
   renderGlassPresets?: (ctx: GlassPresetsRenderContext) => ReactNode;
   /** Renders the live in-place Appearance & Liquid Glass studio inside WallpaperQuickPanel. */
   renderInlineAppearance?: (ctx: InlineAppearanceRenderContext) => ReactNode;
+  /** Renders the compact Extensions panel (Seasonal, Pet, Thinking GIF) inside WallpaperQuickPanel. */
+  renderInlineExtensions?: (ctx: InlineAppearanceRenderContext) => ReactNode;
 }
 
 export interface WallpaperHostAdapter {

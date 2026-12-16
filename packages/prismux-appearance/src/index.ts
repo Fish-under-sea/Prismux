@@ -404,6 +404,19 @@ export {
 } from "./reasoningEffort/index.js";
 
 export {
+  ComposerMascotCard,
+  type ComposerMascotCardProps,
+  type MascotCardCatalogEntry,
+  type MascotCardConfig,
+  type MascotCardDisplayMode,
+  type MascotCardInstallState,
+  type MascotCardPixelSize,
+} from "./ComposerMascotCard.js";
+export {
+  InlineExtensionsStudio,
+  type InlineExtensionsStudioProps,
+} from "./InlineExtensionsStudio.js";
+export {
   CANONICAL_PET_MASCOT_IDS,
   DEFAULT_SEASONAL_ATMOSPHERE_CONFIG,
   FESTIVALS_CATALOG,

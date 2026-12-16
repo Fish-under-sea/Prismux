@@ -845,7 +845,14 @@ describe("@prismux/wallpaper — Store, Filtering, Module Reset, Virtual Window 
     const pkgRoot = join(testDir, "..", "..");
     const panelSrc = await readFile(join(pkgRoot, "src", "WallpaperQuickPanel.tsx"), "utf8");
     assert.match(panelSrc, /id:\s*"appearance",\s*label:\s*"外观与玻璃"/);
+    assert.match(panelSrc, /id:\s*"extensions",\s*label:\s*"拓展"/);
     assert.match(panelSrc, /if \(t\.id === "appearance"\)\s*\{\s*handleOpenInlineAppearance\(\);/);
+    assert.match(
+      panelSrc,
+      /else if \(t\.id === "extensions"\)\s*\{\s*handleOpenInlineExtensions\(\);/,
+    );
+    assert.match(panelSrc, /data-pmx-inline-extensions="1"/);
+    assert.equal(resolveQuickPanelTab("extensions"), "extensions");
     assert.doesNotMatch(
       panelSrc,
       /data-pmx-inline-appearance-trigger="1"/,
