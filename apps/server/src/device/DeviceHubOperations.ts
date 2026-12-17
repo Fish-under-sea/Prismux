@@ -13,6 +13,9 @@ import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } fr
 import type { DeviceHostReady, DeviceOperations, HostDevice } from "./DeviceHost.ts";
 
 const BOOT_TIMEOUT = Duration.minutes(3);
+const ANDROID_BOOTANIM_READY_TIMEOUT_MS = 10_000;
+const ANDROID_STREAM_PROBE_TIMEOUT_MS = 12_000;
+const ANDROID_READY_POLL_MS = 800;
 const SCREENSHOT_TIMEOUT = Duration.seconds(20);
 // Let the hub's 30 s simctl timeout report its cause first.
 const LIST_TIMEOUT_SECONDS = 40;
@@ -79,6 +82,15 @@ export const makeDeviceHubOperations = (options: {
   readonly run: DeviceHostReady["run"];
   /** Android gates listing AVDs, which the hub does not report until they boot. */
   readonly platformAvailable: (platform: DevicePlatform) => Effect.Effect<boolean>;
+  /**
+   * Optional platform-native Android emulator launcher (used on Windows so
+   * `emulator.exe` / `qemu` / `netsimd` run under `CREATE_NO_WINDOW` with zero console popups).
+   */
+  readonly bootAndroidEmulator?: (
+    device: HostDevice,
+  ) => Effect.Effect<string, DeviceOperationError | DeviceBootError>;
+  /** Optional cleanup hook invoked after shutting down an Android emulator. */
+  readonly afterShutdownAndroidEmulator?: (deviceId: string) => Effect.Effect<void>;
 }): DeviceOperations => {
   const { hostId, origin, run } = options;
   const httpClient = options.http.pipe(HttpClient.withScope);
@@ -253,7 +265,56 @@ export const makeDeviceHubOperations = (options: {
     };
   }).pipe(Effect.withSpan("DeviceHubOperations.list"));
 
+  /**
+   * Best-effort cold-boot readiness barrier after Android `boot` succeeds:
+   * waits briefly for boot animation dismissal and probes `serve-emu`'s `/api`
+   * endpoint so the first WebSocket video handshake succeeds without manual refresh.
+   */
+  const waitForAndroidStreamReady = Effect.fn("DeviceHubOperations.waitForAndroidStreamReady")(
+    function* (serial: string) {
+      if (!serial.startsWith("emulator-")) return;
+      const bootanimAttempts = Math.max(
+        1,
+        Math.ceil(ANDROID_BOOTANIM_READY_TIMEOUT_MS / ANDROID_READY_POLL_MS),
+      );
+      for (let attempt = 0; attempt < bootanimAttempts; attempt++) {
+        const anim = yield* run("adb", ["-s", serial, "shell", "getprop", "init.svc.bootanim"], {
+          timeoutMs: 3_000,
+        }).pipe(Effect.orElseSucceed(() => ({ stdout: "", stderr: "", code: 1 })));
+        if (anim.code === 0 && anim.stdout.trim() === "stopped") break;
+        yield* Effect.sleep(Duration.millis(ANDROID_READY_POLL_MS));
+      }
+      const probeAttempts = Math.max(
+        1,
+        Math.ceil(ANDROID_STREAM_PROBE_TIMEOUT_MS / ANDROID_READY_POLL_MS),
+      );
+      for (let attempt = 0; attempt < probeAttempts; attempt++) {
+        const ready = yield* httpClient
+          .execute(
+            HttpClientRequest.get(
+              `${origin}${vendorPrefix("android")}/api?device=${encodeURIComponent(serial)}`,
+            ),
+          )
+          .pipe(
+            Effect.flatMap((response) =>
+              response.arrayBuffer.pipe(Effect.as(response.status >= 200 && response.status < 300)),
+            ),
+            Effect.scoped,
+            Effect.timeout(Duration.seconds(3)),
+            Effect.orElseSucceed(() => false),
+          );
+        if (ready) break;
+        yield* Effect.sleep(Duration.millis(ANDROID_READY_POLL_MS));
+      }
+    },
+  );
+
   const boot: DeviceOperations["boot"] = Effect.fn("DeviceHubOperations.boot")(function* (device) {
+    if (device.platform === "android" && !device.physical && options.bootAndroidEmulator) {
+      const serial = yield* options.bootAndroidEmulator(device);
+      yield* waitForAndroidStreamReady(serial).pipe(Effect.ignore);
+      return serial;
+    }
     const result = yield* postJson(
       "/api/devices/boot",
       { platform: device.platform, id: device.id, name: device.name },
@@ -323,7 +384,22 @@ export const makeDeviceHubOperations = (options: {
               ),
             ),
           )
-        : postShutdown("/api/devices/shutdown", { platform: device.platform, id: device.id });
+        : postShutdown("/api/devices/shutdown", { platform: device.platform, id: device.id }).pipe(
+            Effect.catch((cause) =>
+              options.afterShutdownAndroidEmulator && device.id.startsWith("emulator-")
+                ? run("adb", ["-s", device.id, "emu", "kill"], { timeoutMs: 8_000 }).pipe(
+                    Effect.flatMap((killRes) =>
+                      killRes.code === 0 ? Effect.void : Effect.fail(cause),
+                    ),
+                  )
+                : Effect.fail(cause),
+            ),
+            Effect.ensuring(
+              options.afterShutdownAndroidEmulator
+                ? options.afterShutdownAndroidEmulator(device.id).pipe(Effect.ignore)
+                : Effect.void,
+            ),
+          );
     },
   );
 

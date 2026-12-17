@@ -2,6 +2,7 @@ import { pruneLocalDeviceTools } from "./deviceToolMaintenance.ts";
 import { deviceToolInstallMessage } from "@prismux/core-contracts";
 // The hub runs at origin root; T3 strips its prefix and the Device panel derives stream URLs from it.
 import {
+  DeviceBootError,
   type DeviceHostSummary,
   type DevicePlatform,
   type DevicePlatformAvailability,
@@ -36,7 +37,11 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { writeFileStringAtomically } from "@prismux/core-shared/atomicWrite";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import { readPersistedBootstrapSdkRoot } from "./DeviceBootstrapService.ts";
+import {
+  type HiddenEmulatorSpawnHandle,
+  readPersistedBootstrapSdkRoot,
+  spawnHiddenAndroidEmulator,
+} from "./DeviceBootstrapService.ts";
 import { releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
@@ -505,6 +510,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
   const startLock = yield* Semaphore.make(1);
   const runningRef = yield* Ref.make<RunningHost | null>(null);
   const restartDelayRef = yield* Ref.make(0);
+  const managedEmulators = new Map<string, HiddenEmulatorSpawnHandle>();
   const hostId = LOCAL_DEVICE_HOST_ID;
 
   const platformAvailability = Effect.fn("LocalDeviceHost.platformAvailability")(function* (
@@ -1115,6 +1121,140 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       Effect.catch((cause) => Effect.succeed({ stdout: "", stderr: String(cause), code: 127 })),
     );
 
+  const bootWindowsAndroidEmulator = Effect.fn("LocalDeviceHost.bootWindowsAndroidEmulator")(
+    function* (device: DeviceHost.HostDevice) {
+      const sdk = yield* currentSdk;
+      if (!sdk.emulatorPath) {
+        return yield* new DeviceBootError({
+          hostId,
+          deviceId: device.id,
+          reason: "launch_failed",
+          diagnostics: "Android emulator executable was not found in the configured SDK.",
+          cause: new Error("Missing emulator.exe"),
+        });
+      }
+      // 1. Reuse an already-running emulator for this AVD if present.
+      const adbList = yield* run("adb", ["devices"], { timeoutMs: 5_000 });
+      const activeEmulators =
+        adbList.code === 0
+          ? adbList.stdout
+              .split(/\r?\n/u)
+              .map((line) => line.trim().split(/\s+/u))
+              .flatMap(([serial, state]) =>
+                serial && serial.startsWith("emulator-") && state ? [{ serial, state }] : [],
+              )
+          : [];
+      const usedPorts = new Set<number>();
+      for (const entry of activeEmulators) {
+        const match = /^emulator-(\d+)$/u.exec(entry.serial);
+        if (match) usedPorts.add(Number(match[1]));
+        if (entry.state === "device") {
+          const avdQuery = yield* run("adb", ["-s", entry.serial, "emu", "avd", "name"], {
+            timeoutMs: 3_000,
+          });
+          const runningName = avdQuery.stdout
+            .split(/\r?\n/u)
+            .map((line) => line.trim())
+            .find((line) => line.length > 0 && line !== "OK" && !line.startsWith("KO"));
+          if (runningName === device.name) {
+            return entry.serial;
+          }
+        }
+      }
+      // 2. Pick the first free even console port in 5554..5682.
+      let port: number | null = null;
+      for (let candidate = 5554; candidate <= 5682; candidate += 2) {
+        if (!usedPorts.has(candidate)) {
+          port = candidate;
+          break;
+        }
+      }
+      if (port === null) {
+        return yield* new DeviceBootError({
+          hostId,
+          deviceId: device.id,
+          reason: "launch_failed",
+          diagnostics: "No available Android emulator console port in range 5554-5682.",
+          cause: new Error("Port range exhausted"),
+        });
+      }
+      const env = yield* currentHubEnvironment;
+      const handle = yield* Effect.tryPromise({
+        try: () =>
+          spawnHiddenAndroidEmulator({
+            emulatorPath: sdk.emulatorPath!,
+            avdName: device.name,
+            port,
+            env,
+            extraArgsRaw: env.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS,
+            platform: hostPlatform,
+          }),
+        catch: (cause) =>
+          new DeviceBootError({
+            hostId,
+            deviceId: device.id,
+            reason: "launch_failed",
+            diagnostics: cause instanceof Error ? cause.message : String(cause),
+            cause,
+          }),
+      });
+      managedEmulators.set(handle.serial, handle);
+      // 3. Poll adb until `get-state === device` AND `sys.boot_completed === 1` (max 180s).
+      const deadline = (yield* Clock.currentTimeMillis) + 180_000;
+      while ((yield* Clock.currentTimeMillis) < deadline) {
+        const exitState = handle.getExitState();
+        if (exitState.exited) {
+          managedEmulators.delete(handle.serial);
+          return yield* new DeviceBootError({
+            hostId,
+            deviceId: device.id,
+            reason: "launch_failed",
+            diagnostics:
+              exitState.error ??
+              `Android emulator exited before completing boot (code ${exitState.code ?? "null"}).`,
+            cause: new Error("Emulator exited during boot"),
+          });
+        }
+        const stateRes = yield* run("adb", ["-s", handle.serial, "get-state"], {
+          timeoutMs: 4_000,
+        });
+        if (stateRes.code === 0 && stateRes.stdout.trim() === "device") {
+          const bootRes = yield* run(
+            "adb",
+            ["-s", handle.serial, "shell", "getprop", "sys.boot_completed"],
+            { timeoutMs: 4_000 },
+          );
+          if (bootRes.code === 0 && bootRes.stdout.trim() === "1") {
+            return handle.serial;
+          }
+        }
+        yield* Effect.sleep(Duration.seconds(1));
+      }
+      managedEmulators.delete(handle.serial);
+      yield* Effect.promise(() => handle.terminate()).pipe(Effect.ignore);
+      return yield* new DeviceBootError({
+        hostId,
+        deviceId: device.id,
+        reason: "timeout",
+        diagnostics: `Timed out waiting for Android emulator ${device.name} (${handle.serial}) to finish booting.`,
+        cause: new Error("Android boot timed out"),
+      });
+    },
+  );
+
+  const afterShutdownAndroidEmulator = Effect.fn("LocalDeviceHost.afterShutdownAndroidEmulator")(
+    function* (deviceId: string) {
+      const handle = managedEmulators.get(deviceId);
+      if (!handle) return;
+      managedEmulators.delete(deviceId);
+      // Give `adb emu kill` a short moment to flush AVD state before checking exit.
+      yield* Effect.sleep(Duration.millis(800));
+      if (!handle.getExitState().exited) {
+        yield* Effect.promise(() => handle.terminate()).pipe(Effect.ignore);
+      }
+    },
+  );
+
   const toReady = (running: RunningHost): DeviceHost.DeviceHostReady => ({
     hub: { origin: running.hub.origin } satisfies DeviceHost.DeviceHubEndpoint,
     devices: makeDeviceHubOperations({
@@ -1124,6 +1264,12 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       run,
       platformAvailable: (platform) =>
         platformAvailability(platform).pipe(Effect.map((availability) => availability.available)),
+      ...(hostPlatform === "win32"
+        ? {
+            bootAndroidEmulator: bootWindowsAndroidEmulator,
+            afterShutdownAndroidEmulator,
+          }
+        : {}),
     }),
     nodePath: running.hub.nodePath,
     run,
@@ -1149,6 +1295,21 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
   const stop: DeviceHost.DeviceHost["Service"]["stop"] = startLock.withPermits(1)(
     Effect.gen(function* () {
       const running = yield* Ref.getAndSet(runningRef, null);
+      const tracked = [...managedEmulators.values()];
+      managedEmulators.clear();
+      // Gracefully ask tracked Windows emulators to exit via adb before stopping the hub.
+      if (tracked.length > 0) {
+        yield* Effect.forEach(
+          tracked,
+          (handle) =>
+            run("adb", ["-s", handle.serial, "emu", "kill"], { timeoutMs: 4_000 }).pipe(
+              Effect.andThen(Effect.sleep(Duration.millis(500))),
+              Effect.andThen(Effect.promise(() => handle.terminate())),
+              Effect.ignore,
+            ),
+          { concurrency: 4, discard: true },
+        );
+      }
       // Hub cleanup waits for its exit unbounded; it must not strand the detached agent daemon.
       yield* Effect.all(
         [

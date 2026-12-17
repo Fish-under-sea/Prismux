@@ -1362,7 +1362,6 @@ function RightPanelTab(
     pullRequestStatusSeed: PullRequestTabStatusSeed | undefined;
     renaming: boolean;
     canRename: boolean;
-    ownsDesktopTitleBar: boolean;
   },
 ) {
   const gt = useGT();
@@ -1381,6 +1380,8 @@ function RightPanelTab(
     onStartRename,
     onFinishRename,
   } = props;
+  const middlePressedRef = useRef(false);
+  const middleClosedOnMouseUpRef = useRef(false);
   const canDragOutToSplit = !props.renaming && surface.kind !== "wallpaper";
   const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: surface.id,
@@ -1560,16 +1561,46 @@ function RightPanelTab(
         dispatchSplitDragEvent(false, null);
         onMoveSurface(payload.surfaceId, surfaceIndex);
       }}
-      onMouseDown={preventTabMiddleButtonDefault}
-      onMouseUp={preventTabMiddleButtonDefault}
-      onAuxClick={(event) => onAuxClick(event, surface)}
+      onMouseDown={(event) => {
+        if (event.button === 1) {
+          event.preventDefault();
+          middlePressedRef.current = true;
+          middleClosedOnMouseUpRef.current = false;
+        }
+      }}
+      onMouseLeave={() => {
+        middlePressedRef.current = false;
+      }}
+      onMouseUp={(event) => {
+        if (event.button === 1) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (middlePressedRef.current) {
+            middlePressedRef.current = false;
+            middleClosedOnMouseUpRef.current = true;
+            onClose(surface);
+            queueMicrotask(() => {
+              middleClosedOnMouseUpRef.current = false;
+            });
+          }
+        }
+      }}
+      onAuxClick={(event) => {
+        if (event.button !== 1) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (middleClosedOnMouseUpRef.current) {
+          middleClosedOnMouseUpRef.current = false;
+          return;
+        }
+        onAuxClick(event, surface);
+      }}
       onContextMenu={(event) => onContextMenu(event, surface)}
       {...(canDragOutToSplit ? {} : listeners)}
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
       className={cn(
-        "cursor-pointer group/tab flex h-6 max-w-36 shrink-0 items-center gap-0.5 rounded-md border pr-2 pl-1.5 text-xs transition-colors",
-        props.ownsDesktopTitleBar && "[-webkit-app-region:no-drag]",
+        "cursor-pointer group/tab flex h-6 max-w-36 shrink-0 items-center gap-0.5 rounded-md border pr-2 pl-1.5 text-xs transition-colors [-webkit-app-region:no-drag]",
         props.active
           ? "border-primary/35 bg-primary/12 font-medium text-foreground shadow-2xs dark:border-primary/45 dark:bg-primary/22 dark:text-white [[data-pmx-glass='1']_&]:border-white/25 [[data-pmx-glass='1']_&]:bg-white/18 [[data-pmx-glass='1']_&]:text-white [html:not(.dark)[data-pmx-glass='1']_&]:border-black/15 [html:not(.dark)[data-pmx-glass='1']_&]:bg-white/75 [html:not(.dark)[data-pmx-glass='1']_&]:text-slate-950"
           : "border-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground dark:hover:bg-white/8 [[data-pmx-glass='1']_&]:text-white/72 [[data-pmx-glass='1']_&]:hover:bg-white/10 [[data-pmx-glass='1']_&]:hover:text-white [html:not(.dark)[data-pmx-glass='1']_&]:text-slate-900/70 [html:not(.dark)[data-pmx-glass='1']_&]:hover:bg-black/[0.06] [html:not(.dark)[data-pmx-glass='1']_&]:hover:text-slate-950",
@@ -2661,7 +2692,6 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
                   pullRequestStatusSeed={props.pullRequestStatusSeeds?.[surface.id]}
                   renaming={renamingDevice === surface.id}
                   canRename={props.onRenameDevice !== undefined}
-                  ownsDesktopTitleBar={ownsDesktopTitleBar}
                   onActivate={onActivateTab}
                   onClose={onCloseTab}
                   onAuxClick={onTabAuxClick}
@@ -2812,7 +2842,17 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
             </MenuTrigger>
             <MenuPopup align="end" side="bottom" sideOffset={4} className="max-w-56">
               {props.surfaces.map((surface) => (
-                <MenuItem key={surface.id} onClick={() => props.onActivate(surface)}>
+                <MenuItem
+                  key={surface.id}
+                  onClick={() => props.onActivate(surface)}
+                  onMouseDown={preventTabMiddleButtonDefault}
+                  onAuxClick={(event) => {
+                    if (event.button !== 1) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    props.onCloseSurface(surface);
+                  }}
+                >
                   <span className="min-w-0 truncate">
                     {surfaceTitle(
                       surface,

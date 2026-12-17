@@ -693,6 +693,14 @@ describe("Prismux privacy-safe default server settings", () => {
     expect(server.promptSuggestionsEnabled).toBe(true);
     expect(server.enableDeviceSupport).toBe(false);
     expect(server.enableAgentDeviceAccess).toBe(true);
+    expect(server.deviceIdleShutdownMinutes).toBe(15);
+    expect(decodeServerSettingsPatch({ deviceIdleShutdownMinutes: 30 })).toEqual({
+      deviceIdleShutdownMinutes: 30,
+    });
+    expect(decodeServerSettingsPatch({ deviceIdleShutdownMinutes: 0 })).toEqual({
+      deviceIdleShutdownMinutes: 0,
+    });
+    expect(() => decodeServerSettingsPatch({ deviceIdleShutdownMinutes: -1 })).toThrow();
     expect(server.enableProviderUpdateChecks).toBe(false);
     expect(globalIdleCompaction(server)).toBe("onReturn");
     expect(globalIdleCompaction(DEFAULT_SERVER_SETTINGS)).toBe("onReturn");

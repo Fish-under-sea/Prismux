@@ -1238,6 +1238,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("allow simulator emulator ios android drive tools sessions")],
   },
   {
+    id: "device-idle-shutdown",
+    title: msg("Auto-shutdown idle emulators"),
+    to: "/settings/browser",
+    targetId: "devices",
+    searchTerms: [msg("emulator idle timeout shutdown reclaim memory ram battery")],
+  },
+  {
     id: "device-hub",
     title: msg("Use devices"),
     to: "/settings/browser",

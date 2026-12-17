@@ -56,6 +56,7 @@ const NO_VCS_STATUS = Atom.make(AsyncResult.initial());
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
+  const { isWorking } = use(TimelineRowActivityCtx);
   const gt = useGT();
   // The timeline holds a streaming message's row while only its text grows.
   const liveText = useAssistantMessageText(
@@ -65,30 +66,41 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   const text = liveText ?? row.message.text;
   const hasRawProposedPlanTag = /<\/?proposed_plan\b/iu.test(text);
   const sanitizedText = sanitizeAssistantMessageForProposedPlanDisplay(text, {
-    hasProposedPlanCard: hasRawProposedPlanTag && !row.message.streaming,
+    hasProposedPlanCard:
+      (hasRawProposedPlanTag || row.attachedProposedPlan !== undefined) && !row.message.streaming,
     streaming: Boolean(row.message.streaming),
   });
   const messageText =
     sanitizedText ||
-    (row.message.streaming || row.suppressEmptyResponse || hasRawProposedPlanTag
+    (row.message.streaming ||
+    row.suppressEmptyResponse ||
+    hasRawProposedPlanTag ||
+    row.attachedProposedPlan !== undefined
       ? ""
       : gt("(empty response)"));
 
   const runId = row.projectedItem?.item.runId ?? row.assistantTurnDiffSummary?.runId ?? null;
-  const matchedRun = runId
-    ? (ctx.runs.find((run) => run.id === runId) as
-        | { readonly sourcePlanRef?: { readonly planId?: string } }
-        | undefined)
-    : undefined;
+  const matchedRun = runId ? ctx.runs.find((run) => run.id === runId) : undefined;
   const explicitWalkthrough = extractWalkthroughMarkdownFromText(text);
-  const walkthroughMarkdown =
-    !row.message.streaming &&
-    (explicitWalkthrough !== null ||
-      (Boolean(matchedRun?.sourcePlanRef?.planId) &&
-        (row.assistantTurnDiffSummary !== undefined || row.showAssistantMeta) &&
-        sanitizedText.trim().length > 0))
-      ? (explicitWalkthrough ?? sanitizedText.trim())
-      : null;
+  const isPlanExecutionTurn =
+    Boolean(matchedRun?.sourcePlanRef?.planId) || row.isPlanExecutionTurn === true;
+  const walkthroughMarkdown = !row.message.streaming
+    ? (row.attachedWalkthroughMarkdown ??
+      explicitWalkthrough ??
+      (isPlanExecutionTurn &&
+      row.attachedProposedPlan === undefined &&
+      (row.assistantTurnDiffSummary !== undefined || row.showAssistantMeta) &&
+      sanitizedText.trim().length > 0
+        ? sanitizedText.trim()
+        : null))
+    : null;
+  const attachedPlan = row.attachedProposedPlan;
+  const attachedPlanImplemented =
+    attachedPlan !== undefined &&
+    (attachedPlan.status === "completed" ||
+      ctx.runs.some(
+        (run) => run.status !== "rolled_back" && run.sourcePlanRef?.planId === attachedPlan.id,
+      ));
 
   return (
     <>
@@ -122,6 +134,42 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
                 onImageExpand={ctx.onImageExpand}
               />
             </AssistantCitationSource>
+          </div>
+        ) : null}
+        {attachedPlan !== undefined ? (
+          <div className="mt-[var(--gap-artifact)]">
+            <ProposedPlanCard
+              planId={attachedPlan.id}
+              planMarkdown={attachedPlan.planMarkdown}
+              environmentId={ctx.activeThreadEnvironmentId}
+              threadRef={ctx.threadRef ?? undefined}
+              cwd={ctx.markdownCwd}
+              workspaceRoot={ctx.workspaceRoot}
+              findActive={ctx.findActive}
+              isImplemented={attachedPlanImplemented}
+              isExecuting={ctx.executingPlanId === attachedPlan.id}
+              isWorking={isWorking}
+              canExecute={ctx.canOperateThread}
+              onExecutePlan={
+                ctx.onExecuteProposedPlan
+                  ? () =>
+                      ctx.onExecuteProposedPlan?.({
+                        id: attachedPlan.id,
+                        status: attachedPlan.status,
+                        planMarkdown: attachedPlan.planMarkdown,
+                      })
+                  : undefined
+              }
+              onOpenInSidebar={
+                ctx.onOpenProposedPlanInSidebar
+                  ? () =>
+                      ctx.onOpenProposedPlanInSidebar?.({
+                        id: attachedPlan.id,
+                        planMarkdown: attachedPlan.planMarkdown,
+                      })
+                  : undefined
+              }
+            />
           </div>
         ) : null}
         {walkthroughMarkdown !== null ? (

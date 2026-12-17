@@ -8,6 +8,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   applyProcessAndroidEnvironment,
   parseAndroidLogcat,
+  parseEmulatorExtraArgs,
   readPersistedBootstrapSdkRoot,
   resolveDefaultAndroidSdkRoot,
   writePersistedBootstrapSdkRoot,
@@ -89,5 +90,13 @@ describe("DeviceBootstrapService helpers", () => {
       if (prevPath === undefined) delete process.env.PATH;
       else process.env.PATH = prevPath;
     }
+  });
+
+  it("splits EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS while honoring single and double quotes", () => {
+    expect(parseEmulatorExtraArgs(undefined)).toEqual([]);
+    expect(parseEmulatorExtraArgs("")).toEqual([]);
+    expect(
+      parseEmulatorExtraArgs("-camera-front emulated -gpu \"swiftshader_indirect\" -prop 'a=b c'"),
+    ).toEqual(["-camera-front", "emulated", "-gpu", "swiftshader_indirect", "-prop", "a=b c"]);
   });
 });

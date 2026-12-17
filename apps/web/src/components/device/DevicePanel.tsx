@@ -5,7 +5,18 @@ import type {
   DeviceSummary,
   ScopedThreadRef,
 } from "@prismux/core-contracts";
-import { ArrowUpRight, CircleAlert, Play, Smartphone, Wrench, X } from "lucide-react";
+import {
+  ArrowUpRight,
+  Bot,
+  CircleAlert,
+  Clock,
+  Play,
+  Power,
+  RefreshCw,
+  Smartphone,
+  Wrench,
+  X,
+} from "lucide-react";
 import { useAtomMount } from "@effect/atom-react";
 import { T, useGT, Var } from "gt-react";
 import { type ReactNode, useState } from "react";
@@ -17,8 +28,8 @@ import {
   type RightPanelSurface,
 } from "~/rightPanelStore";
 import { Button } from "~/components/ui/button";
-import { DiscoveryList } from "~/components/ui/discovery-list";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { Spinner } from "~/components/ui/spinner";
 import { cn } from "~/lib/utils";
 import { focusPanelTerminalAfterClose } from "~/lib/terminalFocus";
@@ -28,6 +39,7 @@ import {
   NO_DEVICE_PROBE_ATOM,
   useDeviceState,
 } from "~/state/device";
+import { useServerConfigs } from "~/state/entities";
 import { formatEnvironmentQueryError } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { DeviceBootstrapPanel } from "./DeviceBootstrapPanel";
@@ -49,9 +61,19 @@ export function DevicePanel(props: {
   const { environmentId, threadId } = props.threadRef;
   const gt = useGT();
   const { state, loaded, error: stateError, refresh: refreshState } = useDeviceState(environmentId);
+  const serverConfig = useServerConfigs().get(environmentId);
+  const idleShutdownMinutes = serverConfig?.settings.deviceIdleShutdownMinutes ?? 15;
   const list = useAtomCommand(deviceEnvironment.list, { reportFailure: false });
   const open = useAtomCommand(deviceEnvironment.open);
   const close = useAtomCommand(deviceEnvironment.close);
+  const shutdown = useAtomCommand(deviceEnvironment.shutdown);
+  const [refreshingList, setRefreshingList] = useState(false);
+  const [stoppingDeviceKey, setStoppingDeviceKey] = useState<string | null>(null);
+  const localizeHostLabel = (hostId: string): string => {
+    const host = state.hosts.find((candidate) => candidate.id === hostId);
+    if (!host) return gt("Device host");
+    return host.kind === "local" ? gt("This machine") : host.label;
+  };
   // The panel stays mounted across thread switches, so an in-flight open or
   // power-off is tagged with the thread it belongs to and only shown there.
   const scope = `${environmentId}\u0000${threadId}`;
@@ -183,6 +205,33 @@ export function DevicePanel(props: {
     });
   };
 
+  const stopDeviceFromPicker = async (device: DeviceSummary) => {
+    const key = deviceKey(device);
+    if (stoppingDeviceKey !== null || pendingDeviceKey !== null) return;
+    setStoppingDeviceKey(key);
+    const settleOperation = startOperation(null);
+    const result = await shutdown({
+      environmentId,
+      input: {
+        hostId: device.hostId,
+        deviceId: device.id,
+        platform: device.platform,
+      },
+    });
+    if (result._tag === "Failure") {
+      settleOperation(formatEnvironmentQueryError(result.cause));
+    } else {
+      settleOperation(null);
+    }
+    setStoppingDeviceKey(null);
+  };
+
+  const refreshDevices = () => {
+    if (refreshingList) return;
+    setRefreshingList(true);
+    void list({ environmentId, input: {} }).finally(() => setRefreshingList(false));
+  };
+
   const bootingDevices =
     state.bootingDevices?.filter((device) => device.threadId === threadId) ?? [];
   const { ready: hostReady, busy: hostBusy } = deviceHubReadiness(state);
@@ -265,7 +314,7 @@ export function DevicePanel(props: {
               environmentId={environmentId}
               threadId={threadId}
               device={activeDevice}
-              hostLabel={activeHost?.label ?? gt("Device host")}
+              hostLabel={localizeHostLabel(activeDevice.hostId)}
               hostKind={activeHost?.kind}
               hostDiagnostics={
                 diagnostics.find(({ hostId }) => hostId === activeDevice.hostId)?.detail
@@ -281,7 +330,7 @@ export function DevicePanel(props: {
               name={pendingDevice?.name ?? gt("Devices")}
               description={
                 pendingDevice
-                  ? `${state.hosts.find((host) => host.id === pendingDevice.hostId)?.label ?? gt("Device host")} · ${pendingDevice.version}`
+                  ? `${localizeHostLabel(pendingDevice.hostId)} · ${pendingDevice.version}`
                   : ""
               }
               stage="opening"
@@ -304,10 +353,10 @@ export function DevicePanel(props: {
               ) : null}
             </DeviceLoadingView>
           ) : (
-            <div className="scrollbar-gutter-both flex size-full flex-col overflow-y-auto px-5 py-8 text-sm text-muted-foreground">
+            <div className="scrollbar-gutter-both flex size-full flex-col overflow-y-auto px-4 py-5 text-sm text-muted-foreground">
               <div
                 className={cn(
-                  "mx-auto flex w-full max-w-xl flex-col gap-6",
+                  "mx-auto flex w-full max-w-xl flex-col gap-4",
                   grouped.length === 0 && "my-auto items-center text-center",
                 )}
               >
@@ -328,71 +377,204 @@ export function DevicePanel(props: {
                     ) : null}
                   </div>
                 ) : null}
-                {grouped.length > 0 && showBootstrapDrawer ? (
-                  <DeviceBootstrapPanel
-                    environmentId={environmentId}
-                    state={state}
-                    compact
-                    onOpenBrowserMobileViewport={openBrowserMobileViewport}
-                    onCompleted={() => setShowBootstrapDrawer(false)}
-                  />
-                ) : null}
                 {hostReady && grouped.length > 0 ? (
-                  <div className="w-full space-y-6 text-left">
+                  <div className="w-full space-y-4 text-left" data-device-picker-shell="1">
+                    {/* Tri-mode compact header: title, AI debug permission badge, and inline toolbar */}
+                    <div className="pmx-artifact-card flex items-center justify-between gap-2 rounded-2xl px-3.5 py-2.5">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span className="grid size-8 shrink-0 place-items-center rounded-xl border border-primary/25 bg-primary/12 text-primary">
+                          <Smartphone className="size-4" />
+                        </span>
+                        <div className="flex min-w-0 flex-col">
+                          <span className="truncate text-xs font-semibold text-foreground">
+                            {gt("Mobile Emulator")}
+                          </span>
+                          <span className="mt-0.5 inline-flex items-center gap-1.5 truncate text-2xs text-secondary-label">
+                            <Bot className="size-3 shrink-0" />
+                            <span>
+                              {state.agentAccessEnabled
+                                ? gt("AI auto-launch & debugging ready")
+                                : gt("AI device access disabled")}
+                            </span>
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={
+                              <Button
+                                variant="ghost"
+                                size="icon-xs"
+                                aria-label={gt("Refresh devices")}
+                                disabled={refreshingList}
+                                onClick={refreshDevices}
+                              />
+                            }
+                          >
+                            <RefreshCw
+                              className={cn("size-3.5", refreshingList && "animate-spin")}
+                            />
+                          </TooltipTrigger>
+                          <TooltipPopup>{gt("Refresh devices")}</TooltipPopup>
+                        </Tooltip>
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={
+                              <Button
+                                variant={showBootstrapDrawer ? "secondary" : "ghost"}
+                                size="icon-xs"
+                                aria-label={
+                                  showBootstrapDrawer
+                                    ? gt("Hide environment setup")
+                                    : gt("Environment setup & create device")
+                                }
+                                onClick={() => setShowBootstrapDrawer((open) => !open)}
+                              />
+                            }
+                          >
+                            <Wrench className="size-3.5" />
+                          </TooltipTrigger>
+                          <TooltipPopup>
+                            {showBootstrapDrawer
+                              ? gt("Hide environment setup")
+                              : gt("Environment setup & create device")}
+                          </TooltipPopup>
+                        </Tooltip>
+                      </div>
+                    </div>
+
+                    {showBootstrapDrawer ? (
+                      <DeviceBootstrapPanel
+                        environmentId={environmentId}
+                        state={state}
+                        compact
+                        onOpenBrowserMobileViewport={openBrowserMobileViewport}
+                        onCompleted={() => setShowBootstrapDrawer(false)}
+                      />
+                    ) : null}
+
                     {grouped.map((group) => (
-                      <section key={group.platform} className="space-y-3">
-                        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                          <Smartphone className="size-4 shrink-0" />
-                          <h3 className="font-medium">
+                      <section key={group.platform} className="space-y-2">
+                        <div className="flex items-center justify-between px-1">
+                          <h3 className="text-2xs font-medium tracking-wide text-secondary-label uppercase">
                             {group.platform === "ios"
                               ? gt("iOS Simulators")
                               : gt("Android Emulators")}
                           </h3>
+                          <span className="text-2xs text-muted-foreground tabular-nums">
+                            {group.devices.length}
+                          </span>
                         </div>
-                        <DiscoveryList>
-                          {group.devices.map((device) => (
-                            <div
-                              key={deviceKey(device)}
-                              className="flex items-center gap-3 px-3 py-3"
-                            >
-                              <span className="grid size-8 shrink-0 place-items-center rounded-md border border-border/60">
-                                <Smartphone className="size-4" />
-                              </span>
-                              <div className="flex min-w-0 flex-1 flex-col">
-                                <span className="truncate text-sm font-medium text-foreground">
-                                  {device.name}
-                                </span>
-                                <span className="truncate text-xs text-muted-foreground">
-                                  {`${state.hosts.find((host) => host.id === device.hostId)?.label} · ${device.version} · ${device.booted ? gt("Running", { $context: "device state" }) : gt("Stopped", { $context: "device state" })}`}
-                                </span>
-                              </div>
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                disabled={pendingDeviceKey !== null}
-                                aria-label={
-                                  device.booted
-                                    ? gt("Open {name}", { name: device.name })
-                                    : gt("Start {name}", { name: device.name })
-                                }
-                                onClick={() => void selectDevice(deviceKey(device))}
+                        <div className="flex flex-col gap-2">
+                          {group.devices.map((device) => {
+                            const key = deviceKey(device);
+                            const isStarting = pendingDeviceKey === key;
+                            const isStopping = stoppingDeviceKey === key;
+                            const hostText = localizeHostLabel(device.hostId);
+                            const stateText = device.booted
+                              ? gt("Running", { $context: "device state" })
+                              : gt("Stopped", { $context: "device state" });
+                            return (
+                              <div
+                                key={key}
+                                data-device-card={device.id}
+                                className="pmx-artifact-card flex items-center gap-3 rounded-2xl px-3.5 py-3"
                               >
-                                {pendingDeviceKey === deviceKey(device) ? (
-                                  <Spinner size="xs" />
-                                ) : device.booted ? (
-                                  <ArrowUpRight />
-                                ) : (
-                                  <Play />
-                                )}
-                                {device.booted
-                                  ? gt("Open", { $context: "verb, opens a running device" })
-                                  : gt("Start", { $context: "verb, boots a device" })}
-                              </Button>
-                            </div>
-                          ))}
-                        </DiscoveryList>
+                                <span
+                                  className={cn(
+                                    "relative grid size-9 shrink-0 place-items-center rounded-xl border",
+                                    device.booted
+                                      ? "border-success/35 bg-success/12 text-success"
+                                      : "border-border/70 bg-muted/45 text-muted-foreground",
+                                  )}
+                                >
+                                  <Smartphone className="size-4" />
+                                  <span
+                                    aria-hidden
+                                    className={cn(
+                                      "absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-card",
+                                      device.booted ? "bg-success" : "bg-muted-foreground/45",
+                                    )}
+                                  />
+                                </span>
+                                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                                  <span className="truncate text-sm font-medium text-foreground">
+                                    {device.name}
+                                  </span>
+                                  <span className="truncate text-xs text-secondary-label">
+                                    {`${hostText} · ${device.version} · ${stateText}`}
+                                  </span>
+                                </div>
+                                <div className="flex shrink-0 items-center gap-1.5">
+                                  {device.booted && !device.physical ? (
+                                    <Tooltip>
+                                      <TooltipTrigger
+                                        render={
+                                          <Button
+                                            variant="ghost-destructive"
+                                            size="icon-xs"
+                                            disabled={isStopping || pendingDeviceKey !== null}
+                                            aria-label={gt("Power off {name}", {
+                                              name: device.name,
+                                            })}
+                                            onClick={() => void stopDeviceFromPicker(device)}
+                                          />
+                                        }
+                                      >
+                                        {isStopping ? (
+                                          <Spinner size="xs" />
+                                        ) : (
+                                          <Power className="size-3.5" />
+                                        )}
+                                      </TooltipTrigger>
+                                      <TooltipPopup>{gt("Power off device")}</TooltipPopup>
+                                    </Tooltip>
+                                  ) : null}
+                                  <button
+                                    type="button"
+                                    disabled={pendingDeviceKey !== null || isStopping}
+                                    aria-label={
+                                      device.booted
+                                        ? gt("Open {name}", { name: device.name })
+                                        : gt("Start {name}", { name: device.name })
+                                    }
+                                    onClick={() => void selectDevice(key)}
+                                    className="pmx-plan-cta-pill inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-3 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-55"
+                                  >
+                                    {isStarting ? (
+                                      <Spinner size="xs" />
+                                    ) : device.booted ? (
+                                      <ArrowUpRight className="size-3.5" />
+                                    ) : (
+                                      <Play className="size-3" />
+                                    )}
+                                    <span>
+                                      {device.booted
+                                        ? gt("Open", { $context: "verb, opens a running device" })
+                                        : gt("Start", { $context: "verb, boots a device" })}
+                                    </span>
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
                       </section>
                     ))}
+
+                    <div className="flex items-center justify-between gap-2 px-1 pt-1 text-2xs text-muted-foreground">
+                      <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+                        <Clock className="size-3 shrink-0 opacity-75" />
+                        <span className="truncate">
+                          {idleShutdownMinutes > 0
+                            ? gt("Auto-shuts down idle emulators after {minutes} min", {
+                                minutes: idleShutdownMinutes,
+                              })
+                            : gt("Idle emulator auto-shutdown is off")}
+                        </span>
+                      </span>
+                    </div>
                   </div>
                 ) : null}
                 {hostReady &&
@@ -406,31 +588,11 @@ export function DevicePanel(props: {
                     </T>
                   </p>
                 ) : null}
-                {loaded && !hostBusy ? (
-                  <div
-                    className={cn(
-                      "flex flex-wrap items-center gap-2",
-                      grouped.length > 0 ? "self-start" : "self-center",
-                    )}
-                  >
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => void list({ environmentId, input: {} })}
-                    >
+                {loaded && !hostBusy && grouped.length === 0 ? (
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <Button variant="outline" size="sm" onClick={refreshDevices}>
                       <T>Refresh devices</T>
                     </Button>
-                    {grouped.length > 0 ? (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="gap-1.5"
-                        onClick={() => setShowBootstrapDrawer((open) => !open)}
-                      >
-                        <Wrench className="size-3.5" />
-                        <span>{showBootstrapDrawer ? "收起环境配置" : "环境配置 / 新建设备"}</span>
-                      </Button>
-                    ) : null}
                   </div>
                 ) : null}
               </div>

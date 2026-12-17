@@ -8,7 +8,7 @@ import type {
   EnvironmentId,
   ThreadId,
 } from "@prismux/core-contracts";
-import { Bot, Hand, RotateCcw, ShieldAlert } from "lucide-react";
+import { Bot, Hand, Power, RefreshCw, RotateCcw, ShieldAlert } from "lucide-react";
 import { useGT } from "gt-react";
 import { useRef, useState } from "react";
 import {
@@ -47,6 +47,7 @@ export function DeviceWorkspace(props: {
   const [screenshotError, setScreenshotError] = useState<string | null>(null);
   const [pendingCloseKind, setPendingCloseKind] = useState<"close" | "powerOff" | null>(null);
   const [controlPending, setControlPending] = useState(false);
+  const [streamResetNonce, setStreamResetNonce] = useState(0);
   const setControlCmd = useAtomCommand(deviceEnvironment.setControl, { reportFailure: false });
 
   const isAiActive = props.sessionActivity?.aiActive === true;
@@ -123,50 +124,82 @@ export function DeviceWorkspace(props: {
   return (
     <>
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-        {showControlBanner ? (
-          <div
-            data-device-ai-control-banner="1"
-            className={
-              isUserTakeover
-                ? "flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/25 bg-amber-500/10 px-3 py-1.5 text-xs text-foreground"
-                : "flex flex-wrap items-center justify-between gap-2 border-b border-primary/25 bg-primary/10 px-3 py-1.5 text-xs text-foreground"
-            }
-          >
-            <span className="flex min-w-0 items-center gap-1.5 font-medium">
-              {isUserTakeover ? (
-                <Hand className="size-3.5 shrink-0 text-amber-500" />
-              ) : (
-                <Bot className="size-3.5 shrink-0 animate-pulse text-primary" />
-              )}
-              <span className="truncate">
-                {isUserTakeover
-                  ? "你已接管控制（AI 操作已暂停）"
-                  : (props.sessionActivity?.lastAction ?? "AI 正在调试此模拟器")}
-              </span>
+        {/* Compact tri-mode running header: status, AI control toggle, quick reconnect, and prominent Stop Emulator action */}
+        <div
+          data-device-workspace-header="1"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-background/80 px-3 py-1.5 text-xs backdrop-blur-sm [[data-pmx-glass='1']_&]:border-white/15 [[data-pmx-glass='1']_&]:bg-card/35"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <span aria-hidden className="size-2 shrink-0 rounded-full bg-success shadow-xs" />
+            <span className="truncate font-medium text-foreground">{props.device.name}</span>
+            <span className="hidden shrink-0 text-2xs text-muted-foreground @[340px]:inline">
+              {props.device.version}
             </span>
-            {props.threadId ? (
+            {showControlBanner ? (
+              <span
+                data-device-ai-control-banner="1"
+                className={
+                  isUserTakeover
+                    ? "inline-flex min-w-0 items-center gap-1 rounded-full border border-warning/30 bg-warning-surface px-2 py-0.5 text-2xs font-medium text-warning-foreground"
+                    : "inline-flex min-w-0 items-center gap-1 rounded-full border border-primary/30 bg-primary/12 px-2 py-0.5 text-2xs font-medium text-primary"
+                }
+              >
+                {isUserTakeover ? (
+                  <Hand className="size-3 shrink-0" />
+                ) : (
+                  <Bot className="size-3 shrink-0 animate-pulse" />
+                )}
+                <span className="truncate">
+                  {isUserTakeover
+                    ? gt("Manual control")
+                    : (props.sessionActivity?.lastAction ?? gt("AI debugging"))}
+                </span>
+              </span>
+            ) : null}
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {showControlBanner && props.threadId ? (
               <Button
                 size="xs"
                 variant={isUserTakeover ? "default" : "outline"}
                 disabled={controlPending}
-                className="h-6 gap-1 px-2 text-[11px]"
                 onClick={() => toggleControlMode(isUserTakeover ? "ai" : "user")}
               >
                 {isUserTakeover ? (
                   <>
                     <RotateCcw className="size-3" />
-                    <span>交还 AI</span>
+                    <span>{gt("Hand back to AI")}</span>
                   </>
                 ) : (
                   <>
                     <Hand className="size-3" />
-                    <span>接管控制</span>
+                    <span>{gt("Take over")}</span>
                   </>
                 )}
               </Button>
             ) : null}
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={gt("Reconnect video stream")}
+              title={gt("Reconnect video stream")}
+              onClick={() => setStreamResetNonce((n) => n + 1)}
+            >
+              <RefreshCw className="size-3.5" />
+            </Button>
+            <Button
+              size="xs"
+              variant="destructive-outline"
+              data-device-power-off-button="1"
+              onClick={() => requestClose("powerOff")}
+            >
+              <Power className="size-3" />
+              <span>
+                {props.hostKind === "simlock" ? gt("Return device") : gt("Stop emulator")}
+              </span>
+            </Button>
           </div>
-        ) : null}
+        </div>
         {pendingCloseKind ? (
           <div
             role="alert"
@@ -176,23 +209,17 @@ export function DeviceWorkspace(props: {
               <ShieldAlert className="size-3.5 shrink-0" />
               <span>
                 {pendingCloseKind === "powerOff"
-                  ? "AI 正在调试该设备，确认关闭电源吗？"
-                  : "AI 正在调试该设备，确认关闭模拟器面板吗？"}
+                  ? gt("AI is currently debugging this device. Stop and power it off anyway?")
+                  : gt("AI is currently debugging this device. Close the panel anyway?")}
               </span>
             </span>
             <div className="flex items-center gap-1.5">
-              <Button
-                size="xs"
-                variant="outline"
-                className="h-6 px-2 text-[11px]"
-                onClick={() => setPendingCloseKind(null)}
-              >
-                继续观察
+              <Button size="xs" variant="outline" onClick={() => setPendingCloseKind(null)}>
+                {gt("Keep watching")}
               </Button>
               <Button
                 size="xs"
                 variant="destructive"
-                className="h-6 px-2 text-[11px]"
                 onClick={() => {
                   const kind = pendingCloseKind;
                   setPendingCloseKind(null);
@@ -200,7 +227,7 @@ export function DeviceWorkspace(props: {
                   else props.onClose();
                 }}
               >
-                确认关闭
+                {gt("Confirm stop")}
               </Button>
             </div>
           </div>
@@ -212,6 +239,7 @@ export function DeviceWorkspace(props: {
         ) : null}
         <div className="min-h-0 flex-1">
           <DeviceStreamView
+            key={streamResetNonce}
             environmentId={props.environmentId}
             platform={props.device.platform}
             deviceName={props.device.name}

@@ -289,6 +289,15 @@ export type PortAttributionConfidence = "cwd" | "command" | "none";
 
 export type PortServiceProtocol = "http" | "https" | "unknown";
 
+export type PortDeviceRole =
+  | "emulator-adb"
+  | "emulator-console"
+  | "emulator-grpc"
+  | "emulator-netsim"
+  | "adb-server"
+  | "device-hub"
+  | "agent-device";
+
 export interface ListeningPortEntry {
   id: string;
   port: number;
@@ -305,6 +314,10 @@ export interface ListeningPortEntry {
   scope: ListeningPortScope;
   attributionConfidence: PortAttributionConfidence;
   isContainer: boolean;
+  /** True when the listening socket belongs to a mobile emulator, ADB, or Prismux device bridge. */
+  isDeviceToolchain?: boolean;
+  /** Specific emulator / device toolchain role when `isDeviceToolchain` is true. */
+  deviceRole?: PortDeviceRole;
   workspace: string | null;
   protected: boolean;
   protectedReason?: string;

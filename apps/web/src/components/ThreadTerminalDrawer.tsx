@@ -1499,8 +1499,42 @@ function TerminalSidebarGroup({
               onDragEnd={() => {
                 dispatchSplitDragEvent(false, null);
               }}
+              onMouseDown={(event) => {
+                if (canOperateTerminal && event.button === 1) {
+                  event.preventDefault();
+                  event.currentTarget.dataset.middlePressed = "1";
+                }
+              }}
+              onMouseLeave={(event) => {
+                delete event.currentTarget.dataset.middlePressed;
+              }}
+              onMouseUp={(event) => {
+                if (canOperateTerminal && event.button === 1) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  if (event.currentTarget.dataset.middlePressed === "1") {
+                    delete event.currentTarget.dataset.middlePressed;
+                    event.currentTarget.dataset.middleClosed = "1";
+                    onCloseTerminal(terminalId);
+                    const node = event.currentTarget;
+                    queueMicrotask(() => {
+                      delete node.dataset.middleClosed;
+                    });
+                  }
+                }
+              }}
+              onAuxClick={(event) => {
+                if (!canOperateTerminal || event.button !== 1) return;
+                event.preventDefault();
+                event.stopPropagation();
+                if (event.currentTarget.dataset.middleClosed === "1") {
+                  delete event.currentTarget.dataset.middleClosed;
+                  return;
+                }
+                onCloseTerminal(terminalId);
+              }}
               className={cn(
-                "group/tab flex h-6 w-full items-center gap-0.5 rounded-md pr-2 pl-1.5 text-xs",
+                "group/tab flex h-6 w-full items-center gap-0.5 rounded-md pr-2 pl-1.5 text-xs [-webkit-app-region:no-drag]",
                 isActive
                   ? "bg-accent text-foreground"
                   : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
