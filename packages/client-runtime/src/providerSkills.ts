@@ -141,7 +141,11 @@ export function resolveProviderSkillsForCwd(
   provider: ServerProvider,
   cwd: string | null | undefined,
 ): ServerProvider["skills"] {
-  return resolveProviderWorkspaceSnapshot(provider, cwd)?.skills ?? provider.skills;
+  const workspaceSkills = resolveProviderWorkspaceSnapshot(provider, cwd)?.skills;
+  if (!workspaceSkills || workspaceSkills.length === 0) {
+    return provider.skills;
+  }
+  return workspaceSkills;
 }
 
 export function resolveProviderSlashCommandsForCwd(

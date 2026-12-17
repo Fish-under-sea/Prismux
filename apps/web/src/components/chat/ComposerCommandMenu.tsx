@@ -192,6 +192,37 @@ export function groupComposerCommandMenuItems(
     }));
   }
 
+  if (triggerKind === "skill") {
+    const personal: ComposerCommandItem[] = [];
+    const builtin: ComposerCommandItem[] = [];
+    for (const item of items) {
+      if (
+        item.type === "skill" &&
+        classifyComposerSkillCategory(resolveProviderSkillSourceKind(item.skill)) === "personal"
+      ) {
+        personal.push(item);
+      } else {
+        builtin.push(item);
+      }
+    }
+    const result: Array<{ key: string; label: string | null; items: ComposerCommandItem[] }> = [];
+    if (personal.length > 0) {
+      result.push({
+        key: "skill-section:personal",
+        label: slashLabels?.personalSkills ?? "个人技能",
+        items: personal,
+      });
+    }
+    if (builtin.length > 0) {
+      result.push({
+        key: "skill-section:builtin",
+        label: slashLabels?.builtinSkills ?? "自带技能",
+        items: builtin,
+      });
+    }
+    return result.length > 0 ? result : [{ key: "default", label: null, items }];
+  }
+
   if (triggerKind === "slash-command") {
     type SlashSectionBucket =
       | "agent-commands"
@@ -310,7 +341,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
             aria-label={
               props.triggerKind ? m(LISTBOX_LABEL_BY_TRIGGER[props.triggerKind]) : undefined
             }
-            className="max-h-72 min-h-0 scroll-pb-6"
+            className="max-h-96 min-h-0 scroll-pb-6"
           >
             {groups.map((group) => (
               <CommandGroup key={group.key}>
@@ -580,18 +611,8 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
               {gt("Native")}
             </Badge>
           ) : slashCommandSource === "prismux" ? (
-            <Badge
-              className="ms-auto shrink-0"
-              variant="outline"
-              data-command-source="prismux"
-              data-overrides-native={slashOverridesNative ? "1" : undefined}
-              title={
-                slashOverridesNative
-                  ? gt("Handled by Prismux extension instead of the Agent's same-name command")
-                  : undefined
-              }
-            >
-              {slashOverridesNative ? gt("Prismux override") : gt("Prismux")}
+            <Badge className="ms-auto shrink-0" variant="outline" data-command-source="prismux">
+              {gt("Prismux")}
             </Badge>
           ) : null}
         </span>

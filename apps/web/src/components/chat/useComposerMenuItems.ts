@@ -60,6 +60,7 @@ import {
   classifyProviderSlashCommandAsSkill,
   isEgoBrowserIdentifier,
   isHiddenSlashCommand,
+  isInternalOnlySkillCommand,
   normalizeSlashCommandKey,
   resolveBundledSkillCommandPresentation,
   resolveSkillPresentation,
@@ -294,7 +295,6 @@ export function buildComposerSlashTriggerItems(input: {
             type: "slash-command",
             command: "btw",
             commandSource: "prismux",
-            ...(nativeAdvertisedCommandKeys.has("btw") ? { overridesNativeCommand: true } : {}),
             label: "/btw",
             description: resolveSlashCommandPresentation(
               "btw",
@@ -303,29 +303,6 @@ export function buildComposerSlashTriggerItems(input: {
             ).description,
             ...(btwDescriptionOverride ? { descriptionOverride: btwDescriptionOverride } : {}),
           },
-          // Keep `/side` searchable when explicitly typed without duplicating `/btw` on bare `/`.
-          ...(query.length > 0 && ("side".includes(query) || "侧聊".includes(query))
-            ? ([
-                {
-                  id: "slash:side",
-                  type: "slash-command",
-                  command: "side",
-                  commandSource: "prismux",
-                  ...(nativeAdvertisedCommandKeys.has("side")
-                    ? { overridesNativeCommand: true }
-                    : {}),
-                  label: "/side",
-                  description: resolveSlashCommandPresentation(
-                    "side",
-                    input.labels.askSideQuestion,
-                    btwDescriptionOverride,
-                  ).description,
-                  ...(btwDescriptionOverride
-                    ? { descriptionOverride: btwDescriptionOverride }
-                    : {}),
-                },
-              ] as const)
-            : []),
         ] as const)
       : []),
     ...(prismuxBrowserDispatchMode !== null
@@ -335,9 +312,6 @@ export function buildComposerSlashTriggerItems(input: {
             type: "slash-command",
             command: "browser",
             commandSource: "prismux",
-            ...(activeAgentUsesEgoBrowser && nativeAdvertisedCommandKeys.has("browser")
-              ? { overridesNativeCommand: true }
-              : {}),
             label: "/browser",
             description: browserDescription,
             descriptionOverride: browserDescription,
@@ -346,54 +320,45 @@ export function buildComposerSlashTriggerItems(input: {
           },
         ] as const)
       : []),
-    ...(input.freshSessionAvailable
-      ? ([
-          {
-            id: "slash:clear",
-            type: "slash-command",
-            command: "clear",
-            commandSource: "prismux",
-            ...(nativeAdvertisedCommandKeys.has("clear") ? { overridesNativeCommand: true } : {}),
-            label: "/clear",
-            description: resolveSlashCommandPresentation("clear", input.labels.freshSession)
-              .description,
-          },
-        ] as const)
-      : []),
   ] satisfies ReadonlyArray<Extract<ComposerCommandItem, { type: "slash-command" }>>;
 
-  // Promote `ego-browser` out of the skills folder into Prismux `/browser`.
-  const slashMenuSkills = rawSlashMenuSkills.filter((skill) => !isEgoBrowserIdentifier(skill.name));
-  const providerSlashCommandItems = allProviderMenuCommands
-    .filter((command) => {
-      const normalized = normalizeSlashCommandKey(command.name);
-      if (isHiddenSlashCommand(normalized)) return false;
-      if (isEgoBrowserIdentifier(normalized)) return false;
-      if (normalized === "compact" || normalized === "compress" || normalized === "compact-context")
-        return false;
-      if (normalized === "plan") return false;
-      if (normalized === "browser" && prismuxBrowserDispatchMode !== null) return false;
-      if (normalized === "model") return false;
-      if ((normalized === "btw" || normalized === "side") && showUniversalBtw) return false;
-      if (normalized === "clear" && input.freshSessionAvailable) return false;
-      return true;
-    })
-    .map((command) => {
-      const normalized = normalizeSlashCommandKey(command.name);
-      const fallbackDescription =
-        normalized === "compact"
-          ? command.description || input.labels.compactConversation
-          : normalized === "browser"
-            ? command.description || input.labels.invokeBrowser
-            : (command.description ?? command.input?.hint ?? input.labels.runProviderCommand);
-      const skillCategory = classifyProviderSlashCommandAsSkill(
-        command.name,
-        command.description ?? "",
-        knownPersonalSkillNames,
-      );
-      const descriptionOverride =
-        skillCategory === null && normalized === "compact" ? compactDescriptionOverride : undefined;
-      return {
+  // Promote `ego-browser` out of the skills folder into Prismux `/browser`, and drop internal-only helper skills.
+  const slashMenuSkills = rawSlashMenuSkills.filter(
+    (skill) => !isEgoBrowserIdentifier(skill.name) && !isInternalOnlySkillCommand(skill.name),
+  );
+  const providerSlashCommandItems = allProviderMenuCommands.flatMap((command) => {
+    const normalized = normalizeSlashCommandKey(command.name);
+    if (!normalized) return [];
+    if (isEgoBrowserIdentifier(normalized)) return [];
+    if (isInternalOnlySkillCommand(normalized)) return [];
+    if (normalized === "compact" || normalized === "compress" || normalized === "compact-context")
+      return [];
+    if (normalized === "plan") return [];
+    if (normalized === "browser" && prismuxBrowserDispatchMode !== null) return [];
+    if (normalized === "model") return [];
+    if ((normalized === "btw" || normalized === "side") && showUniversalBtw) return [];
+
+    // Classify skills BEFORE applying hidden non-skill command filters so built-in native skills
+    // (e.g. `antigravity-guide`, `agy-customizations`, `run-workflow`, `plugin`) are NEVER dropped.
+    const skillCategory = classifyProviderSlashCommandAsSkill(
+      command.name,
+      command.description ?? "",
+      knownPersonalSkillNames,
+    );
+    if (skillCategory === null && isHiddenSlashCommand(normalized)) {
+      return [];
+    }
+
+    const fallbackDescription =
+      normalized === "compact"
+        ? command.description || input.labels.compactConversation
+        : normalized === "browser"
+          ? command.description || input.labels.invokeBrowser
+          : (command.description ?? command.input?.hint ?? input.labels.runProviderCommand);
+    const descriptionOverride =
+      skillCategory === null && normalized === "compact" ? compactDescriptionOverride : undefined;
+    return [
+      {
         id: `provider-slash-command:${input.selectedProvider}:${command.name}`,
         type: "provider-slash-command" as const,
         provider: input.selectedProvider,
@@ -414,8 +379,9 @@ export function buildComposerSlashTriggerItems(input: {
               ).description,
         ...(descriptionOverride ? { descriptionOverride } : {}),
         ...(skillCategory !== null ? { skillCategory } : {}),
-      };
-    });
+      },
+    ];
+  });
   const skillItems = slashMenuSkills.map((skill) => {
     const fallbackDescription =
       skill.shortDescription ??
@@ -445,15 +411,45 @@ export function buildComposerSkillTriggerItems(input: {
   readonly query: string;
   readonly selectedProvider: ProviderDriverKind;
   readonly selectedProviderSkills: ServerProvider["skills"];
+  readonly selectedProviderSlashCommands?: ServerProvider["slashCommands"] | undefined;
   readonly labels: {
     readonly runProviderSkill: string;
     readonly formatScopedSkill: (scope: string) => string;
   };
 }): ComposerCommandItem[] {
-  const visibleSkills = input.selectedProviderSkills.filter(
-    (skill) => !isEgoBrowserIdentifier(skill.name),
-  );
-  const searchedSkills = searchProviderSkills(visibleSkills, input.query);
+  const seenSkillKeys = new Set<string>();
+  const combinedSkills: Array<ServerProvider["skills"][number]> = [];
+  for (const skill of input.selectedProviderSkills) {
+    if (isEgoBrowserIdentifier(skill.name) || isInternalOnlySkillCommand(skill.name)) continue;
+    const key = normalizeSlashCommandKey(skill.name);
+    if (!key || seenSkillKeys.has(key)) continue;
+    seenSkillKeys.add(key);
+    combinedSkills.push(skill);
+  }
+  // Also surface built-in/personal skills advertised via `slashCommands` (Claude SDK / AGY ACP)
+  // so `$` skill search discovers every native skill alongside disk-scanned skills.
+  for (const command of input.selectedProviderSlashCommands ?? []) {
+    const key = normalizeSlashCommandKey(command.name);
+    if (
+      !key ||
+      seenSkillKeys.has(key) ||
+      isEgoBrowserIdentifier(key) ||
+      isInternalOnlySkillCommand(key)
+    ) {
+      continue;
+    }
+    const category = classifyProviderSlashCommandAsSkill(command.name, command.description ?? "");
+    if (category === null) continue;
+    seenSkillKeys.add(key);
+    combinedSkills.push({
+      name: command.name,
+      path: `${input.selectedProvider}:native-skill:${command.name}`,
+      scope: category === "personal" ? "user" : "system",
+      enabled: true,
+      ...(command.description ? { description: command.description } : {}),
+    });
+  }
+  const searchedSkills = searchProviderSkills(combinedSkills, input.query);
   const orderedSkills =
     input.query.trim().length === 0
       ? [
@@ -725,6 +721,7 @@ export function useComposerMenuItems({
         query: composerTrigger.query,
         selectedProvider,
         selectedProviderSkills,
+        selectedProviderSlashCommands,
         labels: {
           runProviderSkill: gt("Run provider skill"),
           formatScopedSkill: (scope) => gt("{scope} skill", { scope }),

@@ -194,6 +194,8 @@ interface AntigravityProviderOptions {
   readonly hydrateCatalog?: Effect.Effect<void>;
   readonly maintenanceCapabilities?: ProviderMaintenanceCapabilities;
   readonly auth?: { readonly type: string; readonly label: string };
+  /** Discovers machine-level user, plugin, and built-in AGY skills during startup & health checks. */
+  readonly discoverMachineSkills?: Effect.Effect<ServerProvider["skills"]>;
   /** Modes the last session advertised, saved because initialize alone does not report them. */
   readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly rememberRuntimeModes?: (modes: ReadonlyArray<RuntimeMode>) => Effect.Effect<void>;
@@ -348,6 +350,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
               : `Antigravity did not respond to its local health check within ${timeoutMs / 1_000} seconds.`;
     const supportsTextGeneration =
       initialized !== undefined ? yield* options.supportsTextGeneration : false;
+    const machineSkills =
+      !missingInstallation && options.discoverMachineSkills
+        ? yield* options.discoverMachineSkills.pipe(Effect.orElseSucceed(() => undefined))
+        : undefined;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const applyCheck = (state: AntigravityProviderState) => {
       if (state.authRevision !== before.authRevision) return state;
@@ -378,7 +384,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
                 workspaceSnapshots: [],
                 supportsTextGeneration: false,
               }
-            : {}),
+            : machineSkills && machineSkills.length > 0
+              ? { skills: machineSkills }
+              : {}),
           ...(initialized !== undefined
             ? {
                 supportsTextGeneration:
@@ -488,7 +496,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
                     ...(workspace?.slashCommands?.length || draft.slashCommands.length
                       ? {}
                       : { slashCommandsPending: true }),
-                    skills: workspace?.skills ?? discoveredSkills.get(cwd) ?? [],
+                    skills:
+                      (workspace?.skills?.length ?? 0) > 0
+                        ? workspace!.skills
+                        : (discoveredSkills.get(cwd) ?? draft.skills),
                   },
                 ].slice(-MAX_WORKSPACE_SNAPSHOTS),
               }
@@ -534,9 +545,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
               checkedAt: updatedAt,
               slashCommands,
               skills:
-                existingWorkspaces.find((entry) => isSameWorkspaceCwd(entry.cwd, cwd))?.skills ??
-                discoveredSkills.get(cwd) ??
-                [],
+                (existingWorkspaces.find((entry) => isSameWorkspaceCwd(entry.cwd, cwd))?.skills
+                  ?.length ?? 0) > 0
+                  ? existingWorkspaces.find((entry) => isSameWorkspaceCwd(entry.cwd, cwd))!.skills
+                  : (discoveredSkills.get(cwd) ?? state.draft.skills),
             },
           ].slice(-MAX_WORKSPACE_SNAPSHOTS)
         : existingWorkspaces.length > 0 && slashCommands.length > 0

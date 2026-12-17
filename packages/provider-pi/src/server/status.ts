@@ -52,6 +52,10 @@ import {
 import { EMPTY_PI_MODEL_CAPABILITIES, piModelCapabilities } from "./modelCapabilities.ts";
 import { isPiGoogleSubscriptionSubProvider } from "./subscriptionPolicy.ts";
 import {
+  discoverProviderDiskSkillsSync,
+  mergeDiscoveredSkills,
+} from "@prismux/provider-core/server/diskSkills";
+import {
   parsePiDiscoveredCommands,
   withPiBuiltinSlashCommands,
   type PiDiscoveredCommands,
@@ -277,6 +281,18 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
   );
   const discoveredModels = yield* Effect.fromResult(parseDiscoveredModels(modelsData, stateData));
   const { slashCommands, skills } = parsePiDiscoveredCommands(commandsData);
+  const diskPiSkills = discoverProviderDiskSkillsSync({
+    homeSubdirs: [
+      { segments: [".pi", "agent", "skills"], scope: "user" },
+      { segments: [".pi", "skills"], scope: "user" },
+    ],
+    projectSubdirs: [
+      [".pi", "skills"],
+      [".agents", "skills"],
+    ],
+    cwd,
+  });
+  const mergedPiSkills = mergeDiscoveredSkills(skills, diskPiSkills);
   const textGenerationModelSlugs = yield* Fiber.join(textGenerationModelSlugsFiber);
   // Pi lists only models of providers it holds credentials for, including extension, virtual and
   // --api-key ones. Turns need only the provider's credentials, so uncatalogued model ids still run.
@@ -300,7 +316,7 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
   return {
     models: modelsWithTextGenFlag,
     slashCommands: withPiBuiltinSlashCommands(slashCommands),
-    skills,
+    skills: mergedPiSkills,
     authenticated: discoveredModels.length > 0,
     unavailableActiveModel:
       activeProvider !== undefined &&
@@ -330,7 +346,19 @@ export const discoverPiCommandsForCwd = Effect.fn("discoverPiCommandsForCwd")(
       resolveProviderProbeTimeoutMs("pi", PI_RPC_DISCOVERY_TIMEOUT_MS, environment),
     );
     const { slashCommands, skills } = parsePiDiscoveredCommands(commandsData);
-    return { slashCommands: withPiBuiltinSlashCommands(slashCommands), skills };
+    const diskPiSkills = discoverProviderDiskSkillsSync({
+      homeSubdirs: [
+        { segments: [".pi", "agent", "skills"], scope: "user" },
+        { segments: [".pi", "skills"], scope: "user" },
+      ],
+      projectSubdirs: [
+        [".pi", "skills"],
+        [".agents", "skills"],
+      ],
+      cwd,
+    });
+    const mergedPiSkills = mergeDiscoveredSkills(skills, diskPiSkills);
+    return { slashCommands: withPiBuiltinSlashCommands(slashCommands), skills: mergedPiSkills };
   },
   Effect.scoped,
   (effect, _settings, environment) => {
