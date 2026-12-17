@@ -90,6 +90,10 @@ import {
 } from "./TimelineRowParts";
 import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
 import {
+  ComposerSlashCommandChip,
+  collectLeadingSlashCommandTokens,
+} from "./ComposerSlashCommandChip";
+import {
   resolvePreviewAnnotationImage,
   userMessageFileLabel,
 } from "./TimelineUserMessageRow.logic";
@@ -1284,6 +1288,7 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
 });
 
 const USER_MESSAGE_MARKDOWN: MarkdownExtensions = { userMessage: true, leadingWhitespace: true };
+const BLOCK_MARKDOWN_LINE_START_RE = /^(?:[ \t]{0,3}(?:#{1,6}\s|>|```|~~~|[-*+]\s|\d+\.\s|\|))/;
 
 const UserMessageBody = memo(function UserMessageBody(props: {
   text: string;
@@ -1295,18 +1300,108 @@ const UserMessageBody = memo(function UserMessageBody(props: {
   if (props.text.length === 0) {
     return null;
   }
+  const leadingSlashTokens = collectLeadingSlashCommandTokens(props.text, {
+    allowEndOfText: true,
+  });
+  if (leadingSlashTokens.length === 0) {
+    return (
+      <ChatMarkdown
+        text={props.text}
+        cwd={props.markdownCwd}
+        threadRef={ctx.threadRef ?? undefined}
+        skills={props.skills}
+        className="text-inherit text-sm leading-snug user-message-markdown"
+        lineBreaks
+        parseRawHtml={false}
+        extensions={USER_MESSAGE_MARKDOWN}
+        renderContextReference={props.renderContextReference}
+        headingLevelOffset={MESSAGE_HEADING_LEVEL}
+      />
+    );
+  }
+
+  const lastToken = leadingSlashTokens[leadingSlashTokens.length - 1]!;
+  let remainderStart = lastToken.end;
+  const startsWithNewline =
+    props.text[remainderStart] === "\n" || props.text[remainderStart] === "\r";
+  if (props.text[remainderStart] === " " || props.text[remainderStart] === "\t") {
+    remainderStart += 1;
+  } else if (props.text[remainderStart] === "\r" && props.text[remainderStart + 1] === "\n") {
+    remainderStart += 2;
+  } else if (props.text[remainderStart] === "\n") {
+    remainderStart += 1;
+  }
+  const remainder = props.text.slice(remainderStart);
+  const inlineWithFirstParagraph =
+    remainder.length > 0 && !startsWithNewline && !BLOCK_MARKDOWN_LINE_START_RE.test(remainder);
+
+  const chipElements = leadingSlashTokens.map((token, index) => (
+    <span
+      key={`${token.start}:${token.command}`}
+      data-user-message-slash-chip={token.command}
+      data-markdown-copy={
+        index < leadingSlashTokens.length - 1 || remainder.length > 0
+          ? `${token.source} `
+          : token.source
+      }
+      className={cn(
+        "inline-block align-baseline",
+        inlineWithFirstParagraph || index < leadingSlashTokens.length - 1 ? "mr-1.5" : undefined,
+      )}
+    >
+      <ComposerSlashCommandChip command={token.command} interactive={false} variant="bubble" />
+    </span>
+  ));
+
+  if (remainder.length === 0) {
+    return (
+      <div
+        data-user-message-slash-chips="standalone"
+        className="flex flex-wrap items-center gap-1.5 text-inherit text-sm leading-snug"
+      >
+        {chipElements}
+      </div>
+    );
+  }
+
+  if (inlineWithFirstParagraph) {
+    return (
+      <div
+        data-user-message-slash-chips="inline"
+        className="text-inherit text-sm leading-snug [&_.user-message-markdown]:inline [&_.user-message-markdown>p:first-child]:inline"
+      >
+        {chipElements}
+        <ChatMarkdown
+          text={remainder}
+          cwd={props.markdownCwd}
+          threadRef={ctx.threadRef ?? undefined}
+          skills={props.skills}
+          className="text-inherit text-sm leading-snug user-message-markdown"
+          lineBreaks
+          parseRawHtml={false}
+          extensions={USER_MESSAGE_MARKDOWN}
+          renderContextReference={props.renderContextReference}
+          headingLevelOffset={MESSAGE_HEADING_LEVEL}
+        />
+      </div>
+    );
+  }
+
   return (
-    <ChatMarkdown
-      text={props.text}
-      cwd={props.markdownCwd}
-      threadRef={ctx.threadRef ?? undefined}
-      skills={props.skills}
-      className="text-inherit text-sm leading-snug user-message-markdown"
-      lineBreaks
-      parseRawHtml={false}
-      extensions={USER_MESSAGE_MARKDOWN}
-      renderContextReference={props.renderContextReference}
-      headingLevelOffset={MESSAGE_HEADING_LEVEL}
-    />
+    <div data-user-message-slash-chips="stacked" className="space-y-1">
+      <div className="flex flex-wrap items-center gap-1.5">{chipElements}</div>
+      <ChatMarkdown
+        text={remainder}
+        cwd={props.markdownCwd}
+        threadRef={ctx.threadRef ?? undefined}
+        skills={props.skills}
+        className="text-inherit text-sm leading-snug user-message-markdown"
+        lineBreaks
+        parseRawHtml={false}
+        extensions={USER_MESSAGE_MARKDOWN}
+        renderContextReference={props.renderContextReference}
+        headingLevelOffset={MESSAGE_HEADING_LEVEL}
+      />
+    </div>
   );
 });

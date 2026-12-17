@@ -68,6 +68,12 @@ import {
   createTurnContextInjectionTracker,
 } from "@prismux/provider-core/server/contextInjectionTracker";
 import {
+  extractProposedPlanFromAssistantText,
+  parseLeadingPlanCommand,
+  PRISMUX_STRUCTURED_PLAN_INSTRUCTIONS,
+  stripLeadingPlanCommandForProvider,
+} from "@prismux/provider-core/server/proposedPlanExtraction";
+import {
   createTurnStepTimingTracker,
   toLiveTurnTimingFields,
   toTurnTokenTimingFields,
@@ -241,7 +247,9 @@ interface TurnOwner {
   readonly runOrdinal: number;
   readonly rootNodeId: ProviderAdapter.ProviderAdapterV2TurnInput["rootNodeId"];
   readonly modelSelection: ModelSelection;
-  readonly runtimePolicy: Pick<ProviderAdapter.ProviderAdapterV2RuntimePolicy, "cwd">;
+  readonly runtimePolicy: Pick<ProviderAdapter.ProviderAdapterV2RuntimePolicy, "cwd"> & {
+    readonly interactionMode?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["interactionMode"];
+  };
 }
 
 interface ActiveTurn {
@@ -2373,6 +2381,60 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       for (const open of turn.texts.values()) {
         yield* emitText(state, turn, open.block, open.kind, (text) => text, true);
       }
+      if (
+        terminal.status === "completed" &&
+        turn.input.runtimePolicy.interactionMode === "plan" &&
+        state.subagent === undefined &&
+        turn.answer !== undefined
+      ) {
+        const extractedPlan = extractProposedPlanFromAssistantText(turn.answer);
+        if (extractedPlan !== null) {
+          const proposedPlanId = yield* idAllocator.allocate
+            .plan({
+              threadId: turn.input.threadId,
+              ...(turn.input.runId === null ? {} : { runId: turn.input.runId }),
+              driver,
+            })
+            .pipe(Effect.orDie);
+          const nativeId = `${state.sessionId}:proposed-plan:${turn.providerTurn.id}`;
+          const planStartedAt = turn.providerTurn.startedAt ?? completedAt;
+          const base = itemBase(
+            state,
+            turn,
+            nativeId,
+            "completed",
+            planStartedAt,
+            completedAt,
+            completedAt,
+          );
+          yield* emitNode(state, turn, nativeId, "plan", "completed", planStartedAt, completedAt);
+          yield* emit({
+            type: "plan.updated",
+            driver,
+            plan: {
+              id: proposedPlanId,
+              threadId: turn.input.threadId,
+              runId: turn.input.runId,
+              nodeId: base.nodeId,
+              kind: "proposed_plan",
+              status: "active",
+              markdown: extractedPlan,
+            },
+          });
+          yield* emit({
+            type: "turn_item.updated",
+            driver,
+            turnItem: {
+              ...base,
+              type: "proposed_plan",
+              title: null,
+              planId: proposedPlanId,
+              markdown: extractedPlan,
+              streaming: false,
+            },
+          });
+        }
+      }
       for (const id of turn.tools.keys()) {
         if ([...state.imageJobs.values()].some((job) => job.turn === turn && job.toolId === id))
           continue;
@@ -4456,12 +4518,23 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const promptText = Effect.fnUntraced(function* (
       turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
     ) {
-      return (yield* providerMessageTextWithAttachmentPaths({
-        text: turnInput.message.text,
+      const rawText =
+        turnInput.runtimePolicy.interactionMode === "plan" &&
+        parseLeadingPlanCommand(turnInput.message.text).matched
+          ? stripLeadingPlanCommandForProvider(turnInput.message.text)
+          : turnInput.message.text;
+      const resolved = (yield* providerMessageTextWithAttachmentPaths({
+        text: rawText,
         attachments: turnInput.message.attachments,
         resolveAttachmentPath: host.resolveAttachmentPath,
         resolveExtractedTextPath: host.resolveExtractedTextPath,
       })).trim();
+      if (turnInput.runtimePolicy.interactionMode === "plan") {
+        return resolved.length > 0
+          ? `${resolved}\n\n${PRISMUX_STRUCTURED_PLAN_INSTRUCTIONS}`
+          : PRISMUX_STRUCTURED_PLAN_INSTRUCTIONS;
+      }
+      return resolved;
     });
 
     const promptFiles = Effect.fnUntraced(function* (attachments: ReadonlyArray<ChatAttachment>) {
@@ -4926,7 +4999,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return yield* client.session.compact({ sessionID, id }).pipe(Effect.asVoid);
       }
       const location = { directory: turnInput.runtimePolicy.cwd ?? host.paths.cwd };
-      const command = bare ? commandOf(text) : undefined;
+      const isLeadingPlan =
+        turnInput.runtimePolicy.interactionMode === "plan" && parseLeadingPlanCommand(text).matched;
+      const command = bare && !isLeadingPlan ? commandOf(text) : undefined;
       if (command !== undefined) {
         const commands = yield* client.command.list({ location }).pipe(
           Effect.timeout(INVENTORY_TIMEOUT),

@@ -43,7 +43,6 @@ describe("slashCommandPolicy", () => {
       advertisedSlashCommands: [{ name: "compact", description: "" }],
       advertisedSkillNames: [],
       freshSessionAvailable: true,
-      undoAvailable: true,
       resolve: passthroughResolve,
     });
     expect(blockedArena.blocked).toBe(true);
@@ -57,7 +56,6 @@ describe("slashCommandPolicy", () => {
       advertisedSlashCommands: [{ name: "compact", description: "" }],
       advertisedSkillNames: [],
       freshSessionAvailable: true,
-      undoAvailable: false,
       resolve: passthroughResolve,
     });
     expect(blockedVs.blocked).toBe(true);
@@ -129,7 +127,6 @@ describe("slashCommandPolicy", () => {
         advertisedSlashCommands: item.advertised,
         advertisedSkillNames: [],
         freshSessionAvailable: true,
-        undoAvailable: true,
         resolve: passthroughResolve,
       });
       expect(verdict.blocked, `${item.driver} should block ${item.command}`).toBe(true);
@@ -146,7 +143,6 @@ describe("slashCommandPolicy", () => {
       advertisedSlashCommands: [{ name: "review", description: "Review changes" }],
       advertisedSkillNames: [],
       freshSessionAvailable: true,
-      undoAvailable: true,
       resolve: passthroughResolve,
     });
     expect(allowedReview).toEqual({ blocked: false });
@@ -157,7 +153,6 @@ describe("slashCommandPolicy", () => {
       advertisedSlashCommands: [{ name: "code-review", description: "Review code" }],
       advertisedSkillNames: [],
       freshSessionAvailable: true,
-      undoAvailable: true,
       resolve: passthroughResolve,
     });
     expect(allowedDynamicCodeReview).toEqual({ blocked: false });
@@ -168,7 +163,6 @@ describe("slashCommandPolicy", () => {
       advertisedSlashCommands: [{ name: "context", description: "Show context" }],
       advertisedSkillNames: [],
       freshSessionAvailable: true,
-      undoAvailable: true,
       resolve: passthroughResolve,
     });
     expect(blockedUiDuplicatedContext.blocked).toBe(true);
@@ -179,7 +173,6 @@ describe("slashCommandPolicy", () => {
       advertisedSlashCommands: [{ name: "effort", description: "Set reasoning effort" }],
       advertisedSkillNames: [],
       freshSessionAvailable: true,
-      undoAvailable: true,
       resolve: passthroughResolve,
     });
     expect(blockedUiDuplicatedEffort.blocked).toBe(true);
@@ -190,7 +183,6 @@ describe("slashCommandPolicy", () => {
       advertisedSlashCommands: [{ name: "advisor", description: "Advisor model" }],
       advertisedSkillNames: [],
       freshSessionAvailable: true,
-      undoAvailable: true,
       resolve: passthroughResolve,
     });
     expect(blockedChatUnsuitableAdvisor.blocked).toBe(true);
@@ -217,7 +209,6 @@ describe("slashCommandPolicy", () => {
       advertisedSlashCommands: [],
       advertisedSkillNames: ["tdd"],
       freshSessionAvailable: true,
-      undoAvailable: true,
       resolve: passthroughResolve,
     });
     expect(allowedSkill).toEqual({ blocked: false });
@@ -228,7 +219,6 @@ describe("slashCommandPolicy", () => {
       advertisedSlashCommands: [],
       advertisedSkillNames: [],
       freshSessionAvailable: true,
-      undoAvailable: true,
       resolve: passthroughResolve,
     });
     expect(allowedPath).toEqual({ blocked: false });
@@ -241,7 +231,6 @@ describe("slashCommandPolicy", () => {
       advertisedSlashCommands: [],
       advertisedSkillNames: [],
       freshSessionAvailable: true,
-      undoAvailable: true,
       resolve: passthroughResolve,
     });
     expect(rawModel.blocked).toBe(true);
@@ -252,7 +241,6 @@ describe("slashCommandPolicy", () => {
       advertisedSlashCommands: [],
       advertisedSkillNames: [],
       freshSessionAvailable: false,
-      undoAvailable: false,
       resolve: passthroughResolve,
     });
     expect(emptyClear.blocked).toBe(true);
@@ -264,7 +252,6 @@ describe("slashCommandPolicy", () => {
       advertisedSlashCommands: [],
       advertisedSkillNames: [],
       freshSessionAvailable: true,
-      undoAvailable: true,
       compactAvailable: true,
       resolve: passthroughResolve,
     });
@@ -276,10 +263,46 @@ describe("slashCommandPolicy", () => {
       advertisedSlashCommands: [],
       advertisedSkillNames: [],
       freshSessionAvailable: false,
-      undoAvailable: false,
       compactAvailable: false,
       resolve: passthroughResolve,
     });
     expect(blockedEmptyCompact.blocked).toBe(true);
+
+    // Universal /plan and /browser are allowed across ALL drivers (including Codex, Claude, Pi, DSH/ACP)
+    for (const driver of [codex, claude, opencode, pi, agy, acp]) {
+      expect(
+        evaluateSlashCommandSubmission({
+          text: "/plan design mobile emulator bootstrap",
+          driverKind: driver,
+          advertisedSlashCommands: [],
+          advertisedSkillNames: [],
+          freshSessionAvailable: false,
+          resolve: passthroughResolve,
+        }),
+      ).toEqual({ blocked: false });
+      expect(
+        evaluateSlashCommandSubmission({
+          text: "/browser open localhost:3000",
+          driverKind: driver,
+          advertisedSlashCommands: [],
+          advertisedSkillNames: [],
+          freshSessionAvailable: false,
+          resolve: passthroughResolve,
+        }),
+      ).toEqual({ blocked: false });
+    }
+
+    // Removed /undo & /rewind commands are blocked with UI guidance instead of being sent as text
+    for (const removed of ["/undo", "/rewind"]) {
+      const verdict = evaluateSlashCommandSubmission({
+        text: removed,
+        driverKind: codex,
+        advertisedSlashCommands: [],
+        advertisedSkillNames: [],
+        freshSessionAvailable: true,
+        resolve: passthroughResolve,
+      });
+      expect(verdict.blocked).toBe(true);
+    }
   });
 });

@@ -49,7 +49,6 @@ import {
   StethoscopeIcon,
   TerminalIcon,
   TimerIcon,
-  Undo2Icon,
   UserRoundIcon,
   UsersIcon,
   ZapIcon,
@@ -138,7 +137,10 @@ export const PRISMUX_UI_DUPLICATED_SLASH_COMMANDS: ReadonlySet<string> = new Set
   "resume",
   "fork",
   "rename",
+  "name",
   "new",
+  "undo",
+  "rewind",
   "export",
   "share",
   "unshare",
@@ -149,6 +151,9 @@ export const PRISMUX_UI_DUPLICATED_SLASH_COMMANDS: ReadonlySet<string> = new Set
   "mention",
   "autocompact",
   "recap",
+  "update-config",
+  "auto-mode-setup",
+  "fewer-permission-prompts",
 ]);
 
 /**
@@ -213,17 +218,14 @@ export const PROVIDER_BUNDLED_SKILL_COMMANDS: ReadonlySet<string> = new Set([
   "design",
   "design-sync",
   "dataviz",
-  "update-config",
   "verify",
   "simplify",
   "batch",
-  "fewer-permission-prompts",
   "claude-api",
   "workflow-authoring",
   "run",
   "run-skill-generator",
   "plugin-authoring",
-  "auto-mode-setup",
   "team-onboarding",
   "insights",
   "generative_ui",
@@ -295,13 +297,6 @@ const PLUGIN_ENTRY: SlashCommandCatalogEntry = {
   zhTitle: "插件管理",
   description: "安装、启用、停用或打包管理功能插件",
   aliases: ["plugin", "plugins", "扩展", "商城"],
-};
-
-const UNDO_ENTRY: SlashCommandCatalogEntry = {
-  icon: lucide(Undo2Icon),
-  zhTitle: "撤销回退",
-  description: "回退上一轮对话或工作区代码修改",
-  aliases: ["undo", "rewind", "回滚", "还原"],
 };
 
 const PERMISSIONS_ENTRY: SlashCommandCatalogEntry = {
@@ -534,8 +529,6 @@ export const SLASH_COMMAND_CATALOG: Readonly<Record<string, SlashCommandCatalogE
     description: "展示当前工作区的未提交代码变更",
     aliases: ["差异", "变更", "改动"],
   },
-  undo: UNDO_ENTRY,
-  rewind: UNDO_ENTRY,
   resume: {
     icon: lucide(PlayCircleIcon),
     zhTitle: "恢复会话",

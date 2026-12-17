@@ -88,6 +88,11 @@ import { mcpToolPresentation } from "@prismux/provider-core/server/mcpToolPresen
 import * as McpProviderSessions from "@prismux/provider-core/server/McpProviderSessions";
 import * as McpProviderSession from "@prismux/provider-core/server/mcpSession";
 import {
+  extractProposedPlanFromAssistantText,
+  parseLeadingPlanCommand,
+  stripLeadingPlanCommandForProvider,
+} from "@prismux/provider-core/server/proposedPlanExtraction";
+import {
   applyAcpAgentTerminalUpdate,
   acpContentBlockDisplayText,
   embeddedTerminalIdsFromSessionUpdate,
@@ -975,6 +980,13 @@ export interface AcpAdapterV2Flavor {
     readonly turnInput: ProviderAdapter.ProviderAdapterV2TurnInput;
   }) => Effect.Effect<ReadonlyArray<AcpTurnContextInjection>>;
   readonly requiresSignIn?: (cause: unknown) => boolean;
+  /**
+   * When true, leading `/plan ...` commands are preserved as-is because the ACP agent
+   * handles `/plan` natively (for example Antigravity). Otherwise Prismux strips the
+   * leading `/plan` prefix while `interactionMode === "plan"` so Prismux's structured
+   * plan instructions are delivered instead of bypassing them as an unknown slash command.
+   */
+  readonly preservesLeadingPlanSlashCommand?: boolean;
   /**
    * Runs before attachment paths, T3 instructions and native slash-command detection,
    * so a rewrite can turn the user's text into a native command.
@@ -2277,6 +2289,7 @@ interface ActiveAcpTurn {
   readonly user: ActiveTextStream;
   readonly assistant: ActiveTextStream;
   readonly reasoning: ActiveTextStream;
+  readonly completedAssistantTexts: Array<string>;
   providerRetry?:
     | {
         readonly failure: OrchestrationV2ProviderFailure;
@@ -4003,6 +4016,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const segment = stream.current;
           if (segment === null) return;
           yield* emitTextSegment(context, kind, true);
+          if (kind === "assistant" && segment.text.trim().length > 0) {
+            context.completedAssistantTexts.push(segment.text);
+          }
           if (segment.sourceMessageId !== null) {
             stream.closedNamedSegments.set(segment.sourceMessageId, segment);
           }
@@ -10166,6 +10182,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             });
           }
           yield* closeTextStreams(context);
+          if (
+            settledStatus === "completed" &&
+            context.input.runtimePolicy.interactionMode === "plan"
+          ) {
+            const existingProposed = yield* Ref.get(lastCapturedProposedPlan);
+            if (
+              existingProposed === null ||
+              existingProposed.nativeTurnId !== context.nativeTurnId
+            ) {
+              const combinedAssistantText = context.completedAssistantTexts.join("\n\n").trim();
+              const extractedPlan = extractProposedPlanFromAssistantText(combinedAssistantText);
+              if (extractedPlan !== null) {
+                yield* captureProposedPlan({ planMarkdown: extractedPlan });
+              }
+            }
+          }
           // Ingestion may stop at turn.terminal, before a delayed flush would run.
           yield* textEmissionPermit.withPermit(
             Effect.forEach(context.subagents.values(), flushPendingSubagentAssistant, {
@@ -10650,7 +10682,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             hasOpenPreview: mcpSession?.hasOpenPreview === true,
             hasOpenDeviceSession: mcpSession?.hasOpenDeviceSession === true,
           } satisfies PrismuxAcpInstructionState;
-          const userText =
+          const rewrittenUserText =
             flavor.rewriteUserText === undefined
               ? turnInput.message.text
               : yield* flavor
@@ -10661,6 +10693,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       childProcessSpawner,
                     ),
                   );
+          const leadingPlan = parseLeadingPlanCommand(rewrittenUserText);
+          const userText =
+            turnInput.runtimePolicy.interactionMode === "plan" &&
+            leadingPlan.matched &&
+            flavor.preservesLeadingPlanSlashCommand !== true
+              ? stripLeadingPlanCommandForProvider(rewrittenUserText)
+              : rewrittenUserText;
           const messageText = yield* providerMessageTextWithAttachmentPaths({
             text: userText,
             attachments: turnInput.message.attachments,
@@ -11202,6 +11241,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               user: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
               assistant: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
               reasoning: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
+              completedAssistantTexts: [],
               contextUsage: rememberedContextUsage ?? turnInput.providerThread.contextUsage ?? null,
               compactedThisTurn: false,
               nativeMetadata: initialNativeMetadata,

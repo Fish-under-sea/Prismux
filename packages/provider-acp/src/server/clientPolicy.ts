@@ -1,5 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
-import type { RuntimeMode } from "@prismux/core-contracts";
+import type { ProviderInteractionMode, RuntimeMode } from "@prismux/core-contracts";
 import {
   assessExtremeHighRiskOperation,
   isChiefWorkspaceCwd,
@@ -11,6 +11,7 @@ import * as NodePath from "node:path";
 
 export interface AcpRuntimePolicy {
   readonly runtimeMode: RuntimeMode;
+  readonly interactionMode?: ProviderInteractionMode | undefined;
   readonly cwd: string | null;
   readonly approvalPolicy?: unknown;
   readonly sandboxPolicy?: unknown;
@@ -164,6 +165,9 @@ function acpOperationDisposition(
   });
   if (classified.capability === "read_observe" && classified.isStructuredMcpTool) {
     return acpReadDisposition(runtimePolicy);
+  }
+  if (runtimePolicy.interactionMode === "plan") {
+    return "deny";
   }
   if (acpPolicyRequiresApproval(runtimePolicy)) {
     return "ask";

@@ -3606,42 +3606,29 @@ export default function ChatView(props: ChatViewProps) {
       composerDraftTarget,
       setThreadError,
     });
-  const onUndoLastTurn = () => {
-    if (!supportsConversationRollback) {
-      toastManager.add(
-        stackedThreadToast({
-          type: "info",
-          title: gt("No turn available to undo"),
-          description: gt("Reverting conversation history is unavailable on this thread."),
-        }),
-      );
-      return false;
+  const onActivatePlanMode = () => {
+    if (activeThread && isBtwSideThread(activeThread)) return;
+    if (composerDraftTarget) {
+      useComposerDraftStore.getState().setInteractionMode(composerDraftTarget, "plan");
     }
-    const revertMap = deriveRevertTurnCountByUserMessageId({
-      timelineEntries,
-      checkpoints: turnDiffSummaries,
-      threadStartCheckpointAvailable,
-      availableRevertTurnCounts,
-    });
-    for (let index = timelineEntries.length - 1; index >= 0; index -= 1) {
-      const entry = timelineEntries[index];
-      if (!entry || entry.kind !== "message" || entry.message.role !== "user") continue;
-      const targetTurnCount = revertMap.get(entry.message.id);
-      if (typeof targetTurnCount === "number") {
-        onRevertTimelineTurnStable(targetTurnCount, entry.message.id);
-        return true;
-      }
+    if (isServerThread && activeThreadId !== null && activeThread?.interactionMode !== "plan") {
+      void setThreadInteractionMode({
+        environmentId,
+        input: {
+          threadId: activeThreadId,
+          interactionMode: "plan",
+        },
+      });
     }
     toastManager.add(
       stackedThreadToast({
         type: "info",
-        title: gt("No turn available to undo"),
-        description: gt("Send a message first before using /undo."),
+        title: "已进入规划模式",
+        description: "接下来发送的消息将以只读调研方式生成可执行方案，确认后再动手实施。",
       }),
     );
-    return false;
   };
-  const onUndoLastTurnStable = useStableCallback(onUndoLastTurn);
+  const onActivatePlanModeStable = useStableCallback(onActivatePlanMode);
   const onCompactContext = (instructions?: string) => {
     if (compactDisabled) return;
     const trimmedInstructions = instructions?.trim() ?? "";
@@ -3803,10 +3790,9 @@ export default function ChatView(props: ChatViewProps) {
     anchorNewTurn,
     onSideChat: sideChat.available ? sendSideChatStable : undefined,
     sideChatDisabledReason,
-    onUndoLastTurn: onUndoLastTurnStable,
-    undoAvailable: supportsConversationRollback,
     compactDisabled,
     onCompactContext: onComposerCompactContextStable,
+    onActivatePlanMode: onActivatePlanModeStable,
     selectedProviderDisplayName: selectedProviderEntry?.displayName,
     selectedProviderSlashCommands: activeProviderStatus
       ? resolveProviderSlashCommandsForCwd(activeProviderStatus, gitCwd)
@@ -4993,9 +4979,6 @@ export default function ChatView(props: ChatViewProps) {
                             onFreshSession={
                               freshSessionCommandAvailable ? armFreshSessionStable : undefined
                             }
-                            onUndoLastTurn={
-                              supportsConversationRollback ? onUndoLastTurnStable : undefined
-                            }
                             onUsageLimitsCommand={
                               usageLimitsOffered &&
                               usageLimitsKey !== null &&
@@ -5224,6 +5207,7 @@ export default function ChatView(props: ChatViewProps) {
             {threadPanelOpen && !rightPanelMaximized ? (
               <Suspense fallback={null}>
                 <SessionOverviewPanel
+                  key={`${activeThread.environmentId}:${activeThread.id}`}
                   floating
                   paneId={currentPaneId}
                   onBeforePanelAction={inSplitWorkspace ? focusOwnPaneStable : undefined}

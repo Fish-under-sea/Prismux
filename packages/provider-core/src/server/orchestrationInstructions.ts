@@ -1,4 +1,5 @@
 import type { ProviderInteractionMode } from "@prismux/core-contracts";
+import { PRISMUX_STRUCTURED_PLAN_INSTRUCTIONS } from "./proposedPlanExtraction.ts";
 
 /**
  * Strips leading Prismux inter-thread sender headers such as
@@ -168,9 +169,7 @@ const PRISMUX_ACP_DEFAULT_MODE_INSTRUCTIONS = `## Prismux interaction mode: Defa
 
 Prefer making reasonable assumptions and carrying out the user's request. Ask a concise question only when a missing user decision would materially change the result. Treat this mode as active until Prismux supplies a different interaction-mode instruction.`;
 
-const PRISMUX_ACP_PLAN_MODE_INSTRUCTIONS = `## Prismux interaction mode: Plan
-
-Investigate with read-only actions and do not edit files or otherwise execute the implementation. Resolve discoverable facts before asking questions. When the requirements are decision complete, return a concrete implementation plan and do not start implementing it. Treat this mode as active until Prismux supplies a different interaction-mode instruction.`;
+const PRISMUX_ACP_PLAN_MODE_INSTRUCTIONS = PRISMUX_STRUCTURED_PLAN_INSTRUCTIONS;
 
 export type PrismuxInstructionBlockId =
   | "orchestration"

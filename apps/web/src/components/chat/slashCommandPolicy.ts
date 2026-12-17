@@ -35,7 +35,6 @@ const TUI_ONLY_NATIVE_COMMANDS_BY_DRIVER: Readonly<Record<string, ReadonlySet<st
     "personality",
     "mention",
     "fast",
-    "plan",
     "config",
     "settings",
     "cost",
@@ -83,7 +82,6 @@ const TUI_ONLY_NATIVE_COMMANDS_BY_DRIVER: Readonly<Record<string, ReadonlySet<st
     "status",
     "init",
     "review",
-    "plan",
   ]),
   opencode: new Set([
     "connect",
@@ -197,7 +195,6 @@ const AGENT_SPECIFIC_NATIVE_COMMANDS = new Set([
   "review",
   "goal",
   "feedback",
-  "plan",
   "permission",
   "swarm",
   "teamwork",
@@ -205,14 +202,10 @@ const AGENT_SPECIFIC_NATIVE_COMMANDS = new Set([
   "grill-me",
   "learn",
   "boost",
-  "browser",
 ]);
 
 const UI_ALTERNATIVE_CATEGORY_BY_COMMAND: Readonly<
-  Record<
-    string,
-    "model" | "effort" | "diff" | "permissions" | "plan" | "threads" | "status" | "settings"
-  >
+  Record<string, "model" | "effort" | "diff" | "permissions" | "threads" | "status" | "settings">
 > = {
   model: "model",
   models: "model",
@@ -226,7 +219,6 @@ const UI_ALTERNATIVE_CATEGORY_BY_COMMAND: Readonly<
   permissions: "permissions",
   permission: "permissions",
   approvals: "permissions",
-  plan: "plan",
   resume: "threads",
   sessions: "threads",
   session: "threads",
@@ -235,6 +227,8 @@ const UI_ALTERNATIVE_CATEGORY_BY_COMMAND: Readonly<
   tree: "threads",
   rename: "threads",
   name: "threads",
+  undo: "threads",
+  rewind: "threads",
   status: "status",
   statusline: "status",
   context: "status",
@@ -317,8 +311,6 @@ function buildAlternativeHint(commandKey: string, resolve: MessageResolver): str
       return resolve(msg("Use Prismux's Diff panel to inspect workspace changes."));
     case "permissions":
       return resolve(msg("Use the runtime mode and approval controls below the composer."));
-    case "plan":
-      return resolve(msg("Use the Plan interaction mode toggle below the composer."));
     case "threads":
       return resolve(msg("Use the sidebar thread list to switch, create, or branch threads."));
     case "status":
@@ -430,7 +422,6 @@ export function evaluateSlashCommandSubmission(input: {
   readonly advertisedSlashCommands: ReadonlyArray<ServerProviderSlashCommand>;
   readonly advertisedSkillNames: ReadonlyArray<string>;
   readonly freshSessionAvailable: boolean;
-  readonly undoAvailable: boolean;
   readonly compactAvailable?: boolean | undefined;
   readonly resolve?: MessageResolver | undefined;
 }): SlashSubmissionGuardVerdict {
@@ -513,6 +504,10 @@ export function evaluateSlashCommandSubmission(input: {
     return { blocked: false };
   }
 
+  if (key === "plan" || key === "browser") {
+    return { blocked: false };
+  }
+
   if (key === "clear" && !input.freshSessionAvailable) {
     return {
       blocked: true,
@@ -520,14 +515,6 @@ export function evaluateSlashCommandSubmission(input: {
       description: resolve(
         msg("Send a message first before starting a fresh session with /clear."),
       ),
-    };
-  }
-
-  if ((key === "undo" || key === "rewind") && !input.undoAvailable) {
-    return {
-      blocked: true,
-      title: resolve(msg("Undo is unavailable on this thread")),
-      description: resolve(msg("Reverting conversation history is unavailable on this thread.")),
     };
   }
 

@@ -1,5 +1,14 @@
 import { type ServerProviderSkill, type ServerProviderSlashCommand } from "@prismux/core-contracts";
 import * as Predicate from "effect/Predicate";
+import {
+  PI_PRISMUX_INTERACTION_MODE_COMMAND,
+  PI_PRISMUX_SERVICE_TIER_COMMAND,
+} from "./mcpExtensionSource.ts";
+
+const PI_INTERNAL_EXTENSION_COMMANDS = new Set<string>([
+  PI_PRISMUX_SERVICE_TIER_COMMAND,
+  PI_PRISMUX_INTERACTION_MODE_COMMAND,
+]);
 
 // Pi RPC get_commands omits TUI builtins. Advertise /compact so T3 can map it to RPC compact.
 const PI_COMPACT_SLASH_COMMAND: ServerProviderSlashCommand = {
@@ -79,6 +88,9 @@ export function parsePiDiscoveredCommands(data: unknown): PiDiscoveredCommands {
         ...(displayName === undefined ? {} : { displayName }),
         ...(shortDescription === undefined ? {} : { shortDescription }),
       });
+      continue;
+    }
+    if (PI_INTERNAL_EXTENSION_COMMANDS.has(commandName.toLowerCase())) {
       continue;
     }
     slashCommands.push({

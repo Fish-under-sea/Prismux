@@ -46,7 +46,7 @@ function isHiddenSlashSearchItem(item: SlashSearchItem): boolean {
   return false;
 }
 
-/** Provider commands, `/compact`, `/side`, `/btw`, `/undo`, `/browser`, and `/clear` work only at the message start. */
+/** Provider commands, `/compact`, `/plan`, `/side`, `/btw`, `/browser`, and `/clear` work only at the message start. */
 export function slashCommandItemsForPromptPosition(
   items: ReadonlyArray<SlashSearchItem>,
   isAtPromptStart: boolean,
@@ -60,9 +60,9 @@ export function slashCommandItemsForPromptPosition(
       item.type === "skill" ||
       (item.type === "slash-command" &&
         item.command !== "compact" &&
+        item.command !== "plan" &&
         item.command !== "side" &&
         item.command !== "btw" &&
-        item.command !== "undo" &&
         item.command !== "browser" &&
         item.command !== "clear"),
   );
