@@ -183,8 +183,6 @@ describe("composerSlashCatalog — native slash commands", () => {
       "memory",
       "permissions",
       "diff",
-      "undo",
-      "rewind",
       "resume",
       "help",
     ];
@@ -273,22 +271,20 @@ describe("composerSlashCatalog — native slash commands", () => {
     expect(isEgoBrowserIdentifier("browser")).toBe(false);
 
     // Claude Code bundled skills emitted as slashCommands fold into 自带技能 with Chinese descriptions
+    // (CLI config/permission setup commands like update-config/auto-mode-setup/fewer-permission-prompts are hidden)
     const claudeBundledSkills = [
       "deep-research",
       "design",
       "design-sync",
       "dataviz",
-      "update-config",
       "verify",
       "simplify",
       "batch",
-      "fewer-permission-prompts",
       "claude-api",
       "workflow-authoring",
       "run",
       "run-skill-generator",
       "plugin-authoring",
-      "auto-mode-setup",
       "team-onboarding",
       "insights",
     ];
@@ -894,15 +890,25 @@ describe("useComposerMenuItems — universal /btw, /compact, cross-provider /bro
       overridesNativeCommand: true,
     });
 
-    // Cross-provider ego-browser promotion
+    // /plan sits directly below /compact (#2) and adapts Native vs Prismux badge per driver
+    expect(claudeItems[0]?.id).toBe("slash:compact");
+    expect(claudeItems[1]).toMatchObject({
+      id: "slash:plan",
+      type: "slash-command",
+      command: "plan",
+      commandSource: "agent",
+    });
+    expect(ids.some((id) => id === "provider-slash-command:claudeAgent:plan")).toBe(false);
+
+    // Without local ego-browser on the active Agent, /browser falls back to Prismux built-in MCP
+    // instead of leaking another provider's `$ego-browser` skill.
     const browserItem = claudeItems.find((item) => item.id === "slash:browser");
     expect(browserItem).toMatchObject({
       type: "slash-command",
       command: "browser",
-      browserDispatchMode: "ego-skill",
-      egoBrowserSkillName: "ego-browser",
+      browserDispatchMode: "prismux-mcp",
     });
-    expect(browserItem?.description).toContain("ego-browser");
+    expect(browserItem?.description).toContain("Prismux 内置浏览器");
 
     // All hidden/UI-duplicated/CLI-only/junk commands excluded
     for (const hidden of [
@@ -924,16 +930,19 @@ describe("useComposerMenuItems — universal /btw, /compact, cross-provider /bro
       "focus",
       "design-consent",
       "design-revoke",
+      "update-config",
+      "auto-mode-setup",
+      "fewer-permission-prompts",
     ]) {
       expect(ids.some((id) => id.endsWith(`:${hidden}`))).toBe(false);
     }
 
-    // Skills folder holds personal `(user)` skill (untranslated) + all 17 bundled skills + dynamic fallback
+    // Skills folder holds personal `(user)` skill (untranslated) + 14 bundled skills + dynamic fallback
     const folder = claudeItems.find((item) => item.type === "skill-group-toggle");
     expect(folder).toMatchObject({
       personalCount: 1,
-      builtinCount: 18,
-      totalCount: 19,
+      builtinCount: 15,
+      totalCount: 16,
     });
     const personalItem = claudeItems.find(
       (item) => item.type === "provider-slash-command" && item.skillCategory === "personal",
@@ -945,7 +954,7 @@ describe("useComposerMenuItems — universal /btw, /compact, cross-provider /bro
     const foldedBuiltins = claudeItems.filter(
       (item) => item.type === "provider-slash-command" && item.skillCategory === "builtin",
     );
-    expect(foldedBuiltins).toHaveLength(18);
+    expect(foldedBuiltins).toHaveLength(15);
     expect(
       foldedBuiltins.every(
         (item) => item.type === "provider-slash-command" && item.label.startsWith("/"),
@@ -1032,7 +1041,7 @@ describe("useComposerMenuItems — universal /btw, /compact, cross-provider /bro
     });
     expect(agyNativeBrowser.some((item) => item.id === "slash:browser")).toBe(false);
 
-    // No ego-browser on any provider & no native /browser => /compact still appears FIRST as Prismux built-in
+    // No ego-browser on any provider & no native /browser => /compact #1, /plan #2, /browser Prismux MCP fallback
     const noBrowserItems = buildComposerSlashTriggerItems({
       query: "",
       isAtPromptStart: true,
@@ -1040,7 +1049,6 @@ describe("useComposerMenuItems — universal /btw, /compact, cross-provider /bro
       sideChatOffered: true,
       sideChatDisabledReason: null,
       freshSessionAvailable: false,
-      undoAvailable: true,
       compactSlashCommandAvailable: true,
       selectedProvider: codex,
       selectedProviderSkills: [],
@@ -1056,8 +1064,14 @@ describe("useComposerMenuItems — universal /btw, /compact, cross-provider /bro
       command: "compact",
       commandSource: "agent",
     });
+    expect(noBrowserItems[1]).toMatchObject({
+      id: "slash:plan",
+      type: "slash-command",
+      command: "plan",
+      commandSource: "agent",
+    });
 
-    // Pi: native /compact displays as agent-native (not Prismux override), and /llama is filtered out.
+    // Pi: native /compact displays as agent-native, /plan #2 displays as Prismux, and /llama is filtered out.
     const pi = ProviderDriverKind.make("pi");
     const piItems = buildComposerSlashTriggerItems({
       query: "",
@@ -1066,7 +1080,6 @@ describe("useComposerMenuItems — universal /btw, /compact, cross-provider /bro
       sideChatOffered: true,
       sideChatDisabledReason: null,
       freshSessionAvailable: true,
-      undoAvailable: true,
       compactSlashCommandAvailable: true,
       selectedProvider: pi,
       selectedProviderSkills: [],
@@ -1090,11 +1103,17 @@ describe("useComposerMenuItems — universal /btw, /compact, cross-provider /bro
       commandSource: "agent",
       inputHint: "Optional instructions",
     });
+    expect(piItems[1]).toMatchObject({
+      id: "slash:plan",
+      type: "slash-command",
+      command: "plan",
+      commandSource: "prismux",
+    });
     expect(piItems[0] && "overridesNativeCommand" in piItems[0]).toBe(false);
     expect(piItems.some((item) => item.id.endsWith(":llama"))).toBe(false);
     expect(piItems.some((item) => item.id === "provider-slash-command:pi:compact")).toBe(false);
 
-    // Generic ACP agent without advertised /compact falls back to Prismux badge (not override)
+    // Generic ACP agent (e.g. DSH without native commands) shows both /compact #1 and /plan #2 with Prismux badge
     const acp = ProviderDriverKind.make("acpRegistry");
     const genericAcpItems = buildComposerSlashTriggerItems({
       query: "",
@@ -1118,37 +1137,24 @@ describe("useComposerMenuItems — universal /btw, /compact, cross-provider /bro
       command: "compact",
       commandSource: "prismux",
     });
+    expect(genericAcpItems[1]).toMatchObject({
+      id: "slash:plan",
+      type: "slash-command",
+      command: "plan",
+      commandSource: "prismux",
+    });
     expect(genericAcpItems[0] && "overridesNativeCommand" in genericAcpItems[0]).toBe(false);
-    expect(noBrowserItems.some((item) => item.id === "slash:browser")).toBe(false);
+    expect(noBrowserItems.some((item) => item.id === "slash:browser")).toBe(true);
     expect(noBrowserItems.some((item) => item.id === "slash:btw")).toBe(true);
-    expect(noBrowserItems.some((item) => item.id === "slash:undo")).toBe(true);
+    expect(noBrowserItems.some((item) => item.id === "slash:undo")).toBe(false);
     expect(noBrowserItems.some((item) => item.id.includes("arena") || item.id.includes("vs"))).toBe(
       false,
     );
   });
 
-  it("finds Prismux /undo via /rewind search alias and keeps /arena & /vs absent from search", () => {
+  it("removes /undo & /rewind from the slash menu and keeps /arena & /vs absent from search", () => {
     const codex = ProviderDriverKind.make("codex");
-    const rewindMatches = buildComposerSlashTriggerItems({
-      query: "rewind",
-      isAtPromptStart: true,
-      sideChatAvailable: true,
-      sideChatOffered: true,
-      sideChatDisabledReason: null,
-      freshSessionAvailable: true,
-      undoAvailable: true,
-      compactSlashCommandAvailable: true,
-      selectedProvider: codex,
-      selectedProviderSkills: [],
-      selectedProviderSlashCommands: [{ name: "review", description: "Review code" }],
-      showSkillsInSlashMenu: true,
-      slashSkillsExpanded: false,
-      instanceEntries: [],
-      labels: defaultSlashLabels,
-    });
-    expect(rewindMatches.map((item) => item.id)).toEqual(["slash:undo"]);
-
-    for (const removedQuery of ["arena", "vs", "竞技场"]) {
+    for (const removedQuery of ["undo", "rewind", "arena", "vs", "竞技场"]) {
       const removedMatches = buildComposerSlashTriggerItems({
         query: removedQuery,
         isAtPromptStart: true,
@@ -1156,7 +1162,6 @@ describe("useComposerMenuItems — universal /btw, /compact, cross-provider /bro
         sideChatOffered: true,
         sideChatDisabledReason: null,
         freshSessionAvailable: true,
-        undoAvailable: true,
         compactSlashCommandAvailable: true,
         selectedProvider: codex,
         selectedProviderSkills: [],

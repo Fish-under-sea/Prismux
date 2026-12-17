@@ -413,6 +413,23 @@ describe("client terminal disposition", () => {
       );
     }
   });
+
+  it("enforces read-only planning when interactionMode is plan even under full-access", () => {
+    const planPolicy: AcpRuntimePolicy = {
+      runtimeMode: "full-access",
+      interactionMode: "plan",
+      cwd,
+      approvalPolicy: "never",
+      sandboxPolicy: { type: "dangerFullAccess" },
+    };
+    assert.equal(acpPermissionDisposition(planPolicy, permissionRequest("read")), "allow");
+    assert.equal(acpPermissionDisposition(planPolicy, permissionRequest("search")), "allow");
+    assert.equal(acpPermissionDisposition(planPolicy, permissionRequest("think")), "allow");
+    assert.equal(acpPermissionDisposition(planPolicy, permissionRequest("edit")), "deny");
+    assert.equal(acpPermissionDisposition(planPolicy, permissionRequest("delete")), "deny");
+    assert.equal(acpPermissionDisposition(planPolicy, permissionRequest("execute")), "deny");
+    assert.equal(acpClientExecuteDisposition(planPolicy), "deny");
+  });
 });
 
 describe("makeAcpClientPolicyGrants", () => {

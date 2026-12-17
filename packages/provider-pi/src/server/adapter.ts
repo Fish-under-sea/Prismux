@@ -94,7 +94,16 @@ import {
   materializePiPrismuxMcpExtension,
   resolvePiLaunchArgs,
 } from "./mcpInjection.ts";
-import { PI_FILE_CHANGE_TOOLS, PI_PRISMUX_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import {
+  extractProposedPlanFromAssistantText,
+  parseLeadingPlanCommand,
+  stripLeadingPlanCommandForProvider,
+} from "@prismux/provider-core/server/proposedPlanExtraction";
+import {
+  PI_FILE_CHANGE_TOOLS,
+  PI_PRISMUX_INTERACTION_MODE_COMMAND,
+  PI_PRISMUX_SERVICE_TIER_COMMAND,
+} from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
 
 export const PI_PROVIDER = ProviderDriverKind.make("pi");
@@ -920,6 +929,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       // Pi reloads extensions (resetting the tier) on paths the adapter cannot see, so a chosen tier
       // is resent every turn; Standard sends a clear only when an earlier tier may still be set.
       let serviceTierMayBeSet = false;
+      let interactionModeMayBePlan = false;
       let appliedSessionName: string | null = null;
       const outOfTurnExtensionErrors: Array<PiRpcRecord> = [];
       let lastKnownLeaf: string | null = null;
@@ -2511,6 +2521,65 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         const interrupted = turn.interrupted || turn.nativeAborted;
         const completedAt = yield* DateTime.now;
         yield* completeOpenStreamItems(turn);
+        const turnFailure = interrupted ? null : (turn.rejectedPromptFailure ?? turn.failure);
+        if (
+          !interrupted &&
+          turnFailure === null &&
+          turn.turnInput.runtimePolicy.interactionMode === "plan"
+        ) {
+          const assistantText = Array.from(turn.streamItems.values())
+            .filter((item) => item.kind === "assistant_message" && item.text.trim().length > 0)
+            .map((item) => item.text)
+            .join("\n\n")
+            .trim();
+          const extractedPlan = extractProposedPlanFromAssistantText(assistantText);
+          if (extractedPlan !== null) {
+            const proposedPlanId = yield* idAllocator.allocate
+              .plan({
+                threadId: turn.turnInput.threadId,
+                runId: turn.turnInput.runId,
+                driver: PI_PROVIDER,
+              })
+              .pipe(Effect.orDie);
+            const nativeItemId = `${turn.providerTurn.id}:proposed-plan`;
+            const base = baseItemFields(turn, nativeItemId, turn.startedAt, completedAt);
+            yield* emitItemNode(
+              turn,
+              nativeItemId,
+              "plan",
+              "completed",
+              turn.startedAt,
+              completedAt,
+            );
+            yield* emit({
+              type: "plan.updated",
+              driver: PI_PROVIDER,
+              plan: {
+                id: proposedPlanId,
+                threadId: turn.turnInput.threadId,
+                runId: turn.turnInput.runId,
+                nodeId: base.nodeId,
+                kind: "proposed_plan",
+                status: "active",
+                markdown: extractedPlan,
+              },
+            });
+            yield* emit({
+              type: "turn_item.updated",
+              driver: PI_PROVIDER,
+              turnItem: {
+                ...base,
+                status: "completed",
+                title: null,
+                completedAt,
+                type: "proposed_plan",
+                planId: proposedPlanId,
+                markdown: extractedPlan,
+                streaming: false,
+              },
+            });
+          }
+        }
         if (turn.activeCompaction !== null) {
           const status = interrupted ? "cancelled" : turn.failure === null ? "completed" : "failed";
           yield* emitCompaction(turn, turn.activeCompaction, status);
@@ -3963,6 +4032,23 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         }
       });
 
+      const applyInteractionMode = Effect.fnUntraced(function* (
+        interactionMode: ProviderAdapter.ProviderAdapterV2RuntimePolicy["interactionMode"],
+      ) {
+        const wantPlan = interactionMode === "plan";
+        if (!wantPlan && !interactionModeMayBePlan) return;
+        interactionModeMayBePlan = true;
+        const result = yield* request({
+          type: "prompt",
+          message: `/${PI_PRISMUX_INTERACTION_MODE_COMMAND} ${wantPlan ? "plan" : "default"}`,
+        });
+        const disposition = recordString(result, "disposition");
+        if (disposition !== undefined && disposition !== "handled") {
+          return yield* protocolError("Prismux's Pi extension did not apply the interaction mode");
+        }
+        interactionModeMayBePlan = wantPlan;
+      });
+
       const resolvePromptPayload = Effect.fnUntraced(function* (
         text: string,
         attachments: ReadonlyArray<ChatAttachment>,
@@ -4085,7 +4171,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             const continuation =
               turnInput.message.createdBy === "agent" &&
               turnInput.message.creationSource === "provider";
-            if (!continuation) yield* applySelection(turnInput.modelSelection);
+            if (!continuation) {
+              yield* applySelection(turnInput.modelSelection);
+              yield* applyInteractionMode(turnInput.runtimePolicy.interactionMode);
+            }
             if (turnInput.appThread.title !== appliedSessionName) {
               yield* request({
                 type: "set_session_name",
@@ -4102,9 +4191,14 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             const compactCommand = continuation
               ? null
               : parsePiCompactCommand(turnInput.message.text);
+            const effectiveUserText =
+              turnInput.runtimePolicy.interactionMode === "plan" &&
+              parseLeadingPlanCommand(turnInput.message.text).matched
+                ? stripLeadingPlanCommandForProvider(turnInput.message.text)
+                : turnInput.message.text;
             const payload =
               !continuation && compactCommand === null
-                ? yield* resolvePromptPayload(turnInput.message.text, turnInput.message.attachments)
+                ? yield* resolvePromptPayload(effectiveUserText, turnInput.message.attachments)
                 : null;
             const startedAt = yield* DateTime.now;
             const syntheticNativeTurnId = `${state.providerThread.id}:attempt:${turnInput.attemptId}`;

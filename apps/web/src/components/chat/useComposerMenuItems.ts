@@ -121,7 +121,6 @@ export function buildComposerSlashTriggerItems(input: {
   readonly sideChatOffered?: boolean | undefined;
   readonly sideChatDisabledReason: string | null;
   readonly freshSessionAvailable: boolean;
-  readonly undoAvailable?: boolean | undefined;
   readonly compactSlashCommandAvailable: boolean;
   readonly selectedProvider: ProviderDriverKind;
   readonly selectedProviderSkills: ServerProvider["skills"];
@@ -133,9 +132,9 @@ export function buildComposerSlashTriggerItems(input: {
     readonly switchModel?: string | undefined;
     readonly askSideQuestion: string;
     readonly compactConversation: string;
+    readonly planTask?: string | undefined;
     readonly invokeBrowser: string;
     readonly freshSession: string;
-    readonly undoLastTurn?: string | undefined;
     readonly runProviderCommand: string;
     readonly formatScopedSkill: (scope: string) => string;
   };
@@ -157,10 +156,7 @@ export function buildComposerSlashTriggerItems(input: {
       (command) => normalizeSlashCommandKey(command.name) === "browser",
     ) ?? null;
 
-  // Detect cross-provider `ego-browser` for fallback `/browser` promotion (never overriding an
-  // active Agent's own native `/browser`), and collect personal skill names so user skills leaked
-  // into `slashCommands` fold cleanly under `个人技能`.
-  let crossProviderEgoBrowserName: string | null = null;
+  // Collect personal skill names so user skills leaked into `slashCommands` fold cleanly under `个人技能`.
   const knownPersonalSkillNames = new Set<string>();
   for (const skill of input.selectedProviderSkills) {
     if (
@@ -177,31 +173,17 @@ export function buildComposerSlashTriggerItems(input: {
     ];
     for (const skill of providerSkills) {
       if (isEgoBrowserIdentifier(skill.name)) {
-        if (skill.enabled && crossProviderEgoBrowserName === null) {
-          crossProviderEgoBrowserName = skill.name;
-        }
         continue;
       }
       if (classifyComposerSkillCategory(resolveProviderSkillSourceKind(skill)) === "personal") {
         knownPersonalSkillNames.add(normalizeSlashCommandKey(skill.name));
       }
     }
-    if (crossProviderEgoBrowserName === null) {
-      const providerSlashCommands = [
-        ...entry.snapshot.slashCommands,
-        ...(entry.snapshot.workspaceSnapshots?.flatMap((ws) => ws.slashCommands) ?? []),
-      ];
-      const matchedEgoCommand = providerSlashCommands.find((command) =>
-        isEgoBrowserIdentifier(command.name),
-      );
-      if (matchedEgoCommand) {
-        crossProviderEgoBrowserName = matchedEgoCommand.name;
-      }
-    }
   }
 
   // Priority: active Agent's own ego-browser -> active Agent's native /browser (preserved as
-  // Agent native command!) -> cross-provider ego-browser fallback (Prismux extension).
+  // Agent native command!) -> Prismux built-in browser MCP fallback (never leaking another
+  // provider's `$ego-browser` skill that the active Agent cannot resolve).
   const activeAgentUsesEgoBrowser = egoBrowserSkill !== null || egoBrowserSlashCommand !== null;
   const prismuxBrowserDispatchMode = egoBrowserSkill
     ? ("ego-skill" as const)
@@ -209,18 +191,12 @@ export function buildComposerSlashTriggerItems(input: {
       ? ("ego-command" as const)
       : nativeBrowserSlashCommand !== null
         ? null
-        : crossProviderEgoBrowserName
-          ? ("ego-skill" as const)
-          : null;
+        : ("prismux-mcp" as const);
   const resolvedEgoBrowserName =
-    egoBrowserSkill?.name ??
-    egoBrowserSlashCommand?.name ??
-    crossProviderEgoBrowserName ??
-    "ego-browser";
+    egoBrowserSkill?.name ?? egoBrowserSlashCommand?.name ?? "ego-browser";
 
   const showUniversalBtw =
     (input.sideChatOffered ?? input.sideChatAvailable) || input.sideChatAvailable;
-  const undoAvailable = input.undoAvailable === true;
   const btwDescriptionOverride =
     input.sideChatDisabledReason === null
       ? undefined
@@ -230,7 +206,9 @@ export function buildComposerSlashTriggerItems(input: {
   const compactDescriptionOverride = input.compactSlashCommandAvailable
     ? undefined
     : "总结并压缩当前对话历史，释放上下文窗口（有对话记录后可用）";
-  const browserDescription = "调用 ego-browser 操控真实浏览器，打开网页、填写表单、截屏与交互测试";
+  const browserDescription = activeAgentUsesEgoBrowser
+    ? "调用 ego-browser 操控真实浏览器，打开网页、填写表单、截屏与交互测试"
+    : "调用 Prismux 内置浏览器工具打开网页、截屏、排查页面与交互测试";
 
   const allProviderMenuCommands = getProviderSlashCommandsForSlashMenu(
     input.selectedProviderSlashCommands,
@@ -270,6 +248,17 @@ export function buildComposerSlashTriggerItems(input: {
   const compactInputHint = compactSupportsInstructions
     ? nativeCompactCommand?.input?.hint?.trim() || "[可选压缩重点]"
     : undefined;
+  const nativePlanCommand =
+    allProviderMenuCommands.find((command) => normalizeSlashCommandKey(command.name) === "plan") ??
+    null;
+  const planUsesNativeEngine =
+    input.selectedProvider === "claudeAgent" ||
+    input.selectedProvider === "codex" ||
+    input.selectedProvider === "antigravity" ||
+    input.selectedProvider === "opencode" ||
+    nativeAdvertisedCommandKeys.has("plan") ||
+    nativePlanCommand !== null;
+  const planInputHint = nativePlanCommand?.input?.hint?.trim() || "[目标或改动要求]";
 
   const builtInSlashCommandItems = [
     {
@@ -285,6 +274,18 @@ export function buildComposerSlashTriggerItems(input: {
         compactDescriptionOverride,
       ).description,
       ...(compactDescriptionOverride ? { descriptionOverride: compactDescriptionOverride } : {}),
+    },
+    {
+      id: "slash:plan",
+      type: "slash-command",
+      command: "plan",
+      commandSource: planUsesNativeEngine ? "agent" : "prismux",
+      inputHint: planInputHint,
+      label: "/plan",
+      description: resolveSlashCommandPresentation(
+        "plan",
+        input.labels.planTask ?? "Create a structured implementation plan before making changes",
+      ).description,
     },
     ...(showUniversalBtw
       ? ([
@@ -359,24 +360,6 @@ export function buildComposerSlashTriggerItems(input: {
           },
         ] as const)
       : []),
-    ...(undoAvailable
-      ? ([
-          {
-            id: "slash:undo",
-            type: "slash-command",
-            command: "undo",
-            commandSource: "prismux",
-            ...(nativeAdvertisedCommandKeys.has("undo") || nativeAdvertisedCommandKeys.has("rewind")
-              ? { overridesNativeCommand: true }
-              : {}),
-            label: "/undo",
-            description: resolveSlashCommandPresentation(
-              "undo",
-              input.labels.undoLastTurn ?? "Undo the last conversation turn or workspace change",
-            ).description,
-          },
-        ] as const)
-      : []),
   ] satisfies ReadonlyArray<Extract<ComposerCommandItem, { type: "slash-command" }>>;
 
   // Promote `ego-browser` out of the skills folder into Prismux `/browser`.
@@ -388,11 +371,11 @@ export function buildComposerSlashTriggerItems(input: {
       if (isEgoBrowserIdentifier(normalized)) return false;
       if (normalized === "compact" || normalized === "compress" || normalized === "compact-context")
         return false;
+      if (normalized === "plan") return false;
       if (normalized === "browser" && prismuxBrowserDispatchMode !== null) return false;
       if (normalized === "model") return false;
       if ((normalized === "btw" || normalized === "side") && showUniversalBtw) return false;
       if (normalized === "clear" && input.freshSessionAvailable) return false;
-      if ((normalized === "undo" || normalized === "rewind") && undoAvailable) return false;
       return true;
     })
     .map((command) => {
@@ -515,7 +498,6 @@ export function useComposerMenuItems({
   sideChatOffered,
   sideChatDisabledReason,
   freshSessionAvailable,
-  undoAvailable = false,
   compactSlashCommandAvailable,
   selectedProvider,
   selectedProviderDisplayName,
@@ -540,7 +522,6 @@ export function useComposerMenuItems({
   readonly sideChatOffered?: boolean | undefined;
   readonly sideChatDisabledReason: string | null;
   readonly freshSessionAvailable: boolean;
-  readonly undoAvailable?: boolean | undefined;
   readonly compactSlashCommandAvailable: boolean;
   readonly selectedProvider: ProviderDriverKind;
   readonly selectedProviderDisplayName?: string | undefined;
@@ -722,7 +703,6 @@ export function useComposerMenuItems({
         sideChatOffered,
         sideChatDisabledReason,
         freshSessionAvailable,
-        undoAvailable,
         compactSlashCommandAvailable,
         selectedProvider,
         selectedProviderSkills,
@@ -735,7 +715,6 @@ export function useComposerMenuItems({
           compactConversation: gt("Summarize the conversation and reduce context usage"),
           invokeBrowser: gt("Invoke a browser agent for web tasks."),
           freshSession: gt("Start a fresh session; earlier messages stay visible"),
-          undoLastTurn: gt("Revert the last conversation turn or workspace change"),
           runProviderCommand: gt("Run provider command"),
           formatScopedSkill: (scope) => gt("{scope} skill", { scope }),
         },

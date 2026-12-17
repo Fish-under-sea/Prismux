@@ -723,7 +723,7 @@ describe("extendReplacementRangeForTrailingSpace", () => {
 
 describe("side chat slash commands", () => {
   it("are not offered after the start of a message", () => {
-    const items = (["compact", "side", "btw", "undo", "browser", "clear"] as const).map(
+    const items = (["compact", "plan", "side", "btw", "browser", "clear"] as const).map(
       (command) => ({
         id: `slash:${command}`,
         type: "slash-command" as const,

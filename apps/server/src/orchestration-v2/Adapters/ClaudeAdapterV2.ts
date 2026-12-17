@@ -48,6 +48,10 @@ import {
 import { isWorkspaceImagePreviewPath } from "@prismux/core-shared/filePreview";
 import { pastedUrl } from "@prismux/core-shared/oauthCallback";
 import {
+  parseLeadingPlanCommand,
+  stripLeadingPlanCommandForProvider,
+} from "@prismux/provider-core/server/proposedPlanExtraction";
+import {
   addClaudeLedgerUsage,
   claudeLedgerDelta,
   claudeModelLedger,
@@ -14159,8 +14163,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               pdfBudgets.get(nativeThreadId)!,
               persistAttachmentBudget(nativeThreadId),
             );
+            const effectiveMessageText =
+              turnInput.runtimePolicy.interactionMode === "plan" &&
+              turnInput.inlineContextLength === undefined &&
+              parseLeadingPlanCommand(turnInput.message.text).matched
+                ? stripLeadingPlanCommandForProvider(turnInput.message.text)
+                : turnInput.message.text;
             const promptText = applyClaudePromptEffortPrefix(
-              turnInput.message.text,
+              effectiveMessageText,
               compileClaudeModelSelection(turnInput.modelSelection, modelCatalog).promptEffort,
             );
             const appContext = turnInput.appContext ?? [];
@@ -14754,9 +14764,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 existing.openedPermissionMode === currentTurn.queryPolicy.permissionMode)
                 ? steerSelection
                 : undefined;
+            const effectiveSteerText =
+              currentTurn.input.runtimePolicy.interactionMode === "plan" &&
+              parseLeadingPlanCommand(turnInput.message.text).matched
+                ? stripLeadingPlanCommandForProvider(turnInput.message.text)
+                : turnInput.message.text;
             const steerMessage = yield* makeClaudeUserMessageWithAttachments({
               text: applyClaudePromptEffortPrefix(
-                turnInput.message.text,
+                effectiveSteerText,
                 (
                   liveSteerSelection ??
                   compileClaudeModelSelection(currentTurn.input.modelSelection, modelCatalog)

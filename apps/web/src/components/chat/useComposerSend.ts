@@ -112,7 +112,7 @@ import {
   multipleModelSendBlock,
   referencedThreadContexts,
 } from "./composerSend.logic";
-import { resolveEffectiveTurnInteractionMode } from "./planReview.logic";
+import { parsePlanSlashCommand, resolveEffectiveTurnInteractionMode } from "./planReview.logic";
 import { useMultipleModelSend } from "./useMultipleModelSend";
 import type { SideChatMessage } from "./useSideChat";
 import {
@@ -296,10 +296,9 @@ interface ComposerSendInput {
   readonly onSideChat?: ((message: SideChatMessage | undefined) => Promise<boolean>) | undefined;
   /** Refuses `/side` with this reason and keeps the draft. */
   readonly sideChatDisabledReason: string | null;
-  readonly onUndoLastTurn?: (() => boolean) | undefined;
-  readonly undoAvailable?: boolean | undefined;
   readonly compactDisabled?: boolean | undefined;
   readonly onCompactContext?: ((instructions?: string) => void) | undefined;
+  readonly onActivatePlanMode?: (() => void) | undefined;
   readonly selectedProviderDisplayName?: string | undefined;
   readonly selectedProviderSlashCommands?: ReadonlyArray<ServerProviderSlashCommand> | undefined;
   readonly selectedProviderSkills?: ReadonlyArray<ServerProviderSkill> | undefined;
@@ -392,10 +391,9 @@ export function useComposerSend(input: ComposerSendInput) {
     anchorNewTurn,
     onSideChat,
     sideChatDisabledReason,
-    onUndoLastTurn,
-    undoAvailable = false,
     compactDisabled = false,
     onCompactContext,
+    onActivatePlanMode,
     selectedProviderDisplayName,
     selectedProviderSlashCommands = [],
     selectedProviderSkills = [],
@@ -458,23 +456,6 @@ export function useComposerSend(input: ComposerSendInput) {
     // What the user pressed send on; uploads below can take a while, and a redirect must not
     // decline approvals for a draft that changed meanwhile.
     let promptAtSend = detachedOverride ? detachedOverride.prompt : promptRef.current;
-    if (
-      !directAnnotation &&
-      !queuedRunEdit.isEditing &&
-      !draftHasNonPromptContent(composerDraftTarget) &&
-      countPreparingComposerImages(composerTargetKey(composerDraftTarget)) === 0 &&
-      onUndoLastTurn !== undefined &&
-      /^\/(?:undo|rewind)$/i.test(promptAtSend.trim())
-    ) {
-      if (onUndoLastTurn()) {
-        setComposerDraftPrompt(composerDraftTarget, "");
-        if (currentRouteThreadKeyRef.current === routeThreadKey) {
-          promptRef.current = "";
-          composerRef.current?.resetCursorState();
-        }
-      }
-      return;
-    }
     if (
       usageLimitsOffered &&
       usageLimitsKey !== null &&
@@ -1025,6 +1006,23 @@ export function useComposerSend(input: ComposerSendInput) {
       onCompactContext(compactCommand.instructions);
       return;
     }
+    const barePlanCommand =
+      composerHoldsOnlyText && multipleModelSelections === null
+        ? parsePlanSlashCommand(trimmed)
+        : null;
+    if (
+      barePlanCommand !== null &&
+      barePlanCommand.instructions.length === 0 &&
+      onActivatePlanMode !== undefined
+    ) {
+      clearComposerDraftContent(composerDraftTarget);
+      if (currentRouteThreadKeyRef.current === routeThreadKey) {
+        promptRef.current = "";
+        composerRef.current?.resetCursorState();
+      }
+      onActivatePlanMode();
+      return;
+    }
     if (composerHoldsOnlyText && multipleModelSelections === null) {
       const slashVerdict = evaluateSlashCommandSubmission({
         text: trimmed,
@@ -1033,7 +1031,6 @@ export function useComposerSend(input: ComposerSendInput) {
         advertisedSlashCommands: selectedProviderSlashCommands,
         advertisedSkillNames: selectedProviderSkills.map((skill) => skill.name),
         freshSessionAvailable,
-        undoAvailable,
         compactAvailable: !compactDisabled,
         resolve: m,
       });

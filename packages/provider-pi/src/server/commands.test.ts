@@ -65,3 +65,14 @@ it("parses Pi /compact command case-insensitively and preserves custom instructi
     ]).map((command) => command.name),
   ).toEqual(["compact", "hello"]);
 });
+
+it("filters out internal Prismux bridge commands from Pi slash command discovery", () => {
+  const parsed = parsePiDiscoveredCommands({
+    commands: [
+      { name: "prismux-service-tier", description: "internal" },
+      { name: "prismux-interaction-mode", description: "internal" },
+      { name: "hello", description: "Say hello." },
+    ],
+  });
+  expect(parsed.slashCommands).toEqual([{ name: "hello", description: "Say hello." }]);
+});

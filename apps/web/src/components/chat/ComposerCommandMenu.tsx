@@ -60,7 +60,12 @@ export type ComposerCommandItem =
       commandSource?: "prismux" | "agent" | undefined;
       overridesNativeCommand?: boolean | undefined;
       inputHint?: string | undefined;
-      browserDispatchMode?: "ego-skill" | "ego-command" | "native-command" | undefined;
+      browserDispatchMode?:
+        | "ego-skill"
+        | "ego-command"
+        | "prismux-mcp"
+        | "native-command"
+        | undefined;
       egoBrowserSkillName?: string | undefined;
     }
   | {

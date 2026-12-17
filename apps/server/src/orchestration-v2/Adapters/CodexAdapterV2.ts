@@ -59,6 +59,10 @@ import {
   ThreadId,
 } from "@prismux/core-contracts";
 import { SKILL_MENTION_PATTERN } from "@prismux/core-shared/composerInlineTokens";
+import {
+  parseLeadingPlanCommand,
+  stripLeadingPlanCommandForProvider,
+} from "@prismux/provider-core/server/proposedPlanExtraction";
 import { AgentScope } from "@prismux/core-shared/AgentScope";
 import * as HostProcess from "@prismux/core-shared/HostProcess";
 import {
@@ -4141,11 +4145,21 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             | ProviderAdapter.ProviderAdapterV2TurnInput
             | ProviderAdapter.ProviderAdapterV2SteerInput,
             "message"
-          >,
+          > & {
+            readonly runtimePolicy?: Pick<
+              ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+              "interactionMode"
+            >;
+          },
         ) {
           const inputItems: Array<CodexSchema.V2TurnStartParams__UserInput> = [];
+          const effectiveText =
+            turnInput.runtimePolicy?.interactionMode === "plan" &&
+            parseLeadingPlanCommand(turnInput.message.text).matched
+              ? stripLeadingPlanCommandForProvider(turnInput.message.text)
+              : turnInput.message.text;
           const text = yield* providerMessageTextWithAttachmentPaths({
-            text: codexSkillMentionText(turnInput.message.text),
+            text: codexSkillMentionText(effectiveText),
             attachments: turnInput.message.attachments,
             resolveExtractedTextPath: (path) =>
               DocumentText.resolveExtractedTextPath(path).pipe(
