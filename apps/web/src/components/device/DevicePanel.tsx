@@ -5,7 +5,7 @@ import type {
   DeviceSummary,
   ScopedThreadRef,
 } from "@prismux/core-contracts";
-import { ArrowUpRight, CircleAlert, Play, Smartphone, X } from "lucide-react";
+import { ArrowUpRight, CircleAlert, Play, Smartphone, Wrench, X } from "lucide-react";
 import { useAtomMount } from "@effect/atom-react";
 import { T, useGT, Var } from "gt-react";
 import { type ReactNode, useState } from "react";
@@ -18,9 +18,7 @@ import {
 } from "~/rightPanelStore";
 import { Button } from "~/components/ui/button";
 import { DiscoveryList } from "~/components/ui/discovery-list";
-import { Dialog } from "~/components/ui/dialog";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
-import { WizardPopup } from "~/components/ui/wizard";
 import { Spinner } from "~/components/ui/spinner";
 import { cn } from "~/lib/utils";
 import { focusPanelTerminalAfterClose } from "~/lib/terminalFocus";
@@ -32,13 +30,9 @@ import {
 } from "~/state/device";
 import { formatEnvironmentQueryError } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { DeviceBootstrapPanel } from "./DeviceBootstrapPanel";
 import { DeviceLoadingView } from "./DeviceLoadingView";
-import {
-  DeviceSetup,
-  deviceHubReadiness,
-  incompleteListings,
-  isAndroidDiscoveryUncertain,
-} from "./DeviceSetup";
+import { deviceHubReadiness, incompleteListings, isAndroidDiscoveryUncertain } from "./DeviceSetup";
 import { DeviceWorkspace } from "./DeviceWorkspace";
 import { PreviewPanelShell, type PreviewPanelMode } from "../preview/PreviewPanelShell";
 
@@ -78,12 +72,28 @@ export function DevicePanel(props: {
       : NO_DEVICE_PROBE_ATOM,
   );
 
+  const [showBootstrapDrawer, setShowBootstrapDrawer] = useState(false);
+
+  const openBrowserMobileViewport = () => {
+    const store = useRightPanelStore.getState();
+    store.requestMobileSimulatorLaunch();
+    store.openBrowser(props.threadRef, null);
+  };
+
   const sessions = state.sessions.filter((session) => session.threadId === threadId);
   const activeSession = props.surface.target
     ? sessions.find(
         (session) =>
           session.deviceId === props.surface.target?.deviceId &&
           session.hostId === props.surface.target.hostId,
+      )
+    : undefined;
+  const activeSessionActivity = activeSession
+    ? (state.sessionActivities ?? []).find(
+        (entry) =>
+          entry.threadId === activeSession.threadId &&
+          entry.hostId === activeSession.hostId &&
+          entry.deviceId === activeSession.deviceId,
       )
     : undefined;
   const activeDevice = activeSession
@@ -201,16 +211,17 @@ export function DevicePanel(props: {
 
   if (loaded && (!state.onboardingCompleted || hostDisabled)) {
     return (
-      <Dialog
-        open={props.visible}
-        onOpenChange={(isOpen) => {
-          if (!isOpen) props.onDismissSetup();
-        }}
-      >
-        <WizardPopup>
-          <DeviceSetup environmentId={environmentId} state={state} />
-        </WizardPopup>
-      </Dialog>
+      <PreviewPanelShell mode={props.mode}>
+        <div className="scrollbar-gutter-both flex size-full flex-col overflow-y-auto px-5 py-6">
+          <div className="my-auto w-full">
+            <DeviceBootstrapPanel
+              environmentId={environmentId}
+              state={state}
+              onOpenBrowserMobileViewport={openBrowserMobileViewport}
+            />
+          </div>
+        </div>
+      </PreviewPanelShell>
     );
   }
 
@@ -252,12 +263,14 @@ export function DevicePanel(props: {
             <DeviceWorkspace
               key={`${environmentId}\u0000${deviceKey(activeDevice)}`}
               environmentId={environmentId}
+              threadId={threadId}
               device={activeDevice}
               hostLabel={activeHost?.label ?? gt("Device host")}
               hostKind={activeHost?.kind}
               hostDiagnostics={
                 diagnostics.find(({ hostId }) => hostId === activeDevice.hostId)?.detail
               }
+              sessionActivity={activeSessionActivity}
               visible={props.visible}
               onFloat={floatActive}
               onClose={() => closeActive(false)}
@@ -299,17 +312,30 @@ export function DevicePanel(props: {
                 )}
               >
                 {grouped.length === 0 ? (
-                  <>
-                    <Smartphone className="size-6 opacity-60" />
-                    <p
-                      className="max-h-32 w-full max-w-sm overflow-y-auto whitespace-pre-line break-words"
-                      tabIndex={state.hostStatus === "failed" ? 0 : undefined}
-                    >
-                      {state.hostStatus === "failed"
-                        ? (state.hostStatusDetail ?? gt("The device hub failed to start."))
-                        : gt("No simulators or emulators were found on this environment.")}
-                    </p>
-                  </>
+                  <div className="w-full space-y-4">
+                    <DeviceBootstrapPanel
+                      environmentId={environmentId}
+                      state={state}
+                      onOpenBrowserMobileViewport={openBrowserMobileViewport}
+                    />
+                    {state.hostStatus === "failed" && state.hostStatusDetail ? (
+                      <p
+                        className="mx-auto max-h-32 w-full max-w-xl overflow-y-auto whitespace-pre-line break-words text-left text-xs text-destructive"
+                        tabIndex={0}
+                      >
+                        {state.hostStatusDetail}
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
+                {grouped.length > 0 && showBootstrapDrawer ? (
+                  <DeviceBootstrapPanel
+                    environmentId={environmentId}
+                    state={state}
+                    compact
+                    onOpenBrowserMobileViewport={openBrowserMobileViewport}
+                    onCompleted={() => setShowBootstrapDrawer(false)}
+                  />
                 ) : null}
                 {hostReady && grouped.length > 0 ? (
                   <div className="w-full space-y-6 text-left">
@@ -381,14 +407,31 @@ export function DevicePanel(props: {
                   </p>
                 ) : null}
                 {loaded && !hostBusy ? (
-                  <Button
-                    className={grouped.length > 0 ? "self-start" : "self-center"}
-                    variant="outline"
-                    size="sm"
-                    onClick={() => void list({ environmentId, input: {} })}
+                  <div
+                    className={cn(
+                      "flex flex-wrap items-center gap-2",
+                      grouped.length > 0 ? "self-start" : "self-center",
+                    )}
                   >
-                    <T>Refresh devices</T>
-                  </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void list({ environmentId, input: {} })}
+                    >
+                      <T>Refresh devices</T>
+                    </Button>
+                    {grouped.length > 0 ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="gap-1.5"
+                        onClick={() => setShowBootstrapDrawer((open) => !open)}
+                      >
+                        <Wrench className="size-3.5" />
+                        <span>{showBootstrapDrawer ? "收起环境配置" : "环境配置 / 新建设备"}</span>
+                      </Button>
+                    ) : null}
+                  </div>
                 ) : null}
               </div>
             </div>

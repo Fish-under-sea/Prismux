@@ -1,10 +1,16 @@
 import {
   OrchestratorMcpFailure,
+  DeviceToolActInput,
+  DeviceToolActResult,
   DeviceToolCloseInput,
   DeviceToolError,
+  DeviceToolInspectInput,
+  DeviceToolInspectResult,
   DeviceToolListResult,
   DeviceToolOpenInput,
   DeviceToolOpenResult,
+  DeviceToolRecordInput,
+  DeviceToolRecordResult,
   DeviceToolScreenshotResult,
   DeviceToolTargetInput,
 } from "@prismux/core-contracts";
@@ -50,7 +56,7 @@ const DeviceListTool = Tool.make("device_list", {
 
 const DeviceOpenTool = Tool.make("device_open", {
   description:
-    "Open a simulator or emulator for this thread. Pass `deviceId` and `hostId` from `device_list`. Boots it if needed and shows it in the user's Device panel. Returns the `agent-device` CLI call pinned to that device. Drive the device with that CLI.",
+    "Open a simulator or emulator for this thread. Pass `deviceId` and `hostId` from `device_list` (or omit `deviceId` to pick/auto-boot the first available device). Boots it if needed, reveals it in the user's right-sidebar Device panel (`reveal` defaults to true), and enables structured debugging with `device_inspect`, `device_act`, `device_screenshot`, and `device_record`.",
   parameters: DeviceToolOpenInput,
   success: DeviceToolOpenResult,
   failure: DeviceToolFailure,
@@ -70,9 +76,53 @@ const DeviceOpenTool = Tool.make("device_open", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutDevice);
 
+const DeviceInspectTool = Tool.make("device_inspect", {
+  description:
+    "Inspect an open mobile simulator/emulator directly via MCP (no shell required): `snapshot` returns the interactive accessibility tree with `@eN` refs and current app metadata, `logs` streams Android logcat / iOS simulator logs, and `apps` lists installed apps.",
+  parameters: DeviceToolInspectInput,
+  success: DeviceToolInspectResult,
+  failure: DeviceToolFailure,
+  dependencies,
+})
+  .annotate(Tool.Title, "Inspect device")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutDevice);
+
+const DeviceActTool = Tool.make("device_act", {
+  description:
+    "Perform structured UI and app actions on an open simulator/emulator directly via MCP (no shell required): `launch_app`, `terminate_app`, `open_url`, `tap` (by `@eN` ref or x/y), `type`, `swipe`, `press_key`, `alert`, or `appearance`. Respects user takeover control locks.",
+  parameters: DeviceToolActInput,
+  success: DeviceToolActResult,
+  failure: DeviceToolFailure,
+  dependencies,
+})
+  .annotate(Tool.Title, "Act on device")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutDevice);
+
+const DeviceRecordTool = Tool.make("device_record", {
+  description: "Start or stop screen recording on an open simulator/emulator (`start` / `stop`).",
+  parameters: DeviceToolRecordInput,
+  success: DeviceToolRecordResult,
+  failure: DeviceToolFailure,
+  dependencies,
+})
+  .annotate(Tool.Title, "Record device screen")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutDevice);
+
 export const DeviceScreenshotTool = Tool.make("device_screenshot", {
   description:
-    "Get a PNG of an open device's screen. For taps and text, use the `agent-device` CLI.",
+    "Get a PNG of an open device's screen. Pair with `device_inspect` and `device_act` to debug apps interactively.",
   parameters: DeviceToolTargetInput,
   success: DeviceToolScreenshotResult,
   failure: DeviceToolFailure,
@@ -100,13 +150,23 @@ const DeviceCloseTool = Tool.make("device_close", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutDevice);
 
-export const DeviceStandardToolkit = Toolkit.make(DeviceListTool, DeviceOpenTool, DeviceCloseTool);
+export const DeviceStandardToolkit = Toolkit.make(
+  DeviceListTool,
+  DeviceOpenTool,
+  DeviceInspectTool,
+  DeviceActTool,
+  DeviceRecordTool,
+  DeviceCloseTool,
+);
 
 export const DeviceScreenshotToolkit = Toolkit.make(DeviceScreenshotTool);
 
 export const DeviceToolkit = Toolkit.make(
   DeviceListTool,
   DeviceOpenTool,
+  DeviceInspectTool,
+  DeviceActTool,
+  DeviceRecordTool,
   DeviceScreenshotTool,
   DeviceCloseTool,
 );

@@ -1,9 +1,15 @@
 import type { DeviceHubAccess } from "@prismux/client-runtime/state/deviceHubAccess";
-import type { DevicePermission, DeviceSummary, DeviceTextSize } from "@prismux/core-contracts";
-import { ChevronDown, X } from "lucide-react";
+import type {
+  DeviceLogEntry,
+  DevicePermission,
+  DeviceSummary,
+  DeviceTextSize,
+  EnvironmentId,
+} from "@prismux/core-contracts";
+import { ChevronDown, RefreshCw, X } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Button } from "~/components/ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "~/components/ui/collapsible";
@@ -19,6 +25,8 @@ import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { cn } from "~/lib/utils";
+import { deviceEnvironment } from "~/state/device";
+import { useAtomCommand } from "~/state/use-atom-command";
 import type { DeviceControls } from "./useDeviceControls";
 import { deviceEventLogAtom } from "./deviceHubAtoms";
 
@@ -82,6 +90,7 @@ const LOCATION_PRESETS = [
 ] as const;
 
 export function DeviceToolsPanel(props: {
+  readonly environmentId?: EnvironmentId;
   readonly controls: DeviceControls;
   readonly hostDiagnostics: string | undefined;
   readonly device: DeviceSummary;
@@ -340,8 +349,103 @@ export function DeviceToolsPanel(props: {
         ) : null}
 
         {isIos && props.access ? <EventLogSection access={props.access} device={device} /> : null}
+        {!isIos && props.environmentId ? (
+          <AndroidLogcatSection environmentId={props.environmentId} device={device} />
+        ) : null}
       </div>
     </div>
+  );
+}
+
+function AndroidLogcatSection(props: {
+  readonly environmentId: EnvironmentId;
+  readonly device: DeviceSummary;
+}) {
+  const logsCmd = useAtomCommand(deviceEnvironment.logs, { reportFailure: false });
+  const [filter, setFilter] = useState("");
+  const [entries, setEntries] = useState<ReadonlyArray<DeviceLogEntry>>([]);
+  const [loading, setLoading] = useState(false);
+
+  const [refreshTick, setRefreshTick] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    const fetchLogs = () => {
+      setLoading(true);
+      void logsCmd({
+        environmentId: props.environmentId,
+        input: {
+          hostId: props.device.hostId,
+          deviceId: props.device.id,
+          platform: "android",
+          limit: 80,
+          ...(filter.trim() ? { filter: filter.trim() } : {}),
+        },
+      }).then((result) => {
+        if (cancelled) return;
+        setLoading(false);
+        if (result._tag === "Success") {
+          setEntries(result.value.entries);
+        }
+      });
+    };
+    fetchLogs();
+    const timer = window.setInterval(fetchLogs, 5_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [logsCmd, props.environmentId, props.device.hostId, props.device.id, filter, refreshTick]);
+
+  return (
+    <Section title="Android Logcat 日志">
+      <div className="flex items-center gap-1.5">
+        <Input
+          size="compact"
+          font="mono"
+          className="min-w-0 flex-1"
+          placeholder="关键字过滤（tag / 错误信息）"
+          value={filter}
+          onChange={(event) => setFilter(event.target.value)}
+        />
+        <Button
+          size="icon-xs"
+          variant="outline"
+          disabled={loading}
+          title="刷新 Logcat"
+          onClick={() => setRefreshTick((tick) => tick + 1)}
+        >
+          {loading ? <Spinner size="xs" /> : <RefreshCw className="size-3" />}
+        </Button>
+      </div>
+      <div className="max-h-52 overflow-y-auto rounded-md border border-border/50 bg-muted/20 p-2 font-mono text-[10px] leading-relaxed">
+        {entries.length === 0 ? (
+          <div className="text-muted-foreground">
+            {loading ? "正在读取 Logcat…" : "暂无匹配的 Logcat 输出"}
+          </div>
+        ) : (
+          entries.map((entry, idx) => (
+            <div
+              key={`${entry.timestamp}-${entry.tag}-${idx}`}
+              className={cn(
+                "break-all",
+                entry.level === "E" || entry.level === "F"
+                  ? "text-destructive"
+                  : entry.level === "W"
+                    ? "text-amber-500"
+                    : "text-foreground/85",
+              )}
+            >
+              <span className="opacity-60">{entry.timestamp ? `${entry.timestamp} ` : ""}</span>
+              <span className="font-semibold">
+                {entry.level}/{entry.tag}:
+              </span>{" "}
+              {entry.message}
+            </div>
+          ))
+        )}
+      </div>
+    </Section>
   );
 }
 

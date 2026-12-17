@@ -1,4 +1,5 @@
 import { managedCapabilityDenial } from "@prismux/client-runtime/contract-labels";
+import { DeviceBootstrapPanel } from "../device/DeviceBootstrapPanel";
 import { DeviceHostUpdates } from "../device/DeviceHostUpdates";
 import { DeviceToolVersions } from "../device/DeviceToolVersions";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
@@ -142,6 +143,7 @@ export const BROWSER_SETTINGS_TAB_ANCHORS = {
   ],
   devices: [
     "devices",
+    "device-bootstrap",
     "device-hub",
     "agent-device-access",
     "device-sources",
@@ -810,10 +812,15 @@ function DeviceIntegrationSettings() {
   const connected = selected?.connection.phase === "connected" && selected.serverConfig !== null;
   const environmentId = connected ? selected.environmentId : null;
 
-  useDeviceState(environmentId);
+  const { state } = useDeviceState(environmentId);
 
   return (
     <>
+      {environmentId ? (
+        <SettingsSection id="device-bootstrap" title="一键配置手机模拟器">
+          <DeviceBootstrapPanel compact environmentId={environmentId} state={state} />
+        </SettingsSection>
+      ) : null}
       <SettingsSection id="devices" title={gt("Devices")}>
         <DeviceIntegrationControls
           key={`${environmentId}:${JSON.stringify(search)}`}

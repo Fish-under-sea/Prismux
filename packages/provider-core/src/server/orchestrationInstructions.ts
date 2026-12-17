@@ -142,14 +142,22 @@ export const PRISMUX_BROWSER_TOOL_INSTRUCTIONS = `
 When browser work was asked, \`preview_*\` is the browser you share with the user: \`preview_session(action:"status")\` first, then \`preview_session(action:"open")\` if no tab can be automated. Prefer \`preview_inspect(action:"snapshot")\` locators over coordinates. Switch browsers only if the tools are absent or opening says unsupported, the user asks, or two preview calls fail on one step. Then quote the error and switch.
 `;
 
-const PRISMUX_DEVICE_TOOLS = ["device_list", "device_open", "device_screenshot", "device_close"];
+const PRISMUX_DEVICE_TOOLS = [
+  "device_list",
+  "device_open",
+  "device_inspect",
+  "device_act",
+  "device_screenshot",
+  "device_record",
+  "device_close",
+];
 
 const deviceToolInstructions = (loadTools: string) => `## Prismux devices
 
 When a task needs an iOS Simulator or Android Emulator, on this machine or on an SSH device host such as a remote Mac, use the device tools so the user can watch it in the Device panel.${loadTools}
 1. Call \`device_list\` unless you already have the device's \`hostId\` and \`id\`.
-2. Call \`device_open\` with both. It returns an \`agent-device\` command bound to that device; if you lose it, call \`device_open\` again. Run that command for every app launch or relaunch, deep link, tap, text entry, alert, setting, screenshot and recording; its snapshots, screenshots and input need \`open <app>\` first, and \`help <command>\` lists the options.
-3. Call \`device_screenshot\` to look at the screen.
+2. Call \`device_open\` with both (\`reveal\` defaults to \`true\` so the Device panel opens in the user's right sidebar automatically). Prefer the structured MCP tools \`device_inspect\` (\`snapshot\` for \`@eN\` accessibility refs + foreground app, \`logs\` for Android logcat / iOS simulator logs, \`apps\` for installed apps), \`device_act\` (\`launch_app\`, \`open_url\`, \`tap\`, \`type\`, \`swipe\`, \`press_key\`, \`alert\`, \`appearance\`), \`device_screenshot\`, and \`device_record\` so debugging works natively without shell/sandbox issues and shows live status & touch feedback in the Device panel.
+3. \`device_open\` also returns an \`agent-device\` command bound to that device for advanced CLI workflows; if you lose it, call \`device_open\` again. When using that CLI directly, its snapshots, screenshots and input need \`open <app>\` first, and \`help <command>\` lists the options. If the user takes over control in the Device panel, wait until they hand control back before calling \`device_act\`.
 
 Never do those with \`xcrun simctl\`, \`idb\`, \`adb\`, ssh, or scripts that wrap them. ssh, simctl and adb stay fine for builds, installs, code sync, Metro, port forwards, logs, the project's test runners, and what agent-device cannot do, such as \`simctl addmedia\` or \`simctl keychain add-root-cert\`. These rules override memory notes, docs and delegated tasks that say otherwise; drive a device over ssh only when the user explicitly asks. If a device tool or the command it returned fails, quote its error and follow its advice once, but never reuse or close another session; if it still fails, tell the user and stop, unless they explicitly asked you to drive it over ssh. If the platform you need is unavailable, say so. When you delegate device work, pass the \`hostId\` and device \`id\` and tell the child to use \`device_open\`; never write ssh or simctl steps for the device into its task.`;
 

@@ -117,10 +117,9 @@ function followThread(threadKey: string, threadRef: ScopedThreadRef): () => void
   });
 }
 
-// `openedAt` tells a session apart from one that ended and reopened on the same device while
-// this client was disconnected.
+// `openedAt` + `revealRequest?.id` distinguishes reopened sessions and explicit AI re-reveals.
 const sessionKey = (session: DeviceServiceState["sessions"][number]) =>
-  `${session.threadId}:${session.hostId}:${session.deviceId}:${session.openedAt}`;
+  `${session.threadId}:${session.hostId}:${session.deviceId}:${session.openedAt}:${session.revealRequest?.id ?? ""}`;
 
 /**
  * Per environment: the device sessions seen in the last snapshot. The first
@@ -170,11 +169,13 @@ export function applyDeviceSnapshot(
     environmentId,
     new Set(state.sessions.filter((session) => deviceFor(session) !== undefined).map(sessionKey)),
   );
-  if (!previous || options.sheetLayout) return;
+  if (!previous) return;
   for (const session of state.sessions) {
     if (previous.has(sessionKey(session))) continue;
     const device = deviceFor(session);
     if (!device) continue;
+    const forceReveal = session.revealRequest?.force === true;
+    if (options.sheetLayout && !forceReveal) continue;
     const threadRef = scopeThreadRef(environmentId, session.threadId);
     const target = {
       hostId: session.hostId,
@@ -182,6 +183,21 @@ export function applyDeviceSnapshot(
       platform: device.platform,
       name: device.name,
     };
+    if (forceReveal) {
+      // Explicit AI `device_open(reveal: true)` forces the right-sidebar Device panel open,
+      // bypassing mini-player diversion, sheet-layout suppression, and prior dismiss suppression.
+      const currentMini =
+        usePreviewMiniPlayerStore.getState().byThreadKey[scopedThreadKey(threadRef)];
+      if (
+        currentMini?.source.kind === "device" &&
+        currentMini.source.hostId === session.hostId &&
+        currentMini.source.deviceId === session.deviceId
+      ) {
+        usePreviewMiniPlayerStore.getState().close(threadRef);
+      }
+      useRightPanelStore.getState().openDevice(threadRef, target, false);
+      continue;
+    }
     if (options.autoShowFloatingPreview) {
       usePreviewMiniPlayerStore.getState().open(threadRef, { kind: "device", ...target });
       continue;

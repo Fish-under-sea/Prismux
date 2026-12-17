@@ -127,6 +127,55 @@ describe("applyDeviceSnapshot", () => {
     expect(miniPlayerSource()).toBeUndefined();
   });
 
+  it("forces the right sidebar open on AI revealRequest.force even when floating previews, sheetLayout, or prior dismiss are active", () => {
+    setup();
+    // Baseline snapshot
+    applyDeviceSnapshot(ref.environmentId, deviceState({}), {
+      sheetLayout: true,
+      autoShowFloatingPreview: true,
+    });
+    // Simulate prior user dismissal + collapsed split dock
+    useRightPanelStore.setState({
+      splitDockOpen: false,
+      byThreadKey: {
+        [threadKey]: {
+          isOpen: false,
+          activeSurfaceId: null,
+          surfaces: [],
+          dismissedDeviceSurfaceIds: ["device:local:pixel"],
+        },
+      },
+    });
+
+    const forcedSession = {
+      ...session,
+      revealRequest: { id: "reveal-1", force: true },
+    };
+    applyDeviceSnapshot(ref.environmentId, deviceState({ sessions: [forcedSession] }), {
+      sheetLayout: true,
+      autoShowFloatingPreview: true,
+    });
+
+    const rightPanel = useRightPanelStore.getState();
+    const threadState = rightPanel.byThreadKey[threadKey];
+    expect(rightPanel.splitDockOpen).toBe(true);
+    expect(threadState?.isOpen).toBe(true);
+    expect(threadState?.activeSurfaceId).toBe("device:local:pixel");
+    expect(miniPlayerSource()).toBeUndefined();
+
+    // Closing the dock then receiving a new revealRequest.id re-opens the right sidebar
+    useRightPanelStore.setState({ splitDockOpen: false });
+    const reForcedSession = {
+      ...session,
+      revealRequest: { id: "reveal-2", force: true },
+    };
+    applyDeviceSnapshot(ref.environmentId, deviceState({ sessions: [reForcedSession] }), {
+      sheetLayout: false,
+      autoShowFloatingPreview: true,
+    });
+    expect(useRightPanelStore.getState().splitDockOpen).toBe(true);
+  });
+
   it("closes a floating device when its session ends, even before a baseline", () => {
     setup();
     usePreviewMiniPlayerStore.getState().open(ref, {

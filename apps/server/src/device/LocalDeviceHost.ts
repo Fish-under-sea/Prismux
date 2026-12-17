@@ -36,6 +36,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { writeFileStringAtomically } from "@prismux/core-shared/atomicWrite";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { readPersistedBootstrapSdkRoot } from "./DeviceBootstrapService.ts";
 import { releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import { makeDeviceHubOperations } from "./DeviceHubOperations.ts";
@@ -165,15 +166,36 @@ const platformReason = Effect.fn("LocalDeviceHost.platformReason")(function* (
   }
   const sdk = yield* androidSdk;
   if (!sdk.root)
-    return "Android SDK was not found. Install it with Android Studio or set ANDROID_HOME to your SDK directory. 未检测到 Android SDK，请安装 Android Studio（默认位于 %LOCALAPPDATA%\\Android\\Sdk）或配置 ANDROID_HOME / ANDROID_SDK_ROOT。";
+    return "Android SDK was not found. Use Prismux one-click setup in the Device panel or set ANDROID_HOME to your SDK directory. 未检测到 Android SDK，请在侧边栏手机模拟器面板点击「一键配置手机模拟器」，或设置 ANDROID_HOME / ANDROID_SDK_ROOT。";
   if (!sdk.adb)
-    return `Android SDK Platform-Tools are missing from ${sdk.root}. Install them in Android Studio's SDK Manager. 已检测到 SDK，但缺少 platform-tools（adb），请在 SDK Manager 中安装 Android SDK Platform-Tools。`;
-  if (!sdk.emulator)
-    return `Android Emulator is missing from ${sdk.root}. Install it in Android Studio's SDK Manager. 已检测到 SDK，但缺少 Android Emulator，请在 SDK Manager 中安装或连接 USB 真机调试。`;
-  if (!sdk.avdmanager) {
-    if (sdk.legacyAvdmanager)
-      return `The Android SDK command-line tools in ${sdk.root} appear to be an older, unsupported version. Install Android SDK Command-line Tools (latest) in Android Studio's SDK Manager under SDK Tools.`;
-    return `Android SDK Command-line Tools (latest) are missing from ${sdk.root}. Install them in Android Studio's SDK Manager. 请在 SDK Manager -> SDK Tools 中安装 Android SDK Command-line Tools (latest)。`;
+    return `Android SDK Platform-Tools are missing from ${sdk.root}. Run one-click setup in Prismux or install them in Android Studio's SDK Manager. 已检测到 SDK，但缺少 platform-tools（adb），请使用一键配置补齐。`;
+  if (!sdk.emulator || !sdk.avdmanager) {
+    // Allow adb-only environments when an Android USB physical device is already connected.
+    const runnerOpt = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
+    if (Option.isSome(runnerOpt) && sdk.adbPath) {
+      const environment = yield* HostProcess.Environment;
+      const path = yield* Path.Path;
+      const env = deviceHostEnvironment(environment, sdk.root, hostPlatform, path);
+      const adbResult = yield* runnerOpt.value
+        .run({
+          command: sdk.adbPath,
+          args: ["devices"],
+          env,
+          timeout: Duration.seconds(4),
+          timeoutBehavior: "timedOutResult",
+        })
+        .pipe(Effect.orElseSucceed(() => null));
+      if (adbResult && adbResult.code === 0 && parseAdbUsbDevices(adbResult.stdout).length > 0) {
+        return null;
+      }
+    }
+    if (!sdk.emulator) {
+      return `Android Emulator is missing from ${sdk.root}. Run one-click setup in the Device panel or connect a USB device. 已检测到 SDK，但缺少 Android Emulator，请点击「一键配置手机模拟器」自动补齐，或连接 USB 真机调试。`;
+    }
+    if (sdk.legacyAvdmanager) {
+      return `The Android SDK command-line tools in ${sdk.root} appear to be an older, unsupported version. Install Android SDK Command-line Tools (latest) in Android Studio's SDK Manager under SDK Tools, or run one-click setup in Prismux.`;
+    }
+    return `Android SDK Command-line Tools (latest) are missing from ${sdk.root}. Run one-click setup in Prismux or install Android SDK Command-line Tools (latest).`;
   }
   return null;
 });
@@ -183,11 +205,17 @@ const androidSdk = Effect.gen(function* () {
   const path = yield* Path.Path;
   const environment = yield* HostProcess.Environment;
   const platform = yield* HostProcess.Platform;
+  const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const persistedSdkRoot = Option.isSome(serverConfigOpt)
+    ? readPersistedBootstrapSdkRoot(serverConfigOpt.value.baseDir)
+    : null;
   const windows = platform === "win32";
   const home = environment.HOME ?? environment.USERPROFILE ?? "";
-  const explicit = [environment.ANDROID_HOME?.trim(), environment.ANDROID_SDK_ROOT?.trim()].filter(
-    (root): root is string => !!root,
-  );
+  const explicit = [
+    persistedSdkRoot,
+    environment.ANDROID_HOME?.trim(),
+    environment.ANDROID_SDK_ROOT?.trim(),
+  ].filter((root): root is string => !!root);
   const exists = (file: string) => fs.exists(file).pipe(Effect.orElseSucceed(() => false));
   const adbBinary = windows ? "adb.exe" : "adb";
   const emulatorBinary = windows ? "emulator.exe" : "emulator";

@@ -92,6 +92,22 @@ export function createDeviceEnvironmentAtoms<R, E>(
       scheduler,
       concurrency,
     }),
+    bootstrap: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:device:bootstrap",
+      tag: WS_METHODS.deviceBootstrap,
+    }),
+    bootstrapInspect: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:device:bootstrap-inspect",
+      tag: WS_METHODS.deviceBootstrapInspect,
+    }),
+    setControl: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:device:set-control",
+      tag: WS_METHODS.deviceSetControl,
+    }),
+    logs: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:device:logs",
+      tag: WS_METHODS.deviceLogs,
+    }),
   };
 }
 

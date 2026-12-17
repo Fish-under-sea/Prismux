@@ -349,12 +349,19 @@ import {
 } from "./preview.ts";
 import {
   DeviceActionInput,
+  DeviceBootstrapInput,
+  DeviceBootstrapInspectInput,
+  DeviceBootstrapState,
   DeviceCloseInput,
   DeviceConfigureInput,
   DeviceDetail,
   DeviceDetailInput,
   DeviceError,
   DeviceListInput,
+  DeviceLogsInput,
+  DeviceLogsResult,
+  DeviceSetControlInput,
+  DeviceSessionActivity,
   SshDeviceHostConfig,
   DeviceEasAccount,
   DeviceEasAccountError,
@@ -568,6 +575,10 @@ export const WS_METHODS = {
   deviceShutdown: "device.shutdown",
   deviceDetail: "device.detail",
   deviceAction: "device.action",
+  deviceBootstrap: "device.bootstrap",
+  deviceBootstrapInspect: "device.bootstrapInspect",
+  deviceSetControl: "device.setControl",
+  deviceLogs: "device.logs",
 
   serverProbe: "server.probe",
   serverGetConfig: "server.getConfig",
@@ -2079,6 +2090,30 @@ const WsDeviceActionRpc = Rpc.make(WS_METHODS.deviceAction, {
   error: Schema.Union([DeviceError, EnvironmentAuthorizationError]),
 });
 
+const WsDeviceBootstrapRpc = Rpc.make(WS_METHODS.deviceBootstrap, {
+  payload: DeviceBootstrapInput,
+  success: DeviceBootstrapState,
+  error: Schema.Union([DeviceError, EnvironmentAuthorizationError]),
+});
+
+const WsDeviceBootstrapInspectRpc = Rpc.make(WS_METHODS.deviceBootstrapInspect, {
+  payload: DeviceBootstrapInspectInput,
+  success: DeviceBootstrapState,
+  error: Schema.Union([DeviceError, EnvironmentAuthorizationError]),
+});
+
+const WsDeviceSetControlRpc = Rpc.make(WS_METHODS.deviceSetControl, {
+  payload: DeviceSetControlInput,
+  success: DeviceSessionActivity,
+  error: Schema.Union([DeviceError, EnvironmentAuthorizationError]),
+});
+
+const WsDeviceLogsRpc = Rpc.make(WS_METHODS.deviceLogs, {
+  payload: DeviceLogsInput,
+  success: DeviceLogsResult,
+  error: Schema.Union([DeviceError, EnvironmentAuthorizationError]),
+});
+
 const WsSubscribeDeviceStateRpc = Rpc.make(WS_METHODS.subscribeDeviceState, {
   payload: Schema.Struct({}),
   success: DeviceServiceState,
@@ -2610,6 +2645,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsDeviceShutdownRpc,
   WsDeviceDetailRpc,
   WsDeviceActionRpc,
+  WsDeviceBootstrapRpc,
+  WsDeviceBootstrapInspectRpc,
+  WsDeviceSetControlRpc,
+  WsDeviceLogsRpc,
   WsSubscribeDeviceStateRpc,
   WsSubscribeServerConfigRpc,
   WsSubscribeServerLifecycleRpc,

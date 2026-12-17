@@ -1,4 +1,8 @@
-import type { DevicePlatform, EnvironmentId } from "@prismux/core-contracts";
+import type {
+  DevicePlatform,
+  DeviceSessionTouchIndicator,
+  EnvironmentId,
+} from "@prismux/core-contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { T, useGT } from "gt-react";
@@ -92,6 +96,7 @@ export function DeviceStreamView(props: {
   readonly allowPhoneView?: boolean;
   readonly renderControls?: (view: DeviceViewControls) => ReactNode;
   readonly axOverlay?: boolean;
+  readonly aiTouchIndicator?: DeviceSessionTouchIndicator | null;
   /** Lets a parent read this view's own stream state, such as its screen size. */
   readonly viewId?: string;
   /** The host serves only serve-sim's stream and input socket (Simlock). */
@@ -102,6 +107,16 @@ export function DeviceStreamView(props: {
   const gt = useGT();
   const [presentation, setPresentation] = useState<"phone" | "flat">("phone");
   const [keyboardAttached, setKeyboardAttached] = useState(false);
+  const [visibleTouch, setVisibleTouch] = useState<DeviceSessionTouchIndicator | null>(null);
+  const touchAt = props.aiTouchIndicator?.at ?? null;
+  useEffect(() => {
+    if (!props.aiTouchIndicator || !touchAt) return;
+    setVisibleTouch(props.aiTouchIndicator);
+    const timer = window.setTimeout(() => {
+      setVisibleTouch((current) => (current?.at === touchAt ? null : current));
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [props.aiTouchIndicator, touchAt]);
   const cancelPhoneInputRef = useRef<(() => void) | null>(null);
   const cancelPhoneInput = () => cancelPhoneInputRef.current?.();
   const resetViewRef = useRef<(() => void) | null>(null);
@@ -477,6 +492,20 @@ export function DeviceStreamView(props: {
             <span className="rounded-md bg-background/85 px-2 py-1 text-xs text-muted-foreground">
               <T>Waiting for device video…</T>
             </span>
+          </div>
+        ) : null}
+        {visibleTouch && screen && screen.width > 0 && screen.height > 0 ? (
+          <div
+            data-device-ai-touch-ripple="1"
+            className="pointer-events-none absolute inset-0 z-20 overflow-hidden"
+          >
+            <span
+              className="absolute size-8 -translate-x-1/2 -translate-y-1/2 animate-ping rounded-full border-2 border-primary bg-primary/25"
+              style={{
+                left: `${Math.max(0, Math.min(100, (visibleTouch.x / screen.width) * 100))}%`,
+                top: `${Math.max(0, Math.min(100, (visibleTouch.y / screen.height) * 100))}%`,
+              }}
+            />
           </div>
         ) : null}
         {status !== "streaming" && !(retainingFrame && showPhone) ? (

@@ -298,6 +298,10 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     Effect.map((settings) => settings.linkedEnvironmentsEnabled),
     Effect.orElseSucceed(() => false),
   );
+  const deviceMcpEnabled = serverSettings.getSettings.pipe(
+    Effect.map((settings) => settings.enableDeviceSupport && settings.enableAgentDeviceAccess),
+    Effect.orElseSucceed(() => false),
+  );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const issueService = yield* Effect.serviceOption(IssueService.IssueService);
   const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
@@ -426,6 +430,11 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
     const liveLinkedEnvironments = yield* linksEnabled;
+    const liveDeviceMcpEnabled = yield* deviceMcpEnabled;
+    const effectiveCapabilities =
+      limited.thread !== undefined && liveDeviceMcpEnabled && !limited.capabilities.has("device")
+        ? new Set<McpInvocationContext.McpCapability>([...limited.capabilities, "device"])
+        : limited.capabilities;
     if (limited.client?.linked === true && !liveLinkedEnvironments) return linkedEnvironmentsOff;
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
     const sessionFreezeKey = limited.thread?.providerSessionId;
@@ -455,6 +464,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       headerExposure === undefined ? undefined : resolveMcpToolExposureMode(headerExposure);
     return {
       ...limited,
+      capabilities: effectiveCapabilities,
       linkedEnvironments: frozenCaps.linkedEnvironments,
       origin,
       ...(frozenCaps.forge === undefined ? {} : { forge: frozenCaps.forge }),
