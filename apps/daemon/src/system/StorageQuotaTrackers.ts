@@ -1,13 +1,13 @@
-import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { lstat } from "node:fs/promises";
-import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import process from "node:process";
-import { DatabaseSync } from "node:sqlite";
-import { promisify } from "node:util";
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeProcess from "node:process";
+import * as NodeSqlite from "node:sqlite";
+import * as NodeUtil from "node:util";
 
-const execFileAsync = promisify(execFile);
+const execFileAsync = NodeUtil.promisify(NodeChildProcess.execFile);
 
 export type StorageScope = "prismux" | "agent" | "project";
 export type StorageSurgeLevel = "none" | "rising" | "surging";
@@ -94,8 +94,9 @@ const AGENT_PROTECTED_NAME_RE =
 const AGENT_PROTECTED_EXT_RE = /\.(?:sqlite|sqlite3|db|key|enc|pem|toml|env)(?:-(?:wal|shm))?$/i;
 
 export function normalizeFsKey(targetPath: string): string {
-  const resolved = resolve(targetPath);
-  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  const resolved = NodePath.resolve(targetPath);
+  // oxlint-disable-next-line prismux/no-global-process-runtime -- @prismux/daemon is a standalone Node service outside the Effect HostProcess runtime
+  return NodeOS.platform() === "win32" ? resolved.toLowerCase() : resolved;
 }
 
 /**
@@ -103,13 +104,13 @@ export function normalizeFsKey(targetPath: string): string {
  * Credentials, configs, skills, plugins, prompts, rules, and SQLite databases are ALWAYS protected.
  */
 export function isProtectedAgentPath(candidatePath: string, agentRoot: string): boolean {
-  const resolvedTarget = resolve(candidatePath);
-  const resolvedRoot = resolve(agentRoot);
+  const resolvedTarget = NodePath.resolve(candidatePath);
+  const resolvedRoot = NodePath.resolve(agentRoot);
   if (normalizeFsKey(resolvedTarget) === normalizeFsKey(resolvedRoot)) {
     return true;
   }
-  const rel = relative(resolvedRoot, resolvedTarget);
-  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
+  const rel = NodePath.relative(resolvedRoot, resolvedTarget);
+  if (rel === "" || rel.startsWith("..") || NodePath.isAbsolute(rel)) {
     return true;
   }
   const segments = rel.split(/[\\/]/).filter(Boolean);
@@ -136,40 +137,41 @@ export function defaultAgentSpecs(
   if (overrides === null) {
     return [];
   }
-  const home = homedir();
-  const xdgConfig = process.env["XDG_CONFIG_HOME"]?.trim() || join(home, ".config");
-  const xdgData = process.env["XDG_DATA_HOME"]?.trim() || join(home, ".local", "share");
+  const home = NodeOS.homedir();
+  const xdgConfig = NodeProcess.env["XDG_CONFIG_HOME"]?.trim() || NodePath.join(home, ".config");
+  const xdgData =
+    NodeProcess.env["XDG_DATA_HOME"]?.trim() || NodePath.join(home, ".local", "share");
 
   const defaults: Record<AgentArtifactKey, { id: string; name: string; roots: string[] }> = {
     dsh: {
       id: "agent:dsh",
       name: "DSH (~/.dsh)",
-      roots: [join(home, ".dsh")],
+      roots: [NodePath.join(home, ".dsh")],
     },
     antigravity: {
       id: "agent:antigravity",
       name: "Antigravity (~/.gemini/antigravity/brain)",
-      roots: [join(home, ".gemini", "antigravity", "brain")],
+      roots: [NodePath.join(home, ".gemini", "antigravity", "brain")],
     },
     codex: {
       id: "agent:codex",
       name: "Codex (~/.codex)",
-      roots: [join(home, ".codex")],
+      roots: [NodePath.join(home, ".codex")],
     },
     pi: {
       id: "agent:pi",
       name: "Pi (~/.pi)",
-      roots: [join(home, ".pi")],
+      roots: [NodePath.join(home, ".pi")],
     },
     claude: {
       id: "agent:claude",
       name: "Claude Code (~/.claude)",
-      roots: [join(home, ".claude")],
+      roots: [NodePath.join(home, ".claude")],
     },
     opencode: {
       id: "agent:opencode",
       name: "OpenCode (~/.local/share/opencode)",
-      roots: [join(xdgData, "opencode"), join(xdgConfig, "opencode")],
+      roots: [NodePath.join(xdgData, "opencode"), NodePath.join(xdgConfig, "opencode")],
     },
   };
 
@@ -186,13 +188,13 @@ export function defaultAgentSpecs(
         ? base.roots
         : (Array.isArray(override) ? override : [override])
             .filter((p): p is string => typeof p === "string" && p.trim().length > 0)
-            .map((p) => resolve(p));
+            .map((p) => NodePath.resolve(p));
     if (roots.length === 0) continue;
     specs.push({
       key,
       id: base.id,
       name: base.name,
-      roots: roots.map((r) => resolve(r)),
+      roots: roots.map((r) => NodePath.resolve(r)),
     });
   }
   return specs;
@@ -317,8 +319,8 @@ export async function isGitWorktreeDirty(worktreePath: string): Promise<boolean>
     return stdout.trim().length > 0;
   } catch {
     // If `.git` does not exist at all, it's a leftover plain directory rather than an active git repo.
-    const dotGit = join(worktreePath, ".git");
-    if (!existsSync(dotGit)) {
+    const dotGit = NodePath.join(worktreePath, ".git");
+    if (!NodeFS.existsSync(dotGit)) {
       return false;
     }
     // Otherwise fail-closed to protect uncommitted work.
@@ -327,14 +329,17 @@ export async function isGitWorktreeDirty(worktreePath: string): Promise<boolean>
 }
 
 function findStateV2DbPaths(baseDir: string): string[] {
-  const candidates = [join(baseDir, "userdata", "statev2.sqlite"), join(baseDir, "statev2.sqlite")];
+  const candidates = [
+    NodePath.join(baseDir, "userdata", "statev2.sqlite"),
+    NodePath.join(baseDir, "statev2.sqlite"),
+  ];
   const seen = new Set<string>();
   const existing: string[] = [];
   for (const p of candidates) {
     const key = normalizeFsKey(p);
     if (seen.has(key)) continue;
     seen.add(key);
-    if (existsSync(p)) {
+    if (NodeFS.existsSync(p)) {
       existing.push(p);
     }
   }
@@ -348,11 +353,17 @@ export function readStorageLocationSettings(baseDir: string): StorageLocationSet
     artifactLocationMode: "project-sibling",
     previousArtifactsDirectories: [],
   };
-  const candidates = [join(baseDir, "userdata", "settings.json"), join(baseDir, "settings.json")];
+  const candidates = [
+    NodePath.join(baseDir, "userdata", "settings.json"),
+    NodePath.join(baseDir, "settings.json"),
+  ];
   for (const settingsPath of candidates) {
-    if (!existsSync(settingsPath)) continue;
+    if (!NodeFS.existsSync(settingsPath)) continue;
     try {
-      const parsed = JSON.parse(readFileSync(settingsPath, "utf8")) as Record<string, unknown>;
+      const parsed = JSON.parse(NodeFS.readFileSync(settingsPath, "utf8")) as Record<
+        string,
+        unknown
+      >;
       const validModes = new Set(["project-sibling", "project-inside", "custom", "prismux-home"]);
       const wtMode =
         typeof parsed["worktreeLocationMode"] === "string" &&
@@ -411,9 +422,9 @@ export function readRegisteredProjectsFromStateDb(baseDir: string): RegisteredPr
   const projects: RegisteredProjectInfo[] = [];
 
   for (const dbPath of dbPaths) {
-    let db: DatabaseSync | null = null;
+    let db: NodeSqlite.DatabaseSync | null = null;
     try {
-      db = new DatabaseSync(dbPath, { readOnly: true });
+      db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
       const rows = db
         .prepare(
           "SELECT project_id, title, workspace_root FROM projection_projects WHERE deleted_at IS NULL",
@@ -430,8 +441,8 @@ export function readRegisteredProjectsFromStateDb(baseDir: string): RegisteredPr
           title:
             typeof row.title === "string" && row.title.trim().length > 0
               ? row.title.trim()
-              : basename(root),
-          workspaceRoot: resolve(root),
+              : NodePath.basename(root),
+          workspaceRoot: NodePath.resolve(root),
         });
       }
     } catch {
@@ -458,9 +469,9 @@ export function readThreadRetentionFromStateDb(baseDir: string): ThreadRetention
   if (dbPaths.length === 0) return result;
 
   for (const dbPath of dbPaths) {
-    let db: DatabaseSync | null = null;
+    let db: NodeSqlite.DatabaseSync | null = null;
     try {
-      db = new DatabaseSync(dbPath, { readOnly: true });
+      db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
       const rows = db
         .prepare(
           "SELECT thread_id, archived_at, deleted_at, updated_at FROM orchestration_v2_projection_threads",
@@ -503,7 +514,7 @@ async function measureDbFilesBytes(dbPath: string): Promise<number> {
   let total = 0;
   for (const suffix of ["", "-wal", "-shm"]) {
     try {
-      const st = await lstat(`${dbPath}${suffix}`);
+      const st = await NodeFSP.lstat(`${dbPath}${suffix}`);
       if (st.isFile()) total += st.size;
     } catch {
       // ignore missing wal/shm
@@ -528,9 +539,9 @@ export async function checkpointStateV2Database(
 
   for (const dbPath of dbPaths) {
     const beforeBytes = await measureDbFilesBytes(dbPath);
-    let db: DatabaseSync | null = null;
+    let db: NodeSqlite.DatabaseSync | null = null;
     try {
-      db = new DatabaseSync(dbPath);
+      db = new NodeSqlite.DatabaseSync(dbPath);
       db.exec("PRAGMA busy_timeout = 3000;");
       db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
     } catch (err) {
@@ -555,28 +566,28 @@ export async function checkpointStateV2Database(
 }
 
 function getSnapshotsPath(baseDir: string): string {
-  return join(baseDir, "userdata", "storage-snapshots.json");
+  return NodePath.join(baseDir, "userdata", "storage-snapshots.json");
 }
 
 function getAutoCleanupConfigPath(baseDir: string): string {
-  return join(baseDir, "storage-auto-cleanup.json");
+  return NodePath.join(baseDir, "storage-auto-cleanup.json");
 }
 
 function writeJsonAtomically(filePath: string, payload: unknown): void {
-  const parent = dirname(filePath);
-  if (!existsSync(parent)) {
-    mkdirSync(parent, { recursive: true });
+  const parent = NodePath.dirname(filePath);
+  if (!NodeFS.existsSync(parent)) {
+    NodeFS.mkdirSync(parent, { recursive: true });
   }
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmpPath, JSON.stringify(payload, null, 2), "utf8");
-  renameSync(tmpPath, filePath);
+  const tmpPath = `${filePath}.${NodeProcess.pid}.${Date.now()}.tmp`;
+  NodeFS.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), "utf8");
+  NodeFS.renameSync(tmpPath, filePath);
 }
 
 export function loadStorageSnapshots(baseDir: string): StorageDailySnapshot[] {
   const filePath = getSnapshotsPath(baseDir);
-  if (!existsSync(filePath)) return [];
+  if (!NodeFS.existsSync(filePath)) return [];
   try {
-    const parsed = JSON.parse(readFileSync(filePath, "utf8")) as unknown;
+    const parsed = JSON.parse(NodeFS.readFileSync(filePath, "utf8")) as unknown;
     if (!Array.isArray(parsed)) return [];
     const out: StorageDailySnapshot[] = [];
     for (const item of parsed) {
@@ -622,7 +633,7 @@ export function recordDailyStorageSnapshot(
   }
   history.sort((a, b) => a.date.localeCompare(b.date));
   const trimmed = history.slice(-MAX_SNAPSHOT_DAYS);
-  if (existsSync(baseDir)) {
+  if (NodeFS.existsSync(baseDir)) {
     try {
       writeJsonAtomically(getSnapshotsPath(baseDir), trimmed);
     } catch {
@@ -685,11 +696,11 @@ function clampDays(value: unknown, fallback: number): number {
 
 export function loadAutoCleanupConfig(baseDir: string): StorageAutoCleanupConfig {
   const filePath = getAutoCleanupConfigPath(baseDir);
-  if (!existsSync(filePath)) {
+  if (!NodeFS.existsSync(filePath)) {
     return { ...DEFAULT_AUTO_CLEANUP_CONFIG };
   }
   try {
-    const parsed = JSON.parse(readFileSync(filePath, "utf8")) as Record<string, unknown>;
+    const parsed = JSON.parse(NodeFS.readFileSync(filePath, "utf8")) as Record<string, unknown>;
     return {
       stateDbWalMaintenance:
         typeof parsed["stateDbWalMaintenance"] === "boolean"
@@ -728,7 +739,7 @@ export function saveAutoCleanupConfig(
   baseDir: string,
   config: StorageAutoCleanupConfig,
 ): StorageAutoCleanupConfig {
-  if (existsSync(baseDir)) {
+  if (NodeFS.existsSync(baseDir)) {
     try {
       writeJsonAtomically(getAutoCleanupConfigPath(baseDir), config);
     } catch {

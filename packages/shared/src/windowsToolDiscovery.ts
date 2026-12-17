@@ -4,6 +4,9 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+// oxlint-disable-next-line prismux/no-global-process-runtime -- synchronous host utility used outside Effect HostProcess runtime
+const DEFAULT_HOST_PLATFORM: NodeJS.Platform = NodeOS.platform();
+
 function fileExistsSync(filePath: string): boolean {
   try {
     return NodeFS.existsSync(filePath);
@@ -45,7 +48,7 @@ function queryWindowsRegistryValueSync(keyPath: string, valueName: string): stri
  */
 export function readFreshWindowsRegistryPaths(
   env: NodeJS.ProcessEnv = process.env,
-  platform: NodeJS.Platform = process.platform,
+  platform: NodeJS.Platform = DEFAULT_HOST_PLATFORM,
 ): ReadonlyArray<string> {
   if (platform !== "win32") return [];
   const rawValues = [
@@ -77,7 +80,7 @@ export function readFreshWindowsRegistryPaths(
  */
 export function buildEnvWithFreshWindowsPath(
   env: NodeJS.ProcessEnv = process.env,
-  platform: NodeJS.Platform = process.platform,
+  platform: NodeJS.Platform = DEFAULT_HOST_PLATFORM,
 ): NodeJS.ProcessEnv {
   if (platform !== "win32") return env;
   const fresh = readFreshWindowsRegistryPaths(env, platform);
@@ -138,7 +141,7 @@ function scanWingetPackageBinaries(
  */
 export function discoverFfmpegBinaryCandidates(
   env: NodeJS.ProcessEnv = process.env,
-  platform: NodeJS.Platform = process.platform,
+  platform: NodeJS.Platform = DEFAULT_HOST_PLATFORM,
   persistedFfmpegBin?: string | null,
 ): ReadonlyArray<string> {
   const seen = new Set<string>();
@@ -194,7 +197,7 @@ export function discoverFfmpegBinaryCandidates(
  */
 export function discoverJavaHomeCandidates(
   env: NodeJS.ProcessEnv = process.env,
-  platform: NodeJS.Platform = process.platform,
+  platform: NodeJS.Platform = DEFAULT_HOST_PLATFORM,
   persistedJavaHome?: string | null,
 ): ReadonlyArray<string> {
   const javaBin = platform === "win32" ? "java.exe" : "java";

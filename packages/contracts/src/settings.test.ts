@@ -65,6 +65,8 @@ describe("storage cleanup settings", () => {
       worktreeOnDelete: true,
       worktreeUnchanged: true,
       worktreeKeepWhen: "uncommitted-changes",
+      artifactOnDelete: true,
+      artifactArchivedAfterDays: 30,
       browserArtifactsAfterDays: 14,
       logsAfterDays: 14,
     });
