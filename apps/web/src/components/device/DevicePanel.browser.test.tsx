@@ -86,7 +86,7 @@ vi.mock("~/state/use-atom-command", () => ({
           : () => Promise.resolve({ _tag: "Success", value: {} }),
 }));
 vi.mock("~/state/entities", () => ({
-  useServerConfig: () => ({ settings: { deviceIdleShutdownMinutes: 15 } }),
+  useServerConfigs: () => new Map(),
 }));
 vi.mock("~/state/query", () => ({ formatEnvironmentQueryError: () => "Device failed" }));
 vi.mock("~/rightPanelStore", () => ({
