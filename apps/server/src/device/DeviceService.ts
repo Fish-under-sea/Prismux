@@ -71,9 +71,11 @@ import {
   readLocalDeviceLogs,
   runDeviceBootstrap,
 } from "./DeviceBootstrapService.ts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -383,6 +385,23 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   });
 
   const launcherLock = yield* Semaphore.make(1);
+  /** Tracks last active timestamp (ms) per `${hostId}\0${deviceId}` for idle emulator auto-reclaim. */
+  const deviceLastActivityAt = new Map<string, number>();
+  const deviceActivityKey = (hostId: DeviceHostId, deviceId: DeviceId) =>
+    `${hostId}\u0000${deviceId}`;
+  const touchDeviceActivity = (hostId: DeviceHostId, deviceId: DeviceId) =>
+    Clock.currentTimeMillis.pipe(
+      Effect.tap((nowMs) =>
+        Effect.sync(() => {
+          deviceLastActivityAt.set(deviceActivityKey(hostId, deviceId), nowMs);
+        }),
+      ),
+      Effect.asVoid,
+    );
+  const clearDeviceActivity = (hostId: DeviceHostId, deviceId: DeviceId) =>
+    Effect.sync(() => {
+      deviceLastActivityAt.delete(deviceActivityKey(hostId, deviceId));
+    });
   /** Launchers bound since startup, by agent-device session. */
   const boundLaunchers = new Map<string, string>();
   /** Launchers on a session the host leases to every thread; the host ends it, not a retiring thread. */
@@ -942,6 +961,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           }));
         }),
       );
+      yield* touchDeviceActivity(host.id, device.id);
       return session;
     },
   );
@@ -959,6 +979,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     platform: DevicePlatform,
   ) {
     yield* ready.devices.shutdown({ id: deviceId, platform });
+    yield* clearDeviceActivity(ready.hostId, deviceId);
     yield* publish((state) => ({
       ...state,
       devices: state.devices.map((device) =>
@@ -1071,6 +1092,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   const screenshot: DeviceService["Service"]["screenshot"] = Effect.fn("DeviceService.screenshot")(
     function* (input) {
       const { ready, device } = yield* resolveDevice(input.hostId, input.deviceId);
+      yield* touchDeviceActivity(ready.hostId, device.id);
       const bytes = yield* ready.devices.screenshot(device);
       const png = extractPng(bytes);
       if (png === undefined) {
@@ -1100,6 +1122,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   const detail: DeviceService["Service"]["detail"] = Effect.fn("DeviceService.detail")(
     function* (input) {
       const { ready, device } = yield* resolveDevice(input.hostId, input.deviceId);
+      yield* touchDeviceActivity(ready.hostId, device.id);
       const read = yield* readDeviceDetail(ready, device.platform, device.id);
       return {
         hostId: ready.hostId,
@@ -1114,6 +1137,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   const action: DeviceService["Service"]["action"] = Effect.fn("DeviceService.action")(
     function* (input) {
       const { ready, device } = yield* resolveDevice(input.hostId, input.deviceId);
+      yield* touchDeviceActivity(ready.hostId, device.id);
       yield* runDeviceAction(ready, device.platform, input);
       return yield* detail({ hostId: ready.hostId, deviceId: device.id });
     },
@@ -1328,6 +1352,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       }),
       setControl: Effect.fn("DeviceService.setControl")(function* (input: DeviceSetControlInput) {
         const hostId = input.hostId ?? LOCAL_DEVICE_HOST_ID;
+        yield* touchDeviceActivity(hostId, input.deviceId);
         const updatedAt = DateTime.formatIso(yield* DateTime.now);
         let nextActivity: DeviceSessionActivity | null = null;
         yield* publish((current) => {
@@ -1385,6 +1410,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         return found?.controlMode ?? "ai";
       }),
       reportAgentActivity: Effect.fn("DeviceService.reportAgentActivity")(function* (input) {
+        yield* touchDeviceActivity(input.hostId, input.deviceId);
         const updatedAt = DateTime.formatIso(yield* DateTime.now);
         let nextActivity: DeviceSessionActivity | null = null;
         yield* publish((current) => {
@@ -1444,6 +1470,70 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       sessionsForThread,
     }),
     setHostStatus,
+    touchDeviceActivity,
+    reclaimIdleLocalEmulators: Effect.fn("DeviceService.reclaimIdleLocalEmulators")(function* () {
+      const currentSettings = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
+      const idleMinutes = currentSettings?.deviceIdleShutdownMinutes ?? 15;
+      if (!currentSettings?.enableDeviceSupport || idleMinutes <= 0) return 0;
+      const idleThresholdMs = idleMinutes * 60_000;
+      const nowMs = yield* Clock.currentTimeMillis;
+      const { state } = yield* SynchronizedRef.get(stateRef);
+      const localEmulators = state.devices.filter(
+        (device) => device.hostId === LOCAL_DEVICE_HOST_ID && device.booted && !device.physical,
+      );
+      let reclaimed = 0;
+      for (const device of localEmulators) {
+        const key = deviceActivityKey(device.hostId, device.id);
+        const isBooting = (state.bootingDevices ?? []).some(
+          (entry) => entry.hostId === device.hostId && entry.id === device.id,
+        );
+        if (isBooting) continue;
+        const hasActiveAi = (state.sessionActivities ?? []).some(
+          (activity) =>
+            activity.hostId === device.hostId &&
+            activity.deviceId === device.id &&
+            activity.aiActive === true,
+        );
+        if (hasActiveAi) {
+          deviceLastActivityAt.set(key, nowMs);
+          continue;
+        }
+        const recorded = deviceLastActivityAt.get(key);
+        if (recorded === undefined) {
+          const latestSessionMs = state.sessions
+            .filter((session) => session.hostId === device.hostId && session.deviceId === device.id)
+            .map((session) => Date.parse(session.openedAt))
+            .filter((ms) => Number.isFinite(ms))
+            .reduce((max, ms) => Math.max(max, ms), 0);
+          deviceLastActivityAt.set(key, latestSessionMs > 0 ? latestSessionMs : nowMs);
+          continue;
+        }
+        if (nowMs - recorded < idleThresholdMs) continue;
+        yield* Effect.logInfo("Auto-shutting down idle local emulator", {
+          deviceId: device.id,
+          name: device.name,
+          idleMinutes,
+        });
+        yield* shutdown({
+          hostId: device.hostId,
+          deviceId: device.id,
+          platform: device.platform,
+        }).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              reclaimed += 1;
+            }),
+          ),
+          Effect.catch((cause) =>
+            Effect.logWarning("Failed to auto-shutdown idle emulator", {
+              deviceId: device.id,
+              cause,
+            }),
+          ),
+        );
+      }
+      return reclaimed;
+    }),
     setBootstrapState: (bootstrap: DeviceBootstrapState) =>
       publish((state) => ({
         ...state,
@@ -1792,6 +1882,12 @@ export const make = Effect.gen(function* () {
     Stream.runForEach((value) => reconcile(configuredHosts(value))),
     Effect.forkIn(scope),
   );
+  // Periodic background patrol: reclaims idle local emulators after `deviceIdleShutdownMinutes`.
+  yield* Effect.forever(
+    Effect.sleep(Duration.seconds(60)).pipe(
+      Effect.andThen(service.reclaimIdleLocalEmulators().pipe(Effect.ignoreCause)),
+    ),
+  ).pipe(Effect.forkIn(scope));
   yield* Effect.addFinalizer(() =>
     Effect.forEach(configured.values(), (value) => Scope.close(value.scope, Exit.void), {
       discard: true,
@@ -1955,12 +2051,16 @@ export const make = Effect.gen(function* () {
       platform,
       limit: input.limit,
       filter: input.filter,
-    }).pipe(Effect.provideService(ServerConfig.ServerConfig, config));
+    }).pipe(
+      Effect.tap(() => service.touchDeviceActivity(hostId, input.deviceId)),
+      Effect.provideService(ServerConfig.ServerConfig, config),
+    );
   });
 
   const runAgentDeviceCommand: DeviceService["Service"]["runAgentDeviceCommand"] = Effect.fn(
     "DeviceService.runAgentDeviceCommand",
   )(function* (input) {
+    yield* service.touchDeviceActivity(input.hostId, input.deviceId);
     const target = yield* service.agentTarget({
       threadId: input.threadId,
       hostId: input.hostId,

@@ -146,6 +146,7 @@ export const BROWSER_SETTINGS_TAB_ANCHORS = {
     "device-bootstrap",
     "device-hub",
     "agent-device-access",
+    "device-idle-shutdown",
     "device-sources",
     "device-platform-support",
   ],
@@ -817,7 +818,7 @@ function DeviceIntegrationSettings() {
   return (
     <>
       {environmentId ? (
-        <SettingsSection id="device-bootstrap" title="一键配置手机模拟器">
+        <SettingsSection id="device-bootstrap" title={gt("One-click mobile emulator setup")}>
           <DeviceBootstrapPanel compact environmentId={environmentId} state={state} />
         </SettingsSection>
       ) : null}
@@ -827,6 +828,7 @@ function DeviceIntegrationSettings() {
           environmentId={environmentId}
           enabled={settings.enableDeviceSupport}
           agentAccessEnabled={settings.enableAgentDeviceAccess}
+          idleShutdownMinutes={settings.deviceIdleShutdownMinutes}
         />
       </SettingsSection>
       <DeviceSourcesSettings supportsEas={false} supportsSimlock={false} />
@@ -838,10 +840,12 @@ function DeviceIntegrationControls({
   environmentId,
   enabled,
   agentAccessEnabled,
+  idleShutdownMinutes,
 }: {
   environmentId: EnvironmentId | null;
   enabled: boolean;
   agentAccessEnabled: boolean;
+  idleShutdownMinutes: number;
 }) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
@@ -1026,6 +1030,52 @@ function DeviceIntegrationControls({
               }
             />
           </>
+        }
+      />
+      <SettingsRow
+        {...searchableSetting("device-idle-shutdown")}
+        serverScoped
+        settingKeys={["deviceIdleShutdownMinutes"]}
+        description={gt(
+          "Automatically power off idle local Android emulators to free RAM and CPU. Active AI debugging sessions are never interrupted.",
+        )}
+        control={
+          <Select
+            value={String(idleShutdownMinutes)}
+            disabled={!canConfigure || projectScope || !loaded || !enabled}
+            onValueChange={(value) => {
+              const parsed = Number.parseInt(String(value ?? ""), 10);
+              if (!Number.isFinite(parsed) || parsed < 0) return;
+              void updateSettings({ deviceIdleShutdownMinutes: parsed });
+            }}
+          >
+            <SelectTrigger
+              size="sm"
+              className="w-40"
+              aria-label={gt("Auto-shutdown idle emulators")}
+            >
+              <SelectValue>
+                {idleShutdownMinutes === 0
+                  ? gt("Never")
+                  : idleShutdownMinutes === 5
+                    ? gt("After 5 minutes")
+                    : idleShutdownMinutes === 15
+                      ? gt("After 15 minutes")
+                      : idleShutdownMinutes === 30
+                        ? gt("After 30 minutes")
+                        : idleShutdownMinutes === 60
+                          ? gt("After 60 minutes")
+                          : gt("After {minutes} minutes", { minutes: idleShutdownMinutes })}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              <SelectItem value="5">{gt("After 5 minutes")}</SelectItem>
+              <SelectItem value="15">{gt("After 15 minutes")}</SelectItem>
+              <SelectItem value="30">{gt("After 30 minutes")}</SelectItem>
+              <SelectItem value="60">{gt("After 60 minutes")}</SelectItem>
+              <SelectItem value="0">{gt("Never")}</SelectItem>
+            </SelectPopup>
+          </Select>
         }
       />
       {environmentId ? (

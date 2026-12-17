@@ -133,7 +133,12 @@ export interface DeviceStreamTarget {
 export type DeviceHardwareButton = "home" | "back" | "recents" | "power" | "appSwitcher";
 
 const RETRY_DELAY_MS = 1_000;
+const ANDROID_MAX_RETRY_DELAY_MS = 3_000;
 const FIRST_FRAME_TIMEOUT_MS = 15_000;
+// Cold-booting an Android emulator (SurfaceFlinger + serve-emu ffmpeg/libx264) routinely
+// needs 20-45s after adb reports online; give the initial frame a generous window before failing.
+const ANDROID_FIRST_FRAME_TIMEOUT_MS = 60_000;
+const ANDROID_KEYFRAME_NUDGE_INTERVAL_MS = 3_000;
 // A WebRTC feed that shows no frame for this long is reconnected; checked
 // every WEBRTC_STALL_CHECK_MS, so a transient `disconnected` peer that
 // recovers is left alone.
@@ -445,6 +450,9 @@ export function createDeviceStreamClient(
   let generation = 0;
   let decoderEpoch = 0;
   let frameTimer: ReturnType<typeof setTimeout> | null = null;
+  let androidKeyframeNudgeTimer: ReturnType<typeof setInterval> | null = null;
+  let hasReceivedAnyFrame = false;
+  let androidRetryAttempts = 0;
   let videoReadTimer: ReturnType<typeof setTimeout> | null = null;
   let mjpegImage: HTMLImageElement | null = null;
   let releaseImage: (() => void) | null = null;
@@ -498,6 +506,8 @@ export function createDeviceStreamClient(
   const clearFrameTimer = () => {
     if (frameTimer !== null) clearTimeout(frameTimer);
     frameTimer = null;
+    if (androidKeyframeNudgeTimer !== null) clearInterval(androidKeyframeNudgeTimer);
+    androidKeyframeNudgeTimer = null;
   };
 
   const fail = (detail: string) => {
@@ -510,17 +520,29 @@ export function createDeviceStreamClient(
   const connecting = (detail?: string) => {
     firstFrame = false;
     if (frameTimer === null) {
+      const timeoutMs =
+        platform === "android" && !hasReceivedAnyFrame
+          ? ANDROID_FIRST_FRAME_TIMEOUT_MS
+          : FIRST_FRAME_TIMEOUT_MS;
       frameTimer = setTimeout(
         () => fail(resolve(msg("No video received from the device. Reconnect to try again."))),
-        FIRST_FRAME_TIMEOUT_MS,
+        timeoutMs,
       );
     }
-    setStatus("connecting", detail);
+    setStatus(
+      "connecting",
+      detail ??
+        (platform === "android" && !hasReceivedAnyFrame
+          ? resolve(msg("Waiting for emulator boot and first video frame…"))
+          : undefined),
+    );
   };
 
   const frameReceived = () => {
     if (firstFrame) return;
     firstFrame = true;
+    hasReceivedAnyFrame = true;
+    androidRetryAttempts = 0;
     clearFrameTimer();
     setStatus("streaming");
   };
@@ -699,14 +721,14 @@ export function createDeviceStreamClient(
     }
   };
 
-  const scheduleRetry = (channel: "video" | "input", run: () => void) => {
+  const scheduleRetry = (channel: "video" | "input", run: () => void, delayMs = RETRY_DELAY_MS) => {
     if (stopped || retryTimers.has(channel)) return;
     retryTimers.set(
       channel,
       setTimeout(() => {
         retryTimers.delete(channel);
         run();
-      }, RETRY_DELAY_MS),
+      }, delayMs),
     );
   };
 
@@ -1235,7 +1257,23 @@ export function createDeviceStreamClient(
     socket = ws;
     ws.onopen = () => {
       if (stopped || socket !== ws) return;
-      if (!inputOnly) connecting();
+      if (!inputOnly) {
+        connecting();
+        // Proactively nudge serve-emu for a keyframe during cold boot so the canvas
+        // renders as soon as SurfaceFlinger & libx264 come online without manual refresh.
+        requestKeyframe();
+        if (androidKeyframeNudgeTimer !== null) clearInterval(androidKeyframeNudgeTimer);
+        androidKeyframeNudgeTimer = setInterval(() => {
+          if (stopped || socket !== ws || firstFrame) {
+            if (androidKeyframeNudgeTimer !== null) {
+              clearInterval(androidKeyframeNudgeTimer);
+              androidKeyframeNudgeTimer = null;
+            }
+            return;
+          }
+          requestKeyframe();
+        }, ANDROID_KEYFRAME_NUDGE_INTERVAL_MS);
+      }
       events.onInputConnected(true);
     };
     ws.onmessage = (event) => {
@@ -1296,7 +1334,13 @@ export function createDeviceStreamClient(
         connecting(event.reason || undefined);
       }
       // A full socket re-probes, so one failed /api read does not pin SEMU on a WebRTC host.
-      scheduleRetry("input", () => (inputOnly ? connectAndroid(true) : void startAndroid()));
+      androidRetryAttempts += 1;
+      const delayMs = Math.min(RETRY_DELAY_MS * androidRetryAttempts, ANDROID_MAX_RETRY_DELAY_MS);
+      scheduleRetry(
+        "input",
+        () => (inputOnly ? connectAndroid(true) : void startAndroid()),
+        delayMs,
+      );
     };
     ws.onerror = () => ws.close();
   };
@@ -1322,6 +1366,7 @@ export function createDeviceStreamClient(
     configuring = false;
     iosInputAdmitted = false;
     iosInputUnavailable = false;
+    androidRetryAttempts = 0;
     connecting();
     if (serveSimOnly) {
       if (!target.videoOnly) void connectIosInput();

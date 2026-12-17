@@ -67,7 +67,7 @@ vi.mock("~/state/device", async () => {
   const Effect = await import("effect/Effect");
   const { AsyncResult, Atom } = await import("effect/reactivity");
   return {
-    deviceEnvironment: { list: "list", open: "open", close: "close" },
+    deviceEnvironment: { list: "list", open: "open", close: "close", shutdown: "shutdown" },
     deviceHostProbeAtom: Atom.family((environmentId: string) =>
       Atom.make(() => Effect.promise(() => mocks.list({ environmentId, input: {} }))),
     ),
@@ -84,6 +84,9 @@ vi.mock("~/state/use-atom-command", () => ({
         : command === "list"
           ? mocks.list
           : () => Promise.resolve({ _tag: "Success", value: {} }),
+}));
+vi.mock("~/state/entities", () => ({
+  useServerConfig: () => ({ settings: { deviceIdleShutdownMinutes: 15 } }),
 }));
 vi.mock("~/state/query", () => ({ formatEnvironmentQueryError: () => "Device failed" }));
 vi.mock("~/rightPanelStore", () => ({

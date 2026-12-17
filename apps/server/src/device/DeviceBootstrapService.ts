@@ -1092,3 +1092,127 @@ export const readLocalDeviceLogs = Effect.fn("DeviceBootstrapService.readLocalDe
     };
   },
 );
+
+export interface HiddenEmulatorSpawnHandle {
+  readonly serial: string;
+  readonly port: number;
+  readonly avdName: string;
+  readonly pid: number | undefined;
+  readonly getExitState: () => {
+    readonly exited: boolean;
+    readonly code: number | null;
+    readonly error: string | null;
+  };
+  readonly terminate: () => Promise<void>;
+}
+
+/** Splits an `EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS` string honoring single/double quotes. */
+export function parseEmulatorExtraArgs(raw: string | undefined): ReadonlyArray<string> {
+  if (!raw || !raw.trim()) return [];
+  const args: string[] = [];
+  let current = "";
+  let quote: "'" | '"' | null = null;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]!;
+    if (quote !== null) {
+      if (ch === quote) {
+        quote = null;
+      } else {
+        current += ch;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+    if (/\s/u.test(ch)) {
+      if (current.length > 0) {
+        args.push(current);
+        current = "";
+      }
+      continue;
+    }
+    current += ch;
+  }
+  if (current.length > 0) args.push(current);
+  return args;
+}
+
+/**
+ * Spawns `emulator.exe` on Windows with `detached: false, windowsHide: true` so Win32
+ * creates an invisible windowless console (`CREATE_NO_WINDOW`) inherited by both
+ * `qemu-system-*` and `netsimd.exe` — preventing the black Windows Terminal `netsimd` popup.
+ */
+export function spawnHiddenAndroidEmulator(input: {
+  readonly emulatorPath: string;
+  readonly avdName: string;
+  readonly port: number;
+  readonly env: NodeJS.ProcessEnv;
+  readonly extraArgsRaw?: string | undefined;
+  readonly platform?: NodeJS.Platform | undefined;
+}): Promise<HiddenEmulatorSpawnHandle> {
+  const args = [
+    "-avd",
+    input.avdName,
+    "-no-audio",
+    "-no-window",
+    "-no-metrics",
+    "-gpu",
+    "auto",
+    "-no-boot-anim",
+    "-port",
+    String(input.port),
+    ...parseEmulatorExtraArgs(input.extraArgsRaw),
+  ];
+  const serial = `emulator-${input.port}`;
+  return new Promise((resolve, reject) => {
+    let exited = false;
+    let exitCode: number | null = null;
+    let spawnErrorMessage: string | null = null;
+    const child = NodeChildProcess.spawn(input.emulatorPath, args, {
+      env: input.env,
+      detached: false,
+      windowsHide: true,
+      shell: false,
+      stdio: "ignore",
+    });
+    const onInitialError = (error: Error) => {
+      exited = true;
+      spawnErrorMessage = error.message;
+      reject(error);
+    };
+    child.once("error", onInitialError);
+    child.once("spawn", () => {
+      child.removeListener("error", onInitialError);
+      child.on("error", (error) => {
+        exited = true;
+        spawnErrorMessage = error.message;
+      });
+      child.on("exit", (code) => {
+        exited = true;
+        exitCode = code;
+      });
+      child.unref();
+      resolve({
+        serial,
+        port: input.port,
+        avdName: input.avdName,
+        pid: child.pid,
+        getExitState: () => ({ exited, code: exitCode, error: spawnErrorMessage }),
+        terminate: async () => {
+          if (exited || !child.pid) return;
+          if ((input.platform ?? "win32") === "win32") {
+            await execAsync("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+              timeoutMs: 5_000,
+            });
+          } else {
+            try {
+              process.kill(child.pid, "SIGTERM");
+            } catch {}
+          }
+        },
+      });
+    });
+  });
+}

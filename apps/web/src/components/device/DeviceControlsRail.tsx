@@ -283,6 +283,30 @@ export function DeviceControlsRail(props: {
             <Maximize />
           </RailButton>
         ) : null}
+        <RailDivider />
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                size="icon-sm"
+                variant="ghost-destructive"
+                aria-label={
+                  props.hostKind === "simlock"
+                    ? gt("Return device to the pool")
+                    : gt("Power off device")
+                }
+                onClick={props.onPowerOff}
+              />
+            }
+          >
+            <Power />
+          </TooltipTrigger>
+          <TooltipPopup side={popupSide}>
+            {props.hostKind === "simlock"
+              ? gt("Return device to the pool")
+              : gt("Power off device")}
+          </TooltipPopup>
+        </Tooltip>
       </div>
       {view.foldingControls}
     </aside>

@@ -1030,4 +1030,18 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
     expect(zhCatalog["fcf658dae1a1308e"]).toBe("自动清理规则");
     expect(m(msg("Run guardrails now"))).toBe("立即执行护栏巡检");
   });
+
+  it("translates mobile emulator picker, running topbar, cold-boot stream, and idle auto-shutdown labels", () => {
+    expect(m(msg("Mobile Emulator"))).toBe("手机模拟器");
+    expect(m(msg("AI auto-launch & debugging ready"))).toBe("AI 自动拉起与调试已就绪");
+    expect(m(msg("Stop emulator"))).toBe("关闭模拟器");
+    expect(m(msg("Reconnect video stream"))).toBe("重连画面");
+    expect(m(msg("Auto-shutdown idle emulators"))).toBe("模拟器闲置自动关机");
+    expect(m(msg("Waiting for emulator boot and first video frame…"))).toBe(
+      "正在等待模拟器系统启动与首帧画面…",
+    );
+    expect(m(msg("Auto-shuts down idle emulators after {minutes} min"), { minutes: 15 })).toBe(
+      "无操作 15 分钟后自动关闭模拟器以释放内存",
+    );
+  });
 });

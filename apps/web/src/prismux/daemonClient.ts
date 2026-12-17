@@ -791,6 +791,15 @@ export interface DaemonSystemPortEntryDto {
   workspace?: string | null;
   attributionConfidence?: "cwd" | "command" | "none";
   isContainer?: boolean;
+  isDeviceToolchain?: boolean;
+  deviceRole?:
+    | "emulator-adb"
+    | "emulator-console"
+    | "emulator-grpc"
+    | "emulator-netsim"
+    | "adb-server"
+    | "device-hub"
+    | "agent-device";
   protected: boolean;
   protectedReason?: string;
   [key: string]: unknown;

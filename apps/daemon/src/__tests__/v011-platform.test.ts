@@ -1573,6 +1573,78 @@ test("PortScannerService collapses IPv4/IPv6 dual-stack duplicate listeners pref
   assert.equal(ipv6Only3001[0]!.connectHost, "127.0.0.1");
 });
 
+test("PortScannerService classifies mobile emulator, ADB, netsimd, and device-hub ports ahead of external noise", async () => {
+  const scanner = new PortScannerService({
+    scanListeningSockets: async () => [
+      { pid: 1001, address: "0.0.0.0", port: 135, protocol: "tcp" },
+      { pid: 2001, address: "127.0.0.1", port: 5554, protocol: "tcp" },
+      { pid: 2001, address: "127.0.0.1", port: 5555, protocol: "tcp" },
+      { pid: 2001, address: "127.0.0.1", port: 8554, protocol: "tcp" },
+      { pid: 2002, address: "127.0.0.1", port: 5037, protocol: "tcp" },
+      { pid: 2003, address: "127.0.0.1", port: 50123, protocol: "tcp" },
+      { pid: 2004, address: "127.0.0.1", port: 41000, protocol: "tcp" },
+      { pid: 2005, address: "127.0.0.1", port: 41001, protocol: "tcp" },
+    ],
+    inspectProcesses: async () =>
+      new Map([
+        [1001, { pid: 1001, processName: "svchost.exe" }],
+        [
+          2001,
+          {
+            pid: 2001,
+            processName: "qemu-system-x86_64.exe",
+            commandLine: "qemu-system-x86_64.exe -avd Prismux_Pixel_API35",
+          },
+        ],
+        [2002, { pid: 2002, processName: "adb.exe", commandLine: "adb.exe fork-server server" }],
+        [2003, { pid: 2003, processName: "netsimd.exe", commandLine: "netsimd.exe" }],
+        [
+          2004,
+          {
+            pid: 2004,
+            processName: "node.exe",
+            commandLine: "node C:/Users/Fish/.prismux/device/expo-device-hub/index.mjs",
+          },
+        ],
+        [
+          2005,
+          {
+            pid: 2005,
+            processName: "node.exe",
+            commandLine: "node C:/Users/Fish/.prismux/device/agent-device/cli.mjs",
+          },
+        ],
+      ]),
+  });
+
+  const scan = await scanner.scanPorts();
+  assert.equal(scan.ok, true);
+  assert.equal(scan.ports.length, 8);
+
+  const byPort = new Map(scan.ports.map((entry) => [entry.port, entry]));
+  assert.equal(byPort.get(5554)?.isDeviceToolchain, true);
+  assert.equal(byPort.get(5554)?.deviceRole, "emulator-console");
+  assert.equal(byPort.get(5555)?.isDeviceToolchain, true);
+  assert.equal(byPort.get(5555)?.deviceRole, "emulator-adb");
+  assert.equal(byPort.get(8554)?.isDeviceToolchain, true);
+  assert.equal(byPort.get(8554)?.deviceRole, "emulator-grpc");
+  assert.equal(byPort.get(5037)?.isDeviceToolchain, true);
+  assert.equal(byPort.get(5037)?.deviceRole, "adb-server");
+  assert.equal(byPort.get(50123)?.isDeviceToolchain, true);
+  assert.equal(byPort.get(50123)?.deviceRole, "emulator-netsim");
+  assert.equal(byPort.get(41000)?.isDeviceToolchain, true);
+  assert.equal(byPort.get(41000)?.deviceRole, "device-hub");
+  assert.equal(byPort.get(41000)?.protected, true);
+  assert.equal(byPort.get(41001)?.isDeviceToolchain, true);
+  assert.equal(byPort.get(41001)?.deviceRole, "agent-device");
+  assert.equal(byPort.get(41001)?.protected, true);
+  assert.equal(byPort.get(135)?.isDeviceToolchain, undefined);
+
+  // All 7 device toolchain ports must be ranked before external noise (:135).
+  const noiseIndex = scan.ports.findIndex((entry) => entry.port === 135);
+  assert.equal(noiseIndex, 7);
+});
+
 test("ServiceDiagnosticsService marks desktop-hosted T3 Server ok via HTTP liveness probe even when bare WS RPC is disconnected", async () => {
   assert.equal(
     normalizeCoreHttpProbeUrl("ws://127.0.0.1:3773/ws?orchestrationProtocol=2"),
