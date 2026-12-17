@@ -331,7 +331,16 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("Worktree location"),
     to: "/settings/source-control",
     scope: "environment-defaults",
-    searchTerms: [msg("worktree location folder directory path drive external disk")],
+    searchTerms: [msg("worktree location folder directory path drive external disk .prismux")],
+  },
+  {
+    id: "storage-artifacts-location",
+    title: msg("Plan & walkthrough artifact location"),
+    to: "/settings/source-control",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg("plan walkthrough artifact location folder directory path drive .prismux artifacts"),
+    ],
   },
   {
     id: "storage-artifacts",
