@@ -241,14 +241,124 @@ export const DeviceHostStatus = Schema.Literals([
 ]);
 export type DeviceHostStatus = typeof DeviceHostStatus.Type;
 
+export const DeviceRevealRequest = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  force: Schema.optional(Schema.Boolean),
+});
+export type DeviceRevealRequest = typeof DeviceRevealRequest.Type;
+
 export const DeviceSession = Schema.Struct({
   threadId: ThreadId,
   hostId: DeviceHostId,
   deviceId: DeviceId,
   platform: DevicePlatform,
   openedAt: Schema.String,
+  revealRequest: Schema.optional(DeviceRevealRequest),
 });
 export type DeviceSession = typeof DeviceSession.Type;
+
+export const DeviceSessionControlMode = Schema.Literals(["ai", "user"]);
+export type DeviceSessionControlMode = typeof DeviceSessionControlMode.Type;
+
+export const DeviceSessionTouchIndicator = Schema.Struct({
+  x: Schema.Number,
+  y: Schema.Number,
+  at: Schema.String,
+});
+export type DeviceSessionTouchIndicator = typeof DeviceSessionTouchIndicator.Type;
+
+export const DeviceSessionActivity = Schema.Struct({
+  threadId: ThreadId,
+  hostId: DeviceHostId,
+  deviceId: DeviceId,
+  controlMode: DeviceSessionControlMode,
+  aiActive: Schema.Boolean,
+  lastAction: Schema.optional(Schema.String),
+  lastTouch: Schema.optional(DeviceSessionTouchIndicator),
+  updatedAt: Schema.String,
+});
+export type DeviceSessionActivity = typeof DeviceSessionActivity.Type;
+
+export const DeviceBootstrapStepStatus = Schema.Literals([
+  "pending",
+  "running",
+  "done",
+  "skipped",
+  "failed",
+]);
+export type DeviceBootstrapStepStatus = typeof DeviceBootstrapStepStatus.Type;
+
+export const DeviceBootstrapStep = Schema.Struct({
+  id: Schema.String,
+  label: Schema.String,
+  status: DeviceBootstrapStepStatus,
+  detail: Schema.optional(Schema.String),
+});
+export type DeviceBootstrapStep = typeof DeviceBootstrapStep.Type;
+
+export const DeviceBootstrapState = Schema.Struct({
+  running: Schema.Boolean,
+  platform: Schema.Literals(["ios", "android", "auto"]),
+  sdkRoot: Schema.NullOr(Schema.String),
+  defaultSdkRoot: Schema.NullOr(Schema.String),
+  progressPercent: Schema.Number,
+  currentStep: Schema.NullOr(Schema.String),
+  summary: Schema.NullOr(Schema.String),
+  error: Schema.NullOr(Schema.String),
+  steps: Schema.Array(DeviceBootstrapStep),
+  updatedAt: Schema.String,
+});
+export type DeviceBootstrapState = typeof DeviceBootstrapState.Type;
+
+export const DeviceBootstrapInput = Schema.Struct({
+  platform: Schema.optional(DevicePlatform),
+  sdkRoot: Schema.optional(TrimmedNonEmptyString),
+  avdName: Schema.optional(TrimmedNonEmptyString),
+  apiLevel: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 28, maximum: 36 }))),
+  enableAgentAccess: Schema.optional(Schema.Boolean),
+  autoCreateAvd: Schema.optional(Schema.Boolean),
+});
+export type DeviceBootstrapInput = typeof DeviceBootstrapInput.Type;
+
+export const DeviceBootstrapInspectInput = Schema.Struct({
+  sdkRoot: Schema.optional(TrimmedNonEmptyString),
+});
+export type DeviceBootstrapInspectInput = typeof DeviceBootstrapInspectInput.Type;
+
+export const DeviceSetControlInput = Schema.Struct({
+  threadId: ThreadId,
+  hostId: Schema.optional(DeviceHostId),
+  deviceId: DeviceId,
+  controlMode: DeviceSessionControlMode,
+});
+export type DeviceSetControlInput = typeof DeviceSetControlInput.Type;
+
+export const DeviceLogsInput = Schema.Struct({
+  hostId: Schema.optional(DeviceHostId),
+  deviceId: DeviceId,
+  platform: DevicePlatform,
+  limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))),
+  filter: Schema.optional(TrimmedString),
+});
+export type DeviceLogsInput = typeof DeviceLogsInput.Type;
+
+export const DeviceLogEntry = Schema.Struct({
+  timestamp: Schema.String,
+  level: Schema.String,
+  tag: Schema.String,
+  message: Schema.String,
+});
+export type DeviceLogEntry = typeof DeviceLogEntry.Type;
+
+export const DeviceLogsResult = Schema.Struct({
+  hostId: DeviceHostId,
+  deviceId: DeviceId,
+  platform: DevicePlatform,
+  entries: Schema.Array(DeviceLogEntry),
+  raw: Schema.String,
+  readAt: Schema.String,
+});
+export type DeviceLogsResult = typeof DeviceLogsResult.Type;
 
 export const DeviceHostStatuses = Schema.Record(
   DeviceHostId,
@@ -268,6 +378,10 @@ const deviceServiceStateFields = {
   supportsEasHosts: Schema.optional(Schema.Boolean),
   /** Servers from before Simlock hosts ignore `simlockDeviceHosts`. */
   supportsSimlockHosts: Schema.optional(Schema.Boolean),
+  /** Servers that support one-click emulator/SDK bootstrap and live AI control telemetry. */
+  supportsBootstrap: Schema.optional(Schema.Boolean),
+  bootstrap: Schema.optional(DeviceBootstrapState),
+  sessionActivities: Schema.optional(Schema.Array(DeviceSessionActivity)),
   hostStatus: DeviceHostStatus,
   hostStatusDetail: Schema.optional(Schema.String),
   hostStatuses: DeviceHostStatuses,
@@ -348,6 +462,8 @@ export const DeviceOpenInput = Schema.Struct({
   platform: DevicePlatform,
   /** Boot the simulator or emulator when it is not running. Defaults to true. */
   boot: Schema.optional(Schema.Boolean),
+  /** Force the user's Device panel sidebar to reveal this device when opened by an agent. */
+  reveal: Schema.optional(Schema.Boolean),
 });
 export type DeviceOpenInput = typeof DeviceOpenInput.Type;
 
@@ -655,6 +771,18 @@ export const DeviceToolOpenInput = Schema.Struct({
   hostId: Schema.optional(
     DeviceHostId.annotate({ description: "Host from `device_list`. Default local." }),
   ),
+  reveal: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "Reveal the device immediately in the user's right sidebar panel. Defaults to true.",
+    }),
+  ),
+  autoCreateAvd: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "When local Android SDK is installed but has no AVD yet, create a default Pixel AVD automatically. Defaults to true.",
+    }),
+  ),
 });
 export type DeviceToolOpenInput = typeof DeviceToolOpenInput.Type;
 
@@ -689,6 +817,142 @@ export const DeviceToolScreenshotResult = Schema.Struct({
   }),
 });
 export type DeviceToolScreenshotResult = typeof DeviceToolScreenshotResult.Type;
+
+export const DeviceToolInspectInput = Schema.Struct({
+  deviceId: Schema.optional(
+    DeviceId.annotate({
+      description: "Open device id. Defaults to the last opened device in this thread.",
+    }),
+  ),
+  hostId: Schema.optional(DeviceHostId),
+  mode: Schema.optional(
+    Schema.Literals(["snapshot", "logs", "apps"]).annotate({
+      description:
+        "`snapshot` returns interactive accessibility tree (@eN refs) + foreground app; `logs` returns Android logcat / iOS simulator logs; `apps` lists installed apps. Defaults to `snapshot`.",
+    }),
+  ),
+  filter: Schema.optional(
+    TrimmedString.annotate({
+      description: "Optional substring filter for logs (package name, tag, or keyword).",
+    }),
+  ),
+  limit: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 })).annotate({
+      description: "Max log lines to return when mode=`logs`. Default 120.",
+    }),
+  ),
+  includeScreenshot: Schema.optional(
+    Schema.Boolean.annotate({
+      description: "Include a PNG screenshot alongside snapshot output. Default false.",
+    }),
+  ),
+});
+export type DeviceToolInspectInput = typeof DeviceToolInspectInput.Type;
+
+export const DeviceToolInspectResult = Schema.Struct({
+  device: DeviceSummary,
+  mode: Schema.Literals(["snapshot", "logs", "apps"]),
+  foregroundApp: Schema.optional(Schema.NullOr(DeviceForegroundApp)),
+  snapshot: Schema.optional(Schema.String),
+  logs: Schema.optional(Schema.Array(DeviceLogEntry)),
+  logsRaw: Schema.optional(Schema.String),
+  apps: Schema.optional(Schema.Array(Schema.String)),
+  screenshot: Schema.optional(
+    Schema.Struct({
+      mimeType: Schema.Literal("image/png"),
+      data: Schema.String,
+      width: Schema.Int,
+      height: Schema.Int,
+    }),
+  ),
+});
+export type DeviceToolInspectResult = typeof DeviceToolInspectResult.Type;
+
+export const DeviceToolActInput = Schema.Struct({
+  deviceId: Schema.optional(
+    DeviceId.annotate({
+      description: "Open device id. Defaults to the last opened device in this thread.",
+    }),
+  ),
+  hostId: Schema.optional(DeviceHostId),
+  action: Schema.Literals([
+    "launch_app",
+    "terminate_app",
+    "open_url",
+    "tap",
+    "type",
+    "swipe",
+    "press_key",
+    "alert",
+    "appearance",
+  ]).annotate({
+    description: "Structured UI/device action executed server-side without requiring a shell.",
+  }),
+  ref: Schema.optional(
+    TrimmedNonEmptyString.annotate({
+      description:
+        "Accessibility element ref from `device_inspect` (e.g. `@e3`) for `tap` / `type`.",
+    }),
+  ),
+  x: Schema.optional(
+    Schema.Number.annotate({ description: "Screen X coordinate (points/pixels)." }),
+  ),
+  y: Schema.optional(
+    Schema.Number.annotate({ description: "Screen Y coordinate (points/pixels)." }),
+  ),
+  endX: Schema.optional(Schema.Number.annotate({ description: "Swipe end X coordinate." })),
+  endY: Schema.optional(Schema.Number.annotate({ description: "Swipe end Y coordinate." })),
+  text: Schema.optional(Schema.String.annotate({ description: "Text to type for `type` action." })),
+  appId: Schema.optional(
+    TrimmedNonEmptyString.annotate({
+      description: "Bundle ID (iOS) or package name (Android) for `launch_app` / `terminate_app`.",
+    }),
+  ),
+  url: Schema.optional(
+    TrimmedNonEmptyString.annotate({ description: "Deep link or http(s) URL for `open_url`." }),
+  ),
+  key: Schema.optional(
+    Schema.Literals(["home", "back", "enter", "menu", "volume_up", "volume_down"]).annotate({
+      description: "Hardware/system key for `press_key`.",
+    }),
+  ),
+  alertAction: Schema.optional(
+    Schema.Literals(["accept", "dismiss"]).annotate({
+      description: "System alert button choice for `alert`.",
+    }),
+  ),
+  appearance: Schema.optional(DeviceAppearance),
+  settle: Schema.optional(
+    Schema.Boolean.annotate({ description: "Wait for UI animations to settle. Default true." }),
+  ),
+});
+export type DeviceToolActInput = typeof DeviceToolActInput.Type;
+
+export const DeviceToolActResult = Schema.Struct({
+  device: DeviceSummary,
+  action: Schema.String,
+  ok: Schema.Boolean,
+  summary: Schema.String,
+  output: Schema.optional(Schema.String),
+});
+export type DeviceToolActResult = typeof DeviceToolActResult.Type;
+
+export const DeviceToolRecordInput = Schema.Struct({
+  deviceId: Schema.optional(DeviceId),
+  hostId: Schema.optional(DeviceHostId),
+  action: Schema.Literals(["start", "stop"]),
+  outputPath: Schema.optional(TrimmedNonEmptyString),
+});
+export type DeviceToolRecordInput = typeof DeviceToolRecordInput.Type;
+
+export const DeviceToolRecordResult = Schema.Struct({
+  device: DeviceSummary,
+  action: Schema.Literals(["start", "stop"]),
+  recording: Schema.Boolean,
+  outputPath: Schema.optional(Schema.String),
+  summary: Schema.String,
+});
+export type DeviceToolRecordResult = typeof DeviceToolRecordResult.Type;
 
 export const DeviceToolCloseInput = Schema.Struct({
   deviceId: Schema.optional(

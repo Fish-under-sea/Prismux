@@ -160,7 +160,15 @@ it.effect("registers the device tools and returns the screenshot as image conten
     Effect.gen(function* () {
       const server = yield* McpServer.McpServer;
       const names = server.tools.map(({ tool }) => tool.name).toSorted();
-      expect(names).toEqual(["device_close", "device_list", "device_open", "device_screenshot"]);
+      expect(names).toEqual([
+        "device_act",
+        "device_close",
+        "device_inspect",
+        "device_list",
+        "device_open",
+        "device_record",
+        "device_screenshot",
+      ]);
 
       const callWith = (capabilities: ReadonlyArray<McpInvocationContext.McpCapability>) =>
         Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities));
@@ -691,5 +699,183 @@ describe("device targeting across hosts", () => {
         ]);
       }),
     ),
+  );
+});
+
+describe("structured server-side mobile debugging MCP tools", () => {
+  it.effect(
+    "runs device_inspect (snapshot/logs/apps), device_act with takeover lock, and device_record",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          let controlMode: "ai" | "user" = "ai";
+          const recordedCommands: Array<ReadonlyArray<string>> = [];
+          const reportedActivities: Array<{
+            readonly aiActive: boolean;
+            readonly lastAction?: string | undefined;
+            readonly lastTouch?: { readonly x: number; readonly y: number } | undefined;
+          }> = [];
+          const customMock = Layer.mock(DeviceService.DeviceService)({
+            state: Effect.succeed(state),
+            list: Effect.succeed(state),
+            agentReadinessIfSupported: () => Effect.succeed(readiness),
+            sessionsForThread: (id) => Effect.succeed(id === threadId ? [openSession] : []),
+            locateSession: (input) =>
+              Effect.succeed(
+                input.threadId === threadId && input.deviceId === openSession.deviceId
+                  ? Option.some(openSession)
+                  : Option.none(),
+              ),
+            detail: () =>
+              Effect.succeed({
+                hostId: "local",
+                deviceId: DeviceId.make("UDID-1"),
+                settings: { appearance: "dark" as const },
+                foregroundApp: { id: "com.example.demo", name: "Demo" },
+                readAt: "2026-12-17T00:00:00.000Z",
+              }),
+            logs: (input) =>
+              Effect.succeed({
+                hostId: "local",
+                deviceId: input.deviceId,
+                platform: input.platform,
+                entries: [
+                  {
+                    timestamp: "12-17 18:00:00.001",
+                    level: "E",
+                    tag: "DemoApp",
+                    message: "NullPointerException",
+                  },
+                ],
+                raw: "12-17 18:00:00.001 E/DemoApp: NullPointerException",
+                readAt: "2026-12-17T00:00:00.000Z",
+              }),
+            getSessionControlMode: () => Effect.succeed(controlMode),
+            reportAgentActivity: (input) => {
+              reportedActivities.push({
+                aiActive: input.aiActive,
+                lastAction: input.lastAction,
+                lastTouch: input.lastTouch,
+              });
+              return Effect.succeed({
+                threadId: input.threadId,
+                hostId: input.hostId,
+                deviceId: input.deviceId,
+                controlMode,
+                aiActive: input.aiActive,
+                ...(input.lastAction ? { lastAction: input.lastAction } : {}),
+                ...(input.lastTouch ? { lastTouch: input.lastTouch } : {}),
+                updatedAt: "2026-12-17T00:00:00.000Z",
+              });
+            },
+            runAgentDeviceCommand: (input) => {
+              recordedCommands.push(input.args);
+              if (input.args[0] === "snapshot") {
+                return Effect.succeed({ code: 0, stdout: "@e1 Button 'Login'\n", stderr: "" });
+              }
+              if (input.args[0] === "apps") {
+                return Effect.succeed({
+                  code: 0,
+                  stdout: "com.example.demo\ncom.apple.Preferences\n",
+                  stderr: "",
+                });
+              }
+              return Effect.succeed({ code: 0, stdout: "ok", stderr: "" });
+            },
+            action: (input) =>
+              Effect.succeed({
+                hostId: "local",
+                deviceId: input.deviceId,
+                settings: { appearance: "dark" as const },
+                foregroundApp: { id: "com.example.demo" },
+                readAt: "2026-12-17T00:00:00.000Z",
+              }),
+            screenshot: () => Effect.succeed({ device, png }),
+          });
+
+          const layer = McpHttpServer.layerDeviceToolkit.pipe(
+            Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+            Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
+            Layer.provideMerge(customMock),
+            Layer.provide(layerProjectsMock),
+            Layer.provide(
+              ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-device-structured-test-" }),
+            ),
+            Layer.provide(NodeServices.layer),
+          );
+
+          return yield* Effect.gen(function* () {
+            const server = yield* McpServer.McpServer;
+            const call = (name: string, args: Record<string, unknown>) =>
+              server
+                .callTool({ name, arguments: args })
+                .pipe(
+                  Effect.provideService(
+                    McpInvocationContext.McpInvocationContext,
+                    invocation(["device"]),
+                  ),
+                  Effect.provideService(McpSchema.McpServerClient, client),
+                );
+
+            const snap = yield* call("device_inspect", {
+              mode: "snapshot",
+              includeScreenshot: true,
+            });
+            expect(snap.isError).toBe(false);
+            expect(snap.structuredContent).toMatchObject({
+              mode: "snapshot",
+              snapshot: "@e1 Button 'Login'",
+              foregroundApp: { id: "com.example.demo" },
+              screenshot: { mimeType: "image/png", width: 1206, height: 2622 },
+            });
+
+            const logs = yield* call("device_inspect", { mode: "logs", filter: "DemoApp" });
+            expect(logs.isError).toBe(false);
+            expect(logs.structuredContent).toMatchObject({
+              mode: "logs",
+              logs: [{ tag: "DemoApp", level: "E" }],
+            });
+
+            const apps = yield* call("device_inspect", { mode: "apps" });
+            expect(apps.isError).toBe(false);
+            expect(apps.structuredContent).toMatchObject({
+              mode: "apps",
+              apps: ["com.example.demo", "com.apple.Preferences"],
+            });
+
+            // Tap with coordinates reports touch ripple and runs press
+            const tap = yield* call("device_act", { action: "tap", x: 120, y: 340 });
+            expect(tap.isError).toBe(false);
+            expect(tap.structuredContent).toMatchObject({ action: "tap", ok: true });
+            expect(
+              reportedActivities.some((a) => a.lastTouch?.x === 120 && a.lastTouch?.y === 340),
+            ).toBe(true);
+
+            // Mutual-exclusion lock: user takeover blocks AI device_act
+            controlMode = "user";
+            const blocked = yield* call("device_act", { action: "tap", ref: "@e1" });
+            expect(blocked.isError).toBe(true);
+            expect((blocked.content[0] as { text?: string })?.text ?? "").toContain(
+              "用户正在接管控制",
+            );
+
+            // Hand back to AI -> succeeds again
+            controlMode = "ai";
+            const rec = yield* call("device_record", {
+              action: "start",
+              outputPath: "/tmp/demo.mp4",
+            });
+            expect(rec.isError).toBe(false);
+            expect(rec.structuredContent).toMatchObject({
+              action: "start",
+              recording: true,
+              outputPath: "/tmp/demo.mp4",
+            });
+            expect(
+              recordedCommands.some((args) => args[0] === "record" && args[1] === "start"),
+            ).toBe(true);
+          }).pipe(Effect.provide(layer));
+        }),
+      ),
   );
 });

@@ -1714,7 +1714,7 @@ export function buildRightPanelActivityActions(
       label: "手机模拟",
       icon: TabletSmartphone,
       available: availability.mobileSimulator,
-      active: focusedSurfaceKind === "preview" && mobileSimulatorIdleActive,
+      active: focusedSurfaceKind === "device",
       onClick: handlers.onMobileSimulator,
     },
     "side-chat": {
@@ -2330,9 +2330,6 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
   const isCustomActivityBarOrder =
     activityBarOrder.length !== DEFAULT_RIGHT_PANEL_ACTIVITY_ORDER.length ||
     activityBarOrder.some((id, index) => id !== DEFAULT_RIGHT_PANEL_ACTIVITY_ORDER[index]);
-  const requestMobileSimulatorLaunch = useRightPanelStore(
-    (state) => state.requestMobileSimulatorLaunch,
-  );
   const mobileSimulatorIdleActive = useRightPanelStore((state) => state.mobileSimulatorIdleActive);
   const focusedPreviewSession =
     focusedSurface?.kind === "preview" && focusedSurface.resourceId
@@ -2348,14 +2345,14 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
   });
 
   const handleOpenMobileSimulator = useStableCallback(() => {
-    if (!props.browserAvailable) return;
-    requestMobileSimulatorLaunch();
-    const existingPreview = props.surfaces.find((surface) => surface.kind === "preview");
-    if (existingPreview) {
-      props.onActivate(existingPreview);
+    if (!props.deviceAvailable) return;
+    useRightPanelStore.getState().setMobileSimulatorIdleActive(false);
+    const existingDevice = props.surfaces.find((surface) => surface.kind === "device");
+    if (existingDevice) {
+      props.onActivate(existingDevice);
       return;
     }
-    props.onAddBrowser();
+    props.onAddDevice();
   });
 
   const effectiveSideChatAvailable =
@@ -2370,7 +2367,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
     files: props.filesAvailable,
     terminal: props.terminalAvailable,
     preview: props.browserAvailable,
-    mobileSimulator: props.deviceAvailable && props.browserAvailable,
+    mobileSimulator: props.deviceAvailable,
     sideChat: effectiveSideChatAvailable,
   };
 

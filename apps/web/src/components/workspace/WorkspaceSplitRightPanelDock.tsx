@@ -1094,7 +1094,7 @@ function BoundSplitThreadRightPanel(props: {
           sessionAssetsAvailable
           pullRequestAvailable
           pullRequestsAvailable
-          deviceAvailable={settings.enableDeviceSupport === true}
+          deviceAvailable={true}
           wallpaperAvailable
           sideChatAvailable
           sideChatDisabledReason={sideChatDisabledReason}

@@ -9,8 +9,10 @@ import {
   DeviceToolUnavailableError,
   LOCAL_DEVICE_HOST_ID,
 } from "@prismux/core-contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as DeviceService from "../../../device/DeviceService.ts";
 import { threadWorkspaceRoot } from "../../../project/threadWorkspaceRoot.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -54,14 +56,16 @@ export function agentDeviceQuickStart(
           ? "First use builds an XCTest runner and can take a couple of minutes; later commands are fast."
           : "The Android snapshot helper installs itself on first use.";
   return [
-    `The user is watching ${device.name} (${device.version}) in the Device panel.`,
+    `The user is watching ${device.name} (${device.version}) in the right-sidebar Device panel.`,
+    "Prefer the structured Prismux MCP tools first (they run server-side without shell or localhost sandbox issues and stream live status to the user):",
+    "  - device_inspect(mode: 'snapshot' | 'logs' | 'apps')  # inspect @eN accessibility refs, Android logcat / iOS logs, or installed apps",
+    "  - device_act(action: 'launch_app' | 'open_url' | 'tap' | 'type' | 'swipe' | 'press_key' | 'alert' | 'appearance' | 'terminate_app', ...)",
+    "  - device_screenshot()  # inspect pixels visually",
+    "  - device_record(action: 'start' | 'stop')  # capture a video clip",
     target === ""
-      ? `Drive it with ${executable}. It is bound to this device and session, so it needs no --platform, --udid, --serial, --config or --session flags. Use this exact path; login shells may reset PATH.`
-      : `Drive it with ${executable}. Use this exact path; login shells may reset PATH. Always pass ${target}.`,
-    // Screenshots and input need the session agent-device's open starts, and an iOS snapshot also
-    // needs its app. device_open does not run open itself: on iOS that can start a minutes-long
-    // XCTest runner build.
-    "Every app launch, deep link, tap, text entry, alert, setting, screenshot and recording on this device goes through it. Run open <bundle-or-package-id> (apps lists them) before snapshots, CLI screenshots or input; it starts the session they need. Use device_screenshot just to look.",
+      ? `For advanced flows, drive it with ${executable}. It is bound to this device and session, so it needs no --platform, --udid, --serial, --config or --session flags. Use this exact path; login shells may reset PATH.`
+      : `For advanced flows, drive it with ${executable}. Use this exact path; login shells may reset PATH. Always pass ${target}.`,
+    "Every app launch, deep link, tap, text entry, alert, setting, screenshot and recording on this device goes through Prismux device MCP tools or this CLI. Run open <bundle-or-package-id> (apps lists them) before snapshots, CLI screenshots or input; it starts the session they need. Use device_screenshot just to look.",
     `  ${run("open <bundle-or-package-id> --relaunch")}  # restarts the app; Expo dev clients connect to their Metro, --metro-port <port> picks it`,
     `  ${run("open <bundle-or-package-id> <deep-link-url>")}`,
     `  ${run("snapshot -i")}  # accessibility tree with @eN refs`,
@@ -73,7 +77,7 @@ export function agentDeviceQuickStart(
     `  ${run("record start --scope device /tmp/run.mp4")}  # then record stop`,
     `  ${run("install <app> <path-to-.app-or-.apk>")}`,
     `Prefer snapshot refs over coordinates. Run ${executable} help <command> for flags and ${executable} help workflow for guides.`,
-    "Do not use simctl, idb, adb or ssh for those actions. They stay fine for builds, installs, code sync, Metro, port forwards, logs, test runners and what this command cannot do; come back to it for every UI action and screenshot so the user can watch.",
+    "Do not use simctl, idb, adb or ssh for those actions. Come back to device_act / device_inspect / device_screenshot or this command so the user can watch live and take over control when needed.",
     "Each device_open returns its own command; opening another device does not retarget this one.",
     ...(target === ""
       ? [
@@ -213,6 +217,49 @@ const pickDevice = Effect.fn("handlers.pickDevice")(function* (
 
 const toolError = (error: DeviceError | DeviceToolUnavailableError) => error;
 
+const resolveOpenSession = Effect.fn("handlers.resolveOpenSession")(function* (input: {
+  readonly threadId: McpInvocationContext.McpThreadCaller["threadId"];
+  readonly hostId?: string | undefined;
+  readonly deviceId?: DeviceId | undefined;
+}) {
+  const devices = yield* DeviceService.DeviceService;
+  const hostId =
+    input.hostId === undefined
+      ? undefined
+      : yield* resolveHostId((yield* devices.state).hosts, input.hostId);
+  const target =
+    input.deviceId === undefined
+      ? (yield* devices.sessionsForThread(input.threadId)).findLast(
+          (session) => hostId === undefined || session.hostId === hostId,
+        )
+      : Option.getOrUndefined(
+          yield* devices
+            .locateSession({ threadId: input.threadId, deviceId: input.deviceId, hostId })
+            .pipe(mapLocateErrors),
+        );
+  if (!target) {
+    return yield* new DeviceToolUnavailableError({
+      reason:
+        input.deviceId === undefined
+          ? "No device is open in this thread. Call device_open first."
+          : `Device ${input.deviceId} is not open in this thread. Call device_open first.`,
+    });
+  }
+  return target;
+});
+
+const ACTION_LABELS: Record<string, string> = {
+  launch_app: "启动应用",
+  terminate_app: "关闭应用",
+  open_url: "打开深链",
+  tap: "点击元素",
+  type: "输入文本",
+  swipe: "滑动屏幕",
+  press_key: "按下按键",
+  alert: "处理弹窗",
+  appearance: "切换外观主题",
+};
+
 const handlers = {
   device_list: McpToolAccess.readsAsCaller((input) =>
     Effect.gen(function* () {
@@ -245,7 +292,7 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* requireDeviceAccess;
       const devices = yield* DeviceService.DeviceService;
-      const state = yield* devices.list;
+      let state = yield* devices.list;
       if (state.hostStatus === "disabled") {
         return yield* new DeviceToolUnavailableError({
           reason:
@@ -253,7 +300,40 @@ const handlers = {
         });
       }
       const hostId = yield* resolveHostId(state.hosts, input.hostId);
-      const target = yield* pickDevice(state, { ...input, hostId });
+      let target: DeviceSummary;
+      const picked = yield* Effect.result(pickDevice(state, { ...input, hostId }));
+      if (Result.isSuccess(picked)) {
+        target = picked.success;
+      } else if (
+        input.deviceId === undefined &&
+        input.autoCreateAvd !== false &&
+        (hostId === undefined || hostId === LOCAL_DEVICE_HOST_ID) &&
+        (input.platform === undefined || input.platform === "android") &&
+        typeof devices.bootstrapInspect === "function" &&
+        typeof devices.bootstrap === "function"
+      ) {
+        // Attempt auto-creating an Android AVD when local Android SDK is present but no AVDs exist.
+        const inspected = yield* Effect.suspend(() => devices.bootstrapInspect({})).pipe(
+          Effect.catchCause(() => Effect.succeed(null)),
+        );
+        const hasSdk = Boolean(inspected?.sdkRoot);
+        const avdStep = inspected?.steps.find((step) => step.id === "android-avd");
+        if (hasSdk && avdStep && avdStep.status !== "done") {
+          yield* Effect.suspend(() =>
+            devices.bootstrap({
+              platform: "android",
+              autoCreateAvd: true,
+              enableAgentAccess: true,
+            }),
+          ).pipe(Effect.catchCause(() => Effect.void));
+          state = yield* devices.list;
+          target = yield* pickDevice(state, { ...input, hostId });
+        } else {
+          return yield* picked.failure;
+        }
+      } else {
+        return yield* picked.failure;
+      }
       // Resolve consent and agent connectivity before booting or registering a session.
       if (!(yield* devices.agentReadinessIfSupported(target.hostId))) {
         return yield* new DeviceToolUnavailableError({
@@ -267,9 +347,21 @@ const handlers = {
           hostId: target.hostId,
           deviceId: target.id,
           platform: target.platform,
+          reveal: input.reveal ?? true,
         },
         { workspaceRoot: yield* threadWorkspaceRoot(scope.thread.threadId) },
       );
+      if (typeof devices.reportAgentActivity === "function") {
+        yield* Effect.suspend(() =>
+          devices.reportAgentActivity({
+            threadId: scope.thread.threadId,
+            hostId: session.hostId,
+            deviceId: session.deviceId,
+            aiActive: true,
+            lastAction: `已打开 ${target.name}`,
+          }),
+        ).pipe(Effect.catchCause(() => Effect.void));
+      }
       const after = yield* devices.state;
       const device =
         after.devices.find(
@@ -317,33 +409,438 @@ const handlers = {
       };
     }).pipe(Effect.mapError(toolError)),
   ),
+  device_inspect: McpToolAccess.readsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* requireDeviceAccess;
+      const devices = yield* DeviceService.DeviceService;
+      const target = yield* resolveOpenSession({
+        threadId: scope.thread.threadId,
+        hostId: input.hostId,
+        deviceId: input.deviceId,
+      });
+      const mode = input.mode ?? "snapshot";
+      const currentState = yield* devices.state;
+      const deviceSummary: DeviceSummary = currentState.devices.find(
+        (candidate) => candidate.hostId === target.hostId && candidate.id === target.deviceId,
+      ) ?? {
+        hostId: target.hostId,
+        id: target.deviceId,
+        name: target.deviceId,
+        platform: target.platform,
+        booted: true,
+        physical: false,
+        version: "",
+      };
+
+      if (mode === "logs") {
+        const logResult = yield* devices.logs({
+          hostId: target.hostId,
+          deviceId: target.deviceId,
+          platform: target.platform,
+          ...(input.limit !== undefined ? { limit: input.limit } : {}),
+          ...(input.filter !== undefined ? { filter: input.filter } : {}),
+        });
+        return {
+          device: deviceSummary,
+          mode,
+          logs: logResult.entries,
+          logsRaw: logResult.raw.slice(-12_000),
+        };
+      }
+
+      if (mode === "apps") {
+        const res = yield* devices.runAgentDeviceCommand({
+          threadId: scope.thread.threadId,
+          hostId: target.hostId,
+          deviceId: target.deviceId,
+          platform: target.platform,
+          args: ["apps"],
+        });
+        const output = [res.stdout, res.stderr].filter(Boolean).join("\n").trim();
+        const apps = output
+          .split(/\r?\n/u)
+          .map((line) => line.trim())
+          .filter(Boolean);
+        return {
+          device: deviceSummary,
+          mode,
+          apps,
+        };
+      }
+
+      // Default: snapshot (interactive accessibility tree + foreground app + optional screenshot)
+      const detail = yield* devices
+        .detail({ hostId: target.hostId, deviceId: target.deviceId })
+        .pipe(Effect.orElseSucceed(() => undefined));
+      const snapRes = yield* devices
+        .runAgentDeviceCommand({
+          threadId: scope.thread.threadId,
+          hostId: target.hostId,
+          deviceId: target.deviceId,
+          platform: target.platform,
+          args: ["snapshot", "-i"],
+        })
+        .pipe(
+          Effect.orElseSucceed((err) => ({
+            code: 1,
+            stdout: "",
+            stderr: err instanceof Error ? err.message : String(err),
+          })),
+        );
+      const snapshotText = (snapRes.stdout || snapRes.stderr || "").trim();
+      let screenshot:
+        | {
+            readonly mimeType: "image/png";
+            readonly data: string;
+            readonly width: number;
+            readonly height: number;
+          }
+        | undefined;
+      if (input.includeScreenshot) {
+        const shot = yield* devices.screenshot(target).pipe(Effect.orElseSucceed(() => null));
+        if (shot) {
+          screenshot = {
+            mimeType: "image/png",
+            data: Buffer.from(shot.png).toString("base64"),
+            ...pngDimensions(shot.png),
+          };
+        }
+      }
+      return {
+        device: deviceSummary,
+        mode,
+        ...(detail ? { foregroundApp: detail.foregroundApp } : {}),
+        snapshot: snapshotText.slice(0, 24_000),
+        ...(screenshot ? { screenshot } : {}),
+      };
+    }).pipe(Effect.mapError(toolError)),
+  ),
+  device_act: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* requireDeviceAccess;
+      const devices = yield* DeviceService.DeviceService;
+      const target = yield* resolveOpenSession({
+        threadId: scope.thread.threadId,
+        hostId: input.hostId,
+        deviceId: input.deviceId,
+      });
+      // Mutual exclusion check: block AI writes while user holds manual takeover control.
+      const controlMode =
+        typeof devices.getSessionControlMode === "function"
+          ? yield* devices.getSessionControlMode({
+              threadId: scope.thread.threadId,
+              hostId: target.hostId,
+              deviceId: target.deviceId,
+            })
+          : "ai";
+      if (controlMode === "user") {
+        return yield* new DeviceToolUnavailableError({
+          reason:
+            "用户正在接管控制当前手机模拟器，已暂停 AI 操作。请等待用户点击顶部「交还 AI」后再继续调试。",
+        });
+      }
+
+      const currentState = yield* devices.state;
+      const deviceSummary: DeviceSummary = currentState.devices.find(
+        (candidate) => candidate.hostId === target.hostId && candidate.id === target.deviceId,
+      ) ?? {
+        hostId: target.hostId,
+        id: target.deviceId,
+        name: target.deviceId,
+        platform: target.platform,
+        booted: true,
+        physical: false,
+        version: "",
+      };
+
+      const actionLabel = ACTION_LABELS[input.action] ?? input.action;
+      const nowIso = DateTime.formatIso(yield* DateTime.now);
+      const touchIndicator =
+        input.action === "tap" && input.x !== undefined && input.y !== undefined
+          ? {
+              x: input.x,
+              y: input.y,
+              at: nowIso,
+            }
+          : undefined;
+      if (typeof devices.reportAgentActivity === "function") {
+        yield* devices
+          .reportAgentActivity({
+            threadId: scope.thread.threadId,
+            hostId: target.hostId,
+            deviceId: target.deviceId,
+            aiActive: true,
+            lastAction: `AI 正在${actionLabel}${input.ref ? ` (${input.ref})` : ""}`,
+            ...(touchIndicator ? { lastTouch: touchIndicator } : {}),
+          })
+          .pipe(Effect.ignore);
+      }
+
+      const finishActivity = (summaryLabel: string) =>
+        typeof devices.reportAgentActivity === "function"
+          ? devices
+              .reportAgentActivity({
+                threadId: scope.thread.threadId,
+                hostId: target.hostId,
+                deviceId: target.deviceId,
+                aiActive: true,
+                lastAction: summaryLabel,
+              })
+              .pipe(Effect.ignore)
+          : Effect.void;
+
+      // Direct hub-supported actions
+      if (input.action === "open_url") {
+        if (!input.url) {
+          return yield* new DeviceToolUnavailableError({
+            reason: "action='open_url' requires the `url` parameter.",
+          });
+        }
+        yield* devices.action({
+          hostId: target.hostId,
+          deviceId: target.deviceId,
+          type: "openUrl",
+          url: input.url,
+        });
+        yield* finishActivity(`已打开链接 ${input.url}`);
+        return {
+          device: deviceSummary,
+          action: input.action,
+          ok: true,
+          summary: `已打开链接 ${input.url}`,
+        };
+      }
+      if (input.action === "appearance") {
+        const appearance = input.appearance ?? "dark";
+        yield* devices.action({
+          hostId: target.hostId,
+          deviceId: target.deviceId,
+          type: "setAppearance",
+          value: appearance,
+        });
+        yield* finishActivity(`已切换${appearance === "dark" ? "深色" : "浅色"}外观`);
+        return {
+          device: deviceSummary,
+          action: input.action,
+          ok: true,
+          summary: `已切换${appearance === "dark" ? "深色" : "浅色"}外观`,
+        };
+      }
+      if (input.action === "launch_app") {
+        if (!input.appId) {
+          return yield* new DeviceToolUnavailableError({
+            reason: "action='launch_app' requires `appId` (bundleId or packageName).",
+          });
+        }
+        const cliArgs = ["open", input.appId, ...(input.url ? [input.url] : [])];
+        const res = yield* devices.runAgentDeviceCommand({
+          threadId: scope.thread.threadId,
+          hostId: target.hostId,
+          deviceId: target.deviceId,
+          platform: target.platform,
+          args: cliArgs,
+        });
+        if (res.code !== 0) {
+          yield* devices.action({
+            hostId: target.hostId,
+            deviceId: target.deviceId,
+            type: "launchApp",
+            appId: input.appId,
+          });
+          yield* finishActivity(`已启动 ${input.appId}`);
+          return {
+            device: deviceSummary,
+            action: input.action,
+            ok: true,
+            summary: `已启动应用 ${input.appId}`,
+          };
+        }
+        yield* finishActivity(`已启动 ${input.appId}`);
+        const output = (res.stdout || "").trim();
+        return {
+          device: deviceSummary,
+          action: input.action,
+          ok: true,
+          summary: `已启动应用 ${input.appId}`,
+          ...(output ? { output } : {}),
+        };
+      }
+      if (input.action === "terminate_app") {
+        if (!input.appId) {
+          return yield* new DeviceToolUnavailableError({
+            reason: "action='terminate_app' requires `appId`.",
+          });
+        }
+        yield* devices.action({
+          hostId: target.hostId,
+          deviceId: target.deviceId,
+          type: "terminateApp",
+          appId: input.appId,
+        });
+        yield* finishActivity(`已关闭 ${input.appId}`);
+        return {
+          device: deviceSummary,
+          action: input.action,
+          ok: true,
+          summary: `已关闭应用 ${input.appId}`,
+        };
+      }
+
+      // Structured agent-device server-side UI actions
+      const settleFlag = input.settle === false ? [] : ["--settle"];
+      let cliArgs: Array<string> = [];
+      if (input.action === "tap") {
+        if (input.ref) {
+          cliArgs = ["press", input.ref, ...settleFlag];
+        } else if (input.x !== undefined && input.y !== undefined) {
+          cliArgs = [
+            "press",
+            String(Math.round(input.x)),
+            String(Math.round(input.y)),
+            ...settleFlag,
+          ];
+        } else {
+          return yield* new DeviceToolUnavailableError({
+            reason: "action='tap' requires either `ref` (e.g. '@e3') or `x` & `y` coordinates.",
+          });
+        }
+      } else if (input.action === "type") {
+        if (input.text === undefined) {
+          return yield* new DeviceToolUnavailableError({
+            reason: "action='type' requires `text`.",
+          });
+        }
+        cliArgs = input.ref ? ["fill", input.ref, input.text, ...settleFlag] : ["type", input.text];
+      } else if (input.action === "swipe") {
+        if (
+          input.x !== undefined &&
+          input.y !== undefined &&
+          input.endX !== undefined &&
+          input.endY !== undefined
+        ) {
+          cliArgs = [
+            "swipe",
+            String(Math.round(input.x)),
+            String(Math.round(input.y)),
+            String(Math.round(input.endX)),
+            String(Math.round(input.endY)),
+          ];
+        } else {
+          return yield* new DeviceToolUnavailableError({
+            reason: "action='swipe' requires `x`, `y`, `endX`, and `endY` coordinates.",
+          });
+        }
+      } else if (input.action === "press_key") {
+        if (!input.key) {
+          return yield* new DeviceToolUnavailableError({
+            reason:
+              "action='press_key' requires `key` (home/back/enter/menu/volume_up/volume_down).",
+          });
+        }
+        if (input.key === "home" || input.key === "back") {
+          cliArgs = [input.key];
+        } else {
+          cliArgs = ["key", input.key];
+        }
+      } else if (input.action === "alert") {
+        cliArgs = ["alert", input.alertAction ?? "accept"];
+      }
+
+      const res = yield* devices.runAgentDeviceCommand({
+        threadId: scope.thread.threadId,
+        hostId: target.hostId,
+        deviceId: target.deviceId,
+        platform: target.platform,
+        args: cliArgs,
+      });
+      const output = [res.stdout, res.stderr].filter(Boolean).join("\n").trim();
+      const ok = res.code === 0;
+      const summary = ok ? `已完成${actionLabel}` : `${actionLabel}执行失败（exit ${res.code}）`;
+      yield* finishActivity(summary);
+      return {
+        device: deviceSummary,
+        action: input.action,
+        ok,
+        summary,
+        ...(output ? { output } : {}),
+      };
+    }).pipe(Effect.mapError(toolError)),
+  ),
+  device_record: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* requireDeviceAccess;
+      const devices = yield* DeviceService.DeviceService;
+      const target = yield* resolveOpenSession({
+        threadId: scope.thread.threadId,
+        hostId: input.hostId,
+        deviceId: input.deviceId,
+      });
+      const cliArgs =
+        input.action === "start"
+          ? [
+              "record",
+              "start",
+              "--scope",
+              "device",
+              ...(input.outputPath ? [input.outputPath] : []),
+            ]
+          : ["record", "stop"];
+      if (typeof devices.reportAgentActivity === "function") {
+        yield* devices
+          .reportAgentActivity({
+            threadId: scope.thread.threadId,
+            hostId: target.hostId,
+            deviceId: target.deviceId,
+            aiActive: true,
+            lastAction: input.action === "start" ? "AI 正在录制屏幕" : "AI 已停止录屏",
+          })
+          .pipe(Effect.ignore);
+      }
+      const res = yield* devices.runAgentDeviceCommand({
+        threadId: scope.thread.threadId,
+        hostId: target.hostId,
+        deviceId: target.deviceId,
+        platform: target.platform,
+        args: cliArgs,
+      });
+      const output = [res.stdout, res.stderr].filter(Boolean).join("\n").trim();
+      const current = yield* devices.state;
+      const deviceSummary: DeviceSummary = current.devices.find(
+        (candidate) => candidate.hostId === target.hostId && candidate.id === target.deviceId,
+      ) ?? {
+        hostId: target.hostId,
+        id: target.deviceId,
+        name: target.deviceId,
+        platform: target.platform,
+        booted: true,
+        physical: false,
+        version: "",
+      };
+      const ok = res.code === 0;
+      return {
+        device: deviceSummary,
+        action: input.action,
+        recording: input.action === "start" && ok,
+        ...(input.outputPath ? { outputPath: input.outputPath } : {}),
+        summary:
+          output ||
+          (ok
+            ? input.action === "start"
+              ? "录屏已开始"
+              : "录屏已停止"
+            : `录屏命令失败（exit ${res.code}）`),
+      };
+    }).pipe(Effect.mapError(toolError)),
+  ),
   device_screenshot: McpToolAccess.readsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* requireDeviceAccess;
       const devices = yield* DeviceService.DeviceService;
-      const threadId = scope.thread.threadId;
-      const hostId =
-        input.hostId === undefined
-          ? undefined
-          : yield* resolveHostId((yield* devices.state).hosts, input.hostId);
-      const target =
-        input.deviceId === undefined
-          ? (yield* devices.sessionsForThread(threadId)).findLast(
-              (session) => hostId === undefined || session.hostId === hostId,
-            )
-          : Option.getOrUndefined(
-              yield* devices
-                .locateSession({ threadId, deviceId: input.deviceId, hostId })
-                .pipe(mapLocateErrors),
-            );
-      if (!target) {
-        return yield* new DeviceToolUnavailableError({
-          reason:
-            input.deviceId === undefined
-              ? "No device is open in this thread. Call device_open first."
-              : `Device ${input.deviceId} is not open in this thread. Call device_open first.`,
-        });
-      }
+      const target = yield* resolveOpenSession({
+        threadId: scope.thread.threadId,
+        hostId: input.hostId,
+        deviceId: input.deviceId,
+      });
       const shot = yield* devices.screenshot(target);
       return {
         device: shot.device,

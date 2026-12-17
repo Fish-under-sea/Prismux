@@ -387,7 +387,7 @@ describe("RightPanel 8-item strict order, synced top/bottom DnD & Session assets
     expect(checkActive("file")).toEqual(["files"]);
     expect(checkActive("terminal")).toEqual(["terminal"]);
     expect(checkActive("preview", false)).toEqual(["preview"]);
-    expect(checkActive("preview", true)).toEqual(["mobile-simulator"]);
+    expect(checkActive("device")).toEqual(["mobile-simulator"]);
     expect(checkActive("thread")).toEqual(["side-chat"]);
     expect(checkActive("side-chat-empty")).toEqual(["side-chat"]);
     expect(checkActive("pull-request")).toEqual([]);

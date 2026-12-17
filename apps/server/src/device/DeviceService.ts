@@ -1,5 +1,8 @@
 import {
   type DeviceActionInput,
+  type DeviceBootstrapInput,
+  type DeviceBootstrapInspectInput,
+  type DeviceBootstrapState,
   type DeviceCloseInput,
   type DeviceConfigureInput,
   type DeviceDetail,
@@ -8,6 +11,8 @@ import {
   DeviceHostId,
   DeviceId,
   DeviceHostUnavailableError,
+  type DeviceLogsInput,
+  type DeviceLogsResult,
   DeviceNotFoundError,
   DeviceOperationError,
   type DeviceOpenInput,
@@ -15,6 +20,10 @@ import {
   DevicePlatformUnavailableError,
   type DeviceServiceState,
   type DeviceSession,
+  type DeviceSessionActivity,
+  type DeviceSessionControlMode,
+  type DeviceSessionTouchIndicator,
+  type DeviceSetControlInput,
   type DeviceShutdownInput,
   type DeviceSummary,
   type DeviceEasAccount,
@@ -57,6 +66,11 @@ import {
   agentDeviceSession,
   writeAgentDeviceConfig,
 } from "./AgentDeviceTarget.ts";
+import {
+  inspectDeviceBootstrapEnvironment,
+  readLocalDeviceLogs,
+  runDeviceBootstrap,
+} from "./DeviceBootstrapService.ts";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
@@ -219,6 +233,39 @@ export class DeviceService extends Context.Service<
     readonly shutdown: (input: DeviceShutdownInput) => Effect.Effect<void, DeviceError>;
     readonly detail: (input: DeviceDetailInput) => Effect.Effect<DeviceDetail, DeviceError>;
     readonly action: (input: DeviceActionInput) => Effect.Effect<DeviceDetail, DeviceError>;
+    readonly bootstrap: (
+      input: DeviceBootstrapInput,
+    ) => Effect.Effect<DeviceBootstrapState, DeviceError>;
+    readonly bootstrapInspect: (
+      input: DeviceBootstrapInspectInput,
+    ) => Effect.Effect<DeviceBootstrapState, DeviceError>;
+    readonly setControl: (
+      input: DeviceSetControlInput,
+    ) => Effect.Effect<DeviceSessionActivity, DeviceError>;
+    readonly logs: (input: DeviceLogsInput) => Effect.Effect<DeviceLogsResult, DeviceError>;
+    readonly getSessionControlMode: (input: {
+      readonly threadId: ThreadId;
+      readonly hostId: DeviceHostId;
+      readonly deviceId: DeviceId;
+    }) => Effect.Effect<DeviceSessionControlMode>;
+    readonly reportAgentActivity: (input: {
+      readonly threadId: ThreadId;
+      readonly hostId: DeviceHostId;
+      readonly deviceId: DeviceId;
+      readonly aiActive: boolean;
+      readonly lastAction?: string | undefined;
+      readonly lastTouch?: DeviceSessionTouchIndicator | undefined;
+    }) => Effect.Effect<DeviceSessionActivity>;
+    readonly runAgentDeviceCommand: (input: {
+      readonly threadId: ThreadId;
+      readonly hostId: DeviceHostId;
+      readonly deviceId: DeviceId;
+      readonly platform: DevicePlatform;
+      readonly args: ReadonlyArray<string>;
+    }) => Effect.Effect<
+      { readonly code: number; readonly stdout: string; readonly stderr: string },
+      DeviceError
+    >;
     readonly screenshot: (input: {
       readonly hostId?: DeviceHostId | undefined;
       readonly deviceId: DeviceId;
@@ -321,11 +368,13 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       supportsToolInspection: true,
       supportsEasHosts: true,
       supportsSimlockHosts: true,
+      supportsBootstrap: true,
       hosts: initialHosts,
       hostStatus: initialSettings.enabled ? "idle" : "disabled",
       hostStatuses: {},
       devices: [],
       sessions: [],
+      sessionActivities: [],
       onboardingCompleted: initialSettings.onboardingCompleted,
       agentAccessEnabled: initialSettings.agentAccessEnabled,
       hubBasePath: DEVICE_HUB_ROUTE_PREFIX,
@@ -773,6 +822,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     }
   });
 
+  let revealCounter = 0;
   const open: DeviceService["Service"]["open"] = Effect.fn("DeviceService.open")(
     function* (input, context) {
       const host = yield* resolveHost(input.hostId);
@@ -859,6 +909,14 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         deviceId: device.id,
         platform: device.platform,
         openedAt,
+        ...(input.reveal === true
+          ? {
+              revealRequest: {
+                id: `reveal-${openedAt}-${++revealCounter}`,
+                force: true,
+              },
+            }
+          : {}),
       };
       yield* lifecycleLock.withPermit(
         Effect.gen(function* () {
@@ -965,6 +1023,15 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           yield* publish((current) => ({
             ...current,
             sessions: current.sessions.filter((session) => !ending.includes(session)),
+            sessionActivities: (current.sessionActivities ?? []).filter(
+              (activity) =>
+                !ending.some(
+                  (closed) =>
+                    closed.threadId === activity.threadId &&
+                    closed.hostId === activity.hostId &&
+                    closed.deviceId === activity.deviceId,
+                ),
+            ),
           }));
           return closing;
         }),
@@ -990,6 +1057,9 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         ...current,
         sessions: current.sessions.filter(
           (session) => !(session.hostId === host.id && session.deviceId === input.deviceId),
+        ),
+        sessionActivities: (current.sessionActivities ?? []).filter(
+          (activity) => !(activity.hostId === host.id && activity.deviceId === input.deviceId),
         ),
       }));
       const ready = yield* readiness(host.id);
@@ -1242,6 +1312,128 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       shutdown,
       detail,
       action,
+      bootstrap: Effect.fn("DeviceService.bootstrapUnavailable")(function* () {
+        return yield* new DeviceHostUnavailableError({
+          hostId: LOCAL_DEVICE_HOST_ID,
+          hostLabel: LOCAL_DEVICE_HOST_LABEL,
+          reason: "Device bootstrap is unavailable in this device service.",
+        });
+      }),
+      bootstrapInspect: Effect.fn("DeviceService.bootstrapInspectUnavailable")(function* () {
+        return yield* new DeviceHostUnavailableError({
+          hostId: LOCAL_DEVICE_HOST_ID,
+          hostLabel: LOCAL_DEVICE_HOST_LABEL,
+          reason: "Device bootstrap inspection is unavailable in this device service.",
+        });
+      }),
+      setControl: Effect.fn("DeviceService.setControl")(function* (input: DeviceSetControlInput) {
+        const hostId = input.hostId ?? LOCAL_DEVICE_HOST_ID;
+        const updatedAt = DateTime.formatIso(yield* DateTime.now);
+        let nextActivity: DeviceSessionActivity | null = null;
+        yield* publish((current) => {
+          const existing = (current.sessionActivities ?? []).find(
+            (item) =>
+              item.threadId === input.threadId &&
+              item.hostId === hostId &&
+              item.deviceId === input.deviceId,
+          );
+          const nextLastAction =
+            input.controlMode === "user" ? "用户已接管控制" : existing?.lastAction;
+          const next: DeviceSessionActivity = {
+            threadId: input.threadId,
+            hostId,
+            deviceId: input.deviceId,
+            controlMode: input.controlMode,
+            aiActive: input.controlMode === "user" ? false : (existing?.aiActive ?? false),
+            ...(nextLastAction !== undefined ? { lastAction: nextLastAction } : {}),
+            ...(existing?.lastTouch !== undefined ? { lastTouch: existing.lastTouch } : {}),
+            updatedAt,
+          };
+          nextActivity = next;
+          return {
+            ...current,
+            sessionActivities: [
+              ...(current.sessionActivities ?? []).filter(
+                (item) =>
+                  !(
+                    item.threadId === input.threadId &&
+                    item.hostId === hostId &&
+                    item.deviceId === input.deviceId
+                  ),
+              ),
+              next,
+            ],
+          };
+        });
+        return nextActivity!;
+      }),
+      logs: Effect.fn("DeviceService.logsUnavailable")(function* () {
+        return yield* new DeviceHostUnavailableError({
+          hostId: LOCAL_DEVICE_HOST_ID,
+          hostLabel: LOCAL_DEVICE_HOST_LABEL,
+          reason: "Device log streaming is unavailable in this device service.",
+        });
+      }),
+      getSessionControlMode: Effect.fn("DeviceService.getSessionControlMode")(function* (input) {
+        const { state } = yield* SynchronizedRef.get(stateRef);
+        const found = (state.sessionActivities ?? []).find(
+          (item) =>
+            item.threadId === input.threadId &&
+            item.hostId === input.hostId &&
+            item.deviceId === input.deviceId,
+        );
+        return found?.controlMode ?? "ai";
+      }),
+      reportAgentActivity: Effect.fn("DeviceService.reportAgentActivity")(function* (input) {
+        const updatedAt = DateTime.formatIso(yield* DateTime.now);
+        let nextActivity: DeviceSessionActivity | null = null;
+        yield* publish((current) => {
+          const existing = (current.sessionActivities ?? []).find(
+            (item) =>
+              item.threadId === input.threadId &&
+              item.hostId === input.hostId &&
+              item.deviceId === input.deviceId,
+          );
+          const nextLastAction =
+            input.lastAction !== undefined ? input.lastAction : existing?.lastAction;
+          const nextLastTouch =
+            input.lastTouch !== undefined ? input.lastTouch : existing?.lastTouch;
+          const next: DeviceSessionActivity = {
+            threadId: input.threadId,
+            hostId: input.hostId,
+            deviceId: input.deviceId,
+            controlMode: existing?.controlMode ?? "ai",
+            aiActive: input.aiActive,
+            ...(nextLastAction !== undefined ? { lastAction: nextLastAction } : {}),
+            ...(nextLastTouch !== undefined ? { lastTouch: nextLastTouch } : {}),
+            updatedAt,
+          };
+          nextActivity = next;
+          return {
+            ...current,
+            sessionActivities: [
+              ...(current.sessionActivities ?? []).filter(
+                (item) =>
+                  !(
+                    item.threadId === input.threadId &&
+                    item.hostId === input.hostId &&
+                    item.deviceId === input.deviceId
+                  ),
+              ),
+              next,
+            ],
+          };
+        });
+        return nextActivity!;
+      }),
+      runAgentDeviceCommand: Effect.fn("DeviceService.runAgentDeviceCommandUnavailable")(
+        function* (input) {
+          return yield* new DeviceHostUnavailableError({
+            hostId: input.hostId,
+            reason: "Server-side agent-device execution is unavailable in this device service.",
+          });
+        },
+      ),
       screenshot,
       locateDevice,
       locateSession,
@@ -1252,6 +1444,11 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       sessionsForThread,
     }),
     setHostStatus,
+    setBootstrapState: (bootstrap: DeviceBootstrapState) =>
+      publish((state) => ({
+        ...state,
+        bootstrap,
+      })).pipe(Effect.asVoid),
     withLifecycleLock: lifecycleLock.withPermit,
     refreshHosts: Effect.gen(function* () {
       const summaries = yield* Effect.forEach(hosts.values(), (host) => host.summary);
@@ -1690,10 +1887,137 @@ export const make = Effect.gen(function* () {
     Effect.provide(simlockContext),
   );
 
+  const bootstrapLock = yield* Semaphore.make(1);
+  const bootstrapInspect: DeviceService["Service"]["bootstrapInspect"] = Effect.fn(
+    "DeviceService.bootstrapInspect",
+  )(function* (input) {
+    const inspected = yield* inspectDeviceBootstrapEnvironment({
+      sdkRoot: input.sdkRoot,
+    }).pipe(
+      Effect.provideService(ServerConfig.ServerConfig, config),
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.provideService(ProcessRunner.ProcessRunner, runner),
+    );
+    yield* service.setBootstrapState(inspected);
+    return inspected;
+  });
+
+  const bootstrap: DeviceService["Service"]["bootstrap"] = Effect.fn("DeviceService.bootstrap")(
+    function* (input) {
+      return yield* bootstrapLock.withPermit(
+        Effect.gen(function* () {
+          const finalState = yield* runDeviceBootstrap(input, (nextState) =>
+            service.setBootstrapState(nextState),
+          ).pipe(
+            Effect.provideService(ServerConfig.ServerConfig, config),
+            Effect.provideService(FileSystem.FileSystem, fs),
+            Effect.provideService(Path.Path, path),
+            Effect.provideService(ProcessRunner.ProcessRunner, runner),
+          );
+          if (!finalState.error) {
+            yield* service
+              .configure({
+                enabled: true,
+                agentAccessEnabled: input.enableAgentAccess ?? true,
+                onboardingCompleted: true,
+              })
+              .pipe(Effect.ignore);
+            // Retry local host so freshly installed Android SDK/AVD/ffmpeg take effect without restart.
+            yield* service.retryHost(LOCAL_DEVICE_HOST_ID).pipe(Effect.ignore);
+            yield* service.list.pipe(Effect.ignore);
+          }
+          return finalState;
+        }),
+      );
+    },
+  );
+
+  const logs: DeviceService["Service"]["logs"] = Effect.fn("DeviceService.logs")(function* (input) {
+    const hostId = input.hostId ?? LOCAL_DEVICE_HOST_ID;
+    if (hostId !== LOCAL_DEVICE_HOST_ID) {
+      return yield* new DeviceHostUnavailableError({
+        hostId,
+        reason: "Remote host logcat streaming is not supported yet; use a local device.",
+      });
+    }
+    const current = yield* service.state;
+    const matchedDevice = current.devices.find(
+      (device) => device.hostId === hostId && device.id === input.deviceId,
+    );
+    const matchedSession = current.sessions.find(
+      (session) => session.hostId === hostId && session.deviceId === input.deviceId,
+    );
+    const platform =
+      input.platform ?? matchedDevice?.platform ?? matchedSession?.platform ?? "android";
+    return yield* readLocalDeviceLogs({
+      deviceId: input.deviceId,
+      platform,
+      limit: input.limit,
+      filter: input.filter,
+    }).pipe(Effect.provideService(ServerConfig.ServerConfig, config));
+  });
+
+  const runAgentDeviceCommand: DeviceService["Service"]["runAgentDeviceCommand"] = Effect.fn(
+    "DeviceService.runAgentDeviceCommand",
+  )(function* (input) {
+    const target = yield* service.agentTarget({
+      threadId: input.threadId,
+      hostId: input.hostId,
+      deviceId: input.deviceId,
+    });
+    const nodePath = yield* resolveNodeExecutable("Device automation").pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.mapError(
+        (cause) =>
+          new DeviceHostUnavailableError({
+            hostId: input.hostId,
+            reason: nodeRuntimeUnavailableMessage("Device automation"),
+            cause,
+          }),
+      ),
+    );
+    const entryPath = yield* agentCli;
+    const deviceTargetArgs =
+      target.agentDeviceId === null
+        ? []
+        : input.platform === "ios"
+          ? ["--platform", "ios", "--udid", target.agentDeviceId]
+          : ["--platform", "android", "--serial", target.agentDeviceId];
+    const result = yield* runner
+      .run({
+        command: nodePath,
+        args: [entryPath, ...input.args, ...deviceTargetArgs, ...target.args],
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+        timeout: "45 seconds",
+        timeoutBehavior: "timedOutResult",
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new DeviceOperationError({
+              operation: "agent-device",
+              reason: "command_failed",
+              cause,
+            }),
+        ),
+      );
+    return {
+      code: result.code ?? 1,
+      stdout: result.stdout,
+      stderr: result.stderr,
+    };
+  });
+
   return {
     ...service,
     easAccount,
     simlockIdentity,
+    bootstrap,
+    bootstrapInspect,
+    logs,
+    runAgentDeviceCommand,
   };
 });
 

@@ -1,0 +1,93 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import { describe, expect, it } from "@effect/vitest";
+
+import {
+  applyProcessAndroidEnvironment,
+  parseAndroidLogcat,
+  readPersistedBootstrapSdkRoot,
+  resolveDefaultAndroidSdkRoot,
+  writePersistedBootstrapSdkRoot,
+} from "./DeviceBootstrapService.ts";
+
+describe("DeviceBootstrapService helpers", () => {
+  it("persists and prioritizes custom bootstrap SDK root over ANDROID_HOME and defaults", async () => {
+    const tmpBase = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "prismux-dev-boot-"));
+    try {
+      expect(readPersistedBootstrapSdkRoot(tmpBase)).toBeNull();
+      expect(
+        resolveDefaultAndroidSdkRoot(
+          { LOCALAPPDATA: "C:\\Users\\Alice\\AppData\\Local" },
+          "win32",
+          tmpBase,
+        ),
+      ).toBe(NodePath.join("C:\\Users\\Alice\\AppData\\Local", "Android", "Sdk"));
+
+      expect(
+        resolveDefaultAndroidSdkRoot(
+          { ANDROID_HOME: "E:\\ExistingSdk", LOCALAPPDATA: "C:\\Users\\Alice\\AppData\\Local" },
+          "win32",
+          tmpBase,
+        ),
+      ).toBe("E:\\ExistingSdk");
+
+      await writePersistedBootstrapSdkRoot(tmpBase, "D:\\Harbor\\04_Toolchain\\android-sdk");
+      expect(readPersistedBootstrapSdkRoot(tmpBase)).toBe("D:\\Harbor\\04_Toolchain\\android-sdk");
+      expect(
+        resolveDefaultAndroidSdkRoot({ ANDROID_HOME: "E:\\ExistingSdk" }, "win32", tmpBase),
+      ).toBe("D:\\Harbor\\04_Toolchain\\android-sdk");
+    } finally {
+      await NodeFSP.rm(tmpBase, { recursive: true, force: true });
+    }
+  });
+
+  it("parses Android logcat time format with level, tag, message, and substring filtering", () => {
+    const raw = [
+      "--------- beginning of main",
+      "12-17 18:10:01.123 I/ActivityManager( 1234): Displayed com.example.app/.MainActivity",
+      "12-17 18:10:02.456 E/ReactNativeJS( 5678): TypeError: undefined is not an object",
+      "12-17 18:10:03.789 W/OkHttp( 5678): Retrying request",
+    ].join("\n");
+
+    const all = parseAndroidLogcat(raw);
+    expect(all).toHaveLength(3);
+    expect(all[0]).toEqual({
+      timestamp: "12-17 18:10:01.123",
+      level: "I",
+      tag: "ActivityManager",
+      message: "Displayed com.example.app/.MainActivity",
+    });
+    expect(all[1]?.level).toBe("E");
+    expect(all[1]?.tag).toBe("ReactNativeJS");
+
+    const filtered = parseAndroidLogcat(raw, "reactnative");
+    expect(filtered).toHaveLength(1);
+    expect(filtered[0]?.message).toContain("TypeError");
+  });
+
+  it("hot-applies ANDROID_HOME, JAVA_HOME, and SERVE_EMU_FFMPEG into process.env", () => {
+    const prevHome = process.env.ANDROID_HOME;
+    const prevRoot = process.env.ANDROID_SDK_ROOT;
+    const prevFfmpeg = process.env.SERVE_EMU_FFMPEG;
+    const prevPath = process.env.PATH;
+    try {
+      applyProcessAndroidEnvironment("D:\\TestSdk", null, "D:\\Tools\\ffmpeg.exe");
+      expect(process.env.ANDROID_HOME).toBe("D:\\TestSdk");
+      expect(process.env.ANDROID_SDK_ROOT).toBe("D:\\TestSdk");
+      expect(process.env.SERVE_EMU_FFMPEG).toBe("D:\\Tools\\ffmpeg.exe");
+      expect(process.env.PATH).toContain(NodePath.join("D:\\TestSdk", "platform-tools"));
+    } finally {
+      if (prevHome === undefined) delete process.env.ANDROID_HOME;
+      else process.env.ANDROID_HOME = prevHome;
+      if (prevRoot === undefined) delete process.env.ANDROID_SDK_ROOT;
+      else process.env.ANDROID_SDK_ROOT = prevRoot;
+      if (prevFfmpeg === undefined) delete process.env.SERVE_EMU_FFMPEG;
+      else process.env.SERVE_EMU_FFMPEG = prevFfmpeg;
+      if (prevPath === undefined) delete process.env.PATH;
+      else process.env.PATH = prevPath;
+    }
+  });
+});

@@ -5568,7 +5568,7 @@ export default function ChatView(props: ChatViewProps) {
           sessionAssetsAvailable={activeThreadRef !== null}
           pullRequestAvailable={activeThreadRef !== null}
           pullRequestsAvailable={activeThreadRef !== null}
-          deviceAvailable={deviceSupportEnabled && activeThreadRef !== null}
+          deviceAvailable={activeThreadRef !== null}
           wallpaperAvailable={activeThreadRef !== null}
           sideChatAvailable={activeThreadRef !== null}
           sideChatDisabledReason={sideChatDisabledReason}
