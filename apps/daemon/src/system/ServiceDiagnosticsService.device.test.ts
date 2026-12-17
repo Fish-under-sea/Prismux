@@ -1,6 +1,6 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
@@ -8,12 +8,12 @@ import { ServiceDiagnosticsService } from "./ServiceDiagnosticsService.js";
 
 describe("ServiceDiagnosticsService mobile emulator alignment", () => {
   it("detects device toolchain binaries installed under <dataDir>/tools/<pkg>/<version> and reports partial Android SDK as degraded", async () => {
-    const tempDir = await mkdtemp(join(tmpdir(), "prismux-diag-device-"));
-    const sdkDir = join(tempDir, "android-sdk");
-    const isWin = process.platform === "win32";
+    const tempDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "prismux-diag-device-"));
+    const sdkDir = NodePath.join(tempDir, "android-sdk");
+    const isWin = NodePath.sep === "\\";
     try {
       // Simulate real DeviceToolchain layout: <dataDir>/tools/expo-device-hub/0.2.2/node_modules/expo-device-hub/package.json
-      const hubPkgDir = join(
+      const hubPkgDir = NodePath.join(
         tempDir,
         "tools",
         "expo-device-hub",
@@ -21,18 +21,22 @@ describe("ServiceDiagnosticsService mobile emulator alignment", () => {
         "node_modules",
         "expo-device-hub",
       );
-      await mkdir(hubPkgDir, { recursive: true });
-      await writeFile(join(hubPkgDir, "package.json"), '{"name":"expo-device-hub"}\n', "utf8");
+      await NodeFSP.mkdir(hubPkgDir, { recursive: true });
+      await NodeFSP.writeFile(
+        NodePath.join(hubPkgDir, "package.json"),
+        '{"name":"expo-device-hub"}\n',
+        "utf8",
+      );
 
-      const adbPath = join(sdkDir, "platform-tools", isWin ? "adb.exe" : "adb");
-      await mkdir(join(sdkDir, "platform-tools"), { recursive: true });
-      await writeFile(adbPath, "stub", "utf8");
+      const adbPath = NodePath.join(sdkDir, "platform-tools", isWin ? "adb.exe" : "adb");
+      await NodeFSP.mkdir(NodePath.join(sdkDir, "platform-tools"), { recursive: true });
+      await NodeFSP.writeFile(adbPath, "stub", "utf8");
 
       const service = new ServiceDiagnosticsService({
         dataDir: tempDir,
         version: "1.0.3-beta.1",
         headless: true,
-        startedAt: Date.now(),
+        startedAt: 1_700_000_000_000,
         detectAndroidSdk: () => ({ sdkRoot: sdkDir, adbPath }),
         cliProbe: async () => ({ found: false, path: null, version: null, latencyMs: 1 }),
         networkProbe: async () => ({ reachable: true, statusCode: 200, latencyMs: 10 }),
@@ -52,7 +56,7 @@ describe("ServiceDiagnosticsService mobile emulator alignment", () => {
       expect(ffmpegItem).toBeDefined();
       expect(ffmpegItem?.settingsRoute).toBe("/settings/devices");
     } finally {
-      await rm(tempDir, { recursive: true, force: true });
+      await NodeFSP.rm(tempDir, { recursive: true, force: true });
     }
   });
 });

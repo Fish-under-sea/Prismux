@@ -14,6 +14,7 @@ import {
   type DevicePlatform,
   LOCAL_DEVICE_HOST_ID,
 } from "@prismux/core-contracts";
+import * as HostProcess from "@prismux/core-shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -64,9 +65,11 @@ export async function writePersistedBootstrapSdkRoot(
   );
 }
 
+const defaultRuntimePlatform = (): NodeJS.Platform => (NodePath.sep === "\\" ? "win32" : "linux");
+
 export function resolveDefaultAndroidSdkRoot(
   env: NodeJS.ProcessEnv = process.env,
-  platform: NodeJS.Platform = process.platform,
+  platform: NodeJS.Platform = defaultRuntimePlatform(),
   baseDir?: string,
 ): string {
   if (baseDir) {
@@ -86,7 +89,7 @@ export function resolveDefaultAndroidSdkRoot(
   return NodePath.join(home, "Android", "Sdk");
 }
 
-function androidBinaryPaths(sdkRoot: string, platform: NodeJS.Platform = process.platform) {
+function androidBinaryPaths(sdkRoot: string, platform: NodeJS.Platform = defaultRuntimePlatform()) {
   const windows = platform === "win32";
   return {
     adb: NodePath.join(sdkRoot, "platform-tools", windows ? "adb.exe" : "adb"),
@@ -118,7 +121,7 @@ function fileExists(filePath: string): boolean {
 
 function findJavaHome(
   env: NodeJS.ProcessEnv = process.env,
-  platform: NodeJS.Platform = process.platform,
+  platform: NodeJS.Platform = defaultRuntimePlatform(),
 ): string | null {
   const javaBin = platform === "win32" ? "java.exe" : "java";
   const fromEnv = env.JAVA_HOME?.trim();
@@ -215,11 +218,12 @@ function execAsync(
 
 export async function probeFfmpegLibx264(
   env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = defaultRuntimePlatform(),
 ): Promise<{ readonly ready: boolean; readonly binary: string | null; readonly detail: string }> {
   const candidates = [env.SERVE_EMU_FFMPEG?.trim(), "ffmpeg"].filter(
     (entry): entry is string => !!entry,
   );
-  if (process.platform === "win32") {
+  if (platform === "win32") {
     const localAppData = env.LOCALAPPDATA?.trim() || "";
     if (localAppData) {
       const wingetLinks = NodePath.join(localAppData, "Microsoft", "WinGet", "Links", "ffmpeg.exe");
@@ -250,8 +254,10 @@ export function applyProcessAndroidEnvironment(
   sdkRoot: string,
   javaHome?: string | null,
   ffmpegBinary?: string | null,
+  platform: NodeJS.Platform = defaultRuntimePlatform(),
 ): void {
-  const sep = process.platform === "win32" ? ";" : ":";
+  const isWin = platform === "win32";
+  const sep = isWin ? ";" : ":";
   process.env.ANDROID_HOME = sdkRoot;
   process.env.ANDROID_SDK_ROOT = sdkRoot;
   const extraDirs = [
@@ -269,21 +275,21 @@ export function applyProcessAndroidEnvironment(
   }
   const currentPath = process.env.PATH ?? process.env.Path ?? "";
   const existingParts = currentPath.split(sep).filter(Boolean);
-  const existingSet = new Set(
-    existingParts.map((part) => (process.platform === "win32" ? part.toLowerCase() : part)),
-  );
-  const prepend = extraDirs.filter(
-    (dir) => !existingSet.has(process.platform === "win32" ? dir.toLowerCase() : dir),
-  );
+  const existingSet = new Set(existingParts.map((part) => (isWin ? part.toLowerCase() : part)));
+  const prepend = extraDirs.filter((dir) => !existingSet.has(isWin ? dir.toLowerCase() : dir));
   if (prepend.length > 0) {
     const nextPath = [...prepend, ...existingParts].join(sep);
     process.env.PATH = nextPath;
-    if (process.platform === "win32") process.env.Path = nextPath;
+    if (isWin) process.env.Path = nextPath;
   }
 }
 
-function buildRuntimeEnv(sdkRoot: string, javaHome?: string | null): NodeJS.ProcessEnv {
-  const sep = process.platform === "win32" ? ";" : ":";
+function buildRuntimeEnv(
+  sdkRoot: string,
+  javaHome?: string | null,
+  platform: NodeJS.Platform = defaultRuntimePlatform(),
+): NodeJS.ProcessEnv {
+  const sep = platform === "win32" ? ";" : ":";
   const currentPath = process.env.PATH ?? process.env.Path ?? "";
   const extra = [
     NodePath.join(sdkRoot, "platform-tools"),
@@ -309,8 +315,8 @@ function calcProgress(steps: ReadonlyArray<DeviceBootstrapStep>): number {
   return Math.min(100, Math.round(((completed + running) / steps.length) * 100));
 }
 
-function preferredSystemImage(apiLevel: number): string {
-  const abi = process.arch === "arm64" ? "arm64-v8a" : "x86_64";
+function preferredSystemImage(apiLevel: number, arch: NodeJS.Architecture): string {
+  const abi = arch === "arm64" ? "arm64-v8a" : "x86_64";
   return `system-images;android-${apiLevel};google_apis;${abi}`;
 }
 
@@ -337,11 +343,8 @@ export const inspectDeviceBootstrapEnvironment = Effect.fn(
   ServerConfig.ServerConfig | FileSystem.FileSystem | Path.Path
 > {
   const config = yield* ServerConfig.ServerConfig;
-  const defaultSdkRoot = resolveDefaultAndroidSdkRoot(
-    process.env,
-    process.platform,
-    config.baseDir,
-  );
+  const hostPlatform = yield* HostProcess.Platform;
+  const defaultSdkRoot = resolveDefaultAndroidSdkRoot(process.env, hostPlatform, config.baseDir);
   const sdkRoot = options?.sdkRoot?.trim() || defaultSdkRoot;
   const [hubInstalled, agentInstalled] = yield* Effect.all([
     isDeviceHubInstalled(config.baseDir),
@@ -349,15 +352,15 @@ export const inspectDeviceBootstrapEnvironment = Effect.fn(
   ]);
 
   const inspected = yield* Effect.promise(async () => {
-    const bins = androidBinaryPaths(sdkRoot);
-    const javaHome = findJavaHome();
+    const bins = androidBinaryPaths(sdkRoot, hostPlatform);
+    const javaHome = findJavaHome(process.env, hostPlatform);
     const javaOk =
       javaHome !== null || (await execAsync("java", ["-version"], { timeoutMs: 5_000 })).code === 0;
-    const ffmpeg = await probeFfmpegLibx264();
+    const ffmpeg = await probeFfmpegLibx264(process.env, hostPlatform);
     const hasCmdlineTools = fileExists(bins.sdkmanager) && fileExists(bins.avdmanager);
     const hasAdb = fileExists(bins.adb);
     const hasEmulator = fileExists(bins.emulator);
-    const env = buildRuntimeEnv(sdkRoot, javaHome);
+    const env = buildRuntimeEnv(sdkRoot, javaHome, hostPlatform);
 
     let avds: string[] = [];
     if (hasEmulator) {
@@ -385,7 +388,7 @@ export const inspectDeviceBootstrapEnvironment = Effect.fn(
 
     let iosReady = false;
     let iosDetail = "仅 macOS + Xcode 支持 iOS Simulator";
-    if (process.platform === "darwin") {
+    if (hostPlatform === "darwin") {
       const simRes = await execAsync("xcrun", ["simctl", "list", "devices", "available"], {
         timeoutMs: 8_000,
       });
@@ -411,7 +414,7 @@ export const inspectDeviceBootstrapEnvironment = Effect.fn(
         status: ffmpeg.ready ? "done" : "pending",
         detail: ffmpeg.detail,
       },
-      ...(process.platform === "darwin"
+      ...(hostPlatform === "darwin"
         ? [
             {
               id: "ios-simulator",
@@ -460,7 +463,7 @@ export const inspectDeviceBootstrapEnvironment = Effect.fn(
     const allReady = steps.every((step) => step.status === "done" || step.status === "skipped");
     return {
       running: false,
-      platform: (process.platform === "darwin" ? "auto" : "android") as "ios" | "android" | "auto",
+      platform: (hostPlatform === "darwin" ? "auto" : "android") as "ios" | "android" | "auto",
       sdkRoot,
       defaultSdkRoot,
       progressPercent: calcProgress(steps),
@@ -486,19 +489,17 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
   ServerConfig.ServerConfig | FileSystem.FileSystem | Path.Path | ProcessRunner.ProcessRunner
 > {
   const config = yield* ServerConfig.ServerConfig;
-  const defaultSdkRoot = resolveDefaultAndroidSdkRoot(
-    process.env,
-    process.platform,
-    config.baseDir,
-  );
+  const hostPlatform = yield* HostProcess.Platform;
+  const hostArch = yield* HostProcess.Architecture;
+  const defaultSdkRoot = resolveDefaultAndroidSdkRoot(process.env, hostPlatform, config.baseDir);
   const sdkRoot = input.sdkRoot?.trim() || defaultSdkRoot;
   const apiLevel = input.apiLevel ?? DEFAULT_ANDROID_API_LEVEL;
   const avdName = input.avdName?.trim() || DEFAULT_AVD_NAME;
   const targetPlatform: "ios" | "android" | "auto" =
-    input.platform ?? (process.platform === "darwin" ? "auto" : "android");
+    input.platform ?? (hostPlatform === "darwin" ? "auto" : "android");
   const wantAndroid = targetPlatform === "android" || targetPlatform === "auto";
   const wantIos =
-    process.platform === "darwin" && (targetPlatform === "ios" || targetPlatform === "auto");
+    hostPlatform === "darwin" && (targetPlatform === "ios" || targetPlatform === "auto");
 
   const steps: Array<DeviceBootstrapStep> = [
     {
@@ -567,24 +568,26 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
     return onProgress(currentState);
   };
 
-  const failBootstrap = (stepId: string, errorMessage: string) =>
-    Effect.gen(function* () {
-      const idx = steps.findIndex((step) => step.id === stepId);
-      if (idx >= 0) {
-        steps[idx] = { ...steps[idx]!, status: "failed", detail: errorMessage };
-      }
-      currentState = {
-        ...currentState,
-        running: false,
-        currentStep: null,
-        error: errorMessage,
-        summary: `配置中断：${errorMessage}`,
-        steps: [...steps],
-        updatedAt: new Date().toISOString(),
-      };
-      yield* onProgress(currentState);
-      return currentState;
-    });
+  const failBootstrap = Effect.fn("DeviceBootstrapService.failBootstrap")(function* (
+    stepId: string,
+    errorMessage: string,
+  ) {
+    const idx = steps.findIndex((step) => step.id === stepId);
+    if (idx >= 0) {
+      steps[idx] = { ...steps[idx]!, status: "failed", detail: errorMessage };
+    }
+    currentState = {
+      ...currentState,
+      running: false,
+      currentStep: null,
+      error: errorMessage,
+      summary: `配置中断：${errorMessage}`,
+      steps: [...steps],
+      updatedAt: new Date().toISOString(),
+    };
+    yield* onProgress(currentState);
+    return currentState;
+  });
 
   yield* onProgress(currentState);
 
@@ -607,7 +610,7 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
   }
   yield* publishStep("toolchain", "done", "expo-device-hub 与 agent-device 已就绪");
 
-  let resolvedJavaHome: string | null = findJavaHome();
+  let resolvedJavaHome: string | null = findJavaHome(process.env, hostPlatform);
   let resolvedFfmpegBin: string | null = null;
 
   if (wantAndroid) {
@@ -618,9 +621,9 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
 
     // Step 2: ffmpeg (libx264)
     yield* publishStep("ffmpeg", "running", "正在检测 ffmpeg 与 libx264 编码器…");
-    let ffmpegCheck = yield* Effect.promise(() => probeFfmpegLibx264());
+    let ffmpegCheck = yield* Effect.promise(() => probeFfmpegLibx264(process.env, hostPlatform));
     if (!ffmpegCheck.ready) {
-      if (process.platform === "win32") {
+      if (hostPlatform === "win32") {
         yield* publishStep("ffmpeg", "running", "正在通过 winget 安装 Gyan.FFmpeg…");
         awaitExecOrIgnore: {
           const winget = yield* Effect.promise(() =>
@@ -640,13 +643,13 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
           void winget;
           break awaitExecOrIgnore;
         }
-        ffmpegCheck = yield* Effect.promise(() => probeFfmpegLibx264());
-      } else if (process.platform === "darwin") {
+        ffmpegCheck = yield* Effect.promise(() => probeFfmpegLibx264(process.env, hostPlatform));
+      } else if (hostPlatform === "darwin") {
         yield* publishStep("ffmpeg", "running", "正在通过 Homebrew 安装 ffmpeg…");
         yield* Effect.promise(() =>
           execAsync("brew", ["install", "ffmpeg"], { timeoutMs: 180_000 }),
         );
-        ffmpegCheck = yield* Effect.promise(() => probeFfmpegLibx264());
+        ffmpegCheck = yield* Effect.promise(() => probeFfmpegLibx264(process.env, hostPlatform));
       }
     }
     if (ffmpegCheck.ready) {
@@ -668,7 +671,7 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
       return { ok: res.code === 0, javaHome: null as string | null };
     });
     if (!javaProbe.ok) {
-      if (process.platform === "win32") {
+      if (hostPlatform === "win32") {
         yield* publishStep("java", "running", "正在通过 winget 安装 Eclipse Temurin 17 JDK…");
         yield* Effect.promise(() =>
           execAsync(
@@ -684,7 +687,7 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
             { timeoutMs: 240_000 },
           ),
         );
-        resolvedJavaHome = findJavaHome();
+        resolvedJavaHome = findJavaHome(process.env, hostPlatform);
       }
       const afterJava = yield* Effect.promise(async () => {
         if (resolvedJavaHome) return true;
@@ -704,11 +707,11 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
     );
 
     // Step 4: Android Command-line Tools (latest)
-    const bins = androidBinaryPaths(sdkRoot);
+    const bins = androidBinaryPaths(sdkRoot, hostPlatform);
     if (fileExists(bins.sdkmanager) && fileExists(bins.avdmanager)) {
       yield* publishStep("cmdline-tools", "done", `已存在：${sdkRoot}`);
     } else {
-      const downloadUrl = cmdlineToolsDownloadUrl(process.platform);
+      const downloadUrl = cmdlineToolsDownloadUrl(hostPlatform);
       if (!downloadUrl) {
         return yield* failBootstrap(
           "cmdline-tools",
@@ -738,7 +741,7 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
           await NodeFSP.writeFile(zipPath, Buffer.from(arrayBuf));
           await NodeFSP.mkdir(extractDir, { recursive: true });
           const unzip =
-            process.platform === "win32"
+            hostPlatform === "win32"
               ? await execAsync(
                   "powershell",
                   [
@@ -784,8 +787,8 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
     }
 
     // Step 5: Install platform-tools, emulator, platform & system-image via sdkmanager
-    const runtimeEnv = buildRuntimeEnv(sdkRoot, resolvedJavaHome);
-    const systemImage = preferredSystemImage(apiLevel);
+    const runtimeEnv = buildRuntimeEnv(sdkRoot, resolvedJavaHome, hostPlatform);
+    const systemImage = preferredSystemImage(apiLevel, hostArch);
     const needSdkInstall =
       !fileExists(bins.adb) || !fileExists(bins.emulator) || input.autoCreateAvd !== false;
     if (needSdkInstall) {
@@ -795,7 +798,7 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
         `正在接受许可并安装 platform-tools、emulator 与 ${systemImage}（首次下载镜像可能需要数分钟）…`,
       );
       const sdkInstallResult = yield* Effect.promise(async () => {
-        const useShell = process.platform === "win32";
+        const useShell = hostPlatform === "win32";
         const yesFeed = "y\n".repeat(40);
         await execAsync(bins.sdkmanager, [`--sdk_root=${sdkRoot}`, "--licenses"], {
           env: runtimeEnv,
@@ -866,7 +869,7 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
           env: runtimeEnv,
           stdinText: "no\n",
           timeoutMs: 60_000,
-          shell: process.platform === "win32",
+          shell: hostPlatform === "win32",
         },
       );
       if (createRes.code !== 0) {
@@ -887,8 +890,8 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
     yield* publishStep("avd", "done", avdResult.detail);
 
     // Hot-apply environment variables in-process and persist on Windows so no restart is required
-    applyProcessAndroidEnvironment(sdkRoot, resolvedJavaHome, resolvedFfmpegBin);
-    if (process.platform === "win32") {
+    applyProcessAndroidEnvironment(sdkRoot, resolvedJavaHome, resolvedFfmpegBin, hostPlatform);
+    if (hostPlatform === "win32") {
       yield* Effect.promise(async () => {
         await execAsync("setx", ["ANDROID_HOME", sdkRoot], { timeoutMs: 10_000 });
         await execAsync("setx", ["ANDROID_SDK_ROOT", sdkRoot], { timeoutMs: 10_000 });
@@ -995,11 +998,12 @@ export const readLocalDeviceLogs = Effect.fn("DeviceBootstrapService.readLocalDe
     readonly filter?: string | undefined;
   }): Effect.fn.Return<DeviceLogsResult, never, ServerConfig.ServerConfig> {
     const config = yield* ServerConfig.ServerConfig;
+    const hostPlatform = yield* HostProcess.Platform;
     const limit = input.limit ?? 120;
-    const sdkRoot = resolveDefaultAndroidSdkRoot(process.env, process.platform, config.baseDir);
+    const sdkRoot = resolveDefaultAndroidSdkRoot(process.env, hostPlatform, config.baseDir);
     const result = yield* Effect.promise(async () => {
       if (input.platform === "android") {
-        const bins = androidBinaryPaths(sdkRoot);
+        const bins = androidBinaryPaths(sdkRoot, hostPlatform);
         const adbCmd = fileExists(bins.adb) ? bins.adb : "adb";
         const res = await execAsync(
           adbCmd,
@@ -1012,7 +1016,7 @@ export const readLocalDeviceLogs = Effect.fn("DeviceBootstrapService.readLocalDe
           entries: parseAndroidLogcat(raw, input.filter),
         };
       }
-      if (process.platform === "darwin") {
+      if (hostPlatform === "darwin") {
         const res = await execAsync(
           "xcrun",
           ["simctl", "spawn", input.deviceId, "log", "show", "--last", "2m", "--style", "compact"],
