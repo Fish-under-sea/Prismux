@@ -1357,7 +1357,17 @@ export type DaemonStorageCleanAction =
   | "clean-artifacts"
   | "clean-worktrees"
   | "clean-wallpapers"
+  | "clean-tools"
+  | "clean-plugin-data"
+  | "clean-attachments"
+  | "clean-models"
+  | "clean-agent-cache"
+  | "clean-agent-managed"
+  | "clean-project-assets"
   | "compact-db";
+
+export type DaemonStorageScope = "prismux" | "agent" | "project";
+export type DaemonStorageSurgeLevel = "none" | "rising" | "surging";
 
 export interface DaemonStorageRootDto {
   readonly id: string;
@@ -1377,7 +1387,46 @@ export interface DaemonStorageNodeDto {
   readonly categoryId: string;
   readonly cleanable: boolean;
   readonly cleanAction?: DaemonStorageCleanAction | undefined;
+  readonly scope?: DaemonStorageScope | undefined;
+  readonly delta24hBytes?: number | undefined;
+  readonly delta7dBytes?: number | undefined;
+  readonly surgeLevel?: DaemonStorageSurgeLevel | undefined;
+  readonly safetyNote?: string | undefined;
   readonly children?: readonly DaemonStorageNodeDto[] | undefined;
+}
+
+export interface DaemonStorageSurgeEntryDto {
+  readonly id: string;
+  readonly scope: DaemonStorageScope;
+  readonly name: string;
+  readonly path: string;
+  readonly bytes: number;
+  readonly delta7dBytes: number;
+  readonly delta24hBytes: number;
+  readonly surgeLevel: DaemonStorageSurgeLevel;
+  readonly tier: DaemonStorageSafetyTier;
+  readonly cleanable: boolean;
+}
+
+export interface DaemonStorageAutoCleanupConfigDto {
+  readonly stateDbWalMaintenance: boolean;
+  readonly orphanAttachmentRetentionDays: number;
+  readonly archivedArtifactRetentionDays: number;
+  readonly autoCleanDisposableOverQuota: boolean;
+  readonly lastRunAt?: string | null | undefined;
+  readonly lastRunFreedBytes?: number | undefined;
+  readonly lastRunRemovedCount?: number | undefined;
+}
+
+export interface DaemonStorageAutoCleanupRunResponse {
+  readonly ok: boolean;
+  readonly ranAt: string;
+  readonly freedBytes: number;
+  readonly removedCount: number;
+  readonly actionsExecuted: readonly string[];
+  readonly errors: readonly string[];
+  readonly config: DaemonStorageAutoCleanupConfigDto;
+  readonly inventory: DaemonStorageInventoryResponse;
 }
 
 export interface DaemonStoragePolicyDto {
@@ -1398,6 +1447,12 @@ export interface DaemonStorageInventoryResponse {
   readonly warningThresholdBytes: number;
   readonly roots: readonly DaemonStorageRootDto[];
   readonly categories: readonly DaemonStorageNodeDto[];
+  readonly agentCategories?: readonly DaemonStorageNodeDto[] | undefined;
+  readonly agentTotalBytes?: number | undefined;
+  readonly projectCategories?: readonly DaemonStorageNodeDto[] | undefined;
+  readonly projectTotalBytes?: number | undefined;
+  readonly surgingHighlights?: readonly DaemonStorageSurgeEntryDto[] | undefined;
+  readonly autoCleanup?: DaemonStorageAutoCleanupConfigDto | undefined;
   readonly policies: readonly DaemonStoragePolicyDto[];
 }
 
@@ -2218,6 +2273,32 @@ export class PrismuxDaemonClient {
       method: "POST",
       body: JSON.stringify(payload),
     });
+  }
+
+  getStorageAutoCleanupConfig(): Promise<{
+    readonly ok: boolean;
+    readonly config: DaemonStorageAutoCleanupConfigDto;
+  }> {
+    return this.requestJson("/v1/system/storage/auto-cleanup");
+  }
+
+  updateStorageAutoCleanupConfig(
+    patch: Partial<DaemonStorageAutoCleanupConfigDto>,
+  ): Promise<{ readonly ok: boolean; readonly config: DaemonStorageAutoCleanupConfigDto }> {
+    return this.requestJson("/v1/system/storage/auto-cleanup", {
+      method: "PUT",
+      body: JSON.stringify(patch),
+    });
+  }
+
+  runStorageAutoCleanupNow(): Promise<DaemonStorageAutoCleanupRunResponse> {
+    return this.requestJson<DaemonStorageAutoCleanupRunResponse>(
+      "/v1/system/storage/auto-cleanup/run",
+      {
+        method: "POST",
+        body: JSON.stringify({}),
+      },
+    );
   }
 
   killStalePty(sessionId: string): Promise<DaemonKillStalePtyResponse> {

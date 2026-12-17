@@ -198,6 +198,16 @@ export const CHAT_UNSUITABLE_SLASH_COMMANDS: ReadonlySet<string> = new Set([
   "llama",
 ]);
 
+/** Internal agent-only helper skills that should stay hidden from user menus. */
+export const INTERNAL_ONLY_SKILL_COMMANDS: ReadonlySet<string> = new Set([
+  "swarm_monitor",
+  "swarm-monitor",
+  "swarm_pane",
+  "swarm-pane",
+  "swarm_narrator",
+  "swarm-narrator",
+]);
+
 /**
  * Slash commands hidden from the `/` menu across ALL agents:
  * - Commands duplicated by Prismux's native Chat UI controls
@@ -209,9 +219,9 @@ export const HIDDEN_SLASH_COMMAND_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Provider-bundled skills that some CLIs (notably Claude Code) emit inside `slashCommands`
- * instead of `skills`. Prismux automatically folds them into the collapsible `自带技能` group
- * with Chinese descriptions while preserving native `/<name>` invocation.
+ * Provider-bundled skills that some CLIs (Claude Code, Antigravity) emit inside `slashCommands`
+ * instead of (or in addition to) `skills`. Prismux automatically folds them into the `自带技能`
+ * group with Chinese descriptions while preserving native invocation.
  */
 export const PROVIDER_BUNDLED_SKILL_COMMANDS: ReadonlySet<string> = new Set([
   "deep-research",
@@ -228,23 +238,42 @@ export const PROVIDER_BUNDLED_SKILL_COMMANDS: ReadonlySet<string> = new Set([
   "plugin-authoring",
   "team-onboarding",
   "insights",
+  "agy-customizations",
+  "antigravity-guide",
+  "antigravity_guide",
+  "automation",
+  "conversations",
+  "document-deliverables",
+  "document_deliverables",
   "generative_ui",
   "generative-ui",
   "mcp-app-development",
   "migrate-agent-settings",
   "migrate-workflows",
+  "native-swarm",
+  "native_swarm",
+  "native-swarm-coordination",
+  "native_swarm_coordination",
+  "native-swarm-sizing",
+  "native_swarm_sizing",
+  "plugin",
+  "run-workflow",
+  "theme",
   "ui-plugin-navigation",
-  "swarm_monitor",
-  "swarm-monitor",
-  "swarm_pane",
-  "swarm-pane",
-  "swarm_narrator",
-  "swarm-narrator",
   "permissioned-github",
 ]);
 
 const BUNDLED_SKILL_DESCRIPTION_PATTERN =
   /^(?:use this skill|reference for |author or improve |make a mod:)/i;
+
+export function isInternalOnlySkillCommand(rawName: string): boolean {
+  const key = normalizeSlashCommandKey(rawName);
+  if (!key) return false;
+  return (
+    INTERNAL_ONLY_SKILL_COMMANDS.has(key) ||
+    INTERNAL_ONLY_SKILL_COMMANDS.has(key.replaceAll("_", "-"))
+  );
+}
 
 export function isHiddenSlashCommand(rawName: string): boolean {
   const key = normalizeSlashCommandKey(rawName);
@@ -271,6 +300,9 @@ export function classifyProviderSlashCommandAsSkill(
     return "personal";
   }
   if (PROVIDER_BUNDLED_SKILL_COMMANDS.has(key)) {
+    return "builtin";
+  }
+  if (PROVIDER_BUNDLED_SKILL_COMMANDS.has(key.replaceAll("_", "-"))) {
     return "builtin";
   }
   if (SLASH_COMMAND_CATALOG[key]) {

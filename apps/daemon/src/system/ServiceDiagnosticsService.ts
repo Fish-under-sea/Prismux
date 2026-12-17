@@ -1858,27 +1858,109 @@ export class ServiceDiagnosticsService {
     };
   }
 
+  private discoverFfmpegCandidates(): string[] {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    const push = (candidate: string | null | undefined) => {
+      const trimmed = candidate?.trim();
+      if (!trimmed) return;
+      const key = process.platform === "win32" ? trimmed.toLowerCase() : trimmed;
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push(trimmed);
+    };
+
+    try {
+      const cfgPath = join(this.opts.dataDir, "device", "bootstrap-config.json");
+      if (existsSync(cfgPath)) {
+        const parsed = JSON.parse(readFileSync(cfgPath, "utf8")) as { ffmpegBinary?: unknown };
+        if (typeof parsed.ffmpegBinary === "string" && existsSync(parsed.ffmpegBinary.trim())) {
+          push(parsed.ffmpegBinary);
+        }
+      }
+    } catch {
+      // Ignore invalid config
+    }
+
+    push(process.env["SERVE_EMU_FFMPEG"]);
+
+    if (process.platform === "win32") {
+      const home = process.env["USERPROFILE"]?.trim() || homedir();
+      const localAppData = process.env["LOCALAPPDATA"]?.trim() || join(home, "AppData", "Local");
+      const wingetLink = join(localAppData, "Microsoft", "WinGet", "Links", "ffmpeg.exe");
+      if (existsSync(wingetLink)) push(wingetLink);
+      const wingetPackagesDir = join(localAppData, "Microsoft", "WinGet", "Packages");
+      try {
+        for (const pkg of readdirSync(wingetPackagesDir)) {
+          if (!/ffmpeg/i.test(pkg)) continue;
+          const pkgRoot = join(wingetPackagesDir, pkg);
+          const direct = join(pkgRoot, "bin", "ffmpeg.exe");
+          if (existsSync(direct)) push(direct);
+          try {
+            for (const sub of readdirSync(pkgRoot)) {
+              const nested = join(pkgRoot, sub, "bin", "ffmpeg.exe");
+              if (existsSync(nested)) push(nested);
+            }
+          } catch {
+            // Skip unreadable subdir
+          }
+        }
+      } catch {
+        // No WinGet packages dir
+      }
+      for (const fallback of [
+        join(home, "scoop", "shims", "ffmpeg.exe"),
+        "C:\\ProgramData\\chocolatey\\bin\\ffmpeg.exe",
+        "C:\\ffmpeg\\bin\\ffmpeg.exe",
+      ]) {
+        if (existsSync(fallback)) push(fallback);
+      }
+    } else if (process.platform === "darwin") {
+      for (const fallback of ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"]) {
+        if (existsSync(fallback)) push(fallback);
+      }
+    }
+
+    push("ffmpeg");
+    return out;
+  }
+
   private async checkFfmpegLibx264(timeoutMs: number): Promise<DiagnosticCheckItem> {
     const started = performance.now();
-    const bin = process.env["SERVE_EMU_FFMPEG"]?.trim() || "ffmpeg";
-    try {
-      const { stdout, stderr } = await execSafeCli(bin, ["-hide_banner", "-encoders"], timeoutMs, {
-        maxBuffer: 2 * 1024 * 1024,
-      });
-      const combined = `${stdout}\n${stderr}`;
-      const hasX264 = /^\s*V\S*[ \t]+libx264(?:[ \t]|$)/mu.test(combined);
-      if (hasX264) {
-        return {
-          id: "tool.ffmpeg",
-          category: "simulators_media",
-          name: "ffmpeg (libx264)",
-          status: "ok",
-          latencyMs: Math.max(0, Math.round(performance.now() - started)),
-          summary: "ffmpeg 已就绪且支持 libx264（Android 模拟器画面串流可用）",
-          detail: bin,
-          settingsRoute: "/settings/devices",
-        };
+    const candidates = this.discoverFfmpegCandidates();
+    let missingX264Bin: string | null = null;
+    for (const bin of candidates) {
+      try {
+        const { stdout, stderr } = await execSafeCli(
+          bin,
+          ["-hide_banner", "-encoders"],
+          timeoutMs,
+          {
+            maxBuffer: 2 * 1024 * 1024,
+          },
+        );
+        const combined = `${stdout}\n${stderr}`;
+        const hasX264 = /^\s*V\S*[ \t]+libx264(?:[ \t]|$)/mu.test(combined);
+        if (hasX264) {
+          return {
+            id: "tool.ffmpeg",
+            category: "simulators_media",
+            name: "ffmpeg (libx264)",
+            status: "ok",
+            latencyMs: Math.max(0, Math.round(performance.now() - started)),
+            summary: "ffmpeg 已就绪且支持 libx264（Android 模拟器画面串流可用）",
+            detail: bin,
+            settingsRoute: "/settings/devices",
+          };
+        }
+        if (missingX264Bin === null) {
+          missingX264Bin = bin;
+        }
+      } catch {
+        // Try next candidate
       }
+    }
+    if (missingX264Bin !== null) {
       return {
         id: "tool.ffmpeg",
         category: "simulators_media",
@@ -1886,22 +1968,21 @@ export class ServiceDiagnosticsService {
         status: "degraded",
         latencyMs: Math.max(0, Math.round(performance.now() - started)),
         summary: "已检测到 ffmpeg 但缺少 libx264 编码器，模拟器串流将失败",
-        detail: bin,
+        detail: missingX264Bin,
         fixAction: "使用「一键配置手机模拟器」自动安装含 libx264 的完整版 ffmpeg",
         settingsRoute: "/settings/devices",
       };
-    } catch {
-      return {
-        id: "tool.ffmpeg",
-        category: "simulators_media",
-        name: "ffmpeg (libx264)",
-        status: "degraded",
-        latencyMs: Math.max(0, Math.round(performance.now() - started)),
-        summary: "未检测到 ffmpeg（Android 模拟器视频串流必需）",
-        fixAction: "前往「设置 -> 浏览器与设备」或侧边栏手机模拟器点击一键配置自动安装",
-        settingsRoute: "/settings/devices",
-      };
     }
+    return {
+      id: "tool.ffmpeg",
+      category: "simulators_media",
+      name: "ffmpeg (libx264)",
+      status: "degraded",
+      latencyMs: Math.max(0, Math.round(performance.now() - started)),
+      summary: "未检测到 ffmpeg（Android 模拟器视频串流必需）",
+      fixAction: "前往「设置 -> 浏览器与设备」或侧边栏手机模拟器点击一键配置自动安装",
+      settingsRoute: "/settings/devices",
+    };
   }
 
   private async checkDeviceToolchainBinary(

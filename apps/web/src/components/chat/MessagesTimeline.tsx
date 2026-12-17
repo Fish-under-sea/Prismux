@@ -322,8 +322,12 @@ interface MessagesTimelineProps {
     readonly planMarkdown: string;
   }) => void | Promise<void>;
   onOpenProposedPlanInSidebar?: (plan: {
-    readonly id: import("@prismux/core-contracts").PlanId;
+    readonly id?: import("@prismux/core-contracts").PlanId | undefined;
     readonly planMarkdown: string;
+  }) => void;
+  onOpenWalkthroughInSidebar?: (input: {
+    readonly title?: string | undefined;
+    readonly markdown: string;
   }) => void;
   executingPlanId?: import("@prismux/core-contracts").PlanId | null;
   onRunShellCommand?: (command: string) => void;
@@ -436,6 +440,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onSendAppMessage,
   onExecuteProposedPlan,
   onOpenProposedPlanInSidebar,
+  onOpenWalkthroughInSidebar,
   executingPlanId = null,
   onRunShellCommand,
   isRevertingCheckpoint,
@@ -1435,6 +1440,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onSendAppMessage,
     onExecuteProposedPlan,
     onOpenProposedPlanInSidebar,
+    onOpenWalkthroughInSidebar,
     executingPlanId,
     onAppFullscreenChange,
     onFileDownload,

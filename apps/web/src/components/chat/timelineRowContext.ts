@@ -79,7 +79,10 @@ export interface TimelineRowSharedState {
       }) => void | Promise<void>)
     | undefined;
   onOpenProposedPlanInSidebar?:
-    | ((plan: { readonly id: PlanId; readonly planMarkdown: string }) => void)
+    | ((plan: { readonly id?: PlanId | undefined; readonly planMarkdown: string }) => void)
+    | undefined;
+  onOpenWalkthroughInSidebar?:
+    | ((input: { readonly title?: string | undefined; readonly markdown: string }) => void)
     | undefined;
   executingPlanId?: PlanId | null | undefined;
   onAppFullscreenChange: (rowId: string, fullscreen: boolean) => void;

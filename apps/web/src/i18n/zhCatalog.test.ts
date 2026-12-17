@@ -1004,4 +1004,30 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
       ),
     ).toBe("当前驱动的原生压缩接口不支持自定义附加指令，已自动执行标准 /compact 压缩。");
   });
+
+  it("translates Plan/Walkthrough cards, unified .prismux storage settings, and extended WizTree auditor labels", () => {
+    expect(m(msg("Implementation Plan"))).toBe("实施计划");
+    expect(m(msg("Proceed"))).toBe("继续执行");
+    expect(m(msg("Proceeding…"))).toBe("正在执行…");
+    expect(m(msg("Proceeded with"))).toBe("已继续执行");
+    expect(m(msg("Walkthrough"))).toBe("变更回顾");
+    expect(
+      m(
+        msg("Storage & creation", {
+          $context: "settings section about worktree and artifact storage",
+        }),
+      ),
+    ).toBe("存储与创建");
+    expect(m(msg("Plan & walkthrough artifact location"))).toBe("Plan 与变更回顾产物位置");
+    expect(m(msg("Project sibling .prismux folder (Recommended)"))).toBe(
+      "项目同级 .prismux 归属目录（推荐）",
+    );
+    expect(m(msg("Prismux core"))).toBe("Prismux 核心");
+    expect(m(msg("Agent artifacts"))).toBe("Agent 额外产物");
+    expect(m(msg("Project assets"))).toBe("已添加项目资产");
+    expect(m(msg("All overview"))).toBe("全部总览");
+    expect(zhCatalog["7f7a453713573e62"]).toBe("近期体积激增项（7 天）");
+    expect(zhCatalog["fcf658dae1a1308e"]).toBe("自动清理规则");
+    expect(m(msg("Run guardrails now"))).toBe("立即执行护栏巡检");
+  });
 });

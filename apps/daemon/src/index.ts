@@ -1416,6 +1416,7 @@ export class PrismuxDaemon {
         // Non-fatal startup worktree sweep
       });
       this.overnightFactory.startPeriodicWorktreeSweep();
+      this.storageQuotaService.startPeriodicAutoCleanup();
       if (
         !this.options.disableAutoUpdateCheck &&
         process.env["PRISMUX_DISABLE_AUTO_UPDATE_CHECK"] !== "1"
@@ -1442,6 +1443,7 @@ export class PrismuxDaemon {
     this.chiefDreamEngine.stopScheduler();
     this.chiefSessionManager.stopPeriodicCleanup();
     this.overnightFactory.stopPeriodicWorktreeSweep();
+    this.storageQuotaService.stopPeriodicAutoCleanup();
     this.overnightRouteService.stop();
     this.resourceMonitorService.stop();
     this.appUpdater.stopAutoCheck();

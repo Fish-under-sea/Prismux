@@ -86,11 +86,15 @@ export interface PlanSurface {
   readonly kind: "plan";
   readonly planId?: PlanId | undefined;
   readonly title?: string | undefined;
+  readonly artifactKind?: "plan" | "walkthrough" | undefined;
+  readonly walkthroughMarkdown?: string | undefined;
 }
 
 export interface OpenPlanInput {
   readonly planId?: PlanId | undefined;
   readonly title?: string | undefined;
+  readonly artifactKind?: "plan" | "walkthrough" | undefined;
+  readonly walkthroughMarkdown?: string | undefined;
 }
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };

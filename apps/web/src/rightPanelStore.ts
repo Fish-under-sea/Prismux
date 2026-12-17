@@ -1525,6 +1525,10 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               kind: "plan",
               ...(input?.planId !== undefined ? { planId: input.planId } : {}),
               ...(input?.title?.trim() ? { title: input.title.trim() } : {}),
+              ...(input?.artifactKind !== undefined ? { artifactKind: input.artifactKind } : {}),
+              ...(input?.walkthroughMarkdown !== undefined
+                ? { walkthroughMarkdown: input.walkthroughMarkdown }
+                : {}),
             };
             const exists = current.surfaces.some((entry) => entry.id === "plan");
             const nextAutoOpened =

@@ -887,8 +887,8 @@ describe("useComposerMenuItems — universal /btw, /compact, cross-provider /bro
     expect(btwItem).toMatchObject({
       type: "slash-command",
       commandSource: "prismux",
-      overridesNativeCommand: true,
     });
+    expect(btwItem && "overridesNativeCommand" in btwItem).toBe(false);
 
     // /plan sits directly below /compact (#2) and adapts Native vs Prismux badge per driver
     expect(claudeItems[0]?.id).toBe("slash:compact");

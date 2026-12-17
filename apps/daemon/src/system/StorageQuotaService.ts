@@ -6,11 +6,42 @@ import process from "node:process";
 import type { SqliteMemoryStore } from "@prismux/memory-core";
 import { BRAND } from "@prismux/protocol";
 import type { AppUpdater } from "../updater/AppUpdater.js";
+import {
+  type AgentArtifactKey,
+  type RegisteredProjectInfo,
+  type StorageAutoCleanupConfig,
+  type StorageScope,
+  type StorageSurgeEntry,
+  type StorageSurgeLevel,
+  checkpointStateV2Database,
+  classifyAgentTopLevelEntry,
+  computeNodeSurgeDelta,
+  defaultAgentSpecs,
+  isGitWorktreeDirty,
+  isProtectedAgentPath,
+  loadAutoCleanupConfig,
+  loadStorageSnapshots,
+  readRegisteredProjectsFromStateDb,
+  readStorageLocationSettings,
+  readThreadRetentionFromStateDb,
+  recordDailyStorageSnapshot,
+  saveAutoCleanupConfig,
+} from "./StorageQuotaTrackers.js";
+
+export type {
+  AgentArtifactKey,
+  RegisteredProjectInfo,
+  StorageAutoCleanupConfig,
+  StorageScope,
+  StorageSurgeEntry,
+  StorageSurgeLevel,
+} from "./StorageQuotaTrackers.js";
 
 export const STORAGE_WARNING_THRESHOLD_BYTES = 5 * 1024 * 1024 * 1024; // 5 GiB
 export const DEFAULT_STORAGE_CACHE_TTL_MS = 60_000; // 60s
 const MAX_CHILDREN_PER_CATEGORY = 25;
 const MAX_SCAN_DEPTH = 16;
+const ACTIVE_BRAIN_PROTECT_MS = 6 * 60 * 60 * 1000; // 6 hours
 
 export type StorageSafetyTier = "disposable" | "managed" | "protected";
 
@@ -22,7 +53,32 @@ export type StorageCleanAction =
   | "clean-artifacts"
   | "clean-worktrees"
   | "clean-wallpapers"
+  | "clean-tools"
+  | "clean-plugin-data"
+  | "clean-attachments"
+  | "clean-models"
+  | "clean-agent-cache"
+  | "clean-agent-managed"
+  | "clean-project-assets"
   | "compact-db";
+
+const SUPPORTED_CLEAN_ACTIONS = new Set<string>([
+  "clean-cache",
+  "clean-logs",
+  "clean-updates",
+  "clean-legacy",
+  "clean-artifacts",
+  "clean-worktrees",
+  "clean-wallpapers",
+  "clean-tools",
+  "clean-plugin-data",
+  "clean-attachments",
+  "clean-models",
+  "clean-agent-cache",
+  "clean-agent-managed",
+  "clean-project-assets",
+  "compact-db",
+]);
 
 export interface StorageRootSummary {
   id: string;
@@ -42,6 +98,11 @@ export interface StorageCategoryEntry {
   categoryId: string;
   cleanable: boolean;
   cleanAction?: StorageCleanAction;
+  scope?: StorageScope;
+  delta24hBytes?: number;
+  delta7dBytes?: number;
+  surgeLevel?: StorageSurgeLevel;
+  safetyNote?: string;
   children?: StorageCategoryEntry[];
 }
 
@@ -63,6 +124,12 @@ export interface StorageInventoryResponse {
   warningThresholdBytes: number;
   roots: StorageRootSummary[];
   categories: StorageCategoryEntry[];
+  agentCategories: StorageCategoryEntry[];
+  agentTotalBytes: number;
+  projectCategories: StorageCategoryEntry[];
+  projectTotalBytes: number;
+  surgingHighlights: StorageSurgeEntry[];
+  autoCleanup: StorageAutoCleanupConfig;
   policies: StoragePolicySummary[];
 }
 
@@ -79,6 +146,17 @@ export interface StorageCleanResponse {
   inventory: StorageInventoryResponse;
 }
 
+export interface StorageAutoCleanupRunResult {
+  ok: true;
+  ranAt: string;
+  freedBytes: number;
+  removedCount: number;
+  actionsExecuted: string[];
+  errors: string[];
+  config: StorageAutoCleanupConfig;
+  inventory: StorageInventoryResponse;
+}
+
 export interface StorageQuotaServiceOptions {
   /** Primary Prismux data directory (`~/.prismux`). */
   dataDir: string;
@@ -90,6 +168,10 @@ export interface StorageQuotaServiceOptions {
   tempCacheDirs?: string[];
   /** Optional override for legacy `~/.t3` directory (set `null` to skip). */
   legacyT3Dir?: string | null;
+  /** Optional override for third-party Agent home directories (set `null` to skip). */
+  agentHomes?: Partial<Record<AgentArtifactKey, string | string[] | null>> | null;
+  /** Optional override for registered projects discovery (primarily for tests). */
+  getRegisteredProjects?: () => Promise<RegisteredProjectInfo[]> | RegisteredProjectInfo[];
   /** Optional MemoryStore for safe `compact-db` execution. */
   memoryStore?: SqliteMemoryStore;
   /** Optional AppUpdater for safe `clean-updates` execution. */
@@ -143,6 +225,9 @@ interface ChildTargetDescriptor {
   cleanable: boolean;
   cleanAction?: StorageCleanAction;
   isDirectory: boolean;
+  scope: StorageScope;
+  requireCleanGitWorktree?: boolean;
+  allowEqualRoot?: boolean;
 }
 
 interface CategoryCleanSpec {
@@ -150,8 +235,14 @@ interface CategoryCleanSpec {
   tier: StorageSafetyTier;
   cleanable: boolean;
   cleanAction?: StorageCleanAction;
+  scope: StorageScope;
   /** Paths whose contents (or self for files) may be removed when this category is cleaned. */
-  cleanTargets: Array<{ path: string; rootDir: string; preserveRootDir: boolean }>;
+  cleanTargets: Array<{
+    path: string;
+    rootDir: string;
+    preserveRootDir: boolean;
+    requireCleanGitWorktree?: boolean;
+  }>;
 }
 
 function normalizePathKey(p: string): string {
@@ -431,6 +522,8 @@ export class StorageQuotaService {
   private readonly updaterLocalCacheDir: string;
   private readonly tempCacheDirs: string[];
   private readonly legacyT3Dir: string | null;
+  private readonly agentHomesOption: StorageQuotaServiceOptions["agentHomes"];
+  private readonly getRegisteredProjectsOption: StorageQuotaServiceOptions["getRegisteredProjects"];
   private readonly memoryStore: SqliteMemoryStore | undefined;
   private readonly appUpdater: AppUpdater | undefined;
   private readonly cacheTtlMs: number;
@@ -444,6 +537,7 @@ export class StorageQuotaService {
   private inflightScan: Promise<StorageInventoryResponse> | null = null;
   private lastCategorySpecs = new Map<string, CategoryCleanSpec>();
   private lastChildTargets = new Map<string, ChildTargetDescriptor>();
+  private autoCleanupTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(options: StorageQuotaServiceOptions) {
     this.baseDir = resolve(options.dataDir);
@@ -461,6 +555,8 @@ export class StorageQuotaService {
           ? null
           : candidateLegacy;
     }
+    this.agentHomesOption = options.agentHomes;
+    this.getRegisteredProjectsOption = options.getRegisteredProjects;
     this.memoryStore = options.memoryStore;
     this.appUpdater = options.appUpdater;
     this.cacheTtlMs = Math.max(0, options.cacheTtlMs ?? DEFAULT_STORAGE_CACHE_TTL_MS);
@@ -473,6 +569,244 @@ export class StorageQuotaService {
 
   clearCache(): void {
     this.cachedInventory = null;
+  }
+
+  getAutoCleanupConfig(): StorageAutoCleanupConfig {
+    return loadAutoCleanupConfig(this.baseDir);
+  }
+
+  updateAutoCleanupConfig(patch: Partial<StorageAutoCleanupConfig>): StorageAutoCleanupConfig {
+    const current = loadAutoCleanupConfig(this.baseDir);
+    const next: StorageAutoCleanupConfig = {
+      stateDbWalMaintenance:
+        typeof patch.stateDbWalMaintenance === "boolean"
+          ? patch.stateDbWalMaintenance
+          : current.stateDbWalMaintenance,
+      orphanAttachmentRetentionDays:
+        typeof patch.orphanAttachmentRetentionDays === "number" &&
+        Number.isFinite(patch.orphanAttachmentRetentionDays)
+          ? Math.max(0, Math.min(365, Math.round(patch.orphanAttachmentRetentionDays)))
+          : current.orphanAttachmentRetentionDays,
+      archivedArtifactRetentionDays:
+        typeof patch.archivedArtifactRetentionDays === "number" &&
+        Number.isFinite(patch.archivedArtifactRetentionDays)
+          ? Math.max(0, Math.min(365, Math.round(patch.archivedArtifactRetentionDays)))
+          : current.archivedArtifactRetentionDays,
+      autoCleanDisposableOverQuota:
+        typeof patch.autoCleanDisposableOverQuota === "boolean"
+          ? patch.autoCleanDisposableOverQuota
+          : current.autoCleanDisposableOverQuota,
+      lastRunAt: current.lastRunAt,
+      lastRunFreedBytes: current.lastRunFreedBytes,
+      lastRunRemovedCount: current.lastRunRemovedCount,
+    };
+    saveAutoCleanupConfig(this.baseDir, next);
+    this.clearCache();
+    return next;
+  }
+
+  startPeriodicAutoCleanup(intervalMs = 6 * 60 * 60 * 1000): void {
+    this.stopPeriodicAutoCleanup();
+    if (!Number.isFinite(intervalMs) || intervalMs <= 0) return;
+    this.autoCleanupTimer = setInterval(() => {
+      void this.runAutoCleanupNow().catch(() => {
+        // Non-fatal periodic guardrail sweep
+      });
+    }, intervalMs);
+    this.autoCleanupTimer.unref?.();
+  }
+
+  stopPeriodicAutoCleanup(): void {
+    if (this.autoCleanupTimer !== null) {
+      clearInterval(this.autoCleanupTimer);
+      this.autoCleanupTimer = null;
+    }
+  }
+
+  async runAutoCleanupNow(): Promise<StorageAutoCleanupRunResult> {
+    const config = loadAutoCleanupConfig(this.baseDir);
+    const nowMs = this.now();
+    let freedBytes = 0;
+    let removedCount = 0;
+    const actionsExecuted: string[] = [];
+    const errors: string[] = [];
+
+    // 1. State & Memory SQLite WAL maintenance
+    if (config.stateDbWalMaintenance) {
+      let ranDbMaint = false;
+      if (this.memoryStore) {
+        try {
+          const res = await this.memoryStore.compact();
+          freedBytes += res.freedBytes;
+          removedCount += res.purgedTombstones + res.trimmedRecallSnapshots;
+          ranDbMaint = true;
+        } catch (err) {
+          errors.push(`memory.db 维护失败: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+      const stateWal = await checkpointStateV2Database(this.baseDir);
+      if (stateWal.found) {
+        freedBytes += stateWal.freedBytes;
+        errors.push(...stateWal.errors);
+        ranDbMaint = true;
+      }
+      if (ranDbMaint) {
+        actionsExecuted.push("state-db-wal-maintenance");
+      }
+    }
+
+    const retention = readThreadRetentionFromStateDb(this.baseDir);
+
+    // 2. Orphan attachment cleanup (strictly requires statev2.sqlite thread list to avoid touching active threads)
+    if (config.orphanAttachmentRetentionDays > 0 && retention.available) {
+      const cutoffMs = nowMs - config.orphanAttachmentRetentionDays * 24 * 60 * 60 * 1000;
+      const attachRoots = [
+        join(this.baseDir, "attachments"),
+        join(this.baseDir, "userdata", "attachments"),
+      ];
+      let removedAny = false;
+      for (const attachRoot of attachRoots) {
+        const children = await readdir(attachRoot).catch(() => [] as string[]);
+        for (const name of children) {
+          const fullPath = join(attachRoot, name);
+          // Skip if basename matches an active thread ID (or prefix of thread attachment)
+          let matchesActive = false;
+          for (const activeId of retention.activeThreadIds) {
+            if (
+              name === activeId ||
+              name.startsWith(`${activeId}-`) ||
+              name.startsWith(`${activeId}_`)
+            ) {
+              matchesActive = true;
+              break;
+            }
+          }
+          if (matchesActive) continue;
+          let st;
+          try {
+            st = await lstat(fullPath);
+          } catch {
+            continue;
+          }
+          if (st.isSymbolicLink() || st.mtimeMs > cutoffMs) continue;
+          const inside = await isStrictlyInsideDirAsync(fullPath, attachRoot);
+          if (!inside) continue;
+          const stats = st.isDirectory()
+            ? await measureTreeAsync(fullPath, new Set())
+            : { bytes: st.size, fileCount: 1 };
+          try {
+            await rm(fullPath, { recursive: true, force: true });
+            freedBytes += stats.bytes;
+            removedCount += Math.max(1, stats.fileCount);
+            removedAny = true;
+          } catch (err) {
+            errors.push(`${name}: ${err instanceof Error ? err.message : String(err)}`);
+          }
+        }
+      }
+      if (removedAny) {
+        actionsExecuted.push("orphan-attachments-cleanup");
+      }
+    }
+
+    // 3. Archived/deleted thread Plan & Walkthrough artifacts cleanup
+    if (config.archivedArtifactRetentionDays > 0 && retention.available) {
+      const cutoffMs = nowMs - config.archivedArtifactRetentionDays * 24 * 60 * 60 * 1000;
+      const projects = await this.resolveRegisteredProjects();
+      const settings = readStorageLocationSettings(this.baseDir);
+      const artifactRepoRoots = new Set<string>();
+      artifactRepoRoots.add(join(this.baseDir, "artifacts"));
+      artifactRepoRoots.add(join(this.baseDir, "userdata", "artifacts"));
+      for (const proj of projects) {
+        const repoSlug = basename(proj.workspaceRoot);
+        const parentDir = dirname(proj.workspaceRoot);
+        artifactRepoRoots.add(join(parentDir, ".prismux", "artifacts", repoSlug));
+        artifactRepoRoots.add(join(proj.workspaceRoot, ".prismux", "artifacts"));
+        if (settings.artifactsDirectory) {
+          artifactRepoRoots.add(join(resolve(settings.artifactsDirectory), repoSlug));
+        }
+      }
+      let removedAny = false;
+      for (const artRoot of artifactRepoRoots) {
+        const threadDirs = await readdir(artRoot).catch(() => [] as string[]);
+        for (const threadDirName of threadDirs) {
+          if (retention.activeThreadIds.has(threadDirName)) continue;
+          const isDeleted = retention.deletedThreadIds.has(threadDirName);
+          const archivedAt = retention.archivedThreadAtMs.get(threadDirName);
+          if (!isDeleted && (archivedAt === undefined || archivedAt > cutoffMs)) {
+            continue;
+          }
+          const fullPath = join(artRoot, threadDirName);
+          let st;
+          try {
+            st = await lstat(fullPath);
+          } catch {
+            continue;
+          }
+          if (st.isSymbolicLink() || !st.isDirectory()) continue;
+          if (!isDeleted && st.mtimeMs > cutoffMs) continue;
+          const inside = await isStrictlyInsideDirAsync(fullPath, artRoot);
+          if (!inside) continue;
+          const stats = await measureTreeAsync(fullPath, new Set());
+          try {
+            await rm(fullPath, { recursive: true, force: true });
+            freedBytes += stats.bytes;
+            removedCount += Math.max(1, stats.fileCount);
+            removedAny = true;
+          } catch (err) {
+            errors.push(`${threadDirName}: ${err instanceof Error ? err.message : String(err)}`);
+          }
+        }
+      }
+      if (removedAny) {
+        actionsExecuted.push("archived-artifacts-cleanup");
+      }
+    }
+
+    // 4. Auto-clean Prismux disposable caches if over warning threshold
+    if (config.autoCleanDisposableOverQuota) {
+      const currentInv = await this.getInventory({ refresh: true });
+      if (
+        currentInv.totalBytes >= this.warningThresholdBytes &&
+        currentInv.reclaimableDisposableBytes > 0
+      ) {
+        const cleanRes = await this.clean({
+          actions: ["clean-cache", "clean-logs", "clean-updates"],
+        });
+        freedBytes += cleanRes.freedBytes;
+        removedCount += cleanRes.removedCount;
+        errors.push(...cleanRes.errors);
+        actionsExecuted.push("over-quota-disposable-cleanup");
+      }
+    }
+
+    const ranAt = new Date(this.now()).toISOString();
+    const updatedConfig: StorageAutoCleanupConfig = {
+      ...config,
+      lastRunAt: ranAt,
+      lastRunFreedBytes: freedBytes,
+      lastRunRemovedCount: removedCount,
+    };
+    saveAutoCleanupConfig(this.baseDir, updatedConfig);
+    this.clearCache();
+    const inventory = await this.getInventory({ refresh: true });
+    return {
+      ok: true,
+      ranAt,
+      freedBytes,
+      removedCount,
+      actionsExecuted,
+      errors,
+      config: updatedConfig,
+      inventory,
+    };
+  }
+
+  private async resolveRegisteredProjects(): Promise<RegisteredProjectInfo[]> {
+    if (this.getRegisteredProjectsOption) {
+      return await this.getRegisteredProjectsOption();
+    }
+    return readRegisteredProjectsFromStateDb(this.baseDir);
   }
 
   async getInventory(options: { refresh?: boolean } = {}): Promise<StorageInventoryResponse> {
@@ -529,25 +863,69 @@ export class StorageQuotaService {
     const runCompactDb = async (): Promise<void> => {
       if (compactDbRan) return;
       compactDbRan = true;
-      if (!this.memoryStore) {
-        errors.push("memoryStore 未挂载，无法执行 compact-db 维护。");
-        return;
+      let ranAny = false;
+      if (this.memoryStore) {
+        ranAny = true;
+        try {
+          const result = await this.memoryStore.compact();
+          freedBytes += result.freedBytes;
+          removedCount += result.purgedTombstones + result.trimmedRecallSnapshots;
+        } catch (err) {
+          errors.push(`compact-db 失败: ${err instanceof Error ? err.message : String(err)}`);
+        }
       }
-      try {
-        const result = await this.memoryStore.compact();
-        freedBytes += result.freedBytes;
-        removedCount += result.purgedTombstones + result.trimmedRecallSnapshots;
-      } catch (err) {
-        errors.push(`compact-db 失败: ${err instanceof Error ? err.message : String(err)}`);
+      const stateWal = await checkpointStateV2Database(this.baseDir);
+      if (stateWal.found) {
+        ranAny = true;
+        freedBytes += stateWal.freedBytes;
+        errors.push(...stateWal.errors);
+      }
+      if (!ranAny) {
+        errors.push("memoryStore 未挂载且未发现 statev2.sqlite，无法执行 compact-db 维护。");
       }
     };
 
     const removeEntrySafely = async (
       targetPath: string,
       allowedRoot: string,
-      allowLegacyRoot = false,
+      options: {
+        scope: StorageScope;
+        allowLegacyRoot?: boolean;
+        requireCleanGitWorktree?: boolean;
+        allowEqualRoot?: boolean;
+      },
     ): Promise<void> => {
-      if (!allowLegacyRoot) {
+      const allowLegacyRoot = options.allowLegacyRoot === true;
+      if (options.scope === "agent") {
+        if (isProtectedAgentPath(targetPath, allowedRoot)) {
+          errors.push(`已拒绝删除受保护 Agent 路径：${targetPath}`);
+          return;
+        }
+        const inside = await isStrictlyInsideDirAsync(targetPath, allowedRoot);
+        if (!inside) {
+          errors.push(`路径越界或符号链接逃逸，已拒绝删除：${targetPath}`);
+          return;
+        }
+      } else if (options.scope === "project") {
+        const inside = options.allowEqualRoot
+          ? await isEqualOrInsideDirAsync(targetPath, allowedRoot)
+          : await isStrictlyInsideDirAsync(targetPath, allowedRoot);
+        if (
+          !inside ||
+          normalizePathKey(targetPath) === normalizePathKey(this.baseDir) ||
+          normalizePathKey(targetPath) === normalizePathKey(this.electronUserDataDir)
+        ) {
+          errors.push(`项目资产路径校验失败，已拒绝删除：${targetPath}`);
+          return;
+        }
+        if (options.requireCleanGitWorktree) {
+          const dirty = await isGitWorktreeDirty(targetPath);
+          if (dirty) {
+            errors.push(`工作树「${basename(targetPath)}」存在未提交的本地改动，已拒绝清理。`);
+            return;
+          }
+        }
+      } else if (!allowLegacyRoot) {
         if (isProtectedPathInsideAppData(targetPath, this.baseDir, this.electronUserDataDir)) {
           errors.push(`已拒绝删除受保护路径：${targetPath}`);
           return;
@@ -556,6 +934,13 @@ export class StorageQuotaService {
         if (!inside) {
           errors.push(`路径越界或符号链接逃逸，已拒绝删除：${targetPath}`);
           return;
+        }
+        if (options.requireCleanGitWorktree) {
+          const dirty = await isGitWorktreeDirty(targetPath);
+          if (dirty) {
+            errors.push(`工作树「${basename(targetPath)}」存在未提交的本地改动，已拒绝清理。`);
+            return;
+          }
         }
       } else {
         const insideOrEqual = await isEqualOrInsideDirAsync(targetPath, allowedRoot);
@@ -630,13 +1015,21 @@ export class StorageQuotaService {
         if (st.isSymbolicLink()) {
           continue;
         }
+        const safeOpts = {
+          scope: spec.scope,
+          allowLegacyRoot: isLegacy,
+          ...(target.requireCleanGitWorktree ? { requireCleanGitWorktree: true } : {}),
+        };
         if (st.isFile()) {
-          await removeEntrySafely(target.path, target.rootDir, isLegacy);
+          await removeEntrySafely(target.path, target.rootDir, safeOpts);
           continue;
         }
         if (st.isDirectory()) {
           if (!target.preserveRootDir && isLegacy) {
-            await removeEntrySafely(target.path, target.rootDir, true);
+            await removeEntrySafely(target.path, target.rootDir, {
+              ...safeOpts,
+              allowLegacyRoot: true,
+            });
             continue;
           }
           let children: string[];
@@ -646,7 +1039,7 @@ export class StorageQuotaService {
             continue;
           }
           for (const childName of children) {
-            await removeEntrySafely(join(target.path, childName), target.rootDir, isLegacy);
+            await removeEntrySafely(join(target.path, childName), target.rootDir, safeOpts);
           }
         }
       }
@@ -670,11 +1063,12 @@ export class StorageQuotaService {
           errors.push(`受保护项「${basename(childDesc.path)}」不可删除。`);
           continue;
         }
-        await removeEntrySafely(
-          childDesc.path,
-          childDesc.rootDir,
-          childDesc.cleanAction === "clean-legacy",
-        );
+        await removeEntrySafely(childDesc.path, childDesc.rootDir, {
+          scope: childDesc.scope,
+          allowLegacyRoot: childDesc.cleanAction === "clean-legacy",
+          ...(childDesc.requireCleanGitWorktree ? { requireCleanGitWorktree: true } : {}),
+          ...(childDesc.allowEqualRoot ? { allowEqualRoot: true } : {}),
+        });
         continue;
       }
       errors.push(`未找到匹配的存储目标 ID：${id}`);
@@ -694,22 +1088,31 @@ export class StorageQuotaService {
       const matchingSpecs = [...this.lastCategorySpecs.values()].filter(
         (spec) => spec.cleanAction === action && spec.tier !== "protected" && spec.cleanable,
       );
-      if (matchingSpecs.length === 0) {
-        if (
-          action !== "clean-cache" &&
-          action !== "clean-logs" &&
-          action !== "clean-updates" &&
-          action !== "clean-legacy" &&
-          action !== "clean-artifacts" &&
-          action !== "clean-worktrees" &&
-          action !== "clean-wallpapers"
-        ) {
+      const matchingAgentOrProjectChildren =
+        action === "clean-agent-cache"
+          ? [...this.lastChildTargets.values()].filter(
+              (child) =>
+                child.cleanAction === action &&
+                child.tier === "disposable" &&
+                child.cleanable &&
+                !executedCategories.has(child.id),
+            )
+          : [];
+      if (matchingSpecs.length === 0 && matchingAgentOrProjectChildren.length === 0) {
+        if (!SUPPORTED_CLEAN_ACTIONS.has(action)) {
           errors.push(`不支持的清理动作：${action}`);
         }
         continue;
       }
       for (const spec of matchingSpecs) {
         await cleanCategorySpec(spec);
+      }
+      for (const child of matchingAgentOrProjectChildren) {
+        await removeEntrySafely(child.path, child.rootDir, {
+          scope: child.scope,
+          ...(child.requireCleanGitWorktree ? { requireCleanGitWorktree: true } : {}),
+          ...(child.allowEqualRoot ? { allowEqualRoot: true } : {}),
+        });
       }
     }
 
@@ -740,8 +1143,14 @@ export class StorageQuotaService {
       categoryId: string;
       cleanable: boolean;
       cleanAction?: StorageCleanAction;
+      safetyNote?: string;
       children: StorageCategoryEntry[];
-      cleanTargets: Array<{ path: string; rootDir: string; preserveRootDir: boolean }>;
+      cleanTargets: Array<{
+        path: string;
+        rootDir: string;
+        preserveRootDir: boolean;
+        requireCleanGitWorktree?: boolean;
+      }>;
     }
 
     const buckets = new Map<string, BucketAccumulator>();
@@ -753,6 +1162,7 @@ export class StorageQuotaService {
       categoryId: string;
       cleanable: boolean;
       cleanAction?: StorageCleanAction;
+      safetyNote?: string;
     }): BucketAccumulator => {
       const existing = buckets.get(init.id);
       if (existing) return existing;
@@ -777,6 +1187,7 @@ export class StorageQuotaService {
         isDirectory: boolean;
         rootDir: string;
         preserveRootDir?: boolean;
+        requireCleanGitWorktree?: boolean;
       },
     ): void => {
       bucket.bytes += entry.bytes;
@@ -792,7 +1203,9 @@ export class StorageQuotaService {
         tier: bucket.tier,
         categoryId: bucket.categoryId,
         cleanable: childCleanable,
+        scope: "prismux",
         ...(bucket.cleanAction !== undefined ? { cleanAction: bucket.cleanAction } : {}),
+        ...(bucket.safetyNote !== undefined ? { safetyNote: bucket.safetyNote } : {}),
       };
       bucket.children.push(childNode);
       childTargets.set(childId, {
@@ -803,12 +1216,15 @@ export class StorageQuotaService {
         cleanable: childCleanable,
         ...(bucket.cleanAction !== undefined ? { cleanAction: bucket.cleanAction } : {}),
         isDirectory: entry.isDirectory,
+        scope: "prismux",
+        ...(entry.requireCleanGitWorktree ? { requireCleanGitWorktree: true } : {}),
       });
       if (bucket.cleanable) {
         bucket.cleanTargets.push({
           path: entry.path,
           rootDir: entry.rootDir,
           preserveRootDir: entry.preserveRootDir ?? entry.isDirectory,
+          ...(entry.requireCleanGitWorktree ? { requireCleanGitWorktree: true } : {}),
         });
       }
     };
@@ -818,6 +1234,7 @@ export class StorageQuotaService {
       dirPath: string,
       rootDir: string,
       preserveRootDir = true,
+      requireCleanGitWorktree = false,
     ): Promise<ScannedStats> => {
       const directItems = await listDirectChildrenStats(dirPath, visitedInodes);
       let bytes = 0;
@@ -836,7 +1253,9 @@ export class StorageQuotaService {
           tier: bucket.tier,
           categoryId: bucket.categoryId,
           cleanable: childCleanable,
+          scope: "prismux",
           ...(bucket.cleanAction !== undefined ? { cleanAction: bucket.cleanAction } : {}),
+          ...(bucket.safetyNote !== undefined ? { safetyNote: bucket.safetyNote } : {}),
         });
         childTargets.set(childId, {
           id: childId,
@@ -846,12 +1265,19 @@ export class StorageQuotaService {
           cleanable: childCleanable,
           ...(bucket.cleanAction !== undefined ? { cleanAction: bucket.cleanAction } : {}),
           isDirectory: item.isDirectory,
+          scope: "prismux",
+          ...(requireCleanGitWorktree && item.isDirectory ? { requireCleanGitWorktree: true } : {}),
         });
       }
       bucket.bytes += bytes;
       bucket.fileCount += fileCount;
       if (bucket.cleanable) {
-        bucket.cleanTargets.push({ path: dirPath, rootDir, preserveRootDir });
+        bucket.cleanTargets.push({
+          path: dirPath,
+          rootDir,
+          preserveRootDir,
+          ...(requireCleanGitWorktree ? { requireCleanGitWorktree: true } : {}),
+        });
       }
       return { bytes, fileCount };
     };
@@ -967,8 +1393,8 @@ export class StorageQuotaService {
           return stats.bytes;
         }
 
-        // 4. General disposable caches inside baseDir (`cache/`, `tmp/`)
-        if (st.isDirectory() && (lower === "cache" || lower === "tmp")) {
+        // 4. General disposable caches inside baseDir (`cache/`, `caches/`, `tmp/`)
+        if (st.isDirectory() && (lower === "cache" || lower === "caches" || lower === "tmp")) {
           const b = getOrCreateBucket({
             id: "base-cache",
             name: "数据目录临时缓存",
@@ -977,6 +1403,23 @@ export class StorageQuotaService {
             categoryId: "cache",
             cleanable: true,
             cleanAction: "clean-cache",
+            safetyNote: "可随时重建的临时缓存，清理不影响会话数据",
+          });
+          const stats = await expandDirChildrenIntoBucket(b, fullPath, this.baseDir, true);
+          return stats.bytes;
+        }
+
+        // 4b. WSL server runtime tree cache (`userdata/wsl-server-tree`)
+        if (st.isDirectory() && lower === "wsl-server-tree") {
+          const b = getOrCreateBucket({
+            id: "wsl-cache",
+            name: "WSL 服务端运行镜像缓存",
+            path: fullPath,
+            tier: "disposable",
+            categoryId: "cache",
+            cleanable: true,
+            cleanAction: "clean-cache",
+            safetyNote: "WSL 启动时可自动重建的运行树缓存",
           });
           const stats = await expandDirChildrenIntoBucket(b, fullPath, this.baseDir, true);
           return stats.bytes;
@@ -992,12 +1435,45 @@ export class StorageQuotaService {
             categoryId: "artifacts",
             cleanable: true,
             cleanAction: "clean-artifacts",
+            safetyNote: "浏览器自动化截图与录屏，清理后仅移除历史媒体文件",
           });
           const stats = await expandDirChildrenIntoBucket(b, fullPath, this.baseDir, true);
           return stats.bytes;
         }
 
-        // 6. Git worktrees (managed)
+        // 5b. Plan & walkthrough artifacts inside prismux home (`artifacts/`)
+        if (st.isDirectory() && lower === "artifacts") {
+          const b = getOrCreateBucket({
+            id: "plan-artifacts",
+            name: "Plan 与变更回顾产物",
+            path: fullPath,
+            tier: "managed",
+            categoryId: "artifacts",
+            cleanable: true,
+            cleanAction: "clean-artifacts",
+            safetyNote: "会话生成的实施计划与变更回顾归档文件",
+          });
+          const stats = await expandDirChildrenIntoBucket(b, fullPath, this.baseDir, true);
+          return stats.bytes;
+        }
+
+        // 5c. Session checkpoints cache (`checkpoints/`)
+        if (st.isDirectory() && lower === "checkpoints") {
+          const b = getOrCreateBucket({
+            id: "checkpoints",
+            name: "会话历史快照缓存",
+            path: fullPath,
+            tier: "managed",
+            categoryId: "artifacts",
+            cleanable: true,
+            cleanAction: "clean-artifacts",
+            safetyNote: "会话回溯检查点文件，清理后不影响当前代码与对话正文",
+          });
+          const stats = await expandDirChildrenIntoBucket(b, fullPath, this.baseDir, true);
+          return stats.bytes;
+        }
+
+        // 6. Git worktrees (managed, refuses dirty worktrees)
         if (st.isDirectory() && lower === "worktrees") {
           const b = getOrCreateBucket({
             id: "worktrees",
@@ -1007,8 +1483,9 @@ export class StorageQuotaService {
             categoryId: "worktrees",
             cleanable: true,
             cleanAction: "clean-worktrees",
+            safetyNote: "隔离工作树目录（含未提交改动的工作树会被安全拦截）",
           });
-          const stats = await expandDirChildrenIntoBucket(b, fullPath, this.baseDir, true);
+          const stats = await expandDirChildrenIntoBucket(b, fullPath, this.baseDir, true, true);
           return stats.bytes;
         }
 
@@ -1022,23 +1499,71 @@ export class StorageQuotaService {
             categoryId: "wallpapers",
             cleanable: true,
             cleanAction: "clean-wallpapers",
+            safetyNote: "导入的动态/静态壁纸与背景素材",
           });
           const stats = await expandDirChildrenIntoBucket(b, fullPath, this.baseDir, true);
           return stats.bytes;
         }
 
-        // 8. Attachments / local models (managed, read-only here to avoid breaking active threads)
-        if (
-          st.isDirectory() &&
-          (lower === "attachments" || lower === "models" || lower === "device-toolchain")
-        ) {
+        // 8a. Local managed toolchains (`tools/`, `device-toolchain/`)
+        if (st.isDirectory() && (lower === "tools" || lower === "device-toolchain")) {
           const b = getOrCreateBucket({
-            id: "managed-assets",
-            name: "会话附件、本地模型与工具链",
+            id: "local-tools",
+            name: "本地工具链与内置浏览器",
+            path: fullPath,
+            tier: "managed",
+            categoryId: "tools",
+            cleanable: true,
+            cleanAction: "clean-tools",
+            safetyNote: "内置 Headless Chrome、模拟器工具链等，清理后可按需重新一键下载",
+          });
+          const stats = await expandDirChildrenIntoBucket(b, fullPath, this.baseDir, true);
+          return stats.bytes;
+        }
+
+        // 8b. Plugin runtime data (`plugin-data/`)
+        if (st.isDirectory() && lower === "plugin-data") {
+          const b = getOrCreateBucket({
+            id: "plugin-data",
+            name: "插件本地运行数据",
+            path: fullPath,
+            tier: "managed",
+            categoryId: "plugin-data",
+            cleanable: true,
+            cleanAction: "clean-plugin-data",
+            safetyNote: "插件产生的缓存与本地索引（不影响插件配置与凭据）",
+          });
+          const stats = await expandDirChildrenIntoBucket(b, fullPath, this.baseDir, true);
+          return stats.bytes;
+        }
+
+        // 8c. Thread attachments (`attachments/`)
+        if (st.isDirectory() && lower === "attachments") {
+          const b = getOrCreateBucket({
+            id: "attachments",
+            name: "会话图片与附件缓存",
             path: fullPath,
             tier: "managed",
             categoryId: "attachments",
-            cleanable: false,
+            cleanable: true,
+            cleanAction: "clean-attachments",
+            safetyNote: "对话中上传或粘贴的图片附件，支持下钻按条目清理",
+          });
+          const stats = await expandDirChildrenIntoBucket(b, fullPath, this.baseDir, true);
+          return stats.bytes;
+        }
+
+        // 8d. Local AI model weights (`models/`)
+        if (st.isDirectory() && lower === "models") {
+          const b = getOrCreateBucket({
+            id: "local-models",
+            name: "本地 AI 模型权重",
+            path: fullPath,
+            tier: "managed",
+            categoryId: "models",
+            cleanable: true,
+            cleanAction: "clean-models",
+            safetyNote: "本地翻译/嵌入模型权重，清理后再次使用时将重新下载",
           });
           const stats = await expandDirChildrenIntoBucket(b, fullPath, this.baseDir, true);
           return stats.bytes;
@@ -1299,7 +1824,9 @@ export class StorageQuotaService {
         tier: bucket.tier,
         categoryId: bucket.categoryId,
         cleanable: bucket.cleanable,
+        scope: "prismux",
         ...(bucket.cleanAction !== undefined ? { cleanAction: bucket.cleanAction } : {}),
+        ...(bucket.safetyNote !== undefined ? { safetyNote: bucket.safetyNote } : {}),
         ...(topChildren.length > 0 ? { children: topChildren } : {}),
       });
 
@@ -1307,6 +1834,7 @@ export class StorageQuotaService {
         id: bucket.id,
         tier: bucket.tier,
         cleanable: bucket.cleanable,
+        scope: "prismux",
         ...(bucket.cleanAction !== undefined ? { cleanAction: bucket.cleanAction } : {}),
         cleanTargets: bucket.cleanTargets,
       });
@@ -1323,9 +1851,570 @@ export class StorageQuotaService {
 
     categories.sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name));
 
+    // ── Scope 2: Third-party Agent C-drive artifacts (6 Agents) ──────────────
+    const agentCategories: StorageCategoryEntry[] = [];
+    let agentTotalBytes = 0;
+    const nowMs = this.now();
+    const agentSpecs = defaultAgentSpecs(this.agentHomesOption);
+
+    for (const spec of agentSpecs) {
+      const agentChildren: StorageCategoryEntry[] = [];
+      let agentBytes = 0;
+      let agentFiles = 0;
+      let primaryPath = spec.roots[0] ?? "";
+
+      for (const rootDir of spec.roots) {
+        let rootStat;
+        try {
+          rootStat = await lstat(rootDir);
+        } catch {
+          continue;
+        }
+        if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) continue;
+        if (!primaryPath) primaryPath = rootDir;
+
+        const isConfigOnlyRoot =
+          spec.key === "opencode" &&
+          rootDir.toLowerCase().includes(`${join(".config", "opencode").toLowerCase()}`);
+
+        if (spec.key === "antigravity") {
+          // Antigravity brain/<conversationId>/
+          const convNames = await readdir(rootDir).catch(() => [] as string[]);
+          const brainDisposableLogs: StorageCategoryEntry[] = [];
+          let brainLogsBytes = 0;
+          let brainLogsFiles = 0;
+          const brainLogCleanTargets: CategoryCleanSpec["cleanTargets"] = [];
+
+          for (const convName of convNames) {
+            const convPath = join(rootDir, convName);
+            let convStat;
+            try {
+              convStat = await lstat(convPath);
+            } catch {
+              continue;
+            }
+            if (convStat.isSymbolicLink() || !convStat.isDirectory()) continue;
+
+            // Check `.system_generated/logs` & `scratch` inside conversation dir
+            for (const subRel of [join(".system_generated", "logs"), "scratch"]) {
+              const subPath = join(convPath, subRel);
+              const subStats = await measureTreeAsync(subPath, new Set());
+              if (subStats.bytes > 0) {
+                const subChildId = `child:agent:antigravity:logs:${stableShortHash(subPath)}`;
+                brainLogsBytes += subStats.bytes;
+                brainLogsFiles += subStats.fileCount;
+                brainDisposableLogs.push({
+                  id: subChildId,
+                  name: `${convName}/${subRel.replaceAll("\\", "/")}`,
+                  path: subPath,
+                  bytes: subStats.bytes,
+                  fileCount: subStats.fileCount,
+                  tier: "disposable",
+                  categoryId: "agent-logs",
+                  cleanable: true,
+                  cleanAction: "clean-agent-cache",
+                  scope: "agent",
+                  safetyNote: "Antigravity 会话日志或临时暂存（安全可清理）",
+                });
+                childTargets.set(subChildId, {
+                  id: subChildId,
+                  path: subPath,
+                  rootDir,
+                  tier: "disposable",
+                  cleanable: true,
+                  cleanAction: "clean-agent-cache",
+                  isDirectory: true,
+                  scope: "agent",
+                });
+                brainLogCleanTargets.push({ path: subPath, rootDir, preserveRootDir: false });
+              }
+            }
+
+            const convStats = await measureTreeAsync(convPath, visitedInodes);
+            if (convStats.bytes <= 0) continue;
+            const isRecentActive = nowMs - convStat.mtimeMs < ACTIVE_BRAIN_PROTECT_MS;
+            const convId = `child:${spec.id}:conv:${stableShortHash(convPath)}`;
+            agentBytes += convStats.bytes;
+            agentFiles += convStats.fileCount;
+            agentChildren.push({
+              id: convId,
+              name: isRecentActive ? `${convName} (活跃保护)` : convName,
+              path: convPath,
+              bytes: convStats.bytes,
+              fileCount: convStats.fileCount,
+              tier: isRecentActive ? "protected" : "managed",
+              categoryId: "agent-brain",
+              cleanable: !isRecentActive,
+              ...(!isRecentActive ? { cleanAction: "clean-agent-managed" as const } : {}),
+              scope: "agent",
+              safetyNote: isRecentActive
+                ? "近 6 小时活跃会话目录，自动受保护以防影响当前任务"
+                : "历史 Antigravity 会话脑图与媒体附件（需二次确认清理）",
+            });
+            childTargets.set(convId, {
+              id: convId,
+              path: convPath,
+              rootDir,
+              tier: isRecentActive ? "protected" : "managed",
+              cleanable: !isRecentActive,
+              ...(!isRecentActive ? { cleanAction: "clean-agent-managed" as const } : {}),
+              isDirectory: true,
+              scope: "agent",
+            });
+          }
+
+          if (brainLogsBytes > 0) {
+            const logsGroupId = "agent:antigravity:disposable-logs";
+            brainDisposableLogs.sort((a, b) => b.bytes - a.bytes);
+            agentChildren.push({
+              id: logsGroupId,
+              name: ".system_generated/logs & scratch",
+              path: rootDir,
+              bytes: brainLogsBytes,
+              fileCount: brainLogsFiles,
+              tier: "disposable",
+              categoryId: "agent-logs",
+              cleanable: true,
+              cleanAction: "clean-agent-cache",
+              scope: "agent",
+              safetyNote: "Antigravity 自动生成的运行日志与临时暂存，安全可一键清理",
+              children: brainDisposableLogs.slice(0, MAX_CHILDREN_PER_CATEGORY),
+            });
+            categorySpecs.set(logsGroupId, {
+              id: logsGroupId,
+              tier: "disposable",
+              cleanable: true,
+              cleanAction: "clean-agent-cache",
+              scope: "agent",
+              cleanTargets: brainLogCleanTargets,
+            });
+          }
+          continue;
+        }
+
+        const directItems = await listDirectChildrenStats(rootDir, visitedInodes);
+        for (const item of directItems) {
+          // For Pi (`~/.pi/agent/`), descend 1 level so `agent/sessions` is cleanable while `agent/auth.json` & `agent/skills` stay protected.
+          if (spec.key === "pi" && item.isDirectory && item.name.toLowerCase() === "agent") {
+            const piSubItems = await listDirectChildrenStats(item.path, new Set());
+            for (const sub of piSubItems) {
+              const cls = classifyAgentTopLevelEntry(
+                spec.key,
+                sub.name,
+                sub.path,
+                rootDir,
+                isConfigOnlyRoot,
+              );
+              const subId = `child:${spec.id}:${stableShortHash(sub.path)}`;
+              agentBytes += sub.bytes;
+              agentFiles += sub.fileCount;
+              agentChildren.push({
+                id: subId,
+                name: `agent/${sub.name}`,
+                path: sub.path,
+                bytes: sub.bytes,
+                fileCount: sub.fileCount,
+                tier: cls.tier,
+                categoryId: `agent-${spec.key}`,
+                cleanable: cls.cleanable,
+                ...(cls.cleanAction !== undefined ? { cleanAction: cls.cleanAction } : {}),
+                scope: "agent",
+                safetyNote: cls.safetyNote,
+              });
+              childTargets.set(subId, {
+                id: subId,
+                path: sub.path,
+                rootDir,
+                tier: cls.tier,
+                cleanable: cls.cleanable,
+                ...(cls.cleanAction !== undefined ? { cleanAction: cls.cleanAction } : {}),
+                isDirectory: sub.isDirectory,
+                scope: "agent",
+              });
+            }
+            continue;
+          }
+
+          const cls = classifyAgentTopLevelEntry(
+            spec.key,
+            item.name,
+            item.path,
+            rootDir,
+            isConfigOnlyRoot,
+          );
+          const childId = `child:${spec.id}:${stableShortHash(item.path)}`;
+          agentBytes += item.bytes;
+          agentFiles += item.fileCount;
+          agentChildren.push({
+            id: childId,
+            name: isConfigOnlyRoot ? `config/${item.name}` : item.name,
+            path: item.path,
+            bytes: item.bytes,
+            fileCount: item.fileCount,
+            tier: cls.tier,
+            categoryId: `agent-${spec.key}`,
+            cleanable: cls.cleanable,
+            ...(cls.cleanAction !== undefined ? { cleanAction: cls.cleanAction } : {}),
+            scope: "agent",
+            safetyNote: cls.safetyNote,
+          });
+          childTargets.set(childId, {
+            id: childId,
+            path: item.path,
+            rootDir,
+            tier: cls.tier,
+            cleanable: cls.cleanable,
+            ...(cls.cleanAction !== undefined ? { cleanAction: cls.cleanAction } : {}),
+            isDirectory: item.isDirectory,
+            scope: "agent",
+          });
+        }
+      }
+
+      if (agentBytes > 0 || agentChildren.length > 0) {
+        agentChildren.sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name));
+        const hasCleanable = agentChildren.some((c) => c.cleanable && c.tier !== "protected");
+        const hasDisposableOnly =
+          hasCleanable && agentChildren.every((c) => c.tier === "disposable");
+        agentCategories.push({
+          id: spec.id,
+          name: spec.name,
+          path: primaryPath,
+          bytes: agentBytes,
+          fileCount: agentFiles,
+          tier: hasDisposableOnly ? "disposable" : hasCleanable ? "managed" : "protected",
+          categoryId: `agent-${spec.key}`,
+          cleanable: false,
+          scope: "agent",
+          safetyNote: "请点击下钻查看此 Agent 的各子目录，凭据、配置与 Skill 已硬编码只读保护",
+          children: agentChildren.slice(0, MAX_CHILDREN_PER_CATEGORY),
+        });
+        agentTotalBytes += agentBytes;
+      }
+    }
+    agentCategories.sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name));
+
+    // ── Scope 3: Registered Projects Assets across all drives ────────────────
+    const projectCategories: StorageCategoryEntry[] = [];
+    let projectTotalBytes = 0;
+    const registeredProjects = await this.resolveRegisteredProjects();
+    const locationSettings = readStorageLocationSettings(this.baseDir);
+    const threadRetention = readThreadRetentionFromStateDb(this.baseDir);
+
+    for (const proj of registeredProjects) {
+      const repoSlug = basename(proj.workspaceRoot);
+      const parentDir = dirname(proj.workspaceRoot);
+      const projChildren: StorageCategoryEntry[] = [];
+      let projBytes = 0;
+      let projFiles = 0;
+      const seenAssetDirs = new Set<string>();
+
+      const addWorktreeGroup = async (dirPath: string, label: string): Promise<void> => {
+        const normKey = normalizePathKey(dirPath);
+        if (seenAssetDirs.has(normKey)) return;
+        seenAssetDirs.add(normKey);
+        let st;
+        try {
+          st = await lstat(dirPath);
+        } catch {
+          return;
+        }
+        if (st.isSymbolicLink() || !st.isDirectory()) return;
+        const items = await listDirectChildrenStats(dirPath, new Set());
+        if (items.length === 0) return;
+
+        let groupBytes = 0;
+        let groupFiles = 0;
+        const groupChildren: StorageCategoryEntry[] = [];
+        for (const item of items) {
+          groupBytes += item.bytes;
+          groupFiles += item.fileCount;
+          const wtChildId = `child:project:wt:${stableShortHash(item.path)}`;
+          groupChildren.push({
+            id: wtChildId,
+            name: item.name,
+            path: item.path,
+            bytes: item.bytes,
+            fileCount: item.fileCount,
+            tier: "managed",
+            categoryId: "project-worktrees",
+            cleanable: true,
+            cleanAction: "clean-project-assets",
+            scope: "project",
+            safetyNote: "隔离 Git 工作树（清理前自动检查 git status，存在未提交改动时拒绝删除）",
+          });
+          childTargets.set(wtChildId, {
+            id: wtChildId,
+            path: item.path,
+            rootDir: dirPath,
+            tier: "managed",
+            cleanable: true,
+            cleanAction: "clean-project-assets",
+            isDirectory: item.isDirectory,
+            scope: "project",
+            requireCleanGitWorktree: true,
+          });
+        }
+        if (groupBytes <= 0) return;
+        groupChildren.sort((a, b) => b.bytes - a.bytes);
+        const groupId = `project:wt:${stableShortHash(dirPath)}`;
+        projBytes += groupBytes;
+        projFiles += groupFiles;
+        projChildren.push({
+          id: groupId,
+          name: label,
+          path: dirPath,
+          bytes: groupBytes,
+          fileCount: groupFiles,
+          tier: "managed",
+          categoryId: "project-worktrees",
+          cleanable: true,
+          cleanAction: "clean-project-assets",
+          scope: "project",
+          safetyNote: "项目隔离工作树目录（含未提交改动的工作树会被安全跳过）",
+          children: groupChildren.slice(0, MAX_CHILDREN_PER_CATEGORY),
+        });
+        categorySpecs.set(groupId, {
+          id: groupId,
+          tier: "managed",
+          cleanable: true,
+          cleanAction: "clean-project-assets",
+          scope: "project",
+          cleanTargets: [
+            {
+              path: dirPath,
+              rootDir: dirPath,
+              preserveRootDir: true,
+              requireCleanGitWorktree: true,
+            },
+          ],
+        });
+      };
+
+      const addArtifactGroup = async (dirPath: string, label: string): Promise<void> => {
+        const normKey = normalizePathKey(dirPath);
+        if (seenAssetDirs.has(normKey)) return;
+        seenAssetDirs.add(normKey);
+        let st;
+        try {
+          st = await lstat(dirPath);
+        } catch {
+          return;
+        }
+        if (st.isSymbolicLink() || !st.isDirectory()) return;
+        const items = await listDirectChildrenStats(dirPath, new Set());
+        if (items.length === 0) return;
+
+        let groupBytes = 0;
+        let groupFiles = 0;
+        const groupChildren: StorageCategoryEntry[] = [];
+        for (const item of items) {
+          groupBytes += item.bytes;
+          groupFiles += item.fileCount;
+          const artChildId = `child:project:art:${stableShortHash(item.path)}`;
+          const isArchivedOrDeleted =
+            threadRetention.available &&
+            (threadRetention.deletedThreadIds.has(item.name) ||
+              threadRetention.archivedThreadAtMs.has(item.name));
+          groupChildren.push({
+            id: artChildId,
+            name: isArchivedOrDeleted ? `${item.name} (已归档)` : item.name,
+            path: item.path,
+            bytes: item.bytes,
+            fileCount: item.fileCount,
+            tier: "managed",
+            categoryId: "project-artifacts",
+            cleanable: true,
+            cleanAction: "clean-project-assets",
+            scope: "project",
+            safetyNote: isArchivedOrDeleted
+              ? "已归档/删除会话遗留的实施计划与变更回顾文件，可安全清理"
+              : "会话生成的实施计划（Plan）与变更回顾（Walkthrough）文件",
+          });
+          childTargets.set(artChildId, {
+            id: artChildId,
+            path: item.path,
+            rootDir: dirPath,
+            tier: "managed",
+            cleanable: true,
+            cleanAction: "clean-project-assets",
+            isDirectory: item.isDirectory,
+            scope: "project",
+          });
+        }
+        if (groupBytes <= 0) return;
+        groupChildren.sort((a, b) => b.bytes - a.bytes);
+        const groupId = `project:art:${stableShortHash(dirPath)}`;
+        projBytes += groupBytes;
+        projFiles += groupFiles;
+        projChildren.push({
+          id: groupId,
+          name: label,
+          path: dirPath,
+          bytes: groupBytes,
+          fileCount: groupFiles,
+          tier: "managed",
+          categoryId: "project-artifacts",
+          cleanable: true,
+          cleanAction: "clean-project-assets",
+          scope: "project",
+          safetyNote: "项目 Plan 与变更回顾归档目录",
+          children: groupChildren.slice(0, MAX_CHILDREN_PER_CATEGORY),
+        });
+        categorySpecs.set(groupId, {
+          id: groupId,
+          tier: "managed",
+          cleanable: true,
+          cleanAction: "clean-project-assets",
+          scope: "project",
+          cleanTargets: [{ path: dirPath, rootDir: dirPath, preserveRootDir: true }],
+        });
+      };
+
+      const addScratchDir = async (dirPath: string, label: string): Promise<void> => {
+        const normKey = normalizePathKey(dirPath);
+        if (seenAssetDirs.has(normKey)) return;
+        seenAssetDirs.add(normKey);
+        const stats = await measureTreeAsync(dirPath, new Set());
+        if (stats.bytes <= 0) return;
+        const scratchId = `child:project:scratch:${stableShortHash(dirPath)}`;
+        projBytes += stats.bytes;
+        projFiles += stats.fileCount;
+        projChildren.push({
+          id: scratchId,
+          name: label,
+          path: dirPath,
+          bytes: stats.bytes,
+          fileCount: stats.fileCount,
+          tier: "disposable",
+          categoryId: "project-scratch",
+          cleanable: true,
+          cleanAction: "clean-cache",
+          scope: "project",
+          safetyNote: "一次性实验与临时构建目录，安全可一键清理",
+        });
+        childTargets.set(scratchId, {
+          id: scratchId,
+          path: dirPath,
+          rootDir: dirPath,
+          tier: "disposable",
+          cleanable: true,
+          cleanAction: "clean-cache",
+          isDirectory: true,
+          scope: "project",
+          allowEqualRoot: true,
+        });
+      };
+
+      // Worktree locations: new `.prismux/worktrees`, legacy `.prismux-worktrees`, inside `.prismux/worktrees`, custom dirs
+      await addWorktreeGroup(
+        join(parentDir, ".prismux", "worktrees", repoSlug),
+        "隔离工作树 (.prismux/worktrees)",
+      );
+      await addWorktreeGroup(
+        join(parentDir, ".prismux-worktrees", repoSlug),
+        "旧版工作树 (.prismux-worktrees)",
+      );
+      await addWorktreeGroup(
+        join(proj.workspaceRoot, ".prismux", "worktrees"),
+        "仓库内工作树 (.prismux/worktrees)",
+      );
+      for (const customWtRoot of [
+        ...(locationSettings.worktreesDirectory ? [locationSettings.worktreesDirectory] : []),
+        ...locationSettings.previousWorktreesDirectories,
+      ]) {
+        await addWorktreeGroup(join(resolve(customWtRoot), repoSlug), "自定义工作树目录");
+      }
+
+      // Artifact locations: `.prismux/artifacts`, inside `.prismux/artifacts`, custom dirs
+      await addArtifactGroup(
+        join(parentDir, ".prismux", "artifacts", repoSlug),
+        "Plan 与变更回顾 (.prismux/artifacts)",
+      );
+      await addArtifactGroup(
+        join(proj.workspaceRoot, ".prismux", "artifacts"),
+        "仓库内 Plan 产物 (.prismux/artifacts)",
+      );
+      for (const customArtRoot of [
+        ...(locationSettings.artifactsDirectory ? [locationSettings.artifactsDirectory] : []),
+        ...locationSettings.previousArtifactsDirectories,
+      ]) {
+        await addArtifactGroup(join(resolve(customArtRoot), repoSlug), "自定义 Plan 产物目录");
+      }
+
+      // Temporary scratch directories
+      await addScratchDir(join(proj.workspaceRoot, ".work"), "临时实验目录 (.work)");
+      await addScratchDir(join(proj.workspaceRoot, ".prismux", "tmp"), "临时缓存 (.prismux/tmp)");
+
+      if (projBytes > 0) {
+        projChildren.sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name));
+        projectCategories.push({
+          id: `project:${stableShortHash(proj.workspaceRoot)}`,
+          name: proj.title,
+          path: proj.workspaceRoot,
+          bytes: projBytes,
+          fileCount: projFiles,
+          tier: projChildren.every((c) => c.tier === "disposable") ? "disposable" : "managed",
+          categoryId: "project-assets",
+          cleanable: false,
+          scope: "project",
+          safetyNote: "请点击下钻按目录清理工作树、Plan 产物或临时文件",
+          children: projChildren.slice(0, MAX_CHILDREN_PER_CATEGORY),
+        });
+        projectTotalBytes += projBytes;
+      }
+    }
+    projectCategories.sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name));
+
+    // ── Daily Snapshots & Surge Detection across all 3 scopes ────────────────
+    const todayDateKey = new Date(nowMs).toISOString().slice(0, 10);
+    const existingSnapshots = loadStorageSnapshots(this.baseDir);
+    const snapshotEntries: Record<string, number> = {};
+    const surgingCandidates: StorageSurgeEntry[] = [];
+
+    const collectAndAnnotateSurge = (
+      nodes: StorageCategoryEntry[],
+      scope: StorageScope,
+      includeSelfInHighlights: boolean,
+    ): void => {
+      for (const node of nodes) {
+        snapshotEntries[node.id] = node.bytes;
+        const delta = computeNodeSurgeDelta(node.id, node.bytes, todayDateKey, existingSnapshots);
+        node.delta24hBytes = delta.delta24hBytes;
+        node.delta7dBytes = delta.delta7dBytes;
+        node.surgeLevel = delta.surgeLevel;
+        if (includeSelfInHighlights && delta.surgeLevel !== "none" && delta.delta7dBytes > 0) {
+          surgingCandidates.push({
+            id: node.id,
+            scope,
+            name: node.name,
+            path: node.path,
+            bytes: node.bytes,
+            delta7dBytes: delta.delta7dBytes,
+            delta24hBytes: delta.delta24hBytes,
+            surgeLevel: delta.surgeLevel,
+            tier: node.tier,
+            cleanable: node.cleanable,
+          });
+        }
+        if (node.children && node.children.length > 0) {
+          collectAndAnnotateSurge(node.children, scope, !includeSelfInHighlights);
+        }
+      }
+    };
+
+    collectAndAnnotateSurge(categories, "prismux", true);
+    collectAndAnnotateSurge(agentCategories, "agent", false);
+    collectAndAnnotateSurge(projectCategories, "project", false);
+    recordDailyStorageSnapshot(this.baseDir, nowMs, snapshotEntries, existingSnapshots);
+
+    surgingCandidates.sort((a, b) => b.delta7dBytes - a.delta7dBytes || b.bytes - a.bytes);
+    const surgingHighlights = surgingCandidates.slice(0, 5);
+
     this.lastCategorySpecs = categorySpecs;
     this.lastChildTargets = childTargets;
 
+    const autoCleanup = loadAutoCleanupConfig(this.baseDir);
     const policies: StoragePolicySummary[] = [
       {
         id: "pty-dead-eviction",
@@ -1338,6 +2427,12 @@ export class StorageQuotaService {
         label: "记忆库 SQLite WAL 限幅与增量压缩",
         limitLabel: "WAL ≤ 64 MiB · 每日自动维护",
         active: true,
+      },
+      {
+        id: "state-db-wal-cap",
+        label: "主状态库 statev2.sqlite WAL 定期整理",
+        limitLabel: "WAL TRUNCATE · 定期维护",
+        active: autoCleanup.stateDbWalMaintenance,
       },
       {
         id: "updater-cache-cap",
@@ -1357,11 +2452,35 @@ export class StorageQuotaService {
         limitLabel: "14 天保留 · 录屏上限 512 MiB",
         active: true,
       },
+      {
+        id: "orphan-attachments-ttl",
+        label: "孤立会话附件过期自动回收",
+        limitLabel:
+          autoCleanup.orphanAttachmentRetentionDays > 0
+            ? `${autoCleanup.orphanAttachmentRetentionDays} 天未关联自动清理`
+            : "已关闭",
+        active: autoCleanup.orphanAttachmentRetentionDays > 0,
+      },
+      {
+        id: "archived-artifacts-ttl",
+        label: "已归档会话 Plan 产物过期清理",
+        limitLabel:
+          autoCleanup.archivedArtifactRetentionDays > 0
+            ? `归档 >${autoCleanup.archivedArtifactRetentionDays} 天清理`
+            : "已关闭",
+        active: autoCleanup.archivedArtifactRetentionDays > 0,
+      },
+      {
+        id: "over-quota-disposable-guard",
+        label: "超配额自动清扫可再生缓存",
+        limitLabel: "超 5 GiB 仅清可再生缓存",
+        active: autoCleanup.autoCleanDisposableOverQuota,
+      },
     ];
 
     return {
       ok: true,
-      scannedAt: new Date(this.now()).toISOString(),
+      scannedAt: new Date(nowMs).toISOString(),
       durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
       totalBytes,
       reclaimableDisposableBytes,
@@ -1370,6 +2489,12 @@ export class StorageQuotaService {
       warningThresholdBytes: this.warningThresholdBytes,
       roots,
       categories,
+      agentCategories,
+      agentTotalBytes,
+      projectCategories,
+      projectTotalBytes,
+      surgingHighlights,
+      autoCleanup,
       policies,
     };
   }

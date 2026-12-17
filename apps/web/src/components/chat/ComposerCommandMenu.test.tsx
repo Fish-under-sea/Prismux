@@ -297,7 +297,6 @@ describe("ComposerCommandMenu rendering & grouping", () => {
         type: "slash-command",
         command: "btw",
         commandSource: "prismux",
-        overridesNativeCommand: true,
         label: "/btw",
         description: "在不打断主线程的前提下发起旁路提问",
       },
@@ -362,14 +361,14 @@ describe("ComposerCommandMenu rendering & grouping", () => {
       "自带技能",
     ]);
     const html = renderMenu({ items, triggerKind: "slash-command" });
-    expect(html).toContain('data-overrides-native="1"');
+    expect(html).not.toContain('data-overrides-native="1"');
     expect(html).toContain('data-composer-item-id="slash:compact"');
-    // `/compact` carries `commandSource: "agent"` so it renders Native rather than Prismux override
+    // `/compact` carries `commandSource: "agent"` while `/btw` carries `commandSource: "prismux"` (no override wording)
     const compactIdx = html.indexOf('data-composer-item-id="slash:compact"');
     const btwIdx = html.indexOf('data-composer-item-id="slash:btw"');
     const compactSlice = html.slice(compactIdx, btwIdx);
     expect(compactSlice).toContain('data-command-source="agent"');
-    expect(compactSlice).not.toContain('data-overrides-native="1"');
+    expect(html.slice(btwIdx)).toContain('data-command-source="prismux"');
     expect(html).toContain("旁路提问");
     expect(html).toContain("上下文压缩");
     expect(html).toContain("代码审查");

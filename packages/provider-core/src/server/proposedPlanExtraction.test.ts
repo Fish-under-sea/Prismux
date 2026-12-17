@@ -3,8 +3,11 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   DEFAULT_EMPTY_PLAN_PROMPT,
   extractProposedPlanFromAssistantText,
+  extractWalkthroughFromAssistantText,
   parseLeadingPlanCommand,
   stripLeadingPlanCommandForProvider,
+  stripProposedPlanBlocks,
+  unwrapProposedPlanTags,
 } from "./proposedPlanExtraction.ts";
 
 describe("proposedPlanExtraction", () => {
@@ -66,5 +69,24 @@ describe("proposedPlanExtraction", () => {
   it("does not misclassify short clarifying questions as a finalized plan", () => {
     expect(extractProposedPlanFromAssistantText("你想先修哪一块？请告诉我目标路径。")).toBeNull();
     expect(extractProposedPlanFromAssistantText("")).toBeNull();
+  });
+
+  it("unwraps and strips <proposed_plan> tags cleanly without leaking raw XML to bubbles", () => {
+    const raw =
+      "已完成只读调研：\n<proposed_plan>\n# 测试 2：示例实施计划\n\n1. 确认范围\n</proposed_plan>\n";
+    expect(unwrapProposedPlanTags(raw)).toBe(
+      "已完成只读调研：\n# 测试 2：示例实施计划\n\n1. 确认范围",
+    );
+    expect(stripProposedPlanBlocks(raw)).toBe("已完成只读调研：");
+    expect(
+      stripProposedPlanBlocks("思考中...\n<proposed_plan>\n# 正在流式输出...", {
+        stripUnclosedTail: true,
+      }),
+    ).toBe("思考中...");
+    expect(
+      extractWalkthroughFromAssistantText(
+        "完成！<walkthrough># 变更回顾\n已修复全部问题。</walkthrough>",
+      ),
+    ).toBe("# 变更回顾\n已修复全部问题。");
   });
 });

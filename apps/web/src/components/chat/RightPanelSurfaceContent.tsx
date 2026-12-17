@@ -234,6 +234,9 @@ export function RightPanelSurfaceContent(props: {
         <Suspense fallback={null}>
           <PlanReviewPanel
             plan={props.planReview?.plan ?? null}
+            artifactKind={surface.artifactKind ?? "plan"}
+            walkthroughMarkdown={surface.walkthroughMarkdown}
+            walkthroughTitle={surface.title}
             environmentId={props.environmentId}
             threadRef={threadRef}
             cwd={props.planReview?.cwd ?? props.files.workspaceRoot}

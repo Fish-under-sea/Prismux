@@ -38,6 +38,8 @@ function getSlashItemSkillCategory(item: SlashSearchItem): ComposerSkillCategory
 
 function isHiddenSlashSearchItem(item: SlashSearchItem): boolean {
   if (item.type === "provider-slash-command") {
+    // Never filter provider-slash-commands that have been explicitly classified as skills.
+    if (item.skillCategory !== undefined) return false;
     return isHiddenSlashCommand(item.command.name);
   }
   if (item.type === "slash-command") {

@@ -35,6 +35,10 @@
       "types": "./src/server/contextInjectionTracker.ts",
       "import": "./src/server/contextInjectionTracker.ts"
     },
+    "./server/diskSkills": {
+      "types": "./src/server/diskSkills.ts",
+      "import": "./src/server/diskSkills.ts"
+    },
     "./server/driver": {
       "types": "./src/server/driver.ts",
       "import": "./src/server/driver.ts"

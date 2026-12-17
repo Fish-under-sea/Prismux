@@ -13,16 +13,18 @@ import {
 } from "@prismux/core-shared/proposedPlanText";
 import { msg, T, useGT, Var } from "gt-react";
 import {
+  BookOpenIcon,
   CheckCircle2Icon,
   CheckIcon,
   ClipboardCheckIcon,
   ClipboardListIcon,
   CopyIcon,
   DownloadIcon,
+  FileTextIcon,
   FolderOutputIcon,
-  PlayIcon,
 } from "lucide-react";
 import { memo, useId, useState } from "react";
+import { isMacPlatform } from "../../lib/utils";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import {
@@ -53,6 +55,9 @@ import type { ResolvedProposedPlan } from "./planReview.logic";
 
 export interface PlanReviewPanelProps {
   readonly plan: ResolvedProposedPlan | null;
+  readonly artifactKind?: "plan" | "walkthrough" | undefined;
+  readonly walkthroughMarkdown?: string | undefined;
+  readonly walkthroughTitle?: string | undefined;
   readonly environmentId: EnvironmentId;
   readonly threadRef?: ScopedThreadRef | undefined;
   readonly cwd: string | undefined;
@@ -64,11 +69,14 @@ export interface PlanReviewPanelProps {
 }
 
 /**
- * AGY-style Plan review sidebar panel: renders the latest generated implementation plan
- * with quick export actions and a sticky bottom execution bar (`执行` / `Proceed`).
+ * AGY-style Artifact review sidebar panel: renders either the generated Implementation Plan
+ * (with Proceed Ctrl+Enter CTA) or the post-execution Walkthrough change review.
  */
 export const PlanReviewPanel = memo(function PlanReviewPanel({
   plan,
+  artifactKind = "plan",
+  walkthroughMarkdown,
+  walkthroughTitle,
   environmentId,
   threadRef,
   cwd,
@@ -104,7 +112,15 @@ export const PlanReviewPanel = memo(function PlanReviewPanel({
     },
   });
 
-  if (plan === null || plan.planMarkdown.trim().length === 0) {
+  const isWalkthrough = artifactKind === "walkthrough" && Boolean(walkthroughMarkdown?.trim());
+  const activeMarkdown = isWalkthrough
+    ? (walkthroughMarkdown?.trim() ?? "")
+    : (plan?.planMarkdown ?? "");
+  const shortcutLabel = isMacPlatform(typeof navigator !== "undefined" ? navigator.platform : "")
+    ? "⌘↵"
+    : "Ctrl+↵";
+
+  if (!isWalkthrough && (plan === null || plan.planMarkdown.trim().length === 0)) {
     return (
       <div
         data-plan-review-panel="empty"
@@ -128,13 +144,22 @@ export const PlanReviewPanel = memo(function PlanReviewPanel({
     );
   }
 
-  const title =
-    plan.title ?? proposedPlanTitle(plan.planMarkdown) ?? gt("Plan", { $context: "badge, noun" });
-  const displayedMarkdown = stripDisplayedPlanMarkdown(plan.planMarkdown);
-  const downloadFilename = buildProposedPlanMarkdownFilename(plan.planMarkdown);
-  const saveContents = normalizePlanMarkdownForExport(plan.planMarkdown);
+  const title = isWalkthrough
+    ? (walkthroughTitle ?? proposedPlanTitle(activeMarkdown) ?? gt("Walkthrough"))
+    : (plan?.title ?? proposedPlanTitle(activeMarkdown) ?? gt("Implementation Plan"));
+  const displayedMarkdown = stripDisplayedPlanMarkdown(activeMarkdown);
+  const downloadFilename = isWalkthrough
+    ? "walkthrough.md"
+    : buildProposedPlanMarkdownFilename(activeMarkdown);
+  const saveContents = normalizePlanMarkdownForExport(activeMarkdown);
   const executeDisabled =
-    !canOperate || !onExecutePlan || isExecuting || isWorking || plan.streaming;
+    isWalkthrough ||
+    !plan ||
+    !canOperate ||
+    !onExecutePlan ||
+    isExecuting ||
+    isWorking ||
+    plan.streaming;
 
   const handleSaveToWorkspace = (savePath: string) => {
     const relativePath = savePath.trim();
@@ -186,18 +211,23 @@ export const PlanReviewPanel = memo(function PlanReviewPanel({
   return (
     <div
       data-plan-review-panel="ready"
-      data-plan-id={String(plan.id)}
+      data-artifact-kind={isWalkthrough ? "walkthrough" : "plan"}
+      data-plan-id={plan ? String(plan.id) : undefined}
       className="flex h-full min-h-0 flex-col overflow-hidden"
     >
-      {/* Top Plan Identity & Export Bar */}
+      {/* Top Artifact Identity & Export Bar */}
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <Badge variant="secondary" className="shrink-0">
-            <ClipboardListIcon className="size-3" aria-hidden="true" />
-            <span>{gt("Plan", { $context: "badge, noun" })}</span>
+            {isWalkthrough ? (
+              <BookOpenIcon className="size-3" aria-hidden="true" />
+            ) : (
+              <FileTextIcon className="size-3" aria-hidden="true" />
+            )}
+            <span>{isWalkthrough ? gt("Walkthrough") : gt("Implementation Plan")}</span>
           </Badge>
           <h2 className="truncate text-sm font-semibold text-foreground">{title}</h2>
-          {plan.streaming ? (
+          {isWalkthrough || !plan ? null : plan.streaming ? (
             <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border/60 bg-muted/50 px-2 py-0.5 text-3xs font-medium text-muted-foreground">
               <Spinner className="size-2.5" />
               <span>{gt("Drafting")}</span>
@@ -292,51 +322,56 @@ export const PlanReviewPanel = memo(function PlanReviewPanel({
           cwd={cwd}
           environmentId={environmentId}
           threadRef={threadRef}
-          isStreaming={plan.streaming}
+          isStreaming={!isWalkthrough && Boolean(plan?.streaming)}
           headingLevelOffset={2}
         />
       </div>
 
-      {/* AGY-Style Sticky Bottom Action Bar */}
-      <div
-        data-plan-review-footer="true"
-        className="flex shrink-0 items-center justify-between gap-3 border-t border-border/60 bg-background/75 px-4 py-3 backdrop-blur-md"
-      >
-        <p className="min-w-0 flex-1 text-xs leading-snug text-muted-foreground">
-          {plan.streaming
-            ? gt("Drafting plan; Proceed will be ready shortly…")
-            : isWorking
-              ? gt("Wait for the active turn to finish before executing.")
-              : plan.implemented
-                ? gt("Execution has started. Send feedback in chat to adjust if needed.")
-                : gt(
-                    "Review this plan and click Proceed to switch out of Plan mode and implement it.",
-                  )}
-        </p>
-
-        <Button
-          type="button"
-          size="sm"
-          variant="default"
-          data-plan-execute-button="true"
-          disabled={executeDisabled}
-          onClick={() => {
-            if (!executeDisabled) {
-              void onExecutePlan?.(plan);
-            }
-          }}
-          className="shrink-0"
+      {/* AGY-Style Sticky Bottom Action Bar (Plan mode only) */}
+      {!isWalkthrough && plan ? (
+        <div
+          data-plan-review-footer="true"
+          className="flex shrink-0 items-center justify-between gap-3 border-t border-border/60 bg-background/75 px-4 py-3 backdrop-blur-md"
         >
-          {isExecuting ? (
-            <Spinner className="size-3.5" />
-          ) : (
-            <PlayIcon className="size-3.5 fill-current" aria-hidden="true" />
-          )}
-          <span>
-            {isExecuting ? gt("Executing…") : plan.implemented ? gt("Run again") : gt("Proceed")}
-          </span>
-        </Button>
-      </div>
+          <p className="min-w-0 flex-1 text-xs leading-snug text-muted-foreground">
+            {plan.streaming
+              ? gt("Drafting plan; Proceed will be ready shortly…")
+              : isWorking
+                ? gt("Wait for the active turn to finish before executing.")
+                : plan.implemented
+                  ? gt("Execution has started. Send feedback in chat to adjust if needed.")
+                  : gt(
+                      "Review this plan and click Proceed to switch out of Plan mode and implement it.",
+                    )}
+          </p>
+
+          <button
+            type="button"
+            data-plan-execute-button="true"
+            disabled={executeDisabled}
+            onClick={() => {
+              if (!executeDisabled && plan) {
+                void onExecutePlan?.(plan);
+              }
+            }}
+            className="pmx-plan-cta-pill inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold leading-none disabled:cursor-not-allowed disabled:opacity-55"
+          >
+            {isExecuting ? (
+              <>
+                <Spinner className="size-3.5" />
+                <span>{gt("Proceeding…")}</span>
+              </>
+            ) : (
+              <>
+                <span>{plan.implemented ? gt("Run again") : gt("Proceed")}</span>
+                {!plan.implemented ? (
+                  <span className="font-mono text-2xs font-medium opacity-80">{shortcutLabel}</span>
+                ) : null}
+              </>
+            )}
+          </button>
+        </div>
+      ) : null}
 
       <Dialog
         open={isSaveDialogOpen}

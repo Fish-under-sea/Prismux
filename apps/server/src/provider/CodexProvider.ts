@@ -50,6 +50,12 @@ import {
   spawnAndCollect,
   type ServerProviderDraft,
 } from "@prismux/provider-core/server/snapshotProbe";
+import {
+  discoverDiskSkillsSync,
+  discoverMarkdownPromptCommandsSync,
+  discoverProviderDiskSkillsSync,
+  mergeDiscoveredSkills,
+} from "@prismux/provider-core/server/diskSkills";
 import { expandHomePath } from "@prismux/provider-core/server/pathExpansion";
 import { makeUnavailableUsageLimits } from "@prismux/provider-core/server/usageLimits";
 import {
@@ -1119,7 +1125,32 @@ export const makeCodexSkillsProbe = Effect.fn("makeCodexSkillsProbe")(function* 
       Effect.onError(() => RcMap.invalidate(helpers, launch)),
       Effect.retry({ times: 1 }),
     );
-    return parseCodexSkillsListResponse(skillsResponse, cwd);
+    const rpcSkills = parseCodexSkillsListResponse(skillsResponse, cwd);
+    const diskSkills = input.homePath
+      ? discoverProviderDiskSkillsSync({
+          home: input.homePath,
+          homeSubdirs: [
+            { segments: ["skills"], scope: "user" },
+            { segments: ["skills", ".system"], scope: "system" },
+          ],
+          projectSubdirs: [
+            [".codex", "skills"],
+            [".agents", "skills"],
+          ],
+          cwd,
+        })
+      : discoverProviderDiskSkillsSync({
+          homeSubdirs: [
+            { segments: [".codex", "skills"], scope: "user" },
+            { segments: [".codex", "skills", ".system"], scope: "system" },
+          ],
+          projectSubdirs: [
+            [".codex", "skills"],
+            [".agents", "skills"],
+          ],
+          cwd,
+        });
+    return mergeDiscoveredSkills(rpcSkills, diskSkills);
   });
 });
 
@@ -1363,6 +1394,26 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
             checkedAt,
           });
 
+  const homeDir = yield* HostProcess.HomeDirectory;
+  const pathService = yield* Path.Path;
+  const codexHomeDir = codexSettings.homePath
+    ? expandHomePath(codexSettings.homePath, homeDir)
+    : pathService.join(homeDir, ".codex");
+  const diskFallbackSkills = discoverDiskSkillsSync([
+    { directory: pathService.join(codexHomeDir, "skills"), scope: "user" },
+    { directory: pathService.join(codexHomeDir, "skills", ".system"), scope: "system" },
+  ]);
+  const customPromptCommands = discoverMarkdownPromptCommandsSync(
+    pathService.join(codexHomeDir, "prompts"),
+  );
+  const existingNativeNames = new Set(
+    CODEX_NATIVE_SLASH_COMMANDS.map((command) => command.name.toLowerCase()),
+  );
+  const combinedCodexCommands = [
+    ...CODEX_NATIVE_SLASH_COMMANDS,
+    ...customPromptCommands.filter((cmd) => !existingNativeNames.has(cmd.name.toLowerCase())),
+  ];
+
   return buildServerProvider({
     presentation: CODEX_PRESENTATION,
     enabled: codexSettings.enabled,
@@ -1373,8 +1424,8 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
       (models) => applyConfiguredCodexServiceTier(models, snapshot.serviceTier),
       (models) => applyConfiguredCodexCyberAccess(models, snapshot),
     ),
-    skills: snapshot.skills,
-    slashCommands: CODEX_NATIVE_SLASH_COMMANDS,
+    skills: mergeDiscoveredSkills(snapshot.skills, diskFallbackSkills),
+    slashCommands: combinedCodexCommands,
     probe: {
       installed: true,
       version: snapshot.version ?? null,
