@@ -15,6 +15,11 @@ import {
   LOCAL_DEVICE_HOST_ID,
 } from "@prismux/core-contracts";
 import * as HostProcess from "@prismux/core-shared/HostProcess";
+import {
+  buildEnvWithFreshWindowsPath,
+  discoverFfmpegBinaryCandidates,
+  discoverJavaHomeCandidates,
+} from "@prismux/core-shared/windowsToolDiscovery";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -35,34 +40,59 @@ const BOOTSTRAP_CONFIG_FILE = "bootstrap-config.json";
 
 export interface PersistedDeviceBootstrapConfig {
   readonly sdkRoot?: string | undefined;
+  readonly ffmpegBinary?: string | undefined;
+  readonly javaHome?: string | undefined;
 }
 
 export function deviceBootstrapConfigPath(baseDir: string): string {
   return NodePath.join(baseDir, "device", BOOTSTRAP_CONFIG_FILE);
 }
 
-export function readPersistedBootstrapSdkRoot(baseDir: string): string | null {
+export function readPersistedBootstrapConfig(baseDir: string): PersistedDeviceBootstrapConfig {
   try {
     const raw = NodeFS.readFileSync(deviceBootstrapConfigPath(baseDir), "utf8");
     const parsed = JSON.parse(raw) as PersistedDeviceBootstrapConfig;
-    const trimmed = typeof parsed.sdkRoot === "string" ? parsed.sdkRoot.trim() : "";
-    return trimmed.length > 0 ? trimmed : null;
+    return {
+      ...(typeof parsed.sdkRoot === "string" && parsed.sdkRoot.trim().length > 0
+        ? { sdkRoot: parsed.sdkRoot.trim() }
+        : {}),
+      ...(typeof parsed.ffmpegBinary === "string" && parsed.ffmpegBinary.trim().length > 0
+        ? { ffmpegBinary: parsed.ffmpegBinary.trim() }
+        : {}),
+      ...(typeof parsed.javaHome === "string" && parsed.javaHome.trim().length > 0
+        ? { javaHome: parsed.javaHome.trim() }
+        : {}),
+    };
   } catch {
-    return null;
+    return {};
   }
+}
+
+export function readPersistedBootstrapSdkRoot(baseDir: string): string | null {
+  return readPersistedBootstrapConfig(baseDir).sdkRoot ?? null;
+}
+
+export async function writePersistedBootstrapConfig(
+  baseDir: string,
+  patch: PersistedDeviceBootstrapConfig,
+): Promise<void> {
+  const existing = readPersistedBootstrapConfig(baseDir);
+  const merged: PersistedDeviceBootstrapConfig = {
+    ...existing,
+    ...(patch.sdkRoot?.trim() ? { sdkRoot: patch.sdkRoot.trim() } : {}),
+    ...(patch.ffmpegBinary?.trim() ? { ffmpegBinary: patch.ffmpegBinary.trim() } : {}),
+    ...(patch.javaHome?.trim() ? { javaHome: patch.javaHome.trim() } : {}),
+  };
+  const filePath = deviceBootstrapConfigPath(baseDir);
+  await NodeFSP.mkdir(NodePath.dirname(filePath), { recursive: true });
+  await NodeFSP.writeFile(filePath, JSON.stringify(merged, null, 2) + "\n", "utf8");
 }
 
 export async function writePersistedBootstrapSdkRoot(
   baseDir: string,
   sdkRoot: string,
 ): Promise<void> {
-  const filePath = deviceBootstrapConfigPath(baseDir);
-  await NodeFSP.mkdir(NodePath.dirname(filePath), { recursive: true });
-  await NodeFSP.writeFile(
-    filePath,
-    JSON.stringify({ sdkRoot: sdkRoot.trim() }, null, 2) + "\n",
-    "utf8",
-  );
+  await writePersistedBootstrapConfig(baseDir, { sdkRoot });
 }
 
 const defaultRuntimePlatform = (): NodeJS.Platform => (NodePath.sep === "\\" ? "win32" : "linux");
@@ -122,41 +152,9 @@ function fileExists(filePath: string): boolean {
 function findJavaHome(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = defaultRuntimePlatform(),
+  persistedJavaHome?: string | null,
 ): string | null {
-  const javaBin = platform === "win32" ? "java.exe" : "java";
-  const fromEnv = env.JAVA_HOME?.trim();
-  if (fromEnv && fileExists(NodePath.join(fromEnv, "bin", javaBin))) {
-    return fromEnv;
-  }
-  const candidates: string[] = [];
-  if (platform === "win32") {
-    const programFiles = env.ProgramFiles || "C:\\Program Files";
-    candidates.push(
-      NodePath.join(programFiles, "Android", "Android Studio", "jbr"),
-      NodePath.join(programFiles, "Android", "Android Studio", "jre"),
-    );
-    for (const vendor of ["Eclipse Adoptium", "Microsoft", "Java", "Temurin", "Zulu"]) {
-      const vendorDir = NodePath.join(programFiles, vendor);
-      try {
-        for (const entry of NodeFS.readdirSync(vendorDir)) {
-          candidates.push(NodePath.join(vendorDir, entry));
-        }
-      } catch {
-        // Directory absent.
-      }
-    }
-  } else if (platform === "darwin") {
-    candidates.push(
-      "/Applications/Android Studio.app/Contents/jbr/Contents/Home",
-      "/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home",
-    );
-  }
-  for (const candidate of candidates) {
-    if (fileExists(NodePath.join(candidate, "bin", javaBin))) {
-      return candidate;
-    }
-  }
-  return null;
+  return discoverJavaHomeCandidates(env, platform, persistedJavaHome)[0] ?? null;
 }
 
 function execAsync(
@@ -219,28 +217,30 @@ function execAsync(
 export async function probeFfmpegLibx264(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = defaultRuntimePlatform(),
+  persistedFfmpegBin?: string | null,
 ): Promise<{ readonly ready: boolean; readonly binary: string | null; readonly detail: string }> {
-  const candidates = [env.SERVE_EMU_FFMPEG?.trim(), "ffmpeg"].filter(
-    (entry): entry is string => !!entry,
-  );
-  if (platform === "win32") {
-    const localAppData = env.LOCALAPPDATA?.trim() || "";
-    if (localAppData) {
-      const wingetLinks = NodePath.join(localAppData, "Microsoft", "WinGet", "Links", "ffmpeg.exe");
-      if (fileExists(wingetLinks)) candidates.push(wingetLinks);
-    }
-  }
+  const freshEnv = buildEnvWithFreshWindowsPath(env, platform);
+  const candidates = discoverFfmpegBinaryCandidates(freshEnv, platform, persistedFfmpegBin);
+  let missingCodecBinary: string | null = null;
   for (const bin of candidates) {
-    const res = await execAsync(bin, ["-hide_banner", "-encoders"], { env, timeoutMs: 8_000 });
+    const res = await execAsync(bin, ["-hide_banner", "-encoders"], {
+      env: freshEnv,
+      timeoutMs: 8_000,
+    });
     if (res.code !== 0) continue;
     const combined = `${res.stdout}\n${res.stderr}`;
     if (/^\s*V\S*[ \t]+libx264(?:[ \t]|$)/m.test(combined)) {
       return { ready: true, binary: bin, detail: `已就绪（${bin}，支持 libx264）` };
     }
+    if (missingCodecBinary === null) {
+      missingCodecBinary = bin;
+    }
+  }
+  if (missingCodecBinary !== null) {
     return {
       ready: false,
-      binary: bin,
-      detail: `已检测到 ${bin}，但缺少 libx264 编码器`,
+      binary: missingCodecBinary,
+      detail: `已检测到 ${missingCodecBinary}，但缺少 libx264 编码器`,
     };
   }
   return {
@@ -352,11 +352,21 @@ export const inspectDeviceBootstrapEnvironment = Effect.fn(
   ]);
 
   const inspected = yield* Effect.promise(async () => {
+    const persisted = readPersistedBootstrapConfig(config.baseDir);
     const bins = androidBinaryPaths(sdkRoot, hostPlatform);
-    const javaHome = findJavaHome(process.env, hostPlatform);
+    const javaHome = findJavaHome(process.env, hostPlatform, persisted.javaHome);
+    const freshEnv = buildEnvWithFreshWindowsPath(process.env, hostPlatform);
     const javaOk =
-      javaHome !== null || (await execAsync("java", ["-version"], { timeoutMs: 5_000 })).code === 0;
-    const ffmpeg = await probeFfmpegLibx264(process.env, hostPlatform);
+      javaHome !== null ||
+      (await execAsync("java", ["-version"], { env: freshEnv, timeoutMs: 5_000 })).code === 0;
+    const ffmpeg = await probeFfmpegLibx264(freshEnv, hostPlatform, persisted.ffmpegBinary);
+    if (ffmpeg.ready && ffmpeg.binary) {
+      applyProcessAndroidEnvironment(sdkRoot, javaHome, ffmpeg.binary, hostPlatform);
+      await writePersistedBootstrapConfig(config.baseDir, {
+        ffmpegBinary: ffmpeg.binary,
+        ...(javaHome ? { javaHome } : {}),
+      }).catch(() => undefined);
+    }
     const hasCmdlineTools = fileExists(bins.sdkmanager) && fileExists(bins.avdmanager);
     const hasAdb = fileExists(bins.adb);
     const hasEmulator = fileExists(bins.emulator);
@@ -610,8 +620,13 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
   }
   yield* publishStep("toolchain", "done", "expo-device-hub 与 agent-device 已就绪");
 
-  let resolvedJavaHome: string | null = findJavaHome(process.env, hostPlatform);
-  let resolvedFfmpegBin: string | null = null;
+  const persistedBootstrap = readPersistedBootstrapConfig(config.baseDir);
+  let resolvedJavaHome: string | null = findJavaHome(
+    process.env,
+    hostPlatform,
+    persistedBootstrap.javaHome,
+  );
+  let resolvedFfmpegBin: string | null = persistedBootstrap.ffmpegBinary ?? null;
 
   if (wantAndroid) {
     yield* Effect.promise(() => NodeFSP.mkdir(sdkRoot, { recursive: true })).pipe(Effect.ignore);
@@ -621,7 +636,9 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
 
     // Step 2: ffmpeg (libx264)
     yield* publishStep("ffmpeg", "running", "正在检测 ffmpeg 与 libx264 编码器…");
-    let ffmpegCheck = yield* Effect.promise(() => probeFfmpegLibx264(process.env, hostPlatform));
+    let ffmpegCheck = yield* Effect.promise(() =>
+      probeFfmpegLibx264(process.env, hostPlatform, resolvedFfmpegBin),
+    );
     if (!ffmpegCheck.ready) {
       if (hostPlatform === "win32") {
         yield* publishStep("ffmpeg", "running", "正在通过 winget 安装 Gyan.FFmpeg…");
@@ -643,17 +660,26 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
           void winget;
           break awaitExecOrIgnore;
         }
-        ffmpegCheck = yield* Effect.promise(() => probeFfmpegLibx264(process.env, hostPlatform));
+        ffmpegCheck = yield* Effect.promise(() =>
+          probeFfmpegLibx264(process.env, hostPlatform, resolvedFfmpegBin),
+        );
       } else if (hostPlatform === "darwin") {
         yield* publishStep("ffmpeg", "running", "正在通过 Homebrew 安装 ffmpeg…");
         yield* Effect.promise(() =>
           execAsync("brew", ["install", "ffmpeg"], { timeoutMs: 180_000 }),
         );
-        ffmpegCheck = yield* Effect.promise(() => probeFfmpegLibx264(process.env, hostPlatform));
+        ffmpegCheck = yield* Effect.promise(() =>
+          probeFfmpegLibx264(process.env, hostPlatform, resolvedFfmpegBin),
+        );
       }
     }
     if (ffmpegCheck.ready) {
       resolvedFfmpegBin = ffmpegCheck.binary;
+      yield* Effect.promise(() =>
+        writePersistedBootstrapConfig(config.baseDir, {
+          ...(resolvedFfmpegBin ? { ffmpegBinary: resolvedFfmpegBin } : {}),
+        }),
+      ).pipe(Effect.ignore);
       yield* publishStep("ffmpeg", "done", ffmpegCheck.detail);
     } else {
       yield* publishStep(
@@ -667,7 +693,8 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
     yield* publishStep("java", "running", "正在检测 Java (JDK 17+)…");
     const javaProbe = yield* Effect.promise(async () => {
       if (resolvedJavaHome) return { ok: true, javaHome: resolvedJavaHome };
-      const res = await execAsync("java", ["-version"], { timeoutMs: 5_000 });
+      const freshEnv = buildEnvWithFreshWindowsPath(process.env, hostPlatform);
+      const res = await execAsync("java", ["-version"], { env: freshEnv, timeoutMs: 5_000 });
       return { ok: res.code === 0, javaHome: null as string | null };
     });
     if (!javaProbe.ok) {
@@ -687,11 +714,14 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
             { timeoutMs: 240_000 },
           ),
         );
-        resolvedJavaHome = findJavaHome(process.env, hostPlatform);
+        resolvedJavaHome = findJavaHome(process.env, hostPlatform, resolvedJavaHome);
       }
       const afterJava = yield* Effect.promise(async () => {
         if (resolvedJavaHome) return true;
-        return (await execAsync("java", ["-version"], { timeoutMs: 5_000 })).code === 0;
+        const freshEnv = buildEnvWithFreshWindowsPath(process.env, hostPlatform);
+        return (
+          (await execAsync("java", ["-version"], { env: freshEnv, timeoutMs: 5_000 })).code === 0
+        );
       });
       if (!afterJava) {
         return yield* failBootstrap(
@@ -891,10 +921,20 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
 
     // Hot-apply environment variables in-process and persist on Windows so no restart is required
     applyProcessAndroidEnvironment(sdkRoot, resolvedJavaHome, resolvedFfmpegBin, hostPlatform);
+    yield* Effect.promise(() =>
+      writePersistedBootstrapConfig(config.baseDir, {
+        sdkRoot,
+        ...(resolvedFfmpegBin ? { ffmpegBinary: resolvedFfmpegBin } : {}),
+        ...(resolvedJavaHome ? { javaHome: resolvedJavaHome } : {}),
+      }),
+    ).pipe(Effect.ignore);
     if (hostPlatform === "win32") {
       yield* Effect.promise(async () => {
         await execAsync("setx", ["ANDROID_HOME", sdkRoot], { timeoutMs: 10_000 });
         await execAsync("setx", ["ANDROID_SDK_ROOT", sdkRoot], { timeoutMs: 10_000 });
+        if (resolvedFfmpegBin && NodePath.isAbsolute(resolvedFfmpegBin)) {
+          await execAsync("setx", ["SERVE_EMU_FFMPEG", resolvedFfmpegBin], { timeoutMs: 10_000 });
+        }
       }).pipe(Effect.ignore);
     }
   }

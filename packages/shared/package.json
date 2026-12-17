@@ -11,6 +11,10 @@
       "types": "./src/chiefWorkspacePath.ts",
       "import": "./src/chiefWorkspacePath.ts"
     },
+    "./windowsToolDiscovery": {
+      "types": "./src/windowsToolDiscovery.ts",
+      "import": "./src/windowsToolDiscovery.ts"
+    },
     "./contextTokens": {
       "types": "./src/contextTokens.ts",
       "import": "./src/contextTokens.ts"
