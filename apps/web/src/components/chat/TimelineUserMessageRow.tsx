@@ -33,14 +33,17 @@ import {
 import ChatMarkdown from "../ChatMarkdown";
 import {
   CalendarClockIcon,
+  CheckCircle2Icon,
   ChevronDownIcon,
   DownloadIcon,
   EyeIcon,
+  FileTextIcon,
   type LucideIcon,
   MessagesSquareIcon,
   Redo2Icon,
   PencilIcon,
 } from "lucide-react";
+import { isPlanExecutionPromptText } from "../../proposedPlan";
 import { Button, InlineButton } from "../ui/button";
 import { FreshSessionRow, ModelSwitchRow } from "./V2LifecycleRow";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
@@ -287,8 +290,59 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
   );
 }
 
+function PlanProceededMessageRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+  const ctx = use(TimelineRowCtx);
+  const gt = useGT();
+  const runId = row.projectedItem?.item.runId ?? null;
+  const matchedRun = runId
+    ? (ctx.runs.find((run) => run.id === runId) as
+        | {
+            readonly sourcePlanRef?: { readonly planId?: import("@prismux/core-contracts").PlanId };
+          }
+        | undefined)
+    : undefined;
+  const planId = matchedRun?.sourcePlanRef?.planId;
+  const rawBody = row.message.text.replace(/^PLEASE IMPLEMENT THIS PLAN:\s*/i, "").trim();
+
+  return (
+    <div data-plan-proceeded-row="" className="min-w-0 px-1 py-1">
+      <div className="pmx-artifact-proceed-bar flex w-full items-center gap-2 rounded-full px-4 py-2.5 text-[13px] text-foreground">
+        <CheckCircle2Icon
+          aria-hidden="true"
+          className="size-4 shrink-0 text-secondary-label"
+          strokeWidth={1.75}
+        />
+        <span className="shrink-0 font-medium text-foreground/90">{gt("Proceeded with")}</span>
+        <button
+          type="button"
+          data-plan-proceeded-open-link=""
+          onClick={() =>
+            ctx.onOpenProposedPlanInSidebar?.({
+              ...(planId !== undefined ? { id: planId } : {}),
+              planMarkdown: rawBody,
+            })
+          }
+          className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 truncate font-medium text-(--pmx-accent-text,var(--primary)) transition-opacity hover:underline hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <FileTextIcon aria-hidden="true" className="size-3.5 shrink-0" strokeWidth={1.85} />
+          <span className="truncate">{gt("Implementation Plan")}</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
+  const runId = row.projectedItem?.item.runId ?? null;
+  const matchedRun = runId
+    ? (ctx.runs.find((run) => run.id === runId) as
+        | { readonly sourcePlanRef?: { readonly planId?: string } }
+        | undefined)
+    : undefined;
+  const isPlanProceededMessage =
+    Boolean(matchedRun?.sourcePlanRef?.planId) || isPlanExecutionPromptText(row.message.text);
+
   return ctx.workflowOpening?.messageId === row.message.id ? (
     <WorkflowOpeningBlock
       opening={ctx.workflowOpening}
@@ -297,6 +351,8 @@ function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "messag
         ctx.onOpenThread(ThreadId.make(threadId), undefined, intent)
       }
     />
+  ) : isPlanProceededMessage ? (
+    <PlanProceededMessageRow row={row} />
   ) : resolveUserMessagePresentation(row.message).attribution === "automation" ? (
     <AutomationMessageRow row={row} />
   ) : (

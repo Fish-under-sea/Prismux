@@ -8,6 +8,10 @@
 const LEADING_PLAN_COMMAND_PATTERN = /^([ \t]*)\/plan(?:[ \t\r\n]+([\s\S]*))?$/iu;
 const PROPOSED_PLAN_TAG_PATTERN = /<proposed_plan\b[^>]*>([\s\S]*?)<\/proposed_plan>/giu;
 const CLOSED_PROPOSED_PLAN_BLOCK_PATTERN = /<proposed_plan\b[^>]*>[\s\S]*?<\/proposed_plan>/giu;
+const UNCLOSED_PROPOSED_PLAN_TAIL_PATTERN = /<proposed_plan\b[^>]*>[\s\S]*$/iu;
+const STRAY_PROPOSED_PLAN_TAG_PATTERN = /<\/?proposed_plan\b[^>]*>/giu;
+const WALKTHROUGH_TAG_PATTERN = /<walkthrough\b[^>]*>([\s\S]*?)<\/walkthrough>/giu;
+const STRAY_WALKTHROUGH_TAG_PATTERN = /<\/?walkthrough\b[^>]*>/giu;
 
 /**
  * Default planning instruction sent when a user submits `/plan` with no trailing text
@@ -64,11 +68,52 @@ export function stripLeadingPlanCommandForProvider(text: string): string {
 }
 
 /**
- * Strips `<proposed_plan>...</proposed_plan>` wrapper tags from displayed assistant prose if needed
- * while keeping inner markdown readable.
+ * Strips `<proposed_plan>` / `</proposed_plan>` wrapper tags from displayed assistant prose
+ * while keeping inner markdown readable (including streaming unclosed tags).
  */
 export function unwrapProposedPlanTags(text: string): string {
-  return text.replace(CLOSED_PROPOSED_PLAN_BLOCK_PATTERN, (_match) => _match);
+  return text
+    .replace(PROPOSED_PLAN_TAG_PATTERN, (_match, inner: string) => inner.trim())
+    .replace(STRAY_PROPOSED_PLAN_TAG_PATTERN, "")
+    .replace(STRAY_WALKTHROUGH_TAG_PATTERN, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/**
+ * Removes complete (and optional streaming unclosed) `<proposed_plan>...</proposed_plan>` blocks
+ * from assistant prose once a dedicated ProposedPlanCard is already displayed, preventing both
+ * raw XML tag leakage and duplicate full-plan walls of text.
+ */
+export function stripProposedPlanBlocks(
+  text: string,
+  options?: { readonly stripUnclosedTail?: boolean },
+): string {
+  let cleaned = text.replace(CLOSED_PROPOSED_PLAN_BLOCK_PATTERN, "");
+  if (options?.stripUnclosedTail) {
+    cleaned = cleaned.replace(UNCLOSED_PROPOSED_PLAN_TAIL_PATTERN, "");
+  }
+  return cleaned
+    .replace(STRAY_PROPOSED_PLAN_TAG_PATTERN, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/**
+ * Extracts a structured walkthrough block wrapped in `<walkthrough>...</walkthrough>`.
+ */
+export function extractWalkthroughFromAssistantText(text: string): string | null {
+  if (!text || text.trim().length === 0) return null;
+  let lastBlock: string | null = null;
+  WALKTHROUGH_TAG_PATTERN.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = WALKTHROUGH_TAG_PATTERN.exec(text)) !== null) {
+    const inner = (match[1] ?? "").trim();
+    if (inner.length > 0) {
+      lastBlock = inner;
+    }
+  }
+  return lastBlock;
 }
 
 /**

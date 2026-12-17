@@ -430,6 +430,64 @@ describe("client terminal disposition", () => {
     assert.equal(acpPermissionDisposition(planPolicy, permissionRequest("execute")), "deny");
     assert.equal(acpClientExecuteDisposition(planPolicy), "deny");
   });
+
+  it("allows strictly read-only inspection commands and managed plan markdown writes in plan mode", () => {
+    const managedDir = NodePath.resolve(process.cwd(), ".prismux", "artifacts", "demo", "thread-1");
+    const planPolicy: AcpRuntimePolicy = {
+      runtimeMode: "full-access",
+      interactionMode: "plan",
+      cwd,
+      approvalPolicy: "never",
+      sandboxPolicy: { type: "dangerFullAccess" },
+      managedArtifactRoots: [managedDir],
+    };
+
+    const execReq = (cmd: string): EffectAcpSchema.RequestPermissionRequest => ({
+      options: [],
+      sessionId: "permission-session",
+      toolCall: {
+        kind: "execute",
+        title: "Run command",
+        rawInput: { CommandLine: cmd },
+        toolCallId: "exec-call",
+      },
+    });
+
+    assert.equal(
+      acpPermissionDisposition(
+        planPolicy,
+        execReq("Get-ChildItem -Force | Select-Object Name, Mode, Length"),
+      ),
+      "allow",
+    );
+    assert.equal(acpPermissionDisposition(planPolicy, execReq("git status --short")), "allow");
+    assert.equal(acpPermissionDisposition(planPolicy, execReq("git diff HEAD~1")), "allow");
+    assert.equal(acpPermissionDisposition(planPolicy, execReq("rm -rf dist")), "deny");
+    assert.equal(
+      acpPermissionDisposition(planPolicy, execReq("Get-ChildItem > listing.txt")),
+      "deny",
+    );
+    assert.equal(
+      acpPermissionDisposition(planPolicy, execReq("git status && git commit -m x")),
+      "deny",
+    );
+
+    // Writing plan markdown inside managedArtifactRoots is allowed; workspace source edits stay denied.
+    assert.equal(
+      acpPermissionDisposition(
+        planPolicy,
+        permissionRequest("edit", [{ path: NodePath.join(managedDir, "plans", "plan.md") }]),
+      ),
+      "allow",
+    );
+    assert.equal(
+      acpPermissionDisposition(
+        planPolicy,
+        permissionRequest("edit", [{ path: NodePath.join(cwd, "src", "index.ts") }]),
+      ),
+      "deny",
+    );
+  });
 });
 
 describe("makeAcpClientPolicyGrants", () => {

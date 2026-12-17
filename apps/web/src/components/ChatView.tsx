@@ -2267,15 +2267,34 @@ export default function ChatView(props: ChatViewProps) {
   ]);
   const openProposedPlanInSidebarStable = useStableCallback(
     (plan: {
-      readonly id: import("@prismux/core-contracts").PlanId;
+      readonly id?: import("@prismux/core-contracts").PlanId | undefined;
       readonly planMarkdown: string;
     }) => {
       if (!activeThreadRef) return;
       useRightPanelStore.getState().openPlan(
         activeThreadRef,
         {
-          planId: plan.id,
+          ...(plan.id !== undefined ? { planId: plan.id } : {}),
           title: proposedPlanTitle(plan.planMarkdown) ?? undefined,
+          artifactKind: "plan",
+        },
+        false,
+      );
+      if (inSplitWorkspace) {
+        useRightPanelStore.getState().setSplitGlobalWallpaperOpen(false);
+        useRightPanelStore.getState().setSplitDockOpen(true);
+      }
+    },
+  );
+  const openWalkthroughInSidebarStable = useStableCallback(
+    (input: { readonly title?: string | undefined; readonly markdown: string }) => {
+      if (!activeThreadRef) return;
+      useRightPanelStore.getState().openPlan(
+        activeThreadRef,
+        {
+          title: input.title ?? gt("Walkthrough"),
+          artifactKind: "walkthrough",
+          walkthroughMarkdown: input.markdown,
         },
         false,
       );
@@ -2358,6 +2377,57 @@ export default function ChatView(props: ChatViewProps) {
       setExecutingPlanId((current) => (current === plan.id ? null : current));
     },
   );
+  // Global Ctrl+Enter / Cmd+Enter shortcut to execute the latest unimplemented Implementation Plan
+  // (mirrors AGY Desktop's "Proceed Ctrl+↵" CTA while never stealing Enter when typing text in composer).
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- subscribes to window keydown for plan shortcut
+  useEffect(() => {
+    if (
+      embedded ||
+      !isServerThread ||
+      !canOperateThread ||
+      isWorking ||
+      executingPlanId !== null ||
+      latestThreadProposedPlan === null ||
+      latestThreadProposedPlan.implemented ||
+      latestThreadProposedPlan.streaming
+    ) {
+      return;
+    }
+    const handlePlanProceedShortcut = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey) return;
+      if (event.key !== "Enter" || (!event.ctrlKey && !event.metaKey)) return;
+      const activeEl = document.activeElement;
+      if (activeEl instanceof HTMLElement) {
+        const isEditable =
+          activeEl.tagName === "TEXTAREA" ||
+          activeEl.tagName === "INPUT" ||
+          activeEl.isContentEditable;
+        if (isEditable) {
+          const textContent =
+            activeEl instanceof HTMLTextAreaElement || activeEl instanceof HTMLInputElement
+              ? activeEl.value
+              : (activeEl.textContent ?? "");
+          if (textContent.trim().length > 0) return;
+        }
+      }
+      event.preventDefault();
+      void executeProposedPlanStable({
+        id: latestThreadProposedPlan.id,
+        status: latestThreadProposedPlan.status,
+        planMarkdown: latestThreadProposedPlan.planMarkdown,
+      });
+    };
+    window.addEventListener("keydown", handlePlanProceedShortcut);
+    return () => window.removeEventListener("keydown", handlePlanProceedShortcut);
+  }, [
+    canOperateThread,
+    embedded,
+    executeProposedPlanStable,
+    executingPlanId,
+    isServerThread,
+    isWorking,
+    latestThreadProposedPlan,
+  ]);
   const queuedRunsControlRef = useRef<QueuedRunsControlHandle>(null);
 
   const {
@@ -4738,6 +4808,7 @@ export default function ChatView(props: ChatViewProps) {
               onSendAppMessage={sendAppMessageStable}
               onExecuteProposedPlan={executeProposedPlanStable}
               onOpenProposedPlanInSidebar={openProposedPlanInSidebarStable}
+              onOpenWalkthroughInSidebar={openWalkthroughInSidebarStable}
               executingPlanId={executingPlanId}
               isRevertingCheckpoint={isRevertingCheckpoint}
               onImageExpand={onExpandTimelineImageStable}

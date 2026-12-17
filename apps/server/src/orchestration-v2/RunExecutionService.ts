@@ -46,6 +46,10 @@ import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import {
+  persistWorkspaceArtifactDocument,
+  resolveManagedArtifactThreadDirSync,
+} from "../workspaceArtifactsDirectory.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@prismux/provider-core/server/IdAllocator";
@@ -1680,6 +1684,32 @@ export const layer: Layer.Layer<
             }
           }
           if (event.type === "plan.updated") {
+            if (event.plan.kind === "proposed_plan" && event.plan.markdown.trim().length > 0) {
+              const planToPersist = event.plan;
+              const artifactCwd = input.runtimePolicy.cwd;
+              yield* serverSettings.getSettings.pipe(
+                Effect.orElseSucceed(() => ({
+                  artifactLocationMode: null,
+                  artifactsDirectory: "",
+                })),
+                Effect.flatMap((settings) =>
+                  Effect.promise(() =>
+                    persistWorkspaceArtifactDocument({
+                      kind: "plan",
+                      id: String(planToPersist.id),
+                      markdown: planToPersist.markdown,
+                      threadId: String(planToPersist.threadId),
+                      projectRoot: artifactCwd,
+                      turnId: String(input.run.id),
+                      artifactLocationMode: settings.artifactLocationMode,
+                      artifactsDirectory: settings.artifactsDirectory,
+                    }),
+                  ),
+                ),
+                Effect.ignore,
+                Effect.forkIn(scope),
+              );
+            }
             if (event.plan.kind === "todo_list" && event.plan.threadId === input.run.threadId) {
               const todoPlan = event.plan;
               yield* Ref.update(openRunOwnedTodoPlans, (current) => {
@@ -2440,6 +2470,25 @@ export const layer: Layer.Layer<
           mcpAppModelContext,
           input.run.threadId,
         );
+        const artifactSettings = yield* serverSettings.getSettings.pipe(
+          Effect.orElseSucceed(() => ({
+            artifactLocationMode: null,
+            artifactsDirectory: "",
+          })),
+        );
+        const managedArtifactThreadDir = resolveManagedArtifactThreadDirSync({
+          artifactLocationMode: artifactSettings.artifactLocationMode,
+          artifactsDirectory: artifactSettings.artifactsDirectory,
+          projectRoot: input.runtimePolicy.cwd,
+          threadId: String(input.run.threadId),
+        });
+        const enrichedRuntimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy = {
+          ...input.runtimePolicy,
+          managedArtifactRoots: [
+            ...(input.runtimePolicy.managedArtifactRoots ?? []),
+            managedArtifactThreadDir,
+          ],
+        };
         const turnInput = {
           appThread: input.appThread,
           threadId: input.run.threadId,
@@ -2459,7 +2508,7 @@ export const layer: Layer.Layer<
           providerThread: input.providerThread,
           message: input.message,
           modelSelection: input.modelSelection,
-          runtimePolicy: input.runtimePolicy,
+          runtimePolicy: enrichedRuntimePolicy,
           ...(appContext.length === 0 ? {} : { appContext }),
         };
         // Check after the context read: ingestion can settle the run while
