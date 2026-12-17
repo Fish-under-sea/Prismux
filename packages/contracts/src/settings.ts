@@ -1508,6 +1508,10 @@ export const StorageCleanupSettings = Schema.Struct({
   worktreeOnMerge: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   worktreeOnDelete: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   worktreeUnchanged: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  artifactOnDelete: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  artifactArchivedAfterDays: StorageRetentionDays.pipe(
+    Schema.withDecodingDefault(Effect.succeed(30)),
+  ),
   browserArtifactsAfterDays: StorageRetentionDays.pipe(
     Schema.withDecodingDefault(Effect.succeed(14)),
   ),
@@ -1547,6 +1551,18 @@ export function resolveEffectiveWorktreeLocationMode(settings: {
   return (settings.worktreesDirectory ?? "").trim() !== "" ? "custom" : "project-sibling";
 }
 
+export type ArtifactLocationMode = WorktreeLocationMode;
+
+export function resolveEffectiveArtifactLocationMode(settings: {
+  readonly artifactLocationMode?: WorktreeLocationMode | null | undefined;
+  readonly artifactsDirectory?: string | undefined;
+}): ArtifactLocationMode {
+  if (settings.artifactLocationMode != null) {
+    return settings.artifactLocationMode;
+  }
+  return (settings.artifactsDirectory ?? "").trim() !== "" ? "custom" : "project-sibling";
+}
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1562,6 +1578,14 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
   worktreesDirectory: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  artifactLocationMode: Schema.NullOr(WorktreeLocationMode).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  artifactsDirectory: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /** Server-maintained history keeps old artifact directories eligible for cleanup. */
+  previousArtifactsDirectories: Schema.Array(TrimmedString).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
   /** macOS only, Labs beta: clone new worktrees from a cached checkout instead of writing every file. */
   fastWorktreeCheckout: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Server-maintained history keeps old worktrees eligible for cleanup and review diffs. */
@@ -2109,12 +2133,16 @@ export const ServerSettingsPatch = Schema.Struct({
       worktreeOnMerge: Schema.optionalKey(Schema.Boolean),
       worktreeOnDelete: Schema.optionalKey(Schema.Boolean),
       worktreeUnchanged: Schema.optionalKey(Schema.Boolean),
+      artifactOnDelete: Schema.optionalKey(Schema.Boolean),
+      artifactArchivedAfterDays: Schema.optionalKey(StorageRetentionDays),
       browserArtifactsAfterDays: Schema.optionalKey(StorageRetentionDays),
       logsAfterDays: Schema.optionalKey(StorageRetentionDays),
     }),
   ),
   worktreeLocationMode: Schema.optionalKey(Schema.NullOr(WorktreeLocationMode)),
   worktreesDirectory: Schema.optionalKey(TrimmedString),
+  artifactLocationMode: Schema.optionalKey(Schema.NullOr(WorktreeLocationMode)),
+  artifactsDirectory: Schema.optionalKey(TrimmedString),
   fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
   responseStreamingMode: Schema.optionalKey(ResponseStreamingMode),
   enableProviderUpdateChecks: Schema.optionalKey(Schema.Boolean),
