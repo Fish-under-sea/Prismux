@@ -15,7 +15,6 @@ import {
   CircleAlert,
   Download,
   FolderOpen,
-  Globe,
   Loader2,
   RefreshCw,
   ShieldCheck,
@@ -79,7 +78,6 @@ export function DeviceBootstrapPanel(props: {
   readonly state: DeviceServiceState;
   readonly compact?: boolean;
   readonly collapsible?: boolean;
-  readonly onOpenBrowserMobileViewport?: () => void;
   readonly onCompleted?: () => void;
 }) {
   const gt = useGT();
@@ -606,19 +604,6 @@ export function DeviceBootstrapPanel(props: {
                 </>
               )}
             </Button>
-            {props.onOpenBrowserMobileViewport ? (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={isRunning}
-                onClick={props.onOpenBrowserMobileViewport}
-              >
-                <Globe className="size-3.5" />
-                <span>
-                  <T>Use browser mobile viewport instead</T>
-                </span>
-              </Button>
-            ) : null}
           </div>
         </div>
       ) : null}

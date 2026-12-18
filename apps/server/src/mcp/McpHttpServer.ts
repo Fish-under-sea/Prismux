@@ -41,6 +41,7 @@ import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
 import * as IssueService from "../issue/IssueService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import { resolveThreadManagedArtifactLocation } from "./threadArtifactLocation.ts";
 import * as VcsDriver from "../vcs/VcsDriver.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
@@ -679,6 +680,7 @@ const screenshotSiteSlug = (rawUrl: string): string => {
 const saveScreenshot = Effect.fn("McpHttpServer.saveScreenshot")(function* (
   pageUrl: string,
   data: Uint8Array,
+  threadId?: ThreadId,
 ) {
   const config = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -687,8 +689,15 @@ const saveScreenshot = Effect.fn("McpHttpServer.saveScreenshot")(function* (
   const random = yield* SecureRandom.SecureRandom;
   const unique = (yield* random.uuidV4()).slice(0, 8);
   const fileName = `browser-screenshot-${screenshotSiteSlug(pageUrl)}-${millis.toString(36)}-${unique}.png`;
-  const screenshotPath = path.join(config.browserArtifactsDir, fileName);
-  yield* fileSystem.makeDirectory(config.browserArtifactsDir, { recursive: true }).pipe(
+  let targetDir = config.browserArtifactsDir;
+  if (threadId !== undefined) {
+    const resolved = yield* resolveThreadManagedArtifactLocation(threadId);
+    if (resolved.projectRoot !== null || resolved.settingsAvailable) {
+      targetDir = resolved.location.screenshotsDir;
+    }
+  }
+  const screenshotPath = path.join(targetDir, fileName);
+  yield* fileSystem.makeDirectory(targetDir, { recursive: true }).pipe(
     Effect.andThen(fileSystem.writeFile(screenshotPath, data)),
     Effect.mapError((cause) => new PreviewScreenshotSaveError({ screenshotPath, cause })),
   );
@@ -792,6 +801,8 @@ const registerPreviewInspect = Effect.fn("McpHttpServer.registerPreviewInspect")
   const saveServices = yield* Effect.context<
     ServerConfig.ServerConfig | FileSystem.FileSystem | Path.Path | SecureRandom.SecureRandom
   >();
+  const projectServiceOpt = yield* Effect.serviceOption(ProjectService.ProjectService);
+  const serverSettingsOpt = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const built = yield* decodeAsAdvertised(PreviewInspectToolkit);
   const tool = PreviewInspectTool;
   yield* server.addTool({
@@ -867,6 +878,7 @@ const registerPreviewInspect = Effect.fn("McpHttpServer.registerPreviewInspect")
                       fullScreenshot
                         ? new Uint8Array(Buffer.from(fullScreenshot.data, "base64"))
                         : png,
+                      invocation.thread?.threadId,
                     )
                   : undefined;
               // Providers replay images on later requests, and some reject them; include images only when requested.
@@ -921,6 +933,12 @@ const registerPreviewInspect = Effect.fn("McpHttpServer.registerPreviewInspect")
             }),
           ),
           Effect.provide(saveServices),
+          Option.isSome(projectServiceOpt)
+            ? Effect.provideService(ProjectService.ProjectService, projectServiceOpt.value)
+            : (e) => e,
+          Option.isSome(serverSettingsOpt)
+            ? Effect.provideService(ServerSettings.ServerSettingsService, serverSettingsOpt.value)
+            : (e) => e,
           Effect.matchCauseEffect({
             onFailure: previewInspectFailure(action),
             onSuccess: Effect.succeed,
@@ -1073,6 +1091,8 @@ const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreensh
   const devices = yield* DeviceService.DeviceService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const projectServiceOpt = yield* Effect.serviceOption(ProjectService.ProjectService);
+  const serverSettingsOpt = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const built = yield* decodeAsAdvertised(DeviceScreenshotToolkit);
   yield* registerImageTool(
     DeviceScreenshotTool,
@@ -1086,6 +1106,12 @@ const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreensh
         Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
         Option.isSome(serverConfigOpt)
           ? Effect.provideService(ServerConfig.ServerConfig, serverConfigOpt.value)
+          : (e) => e,
+        Option.isSome(projectServiceOpt)
+          ? Effect.provideService(ProjectService.ProjectService, projectServiceOpt.value)
+          : (e) => e,
+        Option.isSome(serverSettingsOpt)
+          ? Effect.provideService(ServerSettings.ServerSettingsService, serverSettingsOpt.value)
           : (e) => e,
       ),
     "screenshot",

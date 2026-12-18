@@ -32,9 +32,20 @@ import {
 } from "../../../device/DeviceFullControl.ts";
 import * as DeviceService from "../../../device/DeviceService.ts";
 import { threadWorkspaceRoot } from "../../../project/threadWorkspaceRoot.ts";
+import {
+  prepareThreadDevicePullPath,
+  prepareThreadRecordingOutputPath,
+} from "../../../workspaceArtifactsDirectory.ts";
+import { resolveThreadManagedArtifactLocation } from "../../threadArtifactLocation.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { DeviceScreenshotToolkit, DeviceStandardToolkit, DeviceToolkit } from "./tools.ts";
+
+const activeDeviceRecordingPaths = new Map<string, string>();
+
+function deviceRecordingKey(threadId: string, hostId: string, deviceId: string): string {
+  return `${threadId}\u0000${hostId}\u0000${deviceId}`;
+}
 
 function agentDeviceTargetArgs(device: DeviceSummary): ReadonlyArray<string> {
   return device.platform === "ios"
@@ -973,8 +984,9 @@ const handlers = {
         const shot = yield* devices.screenshot(target);
         const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
         const baseDir = Option.isSome(serverConfigOpt) ? serverConfigOpt.value.baseDir : undefined;
+        const { location } = yield* resolveThreadManagedArtifactLocation(scope.thread.threadId);
         const filePath = yield* Effect.promise(() =>
-          persistDeviceScreenshotPng(shot.png, target.deviceId, baseDir),
+          persistDeviceScreenshotPng(shot.png, target.deviceId, baseDir, location.screenshotsDir),
         );
         screenshot = {
           mimeType: "image/png",
@@ -1446,10 +1458,18 @@ const handlers = {
           })
           .pipe(Effect.ignore);
       }
+      let effectiveParams = input;
+      if (input.action === "pull" && !input.localPath) {
+        const { location } = yield* resolveThreadManagedArtifactLocation(scope.thread.threadId);
+        const defaultPullPath = yield* Effect.promise(() =>
+          prepareThreadDevicePullPath(location, input.devicePath),
+        );
+        effectiveParams = { ...input, localPath: defaultPullPath };
+      }
       const result = yield* executeDeviceFile({
         ready,
         device: deviceSummary,
-        params: input,
+        params: effectiveParams,
         allowRemotePrivileged: priv.allowRemoteDevicePrivilegedControl,
       });
       yield* recordAudit(devices, {
@@ -1593,6 +1613,16 @@ const handlers = {
         hostId: target.hostId,
         deviceId: target.deviceId,
       });
+      const recKey = deviceRecordingKey(scope.thread.threadId, target.hostId, target.deviceId);
+      let resolvedOutputPath = input.outputPath;
+      if (input.action === "start" && !resolvedOutputPath) {
+        const { location } = yield* resolveThreadManagedArtifactLocation(scope.thread.threadId);
+        resolvedOutputPath = yield* Effect.promise(() =>
+          prepareThreadRecordingOutputPath(location, `device-${target.deviceId}`, "mp4"),
+        );
+      } else if (input.action === "stop" && !resolvedOutputPath) {
+        resolvedOutputPath = activeDeviceRecordingPaths.get(recKey);
+      }
       const cliArgs =
         input.action === "start"
           ? [
@@ -1600,7 +1630,7 @@ const handlers = {
               "start",
               "--scope",
               "device",
-              ...(input.outputPath ? [input.outputPath] : []),
+              ...(resolvedOutputPath ? [resolvedOutputPath] : []),
             ]
           : ["record", "stop"];
       if (typeof devices.reportAgentActivity === "function") {
@@ -1626,6 +1656,11 @@ const handlers = {
       const current = yield* devices.state;
       const deviceSummary = resolveDeviceSummary(current, target);
       const ok = res.code === 0;
+      if (ok && input.action === "start" && resolvedOutputPath) {
+        activeDeviceRecordingPaths.set(recKey, resolvedOutputPath);
+      } else if (input.action === "stop") {
+        activeDeviceRecordingPaths.delete(recKey);
+      }
       yield* recordAudit(devices, {
         threadId: scope.thread.threadId,
         hostId: target.hostId,
@@ -1651,8 +1686,16 @@ const handlers = {
         device: deviceSummary,
         action: input.action,
         recording: input.action === "start",
-        ...(input.outputPath ? { outputPath: input.outputPath } : {}),
-        summary: output || (input.action === "start" ? "录屏已开始" : "录屏已停止"),
+        ...(resolvedOutputPath ? { outputPath: resolvedOutputPath } : {}),
+        summary:
+          output ||
+          (input.action === "start"
+            ? resolvedOutputPath
+              ? `录屏已开始（将保存至 ${resolvedOutputPath}）`
+              : "录屏已开始"
+            : resolvedOutputPath
+              ? `录屏已停止并保存至 ${resolvedOutputPath}`
+              : "录屏已停止"),
       };
     }).pipe(Effect.mapError(toolError)),
   ),
@@ -1668,8 +1711,9 @@ const handlers = {
       const shot = yield* devices.screenshot(target);
       const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
       const baseDir = Option.isSome(serverConfigOpt) ? serverConfigOpt.value.baseDir : undefined;
+      const { location } = yield* resolveThreadManagedArtifactLocation(scope.thread.threadId);
       const filePath = yield* Effect.promise(() =>
-        persistDeviceScreenshotPng(shot.png, target.deviceId, baseDir),
+        persistDeviceScreenshotPng(shot.png, target.deviceId, baseDir, location.screenshotsDir),
       );
       return {
         device: shot.device,

@@ -3693,6 +3693,9 @@ export class DaemonRpcServer {
         ...(typeof rawBody["archivedArtifactRetentionDays"] === "number"
           ? { archivedArtifactRetentionDays: rawBody["archivedArtifactRetentionDays"] }
           : {}),
+        ...(typeof rawBody["sessionMediaRetentionDays"] === "number"
+          ? { sessionMediaRetentionDays: rawBody["sessionMediaRetentionDays"] }
+          : {}),
         ...(typeof rawBody["autoCleanDisposableOverQuota"] === "boolean"
           ? { autoCleanDisposableOverQuota: rawBody["autoCleanDisposableOverQuota"] }
           : {}),

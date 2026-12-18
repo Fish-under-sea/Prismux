@@ -46,12 +46,6 @@ export const PreviewRenderedViewportSize = Schema.Struct({
 export type PreviewRenderedViewportSize = typeof PreviewRenderedViewportSize.Type;
 
 export const PREVIEW_VIEWPORT_PRESET_IDS = [
-  "iphone-16-pro",
-  "iphone-se",
-  "pixel-8",
-  "xiaomi-huawei-360",
-  "foldable-unfolded",
-  "ipad-mini",
   "iphone-xr",
   "iphone-12-pro",
   "iphone-14-pro-max",
@@ -72,7 +66,17 @@ export const PREVIEW_VIEWPORT_PRESET_IDS = [
 export const PreviewViewportPresetId = Schema.Literals(PREVIEW_VIEWPORT_PRESET_IDS);
 export type PreviewViewportPresetId = typeof PreviewViewportPresetId.Type;
 
+export const RETIRED_MOBILE_SIMULATOR_PRESET_IDS = [
+  "iphone-16-pro",
+  "iphone-se",
+  "pixel-8",
+  "xiaomi-huawei-360",
+  "foldable-unfolded",
+  "ipad-mini",
+] as const;
+
 const LEGACY_PREVIEW_VIEWPORT_PRESET_IDS = [
+  ...RETIRED_MOBILE_SIMULATOR_PRESET_IDS,
   "desktop-1920x1080",
   "desktop-1440x900",
   "laptop-1366x768",

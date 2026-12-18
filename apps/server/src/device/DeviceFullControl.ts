@@ -21,7 +21,18 @@ import {
   LOCAL_DEVICE_HOST_ID,
 } from "@prismux/core-contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
+import {
+  findAndroidEmulatorGrpcEndpoint,
+  getAndroidEmulatorClipboardViaGrpc,
+  isAndroidShellClipboardUnsupported,
+  parseAndroidEmulatorConsolePort,
+  parseAndroidShellClipboardText,
+  pickFreeLoopbackPort,
+  setAndroidEmulatorClipboardViaGrpc,
+  type EmulatorGrpcEndpoint,
+} from "./AndroidClipboard.ts";
 import {
   normalizeDeviceLocale,
   readDeviceDetail,
@@ -51,6 +62,54 @@ const backgroundJobs = new Map<string, BackgroundJob>();
 
 const androidShellWord = (value: string) =>
   /^[\w@%+=:,./-]+$/u.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+
+const resolveLocalEmulatorGrpcEndpoint = Effect.fn(
+  "DeviceFullControl.resolveLocalEmulatorGrpcEndpoint",
+)(function* (
+  ready: DeviceHostReady,
+  device: DeviceSummary,
+): Effect.fn.Return<EmulatorGrpcEndpoint | null> {
+  if (device.hostId !== LOCAL_DEVICE_HOST_ID || device.platform !== "android") {
+    return null;
+  }
+  if (parseAndroidEmulatorConsolePort(device.id) === null) {
+    return null;
+  }
+  const existing = findAndroidEmulatorGrpcEndpoint(device.id);
+  if (existing !== null) {
+    return existing;
+  }
+  const port = yield* Effect.tryPromise(() => pickFreeLoopbackPort()).pipe(
+    Effect.catchCause(() => Effect.succeed(null)),
+  );
+  if (port === null) {
+    return null;
+  }
+  const res = yield* ready
+    .run("adb", ["-s", device.id, "emu", "grpc", String(port)], { timeoutMs: 5_000 })
+    .pipe(Effect.catchCause(() => Effect.succeed(null)));
+  if (res === null || res.code !== 0 || `${res.stdout}\n${res.stderr}`.includes("KO:")) {
+    return null;
+  }
+  for (let probe = 0; probe < 12; probe += 1) {
+    const activated = findAndroidEmulatorGrpcEndpoint(device.id);
+    if (activated !== null) {
+      return activated;
+    }
+    yield* Effect.sleep("50 millis");
+  }
+  const reportedPort = Number(
+    /["']?port["']?\s*:\s*["']?(\d+)/iu.exec(`${res.stdout}\n${res.stderr}`)?.[1] ??
+      /\bport\s+(\d+)/iu.exec(`${res.stdout}\n${res.stderr}`)?.[1],
+  );
+  return {
+    port:
+      Number.isInteger(reportedPort) && reportedPort > 0 && reportedPort <= 65_535
+        ? reportedPort
+        : port,
+    token: null,
+  };
+});
 
 function capString(
   value: string,
@@ -788,6 +847,7 @@ export const executeDeviceFile = Effect.fn("DeviceFullControl.executeDeviceFile"
             device,
             action: "pull",
             ok: pullRes.code === 0,
+            localPath: params.localPath,
             summary:
               pullRes.code === 0
                 ? `Pulled ${params.devicePath} -> ${params.localPath} (root)`
@@ -805,6 +865,7 @@ export const executeDeviceFile = Effect.fn("DeviceFullControl.executeDeviceFile"
           device,
           action: "pull",
           ok: res.code === 0,
+          localPath: params.localPath,
           summary:
             res.code === 0
               ? `Pulled ${params.devicePath} -> ${params.localPath}`
@@ -1031,17 +1092,60 @@ export const executeDeviceSystem = Effect.fn("DeviceFullControl.executeDeviceSys
         };
       }
       case "clipboard_get": {
-        const res = isAndroid
-          ? yield* ready.run("adb", ["-s", device.id, "shell", "cmd", "clipboard", "get"], {
-              timeoutMs: 10_000,
-            })
-          : yield* ready.run("xcrun", ["simctl", "pbpaste", device.id], { timeoutMs: 10_000 });
+        if (!isAndroid) {
+          const res = yield* ready.run("xcrun", ["simctl", "pbpaste", device.id], {
+            timeoutMs: 10_000,
+          });
+          return {
+            device,
+            action: params.action,
+            ok: res.code === 0,
+            summary: res.code === 0 ? "Read device clipboard" : `pbpaste failed: ${res.stderr}`,
+            value: res.stdout,
+          };
+        }
+        const grpcEndpoint = yield* resolveLocalEmulatorGrpcEndpoint(ready, device);
+        if (grpcEndpoint) {
+          const grpcText = yield* Effect.tryPromise({
+            try: () => getAndroidEmulatorClipboardViaGrpc(grpcEndpoint),
+            catch: (cause) =>
+              new DeviceToolUnavailableError({
+                reason: cause instanceof Error ? cause.message : String(cause),
+              }),
+          }).pipe(Effect.option);
+          if (Option.isSome(grpcText)) {
+            return {
+              device,
+              action: params.action,
+              ok: true,
+              summary: "Read device clipboard (emulator gRPC)",
+              value: grpcText.value,
+            };
+          }
+        }
+        const res = yield* ready.run(
+          "adb",
+          ["-s", device.id, "shell", "cmd", "clipboard", "get", "text"],
+          { timeoutMs: 10_000 },
+        );
+        if (isAndroidShellClipboardUnsupported(res.stdout, res.stderr)) {
+          return {
+            device,
+            action: params.action,
+            ok: false,
+            summary:
+              "Android shell `cmd clipboard` is unavailable on this build and emulator gRPC clipboard was unreachable.",
+          };
+        }
         return {
           device,
           action: params.action,
           ok: res.code === 0,
-          summary: "Read device clipboard",
-          value: res.stdout,
+          summary:
+            res.code === 0
+              ? "Read device clipboard"
+              : `clipboard_get failed: ${res.stderr.trim() || res.stdout.trim()}`,
+          value: parseAndroidShellClipboardText(res.stdout),
         };
       }
       case "clipboard_set": {
@@ -1050,30 +1154,70 @@ export const executeDeviceSystem = Effect.fn("DeviceFullControl.executeDeviceSys
             reason: "clipboard_set requires `text`.",
           });
         }
-        const res = isAndroid
-          ? yield* ready.run(
-              "adb",
-              [
-                "-s",
-                device.id,
-                "shell",
-                "cmd",
-                "clipboard",
-                "set",
-                "text",
-                androidShellWord(params.text),
-              ],
-              { timeoutMs: 10_000 },
-            )
-          : yield* ready.run("xcrun", ["simctl", "pbcopy", device.id], {
-              stdin: params.text,
-              timeoutMs: 10_000,
-            });
+        if (!isAndroid) {
+          const res = yield* ready.run("xcrun", ["simctl", "pbcopy", device.id], {
+            stdin: params.text,
+            timeoutMs: 10_000,
+          });
+          return {
+            device,
+            action: params.action,
+            ok: res.code === 0,
+            summary: res.code === 0 ? "Updated device clipboard" : `pbcopy failed: ${res.stderr}`,
+          };
+        }
+        const grpcEndpoint = yield* resolveLocalEmulatorGrpcEndpoint(ready, device);
+        if (grpcEndpoint) {
+          const grpcOk = yield* Effect.tryPromise({
+            try: () => setAndroidEmulatorClipboardViaGrpc(grpcEndpoint, params.text!),
+            catch: (cause) =>
+              new DeviceToolUnavailableError({
+                reason: cause instanceof Error ? cause.message : String(cause),
+              }),
+          }).pipe(
+            Effect.as(true),
+            Effect.catchCause(() => Effect.succeed(false)),
+          );
+          if (grpcOk) {
+            return {
+              device,
+              action: params.action,
+              ok: true,
+              summary: "Updated device clipboard (emulator gRPC)",
+            };
+          }
+        }
+        const res = yield* ready.run(
+          "adb",
+          [
+            "-s",
+            device.id,
+            "shell",
+            "cmd",
+            "clipboard",
+            "set",
+            "text",
+            androidShellWord(params.text),
+          ],
+          { timeoutMs: 10_000 },
+        );
+        if (isAndroidShellClipboardUnsupported(res.stdout, res.stderr)) {
+          return {
+            device,
+            action: params.action,
+            ok: false,
+            summary:
+              "Android shell `cmd clipboard` is unavailable on this build and emulator gRPC clipboard was unreachable.",
+          };
+        }
         return {
           device,
           action: params.action,
           ok: res.code === 0,
-          summary: "Updated device clipboard",
+          summary:
+            res.code === 0
+              ? "Updated device clipboard"
+              : `clipboard_set failed: ${res.stderr.trim() || res.stdout.trim()}`,
         };
       }
       case "permission_grant":

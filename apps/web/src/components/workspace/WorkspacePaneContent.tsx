@@ -89,9 +89,6 @@ const ThreadPullRequestsPanel = lazy(() =>
     default: module.ThreadPullRequestsPanel,
   })),
 );
-const PhoneSimulatorBlankStage = lazy(() =>
-  import("../RightPanelTabs").then((module) => ({ default: module.PhoneSimulatorBlankStage })),
-);
 
 const GENERIC_SESSION_LABELS = new Set([
   "新会话",
@@ -793,16 +790,6 @@ function EmbeddedBrowserTabView(props: {
   );
 }
 
-function EmbeddedSimulatorTabView() {
-  return (
-    <PrismuxStageFrame innerDataAttributes={{ "data-workspace-simulator-pane": "true" }}>
-      <Suspense fallback={null}>
-        <PhoneSimulatorBlankStage />
-      </Suspense>
-    </PrismuxStageFrame>
-  );
-}
-
 function EmbeddedFilesTabView(props: {
   readonly tab: WorkspaceTab;
   readonly threadRef: ScopedThreadRef | null;
@@ -1132,7 +1119,7 @@ export const WorkspacePaneContent = memo(function WorkspacePaneContent(
         />
       );
     case "simulator":
-      return <EmbeddedSimulatorTabView />;
+      return <EmbeddedDeviceTabView tab={tab} threadRef={resolvedHostRef} />;
     case "files":
       return <EmbeddedFilesTabView key={tab.id} tab={tab} threadRef={resolvedHostRef} />;
     case "related":

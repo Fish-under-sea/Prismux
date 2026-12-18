@@ -147,12 +147,6 @@ export function DevicePanel(props: {
       : NO_DEVICE_PROBE_ATOM,
   );
 
-  const openBrowserMobileViewport = () => {
-    const store = useRightPanelStore.getState();
-    store.requestMobileSimulatorLaunch();
-    store.openBrowser(props.threadRef, null);
-  };
-
   const sessions = state.sessions.filter((session) => session.threadId === threadId);
   const activeSession = props.surface.target
     ? sessions.find(
@@ -465,11 +459,7 @@ export function DevicePanel(props: {
       <PreviewPanelShell mode={props.mode}>
         <div className="scrollbar-gutter-both flex size-full flex-col overflow-y-auto px-5 py-6">
           <div className="my-auto w-full">
-            <DeviceBootstrapPanel
-              environmentId={environmentId}
-              state={state}
-              onOpenBrowserMobileViewport={openBrowserMobileViewport}
-            />
+            <DeviceBootstrapPanel environmentId={environmentId} state={state} />
           </div>
         </div>
       </PreviewPanelShell>
@@ -570,11 +560,7 @@ export function DevicePanel(props: {
               >
                 {grouped.length === 0 ? (
                   <div className="w-full space-y-4">
-                    <DeviceBootstrapPanel
-                      environmentId={environmentId}
-                      state={state}
-                      onOpenBrowserMobileViewport={openBrowserMobileViewport}
-                    />
+                    <DeviceBootstrapPanel environmentId={environmentId} state={state} />
                     {state.hostStatus === "failed" && state.hostStatusDetail ? (
                       <p
                         className="mx-auto max-h-32 w-full max-w-xl overflow-y-auto whitespace-pre-line break-words text-left text-xs text-destructive"

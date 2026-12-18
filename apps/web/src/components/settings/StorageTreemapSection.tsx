@@ -5,6 +5,7 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   DatabaseIcon,
+  FilmIcon,
   FlameIcon,
   FolderGit2Icon,
   FolderOpenIcon,
@@ -99,6 +100,7 @@ const TIER_META: Record<
 
 const ORPHAN_RETENTION_DAY_OPTIONS = [0, 7, 14, 30, 60] as const;
 const ARTIFACT_RETENTION_DAY_OPTIONS = [0, 7, 14, 30, 60, 90] as const;
+const SESSION_MEDIA_RETENTION_DAY_OPTIONS = [0, 7, 14, 30, 60] as const;
 
 export interface StorageTreemapSectionProps {
   readonly id?: string | undefined;
@@ -416,6 +418,17 @@ export function StorageTreemapSection({
     "disposable",
   ).reduce((sum, item) => sum + item.bytes, 0);
   const cleanableManagedItems = collectCleanableNodesByTier(scopeCategories, "managed");
+  const allManagedItems = collectCleanableNodesByTier(
+    resolveScopeCategories(inventory, "all"),
+    "managed",
+  );
+  const cleanableSessionMediaItems = allManagedItems.filter(
+    (item) => item.cleanAction === "clean-session-media",
+  );
+  const cleanableSessionMediaBytes = cleanableSessionMediaItems.reduce(
+    (sum, item) => sum + item.bytes,
+    0,
+  );
   const managedRequest = buildScopeManagedCleanRequest(scopeCategories, selectedManagedIds);
 
   const surgingHighlights = inventory?.surgingHighlights ?? [];
@@ -428,6 +441,7 @@ export function StorageTreemapSection({
       stateDbWalMaintenance: true,
       orphanAttachmentRetentionDays: 14,
       archivedArtifactRetentionDays: 30,
+      sessionMediaRetentionDays: 14,
       autoCleanDisposableOverQuota: true,
       lastRunAt: null,
       lastRunFreedBytes: 0,
@@ -438,6 +452,20 @@ export function StorageTreemapSection({
     if (cleanableManagedItems.length === 0) return;
     setPendingSingleCleanNode(null);
     setSelectedManagedIds(new Set(cleanableManagedItems.map((entry) => entry.id)));
+    setManagedConfirmOpen(true);
+  };
+
+  const openSessionMediaConfirm = () => {
+    if (cleanableSessionMediaItems.length === 0) return;
+    setPendingSingleCleanNode(null);
+    const inCurrentScope = cleanableManagedItems.filter(
+      (item) => item.cleanAction === "clean-session-media",
+    );
+    if (inCurrentScope.length < cleanableSessionMediaItems.length) {
+      setActiveScope("all");
+      setDrillPathIds([]);
+    }
+    setSelectedManagedIds(new Set(cleanableSessionMediaItems.map((entry) => entry.id)));
     setManagedConfirmOpen(true);
   };
 
@@ -1025,6 +1053,37 @@ export function StorageTreemapSection({
                         type="button"
                         size="sm"
                         variant="outline"
+                        disabled={cleanableSessionMediaItems.length === 0 || cleaningMode !== null}
+                        onClick={openSessionMediaConfirm}
+                      >
+                        <FilmIcon className="size-3.5" />
+                        <T>Clean recordings & screenshots…</T>
+                        {cleanableSessionMediaBytes > 0 ? (
+                          <span className="font-mono text-2xs tabular-nums text-muted-foreground">
+                            ({formatBytes(cleanableSessionMediaBytes)})
+                          </span>
+                        ) : null}
+                      </Button>
+                    </span>
+                  }
+                />
+                <TooltipPopup side="top">
+                  {cleanableSessionMediaItems.length === 0
+                    ? gt("No session recordings, screenshots, or pulled device files detected.")
+                    : gt(
+                        "Clean browser/device recordings, screenshots, and pulled device files while keeping Plans and Walkthroughs intact.",
+                      )}
+                </TooltipPopup>
+              </Tooltip>
+
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <span className="inline-flex">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
                         disabled={cleanableManagedItems.length === 0 || cleaningMode !== null}
                         onClick={() => {
                           if (managedConfirmOpen) {
@@ -1222,10 +1281,52 @@ export function StorageTreemapSection({
                 <div className="flex items-center justify-between gap-3 rounded-lg border border-border/55 bg-muted/15 px-3 py-2 text-xs">
                   <div className="space-y-0.5">
                     <div className="font-medium text-foreground">
-                      <T>Archived Plan artifact retention</T>
+                      <T>Session media retention</T>
                     </div>
                     <div className="text-3xs text-muted-foreground">
-                      <T>Prunes Plan & walkthrough files for archived or deleted threads.</T>
+                      <T>
+                        Prunes recordings, screenshots, and pulled device files older than the
+                        selected window while keeping Plans intact.
+                      </T>
+                    </div>
+                  </div>
+                  <Select
+                    value={String(autoCleanupConfig.sessionMediaRetentionDays ?? 14)}
+                    disabled={savingAutoRules}
+                    onValueChange={(value) => {
+                      const days = Number(value);
+                      if (Number.isFinite(days)) {
+                        void handleUpdateAutoCleanup({ sessionMediaRetentionDays: days });
+                      }
+                    }}
+                  >
+                    <SelectTrigger size="sm" className="w-28 shrink-0">
+                      <SelectValue>
+                        {formatRetentionOptionLabel(
+                          autoCleanupConfig.sessionMediaRetentionDays ?? 14,
+                        )}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup align="end">
+                      {SESSION_MEDIA_RETENTION_DAY_OPTIONS.map((days) => (
+                        <SelectItem key={days} value={String(days)}>
+                          {formatRetentionOptionLabel(days)}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-border/55 bg-muted/15 px-3 py-2 text-xs">
+                  <div className="space-y-0.5">
+                    <div className="font-medium text-foreground">
+                      <T>Archived session artifact retention</T>
+                    </div>
+                    <div className="text-3xs text-muted-foreground">
+                      <T>
+                        Prunes Plans, Walkthroughs, recordings, and screenshots for archived or
+                        deleted threads.
+                      </T>
                     </div>
                   </div>
                   <Select

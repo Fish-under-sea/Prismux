@@ -1329,6 +1329,7 @@ export const DeviceToolFileResult = Schema.Struct({
   action: DeviceToolFileInput.fields.action,
   ok: Schema.Boolean,
   summary: Schema.String,
+  localPath: Schema.optional(Schema.String),
   entries: Schema.optional(Schema.Array(Schema.String)),
   content: Schema.optional(Schema.String),
   truncated: Schema.optional(Schema.Boolean),

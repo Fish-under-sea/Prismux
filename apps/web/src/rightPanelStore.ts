@@ -8,16 +8,8 @@ import {
   PlanId,
   RunId,
   ThreadId,
-  type DesktopPreviewColorScheme,
-  type PreviewViewportPresetId,
-  type PreviewViewportSetting,
   type ScopedThreadRef,
 } from "@prismux/core-contracts";
-import {
-  DEFAULT_MOBILE_SIMULATOR_PRESET_ID,
-  findPreviewViewportPreset,
-  resolvePreviewViewport,
-} from "@prismux/core-shared/previewViewport";
 import { msg } from "gt-react";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -596,25 +588,6 @@ interface RightPanelStoreState {
   activityBarOrder: RightPanelActivityItemId[];
   reorderActivityBar: (fromId: RightPanelActivityItemId, toId: RightPanelActivityItemId) => void;
   resetActivityBarOrder: () => void;
-  /** Transient launch intent & blank-stage state for one-click Phone Simulator mode (iPhone 16 Pro + bezel). */
-  pendingMobileSimulatorPresetId: PreviewViewportPresetId | null;
-  pendingMobileSimulatorSetting: Exclude<PreviewViewportSetting, { readonly _tag: "fill" }> | null;
-  mobileSimulatorLaunchSeq: number;
-  mobileSimulatorIdleActive: boolean;
-  mobileSimulatorBezelEnabled: boolean;
-  mobileSimulatorColorScheme: DesktopPreviewColorScheme;
-  requestMobileSimulatorLaunch: (presetId?: PreviewViewportPresetId) => void;
-  consumeMobileSimulatorLaunch: () => PreviewViewportPresetId | null;
-  consumeMobileSimulatorSetting: () => Exclude<
-    PreviewViewportSetting,
-    { readonly _tag: "fill" }
-  > | null;
-  setMobileSimulatorIdleActive: (active: boolean) => void;
-  setPendingMobileSimulatorSetting: (
-    setting: Exclude<PreviewViewportSetting, { readonly _tag: "fill" }> | null,
-  ) => void;
-  setMobileSimulatorBezelEnabled: (enabled: boolean) => void;
-  setMobileSimulatorColorScheme: (scheme: DesktopPreviewColorScheme) => void;
 }
 
 const EMPTY_THREAD_STATE: ThreadRightPanelState = {
@@ -2263,69 +2236,6 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           saveRightPanelActivityOrder(next);
           return { activityBarOrder: next };
         }),
-      pendingMobileSimulatorPresetId: null,
-      pendingMobileSimulatorSetting: null,
-      mobileSimulatorLaunchSeq: 0,
-      mobileSimulatorIdleActive: false,
-      mobileSimulatorBezelEnabled: true,
-      mobileSimulatorColorScheme: "system",
-      requestMobileSimulatorLaunch: (presetId = DEFAULT_MOBILE_SIMULATOR_PRESET_ID) =>
-        set((state) => {
-          let resolvedSetting: Exclude<PreviewViewportSetting, { readonly _tag: "fill" }> | null =
-            null;
-          try {
-            const candidate = resolvePreviewViewport({ mode: "preset", preset: presetId });
-            if (candidate._tag !== "fill") {
-              resolvedSetting = candidate;
-            }
-          } catch {
-            resolvedSetting = null;
-          }
-          return {
-            pendingMobileSimulatorPresetId: presetId,
-            pendingMobileSimulatorSetting: resolvedSetting,
-            mobileSimulatorIdleActive: true,
-            mobileSimulatorBezelEnabled: true,
-            mobileSimulatorLaunchSeq: state.mobileSimulatorLaunchSeq + 1,
-          };
-        }),
-      consumeMobileSimulatorLaunch: () => {
-        const preset = get().pendingMobileSimulatorPresetId;
-        if (preset === null) return null;
-        set({ pendingMobileSimulatorPresetId: null });
-        return preset;
-      },
-      consumeMobileSimulatorSetting: () => {
-        const state = get();
-        const setting = state.pendingMobileSimulatorSetting;
-        if (setting !== null) {
-          set({
-            pendingMobileSimulatorSetting: null,
-            pendingMobileSimulatorPresetId: null,
-          });
-          return setting;
-        }
-        const preset = state.pendingMobileSimulatorPresetId;
-        if (preset === null) return null;
-        set({ pendingMobileSimulatorPresetId: null });
-        try {
-          const candidate = resolvePreviewViewport({ mode: "preset", preset });
-          return candidate._tag !== "fill" ? candidate : null;
-        } catch {
-          return null;
-        }
-      },
-      setMobileSimulatorIdleActive: (active) => set({ mobileSimulatorIdleActive: active }),
-      setPendingMobileSimulatorSetting: (setting) =>
-        set({
-          pendingMobileSimulatorSetting: setting,
-          pendingMobileSimulatorPresetId:
-            setting?._tag === "preset"
-              ? (findPreviewViewportPreset(setting.presetId)?.id ?? null)
-              : null,
-        }),
-      setMobileSimulatorBezelEnabled: (enabled) => set({ mobileSimulatorBezelEnabled: enabled }),
-      setMobileSimulatorColorScheme: (scheme) => set({ mobileSimulatorColorScheme: scheme }),
     }),
     {
       name: RIGHT_PANEL_STORAGE_KEY,

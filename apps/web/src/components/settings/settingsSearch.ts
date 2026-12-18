@@ -335,11 +335,13 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "storage-artifacts-location",
-    title: msg("Plan & walkthrough artifact location"),
+    title: msg("Session artifacts, recordings & screenshots location"),
     to: "/settings/source-control",
     scope: "environment-defaults",
     searchTerms: [
-      msg("plan walkthrough artifact location folder directory path drive .prismux artifacts"),
+      msg(
+        "plan walkthrough recording screenshot video device pull artifact location folder directory path drive .prismux artifacts",
+      ),
     ],
   },
   {
