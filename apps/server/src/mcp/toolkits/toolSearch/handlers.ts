@@ -4,9 +4,9 @@ import * as Effect from "effect/Effect";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolExposure from "../../McpToolExposure.ts";
-import { ToolSearchToolkit } from "./tools.ts";
+import { ToolSearchOnlyToolkit, ToolSearchToolkit } from "./tools.ts";
 
-function extractGatewayToolErrorMessage(
+export function extractGatewayToolErrorMessage(
   tool: string,
   outcome: {
     readonly structuredContent?: unknown;
@@ -56,21 +56,25 @@ function extractGatewayToolErrorMessage(
   return `Tool '${tool}' returned an error.`;
 }
 
+const toolSearchHandler = McpToolAccess.readsAsCaller(({ query }: { readonly query: string }) =>
+  Effect.gen(function* () {
+    const scope = yield* McpInvocationContext.McpInvocationContext.pipe(
+      Effect.flatMap((current) => McpInvocationContext.requireThreadScope(current, "tool_search")),
+    );
+    const exposure = yield* McpToolExposure.McpToolExposure;
+    const mode = scope.toolExposureMode === "gateway" ? "gateway" : "deferred";
+    return {
+      tools: yield* exposure.search(scope.thread.providerSessionId, query, { mode }),
+    };
+  }),
+);
+
+export const layerToolSearchOnly = McpToolAccess.toLayer(ToolSearchOnlyToolkit, {
+  tool_search: toolSearchHandler,
+});
+
 export const layer = McpToolAccess.toLayer(ToolSearchToolkit, {
-  tool_search: McpToolAccess.readsAsCaller(({ query }) =>
-    Effect.gen(function* () {
-      const scope = yield* McpInvocationContext.McpInvocationContext.pipe(
-        Effect.flatMap((current) =>
-          McpInvocationContext.requireThreadScope(current, "tool_search"),
-        ),
-      );
-      const exposure = yield* McpToolExposure.McpToolExposure;
-      const mode = scope.toolExposureMode === "gateway" ? "gateway" : "deferred";
-      return {
-        tools: yield* exposure.search(scope.thread.providerSessionId, query, { mode }),
-      };
-    }),
-  ),
+  tool_search: toolSearchHandler,
   prismux_invoke: McpToolAccess.readsAsCaller(({ tool, arguments: args }) =>
     Effect.gen(function* () {
       const exposure = yield* McpToolExposure.McpToolExposure;

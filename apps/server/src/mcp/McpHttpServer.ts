@@ -86,7 +86,7 @@ import { WorktreeToolkit } from "./toolkits/worktree/tools.ts";
 import * as WorktreeMcpService from "./WorktreeMcpService.ts";
 import * as PullRequestsHandlers from "./toolkits/pullRequests/handlers.ts";
 import * as ToolSearchHandlers from "./toolkits/toolSearch/handlers.ts";
-import { ToolSearchToolkit } from "./toolkits/toolSearch/tools.ts";
+import { PrismuxInvokeTool, ToolSearchOnlyToolkit } from "./toolkits/toolSearch/tools.ts";
 import { PullRequestsToolkit } from "./toolkits/pullRequests/tools.ts";
 import * as IssuesHandlers from "./toolkits/issues/handlers.ts";
 import { IssuesToolkit } from "./toolkits/issues/tools.ts";
@@ -936,6 +936,7 @@ interface ImageToolResult {
     readonly data: string;
     readonly width: number;
     readonly height: number;
+    readonly filePath?: string | undefined;
   };
   readonly [key: string]: unknown;
 }
@@ -1042,6 +1043,9 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
                   mimeType: screenshot.mimeType,
                   width: screenshot.width,
                   height: screenshot.height,
+                  ...(typeof screenshot.filePath === "string" && screenshot.filePath.length > 0
+                    ? { filePath: screenshot.filePath }
+                    : {}),
                 },
               };
               return Effect.succeed(
@@ -1068,6 +1072,7 @@ const registerImageTool = Effect.fn("McpHttpServer.registerImageTool")(function*
 const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreenshot")(function* () {
   const devices = yield* DeviceService.DeviceService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
+  const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
   const built = yield* decodeAsAdvertised(DeviceScreenshotToolkit);
   yield* registerImageTool(
     DeviceScreenshotTool,
@@ -1079,6 +1084,9 @@ const registerDeviceScreenshot = Effect.fn("McpHttpServer.registerDeviceScreensh
       effect.pipe(
         Effect.provideService(DeviceService.DeviceService, devices),
         Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+        Option.isSome(serverConfigOpt)
+          ? Effect.provideService(ServerConfig.ServerConfig, serverConfigOpt.value)
+          : (e) => e,
       ),
     "screenshot",
     (error) => {
@@ -1577,21 +1585,20 @@ const layerToolExposure = Layer.effect(
       }
       return toolsByName.get(toolName);
     };
-    const isToolEnabled = (toolName: string): Effect.Effect<boolean> =>
-      Effect.gen(function* () {
-        const entry = getToolEntry(toolName);
-        if (entry !== undefined) {
-          const enabledWhen = Context.getOrUndefined(entry.annotations, McpSchema.EnabledWhen);
-          if (enabledWhen !== undefined) {
-            if (!enabledWhen({ protocolVersion: "2025-06-18", capabilities: {} })) {
-              return false;
-            }
+    const isToolEnabled = Effect.fn("McpHttpServer.isToolEnabled")(function* (toolName: string) {
+      const entry = getToolEntry(toolName);
+      if (entry !== undefined) {
+        const enabledWhen = Context.getOrUndefined(entry.annotations, McpSchema.EnabledWhen);
+        if (enabledWhen !== undefined) {
+          if (!enabledWhen({ protocolVersion: "2025-06-18", capabilities: {} })) {
+            return false;
           }
         }
-        return MEMORY_TOOL_NAMES.has(toolName) && Option.isSome(memoryClient)
-          ? yield* memoryClient.value.isMcpToolsEnabled()
-          : true;
-      });
+      }
+      return MEMORY_TOOL_NAMES.has(toolName) && Option.isSome(memoryClient)
+        ? yield* memoryClient.value.isMcpToolsEnabled()
+        : true;
+    });
     return McpToolExposure.make(
       () =>
         server.tools.map(({ tool }) => ({
@@ -1643,11 +1650,8 @@ const layerToolExposure = Layer.effect(
 );
 
 /**
- * A provider session that sends `MCP_TOOL_EXPOSURE_HEADER: deferred` lists only
- * the direct tools and what its `tool_search` calls loaded.
- * A provider session that sends `MCP_TOOL_EXPOSURE_HEADER: gateway` lists a fixed
- * core set (`DIRECT_TOOLS` + `prismux_invoke`) so `tools/list` stays immutable for Prompt Cache.
- * Memory tools are additionally gated by the daemon's `mcpToolsEnabled` toggle (0 injection when off).
+ * Filters `tools/list` by `MCP_TOOL_EXPOSURE_HEADER` (`deferred` vs fixed `gateway`
+ * core set for Prompt Cache stability) and pins memory tool visibility per session.
  */
 const layerDeferredListing = McpServer.visibility(
   Effect.gen(function* () {
@@ -1721,9 +1725,114 @@ const layerDeferredListing = McpServer.visibility(
   { global: true },
 );
 
+/**
+ * Registers `prismux_invoke` directly via `server.addTool` so multimodal `image` content blocks
+ * returned by underlying tools (`device_screenshot`, `preview_screenshot`, `html_preview`) are
+ * preserved verbatim in Gateway mode alongside JSON `structuredContent`.
+ */
+const registerPrismuxInvoke = Effect.fn("McpHttpServer.registerPrismuxInvoke")(function* () {
+  const server = yield* McpServer.McpServer;
+  const exposure = yield* McpToolExposure.McpToolExposure;
+  yield* server.addTool({
+    tool: new McpSchema.Tool({
+      name: PrismuxInvokeTool.name,
+      description: Tool.getDescription(PrismuxInvokeTool),
+      inputSchema: advertisedJsonSchema(PrismuxInvokeTool),
+      annotations: {
+        ...Context.getOption(PrismuxInvokeTool.annotations, Tool.Title).pipe(
+          Option.map((title) => ({ title })),
+          Option.getOrUndefined,
+        ),
+        readOnlyHint: Context.get(PrismuxInvokeTool.annotations, Tool.Readonly),
+        destructiveHint: Context.get(PrismuxInvokeTool.annotations, Tool.Destructive),
+        idempotentHint: Context.get(PrismuxInvokeTool.annotations, Tool.Idempotent),
+        openWorldHint: Context.get(PrismuxInvokeTool.annotations, Tool.OpenWorld),
+      },
+    }),
+    annotations: PrismuxInvokeTool.annotations,
+    handle: (payload) =>
+      Effect.withFiber((fiber) => {
+        const invocation = Context.getUnsafe(
+          fiber.context,
+          McpInvocationContext.McpInvocationContext,
+        );
+        const failResult = (code: "invalid_request" | "orchestration_error", message: string) => {
+          const failure = { _tag: "OrchestratorMcpFailure", code, message };
+          return new McpSchema.CallToolResult({
+            isError: true,
+            structuredContent: failure,
+            content: [{ type: "text", text: JSON.stringify(failure) }],
+          });
+        };
+        const raw =
+          typeof payload === "object" && payload !== null && !Array.isArray(payload)
+            ? (payload as Record<string, unknown>)
+            : null;
+        const toolName = typeof raw?.tool === "string" ? raw.tool.trim() : "";
+        if (!toolName) {
+          return Effect.succeed(
+            failResult("invalid_request", "prismux_invoke requires a non-empty `tool` string."),
+          );
+        }
+        const toolArgs =
+          typeof raw?.arguments === "object" &&
+          raw.arguments !== null &&
+          !Array.isArray(raw.arguments)
+            ? (raw.arguments as Record<string, unknown>)
+            : {};
+        return exposure.invoke(toolName, toolArgs).pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+          Effect.match({
+            onFailure: (err) =>
+              failResult(
+                err.code === "invalid_request" ? "invalid_request" : "orchestration_error",
+                err.message,
+              ),
+            onSuccess: (outcome) => {
+              if (outcome.isError === true) {
+                return failResult(
+                  "orchestration_error",
+                  `${toolName} failed: ${ToolSearchHandlers.extractGatewayToolErrorMessage(toolName, outcome)}`,
+                );
+              }
+              const envelope = {
+                tool: toolName,
+                result: outcome.structuredContent ?? outcome.content ?? {},
+              };
+              const imageBlocks = Array.isArray(outcome.content)
+                ? outcome.content.filter(
+                    (
+                      part,
+                    ): part is {
+                      readonly type: "image";
+                      readonly data: Uint8Array;
+                      readonly mimeType: string;
+                    } =>
+                      typeof part === "object" &&
+                      part !== null &&
+                      "type" in part &&
+                      part.type === "image" &&
+                      "data" in part &&
+                      "mimeType" in part &&
+                      typeof part.mimeType === "string",
+                  )
+                : [];
+              return new McpSchema.CallToolResult({
+                isError: false,
+                structuredContent: envelope,
+                content: [{ type: "text", text: JSON.stringify(envelope) }, ...imageBlocks],
+              });
+            },
+          }),
+        );
+      }),
+  });
+});
+
 /** Outside layerTools: the clients its budget measures never list `tool_search` or Chief-only channel tools. */
 export const layerToolSearch = Layer.mergeAll(
-  toolkitRegistration(ToolSearchToolkit, ToolSearchHandlers.layer),
+  toolkitRegistration(ToolSearchOnlyToolkit, ToolSearchHandlers.layerToolSearchOnly),
+  Layer.effectDiscard(registerPrismuxInvoke()),
   layerDeferredListing,
 ).pipe(Layer.provide(layerToolExposure));
 

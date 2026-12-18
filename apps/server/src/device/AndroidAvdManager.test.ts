@@ -89,24 +89,43 @@ describe("AndroidAvdManager", () => {
     ).toBe(false);
   });
 
-  it("repairs under-provisioned legacy AVD configs before boot", async () => {
-    const avdDir = await makeTempDir("prismux-avd-repair-");
-    const configPath = NodePath.join(avdDir, "config.ini");
+  it("repairs under-provisioned legacy AVD configs before boot and uses host GPU on Windows", async () => {
+    const linuxAvdDir = await makeTempDir("prismux-avd-repair-linux-");
+    const linuxConfigPath = NodePath.join(linuxAvdDir, "config.ini");
     await NodeFSP.writeFile(
-      configPath,
+      linuxConfigPath,
       ["hw.ramSize=1536M", "vm.heapSize=128", "hw.gpu.enabled=no", "hw.keyboard=no"].join("\n"),
       "utf8",
     );
 
-    expect(await repairAvdConfigBeforeBoot(avdDir)).toBe(true);
-    const repaired = await NodeFSP.readFile(configPath, "utf8");
-    expect(repaired).toContain("hw.ramSize=4096");
-    expect(repaired).toContain("vm.heapSize=512");
-    expect(repaired).toContain("hw.gpu.enabled=yes");
-    expect(repaired).toContain("hw.gpu.mode=auto");
-    expect(repaired).toContain("hw.keyboard=yes");
+    expect(await repairAvdConfigBeforeBoot(linuxAvdDir, "linux")).toBe(true);
+    const repairedLinux = await NodeFSP.readFile(linuxConfigPath, "utf8");
+    expect(repairedLinux).toContain("hw.ramSize=4096");
+    expect(repairedLinux).toContain("vm.heapSize=512");
+    expect(repairedLinux).toContain("hw.gpu.enabled=yes");
+    expect(repairedLinux).toContain("hw.gpu.mode=auto");
+    expect(repairedLinux).toContain("hw.keyboard=yes");
     // Second run is a no-op once healthy
-    expect(await repairAvdConfigBeforeBoot(avdDir)).toBe(false);
+    expect(await repairAvdConfigBeforeBoot(linuxAvdDir, "linux")).toBe(false);
+
+    // On Windows, upgrade legacy `hw.gpu.mode=auto` to `host` so headless `-no-window` avoids SwiftShader fallback
+    const winAvdDir = await makeTempDir("prismux-avd-repair-win-");
+    const winConfigPath = NodePath.join(winAvdDir, "config.ini");
+    await NodeFSP.writeFile(
+      winConfigPath,
+      [
+        "hw.ramSize=4096",
+        "vm.heapSize=512",
+        "hw.gpu.enabled=yes",
+        "hw.gpu.mode=auto",
+        "hw.keyboard=yes",
+      ].join("\n"),
+      "utf8",
+    );
+    expect(await repairAvdConfigBeforeBoot(winAvdDir, "win32")).toBe(true);
+    const repairedWin = await NodeFSP.readFile(winConfigPath, "utf8");
+    expect(repairedWin).toContain("hw.gpu.mode=host");
+    expect(await repairAvdConfigBeforeBoot(winAvdDir, "win32")).toBe(false);
   });
 
   it("parses AVD config.ini into accurate root vs Play Store capability metadata", () => {

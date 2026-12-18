@@ -32,6 +32,7 @@ import {
   configureAvdHardwareDefaults,
   DEFAULT_ANDROID_API_LEVEL,
   defaultAvdNameForVariant,
+  defaultEmulatorGpuMode,
   isAndroidSystemImageComplete,
   listInstalledAndroidImageVariants,
   listLocalAvds,
@@ -1499,6 +1500,100 @@ export function parseAndroidLogcat(raw: string, filter?: string): ReadonlyArray<
   return entries;
 }
 
+const LOG_LEVEL_PRIORITY: Readonly<Record<string, number>> = {
+  V: 0,
+  D: 1,
+  I: 2,
+  W: 3,
+  E: 4,
+  F: 5,
+  A: 5,
+};
+
+const ANDROID_SYSTEM_NOISE_TAG_RE =
+  /^(?:Gms(?:Core|Client|Module|Service|Chimera|Auth)?|Chimera|GoogleApiManager|PlayStore|Finsky|CarrierServices|Telephony|Ril|RILJ?|Gnss|Gps|LocationManager|audio_hw|AudioFlinger|AudioTrack|AudioPolicy|SurfaceFlinger|hwcomposer|HWC|gralloc|Mapper|BufferQueue|GraphicBuffer|WifiHAL|wpa_supplicant|netd|ConnectivityService|NetworkMonitor|Bluetooth|bt_|MessagingApp|Bugle|Dialer|ContactsProvider|MediaProvider|JobScheduler|WorkManager|StatsLog|DropBoxManager|ThermalEngine|Healthd|BatteryStats|storaged|vold|tombstoned|lmkd|init|logd|auditd|selinux|SELinux|InputDispatcher|InputReader|WindowManager|ActivityTaskManager|PackageManager|BackupManager|SystemServer|art|dalvikvm|OpenGLRenderer|EGL_emulation|GoldfishAddressSpace|HostConnection|Vulkan|vulkan|libEGL|Mesa|swrast)$/iu;
+
+export function filterDeviceLogEntries(
+  entries: ReadonlyArray<DeviceLogEntry>,
+  options?: {
+    readonly minLevel?: "V" | "D" | "I" | "W" | "E" | "F" | undefined;
+    readonly hideSystemNoise?: boolean | undefined;
+    readonly explicitFilter?: string | undefined;
+    readonly limit?: number | undefined;
+  },
+): ReadonlyArray<DeviceLogEntry> {
+  const minRank = options?.minLevel !== undefined ? (LOG_LEVEL_PRIORITY[options.minLevel] ?? 0) : 0;
+  const hideNoise = options?.hideSystemNoise !== false;
+  const explicitNeedle = options?.explicitFilter?.trim().toLowerCase() ?? "";
+
+  const filtered = entries.filter((entry) => {
+    const rank = LOG_LEVEL_PRIORITY[entry.level.toUpperCase()] ?? 2;
+    if (rank < minRank) return false;
+    if (hideNoise) {
+      const tag = entry.tag.trim();
+      const explicitlyMatched =
+        explicitNeedle.length > 0 &&
+        (tag.toLowerCase().includes(explicitNeedle) ||
+          entry.message.toLowerCase().includes(explicitNeedle));
+      if (!explicitlyMatched && ANDROID_SYSTEM_NOISE_TAG_RE.test(tag)) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  if (options?.limit !== undefined && options.limit > 0 && filtered.length > options.limit) {
+    return filtered.slice(-options.limit);
+  }
+  return filtered;
+}
+
+const MAX_STORED_DEVICE_SCREENSHOTS = 40;
+let deviceScreenshotSeq = 0;
+
+export async function persistDeviceScreenshotPng(
+  png: Uint8Array,
+  deviceId: string,
+  baseDir?: string,
+): Promise<string | undefined> {
+  try {
+    const rootDir = baseDir
+      ? NodePath.join(baseDir, "device", "screenshots")
+      : NodePath.join(NodeOS.tmpdir(), "prismux-device-screenshots");
+    await NodeFSP.mkdir(rootDir, { recursive: true });
+    const safeId = deviceId.replaceAll(/[^A-Za-z0-9._-]+/gu, "_").slice(0, 40) || "device";
+    deviceScreenshotSeq = (deviceScreenshotSeq + 1) % 1_000_000;
+    const fileName = `${safeId}-${Date.now()}-${deviceScreenshotSeq.toString(36)}.png`;
+    const filePath = NodePath.join(rootDir, fileName);
+    await NodeFSP.writeFile(filePath, png);
+
+    // Best-effort bounded cleanup so screenshots never accumulate unboundedly.
+    const names = (await NodeFSP.readdir(rootDir)).filter((name) => name.endsWith(".png"));
+    if (names.length > MAX_STORED_DEVICE_SCREENSHOTS) {
+      const stats = await Promise.all(
+        names.map(async (name) => {
+          const full = NodePath.join(rootDir, name);
+          try {
+            const st = await NodeFSP.stat(full);
+            return { full, mtimeMs: st.mtimeMs };
+          } catch {
+            return { full, mtimeMs: 0 };
+          }
+        }),
+      );
+      stats.sort((a, b) => a.mtimeMs - b.mtimeMs);
+      const stale = stats.slice(0, Math.max(0, stats.length - MAX_STORED_DEVICE_SCREENSHOTS));
+      await Promise.all(
+        stale.map((item) => NodeFSP.rm(item.full, { force: true }).catch(() => undefined)),
+      );
+    }
+
+    return filePath;
+  } catch {
+    return undefined;
+  }
+}
+
 export const readLocalDeviceLogs = Effect.fn("DeviceBootstrapService.readLocalDeviceLogs")(
   function* (input: {
     readonly deviceId: string;
@@ -1626,12 +1721,15 @@ export function buildHiddenAndroidEmulatorArgs(input: {
       }
     | null
     | undefined;
+  readonly platform?: NodeJS.Platform | undefined;
 }): Array<string> {
   const extraArgs = parseEmulatorExtraArgs(input.extraArgsRaw);
   const hasProxyArg = extraArgs.some((arg) => arg === "-http-proxy");
+  const hasGpuArg = extraArgs.some((arg) => arg === "-gpu" || arg.startsWith("-gpu="));
   const hasLocaleArg = extraArgs.some(
     (arg) => arg === "-change-locale" || arg === "-change-language" || arg === "-change-country",
   );
+  const gpuMode = defaultEmulatorGpuMode(input.platform);
   // Never pass `-writable-system` by default: on API 35 it disables QuickBoot, stalls adbd,
   // and breaks Google Play (user-build) images. On-demand `adb root` works on google_apis without it.
   return [
@@ -1640,8 +1738,7 @@ export function buildHiddenAndroidEmulatorArgs(input: {
     "-no-audio",
     "-no-window",
     "-no-metrics",
-    "-gpu",
-    "auto",
+    ...(hasGpuArg ? [] : ["-gpu", gpuMode]),
     "-no-boot-anim",
     "-port",
     String(input.port),

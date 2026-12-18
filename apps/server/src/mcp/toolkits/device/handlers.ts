@@ -5,6 +5,7 @@ import {
   type DeviceHostId,
   type DeviceHostSummary,
   type DeviceId,
+  type DeviceImageVariant,
   DeviceOperationError,
   type DevicePlatform,
   type DeviceServiceState,
@@ -16,6 +17,12 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
+import * as ServerConfig from "../../../config.ts";
+import { defaultAvdNameForVariant } from "../../../device/AndroidAvdManager.ts";
+import {
+  filterDeviceLogEntries,
+  persistDeviceScreenshotPng,
+} from "../../../device/DeviceBootstrapService.ts";
 import {
   executeDeviceApp,
   executeDeviceFile,
@@ -38,6 +45,14 @@ function agentDeviceTargetArgs(device: DeviceSummary): ReadonlyArray<string> {
 const shellWord = (value: string) =>
   /^[a-zA-Z0-9_./:-]+$/.test(value) ? value : "'" + value.replaceAll("'", "'\"'\"'") + "'";
 
+const shellWordWin = (value: string) =>
+  /^[a-zA-Z0-9_./:\\-]+$/.test(value) ? value : `"${value.replaceAll('"', '`"')}"`;
+
+function isWindowsLauncherCommand(command: string, platform?: NodeJS.Platform): boolean {
+  if (platform !== undefined) return platform === "win32";
+  return /\.(?:cmd|bat|exe)$/iu.test(command) || /^[A-Za-z]:[\\/]/u.test(command);
+}
+
 /** `targetArgs` are the flags the command still needs; a bound launcher needs none. */
 export function agentDeviceQuickStart(
   device: DeviceSummary,
@@ -46,10 +61,37 @@ export function agentDeviceQuickStart(
   host?:
     | { readonly kind: "eas" }
     | { readonly kind: "simlock"; readonly installDirectory?: string },
+  options?: {
+    readonly platform?: NodeJS.Platform | undefined;
+    readonly otherDevices?: ReadonlyArray<DeviceSummary> | undefined;
+  },
 ): string {
-  const executable = shellWord(command);
-  const target = targetArgs.map(shellWord).join(" ");
+  const isWindows = isWindowsLauncherCommand(command, options?.platform);
+  const quoteArg = isWindows ? shellWordWin : shellWord;
+  const executable = isWindows ? `& "${command.replaceAll('"', '`"')}"` : shellWord(command);
+  const target = targetArgs.map(quoteArg).join(" ");
   const run = (args: string) => [executable, args, target].filter(Boolean).join(" ");
+  const shotPath = isWindows ? "$env:TEMP\\shot.png" : "/tmp/shot.png";
+  const recordPath = isWindows ? "$env:TEMP\\run.mp4" : "/tmp/run.mp4";
+  const cap = resolveDevicePlatformCapability(device);
+  const editionLine = (() => {
+    if (device.platform !== "android") return "";
+    if (cap.hasPlayStore || !cap.supportsRoot) {
+      const rootAvd = options?.otherDevices?.find(
+        (candidate) =>
+          candidate.hostId === device.hostId &&
+          candidate.platform === "android" &&
+          candidate.id !== device.id &&
+          candidate.supportsRoot !== false &&
+          candidate.hasPlayStore !== true,
+      );
+      const switchHint = rootAvd
+        ? ` Switch to '${rootAvd.name}' (deviceId: '${rootAvd.id}') or call device_open(preferredVariant: 'root') if you need adb root or /data/data access.`
+        : " Call device_open(preferredVariant: 'root') or create a google_apis AVD via device_manage if you need adb root or /data/data access.";
+      return `Edition: Google Play (release-signed, non-root; supports Google Play Store testing).${switchHint}`;
+    }
+    return "Edition: Root Dev (google_apis; supports adb root shell and /data/data/* access).";
+  })();
   const platformNotes =
     host?.kind === "simlock"
       ? [
@@ -67,30 +109,33 @@ export function agentDeviceQuickStart(
           : "The Android snapshot helper installs itself on first use.";
   return [
     `The user is watching ${device.name} (${device.version}) in the right-sidebar Device panel.`,
+    ...(editionLine ? [editionLine] : []),
     "Prefer the structured Prismux MCP tools first (they run server-side without shell or localhost sandbox issues and stream live status to the user):",
     "  - device_status()  # check control owner (agent/human), generation, root & Play Store capabilities, and live settings",
-    "  - device_inspect(mode: 'snapshot' | 'logs' | 'apps' | 'window_stack' | 'processes' | 'network')  # inspect @eN refs, logcat/iOS logs, apps, stacks, processes, network/proxy",
-    "  - device_act(action: 'launch_app' | 'open_url' | 'tap' | 'type' | 'swipe' | 'press_key' | 'alert' | 'appearance', ...)",
-    "  - device_shell(command, root?)  # root-capable shell on local emulators (supports background jobs)",
+    "  - device_inspect(mode: 'snapshot' | 'logs' | 'apps' | 'window_stack' | 'processes' | 'network')  # inspect @eN refs, filtered logs (level/hideSystemNoise), apps, stacks, processes, network/proxy",
+    "  - device_act(action: 'launch_app' | 'open_url' | 'tap' | 'type' | 'swipe' | 'press_key' | 'alert' | 'appearance', ...)  # fast by default (settle: false); pass settle: true only when waiting for a transition",
+    device.platform === "android" && !cap.supportsRoot
+      ? "  - device_shell(command)  # non-root shell on this Google Play image (call device_open(preferredVariant: 'root') for root shell)"
+      : "  - device_shell(command, root?)  # root-capable shell on Root Dev local emulators (supports background jobs)",
     "  - device_app(action: 'install' | 'uninstall' | 'clear_data' | 'start' | 'stop' | 'list' | 'info' | 'permissions' | 'list_data', ...)",
-    "  - device_file(action: 'push' | 'pull' | 'ls' | 'read' | 'rm', ...)  # supports root /data/data/* staging",
+    "  - device_file(action: 'push' | 'pull' | 'ls' | 'read' | 'rm', ...)  # supports root /data/data/* staging on Root Dev emulators",
     "  - device_system(action: 'settings_get' | 'settings_put' | 'ime_list' | 'ime_set' | 'ime_restore' | 'input_text' | 'input_key' | 'clipboard_get' | 'clipboard_set' | 'permission_grant' | 'permission_revoke' | 'appops' | 'proxy_set' | 'proxy_sync' | 'port_reverse' | 'port_reverse_remove' | 'locale_set' | 'network_diagnostics' | 'broadcast', ...)",
     "  - device_manage(action: 'list_avds' | 'create' | 'clone' | 'rename' | 'delete' | 'reboot' | 'shutdown' | 'upgrade_image', ...)",
-    "  - device_screenshot()  # inspect pixels visually",
+    "  - device_screenshot()  # inspect pixels visually (returns MCP image + local filePath)",
     "  - device_record(action: 'start' | 'stop')  # capture a video clip",
     target === ""
-      ? `For advanced flows, drive it with ${executable}. It is bound to this device and session, so it needs no --platform, --udid, --serial, --config or --session flags. Use this exact path; login shells may reset PATH.`
-      : `For advanced flows, drive it with ${executable}. Use this exact path; login shells may reset PATH. Always pass ${target}.`,
+      ? `For advanced flows${isWindows ? " (Windows PowerShell syntax)" : ""}, drive it with ${executable}. It is bound to this device and session, so it needs no --platform, --udid, --serial, --config or --session flags. Use this exact path; login shells may reset PATH.`
+      : `For advanced flows${isWindows ? " (Windows PowerShell syntax)" : ""}, drive it with ${executable}. Use this exact path; login shells may reset PATH. Always pass ${target}.`,
     "Every app launch, deep link, tap, text entry, alert, setting, screenshot and recording on this device goes through Prismux device MCP tools or this CLI. Run open <bundle-or-package-id> (apps lists them) before snapshots, CLI screenshots or input; it starts the session they need. Use device_screenshot just to look.",
     `  ${run("open <bundle-or-package-id> --relaunch")}  # restarts the app; Expo dev clients connect to their Metro, --metro-port <port> picks it`,
     `  ${run("open <bundle-or-package-id> <deep-link-url>")}`,
     `  ${run("snapshot -i")}  # accessibility tree with @eN refs`,
-    `  ${run("press @e3 --settle")}`,
-    `  ${run('fill @e5 "text" --settle')}`,
+    `  ${run("press @e3")}`,
+    `  ${run('fill @e5 "text"')}`,
     `  ${run("alert accept")}`,
     `  ${run("settings appearance dark")}  # also text-size, permission grant <name>`,
-    `  ${run("screenshot /tmp/shot.png")}  # ${device.platform === "ios" ? "iOS saves 1x points; add --pixel-density <n> (3 on most iPhones) for device resolution, " : ""}or call device_screenshot to look`,
-    `  ${run("record start --scope device /tmp/run.mp4")}  # then record stop`,
+    `  ${run(`screenshot ${shotPath}`)}  # ${device.platform === "ios" ? "iOS saves 1x points; add --pixel-density <n> (3 on most iPhones) for device resolution, " : ""}or call device_screenshot to look`,
+    `  ${run(`record start --scope device ${recordPath}`)}  # then record stop`,
     `  ${run("install <app> <path-to-.app-or-.apk>")}`,
     `Prefer snapshot refs over coordinates. Run ${executable} help <command> for flags and ${executable} help workflow for guides.`,
     "Do not use simctl, idb, adb or ssh for those actions. Come back to device_act / device_inspect / device_screenshot or this command so the user can watch live and take over control when needed.",
@@ -173,6 +218,12 @@ const failedHosts = <H extends { readonly id: DeviceHostId }>(
     return status?.status === "failed" && status.detail ? [{ host, detail: status.detail }] : [];
   });
 
+const matchesImageVariant = (device: DeviceSummary, variant: DeviceImageVariant): boolean => {
+  if (device.platform !== "android") return false;
+  const cap = resolveDevicePlatformCapability(device);
+  return variant === "playstore" ? cap.hasPlayStore : cap.supportsRoot && !cap.hasPlayStore;
+};
+
 const pickDevice = Effect.fn("handlers.pickDevice")(function* (
   state: {
     readonly hosts: ReadonlyArray<DeviceHostSummary>;
@@ -183,6 +234,7 @@ const pickDevice = Effect.fn("handlers.pickDevice")(function* (
     readonly deviceId?: DeviceId | undefined;
     readonly platform?: DevicePlatform | undefined;
     readonly hostId?: DeviceHostId | undefined;
+    readonly preferredVariant?: DeviceImageVariant | undefined;
   },
 ): Effect.fn.Return<DeviceSummary, DeviceToolUnavailableError, DeviceService.DeviceService> {
   if (input.deviceId !== undefined) {
@@ -223,20 +275,40 @@ const pickDevice = Effect.fn("handlers.pickDevice")(function* (
     });
   }
   const platforms = new Set(candidates.map((device) => device.platform));
-  if (input.platform === undefined && platforms.size > 1) {
+  if (input.platform === undefined && input.preferredVariant === undefined && platforms.size > 1) {
     return yield* new DeviceToolUnavailableError({
       reason: "Both iOS and Android devices are available; pass platform or deviceId.",
     });
   }
+  const pool =
+    input.preferredVariant !== undefined
+      ? candidates.filter((device) => matchesImageVariant(device, input.preferredVariant!))
+      : candidates;
+  if (pool.length === 0 && input.preferredVariant !== undefined) {
+    return yield* new DeviceToolUnavailableError({
+      reason: `No Android emulator matching preferredVariant='${input.preferredVariant}' was found on host ${hostId}. Call device_list or device_manage(action: 'create', imageVariant: '${input.preferredVariant}') first.`,
+    });
+  }
+  const preferredAvdName =
+    input.preferredVariant !== undefined
+      ? defaultAvdNameForVariant(input.preferredVariant)
+      : DEFAULT_ANDROID_AVD_NAME;
   return (
-    candidates.find(
+    pool.find(
+      (device) =>
+        device.booted &&
+        (device.isDefault === true ||
+          device.avdName === preferredAvdName ||
+          device.name === preferredAvdName),
+    ) ??
+    pool.find(
       (device) =>
         device.isDefault === true ||
-        device.avdName === DEFAULT_ANDROID_AVD_NAME ||
-        device.name === DEFAULT_ANDROID_AVD_NAME,
+        device.avdName === preferredAvdName ||
+        device.name === preferredAvdName,
     ) ??
-    candidates.find((device) => device.booted) ??
-    candidates[0]!
+    pool.find((device) => device.booted) ??
+    pool[0]!
   );
 });
 
@@ -425,12 +497,16 @@ const handlers = {
         const avdStep = inspected?.steps.find(
           (step) => step.id === "avd" || step.id === "android-avd",
         );
-        if (hasSdk && (!avdStep || avdStep.status !== "done")) {
+        if (
+          hasSdk &&
+          (input.preferredVariant !== undefined || !avdStep || avdStep.status !== "done")
+        ) {
+          const desiredVariant = input.preferredVariant ?? "root";
           const bootOutcome = yield* Effect.suspend(() =>
             devices.bootstrap({
               platform: "android",
-              avdName: DEFAULT_ANDROID_AVD_NAME,
-              imageVariant: "root",
+              avdName: defaultAvdNameForVariant(desiredVariant),
+              imageVariant: desiredVariant,
               autoCreateAvd: true,
               enableAgentAccess: true,
             }),
@@ -529,6 +605,7 @@ const handlers = {
             : hostKind === "eas"
               ? { kind: "eas" }
               : undefined,
+          { otherDevices: after.devices },
         ),
       };
     }).pipe(Effect.mapError(toolError)),
@@ -605,18 +682,30 @@ const handlers = {
       const deviceSummary = resolveDeviceSummary(currentState, target);
 
       if (mode === "logs") {
+        const requestedLimit = input.limit ?? 120;
+        const hideSystemNoise = input.hideSystemNoise ?? true;
+        const shouldOverFetch = input.level !== undefined || hideSystemNoise;
+        const fetchLimit = shouldOverFetch
+          ? Math.min(500, Math.max(requestedLimit * 3, 240))
+          : requestedLimit;
         const logResult = yield* devices.logs({
           hostId: target.hostId,
           deviceId: target.deviceId,
           platform: target.platform,
-          ...(input.limit !== undefined ? { limit: input.limit } : {}),
+          limit: fetchLimit,
           ...(input.filter !== undefined ? { filter: input.filter } : {}),
+        });
+        const filteredEntries = filterDeviceLogEntries(logResult.entries, {
+          minLevel: input.level,
+          hideSystemNoise,
+          explicitFilter: input.filter,
+          limit: requestedLimit,
         });
         return {
           device: deviceSummary,
           mode,
-          logs: logResult.entries,
-          logsRaw: logResult.raw.slice(-12_000),
+          logs: [...filteredEntries],
+          ...(input.raw === true ? { logsRaw: logResult.raw.slice(-12_000) } : {}),
         };
       }
 
@@ -752,14 +841,21 @@ const handlers = {
             readonly data: string;
             readonly width: number;
             readonly height: number;
+            readonly filePath?: string | undefined;
           }
         | undefined;
       if (input.includeScreenshot) {
         const shot = yield* devices.screenshot(target);
+        const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+        const baseDir = Option.isSome(serverConfigOpt) ? serverConfigOpt.value.baseDir : undefined;
+        const filePath = yield* Effect.promise(() =>
+          persistDeviceScreenshotPng(shot.png, target.deviceId, baseDir),
+        );
         screenshot = {
           mimeType: "image/png",
           data: Buffer.from(shot.png).toString("base64"),
           ...pngDimensions(shot.png),
+          ...(filePath ? { filePath } : {}),
         };
       }
       return {
@@ -960,7 +1056,8 @@ const handlers = {
       }
 
       // Structured agent-device server-side UI actions
-      const settleFlag = input.settle === false ? [] : ["--settle"];
+      const wantsSettle = input.settle === true;
+      const settleFlag = wantsSettle ? ["--settle"] : [];
       let cliArgs: Array<string> = [];
       if (input.action === "tap") {
         if (input.ref) {
@@ -1028,6 +1125,22 @@ const handlers = {
       });
       const output = [res.stdout, res.stderr].filter(Boolean).join("\n").trim();
       const ok = res.code === 0;
+      const settleTimedOut =
+        !ok &&
+        wantsSettle &&
+        /not settled after|settle budget|timed out waiting.*settle/iu.test(output);
+      if (settleTimedOut) {
+        const summary = `${actionLabel}已下发（页面持续动画未静止；高频动画页建议传 settle: false）`;
+        yield* finishActivity(summary, true);
+        return {
+          device: deviceSummary,
+          action: input.action,
+          ok: true,
+          settled: false,
+          summary,
+          ...(output ? { output } : {}),
+        };
+      }
       const summary = ok ? `已完成${actionLabel}` : `${actionLabel}执行失败（exit ${res.code}）`;
       yield* finishActivity(summary, ok);
       if (!ok) {
@@ -1042,6 +1155,7 @@ const handlers = {
         device: deviceSummary,
         action: input.action,
         ok: true,
+        ...(wantsSettle ? { settled: true } : {}),
         summary,
         ...(output ? { output } : {}),
       };
@@ -1427,12 +1541,18 @@ const handlers = {
         deviceId: input.deviceId,
       });
       const shot = yield* devices.screenshot(target);
+      const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+      const baseDir = Option.isSome(serverConfigOpt) ? serverConfigOpt.value.baseDir : undefined;
+      const filePath = yield* Effect.promise(() =>
+        persistDeviceScreenshotPng(shot.png, target.deviceId, baseDir),
+      );
       return {
         device: shot.device,
         screenshot: {
           mimeType: "image/png" as const,
           data: Buffer.from(shot.png).toString("base64"),
           ...pngDimensions(shot.png),
+          ...(filePath ? { filePath } : {}),
         },
       };
     }).pipe(Effect.mapError(toolError)),

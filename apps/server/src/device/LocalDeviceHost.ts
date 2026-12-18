@@ -1214,7 +1214,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       const [rawHostProxy] = yield* Effect.promise(() =>
         Promise.all([
           detectHostHttpProxy(env, hostPlatform).catch(() => null),
-          repairAvdConfigBeforeBoot(avdDir).catch(() => false),
+          repairAvdConfigBeforeBoot(avdDir, hostPlatform).catch(() => false),
         ]),
       );
       const emulatorProxy = normalizeProxyForAndroidEmulator(rawHostProxy);

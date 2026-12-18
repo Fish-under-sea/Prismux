@@ -3,7 +3,7 @@ import type {
   DeviceControlState,
   DeviceSessionActivity,
 } from "@prismux/core-contracts";
-import { Bot, Hand, RotateCcw } from "lucide-react";
+import { Hand, RotateCcw } from "lucide-react";
 import { useGT } from "gt-react";
 
 import { Button } from "~/components/ui/button";
@@ -20,6 +20,31 @@ export function resolveDeviceControlOwner(
   return "unclaimed";
 }
 
+function EgoControlSpinner() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      className="pmx-ego-spinner-svg size-3.5 shrink-0 text-primary"
+      fill="none"
+    >
+      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeOpacity="0.22" strokeWidth="2.2" />
+      <circle
+        cx="12"
+        cy="12"
+        r="9"
+        stroke="currentColor"
+        strokeWidth="2.2"
+        className="pmx-ego-spinner-arc"
+      />
+    </svg>
+  );
+}
+
+/**
+ * Ego-Lite inspired neutral frosted floating control pill shown cleanly over the bottom
+ * of the live device canvas — no harsh green top capsule or hard perimeter ring.
+ */
 export function DeviceControlBanner(props: {
   readonly controlState?: DeviceControlState | undefined;
   readonly sessionActivity?: DeviceSessionActivity | undefined;
@@ -51,35 +76,31 @@ export function DeviceControlBanner(props: {
   return (
     <div
       data-device-control-banner={owner}
-      data-device-ai-control-banner="1"
+      data-device-ego-control-pill="1"
       className={cn(
-        "flex min-w-0 items-center gap-2 rounded-full border backdrop-blur-md transition-colors",
-        props.compact ? "px-2 py-1 text-2xs" : "px-2.5 py-1 text-2xs",
-        isHuman
-          ? "border-warning/35 bg-warning-surface/90 text-warning-foreground [[data-pmx-glass='1']_&]:border-warning/40 [[data-pmx-glass='1']_&]:bg-warning-surface/85"
-          : "border-primary/35 bg-primary/14 text-primary [[data-pmx-glass='1']_&]:border-primary/40 [[data-pmx-glass='1']_&]:bg-primary/20",
+        "flex max-w-full min-w-0 items-center gap-2 rounded-full border border-border/65 bg-background/88 text-foreground shadow-lg backdrop-blur-xl transition-all [[data-pmx-glass='1']_&]:border-white/18 [[data-pmx-glass='1']_&]:bg-card/78",
+        props.compact ? "px-2.5 py-1 text-2xs" : "px-3 py-1.5 text-xs",
         props.className,
       )}
     >
-      <span className="relative flex size-2 shrink-0 items-center justify-center" aria-hidden>
-        {!isHuman ? (
-          <span className="absolute inline-flex size-full animate-ping rounded-full bg-primary opacity-65" />
-        ) : null}
-        <span
-          className={cn(
-            "relative inline-flex size-2 rounded-full",
-            isHuman ? "bg-warning-foreground" : "bg-primary",
-          )}
-        />
+      {isHuman ? (
+        <Hand className="size-3.5 shrink-0 text-muted-foreground" />
+      ) : (
+        <EgoControlSpinner />
+      )}
+      <span
+        className={cn(
+          "min-w-0 flex-1 truncate font-medium select-none",
+          !isHuman && "pmx-ego-shimmer-text",
+        )}
+      >
+        {statusText}
       </span>
-      {isHuman ? <Hand className="size-3 shrink-0" /> : <Bot className="size-3 shrink-0" />}
-      <span className="min-w-0 flex-1 truncate font-medium">{statusText}</span>
       {props.canToggle ? (
         <Button
           size="micro"
           variant={isHuman ? "default" : "outline"}
           disabled={props.pending}
-          className="shrink-0"
           onClick={isHuman ? props.onReturnToAgent : props.onTakeOver}
         >
           {isHuman ? (

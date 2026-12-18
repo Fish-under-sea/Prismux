@@ -65,6 +65,10 @@ describe("DeviceControlBanner & DeviceToolsPanel 3-state rendering", () => {
       </GTProvider>,
     );
     expect(agentHtml).toContain('data-device-control-banner="agent"');
+    expect(agentHtml).toContain('data-device-ego-control-pill="1"');
+    expect(agentHtml).toContain("pmx-ego-spinner-svg");
+    expect(agentHtml).toContain("pmx-ego-shimmer-text");
+    expect(agentHtml).not.toContain("bg-primary/12");
     expect(agentHtml).toContain("codex");
     expect(agentHtml).toContain("Take over");
 
@@ -86,6 +90,7 @@ describe("DeviceControlBanner & DeviceToolsPanel 3-state rendering", () => {
       </GTProvider>,
     );
     expect(humanHtml).toContain('data-device-control-banner="human"');
+    expect(humanHtml).toContain('data-device-ego-control-pill="1"');
     expect(humanHtml).toContain("Human control");
     expect(humanHtml).toContain("Return to agent");
   });

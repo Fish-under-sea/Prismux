@@ -2167,6 +2167,134 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("forwards image content blocks and filePath through prismux_invoke in gateway mode", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread-gateway-screenshot");
+      const gatewayScope: McpInvocationContext.McpThreadInvocationScope = {
+        environmentId: EnvironmentId.make("environment-gateway-screenshot"),
+        requestNamespace: "gatewayToken",
+        thread: {
+          threadId,
+          providerSessionId: "gatewayToken",
+          providerInstanceId: ProviderInstanceId.make("copilot"),
+        },
+        client: undefined,
+        capabilities: new Set(["orchestration", "device"]),
+        issuedAt: 1,
+      };
+      const samplePng = new Uint8Array(24);
+      new DataView(samplePng.buffer).setUint32(0, 0x89504e47);
+      new DataView(samplePng.buffer).setUint32(4, 0x0d0a1a0a);
+      new DataView(samplePng.buffer).setUint32(12, 0x49484452);
+      new DataView(samplePng.buffer).setUint32(16, 1080);
+      new DataView(samplePng.buffer).setUint32(20, 2400);
+      const mockDevice = {
+        hostId: "local",
+        id: "emulator-5554",
+        platform: "android" as const,
+        name: "prismux_pixel",
+        version: "Android 15",
+        booted: true,
+        physical: false,
+      };
+      const openSession = {
+        threadId,
+        hostId: "local",
+        deviceId: DeviceId.make("emulator-5554"),
+        platform: "android" as const,
+        openedAt: "2026-12-18T00:00:00.000Z",
+      };
+      const serverLayer = McpHttpServer.layerMcpTransport(
+        Layer.mergeAll(McpHttpServer.layerDeviceToolkit, McpHttpServer.layerToolSearch),
+      ).pipe(
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(
+          ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-gateway-shot-test-" }),
+        ),
+        Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+        Layer.provide(
+          Layer.mock(ProjectService.ProjectService)({
+            getById: () => Effect.succeedNone,
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(DeviceService.DeviceService)({
+            sessionsForThread: (id) => Effect.succeed(id === threadId ? [openSession] : []),
+            screenshot: () => Effect.succeed({ device: mockDevice, png: samplePng }),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(McpSessionRegistry.McpSessionRegistry)({
+            resolve: (token) => Effect.succeed(token === "gatewayToken" ? gatewayScope : undefined),
+          }),
+        ),
+        Layer.provide(NodeServices.layer),
+      );
+      yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
+        Layer.build,
+      );
+      const httpClient = yield* HttpClient.HttpClient;
+      const headers = {
+        accept: "application/json, text/event-stream",
+        authorization: "Bearer gatewayToken",
+        "prismux-tool-exposure": "gateway",
+      };
+      const initialize = yield* httpClient.post("/mcp", {
+        headers,
+        body: HttpBody.text(
+          `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1.0.0"}}}`,
+          "application/json",
+        ),
+      });
+      const callResponse = yield* httpClient
+        .post("/mcp", {
+          headers: {
+            ...headers,
+            "mcp-session-id": initialize.headers["mcp-session-id"]!,
+            "mcp-protocol-version": "2025-06-18",
+          },
+          body: HttpBody.text(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 2,
+              method: "tools/call",
+              params: {
+                name: "prismux_invoke",
+                arguments: { tool: "device_screenshot", arguments: {} },
+              },
+            }),
+            "application/json",
+          ),
+        })
+        .pipe(Effect.flatMap((response) => response.text));
+      const payload = callResponse
+        .split("\n")
+        .filter((line) => line.startsWith("data: ") || line.startsWith("{"))
+        .map(
+          (line) => JSON.parse(line.replace(/^data: /u, "")) as { id?: number; result?: unknown },
+        )
+        .find((message) => message.id === 2)?.result as {
+        isError?: boolean;
+        structuredContent?: {
+          tool?: string;
+          result?: { screenshot?: { filePath?: string; width?: number; height?: number } };
+        };
+        content?: ReadonlyArray<{ type?: string; mimeType?: string; data?: string }>;
+      };
+      expect(payload.isError).toBe(false);
+      expect(payload.structuredContent?.tool).toBe("device_screenshot");
+      expect(payload.structuredContent?.result?.screenshot?.width).toBe(1080);
+      expect(payload.structuredContent?.result?.screenshot?.height).toBe(2400);
+      expect(payload.structuredContent?.result?.screenshot?.filePath).toMatch(/\.png$/u);
+      const imagePart = payload.content?.find((part) => part.type === "image");
+      expect(imagePart).toBeDefined();
+      expect(imagePart?.mimeType).toBe("image/png");
+      expect(imagePart?.data).toBe(Buffer.from(samplePng).toString("base64"));
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect(
   "registers EmailToolkit and ChiefChannelToolkit through McpToolAccess.routed without dying",
   () =>
