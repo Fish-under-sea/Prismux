@@ -5,6 +5,7 @@ import {
   type DeviceHostId,
   type DeviceHostSummary,
   type DeviceId,
+  DeviceOperationError,
   type DevicePlatform,
   type DeviceServiceState,
   type DeviceSummary,
@@ -303,10 +304,22 @@ const readPrivilegedConfig = (devices: DeviceService.DeviceService["Service"]) =
 
 const recordAudit = (
   devices: DeviceService.DeviceService["Service"],
-  entry: Parameters<DeviceService.DeviceService["Service"]["appendAudit"]>[0],
+  entry: Omit<
+    Parameters<DeviceService.DeviceService["Service"]["appendAudit"]>[0],
+    "root" | "durationMs"
+  > & {
+    readonly root?: boolean | undefined;
+    readonly durationMs?: number | undefined;
+  },
 ) =>
   typeof devices.appendAudit === "function"
-    ? devices.appendAudit(entry).pipe(Effect.ignore)
+    ? devices
+        .appendAudit({
+          ...entry,
+          root: entry.root ?? false,
+          durationMs: entry.durationMs ?? 0,
+        })
+        .pipe(Effect.ignore)
     : Effect.void;
 
 const resolveOpenSession = Effect.fn("handlers.resolveOpenSession")(function* (input: {
@@ -413,7 +426,7 @@ const handlers = {
           (step) => step.id === "avd" || step.id === "android-avd",
         );
         if (hasSdk && (!avdStep || avdStep.status !== "done")) {
-          yield* Effect.suspend(() =>
+          const bootOutcome = yield* Effect.suspend(() =>
             devices.bootstrap({
               platform: "android",
               avdName: DEFAULT_ANDROID_AVD_NAME,
@@ -421,7 +434,21 @@ const handlers = {
               autoCreateAvd: true,
               enableAgentAccess: true,
             }),
-          ).pipe(Effect.catchCause(() => Effect.void));
+          ).pipe(
+            Effect.map((bootState) =>
+              bootState.error
+                ? { ok: false as const, error: bootState.error }
+                : { ok: true as const },
+            ),
+            Effect.catchCause((cause) =>
+              Effect.succeed({ ok: false as const, error: String(cause) }),
+            ),
+          );
+          if (!bootOutcome.ok) {
+            return yield* new DeviceToolUnavailableError({
+              reason: `Auto-creating the default Android emulator failed: ${bootOutcome.error}`,
+            });
+          }
           state = yield* devices.list;
           target = yield* pickDevice(state, { ...input, hostId });
         } else {
@@ -602,6 +629,14 @@ const handlers = {
           args: ["apps"],
         });
         const output = [res.stdout, res.stderr].filter(Boolean).join("\n").trim();
+        if (res.code !== 0) {
+          return yield* new DeviceOperationError({
+            operation: "device_inspect(apps)",
+            reason: "command_failed",
+            exitCode: res.code,
+            cause: output || `agent-device apps exited with code ${res.code}`,
+          });
+        }
         const apps = output
           .split(/\r?\n/u)
           .map((line) => line.trim())
@@ -626,10 +661,19 @@ const handlers = {
                 timeoutMs: 12_000,
                 maxOutputBytes: 65_536,
               });
+        const output = [res.stdout, res.stderr].filter(Boolean).join("\n").trim();
+        if (res.code !== 0) {
+          return yield* new DeviceOperationError({
+            operation: "device_inspect(window_stack)",
+            reason: "command_failed",
+            exitCode: res.code,
+            cause: output || `window_stack command exited with code ${res.code}`,
+          });
+        }
         return {
           device: deviceSummary,
           mode,
-          windowStack: [res.stdout, res.stderr].filter(Boolean).join("\n").slice(0, 24_000),
+          windowStack: output.slice(0, 24_000),
         };
       }
 
@@ -645,10 +689,19 @@ const handlers = {
                 timeoutMs: 12_000,
                 maxOutputBytes: 65_536,
               });
+        const output = [res.stdout, res.stderr].filter(Boolean).join("\n").trim();
+        if (res.code !== 0) {
+          return yield* new DeviceOperationError({
+            operation: "device_inspect(processes)",
+            reason: "command_failed",
+            exitCode: res.code,
+            cause: output || `processes command exited with code ${res.code}`,
+          });
+        }
         return {
           device: deviceSummary,
           mode,
-          processes: [res.stdout, res.stderr].filter(Boolean).join("\n").slice(0, 24_000),
+          processes: output.slice(0, 24_000),
         };
       }
 
@@ -667,30 +720,32 @@ const handlers = {
       const detail = yield* devices
         .detail({ hostId: target.hostId, deviceId: target.deviceId })
         .pipe(Effect.orElseSucceed(() => undefined));
-      const snapRes = yield* devices
-        .runAgentDeviceCommand({
-          threadId: scope.thread.threadId,
-          hostId: target.hostId,
-          deviceId: target.deviceId,
-          platform: target.platform,
-          args: ["snapshot", "-i"],
-        })
-        .pipe(
-          Effect.orElseSucceed((err) => ({
-            code: 1,
-            stdout: "",
-            stderr: err instanceof Error ? err.message : String(err),
-          })),
-        );
+      const snapRes = yield* devices.runAgentDeviceCommand({
+        threadId: scope.thread.threadId,
+        hostId: target.hostId,
+        deviceId: target.deviceId,
+        platform: target.platform,
+        args: ["snapshot", "-i"],
+      });
+      const snapshotText = [snapRes.stdout, snapRes.stderr].filter(Boolean).join("\n").trim();
+      if (snapRes.code !== 0) {
+        return yield* new DeviceOperationError({
+          operation: "device_inspect(snapshot)",
+          reason: "command_failed",
+          exitCode: snapRes.code,
+          cause: snapshotText || `snapshot command exited with code ${snapRes.code}`,
+        });
+      }
       const generation =
         typeof devices.recordAgentSnapshot === "function"
-          ? yield* devices.recordAgentSnapshot({
-              hostId: target.hostId,
-              deviceId: target.deviceId,
-              threadId: scope.thread.threadId,
-            })
+          ? yield* devices
+              .recordAgentSnapshot({
+                hostId: target.hostId,
+                deviceId: target.deviceId,
+                threadId: scope.thread.threadId,
+              })
+              .pipe(Effect.catchCause(() => Effect.succeed(undefined)))
           : undefined;
-      const snapshotText = (snapRes.stdout || snapRes.stderr || "").trim();
       let screenshot:
         | {
             readonly mimeType: "image/png";
@@ -700,14 +755,12 @@ const handlers = {
           }
         | undefined;
       if (input.includeScreenshot) {
-        const shot = yield* devices.screenshot(target).pipe(Effect.orElseSucceed(() => null));
-        if (shot) {
-          screenshot = {
-            mimeType: "image/png",
-            data: Buffer.from(shot.png).toString("base64"),
-            ...pngDimensions(shot.png),
-          };
-        }
+        const shot = yield* devices.screenshot(target);
+        screenshot = {
+          mimeType: "image/png",
+          data: Buffer.from(shot.png).toString("base64"),
+          ...pngDimensions(shot.png),
+        };
       }
       return {
         device: deviceSummary,
@@ -977,10 +1030,18 @@ const handlers = {
       const ok = res.code === 0;
       const summary = ok ? `已完成${actionLabel}` : `${actionLabel}执行失败（exit ${res.code}）`;
       yield* finishActivity(summary, ok);
+      if (!ok) {
+        return yield* new DeviceOperationError({
+          operation: `device_act(${input.action})`,
+          reason: "command_failed",
+          exitCode: res.code,
+          cause: output || summary,
+        });
+      }
       return {
         device: deviceSummary,
         action: input.action,
-        ok,
+        ok: true,
         summary,
         ...(output ? { output } : {}),
       };
@@ -1031,9 +1092,21 @@ const handlers = {
         tool: "device_shell",
         action: input.jobId ? `job:${input.jobAction ?? "logs"}` : "exec",
         ok: result.ok,
-        usedRoot: result.usedRoot,
+        root: result.usedRoot,
+        exitCode: result.exitCode,
         summary: (input.command ?? input.jobId ?? "shell").slice(0, 120),
       });
+      if (!result.ok) {
+        const detail = [result.stderr, result.stdout].filter(Boolean).join("\n").trim();
+        return yield* new DeviceOperationError({
+          operation: "device_shell",
+          reason: "command_failed",
+          exitCode: result.exitCode,
+          cause: result.timedOut
+            ? `Shell command timed out (exit ${result.exitCode})${detail ? `: ${detail}` : ""}`
+            : detail || `Shell command failed with exit code ${result.exitCode}`,
+        });
+      }
       return result;
     }).pipe(Effect.mapError(toolError)),
   ),
@@ -1088,6 +1161,13 @@ const handlers = {
         ok: result.ok,
         summary: result.summary,
       });
+      if (!result.ok) {
+        return yield* new DeviceOperationError({
+          operation: `device_app(${input.action})`,
+          reason: "command_failed",
+          cause: [result.summary, result.output].filter(Boolean).join("\n"),
+        });
+      }
       return result;
     }).pipe(Effect.mapError(toolError)),
   ),
@@ -1142,6 +1222,13 @@ const handlers = {
         ok: result.ok,
         summary: result.summary,
       });
+      if (!result.ok) {
+        return yield* new DeviceOperationError({
+          operation: `device_file(${input.action})`,
+          reason: "command_failed",
+          cause: result.summary,
+        });
+      }
       return result;
     }).pipe(Effect.mapError(toolError)),
   ),
@@ -1199,6 +1286,13 @@ const handlers = {
         ok: result.ok,
         summary: result.summary,
       });
+      if (!result.ok) {
+        return yield* new DeviceOperationError({
+          operation: `device_system(${input.action})`,
+          reason: "command_failed",
+          cause: result.summary,
+        });
+      }
       return result;
     }).pipe(Effect.mapError(toolError)),
   ),
@@ -1235,6 +1329,13 @@ const handlers = {
         ok: result.ok,
         summary: result.summary,
       });
+      if (!result.ok) {
+        return yield* new DeviceOperationError({
+          operation: `device_manage(${input.action})`,
+          reason: "command_failed",
+          cause: result.summary,
+        });
+      }
       return result;
     }).pipe(Effect.mapError(toolError)),
   ),
@@ -1299,18 +1400,20 @@ const handlers = {
             : "录屏已停止"
           : `录屏失败 (${res.code})`,
       });
+      if (!ok) {
+        return yield* new DeviceOperationError({
+          operation: `device_record(${input.action})`,
+          reason: "command_failed",
+          exitCode: res.code,
+          cause: output || `录屏命令失败（exit ${res.code}）`,
+        });
+      }
       return {
         device: deviceSummary,
         action: input.action,
-        recording: input.action === "start" && ok,
+        recording: input.action === "start",
         ...(input.outputPath ? { outputPath: input.outputPath } : {}),
-        summary:
-          output ||
-          (ok
-            ? input.action === "start"
-              ? "录屏已开始"
-              : "录屏已停止"
-            : `录屏命令失败（exit ${res.code}）`),
+        summary: output || (input.action === "start" ? "录屏已开始" : "录屏已停止"),
       };
     }).pipe(Effect.mapError(toolError)),
   ),

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  DeviceControlInterruptedError,
   DeviceHostUnavailableError,
   DeviceId,
   EnvironmentId,
@@ -740,6 +741,20 @@ describe("structured server-side mobile debugging MCP tools", () => {
                 foregroundApp: { id: "com.example.demo", name: "Demo" },
                 readAt: "2026-12-17T00:00:00.000Z",
               }),
+            recordAgentSnapshot: () => Effect.succeed(1),
+            appendAudit: () => Effect.void,
+            getControlState: (input) =>
+              Effect.succeed({
+                hostId: input.hostId,
+                deviceId: input.deviceId,
+                owner: "unclaimed" as const,
+                generation: 0,
+                updatedAt: "2026-12-17T00:00:00.000Z",
+              }),
+            getPrivilegedConfig: Effect.succeed({
+              allowRemoteDevicePrivilegedControl: false,
+              preferredDeviceLocale: null,
+            }),
             logs: (input) =>
               Effect.succeed({
                 hostId: "local",
@@ -757,6 +772,16 @@ describe("structured server-side mobile debugging MCP tools", () => {
                 readAt: "2026-12-17T00:00:00.000Z",
               }),
             getSessionControlMode: () => Effect.succeed(controlMode),
+            assertAgentControl: (input) =>
+              controlMode === "user"
+                ? Effect.fail(
+                    new DeviceControlInterruptedError({
+                      hostId: input.hostId,
+                      deviceId: input.deviceId,
+                      reason: "humanControl",
+                    }),
+                  )
+                : Effect.succeed(1),
             reportAgentActivity: (input) => {
               reportedActivities.push({
                 aiActive: input.aiActive,
@@ -784,6 +809,16 @@ describe("structured server-side mobile debugging MCP tools", () => {
                   code: 0,
                   stdout: "com.example.demo\ncom.apple.Preferences\n",
                   stderr: "",
+                });
+              }
+              if (
+                (input.args[0] === "press" || input.args[0] === "click") &&
+                input.args[1] === "@missing"
+              ) {
+                return Effect.succeed({
+                  code: 1,
+                  stdout: "",
+                  stderr: "Element @missing not found in accessibility tree",
                 });
               }
               return Effect.succeed({ code: 0, stdout: "ok", stderr: "" });
@@ -856,6 +891,11 @@ describe("structured server-side mobile debugging MCP tools", () => {
             expect(
               reportedActivities.some((a) => a.lastTouch?.x === 120 && a.lastTouch?.y === 340),
             ).toBe(true);
+
+            // Non-zero agent-device command exit MUST fail with isError: true so AI detects it
+            const failedTap = yield* call("device_act", { action: "tap", ref: "@missing" });
+            expect(failedTap.isError).toBe(true);
+            expect(JSON.stringify(failedTap)).toContain("Element @missing not found");
 
             // Mutual-exclusion lock: user takeover blocks AI device_act
             controlMode = "user";

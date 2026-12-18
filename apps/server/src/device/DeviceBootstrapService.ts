@@ -6,7 +6,6 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import {
-  DEFAULT_ANDROID_AVD_NAME,
   type DeviceBootstrapInput,
   type DeviceBootstrapState,
   type DeviceBootstrapStep,
@@ -29,9 +28,15 @@ import * as Path from "effect/Path";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import {
+  cleanIncompleteSystemImageDir,
   configureAvdHardwareDefaults,
   DEFAULT_ANDROID_API_LEVEL,
+  defaultAvdNameForVariant,
+  isAndroidSystemImageComplete,
+  listInstalledAndroidImageVariants,
+  listLocalAvds,
   preferredAndroidSystemImage,
+  repairAvdConfigBeforeBoot,
   resolveAndroidAvdHome,
 } from "./AndroidAvdManager.ts";
 import {
@@ -42,13 +47,14 @@ import {
 } from "./DeviceToolchain.ts";
 
 const CMDLINE_TOOLS_VERSION = "11076708";
-const DEFAULT_AVD_NAME = DEFAULT_ANDROID_AVD_NAME;
 const BOOTSTRAP_CONFIG_FILE = "bootstrap-config.json";
 
 export interface PersistedDeviceBootstrapConfig {
   readonly sdkRoot?: string | undefined;
   readonly ffmpegBinary?: string | undefined;
   readonly javaHome?: string | undefined;
+  readonly activeImageVariant?: DeviceImageVariant | undefined;
+  readonly avdLocales?: Readonly<Record<string, string>> | undefined;
 }
 
 export function deviceBootstrapConfigPath(baseDir: string): string {
@@ -59,6 +65,19 @@ export function readPersistedBootstrapConfig(baseDir: string): PersistedDeviceBo
   try {
     const raw = NodeFS.readFileSync(deviceBootstrapConfigPath(baseDir), "utf8");
     const parsed = JSON.parse(raw) as PersistedDeviceBootstrapConfig;
+    const activeImageVariant =
+      parsed.activeImageVariant === "root" || parsed.activeImageVariant === "playstore"
+        ? parsed.activeImageVariant
+        : undefined;
+    const avdLocales =
+      parsed.avdLocales && typeof parsed.avdLocales === "object"
+        ? Object.fromEntries(
+            Object.entries(parsed.avdLocales).filter(
+              ([k, v]) =>
+                typeof k === "string" && k.length > 0 && typeof v === "string" && v.length > 0,
+            ),
+          )
+        : undefined;
     return {
       ...(typeof parsed.sdkRoot === "string" && parsed.sdkRoot.trim().length > 0
         ? { sdkRoot: parsed.sdkRoot.trim() }
@@ -69,6 +88,8 @@ export function readPersistedBootstrapConfig(baseDir: string): PersistedDeviceBo
       ...(typeof parsed.javaHome === "string" && parsed.javaHome.trim().length > 0
         ? { javaHome: parsed.javaHome.trim() }
         : {}),
+      ...(activeImageVariant ? { activeImageVariant } : {}),
+      ...(avdLocales && Object.keys(avdLocales).length > 0 ? { avdLocales } : {}),
     };
   } catch {
     return {};
@@ -79,16 +100,36 @@ export function readPersistedBootstrapSdkRoot(baseDir: string): string | null {
   return readPersistedBootstrapConfig(baseDir).sdkRoot ?? null;
 }
 
+export function readPersistedActiveImageVariant(baseDir: string): DeviceImageVariant | null {
+  return readPersistedBootstrapConfig(baseDir).activeImageVariant ?? null;
+}
+
+export function readPersistedAvdLocale(baseDir: string, avdName: string): string | null {
+  return readPersistedBootstrapConfig(baseDir).avdLocales?.[avdName] ?? null;
+}
+
 export async function writePersistedBootstrapConfig(
   baseDir: string,
   patch: PersistedDeviceBootstrapConfig,
 ): Promise<void> {
   const existing = readPersistedBootstrapConfig(baseDir);
+  const mergedLocales =
+    patch.avdLocales !== undefined
+      ? Object.fromEntries(
+          Object.entries({ ...existing.avdLocales, ...patch.avdLocales }).filter(
+            ([k, v]) => k.length > 0 && typeof v === "string" && v.trim().length > 0,
+          ),
+        )
+      : existing.avdLocales;
   const merged: PersistedDeviceBootstrapConfig = {
     ...existing,
     ...(patch.sdkRoot?.trim() ? { sdkRoot: patch.sdkRoot.trim() } : {}),
     ...(patch.ffmpegBinary?.trim() ? { ffmpegBinary: patch.ffmpegBinary.trim() } : {}),
     ...(patch.javaHome?.trim() ? { javaHome: patch.javaHome.trim() } : {}),
+    ...(patch.activeImageVariant ? { activeImageVariant: patch.activeImageVariant } : {}),
+    ...(mergedLocales && Object.keys(mergedLocales).length > 0
+      ? { avdLocales: mergedLocales }
+      : {}),
   };
   const filePath = deviceBootstrapConfigPath(baseDir);
   await NodeFSP.mkdir(NodePath.dirname(filePath), { recursive: true });
@@ -172,6 +213,7 @@ function execAsync(
     readonly timeoutMs?: number;
     readonly stdinText?: string;
     readonly shell?: boolean;
+    readonly onOutputLine?: (line: string) => void;
   } = {},
 ): Promise<{ readonly code: number; readonly stdout: string; readonly stderr: string }> {
   return new Promise((resolve) => {
@@ -183,11 +225,33 @@ function execAsync(
     });
     let stdout = "";
     let stderr = "";
+    let stdoutLineBuf = "";
+    let stderrLineBuf = "";
     let settled = false;
+    const emitBufferedLines = (buf: string, incoming: string, flush = false): string => {
+      const combined = buf + incoming;
+      const parts = combined.split(/[\r\n]+/u);
+      const tail = flush ? "" : (parts.pop() ?? "");
+      if (options.onOutputLine) {
+        for (const part of parts) {
+          const trimmed = part.trim();
+          if (trimmed.length > 0) options.onOutputLine(trimmed);
+        }
+        if (flush) {
+          const trimmedTail = tail.trim();
+          if (trimmedTail.length > 0) options.onOutputLine(trimmedTail);
+        }
+      }
+      return tail;
+    };
     const finish = (code: number) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      if (options.onOutputLine) {
+        emitBufferedLines(stdoutLineBuf, "", true);
+        emitBufferedLines(stderrLineBuf, "", true);
+      }
       resolve({ code, stdout, stderr });
     };
     const timer =
@@ -200,10 +264,14 @@ function execAsync(
           }, options.timeoutMs)
         : null;
     child.stdout?.on("data", (chunk: Buffer) => {
-      if (stdout.length < 256_000) stdout += chunk.toString("utf8");
+      const text = chunk.toString("utf8");
+      if (stdout.length < 256_000) stdout += text;
+      if (options.onOutputLine) stdoutLineBuf = emitBufferedLines(stdoutLineBuf, text);
     });
     child.stderr?.on("data", (chunk: Buffer) => {
-      if (stderr.length < 256_000) stderr += chunk.toString("utf8");
+      const text = chunk.toString("utf8");
+      if (stderr.length < 256_000) stderr += text;
+      if (options.onOutputLine) stderrLineBuf = emitBufferedLines(stderrLineBuf, text);
     });
     child.on("error", (err) => {
       stderr += err.message;
@@ -313,13 +381,76 @@ function buildRuntimeEnv(
   };
 }
 
-function calcProgress(steps: ReadonlyArray<DeviceBootstrapStep>): number {
+const STEP_WEIGHTS: Readonly<Record<string, number>> = {
+  toolchain: 10,
+  ffmpeg: 12,
+  java: 10,
+  "cmdline-tools": 15,
+  "android-sdk": 43,
+  avd: 10,
+  "ios-simulator": 10,
+};
+
+export interface ParsedSdkManagerProgress {
+  readonly percent?: number | undefined;
+  readonly detail?: string | undefined;
+}
+
+/** Parses real-time `sdkmanager` stdout/stderr progress lines (e.g. `[=== ] 42% Downloading ...`). */
+export function parseSdkManagerProgressLine(rawLine: string): ParsedSdkManagerProgress | null {
+  const cleaned = rawLine
+    .replace(/\u001b\[[0-9;?]*[A-Za-z]/gu, "")
+    .replace(/^\[[=\s>#-]*\]\s*/u, "")
+    .trim();
+  if (!cleaned) return null;
+  if (/^Warning:\s/iu.test(cleaned)) return null;
+  const pctMatch = /^(\d{1,3})%\s*(.*)$/u.exec(cleaned);
+  if (pctMatch) {
+    const percent = Math.max(0, Math.min(100, Number(pctMatch[1])));
+    const tail = pctMatch[2]?.trim() ?? "";
+    const detail = tail
+      ? tail
+          .replace(/^Downloading\s+/iu, "正在下载 ")
+          .replace(/^Unzipping\s+/iu, "正在解压 ")
+          .replace(/^Installing\s+/iu, "正在安装 ")
+          .replace(/^Fetch(?:ing)?\s+remote\s+repository\.{0,3}/iu, "正在拉取 SDK 仓库索引…")
+          .replace(/^Computing\s+updates\.{0,3}/iu, "正在计算组件清单…")
+      : undefined;
+    return { percent, ...(detail ? { detail } : {}) };
+  }
+  if (/^Info:\s*Preparing\s+"Install\s+([^"]+)"/iu.test(cleaned)) {
+    const match = /"Install\s+([^"]+)"/iu.exec(cleaned);
+    return { detail: `正在准备安装 ${match?.[1] ?? "Android SDK 组件"}…` };
+  }
+  if (/^Done\b/iu.test(cleaned)) {
+    return { percent: 100, detail: "组件安装完成" };
+  }
+  return null;
+}
+
+export function calcWeightedBootstrapProgress(steps: ReadonlyArray<DeviceBootstrapStep>): number {
   if (steps.length === 0) return 0;
-  const completed = steps.filter(
-    (step) => step.status === "done" || step.status === "skipped",
-  ).length;
-  const running = steps.some((step) => step.status === "running") ? 0.4 : 0;
-  return Math.min(100, Math.round(((completed + running) / steps.length) * 100));
+  let totalWeight = 0;
+  let earned = 0;
+  for (const step of steps) {
+    const weight = STEP_WEIGHTS[step.id] ?? 10;
+    totalWeight += weight;
+    if (step.status === "done" || step.status === "skipped") {
+      earned += weight;
+    } else if (step.status === "running") {
+      const ratio =
+        step.progressPercent !== undefined && Number.isFinite(step.progressPercent)
+          ? Math.max(0.05, Math.min(0.98, step.progressPercent / 100))
+          : 0.15;
+      earned += weight * ratio;
+    }
+  }
+  if (totalWeight <= 0) return 0;
+  return Math.min(100, Math.round((earned / totalWeight) * 100));
+}
+
+function calcProgress(steps: ReadonlyArray<DeviceBootstrapStep>): number {
+  return calcWeightedBootstrapProgress(steps);
 }
 
 function preferredSystemImage(
@@ -345,30 +476,163 @@ function cmdlineToolsDownloadUrl(platform: NodeJS.Platform): string | null {
 
 export const inspectDeviceBootstrapEnvironment = Effect.fn(
   "DeviceBootstrapService.inspectEnvironment",
-)(function* (options?: {
-  readonly sdkRoot?: string | undefined;
-}): Effect.fn.Return<
+)(function* (
+  options?: {
+    readonly sdkRoot?: string | undefined;
+    readonly imageVariant?: DeviceImageVariant | undefined;
+  },
+  onProgress?: (state: DeviceBootstrapState) => Effect.Effect<void>,
+): Effect.fn.Return<
   DeviceBootstrapState,
   never,
   ServerConfig.ServerConfig | FileSystem.FileSystem | Path.Path
 > {
   const config = yield* ServerConfig.ServerConfig;
   const hostPlatform = yield* HostProcess.Platform;
+  const hostArch = yield* HostProcess.Architecture;
+  const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
   const defaultSdkRoot = resolveDefaultAndroidSdkRoot(process.env, hostPlatform, config.baseDir);
   const sdkRoot = options?.sdkRoot?.trim() || defaultSdkRoot;
+  const persisted = readPersistedBootstrapConfig(config.baseDir);
+  const targetPlatform = (hostPlatform === "darwin" ? "auto" : "android") as
+    | "ios"
+    | "android"
+    | "auto";
+
+  const initialSteps: Array<DeviceBootstrapStep> = [
+    {
+      id: "toolchain",
+      label: "设备桥接工具链（expo-device-hub / agent-device）",
+      status: "pending",
+      detail: "等待校验…",
+    },
+    {
+      id: "ffmpeg",
+      label: "投屏编码器（ffmpeg + libx264）",
+      status: "pending",
+      detail: "等待校验…",
+    },
+    ...(hostPlatform === "darwin"
+      ? [
+          {
+            id: "ios-simulator",
+            label: "iOS Simulator 运行环境",
+            status: "pending" as const,
+            detail: "等待校验…",
+          },
+        ]
+      : []),
+    {
+      id: "java",
+      label: "Java 运行时（JDK 17+）",
+      status: "pending",
+      detail: "等待校验…",
+    },
+    {
+      id: "cmdline-tools",
+      label: "Android Command-line Tools (latest)",
+      status: "pending",
+      detail: "等待校验…",
+    },
+    {
+      id: "android-sdk",
+      label: "Android SDK（adb / Emulator / 系统镜像）",
+      status: "pending",
+      detail: "等待校验…",
+    },
+    {
+      id: "avd",
+      label: "Android 虚拟设备（AVD）",
+      status: "pending",
+      detail: "等待校验…",
+    },
+  ];
+
+  let activeImageVariant: DeviceImageVariant | undefined = persisted.activeImageVariant;
+  let installedVariants: Array<DeviceImageVariant> = listInstalledAndroidImageVariants(
+    sdkRoot,
+    DEFAULT_ANDROID_API_LEVEL,
+    hostArch,
+  );
+  const targetVariant: DeviceImageVariant = options?.imageVariant ?? activeImageVariant ?? "root";
+  const targetVariantName = targetVariant === "playstore" ? "Google Play 版" : "Root 开发版";
+  const targetSystemImage = preferredSystemImage(
+    DEFAULT_ANDROID_API_LEVEL,
+    hostArch,
+    targetVariant,
+  );
+
+  const emitInspectSnapshot = async (
+    inspecting: boolean,
+    checkedSteps: number,
+    summary: string,
+  ): Promise<DeviceBootstrapState> => {
+    const runningStep = initialSteps.find((step) => step.status === "running");
+    const progressPercent = inspecting
+      ? Math.max(4, Math.min(96, Math.round((checkedSteps / initialSteps.length) * 100)))
+      : calcProgress(initialSteps);
+    const snapshot: DeviceBootstrapState = {
+      running: false,
+      inspecting,
+      platform: targetPlatform,
+      sdkRoot,
+      defaultSdkRoot,
+      ...(activeImageVariant ? { activeImageVariant } : {}),
+      installedVariants: [...installedVariants],
+      progressPercent,
+      currentStep: runningStep?.label ?? null,
+      summary,
+      error: null,
+      steps: initialSteps.map((step) => ({ ...step })),
+      updatedAt: new Date().toISOString(),
+    };
+    if (onProgress) {
+      await runPromise(onProgress(snapshot)).catch(() => undefined);
+    }
+    return snapshot;
+  };
+
+  const setInspectStep = (
+    stepId: string,
+    status: DeviceBootstrapStep["status"],
+    detail: string,
+    label?: string,
+  ) => {
+    const idx = initialSteps.findIndex((step) => step.id === stepId);
+    if (idx < 0) return;
+    initialSteps[idx] = {
+      ...initialSteps[idx]!,
+      ...(label !== undefined ? { label } : {}),
+      status,
+      detail,
+    };
+  };
+
+  // Step 1: toolchain
+  setInspectStep("toolchain", "running", "正在校验 expo-device-hub 与 agent-device…");
+  yield* Effect.promise(() =>
+    emitInspectSnapshot(true, 0.2, "正在校验设备桥接工具链（expo-device-hub / agent-device）…"),
+  );
   const [hubInstalled, agentInstalled] = yield* Effect.all([
     isDeviceHubInstalled(config.baseDir),
     isAgentDeviceInstalled(config.baseDir),
   ]);
+  setInspectStep(
+    "toolchain",
+    hubInstalled && agentInstalled ? "done" : "pending",
+    hubInstalled && agentInstalled
+      ? "已就绪"
+      : `缺失：${[!hubInstalled ? "expo-device-hub" : "", !agentInstalled ? "agent-device" : ""].filter(Boolean).join("、")}`,
+  );
 
   const inspected = yield* Effect.promise(async () => {
-    const persisted = readPersistedBootstrapConfig(config.baseDir);
     const bins = androidBinaryPaths(sdkRoot, hostPlatform);
     const javaHome = findJavaHome(process.env, hostPlatform, persisted.javaHome);
     const freshEnv = buildEnvWithFreshWindowsPath(process.env, hostPlatform);
-    const javaOk =
-      javaHome !== null ||
-      (await execAsync("java", ["-version"], { env: freshEnv, timeoutMs: 5_000 })).code === 0;
+
+    // Step 2: ffmpeg
+    setInspectStep("ffmpeg", "running", "正在检测 ffmpeg 与 libx264 编码器…");
+    await emitInspectSnapshot(true, 1.3, "正在校验投屏编码器（ffmpeg + libx264）…");
     const ffmpeg = await probeFfmpegLibx264(freshEnv, hostPlatform, persisted.ffmpegBinary);
     if (ffmpeg.ready && ffmpeg.binary) {
       applyProcessAndroidEnvironment(sdkRoot, javaHome, ffmpeg.binary, hostPlatform);
@@ -377,21 +641,73 @@ export const inspectDeviceBootstrapEnvironment = Effect.fn(
         ...(javaHome ? { javaHome } : {}),
       }).catch(() => undefined);
     }
+    setInspectStep("ffmpeg", ffmpeg.ready ? "done" : "pending", ffmpeg.detail);
+
+    // Optional macOS iOS Simulator check
+    let checkedBase = 2;
+    if (hostPlatform === "darwin") {
+      setInspectStep("ios-simulator", "running", "正在检测 macOS iOS Simulator 运行环境…");
+      await emitInspectSnapshot(true, 2.3, "正在校验 iOS Simulator 运行环境…");
+      const simRes = await execAsync("xcrun", ["simctl", "list", "devices", "available"], {
+        timeoutMs: 8_000,
+      });
+      const iosReady = simRes.code === 0 && /iPhone|iPad/u.test(simRes.stdout);
+      setInspectStep(
+        "ios-simulator",
+        iosReady ? "done" : "pending",
+        iosReady
+          ? "已检测到可用 iOS Simulator 设备"
+          : "未检测到可用 iOS Simulator，可点击一键配置自动创建",
+      );
+      checkedBase = 3;
+    }
+
+    // Step 3: Java
+    setInspectStep("java", "running", "正在检测 Java 运行时（JDK 17+）…");
+    await emitInspectSnapshot(true, checkedBase + 0.3, "正在校验 Java 运行时（JDK 17+）…");
+    const javaOk =
+      javaHome !== null ||
+      (await execAsync("java", ["-version"], { env: freshEnv, timeoutMs: 5_000 })).code === 0;
+    setInspectStep(
+      "java",
+      javaOk ? "done" : "pending",
+      javaHome ? `已就绪（${javaHome}）` : javaOk ? "PATH 中已就绪" : "未检测到 Java",
+    );
+
+    // Step 4: cmdline-tools
+    setInspectStep("cmdline-tools", "running", "正在校验 Android Command-line Tools…");
+    await emitInspectSnapshot(true, checkedBase + 1.3, "正在校验 Android Command-line Tools…");
     const hasCmdlineTools = fileExists(bins.sdkmanager) && fileExists(bins.avdmanager);
+    setInspectStep(
+      "cmdline-tools",
+      hasCmdlineTools ? "done" : "pending",
+      hasCmdlineTools ? `${sdkRoot}` : "未安装 sdkmanager / avdmanager",
+    );
+
+    // Step 5: Android SDK + target system image completeness
+    setInspectStep(
+      "android-sdk",
+      "running",
+      `正在校验 adb、Emulator 与 ${targetVariantName} 系统镜像完整性…`,
+      `Android SDK（adb / Emulator / ${targetVariantName} 镜像）`,
+    );
+    await emitInspectSnapshot(
+      true,
+      checkedBase + 2.3,
+      `正在校验 Android SDK 与 ${targetVariantName} 镜像完整性…`,
+    );
     const hasAdb = fileExists(bins.adb);
     const hasEmulator = fileExists(bins.emulator);
     const env = buildRuntimeEnv(sdkRoot, javaHome, hostPlatform);
-
-    let avds: string[] = [];
-    if (hasEmulator) {
-      const listRes = await execAsync(bins.emulator, ["-list-avds"], { env, timeoutMs: 6_000 });
-      if (listRes.code === 0) {
-        avds = listRes.stdout
-          .split(/\r?\n/u)
-          .map((line) => line.trim())
-          .filter((line) => line.length > 0 && !/^(?:INFO|WARNING|ERROR)\b/u.test(line));
-      }
-    }
+    installedVariants = listInstalledAndroidImageVariants(
+      sdkRoot,
+      DEFAULT_ANDROID_API_LEVEL,
+      hostArch,
+    );
+    const targetImageComplete = isAndroidSystemImageComplete(sdkRoot, targetSystemImage);
+    const targetImageDirExists = fileExists(
+      NodePath.join(sdkRoot, ...targetSystemImage.split(";")),
+    );
 
     let usbDevices: string[] = [];
     if (hasAdb) {
@@ -406,95 +722,74 @@ export const inspectDeviceBootstrapEnvironment = Effect.fn(
       }
     }
 
-    let iosReady = false;
-    let iosDetail = "仅 macOS + Xcode 支持 iOS Simulator";
-    if (hostPlatform === "darwin") {
-      const simRes = await execAsync("xcrun", ["simctl", "list", "devices", "available"], {
-        timeoutMs: 8_000,
-      });
-      iosReady = simRes.code === 0 && /iPhone|iPad/u.test(simRes.stdout);
-      iosDetail = iosReady
-        ? "已检测到可用 iOS Simulator 设备"
-        : "未检测到可用 iOS Simulator，可点击一键配置自动创建";
+    const sdkStepReady = hasAdb && hasEmulator && (targetImageComplete || usbDevices.length > 0);
+    const missingSdkParts = [
+      !hasAdb ? "platform-tools (adb)" : "",
+      !hasEmulator ? "emulator" : "",
+      !targetImageComplete
+        ? targetImageDirExists
+          ? `${targetVariantName} 镜像不完整（缺少 system.img，需清理重下）`
+          : `${targetVariantName} 系统镜像（API ${DEFAULT_ANDROID_API_LEVEL}）`
+        : "",
+    ].filter(Boolean);
+    setInspectStep(
+      "android-sdk",
+      sdkStepReady ? "done" : "pending",
+      sdkStepReady
+        ? usbDevices.length > 0
+          ? `adb、Emulator 与 ${targetVariantName} 镜像已就绪（已连 ${usbDevices.length} 台 USB 真机）`
+          : `adb、Emulator 与 ${targetVariantName} 镜像（API ${DEFAULT_ANDROID_API_LEVEL}）已完整就绪`
+        : `待补齐：${missingSdkParts.join("、")}`,
+    );
+
+    // Step 6: AVDs
+    setInspectStep("avd", "running", `正在扫描本机 Android 虚拟设备（AVD）…`);
+    await emitInspectSnapshot(true, checkedBase + 3.3, "正在校验 Android 虚拟设备（AVD）…");
+    let avdNamesFromEmulator: string[] = [];
+    if (hasEmulator) {
+      const listRes = await execAsync(bins.emulator, ["-list-avds"], { env, timeoutMs: 6_000 });
+      if (listRes.code === 0) {
+        avdNamesFromEmulator = listRes.stdout
+          .split(/\r?\n/u)
+          .map((line) => line.trim())
+          .filter((line) => line.length > 0 && !/^(?:INFO|WARNING|ERROR)\b/u.test(line));
+      }
     }
+    const localAvds = await listLocalAvds({
+      env,
+      platform: hostPlatform,
+      extraAvdNames: avdNamesFromEmulator,
+    }).catch(() => []);
+    const matchingVariantAvds = localAvds.filter((avd) =>
+      targetVariant === "playstore" ? avd.hasPlayStore : avd.supportsRoot,
+    );
+    if (!activeImageVariant && localAvds.length > 0) {
+      const preferred = localAvds.find((avd) => avd.isDefault) ?? localAvds[0];
+      activeImageVariant = preferred?.hasPlayStore ? "playstore" : "root";
+    }
+    const avdStepReady = matchingVariantAvds.length > 0 || usbDevices.length > 0;
+    setInspectStep(
+      "avd",
+      avdStepReady ? "done" : "pending",
+      matchingVariantAvds.length > 0
+        ? `已检测到 ${matchingVariantAvds.length} 个${targetVariantName} AVD：${matchingVariantAvds.map((avd) => avd.name).join("、")}`
+        : localAvds.length > 0
+          ? `已有 ${localAvds.map((avd) => `${avd.name}（${avd.hasPlayStore ? "Google Play 版" : "Root 开发版"}）`).join("、")}；尚未创建${targetVariantName} AVD，点击下方按钮即可自动创建并切换`
+          : usbDevices.length > 0
+            ? `已连接 ${usbDevices.length} 台 USB 真机（无 AVD 亦可直接调试）`
+            : `尚未创建虚拟设备（一键配置将自动创建默认 ${targetVariantName} Pixel 7 模拟器）`,
+    );
 
-    const steps: DeviceBootstrapStep[] = [
-      {
-        id: "toolchain",
-        label: "设备桥接工具链（expo-device-hub / agent-device）",
-        status: hubInstalled && agentInstalled ? "done" : "pending",
-        detail:
-          hubInstalled && agentInstalled
-            ? "已就绪"
-            : `缺失：${[!hubInstalled ? "expo-device-hub" : "", !agentInstalled ? "agent-device" : ""].filter(Boolean).join("、")}`,
-      },
-      {
-        id: "ffmpeg",
-        label: "投屏编码器（ffmpeg + libx264）",
-        status: ffmpeg.ready ? "done" : "pending",
-        detail: ffmpeg.detail,
-      },
-      ...(hostPlatform === "darwin"
-        ? [
-            {
-              id: "ios-simulator",
-              label: "iOS Simulator 运行环境",
-              status: (iosReady ? "done" : "pending") as DeviceBootstrapStep["status"],
-              detail: iosDetail,
-            },
-          ]
-        : []),
-      {
-        id: "java",
-        label: "Java 运行时（JDK 17+）",
-        status: javaOk ? "done" : "pending",
-        detail: javaHome ? `已就绪（${javaHome}）` : javaOk ? "PATH 中已就绪" : "未检测到 Java",
-      },
-      {
-        id: "cmdline-tools",
-        label: "Android Command-line Tools (latest)",
-        status: hasCmdlineTools ? "done" : "pending",
-        detail: hasCmdlineTools ? `${sdkRoot}` : "未安装 sdkmanager / avdmanager",
-      },
-      {
-        id: "android-sdk",
-        label: "Android Platform-Tools (adb) 与 Emulator",
-        status: hasAdb && hasEmulator ? "done" : "pending",
-        detail:
-          hasAdb && hasEmulator
-            ? usbDevices.length > 0
-              ? `adb 与 Emulator 就绪（已连 ${usbDevices.length} 台 USB 真机）`
-              : "adb 与 Emulator 已就绪"
-            : `缺失：${[!hasAdb ? "platform-tools (adb)" : "", !hasEmulator ? "emulator" : ""].filter(Boolean).join("、")}`,
-      },
-      {
-        id: "avd",
-        label: "Android 虚拟设备（AVD）",
-        status: avds.length > 0 || usbDevices.length > 0 ? "done" : "pending",
-        detail:
-          avds.length > 0
-            ? `已检测到 ${avds.length} 个 AVD：${avds.join("、")}`
-            : usbDevices.length > 0
-              ? `已连接 ${usbDevices.length} 台 USB 真机（无 AVD 亦可直接调试）`
-              : "尚未创建虚拟设备（一键配置将自动创建默认 Pixel 模拟器）",
-      },
-    ];
-
-    const allReady = steps.every((step) => step.status === "done" || step.status === "skipped");
-    return {
-      running: false,
-      platform: (hostPlatform === "darwin" ? "auto" : "android") as "ios" | "android" | "auto",
-      sdkRoot,
-      defaultSdkRoot,
-      progressPercent: calcProgress(steps),
-      currentStep: null,
-      summary: allReady
-        ? "手机模拟器运行环境已全部就绪，可直接启动并供 AI 实时调试。"
-        : "部分组件尚未安装，点击「一键配置」即可自动下载并完成初始化。",
-      error: null,
-      steps,
-      updatedAt: new Date().toISOString(),
-    } satisfies DeviceBootstrapState;
+    const allReady = initialSteps.every(
+      (step) => step.status === "done" || step.status === "skipped",
+    );
+    return await emitInspectSnapshot(
+      false,
+      initialSteps.length,
+      allReady
+        ? `手机模拟器（${targetVariantName}）运行环境已全部就绪，可直接启动并供 AI 实时调试。`
+        : `${targetVariantName}环境尚有组件待补齐，点击下方按钮即可自动下载并完成配置。`,
+    );
   });
 
   return inspected;
@@ -511,11 +806,15 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
   const config = yield* ServerConfig.ServerConfig;
   const hostPlatform = yield* HostProcess.Platform;
   const hostArch = yield* HostProcess.Architecture;
+  const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
   const defaultSdkRoot = resolveDefaultAndroidSdkRoot(process.env, hostPlatform, config.baseDir);
   const sdkRoot = input.sdkRoot?.trim() || defaultSdkRoot;
   const apiLevel = input.apiLevel ?? DEFAULT_ANDROID_API_LEVEL;
-  const imageVariant: DeviceImageVariant = input.imageVariant ?? "root";
-  const avdName = input.avdName?.trim() || DEFAULT_AVD_NAME;
+  const persistedBootstrap = readPersistedBootstrapConfig(config.baseDir);
+  const imageVariant: DeviceImageVariant =
+    input.imageVariant ?? persistedBootstrap.activeImageVariant ?? "root";
+  const variantLabelZh = imageVariant === "playstore" ? "Google Play 版" : "Root 开发版";
+  const avdName = input.avdName?.trim() || defaultAvdNameForVariant(imageVariant);
   const targetPlatform: "ios" | "android" | "auto" =
     input.platform ?? (hostPlatform === "darwin" ? "auto" : "android");
   const wantAndroid = targetPlatform === "android" || targetPlatform === "auto";
@@ -539,10 +838,14 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
           },
           {
             id: "android-sdk",
-            label: `安装 Android SDK（platform-tools / emulator / API ${apiLevel} 镜像）`,
+            label: `安装 Android SDK（platform-tools / emulator / API ${apiLevel} ${variantLabelZh}镜像）`,
             status: "pending" as const,
           },
-          { id: "avd", label: `创建默认虚拟设备（${avdName}）`, status: "pending" as const },
+          {
+            id: "avd",
+            label: `准备默认虚拟设备（${avdName} · ${variantLabelZh}）`,
+            status: "pending" as const,
+          },
         ]
       : []),
     ...(wantIos
@@ -552,15 +855,55 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
 
   let currentState: DeviceBootstrapState = {
     running: true,
+    inspecting: false,
     platform: targetPlatform,
     sdkRoot,
     defaultSdkRoot,
+    activeImageVariant: persistedBootstrap.activeImageVariant ?? imageVariant,
+    installedVariants: listInstalledAndroidImageVariants(sdkRoot, apiLevel, hostArch),
     progressPercent: 2,
     currentStep: steps[0]?.label ?? null,
-    summary: "正在初始化手机模拟器运行环境…",
+    summary: `正在初始化手机模拟器运行环境（${variantLabelZh}）…`,
     error: null,
     steps: [...steps],
     updatedAt: new Date().toISOString(),
+  };
+
+  const buildNextStepState = (
+    stepId: string,
+    status: DeviceBootstrapStep["status"],
+    detail?: string,
+    summary?: string,
+    stepProgressPercent?: number,
+  ): DeviceBootstrapState => {
+    const idx = steps.findIndex((step) => step.id === stepId);
+    if (idx >= 0) {
+      const nextStep: DeviceBootstrapStep = {
+        ...steps[idx]!,
+        status,
+        ...(detail !== undefined ? { detail } : {}),
+        ...(status === "running" && stepProgressPercent !== undefined
+          ? { progressPercent: Math.max(0, Math.min(100, Math.round(stepProgressPercent))) }
+          : {}),
+      };
+      if (status !== "running") {
+        const { progressPercent: _drop, ...cleanStep } = nextStep;
+        steps[idx] = cleanStep;
+      } else {
+        steps[idx] = nextStep;
+      }
+    }
+    const runningStep = steps.find((step) => step.status === "running");
+    currentState = {
+      ...currentState,
+      steps: steps.map((step) => ({ ...step })),
+      currentStep: runningStep?.label ?? null,
+      progressPercent: calcProgress(steps),
+      installedVariants: listInstalledAndroidImageVariants(sdkRoot, apiLevel, hostArch),
+      ...(summary !== undefined ? { summary } : {}),
+      updatedAt: new Date().toISOString(),
+    };
+    return currentState;
   };
 
   const publishStep = (
@@ -568,25 +911,16 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
     status: DeviceBootstrapStep["status"],
     detail?: string,
     summary?: string,
-  ) => {
-    const idx = steps.findIndex((step) => step.id === stepId);
-    if (idx >= 0) {
-      steps[idx] = {
-        ...steps[idx]!,
-        status,
-        ...(detail !== undefined ? { detail } : {}),
-      };
-    }
-    const runningStep = steps.find((step) => step.status === "running");
-    currentState = {
-      ...currentState,
-      steps: [...steps],
-      currentStep: runningStep?.label ?? null,
-      progressPercent: calcProgress(steps),
-      ...(summary !== undefined ? { summary } : {}),
-      updatedAt: new Date().toISOString(),
-    };
-    return onProgress(currentState);
+    stepProgressPercent?: number,
+  ) => onProgress(buildNextStepState(stepId, status, detail, summary, stepProgressPercent));
+
+  const publishLiveStepUpdate = (
+    stepId: string,
+    detail: string,
+    stepProgressPercent?: number,
+  ): void => {
+    const snapshot = buildNextStepState(stepId, "running", detail, undefined, stepProgressPercent);
+    void runPromise(onProgress(snapshot)).catch(() => undefined);
   };
 
   const failBootstrap = Effect.fn("DeviceBootstrapService.failBootstrap")(function* (
@@ -631,7 +965,6 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
   }
   yield* publishStep("toolchain", "done", "expo-device-hub 与 agent-device 已就绪");
 
-  const persistedBootstrap = readPersistedBootstrapConfig(config.baseDir);
   let resolvedJavaHome: string | null = findJavaHome(
     process.env,
     hostPlatform,
@@ -779,8 +1112,40 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
               error: `下载失败（HTTP ${response.status}）：${downloadUrl}`,
             };
           }
-          const arrayBuf = await response.arrayBuffer();
-          await NodeFSP.writeFile(zipPath, Buffer.from(arrayBuf));
+          const totalBytes = Number(response.headers.get("content-length") ?? "0");
+          if (response.body) {
+            const reader = response.body.getReader();
+            const chunks: Array<Buffer> = [];
+            let received = 0;
+            let lastEmitAt = 0;
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (value) {
+                chunks.push(Buffer.from(value));
+                received += value.byteLength;
+                const now = Date.now();
+                if (now - lastEmitAt >= 250) {
+                  lastEmitAt = now;
+                  const pct =
+                    totalBytes > 0 ? Math.min(82, Math.round((received / totalBytes) * 82)) : 35;
+                  const mbDone = (received / (1024 * 1024)).toFixed(1);
+                  const mbTotal =
+                    totalBytes > 0 ? ` / ${(totalBytes / (1024 * 1024)).toFixed(1)} MB` : " MB";
+                  publishLiveStepUpdate(
+                    "cmdline-tools",
+                    `正在下载 Android Command-line Tools（${mbDone}${mbTotal}）…`,
+                    pct,
+                  );
+                }
+              }
+            }
+            await NodeFSP.writeFile(zipPath, Buffer.concat(chunks));
+          } else {
+            const arrayBuf = await response.arrayBuffer();
+            await NodeFSP.writeFile(zipPath, Buffer.from(arrayBuf));
+          }
+          publishLiveStepUpdate("cmdline-tools", "正在解压 Android Command-line Tools…", 88);
           await NodeFSP.mkdir(extractDir, { recursive: true });
           const unzip =
             hostPlatform === "win32"
@@ -831,17 +1196,35 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
     // Step 5: Install platform-tools, emulator, platform & system-image via sdkmanager
     const runtimeEnv = buildRuntimeEnv(sdkRoot, resolvedJavaHome, hostPlatform);
     const systemImage = preferredSystemImage(apiLevel, hostArch, imageVariant);
+    const hasPlatformJar = fileExists(
+      NodePath.join(sdkRoot, "platforms", `android-${apiLevel}`, "android.jar"),
+    );
+    const targetImageComplete = isAndroidSystemImageComplete(sdkRoot, systemImage);
     const needSdkInstall =
-      !fileExists(bins.adb) || !fileExists(bins.emulator) || input.autoCreateAvd !== false;
+      !fileExists(bins.adb) ||
+      !fileExists(bins.emulator) ||
+      !hasPlatformJar ||
+      (input.autoCreateAvd !== false && !targetImageComplete);
     if (needSdkInstall) {
       yield* publishStep(
         "android-sdk",
         "running",
-        `正在接受许可并安装 platform-tools、emulator 与 ${systemImage}（首次下载镜像可能需要数分钟）…`,
+        `正在准备安装 platform-tools、emulator 与 ${systemImage}（首次下载镜像约 1.5 GB，请稍候）…`,
+        undefined,
+        5,
       );
       const sdkInstallResult = yield* Effect.promise(async () => {
         const useShell = hostPlatform === "win32";
         const yesFeed = "y\n".repeat(40);
+        const cleanedCorrupt = await cleanIncompleteSystemImageDir(sdkRoot, systemImage);
+        if (cleanedCorrupt) {
+          publishLiveStepUpdate(
+            "android-sdk",
+            `已清理上次中断残留的半截镜像目录，正在重新下载 ${systemImage}…`,
+            8,
+          );
+        }
+        publishLiveStepUpdate("android-sdk", "正在接受 Android SDK 许可协议…", 10);
         await execAsync(bins.sdkmanager, [`--sdk_root=${sdkRoot}`, "--licenses"], {
           env: runtimeEnv,
           stdinText: yesFeed,
@@ -849,11 +1232,18 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
           shell: useShell,
         });
         const packages = [
-          "platform-tools",
-          "emulator",
-          `platforms;android-${apiLevel}`,
-          systemImage,
+          ...(!fileExists(bins.adb) ? ["platform-tools"] : []),
+          ...(!fileExists(bins.emulator) ? ["emulator"] : []),
+          ...(!hasPlatformJar ? [`platforms;android-${apiLevel}`] : []),
+          ...(input.autoCreateAvd !== false && !targetImageComplete ? [systemImage] : []),
         ];
+        if (packages.length === 0) {
+          return { ok: true as const };
+        }
+        let lastPercent = 12;
+        let lastDetail = `正在通过 sdkmanager 下载并安装：${packages.join("、")}…`;
+        let lastEmitAt = 0;
+        publishLiveStepUpdate("android-sdk", lastDetail, lastPercent);
         const installRes = await execAsync(
           bins.sdkmanager,
           [`--sdk_root=${sdkRoot}`, ...packages],
@@ -862,6 +1252,27 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
             stdinText: yesFeed,
             timeoutMs: 12 * 60_000,
             shell: useShell,
+            onOutputLine: (line) => {
+              const parsed = parseSdkManagerProgressLine(line);
+              if (!parsed) return;
+              // Map sdkmanager's 0-100% into step range 12-98% smoothly.
+              const mappedPct =
+                parsed.percent !== undefined
+                  ? Math.max(lastPercent, Math.min(98, 12 + Math.round(parsed.percent * 0.86)))
+                  : lastPercent;
+              const nextDetail = parsed.detail ?? lastDetail;
+              const now = Date.now();
+              if (
+                mappedPct >= lastPercent + 2 ||
+                (nextDetail !== lastDetail && now - lastEmitAt >= 250) ||
+                now - lastEmitAt >= 800
+              ) {
+                lastPercent = mappedPct;
+                lastDetail = nextDetail;
+                lastEmitAt = now;
+                publishLiveStepUpdate("android-sdk", nextDetail, mappedPct);
+              }
+            },
           },
         );
         if (installRes.code !== 0) {
@@ -874,37 +1285,62 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
             ).slice(-500),
           };
         }
+        if (input.autoCreateAvd !== false && !isAndroidSystemImageComplete(sdkRoot, systemImage)) {
+          return {
+            ok: false as const,
+            error: `Android 系统镜像 ${systemImage} 下载后校验不完整（缺少 system.img 或 source.properties），请检查网络后重试。`,
+          };
+        }
         return { ok: true as const };
       });
       if (!sdkInstallResult.ok) {
         return yield* failBootstrap("android-sdk", sdkInstallResult.error);
       }
-      yield* publishStep("android-sdk", "done", `已就绪（${sdkRoot}）`);
+      yield* publishStep(
+        "android-sdk",
+        "done",
+        `已完整安装（${variantLabelZh} · API ${apiLevel} · ${sdkRoot}）`,
+      );
     } else {
-      yield* publishStep("android-sdk", "done", `已就绪（${sdkRoot}）`);
+      yield* publishStep(
+        "android-sdk",
+        "done",
+        `已完整就绪（${variantLabelZh} · API ${apiLevel} · ${sdkRoot}）`,
+      );
     }
 
-    // Step 6: Create default AVD if none exists
-    yield* publishStep("avd", "running", "正在检查并准备默认 Android 虚拟设备（AVD）…");
+    // Step 6: Create or repair target-variant default AVD
+    yield* publishStep(
+      "avd",
+      "running",
+      `正在校验并准备 ${variantLabelZh} 虚拟设备（${avdName}）…`,
+      undefined,
+      20,
+    );
     const avdResult = yield* Effect.promise(async () => {
-      const listRes = await execAsync(bins.emulator, ["-list-avds"], {
+      const avdHome = resolveAndroidAvdHome(runtimeEnv, hostPlatform);
+      const localAvds = await listLocalAvds({
+        avdHome,
         env: runtimeEnv,
-        timeoutMs: 10_000,
-      });
-      const existingAvds =
-        listRes.code === 0
-          ? listRes.stdout
-              .split(/\r?\n/u)
-              .map((line) => line.trim())
-              .filter((line) => line.length > 0 && !/^(?:INFO|WARNING|ERROR)\b/u.test(line))
-          : [];
-      if (existingAvds.includes(avdName)) {
-        return { ok: true as const, detail: `沿用已有默认 AVD：${avdName}` };
+        platform: hostPlatform,
+      }).catch(() => []);
+      const existingTarget = localAvds.find((candidate) => candidate.name === avdName);
+      const existingVariantMatches =
+        existingTarget !== undefined &&
+        (imageVariant === "playstore" ? existingTarget.hasPlayStore : existingTarget.supportsRoot);
+      if (existingVariantMatches) {
+        const avdDir = NodePath.join(avdHome, `${avdName}.avd`);
+        await repairAvdConfigBeforeBoot(avdDir).catch(() => undefined);
+        return {
+          ok: true as const,
+          detail: `已就绪并校验硬件配置：${avdName}（${variantLabelZh}）`,
+        };
       }
       if (input.autoCreateAvd === false) {
         return { ok: true as const, detail: "已跳过自动创建 AVD" };
       }
-      const createRes = await execAsync(
+      publishLiveStepUpdate("avd", `正在通过 avdmanager 创建 ${avdName}（${variantLabelZh}）…`, 60);
+      let createRes = await execAsync(
         bins.avdmanager,
         ["create", "avd", "--force", "-n", avdName, "-k", systemImage, "-d", "pixel_7"],
         {
@@ -915,6 +1351,18 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
         },
       );
       if (createRes.code !== 0) {
+        createRes = await execAsync(
+          bins.avdmanager,
+          ["create", "avd", "--force", "-n", avdName, "-k", systemImage],
+          {
+            env: runtimeEnv,
+            stdinText: "no\n",
+            timeoutMs: 60_000,
+            shell: hostPlatform === "win32",
+          },
+        );
+      }
+      if (createRes.code !== 0) {
         return {
           ok: false as const,
           error: (
@@ -924,14 +1372,11 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
           ).slice(-500),
         };
       }
-      const avdDir = NodePath.join(
-        resolveAndroidAvdHome(runtimeEnv, hostPlatform),
-        `${avdName}.avd`,
-      );
+      const avdDir = NodePath.join(avdHome, `${avdName}.avd`);
       await configureAvdHardwareDefaults(avdDir, avdName, imageVariant).catch(() => undefined);
       return {
         ok: true as const,
-        detail: `已自动创建默认 Pixel 7 AVD：${avdName}（${imageVariant === "playstore" ? "Google Play 版" : "Root 开发版"}）`,
+        detail: `已自动创建并启用 Pixel 7 模拟器：${avdName}（${variantLabelZh}）`,
       };
     });
     if (!avdResult.ok) {
@@ -939,11 +1384,12 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
     }
     yield* publishStep("avd", "done", avdResult.detail);
 
-    // Hot-apply environment variables in-process and persist on Windows so no restart is required
+    // Hot-apply environment variables in-process and persist active image variant on disk
     applyProcessAndroidEnvironment(sdkRoot, resolvedJavaHome, resolvedFfmpegBin, hostPlatform);
     yield* Effect.promise(() =>
       writePersistedBootstrapConfig(config.baseDir, {
         sdkRoot,
+        activeImageVariant: imageVariant,
         ...(resolvedFfmpegBin ? { ffmpegBinary: resolvedFfmpegBin } : {}),
         ...(resolvedJavaHome ? { javaHome: resolvedJavaHome } : {}),
       }),
@@ -1009,9 +1455,12 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
   currentState = {
     ...currentState,
     running: false,
+    inspecting: false,
+    activeImageVariant: imageVariant,
+    installedVariants: listInstalledAndroidImageVariants(sdkRoot, apiLevel, hostArch),
     progressPercent: 100,
     currentStep: null,
-    summary: "手机模拟器环境配置完成！已自动开启设备支持与 AI 联调权限，无需重启软件。",
+    summary: `手机模拟器（${variantLabelZh}）配置完成！已自动开启设备支持与 AI 联调权限，无需重启软件。`,
     error: null,
     steps: [...steps],
     updatedAt: new Date().toISOString(),
@@ -1164,20 +1613,28 @@ export function parseEmulatorExtraArgs(raw: string | undefined): ReadonlyArray<s
  * creates an invisible windowless console (`CREATE_NO_WINDOW`) inherited by both
  * `qemu-system-*` and `netsimd.exe` — preventing the black Windows Terminal `netsimd` popup.
  */
-export function spawnHiddenAndroidEmulator(input: {
-  readonly emulatorPath: string;
+export function buildHiddenAndroidEmulatorArgs(input: {
   readonly avdName: string;
   readonly port: number;
-  readonly env: NodeJS.ProcessEnv;
   readonly extraArgsRaw?: string | undefined;
   readonly httpProxy?: string | null | undefined;
-  readonly writableSystem?: boolean | undefined;
-  readonly platform?: NodeJS.Platform | undefined;
-}): Promise<HiddenEmulatorSpawnHandle> {
+  readonly changeLocale?:
+    | {
+        readonly language: string;
+        readonly country: string;
+        readonly bcp47: string;
+      }
+    | null
+    | undefined;
+}): Array<string> {
   const extraArgs = parseEmulatorExtraArgs(input.extraArgsRaw);
   const hasProxyArg = extraArgs.some((arg) => arg === "-http-proxy");
-  const hasWritableArg = extraArgs.some((arg) => arg === "-writable-system");
-  const args = [
+  const hasLocaleArg = extraArgs.some(
+    (arg) => arg === "-change-locale" || arg === "-change-language" || arg === "-change-country",
+  );
+  // Never pass `-writable-system` by default: on API 35 it disables QuickBoot, stalls adbd,
+  // and breaks Google Play (user-build) images. On-demand `adb root` works on google_apis without it.
+  return [
     "-avd",
     input.avdName,
     "-no-audio",
@@ -1188,10 +1645,39 @@ export function spawnHiddenAndroidEmulator(input: {
     "-no-boot-anim",
     "-port",
     String(input.port),
-    ...(input.writableSystem && !hasWritableArg ? ["-writable-system"] : []),
+    ...(input.changeLocale && !hasLocaleArg
+      ? [
+          "-change-language",
+          input.changeLocale.language,
+          "-change-country",
+          input.changeLocale.country,
+          "-change-locale",
+          input.changeLocale.bcp47,
+        ]
+      : []),
     ...(input.httpProxy && !hasProxyArg ? ["-http-proxy", input.httpProxy] : []),
     ...extraArgs,
   ];
+}
+
+export function spawnHiddenAndroidEmulator(input: {
+  readonly emulatorPath: string;
+  readonly avdName: string;
+  readonly port: number;
+  readonly env: NodeJS.ProcessEnv;
+  readonly extraArgsRaw?: string | undefined;
+  readonly httpProxy?: string | null | undefined;
+  readonly changeLocale?:
+    | {
+        readonly language: string;
+        readonly country: string;
+        readonly bcp47: string;
+      }
+    | null
+    | undefined;
+  readonly platform?: NodeJS.Platform | undefined;
+}): Promise<HiddenEmulatorSpawnHandle> {
+  const args = buildHiddenAndroidEmulatorArgs(input);
   const serial = `emulator-${input.port}`;
   return new Promise((resolve, reject) => {
     let exited = false;

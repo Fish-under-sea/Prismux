@@ -74,6 +74,7 @@ import {
 import {
   cloneLocalAvd,
   createLocalAvd,
+  defaultAvdNameForVariant,
   deleteLocalAvd,
   listLocalAvds,
   renameLocalAvd,
@@ -83,8 +84,10 @@ import { appendDeviceAuditLog, type DeviceAuditEntry } from "./DeviceAuditLog.ts
 import {
   inspectDeviceBootstrapEnvironment,
   readLocalDeviceLogs,
+  readPersistedActiveImageVariant,
   resolveDefaultAndroidSdkRoot,
   runDeviceBootstrap,
+  writePersistedBootstrapConfig,
 } from "./DeviceBootstrapService.ts";
 import { DeviceControlRegistry } from "./DeviceControlState.ts";
 import * as Clock from "effect/Clock";
@@ -704,6 +707,13 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             )).map((avd) => [avd.name, avd] as const),
           )
         : new Map();
+    const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+    const activeVariant = Option.isSome(serverConfigOpt)
+      ? readPersistedActiveImageVariant(serverConfigOpt.value.baseDir)
+      : null;
+    const preferredDefaultAvdName = activeVariant
+      ? defaultAvdNameForVariant(activeVariant)
+      : DEFAULT_ANDROID_AVD_NAME;
     const enrichedDevices: ReadonlyArray<DeviceSummary> = devices.map((device) => {
       if (
         device.hostId !== LOCAL_DEVICE_HOST_ID ||
@@ -714,9 +724,9 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       }
       const avd = avdMetaByName.get(device.name) ?? avdMetaByName.get(device.id);
       const isDefault =
-        avd?.isDefault === true ||
-        device.name === DEFAULT_ANDROID_AVD_NAME ||
-        device.id === DEFAULT_ANDROID_AVD_NAME;
+        device.name === preferredDefaultAvdName ||
+        device.id === preferredDefaultAvdName ||
+        (activeVariant === null && avd?.isDefault === true);
       return {
         ...device,
         isDefault,
@@ -990,6 +1000,33 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           });
         }
       }
+      const preOpenSettings = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
+      const requestedPreferredLocale = input.preferredLocale?.trim()
+        ? normalizeDeviceLocale(input.preferredLocale).bcp47
+        : undefined;
+      if (
+        requestedPreferredLocale &&
+        requestedPreferredLocale !== preOpenSettings?.preferredDeviceLocale
+      ) {
+        yield* settings
+          .updateSettings({ preferredDeviceLocale: requestedPreferredLocale })
+          .pipe(Effect.ignore);
+      }
+      const effectivePreferredLocale =
+        requestedPreferredLocale ??
+        context?.preferredLocale ??
+        preOpenSettings?.preferredDeviceLocale ??
+        undefined;
+      const effectiveOpenContext: DeviceHost.DeviceOpenContext | undefined =
+        context !== undefined || effectivePreferredLocale !== undefined
+          ? {
+              ...context,
+              ...(effectivePreferredLocale !== undefined
+                ? { preferredLocale: effectivePreferredLocale }
+                : {}),
+            }
+          : undefined;
+      const wasBooted = device.booted;
       if (!device.booted && input.boot !== false) {
         const booting = { ...device, threadId: input.threadId };
         yield* publish((current) => ({
@@ -1001,7 +1038,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             booting,
           ],
         }));
-        const bootedId = yield* ready.devices.boot(device, context).pipe(
+        const bootedId = yield* ready.devices.boot(device, effectiveOpenContext).pipe(
           Effect.ensuring(
             publish((current) => ({
               ...current,
@@ -1069,14 +1106,13 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         }),
       );
       yield* touchDeviceActivity(host.id, device.id);
-      // Best-effort post-open sync: keep simulator locale aligned with Prismux settings & heal hijacked IME.
-      const currentSettings = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
-      if (currentSettings?.preferredDeviceLocale) {
+      // Best-effort post-open sync: keep already-booted simulator locale aligned with Prismux settings & heal hijacked IME.
+      if (effectivePreferredLocale && (wasBooted || device.platform === "ios")) {
         yield* runDeviceAction(ready, device.platform, {
           hostId: host.id,
           deviceId: device.id,
           type: "setLocale",
-          locale: currentSettings.preferredDeviceLocale,
+          locale: effectivePreferredLocale,
         }).pipe(Effect.ignore);
       }
       if (device.platform === "android") {
@@ -1293,6 +1329,24 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       if (input.type === "setLocale") {
         const normalized = normalizeDeviceLocale(input.locale).bcp47;
         yield* settings.updateSettings({ preferredDeviceLocale: normalized }).pipe(Effect.ignore);
+        const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+        if (
+          Option.isSome(serverConfigOpt) &&
+          ready.hostId === LOCAL_DEVICE_HOST_ID &&
+          device.platform === "android" &&
+          !device.physical
+        ) {
+          const avdKey = device.avdName ?? device.name;
+          yield* Effect.promise(() =>
+            writePersistedBootstrapConfig(serverConfigOpt.value.baseDir, {
+              avdLocales: {
+                // Only mark the AVD snapshot synced when root live-reloaded it; Play Store
+                // user builds require `-change-locale` on next boot so leave a marker mismatch.
+                [avdKey]: device.supportsRoot === false ? "" : normalized,
+              },
+            }),
+          ).pipe(Effect.ignore);
+        }
       }
       return yield* detail({ hostId: ready.hostId, deviceId: device.id });
     },
@@ -2207,9 +2261,13 @@ export const make = Effect.gen(function* () {
   const bootstrapInspect: DeviceService["Service"]["bootstrapInspect"] = Effect.fn(
     "DeviceService.bootstrapInspect",
   )(function* (input) {
-    const inspected = yield* inspectDeviceBootstrapEnvironment({
-      sdkRoot: input.sdkRoot,
-    }).pipe(
+    const inspected = yield* inspectDeviceBootstrapEnvironment(
+      {
+        sdkRoot: input.sdkRoot,
+        imageVariant: input.imageVariant,
+      },
+      (nextState) => service.setBootstrapState(nextState),
+    ).pipe(
       Effect.provideService(ServerConfig.ServerConfig, config),
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),

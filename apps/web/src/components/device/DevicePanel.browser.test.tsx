@@ -237,3 +237,27 @@ describe("DevicePanel discovery warning", () => {
     await expect.element(screen.getByText(warning)).toBeVisible();
   });
 });
+
+describe("DevicePanel AI booting state", () => {
+  it("stays in DeviceLoadingView while bootingDevices is active instead of falling back to stopped picker", async () => {
+    setup();
+    currentState = {
+      ...deviceState,
+      bootingDevices: [
+        {
+          threadId: threadA.threadId,
+          hostId: "local",
+          id: "phone",
+          name: "Phone",
+          platform: "ios",
+        },
+      ],
+    };
+    await using screen = await render(devicePanel(threadA), { container });
+
+    expect(startButton()).toBeNull();
+    await expect
+      .element(screen.getByText("Starting emulator and waiting for system boot…"))
+      .toBeVisible();
+  });
+});

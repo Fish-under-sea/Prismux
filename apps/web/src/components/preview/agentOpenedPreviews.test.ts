@@ -57,6 +57,7 @@ const deviceState = (input: {
     Omit<typeof session, "openedAt"> & { readonly openedAt: string }
   >;
   readonly devices?: ReadonlyArray<typeof device>;
+  readonly bootingDevices?: DeviceServiceState["bootingDevices"];
 }) =>
   ({
     hosts: [],
@@ -64,6 +65,7 @@ const deviceState = (input: {
     hostStatuses: {},
     devices: input.devices ?? [device],
     sessions: input.sessions ?? [],
+    ...(input.bootingDevices ? { bootingDevices: input.bootingDevices } : {}),
     onboardingCompleted: true,
     agentAccessEnabled: true,
     hubBasePath: "/api/device-hub",
@@ -215,6 +217,31 @@ describe("applyDeviceSnapshot", () => {
     expect(
       usePreviewMiniPlayerStore.getState().byThreadKey[scopedThreadKey(otherRef)]?.source,
     ).toMatchObject({ kind: "device", deviceId: "pixel" });
+  });
+
+  it("reveals the right sidebar device loading panel when an AI begins booting an emulator", () => {
+    setup();
+    const panel = { sheetLayout: false, autoShowFloatingPreview: false };
+    applyDeviceSnapshot(ref.environmentId, deviceState({}), panel);
+    applyDeviceSnapshot(
+      ref.environmentId,
+      deviceState({
+        bootingDevices: [
+          {
+            threadId: ref.threadId,
+            hostId: "local",
+            id: "pixel",
+            name: "Pixel 8",
+            platform: "android",
+          },
+        ],
+      }),
+      panel,
+    );
+
+    const threadState = useRightPanelStore.getState().byThreadKey[threadKey];
+    expect(threadState?.isOpen).toBe(true);
+    expect(threadState?.surfaces.some((surface) => surface.kind === "device")).toBe(true);
   });
 });
 

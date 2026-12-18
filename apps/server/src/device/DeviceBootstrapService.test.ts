@@ -7,10 +7,16 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   applyProcessAndroidEnvironment,
+  buildHiddenAndroidEmulatorArgs,
+  calcWeightedBootstrapProgress,
   parseAndroidLogcat,
   parseEmulatorExtraArgs,
+  parseSdkManagerProgressLine,
+  readPersistedActiveImageVariant,
+  readPersistedAvdLocale,
   readPersistedBootstrapSdkRoot,
   resolveDefaultAndroidSdkRoot,
+  writePersistedBootstrapConfig,
   writePersistedBootstrapSdkRoot,
 } from "./DeviceBootstrapService.ts";
 
@@ -98,5 +104,68 @@ describe("DeviceBootstrapService helpers", () => {
     expect(
       parseEmulatorExtraArgs("-camera-front emulated -gpu \"swiftshader_indirect\" -prop 'a=b c'"),
     ).toEqual(["-camera-front", "emulated", "-gpu", "swiftshader_indirect", "-prop", "a=b c"]);
+  });
+
+  it("parses sdkmanager streaming progress lines and computes weighted overall progress", () => {
+    expect(
+      parseSdkManagerProgressLine("[=========                              ] 23% Downloading..."),
+    ).toEqual({
+      percent: 23,
+      detail: "Downloading...",
+    });
+    expect(parseSdkManagerProgressLine("100% Unzipping system-images/android-35")).toMatchObject({
+      percent: 100,
+    });
+    expect(parseSdkManagerProgressLine("random log line without percent")).toBeNull();
+
+    const midSdkProgress = calcWeightedBootstrapProgress([
+      { id: "hub", label: "", status: "done" },
+      { id: "ffmpeg", label: "", status: "done" },
+      { id: "java", label: "", status: "done" },
+      { id: "cmdline-tools", label: "", status: "done" },
+      { id: "sdk-packages", label: "", status: "running", progressPercent: 50 },
+      { id: "avd", label: "", status: "pending" },
+    ]);
+    expect(midSdkProgress).toBeGreaterThan(55);
+    expect(midSdkProgress).toBeLessThan(90);
+  });
+
+  it("omits -writable-system and appends emulator locale flags when changeLocale is requested", () => {
+    const plainArgs = buildHiddenAndroidEmulatorArgs({ avdName: "prismux_pixel", port: 5554 });
+    expect(plainArgs).not.toContain("-writable-system");
+    expect(plainArgs).toContain("-no-window");
+    expect(plainArgs).not.toContain("-change-locale");
+
+    const localizedArgs = buildHiddenAndroidEmulatorArgs({
+      avdName: "prismux_pixel_playstore",
+      port: 5556,
+      changeLocale: { language: "zh", country: "CN", bcp47: "zh-CN" },
+      httpProxy: "10.0.2.2:7890",
+    });
+    expect(localizedArgs).not.toContain("-writable-system");
+    expect(localizedArgs).toContain("-change-language");
+    expect(localizedArgs).toContain("zh");
+    expect(localizedArgs).toContain("-change-country");
+    expect(localizedArgs).toContain("CN");
+    expect(localizedArgs).toContain("-change-locale");
+    expect(localizedArgs).toContain("zh-CN");
+    expect(localizedArgs).toContain("-http-proxy");
+    expect(localizedArgs).toContain("10.0.2.2:7890");
+  });
+
+  it("persists activeImageVariant and per-AVD synced locale in bootstrap-config.json", async () => {
+    const tmpBase = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "prismux-dev-variant-"));
+    try {
+      expect(readPersistedActiveImageVariant(tmpBase)).toBeNull();
+      expect(readPersistedAvdLocale(tmpBase, "prismux_pixel")).toBeNull();
+      await writePersistedBootstrapConfig(tmpBase, {
+        activeImageVariant: "playstore",
+        avdLocales: { prismux_pixel_playstore: "zh-CN" },
+      });
+      expect(readPersistedActiveImageVariant(tmpBase)).toBe("playstore");
+      expect(readPersistedAvdLocale(tmpBase, "prismux_pixel_playstore")).toBe("zh-CN");
+    } finally {
+      await NodeFSP.rm(tmpBase, { recursive: true, force: true });
+    }
   });
 });

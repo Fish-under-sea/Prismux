@@ -7,6 +7,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
   normalizeDeviceLocale,
+  parseAndroidActiveLocale,
   parseAndroidNetworkDiagnostics,
   readDeviceDetail,
   runDeviceAction,
@@ -285,7 +286,7 @@ describe("readDeviceDetail", () => {
           wifiEnabled: false,
           mobileDataEnabled: true,
           httpProxy: "10.0.2.2:7890",
-          reversePorts: ["tcp:3000 -> tcp:3000"],
+          reversePorts: ["UsbFfs tcp:3000 tcp:3000"],
         });
         expect(detail.settings.locale).toBe("zh-CN");
         expect(detail.settings.orientation).toBe("landscape_left");
@@ -318,7 +319,7 @@ describe("readDeviceDetail", () => {
               "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME\ncom.callstack.agentdevice.imehelper/.TestInputMethodService\n",
           };
         }
-        if (key.includes("ADB_INPUT_B64")) {
+        if (key.includes("ACTION_INPUT_TEXT_B64")) {
           return { code: 1, stderr: "broadcast failed" };
         }
         return { code: 0, stdout: "" };
@@ -344,13 +345,18 @@ describe("readDeviceDetail", () => {
     }),
   );
 
-  it("normalizes locales and distinguishes airplane/mobile/wifi connectivity cleanly", () => {
+  it("normalizes locales, parses am get-config active locale, and distinguishes connectivity", () => {
     expect(normalizeDeviceLocale("zh")).toEqual({
       bcp47: "zh-CN",
       language: "zh",
       country: "CN",
-      appleLocale: "zh_CN",
+      iosLocale: "zh_CN",
     });
+    expect(parseAndroidActiveLocale("config: mcc310-mnc260-zh-rCN-ldltr-sw411dp-w411dp")).toBe(
+      "zh-CN",
+    );
+    expect(parseAndroidActiveLocale("config: mcc310-mnc260-en-rUS-ldltr-sw411dp")).toBe("en-US");
+    expect(parseAndroidActiveLocale("config: b+zh+Hans+CN-ldltr")).toBe("zh-CN");
     expect(
       parseAndroidNetworkDiagnostics({
         wifiOn: "0",

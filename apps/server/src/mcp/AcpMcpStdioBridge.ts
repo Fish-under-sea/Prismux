@@ -443,4 +443,12 @@ export async function runAcpMcpCliFastPath(
     };
   }
   process.stdout.write(`${JSON.stringify(result)}\n`);
+  if (
+    typeof result === "object" &&
+    result !== null &&
+    "isError" in result &&
+    result.isError === true
+  ) {
+    process.exitCode = 1;
+  }
 }

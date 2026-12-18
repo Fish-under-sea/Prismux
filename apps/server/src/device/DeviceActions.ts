@@ -160,6 +160,23 @@ export function normalizeDeviceLocale(raw: string): NormalizedDeviceLocale {
   };
 }
 
+export function parseAndroidActiveLocale(
+  amGetConfigOutput: string | undefined,
+): string | undefined {
+  if (!amGetConfigOutput) return undefined;
+  // Example: `config: mcc310-mnc260-zh-rCN-ldltr-sw411dp-w411dp-h890dp-normal-notlong-port-notnight-420dpi-...`
+  // Also handles BCP-47 tags like `b+zh+Hans+CN` emitted by Android 13+.
+  const bcpMatch = /\bb\+([a-z]{2,3})(?:\+[A-Za-z]{4})?\+([A-Z]{2})\b/u.exec(amGetConfigOutput);
+  if (bcpMatch) {
+    return `${bcpMatch[1]!.toLowerCase()}-${bcpMatch[2]!.toUpperCase()}`;
+  }
+  const regionMatch = /(?:^|-)([a-z]{2})-r([A-Z]{2})(?=-|$)/u.exec(amGetConfigOutput);
+  if (regionMatch) {
+    return `${regionMatch[1]!.toLowerCase()}-${regionMatch[2]!.toUpperCase()}`;
+  }
+  return undefined;
+}
+
 export function isAgentDeviceTestIme(imeId: string | undefined | null): boolean {
   return typeof imeId === "string" && imeId.includes("agentdevice.imehelper");
 }
@@ -798,13 +815,47 @@ const runAndroid = Effect.fn("DeviceActions.runAndroid")(function* (
       return;
     case "setLocale": {
       const normalized = normalizeDeviceLocale(input.locale);
+      const currentConfigOut = yield* quiet(shell(["am", "get-config"], "locale"));
+      const activeBefore = parseAndroidActiveLocale(currentConfigOut);
+      const alreadyActive =
+        activeBefore !== undefined && activeBefore.toLowerCase() === normalized.bcp47.toLowerCase();
+
+      // Root is required on Android 8-15 to persist `persist.sys.locale` and restart zygote so
+      // SystemUI/Launcher/Settings immediately adopt the new locale.
+      let hasRoot = false;
+      const uidBefore = yield* quiet(shell(["id", "-u"], "locale"));
+      if (uidBefore?.trim() === "0") {
+        hasRoot = true;
+      } else {
+        const rootRes = yield* quiet(adb(run, serial, ["root"], "locale"));
+        if (rootRes !== undefined && !/cannot run as root/iu.test(rootRes)) {
+          yield* quiet(adb(run, serial, ["wait-for-device"], "locale"));
+          const uidAfter = yield* quiet(shell(["id", "-u"], "locale"));
+          hasRoot = uidAfter?.trim() === "0";
+        }
+      }
+
       yield* quiet(shell(["setprop", "persist.sys.locale", normalized.bcp47], "locale"));
       yield* quiet(shell(["setprop", "persist.sys.language", normalized.language], "locale"));
       yield* quiet(shell(["setprop", "persist.sys.country", normalized.country], "locale"));
       yield* shell(["settings", "put", "system", "system_locales", normalized.bcp47], "locale");
-      yield* quiet(
-        shell(["am", "broadcast", "-a", "android.intent.action.LOCALE_CHANGED"], "locale"),
-      );
+
+      if (hasRoot && !alreadyActive) {
+        // Soft-restart Android framework (zygote) so running SystemUI/Launcher/Settings reload locale.
+        yield* quiet(shell(["setprop", "ctl.restart", "zygote"], "locale"));
+        for (let attempt = 0; attempt < 15; attempt += 1) {
+          yield* Effect.sleep("1 second");
+          const svc = yield* quiet(shell(["service", "check", "activity"], "locale"));
+          if (svc && /found/iu.test(svc)) {
+            const afterCfg = yield* quiet(shell(["am", "get-config"], "locale"));
+            if (parseAndroidActiveLocale(afterCfg) !== undefined) break;
+          }
+        }
+      } else {
+        yield* quiet(
+          shell(["am", "broadcast", "-a", "android.intent.action.LOCALE_CHANGED"], "locale"),
+        );
+      }
       return;
     }
     case "setProxy": {
@@ -1004,6 +1055,7 @@ const readAndroid = Effect.fn("DeviceActions.readAndroid")(function* (run: Runne
     persistLocale,
     systemLocales,
     productLocale,
+    amConfig,
     httpProxy,
     dns1,
     dns2,
@@ -1026,6 +1078,7 @@ const readAndroid = Effect.fn("DeviceActions.readAndroid")(function* (run: Runne
       shell(["getprop", "persist.sys.locale"]),
       shell(["settings", "get", "system", "system_locales"]),
       shell(["getprop", "ro.product.locale"]),
+      shell(["am", "get-config"]),
       shell(["settings", "get", "global", "http_proxy"]),
       shell(["getprop", "net.dns1"]),
       shell(["getprop", "net.dns2"]),
@@ -1049,7 +1102,9 @@ const readAndroid = Effect.fn("DeviceActions.readAndroid")(function* (run: Runne
   const focused = focus?.match(/m(?:CurrentFocus|FocusedApp)=\w+\{[^ ]+ u\d+ ([^/ ]+)\//);
   const orientation = parseAndroidOrientation(focus, isLandscapeNative(wmSize));
 
+  const activeConfigLocale = parseAndroidActiveLocale(amConfig);
   const rawLocale =
+    activeConfigLocale ??
     (persistLocale && persistLocale !== "null" ? persistLocale : undefined) ??
     (systemLocales && systemLocales !== "null" ? systemLocales.split(",")[0]?.trim() : undefined) ??
     (productLocale && productLocale !== "null" ? productLocale : undefined);
