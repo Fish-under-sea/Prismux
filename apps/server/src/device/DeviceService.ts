@@ -106,6 +106,7 @@ import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 import * as HttpClient from "effect/http/HttpClient";
 
+import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { isLocalSshDeviceHost, remoteSshDeviceHosts } from "./localSshDeviceHost.ts";
 
@@ -304,6 +305,11 @@ export class DeviceService extends Context.Service<
       readonly lastAction?: string | undefined;
       readonly lastTouch?: DeviceSessionTouchIndicator | undefined;
     }) => Effect.Effect<DeviceSessionActivity>;
+    readonly releaseThreadControl: (input: {
+      readonly threadId: ThreadId;
+      readonly hostId?: DeviceHostId | undefined;
+      readonly deviceId?: DeviceId | undefined;
+    }) => Effect.Effect<void>;
     readonly runAgentDeviceCommand: (input: {
       readonly threadId: ThreadId;
       readonly hostId: DeviceHostId;
@@ -1309,7 +1315,6 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   const detail: DeviceService["Service"]["detail"] = Effect.fn("DeviceService.detail")(
     function* (input) {
       const { ready, device } = yield* resolveDevice(input.hostId, input.deviceId);
-      yield* touchDeviceActivity(ready.hostId, device.id);
       const read = yield* readDeviceDetail(ready, device.platform, device.id);
       return {
         hostId: ready.hostId,
@@ -1726,6 +1731,49 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         });
         return nextActivity!;
       }),
+      releaseThreadControl: Effect.fn("DeviceService.releaseThreadControl")(function* (input) {
+        const nowIso = DateTime.formatIso(yield* DateTime.now);
+        const nowMs = yield* Clock.currentTimeMillis;
+        const { state } = yield* SynchronizedRef.get(stateRef);
+        const matchedActivities = (state.sessionActivities ?? []).filter(
+          (activity) =>
+            activity.threadId === input.threadId &&
+            (input.hostId === undefined || activity.hostId === input.hostId) &&
+            (input.deviceId === undefined || activity.deviceId === input.deviceId),
+        );
+        const matchedControlStates = (state.controlStates ?? []).filter(
+          (entry) =>
+            entry.controllerThreadId === input.threadId &&
+            (input.hostId === undefined || entry.hostId === input.hostId) &&
+            (input.deviceId === undefined || entry.deviceId === input.deviceId),
+        );
+        const released = controlRegistry.releaseThreadControl({
+          threadId: input.threadId,
+          hostId: input.hostId,
+          deviceId: input.deviceId,
+          nowIso,
+        });
+        if (!released && matchedActivities.length === 0) return;
+        // Start the idle auto-reclaim countdown from the moment the thread hands back control.
+        for (const item of matchedActivities) {
+          deviceLastActivityAt.set(deviceActivityKey(item.hostId, item.deviceId), nowMs);
+        }
+        for (const entry of matchedControlStates) {
+          deviceLastActivityAt.set(deviceActivityKey(entry.hostId, entry.deviceId), nowMs);
+        }
+        yield* publish((current) => ({
+          ...current,
+          sessionActivities: (current.sessionActivities ?? []).filter(
+            (activity) =>
+              !(
+                activity.threadId === input.threadId &&
+                (input.hostId === undefined || activity.hostId === input.hostId) &&
+                (input.deviceId === undefined || activity.deviceId === input.deviceId)
+              ),
+          ),
+          controlStates: [...controlRegistry.listStates()],
+        }));
+      }),
       runAgentDeviceCommand: Effect.fn("DeviceService.runAgentDeviceCommandUnavailable")(
         function* (input) {
           return yield* new DeviceHostUnavailableError({
@@ -1762,27 +1810,48 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           (entry) => entry.hostId === device.hostId && entry.id === device.id,
         );
         if (isBooting) continue;
-        const hasActiveAi = (state.sessionActivities ?? []).some(
-          (activity) =>
-            activity.hostId === device.hostId &&
-            activity.deviceId === device.id &&
-            activity.aiActive === true,
-        );
+        const hasActiveAi = (state.sessionActivities ?? []).some((activity) => {
+          if (
+            activity.hostId !== device.hostId ||
+            activity.deviceId !== device.id ||
+            activity.aiActive !== true
+          ) {
+            return false;
+          }
+          // Guard against orphaned `aiActive` records if a turn exited without a clean turn-end signal.
+          const updatedMs = Date.parse(activity.updatedAt);
+          if (Number.isFinite(updatedMs) && nowMs - updatedMs >= idleThresholdMs) {
+            return false;
+          }
+          return true;
+        });
         if (hasActiveAi) {
           deviceLastActivityAt.set(key, nowMs);
           continue;
         }
         const recorded = deviceLastActivityAt.get(key);
         if (recorded === undefined) {
+          const latestActivityMs = (state.sessionActivities ?? [])
+            .filter((item) => item.hostId === device.hostId && item.deviceId === device.id)
+            .map((item) => Date.parse(item.updatedAt))
+            .filter((ms) => Number.isFinite(ms))
+            .reduce((max, ms) => Math.max(max, ms), 0);
           const latestSessionMs = state.sessions
             .filter((session) => session.hostId === device.hostId && session.deviceId === device.id)
             .map((session) => Date.parse(session.openedAt))
             .filter((ms) => Number.isFinite(ms))
             .reduce((max, ms) => Math.max(max, ms), 0);
-          deviceLastActivityAt.set(key, latestSessionMs > 0 ? latestSessionMs : nowMs);
+          const baselineMs = Math.max(latestActivityMs, latestSessionMs);
+          if (baselineMs > 0) {
+            deviceLastActivityAt.set(key, baselineMs);
+            if (nowMs - baselineMs < idleThresholdMs) continue;
+          } else {
+            deviceLastActivityAt.set(key, nowMs);
+            continue;
+          }
+        } else if (nowMs - recorded < idleThresholdMs) {
           continue;
         }
-        if (nowMs - recorded < idleThresholdMs) continue;
         yield* Effect.logInfo("Auto-shutting down idle local emulator", {
           deviceId: device.id,
           name: device.name,
@@ -2156,6 +2225,19 @@ export const make = Effect.gen(function* () {
     Stream.runForEach((value) => reconcile(configuredHosts(value))),
     Effect.forkIn(scope),
   );
+  // Automatically release agent control overlay & start idle timer when an agent turn finishes.
+  const agentActivityOpt = yield* Effect.serviceOption(PreviewAgentActivity.PreviewAgentActivity);
+  if (Option.isSome(agentActivityOpt)) {
+    const agentTurns = yield* agentActivityOpt.value.changes;
+    yield* Stream.fromSubscription(agentTurns).pipe(
+      Stream.runForEach((change) =>
+        change.active
+          ? Effect.void
+          : service.releaseThreadControl({ threadId: change.threadId }).pipe(Effect.ignoreCause),
+      ),
+      Effect.forkIn(scope),
+    );
+  }
   // Periodic background patrol: reclaims idle local emulators after `deviceIdleShutdownMinutes`.
   yield* Effect.forever(
     Effect.sleep(Duration.seconds(60)).pipe(

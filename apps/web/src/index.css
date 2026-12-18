@@ -5281,21 +5281,49 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
   }
 }
 
-/* Ego-Lite inspired agent-controlled device state motion: borderless soft breathing aura,
-   dual-arc spinner, shimmering status copy, and damped touch ripple (Light / Dark / Glass). */
+/* Ego-Lite + Apple Intelligence inspired screen-bound agent-control motion:
+   prismatic flowing inner rim glow, deep breathing ambient halo, dual-arc spinner,
+   shimmering status copy, pill nudge, and damped touch ripple (Light / Dark / Glass). */
+@property --pmx-ego-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes pmx-ego-prism-spin {
+  to {
+    --pmx-ego-angle: 360deg;
+  }
+}
+
 @keyframes pmx-ego-aura-breathe {
   0%,
   100% {
-    opacity: 0.62;
+    opacity: 0.92;
     animation-timing-function: cubic-bezier(0.33, 0, 0.67, 1);
   }
   38% {
-    opacity: 0.14;
+    opacity: 0.48;
     animation-timing-function: linear;
   }
   62% {
-    opacity: 0.14;
+    opacity: 0.48;
     animation-timing-function: cubic-bezier(0.33, 0, 0.67, 1);
+  }
+}
+
+@keyframes pmx-ego-pill-nudge {
+  0% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 color-mix(in oklch, var(--primary) 65%, transparent);
+  }
+  35% {
+    transform: scale(1.045);
+    box-shadow: 0 0 0 6px color-mix(in oklch, var(--primary) 26%, transparent);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 12px transparent;
   }
 }
 
@@ -5332,10 +5360,10 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
 @keyframes pmx-ego-touch-pulse {
   0% {
     transform: translate(-50%, -50%) scale(0.45);
-    opacity: 0.88;
+    opacity: 0.92;
   }
   100% {
-    transform: translate(-50%, -50%) scale(1.9);
+    transform: translate(-50%, -50%) scale(2.05);
     opacity: 0;
   }
 }
@@ -5343,30 +5371,89 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
 @keyframes pmx-ego-touch-core {
   0% {
     transform: translate(-50%, -50%) scale(1);
-    opacity: 0.95;
+    opacity: 0.98;
   }
   38% {
     transform: translate(-50%, -50%) scale(0.76);
-    opacity: 0.9;
+    opacity: 0.92;
   }
   100% {
-    transform: translate(-50%, -50%) scale(1.05);
+    transform: translate(-50%, -50%) scale(1.08);
     opacity: 0;
   }
 }
 
 .pmx-ego-control-aura {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* Flowing prismatic luminous rim hugging the inner perimeter of the controlled screen */
+.pmx-ego-control-aura::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 3px;
+  background: conic-gradient(
+    from var(--pmx-ego-angle),
+    color-mix(in oklch, var(--primary) 95%, #38bdf8) 0deg,
+    #38bdf8 80deg,
+    #818cf8 165deg,
+    #c084fc 235deg,
+    color-mix(in oklch, var(--primary) 92%, #34d399) 310deg,
+    color-mix(in oklch, var(--primary) 95%, #38bdf8) 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  opacity: 0.94;
+  animation: pmx-ego-prism-spin 4.2s linear infinite;
+}
+
+/* Deep breathing soft diffused inner screen halo + subtle diagonal glass sheen */
+.pmx-ego-control-aura::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
   box-shadow:
-    inset 0 0 34px 4px color-mix(in oklch, var(--primary) 26%, transparent),
-    inset 0 0 12px 0px color-mix(in oklch, var(--primary) 14%, transparent);
+    inset 0 0 22px 4px color-mix(in oklch, var(--primary) 42%, #38bdf8 22%),
+    inset 0 0 54px 10px color-mix(in oklch, #818cf8 26%, var(--primary) 24%),
+    inset 0 -36px 48px -18px color-mix(in oklch, var(--primary) 28%, transparent);
   background: linear-gradient(
-    77deg,
-    color-mix(in oklch, var(--primary) 6%, transparent) 7%,
-    transparent 46%,
-    color-mix(in oklch, var(--primary) 5%, transparent) 88%
+    112deg,
+    color-mix(in oklch, var(--primary) 9%, transparent) 0%,
+    transparent 38%,
+    transparent 66%,
+    color-mix(in oklch, #818cf8 10%, transparent) 100%
   );
   animation: pmx-ego-aura-breathe 4000ms infinite;
   will-change: opacity;
+}
+
+.pmx-ego-control-pill {
+  background: color-mix(in oklab, #0d1117 82%, var(--background) 18%);
+  color: rgba(255, 255, 255, 0.96);
+  border: 1px solid color-mix(in oklab, #ffffff 22%, var(--primary) 18%);
+  box-shadow:
+    0 10px 28px -6px rgba(0, 0, 0, 0.52),
+    0 2px 8px rgba(0, 0, 0, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+}
+
+.pmx-ego-pill-nudge {
+  animation: pmx-ego-pill-nudge 460ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .pmx-ego-spinner-svg {
@@ -5381,9 +5468,9 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
 .pmx-ego-shimmer-text {
   background: linear-gradient(
     90deg,
-    color-mix(in oklch, var(--foreground) 48%, transparent) 0%,
-    var(--foreground) 50%,
-    color-mix(in oklch, var(--foreground) 48%, transparent) 100%
+    rgba(255, 255, 255, 0.54) 0%,
+    rgba(255, 255, 255, 0.98) 50%,
+    rgba(255, 255, 255, 0.54) 100%
   );
   background-size: 200% auto;
   color: transparent;
@@ -5401,10 +5488,12 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pmx-ego-control-aura {
+  .pmx-ego-control-aura::before,
+  .pmx-ego-control-aura::after {
     animation: none;
-    opacity: 0.32;
+    opacity: 0.7;
   }
+  .pmx-ego-pill-nudge,
   .pmx-ego-spinner-svg,
   .pmx-ego-spinner-arc,
   .pmx-ego-touch-ring,
@@ -5414,7 +5503,7 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
   .pmx-ego-shimmer-text {
     animation: none;
     background: none;
-    color: var(--foreground);
+    color: rgba(255, 255, 255, 0.96);
     -webkit-background-clip: border-box;
     background-clip: border-box;
   }

@@ -36,6 +36,7 @@ interface Props {
   onStopLoading: () => void;
   onSubmit: (url: string) => void;
   onOpenInBrowser?: (() => void) | undefined;
+  openInBrowserDisabled?: boolean | undefined;
   onCapture?: ((record: boolean) => void) | undefined;
   captureDisabled?: boolean | undefined;
   recording?: boolean | undefined;
@@ -66,6 +67,7 @@ export function PreviewChromeRow({
   onStopLoading,
   onSubmit,
   onOpenInBrowser,
+  openInBrowserDisabled,
   onCapture,
   captureDisabled,
   recording,
@@ -212,6 +214,7 @@ export function PreviewChromeRow({
                       <Button
                         variant="ghost"
                         size="icon-xs"
+                        disabled={openInBrowserDisabled}
                         onClick={onOpenInBrowser}
                         aria-label={gt("Open in system browser")}
                         type="button"

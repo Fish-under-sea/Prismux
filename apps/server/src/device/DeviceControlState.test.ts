@@ -88,7 +88,7 @@ describe("DeviceControlRegistry", () => {
         ).toBe(3);
 
         // Releasing thread returns device to unclaimed
-        registry.releaseThread(threadA, nowIso);
+        registry.releaseThreadControl({ threadId: threadA, nowIso });
         expect(registry.getState(hostId, deviceId, nowIso).owner).toBe("unclaimed");
       }),
   );

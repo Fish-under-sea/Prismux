@@ -3,7 +3,9 @@ import { GTProvider, initializeGT } from "gt-react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
+import { AgentControlOverlay } from "~/components/AgentControlOverlay";
 import { DeviceControlBanner, resolveDeviceControlOwner } from "./DeviceControlBanner";
+import { DeviceControlsRail } from "./DeviceControlsRail";
 import { DeviceToolsPanel } from "./DeviceToolsPanel";
 import type { DeviceControls } from "./useDeviceControls";
 
@@ -152,5 +154,80 @@ describe("DeviceControlBanner & DeviceToolsPanel 3-state rendering", () => {
     expect(html).toContain("Root (uid 0)");
     expect(html).toContain("Sync host proxy");
     expect(html).toContain("Refresh device settings");
+  });
+
+  it("renders screen-bound AgentControlOverlay with strict lock shield and locks DeviceControlsRail when agent controls device", () => {
+    const overlayHtml = renderToStaticMarkup(
+      <GTProvider locale="en" translations={{}}>
+        <AgentControlOverlay
+          owner="agent"
+          agentName="antigravity"
+          lastAction="点击元素"
+          canToggle
+          onTakeOver={() => {}}
+          onReturnToAgent={() => {}}
+          className="inset-0"
+        />
+      </GTProvider>,
+    );
+    expect(overlayHtml).toContain('data-agent-control-overlay="agent"');
+    expect(overlayHtml).toContain('data-device-ego-control-aura="1"');
+    expect(overlayHtml).toContain('data-agent-control-lock-shield="1"');
+    expect(overlayHtml).toContain("cursor-not-allowed");
+    expect(overlayHtml).toContain("Take over");
+
+    const unclaimedHtml = renderToStaticMarkup(
+      <GTProvider locale="en" translations={{}}>
+        <AgentControlOverlay
+          owner="unclaimed"
+          canToggle
+          onTakeOver={() => {}}
+          onReturnToAgent={() => {}}
+        />
+      </GTProvider>,
+    );
+    expect(unclaimedHtml).toBe("");
+
+    const controls: DeviceControls = {
+      detail: null,
+      pending: false,
+      refreshing: false,
+      error: null,
+      act: vi.fn(() => Promise.resolve(true)),
+      refresh: vi.fn(() => Promise.resolve(true)),
+      disabled: true,
+      foregroundApp: null,
+    };
+    const lockedRailHtml = renderToStaticMarkup(
+      <GTProvider locale="en" translations={{}}>
+        <DeviceControlsRail
+          platform="android"
+          hostKind="local"
+          handle={{ pressButton: () => {}, rotate: () => {}, inputConnected: true }}
+          view={{
+            phone: true,
+            streaming: true,
+            locked: true,
+            phoneUnavailableReason: null,
+            showPhone: () => {},
+            showFlat: () => {},
+            resetView: () => {},
+            keyboard: null,
+            handle: { pressButton: () => {}, rotate: () => {}, inputConnected: true },
+          }}
+          controls={controls}
+          locked
+          screenshotPending={false}
+          onScreenshot={() => {}}
+          toolsOpen={false}
+          onTools={() => {}}
+          onFloat={() => {}}
+          onClose={() => {}}
+          onPowerOff={() => {}}
+        />
+      </GTProvider>,
+    );
+    expect(lockedRailHtml).toContain('data-device-rail-locked="1"');
+    expect(lockedRailHtml).toContain('aria-disabled="true"');
   });
 });

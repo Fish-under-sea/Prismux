@@ -14,10 +14,11 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
 import { renewDeviceHubAccess, useDeviceHubAccess } from "~/state/device";
+import type { PhoneScreenRect } from "@prismux/client-runtime/device/phone-viewer";
 import { resolveDeviceShape } from "@prismux/client-runtime/device/shape-profile";
+import { AgentControlOverlay } from "~/components/AgentControlOverlay";
 import { deviceKeyboard, deviceModel } from "./deviceModels";
 import { fitDeviceFrame } from "./deviceFrameLayout";
-import { DeviceControlBanner } from "./DeviceControlBanner";
 import { DeviceDuoViewport } from "./DeviceDuoViewport";
 import { DeviceDuoControls } from "./DeviceDuoControls";
 import { DeviceAndroidFoldControls } from "./DeviceAndroidFoldControls";
@@ -74,6 +75,7 @@ function screenRotation(platform: DevicePlatform, screen: DeviceScreenSize | nul
 export interface DeviceViewControls {
   readonly phone: boolean;
   readonly streaming: boolean;
+  readonly locked?: boolean | undefined;
   readonly phoneUnavailableReason: string | null;
   readonly showPhone: () => void;
   readonly showFlat: () => void;
@@ -144,6 +146,7 @@ export function DeviceStreamView(props: {
   };
   const [presentation, setPresentation] = useState<"phone" | "flat">("phone");
   const [keyboardAttached, setKeyboardAttached] = useState(false);
+  const [phoneScreenRect, setPhoneScreenRect] = useState<PhoneScreenRect | null>(null);
   const [dismissedTouchAt, setDismissedTouchAt] = useState<string | null>(null);
   const touchAt = props.aiTouchIndicator?.at ?? null;
   const visibleTouch =
@@ -320,6 +323,7 @@ export function DeviceStreamView(props: {
           view={{
             phone: !!showPhone,
             streaming: status === "streaming",
+            locked: isAgentControlled,
             phoneUnavailableReason,
             foldingControls:
               props.platform === "android" && access ? (
@@ -569,6 +573,41 @@ export function DeviceStreamView(props: {
               ))}
             </div>
           ) : null}
+          {!showPhone && status === "streaming" ? (
+            <AgentControlOverlay
+              owner={props.controlOwner ?? "unclaimed"}
+              controlState={props.controlState}
+              sessionActivity={props.sessionActivity}
+              canToggle={Boolean(props.onRequestTakeOver || props.onReturnToAgent)}
+              pending={props.controlPending === true}
+              compact={props.compactControlOverlay === true}
+              onTakeOver={() => props.onRequestTakeOver?.()}
+              onReturnToAgent={() => props.onReturnToAgent?.()}
+              className="inset-0 z-20 rounded-xl"
+            >
+              {visibleTouch && screen && screen.width > 0 && screen.height > 0 ? (
+                <div
+                  data-device-ai-touch-ripple="1"
+                  className="pointer-events-none absolute inset-0 z-20 overflow-hidden"
+                >
+                  <span
+                    className="pmx-ego-touch-ring absolute size-9 rounded-full border border-primary/70 bg-primary/15"
+                    style={{
+                      left: `${Math.max(0, Math.min(100, (visibleTouch.x / screen.width) * 100))}%`,
+                      top: `${Math.max(0, Math.min(100, (visibleTouch.y / screen.height) * 100))}%`,
+                    }}
+                  />
+                  <span
+                    className="pmx-ego-touch-core absolute size-3 rounded-full bg-primary shadow-md"
+                    style={{
+                      left: `${Math.max(0, Math.min(100, (visibleTouch.x / screen.width) * 100))}%`,
+                      top: `${Math.max(0, Math.min(100, (visibleTouch.y / screen.height) * 100))}%`,
+                    }}
+                  />
+                </div>
+              ) : null}
+            </AgentControlOverlay>
+          ) : null}
         </div>
         {session && showPhone && isDuo && model ? (
           <DeviceDuoViewport
@@ -583,6 +622,7 @@ export function DeviceStreamView(props: {
             onInputCancel={onInputCancel}
             onResetReady={onResetReady}
             screen={screen}
+            locked={isAgentControlled}
             onUnavailable={session.markPhoneUnavailable}
           />
         ) : session && showPhone ? (
@@ -597,8 +637,64 @@ export function DeviceStreamView(props: {
             onResetReady={onResetReady}
             screen={screen}
             foldAngle={foldAngle}
+            locked={isAgentControlled}
+            onScreenRect={setPhoneScreenRect}
             onUnavailable={session.markPhoneUnavailable}
           />
+        ) : null}
+        {showPhone && status === "streaming" ? (
+          <AgentControlOverlay
+            owner={props.controlOwner ?? "unclaimed"}
+            controlState={props.controlState}
+            sessionActivity={props.sessionActivity}
+            canToggle={Boolean(props.onRequestTakeOver || props.onReturnToAgent)}
+            pending={props.controlPending === true}
+            compact={props.compactControlOverlay === true}
+            onTakeOver={() => props.onRequestTakeOver?.()}
+            onReturnToAgent={() => props.onReturnToAgent?.()}
+            className="z-20"
+            style={
+              phoneScreenRect
+                ? {
+                    left: phoneScreenRect.left,
+                    top: phoneScreenRect.top,
+                    width: phoneScreenRect.width,
+                    height: phoneScreenRect.height,
+                    borderRadius: phoneScreenRect.radius,
+                  }
+                : frame.width > 0 && frame.height > 0
+                  ? {
+                      left: Math.max(0, (host.width - frame.width) / 2),
+                      top: Math.max(0, (host.height - frame.height) / 2),
+                      width: frame.width,
+                      height: frame.height,
+                      borderRadius: 28,
+                    }
+                  : { inset: 16, borderRadius: 28 }
+            }
+          >
+            {visibleTouch && screen && screen.width > 0 && screen.height > 0 ? (
+              <div
+                data-device-ai-touch-ripple="1"
+                className="pointer-events-none absolute inset-0 z-20 overflow-hidden"
+              >
+                <span
+                  className="pmx-ego-touch-ring absolute size-9 rounded-full border border-primary/70 bg-primary/15"
+                  style={{
+                    left: `${Math.max(0, Math.min(100, (visibleTouch.x / screen.width) * 100))}%`,
+                    top: `${Math.max(0, Math.min(100, (visibleTouch.y / screen.height) * 100))}%`,
+                  }}
+                />
+                <span
+                  className="pmx-ego-touch-core absolute size-3 rounded-full bg-primary shadow-md"
+                  style={{
+                    left: `${Math.max(0, Math.min(100, (visibleTouch.x / screen.width) * 100))}%`,
+                    top: `${Math.max(0, Math.min(100, (visibleTouch.y / screen.height) * 100))}%`,
+                  }}
+                />
+              </div>
+            ) : null}
+          </AgentControlOverlay>
         ) : null}
         {props.allowPhoneView && !props.renderControls && status === "streaming" ? (
           <div className="absolute top-3 left-3 flex gap-1 rounded-lg border border-border/50 bg-background/90 p-1 shadow-sm">
@@ -606,7 +702,7 @@ export function DeviceStreamView(props: {
               variant={showPhone ? "secondary" : "ghost"}
               size="xs"
               aria-pressed={!!showPhone}
-              disabled={!!phoneUnavailableReason}
+              disabled={isAgentControlled || !!phoneUnavailableReason}
               title={phoneUnavailableReason ?? gt("Show 3D phone")}
               onClick={() => setPresentation("phone")}
             >
@@ -616,31 +712,11 @@ export function DeviceStreamView(props: {
               variant={!showPhone ? "secondary" : "ghost"}
               size="xs"
               aria-pressed={!showPhone}
+              disabled={isAgentControlled}
               onClick={() => setPresentation("flat")}
             >
               <T context="flat device view">Flat</T>
             </Button>
-          </div>
-        ) : null}
-        {isAgentControlled && status === "streaming" ? (
-          <div
-            aria-hidden="true"
-            data-device-ego-control-aura="1"
-            className="pmx-ego-control-aura pointer-events-none absolute inset-0 z-10"
-          />
-        ) : null}
-        {props.controlOwner && props.controlOwner !== "unclaimed" && status === "streaming" ? (
-          <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-3">
-            <DeviceControlBanner
-              compact={props.compactControlOverlay === true}
-              className="pointer-events-auto"
-              controlState={props.controlState}
-              sessionActivity={props.sessionActivity}
-              canToggle={Boolean(props.onRequestTakeOver || props.onReturnToAgent)}
-              pending={props.controlPending === true}
-              onTakeOver={() => props.onRequestTakeOver?.()}
-              onReturnToAgent={() => props.onReturnToAgent?.()}
-            />
           </div>
         ) : null}
         {status === "streaming" && !inputState.connected ? (
@@ -658,27 +734,6 @@ export function DeviceStreamView(props: {
             <span className="rounded-md bg-background/85 px-2 py-1 text-xs text-muted-foreground">
               <T>Waiting for device video…</T>
             </span>
-          </div>
-        ) : null}
-        {visibleTouch && screen && screen.width > 0 && screen.height > 0 ? (
-          <div
-            data-device-ai-touch-ripple="1"
-            className="pointer-events-none absolute inset-0 z-20 overflow-hidden"
-          >
-            <span
-              className="pmx-ego-touch-ring absolute size-9 rounded-full border border-primary/70 bg-primary/15"
-              style={{
-                left: `${Math.max(0, Math.min(100, (visibleTouch.x / screen.width) * 100))}%`,
-                top: `${Math.max(0, Math.min(100, (visibleTouch.y / screen.height) * 100))}%`,
-              }}
-            />
-            <span
-              className="pmx-ego-touch-core absolute size-3 rounded-full bg-primary shadow-md"
-              style={{
-                left: `${Math.max(0, Math.min(100, (visibleTouch.x / screen.width) * 100))}%`,
-                top: `${Math.max(0, Math.min(100, (visibleTouch.y / screen.height) * 100))}%`,
-              }}
-            />
           </div>
         ) : null}
         {status !== "streaming" && !(retainingFrame && showPhone) ? (

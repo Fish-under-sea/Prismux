@@ -1,5 +1,6 @@
 import type {
   DesktopPreviewColorScheme,
+  PreviewControlOwner,
   PreviewViewportSetting,
   ScopedThreadRef,
 } from "@prismux/core-contracts";
@@ -19,6 +20,7 @@ import {
   useState,
 } from "react";
 
+import { AgentControlOverlay } from "~/components/AgentControlOverlay";
 import { previewBridge } from "~/components/preview/previewBridge";
 import {
   preventThumbButtonFocus,
@@ -467,6 +469,11 @@ export function HostedBrowserWebview(props: {
   /** Fixed for the tab lifetime; Electron reads partition before guest attachment. */
   readonly profileId: string | undefined;
   readonly zoomFactor: number;
+  readonly controlOwner?: PreviewControlOwner | undefined;
+  readonly controlAgentName?: string | undefined;
+  readonly controlAction?: string | undefined;
+  readonly onTakeOver?: (() => void) | undefined;
+  readonly onReturnToAgent?: (() => void) | undefined;
   readonly serverDriven?: boolean;
   readonly serverRendering?: {
     readonly colorScheme: DesktopPreviewColorScheme;
@@ -896,7 +903,10 @@ export function HostedBrowserWebview(props: {
   if (!clientSettingsHydrated || !config) return null;
 
   // This fixed wrapper sits outside the right panel shell, so it takes thumb presses itself.
+  const controlOwner = props.controlOwner ?? "unclaimed";
+  const isAgentControlled = controlOwner === "agent";
   const navigateThumb = (direction: "back" | "forward") => {
+    if (isAgentControlled) return;
     if (direction === "back") void previewBridge?.goBack(runtimeTabId);
     else void previewBridge?.goForward(runtimeTabId);
   };
@@ -947,17 +957,19 @@ export function HostedBrowserWebview(props: {
         style={{ width: layout.canvasWidth, height: layout.canvasHeight }}
       >
         {deviceToolbarVisible && effectiveViewport._tag !== "fill" ? (
-          <BrowserDeviceToolbar
-            setting={effectiveViewport}
-            width={Math.max(1, Math.round(active && lastRect ? lastRect.width : hiddenWidth))}
-            aspectRatio={lockedAspectRatio}
-            onAspectRatioChange={handleAspectRatioChange}
-            onChange={commitViewportChange}
-            bezelEnabled={bezelEnabled}
-            onBezelEnabledChange={handleBezelEnabledChange}
-            emulatedColorScheme={emulatedColorScheme}
-            onEmulatedColorSchemeChange={handleColorSchemeChange}
-          />
+          <div className={cn(isAgentControlled && "pointer-events-none opacity-45 select-none")}>
+            <BrowserDeviceToolbar
+              setting={effectiveViewport}
+              width={Math.max(1, Math.round(active && lastRect ? lastRect.width : hiddenWidth))}
+              aspectRatio={lockedAspectRatio}
+              onAspectRatioChange={handleAspectRatioChange}
+              onChange={commitViewportChange}
+              bezelEnabled={bezelEnabled}
+              onBezelEnabledChange={handleBezelEnabledChange}
+              emulatedColorScheme={emulatedColorScheme}
+              onEmulatedColorSchemeChange={handleColorSchemeChange}
+            />
+          </div>
         ) : null}
         {showPhoneBezel && activePreset && bezelLayout ? (
           <PhoneBezelChassis
@@ -1013,11 +1025,30 @@ export function HostedBrowserWebview(props: {
             className={cn(
               "absolute top-0 left-0 flex overflow-hidden bg-white",
               active && !layout.fillsPanel && !showPhoneBezel && "ring-1 ring-border/70 shadow-sm",
+              isAgentControlled && "pointer-events-none",
             )}
             style={webviewRenderStyle}
           />
+          {active && controlOwner !== "unclaimed" ? (
+            <AgentControlOverlay
+              owner={controlOwner}
+              agentName={props.controlAgentName}
+              lastAction={props.controlAction}
+              canToggle={Boolean(props.onTakeOver || props.onReturnToAgent)}
+              compact={pictureInPicture}
+              onTakeOver={() => props.onTakeOver?.()}
+              onReturnToAgent={() => props.onReturnToAgent?.()}
+              className="inset-0 z-30"
+              style={{
+                borderRadius: showPhoneBezel && bezelLayout ? bezelLayout.innerRadius : 0,
+              }}
+            />
+          ) : null}
         </div>
-        {active && effectiveViewport._tag !== "fill" && !fittedSourceViewport ? (
+        {active &&
+        !isAgentControlled &&
+        effectiveViewport._tag !== "fill" &&
+        !fittedSourceViewport ? (
           <>
             <BrowserViewportResizeHandles
               layout={layout}
