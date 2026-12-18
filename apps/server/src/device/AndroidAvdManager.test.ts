@@ -7,20 +7,26 @@ import { DEFAULT_ANDROID_AVD_NAME } from "@prismux/core-contracts";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import {
+  cleanIncompleteSystemImageDir,
   cloneLocalAvd,
+  defaultAvdNameForVariant,
   deleteLocalAvd,
+  isAndroidSystemImageComplete,
+  listInstalledAndroidImageVariants,
   listLocalAvds,
   normalizeProxyForAndroidEmulator,
   parseAvdConfigIni,
+  PLAYSTORE_ANDROID_AVD_NAME,
   preferredAndroidSystemImage,
   renameLocalAvd,
+  repairAvdConfigBeforeBoot,
   validateAvdName,
 } from "./AndroidAvdManager.ts";
 
 const tempDirs: Array<string> = [];
 
-async function makeTempAvdHome(): Promise<string> {
-  const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "prismux-avd-test-"));
+async function makeTempDir(prefix = "prismux-avd-test-"): Promise<string> {
+  const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), prefix));
   tempDirs.push(dir);
   return dir;
 }
@@ -34,26 +40,73 @@ afterEach(async () => {
 
 describe("AndroidAvdManager", () => {
   it("validates AVD names and blocks traversal characters", () => {
-    expect(validateAvdName(DEFAULT_ANDROID_AVD_NAME)).toEqual({
-      ok: true,
-      name: DEFAULT_ANDROID_AVD_NAME,
-    });
-    expect(validateAvdName("pixel_playstore-35")).toEqual({
-      ok: true,
-      name: "pixel_playstore-35",
-    });
-    expect(validateAvdName("../evil").ok).toBe(false);
-    expect(validateAvdName("bad name with spaces").ok).toBe(false);
-    expect(validateAvdName("").ok).toBe(false);
+    expect(validateAvdName(DEFAULT_ANDROID_AVD_NAME)).toBe(DEFAULT_ANDROID_AVD_NAME);
+    expect(validateAvdName("pixel_playstore-35")).toBe("pixel_playstore-35");
+    expect(() => validateAvdName("../evil")).toThrow();
+    expect(() => validateAvdName("bad name with spaces")).toThrow();
+    expect(() => validateAvdName("")).toThrow();
   });
 
   it("maps dual-track imageVariant cleanly between root (google_apis) and playstore", () => {
-    expect(preferredAndroidSystemImage("root", 35, "x86_64")).toBe(
+    expect(preferredAndroidSystemImage(35, "x64", "root")).toBe(
       "system-images;android-35;google_apis;x86_64",
     );
-    expect(preferredAndroidSystemImage("playstore", 35, "x86_64")).toBe(
+    expect(preferredAndroidSystemImage(35, "x64", "playstore")).toBe(
       "system-images;android-35;google_apis_playstore;x86_64",
     );
+    expect(preferredAndroidSystemImage(35, "arm64", "playstore")).toBe(
+      "system-images;android-35;google_apis_playstore;arm64-v8a",
+    );
+    expect(defaultAvdNameForVariant("root")).toBe(DEFAULT_ANDROID_AVD_NAME);
+    expect(defaultAvdNameForVariant("playstore")).toBe(PLAYSTORE_ANDROID_AVD_NAME);
+  });
+
+  it("rejects incomplete .installer-only system images and cleans them safely", async () => {
+    const sdkRoot = await makeTempDir("prismux-sdk-test-");
+    const rootImage = "system-images;android-35;google_apis;x86_64";
+    const playImage = "system-images;android-35;google_apis_playstore;x86_64";
+
+    const rootDir = NodePath.join(sdkRoot, ...rootImage.split(";"));
+    await NodeFSP.mkdir(rootDir, { recursive: true });
+    await NodeFSP.writeFile(NodePath.join(rootDir, "source.properties"), "Pkg.Revision=1\n");
+    await NodeFSP.writeFile(NodePath.join(rootDir, "system.img"), "img");
+
+    // Simulate an interrupted sdkmanager download leaving only .installer/
+    const playDir = NodePath.join(sdkRoot, ...playImage.split(";"));
+    await NodeFSP.mkdir(NodePath.join(playDir, ".installer"), { recursive: true });
+
+    expect(isAndroidSystemImageComplete(sdkRoot, rootImage)).toBe(true);
+    expect(isAndroidSystemImageComplete(sdkRoot, playImage)).toBe(false);
+    expect(listInstalledAndroidImageVariants(sdkRoot, 35, "x64")).toEqual(["root"]);
+
+    expect(await cleanIncompleteSystemImageDir(sdkRoot, rootImage)).toBe(false);
+    expect(await cleanIncompleteSystemImageDir(sdkRoot, playImage)).toBe(true);
+    expect(
+      await NodeFSP.access(playDir).then(
+        () => true,
+        () => false,
+      ),
+    ).toBe(false);
+  });
+
+  it("repairs under-provisioned legacy AVD configs before boot", async () => {
+    const avdDir = await makeTempDir("prismux-avd-repair-");
+    const configPath = NodePath.join(avdDir, "config.ini");
+    await NodeFSP.writeFile(
+      configPath,
+      ["hw.ramSize=1536M", "vm.heapSize=128", "hw.gpu.enabled=no", "hw.keyboard=no"].join("\n"),
+      "utf8",
+    );
+
+    expect(await repairAvdConfigBeforeBoot(avdDir)).toBe(true);
+    const repaired = await NodeFSP.readFile(configPath, "utf8");
+    expect(repaired).toContain("hw.ramSize=4096");
+    expect(repaired).toContain("vm.heapSize=512");
+    expect(repaired).toContain("hw.gpu.enabled=yes");
+    expect(repaired).toContain("hw.gpu.mode=auto");
+    expect(repaired).toContain("hw.keyboard=yes");
+    // Second run is a no-op once healthy
+    expect(await repairAvdConfigBeforeBoot(avdDir)).toBe(false);
   });
 
   it("parses AVD config.ini into accurate root vs Play Store capability metadata", () => {
@@ -93,7 +146,7 @@ describe("AndroidAvdManager", () => {
   });
 
   it("lists, clones, renames, and protects the global default prismux_pixel AVD on delete", async () => {
-    const avdHome = await makeTempAvdHome();
+    const avdHome = await makeTempDir();
     const avdDir = NodePath.join(avdHome, `${DEFAULT_ANDROID_AVD_NAME}.avd`);
     await NodeFSP.mkdir(avdDir, { recursive: true });
     await NodeFSP.writeFile(
@@ -113,7 +166,7 @@ describe("AndroidAvdManager", () => {
     );
     await NodeFSP.writeFile(NodePath.join(avdDir, "hardware-qemu.ini.lock"), "locked", "utf8");
 
-    const listed = await listLocalAvds(avdHome);
+    const listed = await listLocalAvds({ avdHome });
     expect(listed).toHaveLength(1);
     expect(listed[0]).toMatchObject({
       name: DEFAULT_ANDROID_AVD_NAME,
@@ -123,8 +176,12 @@ describe("AndroidAvdManager", () => {
       apiLevel: 35,
     });
 
-    const cloned = await cloneLocalAvd(DEFAULT_ANDROID_AVD_NAME, "prismux_exp_1", avdHome);
-    expect(cloned.ok).toBe(true);
+    const cloned = await cloneLocalAvd({
+      sourceName: DEFAULT_ANDROID_AVD_NAME,
+      newName: "prismux_exp_1",
+      avdHome,
+    });
+    expect(cloned.name).toBe("prismux_exp_1");
     const clonedDir = NodePath.join(avdHome, "prismux_exp_1.avd");
     const clonedConfig = await NodeFSP.readFile(NodePath.join(clonedDir, "config.ini"), "utf8");
     expect(clonedConfig).toContain("AvdId=prismux_exp_1");
@@ -135,20 +192,23 @@ describe("AndroidAvdManager", () => {
       ),
     ).toBe(false);
 
-    const renamed = await renameLocalAvd("prismux_exp_1", "prismux_exp_2", avdHome);
-    expect(renamed.ok).toBe(true);
+    const renamed = await renameLocalAvd({
+      sourceName: "prismux_exp_1",
+      newName: "prismux_exp_2",
+      avdHome,
+    });
+    expect(renamed.name).toBe("prismux_exp_2");
 
     // Deleting global default without explicit confirmation is refused
-    const refused = await deleteLocalAvd(DEFAULT_ANDROID_AVD_NAME, false, avdHome);
-    expect(refused.ok).toBe(false);
+    await expect(
+      deleteLocalAvd({ name: DEFAULT_ANDROID_AVD_NAME, confirmDefaultDelete: false, avdHome }),
+    ).rejects.toThrow();
 
     // Deleting non-default succeeds immediately
-    const deletedClone = await deleteLocalAvd("prismux_exp_2", false, avdHome);
-    expect(deletedClone.ok).toBe(true);
+    await deleteLocalAvd({ name: "prismux_exp_2", confirmDefaultDelete: false, avdHome });
 
     // Deleting default with confirmDefaultDelete=true succeeds
-    const deletedDefault = await deleteLocalAvd(DEFAULT_ANDROID_AVD_NAME, true, avdHome);
-    expect(deletedDefault.ok).toBe(true);
-    expect(await listLocalAvds(avdHome)).toEqual([]);
+    await deleteLocalAvd({ name: DEFAULT_ANDROID_AVD_NAME, confirmDefaultDelete: true, avdHome });
+    expect(await listLocalAvds({ avdHome })).toEqual([]);
   });
 });

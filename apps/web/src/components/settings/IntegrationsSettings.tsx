@@ -794,8 +794,12 @@ function DeviceIntegrationSettings() {
   return (
     <>
       {environmentId ? (
-        <SettingsSection id="device-bootstrap" title={gt("One-click mobile emulator setup")}>
-          <DeviceBootstrapPanel compact environmentId={environmentId} state={state} />
+        <SettingsSection
+          id="device-bootstrap"
+          title={gt("One-click mobile emulator setup")}
+          variant="plain"
+        >
+          <DeviceBootstrapPanel compact collapsible environmentId={environmentId} state={state} />
         </SettingsSection>
       ) : null}
       <SettingsSection id="devices" title={gt("Devices")}>
@@ -1057,25 +1061,27 @@ function DeviceIntegrationControls({
           </Select>
         }
       />
-      <SettingsRow
-        {...searchableSetting("device-remote-privileged-control")}
-        serverScoped
-        settingKeys={["allowRemoteDevicePrivilegedControl"]}
-        description={gt(
-          "Local emulators allow root shell, app data, and system control by default. Turn this on only if you want agents to run privileged shell/file/app commands on remote SSH or cloud device hosts.",
-        )}
-        control={
-          <ScopedSwitch
-            settingKeys={["allowRemoteDevicePrivilegedControl"]}
-            checked={allowRemotePrivileged}
-            disabled={!canConfigure || projectScope || !loaded || !enabled}
-            aria-label={gt("Allow privileged control on remote hosts")}
-            onCheckedChange={(checked) =>
-              void updateSettings({ allowRemoteDevicePrivilegedControl: Boolean(checked) })
-            }
-          />
-        }
-      />
+      <AdvancedSettings targetIds={[searchableSetting("device-remote-privileged-control").id]}>
+        <SettingsRow
+          {...searchableSetting("device-remote-privileged-control")}
+          serverScoped
+          settingKeys={["allowRemoteDevicePrivilegedControl"]}
+          description={gt(
+            "Local emulators allow root shell, app data, and system control by default. Turn this on only if you want agents to run privileged shell/file/app commands on remote SSH or cloud device hosts.",
+          )}
+          control={
+            <ScopedSwitch
+              settingKeys={["allowRemoteDevicePrivilegedControl"]}
+              checked={allowRemotePrivileged}
+              disabled={!canConfigure || projectScope || !loaded || !enabled}
+              aria-label={gt("Allow privileged control on remote hosts")}
+              onCheckedChange={(checked) =>
+                void updateSettings({ allowRemoteDevicePrivilegedControl: Boolean(checked) })
+              }
+            />
+          }
+        />
+      </AdvancedSettings>
       {environmentId ? (
         <DeviceHostUpdates
           state={{ ...state, hosts: state.hosts.filter((host) => host.kind === "local") }}

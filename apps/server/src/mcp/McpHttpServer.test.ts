@@ -2018,8 +2018,17 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         tool("delegate_task", "Delegates a task."),
         tool("preview_open", "Opens a browser preview."),
         tool("schedule_task", "Schedules a task."),
+        tool("device_open", "Opens a mobile emulator."),
       );
       const reads = McpToolAccess.reads(() => Effect.succeed({}));
+      const failingRead = McpToolAccess.reads(() =>
+        Effect.fail(
+          new OrchestratorMcpFailure({
+            code: "orchestration_error",
+            message: "Device hub timed out after 40s",
+          }),
+        ),
+      );
       const serverLayer = McpHttpServer.layerMcpTransport(
         Layer.mergeAll(
           McpHttpServer.toolkitRegistration(
@@ -2028,6 +2037,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
               delegate_task: reads,
               preview_open: reads,
               schedule_task: reads,
+              device_open: failingRead,
             }),
           ),
           McpHttpServer.layerToolSearch,
@@ -2093,7 +2103,18 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
             ),
             call: (name: string, args: object) =>
               rpc("tools/call", { name, arguments: args }).pipe(
-                Effect.map((body) => (body as { result: { structuredContent?: unknown } }).result),
+                Effect.map(
+                  (body) =>
+                    (
+                      body as {
+                        result: {
+                          structuredContent?: unknown;
+                          isError?: boolean;
+                          content?: ReadonlyArray<{ text?: string }>;
+                        };
+                      }
+                    ).result,
+                ),
               ),
           };
         });
@@ -2103,7 +2124,12 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       const other = yield* session("otherToken");
       expect(yield* deferring.listed).toEqual(["delegate_task", "tool_search"]);
       expect(yield* gateway.listed).toEqual(["delegate_task", "prismux_invoke", "tool_search"]);
-      expect(yield* other.listed).toEqual(["delegate_task", "preview_open", "schedule_task"]);
+      expect(yield* other.listed).toEqual([
+        "delegate_task",
+        "device_open",
+        "preview_open",
+        "schedule_task",
+      ]);
       // Unlisted tools stay callable.
       expect((yield* deferring.call("schedule_task", {})).structuredContent).toEqual({});
 
@@ -2111,7 +2137,12 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         (yield* deferring.call("tool_search", { query: "browser" })).structuredContent,
       ).toEqual({ tools: [{ name: "preview_open", description: "Opens a browser preview." }] });
       expect(yield* deferring.listed).toEqual(["delegate_task", "preview_open", "tool_search"]);
-      expect(yield* other.listed).toEqual(["delegate_task", "preview_open", "schedule_task"]);
+      expect(yield* other.listed).toEqual([
+        "delegate_task",
+        "device_open",
+        "preview_open",
+        "schedule_task",
+      ]);
 
       // Gateway mode returns inputSchema from tool_search, keeps tools/list immutable for Prompt Cache,
       // and executes discovered tools via prismux_invoke.
@@ -2124,6 +2155,14 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         (yield* gateway.call("prismux_invoke", { tool: "preview_open", arguments: {} }))
           .structuredContent,
       ).toMatchObject({ tool: "preview_open", result: {} });
+
+      // Gateway mode must propagate underlying tool failures as isError: true rather than swallowing them.
+      const gatewayFailed = yield* gateway.call("prismux_invoke", {
+        tool: "device_open",
+        arguments: {},
+      });
+      expect(gatewayFailed.isError).toBe(true);
+      expect(JSON.stringify(gatewayFailed)).toContain("Device hub timed out after 40s");
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

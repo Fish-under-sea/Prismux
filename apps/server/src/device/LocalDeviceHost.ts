@@ -39,13 +39,17 @@ import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import {
   detectHostHttpProxy,
-  listLocalAvds,
   normalizeProxyForAndroidEmulator,
+  repairAvdConfigBeforeBoot,
+  resolveAndroidAvdHome,
 } from "./AndroidAvdManager.ts";
+import { normalizeDeviceLocale } from "./DeviceActions.ts";
 import {
   type HiddenEmulatorSpawnHandle,
+  readPersistedAvdLocale,
   readPersistedBootstrapSdkRoot,
   spawnHiddenAndroidEmulator,
+  writePersistedBootstrapConfig,
 } from "./DeviceBootstrapService.ts";
 import { releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
 import * as DeviceHost from "./DeviceHost.ts";
@@ -1127,7 +1131,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     );
 
   const bootWindowsAndroidEmulator = Effect.fn("LocalDeviceHost.bootWindowsAndroidEmulator")(
-    function* (device: DeviceHost.HostDevice) {
+    function* (device: DeviceHost.HostDevice, context?: DeviceHost.DeviceOpenContext) {
       const sdk = yield* currentSdk;
       if (!sdk.emulatorPath) {
         return yield* new DeviceBootError({
@@ -1138,7 +1142,11 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
           cause: new Error("Missing emulator.exe"),
         });
       }
-      // 1. Reuse an already-running emulator for this AVD if present.
+      const env = yield* currentHubEnvironment;
+      const targetLocale = context?.preferredLocale
+        ? normalizeDeviceLocale(context.preferredLocale)
+        : null;
+      // 1. Reuse an already-running healthy emulator for this AVD, or clean up a stalled zombie.
       const adbList = yield* run("adb", ["devices"], { timeoutMs: 5_000 });
       const activeEmulators =
         adbList.code === 0
@@ -1162,7 +1170,25 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
             .map((line) => line.trim())
             .find((line) => line.length > 0 && line !== "OK" && !line.startsWith("KO"));
           if (runningName === device.name) {
-            return entry.serial;
+            const healthProbe = yield* run(
+              "adb",
+              ["-s", entry.serial, "shell", "getprop", "sys.boot_completed"],
+              { timeoutMs: 3_500 },
+            );
+            if (healthProbe.code === 0 && healthProbe.stdout.trim() === "1") {
+              return entry.serial;
+            }
+            // Stalled emulator transport: terminate it cleanly so a fresh instance can boot.
+            yield* run("adb", ["-s", entry.serial, "emu", "kill"], { timeoutMs: 3_000 }).pipe(
+              Effect.ignore,
+            );
+            const staleHandle = managedEmulators.get(entry.serial);
+            if (staleHandle) {
+              managedEmulators.delete(entry.serial);
+              yield* Effect.promise(() => staleHandle.terminate()).pipe(Effect.ignore);
+            }
+            yield* Effect.sleep(Duration.millis(800));
+            if (match) usedPorts.delete(Number(match[1]));
           }
         }
       }
@@ -1183,16 +1209,19 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
           cause: new Error("Port range exhausted"),
         });
       }
-      const env = yield* currentHubEnvironment;
-      const [avdInfos, rawHostProxy] = yield* Effect.promise(() =>
+      const avdHome = resolveAndroidAvdHome(env, hostPlatform);
+      const avdDir = path.join(avdHome, `${device.name}.avd`);
+      const [rawHostProxy] = yield* Effect.promise(() =>
         Promise.all([
-          listLocalAvds({ env, platform: hostPlatform }).catch(() => []),
           detectHostHttpProxy(env, hostPlatform).catch(() => null),
+          repairAvdConfigBeforeBoot(avdDir).catch(() => false),
         ]),
       );
-      const avdMeta = avdInfos.find((entry) => entry.name === device.name);
       const emulatorProxy = normalizeProxyForAndroidEmulator(rawHostProxy);
-      const supportsRoot = avdMeta ? avdMeta.supportsRoot : true;
+      const persistedLocale = readPersistedAvdLocale(config.baseDir, device.name);
+      const needsBootLocaleChange =
+        targetLocale !== null &&
+        persistedLocale?.toLowerCase() !== targetLocale.bcp47.toLowerCase();
       const handle = yield* Effect.tryPromise({
         try: () =>
           spawnHiddenAndroidEmulator({
@@ -1202,7 +1231,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
             env,
             extraArgsRaw: env.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS,
             httpProxy: emulatorProxy,
-            writableSystem: supportsRoot,
+            changeLocale: needsBootLocaleChange ? targetLocale : null,
             platform: hostPlatform,
           }),
         catch: (cause) =>
@@ -1216,6 +1245,8 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       });
       managedEmulators.set(handle.serial, handle);
       // 3. Poll adb until `get-state === device` AND `sys.boot_completed === 1` (max 180s).
+      // When `-change-locale` is supplied, Android restarts the framework once after initial boot,
+      // so verify `service check activity` responds before handing off to stream/hub.
       const deadline = (yield* Clock.currentTimeMillis) + 180_000;
       while ((yield* Clock.currentTimeMillis) < deadline) {
         const exitState = handle.getExitState();
@@ -1241,13 +1272,23 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
             { timeoutMs: 4_000 },
           );
           if (bootRes.code === 0 && bootRes.stdout.trim() === "1") {
-            if (supportsRoot) {
-              yield* run("adb", ["-s", handle.serial, "root"], { timeoutMs: 5_000 }).pipe(
-                Effect.ignore,
+            if (needsBootLocaleChange) {
+              const svcCheck = yield* run(
+                "adb",
+                ["-s", handle.serial, "shell", "service", "check", "activity"],
+                { timeoutMs: 4_000 },
               );
-              yield* run("adb", ["-s", handle.serial, "wait-for-device"], {
-                timeoutMs: 5_000,
-              }).pipe(Effect.ignore);
+              if (svcCheck.code !== 0 || !/found/iu.test(svcCheck.stdout)) {
+                yield* Effect.sleep(Duration.seconds(1));
+                continue;
+              }
+            }
+            if (targetLocale && needsBootLocaleChange) {
+              yield* Effect.promise(() =>
+                writePersistedBootstrapConfig(config.baseDir, {
+                  avdLocales: { [device.name]: targetLocale.bcp47 },
+                }),
+              ).pipe(Effect.ignore);
             }
             if (emulatorProxy) {
               yield* run(

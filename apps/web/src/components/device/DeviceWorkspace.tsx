@@ -10,39 +10,30 @@ import type {
   EnvironmentId,
   ThreadId,
 } from "@prismux/core-contracts";
-import { Power, RefreshCw, ShieldAlert } from "lucide-react";
+import { Power, RefreshCw, ShieldAlert, ShieldCheck, Store } from "lucide-react";
 import { useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import {
   captureDeviceScreenshot,
   DeviceScreenshotError,
 } from "@prismux/client-runtime/device/screenshot";
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { deviceEnvironment, refreshDeviceHubAccess, useDeviceHubAccess } from "~/state/device";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { DeviceControlBanner, resolveDeviceControlOwner } from "./DeviceControlBanner";
 import { DeviceControlsRail } from "./DeviceControlsRail";
+import { mapAppLocaleToDeviceBcp47 } from "./DeviceSetup";
 import { DeviceStreamView } from "./DeviceStreamView";
 import { DeviceToolsPanel } from "./DeviceToolsPanel";
 import { useDeviceControls } from "./useDeviceControls";
 
+export { mapAppLocaleToDeviceBcp47 };
+
 const isDeviceScreenshotError = Schema.is(DeviceScreenshotError);
 
 const DOWNLOAD_URL_LIFETIME_MS = 60_000;
-
-function mapAppLocaleToDeviceBcp47(appLocale: string): string {
-  const lowered = appLocale.trim().toLowerCase();
-  if (lowered === "zh" || lowered === "zh-cn" || lowered === "zh-hans") return "zh-CN";
-  if (lowered === "zh-tw" || lowered === "zh-hant") return "zh-TW";
-  if (lowered === "en" || lowered === "en-us") return "en-US";
-  if (lowered === "ja" || lowered === "ja-jp") return "ja-JP";
-  if (lowered === "ko" || lowered === "ko-kr") return "ko-KR";
-  if (lowered === "de" || lowered === "de-de") return "de-DE";
-  if (lowered === "fr" || lowered === "fr-fr") return "fr-FR";
-  if (lowered === "es" || lowered === "es-es") return "es-ES";
-  return appLocale;
-}
 
 export function DeviceWorkspace(props: {
   environmentId: EnvironmentId;
@@ -120,7 +111,11 @@ export function DeviceWorkspace(props: {
     const currentBase = deviceLocale?.toLowerCase().split(/[-_]/u)[0];
     const targetBase = locale.toLowerCase().split(/[-_]/u)[0];
     if (currentBase && currentBase === targetBase) return;
-    void controls.act({ type: "setLocale", locale });
+    void controls.act({ type: "setLocale", locale }).then((ok) => {
+      if (!ok && syncedLocaleRef.current === syncKey) {
+        syncedLocaleRef.current = null;
+      }
+    });
   });
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- syncs Prismux active UI language to the running emulator via host command
   useEffect(() => {
@@ -172,6 +167,19 @@ export function DeviceWorkspace(props: {
           <div className="flex min-w-0 items-center gap-2">
             <span aria-hidden className="size-2 shrink-0 rounded-full bg-success shadow-xs" />
             <span className="truncate font-medium text-foreground">{props.device.name}</span>
+            {props.device.platform === "android" && !props.device.physical ? (
+              props.device.hasPlayStore ? (
+                <Badge size="sm" variant="outline">
+                  <Store className="size-2.5" />
+                  <span>{gt("Google Play")}</span>
+                </Badge>
+              ) : props.device.supportsRoot !== false ? (
+                <Badge size="sm" variant="outline">
+                  <ShieldCheck className="size-2.5" />
+                  <span>{gt("Root")}</span>
+                </Badge>
+              ) : null
+            ) : null}
             <span className="hidden shrink-0 text-2xs text-muted-foreground @[340px]:inline">
               {props.device.version}
             </span>

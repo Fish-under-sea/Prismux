@@ -941,20 +941,22 @@ function ToastCardItem({
       {showProgressBar ? (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 overflow-hidden rounded-b-2xl bg-foreground/8"
+          className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]"
         >
-          <div
-            className={cn(
-              "pmx-toast-progress-bar h-full w-full",
-              toastProgressBarColorClass(toast.type, toast.data?.category),
-            )}
-            data-slot="toast-progress"
-            key={timerKey}
-            style={{
-              animationDuration: `${effectiveTimeoutMs}ms`,
-              animationPlayState: paused ? "paused" : "running",
-            }}
-          />
+          <div className="absolute inset-x-0 bottom-0 h-0.5 bg-foreground/8">
+            <div
+              className={cn(
+                "pmx-toast-progress-bar h-full w-full",
+                toastProgressBarColorClass(toast.type, toast.data?.category),
+              )}
+              data-slot="toast-progress"
+              key={timerKey}
+              style={{
+                animationDuration: `${effectiveTimeoutMs}ms`,
+                animationPlayState: paused ? "paused" : "running",
+              }}
+            />
+          </div>
         </div>
       ) : null}
     </Toast.Root>

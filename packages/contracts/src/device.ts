@@ -333,14 +333,22 @@ export const DeviceBootstrapStep = Schema.Struct({
   label: Schema.String,
   status: DeviceBootstrapStepStatus,
   detail: Schema.optional(Schema.String),
+  /** Optional 0-100 intra-step progress percentage for long downloads or package installs. */
+  progressPercent: Schema.optional(Schema.Number),
 });
 export type DeviceBootstrapStep = typeof DeviceBootstrapStep.Type;
 
 export const DeviceBootstrapState = Schema.Struct({
   running: Schema.Boolean,
+  /** True while performing an incremental environment inspection / re-verification pass. */
+  inspecting: Schema.optional(Schema.Boolean),
   platform: Schema.Literals(["ios", "android", "auto"]),
   sdkRoot: Schema.NullOr(Schema.String),
   defaultSdkRoot: Schema.NullOr(Schema.String),
+  /** Active/default Android system image variant currently configured on this host. */
+  activeImageVariant: Schema.optional(DeviceImageVariant),
+  /** Android system image variants completely installed (source.properties + system.img present). */
+  installedVariants: Schema.optional(Schema.Array(DeviceImageVariant)),
   progressPercent: Schema.Number,
   currentStep: Schema.NullOr(Schema.String),
   summary: Schema.NullOr(Schema.String),
@@ -363,6 +371,7 @@ export type DeviceBootstrapInput = typeof DeviceBootstrapInput.Type;
 
 export const DeviceBootstrapInspectInput = Schema.Struct({
   sdkRoot: Schema.optional(TrimmedNonEmptyString),
+  imageVariant: Schema.optional(DeviceImageVariant),
 });
 export type DeviceBootstrapInspectInput = typeof DeviceBootstrapInspectInput.Type;
 
@@ -507,6 +516,8 @@ export const DeviceOpenInput = Schema.Struct({
   boot: Schema.optional(Schema.Boolean),
   /** Force the user's Device panel sidebar to reveal this device when opened by an agent. */
   reveal: Schema.optional(Schema.Boolean),
+  /** Preferred BCP-47 UI locale (e.g. "zh-CN", "en-US") to sync into the emulator on boot/open. */
+  preferredLocale: Schema.optional(TrimmedNonEmptyString),
 });
 export type DeviceOpenInput = typeof DeviceOpenInput.Type;
 
@@ -819,7 +830,9 @@ export class DeviceOperationError extends Schema.TaggedError<DeviceOperationErro
       package_manager_missing:
         "Device support needs npm, which is not on the Prismux server's PATH. Install npm (it comes with Node.js from nodejs.org), restart Prismux, then retry.",
     }[this.reason];
-    return `Device ${this.operation} failed: ${explanation}`;
+    const detail =
+      typeof this.cause === "string" && this.cause.trim().length > 0 ? ` ${this.cause.trim()}` : "";
+    return `Device ${this.operation} failed: ${explanation}${detail}`;
   }
 }
 

@@ -128,6 +128,10 @@ const sessionKey = (session: DeviceServiceState["sessions"][number]) =>
  * disconnect, so a device an agent opened during the gap still shows.
  */
 const deviceSessionBaselines = new Map<EnvironmentId, ReadonlySet<string>>();
+const deviceBootingBaselines = new Map<EnvironmentId, ReadonlySet<string>>();
+
+const bootingKey = (device: NonNullable<DeviceServiceState["bootingDevices"]>[number]) =>
+  `${device.threadId}:${device.hostId}:${device.id}`;
 
 function hasLiveSession(
   state: DeviceServiceState,
@@ -162,6 +166,29 @@ export function applyDeviceSnapshot(
     const ref = parseScopedThreadKey(threadKey);
     if (ref?.environmentId === environmentId && !hasLiveSession(state, ref.threadId, entry.source))
       miniPlayer.close(ref);
+  }
+
+  const previousBooting = deviceBootingBaselines.get(environmentId);
+  const currentBooting = state.bootingDevices ?? [];
+  deviceBootingBaselines.set(environmentId, new Set(currentBooting.map(bootingKey)));
+  if (previousBooting) {
+    for (const booting of currentBooting) {
+      if (previousBooting.has(bootingKey(booting))) continue;
+      if (options.sheetLayout) continue;
+      const threadRef = scopeThreadRef(environmentId, booting.threadId);
+      const rightPanel = useRightPanelStore.getState();
+      const threadPanel = rightPanel.byThreadKey[scopedThreadKey(threadRef)];
+      const alreadyShowingDevice = threadPanel?.surfaces.some(
+        (surface) =>
+          surface.kind === "device" &&
+          (surface.target === undefined ||
+            (surface.target.hostId === booting.hostId &&
+              (surface.target.deviceId === booting.id || surface.target.name === booting.name))),
+      );
+      if (!alreadyShowingDevice) {
+        rightPanel.openDevicePicker(threadRef, true);
+      }
+    }
   }
 
   const previous = deviceSessionBaselines.get(environmentId);
@@ -231,6 +258,7 @@ export function floatDeviceSurface(
 
 export function resetDeviceSessionBaselinesForTests(): void {
   deviceSessionBaselines.clear();
+  deviceBootingBaselines.clear();
 }
 
 function watchEnvironmentDevices(environmentId: EnvironmentId): () => void {

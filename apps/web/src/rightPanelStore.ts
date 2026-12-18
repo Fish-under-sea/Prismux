@@ -11,7 +11,6 @@ import {
   type DesktopPreviewColorScheme,
   type PreviewViewportPresetId,
   type PreviewViewportSetting,
-  type ProviderInstanceId,
   type ScopedThreadRef,
 } from "@prismux/core-contracts";
 import {
@@ -27,14 +26,9 @@ import { useClosedViewStore } from "./closedViewStore";
 import { m } from "./i18n/messages";
 import { resolveStorage } from "./lib/storage";
 import type { LinkedThreadTarget } from "@prismux/client-runtime/linked-thread";
-import {
-  decodeLinkedThreadSurface,
-  linkedThreadSurface,
-  type LinkedThreadSurface,
-} from "./linkedThreadSurface";
+import { decodeLinkedThreadSurface, linkedThreadSurface } from "./linkedThreadSurface";
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
-import { resolveConfiguredProviderLabel, type ProviderInstanceEntry } from "./providerInstances";
-import type { AgentBrandId } from "./prismux/agentBrand";
+import { resolveConfiguredProviderLabel } from "./providerInstances";
 import type { ChatFileAttachment } from "./types";
 
 import {
@@ -281,12 +275,8 @@ function estimateActivityLabelWidth(label: string): number {
 }
 
 /**
- * Two-stage compact-before-overflow Activity Bar layout modeled after Orca
- * `right-sidebar/activity-bar/activity-bar-overflow.ts`:
- * 1. If every item fits with its label, show all labeled (`compactIds` empty).
- * 2. Else collapse non-active items to icon-only (`compactIds`), keeping the active item's label;
- *    if all items fit now, show all with zero overflow.
- * 3. Else pin the active item + reserve the `More` trigger width and pack remaining items in order.
+ * Two-stage compact-before-overflow Activity Bar layout: show all labels when
+ * space permits, then collapse inactive items to icons before overflowing into `More`.
  */
 export function resolveRightPanelActivityBarLayout<T extends ActivityBarLayoutItem>(
   items: readonly T[],
@@ -519,6 +509,7 @@ interface RightPanelStoreState {
   /** Records the title the linked environment gave, so the tab and a reopened one show it. */
   setLinkedThreadTitle: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
   openDevice: (ref: ScopedThreadRef, target: DeviceTabTarget, automatic?: boolean) => void;
+  openDevicePicker: (ref: ScopedThreadRef, automatic?: boolean) => void;
   renameDevice: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
   openBrowser: (ref: ScopedThreadRef, tabId: string | null) => void;
   openFile: (ref: ScopedThreadRef, relativePath: string, line?: number) => void;
@@ -673,7 +664,7 @@ const singletonSurface = (
       return {
         id: "agent-aux",
         kind: "agent-aux",
-        title: "智能体协同",
+        title: m(msg("Agent collaboration")),
         auxKind: "provider-subagents",
       };
   }
@@ -1644,7 +1635,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             const nextSurface: AgentAuxSurface = {
               id: "agent-aux",
               kind: "agent-aux",
-              title: input.title.trim() || "智能体协同",
+              title: input.title.trim() || m(msg("Agent collaboration")),
               auxKind: input.auxKind,
               ...(input.provider !== undefined ? { provider: input.provider } : {}),
               ...(input.providerBrand !== undefined ? { providerBrand: input.providerBrand } : {}),
@@ -1726,6 +1717,13 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               },
               existing ?? surface,
             );
+          }),
+        ),
+      openDevicePicker: (ref, automatic = false) =>
+        set((state) =>
+          (automatic ? automaticUpdate : userAction)(state, scopedThreadKey(ref), (current) => {
+            const existing = current.surfaces.find((entry) => entry.kind === "device");
+            return upsertSurface(current, existing ?? singletonSurface("device"));
           }),
         ),
       openThread: (ref, threadId) =>

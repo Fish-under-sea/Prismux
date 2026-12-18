@@ -12,6 +12,45 @@ import {
 } from "@prismux/core-contracts";
 
 export const DEFAULT_ANDROID_API_LEVEL = 35;
+export const PLAYSTORE_ANDROID_AVD_NAME = `${DEFAULT_ANDROID_AVD_NAME}_playstore`;
+
+export function defaultAvdNameForVariant(variant: DeviceImageVariant): string {
+  return variant === "playstore" ? PLAYSTORE_ANDROID_AVD_NAME : DEFAULT_ANDROID_AVD_NAME;
+}
+
+export function isAndroidSystemImageComplete(sdkRoot: string, systemImage: string): boolean {
+  const imageDir = NodePath.join(sdkRoot, ...systemImage.split(";"));
+  return (
+    NodeFS.existsSync(NodePath.join(imageDir, "source.properties")) &&
+    NodeFS.existsSync(NodePath.join(imageDir, "system.img"))
+  );
+}
+
+export function listInstalledAndroidImageVariants(
+  sdkRoot: string,
+  apiLevel: number = DEFAULT_ANDROID_API_LEVEL,
+  arch: NodeJS.Architecture = "x64",
+): Array<DeviceImageVariant> {
+  const installed: Array<DeviceImageVariant> = [];
+  for (const variant of ["root", "playstore"] as const) {
+    const img = preferredAndroidSystemImage(apiLevel, arch, variant);
+    if (isAndroidSystemImageComplete(sdkRoot, img)) {
+      installed.push(variant);
+    }
+  }
+  return installed;
+}
+
+export async function cleanIncompleteSystemImageDir(
+  sdkRoot: string,
+  systemImage: string,
+): Promise<boolean> {
+  const imageDir = NodePath.join(sdkRoot, ...systemImage.split(";"));
+  if (!NodeFS.existsSync(imageDir)) return false;
+  if (isAndroidSystemImageComplete(sdkRoot, systemImage)) return false;
+  await NodeFSP.rm(imageDir, { recursive: true, force: true }).catch(() => undefined);
+  return true;
+}
 
 const AVD_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
 
@@ -124,10 +163,15 @@ export async function configureAvdHardwareDefaults(
     AvdId: avdName,
     "avd.ini.displayname": avdName,
     "hw.keyboard": "yes",
+    "hw.gpu.enabled": "yes",
+    "hw.gpu.mode": "auto",
     "hw.ramSize": "4096",
+    "vm.heapSize": "512",
     "disk.dataPartition.size": "8192M",
     "hw.device.name": "pixel_7",
     "PlayStore.enabled": variant === "playstore" ? "yes" : "no",
+    "tag.id": variant === "playstore" ? "google_apis_playstore" : "google_apis",
+    "tag.display": variant === "playstore" ? "Google Play" : "Google APIs",
   };
   const seen = new Set<string>();
   const nextLines = existing.split(/\r?\n/u).map((line) => {
@@ -144,6 +188,72 @@ export async function configureAvdHardwareDefaults(
     if (!seen.has(key)) nextLines.push(`${key}=${value}`);
   }
   await NodeFSP.writeFile(configPath, `${nextLines.filter(Boolean).join("\n")}\n`, "utf8");
+}
+
+function parseMbSize(raw: string | undefined): number | null {
+  if (!raw) return null;
+  const trimmed = raw.trim().toUpperCase();
+  const match = /^(\d+(?:\.\d+)?)\s*([MG]?B?)?$/u.exec(trimmed);
+  if (!match) return null;
+  const value = Number(match[1]);
+  if (!Number.isFinite(value)) return null;
+  const unit = match[2] ?? "";
+  if (unit.startsWith("G")) return value * 1024;
+  return value;
+}
+
+/**
+ * Self-heals legacy or under-provisioned AVD `config.ini` files before boot so API 35
+ * (especially Google Play images) does not stall or OOM with 1536 MB RAM or disabled GPU.
+ */
+export async function repairAvdConfigBeforeBoot(avdDir: string): Promise<boolean> {
+  const configPath = NodePath.join(avdDir, "config.ini");
+  let existing = "";
+  try {
+    existing = await NodeFSP.readFile(configPath, "utf8");
+  } catch {
+    return false;
+  }
+  const map = new Map<string, string>();
+  for (const line of existing.split(/\r?\n/u)) {
+    const eq = line.indexOf("=");
+    if (eq <= 0) continue;
+    map.set(line.slice(0, eq).trim(), line.slice(eq + 1).trim());
+  }
+  const patch: Record<string, string> = {};
+  const ramMb = parseMbSize(map.get("hw.ramSize"));
+  if (ramMb === null || ramMb < 3072) {
+    patch["hw.ramSize"] = "4096";
+  }
+  const heapMb = parseMbSize(map.get("vm.heapSize"));
+  if (heapMb === null || heapMb < 384) {
+    patch["vm.heapSize"] = "512";
+  }
+  const gpuEnabled = map.get("hw.gpu.enabled")?.toLowerCase();
+  if (gpuEnabled !== "yes" && gpuEnabled !== "true") {
+    patch["hw.gpu.enabled"] = "yes";
+    patch["hw.gpu.mode"] = "auto";
+  }
+  if (map.get("hw.keyboard")?.toLowerCase() === "no") {
+    patch["hw.keyboard"] = "yes";
+  }
+  if (Object.keys(patch).length === 0) return false;
+  const seen = new Set<string>();
+  const nextLines = existing.split(/\r?\n/u).map((line) => {
+    const eq = line.indexOf("=");
+    if (eq <= 0) return line;
+    const key = line.slice(0, eq).trim();
+    if (Object.hasOwn(patch, key)) {
+      seen.add(key);
+      return `${key}=${patch[key]}`;
+    }
+    return line;
+  });
+  for (const [key, value] of Object.entries(patch)) {
+    if (!seen.has(key)) nextLines.push(`${key}=${value}`);
+  }
+  await NodeFSP.writeFile(configPath, `${nextLines.filter(Boolean).join("\n")}\n`, "utf8");
+  return true;
 }
 
 function execAsync(
@@ -476,8 +586,8 @@ export async function createLocalAvd(options: {
       `Android Command-line Tools (sdkmanager/avdmanager) were not found under ${options.sdkRoot}.`,
     );
   }
-  const imageDir = NodePath.join(options.sdkRoot, ...systemImage.split(";"));
-  if (!NodeFS.existsSync(imageDir)) {
+  if (!isAndroidSystemImageComplete(options.sdkRoot, systemImage)) {
+    await cleanIncompleteSystemImageDir(options.sdkRoot, systemImage);
     const yesFeed = "y\n".repeat(40);
     await execAsync(sdkmanager, [`--sdk_root=${options.sdkRoot}`, "--licenses"], {
       env: options.env,
@@ -495,13 +605,13 @@ export async function createLocalAvd(options: {
         shell: windows,
       },
     );
-    if (installRes.code !== 0) {
+    if (installRes.code !== 0 || !isAndroidSystemImageComplete(options.sdkRoot, systemImage)) {
       throw new Error(
         `Failed to install ${systemImage}: ${(installRes.stderr || installRes.stdout).slice(-400)}`,
       );
     }
   }
-  const createRes = await execAsync(
+  let createRes = await execAsync(
     avdmanager,
     ["create", "avd", "--force", "-n", name, "-k", systemImage, "-d", "pixel_7"],
     {
@@ -511,6 +621,18 @@ export async function createLocalAvd(options: {
       shell: windows,
     },
   );
+  if (createRes.code !== 0) {
+    createRes = await execAsync(
+      avdmanager,
+      ["create", "avd", "--force", "-n", name, "-k", systemImage],
+      {
+        env: options.env,
+        stdinText: "no\n",
+        timeoutMs: 60_000,
+        shell: windows,
+      },
+    );
+  }
   if (createRes.code !== 0) {
     throw new Error(
       `Failed to create AVD '${name}': ${(createRes.stderr || createRes.stdout).slice(-400)}`,
