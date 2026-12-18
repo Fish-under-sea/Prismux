@@ -945,5 +945,58 @@ describe("Daemon performance, caching, guardrails & WizTree StorageQuotaService"
       existsSync(join(projectsParent, ".prismux", "artifacts", "demo-app", "thread-archived")),
       false,
     );
+
+    // Verify session media (recordings/screenshots/device-files) managed cleanup & TTL while preserving Plans!
+    const activeThreadDir = join(
+      projectsParent,
+      ".prismux",
+      "artifacts",
+      "demo-app",
+      "thread-active",
+    );
+    mkdirSync(join(activeThreadDir, "plans"), { recursive: true });
+    mkdirSync(join(activeThreadDir, "recordings"), { recursive: true });
+    mkdirSync(join(activeThreadDir, "screenshots"), { recursive: true });
+    mkdirSync(join(activeThreadDir, "device-files"), { recursive: true });
+    const activePlanFile = join(activeThreadDir, "plans", "plan-1.implementation_plan.md");
+    const oldRecFile = join(activeThreadDir, "recordings", "device-old.mp4");
+    const freshRecFile = join(activeThreadDir, "recordings", "device-fresh.mp4");
+    const oldShotFile = join(activeThreadDir, "screenshots", "browser-old.png");
+    const pulledFile = join(activeThreadDir, "device-files", "trace.json");
+    writeFileSync(activePlanFile, "# Active Plan\nkeep me");
+    writeFileSync(oldRecFile, Buffer.alloc(4096));
+    writeFileSync(freshRecFile, Buffer.alloc(3072));
+    writeFileSync(oldShotFile, Buffer.alloc(2048));
+    writeFileSync(pulledFile, '{"ok":true}');
+    const twentyDaysAgo = new Date(nowMs - 20 * 24 * 60 * 60 * 1000);
+    utimesSync(oldRecFile, twentyDaysAgo, twentyDaysAgo);
+    utimesSync(oldShotFile, twentyDaysAgo, twentyDaysAgo);
+
+    const invWithMedia = await svc.getInventory({ refresh: true });
+    const projWithMedia = invWithMedia.projectCategories.find((c) => c.name === "demo-app");
+    const mediaGroup = projWithMedia?.children?.find(
+      (c) => c.cleanAction === "clean-session-media",
+    );
+    assert.ok(mediaGroup !== undefined, "project must expose dedicated clean-session-media node");
+    assert.ok(mediaGroup.bytes >= 4096 + 3072 + 2048);
+
+    // Auto-cleanup with default 14d sessionMediaRetentionDays removes old media only, preserves fresh media & Plan!
+    const mediaAutoRes = await svc.runAutoCleanupNow();
+    assert.ok(mediaAutoRes.actionsExecuted.includes("session-media-cleanup"));
+    assert.equal(existsSync(oldRecFile), false);
+    assert.equal(existsSync(oldShotFile), false);
+    assert.equal(existsSync(freshRecFile), true);
+    assert.equal(existsSync(activePlanFile), true);
+
+    // Explicit manual clean-session-media clears remaining recordings & pulled files while keeping Plan intact!
+    const manualMediaClean = await svc.clean({ actions: ["clean-session-media"] });
+    assert.equal(manualMediaClean.errors.length, 0);
+    assert.equal(existsSync(freshRecFile), false);
+    assert.equal(existsSync(pulledFile), false);
+    assert.equal(
+      existsSync(activePlanFile),
+      true,
+      "Plans must never be deleted by clean-session-media",
+    );
   });
 });

@@ -164,7 +164,7 @@ const DeviceAppTool = Tool.make("device_app", {
 
 const DeviceFileTool = Tool.make("device_file", {
   description:
-    "Transfer and inspect files on an open Android emulator (`push`, `pull`, `ls`, `read`, `rm`), with transparent root staging for `/data/data/*` and `/system/*` on local root-capable emulators.",
+    "Transfer and inspect files on an open Android emulator (`push`, `pull`, `ls`, `read`, `rm`), with transparent root staging for `/data/data/*` and `/system/*` on local root-capable emulators. When `action='pull'` omits `localPath`, the file is saved into the thread's managed `.prismux/artifacts` `device-files/` folder.",
   parameters: DeviceToolFileInput,
   success: DeviceToolFileResult,
   failure: DeviceToolFailure,
@@ -208,7 +208,8 @@ const DeviceManageTool = Tool.make("device_manage", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutDevice);
 
 const DeviceRecordTool = Tool.make("device_record", {
-  description: "Start or stop screen recording on an open simulator/emulator (`start` / `stop`).",
+  description:
+    "Start or stop screen recording on an open simulator/emulator (`start` / `stop`). When `outputPath` is omitted, recordings are automatically saved into the thread's managed `.prismux/artifacts` `recordings/` folder.",
   parameters: DeviceToolRecordInput,
   success: DeviceToolRecordResult,
   failure: DeviceToolFailure,

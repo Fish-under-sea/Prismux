@@ -43,6 +43,7 @@ import { m as resolveNow, type MessageResolver } from "../../i18n/messages";
 import { getI18nSnapshot, subscribeI18n } from "../../i18n/runtime";
 import { formatBrowserProfileLabel } from "../../lib/browserProfileLabel";
 
+import { normalizeBrowserDefaultViewport } from "~/browser/browserDefaults";
 import { ScreenRotationIcon } from "~/browser/ScreenRotationIcon";
 import { previewBridge } from "~/components/preview/previewBridge";
 import { cn, randomUUID } from "~/lib/utils";
@@ -235,7 +236,8 @@ function BrowserViewportSetting({ disabled }: { readonly disabled: boolean }) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const m = useMessages();
-  const viewport = useClientSettings((settings) => settings.browserDefaultViewport);
+  const rawViewport = useClientSettings((settings) => settings.browserDefaultViewport);
+  const viewport = normalizeBrowserDefaultViewport(rawViewport);
   const updateSettings = useUpdateScopedSettings();
 
   const sized = viewport._tag === "fill" ? null : viewport;

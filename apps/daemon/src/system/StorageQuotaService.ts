@@ -51,6 +51,7 @@ export type StorageCleanAction =
   | "clean-updates"
   | "clean-legacy"
   | "clean-artifacts"
+  | "clean-session-media"
   | "clean-worktrees"
   | "clean-wallpapers"
   | "clean-tools"
@@ -68,6 +69,7 @@ const SUPPORTED_CLEAN_ACTIONS = new Set<string>([
   "clean-updates",
   "clean-legacy",
   "clean-artifacts",
+  "clean-session-media",
   "clean-worktrees",
   "clean-wallpapers",
   "clean-tools",
@@ -79,6 +81,13 @@ const SUPPORTED_CLEAN_ACTIONS = new Set<string>([
   "clean-project-assets",
   "compact-db",
 ]);
+
+const SESSION_MEDIA_SUBDIR_LABELS: Readonly<Record<string, string>> = {
+  recordings: "录屏",
+  screenshots: "截图",
+  "device-files": "设备拉取文件",
+};
+const SESSION_MEDIA_SUBDIR_NAMES = new Set<string>(Object.keys(SESSION_MEDIA_SUBDIR_LABELS));
 
 export interface StorageRootSummary {
   id: string;
@@ -592,6 +601,11 @@ export class StorageQuotaService {
         Number.isFinite(patch.archivedArtifactRetentionDays)
           ? Math.max(0, Math.min(365, Math.round(patch.archivedArtifactRetentionDays)))
           : current.archivedArtifactRetentionDays,
+      sessionMediaRetentionDays:
+        typeof patch.sessionMediaRetentionDays === "number" &&
+        Number.isFinite(patch.sessionMediaRetentionDays)
+          ? Math.max(0, Math.min(365, Math.round(patch.sessionMediaRetentionDays)))
+          : current.sessionMediaRetentionDays,
       autoCleanDisposableOverQuota:
         typeof patch.autoCleanDisposableOverQuota === "boolean"
           ? patch.autoCleanDisposableOverQuota
@@ -709,34 +723,86 @@ export class StorageQuotaService {
       }
     }
 
-    // 3. Archived/deleted thread Plan & Walkthrough artifacts cleanup
-    if (config.archivedArtifactRetentionDays > 0 && retention.available) {
-      const cutoffMs = nowMs - config.archivedArtifactRetentionDays * 24 * 60 * 60 * 1000;
-      const projects = await this.resolveRegisteredProjects();
-      const settings = readStorageLocationSettings(this.baseDir);
-      const artifactRepoRoots = new Set<string>();
-      artifactRepoRoots.add(join(this.baseDir, "artifacts"));
-      artifactRepoRoots.add(join(this.baseDir, "userdata", "artifacts"));
+    const projects = await this.resolveRegisteredProjects();
+    const locationSettings = readStorageLocationSettings(this.baseDir);
+
+    const collectArtifactRepoRoots = (): Set<string> => {
+      const rootsSet = new Set<string>();
+      rootsSet.add(join(this.baseDir, "artifacts"));
+      rootsSet.add(join(this.baseDir, "userdata", "artifacts"));
       for (const proj of projects) {
         const repoSlug = basename(proj.workspaceRoot);
         const parentDir = dirname(proj.workspaceRoot);
-        artifactRepoRoots.add(join(parentDir, ".prismux", "artifacts", repoSlug));
-        artifactRepoRoots.add(join(proj.workspaceRoot, ".prismux", "artifacts"));
-        if (settings.artifactsDirectory) {
-          artifactRepoRoots.add(join(resolve(settings.artifactsDirectory), repoSlug));
+        rootsSet.add(join(parentDir, ".prismux", "artifacts", repoSlug));
+        rootsSet.add(join(proj.workspaceRoot, ".prismux", "artifacts"));
+        for (const customRoot of [
+          ...(locationSettings.artifactsDirectory ? [locationSettings.artifactsDirectory] : []),
+          ...locationSettings.previousArtifactsDirectories,
+        ]) {
+          rootsSet.add(join(resolve(customRoot), repoSlug));
         }
       }
+      return rootsSet;
+    };
+
+    // Helper: finds `<threadId>` dirs under an artifact root (handles both `<root>/<threadId>` and `<root>/<repo>/<threadId>`).
+    const discoverArtifactThreadDirs = async (
+      artRoot: string,
+    ): Promise<Array<{ threadId: string; fullPath: string; allowedRoot: string }>> => {
+      const results: Array<{ threadId: string; fullPath: string; allowedRoot: string }> = [];
+      const topEntries = await readdir(artRoot).catch(() => [] as string[]);
+      for (const entryName of topEntries) {
+        const entryPath = join(artRoot, entryName);
+        let st;
+        try {
+          st = await lstat(entryPath);
+        } catch {
+          continue;
+        }
+        if (st.isSymbolicLink() || !st.isDirectory()) continue;
+        const innerNames = await readdir(entryPath).catch(() => [] as string[]);
+        const looksLikeThreadDir = innerNames.some(
+          (child) =>
+            child === "plans" ||
+            child === "walkthroughs" ||
+            child === "manifest.json" ||
+            SESSION_MEDIA_SUBDIR_NAMES.has(child) ||
+            child.endsWith(".md"),
+        );
+        if (looksLikeThreadDir || innerNames.length === 0) {
+          results.push({ threadId: entryName, fullPath: entryPath, allowedRoot: artRoot });
+        } else {
+          for (const subName of innerNames) {
+            const subPath = join(entryPath, subName);
+            let subStat;
+            try {
+              subStat = await lstat(subPath);
+            } catch {
+              continue;
+            }
+            if (subStat.isSymbolicLink() || !subStat.isDirectory()) continue;
+            results.push({ threadId: subName, fullPath: subPath, allowedRoot: artRoot });
+          }
+        }
+      }
+      return results;
+    };
+
+    const artifactRepoRoots = collectArtifactRepoRoots();
+
+    // 3. Archived/deleted thread Plan, Walkthrough & media artifacts cleanup
+    if (config.archivedArtifactRetentionDays > 0 && retention.available) {
+      const cutoffMs = nowMs - config.archivedArtifactRetentionDays * 24 * 60 * 60 * 1000;
       let removedAny = false;
       for (const artRoot of artifactRepoRoots) {
-        const threadDirs = await readdir(artRoot).catch(() => [] as string[]);
-        for (const threadDirName of threadDirs) {
+        const threadDirs = await discoverArtifactThreadDirs(artRoot);
+        for (const { threadId: threadDirName, fullPath, allowedRoot } of threadDirs) {
           if (retention.activeThreadIds.has(threadDirName)) continue;
           const isDeleted = retention.deletedThreadIds.has(threadDirName);
           const archivedAt = retention.archivedThreadAtMs.get(threadDirName);
           if (!isDeleted && (archivedAt === undefined || archivedAt > cutoffMs)) {
             continue;
           }
-          const fullPath = join(artRoot, threadDirName);
           let st;
           try {
             st = await lstat(fullPath);
@@ -745,7 +811,7 @@ export class StorageQuotaService {
           }
           if (st.isSymbolicLink() || !st.isDirectory()) continue;
           if (!isDeleted && st.mtimeMs > cutoffMs) continue;
-          const inside = await isStrictlyInsideDirAsync(fullPath, artRoot);
+          const inside = await isStrictlyInsideDirAsync(fullPath, allowedRoot);
           if (!inside) continue;
           const stats = await measureTreeAsync(fullPath, new Set());
           try {
@@ -760,6 +826,59 @@ export class StorageQuotaService {
       }
       if (removedAny) {
         actionsExecuted.push("archived-artifacts-cleanup");
+      }
+    }
+
+    // 3b. Session media (recordings, screenshots, device-files) TTL cleanup — preserves plans & walkthroughs
+    if (config.sessionMediaRetentionDays > 0) {
+      const cutoffMs = nowMs - config.sessionMediaRetentionDays * 24 * 60 * 60 * 1000;
+      const mediaDirsToSweep: Array<{ mediaDir: string; allowedRoot: string }> = [];
+      for (const artRoot of artifactRepoRoots) {
+        const threadDirs = await discoverArtifactThreadDirs(artRoot);
+        for (const { fullPath, allowedRoot } of threadDirs) {
+          for (const subName of SESSION_MEDIA_SUBDIR_NAMES) {
+            mediaDirsToSweep.push({ mediaDir: join(fullPath, subName), allowedRoot });
+          }
+        }
+      }
+      // Legacy media directories inside baseDir
+      for (const legacyDir of [
+        join(this.baseDir, "userdata", "browser-artifacts"),
+        join(this.baseDir, "browser-artifacts"),
+        join(this.baseDir, "device", "screenshots"),
+      ]) {
+        mediaDirsToSweep.push({ mediaDir: legacyDir, allowedRoot: this.baseDir });
+      }
+      let removedAnyMedia = false;
+      const seenMediaKeys = new Set<string>();
+      for (const { mediaDir, allowedRoot } of mediaDirsToSweep) {
+        const key = normalizePathKey(mediaDir);
+        if (seenMediaKeys.has(key)) continue;
+        seenMediaKeys.add(key);
+        const fileNames = await readdir(mediaDir).catch(() => [] as string[]);
+        for (const fileName of fileNames) {
+          const filePath = join(mediaDir, fileName);
+          let st;
+          try {
+            st = await lstat(filePath);
+          } catch {
+            continue;
+          }
+          if (st.isSymbolicLink() || !st.isFile() || st.mtimeMs > cutoffMs) continue;
+          const inside = await isStrictlyInsideDirAsync(filePath, allowedRoot);
+          if (!inside) continue;
+          try {
+            await rm(filePath, { force: true });
+            freedBytes += st.size;
+            removedCount += 1;
+            removedAnyMedia = true;
+          } catch (err) {
+            errors.push(`${fileName}: ${err instanceof Error ? err.message : String(err)}`);
+          }
+        }
+      }
+      if (removedAnyMedia) {
+        actionsExecuted.push("session-media-cleanup");
       }
     }
 
@@ -1425,36 +1544,166 @@ export class StorageQuotaService {
           return stats.bytes;
         }
 
-        // 5. Browser artifacts (managed)
+        // 5. Legacy browser artifacts (managed session media)
         if (st.isDirectory() && lower === "browser-artifacts") {
           const b = getOrCreateBucket({
             id: "browser-artifacts",
-            name: "浏览器截图与录屏产物",
+            name: "浏览器历史截图与录屏产物",
             path: fullPath,
             tier: "managed",
             categoryId: "artifacts",
             cleanable: true,
-            cleanAction: "clean-artifacts",
-            safetyNote: "浏览器自动化截图与录屏，清理后仅移除历史媒体文件",
+            cleanAction: "clean-session-media",
+            safetyNote: "浏览器自动化截图与录屏，清理后仅移除历史媒体文件，不影响对话与计划",
           });
           const stats = await expandDirChildrenIntoBucket(b, fullPath, this.baseDir, true);
           return stats.bytes;
         }
 
-        // 5b. Plan & walkthrough artifacts inside prismux home (`artifacts/`)
+        // 5a. Legacy device screenshots inside baseDir (`device/screenshots/`)
+        if (st.isDirectory() && lower === "device") {
+          const deviceNames = await readdir(fullPath).catch(() => [] as string[]);
+          let subtotal = 0;
+          for (const subName of deviceNames) {
+            const subPath = join(fullPath, subName);
+            let subSt;
+            try {
+              subSt = await lstat(subPath);
+            } catch {
+              continue;
+            }
+            if (subSt.isSymbolicLink()) continue;
+            if (subSt.isDirectory() && subName.toLowerCase() === "screenshots") {
+              const shotBucket = getOrCreateBucket({
+                id: "device-screenshots",
+                name: "设备模拟器历史截图",
+                path: subPath,
+                tier: "managed",
+                categoryId: "artifacts",
+                cleanable: true,
+                cleanAction: "clean-session-media",
+                safetyNote: "模拟器历史截图缓存（清理后不影响模拟器镜像与配置）",
+              });
+              const stats = await expandDirChildrenIntoBucket(
+                shotBucket,
+                subPath,
+                this.baseDir,
+                true,
+              );
+              subtotal += stats.bytes;
+            } else {
+              const protBucket = getOrCreateBucket({
+                id: "credentials-config",
+                name: "凭据、插件与核心配置",
+                path: this.baseDir,
+                tier: "protected",
+                categoryId: "credentials",
+                cleanable: false,
+              });
+              const stats = subSt.isDirectory()
+                ? await measureTreeAsync(subPath, visitedInodes, 1)
+                : { bytes: subSt.size, fileCount: 1 };
+              addEntryToBucket(protBucket, {
+                name: `device/${subName}`,
+                path: subPath,
+                bytes: stats.bytes,
+                fileCount: stats.fileCount,
+                isDirectory: subSt.isDirectory(),
+                rootDir: this.baseDir,
+                preserveRootDir: true,
+              });
+              subtotal += stats.bytes;
+            }
+          }
+          return subtotal;
+        }
+
+        // 5b. Session artifacts inside prismux home (`artifacts/`): split cleanly into media vs plan docs
         if (st.isDirectory() && lower === "artifacts") {
-          const b = getOrCreateBucket({
-            id: "plan-artifacts",
-            name: "Plan 与变更回顾产物",
-            path: fullPath,
-            tier: "managed",
-            categoryId: "artifacts",
-            cleanable: true,
-            cleanAction: "clean-artifacts",
-            safetyNote: "会话生成的实施计划与变更回顾归档文件",
-          });
-          const stats = await expandDirChildrenIntoBucket(b, fullPath, this.baseDir, true);
-          return stats.bytes;
+          const getHomeMediaBucket = () =>
+            getOrCreateBucket({
+              id: "session-media-home",
+              name: "会话录屏、截图与拉取文件 (~/.prismux/artifacts 媒体)",
+              path: fullPath,
+              tier: "managed",
+              categoryId: "artifacts",
+              cleanable: true,
+              cleanAction: "clean-session-media",
+              safetyNote: "浏览器/模拟器录屏、截图与设备拉取文件（清理不影响实施计划与变更回顾）",
+            });
+          const getHomeDocBucket = () =>
+            getOrCreateBucket({
+              id: "plan-artifacts",
+              name: "Plan 与变更回顾 (~/.prismux/artifacts 文档)",
+              path: fullPath,
+              tier: "managed",
+              categoryId: "artifacts",
+              cleanable: true,
+              cleanAction: "clean-artifacts",
+              safetyNote: "会话生成的实施计划（Plan）与变更回顾（Walkthrough）归档文件",
+            });
+
+          let totalArtBytes = 0;
+          const inspectHomeArtifactDir = async (
+            dir: string,
+            labelPrefix: string,
+            depth: number,
+          ): Promise<void> => {
+            const directItems = await listDirectChildrenStats(dir, visitedInodes);
+            for (const item of directItems) {
+              if (item.isDirectory && SESSION_MEDIA_SUBDIR_NAMES.has(item.name.toLowerCase())) {
+                if (item.bytes > 0) {
+                  const typeLabel =
+                    SESSION_MEDIA_SUBDIR_LABELS[item.name.toLowerCase()] ?? item.name;
+                  addEntryToBucket(getHomeMediaBucket(), {
+                    name: labelPrefix ? `${labelPrefix} / ${typeLabel}` : typeLabel,
+                    path: item.path,
+                    bytes: item.bytes,
+                    fileCount: item.fileCount,
+                    isDirectory: true,
+                    rootDir: this.baseDir,
+                    preserveRootDir: true,
+                  });
+                  totalArtBytes += item.bytes;
+                }
+                continue;
+              }
+              if (
+                item.isDirectory &&
+                depth < 2 &&
+                item.name.toLowerCase() !== "plans" &&
+                item.name.toLowerCase() !== "walkthroughs"
+              ) {
+                const subEntries = await readdir(item.path).catch(() => [] as string[]);
+                const hasMediaDescendant = subEntries.some((sub) =>
+                  SESSION_MEDIA_SUBDIR_NAMES.has(sub.toLowerCase()),
+                );
+                if (hasMediaDescendant || depth === 0) {
+                  await inspectHomeArtifactDir(
+                    item.path,
+                    labelPrefix ? `${labelPrefix}/${item.name}` : item.name,
+                    depth + 1,
+                  );
+                  continue;
+                }
+              }
+              if (item.bytes > 0) {
+                addEntryToBucket(getHomeDocBucket(), {
+                  name: labelPrefix ? `${labelPrefix}/${item.name}` : item.name,
+                  path: item.path,
+                  bytes: item.bytes,
+                  fileCount: item.fileCount,
+                  isDirectory: item.isDirectory,
+                  rootDir: this.baseDir,
+                  preserveRootDir: item.isDirectory,
+                });
+                totalArtBytes += item.bytes;
+              }
+            }
+          };
+
+          await inspectHomeArtifactDir(fullPath, "", 0);
+          return totalArtBytes;
         }
 
         // 5c. Session checkpoints cache (`checkpoints/`)
@@ -2191,7 +2440,11 @@ export class StorageQuotaService {
         });
       };
 
-      const addArtifactGroup = async (dirPath: string, label: string): Promise<void> => {
+      const addArtifactGroup = async (
+        dirPath: string,
+        docLabel: string,
+        mediaLabel: string,
+      ): Promise<void> => {
         const normKey = normalizePathKey(dirPath);
         if (seenAssetDirs.has(normKey)) return;
         seenAssetDirs.add(normKey);
@@ -2202,73 +2455,233 @@ export class StorageQuotaService {
           return;
         }
         if (st.isSymbolicLink() || !st.isDirectory()) return;
-        const items = await listDirectChildrenStats(dirPath, new Set());
-        if (items.length === 0) return;
+        const threadItems = await listDirectChildrenStats(dirPath, new Set());
+        if (threadItems.length === 0) return;
 
-        let groupBytes = 0;
-        let groupFiles = 0;
-        const groupChildren: StorageCategoryEntry[] = [];
-        for (const item of items) {
-          groupBytes += item.bytes;
-          groupFiles += item.fileCount;
-          const artChildId = `child:project:art:${stableShortHash(item.path)}`;
+        let docBytes = 0;
+        let docFiles = 0;
+        const docChildren: StorageCategoryEntry[] = [];
+        const docCleanTargets: CategoryCleanSpec["cleanTargets"] = [];
+
+        let mediaBytes = 0;
+        let mediaFiles = 0;
+        const mediaChildren: StorageCategoryEntry[] = [];
+        const mediaCleanTargets: CategoryCleanSpec["cleanTargets"] = [];
+
+        for (const item of threadItems) {
           const isArchivedOrDeleted =
             threadRetention.available &&
             (threadRetention.deletedThreadIds.has(item.name) ||
               threadRetention.archivedThreadAtMs.has(item.name));
-          groupChildren.push({
-            id: artChildId,
-            name: isArchivedOrDeleted ? `${item.name} (已归档)` : item.name,
-            path: item.path,
-            bytes: item.bytes,
-            fileCount: item.fileCount,
+          const threadDisplay = isArchivedOrDeleted ? `${item.name} (已归档)` : item.name;
+
+          if (!item.isDirectory) {
+            if (item.bytes <= 0) continue;
+            docBytes += item.bytes;
+            docFiles += item.fileCount;
+            const artChildId = `child:project:art:${stableShortHash(item.path)}`;
+            docChildren.push({
+              id: artChildId,
+              name: threadDisplay,
+              path: item.path,
+              bytes: item.bytes,
+              fileCount: item.fileCount,
+              tier: "managed",
+              categoryId: "project-artifacts",
+              cleanable: true,
+              cleanAction: "clean-project-assets",
+              scope: "project",
+              safetyNote: "会话产物文件",
+            });
+            childTargets.set(artChildId, {
+              id: artChildId,
+              path: item.path,
+              rootDir: dirPath,
+              tier: "managed",
+              cleanable: true,
+              cleanAction: "clean-project-assets",
+              isDirectory: false,
+              scope: "project",
+            });
+            docCleanTargets.push({ path: item.path, rootDir: dirPath, preserveRootDir: false });
+            continue;
+          }
+
+          // Inspect inside `<threadId>/` to cleanly partition media subdirs vs plan/walkthrough docs (zero double-counting).
+          const subItems = await listDirectChildrenStats(item.path, new Set());
+          const threadMediaSubItems = subItems.filter(
+            (sub) => sub.isDirectory && SESSION_MEDIA_SUBDIR_NAMES.has(sub.name.toLowerCase()),
+          );
+          const threadDocSubItems = subItems.filter(
+            (sub) => !(sub.isDirectory && SESSION_MEDIA_SUBDIR_NAMES.has(sub.name.toLowerCase())),
+          );
+
+          for (const mediaSub of threadMediaSubItems) {
+            if (mediaSub.bytes <= 0) continue;
+            const typeLabel =
+              SESSION_MEDIA_SUBDIR_LABELS[mediaSub.name.toLowerCase()] ?? mediaSub.name;
+            const mediaChildId = `child:project:media:${stableShortHash(mediaSub.path)}`;
+            mediaBytes += mediaSub.bytes;
+            mediaFiles += mediaSub.fileCount;
+            mediaChildren.push({
+              id: mediaChildId,
+              name: `${threadDisplay} / ${typeLabel} (${mediaSub.name})`,
+              path: mediaSub.path,
+              bytes: mediaSub.bytes,
+              fileCount: mediaSub.fileCount,
+              tier: "managed",
+              categoryId: "project-media",
+              cleanable: true,
+              cleanAction: "clean-session-media",
+              scope: "project",
+              safetyNote: "浏览器或模拟器产生的录屏、截图及设备拉取文件（可安全清理，不影响 Plan）",
+            });
+            childTargets.set(mediaChildId, {
+              id: mediaChildId,
+              path: mediaSub.path,
+              rootDir: dirPath,
+              tier: "managed",
+              cleanable: true,
+              cleanAction: "clean-session-media",
+              isDirectory: true,
+              scope: "project",
+            });
+            mediaCleanTargets.push({
+              path: mediaSub.path,
+              rootDir: dirPath,
+              preserveRootDir: true,
+            });
+          }
+
+          const threadDocBytes = threadDocSubItems.reduce((sum, sub) => sum + sub.bytes, 0);
+          const threadDocFiles = threadDocSubItems.reduce((sum, sub) => sum + sub.fileCount, 0);
+          if (threadDocBytes > 0) {
+            docBytes += threadDocBytes;
+            docFiles += threadDocFiles;
+            const hasMediaSiblings = threadMediaSubItems.some((sub) => sub.bytes > 0);
+            if (!hasMediaSiblings) {
+              const artChildId = `child:project:art:${stableShortHash(item.path)}`;
+              docChildren.push({
+                id: artChildId,
+                name: threadDisplay,
+                path: item.path,
+                bytes: threadDocBytes,
+                fileCount: threadDocFiles,
+                tier: "managed",
+                categoryId: "project-artifacts",
+                cleanable: true,
+                cleanAction: "clean-project-assets",
+                scope: "project",
+                safetyNote: isArchivedOrDeleted
+                  ? "已归档/删除会话遗留的实施计划与变更回顾文件，可安全清理"
+                  : "会话生成的实施计划（Plan）与变更回顾（Walkthrough）文件",
+              });
+              childTargets.set(artChildId, {
+                id: artChildId,
+                path: item.path,
+                rootDir: dirPath,
+                tier: "managed",
+                cleanable: true,
+                cleanAction: "clean-project-assets",
+                isDirectory: true,
+                scope: "project",
+              });
+              docCleanTargets.push({ path: item.path, rootDir: dirPath, preserveRootDir: false });
+            } else {
+              for (const docSub of threadDocSubItems) {
+                if (docSub.bytes <= 0) continue;
+                const docSubId = `child:project:art:${stableShortHash(docSub.path)}`;
+                docChildren.push({
+                  id: docSubId,
+                  name: `${threadDisplay} / ${docSub.name}`,
+                  path: docSub.path,
+                  bytes: docSub.bytes,
+                  fileCount: docSub.fileCount,
+                  tier: "managed",
+                  categoryId: "project-artifacts",
+                  cleanable: true,
+                  cleanAction: "clean-project-assets",
+                  scope: "project",
+                  safetyNote: "会话实施计划或变更回顾文件（独立于录屏/截图清理）",
+                });
+                childTargets.set(docSubId, {
+                  id: docSubId,
+                  path: docSub.path,
+                  rootDir: dirPath,
+                  tier: "managed",
+                  cleanable: true,
+                  cleanAction: "clean-project-assets",
+                  isDirectory: docSub.isDirectory,
+                  scope: "project",
+                });
+                docCleanTargets.push({
+                  path: docSub.path,
+                  rootDir: dirPath,
+                  preserveRootDir: docSub.isDirectory,
+                });
+              }
+            }
+          }
+        }
+
+        if (mediaBytes > 0) {
+          mediaChildren.sort((a, b) => b.bytes - a.bytes);
+          const mediaGroupId = `project:media:${stableShortHash(dirPath)}`;
+          projBytes += mediaBytes;
+          projFiles += mediaFiles;
+          projChildren.push({
+            id: mediaGroupId,
+            name: mediaLabel,
+            path: dirPath,
+            bytes: mediaBytes,
+            fileCount: mediaFiles,
+            tier: "managed",
+            categoryId: "project-media",
+            cleanable: true,
+            cleanAction: "clean-session-media",
+            scope: "project",
+            safetyNote:
+              "浏览器/模拟器录屏、截图与设备拉取文件（安全清理，完整保留 Plan 与变更回顾）",
+            children: mediaChildren.slice(0, MAX_CHILDREN_PER_CATEGORY),
+          });
+          categorySpecs.set(mediaGroupId, {
+            id: mediaGroupId,
+            tier: "managed",
+            cleanable: true,
+            cleanAction: "clean-session-media",
+            scope: "project",
+            cleanTargets: mediaCleanTargets,
+          });
+        }
+
+        if (docBytes > 0) {
+          docChildren.sort((a, b) => b.bytes - a.bytes);
+          const groupId = `project:art:${stableShortHash(dirPath)}`;
+          projBytes += docBytes;
+          projFiles += docFiles;
+          projChildren.push({
+            id: groupId,
+            name: docLabel,
+            path: dirPath,
+            bytes: docBytes,
+            fileCount: docFiles,
             tier: "managed",
             categoryId: "project-artifacts",
             cleanable: true,
             cleanAction: "clean-project-assets",
             scope: "project",
-            safetyNote: isArchivedOrDeleted
-              ? "已归档/删除会话遗留的实施计划与变更回顾文件，可安全清理"
-              : "会话生成的实施计划（Plan）与变更回顾（Walkthrough）文件",
+            safetyNote: "项目实施计划（Plan）与变更回顾归档目录",
+            children: docChildren.slice(0, MAX_CHILDREN_PER_CATEGORY),
           });
-          childTargets.set(artChildId, {
-            id: artChildId,
-            path: item.path,
-            rootDir: dirPath,
+          categorySpecs.set(groupId, {
+            id: groupId,
             tier: "managed",
             cleanable: true,
             cleanAction: "clean-project-assets",
-            isDirectory: item.isDirectory,
             scope: "project",
+            cleanTargets: docCleanTargets,
           });
         }
-        if (groupBytes <= 0) return;
-        groupChildren.sort((a, b) => b.bytes - a.bytes);
-        const groupId = `project:art:${stableShortHash(dirPath)}`;
-        projBytes += groupBytes;
-        projFiles += groupFiles;
-        projChildren.push({
-          id: groupId,
-          name: label,
-          path: dirPath,
-          bytes: groupBytes,
-          fileCount: groupFiles,
-          tier: "managed",
-          categoryId: "project-artifacts",
-          cleanable: true,
-          cleanAction: "clean-project-assets",
-          scope: "project",
-          safetyNote: "项目 Plan 与变更回顾归档目录",
-          children: groupChildren.slice(0, MAX_CHILDREN_PER_CATEGORY),
-        });
-        categorySpecs.set(groupId, {
-          id: groupId,
-          tier: "managed",
-          cleanable: true,
-          cleanAction: "clean-project-assets",
-          scope: "project",
-          cleanTargets: [{ path: dirPath, rootDir: dirPath, preserveRootDir: true }],
-        });
       };
 
       const addScratchDir = async (dirPath: string, label: string): Promise<void> => {
@@ -2330,16 +2743,22 @@ export class StorageQuotaService {
       await addArtifactGroup(
         join(parentDir, ".prismux", "artifacts", repoSlug),
         "Plan 与变更回顾 (.prismux/artifacts)",
+        "录屏、截图与拉取文件 (.prismux/artifacts)",
       );
       await addArtifactGroup(
         join(proj.workspaceRoot, ".prismux", "artifacts"),
-        "仓库内 Plan 产物 (.prismux/artifacts)",
+        "仓库内 Plan 与变更回顾 (.prismux/artifacts)",
+        "仓库内录屏、截图与拉取文件 (.prismux/artifacts)",
       );
       for (const customArtRoot of [
         ...(locationSettings.artifactsDirectory ? [locationSettings.artifactsDirectory] : []),
         ...locationSettings.previousArtifactsDirectories,
       ]) {
-        await addArtifactGroup(join(resolve(customArtRoot), repoSlug), "自定义 Plan 产物目录");
+        await addArtifactGroup(
+          join(resolve(customArtRoot), repoSlug),
+          "自定义 Plan 与变更回顾目录",
+          "自定义录屏、截图与拉取文件目录",
+        );
       }
 
       // Temporary scratch directories
@@ -2462,8 +2881,17 @@ export class StorageQuotaService {
         active: autoCleanup.orphanAttachmentRetentionDays > 0,
       },
       {
+        id: "session-media-ttl",
+        label: "会话录屏、截图与拉取文件自动过期",
+        limitLabel:
+          autoCleanup.sessionMediaRetentionDays > 0
+            ? `${autoCleanup.sessionMediaRetentionDays} 天自动回收（保留 Plan）`
+            : "已关闭",
+        active: autoCleanup.sessionMediaRetentionDays > 0,
+      },
+      {
         id: "archived-artifacts-ttl",
-        label: "已归档会话 Plan 产物过期清理",
+        label: "已归档会话产物过期清理",
         limitLabel:
           autoCleanup.archivedArtifactRetentionDays > 0
             ? `归档 >${autoCleanup.archivedArtifactRetentionDays} 天清理`

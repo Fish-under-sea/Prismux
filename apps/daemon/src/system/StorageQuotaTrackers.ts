@@ -30,6 +30,7 @@ export interface StorageAutoCleanupConfig {
   stateDbWalMaintenance: boolean;
   orphanAttachmentRetentionDays: number;
   archivedArtifactRetentionDays: number;
+  sessionMediaRetentionDays: number;
   autoCleanDisposableOverQuota: boolean;
   lastRunAt: string | null;
   lastRunFreedBytes: number;
@@ -74,6 +75,7 @@ export const DEFAULT_AUTO_CLEANUP_CONFIG: StorageAutoCleanupConfig = {
   stateDbWalMaintenance: true,
   orphanAttachmentRetentionDays: 14,
   archivedArtifactRetentionDays: 30,
+  sessionMediaRetentionDays: 14,
   autoCleanDisposableOverQuota: true,
   lastRunAt: null,
   lastRunFreedBytes: 0,
@@ -713,6 +715,10 @@ export function loadAutoCleanupConfig(baseDir: string): StorageAutoCleanupConfig
       archivedArtifactRetentionDays: clampDays(
         parsed["archivedArtifactRetentionDays"],
         DEFAULT_AUTO_CLEANUP_CONFIG.archivedArtifactRetentionDays,
+      ),
+      sessionMediaRetentionDays: clampDays(
+        parsed["sessionMediaRetentionDays"],
+        DEFAULT_AUTO_CLEANUP_CONFIG.sessionMediaRetentionDays,
       ),
       autoCleanDisposableOverQuota:
         typeof parsed["autoCleanDisposableOverQuota"] === "boolean"

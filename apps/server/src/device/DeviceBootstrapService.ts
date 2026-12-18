@@ -1555,11 +1555,15 @@ export async function persistDeviceScreenshotPng(
   png: Uint8Array,
   deviceId: string,
   baseDir?: string,
+  explicitDir?: string,
 ): Promise<string | undefined> {
   try {
-    const rootDir = baseDir
-      ? NodePath.join(baseDir, "device", "screenshots")
-      : NodePath.join(NodeOS.tmpdir(), "prismux-device-screenshots");
+    const rootDir =
+      explicitDir && explicitDir.trim().length > 0
+        ? explicitDir
+        : baseDir
+          ? NodePath.join(baseDir, "device", "screenshots")
+          : NodePath.join(NodeOS.tmpdir(), "prismux-device-screenshots");
     await NodeFSP.mkdir(rootDir, { recursive: true });
     const safeId = deviceId.replaceAll(/[^A-Za-z0-9._-]+/gu, "_").slice(0, 40) || "device";
     deviceScreenshotSeq = (deviceScreenshotSeq + 1) % 1_000_000;

@@ -2302,11 +2302,9 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
             rightPanel.open(activeHostThreadRef, "diff");
             return;
           case "browser":
-            rightPanel.setMobileSimulatorIdleActive(false);
             rightPanel.openBrowser(activeHostThreadRef, null);
             return;
           case "simulator":
-            rightPanel.setMobileSimulatorIdleActive(false);
             rightPanel.open(activeHostThreadRef, "device");
             return;
         }

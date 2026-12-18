@@ -19,6 +19,11 @@ export const PROJECT_SIBLING_ARTIFACTS_DIR = [
   "artifacts",
 ] as const;
 export const PROJECT_INSIDE_ARTIFACTS_DIR = [".prismux", "artifacts"] as const;
+export const SESSION_MEDIA_ARTIFACT_SUBDIRS = [
+  "recordings",
+  "screenshots",
+  "device-files",
+] as const;
 const PROJECT_INSIDE_ARTIFACTS_GIT_EXCLUDE_RULE = "/.prismux/artifacts/";
 
 export interface ArtifactCreationLocation {
@@ -26,6 +31,9 @@ export interface ArtifactCreationLocation {
   readonly threadDir: string;
   readonly plansDir: string;
   readonly walkthroughsDir: string;
+  readonly recordingsDir: string;
+  readonly screenshotsDir: string;
+  readonly deviceFilesDir: string;
   readonly manifestPath: string;
   readonly mode: ArtifactLocationMode;
 }
@@ -134,6 +142,9 @@ export function resolveWorkspaceArtifactLocation(input: {
       threadDir,
       plansDir: input.path.join(threadDir, "plans"),
       walkthroughsDir: input.path.join(threadDir, "walkthroughs"),
+      recordingsDir: input.path.join(threadDir, "recordings"),
+      screenshotsDir: input.path.join(threadDir, "screenshots"),
+      deviceFilesDir: input.path.join(threadDir, "device-files"),
       manifestPath: input.path.join(threadDir, "manifest.json"),
       mode: resolvedMode,
     };
@@ -246,7 +257,7 @@ function resolveGitCommonDirSync(projectRoot: string): string | null {
   return null;
 }
 
-function ensureInsideArtifactsGitExcludeSync(projectRoot: string): void {
+export function ensureInsideArtifactsGitExcludeSync(projectRoot: string): void {
   const gitCommonDir = resolveGitCommonDirSync(projectRoot);
   if (!gitCommonDir) return;
   try {
@@ -426,4 +437,75 @@ export function resolveManagedArtifactThreadDirSync(input: {
     home: NodeOS.homedir(),
   });
   return location.threadDir;
+}
+
+/**
+ * Safely moves a file across drives/filesystems (falling back to atomic copy+rename+unlink on `EXDEV`).
+ */
+export async function moveFileAcrossDevices(srcPath: string, destPath: string): Promise<void> {
+  await NodeFSP.mkdir(NodePath.dirname(destPath), { recursive: true });
+  try {
+    await NodeFSP.rename(srcPath, destPath);
+    return;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    if (code !== "EXDEV") {
+      throw error;
+    }
+  }
+  const tmpDest = `${destPath}.tmp-${process.pid}-${Date.now()}`;
+  try {
+    await NodeFSP.copyFile(srcPath, tmpDest);
+    await NodeFSP.rename(tmpDest, destPath);
+  } catch (error) {
+    await NodeFSP.rm(tmpDest, { force: true }).catch(() => undefined);
+    throw error;
+  }
+  await NodeFSP.rm(srcPath, { force: true }).catch(() => undefined);
+}
+
+export function sanitizeArtifactFileBasename(rawName: string, fallback: string): string {
+  const base = NodePath.posix.basename(rawName.replaceAll("\\", "/")).trim();
+  const cleaned = base
+    .replaceAll(/[<>:"/\\|?*\u0000-\u001f]/g, "-")
+    .replaceAll(/^\.+$/g, "")
+    .slice(0, 120);
+  if (!cleaned || cleaned === "." || cleaned === "..") {
+    return fallback;
+  }
+  return cleaned;
+}
+
+/**
+ * Ensures `<threadDir>/recordings` exists and returns a unique recording file path.
+ */
+export async function prepareThreadRecordingOutputPath(
+  location: ArtifactCreationLocation,
+  prefix: string,
+  extension = "mp4",
+): Promise<string> {
+  await NodeFSP.mkdir(location.recordingsDir, { recursive: true });
+  const safePrefix = sanitizePathSegment(prefix, "recording");
+  const safeExt = extension.replace(/^\.+/, "").toLowerCase() || "mp4";
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  return NodePath.join(location.recordingsDir, `${safePrefix}-${stamp}.${safeExt}`);
+}
+
+/**
+ * Ensures `<threadDir>/device-files` exists and returns a non-clobbering local destination path.
+ */
+export async function prepareThreadDevicePullPath(
+  location: ArtifactCreationLocation,
+  devicePath: string,
+): Promise<string> {
+  await NodeFSP.mkdir(location.deviceFilesDir, { recursive: true });
+  const baseName = sanitizeArtifactFileBasename(devicePath, "pulled-file");
+  const candidate = NodePath.join(location.deviceFilesDir, baseName);
+  if (!NodeFS.existsSync(candidate)) {
+    return candidate;
+  }
+  const ext = NodePath.extname(baseName);
+  const stem = ext.length > 0 ? baseName.slice(0, -ext.length) : baseName;
+  const stamp = Date.now().toString(36);
+  return NodePath.join(location.deviceFilesDir, `${stem}-${stamp}${ext}`);
 }

@@ -1364,6 +1364,7 @@ export type DaemonStorageCleanAction =
   | "clean-updates"
   | "clean-legacy"
   | "clean-artifacts"
+  | "clean-session-media"
   | "clean-worktrees"
   | "clean-wallpapers"
   | "clean-tools"
@@ -1421,6 +1422,7 @@ export interface DaemonStorageAutoCleanupConfigDto {
   readonly stateDbWalMaintenance: boolean;
   readonly orphanAttachmentRetentionDays: number;
   readonly archivedArtifactRetentionDays: number;
+  readonly sessionMediaRetentionDays?: number | undefined;
   readonly autoCleanDisposableOverQuota: boolean;
   readonly lastRunAt?: string | null | undefined;
   readonly lastRunFreedBytes?: number | undefined;

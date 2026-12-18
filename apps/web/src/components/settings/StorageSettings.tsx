@@ -214,18 +214,18 @@ export function ArtifactsDirectoryRow() {
   const modeDescription =
     effectiveMode === "project-sibling"
       ? gt(
-          "Saves Implementation Plans and Walkthroughs in a sibling .prismux/artifacts folder beside each project on the same drive (keeps C: and Git working tree clean).",
+          "Saves Implementation Plans, Walkthroughs, browser/device recordings, screenshots, and pulled device files in a sibling .prismux/artifacts folder beside each project on the same drive (keeps C: and Git working tree clean).",
         )
       : effectiveMode === "project-inside"
         ? gt(
-            "Saves Implementation Plans and Walkthroughs inside the project's .prismux/artifacts folder and automatically excludes it via .git/info/exclude.",
+            "Saves Implementation Plans, Walkthroughs, recordings, screenshots, and pulled device files inside the project's .prismux/artifacts folder and automatically excludes it via .git/info/exclude.",
           )
         : effectiveMode === "prismux-home"
           ? gt(
-              "Stores all Implementation Plans and Walkthroughs inside the central Prismux data directory (~/.prismux/artifacts).",
+              "Stores all Plans, Walkthroughs, recordings, screenshots, and pulled device files inside the central Prismux data directory (~/.prismux/artifacts).",
             )
           : gt(
-              "Stores all Implementation Plans and Walkthroughs in one fixed absolute folder on any drive, such as D:\\prismux-artifacts.",
+              "Stores all Plans, Walkthroughs, recordings, screenshots, and pulled device files in one fixed absolute folder on any drive, such as D:\\prismux-artifacts.",
             );
 
   return (
@@ -283,7 +283,9 @@ export function ArtifactsDirectoryRow() {
           <div className="px-4 pb-3.5 pt-1">
             <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
               <span className="text-xs text-muted-foreground">
-                {gt("Fixed folder path (all new plans and walkthroughs will be saved here)")}
+                {gt(
+                  "Fixed folder path (all new plans, walkthroughs, recordings, and screenshots will be saved here)",
+                )}
               </span>
               <Input
                 key={`${scopeKey}:${mixed}:${settings.artifactsDirectory}`}
@@ -966,30 +968,30 @@ export function WorktreeCleanupSection() {
             {!isProjectScope ? (
               <>
                 <SettingsRow
-                  title={gt("Delete plan & walkthrough artifacts with deleted threads")}
+                  title={gt("Delete session artifacts with deleted threads")}
                   status={ruleStatus("artifactOnDelete")}
                   description={gt(
-                    "Automatically remove saved plans and walkthrough files under .prismux/artifacts when their thread is deleted.",
+                    "Automatically remove saved plans, walkthroughs, recordings, screenshots, and pulled device files under .prismux/artifacts when their thread is deleted.",
                   )}
                   serverScoped
                   control={
                     <Switch
-                      aria-label={gt("Delete plan & walkthrough artifacts with deleted threads")}
+                      aria-label={gt("Delete session artifacts with deleted threads")}
                       checked={settings.artifactOnDelete}
                       onCheckedChange={(artifactOnDelete) => update({ artifactOnDelete })}
                     />
                   }
                 />
                 <SettingsRow
-                  title={gt("Clean archived thread plan & walkthrough artifacts")}
+                  title={gt("Clean archived thread artifacts")}
                   status={ruleStatus("artifactArchivedAfterDays")}
                   description={gt(
-                    "Remove saved plans and walkthroughs for archived threads after this many days. Active threads are never touched.",
+                    "Remove saved plans, walkthroughs, recordings, and screenshots for archived threads after this many days. Active threads are never touched.",
                   )}
                   serverScoped
                   control={
                     <RetentionControl
-                      label={gt("Clean archived thread plan & walkthrough artifacts")}
+                      label={gt("Clean archived thread artifacts")}
                       value={settings.artifactArchivedAfterDays}
                       onChange={(artifactArchivedAfterDays, onFailed) =>
                         update({ artifactArchivedAfterDays }, { onFailed })
@@ -1168,16 +1170,16 @@ export function StorageCleanupSections() {
       <SettingsSection id="storage-artifacts" title={gt("Artifacts and logs")}>
         <AnimatedHeight>
           <SettingsRow
-            title={gt("Delete old browser artifacts")}
+            title={gt("Delete old recordings, screenshots & captures")}
             status={artifactsStatus}
             managedPaths={["storageCleanup.browserArtifactsAfterDays"]}
             description={gt(
-              "Delete saved browser captures after this many days. Older capture links will no longer open.",
+              "Delete saved browser/device recordings, screenshots, and pulled device files after this many days while keeping Plans and Walkthroughs intact.",
             )}
             serverScoped
             control={
               <RetentionControl
-                label={gt("Delete old browser artifacts")}
+                label={gt("Delete old recordings, screenshots & captures")}
                 value={settings.browserArtifactsAfterDays}
                 onChange={(browserArtifactsAfterDays, onFailed) =>
                   update({ browserArtifactsAfterDays }, { onFailed })
