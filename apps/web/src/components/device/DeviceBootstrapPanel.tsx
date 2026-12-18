@@ -1,6 +1,7 @@
 import type {
   DeviceBootstrapState,
   DeviceBootstrapStepStatus,
+  DeviceImageVariant,
   DeviceServiceState,
   EnvironmentId,
 } from "@prismux/core-contracts";
@@ -70,6 +71,7 @@ export function DeviceBootstrapPanel(props: {
   const [manualInspecting, setManualInspecting] = useState(false);
   const [sdkRootInput, setSdkRootInput] = useState("");
   const [sdkRootTouched, setSdkRootTouched] = useState(false);
+  const [imageVariant, setImageVariant] = useState<DeviceImageVariant>("root");
   const [commandError, setCommandError] = useState<string | null>(null);
 
   const bootstrap = props.state.bootstrap ?? localBootstrap;
@@ -121,6 +123,7 @@ export function DeviceBootstrapPanel(props: {
       environmentId: props.environmentId,
       input: {
         ...(effectiveSdkRoot.trim() ? { sdkRoot: effectiveSdkRoot.trim() } : {}),
+        imageVariant,
         autoCreateAvd: true,
         enableAgentAccess: true,
       },
@@ -222,6 +225,26 @@ export function DeviceBootstrapPanel(props: {
             将自动复用并仅补齐缺失组件；首次安装支持自定义目录，完成后自动热写入环境变量，无需重启软件。
           </T>
         </p>
+        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+          <Button
+            type="button"
+            size="xs"
+            disabled={isRunning}
+            variant={imageVariant === "root" ? "secondary" : "outline"}
+            onClick={() => setImageVariant("root")}
+          >
+            <span>{gt("Root dev (google_apis)")}</span>
+          </Button>
+          <Button
+            type="button"
+            size="xs"
+            disabled={isRunning}
+            variant={imageVariant === "playstore" ? "secondary" : "outline"}
+            onClick={() => setImageVariant("playstore")}
+          >
+            <span>{gt("Google Play")}</span>
+          </Button>
+        </div>
       </div>
 
       {/* Progress & step list */}

@@ -3498,6 +3498,7 @@ export const layerWsRpc = (
         [WS_METHODS.deviceBootstrapInspect]: (input) => deviceService.bootstrapInspect(input),
         [WS_METHODS.deviceSetControl]: (input) => deviceService.setControl(input),
         [WS_METHODS.deviceLogs]: (input) => deviceService.logs(input),
+        [WS_METHODS.deviceManage]: (input) => deviceService.manage(input),
         [WS_METHODS.subscribeDeviceState]: (_input) => DeviceService.stateStream(deviceService),
         [WS_METHODS.previewStopLocalServer]: (input) => portDiscovery.stopServer(input),
         [WS_METHODS.subscribeDiscoveredLocalServers]: (input) =>

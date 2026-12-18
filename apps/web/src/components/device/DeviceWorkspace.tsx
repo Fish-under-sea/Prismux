@@ -1,23 +1,27 @@
 import { thrownErrorMessage } from "@prismux/client-runtime/errors";
 import { m } from "~/i18n/messages";
+import { getI18nSnapshot, subscribeI18n } from "~/i18n/runtime";
 import * as Schema from "effect/Schema";
 import type {
+  DeviceControlState,
   DeviceHostSummary,
   DeviceSessionActivity,
   DeviceSummary,
   EnvironmentId,
   ThreadId,
 } from "@prismux/core-contracts";
-import { Bot, Hand, Power, RefreshCw, RotateCcw, ShieldAlert } from "lucide-react";
+import { Power, RefreshCw, ShieldAlert } from "lucide-react";
 import { useGT } from "gt-react";
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import {
   captureDeviceScreenshot,
   DeviceScreenshotError,
 } from "@prismux/client-runtime/device/screenshot";
 import { Button } from "~/components/ui/button";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { deviceEnvironment, refreshDeviceHubAccess, useDeviceHubAccess } from "~/state/device";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { DeviceControlBanner, resolveDeviceControlOwner } from "./DeviceControlBanner";
 import { DeviceControlsRail } from "./DeviceControlsRail";
 import { DeviceStreamView } from "./DeviceStreamView";
 import { DeviceToolsPanel } from "./DeviceToolsPanel";
@@ -27,6 +31,19 @@ const isDeviceScreenshotError = Schema.is(DeviceScreenshotError);
 
 const DOWNLOAD_URL_LIFETIME_MS = 60_000;
 
+function mapAppLocaleToDeviceBcp47(appLocale: string): string {
+  const lowered = appLocale.trim().toLowerCase();
+  if (lowered === "zh" || lowered === "zh-cn" || lowered === "zh-hans") return "zh-CN";
+  if (lowered === "zh-tw" || lowered === "zh-hant") return "zh-TW";
+  if (lowered === "en" || lowered === "en-us") return "en-US";
+  if (lowered === "ja" || lowered === "ja-jp") return "ja-JP";
+  if (lowered === "ko" || lowered === "ko-kr") return "ko-KR";
+  if (lowered === "de" || lowered === "de-de") return "de-DE";
+  if (lowered === "fr" || lowered === "fr-fr") return "fr-FR";
+  if (lowered === "es" || lowered === "es-es") return "es-ES";
+  return appLocale;
+}
+
 export function DeviceWorkspace(props: {
   environmentId: EnvironmentId;
   threadId?: ThreadId;
@@ -34,6 +51,7 @@ export function DeviceWorkspace(props: {
   hostLabel: string;
   hostKind: DeviceHostSummary["kind"] | undefined;
   hostDiagnostics: string | undefined;
+  controlState?: DeviceControlState | undefined;
   sessionActivity?: DeviceSessionActivity | undefined;
   visible: boolean;
   onFloat: () => void;
@@ -49,10 +67,11 @@ export function DeviceWorkspace(props: {
   const [controlPending, setControlPending] = useState(false);
   const [streamResetNonce, setStreamResetNonce] = useState(0);
   const setControlCmd = useAtomCommand(deviceEnvironment.setControl, { reportFailure: false });
+  const i18nSnapshot = useSyncExternalStore(subscribeI18n, getI18nSnapshot, getI18nSnapshot);
+  const syncedLocaleRef = useRef<string | null>(null);
 
-  const isAiActive = props.sessionActivity?.aiActive === true;
-  const isUserTakeover = props.sessionActivity?.controlMode === "user";
-  const showControlBanner = isAiActive || isUserTakeover;
+  const controlOwner = resolveDeviceControlOwner(props.controlState, props.sessionActivity);
+  const isAiActive = controlOwner === "agent";
 
   const toggleControlMode = (controlMode: "ai" | "user") => {
     if (!props.threadId || controlPending) return;
@@ -71,7 +90,7 @@ export function DeviceWorkspace(props: {
   };
 
   const requestClose = (kind: "close" | "powerOff") => {
-    if (isAiActive && !isUserTakeover) {
+    if (isAiActive) {
       setPendingCloseKind(kind);
       return;
     }
@@ -87,7 +106,28 @@ export function DeviceWorkspace(props: {
     ...props,
     access,
     visible: props.visible && runsHostCommands,
+    toolsOpen,
   });
+
+  // Follow Prismux's primary UI language automatically when opening or changing app language.
+  const deviceLocale = controls.detail?.settings.locale;
+  const hasDetail = controls.detail !== null;
+  const targetBcp47 = mapAppLocaleToDeviceBcp47(i18nSnapshot.locale);
+  const localeSyncKey = `${props.device.hostId}:${props.device.id}:${targetBcp47}`;
+  const syncLocaleToDevice = useEffectEvent((syncKey: string, locale: string) => {
+    if (syncedLocaleRef.current === syncKey) return;
+    syncedLocaleRef.current = syncKey;
+    const currentBase = deviceLocale?.toLowerCase().split(/[-_]/u)[0];
+    const targetBase = locale.toLowerCase().split(/[-_]/u)[0];
+    if (currentBase && currentBase === targetBase) return;
+    void controls.act({ type: "setLocale", locale });
+  });
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- syncs Prismux active UI language to the running emulator via host command
+  useEffect(() => {
+    if (!props.visible || !runsHostCommands || !hasDetail) return;
+    syncLocaleToDevice(localeSyncKey, targetBcp47);
+  }, [props.visible, runsHostCommands, hasDetail, localeSyncKey, targetBcp47]);
+
   const saveScreenshot = () => {
     if (!access || capturing.current || !props.visible) return;
     capturing.current = true;
@@ -124,7 +164,7 @@ export function DeviceWorkspace(props: {
   return (
     <>
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-        {/* Compact tri-mode running header: status, AI control toggle, quick reconnect, and prominent Stop Emulator action */}
+        {/* Compact tri-mode running header: status, Ego-Lite takeover banner, quick reconnect, and prominent Stop Emulator action */}
         <div
           data-device-workspace-header="1"
           className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-background/80 px-3 py-1.5 text-xs backdrop-blur-sm [[data-pmx-glass='1']_&]:border-white/15 [[data-pmx-glass='1']_&]:bg-card/35"
@@ -135,58 +175,31 @@ export function DeviceWorkspace(props: {
             <span className="hidden shrink-0 text-2xs text-muted-foreground @[340px]:inline">
               {props.device.version}
             </span>
-            {showControlBanner ? (
-              <span
-                data-device-ai-control-banner="1"
-                className={
-                  isUserTakeover
-                    ? "inline-flex min-w-0 items-center gap-1 rounded-full border border-warning/30 bg-warning-surface px-2 py-0.5 text-2xs font-medium text-warning-foreground"
-                    : "inline-flex min-w-0 items-center gap-1 rounded-full border border-primary/30 bg-primary/12 px-2 py-0.5 text-2xs font-medium text-primary"
-                }
-              >
-                {isUserTakeover ? (
-                  <Hand className="size-3 shrink-0" />
-                ) : (
-                  <Bot className="size-3 shrink-0 animate-pulse" />
-                )}
-                <span className="truncate">
-                  {isUserTakeover
-                    ? gt("Manual control")
-                    : (props.sessionActivity?.lastAction ?? gt("AI debugging"))}
-                </span>
-              </span>
-            ) : null}
+            <DeviceControlBanner
+              controlState={props.controlState}
+              sessionActivity={props.sessionActivity}
+              canToggle={Boolean(props.threadId)}
+              pending={controlPending}
+              onTakeOver={() => toggleControlMode("user")}
+              onReturnToAgent={() => toggleControlMode("ai")}
+            />
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
-            {showControlBanner && props.threadId ? (
-              <Button
-                size="xs"
-                variant={isUserTakeover ? "default" : "outline"}
-                disabled={controlPending}
-                onClick={() => toggleControlMode(isUserTakeover ? "ai" : "user")}
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={gt("Reconnect video stream")}
+                    onClick={() => setStreamResetNonce((n) => n + 1)}
+                  />
+                }
               >
-                {isUserTakeover ? (
-                  <>
-                    <RotateCcw className="size-3" />
-                    <span>{gt("Hand back to AI")}</span>
-                  </>
-                ) : (
-                  <>
-                    <Hand className="size-3" />
-                    <span>{gt("Take over")}</span>
-                  </>
-                )}
-              </Button>
-            ) : null}
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label={gt("Reconnect video stream")}
-              title={gt("Reconnect video stream")}
-              onClick={() => setStreamResetNonce((n) => n + 1)}
-            >
-              <RefreshCw className="size-3.5" />
-            </Button>
+                <RefreshCw className="size-3.5" />
+              </TooltipTrigger>
+              <TooltipPopup side="bottom">{gt("Reconnect video stream")}</TooltipPopup>
+            </Tooltip>
             <Button
               size="xs"
               variant="destructive-outline"
@@ -249,7 +262,14 @@ export function DeviceWorkspace(props: {
             visible={props.visible}
             serveSimOnly={props.hostKind === "simlock"}
             axOverlay={axOverlay}
-            aiTouchIndicator={props.sessionActivity?.lastTouch ?? null}
+            controlOwner={controlOwner}
+            onRequestTakeOver={props.threadId ? () => toggleControlMode("user") : undefined}
+            onInputText={
+              runsHostCommands ? (text) => controls.act({ type: "inputText", text }) : undefined
+            }
+            aiTouchIndicator={
+              props.controlState?.lastTouch ?? props.sessionActivity?.lastTouch ?? null
+            }
             allowPhoneView
             renderControls={(view) => (
               <DeviceControlsRail

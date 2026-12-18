@@ -1692,6 +1692,14 @@ export const ServerSettings = Schema.Struct({
   deviceIdleShutdownMinutes: DeviceIdleShutdownMinutes.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_DEVICE_IDLE_SHUTDOWN_MINUTES)),
   ),
+  /** Explicit opt-in for privileged shell/root automation on non-local (SSH/EAS/Simlock) device hosts. */
+  allowRemoteDevicePrivilegedControl: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
+  /** Last synced UI locale (e.g. zh-CN / en-US) applied automatically to Android & iOS simulators on boot. */
+  preferredDeviceLocale: Schema.NullOr(TrimmedNonEmptyString).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   deviceHosts: SshDeviceHostConfigs.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   easDeviceHosts: EasDeviceHostConfigs.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   simlockDeviceHosts: SimlockDeviceHostConfigs.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
@@ -2224,6 +2232,8 @@ export const ServerSettingsPatch = Schema.Struct({
   enableDeviceSupport: Schema.optionalKey(Schema.Boolean),
   deviceOnboardingCompleted: Schema.optionalKey(Schema.Boolean),
   deviceIdleShutdownMinutes: Schema.optionalKey(DeviceIdleShutdownMinutes),
+  allowRemoteDevicePrivilegedControl: Schema.optionalKey(Schema.Boolean),
+  preferredDeviceLocale: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
   deviceHosts: Schema.optionalKey(SshDeviceHostConfigs),
   easDeviceHosts: Schema.optionalKey(EasDeviceHostConfigs),
   simlockDeviceHosts: Schema.optionalKey(SimlockDeviceHostConfigs),

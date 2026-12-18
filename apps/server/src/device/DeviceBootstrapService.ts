@@ -6,9 +6,11 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import {
+  DEFAULT_ANDROID_AVD_NAME,
   type DeviceBootstrapInput,
   type DeviceBootstrapState,
   type DeviceBootstrapStep,
+  type DeviceImageVariant,
   type DeviceLogEntry,
   type DeviceLogsResult,
   type DevicePlatform,
@@ -27,6 +29,12 @@ import * as Path from "effect/Path";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import {
+  configureAvdHardwareDefaults,
+  DEFAULT_ANDROID_API_LEVEL,
+  preferredAndroidSystemImage,
+  resolveAndroidAvdHome,
+} from "./AndroidAvdManager.ts";
+import {
   ensureAgentDevice,
   ensureDeviceHub,
   isAgentDeviceInstalled,
@@ -34,8 +42,7 @@ import {
 } from "./DeviceToolchain.ts";
 
 const CMDLINE_TOOLS_VERSION = "11076708";
-const DEFAULT_ANDROID_API_LEVEL = 35;
-const DEFAULT_AVD_NAME = "Prismux_Pixel_API35";
+const DEFAULT_AVD_NAME = DEFAULT_ANDROID_AVD_NAME;
 const BOOTSTRAP_CONFIG_FILE = "bootstrap-config.json";
 
 export interface PersistedDeviceBootstrapConfig {
@@ -315,9 +322,12 @@ function calcProgress(steps: ReadonlyArray<DeviceBootstrapStep>): number {
   return Math.min(100, Math.round(((completed + running) / steps.length) * 100));
 }
 
-function preferredSystemImage(apiLevel: number, arch: NodeJS.Architecture): string {
-  const abi = arch === "arm64" ? "arm64-v8a" : "x86_64";
-  return `system-images;android-${apiLevel};google_apis;${abi}`;
+function preferredSystemImage(
+  apiLevel: number,
+  arch: NodeJS.Architecture,
+  variant: DeviceImageVariant = "root",
+): string {
+  return preferredAndroidSystemImage(apiLevel, arch, variant);
 }
 
 function cmdlineToolsDownloadUrl(platform: NodeJS.Platform): string | null {
@@ -504,6 +514,7 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
   const defaultSdkRoot = resolveDefaultAndroidSdkRoot(process.env, hostPlatform, config.baseDir);
   const sdkRoot = input.sdkRoot?.trim() || defaultSdkRoot;
   const apiLevel = input.apiLevel ?? DEFAULT_ANDROID_API_LEVEL;
+  const imageVariant: DeviceImageVariant = input.imageVariant ?? "root";
   const avdName = input.avdName?.trim() || DEFAULT_AVD_NAME;
   const targetPlatform: "ios" | "android" | "auto" =
     input.platform ?? (hostPlatform === "darwin" ? "auto" : "android");
@@ -676,9 +687,10 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
     if (ffmpegCheck.ready) {
       resolvedFfmpegBin = ffmpegCheck.binary;
       yield* Effect.promise(() =>
-        writePersistedBootstrapConfig(config.baseDir, {
-          ...(resolvedFfmpegBin ? { ffmpegBinary: resolvedFfmpegBin } : {}),
-        }),
+        writePersistedBootstrapConfig(
+          config.baseDir,
+          resolvedFfmpegBin ? { ffmpegBinary: resolvedFfmpegBin } : {},
+        ),
       ).pipe(Effect.ignore);
       yield* publishStep("ffmpeg", "done", ffmpegCheck.detail);
     } else {
@@ -818,7 +830,7 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
 
     // Step 5: Install platform-tools, emulator, platform & system-image via sdkmanager
     const runtimeEnv = buildRuntimeEnv(sdkRoot, resolvedJavaHome, hostPlatform);
-    const systemImage = preferredSystemImage(apiLevel, hostArch);
+    const systemImage = preferredSystemImage(apiLevel, hostArch, imageVariant);
     const needSdkInstall =
       !fileExists(bins.adb) || !fileExists(bins.emulator) || input.autoCreateAvd !== false;
     if (needSdkInstall) {
@@ -886,8 +898,8 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
               .map((line) => line.trim())
               .filter((line) => line.length > 0 && !/^(?:INFO|WARNING|ERROR)\b/u.test(line))
           : [];
-      if (existingAvds.length > 0) {
-        return { ok: true as const, detail: `沿用已有 AVD：${existingAvds.join("、")}` };
+      if (existingAvds.includes(avdName)) {
+        return { ok: true as const, detail: `沿用已有默认 AVD：${avdName}` };
       }
       if (input.autoCreateAvd === false) {
         return { ok: true as const, detail: "已跳过自动创建 AVD" };
@@ -912,7 +924,15 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
           ).slice(-500),
         };
       }
-      return { ok: true as const, detail: `已自动创建默认 AVD：${avdName}` };
+      const avdDir = NodePath.join(
+        resolveAndroidAvdHome(runtimeEnv, hostPlatform),
+        `${avdName}.avd`,
+      );
+      await configureAvdHardwareDefaults(avdDir, avdName, imageVariant).catch(() => undefined);
+      return {
+        ok: true as const,
+        detail: `已自动创建默认 Pixel 7 AVD：${avdName}（${imageVariant === "playstore" ? "Google Play 版" : "Root 开发版"}）`,
+      };
     });
     if (!avdResult.ok) {
       return yield* failBootstrap("avd", avdResult.error);
@@ -1150,8 +1170,13 @@ export function spawnHiddenAndroidEmulator(input: {
   readonly port: number;
   readonly env: NodeJS.ProcessEnv;
   readonly extraArgsRaw?: string | undefined;
+  readonly httpProxy?: string | null | undefined;
+  readonly writableSystem?: boolean | undefined;
   readonly platform?: NodeJS.Platform | undefined;
 }): Promise<HiddenEmulatorSpawnHandle> {
+  const extraArgs = parseEmulatorExtraArgs(input.extraArgsRaw);
+  const hasProxyArg = extraArgs.some((arg) => arg === "-http-proxy");
+  const hasWritableArg = extraArgs.some((arg) => arg === "-writable-system");
   const args = [
     "-avd",
     input.avdName,
@@ -1163,7 +1188,9 @@ export function spawnHiddenAndroidEmulator(input: {
     "-no-boot-anim",
     "-port",
     String(input.port),
-    ...parseEmulatorExtraArgs(input.extraArgsRaw),
+    ...(input.writableSystem && !hasWritableArg ? ["-writable-system"] : []),
+    ...(input.httpProxy && !hasProxyArg ? ["-http-proxy", input.httpProxy] : []),
+    ...extraArgs,
   ];
   const serial = `emulator-${input.port}`;
   return new Promise((resolve, reject) => {

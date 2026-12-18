@@ -63,7 +63,7 @@ export function DeviceControlsRail(props: {
       data-layout="rail"
       className="pointer-events-none absolute inset-y-0 right-0 z-10 flex w-14 flex-col items-center gap-2 overflow-y-auto [justify-content:safe_center] py-3 pr-2 [scrollbar-width:none]"
     >
-      <div className="pointer-events-auto flex shrink-0 flex-col items-center gap-1 overflow-y-auto rounded-full border border-border/50 bg-background/80 p-2 shadow-sm [scrollbar-width:none]">
+      <div className="pointer-events-auto flex shrink-0 flex-col items-center gap-1 overflow-y-auto rounded-full border border-border/60 bg-background/85 p-2 shadow-sm backdrop-blur-md [scrollbar-width:none] [[data-pmx-glass='1']_&]:border-white/20 [[data-pmx-glass='1']_&]:bg-card/85">
         <RailButton
           tooltipSide={popupSide}
           label={gt("Home", { $context: "device home button" })}
@@ -147,19 +147,25 @@ export function DeviceControlsRail(props: {
               {settings?.appearance === "dark" ? <SunIcon /> : <MoonIcon />}
             </RailButton>
             <Menu>
-              <MenuTrigger
-                render={
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    aria-label={gt("Device text size")}
-                    title={gt("Device text size")}
-                    disabled={controls.disabled || !settings?.textSize}
-                  />
-                }
-              >
-                <Type />
-              </MenuTrigger>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <MenuTrigger
+                      render={
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          aria-label={gt("Device text size")}
+                          disabled={controls.disabled || !settings?.textSize}
+                        />
+                      }
+                    >
+                      <Type />
+                    </MenuTrigger>
+                  }
+                />
+                <TooltipPopup side={popupSide}>{gt("Device text size")}</TooltipPopup>
+              </Tooltip>
               <MenuPopup side={popupSide} className="min-w-40">
                 <MenuRadioGroup
                   value={settings?.textSize ?? ""}
@@ -212,18 +218,20 @@ export function DeviceControlsRail(props: {
           </RailButton>
         )}
         <Menu>
-          <MenuTrigger
-            render={
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label={gt("More device actions")}
-                title={gt("More device actions")}
-              />
-            }
-          >
-            <MoreHorizontal />
-          </MenuTrigger>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <MenuTrigger
+                  render={
+                    <Button size="icon-sm" variant="ghost" aria-label={gt("More device actions")} />
+                  }
+                >
+                  <MoreHorizontal />
+                </MenuTrigger>
+              }
+            />
+            <TooltipPopup side={popupSide}>{gt("More device actions")}</TooltipPopup>
+          </Tooltip>
           <MenuPopup side={popupSide} align="end">
             <MenuItem onClick={props.onFloat}>
               <PictureInPicture2 />

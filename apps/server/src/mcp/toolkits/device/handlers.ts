@@ -1,4 +1,6 @@
 import {
+  DEFAULT_ANDROID_AVD_NAME,
+  DeviceControlInterruptedError,
   type DeviceError,
   type DeviceHostId,
   type DeviceHostSummary,
@@ -13,6 +15,13 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
+import {
+  executeDeviceApp,
+  executeDeviceFile,
+  executeDeviceShell,
+  executeDeviceSystem,
+  resolveDevicePlatformCapability,
+} from "../../../device/DeviceFullControl.ts";
 import * as DeviceService from "../../../device/DeviceService.ts";
 import { threadWorkspaceRoot } from "../../../project/threadWorkspaceRoot.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -58,8 +67,14 @@ export function agentDeviceQuickStart(
   return [
     `The user is watching ${device.name} (${device.version}) in the right-sidebar Device panel.`,
     "Prefer the structured Prismux MCP tools first (they run server-side without shell or localhost sandbox issues and stream live status to the user):",
-    "  - device_inspect(mode: 'snapshot' | 'logs' | 'apps')  # inspect @eN accessibility refs, Android logcat / iOS logs, or installed apps",
-    "  - device_act(action: 'launch_app' | 'open_url' | 'tap' | 'type' | 'swipe' | 'press_key' | 'alert' | 'appearance' | 'terminate_app', ...)",
+    "  - device_status()  # check control owner (agent/human), generation, root & Play Store capabilities, and live settings",
+    "  - device_inspect(mode: 'snapshot' | 'logs' | 'apps' | 'window_stack' | 'processes' | 'network')  # inspect @eN refs, logcat/iOS logs, apps, stacks, processes, network/proxy",
+    "  - device_act(action: 'launch_app' | 'open_url' | 'tap' | 'type' | 'swipe' | 'press_key' | 'alert' | 'appearance', ...)",
+    "  - device_shell(command, root?)  # root-capable shell on local emulators (supports background jobs)",
+    "  - device_app(action: 'install' | 'uninstall' | 'clear_data' | 'start' | 'stop' | 'list' | 'info' | 'permissions' | 'list_data', ...)",
+    "  - device_file(action: 'push' | 'pull' | 'ls' | 'read' | 'rm', ...)  # supports root /data/data/* staging",
+    "  - device_system(action: 'settings_get' | 'settings_put' | 'ime_list' | 'ime_set' | 'ime_restore' | 'input_text' | 'input_key' | 'clipboard_get' | 'clipboard_set' | 'permission_grant' | 'permission_revoke' | 'appops' | 'proxy_set' | 'proxy_sync' | 'port_reverse' | 'port_reverse_remove' | 'locale_set' | 'network_diagnostics' | 'broadcast', ...)",
+    "  - device_manage(action: 'list_avds' | 'create' | 'clone' | 'rename' | 'delete' | 'reboot' | 'shutdown' | 'upgrade_image', ...)",
     "  - device_screenshot()  # inspect pixels visually",
     "  - device_record(action: 'start' | 'stop')  # capture a video clip",
     target === ""
@@ -212,10 +227,87 @@ const pickDevice = Effect.fn("handlers.pickDevice")(function* (
       reason: "Both iOS and Android devices are available; pass platform or deviceId.",
     });
   }
-  return candidates.find((device) => device.booted) ?? candidates[0]!;
+  return (
+    candidates.find(
+      (device) =>
+        device.isDefault === true ||
+        device.avdName === DEFAULT_ANDROID_AVD_NAME ||
+        device.name === DEFAULT_ANDROID_AVD_NAME,
+    ) ??
+    candidates.find((device) => device.booted) ??
+    candidates[0]!
+  );
 });
 
 const toolError = (error: DeviceError | DeviceToolUnavailableError) => error;
+
+const enforceAgentControl = Effect.fn("handlers.enforceAgentControl")(function* (input: {
+  readonly devices: DeviceService.DeviceService["Service"];
+  readonly threadId: McpInvocationContext.McpThreadCaller["threadId"];
+  readonly hostId: DeviceHostId;
+  readonly deviceId: DeviceId;
+  readonly requiresFreshSnapshot?: boolean | undefined;
+}): Effect.fn.Return<void, DeviceControlInterruptedError> {
+  if (typeof input.devices.assertAgentControl === "function") {
+    yield* input.devices.assertAgentControl({
+      hostId: input.hostId,
+      deviceId: input.deviceId,
+      threadId: input.threadId,
+      requiresFreshSnapshot: input.requiresFreshSnapshot,
+    });
+    return;
+  }
+  if (typeof input.devices.getSessionControlMode === "function") {
+    const mode = yield* input.devices.getSessionControlMode({
+      threadId: input.threadId,
+      hostId: input.hostId,
+      deviceId: input.deviceId,
+    });
+    if (mode === "user") {
+      return yield* new DeviceControlInterruptedError({
+        hostId: input.hostId,
+        deviceId: input.deviceId,
+        reason: "humanControl",
+      });
+    }
+  }
+});
+
+const resolveDeviceSummary = (
+  state: DeviceServiceState,
+  target: {
+    readonly hostId: DeviceHostId;
+    readonly deviceId: DeviceId;
+    readonly platform: DevicePlatform;
+  },
+): DeviceSummary =>
+  state.devices.find(
+    (candidate) => candidate.hostId === target.hostId && candidate.id === target.deviceId,
+  ) ?? {
+    hostId: target.hostId,
+    id: target.deviceId,
+    name: target.deviceId,
+    platform: target.platform,
+    booted: true,
+    physical: false,
+    version: "",
+  };
+
+const readPrivilegedConfig = (devices: DeviceService.DeviceService["Service"]) =>
+  devices.getPrivilegedConfig !== undefined
+    ? devices.getPrivilegedConfig
+    : Effect.succeed({
+        allowRemoteDevicePrivilegedControl: false,
+        preferredDeviceLocale: null,
+      });
+
+const recordAudit = (
+  devices: DeviceService.DeviceService["Service"],
+  entry: Parameters<DeviceService.DeviceService["Service"]["appendAudit"]>[0],
+) =>
+  typeof devices.appendAudit === "function"
+    ? devices.appendAudit(entry).pipe(Effect.ignore)
+    : Effect.void;
 
 const resolveOpenSession = Effect.fn("handlers.resolveOpenSession")(function* (input: {
   readonly threadId: McpInvocationContext.McpThreadCaller["threadId"];
@@ -317,11 +409,15 @@ const handlers = {
           Effect.catchCause(() => Effect.succeed(null)),
         );
         const hasSdk = Boolean(inspected?.sdkRoot);
-        const avdStep = inspected?.steps.find((step) => step.id === "android-avd");
-        if (hasSdk && avdStep && avdStep.status !== "done") {
+        const avdStep = inspected?.steps.find(
+          (step) => step.id === "avd" || step.id === "android-avd",
+        );
+        if (hasSdk && (!avdStep || avdStep.status !== "done")) {
           yield* Effect.suspend(() =>
             devices.bootstrap({
               platform: "android",
+              avdName: DEFAULT_ANDROID_AVD_NAME,
+              imageVariant: "root",
               autoCreateAvd: true,
               enableAgentAccess: true,
             }),
@@ -358,6 +454,7 @@ const handlers = {
             hostId: session.hostId,
             deviceId: session.deviceId,
             aiActive: true,
+            agentName: String(scope.thread.providerInstanceId),
             lastAction: `已打开 ${target.name}`,
           }),
         ).pipe(Effect.catchCause(() => Effect.void));
@@ -409,6 +506,64 @@ const handlers = {
       };
     }).pipe(Effect.mapError(toolError)),
   ),
+  device_status: McpToolAccess.readsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* requireDeviceAccess;
+      const devices = yield* DeviceService.DeviceService;
+      const target = yield* resolveOpenSession({
+        threadId: scope.thread.threadId,
+        hostId: input.hostId,
+        deviceId: input.deviceId,
+      });
+      const currentState = yield* devices.state;
+      const deviceSummary = resolveDeviceSummary(currentState, target);
+      const nowIso = DateTime.formatIso(yield* DateTime.now);
+      const controlState =
+        typeof devices.getControlState === "function"
+          ? yield* devices.getControlState({ hostId: target.hostId, deviceId: target.deviceId })
+          : {
+              hostId: target.hostId,
+              deviceId: target.deviceId,
+              owner: "unclaimed" as const,
+              generation: 0,
+              updatedAt: nowIso,
+            };
+      const priv = yield* readPrivilegedConfig(devices);
+      const cap = resolveDevicePlatformCapability(deviceSummary);
+      const isLocalHost = target.hostId === LOCAL_DEVICE_HOST_ID;
+      const detail =
+        typeof devices.detail === "function"
+          ? yield* devices
+              .detail({ hostId: target.hostId, deviceId: target.deviceId })
+              .pipe(Effect.orElseSucceed(() => undefined))
+          : undefined;
+      return {
+        device: deviceSummary,
+        control: {
+          owner: controlState.owner,
+          ownedByCaller:
+            controlState.owner === "agent" &&
+            controlState.controllerThreadId === scope.thread.threadId,
+          ...(controlState.controllerThreadId !== undefined
+            ? { controllerThreadId: controlState.controllerThreadId }
+            : {}),
+          ...(controlState.controllerAgentName !== undefined
+            ? { controllerAgentName: controlState.controllerAgentName }
+            : {}),
+          generation: controlState.generation,
+          ...(controlState.lastAction !== undefined ? { lastAction: controlState.lastAction } : {}),
+          updatedAt: controlState.updatedAt,
+        },
+        capabilities: {
+          supportsRoot: cap.supportsRoot,
+          hasPlayStore: cap.hasPlayStore,
+          privilegedControlAllowed: isLocalHost || priv.allowRemoteDevicePrivilegedControl,
+          isLocalHost,
+        },
+        ...(detail ? { settings: detail.settings } : {}),
+      };
+    }).pipe(Effect.mapError(toolError)),
+  ),
   device_inspect: McpToolAccess.readsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* requireDeviceAccess;
@@ -420,17 +575,7 @@ const handlers = {
       });
       const mode = input.mode ?? "snapshot";
       const currentState = yield* devices.state;
-      const deviceSummary: DeviceSummary = currentState.devices.find(
-        (candidate) => candidate.hostId === target.hostId && candidate.id === target.deviceId,
-      ) ?? {
-        hostId: target.hostId,
-        id: target.deviceId,
-        name: target.deviceId,
-        platform: target.platform,
-        booted: true,
-        physical: false,
-        version: "",
-      };
+      const deviceSummary = resolveDeviceSummary(currentState, target);
 
       if (mode === "logs") {
         const logResult = yield* devices.logs({
@@ -468,6 +613,56 @@ const handlers = {
         };
       }
 
+      if (mode === "window_stack") {
+        const ready = yield* devices.readiness(target.hostId);
+        const res =
+          target.platform === "android"
+            ? yield* ready.run(
+                "adb",
+                ["-s", target.deviceId, "shell", "dumpsys", "activity", "activities"],
+                { timeoutMs: 12_000, maxOutputBytes: 65_536 },
+              )
+            : yield* ready.run("xcrun", ["simctl", "spawn", target.deviceId, "launchctl", "list"], {
+                timeoutMs: 12_000,
+                maxOutputBytes: 65_536,
+              });
+        return {
+          device: deviceSummary,
+          mode,
+          windowStack: [res.stdout, res.stderr].filter(Boolean).join("\n").slice(0, 24_000),
+        };
+      }
+
+      if (mode === "processes") {
+        const ready = yield* devices.readiness(target.hostId);
+        const res =
+          target.platform === "android"
+            ? yield* ready.run("adb", ["-s", target.deviceId, "shell", "ps", "-A"], {
+                timeoutMs: 12_000,
+                maxOutputBytes: 65_536,
+              })
+            : yield* ready.run("xcrun", ["simctl", "spawn", target.deviceId, "ps", "aux"], {
+                timeoutMs: 12_000,
+                maxOutputBytes: 65_536,
+              });
+        return {
+          device: deviceSummary,
+          mode,
+          processes: [res.stdout, res.stderr].filter(Boolean).join("\n").slice(0, 24_000),
+        };
+      }
+
+      if (mode === "network") {
+        const detail = yield* devices.detail({ hostId: target.hostId, deviceId: target.deviceId });
+        return {
+          device: deviceSummary,
+          mode,
+          ...(detail.settings.networkDiagnostics
+            ? { network: detail.settings.networkDiagnostics }
+            : {}),
+        };
+      }
+
       // Default: snapshot (interactive accessibility tree + foreground app + optional screenshot)
       const detail = yield* devices
         .detail({ hostId: target.hostId, deviceId: target.deviceId })
@@ -487,6 +682,14 @@ const handlers = {
             stderr: err instanceof Error ? err.message : String(err),
           })),
         );
+      const generation =
+        typeof devices.recordAgentSnapshot === "function"
+          ? yield* devices.recordAgentSnapshot({
+              hostId: target.hostId,
+              deviceId: target.deviceId,
+              threadId: scope.thread.threadId,
+            })
+          : undefined;
       const snapshotText = (snapRes.stdout || snapRes.stderr || "").trim();
       let screenshot:
         | {
@@ -510,6 +713,7 @@ const handlers = {
         device: deviceSummary,
         mode,
         ...(detail ? { foregroundApp: detail.foregroundApp } : {}),
+        ...(generation !== undefined ? { generation } : {}),
         snapshot: snapshotText.slice(0, 24_000),
         ...(screenshot ? { screenshot } : {}),
       };
@@ -524,34 +728,17 @@ const handlers = {
         hostId: input.hostId,
         deviceId: input.deviceId,
       });
-      // Mutual exclusion check: block AI writes while user holds manual takeover control.
-      const controlMode =
-        typeof devices.getSessionControlMode === "function"
-          ? yield* devices.getSessionControlMode({
-              threadId: scope.thread.threadId,
-              hostId: target.hostId,
-              deviceId: target.deviceId,
-            })
-          : "ai";
-      if (controlMode === "user") {
-        return yield* new DeviceToolUnavailableError({
-          reason:
-            "用户正在接管控制当前手机模拟器，已暂停 AI 操作。请等待用户点击顶部「交还 AI」后再继续调试。",
-        });
-      }
+      yield* enforceAgentControl({
+        devices,
+        threadId: scope.thread.threadId,
+        hostId: target.hostId,
+        deviceId: target.deviceId,
+        requiresFreshSnapshot: Boolean(input.ref),
+      });
 
       const currentState = yield* devices.state;
-      const deviceSummary: DeviceSummary = currentState.devices.find(
-        (candidate) => candidate.hostId === target.hostId && candidate.id === target.deviceId,
-      ) ?? {
-        hostId: target.hostId,
-        id: target.deviceId,
-        name: target.deviceId,
-        platform: target.platform,
-        booted: true,
-        physical: false,
-        version: "",
-      };
+      const deviceSummary = resolveDeviceSummary(currentState, target);
+      const agentName = String(scope.thread.providerInstanceId);
 
       const actionLabel = ACTION_LABELS[input.action] ?? input.action;
       const nowIso = DateTime.formatIso(yield* DateTime.now);
@@ -570,24 +757,37 @@ const handlers = {
             hostId: target.hostId,
             deviceId: target.deviceId,
             aiActive: true,
+            agentName,
             lastAction: `AI 正在${actionLabel}${input.ref ? ` (${input.ref})` : ""}`,
             ...(touchIndicator ? { lastTouch: touchIndicator } : {}),
           })
           .pipe(Effect.ignore);
       }
 
-      const finishActivity = (summaryLabel: string) =>
-        typeof devices.reportAgentActivity === "function"
-          ? devices
-              .reportAgentActivity({
-                threadId: scope.thread.threadId,
-                hostId: target.hostId,
-                deviceId: target.deviceId,
-                aiActive: true,
-                lastAction: summaryLabel,
-              })
-              .pipe(Effect.ignore)
-          : Effect.void;
+      const finishActivity = (summaryLabel: string, ok = true) =>
+        Effect.all([
+          typeof devices.reportAgentActivity === "function"
+            ? devices
+                .reportAgentActivity({
+                  threadId: scope.thread.threadId,
+                  hostId: target.hostId,
+                  deviceId: target.deviceId,
+                  aiActive: true,
+                  agentName,
+                  lastAction: summaryLabel,
+                })
+                .pipe(Effect.ignore)
+            : Effect.void,
+          recordAudit(devices, {
+            threadId: scope.thread.threadId,
+            hostId: target.hostId,
+            deviceId: target.deviceId,
+            tool: "device_act",
+            action: input.action,
+            ok,
+            summary: summaryLabel,
+          }),
+        ]).pipe(Effect.asVoid);
 
       // Direct hub-supported actions
       if (input.action === "open_url") {
@@ -685,6 +885,26 @@ const handlers = {
           summary: `已关闭应用 ${input.appId}`,
         };
       }
+      if (input.action === "type" && !input.ref && target.platform === "android") {
+        if (input.text === undefined) {
+          return yield* new DeviceToolUnavailableError({
+            reason: "action='type' requires `text`.",
+          });
+        }
+        yield* devices.action({
+          hostId: target.hostId,
+          deviceId: target.deviceId,
+          type: "inputText",
+          text: input.text,
+        });
+        yield* finishActivity("已完成输入文本");
+        return {
+          device: deviceSummary,
+          action: input.action,
+          ok: true,
+          summary: "已完成输入文本",
+        };
+      }
 
       // Structured agent-device server-side UI actions
       const settleFlag = input.settle === false ? [] : ["--settle"];
@@ -756,7 +976,7 @@ const handlers = {
       const output = [res.stdout, res.stderr].filter(Boolean).join("\n").trim();
       const ok = res.code === 0;
       const summary = ok ? `已完成${actionLabel}` : `${actionLabel}执行失败（exit ${res.code}）`;
-      yield* finishActivity(summary);
+      yield* finishActivity(summary, ok);
       return {
         device: deviceSummary,
         action: input.action,
@@ -764,6 +984,258 @@ const handlers = {
         summary,
         ...(output ? { output } : {}),
       };
+    }).pipe(Effect.mapError(toolError)),
+  ),
+  device_shell: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* requireDeviceAccess;
+      const devices = yield* DeviceService.DeviceService;
+      const target = yield* resolveOpenSession({
+        threadId: scope.thread.threadId,
+        hostId: input.hostId,
+        deviceId: input.deviceId,
+      });
+      yield* enforceAgentControl({
+        devices,
+        threadId: scope.thread.threadId,
+        hostId: target.hostId,
+        deviceId: target.deviceId,
+      });
+      const currentState = yield* devices.state;
+      const deviceSummary = resolveDeviceSummary(currentState, target);
+      const ready = yield* devices.readiness(target.hostId);
+      const priv = yield* readPrivilegedConfig(devices);
+      const agentName = String(scope.thread.providerInstanceId);
+      if (typeof devices.reportAgentActivity === "function") {
+        yield* devices
+          .reportAgentActivity({
+            threadId: scope.thread.threadId,
+            hostId: target.hostId,
+            deviceId: target.deviceId,
+            aiActive: true,
+            agentName,
+            lastAction: `执行命令 ${input.command?.slice(0, 48) ?? input.jobId ?? "shell"}`,
+          })
+          .pipe(Effect.ignore);
+      }
+      const result = yield* executeDeviceShell({
+        ready,
+        device: deviceSummary,
+        params: input,
+        allowRemotePrivileged: priv.allowRemoteDevicePrivilegedControl,
+      });
+      yield* recordAudit(devices, {
+        threadId: scope.thread.threadId,
+        hostId: target.hostId,
+        deviceId: target.deviceId,
+        tool: "device_shell",
+        action: input.jobId ? `job:${input.jobAction ?? "logs"}` : "exec",
+        ok: result.ok,
+        usedRoot: result.usedRoot,
+        summary: (input.command ?? input.jobId ?? "shell").slice(0, 120),
+      });
+      return result;
+    }).pipe(Effect.mapError(toolError)),
+  ),
+  device_app: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* requireDeviceAccess;
+      const devices = yield* DeviceService.DeviceService;
+      const target = yield* resolveOpenSession({
+        threadId: scope.thread.threadId,
+        hostId: input.hostId,
+        deviceId: input.deviceId,
+      });
+      const isReadonly =
+        input.action === "list" || input.action === "info" || input.action === "permissions";
+      if (!isReadonly) {
+        yield* enforceAgentControl({
+          devices,
+          threadId: scope.thread.threadId,
+          hostId: target.hostId,
+          deviceId: target.deviceId,
+        });
+      }
+      const currentState = yield* devices.state;
+      const deviceSummary = resolveDeviceSummary(currentState, target);
+      const ready = yield* devices.readiness(target.hostId);
+      const priv = yield* readPrivilegedConfig(devices);
+      const agentName = String(scope.thread.providerInstanceId);
+      if (!isReadonly && typeof devices.reportAgentActivity === "function") {
+        yield* devices
+          .reportAgentActivity({
+            threadId: scope.thread.threadId,
+            hostId: target.hostId,
+            deviceId: target.deviceId,
+            aiActive: true,
+            agentName,
+            lastAction: `应用操作 ${input.action}${input.appId ? ` (${input.appId})` : ""}`,
+          })
+          .pipe(Effect.ignore);
+      }
+      const result = yield* executeDeviceApp({
+        ready,
+        device: deviceSummary,
+        params: input,
+        allowRemotePrivileged: priv.allowRemoteDevicePrivilegedControl,
+      });
+      yield* recordAudit(devices, {
+        threadId: scope.thread.threadId,
+        hostId: target.hostId,
+        deviceId: target.deviceId,
+        tool: "device_app",
+        action: input.action,
+        ok: result.ok,
+        summary: result.summary,
+      });
+      return result;
+    }).pipe(Effect.mapError(toolError)),
+  ),
+  device_file: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* requireDeviceAccess;
+      const devices = yield* DeviceService.DeviceService;
+      const target = yield* resolveOpenSession({
+        threadId: scope.thread.threadId,
+        hostId: input.hostId,
+        deviceId: input.deviceId,
+      });
+      const isReadonly =
+        input.action === "ls" || input.action === "read" || input.action === "pull";
+      if (!isReadonly) {
+        yield* enforceAgentControl({
+          devices,
+          threadId: scope.thread.threadId,
+          hostId: target.hostId,
+          deviceId: target.deviceId,
+        });
+      }
+      const currentState = yield* devices.state;
+      const deviceSummary = resolveDeviceSummary(currentState, target);
+      const ready = yield* devices.readiness(target.hostId);
+      const priv = yield* readPrivilegedConfig(devices);
+      const agentName = String(scope.thread.providerInstanceId);
+      if (!isReadonly && typeof devices.reportAgentActivity === "function") {
+        yield* devices
+          .reportAgentActivity({
+            threadId: scope.thread.threadId,
+            hostId: target.hostId,
+            deviceId: target.deviceId,
+            aiActive: true,
+            agentName,
+            lastAction: `文件操作 ${input.action} ${input.devicePath}`,
+          })
+          .pipe(Effect.ignore);
+      }
+      const result = yield* executeDeviceFile({
+        ready,
+        device: deviceSummary,
+        params: input,
+        allowRemotePrivileged: priv.allowRemoteDevicePrivilegedControl,
+      });
+      yield* recordAudit(devices, {
+        threadId: scope.thread.threadId,
+        hostId: target.hostId,
+        deviceId: target.deviceId,
+        tool: "device_file",
+        action: input.action,
+        ok: result.ok,
+        summary: result.summary,
+      });
+      return result;
+    }).pipe(Effect.mapError(toolError)),
+  ),
+  device_system: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* requireDeviceAccess;
+      const devices = yield* DeviceService.DeviceService;
+      const target = yield* resolveOpenSession({
+        threadId: scope.thread.threadId,
+        hostId: input.hostId,
+        deviceId: input.deviceId,
+      });
+      const isReadonly =
+        input.action === "settings_get" ||
+        input.action === "ime_list" ||
+        input.action === "clipboard_get" ||
+        input.action === "network_diagnostics";
+      if (!isReadonly) {
+        yield* enforceAgentControl({
+          devices,
+          threadId: scope.thread.threadId,
+          hostId: target.hostId,
+          deviceId: target.deviceId,
+        });
+      }
+      const currentState = yield* devices.state;
+      const deviceSummary = resolveDeviceSummary(currentState, target);
+      const ready = yield* devices.readiness(target.hostId);
+      const priv = yield* readPrivilegedConfig(devices);
+      const agentName = String(scope.thread.providerInstanceId);
+      if (!isReadonly && typeof devices.reportAgentActivity === "function") {
+        yield* devices
+          .reportAgentActivity({
+            threadId: scope.thread.threadId,
+            hostId: target.hostId,
+            deviceId: target.deviceId,
+            aiActive: true,
+            agentName,
+            lastAction: `系统控制 ${input.action}`,
+          })
+          .pipe(Effect.ignore);
+      }
+      const result = yield* executeDeviceSystem({
+        ready,
+        device: deviceSummary,
+        params: input,
+        allowRemotePrivileged: priv.allowRemoteDevicePrivilegedControl,
+      });
+      yield* recordAudit(devices, {
+        threadId: scope.thread.threadId,
+        hostId: target.hostId,
+        deviceId: target.deviceId,
+        tool: "device_system",
+        action: input.action,
+        ok: result.ok,
+        summary: result.summary,
+      });
+      return result;
+    }).pipe(Effect.mapError(toolError)),
+  ),
+  device_manage: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* requireDeviceAccess;
+      const devices = yield* DeviceService.DeviceService;
+      const currentState = yield* devices.state;
+      const hostId = yield* resolveHostId(currentState.hosts, input.hostId);
+      const effectiveHostId = hostId ?? LOCAL_DEVICE_HOST_ID;
+      if (
+        (input.action === "reboot" || input.action === "shutdown" || input.action === "delete") &&
+        input.deviceId !== undefined
+      ) {
+        yield* enforceAgentControl({
+          devices,
+          threadId: scope.thread.threadId,
+          hostId: effectiveHostId,
+          deviceId: input.deviceId,
+        });
+      }
+      if (typeof devices.manage !== "function") {
+        return yield* new DeviceToolUnavailableError({
+          reason: "Device management is unavailable in this device service.",
+        });
+      }
+      const result = yield* devices.manage({ ...input, hostId: effectiveHostId });
+      yield* recordAudit(devices, {
+        threadId: scope.thread.threadId,
+        hostId: effectiveHostId,
+        deviceId: input.deviceId ?? input.name ?? input.newName ?? DEFAULT_ANDROID_AVD_NAME,
+        tool: "device_manage",
+        action: input.action,
+        ok: result.ok,
+        summary: result.summary,
+      });
+      return result;
     }).pipe(Effect.mapError(toolError)),
   ),
   device_record: McpToolAccess.actsAsCaller((input) =>
@@ -774,6 +1246,12 @@ const handlers = {
         threadId: scope.thread.threadId,
         hostId: input.hostId,
         deviceId: input.deviceId,
+      });
+      yield* enforceAgentControl({
+        devices,
+        threadId: scope.thread.threadId,
+        hostId: target.hostId,
+        deviceId: target.deviceId,
       });
       const cliArgs =
         input.action === "start"
@@ -792,6 +1270,7 @@ const handlers = {
             hostId: target.hostId,
             deviceId: target.deviceId,
             aiActive: true,
+            agentName: String(scope.thread.providerInstanceId),
             lastAction: input.action === "start" ? "AI 正在录制屏幕" : "AI 已停止录屏",
           })
           .pipe(Effect.ignore);
@@ -805,18 +1284,21 @@ const handlers = {
       });
       const output = [res.stdout, res.stderr].filter(Boolean).join("\n").trim();
       const current = yield* devices.state;
-      const deviceSummary: DeviceSummary = current.devices.find(
-        (candidate) => candidate.hostId === target.hostId && candidate.id === target.deviceId,
-      ) ?? {
-        hostId: target.hostId,
-        id: target.deviceId,
-        name: target.deviceId,
-        platform: target.platform,
-        booted: true,
-        physical: false,
-        version: "",
-      };
+      const deviceSummary = resolveDeviceSummary(current, target);
       const ok = res.code === 0;
+      yield* recordAudit(devices, {
+        threadId: scope.thread.threadId,
+        hostId: target.hostId,
+        deviceId: target.deviceId,
+        tool: "device_record",
+        action: input.action,
+        ok,
+        summary: ok
+          ? input.action === "start"
+            ? "录屏已开始"
+            : "录屏已停止"
+          : `录屏失败 (${res.code})`,
+      });
       return {
         device: deviceSummary,
         action: input.action,

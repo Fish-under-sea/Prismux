@@ -1043,5 +1043,12 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
     expect(m(msg("Auto-shuts down idle emulators after {minutes} min"), { minutes: 15 })).toBe(
       "无操作 15 分钟后自动关闭模拟器以释放内存",
     );
+    expect(m(msg("Human control"))).toBe("人工接管中");
+    expect(m(msg("Return to agent"))).toBe("交还 Agent");
+    expect(m(msg("Network & Proxy"))).toBe("网络与代理");
+    expect(m(msg("Sync host proxy"))).toBe("同步宿主机代理");
+    expect(m(msg("Global default"))).toBe("全局默认");
+    expect(m(msg("Root dev (google_apis)"))).toBe("Root 开发版（google_apis）");
+    expect(m(msg("Allow privileged control on remote hosts"))).toBe("允许远程主机特权设备控制");
   });
 });

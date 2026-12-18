@@ -1,10 +1,13 @@
 import {
+  DEFAULT_ANDROID_AVD_NAME,
   type DeviceActionInput,
   type DeviceBootstrapInput,
   type DeviceBootstrapInspectInput,
   type DeviceBootstrapState,
   type DeviceCloseInput,
   type DeviceConfigureInput,
+  type DeviceControlInterruptedError,
+  type DeviceControlState,
   type DeviceDetail,
   type DeviceDetailInput,
   type DeviceError,
@@ -13,6 +16,8 @@ import {
   DeviceHostUnavailableError,
   type DeviceLogsInput,
   type DeviceLogsResult,
+  type DeviceManageInput,
+  type DeviceManageResult,
   DeviceNotFoundError,
   DeviceOperationError,
   type DeviceOpenInput,
@@ -67,10 +72,21 @@ import {
   writeAgentDeviceConfig,
 } from "./AgentDeviceTarget.ts";
 import {
+  cloneLocalAvd,
+  createLocalAvd,
+  deleteLocalAvd,
+  listLocalAvds,
+  renameLocalAvd,
+  upgradeAndroidSystemImages,
+} from "./AndroidAvdManager.ts";
+import { appendDeviceAuditLog, type DeviceAuditEntry } from "./DeviceAuditLog.ts";
+import {
   inspectDeviceBootstrapEnvironment,
   readLocalDeviceLogs,
+  resolveDefaultAndroidSdkRoot,
   runDeviceBootstrap,
 } from "./DeviceBootstrapService.ts";
+import { DeviceControlRegistry } from "./DeviceControlState.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -90,7 +106,12 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as ServerSettings from "../serverSettings.ts";
 import { isLocalSshDeviceHost, remoteSshDeviceHosts } from "./localSshDeviceHost.ts";
 
-import { readDeviceDetail, runDeviceAction } from "./DeviceActions.ts";
+import {
+  normalizeDeviceLocale,
+  readDeviceDetail,
+  restoreAndroidUserIme,
+  runDeviceAction,
+} from "./DeviceActions.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as SecretResolver from "@prismux/secret-provider-core/server/SecretResolver";
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
@@ -245,6 +266,27 @@ export class DeviceService extends Context.Service<
       input: DeviceSetControlInput,
     ) => Effect.Effect<DeviceSessionActivity, DeviceError>;
     readonly logs: (input: DeviceLogsInput) => Effect.Effect<DeviceLogsResult, DeviceError>;
+    readonly manage: (input: DeviceManageInput) => Effect.Effect<DeviceManageResult, DeviceError>;
+    readonly getControlState: (input: {
+      readonly hostId: DeviceHostId;
+      readonly deviceId: DeviceId;
+    }) => Effect.Effect<DeviceControlState>;
+    readonly assertAgentControl: (input: {
+      readonly hostId: DeviceHostId;
+      readonly deviceId: DeviceId;
+      readonly threadId: ThreadId;
+      readonly requiresFreshSnapshot?: boolean | undefined;
+    }) => Effect.Effect<number, DeviceControlInterruptedError>;
+    readonly recordAgentSnapshot: (input: {
+      readonly hostId: DeviceHostId;
+      readonly deviceId: DeviceId;
+      readonly threadId: ThreadId;
+    }) => Effect.Effect<number>;
+    readonly appendAudit: (entry: Omit<DeviceAuditEntry, "timestamp">) => Effect.Effect<void>;
+    readonly getPrivilegedConfig: Effect.Effect<{
+      readonly allowRemoteDevicePrivilegedControl: boolean;
+      readonly preferredDeviceLocale: string | null;
+    }>;
     readonly getSessionControlMode: (input: {
       readonly threadId: ThreadId;
       readonly hostId: DeviceHostId;
@@ -255,6 +297,7 @@ export class DeviceService extends Context.Service<
       readonly hostId: DeviceHostId;
       readonly deviceId: DeviceId;
       readonly aiActive: boolean;
+      readonly agentName?: string | undefined;
       readonly lastAction?: string | undefined;
       readonly lastTouch?: DeviceSessionTouchIndicator | undefined;
     }) => Effect.Effect<DeviceSessionActivity>;
@@ -377,6 +420,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       devices: [],
       sessions: [],
       sessionActivities: [],
+      controlStates: [],
       onboardingCompleted: initialSettings.onboardingCompleted,
       agentAccessEnabled: initialSettings.agentAccessEnabled,
       hubBasePath: DEVICE_HUB_ROUTE_PREFIX,
@@ -385,6 +429,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   });
 
   const launcherLock = yield* Semaphore.make(1);
+  const controlRegistry = new DeviceControlRegistry();
   /** Tracks last active timestamp (ms) per `${hostId}\0${deviceId}` for idle emulator auto-reclaim. */
   const deviceLastActivityAt = new Map<string, number>();
   const deviceActivityKey = (hostId: DeviceHostId, deviceId: DeviceId) =>
@@ -651,6 +696,37 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     const before = new Set((yield* SynchronizedRef.get(stateRef)).state.sessions.map(sessionKey));
     const { devices, detail, androidDiscoveryIncomplete, incompletePlatforms } =
       yield* fetchDevices(ready);
+    const avdMetaByName =
+      ready.hostId === LOCAL_DEVICE_HOST_ID
+        ? new Map(
+            (yield* Effect.promise(() => listLocalAvds({})).pipe(
+              Effect.orElseSucceed(() => []),
+            )).map((avd) => [avd.name, avd] as const),
+          )
+        : new Map();
+    const enrichedDevices: ReadonlyArray<DeviceSummary> = devices.map((device) => {
+      if (
+        device.hostId !== LOCAL_DEVICE_HOST_ID ||
+        device.platform !== "android" ||
+        device.physical
+      ) {
+        return device;
+      }
+      const avd = avdMetaByName.get(device.name) ?? avdMetaByName.get(device.id);
+      const isDefault =
+        avd?.isDefault === true ||
+        device.name === DEFAULT_ANDROID_AVD_NAME ||
+        device.id === DEFAULT_ANDROID_AVD_NAME;
+      return {
+        ...device,
+        isDefault,
+        ...(avd ? { avdName: avd.name } : { avdName: device.name }),
+        ...(avd?.imageTag ? { imageTag: avd.imageTag } : {}),
+        ...(avd?.apiLevel !== undefined ? { apiLevel: avd.apiLevel } : {}),
+        supportsRoot: avd ? avd.supportsRoot : true,
+        hasPlayStore: avd ? avd.hasPlayStore : false,
+      };
+    });
     const hostSummaries = yield* Effect.forEach(hosts.values(), (host) => host.summary);
     return yield* lifecycleLock.withPermit(
       Effect.gen(function* () {
@@ -659,38 +735,44 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         if (detail && (incompletePlatforms.length > 0 || androidDiscoveryIncomplete))
           discoveryDetails.set(ready.hostId, detail);
         else discoveryDetails.delete(ready.hostId);
-        return yield* publish((state) => ({
-          ...state,
-          hosts: hostSummaries,
-          ...(ready.hostId === LOCAL_DEVICE_HOST_ID ? { hostStatusDetail: detail } : {}),
-          devices: [
-            ...state.devices.filter(
-              (device) =>
-                device.hostId !== ready.hostId || incompletePlatforms.includes(device.platform),
-            ),
-            ...devices.filter((device) => !incompletePlatforms.includes(device.platform)),
-          ],
-          // A host that ends devices itself (Expo stops sessions at their limits)
-          // leaves sessions on devices it no longer lists with nothing to stream.
-          // Other hosts can miss a device for one listing, so theirs stay.
-          sessions: ready.devices.endsDevices
+        return yield* publish((state) => {
+          const nextSessions = ready.devices.endsDevices
             ? state.sessions.filter(
                 (session) =>
                   session.hostId !== ready.hostId ||
                   !before.has(sessionKey(session)) ||
-                  devices.some((device) => device.id === session.deviceId),
+                  enrichedDevices.some((device) => device.id === session.deviceId),
               )
-            : state.sessions,
-          hostStatuses: {
-            ...state.hostStatuses,
-            [ready.hostId]: {
-              status: "ready",
-              ...(detail ? { detail } : {}),
-              ...(androidDiscoveryIncomplete ? { androidDiscoveryIncomplete } : {}),
-              ...(incompletePlatforms.length > 0 ? { incompletePlatforms } : {}),
+            : state.sessions;
+          const nextDevices = [
+            ...state.devices.filter(
+              (device) =>
+                device.hostId !== ready.hostId || incompletePlatforms.includes(device.platform),
+            ),
+            ...enrichedDevices.filter((device) => !incompletePlatforms.includes(device.platform)),
+          ].map((device) => {
+            const leases = nextSessions.filter(
+              (session) => session.hostId === device.hostId && session.deviceId === device.id,
+            ).length;
+            return leases > 0 ? { ...device, leaseCount: leases } : device;
+          });
+          return {
+            ...state,
+            hosts: hostSummaries,
+            ...(ready.hostId === LOCAL_DEVICE_HOST_ID ? { hostStatusDetail: detail } : {}),
+            devices: nextDevices,
+            sessions: nextSessions,
+            hostStatuses: {
+              ...state.hostStatuses,
+              [ready.hostId]: {
+                status: "ready",
+                ...(detail ? { detail } : {}),
+                ...(androidDiscoveryIncomplete ? { androidDiscoveryIncomplete } : {}),
+                ...(incompletePlatforms.length > 0 ? { incompletePlatforms } : {}),
+              },
             },
-          },
-        }));
+          };
+        });
       }),
     );
   });
@@ -845,12 +927,37 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   const open: DeviceService["Service"]["open"] = Effect.fn("DeviceService.open")(
     function* (input, context) {
       const host = yield* resolveHost(input.hostId);
-      yield* ensurePlatform(host, input.platform);
+      const requestedPlatform: DevicePlatform = input.platform ?? "android";
+      yield* ensurePlatform(host, requestedPlatform);
       const ready = yield* readiness(host.id);
       let state = yield* refresh(ready);
-      let device = findDevice(state, host.id, input.deviceId);
-      if (!device) {
-        return yield* new DeviceNotFoundError({ hostId: host.id, deviceId: input.deviceId });
+      let device: DeviceSummary | undefined;
+      if (input.deviceId !== undefined) {
+        device = findDevice(state, host.id, input.deviceId);
+        if (!device) {
+          return yield* new DeviceNotFoundError({ hostId: host.id, deviceId: input.deviceId });
+        }
+      } else {
+        const candidates = state.devices.filter(
+          (candidate) =>
+            candidate.hostId === host.id &&
+            (input.platform === undefined || candidate.platform === input.platform),
+        );
+        device =
+          candidates.find(
+            (candidate) =>
+              candidate.isDefault === true ||
+              candidate.name === DEFAULT_ANDROID_AVD_NAME ||
+              candidate.id === DEFAULT_ANDROID_AVD_NAME,
+          ) ??
+          candidates.find((candidate) => candidate.booted) ??
+          candidates[0];
+        if (!device) {
+          return yield* new DeviceNotFoundError({
+            hostId: host.id,
+            deviceId: DeviceId.make(DEFAULT_ANDROID_AVD_NAME),
+          });
+        }
       }
       // Hosts that route their own streams never encode emulator video with serve-emu's ffmpeg.
       if (device.platform === "android" && !device.physical && !ready.upstream) {
@@ -962,6 +1069,19 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         }),
       );
       yield* touchDeviceActivity(host.id, device.id);
+      // Best-effort post-open sync: keep simulator locale aligned with Prismux settings & heal hijacked IME.
+      const currentSettings = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
+      if (currentSettings?.preferredDeviceLocale) {
+        yield* runDeviceAction(ready, device.platform, {
+          hostId: host.id,
+          deviceId: device.id,
+          type: "setLocale",
+          locale: currentSettings.preferredDeviceLocale,
+        }).pipe(Effect.ignore);
+      }
+      if (device.platform === "android") {
+        yield* restoreAndroidUserIme(ready.run, device.id).pipe(Effect.ignore);
+      }
       return session;
     },
   );
@@ -1002,14 +1122,32 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
               (input.hostId === undefined || session.hostId === input.hostId) &&
               (input.deviceId === undefined || session.deviceId === input.deviceId),
           );
-          const ending = input.shutdown
-            ? state.sessions.filter((session) =>
-                closing.some(
-                  (closed) =>
-                    closed.hostId === session.hostId && closed.deviceId === session.deviceId,
-                ),
-              )
-            : closing;
+          const otherThreadsHolding = (session: DeviceSession) =>
+            state.sessions.some(
+              (other) =>
+                other.threadId !== input.threadId &&
+                other.hostId === session.hostId &&
+                other.deviceId === session.deviceId,
+            );
+          const shutdownTargets = input.shutdown
+            ? closing.filter((session) => !otherThreadsHolding(session))
+            : [];
+          const ending =
+            shutdownTargets.length > 0
+              ? state.sessions.filter((session) =>
+                  closing.some(
+                    (closed) =>
+                      closed.hostId === session.hostId &&
+                      closed.deviceId === session.deviceId &&
+                      (session.threadId === input.threadId ||
+                        shutdownTargets.some(
+                          (target) =>
+                            target.hostId === session.hostId &&
+                            target.deviceId === session.deviceId,
+                        )),
+                  ),
+                )
+              : closing;
           for (const session of ending) {
             const host = yield* resolveHost(session.hostId);
             const ready = yield* host.current;
@@ -1029,9 +1167,9 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
               yield* ready.releaseAgentSession(name, session.deviceId);
             }
           }
-          if (input.shutdown) yield* releaseLaunchers(ending);
-          if (input.shutdown) {
-            for (const session of closing) {
+          if (shutdownTargets.length > 0) yield* releaseLaunchers(ending);
+          if (shutdownTargets.length > 0) {
+            for (const session of shutdownTargets) {
               const ready = yield* currentReadiness(session.hostId);
               if (!ready)
                 return yield* new DeviceHostUnavailableError({
@@ -1040,6 +1178,16 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
                 });
               yield* shutdownDevice(ready, session.deviceId, session.platform);
             }
+          }
+          const closeIso = DateTime.formatIso(yield* DateTime.now);
+          controlRegistry.releaseThreadControl({
+            threadId: input.threadId,
+            hostId: input.hostId,
+            deviceId: input.deviceId,
+            nowIso: closeIso,
+          });
+          for (const target of shutdownTargets) {
+            controlRegistry.releaseDevice(target.hostId, target.deviceId);
           }
           yield* publish((current) => ({
             ...current,
@@ -1053,11 +1201,12 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
                     closed.deviceId === activity.deviceId,
                 ),
             ),
+            controlStates: [...controlRegistry.listStates()],
           }));
-          return closing;
+          return shutdownTargets;
         }),
       );
-      if (input.shutdown)
+      if (closing.length > 0)
         yield* Effect.forEach(
           closing,
           (session) =>
@@ -1074,6 +1223,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   const shutdown: DeviceService["Service"]["shutdown"] = Effect.fn("DeviceService.shutdown")(
     function* (input) {
       const host = yield* resolveHost(input.hostId);
+      controlRegistry.releaseDevice(host.id, input.deviceId);
       yield* publish((current) => ({
         ...current,
         sessions: current.sessions.filter(
@@ -1082,6 +1232,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         sessionActivities: (current.sessionActivities ?? []).filter(
           (activity) => !(activity.hostId === host.id && activity.deviceId === input.deviceId),
         ),
+        controlStates: [...controlRegistry.listStates()],
       }));
       const ready = yield* readiness(host.id);
       yield* shutdownDevice(ready, input.deviceId, input.platform);
@@ -1139,6 +1290,10 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       const { ready, device } = yield* resolveDevice(input.hostId, input.deviceId);
       yield* touchDeviceActivity(ready.hostId, device.id);
       yield* runDeviceAction(ready, device.platform, input);
+      if (input.type === "setLocale") {
+        const normalized = normalizeDeviceLocale(input.locale).bcp47;
+        yield* settings.updateSettings({ preferredDeviceLocale: normalized }).pipe(Effect.ignore);
+      }
       return yield* detail({ hostId: ready.hostId, deviceId: device.id });
     },
   );
@@ -1354,6 +1509,19 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         const hostId = input.hostId ?? LOCAL_DEVICE_HOST_ID;
         yield* touchDeviceActivity(hostId, input.deviceId);
         const updatedAt = DateTime.formatIso(yield* DateTime.now);
+        const controlState =
+          input.controlMode === "user"
+            ? controlRegistry.takeOverByHuman({
+                hostId,
+                deviceId: input.deviceId,
+                nowIso: updatedAt,
+              })
+            : controlRegistry.returnToAgent({
+                hostId,
+                deviceId: input.deviceId,
+                threadId: input.threadId,
+                nowIso: updatedAt,
+              });
         let nextActivity: DeviceSessionActivity | null = null;
         yield* publish((current) => {
           const existing = (current.sessionActivities ?? []).find(
@@ -1362,14 +1530,18 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
               item.hostId === hostId &&
               item.deviceId === input.deviceId,
           );
-          const nextLastAction =
-            input.controlMode === "user" ? "用户已接管控制" : existing?.lastAction;
+          const nextLastAction = input.controlMode === "user" ? undefined : existing?.lastAction;
           const next: DeviceSessionActivity = {
             threadId: input.threadId,
             hostId,
             deviceId: input.deviceId,
             controlMode: input.controlMode,
             aiActive: input.controlMode === "user" ? false : (existing?.aiActive ?? false),
+            owner: controlState.owner,
+            generation: controlState.generation,
+            ...(controlState.controllerAgentName !== undefined
+              ? { controllerAgentName: controlState.controllerAgentName }
+              : {}),
             ...(nextLastAction !== undefined ? { lastAction: nextLastAction } : {}),
             ...(existing?.lastTouch !== undefined ? { lastTouch: existing.lastTouch } : {}),
             updatedAt,
@@ -1388,6 +1560,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
               ),
               next,
             ],
+            controlStates: [...controlRegistry.listStates()],
           };
         });
         return nextActivity!;
@@ -1399,7 +1572,37 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           reason: "Device log streaming is unavailable in this device service.",
         });
       }),
+      manage: Effect.fn("DeviceService.manageUnavailable")(function* () {
+        return yield* new DeviceHostUnavailableError({
+          hostId: LOCAL_DEVICE_HOST_ID,
+          hostLabel: LOCAL_DEVICE_HOST_LABEL,
+          reason: "Device lifecycle management is unavailable in this device service.",
+        });
+      }),
+      getControlState: Effect.fn("DeviceService.getControlState")(function* (input) {
+        const nowIso = DateTime.formatIso(yield* DateTime.now);
+        return controlRegistry.getState(input.hostId, input.deviceId, nowIso);
+      }),
+      assertAgentControl: (input) => controlRegistry.assertAgentCanControl(input),
+      recordAgentSnapshot: Effect.fn("DeviceService.recordAgentSnapshot")(function* (input) {
+        const nowIso = DateTime.formatIso(yield* DateTime.now);
+        return controlRegistry.recordSnapshot(input.hostId, input.deviceId, input.threadId, nowIso);
+      }),
+      appendAudit: () => Effect.void,
+      getPrivilegedConfig: settings.getSettings.pipe(
+        Effect.map((current) => ({
+          allowRemoteDevicePrivilegedControl: current.allowRemoteDevicePrivilegedControl,
+          preferredDeviceLocale: current.preferredDeviceLocale,
+        })),
+        Effect.orElseSucceed(() => ({
+          allowRemoteDevicePrivilegedControl: false,
+          preferredDeviceLocale: null,
+        })),
+      ),
       getSessionControlMode: Effect.fn("DeviceService.getSessionControlMode")(function* (input) {
+        const nowIso = DateTime.formatIso(yield* DateTime.now);
+        const deviceControl = controlRegistry.getState(input.hostId, input.deviceId, nowIso);
+        if (deviceControl.owner === "human") return "user";
         const { state } = yield* SynchronizedRef.get(stateRef);
         const found = (state.sessionActivities ?? []).find(
           (item) =>
@@ -1412,6 +1615,17 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       reportAgentActivity: Effect.fn("DeviceService.reportAgentActivity")(function* (input) {
         yield* touchDeviceActivity(input.hostId, input.deviceId);
         const updatedAt = DateTime.formatIso(yield* DateTime.now);
+        const controlState = input.aiActive
+          ? controlRegistry.claimForAgent({
+              hostId: input.hostId,
+              deviceId: input.deviceId,
+              threadId: input.threadId,
+              agentName: input.agentName,
+              lastAction: input.lastAction,
+              lastTouch: input.lastTouch,
+              nowIso: updatedAt,
+            })
+          : controlRegistry.getState(input.hostId, input.deviceId, updatedAt);
         let nextActivity: DeviceSessionActivity | null = null;
         yield* publish((current) => {
           const existing = (current.sessionActivities ?? []).find(
@@ -1428,8 +1642,13 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             threadId: input.threadId,
             hostId: input.hostId,
             deviceId: input.deviceId,
-            controlMode: existing?.controlMode ?? "ai",
-            aiActive: input.aiActive,
+            controlMode: controlState.owner === "human" ? "user" : (existing?.controlMode ?? "ai"),
+            aiActive: controlState.owner === "human" ? false : input.aiActive,
+            owner: controlState.owner,
+            generation: controlState.generation,
+            ...(controlState.controllerAgentName !== undefined
+              ? { controllerAgentName: controlState.controllerAgentName }
+              : {}),
             ...(nextLastAction !== undefined ? { lastAction: nextLastAction } : {}),
             ...(nextLastTouch !== undefined ? { lastTouch: nextLastTouch } : {}),
             updatedAt,
@@ -1448,6 +1667,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
               ),
               next,
             ],
+            controlStates: [...controlRegistry.listStates()],
           };
         });
         return nextActivity!;
@@ -2085,10 +2305,17 @@ export const make = Effect.gen(function* () {
         : input.platform === "ios"
           ? ["--platform", "ios", "--udid", target.agentDeviceId]
           : ["--platform", "android", "--serial", target.agentDeviceId];
+    const effectiveArgs =
+      input.platform === "android" &&
+      input.args[0] === "open" &&
+      !input.args.includes("--no-test-ime") &&
+      !input.args.includes("--test-ime")
+        ? [...input.args, "--no-test-ime"]
+        : input.args;
     const result = yield* runner
       .run({
         command: nodePath,
-        args: [entryPath, ...input.args, ...deviceTargetArgs, ...target.args],
+        args: [entryPath, ...effectiveArgs, ...deviceTargetArgs, ...target.args],
         env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
         timeout: "45 seconds",
         timeoutBehavior: "timedOutResult",
@@ -2103,12 +2330,270 @@ export const make = Effect.gen(function* () {
             }),
         ),
       );
+    // Restore user's real default IME immediately after Android text/open commands so soft keyboard stays visible.
+    if (
+      input.platform === "android" &&
+      (input.args[0] === "fill" || input.args[0] === "type" || input.args[0] === "open")
+    ) {
+      const ready = yield* service.currentReadiness(input.hostId);
+      if (ready) {
+        yield* restoreAndroidUserIme(ready.run, input.deviceId).pipe(Effect.ignore);
+      }
+    }
     return {
       code: result.code ?? 1,
       stdout: result.stdout,
       stderr: result.stderr,
     };
   });
+
+  const appendAudit: DeviceService["Service"]["appendAudit"] = Effect.fn(
+    "DeviceService.appendAudit",
+  )(function* (entry) {
+    const timestamp = DateTime.formatIso(yield* DateTime.now);
+    yield* Effect.promise(() =>
+      appendDeviceAuditLog(config.stateDir, { ...entry, timestamp }),
+    ).pipe(Effect.ignore);
+  });
+
+  const manage: DeviceService["Service"]["manage"] = Effect.fn("DeviceService.manage")(
+    function* (input) {
+      const hostId = input.hostId ?? LOCAL_DEVICE_HOST_ID;
+      if (hostId !== LOCAL_DEVICE_HOST_ID) {
+        return yield* new DeviceHostUnavailableError({
+          hostId,
+          reason: "AVD lifecycle management is currently available on the local host only.",
+        });
+      }
+      const hostPlatform = yield* HostProcess.Platform;
+      const hostArch = yield* HostProcess.Architecture;
+      const sdkRoot = resolveDefaultAndroidSdkRoot(process.env, hostPlatform, config.baseDir);
+      const current = yield* service.state;
+      const runningMap = new Map<string, string>();
+      for (const dev of current.devices) {
+        if (
+          dev.hostId === LOCAL_DEVICE_HOST_ID &&
+          dev.platform === "android" &&
+          dev.booted &&
+          !dev.physical
+        ) {
+          runningMap.set(dev.avdName ?? dev.name, dev.id);
+        }
+      }
+
+      const wrapOpError = (operation: string) => (cause: unknown) =>
+        new DeviceOperationError({ operation, reason: "command_failed", cause });
+
+      switch (input.action) {
+        case "list_avds": {
+          const avds = yield* Effect.tryPromise({
+            try: () =>
+              listLocalAvds({
+                platform: hostPlatform,
+                runningAvdToSerial: runningMap,
+              }),
+            catch: wrapOpError("list avds"),
+          });
+          return {
+            action: "list_avds",
+            ok: true,
+            summary: `Found ${avds.length} local Android AVDs`,
+            avds: [...avds],
+          };
+        }
+        case "create": {
+          const name = input.name ?? DEFAULT_ANDROID_AVD_NAME;
+          const created = yield* Effect.tryPromise({
+            try: () =>
+              createLocalAvd({
+                sdkRoot,
+                name,
+                apiLevel: input.apiLevel,
+                imageVariant: input.imageVariant,
+                env: process.env,
+                platform: hostPlatform,
+                arch: hostArch,
+              }),
+            catch: wrapOpError("create avd"),
+          });
+          yield* service.list.pipe(Effect.ignore);
+          const avds = yield* Effect.promise(() =>
+            listLocalAvds({ platform: hostPlatform, runningAvdToSerial: runningMap }),
+          ).pipe(Effect.orElseSucceed(() => []));
+          return {
+            action: "create",
+            ok: true,
+            summary: `Created AVD '${created.name}' (${created.systemImage})`,
+            targetName: created.name,
+            avds: [...avds],
+          };
+        }
+        case "clone": {
+          const sourceName = input.sourceName ?? DEFAULT_ANDROID_AVD_NAME;
+          const rawSuffix = input.newName ?? input.name;
+          if (!rawSuffix) {
+            return yield* new DeviceOperationError({
+              operation: "clone avd",
+              reason: "invalid_payload",
+              cause: new Error("clone requires `newName` (or `name`)."),
+            });
+          }
+          const targetName =
+            rawSuffix.startsWith(`${DEFAULT_ANDROID_AVD_NAME}_`) || rawSuffix.includes("_")
+              ? rawSuffix
+              : `${DEFAULT_ANDROID_AVD_NAME}_${rawSuffix}`;
+          const cloned = yield* Effect.tryPromise({
+            try: () =>
+              cloneLocalAvd({
+                sourceName,
+                newName: targetName,
+                platform: hostPlatform,
+              }),
+            catch: wrapOpError("clone avd"),
+          });
+          yield* service.list.pipe(Effect.ignore);
+          const avds = yield* Effect.promise(() =>
+            listLocalAvds({ platform: hostPlatform, runningAvdToSerial: runningMap }),
+          ).pipe(Effect.orElseSucceed(() => []));
+          return {
+            action: "clone",
+            ok: true,
+            summary: `Cloned '${sourceName}' to '${cloned.name}'`,
+            targetName: cloned.name,
+            avds: [...avds],
+          };
+        }
+        case "rename": {
+          const sourceName = input.sourceName ?? input.name;
+          const newName = input.newName;
+          if (!sourceName || !newName) {
+            return yield* new DeviceOperationError({
+              operation: "rename avd",
+              reason: "invalid_payload",
+              cause: new Error("rename requires `sourceName` and `newName`."),
+            });
+          }
+          const renamed = yield* Effect.tryPromise({
+            try: () =>
+              renameLocalAvd({
+                sourceName,
+                newName,
+                isRunning: runningMap.has(sourceName),
+                platform: hostPlatform,
+              }),
+            catch: wrapOpError("rename avd"),
+          });
+          yield* service.list.pipe(Effect.ignore);
+          const avds = yield* Effect.promise(() =>
+            listLocalAvds({ platform: hostPlatform, runningAvdToSerial: runningMap }),
+          ).pipe(Effect.orElseSucceed(() => []));
+          return {
+            action: "rename",
+            ok: true,
+            summary: `Renamed AVD '${sourceName}' to '${renamed.name}'`,
+            targetName: renamed.name,
+            avds: [...avds],
+          };
+        }
+        case "delete": {
+          const name = input.name ?? input.sourceName;
+          if (!name) {
+            return yield* new DeviceOperationError({
+              operation: "delete avd",
+              reason: "invalid_payload",
+              cause: new Error("delete requires `name`."),
+            });
+          }
+          yield* Effect.tryPromise({
+            try: () =>
+              deleteLocalAvd({
+                name,
+                confirmDefaultDelete: input.confirmDefaultDelete,
+                isRunning: runningMap.has(name),
+                platform: hostPlatform,
+              }),
+            catch: wrapOpError("delete avd"),
+          });
+          yield* service.list.pipe(Effect.ignore);
+          const avds = yield* Effect.promise(() =>
+            listLocalAvds({ platform: hostPlatform, runningAvdToSerial: runningMap }),
+          ).pipe(Effect.orElseSucceed(() => []));
+          return {
+            action: "delete",
+            ok: true,
+            summary: `Deleted AVD '${name}'`,
+            targetName: name,
+            avds: [...avds],
+          };
+        }
+        case "shutdown": {
+          const targetId =
+            input.deviceId ??
+            (input.name ? runningMap.get(input.name) : undefined) ??
+            runningMap.get(DEFAULT_ANDROID_AVD_NAME);
+          if (!targetId) {
+            return {
+              action: "shutdown",
+              ok: true,
+              summary: "Target emulator is already stopped.",
+            };
+          }
+          yield* service.shutdown({
+            hostId,
+            deviceId: DeviceId.make(targetId),
+            platform: input.platform ?? "android",
+          });
+          return {
+            action: "shutdown",
+            ok: true,
+            summary: `Stopped device '${targetId}'`,
+            targetName: targetId,
+          };
+        }
+        case "reboot": {
+          const targetId =
+            input.deviceId ??
+            (input.name ? runningMap.get(input.name) : undefined) ??
+            runningMap.get(DEFAULT_ANDROID_AVD_NAME);
+          if (!targetId) {
+            return yield* new DeviceNotFoundError({
+              hostId,
+              deviceId: DeviceId.make(input.name ?? DEFAULT_ANDROID_AVD_NAME),
+            });
+          }
+          const ready = yield* service.readiness(hostId);
+          const res = yield* ready.run("adb", ["-s", targetId, "reboot"], { timeoutMs: 10_000 });
+          return {
+            action: "reboot",
+            ok: res.code === 0,
+            summary: res.code === 0 ? `Rebooted '${targetId}'` : `Reboot failed: ${res.stderr}`,
+            targetName: targetId,
+          };
+        }
+        case "upgrade_image": {
+          const upgraded = yield* Effect.tryPromise({
+            try: () =>
+              upgradeAndroidSystemImages({
+                sdkRoot,
+                apiLevel: input.apiLevel,
+                imageVariant: input.imageVariant,
+                env: process.env,
+                platform: hostPlatform,
+                arch: hostArch,
+              }),
+            catch: wrapOpError("upgrade image"),
+          });
+          yield* service.list.pipe(Effect.ignore);
+          return {
+            action: "upgrade_image",
+            ok: true,
+            summary: upgraded.detail,
+            detail: upgraded.systemImage,
+          };
+        }
+      }
+    },
+  );
 
   return {
     ...service,
@@ -2117,6 +2602,8 @@ export const make = Effect.gen(function* () {
     bootstrap,
     bootstrapInspect,
     logs,
+    manage,
+    appendAudit,
     runAgentDeviceCommand,
   };
 });

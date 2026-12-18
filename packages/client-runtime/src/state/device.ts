@@ -32,10 +32,16 @@ export function createDeviceEnvironmentAtoms<R, E>(
       input: {
         readonly threadId: string;
         readonly hostId?: string | undefined;
-        readonly deviceId: string;
+        readonly deviceId?: string | undefined;
       };
     }) =>
-      JSON.stringify([environmentId, "open", input.threadId, input.hostId ?? null, input.deviceId]),
+      JSON.stringify([
+        environmentId,
+        "open",
+        input.threadId,
+        input.hostId ?? null,
+        input.deviceId ?? "__default__",
+      ]),
   };
   return {
     state: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
@@ -107,6 +113,12 @@ export function createDeviceEnvironmentAtoms<R, E>(
     logs: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:device:logs",
       tag: WS_METHODS.deviceLogs,
+    }),
+    manage: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:device:manage",
+      tag: WS_METHODS.deviceManage,
+      scheduler,
+      concurrency,
     }),
   };
 }
