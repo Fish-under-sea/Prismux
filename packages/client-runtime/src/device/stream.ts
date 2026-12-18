@@ -325,8 +325,10 @@ export interface DeviceStreamClient {
   /** Normalized 0..1 coordinates in the displayed frame. */
   readonly sendTouch: (phase: "begin" | "move" | "end", x: number, y: number) => void;
   readonly sendKey: (event: KeyboardEvent, phase: "down" | "up") => void;
-  /** Android only: iOS input is HID key codes, which cannot carry arbitrary text. */
+  /** Sends UTF-8 text on Android or synthesizes ASCII HID keystrokes on iOS. */
   readonly sendText: (text: string) => void;
+  /** Sends Cmd+V (iOS) or KEYCODE_PASTE (Android) after writing to the device clipboard. */
+  readonly sendPasteShortcut: () => void;
   readonly pressButton: (button: DeviceHardwareButton) => void;
   readonly rotate: () => void;
   readonly setOrientation: (orientation: DeviceScreenSize["orientation"]) => void;
@@ -383,6 +385,76 @@ const HID_USAGE_BY_CODE: Readonly<Record<string, number>> = {
   AltRight: 0xe6,
   MetaRight: 0xe7,
 };
+
+const HID_SHIFT_LEFT = 0xe1;
+const HID_META_LEFT = 0xe3;
+const HID_KEY_V = 0x19;
+
+const SHIFTED_ASCII_HID: Readonly<Record<string, number>> = {
+  "!": 0x1e,
+  "@": 0x1f,
+  "#": 0x20,
+  $: 0x21,
+  "%": 0x22,
+  "^": 0x23,
+  "&": 0x24,
+  "*": 0x25,
+  "(": 0x26,
+  ")": 0x27,
+  _: 0x2d,
+  "+": 0x2e,
+  "{": 0x2f,
+  "}": 0x30,
+  "|": 0x31,
+  ":": 0x33,
+  '"': 0x34,
+  "~": 0x35,
+  "<": 0x36,
+  ">": 0x37,
+  "?": 0x38,
+};
+
+const UNSHIFTED_ASCII_HID: Readonly<Record<string, number>> = {
+  " ": 0x2c,
+  "\n": 0x28,
+  "\t": 0x2b,
+  "-": 0x2d,
+  "=": 0x2e,
+  "[": 0x2f,
+  "]": 0x30,
+  "\\": 0x31,
+  ";": 0x33,
+  "'": 0x34,
+  "`": 0x35,
+  ",": 0x36,
+  ".": 0x37,
+  "/": 0x38,
+};
+
+function hidKeyForAsciiChar(
+  ch: string,
+): { readonly usage: number; readonly shift: boolean } | null {
+  const code = ch.charCodeAt(0);
+  if (code >= 97 && code <= 122) return { usage: 0x04 + (code - 97), shift: false };
+  if (code >= 65 && code <= 90) return { usage: 0x04 + (code - 65), shift: true };
+  if (code >= 49 && code <= 57) return { usage: 0x1e + (code - 49), shift: false };
+  if (ch === "0") return { usage: 0x27, shift: false };
+  const unshifted = UNSHIFTED_ASCII_HID[ch];
+  if (unshifted !== undefined) return { usage: unshifted, shift: false };
+  const shifted = SHIFTED_ASCII_HID[ch];
+  if (shifted !== undefined) return { usage: shifted, shift: true };
+  return null;
+}
+
+const ANDROID_CTRL_KEYCODE_BY_KEY: Readonly<Record<string, number>> = {
+  a: 29,
+  c: 31,
+  v: 50,
+  x: 52,
+  z: 54,
+};
+
+const ANDROID_META_CTRL_ON = 4096;
 
 function hidUsageForCode(code: string): number | null {
   if (/^Key[A-Z]$/.test(code)) return 0x04 + (code.charCodeAt(3) - 65);
@@ -1474,13 +1546,39 @@ export function createDeviceStreamClient(
       send(JSON.stringify({ type: "touch", action, x, y }));
     },
     sendKey: (event, phase) => {
+      if (event.isComposing || event.key === "Process" || event.keyCode === 229) return;
       if (avcc) {
         const usage = hidUsageForCode(event.code);
-        if (usage !== null) send(taggedJson(IOS_MSG_KEY, { type: phase, usage }));
+        if (usage !== null) {
+          const modifiers =
+            (event.shiftKey ? 1 : 0) |
+            (event.ctrlKey ? 2 : 0) |
+            (event.altKey ? 4 : 0) |
+            (event.metaKey ? 8 : 0);
+          send(
+            taggedJson(
+              IOS_MSG_KEY,
+              modifiers > 0 ? { type: phase, usage, modifiers } : { type: phase, usage },
+            ),
+          );
+        }
         return;
       }
       if (phase !== "down") return;
       if (event.key === "Escape") return send(JSON.stringify({ type: "back" }));
+      if ((event.ctrlKey || event.metaKey) && !event.altKey) {
+        const ctrlKeycode = ANDROID_CTRL_KEYCODE_BY_KEY[event.key.toLowerCase()];
+        if (ctrlKeycode !== undefined) {
+          send(
+            JSON.stringify({
+              type: "key",
+              keycode: ctrlKeycode,
+              metaState: ANDROID_META_CTRL_ON,
+            }),
+          );
+          return;
+        }
+      }
       const keycode = ANDROID_KEYCODE_BY_KEY[event.key];
       if (keycode !== undefined) return send(JSON.stringify({ type: "key", keycode }));
       if (event.key.length === 1 && !event.metaKey && !event.ctrlKey) {
@@ -1488,7 +1586,18 @@ export function createDeviceStreamClient(
       }
     },
     sendText: (text) => {
-      if (avcc) return;
+      if (!text) return;
+      if (avcc) {
+        for (const character of text) {
+          const mapped = hidKeyForAsciiChar(character);
+          if (!mapped) continue;
+          if (mapped.shift) send(taggedJson(IOS_MSG_KEY, { type: "down", usage: HID_SHIFT_LEFT }));
+          send(taggedJson(IOS_MSG_KEY, { type: "down", usage: mapped.usage }));
+          send(taggedJson(IOS_MSG_KEY, { type: "up", usage: mapped.usage }));
+          if (mapped.shift) send(taggedJson(IOS_MSG_KEY, { type: "up", usage: HID_SHIFT_LEFT }));
+        }
+        return;
+      }
       let chunk = "";
       let chunkBytes = 0;
       let sentChunks = 0;
@@ -1504,6 +1613,16 @@ export function createDeviceStreamClient(
         chunkBytes += characterBytes;
       }
       if (chunk.length > 0) send(JSON.stringify({ type: "text", text: chunk }));
+    },
+    sendPasteShortcut: () => {
+      if (avcc) {
+        send(taggedJson(IOS_MSG_KEY, { type: "down", usage: HID_META_LEFT }));
+        send(taggedJson(IOS_MSG_KEY, { type: "down", usage: HID_KEY_V, modifiers: 8 }));
+        send(taggedJson(IOS_MSG_KEY, { type: "up", usage: HID_KEY_V, modifiers: 8 }));
+        send(taggedJson(IOS_MSG_KEY, { type: "up", usage: HID_META_LEFT }));
+        return;
+      }
+      send(JSON.stringify({ type: "key", keycode: 279 }));
     },
     pressButton: (button) => {
       if (avcc) {

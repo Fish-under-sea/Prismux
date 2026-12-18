@@ -1,9 +1,14 @@
 import {
-  OrchestratorMcpFailure,
+  DeviceManageInput,
+  DeviceManageResult,
   DeviceToolActInput,
   DeviceToolActResult,
+  DeviceToolAppInput,
+  DeviceToolAppResult,
   DeviceToolCloseInput,
   DeviceToolError,
+  DeviceToolFileInput,
+  DeviceToolFileResult,
   DeviceToolInspectInput,
   DeviceToolInspectResult,
   DeviceToolListResult,
@@ -12,7 +17,13 @@ import {
   DeviceToolRecordInput,
   DeviceToolRecordResult,
   DeviceToolScreenshotResult,
+  DeviceToolShellInput,
+  DeviceToolShellResult,
+  DeviceToolStatusResult,
+  DeviceToolSystemInput,
+  DeviceToolSystemResult,
   DeviceToolTargetInput,
+  OrchestratorMcpFailure,
 } from "@prismux/core-contracts";
 import * as Schema from "effect/Schema";
 import * as FileSystem from "effect/FileSystem";
@@ -56,7 +67,7 @@ const DeviceListTool = Tool.make("device_list", {
 
 const DeviceOpenTool = Tool.make("device_open", {
   description:
-    "Open a simulator or emulator for this thread. Pass `deviceId` and `hostId` from `device_list` (or omit `deviceId` to pick/auto-boot the first available device). Boots it if needed, reveals it in the user's right-sidebar Device panel (`reveal` defaults to true), and enables structured debugging with `device_inspect`, `device_act`, `device_screenshot`, and `device_record`.",
+    "Open a simulator or emulator for this thread. Pass `deviceId` and `hostId` from `device_list`, or omit `deviceId` to open the global shared default emulator (`prismux_pixel` on Android, auto-created if missing). Boots it if needed, reveals it in the user's right-sidebar Device panel (`reveal` defaults to true), and enables structured debugging with `device_status`, `device_inspect`, `device_act`, `device_shell`, `device_app`, `device_file`, `device_system`, `device_screenshot`, and `device_record`.",
   parameters: DeviceToolOpenInput,
   success: DeviceToolOpenResult,
   failure: DeviceToolFailure,
@@ -76,9 +87,24 @@ const DeviceOpenTool = Tool.make("device_open", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutDevice);
 
+const DeviceStatusTool = Tool.make("device_status", {
+  description:
+    "Read the current control ownership (`agent` | `human` | `unclaimed`), generation counter, root/Play Store capabilities, and live settings/network diagnostics for an open device.",
+  parameters: DeviceToolTargetInput,
+  success: DeviceToolStatusResult,
+  failure: DeviceToolFailure,
+  dependencies,
+})
+  .annotate(Tool.Title, "Device status")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutDevice);
+
 const DeviceInspectTool = Tool.make("device_inspect", {
   description:
-    "Inspect an open mobile simulator/emulator directly via MCP (no shell required): `snapshot` returns the interactive accessibility tree with `@eN` refs and current app metadata, `logs` streams Android logcat / iOS simulator logs, and `apps` lists installed apps.",
+    "Inspect an open mobile simulator/emulator directly via MCP: `snapshot` returns the interactive accessibility tree with `@eN` refs, current app metadata and control generation; `logs` streams Android logcat / iOS simulator logs; `apps` lists installed apps; `window_stack` inspects Activity/Window stacks; `processes` lists processes & memory; `network` reports network/proxy/reverse-port diagnostics.",
   parameters: DeviceToolInspectInput,
   success: DeviceToolInspectResult,
   failure: DeviceToolFailure,
@@ -93,7 +119,7 @@ const DeviceInspectTool = Tool.make("device_inspect", {
 
 const DeviceActTool = Tool.make("device_act", {
   description:
-    "Perform structured UI and app actions on an open simulator/emulator directly via MCP (no shell required): `launch_app`, `terminate_app`, `open_url`, `tap` (by `@eN` ref or x/y), `type`, `swipe`, `press_key`, `alert`, or `appearance`. Respects user takeover control locks.",
+    "Perform structured UI and app actions on an open simulator/emulator directly via MCP: `launch_app`, `terminate_app`, `open_url`, `tap` (by `@eN` ref or x/y), `type`, `swipe`, `press_key`, `alert`, or `appearance`. Enforces human takeover locks and fresh snapshot generation checks.",
   parameters: DeviceToolActInput,
   success: DeviceToolActResult,
   failure: DeviceToolFailure,
@@ -102,6 +128,81 @@ const DeviceActTool = Tool.make("device_act", {
   .annotate(Tool.Title, "Act on device")
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutDevice);
+
+const DeviceShellTool = Tool.make("device_shell", {
+  description:
+    "Run a shell command inside an open simulator/emulator with automatic root (`uid=0` via `adb root` / `su 0`) on local root-capable emulators. Supports timeout, output caps, and background streaming jobs (`background: true` -> `jobId` with `jobAction: 'status' | 'logs' | 'stop'`). Respects human takeover locks and remote privilege guard.",
+  parameters: DeviceToolShellInput,
+  success: DeviceToolShellResult,
+  failure: DeviceToolFailure,
+  dependencies,
+})
+  .annotate(Tool.Title, "Device shell")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutDevice);
+
+const DeviceAppTool = Tool.make("device_app", {
+  description:
+    "Manage apps on an open device: `install` (local APK/app or HTTP URL), `uninstall`, `clear_data`, `start` (optional Activity), `stop`, `list`, `info`, `permissions`, and `list_data` (reads `/data/data/<pkg>` as root on local Android emulators).",
+  parameters: DeviceToolAppInput,
+  success: DeviceToolAppResult,
+  failure: DeviceToolFailure,
+  dependencies,
+})
+  .annotate(Tool.Title, "Manage device apps")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutDevice);
+
+const DeviceFileTool = Tool.make("device_file", {
+  description:
+    "Transfer and inspect files on an open Android emulator (`push`, `pull`, `ls`, `read`, `rm`), with transparent root staging for `/data/data/*` and `/system/*` on local root-capable emulators.",
+  parameters: DeviceToolFileInput,
+  success: DeviceToolFileResult,
+  failure: DeviceToolFailure,
+  dependencies,
+})
+  .annotate(Tool.Title, "Device files")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutDevice);
+
+const DeviceSystemTool = Tool.make("device_system", {
+  description:
+    "Read and configure device OS state natively: Android `settings_get`/`settings_put`, `ime_list`/`ime_set`/`ime_restore`, non-hijacking `input_text`/`input_key`, `clipboard_get`/`clipboard_set`, `permission_grant`/`permission_revoke`, `appops`, `proxy_set`/`proxy_sync`, `port_reverse`/`port_reverse_remove`, `locale_set`, `network_diagnostics`, and `broadcast`.",
+  parameters: DeviceToolSystemInput,
+  success: DeviceToolSystemResult,
+  failure: DeviceToolFailure,
+  dependencies,
+})
+  .annotate(Tool.Title, "Device system controls")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutDevice);
+
+const DeviceManageTool = Tool.make("device_manage", {
+  description:
+    "Manage local Android emulators/AVDs: `list_avds`, `create` (`imageVariant: 'root' | 'playstore'`), `clone` (copy `prismux_pixel` for isolated experiments), `rename`, `delete` (requires `confirmDefaultDelete: true` for `prismux_pixel`), `reboot`, `shutdown`, and `upgrade_image` (update SDK system images via sdkmanager).",
+  parameters: DeviceManageInput,
+  success: DeviceManageResult,
+  failure: DeviceToolFailure,
+  dependencies,
+})
+  .annotate(Tool.Title, "Manage emulator lifecycle")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutDevice);
@@ -137,7 +238,7 @@ export const DeviceScreenshotTool = Tool.make("device_screenshot", {
 
 const DeviceCloseTool = Tool.make("device_close", {
   description:
-    "Remove a device from this thread's Device panel. `shutdown=true` also turns it off.",
+    "Remove a device from this thread's Device panel. `shutdown=true` turns it off when no other thread shares the device.",
   parameters: DeviceToolCloseInput,
   success: Schema.Record(Schema.String, Schema.Never),
   failure: DeviceToolFailure,
@@ -153,8 +254,14 @@ const DeviceCloseTool = Tool.make("device_close", {
 export const DeviceStandardToolkit = Toolkit.make(
   DeviceListTool,
   DeviceOpenTool,
+  DeviceStatusTool,
   DeviceInspectTool,
   DeviceActTool,
+  DeviceShellTool,
+  DeviceAppTool,
+  DeviceFileTool,
+  DeviceSystemTool,
+  DeviceManageTool,
   DeviceRecordTool,
   DeviceCloseTool,
 );
@@ -164,8 +271,14 @@ export const DeviceScreenshotToolkit = Toolkit.make(DeviceScreenshotTool);
 export const DeviceToolkit = Toolkit.make(
   DeviceListTool,
   DeviceOpenTool,
+  DeviceStatusTool,
   DeviceInspectTool,
   DeviceActTool,
+  DeviceShellTool,
+  DeviceAppTool,
+  DeviceFileTool,
+  DeviceSystemTool,
+  DeviceManageTool,
   DeviceRecordTool,
   DeviceScreenshotTool,
   DeviceCloseTool,

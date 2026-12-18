@@ -260,6 +260,10 @@ describe("StorageTreemapSection drill-down and cleanup builders", () => {
     expect(html).toContain("storage-scope-tab-projects");
     expect(html).toContain("storage-scope-tab-all");
     expect(html).toContain("Auto-cleanup rules");
+    expect(html).toContain('data-storage-quota-guard="1"');
+    expect(html).toContain('data-storage-guardrail-grid="1"');
+    expect(html).toContain("sm:grid-cols-2");
+    expect(html).toContain("xl:grid-cols-3");
   });
 
   it("collects scoped cleanable items recursively without crossing protected boundaries and resolves surge jump paths", () => {

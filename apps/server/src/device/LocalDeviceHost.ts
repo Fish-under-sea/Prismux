@@ -38,6 +38,11 @@ import { writeFileStringAtomically } from "@prismux/core-shared/atomicWrite";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import {
+  detectHostHttpProxy,
+  listLocalAvds,
+  normalizeProxyForAndroidEmulator,
+} from "./AndroidAvdManager.ts";
+import {
   type HiddenEmulatorSpawnHandle,
   readPersistedBootstrapSdkRoot,
   spawnHiddenAndroidEmulator,
@@ -1179,6 +1184,15 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
         });
       }
       const env = yield* currentHubEnvironment;
+      const [avdInfos, rawHostProxy] = yield* Effect.promise(() =>
+        Promise.all([
+          listLocalAvds({ env, platform: hostPlatform }).catch(() => []),
+          detectHostHttpProxy(env, hostPlatform).catch(() => null),
+        ]),
+      );
+      const avdMeta = avdInfos.find((entry) => entry.name === device.name);
+      const emulatorProxy = normalizeProxyForAndroidEmulator(rawHostProxy);
+      const supportsRoot = avdMeta ? avdMeta.supportsRoot : true;
       const handle = yield* Effect.tryPromise({
         try: () =>
           spawnHiddenAndroidEmulator({
@@ -1187,6 +1201,8 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
             port,
             env,
             extraArgsRaw: env.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS,
+            httpProxy: emulatorProxy,
+            writableSystem: supportsRoot,
             platform: hostPlatform,
           }),
         catch: (cause) =>
@@ -1225,6 +1241,30 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
             { timeoutMs: 4_000 },
           );
           if (bootRes.code === 0 && bootRes.stdout.trim() === "1") {
+            if (supportsRoot) {
+              yield* run("adb", ["-s", handle.serial, "root"], { timeoutMs: 5_000 }).pipe(
+                Effect.ignore,
+              );
+              yield* run("adb", ["-s", handle.serial, "wait-for-device"], {
+                timeoutMs: 5_000,
+              }).pipe(Effect.ignore);
+            }
+            if (emulatorProxy) {
+              yield* run(
+                "adb",
+                [
+                  "-s",
+                  handle.serial,
+                  "shell",
+                  "settings",
+                  "put",
+                  "global",
+                  "http_proxy",
+                  emulatorProxy,
+                ],
+                { timeoutMs: 4_000 },
+              ).pipe(Effect.ignore);
+            }
             return handle.serial;
           }
         }

@@ -1245,6 +1245,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("emulator idle timeout shutdown reclaim memory ram battery")],
   },
   {
+    id: "device-remote-privileged-control",
+    title: msg("Allow privileged control on remote hosts"),
+    to: "/settings/browser",
+    targetId: "devices",
+    searchTerms: [msg("remote host ssh cloud emulator shell root privileged device control")],
+  },
+  {
     id: "device-hub",
     title: msg("Use devices"),
     to: "/settings/browser",

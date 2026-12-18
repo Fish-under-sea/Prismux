@@ -162,12 +162,18 @@ it.effect("registers the device tools and returns the screenshot as image conten
       const names = server.tools.map(({ tool }) => tool.name).toSorted();
       expect(names).toEqual([
         "device_act",
+        "device_app",
         "device_close",
+        "device_file",
         "device_inspect",
         "device_list",
+        "device_manage",
         "device_open",
         "device_record",
         "device_screenshot",
+        "device_shell",
+        "device_status",
+        "device_system",
       ]);
 
       const callWith = (capabilities: ReadonlyArray<McpInvocationContext.McpCapability>) =>
@@ -856,8 +862,16 @@ describe("structured server-side mobile debugging MCP tools", () => {
             const blocked = yield* call("device_act", { action: "tap", ref: "@e1" });
             expect(blocked.isError).toBe(true);
             expect((blocked.content[0] as { text?: string })?.text ?? "").toContain(
-              "用户正在接管控制",
+              "A human controls this device",
             );
+
+            // device_status reports ownership and capability flags cleanly
+            const statusRes = yield* call("device_status", {});
+            expect(statusRes.isError).toBe(false);
+            expect(statusRes.structuredContent).toMatchObject({
+              control: { owner: "unclaimed", ownedByCaller: false },
+              capabilities: { isLocalHost: true, privilegedControlAllowed: true },
+            });
 
             // Hand back to AI -> succeeds again
             controlMode = "ai";

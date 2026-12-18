@@ -1,4 +1,3 @@
-import { managedCapabilityDenial } from "@prismux/client-runtime/contract-labels";
 import { DeviceBootstrapPanel } from "../device/DeviceBootstrapPanel";
 import { DeviceHostUpdates } from "../device/DeviceHostUpdates";
 import { DeviceToolVersions } from "../device/DeviceToolVersions";
@@ -35,22 +34,19 @@ import {
   type PreviewAppearancePreference,
   type PreviewViewportSetting,
 } from "@prismux/core-contracts";
-import { usePrimaryManagedPolicy } from "~/state/managedPolicy";
 import { isValidSearchUrlTemplate } from "@prismux/core-shared/preview";
 import { PREVIEW_VIEWPORT_PRESETS } from "@prismux/core-shared/previewViewport";
 import { MoreVertical, Plus as PlusIcon } from "lucide-react";
-import * as Schema from "effect/Schema";
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m as resolveNow, type MessageResolver } from "../../i18n/messages";
 import { getI18nSnapshot, subscribeI18n } from "../../i18n/runtime";
 import { formatBrowserProfileLabel } from "../../lib/browserProfileLabel";
 
 import { ScreenRotationIcon } from "~/browser/ScreenRotationIcon";
-import { resolveEnvironmentOptionLabel } from "~/components/BranchToolbar.logic";
 import { previewBridge } from "~/components/preview/previewBridge";
 import { cn, randomUUID } from "~/lib/utils";
-import { useEnvironments, usePrimaryEnvironment } from "~/state/environments";
+import { useEnvironments } from "~/state/environments";
 import { deviceEnvironment, useDeviceState } from "~/state/device";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -66,16 +62,7 @@ import {
 import { isElectron } from "../../env";
 
 import { Badge } from "../ui/badge";
-import {
-  Menu,
-  MenuGroup,
-  MenuGroupLabel,
-  MenuItem,
-  MenuPopup,
-  MenuSeparator,
-  MenuTrigger,
-} from "../ui/menu";
-import { readLocalApi } from "~/localApi";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 
 import { toastManager } from "../ui/toast";
 import {
@@ -103,7 +90,6 @@ import { Switch } from "../ui/switch";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   getClientSettings,
-  persistClientSettingsUpdate,
   useClientSettings,
   useClientSettingsHydrated,
   useUpdatePrimarySettings,
@@ -147,6 +133,7 @@ export const BROWSER_SETTINGS_TAB_ANCHORS = {
     "device-hub",
     "agent-device-access",
     "device-idle-shutdown",
+    "device-remote-privileged-control",
     "device-sources",
     "device-platform-support",
   ],
@@ -205,17 +192,6 @@ const APPEARANCE_LABELS: Readonly<Record<PreviewAppearancePreference, string>> =
 };
 
 const zoomLabel = (zoomFactor: number) => `${Math.round(zoomFactor * 100)}%`;
-
-/** IPC carries reason tokens inside messages; treat unknown tokens as read failures without exposing raw
- * text. */
-class ProfileLimitReachedError extends Schema.TaggedError<ProfileLimitReachedError>()(
-  "ProfileLimitReachedError",
-  {},
-) {
-  override get message(): string {
-    return "Browser profile limit reached.";
-  }
-}
 
 const viewportSelectValue = (viewport: PreviewViewportSetting): string => {
   if (viewport._tag === "fill") return FILL_VALUE;
@@ -829,6 +805,7 @@ function DeviceIntegrationSettings() {
           enabled={settings.enableDeviceSupport}
           agentAccessEnabled={settings.enableAgentDeviceAccess}
           idleShutdownMinutes={settings.deviceIdleShutdownMinutes}
+          allowRemotePrivileged={settings.allowRemoteDevicePrivilegedControl}
         />
       </SettingsSection>
       <DeviceSourcesSettings supportsEas={false} supportsSimlock={false} />
@@ -841,11 +818,13 @@ function DeviceIntegrationControls({
   enabled,
   agentAccessEnabled,
   idleShutdownMinutes,
+  allowRemotePrivileged,
 }: {
   environmentId: EnvironmentId | null;
   enabled: boolean;
   agentAccessEnabled: boolean;
   idleShutdownMinutes: number;
+  allowRemotePrivileged: boolean;
 }) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
@@ -1076,6 +1055,25 @@ function DeviceIntegrationControls({
               <SelectItem value="0">{gt("Never")}</SelectItem>
             </SelectPopup>
           </Select>
+        }
+      />
+      <SettingsRow
+        {...searchableSetting("device-remote-privileged-control")}
+        serverScoped
+        settingKeys={["allowRemoteDevicePrivilegedControl"]}
+        description={gt(
+          "Local emulators allow root shell, app data, and system control by default. Turn this on only if you want agents to run privileged shell/file/app commands on remote SSH or cloud device hosts.",
+        )}
+        control={
+          <ScopedSwitch
+            settingKeys={["allowRemoteDevicePrivilegedControl"]}
+            checked={allowRemotePrivileged}
+            disabled={!canConfigure || projectScope || !loaded || !enabled}
+            aria-label={gt("Allow privileged control on remote hosts")}
+            onCheckedChange={(checked) =>
+              void updateSettings({ allowRemoteDevicePrivilegedControl: Boolean(checked) })
+            }
+          />
         }
       />
       {environmentId ? (

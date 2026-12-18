@@ -1,5 +1,6 @@
 import { DeviceHostUpdates } from "./DeviceHostUpdates";
 import type {
+  DeviceImageVariant,
   DevicePlatform,
   DeviceServiceState,
   DeviceSummary,
@@ -10,10 +11,18 @@ import {
   Bot,
   CircleAlert,
   Clock,
+  Copy,
+  Download,
+  MoreVertical,
+  Pencil,
   Play,
+  Plus,
   Power,
   RefreshCw,
+  ShieldCheck,
   Smartphone,
+  Store,
+  Trash2,
   Wrench,
   X,
 } from "lucide-react";
@@ -27,7 +36,10 @@ import {
   useRightPanelStore,
   type RightPanelSurface,
 } from "~/rightPanelStore";
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
+import { Input } from "~/components/ui/input";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "~/components/ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { Spinner } from "~/components/ui/spinner";
@@ -67,8 +79,18 @@ export function DevicePanel(props: {
   const open = useAtomCommand(deviceEnvironment.open);
   const close = useAtomCommand(deviceEnvironment.close);
   const shutdown = useAtomCommand(deviceEnvironment.shutdown);
+  const manage = useAtomCommand(deviceEnvironment.manage, { reportFailure: false });
   const [refreshingList, setRefreshingList] = useState(false);
   const [stoppingDeviceKey, setStoppingDeviceKey] = useState<string | null>(null);
+  const [managingDeviceKey, setManagingDeviceKey] = useState<string | null>(null);
+  const [showCreateAvd, setShowCreateAvd] = useState(false);
+  const [newAvdName, setNewAvdName] = useState("");
+  const [newAvdVariant, setNewAvdVariant] = useState<DeviceImageVariant>("root");
+  const [renamingDevice, setRenamingDevice] = useState<{
+    readonly avdName: string;
+    readonly value: string;
+  } | null>(null);
+  const [confirmDeleteDefault, setConfirmDeleteDefault] = useState<string | null>(null);
   const localizeHostLabel = (hostId: string): string => {
     const host = state.hosts.find((candidate) => candidate.id === hostId);
     if (!host) return gt("Device host");
@@ -116,6 +138,12 @@ export function DevicePanel(props: {
           entry.threadId === activeSession.threadId &&
           entry.hostId === activeSession.hostId &&
           entry.deviceId === activeSession.deviceId,
+      )
+    : undefined;
+  const activeControlState = activeSession
+    ? (state.controlStates ?? []).find(
+        (entry) =>
+          entry.hostId === activeSession.hostId && entry.deviceId === activeSession.deviceId,
       )
     : undefined;
   const activeDevice = activeSession
@@ -232,6 +260,30 @@ export function DevicePanel(props: {
     void list({ environmentId, input: {} }).finally(() => setRefreshingList(false));
   };
 
+  const runManageAction = (
+    key: string,
+    input: Parameters<typeof manage>[0]["input"],
+    onSuccess?: () => void,
+  ) => {
+    if (managingDeviceKey !== null) return;
+    setManagingDeviceKey(key);
+    const settleOperation = startOperation(null);
+    void manage({ environmentId, input })
+      .then((result) => {
+        if (result._tag === "Failure") {
+          settleOperation(formatEnvironmentQueryError(result.cause));
+        } else if (!result.value.ok) {
+          settleOperation(result.value.summary);
+        } else {
+          settleOperation(null);
+          onSuccess?.();
+        }
+      })
+      .finally(() => {
+        setManagingDeviceKey(null);
+      });
+  };
+
   const bootingDevices =
     state.bootingDevices?.filter((device) => device.threadId === threadId) ?? [];
   const { ready: hostReady, busy: hostBusy } = deviceHubReadiness(state);
@@ -319,6 +371,7 @@ export function DevicePanel(props: {
               hostDiagnostics={
                 diagnostics.find(({ hostId }) => hostId === activeDevice.hostId)?.detail
               }
+              controlState={activeControlState}
               sessionActivity={activeSessionActivity}
               visible={props.visible}
               onFloat={floatActive}
@@ -404,6 +457,21 @@ export function DevicePanel(props: {
                           <TooltipTrigger
                             render={
                               <Button
+                                variant={showCreateAvd ? "secondary" : "ghost"}
+                                size="icon-xs"
+                                aria-label={gt("Create emulator")}
+                                onClick={() => setShowCreateAvd((open) => !open)}
+                              />
+                            }
+                          >
+                            <Plus className="size-3.5" />
+                          </TooltipTrigger>
+                          <TooltipPopup>{gt("Create emulator")}</TooltipPopup>
+                        </Tooltip>
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={
+                              <Button
                                 variant="ghost"
                                 size="icon-xs"
                                 aria-label={gt("Refresh devices")}
@@ -443,6 +511,83 @@ export function DevicePanel(props: {
                         </Tooltip>
                       </div>
                     </div>
+
+                    {showCreateAvd ? (
+                      <form
+                        data-device-create-avd-form="1"
+                        className="pmx-artifact-card flex flex-col gap-2.5 rounded-2xl p-3.5"
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          const trimmed = newAvdName.trim();
+                          if (!trimmed) return;
+                          runManageAction(
+                            "create",
+                            {
+                              action: "create",
+                              name: trimmed,
+                              imageVariant: newAvdVariant,
+                            },
+                            () => {
+                              setNewAvdName("");
+                              setShowCreateAvd(false);
+                            },
+                          );
+                        }}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-foreground">
+                            {gt("Create Android emulator")}
+                          </span>
+                          <Button
+                            type="button"
+                            size="icon-xs"
+                            variant="ghost"
+                            aria-label={gt("Close")}
+                            onClick={() => setShowCreateAvd(false)}
+                          >
+                            <X className="size-3.5" />
+                          </Button>
+                        </div>
+                        <Input
+                          size="compact"
+                          font="mono"
+                          placeholder={gt("AVD name (e.g. prismux_playstore)")}
+                          value={newAvdName}
+                          disabled={managingDeviceKey !== null}
+                          onChange={(event) => setNewAvdName(event.target.value)}
+                        />
+                        <div className="flex flex-wrap gap-1.5">
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant={newAvdVariant === "root" ? "secondary" : "outline"}
+                            onClick={() => setNewAvdVariant("root")}
+                          >
+                            <ShieldCheck className="size-3" />
+                            <span>{gt("Root dev (google_apis)")}</span>
+                          </Button>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant={newAvdVariant === "playstore" ? "secondary" : "outline"}
+                            onClick={() => setNewAvdVariant("playstore")}
+                          >
+                            <Store className="size-3" />
+                            <span>{gt("Google Play")}</span>
+                          </Button>
+                        </div>
+                        <div className="flex justify-end gap-1.5">
+                          <Button
+                            type="submit"
+                            size="xs"
+                            disabled={managingDeviceKey !== null || !newAvdName.trim()}
+                          >
+                            {managingDeviceKey === "create" ? <Spinner size="xs" /> : null}
+                            <span>{gt("Create")}</span>
+                          </Button>
+                        </div>
+                      </form>
+                    ) : null}
 
                     {showBootstrapDrawer ? (
                       <DeviceBootstrapPanel
@@ -499,14 +644,194 @@ export function DevicePanel(props: {
                                   />
                                 </span>
                                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                                  <span className="truncate text-sm font-medium text-foreground">
-                                    {device.name}
-                                  </span>
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span className="truncate text-sm font-medium text-foreground">
+                                      {device.name}
+                                    </span>
+                                    {device.isDefault ? (
+                                      <Badge size="sm" variant="secondary">
+                                        {gt("Global default")}
+                                      </Badge>
+                                    ) : null}
+                                    {device.supportsRoot ? (
+                                      <Badge size="sm" variant="outline">
+                                        <ShieldCheck className="size-2.5" />
+                                        <span>{gt("Root")}</span>
+                                      </Badge>
+                                    ) : null}
+                                    {device.hasPlayStore ? (
+                                      <Badge size="sm" variant="outline">
+                                        <Store className="size-2.5" />
+                                        <span>{gt("Play Store")}</span>
+                                      </Badge>
+                                    ) : null}
+                                    {(device.leaseCount ?? 0) > 1 ? (
+                                      <Badge size="sm" variant="outline">
+                                        {gt("{count} threads", { count: device.leaseCount })}
+                                      </Badge>
+                                    ) : null}
+                                  </div>
                                   <span className="truncate text-xs text-secondary-label">
                                     {`${hostText} · ${device.version} · ${stateText}`}
                                   </span>
+                                  {renamingDevice &&
+                                  renamingDevice.avdName === (device.avdName ?? device.name) ? (
+                                    <form
+                                      className="mt-1.5 flex items-center gap-1.5"
+                                      onSubmit={(event) => {
+                                        event.preventDefault();
+                                        const nextName = renamingDevice.value.trim();
+                                        if (!nextName || nextName === renamingDevice.avdName) {
+                                          setRenamingDevice(null);
+                                          return;
+                                        }
+                                        runManageAction(
+                                          key,
+                                          {
+                                            action: "rename",
+                                            name: renamingDevice.avdName,
+                                            newName: nextName,
+                                          },
+                                          () => setRenamingDevice(null),
+                                        );
+                                      }}
+                                    >
+                                      <Input
+                                        size="compact"
+                                        font="mono"
+                                        className="min-w-0 flex-1"
+                                        value={renamingDevice.value}
+                                        onChange={(event) =>
+                                          setRenamingDevice({
+                                            avdName: renamingDevice.avdName,
+                                            value: event.target.value,
+                                          })
+                                        }
+                                      />
+                                      <Button type="submit" size="xs" variant="outline">
+                                        {gt("Save")}
+                                      </Button>
+                                      <Button
+                                        type="button"
+                                        size="xs"
+                                        variant="ghost"
+                                        onClick={() => setRenamingDevice(null)}
+                                      >
+                                        {gt("Cancel")}
+                                      </Button>
+                                    </form>
+                                  ) : null}
+                                  {confirmDeleteDefault === (device.avdName ?? device.name) ? (
+                                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5 rounded-lg border border-destructive/30 bg-destructive/10 px-2 py-1 text-2xs text-destructive">
+                                      <span>{gt("Delete default emulator?")}</span>
+                                      <Button
+                                        size="xs"
+                                        variant="destructive"
+                                        onClick={() =>
+                                          runManageAction(
+                                            key,
+                                            {
+                                              action: "delete",
+                                              name: device.avdName ?? device.name,
+                                              confirmDefaultDelete: true,
+                                            },
+                                            () => setConfirmDeleteDefault(null),
+                                          )
+                                        }
+                                      >
+                                        {gt("Confirm")}
+                                      </Button>
+                                      <Button
+                                        size="xs"
+                                        variant="ghost"
+                                        onClick={() => setConfirmDeleteDefault(null)}
+                                      >
+                                        {gt("Cancel")}
+                                      </Button>
+                                    </div>
+                                  ) : null}
                                 </div>
                                 <div className="flex shrink-0 items-center gap-1.5">
+                                  {device.hostId === "local" &&
+                                  device.platform === "android" &&
+                                  !device.physical ? (
+                                    <Menu>
+                                      <MenuTrigger
+                                        render={
+                                          <Button
+                                            variant="ghost"
+                                            size="icon-xs"
+                                            disabled={managingDeviceKey !== null}
+                                            aria-label={gt("Manage {name}", { name: device.name })}
+                                          />
+                                        }
+                                      >
+                                        {managingDeviceKey === key ? (
+                                          <Spinner size="xs" />
+                                        ) : (
+                                          <MoreVertical className="size-3.5" />
+                                        )}
+                                      </MenuTrigger>
+                                      <MenuPopup align="end">
+                                        <MenuItem
+                                          onClick={() => {
+                                            const source = device.avdName ?? device.name;
+                                            const suffix = String(Date.now()).slice(-4);
+                                            runManageAction(key, {
+                                              action: "clone",
+                                              sourceName: source,
+                                              newName: `${source}_${suffix}`,
+                                            });
+                                          }}
+                                        >
+                                          <Copy className="size-3.5" />
+                                          <T>Clone emulator</T>
+                                        </MenuItem>
+                                        {!device.booted ? (
+                                          <MenuItem
+                                            onClick={() => {
+                                              const avd = device.avdName ?? device.name;
+                                              setRenamingDevice({ avdName: avd, value: avd });
+                                            }}
+                                          >
+                                            <Pencil className="size-3.5" />
+                                            <T>Rename emulator</T>
+                                          </MenuItem>
+                                        ) : null}
+                                        <MenuItem
+                                          onClick={() =>
+                                            runManageAction(key, {
+                                              action: "upgrade_image",
+                                              imageVariant: device.hasPlayStore
+                                                ? "playstore"
+                                                : "root",
+                                            })
+                                          }
+                                        >
+                                          <Download className="size-3.5" />
+                                          <T>Upgrade system image</T>
+                                        </MenuItem>
+                                        <MenuSeparator />
+                                        <MenuItem
+                                          variant="destructive"
+                                          onClick={() => {
+                                            const avd = device.avdName ?? device.name;
+                                            if (device.isDefault) {
+                                              setConfirmDeleteDefault(avd);
+                                              return;
+                                            }
+                                            runManageAction(key, {
+                                              action: "delete",
+                                              name: avd,
+                                            });
+                                          }}
+                                        >
+                                          <Trash2 className="size-3.5" />
+                                          <T>Delete emulator</T>
+                                        </MenuItem>
+                                      </MenuPopup>
+                                    </Menu>
+                                  ) : null}
                                   {device.booted && !device.physical ? (
                                     <Tooltip>
                                       <TooltipTrigger
@@ -718,7 +1043,12 @@ function groupDevices(state: DeviceServiceState) {
   for (const platform of ["ios", "android"] as const) {
     const devices = state.devices
       .filter((device) => device.platform === platform)
-      .toSorted((a, b) => Number(b.booted) - Number(a.booted) || a.name.localeCompare(b.name));
+      .toSorted(
+        (a, b) =>
+          Number(b.booted) - Number(a.booted) ||
+          Number(b.isDefault === true) - Number(a.isDefault === true) ||
+          a.name.localeCompare(b.name),
+      );
     if (devices.length > 0) groups.push({ platform, devices });
   }
   return groups;

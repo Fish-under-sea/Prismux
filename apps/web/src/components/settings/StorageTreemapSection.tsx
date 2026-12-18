@@ -935,9 +935,12 @@ export function StorageTreemapSection({
         </div>
 
         {/* C-Drive Auto Quota Guard Bar + Safe Cleanup Actions */}
-        <div className="border-t border-border/60 bg-muted/10 px-4 py-4 sm:px-5">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <div className="min-w-0 flex-1 space-y-2">
+        <div
+          data-storage-quota-guard="1"
+          className="border-t border-border/60 bg-muted/10 px-4 py-4 sm:px-5"
+        >
+          <div className="flex flex-col gap-3">
+            <div className="min-w-0 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
                   <ShieldCheckIcon className="size-3.5 text-muted-foreground" />
@@ -973,25 +976,6 @@ export function StorageTreemapSection({
                   style={{ width: `${quotaRatioPercent}%` }}
                 />
               </div>
-              {inventory && inventory.policies.length > 0 ? (
-                <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                  {inventory.policies.map((policy) => (
-                    <span
-                      key={policy.id}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-border/60 bg-card/70 px-2 py-0.5 text-3xs text-muted-foreground"
-                    >
-                      <span
-                        className={cn(
-                          "size-1.5 rounded-full",
-                          policy.active ? "bg-success" : "bg-muted-foreground/45",
-                        )}
-                      />
-                      <span className="text-foreground/90">{policy.label}</span>
-                      <span className="font-mono tabular-nums">{policy.limitLabel}</span>
-                    </span>
-                  ))}
-                </div>
-              ) : null}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -1100,6 +1084,33 @@ export function StorageTreemapSection({
                 <T>Auto-cleanup rules</T>
               </Button>
             </div>
+
+            {inventory && inventory.policies.length > 0 ? (
+              <div
+                data-storage-guardrail-grid="1"
+                className="grid grid-cols-1 gap-2 pt-0.5 sm:grid-cols-2 xl:grid-cols-3"
+              >
+                {inventory.policies.map((policy) => (
+                  <div
+                    key={policy.id}
+                    className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-border/60 bg-card/70 px-2.5 py-1.5 text-3xs text-muted-foreground"
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span
+                        className={cn(
+                          "size-1.5 shrink-0 rounded-full",
+                          policy.active ? "bg-success" : "bg-muted-foreground/45",
+                        )}
+                      />
+                      <span className="truncate text-foreground/90">{policy.label}</span>
+                    </span>
+                    <span className="shrink-0 font-mono tabular-nums text-muted-foreground">
+                      {policy.limitLabel}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : null}
           </div>
 
           {/* Configurable Auto-Cleanup Guardrail Drawer */}
