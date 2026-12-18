@@ -245,11 +245,8 @@ describe("DevicePanel AI booting state", () => {
       ...deviceState,
       bootingDevices: [
         {
+          ...phone,
           threadId: threadA.threadId,
-          hostId: "local",
-          id: "phone",
-          name: "Phone",
-          platform: "ios",
         },
       ],
     };

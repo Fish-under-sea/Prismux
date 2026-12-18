@@ -228,11 +228,9 @@ describe("applyDeviceSnapshot", () => {
       deviceState({
         bootingDevices: [
           {
+            ...device,
+            booted: false,
             threadId: ref.threadId,
-            hostId: "local",
-            id: "pixel",
-            name: "Pixel 8",
-            platform: "android",
           },
         ],
       }),
