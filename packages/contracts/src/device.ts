@@ -967,6 +967,12 @@ export const DeviceToolOpenInput = Schema.Struct({
         "When local Android SDK is installed but has no AVD yet, create a default Pixel AVD automatically. Defaults to true.",
     }),
   ),
+  preferredVariant: Schema.optional(
+    DeviceImageVariant.annotate({
+      description:
+        "Preferred Android image edition when `deviceId` is omitted: `root` (`google_apis`, root shell & /data/data access) or `playstore` (`google_apis_playstore`, Play Store release testing, non-root).",
+    }),
+  ),
 });
 export type DeviceToolOpenInput = typeof DeviceToolOpenInput.Type;
 
@@ -998,6 +1004,7 @@ export const DeviceToolScreenshotResult = Schema.Struct({
     data: Schema.String,
     width: Schema.Int,
     height: Schema.Int,
+    filePath: Schema.optional(Schema.String),
   }),
 });
 export type DeviceToolScreenshotResult = typeof DeviceToolScreenshotResult.Type;
@@ -1023,6 +1030,24 @@ export const DeviceToolInspectInput = Schema.Struct({
   limit: Schema.optional(
     Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 })).annotate({
       description: "Max log lines to return when mode=`logs`. Default 120.",
+    }),
+  ),
+  level: Schema.optional(
+    Schema.Literals(["V", "D", "I", "W", "E", "F"]).annotate({
+      description:
+        "Minimum Android logcat severity when mode=`logs` (`V` < `D` < `I` < `W` < `E` < `F`; e.g. `W` keeps warnings and errors only).",
+    }),
+  ),
+  hideSystemNoise: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "Filter noisy Android system/GMS background tags when mode=`logs`. Defaults to true unless an explicit filter targets them.",
+    }),
+  ),
+  raw: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "Include raw unparsed `logsRaw` alongside structured `logs` when mode=`logs`. Defaults to false to avoid duplicate output truncation.",
     }),
   ),
   includeScreenshot: Schema.optional(
@@ -1051,6 +1076,7 @@ export const DeviceToolInspectResult = Schema.Struct({
       data: Schema.String,
       width: Schema.Int,
       height: Schema.Int,
+      filePath: Schema.optional(Schema.String),
     }),
   ),
 });
@@ -1111,7 +1137,10 @@ export const DeviceToolActInput = Schema.Struct({
   ),
   appearance: Schema.optional(DeviceAppearance),
   settle: Schema.optional(
-    Schema.Boolean.annotate({ description: "Wait for UI animations to settle. Default true." }),
+    Schema.Boolean.annotate({
+      description:
+        "Wait for UI animations to settle before returning. Defaults to false for fast, non-blocking interactions (avoids ~10s stalls on pages with continuous requestAnimationFrame/HUD animations); pass true when waiting for a navigation transition.",
+    }),
   ),
 });
 export type DeviceToolActInput = typeof DeviceToolActInput.Type;
@@ -1121,6 +1150,7 @@ export const DeviceToolActResult = Schema.Struct({
   action: Schema.String,
   ok: Schema.Boolean,
   summary: Schema.String,
+  settled: Schema.optional(Schema.Boolean),
   output: Schema.optional(Schema.String),
 });
 export type DeviceToolActResult = typeof DeviceToolActResult.Type;

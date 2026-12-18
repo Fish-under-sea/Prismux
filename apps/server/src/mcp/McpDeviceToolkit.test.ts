@@ -762,6 +762,18 @@ describe("structured server-side mobile debugging MCP tools", () => {
                 platform: input.platform,
                 entries: [
                   {
+                    timestamp: "12-17 18:00:00.000",
+                    level: "I",
+                    tag: "GmsCore",
+                    message: "background ping",
+                  },
+                  {
+                    timestamp: "12-17 18:00:00.000",
+                    level: "D",
+                    tag: "DemoApp",
+                    message: "debug trace",
+                  },
+                  {
                     timestamp: "12-17 18:00:00.001",
                     level: "E",
                     tag: "DemoApp",
@@ -821,6 +833,13 @@ describe("structured server-side mobile debugging MCP tools", () => {
                   stderr: "Element @missing not found in accessibility tree",
                 });
               }
+              if (input.args[0] === "press" && input.args.includes("--settle")) {
+                return Effect.succeed({
+                  code: 1,
+                  stdout: "",
+                  stderr: "Command failed: page not settled after 10252ms",
+                });
+              }
               return Effect.succeed({ code: 0, stdout: "ok", stderr: "" });
             },
             action: (input) =>
@@ -858,6 +877,15 @@ describe("structured server-side mobile debugging MCP tools", () => {
                   Effect.provideService(McpSchema.McpServerClient, client),
                 );
 
+            const shot = yield* call("device_screenshot", {});
+            expect(shot.isError).toBe(false);
+            const shotMeta = shot.structuredContent as {
+              screenshot?: { filePath?: string; width?: number; height?: number };
+            };
+            expect(shotMeta.screenshot?.width).toBe(1206);
+            expect(shotMeta.screenshot?.filePath).toMatch(/\.png$/u);
+            expect(shot.content.some((part) => part.type === "image")).toBe(true);
+
             const snap = yield* call("device_inspect", {
               mode: "snapshot",
               includeScreenshot: true,
@@ -869,13 +897,37 @@ describe("structured server-side mobile debugging MCP tools", () => {
               foregroundApp: { id: "com.example.demo" },
               screenshot: { mimeType: "image/png", width: 1206, height: 2622 },
             });
+            expect(
+              (snap.structuredContent as { screenshot?: { filePath?: string } }).screenshot
+                ?.filePath,
+            ).toMatch(/\.png$/u);
 
-            const logs = yield* call("device_inspect", { mode: "logs", filter: "DemoApp" });
+            const logs = yield* call("device_inspect", {
+              mode: "logs",
+              filter: "DemoApp",
+              level: "W",
+            });
             expect(logs.isError).toBe(false);
             expect(logs.structuredContent).toMatchObject({
               mode: "logs",
               logs: [{ tag: "DemoApp", level: "E" }],
             });
+            // Duplicate logsRaw is omitted by default unless raw: true is explicitly requested
+            expect((logs.structuredContent as { logsRaw?: string }).logsRaw).toBeUndefined();
+
+            const rawLogs = yield* call("device_inspect", {
+              mode: "logs",
+              raw: true,
+              hideSystemNoise: false,
+            });
+            expect(rawLogs.isError).toBe(false);
+            expect(
+              (rawLogs.structuredContent as { logs?: ReadonlyArray<unknown>; logsRaw?: string })
+                .logs,
+            ).toHaveLength(3);
+            expect((rawLogs.structuredContent as { logsRaw?: string }).logsRaw).toContain(
+              "NullPointerException",
+            );
 
             const apps = yield* call("device_inspect", { mode: "apps" });
             expect(apps.isError).toBe(false);
@@ -884,13 +936,28 @@ describe("structured server-side mobile debugging MCP tools", () => {
               apps: ["com.example.demo", "com.apple.Preferences"],
             });
 
-            // Tap with coordinates reports touch ripple and runs press
+            // Tap with coordinates defaults to settle: false (no --settle flag) so animated pages never stall
             const tap = yield* call("device_act", { action: "tap", x: 120, y: 340 });
             expect(tap.isError).toBe(false);
             expect(tap.structuredContent).toMatchObject({ action: "tap", ok: true });
+            expect(recordedCommands.at(-1)).toEqual(["press", "120", "340"]);
             expect(
               reportedActivities.some((a) => a.lastTouch?.x === 120 && a.lastTouch?.y === 340),
             ).toBe(true);
+
+            // Explicit settle: true degrades gracefully on continuously animated pages instead of hard-failing
+            const animatedTap = yield* call("device_act", {
+              action: "tap",
+              x: 120,
+              y: 340,
+              settle: true,
+            });
+            expect(animatedTap.isError).toBe(false);
+            expect(animatedTap.structuredContent).toMatchObject({
+              action: "tap",
+              ok: true,
+              settled: false,
+            });
 
             // Non-zero agent-device command exit MUST fail with isError: true so AI detects it
             const failedTap = yield* call("device_act", { action: "tap", ref: "@missing" });

@@ -22,7 +22,7 @@ import { Button } from "~/components/ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { deviceEnvironment, refreshDeviceHubAccess, useDeviceHubAccess } from "~/state/device";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { DeviceControlBanner, resolveDeviceControlOwner } from "./DeviceControlBanner";
+import { resolveDeviceControlOwner } from "./DeviceControlBanner";
 import { DeviceControlsRail } from "./DeviceControlsRail";
 import { mapAppLocaleToDeviceBcp47 } from "./DeviceSetup";
 import { DeviceStreamView } from "./DeviceStreamView";
@@ -159,7 +159,7 @@ export function DeviceWorkspace(props: {
   return (
     <>
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-        {/* Compact tri-mode running header: status, Ego-Lite takeover banner, quick reconnect, and prominent Stop Emulator action */}
+        {/* Compact tri-mode running header: status, active image edition badge, quick reconnect, and Stop Emulator action */}
         <div
           data-device-workspace-header="1"
           className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-background/80 px-3 py-1.5 text-xs backdrop-blur-sm [[data-pmx-glass='1']_&]:border-white/15 [[data-pmx-glass='1']_&]:bg-card/35"
@@ -183,14 +183,6 @@ export function DeviceWorkspace(props: {
             <span className="hidden shrink-0 text-2xs text-muted-foreground @[340px]:inline">
               {props.device.version}
             </span>
-            <DeviceControlBanner
-              controlState={props.controlState}
-              sessionActivity={props.sessionActivity}
-              canToggle={Boolean(props.threadId)}
-              pending={controlPending}
-              onTakeOver={() => toggleControlMode("user")}
-              onReturnToAgent={() => toggleControlMode("ai")}
-            />
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
             <Tooltip>
@@ -271,7 +263,11 @@ export function DeviceWorkspace(props: {
             serveSimOnly={props.hostKind === "simlock"}
             axOverlay={axOverlay}
             controlOwner={controlOwner}
+            controlState={props.controlState}
+            sessionActivity={props.sessionActivity}
+            controlPending={controlPending}
             onRequestTakeOver={props.threadId ? () => toggleControlMode("user") : undefined}
+            onReturnToAgent={props.threadId ? () => toggleControlMode("ai") : undefined}
             onInputText={
               runsHostCommands ? (text) => controls.act({ type: "inputText", text }) : undefined
             }

@@ -67,7 +67,7 @@ const DeviceListTool = Tool.make("device_list", {
 
 const DeviceOpenTool = Tool.make("device_open", {
   description:
-    "Open a simulator or emulator for this thread. Pass `deviceId` and `hostId` from `device_list`, or omit `deviceId` to open the global shared default emulator (`prismux_pixel` on Android, auto-created if missing). Boots it if needed, reveals it in the user's right-sidebar Device panel (`reveal` defaults to true), and enables structured debugging with `device_status`, `device_inspect`, `device_act`, `device_shell`, `device_app`, `device_file`, `device_system`, `device_screenshot`, and `device_record`.",
+    "Open a simulator or emulator for this thread. Pass `deviceId` and `hostId` from `device_list`, or omit `deviceId` to open the active default emulator (supports `preferredVariant: 'root' | 'playstore'` to select a Root dev `google_apis` or Google Play `google_apis_playstore` AVD; auto-creates one if missing). Boots it if needed, reveals it in the user's right-sidebar Device panel (`reveal` defaults to true), and reports exact root/Play Store capabilities in `device` and `quickStart`.",
   parameters: DeviceToolOpenInput,
   success: DeviceToolOpenResult,
   failure: DeviceToolFailure,
@@ -104,7 +104,7 @@ const DeviceStatusTool = Tool.make("device_status", {
 
 const DeviceInspectTool = Tool.make("device_inspect", {
   description:
-    "Inspect an open mobile simulator/emulator directly via MCP: `snapshot` returns the interactive accessibility tree with `@eN` refs, current app metadata and control generation; `logs` streams Android logcat / iOS simulator logs; `apps` lists installed apps; `window_stack` inspects Activity/Window stacks; `processes` lists processes & memory; `network` reports network/proxy/reverse-port diagnostics.",
+    "Inspect an open mobile simulator/emulator directly via MCP: `snapshot` returns the interactive accessibility tree with `@eN` refs, current app metadata and control generation; `logs` returns compact structured Android logcat / iOS simulator logs (supports `level: 'W'|'E'|...`, `hideSystemNoise` default true, and optional `raw: true` for raw text); `apps` lists installed apps; `window_stack` inspects Activity/Window stacks; `processes` lists processes & memory; `network` reports network/proxy/reverse-port diagnostics.",
   parameters: DeviceToolInspectInput,
   success: DeviceToolInspectResult,
   failure: DeviceToolFailure,
@@ -119,7 +119,7 @@ const DeviceInspectTool = Tool.make("device_inspect", {
 
 const DeviceActTool = Tool.make("device_act", {
   description:
-    "Perform structured UI and app actions on an open simulator/emulator directly via MCP: `launch_app`, `terminate_app`, `open_url`, `tap` (by `@eN` ref or x/y), `type`, `swipe`, `press_key`, `alert`, or `appearance`. Enforces human takeover locks and fresh snapshot generation checks.",
+    "Perform structured UI and app actions on an open simulator/emulator directly via MCP: `launch_app`, `terminate_app`, `open_url`, `tap` (by `@eN` ref or x/y), `type`, `swipe`, `press_key`, `alert`, or `appearance`. Defaults to fast non-blocking `settle: false` (avoids ~10s stalls on pages with continuous requestAnimationFrame/HUD animations); pass `settle: true` only when waiting for navigation transitions. Enforces human takeover locks and fresh snapshot generation checks.",
   parameters: DeviceToolActInput,
   success: DeviceToolActResult,
   failure: DeviceToolFailure,
@@ -223,7 +223,7 @@ const DeviceRecordTool = Tool.make("device_record", {
 
 export const DeviceScreenshotTool = Tool.make("device_screenshot", {
   description:
-    "Get a PNG of an open device's screen. Pair with `device_inspect` and `device_act` to debug apps interactively.",
+    "Capture a PNG screenshot of an open device's screen. Returns both an MCP image content block and a saved local `filePath` plus dimensions so agents can inspect pixels directly or reference the file.",
   parameters: DeviceToolTargetInput,
   success: DeviceToolScreenshotResult,
   failure: DeviceToolFailure,

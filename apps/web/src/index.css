@@ -5280,3 +5280,142 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
     opacity: 0.45;
   }
 }
+
+/* Ego-Lite inspired agent-controlled device state motion: borderless soft breathing aura,
+   dual-arc spinner, shimmering status copy, and damped touch ripple (Light / Dark / Glass). */
+@keyframes pmx-ego-aura-breathe {
+  0%,
+  100% {
+    opacity: 0.62;
+    animation-timing-function: cubic-bezier(0.33, 0, 0.67, 1);
+  }
+  38% {
+    opacity: 0.14;
+    animation-timing-function: linear;
+  }
+  62% {
+    opacity: 0.14;
+    animation-timing-function: cubic-bezier(0.33, 0, 0.67, 1);
+  }
+}
+
+@keyframes pmx-ego-spinner-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes pmx-ego-spinner-dash {
+  0% {
+    stroke-dasharray: 1 150;
+    stroke-dashoffset: 0;
+  }
+  50% {
+    stroke-dasharray: 90 150;
+    stroke-dashoffset: -35px;
+  }
+  100% {
+    stroke-dasharray: 90 150;
+    stroke-dashoffset: -124px;
+  }
+}
+
+@keyframes pmx-ego-text-shimmer {
+  0% {
+    background-position: 200% center;
+  }
+  100% {
+    background-position: 0% center;
+  }
+}
+
+@keyframes pmx-ego-touch-pulse {
+  0% {
+    transform: translate(-50%, -50%) scale(0.45);
+    opacity: 0.88;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1.9);
+    opacity: 0;
+  }
+}
+
+@keyframes pmx-ego-touch-core {
+  0% {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 0.95;
+  }
+  38% {
+    transform: translate(-50%, -50%) scale(0.76);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1.05);
+    opacity: 0;
+  }
+}
+
+.pmx-ego-control-aura {
+  box-shadow:
+    inset 0 0 34px 4px color-mix(in oklch, var(--primary) 26%, transparent),
+    inset 0 0 12px 0px color-mix(in oklch, var(--primary) 14%, transparent);
+  background: linear-gradient(
+    77deg,
+    color-mix(in oklch, var(--primary) 6%, transparent) 7%,
+    transparent 46%,
+    color-mix(in oklch, var(--primary) 5%, transparent) 88%
+  );
+  animation: pmx-ego-aura-breathe 4000ms infinite;
+  will-change: opacity;
+}
+
+.pmx-ego-spinner-svg {
+  animation: pmx-ego-spinner-rotate 1.8s linear infinite;
+}
+
+.pmx-ego-spinner-arc {
+  stroke-linecap: round;
+  animation: pmx-ego-spinner-dash 1.4s ease-in-out infinite;
+}
+
+.pmx-ego-shimmer-text {
+  background: linear-gradient(
+    90deg,
+    color-mix(in oklch, var(--foreground) 48%, transparent) 0%,
+    var(--foreground) 50%,
+    color-mix(in oklch, var(--foreground) 48%, transparent) 100%
+  );
+  background-size: 200% auto;
+  color: transparent;
+  background-clip: text;
+  -webkit-background-clip: text;
+  animation: pmx-ego-text-shimmer 1.6s linear infinite;
+}
+
+.pmx-ego-touch-ring {
+  animation: pmx-ego-touch-pulse 720ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.pmx-ego-touch-core {
+  animation: pmx-ego-touch-core 520ms ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pmx-ego-control-aura {
+    animation: none;
+    opacity: 0.32;
+  }
+  .pmx-ego-spinner-svg,
+  .pmx-ego-spinner-arc,
+  .pmx-ego-touch-ring,
+  .pmx-ego-touch-core {
+    animation: none;
+  }
+  .pmx-ego-shimmer-text {
+    animation: none;
+    background: none;
+    color: var(--foreground);
+    -webkit-background-clip: border-box;
+    background-clip: border-box;
+  }
+}

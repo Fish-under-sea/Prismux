@@ -65,7 +65,7 @@ import {
 import { useRightPanelStore } from "~/rightPanelStore";
 import { deviceEnvironment, useDeviceState, useDeviceSupportEnabled } from "~/state/device";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { DeviceControlBanner, resolveDeviceControlOwner } from "../device/DeviceControlBanner";
+import { resolveDeviceControlOwner } from "../device/DeviceControlBanner";
 
 const DeviceStreamView = lazy(() =>
   import("../device/DeviceStreamView").then((module) => ({ default: module.DeviceStreamView })),
@@ -468,25 +468,6 @@ function DeviceMiniPlayer({
       label={gt("Floating device preview")}
       onOpenInPanel={openInPanel}
       cornerRadius={cornerRadius}
-      overlay={
-        controlOwner !== "unclaimed" ? (
-          <div
-            className="pointer-events-none absolute inset-x-2 top-2 flex justify-center"
-            style={{ zIndex: PREVIEW_MINI_PLAYER_WEBVIEW_Z_INDEX + 1 }}
-          >
-            <DeviceControlBanner
-              compact
-              className="pointer-events-auto max-w-full shadow-md"
-              controlState={controlState}
-              sessionActivity={sessionActivity}
-              canToggle
-              pending={controlPending}
-              onTakeOver={() => toggleControlMode("user")}
-              onReturnToAgent={() => toggleControlMode("ai")}
-            />
-          </div>
-        ) : undefined
-      }
     >
       {() => (
         <div
@@ -505,7 +486,12 @@ function DeviceMiniPlayer({
               viewId={viewId}
               serveSimOnly={host?.kind === "simlock"}
               controlOwner={controlOwner}
+              controlState={controlState}
+              sessionActivity={sessionActivity}
+              controlPending={controlPending}
+              compactControlOverlay
               onRequestTakeOver={() => toggleControlMode("user")}
+              onReturnToAgent={() => toggleControlMode("ai")}
               aiTouchIndicator={controlState?.lastTouch ?? sessionActivity?.lastTouch ?? null}
             />
           </Suspense>

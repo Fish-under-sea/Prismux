@@ -147,10 +147,18 @@ export function parseAvdConfigIni(raw: string): ParsedAvdConfig {
   };
 }
 
+export function defaultEmulatorGpuMode(platform?: NodeJS.Platform): "host" | "auto" {
+  const isWin = platform ? platform === "win32" : NodePath.sep === "\\";
+  // On Windows headless (-no-window) emulators, `-gpu auto` frequently falls back to
+  // SwiftShader software rendering (6-12 FPS on WebGL / backdrop-filter); `host` uses host GPU drivers.
+  return isWin ? "host" : "auto";
+}
+
 export async function configureAvdHardwareDefaults(
   avdDir: string,
   avdName: string,
   variant: DeviceImageVariant,
+  platform?: NodeJS.Platform,
 ): Promise<void> {
   const configPath = NodePath.join(avdDir, "config.ini");
   let existing = "";
@@ -159,12 +167,13 @@ export async function configureAvdHardwareDefaults(
   } catch {
     return;
   }
+  const gpuMode = defaultEmulatorGpuMode(platform);
   const overrides: Record<string, string> = {
     AvdId: avdName,
     "avd.ini.displayname": avdName,
     "hw.keyboard": "yes",
     "hw.gpu.enabled": "yes",
-    "hw.gpu.mode": "auto",
+    "hw.gpu.mode": gpuMode,
     "hw.ramSize": "4096",
     "vm.heapSize": "512",
     "disk.dataPartition.size": "8192M",
@@ -206,7 +215,10 @@ function parseMbSize(raw: string | undefined): number | null {
  * Self-heals legacy or under-provisioned AVD `config.ini` files before boot so API 35
  * (especially Google Play images) does not stall or OOM with 1536 MB RAM or disabled GPU.
  */
-export async function repairAvdConfigBeforeBoot(avdDir: string): Promise<boolean> {
+export async function repairAvdConfigBeforeBoot(
+  avdDir: string,
+  platform?: NodeJS.Platform,
+): Promise<boolean> {
   const configPath = NodePath.join(avdDir, "config.ini");
   let existing = "";
   try {
@@ -229,10 +241,17 @@ export async function repairAvdConfigBeforeBoot(avdDir: string): Promise<boolean
   if (heapMb === null || heapMb < 384) {
     patch["vm.heapSize"] = "512";
   }
+  const preferredGpuMode = defaultEmulatorGpuMode(platform);
   const gpuEnabled = map.get("hw.gpu.enabled")?.toLowerCase();
+  const currentGpuMode = map.get("hw.gpu.mode")?.toLowerCase();
   if (gpuEnabled !== "yes" && gpuEnabled !== "true") {
     patch["hw.gpu.enabled"] = "yes";
-    patch["hw.gpu.mode"] = "auto";
+    patch["hw.gpu.mode"] = preferredGpuMode;
+  } else if (
+    preferredGpuMode === "host" &&
+    (!currentGpuMode || currentGpuMode === "auto" || currentGpuMode === "off")
+  ) {
+    patch["hw.gpu.mode"] = "host";
   }
   if (map.get("hw.keyboard")?.toLowerCase() === "no") {
     patch["hw.keyboard"] = "yes";

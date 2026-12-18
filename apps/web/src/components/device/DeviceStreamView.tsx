@@ -1,10 +1,11 @@
 import type {
   DeviceControlOwner,
+  DeviceControlState,
   DevicePlatform,
+  DeviceSessionActivity,
   DeviceSessionTouchIndicator,
   EnvironmentId,
 } from "@prismux/core-contracts";
-import { Bot, Hand } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { T, useGT } from "gt-react";
@@ -16,6 +17,7 @@ import { renewDeviceHubAccess, useDeviceHubAccess } from "~/state/device";
 import { resolveDeviceShape } from "@prismux/client-runtime/device/shape-profile";
 import { deviceKeyboard, deviceModel } from "./deviceModels";
 import { fitDeviceFrame } from "./deviceFrameLayout";
+import { DeviceControlBanner } from "./DeviceControlBanner";
 import { DeviceDuoViewport } from "./DeviceDuoViewport";
 import { DeviceDuoControls } from "./DeviceDuoControls";
 import { DeviceAndroidFoldControls } from "./DeviceAndroidFoldControls";
@@ -100,7 +102,12 @@ export function DeviceStreamView(props: {
   readonly axOverlay?: boolean;
   readonly aiTouchIndicator?: DeviceSessionTouchIndicator | null;
   readonly controlOwner?: DeviceControlOwner | undefined;
+  readonly controlState?: DeviceControlState | undefined;
+  readonly sessionActivity?: DeviceSessionActivity | undefined;
+  readonly controlPending?: boolean | undefined;
+  readonly compactControlOverlay?: boolean | undefined;
   readonly onRequestTakeOver?: (() => void) | undefined;
+  readonly onReturnToAgent?: (() => void) | undefined;
   readonly onInputText?: ((text: string) => Promise<boolean>) | undefined;
   /** Lets a parent read this view's own stream state, such as its screen size. */
   readonly viewId?: string;
@@ -368,9 +375,8 @@ export function DeviceStreamView(props: {
         data-device-agent-controlled={isAgentControlled ? "1" : undefined}
         className={cn(
           "relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden outline-none",
-          // Overlay so the ring paints above the stream canvas.
+          // Focus ring only on explicit keyboard focus; agent-controlled state uses the borderless Ego-Lite aura below.
           "after:pointer-events-none after:absolute after:inset-0 after:z-10 focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring",
-          isAgentControlled && "after:ring-2 after:ring-inset after:ring-primary/55",
           controlsInset && "pr-14",
         )}
         tabIndex={0}
@@ -617,17 +623,24 @@ export function DeviceStreamView(props: {
           </div>
         ) : null}
         {isAgentControlled && status === "streaming" ? (
+          <div
+            aria-hidden="true"
+            data-device-ego-control-aura="1"
+            className="pmx-ego-control-aura pointer-events-none absolute inset-0 z-10"
+          />
+        ) : null}
+        {props.controlOwner && props.controlOwner !== "unclaimed" && status === "streaming" ? (
           <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-3">
-            <div className="pointer-events-auto flex items-center gap-2 rounded-full border border-primary/35 bg-background/85 px-3 py-1 text-xs text-foreground shadow-md backdrop-blur-md [[data-pmx-glass='1']_&]:border-primary/40 [[data-pmx-glass='1']_&]:bg-card/85">
-              <Bot className="size-3.5 shrink-0 animate-pulse text-primary" />
-              <span className="truncate font-medium">{gt("Agent is controlling this device")}</span>
-              {props.onRequestTakeOver ? (
-                <Button size="micro" variant="outline" onClick={props.onRequestTakeOver}>
-                  <Hand className="size-2.5" />
-                  <span>{gt("Take over")}</span>
-                </Button>
-              ) : null}
-            </div>
+            <DeviceControlBanner
+              compact={props.compactControlOverlay === true}
+              className="pointer-events-auto"
+              controlState={props.controlState}
+              sessionActivity={props.sessionActivity}
+              canToggle={Boolean(props.onRequestTakeOver || props.onReturnToAgent)}
+              pending={props.controlPending === true}
+              onTakeOver={() => props.onRequestTakeOver?.()}
+              onReturnToAgent={() => props.onReturnToAgent?.()}
+            />
           </div>
         ) : null}
         {status === "streaming" && !inputState.connected ? (
@@ -653,7 +666,14 @@ export function DeviceStreamView(props: {
             className="pointer-events-none absolute inset-0 z-20 overflow-hidden"
           >
             <span
-              className="absolute size-8 -translate-x-1/2 -translate-y-1/2 animate-ping rounded-full border-2 border-primary bg-primary/25"
+              className="pmx-ego-touch-ring absolute size-9 rounded-full border border-primary/70 bg-primary/15"
+              style={{
+                left: `${Math.max(0, Math.min(100, (visibleTouch.x / screen.width) * 100))}%`,
+                top: `${Math.max(0, Math.min(100, (visibleTouch.y / screen.height) * 100))}%`,
+              }}
+            />
+            <span
+              className="pmx-ego-touch-core absolute size-3 rounded-full bg-primary shadow-md"
               style={{
                 left: `${Math.max(0, Math.min(100, (visibleTouch.x / screen.width) * 100))}%`,
                 top: `${Math.max(0, Math.min(100, (visibleTouch.y / screen.height) * 100))}%`,
