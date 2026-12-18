@@ -999,4 +999,133 @@ describe("structured server-side mobile debugging MCP tools", () => {
         }),
       ),
   );
+
+  it.effect(
+    "reuses an already-booted free emulator instead of booting a second AVD, and avoids hijacking another workspace's AI-occupied emulator",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const otherThreadId = ThreadId.make("thread-other-workspace");
+          const openedIds: Array<string> = [];
+          const stoppedDefault = {
+            hostId: "local",
+            id: "prismux_pixel",
+            avdName: "prismux_pixel",
+            platform: "android" as const,
+            name: "prismux_pixel",
+            version: "Android 15",
+            booted: false,
+            physical: false,
+            isDefault: true,
+            supportsRoot: true,
+            hasPlayStore: false,
+          };
+          const bootedOther = {
+            hostId: "local",
+            id: "emulator-5554",
+            avdName: "Prismux_Pixel_API35",
+            platform: "android" as const,
+            name: "Prismux_Pixel_API35",
+            version: "Android 15",
+            booted: true,
+            physical: false,
+            isDefault: false,
+            supportsRoot: true,
+            hasPlayStore: false,
+          };
+          let occupiedByOther = false;
+          const currentState = () => ({
+            ...state,
+            hosts: [
+              {
+                ...state.hosts[0]!,
+                platforms: [{ platform: "android" as const, available: true }],
+              },
+            ],
+            devices: [stoppedDefault, bootedOther],
+            controlStates: occupiedByOther
+              ? [
+                  {
+                    hostId: "local",
+                    deviceId: DeviceId.make("emulator-5554"),
+                    owner: "agent" as const,
+                    controllerThreadId: otherThreadId,
+                    generation: 1,
+                    updatedAt: "2026-12-18T00:00:00.000Z",
+                  },
+                ]
+              : [],
+            sessionActivities: occupiedByOther
+              ? [
+                  {
+                    threadId: otherThreadId,
+                    hostId: "local",
+                    deviceId: DeviceId.make("emulator-5554"),
+                    controlMode: "ai" as const,
+                    aiActive: true,
+                    owner: "agent" as const,
+                    updatedAt: "2026-12-18T00:00:00.000Z",
+                  },
+                ]
+              : [],
+          });
+          const mockDevices = Layer.mock(DeviceService.DeviceService)({
+            state: Effect.sync(currentState),
+            list: Effect.sync(currentState),
+            agentReadinessIfSupported: () => Effect.succeed(readiness),
+            open: (input) => {
+              openedIds.push(input.deviceId ?? "");
+              return Effect.succeed({
+                threadId: input.threadId,
+                hostId: input.hostId ?? "local",
+                deviceId: input.deviceId ?? DeviceId.make("emulator-5554"),
+                platform: "android" as const,
+                openedAt: "2026-12-18T00:00:00.000Z",
+              });
+            },
+            agentTarget: (input) =>
+              Effect.succeed({
+                agentDeviceId: input.deviceId,
+                args: [],
+                session: "s-reuse",
+              }),
+            agentLauncher: () => Effect.succeedSome("/bin/agent-device"),
+          });
+          const layer = McpHttpServer.layerDeviceToolkit.pipe(
+            Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+            Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
+            Layer.provideMerge(mockDevices),
+            Layer.provide(layerProjectsMock),
+            Layer.provide(
+              ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-device-reuse-test-" }),
+            ),
+            Layer.provide(NodeServices.layer),
+          );
+          return yield* Effect.gen(function* () {
+            const server = yield* McpServer.McpServer;
+            const callOpen = () =>
+              server
+                .callTool({ name: "device_open", arguments: {} })
+                .pipe(
+                  Effect.provideService(
+                    McpInvocationContext.McpInvocationContext,
+                    invocation(["device"]),
+                  ),
+                  Effect.provideService(McpSchema.McpServerClient, client),
+                );
+
+            // Free booted emulator is reused instead of booting stopped default `prismux_pixel`.
+            const first = yield* callOpen();
+            expect(first.isError).toBe(false);
+            expect(openedIds.at(-1)).toBe("emulator-5554");
+
+            // When another workspace's AI actively occupies the booted emulator, pick the stopped AVD instead of hijacking.
+            occupiedByOther = true;
+            const second = yield* callOpen();
+            expect(second.isError).toBe(false);
+            expect(openedIds.at(-1)).toBe("prismux_pixel");
+          }).pipe(Effect.provide(layer));
+        }),
+      ),
+  );
 });

@@ -224,17 +224,119 @@ const matchesImageVariant = (device: DeviceSummary, variant: DeviceImageVariant)
   return variant === "playstore" ? cap.hasPlayStore : cap.supportsRoot && !cap.hasPlayStore;
 };
 
+const normalizeWorkspaceKey = (root: string | undefined): string | undefined => {
+  if (!root) return undefined;
+  const trimmed = root.trim().replaceAll("\\", "/").replace(/\/+$/u, "");
+  if (!trimmed) return undefined;
+  return /^[A-Za-z]:/u.test(trimmed) ? trimmed.toLowerCase() : trimmed;
+};
+
+const deviceKeyOf = (hostId: DeviceHostId, deviceId: DeviceId) => `${hostId}\u0000${deviceId}`;
+
+/**
+ * Classifies currently open/booted devices relative to the calling thread & workspace so
+ * `device_open` reuses already-booted emulators whenever they are free or belong to the same
+ * workspace, while avoiding hijacking an emulator actively driven by another workspace's AI.
+ */
+const resolveDeviceReuseSets = Effect.fn("handlers.resolveDeviceReuseSets")(function* (
+  state: Pick<DeviceServiceState, "sessions" | "sessionActivities" | "controlStates">,
+  callerThreadId: McpInvocationContext.McpThreadCaller["threadId"],
+  callerWorkspaceRoot: string | undefined,
+) {
+  const callerWs = normalizeWorkspaceKey(callerWorkspaceRoot);
+  const openInCallerThread = new Set<string>();
+  const otherThreadIds = new Set<McpInvocationContext.McpThreadCaller["threadId"]>();
+  for (const session of state.sessions) {
+    if (session.threadId === callerThreadId) {
+      openInCallerThread.add(deviceKeyOf(session.hostId, session.deviceId));
+    } else {
+      otherThreadIds.add(session.threadId);
+    }
+  }
+  for (const activity of state.sessionActivities ?? []) {
+    if (activity.threadId !== callerThreadId && activity.aiActive) {
+      otherThreadIds.add(activity.threadId);
+    }
+  }
+  for (const control of state.controlStates ?? []) {
+    if (
+      control.owner === "agent" &&
+      control.controllerThreadId !== undefined &&
+      control.controllerThreadId !== callerThreadId
+    ) {
+      otherThreadIds.add(control.controllerThreadId);
+    }
+  }
+
+  const workspaceByThread = new Map<string, string | undefined>();
+  for (const otherThreadId of otherThreadIds) {
+    const root = yield* threadWorkspaceRoot(otherThreadId).pipe(
+      Effect.orElseSucceed(() => undefined),
+    );
+    workspaceByThread.set(otherThreadId, normalizeWorkspaceKey(root));
+  }
+
+  const isDifferentWorkspace = (otherWs: string | undefined): boolean => {
+    if (callerWs === undefined || otherWs === undefined) return true;
+    return otherWs !== callerWs;
+  };
+
+  const occupiedByOtherWorkspaceAi = new Set<string>();
+  for (const control of state.controlStates ?? []) {
+    if (
+      control.owner === "agent" &&
+      control.controllerThreadId !== undefined &&
+      control.controllerThreadId !== callerThreadId
+    ) {
+      if (isDifferentWorkspace(workspaceByThread.get(control.controllerThreadId))) {
+        occupiedByOtherWorkspaceAi.add(deviceKeyOf(control.hostId, control.deviceId));
+      }
+    }
+  }
+  for (const activity of state.sessionActivities ?? []) {
+    if (activity.threadId !== callerThreadId && activity.aiActive) {
+      if (isDifferentWorkspace(workspaceByThread.get(activity.threadId))) {
+        occupiedByOtherWorkspaceAi.add(deviceKeyOf(activity.hostId, activity.deviceId));
+      }
+    }
+  }
+
+  const openInSameWorkspace = new Set<string>();
+  if (callerWs !== undefined) {
+    for (const session of state.sessions) {
+      if (
+        session.threadId !== callerThreadId &&
+        workspaceByThread.get(session.threadId) === callerWs
+      ) {
+        openInSameWorkspace.add(deviceKeyOf(session.hostId, session.deviceId));
+      }
+    }
+  }
+
+  return { openInCallerThread, openInSameWorkspace, occupiedByOtherWorkspaceAi };
+});
+
 const pickDevice = Effect.fn("handlers.pickDevice")(function* (
   state: {
     readonly hosts: ReadonlyArray<DeviceHostSummary>;
     readonly hostStatuses: DeviceServiceState["hostStatuses"];
     readonly devices: ReadonlyArray<DeviceSummary>;
+    readonly sessions?: DeviceServiceState["sessions"] | undefined;
+    readonly sessionActivities?: DeviceServiceState["sessionActivities"] | undefined;
+    readonly controlStates?: DeviceServiceState["controlStates"] | undefined;
   },
   input: {
     readonly deviceId?: DeviceId | undefined;
     readonly platform?: DevicePlatform | undefined;
     readonly hostId?: DeviceHostId | undefined;
     readonly preferredVariant?: DeviceImageVariant | undefined;
+    readonly reuse?:
+      | {
+          readonly openInCallerThread: ReadonlySet<string>;
+          readonly openInSameWorkspace: ReadonlySet<string>;
+          readonly occupiedByOtherWorkspaceAi: ReadonlySet<string>;
+        }
+      | undefined;
   },
 ): Effect.fn.Return<DeviceSummary, DeviceToolUnavailableError, DeviceService.DeviceService> {
   if (input.deviceId !== undefined) {
@@ -293,22 +395,34 @@ const pickDevice = Effect.fn("handlers.pickDevice")(function* (
     input.preferredVariant !== undefined
       ? defaultAvdNameForVariant(input.preferredVariant)
       : DEFAULT_ANDROID_AVD_NAME;
+  const isPreferredDefault = (device: DeviceSummary) =>
+    device.isDefault === true ||
+    device.avdName === preferredAvdName ||
+    device.name === preferredAvdName;
+
+  // Reuse an already-booted compatible emulator before booting a second one,
+  // skipping only those actively controlled by an AI thread in another workspace.
+  const reuse = input.reuse;
+  const reusableBooted = pool.filter(
+    (device) =>
+      device.booted &&
+      !(reuse?.occupiedByOtherWorkspaceAi.has(deviceKeyOf(device.hostId, device.id)) ?? false),
+  );
+  if (reusableBooted.length > 0) {
+    return (
+      reusableBooted.find((device) =>
+        reuse?.openInCallerThread.has(deviceKeyOf(device.hostId, device.id)),
+      ) ??
+      reusableBooted.find((device) =>
+        reuse?.openInSameWorkspace.has(deviceKeyOf(device.hostId, device.id)),
+      ) ??
+      reusableBooted.find(isPreferredDefault) ??
+      reusableBooted[0]!
+    );
+  }
+  const unbooted = pool.filter((device) => !device.booted);
   return (
-    pool.find(
-      (device) =>
-        device.booted &&
-        (device.isDefault === true ||
-          device.avdName === preferredAvdName ||
-          device.name === preferredAvdName),
-    ) ??
-    pool.find(
-      (device) =>
-        device.isDefault === true ||
-        device.avdName === preferredAvdName ||
-        device.name === preferredAvdName,
-    ) ??
-    pool.find((device) => device.booted) ??
-    pool[0]!
+    unbooted.find(isPreferredDefault) ?? unbooted[0] ?? pool.find(isPreferredDefault) ?? pool[0]!
   );
 });
 
@@ -477,8 +591,14 @@ const handlers = {
         });
       }
       const hostId = yield* resolveHostId(state.hosts, input.hostId);
+      const callerWorkspaceRoot = yield* threadWorkspaceRoot(scope.thread.threadId);
+      const reuse = yield* resolveDeviceReuseSets(
+        state,
+        scope.thread.threadId,
+        callerWorkspaceRoot,
+      );
       let target: DeviceSummary;
-      const picked = yield* Effect.result(pickDevice(state, { ...input, hostId }));
+      const picked = yield* Effect.result(pickDevice(state, { ...input, hostId, reuse }));
       if (Result.isSuccess(picked)) {
         target = picked.success;
       } else if (
@@ -526,7 +646,12 @@ const handlers = {
             });
           }
           state = yield* devices.list;
-          target = yield* pickDevice(state, { ...input, hostId });
+          const postBootReuse = yield* resolveDeviceReuseSets(
+            state,
+            scope.thread.threadId,
+            callerWorkspaceRoot,
+          );
+          target = yield* pickDevice(state, { ...input, hostId, reuse: postBootReuse });
         } else {
           return yield* picked.failure;
         }
@@ -548,7 +673,7 @@ const handlers = {
           platform: target.platform,
           reveal: input.reveal ?? true,
         },
-        { workspaceRoot: yield* threadWorkspaceRoot(scope.thread.threadId) },
+        { workspaceRoot: callerWorkspaceRoot },
       );
       if (typeof devices.reportAgentActivity === "function") {
         yield* Effect.suspend(() =>

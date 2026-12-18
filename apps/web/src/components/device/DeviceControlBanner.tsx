@@ -42,27 +42,34 @@ function EgoControlSpinner() {
 }
 
 /**
- * Ego-Lite inspired neutral frosted floating control pill shown cleanly over the bottom
- * of the live device canvas — no harsh green top capsule or hard perimeter ring.
+ * Ego-Lite inspired elevated frosted floating control pill rendered cleanly INSIDE
+ * the controlled device screen or browser viewport — high contrast over dark & light pages.
  */
 export function DeviceControlBanner(props: {
+  readonly owner?: DeviceControlOwner | undefined;
+  readonly agentName?: string | undefined;
+  readonly lastAction?: string | undefined;
   readonly controlState?: DeviceControlState | undefined;
   readonly sessionActivity?: DeviceSessionActivity | undefined;
   readonly canToggle: boolean;
   readonly pending: boolean;
   readonly compact?: boolean;
+  readonly nudged?: boolean | undefined;
   readonly onTakeOver: () => void;
   readonly onReturnToAgent: () => void;
   readonly className?: string;
 }) {
   const gt = useGT();
-  const owner = resolveDeviceControlOwner(props.controlState, props.sessionActivity);
+  const owner = props.owner ?? resolveDeviceControlOwner(props.controlState, props.sessionActivity);
   if (owner === "unclaimed") return null;
 
   const isHuman = owner === "human";
   const agentName =
-    props.controlState?.controllerAgentName ?? props.sessionActivity?.controllerAgentName;
-  const lastAction = props.controlState?.lastAction ?? props.sessionActivity?.lastAction;
+    props.agentName ??
+    props.controlState?.controllerAgentName ??
+    props.sessionActivity?.controllerAgentName;
+  const lastAction =
+    props.lastAction ?? props.controlState?.lastAction ?? props.sessionActivity?.lastAction;
   const statusText = isHuman
     ? gt("Human control")
     : lastAction
@@ -78,16 +85,13 @@ export function DeviceControlBanner(props: {
       data-device-control-banner={owner}
       data-device-ego-control-pill="1"
       className={cn(
-        "flex max-w-full min-w-0 items-center gap-2 rounded-full border border-border/65 bg-background/88 text-foreground shadow-lg backdrop-blur-xl transition-all [[data-pmx-glass='1']_&]:border-white/18 [[data-pmx-glass='1']_&]:bg-card/78",
+        "pmx-ego-control-pill flex max-w-full min-w-0 items-center gap-2 rounded-full transition-all",
         props.compact ? "px-2.5 py-1 text-2xs" : "px-3 py-1.5 text-xs",
+        props.nudged && "pmx-ego-pill-nudge",
         props.className,
       )}
     >
-      {isHuman ? (
-        <Hand className="size-3.5 shrink-0 text-muted-foreground" />
-      ) : (
-        <EgoControlSpinner />
-      )}
+      {isHuman ? <Hand className="size-3.5 shrink-0 opacity-80" /> : <EgoControlSpinner />}
       <span
         className={cn(
           "min-w-0 flex-1 truncate font-medium select-none",
@@ -99,7 +103,8 @@ export function DeviceControlBanner(props: {
       {props.canToggle ? (
         <Button
           size="micro"
-          variant={isHuman ? "default" : "outline"}
+          variant={isHuman ? "default" : "secondary"}
+          className="shrink-0"
           disabled={props.pending}
           onClick={isHuman ? props.onReturnToAgent : props.onTakeOver}
         >

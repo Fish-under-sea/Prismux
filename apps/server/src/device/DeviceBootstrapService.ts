@@ -1511,7 +1511,7 @@ const LOG_LEVEL_PRIORITY: Readonly<Record<string, number>> = {
 };
 
 const ANDROID_SYSTEM_NOISE_TAG_RE =
-  /^(?:Gms(?:Core|Client|Module|Service|Chimera|Auth)?|Chimera|GoogleApiManager|PlayStore|Finsky|CarrierServices|Telephony|Ril|RILJ?|Gnss|Gps|LocationManager|audio_hw|AudioFlinger|AudioTrack|AudioPolicy|SurfaceFlinger|hwcomposer|HWC|gralloc|Mapper|BufferQueue|GraphicBuffer|WifiHAL|wpa_supplicant|netd|ConnectivityService|NetworkMonitor|Bluetooth|bt_|MessagingApp|Bugle|Dialer|ContactsProvider|MediaProvider|JobScheduler|WorkManager|StatsLog|DropBoxManager|ThermalEngine|Healthd|BatteryStats|storaged|vold|tombstoned|lmkd|init|logd|auditd|selinux|SELinux|InputDispatcher|InputReader|WindowManager|ActivityTaskManager|PackageManager|BackupManager|SystemServer|art|dalvikvm|OpenGLRenderer|EGL_emulation|GoldfishAddressSpace|HostConnection|Vulkan|vulkan|libEGL|Mesa|swrast)$/iu;
+  /^(?:Gms(?:Core|Client|Module|Service|Chimera|Auth)?|g1x\.android\.gms|Auth|Chimera|GoogleApiManager|PlayStore|Finsky|CarrierServices|Telephony|Ril|RILJ?|Gnss|Gps|LocationManager|audio_hw|AudioFlinger|AudioTrack|AudioPolicy|SurfaceFlinger|hwcomposer|HWC|gralloc|Mapper|BufferQueue|GraphicBuffer|WifiHAL|wpa_supplicant|netd|ConnectivityService|NetworkMonitor|Bluetooth|bt_|MessagingApp|Bugle|Dialer|ContactsProvider|MediaProvider|JobScheduler|WorkManager|StatsLog|DropBoxManager|ThermalEngine|Healthd|BatteryStats|storaged|vold|tombstoned|lmkd|init|logd|auditd|selinux|SELinux|InputDispatcher|InputReader|WindowManager|ActivityTaskManager|PackageManager|BackupManager|SystemServer|art|dalvikvm|OpenGLRenderer|EGL_emulation|GoldfishAddressSpace|HostConnection|Vulkan|vulkan|libEGL|Mesa|swrast)$/iu;
 
 export function filterDeviceLogEntries(
   entries: ReadonlyArray<DeviceLogEntry>,

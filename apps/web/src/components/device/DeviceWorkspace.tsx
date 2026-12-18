@@ -191,6 +191,7 @@ export function DeviceWorkspace(props: {
                   <Button
                     size="icon-xs"
                     variant="ghost"
+                    disabled={isAiActive}
                     aria-label={gt("Reconnect video stream")}
                     onClick={() => setStreamResetNonce((n) => n + 1)}
                   />
@@ -203,6 +204,7 @@ export function DeviceWorkspace(props: {
             <Button
               size="xs"
               variant="destructive-outline"
+              disabled={isAiActive}
               data-device-power-off-button="1"
               onClick={() => requestClose("powerOff")}
             >
@@ -282,9 +284,10 @@ export function DeviceWorkspace(props: {
                 handle={view.handle}
                 view={view}
                 controls={controls}
+                locked={isAiActive}
                 screenshotPending={screenshotPending}
                 onScreenshot={() => void saveScreenshot()}
-                toolsOpen={toolsOpen}
+                toolsOpen={toolsOpen && !isAiActive}
                 onTools={() => setToolsOpen(!toolsOpen)}
                 onFloat={props.onFloat}
                 onClose={() => requestClose("close")}
@@ -294,7 +297,7 @@ export function DeviceWorkspace(props: {
           />
         </div>
       </div>
-      {toolsOpen ? (
+      {toolsOpen && !isAiActive ? (
         <DeviceToolsPanel
           environmentId={props.environmentId}
           device={props.device}

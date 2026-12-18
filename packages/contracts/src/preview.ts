@@ -143,6 +143,9 @@ export type PreviewNavStatus = typeof PreviewNavStatus.Type;
 export const PreviewRuntime = Schema.Literals(["desktop", "server"]);
 export type PreviewRuntime = typeof PreviewRuntime.Type;
 
+export const PreviewControlOwner = Schema.Literals(["agent", "human", "unclaimed"]);
+export type PreviewControlOwner = typeof PreviewControlOwner.Type;
+
 /** JSON reason for preview stream close code 4503; must fit the 123-byte close-reason limit. */
 export const PreviewStreamHostSetup = Schema.Struct({
   need: Schema.Literals(["sandbox", "libraries"]),
@@ -166,6 +169,9 @@ export const PreviewSessionSnapshot = Schema.Struct({
   /** The server runs this tab in headless Chromium, so the desktop streams it like other clients. */
   headless: Schema.optional(Schema.Boolean),
   automationOwner: Schema.optional(Schema.String),
+  controlOwner: Schema.optional(PreviewControlOwner),
+  controlAgentName: Schema.optional(Schema.String),
+  controlAction: Schema.optional(Schema.String),
   reveal: Schema.optional(Schema.Boolean),
   revealRequest: Schema.optional(Schema.Struct({ id: Schema.String, force: Schema.Boolean })),
   updatedAt: Schema.String,
@@ -208,6 +214,7 @@ export const PreviewAdjustInput = Schema.Struct({
   zoomFactor: Schema.optional(PreviewZoomFactor),
   hardReload: Schema.optional(Schema.Boolean),
   clear: Schema.optional(Schema.Literals(["cookies", "cache"])),
+  controlOwner: Schema.optional(PreviewControlOwner),
 });
 export type PreviewAdjustInput = typeof PreviewAdjustInput.Type;
 

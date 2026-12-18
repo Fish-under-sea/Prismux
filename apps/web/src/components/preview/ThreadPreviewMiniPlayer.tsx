@@ -366,6 +366,8 @@ function BrowserMiniPlayer({ threadRef, tabId, miniPlayer }: Props & { readonly 
                 visible
                 followSize={false}
                 controlPosition="bottom"
+                controlAgentName={snapshot?.controlAgentName}
+                controlAction={snapshot?.controlAction}
                 onViewport={(viewport) =>
                   useStreamedSourceSize.setState(
                     (state) =>
