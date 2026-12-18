@@ -3381,7 +3381,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       const loadingToast = toastManager.add({
         type: "loading",
         title: gt("Loading thread context…"),
-        timeout: 0,
         data: { threadRef: routeThreadRef, hideCopyButton: true },
       });
       const importResult = await settlePromise(() =>

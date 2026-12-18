@@ -1809,8 +1809,6 @@ export function useComposerSend(input: ComposerSendInput) {
             description: hasText
               ? m(msg("Your new draft was kept. Copy the failed message to send it again."))
               : m(msg("Your new draft was kept.")),
-            // The toast holds the only trace of the failed message, so it stays until dismissed.
-            timeout: 0,
             data: { hideCopyButton: true },
             ...(hasText
               ? {

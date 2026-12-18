@@ -1994,7 +1994,7 @@ function ScopedTextGenerationSettingsSection({
         description={
           hasTextGenerationProvider
             ? gt(
-                "Headless HTTP API model used only for thread titles, voice transcript cleanup, and text-model reasoning translation. Commit messages, PR content, branch naming, and review guides always use the active session model.",
+                "Headless HTTP API model used only for thread titles, voice transcript cleanup, and text-model reasoning translation.",
               )
             : gt(
                 "Add a standalone model API for thread titles (falls back to the active session model when unset), voice transcript cleanup, and text-model reasoning translation—without starting any coding agent.",
