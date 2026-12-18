@@ -1044,4 +1044,29 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
       "无操作 15 分钟后自动关闭模拟器以释放内存",
     );
   });
+
+  it("translates session auto-title block guidance, unified toast fallback, and trimmed text-generation copy", () => {
+    expect(
+      m(
+        msg(
+          "Headless HTTP API model used only for thread titles, voice transcript cleanup, and text-model reasoning translation.",
+        ),
+      ),
+    ).toBe("纯无头 HTTP API 模型，仅用于会话标题、语音转文字润色与思考过程文本模型翻译。");
+    expect(m(msg("Auto-titling paused for Antigravity"))).toBe("Antigravity 自动命名已暂停");
+    expect(m(msg("Antigravity cannot auto-title with global hooks or MCP"))).toBe(
+      "检测到全局 Hooks 或 MCP，Antigravity 无法自动命名",
+    );
+    expect(m(msg("Auto-titling unavailable on personal Google OAuth"))).toBe(
+      "个人 Google OAuth 模型暂不支持自动命名",
+    );
+    expect(m(msg("Extension model cannot auto-title"))).toBe("扩展模型暂不支持自动命名");
+    expect(m(msg("Configure text generator"))).toBe("去配置文本生成模型");
+    expect(m(msg("View subscription guardrail"))).toBe("查看订阅免责护栏");
+    expect(m(msg("Don't remind again"))).toBe("不再提示");
+    expect(m(msg("Thread error"))).toBe("会话错误");
+    expect(m(msg("Background operation timed out. You can dismiss this notice."))).toBe(
+      "后台操作已超时，你可以关闭此提示。",
+    );
+  });
 });

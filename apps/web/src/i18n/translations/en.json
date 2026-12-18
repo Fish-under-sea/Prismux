@@ -349,7 +349,6 @@
   "06d3dd3b4f85daa1": "Simlock host not saved everywhere",
   "06d834ebd2f1b69f": "{term, select, mr {Merge request} cr {Change request} other {Pull request}} #{number} not found",
   "06d8c3317102cfcb": "Pull request video",
-  "06db42edc1efe2c8": "Headless HTTP API model used only for thread titles, voice transcript cleanup, and text-model reasoning translation. Commit messages, PR content, branch naming, and review guides always use the active session model.",
   "06e86711410117ac": "Waiting on a monitor",
   "06e9973f7537ed51": "Overridden for this project",
   "06ec30a199134db1": "Failed to create pairing URL.",
@@ -13751,5 +13750,19 @@
   "b2e8fcce0f41eb5e": "After 30 minutes",
   "7c1cabb67556d09d": "After 60 minutes",
   "1b3862a9e8bdaea6": "After {minutes} minutes",
-  "9fb63d40013b140d": "emulator idle timeout shutdown reclaim memory ram battery"
+  "9fb63d40013b140d": "emulator idle timeout shutdown reclaim memory ram battery",
+  "75bc874d51c29826": "Auto-titling paused for Antigravity",
+  "fc760c7a018faa9b": "Antigravity automated text generation is locked by default. Configure a lightweight standalone text generator API for thread titles, or enable controlled Antigravity mode in Subscription Risk Waiver.",
+  "cd10573c44861655": "Antigravity cannot auto-title with global hooks or MCP",
+  "df4bb43555c8a6b7": "Global hooks or MCP configuration was detected in your Antigravity profile, so Antigravity cannot run tool-free thread naming directly. Configure a lightweight standalone text generator API to handle thread titles automatically.",
+  "3d3a37b97b465a26": "Auto-titling unavailable on personal Google OAuth",
+  "5e6a3484d4e86a4c": "Personal Google OAuth / AI Ultra models require a full agent loop and cannot run background text generation. Configure a lightweight standalone text generator API for automatic thread titles.",
+  "b954e092c208b854": "Extension model cannot auto-title",
+  "173cf2115ae25f9d": "This Pi extension model cannot run under background no-extensions mode for thread naming. Configure a standalone text generator API or switch to a non-extension model.",
+  "50251359e4c491da": "Configure text generator",
+  "2965ac3e7b88457f": "View subscription guardrail",
+  "2fc289e2134a7db6": "Don't remind again",
+  "4e8147bdf39c2c7a": "Thread error",
+  "60839f49aa305274": "Headless HTTP API model used only for thread titles, voice transcript cleanup, and text-model reasoning translation.",
+  "e34efc38be486554": "Background operation timed out. You can dismiss this notice."
 }

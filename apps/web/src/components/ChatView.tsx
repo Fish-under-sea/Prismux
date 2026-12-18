@@ -103,7 +103,7 @@ import { cancelHeldComposerSend, useComposerSendHeld } from "./chat/preparingCom
 import { useUsageLimitsPanel } from "./chat/useUsageLimitsPanel";
 import { useWorktreeSetup } from "./chat/useWorktreeSetup";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
-import { ChatBannerLane } from "./chat/ChatBannerLane";
+import { maybeShowInitialTitleBlockedToast } from "./threadTitleRegenerationToast";
 import {
   isChiefProtectedThread,
   isChiefWorkspaceProject,
@@ -417,13 +417,19 @@ import {
   shouldShowEnvironmentIndicator,
 } from "./BranchToolbar.logic";
 import {
+  buildBlockingProviderComposerBannerItem,
+  dismissProviderStatusBannerForSession,
   getProviderStatusDismissalKey,
+  isBlockingProviderStatus,
+  pushNonBlockingProviderWarningToast,
   shouldShowProviderStatusBanner,
   useProviderStatusBannerDismissed,
 } from "./chat/ProviderStatusBanner";
 import {
+  dismissThreadErrorBannerForSession,
   getThreadErrorBannerKey,
   isThreadErrorBannerDismissedForSession,
+  pushThreadErrorToast,
   shouldShowThreadErrorBanner,
 } from "./chat/ThreadErrorBanner";
 import { orderProviderInstanceEntries } from "./chat/ProviderModelPicker.logic";
@@ -2001,7 +2007,65 @@ export default function ChatView(props: ChatViewProps) {
   )
     ? activeProviderStatus
     : null;
-  const hasTimelineTopBanner = Boolean(timelineThreadError) || visibleProviderStatus !== null;
+  const blockingProviderStatus = isBlockingProviderStatus(visibleProviderStatus)
+    ? visibleProviderStatus
+    : null;
+  const nonBlockingProviderStatus =
+    visibleProviderStatus !== null && blockingProviderStatus === null
+      ? visibleProviderStatus
+      : null;
+
+  // Route transient thread errors into the unified 8s bottom-right notification center
+  // instead of pinning a floating overlay across the top of the conversation timeline.
+  const pushedThreadErrorKeyRef = useRef<string | null>(null);
+  const activeThreadErrorClass = threadErrorIsServerRuntimeError
+    ? (serverRuntime?.lastErrorClass ?? null)
+    : null;
+  const activeThreadErrorCode = threadErrorIsServerRuntimeError
+    ? (serverRuntime?.lastErrorCode ?? null)
+    : null;
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- forwards transient thread runtime errors to the unified bottom-right toast center
+  useEffect(() => {
+    if (!timelineThreadError || !threadErrorBannerKey || !activeThreadId) {
+      pushedThreadErrorKeyRef.current = null;
+      return;
+    }
+    if (pushedThreadErrorKeyRef.current === threadErrorBannerKey) return;
+    pushedThreadErrorKeyRef.current = threadErrorBannerKey;
+    pushThreadErrorToast({
+      bannerKey: threadErrorBannerKey,
+      error: timelineThreadError,
+      errorClass: activeThreadErrorClass,
+      errorCode: activeThreadErrorCode,
+      threadRef: activeThreadRef,
+      onDismiss: () => {
+        setThreadError(activeThreadId, null);
+        dismissThreadErrorBannerForSession(threadErrorBannerKey);
+        setThreadErrorBannerDismissTick((tick) => tick + 1);
+      },
+    });
+  }, [
+    activeThreadErrorClass,
+    activeThreadErrorCode,
+    activeThreadId,
+    activeThreadRef,
+    setThreadError,
+    threadErrorBannerKey,
+    timelineThreadError,
+  ]);
+
+  // Surface gentle one-time guidance when initial automatic thread titling hits a deterministic policy block.
+  const lastTitleRegeneration = activeThreadShell?.source.lastTitleRegeneration;
+  const initialTitleBlockedReason =
+    lastTitleRegeneration?.status === "unchanged"
+      ? (lastTitleRegeneration.blockedReason ?? null)
+      : null;
+  const initialTitleBlockedRequestId = lastTitleRegeneration?.requestId ?? null;
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- notifies user once per policy block reason when initial auto-titling is blocked
+  useEffect(() => {
+    if (!initialTitleBlockedReason || !initialTitleBlockedRequestId) return;
+    maybeShowInitialTitleBlockedToast(initialTitleBlockedReason, initialTitleBlockedRequestId);
+  }, [initialTitleBlockedReason, initialTitleBlockedRequestId]);
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const activeThreadWorktreePath = activeThread?.worktreePath ?? null;
   const activeWorkspaceRoot = activeThreadWorktreePath ?? activeProjectCwd ?? undefined;
@@ -3247,8 +3311,21 @@ export default function ChatView(props: ChatViewProps) {
           ),
         ]
       : [];
+    const blockingProviderItems: ComposerBannerStackItem[] =
+      blockingProviderStatus !== null && activeThread?.environmentId
+        ? [
+            buildBlockingProviderComposerBannerItem({
+              environmentId: activeThread.environmentId,
+              status: blockingProviderStatus,
+              onOpenProviderSetup: (instanceId) => openProviderSetupStable(instanceId),
+              onDismiss: () => dismissProviderStatusBannerForSession(providerStatusDismissalKey),
+              resolve: messages,
+            }),
+          ]
+        : [];
     if (!localCheckoutBranchMismatch || !showBranchMismatchBanner || !activeBranchMismatchKey) {
       return [
+        ...blockingProviderItems,
         ...feedbackBannerItems,
         ...fallbackItems,
         ...limitRecoveryItems,
@@ -3261,6 +3338,7 @@ export default function ChatView(props: ChatViewProps) {
       ];
     }
     return [
+      ...blockingProviderItems,
       ...feedbackBannerItems,
       ...fallbackItems,
       ...limitRecoveryItems,
@@ -3767,6 +3845,25 @@ export default function ChatView(props: ChatViewProps) {
     setPendingServerThreadStartFromOriginByThreadId,
     scheduleComposerFocus: scheduleComposerFocusStable,
   });
+
+  // Route non-blocking provider warnings into the 6s bottom-right notification center.
+  const pushedProviderWarningKeyRef = useRef<string | null>(null);
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- forwards non-blocking provider warnings to the unified bottom-right toast center
+  useEffect(() => {
+    if (!nonBlockingProviderStatus || !providerStatusDismissalKey) {
+      pushedProviderWarningKeyRef.current = null;
+      return;
+    }
+    if (pushedProviderWarningKeyRef.current === providerStatusDismissalKey) return;
+    pushedProviderWarningKeyRef.current = providerStatusDismissalKey;
+    pushNonBlockingProviderWarningToast({
+      dismissalKey: providerStatusDismissalKey,
+      status: nonBlockingProviderStatus,
+      onOpenProviderSetup: openProviderSetupStable,
+      onDismiss: () => dismissProviderStatusBannerForSession(providerStatusDismissalKey),
+      resolve: messages,
+    });
+  }, [messages, nonBlockingProviderStatus, openProviderSetupStable, providerStatusDismissalKey]);
   const { onResume, isResuming } = useComposerResume({
     environmentId,
     routeThreadKey,
@@ -4657,23 +4754,6 @@ export default function ChatView(props: ChatViewProps) {
             />
           </div>
         ) : null}
-        <ChatBannerLane
-          environmentId={activeThread.environmentId}
-          providerStatus={visibleProviderStatus}
-          providerStatusDismissalKey={providerStatusDismissalKey}
-          onOpenProviderSetup={openProviderSetupStable}
-          threadId={activeThread.id}
-          threadError={timelineThreadError}
-          threadErrorClass={
-            threadErrorIsServerRuntimeError ? (serverRuntime?.lastErrorClass ?? null) : null
-          }
-          threadErrorCode={
-            threadErrorIsServerRuntimeError ? (serverRuntime?.lastErrorCode ?? null) : null
-          }
-          threadErrorBannerKey={threadErrorBannerKey}
-          setThreadError={setThreadError}
-          setThreadErrorBannerDismissTick={setThreadErrorBannerDismissTick}
-        />
         {showCliPreferenceBanner && continueInTerminalPlan ? (
           <div className="w-full px-3 pt-2 sm:px-5">
             <div
@@ -4829,7 +4909,7 @@ export default function ChatView(props: ChatViewProps) {
               onFooterGrow={onTimelineFooterGrowStable}
               hideEmptyPlaceholder={isDraftHeroState || threadDetailLoading}
               emptyPlaceholderInset={composerReservedHeight}
-              topFadeEnabled={!hasTimelineTopBanner}
+              topFadeEnabled={true}
               {...(threadHistoryControls === undefined
                 ? {}
                 : { historyControls: threadHistoryControls })}

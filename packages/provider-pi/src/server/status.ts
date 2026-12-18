@@ -307,10 +307,10 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
       ? model
       : { ...model, supportsTextGeneration: false };
   });
-  const activeDefaultIsGoogleSubscription = isPiGoogleSubscriptionSubProvider(activeProvider);
+  // 仅当全部模型均不支持文本生成或无可用非扩展模型时，才将整实例标记为 textGenerationUnavailable；
+  // 不再因当前默认激活模型是 Google 个人订阅而连坐封禁同实例下其他合法 API Key 模型。
   const textGenerationUnavailable =
     textGenerationModelSlugs?.size === 0 ||
-    activeDefaultIsGoogleSubscription ||
     (discoveredModels.length > 0 &&
       modelsWithTextGenFlag.every((model) => model.supportsTextGeneration === false));
   return {

@@ -5256,3 +5256,27 @@ html[data-pmx-theme="light"] [data-pmx-effort-badge-tile="true"] {
     transparent 76%
   );
 }
+
+@keyframes pmx-toast-countdown {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.pmx-toast-progress-bar {
+  transform-origin: left center;
+  animation-name: pmx-toast-countdown;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pmx-toast-progress-bar {
+    animation-name: none;
+    opacity: 0.45;
+  }
+}
