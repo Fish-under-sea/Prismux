@@ -5,6 +5,7 @@
   "description": "Official Atoll approval bridge plugin: forwards eligible one-time tool approvals from selected Prismux sessions to local Atoll while keeping high-risk and sensitive requests local.",
   "license": "MIT",
   "files": [
+    "assets",
     "index.mjs",
     "bridge.mjs",
     "client.mjs",

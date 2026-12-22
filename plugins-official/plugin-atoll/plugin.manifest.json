@@ -1,6 +1,7 @@
 {
   "id": "atoll",
   "version": "1.0.5-beta.2",
+  "icon": "assets/icon.png",
   "realms": ["daemon"],
   "permissions": ["approvals:respond", "network:outbound", "fs:read"],
   "modelVisible": false,
@@ -8,7 +9,7 @@
     "slot": "settings-sidebar-footer",
     "title": "Atoll",
     "subtitle": "审批上岛",
-    "icon": "puzzle",
+    "icon": "plugin-icon",
     "routeSlug": "atoll",
     "statusRoute": "/v1/plugins/runtime/atoll/status"
   },

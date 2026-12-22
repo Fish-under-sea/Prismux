@@ -606,6 +606,7 @@ describe("Plugin Detail Drawer & Plugin Center View rendering", () => {
     expect(atollHtml).toContain('data-testid="plugin-card-atoll"');
     expect(atollHtml).toContain('data-installed="0"');
     expect(atollHtml).toContain("Atoll 审批上岛");
+    expect(atollHtml).toContain("/plugin-icons/atoll.png");
     expect(atollHtml).toContain("可用 2");
   });
 

@@ -344,6 +344,13 @@ test("官方 Atoll 插件默认零预装，按需下载并确认权限后才联�
     const route = records.plugins.find((p) => p.manifest.id === "atoll")?.manifest.settingsEntry
       ?.statusRoute;
     assert.equal(route, "/v1/plugins/runtime/atoll/status");
+    const atollIconRes = await fetch(
+      `${httpUrl}/v1/plugins/icon/atoll?token=${encodeURIComponent(authToken)}`,
+    );
+    assert.equal(atollIconRes.status, 200);
+    assert.equal(atollIconRes.headers.get("content-type"), "image/png");
+    const atollIconBytes = new Uint8Array(await atollIconRes.arrayBuffer());
+    assert.deepEqual([...atollIconBytes.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
     const status = await fetch(httpUrl + route, { headers });
     assert.deepEqual(await status.json(), {
       enabled: true,

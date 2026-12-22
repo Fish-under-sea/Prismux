@@ -62,8 +62,8 @@
       "realms": ["daemon"],
       "permissions": ["approvals:respond", "network:outbound", "fs:read"],
       "modelVisible": false,
-      "sha256": "7bd69167b8b816847f68a1e074bad1c0ab44d2f04c9b4f16e6beb7a033ae375a",
-      "bytes": 10764,
+      "sha256": "111a852c1f3082862ef1f7aef27ef022bd62e8b20ea0fdbc1c189a68c5f15ddd",
+      "bytes": 108147,
       "status": "verified",
       "platformSupport": {
         "os": ["win32", "darwin", "linux"],
