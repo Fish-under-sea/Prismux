@@ -5,6 +5,7 @@ export type PluginCategoryId = "all" | "communication" | "pet" | "ops" | "theme"
 export type PluginAssignedCategory = Exclude<PluginCategoryId, "all">;
 export type PluginSourceKind = "official" | "npm" | "local";
 export type PluginPermissionCategory =
+  | "approvals"
   | "model"
   | "prompt"
   | "network"
@@ -424,7 +425,7 @@ const PERMISSION_META: Readonly<
   },
   "approvals:respond": {
     label: "接收工具审批内容并回传单次审批决定",
-    category: "other",
+    category: "approvals",
     elevated: true,
   },
   "hooks:intercept": {
@@ -782,7 +783,7 @@ export function evaluatePluginTrustAudit(
     );
 
   const riskReasons: string[] = [];
-  const respondsToApprovals = input.permissions.includes("approvals:respond");
+  const respondsToApprovals = allPermissions.some((item) => item.category === "approvals");
   if (respondsToApprovals) {
     riskReasons.push(
       "该插件可读取工具审批内容，并代表你回传单次审批决定。请核验来源和完整性摘要。",
@@ -802,7 +803,7 @@ export function evaluatePluginTrustAudit(
     riskReasons.push("该插件申请 Shell / PTY 进程执行权限，可启动本地或远程终端会话。");
   }
   if (sensitivePermissions.some((p) => p.category === "filesystem")) {
-    riskReasons.push("该插件申请本地文件系统读写权限，请确认来源可信后再放行。");
+    riskReasons.push("该插件申请本地文件系统访问权限，请确认来源可信后再放行。");
   }
   if (sensitivePermissions.some((p) => p.category === "network")) {
     riskReasons.push("该插件申请网络通信或本地端口监听权限，请核验目标地址与完整性摘要。");

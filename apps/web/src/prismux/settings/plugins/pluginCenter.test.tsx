@@ -1,5 +1,6 @@
-import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vite-plus/test";
+import { renderToStaticMarkup as renderMarkup } from "react-dom/server";
+import { beforeAll, describe, expect, it } from "vite-plus/test";
+import { GTProvider, initializeGT } from "gt-react";
 import { DeclarativeGlassRenderer, type DeclarativeUiPanelSpec } from "@prismux/appearance";
 import {
   PLUGIN_DEVELOPMENT_GUIDE_REPO_PATH,
@@ -98,6 +99,23 @@ function makeCommunityInstalledFixture(): InstalledPluginRaw[] {
       installedAt: 1763800100000,
     },
   ];
+}
+
+beforeAll(async () => {
+  await initializeGT({
+    defaultLocale: "en",
+    locales: ["en", "zh"],
+    loadTranslations: async () => ({}),
+    cacheExpiryTime: null,
+  });
+});
+
+function renderToStaticMarkup(node: Parameters<typeof renderMarkup>[0]) {
+  return renderMarkup(
+    <GTProvider locale="en" translations={{}}>
+      {node}
+    </GTProvider>,
+  );
 }
 
 describe("Plugin Center model: 4-state tabs, category chips, search, and update detection", () => {
@@ -272,6 +290,15 @@ describe("Trust Audit Confirmation Gate (modelVisible / prompt / sensitive permi
       expect(audit.required).toBe(true);
       expect(audit.severity).toBe("critical");
       expect(audit.riskReasons.some((reason) => reason.includes("单次审批"))).toBe(true);
+      expect(audit.sensitivePermissions).toHaveLength(1);
+      expect(audit.sensitivePermissions[0]?.category).toBe("approvals");
+      const html = renderToStaticMarkup(
+        <PluginTrustAuditModal audit={audit} onConfirm={() => {}} onCancel={() => {}} />,
+      );
+      expect(html).not.toContain("常规能力");
+      expect(html).toContain("Approvals");
+      expect(html).toContain("请先勾选上方风险确认框");
+      expect(html).toMatch(/<button[^>]*disabled[^>]*>确认信任并/);
     }
   });
 
