@@ -33,7 +33,74 @@ function makeTempDir(prefix: string): string {
 }
 
 describe("Chief v5 concurrency, Fast-Ack pushback, and QQ group anti-injection sandbox", () => {
-  it("isolates QQ group floods from Owner Lane, merges P0 bursts ahead of P2, deduplicates messageId, and pushes async Fast-Ack completions", async () => {
+  it("群聊排队的名额按等待顺序交接，单群连续发言也不突破并发上限", { timeout: 5000 }, async () => {
+    const dir = makeTempDir("pmx-chief-slots-");
+    try {
+      const chiefManager = new ChiefThreadManager({
+        dataDir: dir,
+        defaultProvider: "claude-code",
+        defaultSecretaryName: "区区",
+      });
+      await chiefManager.init();
+      let peak = 0;
+      const order: string[] = [];
+      const pool = new GroupChatWorkerPool({
+        chiefManager,
+        maxGlobalConcurrency: 1,
+        maxRebatchPerTurn: 0,
+        debounceMs: 0,
+        resolveInvocation: async ({ prompt }) => {
+          peak = Math.max(peak, pool.getStats().activeWorkers);
+          const marker = ["甲一", "甲二", "乙一", "模拟抛错请求", "模拟恢复请求"].find((label) =>
+            prompt.includes(label),
+          );
+          if (marker === "模拟抛错请求") throw new Error("模拟故障 dont-expose-demo");
+          order.push(marker ?? "");
+          return {
+            provider: "claude-code",
+            executablePath: "mock",
+            label: "Mock Claude",
+            args: [],
+            prompt,
+            cwd: dir,
+            mode: "cli-stdin",
+          };
+        },
+        runCli: async () => {
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          return { ok: true, output: "收到" };
+        },
+      });
+      const send = (gid: string, message: string) =>
+        pool.enqueue({
+          callerScope: `qq_group:${gid}`,
+          channel: "qq_group",
+          groupId: gid,
+          message,
+        });
+      const results = await Promise.all([
+        send("111111", "甲一"),
+        send("222222", "乙一"),
+        send("111111", "甲二"),
+      ]);
+      assert.ok(results.every((item) => item.ok));
+      assert.equal(peak, 1);
+      assert.deepEqual(order, ["甲一", "乙一", "甲二"]);
+      const [failed, next] = await Promise.all([
+        send("111111", "模拟抛错请求"),
+        send("222222", "模拟恢复请求"),
+      ]);
+      assert.equal(failed.ok, false);
+      assert.equal(failed.reply, "");
+      assert.doesNotMatch(failed.error ?? "", /dont-expose-demo/);
+      assert.equal(next.ok, true);
+      assert.deepEqual(pool.getStats(), { activeWorkers: 0, trackedGroups: 0, pendingMessages: 0 });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("群聊满载时主人消息仍可快速应答、去重、合并和推送", { timeout: 5000 }, async (context) => {
     const dir = makeTempDir("pmx-chief-v5-conc-");
     try {
       const chiefManager = new ChiefThreadManager({
@@ -50,7 +117,12 @@ describe("Chief v5 concurrency, Fast-Ack pushback, and QQ group anti-injection s
       const pushedOutbound: Array<{ channel: string; message: string; correlationId?: string }> =
         [];
 
-      // Simulate slow QQ group model (120ms) while Owner Core server responds in 15ms
+      // 让三组群聊占满名额，只有主人的独立通道完成应答后才放行群聊。
+      const busy = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      context.after(() => release.resolve());
+      let runningGroups = 0;
+      const accepted = Response.json({ ok: true });
       const groupPool = new GroupChatWorkerPool({
         chiefManager,
         policyStore,
@@ -67,7 +139,9 @@ describe("Chief v5 concurrency, Fast-Ack pushback, and QQ group anti-injection s
           mode: "cli-stdin",
         }),
         runCli: async () => {
-          await new Promise((r) => setTimeout(r, 120));
+          if (++runningGroups === 3) busy.resolve();
+          await release.promise;
+          runningGroups--;
           return { ok: true, output: "群里热闹哈哈" };
         },
       });
@@ -112,7 +186,7 @@ describe("Chief v5 concurrency, Fast-Ack pushback, and QQ group anti-injection s
             { status: 200, headers: { "content-type": "application/json" } },
           );
         }
-        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        return accepted.clone();
       };
 
       const coreBridge = new CoreChiefBridgeClient({
@@ -152,7 +226,8 @@ describe("Chief v5 concurrency, Fast-Ack pushback, and QQ group anti-injection s
         }
       }
 
-      // 2. Simultaneously send a slow P0 owner task, then a P2 email + P0 two-bubble burst
+      // 先确认群聊已经占满工作队列，再测量主人请求。
+      await busy.promise;
       const ownerStart = Date.now();
       const slowRes = await dispatcher.dispatchPluginReply({
         callerScope: "owner_chief",
@@ -163,7 +238,8 @@ describe("Chief v5 concurrency, Fast-Ack pushback, and QQ group anti-injection s
       });
       const ownerElapsed = Date.now() - ownerStart;
 
-      // Owner lane MUST NOT wait for 120ms group pool, and Fast-Ack MUST stay silent (`reply: ""`)!
+      assert.equal(runningGroups, 3);
+      release.resolve();
       assert.equal(slowRes.ok, true);
       assert.equal(slowRes.fastAck, true);
       assert.equal(slowRes.reply, "");
