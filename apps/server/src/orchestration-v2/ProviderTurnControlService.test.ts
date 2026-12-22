@@ -213,6 +213,7 @@ function layerSessions(
       get: (providerSessionId) =>
         Effect.succeed(providerSessionId === liveSessionId ? Option.some(runtime) : Option.none()),
       isLive: (providerSessionId) => Effect.succeed(providerSessionId === liveSessionId),
+      liveAttachments: Effect.succeed([]),
       close: () => Effect.void,
       closeInstance: () => Effect.void,
       release: () => Effect.void,

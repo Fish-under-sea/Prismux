@@ -4,6 +4,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
   type ProviderInstanceId,
+  type ProviderSessionId,
   type RuntimeRequestId,
   type ThreadId,
 } from "@prismux/core-contracts";
@@ -25,12 +26,17 @@ import { forkParked } from "../serverActivation.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { approvalPurpose, sessionIdentity } from "./AtollApprovalPolicy.ts";
 import { OrchestratorV2, type OrchestratorV2Shape } from "./Orchestrator.ts";
+import {
+  ProviderSessionManagerV2,
+  type ProviderSessionManagerV2Shape,
+} from "./ProviderSessionManager.ts";
 import { ProjectionStoreV2, type ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 
 const base = "/v1/plugins/runtime/atoll/";
 const renewMs = 10_000;
 const maxSessions = 128;
 interface Dependencies {
+  readonly liveAttachments?: ProviderSessionManagerV2Shape["liveAttachments"];
   readonly post: NonNullable<MemoryDaemonClientService["postOwnerDaemonJson"]>;
   readonly projections: Pick<
     ProjectionStoreV2Shape,
@@ -55,6 +61,7 @@ interface Pending {
 // 每个服务实例使用独立所有者。凭证只存在于守护进程与插件之间，投影中的真实会话标识不会离开服务。
 export const makeAtollApprovalBridge = Effect.fnUntraced(function* ({
   post,
+  liveAttachments,
   projections,
   dispatch,
   registeredAgent,
@@ -126,15 +133,6 @@ export const makeAtollApprovalBridge = Effect.fnUntraced(function* ({
         );
     }),
   );
-  yield* forkParked(
-    Effect.forever(
-      Effect.gen(function* () {
-        if (installed && selected.size) yield* Queue.take(wake).pipe(Effect.timeoutOption(renewMs));
-        else yield* Queue.take(wake);
-        yield* synchronize;
-      }),
-    ),
-  );
 
   function finish(key: string, entry: Pending) {
     if (pending.get(key) !== entry) return;
@@ -182,6 +180,16 @@ export const makeAtollApprovalBridge = Effect.fnUntraced(function* ({
       )
     )
       return;
+    if (
+      liveAttachments &&
+      !(yield* liveAttachments).some(
+        (link) =>
+          link.threadId === threadId &&
+          link.providerSessionId === active.providerSessionId &&
+          link.providerInstanceId === active.providerInstanceId,
+      )
+    )
+      return;
     return active;
   });
 
@@ -202,11 +210,16 @@ export const makeAtollApprovalBridge = Effect.fnUntraced(function* ({
       provider.ownerNodeId === null
     );
   }
-  const select = Effect.fnUntraced(function* (threadId: ThreadId, instanceId: ProviderInstanceId) {
+  const select = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    instanceId: ProviderInstanceId,
+    restoring?: ProviderSessionId,
+  ) {
     const previous = selected.get(threadId)?.provider;
     const provider = yield* readSelection(threadId, instanceId).pipe(
       Effect.orElseSucceed(() => undefined),
     );
+    if (restoring && (selected.has(threadId) || provider?.providerSessionId !== restoring)) return;
     if (provider && unchanged(previous, provider)) return;
     if (previous) yield* release(threadId);
     if (!provider || selected.size >= maxSessions) return;
@@ -219,9 +232,47 @@ export const makeAtollApprovalBridge = Effect.fnUntraced(function* ({
     const sessionKey = yield* digest
       .digest(Digest.sha256, new TextEncoder().encode(identity.nativeId))
       .pipe(Effect.map(Hex.encode), Effect.orDie);
+    if (restoring && selected.has(threadId)) return;
     selected.set(threadId, { provider, agent: identity.agent, sessionKey });
     changed();
   });
+
+  // 先恢复进程中仍有绑定的线程，再按事件增量维护。停止事件丢失也不能无限续租。
+  const restore = Effect.fnUntraced(function* (onlyThread?: ThreadId) {
+    if (!liveAttachments) return;
+    const live = yield* liveAttachments;
+    for (const { threadId, providerInstanceId, providerSessionId } of live) {
+      if (onlyThread !== undefined && onlyThread !== threadId) continue;
+      if (selected.has(threadId)) continue;
+      if (selected.size >= maxSessions) break;
+      yield* select(threadId, providerInstanceId, providerSessionId);
+    }
+  });
+  yield* forkParked(
+    Effect.gen(function* () {
+      yield* restore();
+      while (true) {
+        if (selected.size) {
+          // 插件可能晚于会话才启用。未安装时只对仍在运行的会话低频重试。
+          yield* Queue.take(wake).pipe(Effect.timeoutOption(installed ? renewMs : 30_000));
+          if (liveAttachments) {
+            const current = new Set<ThreadId>();
+            for (const link of yield* liveAttachments) {
+              const chosen = selected.get(link.threadId)?.provider;
+              if (
+                chosen?.providerSessionId === link.providerSessionId &&
+                chosen.providerInstanceId === link.providerInstanceId
+              )
+                current.add(link.threadId);
+            }
+            for (const threadId of selected.keys())
+              if (!current.has(threadId)) yield* release(threadId);
+          }
+        } else yield* Queue.take(wake);
+        yield* synchronize;
+      }
+    }),
+  );
 
   // 在发送和采纳答复前分别读取索引投影，避免把历史记录或旧代理的答复作用在当前线程。
   const inspect = Effect.fnUntraced(function* ({ threadId, requestId }: Pending, binding: Binding) {
@@ -346,6 +397,8 @@ export const makeAtollApprovalBridge = Effect.fnUntraced(function* ({
       case "provider-thread.updated":
         if (
           event.payload.appThreadId === threadId &&
+          (event.payload.ownerNodeId === null ||
+            event.payload.id === selected.get(threadId)?.provider.id) &&
           !isQueuedProviderThreadPlaceholder(event.payload) &&
           !unchanged(selected.get(threadId)?.provider, event.payload)
         )
@@ -354,6 +407,8 @@ export const makeAtollApprovalBridge = Effect.fnUntraced(function* ({
       case "provider-session.attached":
         if (!selected.has(threadId)) yield* select(threadId, event.payload.providerInstanceId);
         return;
+      case "thread.unarchived":
+        return yield* restore(threadId);
       case "thread.archived":
       case "thread.deleted":
         return yield* release(threadId);
@@ -366,6 +421,8 @@ export const makeAtollApprovalBridge = Effect.fnUntraced(function* ({
             p.providerInstanceId !== event.payload.providerInstanceId)
         )
           yield* release(threadId);
+        if (event.payload.activeProviderThreadId && !selected.has(threadId))
+          yield* select(threadId, event.payload.providerInstanceId);
         return;
       }
       case "provider-session.detached":
@@ -409,7 +466,9 @@ export const start = Effect.gen(function* () {
   const engine = yield* OrchestratorV2;
   const projections = yield* ProjectionStoreV2;
   const settings = yield* ServerSettingsService;
+  const sessions = yield* ProviderSessionManagerV2;
   const bridge = yield* makeAtollApprovalBridge({
+    liveAttachments: sessions.liveAttachments,
     projections,
     dispatch: engine.dispatch,
     post: daemon.postOwnerDaemonJson,

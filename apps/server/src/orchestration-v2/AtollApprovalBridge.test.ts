@@ -128,7 +128,14 @@ describe("上岛边界", () => {
 });
 
 const setup = Effect.fnUntraced(function* (
-  options: { offline?: boolean; hold?: boolean; decision?: string; wrongId?: boolean } = {},
+  options: {
+    offline?: boolean;
+    hold?: boolean;
+    decision?: string;
+    wrongId?: boolean;
+    connected?: boolean;
+    wrongSession?: boolean;
+  } = {},
 ) {
   const calls: Array<{ path: string; body: Record<string, unknown> }> = [];
   const dispatched: Array<unknown> = [];
@@ -162,6 +169,23 @@ const setup = Effect.fnUntraced(function* (
   let context = runtime;
   let current = selected;
   const bridge = yield* makeAtollApprovalBridge({
+    ...(options.connected === undefined
+      ? {}
+      : {
+          liveAttachments: Effect.sync(() =>
+            options.connected
+              ? [
+                  {
+                    threadId,
+                    providerSessionId: options.wrongSession
+                      ? ProviderSessionId.make("old")
+                      : providerSessionId,
+                    providerInstanceId,
+                  },
+                ]
+              : [],
+          ),
+        }),
     projections: {
       getRuntimeResponseContext: () => Effect.succeed(context),
       getThreadProviderContext: () => Effect.succeed(current),
@@ -229,6 +253,55 @@ const setup = Effect.fnUntraced(function* (
 });
 
 describe("Prismux 与 Atoll 的会话联动", () => {
+  it.effect("启动时只登记运行中且与投影匹配的会话，漏掉分离事件也会释放", () =>
+    Effect.gen(function* () {
+      const stale = yield* setup({ connected: true, wrongSession: true });
+      const options = { connected: true };
+      const b = yield* setup(options);
+      yield* TestClock.adjust("100 millis");
+      expect(stale.calls).toHaveLength(0);
+      yield* stale.send;
+      yield* stale.drain();
+      expect(stale.calls).toHaveLength(0);
+      expect(stale.dispatched).toHaveLength(0);
+      expect(b.calls).toHaveLength(1);
+      expect(b.calls[0]?.body.sessions).toMatchObject([{ agent: "codex" }]);
+      options.connected = false;
+      yield* TestClock.adjust("11 seconds");
+      expect(b.calls.at(-1)?.body.sessions).toEqual([]);
+      const count = b.calls.length;
+      yield* TestClock.adjust("65 seconds");
+      expect(b.calls).toHaveLength(count);
+    }).pipe(Effect.provide(NodeCrypto.layer)),
+  );
+  it.effect("后安装的插件自动接收已有会话，无需重新选择或触发审批", () =>
+    Effect.gen(function* () {
+      const options = { connected: true, offline: true };
+      const b = yield* setup(options);
+      yield* TestClock.adjust("1 second");
+      expect(b.calls).toHaveLength(1);
+      options.offline = false;
+      yield* TestClock.adjust("30 seconds");
+      expect(b.calls).toHaveLength(2);
+      expect(b.calls[1]?.body.sessions).toMatchObject([{ agent: "codex" }]);
+      expect(b.dispatched).toHaveLength(0);
+    }).pipe(Effect.provide(NodeCrypto.layer)),
+  );
+  it.effect("切换到已绑定的主会话时立即登记，不依赖下一次工具调用", () =>
+    Effect.gen(function* () {
+      const b = yield* setup();
+      yield* b.handle(
+        event("thread.provider-switched", {
+          activeProviderThreadId: providerThreadId,
+          providerInstanceId,
+        }),
+      );
+      yield* TestClock.adjust("100 millis");
+      expect(b.calls).toHaveLength(1);
+      expect(b.calls[0]?.body.sessions).toMatchObject([{ agent: "codex" }]);
+      expect(b.dispatched).toHaveLength(0);
+    }).pipe(Effect.provide(NodeCrypto.layer)),
+  );
   it.effect("服务晚于会话启动时，从已绑定的活动投影恢复选中会话", () =>
     Effect.gen(function* () {
       const b = yield* setup();
