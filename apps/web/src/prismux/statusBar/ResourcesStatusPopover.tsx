@@ -708,7 +708,7 @@ export function ResourcesStatusPopover({
                   return (
                     <div
                       key={proc.pid}
-                      title={proc.commandLine ?? `${proc.processName} (PID ${proc.pid})`}
+                      title={`${proc.processName} (PID ${proc.pid})`}
                       className="flex items-center justify-between gap-2 rounded-md border border-border/60 bg-background/80 px-2 py-1.5"
                     >
                       <div className="flex min-w-0 items-center gap-1.5">
@@ -773,7 +773,7 @@ export function ResourcesStatusPopover({
                   return (
                     <div
                       key={proc.pid}
-                      title={proc.commandLine ?? `${proc.processName} (PID ${proc.pid})`}
+                      title={`${proc.processName} (PID ${proc.pid})`}
                       className="flex items-center justify-between gap-2 rounded-md border border-border/60 bg-background/80 px-2 py-1.5"
                     >
                       <div className="flex min-w-0 items-center gap-1.5">

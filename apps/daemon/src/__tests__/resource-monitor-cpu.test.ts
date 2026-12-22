@@ -291,12 +291,12 @@ test("ResourceMonitorService live calibration captures ~1-core CPU usage from a 
   const logicalCores = Math.max(1, os.cpus().length);
   const expectedOneCoreTotalPct = 100 / logicalCores;
 
-  // Spawn a real Node child running a continuous 1-core busy loop for 6s
+  // 两轮采样均可能走主查询与回退查询。正常由 finally 结束进程，另设自退上限防止测试意外中止。
   const burner = spawn(
     process.execPath,
     [
       "-e",
-      "const end = Date.now() + 6000; let acc = 0; while (Date.now() < end) { acc += Math.sqrt(12345.6789); } console.log(acc);",
+      "const end = Date.now() + 25000; let acc = 0; while (Date.now() < end) { acc += Math.sqrt(12345.6789); } console.log(acc);",
     ],
     { stdio: "ignore", windowsHide: true },
   );
@@ -392,7 +392,7 @@ test("ResourceMonitorService prefers Windows OS Private Working Set over inflate
             pid: 5002,
             parentPid: 5000,
             processName: "Prismux.exe",
-            commandLine: "Prismux.exe --type=gpu-process",
+            commandLine: "Prismux.exe --type=gpu-process --token dont-expose-demo",
             memoryBytes: 45_000_000, // Private Working Set (Task Manager)
             privateWorkingSetBytes: 45_000_000,
             privateMemoryBytes: 70_000_000,
@@ -424,6 +424,8 @@ test("ResourceMonitorService prefers Windows OS Private Working Set over inflate
     });
 
     const snap = await monitor.getResources({ forceRefresh: true });
+    assert.equal(JSON.stringify(snap).includes("dont-expose-demo"), false);
+    assert.equal(snap.processes.find((entry) => entry.pid === 5002)?.role, "electron-gpu");
     if (process.platform === "win32") {
       // Must report real summed Private Working Set (60 + 140 + 45 = 245 MB), not 1,100 MB!
       assert.equal(snap.desktop?.memoryBytes, 245_000_000);

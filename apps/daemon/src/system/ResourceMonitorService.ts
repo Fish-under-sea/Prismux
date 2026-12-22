@@ -1846,12 +1846,12 @@ export class ResourceMonitorService {
         source = ptyInfo ? "pty-pool" : "os-tree";
       }
 
+      // 命令行可能包含令牌与模型输入，只在采样进程内用于归类。
       processEntries.push({
         pid,
         parentPid: osRow?.parentPid ?? null,
         name: classified.name,
         processName,
-        ...(osRow?.commandLine ? { commandLine: osRow.commandLine } : {}),
         role: classified.role,
         category: classified.category,
         cpuPercent,
