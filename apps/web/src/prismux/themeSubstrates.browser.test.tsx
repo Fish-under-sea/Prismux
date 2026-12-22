@@ -12,7 +12,7 @@ import {
   type GlassThemeBase,
   type ThemeMode,
 } from "@prismux/appearance";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import "@prismux/appearance/styles.css";
@@ -511,6 +511,52 @@ describe("Theme Substrates — 1:1 AGY starNeko, rewritten poetic styles & all-m
       expect(shellTextures.size, `${polarity} distinct shell artwork`).toBe(
         PATTERNED_SUBSTRATES.length,
       );
+    }
+  });
+
+  it("硬件合成停用时立即降级，恢复后保留用户玻璃预设，卸载时解除监听", async () => {
+    const listeners = new Set<(available: boolean) => void>();
+    vi.stubGlobal("desktopBridge", {
+      ...window.desktopBridge,
+      onGpuCompositingChange: (listener: (available: boolean) => void) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+    });
+    try {
+      window.localStorage.clear();
+      {
+        await using _screen = await render(
+          <PrismuxRuntimeProvider>
+            <InteractiveSubstratesWorkbench />
+          </PrismuxRuntimeProvider>,
+        );
+        await page.getByTestId("btn-glass").click();
+        document
+          .querySelector<HTMLButtonElement>(
+            '[data-testid="glass-card-wrap"] [data-glass-preset="balanced"]',
+          )!
+          .click();
+        const root = document.documentElement;
+        const filter = () => root.style.getPropertyValue("--pmx-glass-zone-composer-backdrop");
+        await expect.poll(filter).toContain("blur(");
+        const before = filter();
+        expect(listeners.size).toBe(1);
+        for (const update of listeners) update(false);
+        await expect.poll(() => root.dataset.pmxGpu).toBe("0");
+        expect(root.dataset.pmxMode).toBe("glass");
+        expect(filter()).toBe("none");
+        for (const update of listeners) update(true);
+        await expect.poll(filter).toBe(before);
+        expect(root.dataset.pmxGpu).toBe("1");
+      }
+      expect(listeners.size).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+      clearPrismuxAppearanceFromDocument(document);
+      window.localStorage.clear();
     }
   });
 

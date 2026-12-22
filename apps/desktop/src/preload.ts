@@ -210,6 +210,27 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   osUsername,
   getOsUsername: () => osUsername,
   restartAudioService: () => ipcRenderer.invoke(IpcChannels.RESTART_AUDIO_SERVICE_CHANNEL),
+  onGpuCompositingChange: (listener) => {
+    let acceptInitial = true;
+    const channel = IpcChannels.GPU_COMPOSITING_CHANNEL;
+    const onChange = (_event: Electron.IpcRendererEvent, value: unknown) => {
+      if (typeof value !== "boolean") return;
+      acceptInitial = false;
+      listener(value);
+    };
+    ipcRenderer.on(channel, onChange);
+    // 订阅后才取初值。稍晚返回的旧快照不能覆盖新事件，也不能唤醒已卸载的窗口。
+    void ipcRenderer.invoke(channel).then(
+      (value: unknown) => {
+        if (acceptInitial && typeof value === "boolean") listener(value);
+      },
+      () => undefined,
+    );
+    return () => {
+      acceptInitial = false;
+      ipcRenderer.removeListener(channel, onChange);
+    };
+  },
   setNotificationBadge: (badge) =>
     ipcRenderer.invoke(IpcChannels.SET_NOTIFICATION_BADGE_CHANNEL, badge),
   onNotificationBadgeClear: (listener) => {
