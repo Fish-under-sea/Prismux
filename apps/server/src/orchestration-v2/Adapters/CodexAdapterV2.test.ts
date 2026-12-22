@@ -4031,7 +4031,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               turnId: input.turnId,
               itemId: input.itemId,
               startedAtMs: 1782622441000,
-              ...(input.kind === "commandExecution" ? { command: `cat ${input.itemId}` } : {}),
+              ...(input.kind === "commandExecution"
+                ? { command: `cat ${input.itemId}`, reason: "查看文件" }
+                : {}),
             },
           },
         },
@@ -4151,6 +4153,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
 
       yield* runTurn(0);
       yield* answer(1, "command", "acceptForSession");
+      const approvals = harness.events.flatMap((event) =>
+        event.type === "turn_item.updated" && event.turnItem.type === "approval_request"
+          ? [event.turnItem]
+          : [],
+      );
+      assert.equal(approvals[0]?.prompt, "cat first-command");
+      assert.equal(approvals[0]?.reason, "查看文件");
       yield* harness.until(() => requests().length === 2);
       yield* harness.awaitTerminal(1);
       yield* runTurn(1);
