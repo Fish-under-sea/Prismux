@@ -4,7 +4,11 @@ import { PackageIcon, PuzzleIcon } from "lucide-react";
 import { cn } from "../../../lib/utils";
 import { resolvePrismuxLogoSrc } from "../../PrismuxBootSplash";
 
-const OFFICIAL_STATIC_PLUGIN_ICON_IDS: ReadonlySet<string> = new Set(["qq", "composer-mascots"]);
+const OFFICIAL_STATIC_PLUGIN_ICON_IDS: ReadonlySet<string> = new Set([
+  "qq",
+  "composer-mascots",
+  "atoll",
+]);
 
 export function resolveOfficialPluginIconSrc(pluginId: string): string | null {
   const cleanId = pluginId.trim().toLowerCase();
