@@ -1,5 +1,4 @@
 import {
-  DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   ProjectId,
   ProviderDriverKind,
   type ModelSelection,
@@ -497,7 +496,7 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
         launchArgs:
           "--config features.plugins=true --config features.apps=true --config features.connectors=true",
         requireArg:
-          "--config features.plugins=true --config features.apps=true --config features.connectors=true --config features.connectors=false --config features.plugins=false --config features.apps=false --ephemeral",
+          "--config features.plugins=true --config features.apps=true --config features.connectors=true --config features.shell_tool=false --config features.multi_agent=false --config features.connectors=false --config features.plugins=false --config features.apps=false --ephemeral",
       },
       (textGeneration) =>
         Effect.gen(function* () {
@@ -618,7 +617,12 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
 
   it.effect("returns the refinement signal for an unresolved subject", () =>
     withFakeCodexEnv(
-      { output: JSON.stringify({ title: "Investigate issue", needsRefinement: true }) },
+      {
+        output: JSON.stringify({ title: "Investigate issue", needsRefinement: true }),
+        launchArgs: "--enable=shell_tool --enable multi_agent",
+        requireArg: "--config features.shell_tool=false --config features.multi_agent=false",
+        forbidArg: "--enable=shell_tool",
+      },
       (textGeneration) =>
         Effect.gen(function* () {
           expect(
@@ -639,6 +643,7 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
           branch: "fix/ui-regression",
         }),
         requireImage: true,
+        requireArg: "--config features.shell_tool=false --config features.multi_agent=false",
       },
       (textGeneration) =>
         Effect.gen(function* () {
