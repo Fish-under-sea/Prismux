@@ -12317,5 +12317,7 @@
   "dfd120308bb6304f": "Drafting plan; Proceed will be ready shortly…",
   "efeb393b29deabb7": "Reset auto-archive settled threads to default",
   "fa3dd89dbf80cb44": "Days after settling before auto-archive",
-  "fc3b97be5e333e37": "Could not start plan execution."
+  "fc3b97be5e333e37": "Could not start plan execution.",
+  "0f8fabc0167cceb3": "Плагин может читать запросы на использование инструментов и отвечать на каждый из них от вашего имени. Проверьте источник и контрольную сумму.",
+  "80b346dd91ea9a00": "Читать запросы на использование инструментов и отправлять разовое решение"
 }

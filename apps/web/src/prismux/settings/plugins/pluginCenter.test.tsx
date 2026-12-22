@@ -289,7 +289,9 @@ describe("Trust Audit Confirmation Gate (modelVisible / prompt / sensitive permi
       );
       expect(audit.required).toBe(true);
       expect(audit.severity).toBe("critical");
-      expect(audit.riskReasons.some((reason) => reason.includes("单次审批"))).toBe(true);
+      expect(audit.riskReasons).toContain(
+        "This plugin can read tool approval requests and respond on your behalf, one request at a time. Verify its source and checksum.",
+      );
       expect(audit.sensitivePermissions).toHaveLength(1);
       expect(audit.sensitivePermissions[0]?.category).toBe("approvals");
       const html = renderToStaticMarkup(
@@ -297,6 +299,7 @@ describe("Trust Audit Confirmation Gate (modelVisible / prompt / sensitive permi
       );
       expect(html).not.toContain("常规能力");
       expect(html).toContain("Approvals");
+      expect(html).toContain("Read tool approval details and send back a one-time decision");
       expect(html).toContain("请先勾选上方风险确认框");
       expect(html).toMatch(/<button[^>]*disabled[^>]*>确认信任并/);
     }

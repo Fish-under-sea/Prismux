@@ -1,4 +1,6 @@
 import type { DeclarativeUiPanelSpec } from "@prismux/appearance";
+import { msg } from "gt-react";
+import { m } from "../../../i18n/messages";
 
 export type PluginStatusTabId = "all" | "installed" | "available" | "updates";
 export type PluginCategoryId = "all" | "communication" | "pet" | "ops" | "theme" | "tools";
@@ -424,7 +426,9 @@ const PERMISSION_META: Readonly<
     elevated: false,
   },
   "approvals:respond": {
-    label: "接收工具审批内容并回传单次审批决定",
+    get label() {
+      return m(msg("Read tool approval details and send back a one-time decision"));
+    },
     category: "approvals",
     elevated: true,
   },
@@ -786,7 +790,11 @@ export function evaluatePluginTrustAudit(
   const respondsToApprovals = allPermissions.some((item) => item.category === "approvals");
   if (respondsToApprovals) {
     riskReasons.push(
-      "该插件可读取工具审批内容，并代表你回传单次审批决定。请核验来源和完整性摘要。",
+      m(
+        msg(
+          "This plugin can read tool approval requests and respond on your behalf, one request at a time. Verify its source and checksum.",
+        ),
+      ),
     );
   }
   if (input.modelVisible) {

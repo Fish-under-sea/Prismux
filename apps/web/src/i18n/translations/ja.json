@@ -12272,5 +12272,7 @@
   "dfd120308bb6304f": "Drafting plan; Proceed will be ready shortly…",
   "efeb393b29deabb7": "Reset auto-archive settled threads to default",
   "fa3dd89dbf80cb44": "Days after settling before auto-archive",
-  "fc3b97be5e333e37": "Could not start plan execution."
+  "fc3b97be5e333e37": "Could not start plan execution.",
+  "0f8fabc0167cceb3": "このプラグインはツールの承認リクエストを読み取り、あなたに代わって 1 件ずつ応答できます。配布元とチェックサムを確認してください。",
+  "80b346dd91ea9a00": "ツールの承認リクエストを読み取り、1 件ごとに判断を返す"
 }

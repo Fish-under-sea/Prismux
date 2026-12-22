@@ -12316,5 +12316,7 @@
   "dfd120308bb6304f": "Drafting plan; Proceed will be ready shortly…",
   "efeb393b29deabb7": "Reset auto-archive settled threads to default",
   "fa3dd89dbf80cb44": "Days after settling before auto-archive",
-  "fc3b97be5e333e37": "Could not start plan execution."
+  "fc3b97be5e333e37": "Could not start plan execution.",
+  "0f8fabc0167cceb3": "Cette extension peut lire les demandes d’autorisation des outils et y répondre individuellement en votre nom. Vérifiez sa provenance et sa somme de contrôle.",
+  "80b346dd91ea9a00": "Lire les demandes d’autorisation des outils et renvoyer une décision par demande"
 }
