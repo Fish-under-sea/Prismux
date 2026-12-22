@@ -529,6 +529,7 @@ export function PrismuxPluginCenterView({
             pluginId: plugin.id,
             networkPreference,
             confirmedAudit,
+            ...(operation === "upgrade" && !plugin.enabled ? { preserveDisabled: true } : {}),
           }),
         });
         setPendingAudit(null);
@@ -559,7 +560,7 @@ export function PrismuxPluginCenterView({
                 toVersion: plugin.latestVersion,
                 distribution: plugin.distribution,
                 sha256: plugin.sha256,
-                modelVisible: true,
+                modelVisible: plugin.modelVisible,
                 modifiesSystemPrompt: plugin.modifiesSystemPrompt,
                 permissions:
                   auditErr.permissions.length > 0 ? auditErr.permissions : plugin.permissions,
@@ -935,7 +936,7 @@ export function PrismuxPluginCenterView({
                     ? daemon.resolveMediaUrl(plugin.iconUrl)
                     : null
                 }
-                fallbackKind="package"
+                fallbackKind={plugin.id === "atoll" ? "puzzle" : "package"}
                 className="size-10 rounded-xl shadow-xs"
                 sizePx={40}
               />
@@ -1347,6 +1348,10 @@ export function PrismuxPluginCenterView({
               /{" "}
               <code className="rounded bg-foreground/[0.06] px-1 py-0.5 font-mono text-[11px] text-foreground dark:bg-white/[0.08]">
                 composer-mascots
+              </code>{" "}
+              /{" "}
+              <code className="rounded bg-foreground/[0.06] px-1 py-0.5 font-mono text-[11px] text-foreground dark:bg-white/[0.08]">
+                atoll
               </code>{" "}
               默认不预装，按需安装并支持随时无残留卸载。
             </p>

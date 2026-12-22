@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const OFFICIAL_PLUGIN_IDS = ["qq", "composer-mascots"] as const;
+export const OFFICIAL_PLUGIN_IDS = ["qq", "composer-mascots", "atoll"] as const;
 
 export const RELEASE_CATALOG_FILENAME = "prismux-plugins-official.json" as const;
 
@@ -20,6 +20,7 @@ const FORBIDDEN_STAGE_SEGMENTS = [
   "plugins-official",
   "plugin-qq",
   "plugin-composer-mascots",
+  "plugin-atoll",
   "plugin-pet",
   "plugin-ssh",
 ];

@@ -280,8 +280,9 @@ describe("Trust Audit Confirmation Gate (modelVisible / prompt / sensitive permi
     for (const operation of ["install", "upgrade"] as const) {
       const audit = evaluatePluginTrustAudit(
         {
-          source: "npm",
-          targetLabel: "prismux-plugin-atoll",
+          source: "official",
+          pluginId: "atoll",
+          targetLabel: "Atoll 审批上岛 (@prismux/plugin-atoll)",
           modelVisible: false,
           permissions: ["approvals:respond"],
         },
@@ -563,6 +564,49 @@ describe("Plugin Detail Drawer & Plugin Center View rendering", () => {
     expect(officialOnlyHtml).not.toContain('data-testid="plugin-category-');
     expect(officialOnlyHtml).toContain('data-testid="plugin-card-qq"');
     expect(officialOnlyHtml).not.toContain('data-testid="plugin-card-fishdock-hook"');
+
+    // Case 3: Fresh install with official Atoll catalog entry shown under "可用" (zero preinstall)
+    const atollCatalogFixture: OfficialCatalogPluginRaw[] = [
+      ...makeOfficialCatalogFixture().map((entry) => ({
+        ...entry,
+        installed: false,
+        enabled: false,
+        mounted: false,
+      })),
+      {
+        id: "atoll",
+        packageName: "@prismux/plugin-atoll",
+        version: "1.0.5-beta.2",
+        description:
+          "Official Atoll approval bridge plugin: forwards eligible one-time tool approvals from selected Prismux sessions to local Atoll while keeping high-risk and sensitive requests local.",
+        enginesPrismux: ">=1.0.4 <2.0.0",
+        realms: ["daemon"],
+        permissions: ["approvals:respond", "network:outbound", "fs:read"],
+        modelVisible: false,
+        modifiesSystemPrompt: false,
+        sha256: "d3387a0062bc3a8c3682870c7967db13724ae3d92dbe7931fb55305bc858529a",
+        bytes: 10755,
+        status: "verified",
+        installed: false,
+        enabled: false,
+        mounted: false,
+        distribution: "managed",
+      },
+    ];
+    const atollHtml = renderToStaticMarkup(
+      <PrismuxPluginCenterView
+        daemon={noopDaemon}
+        daemonReady={true}
+        initialCatalog={atollCatalogFixture}
+        initialInstalled={[]}
+        skipInitialFetch={true}
+      />,
+    );
+    expect(atollHtml).toContain("atoll");
+    expect(atollHtml).toContain('data-testid="plugin-card-atoll"');
+    expect(atollHtml).toContain('data-installed="0"');
+    expect(atollHtml).toContain("Atoll 审批上岛");
+    expect(atollHtml).toContain("可用 2");
   });
 
   it("renders PluginCreatorGuideModal with both official doc links and builds Agent prompt with placeholder or custom requirement", () => {

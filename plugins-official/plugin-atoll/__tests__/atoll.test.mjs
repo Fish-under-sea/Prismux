@@ -2,8 +2,8 @@ import * as NodeAssert from "node:assert/strict";
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
 import * as NodeTest from "node:test";
-import { createBridge } from "./prismux-plugin-atoll/bridge.mjs";
-import { createClient } from "./prismux-plugin-atoll/client.mjs";
+import { createBridge } from "../bridge.mjs";
+import { createClient } from "../client.mjs";
 
 const owner = "c3a5afe9-ada7-4bbb-905f-618be8d3cd83";
 const session = { agent: "codex", sessionKey: "a".repeat(64) };

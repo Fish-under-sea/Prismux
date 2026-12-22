@@ -50,6 +50,26 @@
         "summaryZh": "全平台（Win / macOS / Linux）",
         "summaryEn": "All OS (Win / macOS / Linux)"
       }
+    },
+    {
+      "id": "atoll",
+      "packageName": "@prismux/plugin-atoll",
+      "version": "1.0.5-beta.1",
+      "description": "Official Atoll approval bridge plugin: forwards eligible one-time tool approvals from selected Prismux sessions to local Atoll while keeping high-risk and sensitive requests local.",
+      "engines": {
+        "prismux": ">=1.0.4 <2.0.0"
+      },
+      "realms": ["daemon"],
+      "permissions": ["approvals:respond", "network:outbound", "fs:read"],
+      "modelVisible": false,
+      "sha256": "9d01812fd61956bdd5c74e01420212067a6b24a318c064d173fdecfe22128ce7",
+      "bytes": 10764,
+      "status": "verified",
+      "platformSupport": {
+        "os": ["win32", "darwin", "linux"],
+        "summaryZh": "全平台（需本机运行 Atoll ≥ 3.0.3 并开启本机审批）",
+        "summaryEn": "All OS (requires local Atoll >= 3.0.3 with local approvals enabled)"
+      }
     }
   ],
   "retiredPlugins": [

@@ -1,4 +1,9 @@
+import * as NodeFS from "node:fs";
 import { createBridge } from "./bridge.mjs";
+
+export const manifest = JSON.parse(
+  NodeFS.readFileSync(new URL("./plugin.manifest.json", import.meta.url), "utf8"),
+);
 
 export function apply(ctx) {
   if (

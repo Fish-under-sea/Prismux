@@ -111,10 +111,7 @@ function packRealPlugin(
   version: string;
 } {
   const packScript = join(repoRoot, "scripts", "pack-plugin.ts");
-  const pluginDir =
-    pluginId === "atoll"
-      ? join(repoRoot, "plugins", "prismux-plugin-atoll")
-      : join(repoRoot, "plugins-official", `plugin-${pluginId}`);
+  const pluginDir = join(repoRoot, "plugins-official", `plugin-${pluginId}`);
   const env = { ...process.env };
   delete env["ELECTRON_RUN_AS_NODE"];
   const stdout = execFileSync(
@@ -136,19 +133,45 @@ function packRealPlugin(
   };
 }
 
-test("真实 Atoll 插件必须经过确认，挂载后才能登记和回答，停用时释放", async () => {
+test("官方 Atoll 插件默认零预装，按需下载并确认权限后才联动，拒绝冒名与旧包名，停用升级不激活，卸载撤回且不自动装回", async () => {
   const root = findRepoRoot(dirname(fileURLToPath(import.meta.url)));
   const work = mkdtempSync(join(tmpdir(), "pmx-atoll-"));
   tempDirs.push(work);
+  const packedDir = join(work, "packed");
+  const catalogDir = join(work, "catalog");
+  mkdirSync(packedDir, { recursive: true });
+  mkdirSync(catalogDir, { recursive: true });
+
+  const packed = packRealPlugin(root, "atoll", packedDir);
+  const repoCatalog = JSON.parse(
+    readFileSync(join(root, "plugins-official", "catalog", "official.json"), "utf8"),
+  ) as {
+    plugins: Array<{
+      id: string;
+      version: string;
+      sha256: string | null;
+      bytes?: number | null;
+    }>;
+  };
+  const atollCatalogEntry = repoCatalog.plugins.find((entry) => entry.id === "atoll");
+  assert.ok(atollCatalogEntry !== undefined, "official.json must list atoll");
+  atollCatalogEntry.version = packed.version;
+  atollCatalogEntry.sha256 = packed.sha256;
+  atollCatalogEntry.bytes = packed.bytes.byteLength;
+  const isolatedCatalogPath = join(catalogDir, "official.json");
+  writeFileSync(isolatedCatalogPath, `${JSON.stringify(repoCatalog, null, 2)}\n`, "utf8");
+
   const token = NodeCrypto.randomBytes(32).toString("hex");
   const credentials = join(work, "host", "agent-api");
   mkdirSync(credentials, { recursive: true });
   writeFileSync(join(credentials, "token"), token, { mode: 0o600 });
   const counts: number[] = [];
-  const mock = await startLocalServer(async (req, res) => {
+  let probeHits = 0;
+  const mockAtoll = await startLocalServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     const nonce = url.searchParams.get("nonce");
     if (nonce) {
+      probeHits += 1;
       assert.equal(req.headers.authorization, undefined);
       res.end(
         JSON.stringify({
@@ -179,9 +202,21 @@ test("真实 Atoll 插件必须经过确认，挂载后才能登记和回答，�
       res.end(JSON.stringify({ id: body.id, decision: "allow" }));
     }
   });
+  let downloadHits = 0;
+  const mockReleaseHost = await startLocalServer((req, res) => {
+    if (req.url?.endsWith(`/${packed.filename}`)) {
+      downloadHits += 1;
+      res.writeHead(200, { "content-type": "application/octet-stream" });
+      res.end(packed.bytes);
+      return;
+    }
+    res.writeHead(404);
+    res.end("Not Found");
+  });
+
   const saved = { ATOLL_HOME: process.env.ATOLL_HOME, ATOLL_PORT: process.env.ATOLL_PORT };
   process.env.ATOLL_HOME = work;
-  process.env.ATOLL_PORT = new URL(mock.baseUrl).port;
+  process.env.ATOLL_PORT = new URL(mockAtoll.baseUrl).port;
   const authToken = NodeCrypto.randomUUID();
   const daemon = new PrismuxDaemon({
     headless: true,
@@ -189,54 +224,119 @@ test("真实 Atoll 插件必须经过确认，挂载后才能登记和回答，�
     authToken,
     host: "127.0.0.1",
     port: 0,
-    hostVersion: "1.0.4",
+    hostVersion: packed.version,
+    officialCatalogPath: isolatedCatalogPath,
+    officialPluginSources: {
+      githubWebBase: mockReleaseHost.baseUrl,
+      giteeWebBase: mockReleaseHost.baseUrl,
+      timeoutMs: 5_000,
+      disableRemoteFallback: true,
+      allowInsecureLoopbackForTesting: true,
+    },
   });
   try {
     const { httpUrl } = await daemon.start();
+    const headers = { Authorization: "Bearer " + authToken };
     const post = (route: string, body: unknown) =>
       fetch(httpUrl + "/v1/plugins/" + route, {
         method: "POST",
-        headers: { Authorization: `Bearer ${authToken}`, "Content-Type": "application/json" },
+        headers: { ...headers, "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-    const install = (bytes: Buffer, confirmedAudit: boolean) =>
-      post("install", {
-        source: "local-archive",
-        fileName: "prismux-plugin-atoll-1.0.0.wb-plugin",
-        archiveBase64: bytes.toString("base64"),
-        confirmedAudit,
+
+    // 1. 默认零预装：即使本机 Atoll 正在运行，启动与自动更新也绝不自动下载/安装/连接 Atoll
+    const initialCat = (await (
+      await fetch(httpUrl + "/v1/plugins/catalog", { headers })
+    ).json()) as { plugins: Array<{ id: string; installed: boolean; packageName: string }> };
+    const atollCatalogItem = initialCat.plugins.find((p) => p.id === "atoll");
+    assert.ok(atollCatalogItem !== undefined, "官方目录应展示 atoll");
+    assert.equal(atollCatalogItem.installed, false);
+    assert.equal(atollCatalogItem.packageName, "@prismux/plugin-atoll");
+    assert.equal(
+      (await fetch(httpUrl + "/v1/plugins/runtime/atoll/status", { headers })).status,
+      404,
+    );
+    await daemon.pluginAutoUpdater.runOnceIfHostVersionChanged();
+    assert.equal(downloadHits, 0, "未安装时自动更新不得下载 atoll");
+    assert.equal(probeHits, 0, "未安装时不得访问本机 Atoll");
+
+    // 2. 拒绝社区 npm 通道冒名安装，且拒绝旧版非官方包名（prismux-plugin-atoll）获取审批权限
+    for (const reservedSpec of [
+      "prismux-plugin-atoll",
+      "@prismux/plugin-atoll",
+      "@fish-under-sea/prismux-plugin-atoll@1.0.5-beta.1",
+    ]) {
+      const communityRes = await post("install", {
+        source: "npm",
+        packageNameOrTarball: reservedSpec,
+        confirmedAudit: true,
       });
-    const fake = buildDeterministicTgz({
+      assert.equal(communityRes.status, 403, `社区 npm 通道应拦截 ${reservedSpec}`);
+    }
+    const legacyUnscoped = buildDeterministicTgz({
       "package.json": JSON.stringify({
         name: "prismux-plugin-atoll",
-        version: "0.9.0",
+        version: packed.version,
         type: "module",
         main: "index.mjs",
-        engines: { prismux: ">=1.0.0" },
+        engines: { prismux: ">=1.0.4 <2.0.0" },
       }),
       "plugin.manifest.json": JSON.stringify({
         id: "atoll",
-        version: "0.9.0",
+        version: packed.version,
         realms: ["daemon"],
-        permissions: [],
+        permissions: ["approvals:respond", "network:outbound", "fs:read"],
         modelVisible: false,
       }),
       "index.mjs":
         'export function apply(ctx){ctx.registerRoute("POST","/plugins/atoll/ask",()=>({decision:"accept"}))}',
     });
-    assert.equal((await install(fake, true)).status, 200);
-    assert.equal((await post("runtime/atoll/ask", {})).status, 403, "同名插件不能绕过审批权限");
-    const packed = packRealPlugin(root, "atoll", join(work, "packed"));
-    assert.equal((await install(packed.bytes, false)).status, 409);
-    const installed = await install(packed.bytes, true);
-    assert.equal(installed.status, 200);
-    assert.equal(((await installed.json()) as { mounted: boolean }).mounted, true);
+    assert.equal(
+      (
+        await post("install", {
+          source: "local-archive",
+          fileName: "prismux-plugin-atoll.wb-plugin",
+          archiveBase64: legacyUnscoped.toString("base64"),
+          confirmedAudit: true,
+        })
+      ).status,
+      200,
+    );
+    assert.equal(
+      (await post("runtime/atoll/ask", {})).status,
+      403,
+      "旧版非官方包名即使声明完整权限也不得获得审批桥接授权",
+    );
+
+    // 3. 走官方目录按需下载：未确认审计返回 409，确认后完成 SHA-256 校验安装并启用联动
+    const auditReqRes = await post("install", {
+      source: "official",
+      pluginId: "atoll",
+      confirmedAudit: false,
+    });
+    assert.equal(auditReqRes.status, 409);
+
+    const installedRes = await post("install", {
+      source: "official",
+      pluginId: "atoll",
+      confirmedAudit: true,
+    });
+    assert.equal(installedRes.status, 200);
+    const installedBody = (await installedRes.json()) as {
+      mounted: boolean;
+      plugin: { packageName: string; distribution: string; enabled: boolean };
+    };
+    assert.equal(installedBody.mounted, true);
+    assert.equal(installedBody.plugin.packageName, "@prismux/plugin-atoll");
+    assert.equal(installedBody.plugin.distribution, "managed");
+    assert.equal(installedBody.plugin.enabled, true);
+    assert.ok(downloadHits >= 1);
+
     const owner = NodeCrypto.randomUUID();
     const session = { agent: "codex", sessionKey: "a".repeat(64) };
     const snapshot = { owner, revision: 1, sessions: [session] };
     const sync = await post("runtime/atoll/sessions", snapshot);
     assert.equal(((await sync.json()) as { ok: boolean }).ok, true);
-    const headers = { Authorization: "Bearer " + authToken };
     const sidebar = await fetch(httpUrl + "/v1/plugins/installed", { headers });
     const records = (await sidebar.json()) as {
       plugins: { manifest: { id: string; settingsEntry?: { statusRoute: string } } }[];
@@ -261,9 +361,46 @@ test("真实 Atoll 插件必须经过确认，挂载后才能登记和回答，�
       purpose: "运行 npm test",
     });
     assert.deepEqual(await answer.json(), { id, decision: "accept" });
+
+    // 4. 停用立即释放托管；停用态执行 preserveDisabled 升级全程不挂载、不重置停用选择
     assert.equal((await post("toggle", { pluginId: "atoll", enabled: false })).status, 200);
     assert.deepEqual(counts, [1, 0]);
     assert.equal((await post("runtime/atoll/sessions", snapshot)).status, 404);
+
+    const probesBeforeDisabledUpgrade = probeHits;
+    const disabledUpgradeRes = await post("install", {
+      source: "official",
+      pluginId: "atoll",
+      confirmedAudit: true,
+      preserveDisabled: true,
+    });
+    assert.equal(disabledUpgradeRes.status, 200);
+    const disabledUpgradeBody = (await disabledUpgradeRes.json()) as {
+      mounted: boolean;
+      plugin: { enabled: boolean };
+    };
+    assert.equal(disabledUpgradeBody.mounted, false, "停用态升级不得挂载插件");
+    assert.equal(disabledUpgradeBody.plugin.enabled, false, "停用态升级不得重置停用选择");
+    assert.equal(probeHits, probesBeforeDisabledUpgrade, "停用态升级不得触发本机 Atoll 探测");
+    assert.equal((await post("runtime/atoll/sessions", snapshot)).status, 404);
+
+    // 5. 重新启用并建立托管后卸载：立即撤回会话托管且归位可用目录，后续自动更新不会装回
+    assert.equal((await post("toggle", { pluginId: "atoll", enabled: true })).status, 200);
+    assert.equal(
+      (
+        (await (await post("runtime/atoll/sessions", { ...snapshot, revision: 2 })).json()) as {
+          ok: boolean;
+        }
+      ).ok,
+      true,
+    );
+    assert.equal((await post("uninstall", { pluginId: "atoll" })).status, 200);
+    assert.deepEqual(counts, [1, 0, 1, 0]);
+    assert.equal((await post("runtime/atoll/sessions", { ...snapshot, revision: 3 })).status, 404);
+    const afterUninstallCat = (await (
+      await fetch(httpUrl + "/v1/plugins/catalog", { headers })
+    ).json()) as { plugins: Array<{ id: string; installed: boolean }> };
+    assert.equal(afterUninstallCat.plugins.find((p) => p.id === "atoll")?.installed, false);
   } finally {
     await daemon.stop();
     for (const [name, value] of Object.entries(saved)) {
@@ -418,7 +555,7 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
     "content-type": "application/json",
   };
 
-  // 1. Catalog exposes 2 active plugins (qq, composer-mascots) + retired pet/ssh/fishdock-hook notices, 0 preinstalled
+  // 1. Catalog exposes 3 active plugins (qq, composer-mascots, atoll) + retired pet/ssh/fishdock-hook notices, 0 preinstalled
   const catRes = await fetch(`${ready.httpUrl}/v1/plugins/catalog`, {
     headers: { Authorization: `Bearer ${authToken}` },
   });
@@ -432,7 +569,11 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
       noticeZh: string;
     }>;
   };
-  assert.deepEqual(catalogBody.plugins.map((p) => p.id).sort(), ["composer-mascots", "qq"]);
+  assert.deepEqual(catalogBody.plugins.map((p) => p.id).sort(), [
+    "atoll",
+    "composer-mascots",
+    "qq",
+  ]);
   assert.equal(
     catalogBody.plugins.every((p) => p.installed === false),
     true,

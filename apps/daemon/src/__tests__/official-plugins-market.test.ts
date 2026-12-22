@@ -132,7 +132,7 @@ function packOfficialPluginArchive(
   return readFileSync(legacyPath);
 }
 
-test("official catalog metadata verifies active qq & composer-mascots plugins, documents retired pet/ssh/fishdock-hook, and deterministic .wb-plugin market install mounts/unmounts with zero residual and zero node_modules", async () => {
+test("official catalog metadata verifies active qq, composer-mascots & atoll plugins, documents retired pet/ssh/fishdock-hook, and deterministic .wb-plugin market install mounts/unmounts with zero residual and zero node_modules", async () => {
   const { repoRoot, archiveOutDir, pluginsDir, dataDir } = createTempMarketRoot();
   const rootVersion = readRootPackageVersion(repoRoot);
   const installer = new CordisStreamingInstaller({
@@ -152,13 +152,14 @@ test("official catalog metadata verifies active qq & composer-mascots plugins, d
     assert.ok((item.bytes ?? 0) > 0, `${item.id} must have positive bytes`);
   }
 
-  assert.equal(catalog.plugins.length, 2);
+  assert.equal(catalog.plugins.length, 3);
   assert.equal(entryById.has("purge"), false);
   assert.equal(entryById.has("pet"), false);
   assert.equal(entryById.has("ssh"), false);
   assert.equal(entryById.has("fishdock-hook"), false);
   assert.ok(entryById.has("qq"), "Catalog must include qq");
   assert.ok(entryById.has("composer-mascots"), "Catalog must include composer-mascots");
+  assert.ok(entryById.has("atoll"), "Catalog must include atoll");
 
   const retiredList = catalog.retiredPlugins ?? [];
   for (const retiredId of ["pet", "ssh", "fishdock-hook"]) {
@@ -175,7 +176,7 @@ test("official catalog metadata verifies active qq & composer-mascots plugins, d
     masterKey: "official-plugins-market-test-master-key",
   });
 
-  for (const targetId of ["qq", "composer-mascots"] as const) {
+  for (const targetId of ["qq", "composer-mascots", "atoll"] as const) {
     const entry = entryById.get(targetId);
     assert.ok(entry !== undefined);
 
@@ -192,13 +193,20 @@ test("official catalog metadata verifies active qq & composer-mascots plugins, d
       bytes: archiveBytes.byteLength,
     };
 
-    const installed = await installer.installOfficialEntry(installEntry, archiveBytes);
+    const installed = await installer.installOfficialEntry(installEntry, archiveBytes, {
+      confirmedAudit: targetId === "atoll",
+    });
     assert.equal(installed.distribution, "managed");
     assert.equal(installed.manifest.id, targetId);
     assert.equal(installed.sha256, actualSha256);
     assert.throws(() => assertPluginSelfUpdateAllowed(installed), ManagedPluginSelfUpdateError);
 
-    const entryUrl = pathToFileURL(join(installed.installPath, "dist", "index.js")).href;
+    const installedPkg = JSON.parse(
+      readFileSync(join(installed.installPath, "package.json"), "utf8"),
+    ) as { main?: string };
+    const entryUrl = pathToFileURL(
+      join(installed.installPath, installedPkg.main ?? join("dist", "index.js")),
+    ).href;
     const loadedRaw = (await import(entryUrl)) as Record<string, unknown>;
     assert.ok(loadedRaw["manifest"] !== undefined);
     assert.equal(typeof loadedRaw["apply"], "function");
@@ -209,13 +217,15 @@ test("official catalog metadata verifies active qq & composer-mascots plugins, d
   }
 
   const mountedCounts = host.getActiveResourceCounts();
-  assert.ok(mountedCounts.routes >= 5);
+  assert.ok(mountedCounts.routes >= 9);
   assert.ok(mountedCounts.hooks >= 2);
-  assert.ok(mountedCounts.effects >= 1);
+  assert.ok(mountedCounts.effects >= 2);
 
+  await host.unmountPlugin("atoll");
   await host.unmountPlugin("composer-mascots");
   await host.unmountPlugin("qq");
 
+  assert.equal(host.isMounted("atoll"), false);
   assert.equal(host.isMounted("composer-mascots"), false);
   assert.equal(host.isMounted("qq"), false);
   assert.deepEqual(host.getActiveResourceCounts(), {

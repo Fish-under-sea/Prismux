@@ -453,7 +453,7 @@ export class PluginVersionAutoUpdater {
       const fromVersion = installed.manifest.version;
       const candidate = activeCatalogById.get(pluginId);
 
-      if (!candidate) {
+      if (!candidate || installed.packageName !== candidate.packageName) {
         results.push({
           pluginId,
           fromVersion,

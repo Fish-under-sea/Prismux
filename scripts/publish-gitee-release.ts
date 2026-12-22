@@ -318,11 +318,14 @@ const OFFICIAL_PLUGIN_SUMMARY_ZH: Record<string, string> = {
   qq: "QQBOT 主秘书调度 + 群聊物理隔离陪聊（OneBot v11、防注入沙箱、四向表情包工坊与个人订阅风控护栏）",
   "composer-mascots":
     "对话输入框顶部模型感知像素 AI 娘伴宠（12 位 AI 模型角色、6 帧原生季节像素动画、右键切换、纯宿主 0 Token）",
+  atoll:
+    "Atoll 审批上岛桥接（仅托管当前选中的主会话、单次允许/拒绝回传、高危与敏感请求留驻本地、30 秒租约自动释放）",
 };
 
 const OFFICIAL_PLUGIN_PLATFORM_ZH: Record<string, string> = {
   qq: "全平台外部 OneBot（Win / macOS / Linux）；一键内置托管支持 Windows（本机 QQ / 沙箱 / WSL2）与 Linux 原生托管",
   "composer-mascots": "全平台通用（Windows / macOS / Linux 桌面与 Web 工作台均完整适配）",
+  atoll: "全平台通用（Windows / macOS / Linux，需同机运行 Atoll ≥ 3.0.3 并开启本机程序审批）",
 };
 
 export function collectReleaseArtifactFiles(
