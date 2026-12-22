@@ -20,6 +20,7 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter, type AppRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { useUsage } from "~/state/usage";
 import { vcsEnvironment } from "~/state/vcs";
 import {
   ENVIRONMENT_ID,
@@ -38,6 +39,9 @@ import {
 } from "./fakeEnvironment";
 import { commitsSoFar, startCounting, stopCounting, type RenderReport } from "./renderCounter";
 import { act, fakeTimers, render } from "./render";
+
+// 只观察真实订阅。用量预热不属于输入、切换会话等交互，冷启动仍从挂载前开始计数。
+vi.mock("~/state/usage", { spy: true });
 
 // The socket is the only fake layer: client-runtime's driver hands every connection the
 // in-process session. A string path, since a typed import pulls client-runtime's sources
@@ -180,8 +184,25 @@ async function mountApp(path: string) {
   return { screen, router };
 }
 
+async function mountForInteraction(path: string) {
+  const usage = vi.mocked(useUsage);
+  usage.mockClear();
+  const app = await mountApp(path);
+  try {
+    await vi.waitFor(
+      () => expect(usage.mock.calls.some((args) => args[3]?.enabled === true)).toBe(true),
+      { timeout: 15_000 },
+    );
+    await quiet();
+    return app;
+  } catch (error) {
+    await app.screen.unmount();
+    throw error;
+  }
+}
+
 async function openThread(threadId: ThreadId) {
-  const app = await mountApp(threadPath(threadId));
+  const app = await mountForInteraction(threadPath(threadId));
   await expect.element(lastAnswer(threadId)).toBeVisible();
   await quiet();
   return app;
@@ -393,7 +414,7 @@ it("app-open-thread-from-draft", async () => {
   const draftId = DraftId.make("draft-render");
   drafts.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId);
   using _draft = { [Symbol.dispose]: () => drafts.clearDraftThread(draftId) };
-  const { screen, router } = await mountApp(`/draft/${draftId}`);
+  const { screen, router } = await mountForInteraction(`/draft/${draftId}`);
   await using _app = screen;
   // The sidebar lists the project once the shell snapshot has arrived.
   await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
