@@ -2468,6 +2468,72 @@ describe("CelestialThemeCapsule orb-to-label geometric alignment & compact mode"
 });
 
 describe("Unified 5-zone liquid-glass architecture (shellFrame + rightSidebar), CSS emission & legacy migration (#461)", () => {
+  it("重复同步玻璃主题不改写 DOM，其他模块覆盖的变量和属性会分别恢复", () => {
+    const html = createMockElement();
+    const body = createMockElement();
+    const doc: DocumentLike = { documentElement: html, body };
+    const cfg = normalizeAppearanceConfig({ themeMode: "glass", glassPreset: "balanced" });
+    const writes: string[] = [];
+    for (const el of [html, body]) {
+      const { setAttribute, removeAttribute, style } = el;
+      const { setProperty, removeProperty } = style;
+      Object.assign(el, {
+        getAttribute: (name: string) => el.attrs.get(name) ?? null,
+        setAttribute(name: string, value: string) {
+          writes.push(name);
+          setAttribute(name, value);
+        },
+        removeAttribute(name: string) {
+          writes.push(name);
+          removeAttribute(name);
+        },
+      });
+      Object.assign(style, {
+        getPropertyValue: (name: string) => el.styles.get(name) ?? "",
+        setProperty(name: string, value: string) {
+          writes.push(name);
+          setProperty(name, value);
+        },
+        removeProperty(name: string) {
+          writes.push(name);
+          return removeProperty(name);
+        },
+      });
+    }
+    applyPrismuxAppearanceToDocument(cfg, { document: doc });
+    assert.ok(writes.length > 100);
+    writes.length = 0;
+    applyPrismuxAppearanceToDocument(cfg, { document: doc });
+    assert.equal(writes.length, 0);
+    html.styles.set("--pmx-accent", "red");
+    body.attrs.delete("data-pmx-glass");
+    const runtime = applyPrismuxAppearanceToDocument(cfg, { document: doc });
+    assert.deepEqual(writes.sort(), ["--pmx-accent", "data-pmx-glass"]);
+    assert.equal(html.styles.get("--pmx-accent"), runtime.accent);
+    assert.equal(body.attrs.get("data-pmx-glass"), "1");
+    writes.length = 0;
+    applyPrismuxAppearanceToDocument(
+      updateGlassZone(cfg, "composer", { mode: "custom", blurPx: 22 }),
+      { document: doc },
+    );
+    assert.ok(writes.length > 0 && writes.length < 14);
+    assert.ok(writes.every((key) => key.includes("composer")));
+  });
+
+  it("不透明玻璃不创建背板滤镜，恢复透明度后仍保留原来的虚化半径", () => {
+    const base = normalizeAppearanceConfig({ themeMode: "glass", glassPreset: "balanced" });
+    for (const zone of GLASS_ZONE_IDS) {
+      const opaque = updateGlassZone(base, zone, { mode: "custom", opacity: 100, blurPx: 26 });
+      const optics = resolveAppearanceRuntime(opaque).zones[zone];
+      assert.equal(optics.backdropCss, "none", zone);
+      assert.equal(optics.sheenCss, "none", zone);
+      assert.equal(optics.blurPx, 0, zone);
+      assert.equal(opaque.glassZones[zone].blurPx, 26, zone);
+      const glass = updateGlassZone(opaque, zone, { mode: "custom", opacity: 80 });
+      assert.match(resolveAppearanceRuntime(glass).zones[zone].backdropCss, /blur\(26px\)/, zone);
+    }
+  });
+
   it("unifies shellFrame while keeping rightSidebar (defaulting to shellFrame), mainCanvas, composer & overlays independently tunable", () => {
     const html = createMockElement();
     const body = createMockElement();

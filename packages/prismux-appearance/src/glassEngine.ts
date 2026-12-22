@@ -72,6 +72,8 @@ export const DEFAULT_INNER_STAGE_RADIUS_PX = 14;
 const CLAMP_CONTRAST_TARGET = 4.6; // +0.1 rounding margin for 8-bit hex quantization
 
 export interface StyleDeclarationLike {
+  getPropertyValue?(name: string): string;
+  getPropertyPriority?(name: string): string;
   setProperty(name: string, value: string): void;
   removeProperty(name: string): string | void;
 }
@@ -84,6 +86,7 @@ export interface ClassListLike {
 export interface ElementLike {
   style: StyleDeclarationLike;
   classList: ClassListLike;
+  getAttribute?(name: string): string | null;
   setAttribute(name: string, value: string): void;
   removeAttribute(name: string): void;
 }
@@ -1436,11 +1439,15 @@ function resolveZoneGlassValue(
         ? "rgba(0, 0, 0, 0)"
         : `rgba(${bgRgb.r}, ${bgRgb.g}, ${bgRgb.b}, ${alpha.toFixed(3)})`;
 
+  // 完全遮住背景时不分配滤镜图层。保留配置中的半径，降低填充后自动恢复。
+  const visibleBlurPx = alpha >= 0.999 ? 0 : blurPx;
   const backdropCss =
-    blurPx > 0 ? `blur(${blurPx}px) saturate(${(saturation / 100).toFixed(2)})` : "none";
+    visibleBlurPx > 0
+      ? `blur(${visibleBlurPx}px) saturate(${(saturation / 100).toFixed(2)})`
+      : "none";
 
   const sheenCss =
-    fullClearLegacy || clearMainCanvasDefault || (alpha >= 0.999 && blurPx === 0)
+    fullClearLegacy || clearMainCanvasDefault || alpha >= 0.999
       ? "none"
       : buildZoneSheenCss(isDark, fresnelScalar, id);
   const borderCss = buildZoneBorderCss(isDark, fresnelScalar);
@@ -1451,7 +1458,7 @@ function resolveZoneGlassValue(
     mode: zoneCfg.mode,
     effectiveMode,
     opacity,
-    blurPx,
+    blurPx: visibleBlurPx,
     saturation,
     tint,
     bgCss,
@@ -1650,11 +1657,28 @@ function cornerSquareTokens(corners: SidebarSquareCorners): string {
 }
 
 function syncAttr(el: ElementLike, name: string, value: string | null): void {
+  if (el.getAttribute?.(name) === (value || null)) return;
   if (value === null || value === "") {
     el.removeAttribute(name);
   } else {
     el.setAttribute(name, value);
   }
+}
+
+// 仅读内联值，不触发布局。主题编辑器可能从外部覆盖颜色，不能只比较上一次的配置。
+function changedStyles(style: StyleDeclarationLike): StyleDeclarationLike {
+  if (!style.getPropertyValue) return style;
+  return {
+    setProperty(name, value) {
+      if (style.getPropertyValue?.(name) !== value || style.getPropertyPriority?.(name)) {
+        style.setProperty(name, value);
+      }
+    },
+    removeProperty(name) {
+      if (style.getPropertyValue?.(name)) return style.removeProperty(name);
+      return "";
+    },
+  };
 }
 
 const LEGACY_SHELL_FRAME_CSS_NAMES = ["left-sidebar", "chrome-bars"] as const;
@@ -1959,11 +1983,11 @@ export function applyPrismuxAppearanceToDocument(
     el.classList.toggle("pmx-glass", runtime.glassActive);
   }
 
-  if (opts.syncDarkClass ?? opts.syncDarkClass) {
+  if (opts.syncDarkClass) {
     html.classList.toggle("dark", runtime.isDark);
   }
 
-  const s = html.style;
+  const s = changedStyles(html.style);
   s.setProperty("--pmx-accent", runtime.accent);
   s.setProperty("--pmx-accent-rgb", runtime.accentRgb);
   s.setProperty("--pmx-accent-ink", runtime.accentInk);
