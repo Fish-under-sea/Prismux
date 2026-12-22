@@ -251,11 +251,13 @@ describe("Chief avatar surface separation: sidebar + tab + QQBOT synced, topbar 
         },
       ];
       const html = renderToStaticMarkup(
-        <SettingsPluginSidebarFooter
-          pathname="/settings/memory"
-          compactRail={false}
-          entriesOverride={qqEntries}
-        />,
+        <GTProvider locale="zh" translations={{}}>
+          <SettingsPluginSidebarFooter
+            pathname="/settings/memory"
+            compactRail={false}
+            entriesOverride={qqEntries}
+          />
+        </GTProvider>,
       );
       expect(html).toContain('data-pmx-qqbot-synced-avatar="true"');
       expect(html).toContain('data-pmx-chief-avatar-custom="1"');

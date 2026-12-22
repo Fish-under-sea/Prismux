@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { PuzzleIcon, ShieldAlertIcon } from "lucide-react";
 
@@ -6,7 +6,10 @@ import { SettingsPageContainer } from "../components/settings/settingsLayout";
 import { Button } from "../components/ui/button";
 import { Spinner } from "../components/ui/spinner";
 import { useOptionalPrismuxRuntime } from "../prismux/PrismuxRuntimeProvider";
-import { PRISMUX_PLUGINS_CHANGED_EVENT } from "../prismux/settings/plugins/SettingsPluginSidebarFooter";
+import { useInstalledPlugins } from "../prismux/settings/plugins/pluginStatusStore";
+import { msg, useMessages } from "gt-react";
+
+const AtollApprovalPanel = lazy(() => import("../prismux/settings/plugins/AtollApprovalPanel"));
 
 const QqBotPluginWorkspace = lazy(() =>
   import("../prismux/settings/plugins/qq/QqBotPluginWorkspace").then((mod) => ({
@@ -14,86 +17,31 @@ const QqBotPluginWorkspace = lazy(() =>
   })),
 );
 
-interface PluginGateState {
-  readonly loading: boolean;
-  readonly active: boolean;
-  readonly installed: boolean;
-  readonly title: string;
-}
-
 function SettingsPluginDynamicRoute() {
   const { pluginId } = Route.useParams();
   const navigate = useNavigate();
   const runtime = useOptionalPrismuxRuntime();
   const daemon = runtime?.daemon;
-  const [gate, setGate] = useState<PluginGateState>({
-    loading: true,
-    active: false,
-    installed: false,
-    title: pluginId.toUpperCase(),
-  });
-
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- verifies plugin installation and mounted status from daemon before rendering plugin workspace
-  useEffect(() => {
-    if (!daemon) {
-      setGate({
-        loading: false,
-        active: false,
-        installed: false,
-        title: pluginId.toUpperCase(),
-      });
-      return;
-    }
-    let disposed = false;
-    const verify = async () => {
-      try {
-        const res = await daemon.requestJson<{
-          plugins?: Array<{
-            enabled?: boolean;
-            mounted?: boolean;
-            manifest?: {
-              id?: string;
-              settingsEntry?: { title?: string; routeSlug?: string };
-            };
-          }>;
-        }>("/v1/plugins/installed");
-        if (disposed) return;
-        const matched = (res.plugins ?? []).find(
-          (item) =>
-            item.manifest?.id === pluginId || item.manifest?.settingsEntry?.routeSlug === pluginId,
-        );
-        setGate({
-          loading: false,
-          installed: matched !== undefined,
-          active: matched?.enabled === true && matched?.mounted === true,
-          title: matched?.manifest?.settingsEntry?.title ?? pluginId.toUpperCase(),
-        });
-      } catch {
-        if (!disposed) {
-          setGate({
-            loading: false,
-            installed: false,
-            active: false,
-            title: pluginId.toUpperCase(),
-          });
-        }
-      }
-    };
-    void verify();
-    const onChanged = () => void verify();
-    window.addEventListener(PRISMUX_PLUGINS_CHANGED_EVENT, onChanged);
-    return () => {
-      disposed = true;
-      window.removeEventListener(PRISMUX_PLUGINS_CHANGED_EVENT, onChanged);
-    };
-  }, [daemon, pluginId]);
+  const resolve = useMessages();
+  const { status: plugins } = useInstalledPlugins(daemon);
+  const match =
+    plugins?.find((item) => item.manifest.id === pluginId) ??
+    (pluginId === "qq" || pluginId === "atoll"
+      ? undefined
+      : plugins?.find((item) => item.manifest.settingsEntry?.routeSlug === pluginId));
+  const gate = {
+    title: match?.manifest.settingsEntry?.title ?? pluginId.toUpperCase(),
+    installed: match !== undefined,
+    active: match?.mounted === true && match.enabled === true,
+    loading: Boolean(daemon && !plugins),
+  };
 
   if (gate.loading) {
     return (
       <SettingsPageContainer>
         <div className="flex min-h-48 items-center justify-center gap-2 text-sm text-muted-foreground">
           <Spinner className="size-4" />
-          <span>正在验证插件隔离运行状态…</span>
+          <span>{resolve(msg("Checking plugin status…"))}</span>
         </div>
       </SettingsPageContainer>
     );
@@ -104,14 +52,17 @@ function SettingsPluginDynamicRoute() {
       <SettingsPageContainer>
         <div className="pmx-step-card flex flex-col items-start gap-3 rounded-2xl p-6">
           <div className="flex items-center gap-2 text-base font-semibold text-foreground">
-            <ShieldAlertIcon className="size-5 text-amber-400" />
+            <ShieldAlertIcon className="size-5 text-warning" />
             <span>
-              插件「{gate.title}」{gate.installed ? "当前已禁用" : "尚未安装"}
+              {gate.installed
+                ? resolve(msg("{plugin} is disabled"), { plugin: gate.title })
+                : resolve(msg("{plugin} is not installed"), { plugin: gate.title })}
             </span>
           </div>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            Prismux
-            严格遵守插件隔离原则：官方与第三方插件默认不预装，仅在「插件中心」显式安装并启用后才会加载其运行时与设置界面。
+            {resolve(
+              msg("Install and enable this plugin in the plugin center to open its settings."),
+            )}
           </p>
           <Button
             size="sm"
@@ -120,10 +71,24 @@ function SettingsPluginDynamicRoute() {
             }}
           >
             <PuzzleIcon className="size-3.5" />
-            前往插件中心
+            {resolve(msg("Open plugin center"))}
           </Button>
         </div>
       </SettingsPageContainer>
+    );
+  }
+
+  if (pluginId === "atoll") {
+    return (
+      <Suspense
+        fallback={
+          <SettingsPageContainer>
+            <Spinner className="size-4" />
+          </SettingsPageContainer>
+        }
+      >
+        <AtollApprovalPanel />
+      </Suspense>
     );
   }
 
@@ -134,7 +99,7 @@ function SettingsPluginDynamicRoute() {
           <SettingsPageContainer>
             <div className="flex min-h-48 items-center justify-center gap-2 text-sm text-muted-foreground">
               <Spinner className="size-4" />
-              <span>正在加载 QQBOT 控制面…</span>
+              <span>{resolve(msg("Loading QQBOT…"))}</span>
             </div>
           </SettingsPageContainer>
         }
@@ -152,7 +117,7 @@ function SettingsPluginDynamicRoute() {
           <span>{gate.title}</span>
         </div>
         <p className="text-xs text-muted-foreground">
-          该插件未提供独立自绘页面，请在插件中心详情抽屉中管理其声明式面板与运行日志。
+          {resolve(msg("View settings and logs in the plugin center."))}
         </p>
         <Button
           size="sm"
@@ -161,7 +126,7 @@ function SettingsPluginDynamicRoute() {
             void navigate({ to: "/settings/plugins" });
           }}
         >
-          返回插件中心
+          {resolve(msg("Back to plugin center"))}
         </Button>
       </div>
     </SettingsPageContainer>
