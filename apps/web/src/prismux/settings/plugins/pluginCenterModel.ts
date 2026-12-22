@@ -292,7 +292,7 @@ const OFFICIAL_CONTRIBUTIONS_MAP: Readonly<Record<string, PluginCapabilityContri
     ],
   },
   atoll: {
-    panels: ["Atoll · 审批上岛状态页（查看已托管会话、智能体与待审数量）"],
+    panels: [],
     commands: [],
     hooks: [],
     routes: [

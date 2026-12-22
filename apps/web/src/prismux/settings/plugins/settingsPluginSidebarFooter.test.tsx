@@ -2,7 +2,6 @@ import { beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { GTProvider, initializeGT } from "gt-react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createPluginStatusStore } from "./pluginStatusStore";
-import { parseAtollStatus } from "./atollStatus";
 import {
   extractSidebarFooterEntries,
   SettingsPluginSidebarFooter,
@@ -22,36 +21,21 @@ describe("SettingsPluginSidebarFooter (plugin isolation & QQBOT footer card)", (
       cacheExpiryTime: null,
     });
   });
-  it("托管状态只保留可信计数，旧会话名、路径和异常数字均不进入界面", () => {
-    const value = {
-      enabled: true,
-      state: "connected",
-      sessions: 2,
-      pending: 1,
-      agents: [{ name: "Pi", count: 2 }],
-    };
-    expect(parseAtollStatus({ ...value, nativeId: "private" })).toEqual(value);
-    expect(parseAtollStatus({ ...value, sessions: -1 }).state).toBe("unavailable");
-    expect(
-      parseAtollStatus({ ...value, agents: [{ name: "D:/private", count: 2 }] }).agents,
-    ).toEqual([]);
-    expect(parseAtollStatus({ ...value, enabled: false }).state).toBe("unavailable");
-  });
 
   it("侧栏与详情共享请求，最后一个订阅者离开后取消未完成的刷新", async () => {
     const signals: AbortSignal[] = [];
     const store = createPluginStatusStore(
       async (signal) => {
         signals.push(signal);
-        return { enabled: true, state: "idle", sessions: 0, pending: 0, agents: [] };
+        return { wsConnected: true, phase: "ready" };
       },
-      { enabled: false, state: "unavailable", sessions: 0, pending: 0, agents: [] },
+      { wsConnected: false, phase: "stopped" },
     );
     const first = store.subscribe(() => undefined);
     const second = store.subscribe(() => undefined);
     expect(signals).toHaveLength(1);
     await store.refresh();
-    expect(store.read()?.state).toBe("idle");
+    expect(store.read()?.phase).toBe("ready");
     const pending = store.refresh();
     first();
     expect(signals.at(-1)?.aborted).toBe(false);
@@ -60,6 +44,7 @@ describe("SettingsPluginSidebarFooter (plugin isolation & QQBOT footer card)", (
     await pending;
     expect(store.read()).toBeUndefined();
   });
+
   it("只读取本插件明确声明的运行时状态，禁止跨插件或越级访问", () => {
     const read = (statusRoute: string) =>
       extractSidebarFooterEntries({
@@ -68,22 +53,22 @@ describe("SettingsPluginSidebarFooter (plugin isolation & QQBOT footer card)", (
             enabled: true,
             mounted: true,
             manifest: {
-              id: "atoll",
-              version: "1.0.0",
+              id: "qq",
+              version: "1.0.5",
               settingsEntry: {
                 slot: "settings-sidebar-footer",
-                title: "Atoll",
-                routeSlug: "atoll",
+                title: "QQBOT",
+                routeSlug: "qq",
                 statusRoute,
               },
             },
           },
         ],
       })[0]?.statusRoute;
-    const own = "/v1/plugins/runtime/atoll/status";
+    const own = "/v1/plugins/runtime/qq/status";
     expect(read(own)).toBe(own);
     for (const value of [
-      "/v1/plugins/runtime/qq/status",
+      "/v1/plugins/runtime/atoll/status",
       "/v1/memory/config",
       "//other/status",
       own + "/../config",
@@ -93,6 +78,38 @@ describe("SettingsPluginSidebarFooter (plugin isolation & QQBOT footer card)", (
     ]) {
       expect(read(value)).toBeUndefined();
     }
+  });
+
+  it("纯桥接插件 atoll 不进入左下角设置侧栏入口（兼容过滤旧版 manifest）", () => {
+    const entries = extractSidebarFooterEntries({
+      plugins: [
+        {
+          enabled: true,
+          mounted: true,
+          manifest: {
+            id: "atoll",
+            version: "1.0.6-beta.1",
+          },
+        },
+        {
+          enabled: true,
+          mounted: true,
+          manifest: {
+            id: "atoll",
+            version: "1.0.5",
+            settingsEntry: {
+              slot: "settings-sidebar-footer",
+              title: "Atoll",
+              subtitle: "审批上岛",
+              icon: "plugin-icon",
+              routeSlug: "atoll",
+              statusRoute: "/v1/plugins/runtime/atoll/status",
+            },
+          },
+        },
+      ],
+    });
+    expect(entries).toEqual([]);
   });
   it("extracts only enabled & mounted plugins declaring settings-sidebar-footer slot", () => {
     const entries = extractSidebarFooterEntries({
