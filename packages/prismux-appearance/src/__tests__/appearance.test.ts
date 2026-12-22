@@ -2468,6 +2468,30 @@ describe("CelestialThemeCapsule orb-to-label geometric alignment & compact mode"
 });
 
 describe("Unified 5-zone liquid-glass architecture (shellFrame + rightSidebar), CSS emission & legacy migration (#461)", () => {
+  it("曲面玻璃的高光随折射强度和主题变化，画布保持通透，外框保持连续", () => {
+    for (const glassBasePolarity of ["dark", "light"] as const) {
+      const base = normalizeAppearanceConfig({
+        themeMode: "glass",
+        glassPreset: "balanced",
+        glassBasePolarity,
+        glassThemeBase: "starry-violet",
+      });
+      const clear = resolveAppearanceRuntime({ ...base, fresnelStrength: 0 });
+      const dim = resolveAppearanceRuntime({ ...base, fresnelStrength: 35 });
+      const full = resolveAppearanceRuntime({ ...base, fresnelStrength: 100 });
+      for (const zone of ["composer", "overlays", "overviewPanel", "workPanels"] as const) {
+        const { sheenCss, backdropCss } = full.zones[zone];
+        assert.equal(clear.zones[zone].sheenCss, "none");
+        assert.notEqual(dim.zones[zone].sheenCss, sheenCss);
+        assert.match(sheenCss, /--pmx-glass-base-glow/);
+        assert.equal((sheenCss.match(/gradient\(/g) ?? []).length, 1);
+        assert.equal((backdropCss.match(/blur\(/g) ?? []).length, 1);
+      }
+      assert.equal(full.zones.mainCanvas.sheenCss, "none");
+      assert.equal(full.zones.shellFrame.sheenCss, full.zones.rightSidebar.sheenCss);
+    }
+  });
+
   it("重复同步玻璃主题不改写 DOM，其他模块覆盖的变量和属性会分别恢复", () => {
     const html = createMockElement();
     const body = createMockElement();

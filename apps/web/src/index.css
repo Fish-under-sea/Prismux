@@ -558,6 +558,13 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(prismux-
     background: color-mix(in srgb, var(--background) 62%, transparent);
   }
 
+  /* 路由弹窗已有独立玻璃背板。遮罩只负责压暗窗口，避免整屏再次模糊。 */
+  :where(html[data-pmx-glass="1"]) &[data-app-modal-backdrop] {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    transition-property: opacity;
+  }
+
   @media (prefers-reduced-transparency: reduce) {
     background: color-mix(in srgb, var(--background) 82%, transparent);
     -webkit-backdrop-filter: none;

@@ -114,6 +114,7 @@ export function AppRouteModal({ label, children }: { label: string; children: Re
     >
       <DialogPrimitive.Portal container={portalContainer}>
         <DialogBackdrop
+          data-app-modal-backdrop=""
           onPointerDownCapture={(event) => {
             recordBackdropPointerDown(backdropGuardRef.current, event, popupRef.current);
           }}

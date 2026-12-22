@@ -1168,17 +1168,19 @@ function buildZoneSheenCss(isDark: boolean, fresnelScalar: number, id: GlassZone
     const br = 0.1 * fresnelScalar;
     return `linear-gradient(135deg, rgba(255, 255, 255, ${tl.toFixed(4)}) 0%, rgba(255, 255, 255, ${mid.toFixed(4)}) 48%, rgba(255, 255, 255, ${br.toFixed(4)}) 100%)`;
   }
-  if (isDark) {
-    const top =
-      (id === "mainCanvas" ? 0.045 : id === "overviewPanel" ? 0.055 : 0.065) * fresnelScalar;
-    const mid = (id === "mainCanvas" ? 0.0 : id === "overviewPanel" ? 0.01 : 0.016) * fresnelScalar;
-    const bot =
-      (id === "mainCanvas" ? 0.02 : id === "overviewPanel" ? 0.024 : 0.032) * fresnelScalar;
-    return `linear-gradient(180deg, rgba(255, 255, 255, ${top.toFixed(4)}) 0%, rgba(255, 255, 255, ${mid.toFixed(4)}) 46%, rgba(255, 255, 255, ${bot.toFixed(4)}) 100%)`;
+  const white = (intensity: number) =>
+    `rgba(255, 255, 255, ${(intensity * fresnelScalar).toFixed(4)})`;
+  if (id === "mainCanvas") {
+    return `linear-gradient(180deg, ${white(isDark ? 0.045 : 0.16)} 0%, transparent 48%, ${white(isDark ? 0.02 : 0.04)} 100%)`;
   }
-  const top = (id === "mainCanvas" ? 0.16 : id === "overviewPanel" ? 0.22 : 0.24) * fresnelScalar;
-  const bot = (id === "mainCanvas" ? 0.04 : id === "overviewPanel" ? 0.06 : 0.08) * fresnelScalar;
-  return `linear-gradient(180deg, rgba(255, 255, 255, ${top.toFixed(4)}) 0%, rgba(255, 255, 255, 0) 48%, rgba(255, 255, 255, ${bot.toFixed(4)}) 100%)`;
+  // 入射边高光、通透的阅读区和背光边的主题反射共用一个静态渐变，不增加图层或动画。
+  const compact = id === "composer" || id === "overviewPanel";
+  const angle = compact ? 112 : 132;
+  const highlight = white(isDark ? (compact ? 0.095 : 0.078) : compact ? 0.34 : 0.28);
+  const shoulder = white(isDark ? 0.022 : 0.065);
+  const glow = (fresnelScalar * (isDark ? 22 : 15)).toFixed(2);
+  const reflection = `color-mix(in srgb, var(--pmx-glass-base-glow, rgba(255, 255, 255, 0.18)) ${glow}%, transparent)`;
+  return `linear-gradient(${angle}deg, ${highlight} 0%, ${shoulder} 19%, transparent 48%, ${reflection} 92%, ${white(isDark ? 0.055 : 0.17)} 100%)`;
 }
 
 function resolveZoneGlassValue(

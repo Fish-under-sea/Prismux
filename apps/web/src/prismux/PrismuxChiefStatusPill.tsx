@@ -347,7 +347,7 @@ export const PrismuxChiefStatusPill = memo(function PrismuxChiefStatusPill({
             className={cn(
               "inline-flex h-7 max-w-44 cursor-pointer items-center gap-1.5 rounded-full border border-border/75 bg-muted/55 px-2.5 text-[11.5px] font-medium text-foreground transition-colors hover:bg-muted/85 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [-webkit-app-region:no-drag]",
               isGlassActive &&
-                "border-foreground/15 bg-background/72 text-foreground backdrop-blur-md hover:bg-background/88 dark:border-white/22 dark:bg-black/42 dark:text-white/95 dark:hover:bg-black/58",
+                "border-foreground/15 bg-background/72 text-foreground hover:bg-background/88 dark:border-white/22 dark:bg-black/42 dark:text-white/95 dark:hover:bg-black/58",
               !effectiveOnline && "text-foreground/75 dark:text-foreground/75",
               className,
             )}
