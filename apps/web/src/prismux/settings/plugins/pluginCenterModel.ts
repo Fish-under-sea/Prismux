@@ -257,17 +257,21 @@ export interface GroupVisibilityResult<T> {
 export const OFFICIAL_TITLE_MAP: Readonly<Record<string, string>> = {
   qq: "QQ 主秘书桥接插件",
   "composer-mascots": "灵檐像素伴宠",
+  atoll: "Atoll 审批上岛",
 };
 
 export const OFFICIAL_DESCRIPTION_MAP: Readonly<Record<string, string>> = {
   qq: "官方 OneBot v11 桥接插件：私聊与主人已核验群聊直连主秘书，非主人群友隔离沙箱陪聊，支持本机/WSL/远端多模式接入。",
   "composer-mascots":
     "官方输入框屋檐像素伴宠包：内置 9 大智能体专属像素立绘与状态机，支持随当前智能体自动切换、右键选宠与交互抚摸，对模型 0 Token 开销。",
+  atoll:
+    "官方 Atoll 审批桥接插件：将当前选中主会话的可上岛单次工具审批交由本机 Atoll 灵动岛展示并回传允许一次或拒绝，高危与敏感请求留驻本地。",
 };
 
 const OFFICIAL_CATEGORY_MAP: Readonly<Record<string, PluginAssignedCategory>> = {
   qq: "communication",
   "composer-mascots": "pet",
+  atoll: "tools",
 };
 
 const OFFICIAL_CONTRIBUTIONS_MAP: Readonly<Record<string, PluginCapabilityContributions>> = {
@@ -285,6 +289,17 @@ const OFFICIAL_CONTRIBUTIONS_MAP: Readonly<Record<string, PluginCapabilityContri
       "GET /plugins/composer-mascots/manifest",
       "GET /plugins/composer-mascots/atlas",
       "POST /plugins/composer-mascots/config",
+    ],
+  },
+  atoll: {
+    panels: ["Atoll · 审批上岛状态页（查看已托管会话、智能体与待审数量）"],
+    commands: [],
+    hooks: [],
+    routes: [
+      "GET /plugins/atoll/status",
+      "POST /plugins/atoll/sessions",
+      "POST /plugins/atoll/ask",
+      "POST /plugins/atoll/cancel",
     ],
   },
 };
@@ -880,6 +895,11 @@ const OFFICIAL_PLATFORM_SUPPORT_MAP: Readonly<Record<string, PluginPlatformSuppo
     os: ["win32", "darwin", "linux"],
     summaryZh: "全平台（Win / macOS / Linux）",
     summaryEn: "All OS (Win / macOS / Linux)",
+  },
+  atoll: {
+    os: ["win32", "darwin", "linux"],
+    summaryZh: "全平台（需本机运行 Atoll ≥ 3.0.3 并开启本机审批）",
+    summaryEn: "All OS (requires local Atoll >= 3.0.3 with local approvals enabled)",
   },
 };
 

@@ -25,6 +25,7 @@ export const workspaceVersionPackageFiles = [
   "packages/sync-vault/package.json",
   "plugins-official/plugin-qq/package.json",
   "plugins-official/plugin-composer-mascots/package.json",
+  "plugins-official/plugin-atoll/package.json",
 ] as const;
 
 /** Non-`package.json` manifests and version constants synchronized alongside workspace packages. */
@@ -32,6 +33,7 @@ export const workspaceAuxiliaryVersionFiles = {
   pluginManifests: [
     "plugins-official/plugin-qq/plugin.manifest.json",
     "plugins-official/plugin-composer-mascots/plugin.manifest.json",
+    "plugins-official/plugin-atoll/plugin.manifest.json",
   ] as const,
   pluginSourceFallbacks: [] as const,
   pluginCatalog: "plugins-official/catalog/official.json",

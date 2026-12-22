@@ -1,6 +1,6 @@
 {
   "id": "atoll",
-  "version": "1.0.0",
+  "version": "1.0.5-beta.1",
   "realms": ["daemon"],
   "permissions": ["approvals:respond", "network:outbound", "fs:read"],
   "modelVisible": false,
@@ -18,7 +18,7 @@
   },
   "platformSupport": {
     "os": ["win32", "darwin", "linux"],
-    "summaryZh": "连接同机运行、已开启审批 API 的 Atoll。",
-    "summaryEn": "Requires Atoll with local approvals enabled."
+    "summaryZh": "全平台（需本机运行 Atoll ≥ 3.0.3 并开启本机审批）",
+    "summaryEn": "All OS (requires local Atoll >= 3.0.3 with local approvals enabled)"
   }
 }

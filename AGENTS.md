@@ -45,7 +45,7 @@
    - **统一鉴权探针与 Switch B**：`PrismuxProviderProbeService` 无侵入分类 `api_or_custom` / `local` / `subscription_oauth` / `unknown`（零读凭据正文，严禁将 CCS / Magpie / 自定义端点 / API Key / Cloud IAM / `unknown` 误判为 OAuth）；外部个人订阅 OAuth 跨代理/蜂群默认 403（须开 Switch B），`api_or_custom` 与 `local` 100% 免签直通。
    - **免责弹窗红线**：双层磨砂模糊 + 5 秒强制倒计时 + 单行完整原文确认输入；严禁一键复制按钮或「可复制/粘贴」文案，仅保留自然选中（`select-text`）。
 5. **官方独立插件严禁预装**
-   - 活跃官方插件以 `plugins-official/catalog/official.json` 为单一真相源（当前为 **`qq`** 与 **`composer-mascots`**），核心主程序与桌面安装包**严禁捆绑预装**；`pet`、`ssh`、`fishdock-hook` 已永久停用，严禁重新打包上架。
+   - 活跃官方插件以 `plugins-official/catalog/official.json` 为单一真相源（当前为 **`qq`**、**`composer-mascots`** 与 **`atoll`**），核心主程序与桌面安装包**严禁捆绑预装**；`pet`、`ssh`、`fishdock-hook` 已永久停用，严禁重新打包上架。
    - 社区/官方插件均受 `distribution: "managed"` 托管单写锁、免 Git 无脚本流式安装与 `0600` 凭据隔离约束。
 6. **视觉层 0 Token 与界面/壁纸一致性**
    - **纯宿主 0 Token**：壁纸、8 分区 360° Fresnel 液态玻璃、6 款诗意基底（`pure` / `starry-violet` / `emerald-stars` / `sakura-drift` / `ocean-caustics` / `gilded-lunar`，右侧边栏与 `/settings/appearance` 双向同步）、24h 动态天穹、伴宠挂件、字体调色、音频律动与安装向导严禁向模型注入 Tool Schema 或 System Prompt；保障 ≥ 4.5:1 对比度与无 GPU / 减少透明度降级。

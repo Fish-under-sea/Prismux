@@ -1,0 +1,27 @@
+{
+  "name": "@prismux/plugin-atoll",
+  "version": "1.0.5-beta.1",
+  "private": true,
+  "description": "Official Atoll approval bridge plugin: forwards eligible one-time tool approvals from selected Prismux sessions to local Atoll while keeping high-risk and sensitive requests local.",
+  "license": "MIT",
+  "files": [
+    "index.mjs",
+    "bridge.mjs",
+    "client.mjs",
+    "plugin.manifest.json",
+    "README.md"
+  ],
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": {
+    ".": "./index.mjs",
+    "./daemon": "./index.mjs"
+  },
+  "scripts": {
+    "build": "node -e \"process.exit(0)\"",
+    "test": "node --test --test-timeout=10000 __tests__/atoll.test.mjs"
+  },
+  "engines": {
+    "prismux": ">=1.0.4 <2.0.0"
+  }
+}

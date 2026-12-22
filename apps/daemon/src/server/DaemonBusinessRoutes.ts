@@ -81,6 +81,10 @@ import {
 } from "../system/ResourceMonitorService.js";
 import type { CoreRpcClient } from "../core/CoreRpcClient.js";
 import type { AppUpdater } from "../updater/AppUpdater.js";
+import {
+  OFFICIAL_ATOLL_PACKAGE_NAME,
+  OFFICIAL_ATOLL_PLUGIN_ID,
+} from "../plugins/ApprovalBridgePolicy.js";
 import type { PluginVersionAutoUpdaterStatus } from "../plugins/PluginVersionAutoUpdater.js";
 import { isPathStrictlyInsideDir } from "../wallpapers/WallpaperMediaService.js";
 import {
@@ -101,6 +105,25 @@ const TRUSTED_PLUGIN_REGISTRY_HOSTS = new Set<string>([
   "cdn.npmmirror.com",
   "npm.pkg.github.com",
 ]);
+
+const RESERVED_APPROVAL_PLUGIN_IDS: readonly string[] = [OFFICIAL_ATOLL_PLUGIN_ID];
+const RESERVED_APPROVAL_PACKAGE_NAMES: readonly string[] = [
+  OFFICIAL_ATOLL_PACKAGE_NAME,
+  "prismux-plugin-atoll",
+  "@fish-under-sea/prismux-plugin-atoll",
+];
+
+function stripNpmSpecVersion(rawSpec: string): string {
+  const trimmed = rawSpec.trim();
+  if (trimmed.startsWith("@")) {
+    const slashIdx = trimmed.indexOf("/");
+    if (slashIdx === -1) return trimmed.toLowerCase();
+    const atIdx = trimmed.indexOf("@", slashIdx + 1);
+    return (atIdx === -1 ? trimmed : trimmed.slice(0, atIdx)).toLowerCase();
+  }
+  const atIdx = trimmed.indexOf("@");
+  return (atIdx === -1 ? trimmed : trimmed.slice(0, atIdx)).toLowerCase();
+}
 
 function validateTrustedPluginRegistryUrl(rawUrl: unknown, fieldName: string): string | undefined {
   if (rawUrl === undefined || rawUrl === null) {
@@ -2282,6 +2305,7 @@ export class DaemonBusinessService {
       rawBody["networkPreference"] === "global"
         ? rawBody["networkPreference"]
         : undefined;
+    const preserveDisabled = rawBody["preserveDisabled"] === true;
     const updaterSnapshot = this.ctx.appUpdater?.getStatus();
     const effectiveNetworkPref: NetworkRoutePreference =
       rawNetworkPref ?? updaterSnapshot?.policy.routePreference ?? "auto";
@@ -2317,6 +2341,7 @@ export class DaemonBusinessService {
             ? { expectedSha256: rawBody["expectedSha256"].trim() }
             : {}),
           confirmedAudit,
+          preserveDisabled,
           hostVersion: this.ctx.hostVersion,
         });
       } else if (requestedSource === "official") {
@@ -2370,6 +2395,7 @@ export class DaemonBusinessService {
           const archiveBytes = Buffer.from(rawBody["archiveBase64"].trim(), "base64");
           details = await this.ctx.pluginInstaller.installOfficialEntry(entry, archiveBytes, {
             confirmedAudit,
+            preserveDisabled,
             hostVersion: this.ctx.hostVersion,
             sourceUsed: "inline-base64",
           });
@@ -2391,6 +2417,7 @@ export class DaemonBusinessService {
               localCached.bytes,
               {
                 confirmedAudit,
+                preserveDisabled,
                 hostVersion: this.ctx.hostVersion,
                 sourceUsed: `local-cache:${localCached.filePath}`,
               },
@@ -2445,6 +2472,7 @@ export class DaemonBusinessService {
                 releaseDl.bytes,
                 {
                   confirmedAudit,
+                  preserveDisabled,
                   hostVersion: this.ctx.hostVersion,
                   sourceUsed: releaseDl.sourceUsed,
                 },
@@ -2462,14 +2490,23 @@ export class DaemonBusinessService {
               );
             } else {
               // Release tag may not yet be published (e.g. preview build) or blocked;
-              // gracefully fall back to npm Registry (`prismux-plugin-<id>`) across npmmirror <-> npmjs.
+              // gracefully fall back to npm Registry (`prismux-plugin-<id>`) across npmmirror <-> npmjs,
+              // strictly binding the unwrapped `.wb-plugin` SHA-256, version, and official packageName.
+              const expectedInnerSha256 =
+                typeof activeEntry.sha256 === "string" &&
+                /^[0-9a-f]{64}$/i.test(activeEntry.sha256.trim())
+                  ? activeEntry.sha256.trim().toLowerCase()
+                  : undefined;
               const npmFallbackErrors: string[] = [];
               let npmDetails: InstalledPluginDetails | null = null;
-              for (const spec of getOfficialNpmFallbackSpecs(entry)) {
+              for (const spec of getOfficialNpmFallbackSpecs(activeEntry)) {
                 try {
                   const installed = await this.ctx.pluginInstaller.installFromNpm({
                     packageNameOrTarball: spec,
-                    expectedPluginId: entry.id,
+                    expectedPluginId: activeEntry.id,
+                    expectedPackageName: activeEntry.packageName,
+                    expectedVersion: activeEntry.version,
+                    ...(expectedInnerSha256 !== undefined ? { expectedInnerSha256 } : {}),
                     networkPreference: effectiveNetworkPref,
                     ...(mergedSourceConfig.npmRegistryUrl
                       ? { registryUrl: mergedSourceConfig.npmRegistryUrl }
@@ -2481,6 +2518,7 @@ export class DaemonBusinessService {
                       : {}),
                     ignoreScripts: true,
                     confirmedAudit,
+                    preserveDisabled,
                     hostVersion: this.ctx.hostVersion,
                   });
                   npmDetails = {
@@ -2534,6 +2572,15 @@ export class DaemonBusinessService {
           );
         }
 
+        const normalizedCommunitySpec = stripNpmSpecVersion(packageNameOrTarball);
+        if (RESERVED_APPROVAL_PACKAGE_NAMES.includes(normalizedCommunitySpec)) {
+          throw new BusinessRouteError(
+            403,
+            "OFFICIAL_PLUGIN_RESERVED",
+            `审批插件 "${OFFICIAL_ATOLL_PACKAGE_NAME}" 为官方保留身份，禁止通过社区 npm 通道安装；请在「设置 → 插件中心 → 官方认证插件目录」按需安装。`,
+          );
+        }
+
         const validatedRegistryUrl = validateTrustedPluginRegistryUrl(
           rawBody["registryUrl"],
           "registryUrl",
@@ -2561,8 +2608,11 @@ export class DaemonBusinessService {
           ...(typeof rawBody["expectedSha256"] === "string"
             ? { expectedSha256: rawBody["expectedSha256"].trim() }
             : {}),
+          forbiddenPluginIds: RESERVED_APPROVAL_PLUGIN_IDS,
+          forbiddenPackageNames: RESERVED_APPROVAL_PACKAGE_NAMES,
           ignoreScripts: true,
           confirmedAudit,
+          preserveDisabled,
           hostVersion: this.ctx.hostVersion,
         });
       }
@@ -2585,6 +2635,12 @@ export class DaemonBusinessService {
       if (err instanceof RegistryHttpError || err instanceof RegistryNetworkError) {
         throw new BusinessRouteError(502, "REGISTRY_ERROR", err.message);
       }
+      if (
+        err instanceof Error &&
+        err.message.includes("Refusing community install of reserved official plugin")
+      ) {
+        throw new BusinessRouteError(403, "OFFICIAL_PLUGIN_RESERVED", err.message);
+      }
       throw new BusinessRouteError(
         400,
         "PLUGIN_INSTALL_FAILED",
@@ -2597,16 +2653,18 @@ export class DaemonBusinessService {
     }
 
     let mounted = false;
-    const mod = await tryLoadDaemonPluginModule(
-      this.ctx.pluginInstaller.getPluginsDir(),
-      details,
-      (reason) => {
-        this.recordPluginLog(details.manifest.id, "warn", "daemon", reason);
-      },
-    );
-    if (mod && this.ctx.onMountPlugin) {
-      await this.ctx.onMountPlugin(details, mod);
-      mounted = this.ctx.pluginHost.isMounted(details.manifest.id);
+    if (details.enabled !== false) {
+      const mod = await tryLoadDaemonPluginModule(
+        this.ctx.pluginInstaller.getPluginsDir(),
+        details,
+        (reason) => {
+          this.recordPluginLog(details.manifest.id, "warn", "daemon", reason);
+        },
+      );
+      if (mod && this.ctx.onMountPlugin) {
+        await this.ctx.onMountPlugin(details, mod);
+        mounted = this.ctx.pluginHost.isMounted(details.manifest.id);
+      }
     }
 
     this.recordPluginLog(
@@ -2963,14 +3021,12 @@ export class DaemonBusinessService {
         source: "official",
         pluginId,
         confirmedAudit: true,
+        preserveDisabled: options.preserveDisabled,
       },
       "owner_chief",
     );
     const pluginDetails = installedRes["plugin"] as InstalledPluginDetails | undefined;
     const upgradedVersion = pluginDetails?.manifest.version ?? "unknown";
-    if (options.preserveDisabled) {
-      await this.togglePlugin({ pluginId, enabled: false }, "owner_chief");
-    }
     return { version: upgradedVersion };
   }
 

@@ -353,5 +353,101 @@ NodeTest.describe(
         updater.dispose();
       },
     );
+
+    NodeTest.test(
+      "never auto-installs uninstalled official atoll plugin, skips mismatched packageName collisions, and preserves disabled state for installed official atoll",
+      async () => {
+        const stateDir = createTempDir();
+        const upgradedCalls: Array<{ pluginId: string; preserveDisabled: boolean }> = [];
+
+        // Case 1: Only qq is installed (atoll was never installed or was uninstalled) -> never touches atoll
+        const updaterWithoutAtoll = new PluginVersionAutoUpdater({
+          stateDir,
+          hostVersion: "1.0.5-beta.2",
+          listInstalledPlugins: async () => [makeInstalled("qq", "1.0.5-beta.1")],
+          loadOfficialCatalog: async () =>
+            makeCatalog([
+              { id: "qq", version: "1.0.5-beta.2" },
+              {
+                id: "atoll",
+                version: "1.0.5-beta.2",
+                permissions: ["approvals:respond", "network:outbound", "fs:read"],
+              },
+            ]),
+          upgradeOfficialPlugin: async (pluginId, opts) => {
+            upgradedCalls.push({ pluginId, preserveDisabled: opts.preserveDisabled });
+            return { version: "1.0.5-beta.2" };
+          },
+        });
+        const firstSummary = await updaterWithoutAtoll.runOnceIfHostVersionChanged();
+        NodeAssert.deepEqual(upgradedCalls, [{ pluginId: "qq", preserveDisabled: false }]);
+        NodeAssert.equal(
+          firstSummary.results.some((r) => r.pluginId === "atoll"),
+          false,
+        );
+        updaterWithoutAtoll.dispose();
+
+        // Case 2: Foreign/legacy packageName colliding with official id "atoll" is skipped
+        const stateDir2 = createTempDir();
+        const collidedCalls: string[] = [];
+        const mismatchedAtoll: InstalledPluginRecord = {
+          ...makeInstalled("atoll", "1.0.0", {
+            permissions: ["approvals:respond", "network:outbound", "fs:read"],
+          }),
+          packageName: "prismux-plugin-atoll",
+        };
+        const updaterMismatched = new PluginVersionAutoUpdater({
+          stateDir: stateDir2,
+          hostVersion: "1.0.5-beta.2",
+          listInstalledPlugins: async () => [mismatchedAtoll],
+          loadOfficialCatalog: async () =>
+            makeCatalog([
+              {
+                id: "atoll",
+                version: "1.0.5-beta.2",
+                permissions: ["approvals:respond", "network:outbound", "fs:read"],
+              },
+            ]),
+          upgradeOfficialPlugin: async (pluginId) => {
+            collidedCalls.push(pluginId);
+            return { version: "1.0.5-beta.2" };
+          },
+        });
+        const mismatchedSummary = await updaterMismatched.runOnceIfHostVersionChanged();
+        NodeAssert.deepEqual(collidedCalls, []);
+        NodeAssert.equal(mismatchedSummary.results[0]?.outcome, "skipped-not-in-catalog");
+        updaterMismatched.dispose();
+
+        // Case 3: Installed disabled official @prismux/plugin-atoll upgrades with preserveDisabled=true
+        const stateDir3 = createTempDir();
+        const atollCalls: Array<{ pluginId: string; preserveDisabled: boolean }> = [];
+        const updaterDisabledAtoll = new PluginVersionAutoUpdater({
+          stateDir: stateDir3,
+          hostVersion: "1.0.5-beta.2",
+          listInstalledPlugins: async () => [
+            makeInstalled("atoll", "1.0.5-beta.1", {
+              enabled: false,
+              permissions: ["approvals:respond", "network:outbound", "fs:read"],
+            }),
+          ],
+          loadOfficialCatalog: async () =>
+            makeCatalog([
+              {
+                id: "atoll",
+                version: "1.0.5-beta.2",
+                permissions: ["approvals:respond", "network:outbound", "fs:read"],
+              },
+            ]),
+          upgradeOfficialPlugin: async (pluginId, opts) => {
+            atollCalls.push({ pluginId, preserveDisabled: opts.preserveDisabled });
+            return { version: "1.0.5-beta.2" };
+          },
+        });
+        const disabledSummary = await updaterDisabledAtoll.runOnceIfHostVersionChanged();
+        NodeAssert.deepEqual(atollCalls, [{ pluginId: "atoll", preserveDisabled: true }]);
+        NodeAssert.equal(disabledSummary.results[0]?.outcome, "upgraded");
+        updaterDisabledAtoll.dispose();
+      },
+    );
   },
 );

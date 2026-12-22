@@ -766,6 +766,13 @@ describe("release-and-npm-packages", () => {
           sha256: "9e83".repeat(16),
           platformSupportSummaryZh: "全平台（Win / macOS / Linux）",
         },
+        {
+          id: "atoll",
+          archiveFilename: `prismux-plugin-atoll-${version}.wb-plugin`,
+          bytes: 10755,
+          sha256: "77cc".repeat(16),
+          platformSupportSummaryZh: "全平台（需本机运行 Atoll ≥ 3.0.3 并开启本机审批）",
+        },
       ],
     });
     assert.equal(formatReleaseTitle("0.1.1-preview.1"), "Prismux v0.1.1-Preview.1");
@@ -795,6 +802,7 @@ describe("release-and-npm-packages", () => {
     assert.ok(ghNotes.includes("Linux（Debian / Ubuntu x86_64）"));
     assert.ok(ghNotes.includes("全平台外部 OneBot · 一键托管支持 Win / Linux"));
     assert.ok(ghNotes.includes("composer-mascots"));
+    assert.ok(ghNotes.includes("atoll"));
     assert.ok(
       ghNotes.includes(
         `https://github.com/Fish-under-sea/Prismux/releases/download/v${version}/Prismux-${version}-win-x64.exe`,
@@ -862,6 +870,10 @@ describe("release-and-npm-packages", () => {
     writeBinaryFile(
       join(renderDir, "plugins", `prismux-plugin-composer-mascots-${renderVer}.wb-plugin`),
       Buffer.from("MASCOTS-PLUGIN"),
+    );
+    writeBinaryFile(
+      join(renderDir, "plugins", `prismux-plugin-atoll-${renderVer}.wb-plugin`),
+      Buffer.from("ATOLL-PLUGIN"),
     );
     const extracted = extractCrossPlatformDesktopAssets(
       [

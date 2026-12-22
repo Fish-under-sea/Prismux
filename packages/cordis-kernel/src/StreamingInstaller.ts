@@ -157,16 +157,23 @@ export interface StreamingInstallOptions {
   fallbackRegistryUrl?: string;
   networkPreference?: NetworkRoutePreference;
   expectedSha256?: string;
+  expectedInnerSha256?: string;
   expectedPluginId?: string;
+  expectedPackageName?: string;
+  expectedVersion?: string;
+  forbiddenPluginIds?: readonly string[];
+  forbiddenPackageNames?: readonly string[];
   ignoreScripts: true;
   distribution?: PluginDistribution;
   confirmedAudit?: boolean;
+  preserveDisabled?: boolean;
   hostVersion?: string;
   headers?: Record<string, string>;
 }
 
 export interface OfficialInstallOptions {
   confirmedAudit?: boolean;
+  preserveDisabled?: boolean;
   hostVersion?: string;
   sourceUsed?: string;
 }
@@ -176,6 +183,7 @@ export interface LocalArchiveInstallOptions {
   expectedSha256?: string;
   expectedPluginId?: string;
   confirmedAudit?: boolean;
+  preserveDisabled?: boolean;
   hostVersion?: string;
   distribution?: PluginDistribution;
 }
@@ -1912,8 +1920,10 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
       packageNameHint: entry.packageName,
       expectedSha256: expectedSha,
       expectedPluginId: entry.id,
+      expectedPackageName: entry.packageName,
       expectedVersion: entry.version,
       confirmedAudit: options?.confirmedAudit,
+      preserveDisabled: options?.preserveDisabled,
       hostVersion,
     });
     return options?.sourceUsed !== undefined
@@ -1941,6 +1951,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
       expectedSha256: options?.expectedSha256,
       expectedPluginId: options?.expectedPluginId,
       confirmedAudit: options?.confirmedAudit,
+      preserveDisabled: options?.preserveDisabled,
       hostVersion,
     });
     return {
@@ -1981,8 +1992,14 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
       );
       return this.installFromHttpTarballUrl(specInput, {
         expectedSha256: options.expectedSha256,
+        expectedInnerSha256: options.expectedInnerSha256,
         expectedPluginId: options.expectedPluginId,
+        expectedPackageName: options.expectedPackageName,
+        expectedVersion: options.expectedVersion,
+        forbiddenPluginIds: options.forbiddenPluginIds,
+        forbiddenPackageNames: options.forbiddenPackageNames,
         confirmedAudit: options.confirmedAudit,
+        preserveDisabled: options.preserveDisabled,
         hostVersion,
         headers: options.headers,
         packageNameHint: specInput,
@@ -2035,8 +2052,14 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
     try {
       const details = await this.installFromRegistryBase(primaryRegistry, parsedSpec, {
         expectedSha256: options.expectedSha256,
+        expectedInnerSha256: options.expectedInnerSha256,
         expectedPluginId: options.expectedPluginId,
+        expectedPackageName: options.expectedPackageName,
+        expectedVersion: options.expectedVersion,
+        forbiddenPluginIds: options.forbiddenPluginIds,
+        forbiddenPackageNames: options.forbiddenPackageNames,
         confirmedAudit: options.confirmedAudit,
+        preserveDisabled: options.preserveDisabled,
         hostVersion,
         headers: options.headers,
       });
@@ -2056,8 +2079,14 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
 
       const details = await this.installFromRegistryBase(fallbackRegistry, parsedSpec, {
         expectedSha256: options.expectedSha256,
+        expectedInnerSha256: options.expectedInnerSha256,
         expectedPluginId: options.expectedPluginId,
+        expectedPackageName: options.expectedPackageName,
+        expectedVersion: options.expectedVersion,
+        forbiddenPluginIds: options.forbiddenPluginIds,
+        forbiddenPackageNames: options.forbiddenPackageNames,
         confirmedAudit: options.confirmedAudit,
+        preserveDisabled: options.preserveDisabled,
         hostVersion,
         headers: options.headers,
       });
@@ -2220,8 +2249,14 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
     spec: { name: string; rangeOrTag: string },
     options: {
       expectedSha256?: string;
+      expectedInnerSha256?: string;
       expectedPluginId?: string;
+      expectedPackageName?: string;
+      expectedVersion?: string;
+      forbiddenPluginIds?: readonly string[];
+      forbiddenPackageNames?: readonly string[];
       confirmedAudit?: boolean;
+      preserveDisabled?: boolean;
       hostVersion: string;
       headers?: Record<string, string>;
     },
@@ -2267,10 +2302,16 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
 
     return this.installFromHttpTarballUrl(tarballUrl, {
       expectedSha256: options.expectedSha256,
+      expectedInnerSha256: options.expectedInnerSha256,
       expectedPluginId: options.expectedPluginId,
+      expectedPackageName: options.expectedPackageName,
+      expectedVersion: options.expectedVersion,
+      forbiddenPluginIds: options.forbiddenPluginIds,
+      forbiddenPackageNames: options.forbiddenPackageNames,
       integrity: versionDoc.dist?.integrity,
       shasum: versionDoc.dist?.shasum,
       confirmedAudit: options.confirmedAudit,
+      preserveDisabled: options.preserveDisabled,
       hostVersion: options.hostVersion,
       headers: options.headers,
       packageNameHint: spec.name,
@@ -2282,10 +2323,16 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
     tarballUrl: string,
     options: {
       expectedSha256?: string;
+      expectedInnerSha256?: string;
       expectedPluginId?: string;
+      expectedPackageName?: string;
+      expectedVersion?: string;
+      forbiddenPluginIds?: readonly string[];
+      forbiddenPackageNames?: readonly string[];
       integrity?: string;
       shasum?: string;
       confirmedAudit?: boolean;
+      preserveDisabled?: boolean;
       hostVersion: string;
       headers?: Record<string, string>;
       packageNameHint: string;
@@ -2323,11 +2370,17 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
     return this.installFromReadable(response.stream, {
       packageNameHint: options.packageNameHint,
       expectedSha256: options.expectedSha256,
+      expectedInnerSha256: options.expectedInnerSha256,
       expectedPluginId: options.expectedPluginId,
+      expectedPackageName: options.expectedPackageName,
+      expectedVersion: options.expectedVersion,
+      forbiddenPluginIds: options.forbiddenPluginIds,
+      forbiddenPackageNames: options.forbiddenPackageNames,
       integrity: options.integrity,
       shasum: options.shasum,
       requireStrongIntegrity: true,
       confirmedAudit: options.confirmedAudit,
+      preserveDisabled: options.preserveDisabled,
       hostVersion: options.hostVersion,
     });
   }
@@ -2337,12 +2390,17 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
     options: {
       packageNameHint: string;
       expectedSha256?: string;
+      expectedInnerSha256?: string;
       integrity?: string;
       shasum?: string;
       requireStrongIntegrity?: boolean;
       expectedPluginId?: string;
+      expectedPackageName?: string;
       expectedVersion?: string;
+      forbiddenPluginIds?: readonly string[];
+      forbiddenPackageNames?: readonly string[];
       confirmedAudit?: boolean;
+      preserveDisabled?: boolean;
       hostVersion: string;
     },
   ): Promise<InstalledPluginDetails> {
@@ -2401,6 +2459,16 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
             maxUncompressedBytes: this.maxUncompressedBytes,
           },
         );
+        if (options.expectedInnerSha256 !== undefined) {
+          const normalizedExpectedInner = options.expectedInnerSha256.trim().toLowerCase();
+          if (innerExtracted.sha256 !== normalizedExpectedInner) {
+            throw new ChecksumMismatchError(
+              normalizedExpectedInner,
+              innerExtracted.sha256,
+              "sha256",
+            );
+          }
+        }
         pluginRoot = resolvePluginRootInStaging(unwrappedDir, innerExtracted.files);
         packageJson = readJsonFileRecord(
           join(pluginRoot, "package.json"),
@@ -2411,6 +2479,12 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
           throw new EngineIncompatibleError(innerEngineResult);
         }
         effectiveSha256 = innerExtracted.sha256;
+      } else if (options.expectedInnerSha256 !== undefined) {
+        throw new ChecksumMismatchError(
+          options.expectedInnerSha256.trim().toLowerCase(),
+          extracted.sha256,
+          "sha256",
+        );
       }
 
       const manifestRaw = readJsonFileRecord(
@@ -2427,6 +2501,30 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
       if (options.expectedVersion !== undefined && manifest.version !== options.expectedVersion) {
         throw new Error(
           `Catalog plugin version mismatch: expected "${options.expectedVersion}", got "${manifest.version}".`,
+        );
+      }
+
+      const packageName =
+        typeof packageJson.name === "string" && packageJson.name.trim().length > 0
+          ? packageJson.name.trim()
+          : options.packageNameHint;
+
+      if (
+        options.expectedPackageName !== undefined &&
+        packageName !== options.expectedPackageName
+      ) {
+        throw new Error(
+          `Catalog plugin packageName mismatch: expected "${options.expectedPackageName}", got "${packageName}".`,
+        );
+      }
+      if (options.forbiddenPluginIds?.includes(manifest.id)) {
+        throw new Error(
+          `Refusing community install of reserved official plugin ID "${manifest.id}"; install from the official catalog instead.`,
+        );
+      }
+      if (options.forbiddenPackageNames?.includes(packageName)) {
+        throw new Error(
+          `Refusing community install of reserved official plugin package "${packageName}"; install from the official catalog instead.`,
         );
       }
 
@@ -2458,6 +2556,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
       }
 
       let previousVersion: string | undefined;
+      let existingEnabled: boolean | undefined;
       const existingMetaPath = join(targetDir, INSTALL_METADATA_FILENAME);
       if (existsSync(existingMetaPath)) {
         try {
@@ -2468,22 +2567,23 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
           if (typeof prevVer === "string" && prevVer.length > 0 && prevVer !== manifest.version) {
             previousVersion = prevVer;
           }
+          if (typeof existingRecord.enabled === "boolean") {
+            existingEnabled = existingRecord.enabled;
+          }
         } catch {
           // Ignore malformed legacy metadata
         }
       }
 
-      const packageName =
-        typeof packageJson.name === "string" && packageJson.name.trim().length > 0
-          ? packageJson.name.trim()
-          : options.packageNameHint;
+      const nextEnabled =
+        options.preserveDisabled === true && existingEnabled === false ? false : true;
 
       // Managed single-write lock: market/registry installs ALWAYS write distribution="managed".
       const details: InstalledPluginDetails = {
         manifest,
         packageName,
         distribution: "managed",
-        enabled: true,
+        enabled: nextEnabled,
         installPath: targetDir,
         installedAt: Date.now(),
         sha256: effectiveSha256,

@@ -15,7 +15,7 @@ export function getOfficialPluginArchiveNames(pluginId: string, version: string)
   ];
 }
 
-export const OFFICIAL_PLUGIN_IDS = ["qq", "composer-mascots"] as const;
+export const OFFICIAL_PLUGIN_IDS = ["qq", "composer-mascots", "atoll"] as const;
 
 export type OfficialPluginId = (typeof OFFICIAL_PLUGIN_IDS)[number];
 
