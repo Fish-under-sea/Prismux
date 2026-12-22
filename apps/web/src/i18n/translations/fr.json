@@ -12318,5 +12318,10 @@
   "fa3dd89dbf80cb44": "Days after settling before auto-archive",
   "fc3b97be5e333e37": "Could not start plan execution.",
   "0f8fabc0167cceb3": "Cette extension peut lire les demandes d’autorisation des outils et y répondre individuellement en votre nom. Vérifiez sa provenance et sa somme de contrôle.",
-  "80b346dd91ea9a00": "Lire les demandes d’autorisation des outils et renvoyer une décision par demande"
+  "80b346dd91ea9a00": "Lire les demandes d’autorisation des outils et renvoyer une décision par demande",
+  "066c40019fc217ff": "Fournisseurs · {count}",
+  "320616eb484abe4a": "Ouvrir le récapitulatif de l’utilisation",
+  "a28aa9c8adaf8d1b": "Aperçu de l’utilisation",
+  "d1b59788fccb5675": "Aujourd’hui {tokens}",
+  "f80ceae0d0e3b403": "7 j {tokens}"
 }

@@ -12269,5 +12269,10 @@
   "fa3dd89dbf80cb44": "Days after settling before auto-archive",
   "fc3b97be5e333e37": "Could not start plan execution.",
   "0f8fabc0167cceb3": "이 플러그인은 도구 승인 요청을 읽고 사용자를 대신해 요청별로 응답할 수 있습니다. 출처와 체크섬을 확인하세요.",
-  "80b346dd91ea9a00": "도구 승인 요청을 읽고 요청별로 일회성 결정 전달"
+  "80b346dd91ea9a00": "도구 승인 요청을 읽고 요청별로 일회성 결정 전달",
+  "066c40019fc217ff": "제공업체 · {count}",
+  "320616eb484abe4a": "사용량 개요 열기",
+  "a28aa9c8adaf8d1b": "사용량 개요",
+  "d1b59788fccb5675": "오늘 {tokens}",
+  "f80ceae0d0e3b403": "7일 {tokens}"
 }

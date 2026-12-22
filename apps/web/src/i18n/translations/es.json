@@ -12314,5 +12314,10 @@
   "fa3dd89dbf80cb44": "Days after settling before auto-archive",
   "fc3b97be5e333e37": "Could not start plan execution.",
   "0f8fabc0167cceb3": "Este complemento puede leer las solicitudes de aprobación de herramientas y responderlas una por una en tu nombre. Verifica su origen y su suma de comprobación.",
-  "80b346dd91ea9a00": "Leer los detalles de las solicitudes de aprobación de herramientas y enviar una decisión por solicitud"
+  "80b346dd91ea9a00": "Leer los detalles de las solicitudes de aprobación de herramientas y enviar una decisión por solicitud",
+  "066c40019fc217ff": "Proveedores · {count}",
+  "320616eb484abe4a": "Abrir el resumen de uso",
+  "a28aa9c8adaf8d1b": "Resumen de uso",
+  "d1b59788fccb5675": "Hoy {tokens}",
+  "f80ceae0d0e3b403": "7 d {tokens}"
 }

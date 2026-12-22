@@ -1,5 +1,10 @@
 import "~/index.css";
 
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+} from "@prismux/core-contracts";
 import { useState } from "react";
 import {
   createMemoryHistory,
@@ -12,7 +17,7 @@ import {
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { getRouter } from "../../router";
 import {
   prismuxDaemonClient,
@@ -38,6 +43,12 @@ import { ResourcesStatusPopover } from "./ResourcesStatusPopover";
 import type { StatusBarUsageSummary } from "./statusBarUsage";
 import { STATUS_BAR_VISIBILITY_STORAGE_KEY } from "./statusBarVisibility";
 import { UsageStatusPopover } from "./UsageStatusPopover";
+import { UsageStatusSegment } from "./UsageStatusSegment";
+import { usePrismuxTraySync } from "../usePrismuxTraySync";
+import { useUsage } from "../../state/usage";
+
+vi.mock("../usePrismuxTraySync", { spy: true });
+vi.mock("../../state/usage", { spy: true });
 
 function renderStatusBarInRouter(initialDaemonQuota?: DaemonOfficialQuotaSummaryResponse | null) {
   const rootRoute = createRootRoute({
@@ -51,6 +62,74 @@ function renderStatusBarInRouter(initialDaemonQuota?: DaemonOfficialQuotaSummary
 }
 
 describe("PrismuxStatusBar (browser)", () => {
+  it("只探测可见的用量区，按提供方去重，切换和隐藏时取消在途请求", async () => {
+    const calls: { path: string; signal: AbortSignal }[] = [];
+    const daemonClient = {
+      requestJson(path: string, init?: RequestInit): Promise<never> {
+        const signal = init?.signal;
+        if (!signal) throw new Error("探测请求缺少取消信号");
+        calls.push({ path, signal });
+        return new Promise((_, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        });
+      },
+    };
+    const segment = (occluded: boolean, ...ids: string[]) => (
+      <UsageStatusSegment
+        allProviders={ids.map((id, index): ServerProvider => ({
+          instanceId: ProviderInstanceId.make(id + index),
+          driver: ProviderDriverKind.make(id),
+          enabled: true,
+          installed: true,
+          version: null,
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-12-22T08:30:00.000Z",
+          models: [],
+          slashCommands: [],
+          skills: [],
+        }))}
+        statusBarProviderDisplayOptions={{}}
+        daemonClient={daemonClient}
+        occluded={occluded}
+        quotaNow={0}
+        usageOpen={false}
+        onOpenChange={() => {}}
+      />
+    );
+    await using screen = await render(segment(true, "codex"));
+    expect(calls).toHaveLength(0);
+    await screen.rerender(segment(false, "codex", "codex"));
+    expect(calls.map((call) => call.path)).toEqual(["/v1/providers/probe?providers=codex"]);
+    await screen.rerender(segment(false, "codex"));
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.signal.aborted).toBe(false);
+    await screen.rerender(segment(false, "pi"));
+    expect(calls[0]?.signal.aborted).toBe(true);
+    expect(calls[1]?.path).toBe("/v1/providers/probe?providers=pi");
+    await screen.rerender(segment(true, "pi"));
+    expect(calls[1]?.signal.aborted).toBe(true);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("延后加载用量时不重复计算托盘和其余状态栏", async () => {
+    window.localStorage.removeItem(STATUS_BAR_VISIBILITY_STORAGE_KEY);
+    using _timers = fakeTimers();
+    await using screen = await renderStatusBarInRouter();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_499);
+    });
+    expect(screen.getByTestId("status-bar-usage-trigger").element()).toBeVisible();
+    expect(vi.mocked(useUsage).mock.lastCall?.[3]?.enabled).toBe(false);
+    const renders = vi.mocked(usePrismuxTraySync).mock.calls.length;
+    expect(renders).toBeGreaterThan(0);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(vi.mocked(useUsage).mock.lastCall?.[3]?.enabled).toBe(true);
+    expect(usePrismuxTraySync).toHaveBeenCalledTimes(renders);
+  });
+
   it("renders a single-line 20px shellFrame bar without redundant Ctx/Cache, persists right-click visibility toggles, and maps wheel deltaY to scrollLeft", async () => {
     window.localStorage.removeItem(STATUS_BAR_VISIBILITY_STORAGE_KEY);
     const fetchSpy = vi.spyOn(globalThis, "fetch");

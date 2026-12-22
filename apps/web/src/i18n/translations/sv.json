@@ -12326,5 +12326,10 @@
   "fa3dd89dbf80cb44": "Days after settling before auto-archive",
   "fc3b97be5e333e37": "Could not start plan execution.",
   "0f8fabc0167cceb3": "Det här tillägget kan läsa förfrågningar om verktygsgodkännande och besvara dem en i taget åt dig. Kontrollera ursprunget och kontrollsumman.",
-  "80b346dd91ea9a00": "Läs uppgifter om verktygsgodkännanden och skicka ett beslut per begäran"
+  "80b346dd91ea9a00": "Läs uppgifter om verktygsgodkännanden och skicka ett beslut per begäran",
+  "066c40019fc217ff": "Leverantörer · {count}",
+  "320616eb484abe4a": "Öppna användningsöversikt",
+  "a28aa9c8adaf8d1b": "Användningsöversikt",
+  "d1b59788fccb5675": "I dag {tokens}",
+  "f80ceae0d0e3b403": "7 d {tokens}"
 }

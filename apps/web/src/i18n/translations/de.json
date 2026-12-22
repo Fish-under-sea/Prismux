@@ -12318,5 +12318,10 @@
   "fa3dd89dbf80cb44": "Days after settling before auto-archive",
   "fc3b97be5e333e37": "Could not start plan execution.",
   "0f8fabc0167cceb3": "Dieses Plugin kann Freigabeanfragen für Werkzeuge lesen und in deinem Namen einzeln beantworten. Prüfe die Quelle und die Prüfsumme.",
-  "80b346dd91ea9a00": "Details zu Werkzeugfreigaben lesen und eine einmalige Entscheidung übermitteln"
+  "80b346dd91ea9a00": "Details zu Werkzeugfreigaben lesen und eine einmalige Entscheidung übermitteln",
+  "066c40019fc217ff": "Anbieter · {count}",
+  "320616eb484abe4a": "Nutzungsübersicht öffnen",
+  "a28aa9c8adaf8d1b": "Nutzungsübersicht",
+  "d1b59788fccb5675": "Heute {tokens}",
+  "f80ceae0d0e3b403": "7 T. {tokens}"
 }

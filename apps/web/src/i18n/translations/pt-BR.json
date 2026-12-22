@@ -12318,5 +12318,10 @@
   "fa3dd89dbf80cb44": "Days after settling before auto-archive",
   "fc3b97be5e333e37": "Could not start plan execution.",
   "0f8fabc0167cceb3": "Este plugin pode ler as solicitações de aprovação de ferramentas e responder a cada uma em seu nome. Verifique a origem e a soma de verificação.",
-  "80b346dd91ea9a00": "Ler detalhes de aprovações de ferramentas e enviar uma decisão por solicitação"
+  "80b346dd91ea9a00": "Ler detalhes de aprovações de ferramentas e enviar uma decisão por solicitação",
+  "066c40019fc217ff": "Provedores · {count}",
+  "320616eb484abe4a": "Abrir resumo de uso",
+  "a28aa9c8adaf8d1b": "Resumo de uso",
+  "d1b59788fccb5675": "Hoje {tokens}",
+  "f80ceae0d0e3b403": "7 dias {tokens}"
 }

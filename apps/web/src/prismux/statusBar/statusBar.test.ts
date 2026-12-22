@@ -871,7 +871,7 @@ describe("statusBarUsage compliance and urgency sorting", () => {
         ?.isCustomEndpoint,
     ).toBe(true);
 
-    // 4. Static wiring guard: PrismuxStatusBar fetches `/v1/providers/probe` and passes snapshots to collectStatusBarUsageSummary.
+    // 检查状态栏把提供方交给用量区，后者使用守护进程探测结果生成摘要。
     const webSrc = path.resolve(
       path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")),
       "../..",
@@ -880,8 +880,15 @@ describe("statusBarUsage compliance and urgency sorting", () => {
       path.join(webSrc, "prismux/PrismuxStatusBar.tsx"),
       "utf8",
     );
-    expect(statusBarSource).toContain("/v1/providers/probe");
-    expect(statusBarSource).toContain("providerProbeSnapshots");
+    expect(statusBarSource).toContain("<UsageStatusSegment");
+    expect(statusBarSource).toContain("allProviders={allProviders}");
+    const usageSource = fs.readFileSync(
+      path.join(webSrc, "prismux/statusBar/UsageStatusSegment.tsx"),
+      "utf8",
+    );
+    expect(usageSource).toContain("/v1/providers/probe");
+    expect(usageSource).toContain("providerProbeSnapshots");
+    expect(usageSource).toContain("collectStatusBarUsageSummary(");
   });
 
   it("deduplicates auto-seeded and renamed local DSH ACP rows, keeps distinct ACP agents separate, and guards ACP Antigravity", () => {

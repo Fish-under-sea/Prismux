@@ -13921,5 +13921,10 @@
   "fff9b7f838279ee3": "No reset credit left.",
   "fffd51054a4240ab": "{status, select, inProgress {Reading a review guide} completed {Read a review guide} failed {Failed to read a review guide} declined {Declined to read a review guide} stopped {Stopped reading a review guide} other {Reading a review guide}}",
   "0f8fabc0167cceb3": "This plugin can read tool approval requests and respond on your behalf, one request at a time. Verify its source and checksum.",
-  "80b346dd91ea9a00": "Read tool approval details and send back a one-time decision"
+  "80b346dd91ea9a00": "Read tool approval details and send back a one-time decision",
+  "066c40019fc217ff": "Providers · {count}",
+  "320616eb484abe4a": "Open usage overview",
+  "a28aa9c8adaf8d1b": "Usage overview",
+  "d1b59788fccb5675": "Today {tokens}",
+  "f80ceae0d0e3b403": "7d {tokens}"
 }

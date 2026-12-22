@@ -12274,5 +12274,10 @@
   "fa3dd89dbf80cb44": "Days after settling before auto-archive",
   "fc3b97be5e333e37": "Could not start plan execution.",
   "0f8fabc0167cceb3": "このプラグインはツールの承認リクエストを読み取り、あなたに代わって 1 件ずつ応答できます。配布元とチェックサムを確認してください。",
-  "80b346dd91ea9a00": "ツールの承認リクエストを読み取り、1 件ごとに判断を返す"
+  "80b346dd91ea9a00": "ツールの承認リクエストを読み取り、1 件ごとに判断を返す",
+  "066c40019fc217ff": "プロバイダー · {count}",
+  "320616eb484abe4a": "使用量の概要を開く",
+  "a28aa9c8adaf8d1b": "使用量の概要",
+  "d1b59788fccb5675": "本日 {tokens}",
+  "f80ceae0d0e3b403": "7 日間 {tokens}"
 }
