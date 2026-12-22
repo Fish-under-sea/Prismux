@@ -4079,8 +4079,8 @@ export class DaemonRpcServer {
       }
       const isApprovalRoute =
         targetPluginId === "atoll" &&
-        upperMethod === "POST" &&
-        ["/sessions", "/ask", "/cancel"].includes(subPath);
+        ((upperMethod === "POST" && ["/sessions", "/ask", "/cancel"].includes(subPath)) ||
+          (matchMethod === "GET" && subPath === "/status"));
       const approvalRecord = isApprovalRoute
         ? this.pluginHost.getRecord(targetPluginId)
         : undefined;

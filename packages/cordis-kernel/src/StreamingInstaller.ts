@@ -21,6 +21,7 @@ import { createGunzip } from "node:zlib";
 import {
   BRAND,
   PLUGIN_INSTALL_METADATA_FILENAME,
+  isPluginStatusRoute,
   UPDATE_ENDPOINTS,
   type InstalledPluginRecord,
   type NetworkRoutePreference,
@@ -1493,11 +1494,10 @@ function validateExtractedManifest(raw: Record<string, unknown>): PluginManifest
       rawSettingsEntry["icon"] === "puzzle"
         ? rawSettingsEntry["icon"]
         : undefined;
-    const statusRoute =
-      typeof rawSettingsEntry["statusRoute"] === "string" &&
-      rawSettingsEntry["statusRoute"].trim().startsWith("/")
-        ? rawSettingsEntry["statusRoute"].trim().slice(0, 160)
-        : undefined;
+    const statusRoute = rawSettingsEntry["statusRoute"];
+    if (statusRoute !== undefined && !isPluginStatusRoute(id, statusRoute)) {
+      throw new Error("插件的状态地址必须属于自身的运行时路由。");
+    }
     settingsEntry = {
       slot: "settings-sidebar-footer",
       title: title.trim(),
