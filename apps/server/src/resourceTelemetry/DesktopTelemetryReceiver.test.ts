@@ -8,6 +8,7 @@ import {
   DesktopHostTelemetryMessage,
   DesktopTelemetryControlMessage,
 } from "@prismux/core-contracts";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Cause from "effect/Cause";
@@ -222,7 +223,7 @@ NodeAssert.deepEqual(fingerprints(NodeTls.getCACertificates("default")), expecte
         const path = yield* Path.Path;
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
         const directory = yield* fs.makeTempDirectoryScoped();
-        const encodeTelemetry = Schema.encodeSync(
+        const encodeTelemetry = Schema.encodeEffect(
           Schema.fromJsonString(DesktopHostTelemetryMessage),
         );
         const decodeControl = Schema.decodeUnknownEffect(
@@ -348,13 +349,14 @@ await Effect.runPromise(program);
           Stream.decodeText(),
           Stream.splitLines,
           Stream.filter((line) => line.trim().length > 0),
-          Stream.mapEffect(decodeControl),
+          Stream.mapEffect((line) => decodeControl(line)),
           Stream.runForEach((msg) => Queue.offer(controlQueue, msg).pipe(Effect.asVoid)),
           Effect.forkScoped,
         );
 
         const sendFd4 = (message: DesktopHostTelemetryMessage) =>
-          Queue.offer(fd4Outbox, encoder.encode(`${encodeTelemetry(message)}\n`)).pipe(
+          encodeTelemetry(message).pipe(
+            Effect.flatMap((line) => Queue.offer(fd4Outbox, encoder.encode(`${line}\n`))),
             Effect.asVoid,
           );
 
@@ -395,8 +397,8 @@ await Effect.runPromise(program);
         const makeSnapshot = (
           sequence: number,
           idleSeconds: number,
+          sampledAtUnixMs: number,
         ): DesktopHostTelemetryMessage => {
-          const sampledAtUnixMs = Date.now();
           return {
             version: 1,
             type: "desktopTelemetry",
@@ -442,9 +444,9 @@ await Effect.runPromise(program);
         };
 
         // Send 2 snapshots separated by a brief pause to confirm the Windows pipe stays open.
-        yield* sendFd4(makeSnapshot(1, 5));
+        yield* sendFd4(makeSnapshot(1, 5, yield* Clock.currentTimeMillis));
         yield* Effect.sleep(Duration.millis(120));
-        yield* sendFd4(makeSnapshot(2, 12));
+        yield* sendFd4(makeSnapshot(2, 12, yield* Clock.currentTimeMillis));
 
         const result = yield* Effect.all(
           {
