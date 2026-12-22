@@ -258,6 +258,23 @@ describe("Plugin Center 12-item group cap & pinned-installed retention rule", ()
 });
 
 describe("Trust Audit Confirmation Gate (modelVisible / prompt / sensitive permissions)", () => {
+  it("安装和升级审批插件均需明确确认，仅允许单次决定", () => {
+    for (const operation of ["install", "upgrade"] as const) {
+      const audit = evaluatePluginTrustAudit(
+        {
+          source: "npm",
+          targetLabel: "prismux-plugin-atoll",
+          modelVisible: false,
+          permissions: ["approvals:respond"],
+        },
+        operation,
+      );
+      expect(audit.required).toBe(true);
+      expect(audit.severity).toBe("critical");
+      expect(audit.riskReasons.some((reason) => reason.includes("单次审批"))).toBe(true);
+    }
+  });
+
   it("forces structured trust audit for modelVisible: true, prompt-modifying, or sensitive net/fs/shell plugins on install & upgrade", () => {
     // modelVisible: true
     const modelAudit = evaluatePluginTrustAudit(

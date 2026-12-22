@@ -109,6 +109,7 @@ const PERMISSION_LABELS_ZH: Record<string, { labelZh: string; elevated: boolean 
     elevated: false,
   },
   "hooks:subscribe": { labelZh: "只读订阅生命周期钩子事件", elevated: false },
+  "approvals:respond": { labelZh: "接收工具审批内容并回传单次审批决定", elevated: true },
   "hooks:intercept": {
     labelZh: "拦截并改写工具调用与模型生命周期钩子 (高风险)",
     elevated: true,
@@ -334,6 +335,9 @@ export class PermissionAuditRequiredError extends Error {
     if (audit.permissions.some((item) => item.permission === "hooks:intercept")) {
       reasons.push("hooks:intercept");
     }
+    if (audit.permissions.some((item) => item.permission === "approvals:respond")) {
+      reasons.push("approvals:respond");
+    }
     if (audit.ignoredInstallScripts.length > 0) {
       reasons.push(`install scripts (${audit.ignoredInstallScripts.join(", ")})`);
     }
@@ -434,6 +438,11 @@ export function buildPermissionAuditCard(
   if (manifest.permissions.includes("hooks:intercept")) {
     warnings.push("该插件请求 hooks:intercept 高危权限，可拦截并改写代理工具调用执行链路。");
   }
+  if (manifest.permissions.includes("approvals:respond")) {
+    warnings.push(
+      "该插件可读取工具审批内容，并代表你回传单次审批决定。仅安装你信任且已核验来源的插件。",
+    );
+  }
 
   if (isPlainRecord(packageJson?.scripts)) {
     for (const scriptName of INSTALL_LIFECYCLE_SCRIPT_NAMES) {
@@ -452,6 +461,7 @@ export function buildPermissionAuditCard(
   const requiresExplicitConfirmation =
     manifest.modelVisible === true ||
     manifest.permissions.includes("hooks:intercept") ||
+    manifest.permissions.includes("approvals:respond") ||
     ignoredInstallScripts.length > 0;
 
   return {

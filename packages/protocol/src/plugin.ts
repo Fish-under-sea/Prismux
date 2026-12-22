@@ -37,6 +37,7 @@ export type KnownPluginPermission =
   | "memory:social-qq"
   | "hooks:subscribe"
   | "hooks:intercept"
+  | "approvals:respond"
   | "pty:spawn"
   | "fs:read"
   | "fs:write"

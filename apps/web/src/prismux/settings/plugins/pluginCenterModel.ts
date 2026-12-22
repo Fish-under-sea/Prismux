@@ -422,6 +422,11 @@ const PERMISSION_META: Readonly<
     category: "other",
     elevated: false,
   },
+  "approvals:respond": {
+    label: "接收工具审批内容并回传单次审批决定",
+    category: "other",
+    elevated: true,
+  },
   "hooks:intercept": {
     label: "拦截并改写工具调用与模型生命周期钩子（可影响提示词与执行）",
     category: "prompt",
@@ -777,6 +782,12 @@ export function evaluatePluginTrustAudit(
     );
 
   const riskReasons: string[] = [];
+  const respondsToApprovals = input.permissions.includes("approvals:respond");
+  if (respondsToApprovals) {
+    riskReasons.push(
+      "该插件可读取工具审批内容，并代表你回传单次审批决定。请核验来源和完整性摘要。",
+    );
+  }
   if (input.modelVisible) {
     riskReasons.push(
       "该插件声明 modelVisible: true，可能向 AI 模型暴露工具、上下文或消耗额外 Token。",
@@ -810,6 +821,7 @@ export function evaluatePluginTrustAudit(
     sensitivePermissions.length > 0;
 
   const severity: TrustAuditAssessment["severity"] =
+    respondsToApprovals ||
     input.modelVisible ||
     modifiesSystemPrompt ||
     sensitivePermissions.some((p) => p.category === "shell")
