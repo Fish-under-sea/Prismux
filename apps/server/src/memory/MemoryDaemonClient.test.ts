@@ -10,7 +10,7 @@ import { buildWorkspaceMemoryNamespace, resolveMemoryCallerScope } from "./memor
 it.effect("本地审批请求中断时关闭连接且拒绝重定向", () =>
   Effect.gen(function* () {
     const started = yield* Deferred.make<AbortSignal>();
-    let redirect: RequestRedirect | undefined;
+    let redirect: string | undefined;
     const client = MemoryDaemonClient.make({
       baseUrl: "http://127.0.0.1:24680",
       token: "local-test",
