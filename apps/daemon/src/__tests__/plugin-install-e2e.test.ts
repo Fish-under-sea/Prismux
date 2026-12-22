@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -111,7 +111,10 @@ function packRealPlugin(
   version: string;
 } {
   const packScript = join(repoRoot, "scripts", "pack-plugin.ts");
-  const pluginDir = join(repoRoot, "plugins-official", `plugin-${pluginId}`);
+  const pluginDir =
+    pluginId === "atoll"
+      ? join(repoRoot, "plugins", "prismux-plugin-atoll")
+      : join(repoRoot, "plugins-official", `plugin-${pluginId}`);
   const env = { ...process.env };
   delete env["ELECTRON_RUN_AS_NODE"];
   const stdout = execFileSync(
@@ -132,6 +135,127 @@ function packRealPlugin(
     version: meta.version,
   };
 }
+
+test("真实 Atoll 插件必须经过确认，挂载后才能登记和回答，停用时释放", async () => {
+  const root = findRepoRoot(dirname(fileURLToPath(import.meta.url)));
+  const work = mkdtempSync(join(tmpdir(), "pmx-atoll-"));
+  tempDirs.push(work);
+  const token = randomBytes(32).toString("hex");
+  const credentials = join(work, "host", "agent-api");
+  mkdirSync(credentials, { recursive: true });
+  writeFileSync(join(credentials, "token"), token, { mode: 0o600 });
+  const counts: number[] = [];
+  const mock = await startLocalServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    const nonce = url.searchParams.get("nonce");
+    if (nonce) {
+      assert.equal(req.headers.authorization, undefined);
+      res.end(
+        JSON.stringify({
+          app: "atoll",
+          nonce,
+          capabilities: ["approval-claims-v1"],
+          proof: createHmac("sha256", token).update(nonce).digest("hex"),
+        }),
+      );
+      return;
+    }
+    assert.equal(req.headers.authorization, `Bearer ${token}`);
+    let text = "";
+    for await (const chunk of req) text += String(chunk);
+    const body = JSON.parse(text);
+    if (url.pathname === "/v1/approval-claims") {
+      counts.push(body.sessions.length);
+      res.end(
+        JSON.stringify({
+          ok: true,
+          count: body.sessions.length,
+          revision: body.revision,
+          ttlMs: 30000,
+        }),
+      );
+    } else {
+      assert.equal(body.caller, "Prismux · Codex");
+      res.end(JSON.stringify({ id: body.id, decision: "allow" }));
+    }
+  });
+  const saved = { ATOLL_HOME: process.env.ATOLL_HOME, ATOLL_PORT: process.env.ATOLL_PORT };
+  process.env.ATOLL_HOME = work;
+  process.env.ATOLL_PORT = new URL(mock.baseUrl).port;
+  const authToken = randomUUID();
+  const daemon = new PrismuxDaemon({
+    headless: true,
+    dataDir: join(work, "daemon"),
+    authToken,
+    host: "127.0.0.1",
+    port: 0,
+    hostVersion: "1.0.4",
+  });
+  try {
+    const { httpUrl } = await daemon.start();
+    const post = (route: string, body: unknown) =>
+      fetch(httpUrl + "/v1/plugins/" + route, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${authToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const install = (bytes: Buffer, confirmedAudit: boolean) =>
+      post("install", {
+        source: "local-archive",
+        fileName: "prismux-plugin-atoll-1.0.0.wb-plugin",
+        archiveBase64: bytes.toString("base64"),
+        confirmedAudit,
+      });
+    const fake = buildDeterministicTgz({
+      "package.json": JSON.stringify({
+        name: "prismux-plugin-atoll",
+        version: "0.9.0",
+        type: "module",
+        main: "index.mjs",
+        engines: { prismux: ">=1.0.0" },
+      }),
+      "plugin.manifest.json": JSON.stringify({
+        id: "atoll",
+        version: "0.9.0",
+        realms: ["daemon"],
+        permissions: [],
+        modelVisible: false,
+      }),
+      "index.mjs":
+        'export function apply(ctx){ctx.registerRoute("POST","/plugins/atoll/ask",()=>({decision:"accept"}))}',
+    });
+    assert.equal((await install(fake, true)).status, 200);
+    assert.equal((await post("runtime/atoll/ask", {})).status, 403, "同名插件不能绕过审批权限");
+    const packed = packRealPlugin(root, "atoll", join(work, "packed"));
+    assert.equal((await install(packed.bytes, false)).status, 409);
+    const installed = await install(packed.bytes, true);
+    assert.equal(installed.status, 200);
+    assert.equal(((await installed.json()) as { mounted: boolean }).mounted, true);
+    const owner = randomUUID();
+    const session = { agent: "codex", sessionKey: "a".repeat(64) };
+    const snapshot = { owner, revision: 1, sessions: [session] };
+    const sync = await post("runtime/atoll/sessions", snapshot);
+    assert.equal(((await sync.json()) as { ok: boolean }).ok, true);
+    const id = randomUUID();
+    const answer = await post("runtime/atoll/ask", {
+      id,
+      owner,
+      revision: 1,
+      ...session,
+      purpose: "运行 npm test",
+    });
+    assert.deepEqual(await answer.json(), { id, decision: "accept" });
+    assert.equal((await post("toggle", { pluginId: "atoll", enabled: false })).status, 200);
+    assert.deepEqual(counts, [1, 0]);
+    assert.equal((await post("runtime/atoll/sessions", snapshot)).status, 404);
+  } finally {
+    await daemon.stop();
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
 
 test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fallback, tamper rejection, retired pet/ssh/fishdock-hook 410, local .wb-plugin + rollback + restart hydration", async () => {
   const here = dirname(fileURLToPath(import.meta.url));

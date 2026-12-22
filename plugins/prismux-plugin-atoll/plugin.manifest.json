@@ -1,0 +1,16 @@
+{
+  "id": "atoll",
+  "version": "1.0.0",
+  "realms": ["daemon"],
+  "permissions": ["approvals:respond", "network:outbound", "fs:read"],
+  "modelVisible": false,
+  "behaviors": {
+    "autostart": true,
+    "requiresConfiguration": false
+  },
+  "platformSupport": {
+    "os": ["win32", "darwin", "linux"],
+    "summaryZh": "连接同机运行、已开启审批 API 的 Atoll。",
+    "summaryEn": "Requires Atoll with local approvals enabled."
+  }
+}

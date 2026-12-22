@@ -183,7 +183,8 @@ jobs:
           pnpm --filter @prismux/plugin-composer-mascots test
           pnpm --filter @prismux/core-contracts test
           pnpm --filter @prismux/daemon test
-          pnpm --filter @prismux/web exec vp test run --project unit src/reactCompilerCoverage.test.ts src/panelAnimations.test.tsx
+          node --test --test-timeout=10000 plugins/atoll.test.mjs
+          pnpm --filter @prismux/web exec vp test run --project unit src/reactCompilerCoverage.test.ts src/panelAnimations.test.tsx src/prismux/settings/plugins/pluginCenter.test.tsx
 
   changed-files-lint:
     name: Changed-Files Lint
