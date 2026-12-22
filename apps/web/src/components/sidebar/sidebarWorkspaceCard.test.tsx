@@ -45,6 +45,7 @@ import {
   PRISMUX_SPLIT_DRAG_EVENT,
   PRISMUX_SPLIT_ITEM_MIME,
   resolveSidebarModelShortName,
+  shouldFlattenProjectWorkspaces,
   type PrismuxSplitDragEventDetail,
   type SidebarHostDescriptor,
   type SidebarThreadSplitDragPayload,
@@ -443,7 +444,7 @@ describe("Orca Compact Sidebar UI components & Split Anything HTML5 drag bridge"
     expect(html).toContain(">3<");
   });
 
-  it("renders selected vs unselected SidebarWorkspaceCard with localized primary pill, branch sub-row, and trailing doc icon", () => {
+  it("renders selected vs unselected SidebarWorkspaceCard as a compact single-line sub-header without duplicate running spinner", () => {
     const selectedZh = wrap(
       <ul>
         <SidebarWorkspaceCard
@@ -465,10 +466,10 @@ describe("Orca Compact Sidebar UI components & Split Anything HTML5 drag bridge"
     );
     expect(selectedZh).toContain('data-workspace-selected="true"');
     expect(selectedZh).toContain('data-workspace-primary="true"');
-    expect(selectedZh).toContain("border-sidebar-border/80 bg-sidebar-row-active/45");
+    expect(selectedZh).toContain('data-workspace-status="working"');
+    expect(selectedZh).not.toContain("animate-spin");
     expect(selectedZh).toContain(">主工作区<");
     expect(selectedZh).toContain(">feature/checkout-flow-v2<");
-    expect(selectedZh).toContain('data-workspace-status="working"');
     expect(selectedZh).toContain('data-testid="sidebar-workspace-doc-button"');
 
     const unselectedEn = wrap(
@@ -489,12 +490,11 @@ describe("Orca Compact Sidebar UI components & Split Anything HTML5 drag bridge"
       "en",
     );
     expect(unselectedEn).toContain('data-workspace-selected="false"');
-    expect(unselectedEn).toContain("border-transparent");
     expect(unselectedEn).not.toContain('data-testid="sidebar-workspace-primary-pill"');
     expect(unselectedEn).toContain('data-workspace-status="ready"');
   });
 
-  it("renders SidebarThreadRow variant='orca-compact' as a 25px draggable dense row with normalized model short name", () => {
+  it("renders SidebarThreadRow variant='orca-compact' with 28px standard and 24px compact density plus normalized model short name", () => {
     const codexId = ProviderInstanceId.make("codex");
     const thread = makeShell({
       id: ThreadId.make("t-compact-1"),
@@ -563,7 +563,7 @@ describe("Orca Compact Sidebar UI components & Split Anything HTML5 drag bridge"
     );
 
     expect(html).toContain('data-testid="sidebar-row-orca-compact"');
-    expect(html).toContain("h-[25px]");
+    expect(html).toContain("h-7");
     expect(html).toContain('draggable="true"');
     expect(html).toContain('data-split-draggable="true"');
     expect(html).toContain("Drafting handoff summary");
@@ -571,6 +571,51 @@ describe("Orca Compact Sidebar UI components & Split Anything HTML5 drag bridge"
     expect(html).toContain(">6.2 Astra<");
     expect(html).not.toContain("gpt-6.2-astra");
     expect(html).toContain('data-testid="sidebar-row-relative-time"');
+
+    const compactHtml = wrap(
+      <ul>
+        <SidebarThreadRow
+          thread={thread}
+          variant="orca-compact"
+          inWorkspaceCard
+          flattenedInProject
+          compactMode
+          variantAction="settle"
+          settlementSupported
+          pinningSupported
+          isPinned={false}
+          dropVerb={null}
+          dragOverPinned={false}
+          sweepAction={null}
+          isActive={false}
+          isRouteThread={false}
+          readOpensPullRequestsInRightPanel={() => true}
+          jumpLabel={null}
+          environmentLabel="Local"
+          environmentMachine="desktop"
+          project={null}
+          projectDisplayName="Prismux"
+          providerEntryByInstanceId={providerMap}
+          timestampFormat="24-hour"
+          onThreadClick={vi.fn()}
+          onThreadActivate={vi.fn()}
+          onStartRename={vi.fn()}
+          onRenameTitleChange={vi.fn()}
+          onCommitRename={vi.fn()}
+          onCancelRename={vi.fn()}
+          isRenaming={false}
+          renamingTitle=""
+          onContextMenu={vi.fn()}
+          onSettle={vi.fn()}
+          onActionSweepStart={vi.fn()}
+          onUnsettle={vi.fn()}
+          onUnpin={vi.fn()}
+        />
+      </ul>,
+      "zh",
+    );
+    expect(compactHtml).toContain("h-6");
+    expect(compactHtml).toContain("px-1.5");
   });
 
   it("emits prismux:split-drag CustomEvent on dragstart and clears on dragend with canonical SplitDragPayload", () => {
@@ -1000,5 +1045,161 @@ describe("Orca Compact Sidebar UI components & Split Anything HTML5 drag bridge"
       "zh",
     );
     expect(primaryMainCardHtml).not.toContain('data-testid="sidebar-workspace-reset-branch"');
+
+    // Flattened single-primary project header displays inline branch badge + files + reset-branch quick actions.
+    const flattenedHeaderHtml = wrap(
+      <ul>
+        <SidebarProjectFolderHeader
+          group={makeProjectGroup({ projectKey: "proj-flat", displayName: "Atoll" })}
+          collapsed={false}
+          hiddenThreads={[]}
+          inlineBranch="feat/sidebar-modernize"
+          compactMode
+          showQuickNewThreadAction
+          onToggle={vi.fn()}
+          onCreateWorkspace={vi.fn()}
+          onNewThread={vi.fn()}
+          onOpenWorkspaceFiles={vi.fn()}
+          onResetDefaultBranch={vi.fn()}
+          onContextMenu={vi.fn()}
+        />
+      </ul>,
+      "zh",
+    );
+    expect(flattenedHeaderHtml).toContain('data-testid="sidebar-project-inline-branch"');
+    expect(flattenedHeaderHtml).toContain("feat/sidebar-modernize");
+    expect(flattenedHeaderHtml).toContain('data-testid="sidebar-project-workspace-files"');
+    expect(flattenedHeaderHtml).toContain('data-testid="sidebar-project-reset-branch"');
+    expect(flattenedHeaderHtml).toContain("h-6");
+  });
+
+  it("flattens single-primary projects and isolates WSL UNC & cross-env WSL checkouts into independent host capsules", () => {
+    const WSL_ENV = EnvironmentId.make("env-wsl-ubuntu");
+    const winProjId = ProjectId.make("proj-win");
+    const wslProjId = ProjectId.make("proj-wsl");
+    const uncProjId = ProjectId.make("proj-unc");
+
+    expect(shouldFlattenProjectWorkspaces([])).toBe(false);
+    expect(shouldFlattenProjectWorkspaces([{ isPrimary: true }])).toBe(true);
+    expect(shouldFlattenProjectWorkspaces([{ isPrimary: true }, { isPrimary: false }])).toBe(false);
+    expect(shouldFlattenProjectWorkspaces([{ isPrimary: false }])).toBe(false);
+
+    const winThread = makeShell(
+      { id: ThreadId.make("t-win"), projectId: winProjId, branch: "main" },
+      LOCAL_ENV,
+    );
+    const wslThread = makeShell(
+      { id: ThreadId.make("t-wsl"), projectId: wslProjId, branch: "feat/linux" },
+      WSL_ENV,
+    );
+    const uncThread = makeShell(
+      { id: ThreadId.make("t-unc"), projectId: uncProjId, branch: "dev" },
+      LOCAL_ENV,
+    );
+
+    const hosts: SidebarHostDescriptor[] = [
+      {
+        environmentId: LOCAL_ENV,
+        label: "本地 Windows",
+        hostname: "ROG-FISH",
+        machine: "windows",
+        isPrimary: true,
+        isConnected: true,
+      },
+      {
+        environmentId: WSL_ENV,
+        label: "WSL (Ubuntu)",
+        hostname: "wsl",
+        machine: "linux",
+        isPrimary: false,
+        isConnected: true,
+        isWsl: true,
+      },
+    ];
+
+    const grouped = groupProjectFoldersByHost({
+      folders: [
+        // Same Git repository checked out in BOTH Windows and WSL (repository grouping mode)
+        {
+          group: {
+            environmentId: LOCAL_ENV,
+            id: winProjId,
+            projectKey: "repo:github.com/fish/atoll",
+            displayName: "Atoll",
+            workspaceRoot: "D:\\Harbor\\01_Core\\Atoll",
+            memberProjects: [
+              {
+                id: winProjId,
+                environmentId: LOCAL_ENV,
+                workspaceRoot: "D:\\Harbor\\01_Core\\Atoll",
+              },
+              {
+                id: wslProjId,
+                environmentId: WSL_ENV,
+                workspaceRoot: "/home/fish/Atoll",
+              },
+            ],
+          },
+          threads: [winThread, wslThread],
+        },
+        // WSL UNC project added under primary Windows environment for a distro without a live backend
+        {
+          group: {
+            environmentId: LOCAL_ENV,
+            id: uncProjId,
+            projectKey: "local:debian-lab",
+            displayName: "debian-lab",
+            workspaceRoot: "\\\\wsl.localhost\\Debian\\home\\fish\\debian-lab",
+          },
+          threads: [uncThread],
+        },
+      ],
+      hosts,
+      activeThreadKey: null,
+    });
+
+    expect(grouped.map((g) => g.hostKey)).toEqual([
+      String(LOCAL_ENV),
+      String(WSL_ENV),
+      "wsl-unc:debian",
+    ]);
+
+    // Windows host has only the Windows checkout and is marked flattened (single primary workspace)
+    expect(grouped[0]!.isWsl).toBe(false);
+    expect(grouped[0]!.folders).toHaveLength(1);
+    expect(grouped[0]!.folders[0]!.flattened).toBe(true);
+    expect(grouped[0]!.folders[0]!.primaryWorkspace?.branch).toBe("main");
+    expect(grouped[0]!.folders[0]!.workspaces[0]!.threads.map((t) => t.id)).toEqual(["t-win"]);
+
+    // Live WSL (Ubuntu) backend receives the WSL checkout from the cross-env repository group
+    expect(grouped[1]!.isWsl).toBe(true);
+    expect(grouped[1]!.label).toBe("WSL (Ubuntu)");
+    expect(grouped[1]!.folders).toHaveLength(1);
+    expect(grouped[1]!.folders[0]!.flattened).toBe(true);
+    expect(grouped[1]!.folders[0]!.primaryWorkspace?.branch).toBe("feat/linux");
+    expect(grouped[1]!.folders[0]!.workspaces[0]!.threads.map((t) => t.id)).toEqual(["t-wsl"]);
+
+    // Synthetic UNC WSL (Debian) capsule is created independently with Linux icon & WSL badge
+    expect(grouped[2]!.isWsl).toBe(true);
+    expect(grouped[2]!.machine).toBe("linux");
+    expect(grouped[2]!.label).toBe("WSL (Debian)");
+    expect(grouped[2]!.folders).toHaveLength(1);
+    expect(grouped[2]!.folders[0]!.folder.group.displayName).toBe("debian-lab");
+
+    // Cross-host drag is blocked between Local Windows and synthetic WSL UNC capsule even though environmentId matches
+    expect(
+      canDropSidebarProject(
+        { projectKey: "a", environmentId: LOCAL_ENV, hostKey: String(LOCAL_ENV) },
+        { projectKey: "b", environmentId: LOCAL_ENV, hostKey: "wsl-unc:debian" },
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      canDropSidebarProject(
+        { projectKey: "a", environmentId: LOCAL_ENV, hostKey: "wsl-unc:debian" },
+        { projectKey: "b", environmentId: LOCAL_ENV, hostKey: "wsl-unc:debian" },
+        true,
+      ),
+    ).toBe(true);
   });
 });

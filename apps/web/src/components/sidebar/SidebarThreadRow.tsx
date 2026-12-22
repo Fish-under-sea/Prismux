@@ -704,11 +704,13 @@ function OrcaCompactStatusIcon(props: {
 
 export type SidebarThreadRowProps = {
   thread: SidebarThreadSummary;
-  // "orca-compact" is the default Orca 25px dense single-line row inside a workspace card;
+  // "orca-compact" is the default Orca dense single-line row (28px standard, 24px compact);
   // "folder" is a one-line row inside a boring sidebar project folder;
   // "folder-multiline" adds the card's environment and PR line under it.
   variant: "card" | "slim" | "folder" | "folder-multiline" | "orca-compact";
   inWorkspaceCard?: boolean | undefined;
+  flattenedInProject?: boolean | undefined;
+  compactMode?: boolean | undefined;
   navigationParent?: string | undefined;
   variantAction: SidebarSweepAction;
   settlementSupported: boolean;
@@ -1678,7 +1680,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         className={cn(
           "list-none",
           delegatedTreeNode === null &&
-            "[content-visibility:auto] [contain-intrinsic-size:auto_25px]",
+            (props.compactMode
+              ? "[content-visibility:auto] [contain-intrinsic-size:auto_24px]"
+              : "[content-visibility:auto] [contain-intrinsic-size:auto_28px]"),
           sortable?.isDragging && "relative z-20",
         )}
       >
@@ -1702,8 +1706,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 data-testid="sidebar-row-orca-compact"
                 aria-busy={isRegeneratingTitle || undefined}
                 className={cn(
-                  "group/sidebar-row relative flex h-[25px] w-full cursor-pointer items-center gap-1.5 overflow-hidden rounded-md text-left text-xs outline-none select-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                  props.inWorkspaceCard ? "pr-1.5 pl-4" : "px-2",
+                  "group/sidebar-row relative flex w-full cursor-pointer items-center gap-1.5 overflow-hidden rounded-md text-left text-xs outline-none select-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                  props.compactMode ? "h-6" : "h-7",
+                  props.flattenedInProject || props.inWorkspaceCard ? "px-1.5" : "px-2",
                   props.isActive
                     ? "bg-sidebar-row-active/80 text-sidebar-foreground"
                     : isSelected || props.sweepAction !== null

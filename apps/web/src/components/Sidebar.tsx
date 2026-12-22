@@ -46,6 +46,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   DEFAULT_SERVER_SETTINGS,
+  PRIMARY_LOCAL_ENVIRONMENT_ID,
   primaryWorkspaceId,
   type ContextMenuSource,
   type EnvironmentId,
@@ -108,6 +109,15 @@ import {
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import { isMacPlatform, newProjectId, newWorkspaceId } from "~/lib/utils";
 import { readLocalApi } from "../localApi";
+import { contextMenuSourceOf } from "../contextMenuSource";
+import { desktopLocalBackendId, isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
+import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstraps";
+import {
+  applyWslEnvironmentConfiguration,
+  parseWslUncPath,
+  resolveProjectPickerTarget,
+  resolveWslProjectSelection,
+} from "../wslPaths";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
@@ -1074,16 +1084,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
   const useOrcaCompactTree = !boringSidebarEnabled;
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
-  const [collapsedHostEnvIds, setCollapsedHostEnvIds] = useState<ReadonlySet<EnvironmentId>>(
-    () => new Set(),
-  );
-  const toggleHostGroupCollapsed = (environmentId: EnvironmentId) => {
-    setCollapsedHostEnvIds((prev) => {
+  const desktopLocalBootstraps = useDesktopLocalBootstraps();
+  const [collapsedHostKeys, setCollapsedHostKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleHostGroupCollapsed = (hostKey: string) => {
+    setCollapsedHostKeys((prev) => {
       const next = new Set(prev);
-      if (next.has(environmentId)) {
-        next.delete(environmentId);
+      if (next.has(hostKey)) {
+        next.delete(hostKey);
       } else {
-        next.add(environmentId);
+        next.add(hostKey);
       }
       return next;
     });
@@ -1105,6 +1114,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const environmentMachineById = useEnvironmentMachines();
   const projectGroupsRef = useRef(projectGroups);
+  const projectHostKeyByProjectKeyRef = useRef<ReadonlyMap<string, string>>(new Map());
+  const flattenedPrimaryByProjectKeyRef = useRef<ReadonlyMap<string, SidebarWorkspaceGroup>>(
+    new Map(),
+  );
   const persistedProjectScopeKeys = useUiStateStore((store) => store.sidebarProjectScopeKeys);
   const setPersistedProjectScopeKeys = useUiStateStore((store) => store.setSidebarProjectScopeKeys);
   const allProjectSnapshotsReady = useAllEnvironmentProjectSnapshotsReady();
@@ -1127,9 +1140,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         readonly kind: "project";
         readonly projectKey: string;
         readonly environmentId: EnvironmentId;
+        readonly hostKey?: string | undefined;
         readonly pinned: boolean;
       }
-    | { readonly kind: "host"; readonly environmentId: EnvironmentId };
+    | { readonly kind: "host"; readonly hostKey: string };
   type SidebarOrderDropTarget =
     | {
         readonly kind: "project";
@@ -1138,7 +1152,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
     | {
         readonly kind: "host";
-        readonly environmentId: EnvironmentId;
+        readonly hostKey: string;
         readonly placement: SidebarDropPlacement;
       };
   const [sidebarOrderDrag, setSidebarOrderDrag] = useState<SidebarOrderDragState | null>(null);
@@ -1710,11 +1724,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const api = readLocalApi();
       if (!api) return;
       void (async () => {
+        const targetHostKey =
+          projectHostKeyByProjectKeyRef.current.get(group.projectKey) ??
+          String(group.environmentId);
+        const flattenedPrimary =
+          flattenedPrimaryByProjectKeyRef.current.get(group.projectKey) ?? null;
+        const flattenedPrimaryThread = flattenedPrimary?.threads[0] ?? null;
+        const canOperatePrimary = readEnvironmentScope(
+          flattenedPrimary?.environmentId ?? group.environmentId,
+          AuthOrchestrationOperateScope,
+        );
         const siblingGroups = useOrcaCompactTree
           ? projectGroupsRef.current.filter(
               (entry) =>
                 Boolean(entry.pinned) === Boolean(group.pinned) &&
-                entry.environmentId === group.environmentId &&
+                (projectHostKeyByProjectKeyRef.current.get(entry.projectKey) ??
+                  String(entry.environmentId)) === targetHostKey &&
                 !isChiefWorkspacePath(entry.workspaceRoot) &&
                 !(
                   entry.memberProjects.length > 0 &&
@@ -1760,6 +1785,29 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 label: orcaCopy.newSessionInProjectRootMenuLabel,
                 icon: "message-square-plus",
               },
+              ...(flattenedPrimary &&
+              flattenedPrimary.workspaceId !== null &&
+              !isChiefWorkspacePath(group.workspaceRoot) &&
+              flattenedPrimary.branch &&
+              !isDefaultLikeWorkspaceBranch(flattenedPrimary.branch)
+                ? [
+                    {
+                      id: "reset-default-branch",
+                      label: orcaCopy.resetToDefaultBranchAction,
+                      icon: "rotate-ccw" as const,
+                      disabled: !canOperatePrimary,
+                    },
+                  ]
+                : []),
+              ...(flattenedPrimaryThread
+                ? [
+                    {
+                      id: "open-files",
+                      label: orcaCopy.openWorkspaceFilesTooltip,
+                      icon: "folder-tree" as const,
+                    },
+                  ]
+                : []),
               { id: "copy-path", label: gt("Copy path"), icon: "copy" },
               ...(canPinProject(group)
                 ? [
@@ -1807,6 +1855,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "new-thread":
             startThreadInProjectFolder(group);
+            return;
+          case "reset-default-branch":
+            if (flattenedPrimary) {
+              handleResetPrimaryWorkspaceBranch(group, flattenedPrimary);
+            }
+            return;
+          case "open-files":
+            if (flattenedPrimaryThread) {
+              const targetRef = scopeThreadRef(
+                flattenedPrimaryThread.environmentId,
+                flattenedPrimaryThread.id,
+              );
+              useRightPanelStore.getState().open(targetRef, "files");
+              void navigateToThread(targetRef);
+            }
             return;
           case "copy-path":
             copyPathToClipboard(group.workspaceRoot, { path: group.workspaceRoot });
@@ -3412,6 +3475,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const list = environmentPresentationsList.map((env): OrcaEnvironmentOption => {
       const isPrimary = env.entry.target._tag === "PrimaryConnectionTarget";
       const platformOs = env.serverConfig?.environment.platform.os ?? null;
+      const backendId = desktopLocalBackendId(env.entry.target);
+      const isWsl = backendId?.startsWith("wsl:") === true || /\bwsl\b/i.test(env.label);
       return {
         environmentId: env.environmentId,
         rawLabel: env.label,
@@ -3419,6 +3484,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           rawLabel: env.label,
           platformOs,
           isPrimary,
+          isWsl,
           isZh: orcaCopy.isZh,
         }),
         machine: resolveEnvironmentMachineKind(env.serverConfig),
@@ -3438,18 +3504,28 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return list;
   }, [environmentPresentationsList, orcaCopy.isZh]);
 
-  const sidebarHostDescriptors = useMemo<readonly SidebarHostDescriptor[]>(
-    () =>
-      orcaEnvironments.map((env) => ({
+  const sidebarHostDescriptors = useMemo<readonly SidebarHostDescriptor[]>(() => {
+    const envTargetById = new Map(
+      environmentPresentationsList.map((env) => [env.environmentId, env] as const),
+    );
+    return orcaEnvironments.map((env) => {
+      const presentation = envTargetById.get(env.environmentId);
+      const backendId = presentation ? desktopLocalBackendId(presentation.entry.target) : null;
+      const isWsl =
+        backendId?.startsWith("wsl:") === true ||
+        /\bwsl\b/i.test(env.rawLabel) ||
+        /\bwsl\b/i.test(env.displayLabel);
+      return {
         environmentId: env.environmentId,
         label: env.displayLabel,
         hostname: serverConfigs.get(env.environmentId)?.hostname ?? null,
         machine: env.machine,
         isPrimary: env.isPrimary,
         isConnected: env.isConnected,
-      })),
-    [orcaEnvironments, serverConfigs],
-  );
+        isWsl,
+      };
+    });
+  }, [environmentPresentationsList, orcaEnvironments, serverConfigs]);
 
   const workspacesByProjectKey = useMemo(() => {
     const byEnvProj = new Map<string, EnvironmentWorkspace[]>();
@@ -3494,18 +3570,30 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         })
       : null;
 
-  const visibleHostGroupIds = orcaHostGroups?.map((host) => String(host.environmentId)) ?? [];
+  const visibleHostGroupIds = orcaHostGroups?.map((host) => host.hostKey) ?? [];
+  const projectHostKeyByProjectKey = new Map<string, string>();
+  const flattenedPrimaryByProjectKey = new Map<string, SidebarWorkspaceGroup>();
+  if (orcaHostGroups) {
+    for (const hostGroup of orcaHostGroups) {
+      for (const entry of hostGroup.folders) {
+        projectHostKeyByProjectKey.set(entry.folder.group.projectKey, hostGroup.hostKey);
+        if (entry.flattened && entry.primaryWorkspace) {
+          flattenedPrimaryByProjectKey.set(entry.folder.group.projectKey, entry.primaryWorkspace);
+        }
+      }
+    }
+  }
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- publishes host/flattened maps to refs read by stable context menu callbacks
+  useLayoutEffect(() => {
+    projectHostKeyByProjectKeyRef.current = projectHostKeyByProjectKey;
+    flattenedPrimaryByProjectKeyRef.current = flattenedPrimaryByProjectKey;
+  });
   const handleHostGroupContextMenu = useStableCallback(
-    (
-      environmentId: EnvironmentId,
-      position: { x: number; y: number },
-      source: ContextMenuSource,
-    ) => {
+    (hostKey: string, position: { x: number; y: number }, source: ContextMenuSource) => {
       const api = readLocalApi();
       if (!api || visibleHostGroupIds.length < 2) return;
-      const hostIdStr = String(environmentId);
-      const moveUpTarget = computeAdjacentMoveTarget(visibleHostGroupIds, hostIdStr, "up");
-      const moveDownTarget = computeAdjacentMoveTarget(visibleHostGroupIds, hostIdStr, "down");
+      const moveUpTarget = computeAdjacentMoveTarget(visibleHostGroupIds, hostKey, "up");
+      const moveDownTarget = computeAdjacentMoveTarget(visibleHostGroupIds, hostKey, "down");
       void (async () => {
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
@@ -3543,7 +3631,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             if (moveUpTarget) {
               commitHostReorder(
                 visibleHostGroupIds,
-                hostIdStr,
+                hostKey,
                 moveUpTarget.targetId,
                 moveUpTarget.placement,
               );
@@ -3553,7 +3641,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             if (moveDownTarget) {
               commitHostReorder(
                 visibleHostGroupIds,
-                hostIdStr,
+                hostKey,
                 moveDownTarget.targetId,
                 moveDownTarget.placement,
               );
@@ -3567,24 +3655,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
   const handleHostDragStart = useStableCallback(
-    (environmentId: EnvironmentId, event: ReactDragEvent<HTMLElement>) => {
-      const next: SidebarOrderDragState = { kind: "host", environmentId };
+    (hostKey: string, event: ReactDragEvent<HTMLElement>) => {
+      const next: SidebarOrderDragState = { kind: "host", hostKey };
       sidebarOrderDragRef.current = next;
       setSidebarOrderDrag(next);
       setSidebarOrderDropTarget(null);
       event.dataTransfer.effectAllowed = "move";
-      event.dataTransfer.setData(PRISMUX_SIDEBAR_HOST_DRAG_MIME, String(environmentId));
-      event.dataTransfer.setData("text/plain", String(environmentId));
+      event.dataTransfer.setData(PRISMUX_SIDEBAR_HOST_DRAG_MIME, hostKey);
+      event.dataTransfer.setData("text/plain", hostKey);
     },
   );
   const handleHostDragOver = useStableCallback(
-    (environmentId: EnvironmentId, event: ReactDragEvent<HTMLElement>) => {
+    (hostKey: string, event: ReactDragEvent<HTMLElement>) => {
       const active = sidebarOrderDragRef.current;
-      if (
-        !active ||
-        active.kind !== "host" ||
-        !canDropSidebarHost(String(active.environmentId), String(environmentId))
-      ) {
+      if (!active || active.kind !== "host" || !canDropSidebarHost(active.hostKey, hostKey)) {
         return;
       }
       event.preventDefault();
@@ -3592,30 +3676,28 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const rect = event.currentTarget.getBoundingClientRect();
       const placement = computeSidebarDropPlacement(event.clientY, rect.top, rect.height);
       setSidebarOrderDropTarget((prev) =>
-        prev?.kind === "host" &&
-        prev.environmentId === environmentId &&
-        prev.placement === placement
+        prev?.kind === "host" && prev.hostKey === hostKey && prev.placement === placement
           ? prev
-          : { kind: "host", environmentId, placement },
+          : { kind: "host", hostKey, placement },
       );
     },
   );
   const handleHostDragLeave = useStableCallback(
-    (environmentId: EnvironmentId, event: ReactDragEvent<HTMLElement>) => {
+    (hostKey: string, event: ReactDragEvent<HTMLElement>) => {
       if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
       setSidebarOrderDropTarget((prev) =>
-        prev?.kind === "host" && prev.environmentId === environmentId ? null : prev,
+        prev?.kind === "host" && prev.hostKey === hostKey ? null : prev,
       );
     },
   );
   const handleHostDrop = useStableCallback(
-    (environmentId: EnvironmentId, event: ReactDragEvent<HTMLElement>) => {
+    (hostKey: string, event: ReactDragEvent<HTMLElement>) => {
       const active = sidebarOrderDragRef.current;
       const draggedHostId =
         active?.kind === "host"
-          ? String(active.environmentId)
+          ? active.hostKey
           : event.dataTransfer.getData(PRISMUX_SIDEBAR_HOST_DRAG_MIME);
-      if (!canDropSidebarHost(draggedHostId, String(environmentId))) {
+      if (!canDropSidebarHost(draggedHostId, hostKey)) {
         clearSidebarOrderDrag();
         return;
       }
@@ -3623,17 +3705,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       event.stopPropagation();
       const rect = event.currentTarget.getBoundingClientRect();
       const placement = computeSidebarDropPlacement(event.clientY, rect.top, rect.height);
-      commitHostReorder(visibleHostGroupIds, draggedHostId, String(environmentId), placement);
+      commitHostReorder(visibleHostGroupIds, draggedHostId, hostKey, placement);
       clearSidebarOrderDrag();
     },
   );
   const handleProjectDragStart = useStableCallback(
     (group: SidebarProjectSnapshot, event: ReactDragEvent<HTMLElement>) => {
       const hostScoped = useOrcaCompactTree && orcaHostGroups !== null;
+      const groupHostKey =
+        projectHostKeyByProjectKey.get(group.projectKey) ?? String(group.environmentId);
       const pinnedCountInScope = projectGroupsRef.current.filter(
         (entry) =>
           entry.pinned &&
-          (!hostScoped || entry.environmentId === group.environmentId) &&
+          (!hostScoped ||
+            (projectHostKeyByProjectKey.get(entry.projectKey) ?? String(entry.environmentId)) ===
+              groupHostKey) &&
           !isChiefWorkspacePath(entry.workspaceRoot) &&
           !(
             entry.memberProjects.length > 0 &&
@@ -3653,6 +3739,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         kind: "project",
         projectKey: group.projectKey,
         environmentId: group.environmentId,
+        hostKey: groupHostKey,
         pinned: group.pinned,
       };
       sidebarOrderDragRef.current = next;
@@ -3664,6 +3751,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         JSON.stringify({
           projectKey: group.projectKey,
           environmentId: group.environmentId,
+          hostKey: groupHostKey,
           pinned: group.pinned,
         }),
       );
@@ -3701,10 +3789,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const handleProjectDragOver = useStableCallback(
     (group: SidebarProjectSnapshot, event: ReactDragEvent<HTMLElement>) => {
       const active = sidebarOrderDragRef.current;
+      const targetHostKey =
+        projectHostKeyByProjectKey.get(group.projectKey) ?? String(group.environmentId);
       if (
         !active ||
         active.kind !== "project" ||
-        !canDropSidebarProject(active, group, useOrcaCompactTree && orcaHostGroups !== null)
+        !canDropSidebarProject(
+          active,
+          { ...group, hostKey: targetHostKey },
+          useOrcaCompactTree && orcaHostGroups !== null,
+        )
       ) {
         return;
       }
@@ -3732,11 +3826,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const handleProjectDrop = useStableCallback(
     (group: SidebarProjectSnapshot, event: ReactDragEvent<HTMLElement>) => {
       const active = sidebarOrderDragRef.current;
-      let dragged: { projectKey: string; environmentId: string; pinned?: boolean } | null =
+      let dragged: {
+        projectKey: string;
+        environmentId: string;
+        hostKey?: string | undefined;
+        pinned?: boolean | undefined;
+      } | null =
         active?.kind === "project"
           ? {
               projectKey: active.projectKey,
               environmentId: String(active.environmentId),
+              hostKey: active.hostKey,
               pinned: active.pinned,
             }
           : null;
@@ -3747,6 +3847,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             const parsed = JSON.parse(raw) as {
               projectKey?: string;
               environmentId?: string;
+              hostKey?: string;
               pinned?: boolean;
             };
             if (parsed.projectKey && parsed.environmentId) {
@@ -3756,6 +3857,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               dragged = {
                 projectKey: parsed.projectKey,
                 environmentId: parsed.environmentId,
+                hostKey: parsed.hostKey,
                 pinned: parsed.pinned ?? matchedGroup?.pinned ?? false,
               };
             }
@@ -3764,9 +3866,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           }
         }
       }
+      const targetHostKey =
+        projectHostKeyByProjectKey.get(group.projectKey) ?? String(group.environmentId);
       if (
         !dragged ||
-        !canDropSidebarProject(dragged, group, useOrcaCompactTree && orcaHostGroups !== null)
+        !canDropSidebarProject(
+          dragged,
+          { ...group, hostKey: targetHostKey },
+          useOrcaCompactTree && orcaHostGroups !== null,
+        )
       ) {
         clearSidebarOrderDrag();
         return;
@@ -4074,18 +4182,86 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return;
     }
     const targetEnv = orcaEnvironments.find((env) => env.environmentId === targetEnvId) ?? null;
+    const targetPresentation =
+      environmentPresentationsList.find((env) => env.environmentId === targetEnvId) ?? null;
+    const desktopInstanceId = targetPresentation
+      ? desktopLocalBackendId(targetPresentation.entry.target)
+      : null;
+    const isDesktopLocal =
+      targetPresentation !== null &&
+      isDesktopLocalConnectionTarget(targetPresentation.entry.target);
     const api = readLocalApi();
-    if (isElectron && api && targetEnv?.isPrimary) {
-      void api.dialogs
-        .pickFolder(
-          targetEnv.addProjectBaseDirectory
-            ? { initialPath: targetEnv.addProjectBaseDirectory }
-            : undefined,
-        )
-        .then((picked) => {
-          if (!picked) return;
-          return addLocalFolderPathAsProject({ environmentId: targetEnvId, path: picked });
+    if (isElectron && api && (targetEnv?.isPrimary || isDesktopLocal)) {
+      void (async () => {
+        const primaryEnvId =
+          environmentPresentationsList.find(
+            (env) => env.entry.target._tag === "PrimaryConnectionTarget",
+          )?.environmentId ?? null;
+        const desktopWslState =
+          targetEnv?.isPrimary && targetEnv.platformOs?.toLowerCase().includes("linux")
+            ? ((await window.desktopBridge?.getWslState().catch(() => null)) ?? null)
+            : null;
+        const pickerTargetEnvironmentId = resolveProjectPickerTarget({
+          browseEnvironmentId: targetEnvId,
+          primaryEnvironmentId: primaryEnvId,
+          desktopInstanceId,
+          wslConfiguration: desktopWslState,
         });
+        const pickerOptions = {
+          ...(targetEnv?.addProjectBaseDirectory
+            ? { initialPath: targetEnv.addProjectBaseDirectory }
+            : {}),
+          ...(pickerTargetEnvironmentId ? { targetEnvironmentId: pickerTargetEnvironmentId } : {}),
+        };
+        const picked = await api.dialogs.pickFolder(
+          Object.keys(pickerOptions).length > 0 ? pickerOptions : undefined,
+        );
+        if (!picked) return;
+        if (parseWslUncPath(picked)) {
+          const wslState =
+            desktopWslState ??
+            (await window.desktopBridge?.getWslState().catch(() => null)) ??
+            null;
+          let primaryRunningDistro: string | null = null;
+          try {
+            primaryRunningDistro =
+              window.desktopBridge
+                ?.getLocalEnvironmentBootstraps()
+                .find((bootstrap) => bootstrap.id === PRIMARY_LOCAL_ENVIRONMENT_ID)
+                ?.runningDistro ?? null;
+          } catch {}
+          const selection = resolveWslProjectSelection(
+            picked,
+            applyWslEnvironmentConfiguration(
+              environmentPresentationsList.flatMap((environment) => {
+                const backendId = desktopLocalBackendId(environment.entry.target);
+                if (!backendId) return [];
+                const bootstrap = desktopLocalBootstraps.find(
+                  (candidate) => candidate.httpBaseUrl === environment.displayUrl,
+                );
+                return [
+                  {
+                    environmentId: environment.environmentId,
+                    backendId,
+                    runningDistro: bootstrap?.runningDistro ?? null,
+                  },
+                ];
+              }),
+              primaryEnvId,
+              wslState,
+              primaryRunningDistro,
+            ),
+          );
+          if (selection) {
+            await addLocalFolderPathAsProject({
+              environmentId: selection.environmentId,
+              path: selection.linuxPath,
+            });
+            return;
+          }
+        }
+        await addLocalFolderPathAsProject({ environmentId: targetEnvId, path: picked });
+      })();
       return;
     }
     setBrowseFolderDialogEnvId(targetEnvId);
@@ -4440,10 +4616,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           folder.threads.some((t) => threadShellKey(t) === routeRowThreadKey) ||
           folder.hiddenThreads.some((t) => threadShellKey(t) === routeRowThreadKey);
         if (containsRoute) {
-          if (collapsedHostEnvIds.has(folder.group.environmentId)) {
-            setCollapsedHostEnvIds((prev) => {
+          const folderHostKey =
+            projectHostKeyByProjectKey.get(folder.group.projectKey) ??
+            String(folder.group.environmentId);
+          if (collapsedHostKeys.has(folderHostKey)) {
+            setCollapsedHostKeys((prev) => {
               const next = new Set(prev);
-              next.delete(folder.group.environmentId);
+              next.delete(folderHostKey);
               return next;
             });
           }
@@ -4856,6 +5035,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               // The tree row of the project folder this row sits in.
                               folderRow?: string,
                               inWorkspaceCard = false,
+                              flattenedInProject = false,
                             ) => {
                               const threadKey = scopedThreadKey(
                                 scopeThreadRef(thread.environmentId, thread.id),
@@ -4906,6 +5086,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   thread={thread}
                                   variant={rowVariant}
                                   inWorkspaceCard={inWorkspaceCard}
+                                  flattenedInProject={flattenedInProject}
+                                  compactMode={orcaPrefs.compactMode}
                                   navigationParent={
                                     folderRow ??
                                     (section === "working" || section === "settled"
@@ -5037,33 +5219,32 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 if (useOrcaCompactTree && orcaHostGroups !== null) {
                                   const canReorderHosts = orcaHostGroups.length > 1;
                                   for (const hostGroup of orcaHostGroups) {
-                                    const isHostCollapsed = collapsedHostEnvIds.has(
-                                      hostGroup.environmentId,
+                                    const isHostCollapsed = collapsedHostKeys.has(
+                                      hostGroup.hostKey,
                                     );
                                     const pinnedProjectsInHost = hostGroup.folders.filter(
                                       ({ folder }) => folder.group.pinned,
                                     ).length;
                                     items.push(
                                       <SidebarHostGroupCapsule
-                                        key={`host-group:${hostGroup.environmentId}`}
+                                        key={`host-group:${hostGroup.hostKey}`}
+                                        hostKey={hostGroup.hostKey}
                                         environmentId={hostGroup.environmentId}
                                         label={hostGroup.label}
                                         hostname={hostGroup.hostname}
                                         machine={hostGroup.machine}
+                                        isWsl={hostGroup.isWsl}
                                         workspaceCount={hostGroup.workspaceCount}
                                         collapsed={isHostCollapsed}
-                                        onToggle={() =>
-                                          toggleHostGroupCollapsed(hostGroup.environmentId)
-                                        }
+                                        onToggle={() => toggleHostGroupCollapsed(hostGroup.hostKey)}
                                         canReorder={canReorderHosts}
                                         isDragging={
                                           sidebarOrderDrag?.kind === "host" &&
-                                          sidebarOrderDrag.environmentId === hostGroup.environmentId
+                                          sidebarOrderDrag.hostKey === hostGroup.hostKey
                                         }
                                         dropIndicator={
                                           sidebarOrderDropTarget?.kind === "host" &&
-                                          sidebarOrderDropTarget.environmentId ===
-                                            hostGroup.environmentId
+                                          sidebarOrderDropTarget.hostKey === hostGroup.hostKey
                                             ? sidebarOrderDropTarget.placement
                                             : null
                                         }
@@ -5078,7 +5259,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                       />,
                                     );
                                     if (isHostCollapsed) continue;
-                                    for (const { folder, workspaces } of hostGroup.folders) {
+                                    for (const {
+                                      folder,
+                                      workspaces,
+                                      flattened,
+                                      primaryWorkspace,
+                                    } of hostGroup.folders) {
                                       const persistedForProject =
                                         workspacesByProjectKey.get(folder.group.projectKey) ?? [];
                                       const hasPrimaryWorkspace =
@@ -5086,12 +5272,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                         persistedForProject.some(
                                           (ws) => ws.kind === "primary" && ws.archivedAt === null,
                                         );
+                                      const flattenedPrimary = flattened ? primaryWorkspace : null;
+                                      const flattenedPrimaryThread =
+                                        flattenedPrimary?.threads[0] ?? null;
                                       items.push(
                                         <SidebarProjectFolderHeader
                                           key={`project-folder:${folder.group.projectKey}`}
                                           group={folder.group}
                                           collapsed={folder.collapsed}
                                           hiddenThreads={folder.hiddenThreads}
+                                          inlineBranch={flattenedPrimary?.branch ?? null}
+                                          compactMode={orcaPrefs.compactMode}
                                           onToggle={toggleProjectFolder}
                                           onUnpin={
                                             canPinProject(folder.group)
@@ -5105,7 +5296,39 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                             })
                                           }
                                           onNewThread={startThreadInProjectFolder}
-                                          showQuickNewThreadAction={!hasPrimaryWorkspace}
+                                          showQuickNewThreadAction={
+                                            !hasPrimaryWorkspace || flattened
+                                          }
+                                          onOpenWorkspaceFiles={
+                                            flattenedPrimaryThread
+                                              ? () => {
+                                                  const targetRef = scopeThreadRef(
+                                                    flattenedPrimaryThread.environmentId,
+                                                    flattenedPrimaryThread.id,
+                                                  );
+                                                  useRightPanelStore
+                                                    .getState()
+                                                    .open(targetRef, "files");
+                                                  void navigateToThread(targetRef);
+                                                }
+                                              : undefined
+                                          }
+                                          onResetDefaultBranch={
+                                            flattenedPrimary &&
+                                            flattenedPrimary.workspaceId !== null &&
+                                            !isChiefWorkspacePath(folder.group.workspaceRoot)
+                                              ? () =>
+                                                  handleResetPrimaryWorkspaceBranch(
+                                                    folder.group,
+                                                    flattenedPrimary,
+                                                  )
+                                              : undefined
+                                          }
+                                          isResettingBranch={
+                                            flattenedPrimary !== null &&
+                                            resettingBranchWorkspaceKey ===
+                                              flattenedPrimary.workspaceKey
+                                          }
                                           onContextMenu={handleProjectFolderContextMenu}
                                           canReorder={canReorderSidebarProject({
                                             pinned: folder.group.pinned,
@@ -5134,9 +5357,71 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                           <SidebarEmptyProjectWorkspaceCard
                                             key={`empty-project:${folder.group.projectKey}`}
                                             group={folder.group}
+                                            compactMode={orcaPrefs.compactMode}
                                             onStartSession={startThreadInProjectFolder}
                                           />,
                                         );
+                                      }
+                                      if (flattened && workspaces[0]) {
+                                        const flatWorkspace = workspaces[0];
+                                        items.push(
+                                          <li
+                                            key={`workspace-flat:${folder.group.projectKey}:${flatWorkspace.workspaceKey}`}
+                                            data-testid="sidebar-flattened-workspace"
+                                            data-workspace-key={flatWorkspace.workspaceKey}
+                                            data-workspace-primary="true"
+                                            className="list-none py-0.5"
+                                            onContextMenu={(event) => {
+                                              const target = event.target as HTMLElement | null;
+                                              if (target?.closest("[data-sidebar-row]")) return;
+                                              event.preventDefault();
+                                              event.stopPropagation();
+                                              handleWorkspaceCardContextMenu(
+                                                folder.group,
+                                                flatWorkspace,
+                                                { x: event.clientX, y: event.clientY },
+                                                contextMenuSourceOf(event),
+                                              );
+                                            }}
+                                          >
+                                            {flatWorkspace.threads.length > 0 ? (
+                                              <ul
+                                                role="presentation"
+                                                className="ml-[15px] flex flex-col gap-px border-l border-sidebar-border/45 pl-2 [[data-pmx-glass='1']_&]:border-white/12"
+                                              >
+                                                {flatWorkspace.threads.map((thread) =>
+                                                  renderThreadRow(
+                                                    thread,
+                                                    "active",
+                                                    sidebarFolderRowId(folder.group.projectKey),
+                                                    true,
+                                                    true,
+                                                  ),
+                                                )}
+                                              </ul>
+                                            ) : (
+                                              <button
+                                                type="button"
+                                                data-testid="sidebar-workspace-empty-new-session"
+                                                onClick={(event) => {
+                                                  event.stopPropagation();
+                                                  startThreadInWorkspace(
+                                                    folder.group,
+                                                    flatWorkspace,
+                                                    true,
+                                                  );
+                                                }}
+                                                className="mt-0.5 ml-[15px] flex h-6 w-[calc(100%-0.9375rem)] cursor-pointer items-center gap-1.5 rounded-md border-l border-sidebar-border/45 pl-2.5 pr-2 text-left text-2xs text-sidebar-muted-foreground/80 outline-none transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring [[data-pmx-glass='1']_&]:border-white/12"
+                                              >
+                                                <PlusIcon aria-hidden className="size-3 shrink-0" />
+                                                <span className="truncate">
+                                                  {orcaCopy.emptyWorkspaceNewSessionHint}
+                                                </span>
+                                              </button>
+                                            )}
+                                          </li>,
+                                        );
+                                        continue;
                                       }
                                       for (const workspace of workspaces) {
                                         const primaryThread = workspace.threads[0];
@@ -5145,6 +5430,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                             key={`workspace:${folder.group.projectKey}:${workspace.workspaceKey}`}
                                             workspace={workspace}
                                             isEmpty={workspace.threads.length === 0}
+                                            compactMode={orcaPrefs.compactMode}
                                             onActivateWorkspace={() => {
                                               if (primaryThread) {
                                                 void navigateToThread(

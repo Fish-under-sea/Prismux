@@ -12323,5 +12323,7 @@
   "320616eb484abe4a": "Ouvrir le récapitulatif de l’utilisation",
   "a28aa9c8adaf8d1b": "Aperçu de l’utilisation",
   "d1b59788fccb5675": "Aujourd’hui {tokens}",
-  "f80ceae0d0e3b403": "7 j {tokens}"
+  "f80ceae0d0e3b403": "7 j {tokens}",
+  "146774bd3e4181b7": "Ajouter un signet",
+  "dcbc880dac615e65": "Supprimer le signet"
 }

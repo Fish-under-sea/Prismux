@@ -12319,5 +12319,7 @@
   "320616eb484abe4a": "Abrir el resumen de uso",
   "a28aa9c8adaf8d1b": "Resumen de uso",
   "d1b59788fccb5675": "Hoy {tokens}",
-  "f80ceae0d0e3b403": "7 d {tokens}"
+  "f80ceae0d0e3b403": "7 d {tokens}",
+  "146774bd3e4181b7": "Guardar marcador",
+  "dcbc880dac615e65": "Quitar marcador"
 }

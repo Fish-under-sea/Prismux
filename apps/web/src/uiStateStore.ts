@@ -28,6 +28,7 @@ export interface PersistedUiState {
   sidebarProjectScopeKeys?: string[];
   threadChangedFilesExpansionVersion?: number;
   threadChangedFilesExpandedById?: Record<string, Record<string, boolean>>;
+  threadMinimapBookmarksById?: Record<string, string[]>;
   pullRequestMergeMethod?: string;
 }
 
@@ -41,6 +42,7 @@ export interface UiProjectState {
 export interface UiThreadState {
   threadLastVisitedAtById: Record<string, string>;
   threadChangedFilesExpandedById: Record<string, Record<string, boolean>>;
+  threadMinimapBookmarksById: Record<string, string[]>;
 }
 
 export interface UiEndpointState {
@@ -61,6 +63,7 @@ const initialState: UiState = {
   sidebarProjectScopeKeys: [],
   threadLastVisitedAtById: {},
   threadChangedFilesExpandedById: {},
+  threadMinimapBookmarksById: {},
   defaultAdvertisedEndpointKey: null,
   pullRequestMergeMethod: "merge",
 };
@@ -150,6 +153,9 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
       parsed.threadChangedFilesExpansionVersion === THREAD_CHANGED_FILES_EXPANSION_VERSION
         ? sanitizePersistedThreadChangedFilesExpanded(parsed.threadChangedFilesExpandedById)
         : {},
+    threadMinimapBookmarksById: sanitizePersistedThreadMinimapBookmarks(
+      parsed.threadMinimapBookmarksById,
+    ),
     defaultAdvertisedEndpointKey: sanitizeOptionalKey(parsed.defaultAdvertisedEndpointKey),
     sidebarProjectScopeKeys: sanitizeStringArray(
       parsed.sidebarProjectScopeKeys ?? [parsed.sidebarProjectScopeKey],
@@ -210,6 +216,27 @@ function sanitizePersistedThreadChangedFilesExpanded(
   return nextState;
 }
 
+function sanitizePersistedThreadMinimapBookmarks(
+  value: PersistedUiState["threadMinimapBookmarksById"],
+): Record<string, string[]> {
+  if (!value || typeof value !== "object") {
+    return {};
+  }
+
+  const nextState: Record<string, string[]> = {};
+  for (const [threadId, itemIds] of Object.entries(value)) {
+    if (!threadId) {
+      continue;
+    }
+    const sanitized = sanitizeStringArray(itemIds);
+    if (sanitized.length > 0) {
+      nextState[threadId] = sanitized;
+    }
+  }
+
+  return nextState;
+}
+
 export function persistState(state: UiState): void {
   if (typeof window === "undefined") {
     return;
@@ -231,6 +258,7 @@ export function persistState(state: UiState): void {
             : null,
         threadChangedFilesExpansionVersion: THREAD_CHANGED_FILES_EXPANSION_VERSION,
         threadChangedFilesExpandedById: state.threadChangedFilesExpandedById,
+        threadMinimapBookmarksById: state.threadMinimapBookmarksById,
         pullRequestMergeMethod: state.pullRequestMergeMethod,
       } satisfies PersistedUiState),
     );
@@ -312,6 +340,43 @@ function setThreadChangedFilesExpanded(
         ...currentThreadState,
         [turnId]: expanded,
       },
+    },
+  };
+}
+
+export function toggleThreadMinimapBookmark(
+  state: UiState,
+  threadId: string,
+  itemId: string,
+): UiState {
+  if (!threadId || !itemId) {
+    return state;
+  }
+  const current = state.threadMinimapBookmarksById[threadId] ?? [];
+  const exists = current.includes(itemId);
+  if (exists) {
+    const remaining = current.filter((id) => id !== itemId);
+    if (remaining.length === 0) {
+      const nextById = { ...state.threadMinimapBookmarksById };
+      delete nextById[threadId];
+      return {
+        ...state,
+        threadMinimapBookmarksById: nextById,
+      };
+    }
+    return {
+      ...state,
+      threadMinimapBookmarksById: {
+        ...state.threadMinimapBookmarksById,
+        [threadId]: remaining,
+      },
+    };
+  }
+  return {
+    ...state,
+    threadMinimapBookmarksById: {
+      ...state.threadMinimapBookmarksById,
+      [threadId]: [...current, itemId],
     },
   };
 }
@@ -493,6 +558,7 @@ interface UiStateStore extends UiState {
   markThreadVisited: (threadId: string, visitedAt: string) => void;
   markThreadUnread: (threadId: string, latestTurnCompletedAt: string | null | undefined) => void;
   setThreadChangedFilesExpanded: (threadId: string, turnId: string, expanded: boolean) => void;
+  toggleThreadMinimapBookmark: (threadId: string, itemId: string) => void;
   setDefaultAdvertisedEndpointKey: (key: string | null) => void;
   setSidebarProjectScopeKeys: (projectKeys: readonly string[]) => void;
   setPullRequestMergeMethod: (method: PullRequestMergeMethod) => void;
@@ -520,6 +586,8 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
     set((state) => markThreadUnread(state, threadId, latestTurnCompletedAt)),
   setThreadChangedFilesExpanded: (threadId, turnId, expanded) =>
     set((state) => setThreadChangedFilesExpanded(state, threadId, turnId, expanded)),
+  toggleThreadMinimapBookmark: (threadId, itemId) =>
+    set((state) => toggleThreadMinimapBookmark(state, threadId, itemId)),
   setDefaultAdvertisedEndpointKey: (key) =>
     set((state) => setDefaultAdvertisedEndpointKey(state, key)),
   setSidebarProjectScopeKeys: (projectKeys) =>

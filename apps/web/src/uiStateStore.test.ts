@@ -14,6 +14,7 @@ import {
   resetHostOrder,
   resolveProjectExpanded,
   setProjectExpanded,
+  toggleThreadMinimapBookmark,
   type UiState,
 } from "./uiStateStore";
 
@@ -25,6 +26,7 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
     sidebarProjectScopeKeys: [],
     threadLastVisitedAtById: {},
     threadChangedFilesExpandedById: {},
+    threadMinimapBookmarksById: {},
     defaultAdvertisedEndpointKey: null,
     pullRequestMergeMethod: "merge",
     ...overrides,
@@ -95,6 +97,30 @@ describe("uiStateStore pure functions", () => {
 
     expect(next.projectOrder).toEqual([keyB, keyC, keyALocal, keyARemote]);
   });
+
+  it("toggles timeline minimap bookmarks per thread and cleans up empty thread entries", () => {
+    const initial = makeUiState();
+    expect(toggleThreadMinimapBookmark(initial, "", "msg-1")).toBe(initial);
+    expect(toggleThreadMinimapBookmark(initial, "env:thread-1", "")).toBe(initial);
+
+    const addedFirst = toggleThreadMinimapBookmark(initial, "env:thread-1", "msg-1");
+    expect(addedFirst.threadMinimapBookmarksById).toEqual({
+      "env:thread-1": ["msg-1"],
+    });
+
+    const addedSecond = toggleThreadMinimapBookmark(addedFirst, "env:thread-1", "msg-3");
+    expect(addedSecond.threadMinimapBookmarksById).toEqual({
+      "env:thread-1": ["msg-1", "msg-3"],
+    });
+
+    const removedFirst = toggleThreadMinimapBookmark(addedSecond, "env:thread-1", "msg-1");
+    expect(removedFirst.threadMinimapBookmarksById).toEqual({
+      "env:thread-1": ["msg-3"],
+    });
+
+    const removedLast = toggleThreadMinimapBookmark(removedFirst, "env:thread-1", "msg-3");
+    expect(removedLast.threadMinimapBookmarksById).toEqual({});
+  });
 });
 
 describe("parsePersistedState", () => {
@@ -117,6 +143,11 @@ describe("parsePersistedState", () => {
           "turn-2": true,
         },
       },
+      threadMinimapBookmarksById: {
+        "environment:thread-1": ["msg-1", "", "msg-2", "msg-1"],
+        "environment:empty": [],
+        "": ["msg-3"],
+      },
     });
 
     expect(parsed).toEqual({
@@ -136,6 +167,9 @@ describe("parsePersistedState", () => {
           "turn-1": false,
           "turn-2": true,
         },
+      },
+      threadMinimapBookmarksById: {
+        "environment:thread-1": ["msg-1", "msg-2"],
       },
     });
   });
@@ -223,6 +257,9 @@ describe("uiStateStore persistence", () => {
           "turn-2": true,
         },
       },
+      threadMinimapBookmarksById: {
+        "environment:thread-1": ["msg-1", "msg-4"],
+      },
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
     });
 
@@ -249,6 +286,9 @@ describe("uiStateStore persistence", () => {
           "turn-1": false,
           "turn-2": true,
         },
+      },
+      threadMinimapBookmarksById: {
+        "environment:thread-1": ["msg-1", "msg-4"],
       },
       pullRequestMergeMethod: "merge",
     });

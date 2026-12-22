@@ -1393,14 +1393,25 @@ export function insertEmojiAtSelection(
   };
 }
 
+const WSL_LABEL_DISTRO_PATTERN = /\bWSL\s*\(([^)]+)\)/i;
+
 export function formatLocalEnvironmentDisplayLabel(input: {
   readonly rawLabel: string;
   readonly platformOs?: string | null;
   readonly isPrimary: boolean;
+  readonly isWsl?: boolean;
   readonly isZh: boolean;
 }): string {
   if (!input.isPrimary) {
     return input.rawLabel;
+  }
+  const trimmedRaw = input.rawLabel.trim();
+  const wslDistroMatch = WSL_LABEL_DISTRO_PATTERN.exec(trimmedRaw);
+  if (wslDistroMatch?.[1]?.trim()) {
+    return `WSL (${wslDistroMatch[1].trim()})`;
+  }
+  if (input.isWsl || /\bwsl\b/i.test(trimmedRaw)) {
+    return input.isZh ? "本地 WSL" : "Local WSL";
   }
   const os = (
     input.platformOs ?? (typeof navigator !== "undefined" ? navigator.platform : "")

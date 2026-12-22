@@ -1259,4 +1259,53 @@ describe("Remembered project parent directories for Clone & Create Project dialo
     expect(readRememberedProjectParentDir("clone", LOCAL_ENV_ID, storage)).toBeNull();
     expect(readRememberedProjectParentDir("create", LOCAL_ENV_ID, storage)).toBeNull();
   });
+
+  it("preserves WSL labels on primary environments instead of overwriting them as Local Linux", () => {
+    expect(
+      formatLocalEnvironmentDisplayLabel({
+        rawLabel: "WSL (Ubuntu-24.04)",
+        platformOs: "linux",
+        isPrimary: true,
+        isZh: true,
+      }),
+    ).toBe("WSL (Ubuntu-24.04)");
+
+    expect(
+      formatLocalEnvironmentDisplayLabel({
+        rawLabel: "ROG-FISH WSL (Ubuntu)",
+        platformOs: "linux",
+        isPrimary: true,
+        isZh: true,
+      }),
+    ).toBe("WSL (Ubuntu)");
+
+    expect(
+      formatLocalEnvironmentDisplayLabel({
+        rawLabel: "local",
+        platformOs: "linux",
+        isPrimary: true,
+        isWsl: true,
+        isZh: true,
+      }),
+    ).toBe("本地 WSL");
+
+    expect(
+      formatLocalEnvironmentDisplayLabel({
+        rawLabel: "local",
+        platformOs: "linux",
+        isPrimary: true,
+        isWsl: true,
+        isZh: false,
+      }),
+    ).toBe("Local WSL");
+
+    expect(
+      formatLocalEnvironmentDisplayLabel({
+        rawLabel: "local",
+        platformOs: "win32",
+        isPrimary: true,
+        isZh: true,
+      }),
+    ).toBe("本地 Windows");
+  });
 });

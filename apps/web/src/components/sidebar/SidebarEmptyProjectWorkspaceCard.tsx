@@ -7,6 +7,7 @@ import { useOrcaProjectsCopy } from "./orcaProjects/orcaProjectsCopy";
 
 export interface SidebarEmptyProjectWorkspaceCardProps {
   readonly group: SidebarProjectSnapshot;
+  readonly compactMode?: boolean | undefined;
   readonly onStartSession: (group: SidebarProjectSnapshot) => void;
 }
 
@@ -16,6 +17,7 @@ export interface SidebarEmptyProjectWorkspaceCardProps {
  */
 export const SidebarEmptyProjectWorkspaceCard = memo(function SidebarEmptyProjectWorkspaceCard({
   group,
+  compactMode = false,
   onStartSession,
 }: SidebarEmptyProjectWorkspaceCardProps) {
   const copy = useOrcaProjectsCopy();
@@ -24,7 +26,7 @@ export const SidebarEmptyProjectWorkspaceCard = memo(function SidebarEmptyProjec
     <li
       data-testid="sidebar-empty-project-workspace-card"
       data-sidebar-project-key={group.projectKey}
-      className="my-1 ml-2 list-none"
+      className="my-0.5 ml-[15px] list-none border-l border-sidebar-border/45 pl-2 [[data-pmx-glass='1']_&]:border-white/12"
     >
       <Tooltip>
         <TooltipTrigger
@@ -33,7 +35,7 @@ export const SidebarEmptyProjectWorkspaceCard = memo(function SidebarEmptyProjec
               type="button"
               data-testid={`sidebar-empty-project-create-session-${group.projectKey}`}
               onClick={() => onStartSession(group)}
-              className="motion-press group/empty-ws flex h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-dashed border-sidebar-border/75 bg-sidebar-row-hover/15 px-2.5 text-left text-2xs text-sidebar-muted-foreground transition-colors duration-150 hover:border-primary/55 hover:bg-sidebar-row-hover/65 hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [[data-pmx-glass='1']_&]:border-white/18 [[data-pmx-glass='1']_&]:bg-white/[0.03] [[data-pmx-glass='1']_&]:hover:border-primary/60 [[data-pmx-glass='1']_&]:hover:bg-white/[0.08]"
+              className={`motion-press group/empty-ws flex ${compactMode ? "h-6" : "h-7"} w-full cursor-pointer items-center justify-between gap-2 rounded-md border border-dashed border-sidebar-border/75 bg-sidebar-row-hover/15 px-2 text-left text-2xs text-sidebar-muted-foreground transition-colors duration-150 hover:border-primary/55 hover:bg-sidebar-row-hover/65 hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [[data-pmx-glass='1']_&]:border-white/18 [[data-pmx-glass='1']_&]:bg-white/[0.03] [[data-pmx-glass='1']_&]:hover:border-primary/60 [[data-pmx-glass='1']_&]:hover:bg-white/[0.08]`}
             >
               <span className="flex min-w-0 items-center gap-1.5">
                 <PlusIcon
@@ -42,7 +44,7 @@ export const SidebarEmptyProjectWorkspaceCard = memo(function SidebarEmptyProjec
                 />
                 <span className="truncate font-medium">{copy.emptyProjectNewSessionLabel}</span>
               </span>
-              <span className="shrink-0 rounded-sm bg-sidebar-row-hover/65 px-1.5 py-0.5 text-[10px] leading-none font-medium text-sidebar-muted-foreground/85 transition-colors group-hover/empty-ws:bg-primary/14 group-hover/empty-ws:text-primary [[data-pmx-glass='1']_&]:bg-white/[0.06]">
+              <span className="shrink-0 rounded-sm bg-sidebar-row-hover/65 px-1.5 py-0.5 text-3xs leading-none font-medium text-sidebar-muted-foreground/85 transition-colors group-hover/empty-ws:bg-primary/14 group-hover/empty-ws:text-primary [[data-pmx-glass='1']_&]:bg-white/6">
                 {copy.primaryWorkspaceBadge}
               </span>
             </button>
