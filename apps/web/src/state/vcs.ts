@@ -12,13 +12,13 @@ import { subscribeDocumentReturn } from "../lib/documentActivity";
 export const vcsEnvironment = createVcsEnvironmentAtoms(connectionAtomRuntime);
 export const vcsActionManager = createVcsActionManager(connectionAtomRuntime);
 
-/** Only what a chat view reads, so changing file counts don't re-render it on every edit. */
+/** 只订阅聊天界面展示的字段。恢复分支时直接读取最新工作区状态。 */
 export const chatGitStatusAtom = Atom.family((status: ReturnType<typeof vcsEnvironment.status>) =>
   Atom.map(status, (result) => {
     const data = AsyncResult.getOrElse(result, () => null);
     if (data === null) return null;
-    const { isRepo, refName, hasWorkingTreeChanges, pr } = data;
-    return { isRepo, refName, hasWorkingTreeChanges, pr };
+    const { isRepo, refName, pr } = data;
+    return { isRepo, refName, pr };
   }).pipe(Atom.withEquality(Equal.equals)),
 );
 export const NO_CHAT_GIT_STATUS_ATOM: ReturnType<typeof chatGitStatusAtom> = Atom.make(null);

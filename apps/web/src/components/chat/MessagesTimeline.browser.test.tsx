@@ -32,6 +32,8 @@ import { Atom, AsyncResult } from "effect/reactivity";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import "~/index.css";
+import { DEFAULT_CLIENT_SETTINGS } from "@prismux/core-contracts/settings";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
 
 import { environmentThreadDetails } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
@@ -221,6 +223,11 @@ async function click(element: HTMLElement) {
   await act(async () => element.click());
 }
 
+function configureSteps(overrides: Partial<typeof DEFAULT_CLIENT_SETTINGS>) {
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, ...overrides });
+  onTestFinished(() => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS));
+}
+
 function setup({ scheduledTasks = [] as ReadonlyArray<{ id: string; title: string }> } = {}) {
   environmentQuery.error = "Pull request not found";
   environmentQuery.data = { tasks: scheduledTasks };
@@ -301,6 +308,7 @@ describe("MessagesTimeline work rows", () => {
   });
 
   it("keeps the worked-for heading in place when expanded at the bottom", async () => {
+    configureSteps({ collapsedAssistantReplyMode: "final-only" });
     const props = baseProps();
     const runId = RunId.make("completed-run");
     const container = document.createElement("div");
@@ -320,7 +328,7 @@ describe("MessagesTimeline work rows", () => {
       />,
       { container },
     );
-    const heading = screen.getByRole("button", { name: /^Worked for/ });
+    const heading = screen.getByRole("button", { name: /^Completed in/ });
     // LegendList keeps rows click-through until its initial scroll settles on animation
     // frames, which the fake clock below would freeze.
     await expect.element(heading).toHaveStyle({ pointerEvents: "auto" });
@@ -346,6 +354,7 @@ describe("MessagesTimeline work rows", () => {
   });
 
   it("keeps following a streaming turn after a heading is expanded at the bottom", async () => {
+    configureSteps({ collapsedAssistantReplyMode: "final-only" });
     const props = { ...baseProps(), isWorking: true };
     const runId = RunId.make("live-run");
     const container = document.createElement("div");
@@ -361,7 +370,7 @@ describe("MessagesTimeline work rows", () => {
     await using screen = await render(<MessagesTimeline {...props} timelineEntries={entries} />, {
       container,
     });
-    const heading = screen.getByRole("button", { name: /^Worked for/ });
+    const heading = screen.getByRole("button", { name: /^Completed in/ });
     await expect.element(heading).toHaveStyle({ pointerEvents: "auto" });
     const viewport = props.listRef.current!.getScrollableNode()!;
     const distanceFromEnd = () =>
@@ -377,7 +386,8 @@ describe("MessagesTimeline work rows", () => {
         ]}
       />,
     );
-    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
+    // Chromium 在一次追加约 3500 像素时，平滑滚动需要约一秒，等待动画真正抵达末行。
+    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2), { timeout: 2500 });
   });
 
   it.each(["delegated", "legacy", "missing"] as const)(
@@ -958,6 +968,7 @@ describe("MessagesTimeline messages", () => {
 
   const revealModes = ["inline", "at-end", "delayed", "grouped-delayed", "grouped-end"];
   it.each(revealModes)("reveals %s output", async (mode) => {
+    if (mode.startsWith("grouped-")) configureSteps({ workStepsDisplay: "standard" });
     const inline = mode === "inline" || mode === "at-end";
     setup();
     environmentQuery.data =
@@ -1155,6 +1166,11 @@ describe("MessagesTimeline messages", () => {
         running: false,
       };
       await screen.rerender(timeline());
+    }
+    if (!inline) {
+      await vi.waitFor(() => expect(screen.text()).toContain("TOOL_INPUT_END"));
+      const output = screen.container.querySelector<HTMLElement>("[data-command-card-output]")!;
+      expect(output.scrollHeight).toBeLessThanOrEqual(output.clientHeight + 1);
     }
     const inputEnd = () =>
       Array.from(screen.container.querySelectorAll<HTMLElement>("*")).findLast((element) =>
@@ -1416,7 +1432,7 @@ describe("MessagesTimeline automation prompts", () => {
 
   it("reveals a find match beyond the folded automation prompt's initial viewport", async () => {
     setup();
-    const prompt = `${"Inspect the next item.\n\n".repeat(16)}Close duplicates.`;
+    const prompt = `${"Inspect the next item.\n\n".repeat(24)}Close duplicates.`;
     await using screen = await renderTimeline([message(prompt, { scheduledTaskId: TASK_ID })], {
       findExpanded: true,
       findQuery: "duplicates",
@@ -1820,7 +1836,11 @@ describe("MessagesTimeline attachments", () => {
       [read("first.png"), read("second.png"), read("third.png")],
       { onImageExpand, workspaceRoot: "/repo" },
     );
-    await click(screen.button(/^Read 3 files/));
+    const group = screen.button("Viewed images");
+    expect(group).toHaveAttribute("aria-expanded", "true");
+    await click(group);
+    await vi.waitFor(() => expect(screen.buttons("Read")).toHaveLength(0));
+    await click(group);
     await vi.waitFor(() => expect(screen.buttons("Read")).toHaveLength(3));
     await click(screen.buttons("Read")[1]!);
     const inRow = await vi.waitFor(() => {
@@ -2447,7 +2467,10 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
     .element(screen.getByRole("group", { name: "Command approval" }))
     .not.toBeInTheDocument();
   await vi.waitFor(() => expect(screen.text()).not.toContain("Waiting for approval"));
-  await screen.getByRole("button", { expanded: false }).click();
+  const history = screen.getByRole("button", { name: "Completed prompts and read files" });
+  await history.click();
+  await expect.element(history).toHaveAttribute("aria-expanded", "false");
+  await history.click();
   await expect
     .element(screen.getByRole("button", { name: approvals[0]!.detail!, exact: true }))
     .toBeVisible();

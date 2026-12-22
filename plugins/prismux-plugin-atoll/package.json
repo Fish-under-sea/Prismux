@@ -1,0 +1,14 @@
+{
+  "name": "prismux-plugin-atoll",
+  "version": "1.0.0",
+  "private": true,
+  "description": "将 Prismux 已选会话的工具审批交给本机 Atoll 展示，回传本次同意或拒绝。",
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": {
+    "./daemon": "./index.mjs"
+  },
+  "engines": {
+    "prismux": ">=1.0.4 <2.0.0"
+  }
+}

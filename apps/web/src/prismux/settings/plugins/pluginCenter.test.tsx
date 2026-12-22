@@ -1,5 +1,6 @@
-import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vite-plus/test";
+import { renderToStaticMarkup as renderMarkup } from "react-dom/server";
+import { beforeAll, describe, expect, it } from "vite-plus/test";
+import { GTProvider, initializeGT } from "gt-react";
 import { DeclarativeGlassRenderer, type DeclarativeUiPanelSpec } from "@prismux/appearance";
 import {
   PLUGIN_DEVELOPMENT_GUIDE_REPO_PATH,
@@ -98,6 +99,23 @@ function makeCommunityInstalledFixture(): InstalledPluginRaw[] {
       installedAt: 1763800100000,
     },
   ];
+}
+
+beforeAll(async () => {
+  await initializeGT({
+    defaultLocale: "en",
+    locales: ["en", "zh"],
+    loadTranslations: async () => ({}),
+    cacheExpiryTime: null,
+  });
+});
+
+function renderToStaticMarkup(node: Parameters<typeof renderMarkup>[0]) {
+  return renderMarkup(
+    <GTProvider locale="en" translations={{}}>
+      {node}
+    </GTProvider>,
+  );
 }
 
 describe("Plugin Center model: 4-state tabs, category chips, search, and update detection", () => {
@@ -258,6 +276,35 @@ describe("Plugin Center 12-item group cap & pinned-installed retention rule", ()
 });
 
 describe("Trust Audit Confirmation Gate (modelVisible / prompt / sensitive permissions)", () => {
+  it("安装和升级审批插件均需明确确认，仅允许单次决定", () => {
+    for (const operation of ["install", "upgrade"] as const) {
+      const audit = evaluatePluginTrustAudit(
+        {
+          source: "npm",
+          targetLabel: "prismux-plugin-atoll",
+          modelVisible: false,
+          permissions: ["approvals:respond"],
+        },
+        operation,
+      );
+      expect(audit.required).toBe(true);
+      expect(audit.severity).toBe("critical");
+      expect(audit.riskReasons).toContain(
+        "This plugin can read tool approval requests and respond on your behalf, one request at a time. Verify its source and checksum.",
+      );
+      expect(audit.sensitivePermissions).toHaveLength(1);
+      expect(audit.sensitivePermissions[0]?.category).toBe("approvals");
+      const html = renderToStaticMarkup(
+        <PluginTrustAuditModal audit={audit} onConfirm={() => {}} onCancel={() => {}} />,
+      );
+      expect(html).not.toContain("常规能力");
+      expect(html).toContain("Approvals");
+      expect(html).toContain("Read tool approval details and send back a one-time decision");
+      expect(html).toContain("请先勾选上方风险确认框");
+      expect(html).toMatch(/<button[^>]*disabled[^>]*>确认信任并/);
+    }
+  });
+
   it("forces structured trust audit for modelVisible: true, prompt-modifying, or sensitive net/fs/shell plugins on install & upgrade", () => {
     // modelVisible: true
     const modelAudit = evaluatePluginTrustAudit(

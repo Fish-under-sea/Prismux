@@ -1794,25 +1794,23 @@ export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEn
     );
   }
   const item = props.workEntry.projectedItem?.item ?? props.workEntry.structuredPayload;
-  if (
+  const presentation =
     item?.type === "subagent" ||
     props.workEntry.itemType === "subagent" ||
     ((item?.type === "notification" || props.workEntry.itemType === "notification") &&
-      ctx.workStepsPolicy !== undefined)
-  ) {
-    return (
+      ctx.workStepsPolicy !== undefined) ? (
       <SubagentStepRow
         workEntry={props.workEntry}
         autoExpandDetails={props.autoExpandDetails}
         onToggleEntry={props.onToggleEntry}
       />
+    ) : (
+      <WorkEntryLogRow {...props} />
     );
-  }
   const childThreadId =
     item?.type === "notification" ? notificationChildThreadId(item.source) : undefined;
-  if (item?.type !== "notification" || childThreadId === undefined) {
-    return <WorkEntryLogRow {...props} />;
-  }
+  if (item?.type !== "notification" || childThreadId === undefined) return presentation;
+  // 同一子会话可能先后承接多项任务。优先使用通知中的任务标识匹配回执，缺失投影时才使用原有摘要。
   return (
     <SubagentNotificationLink
       parentRef={scopeThreadRef(ctx.activeThreadEnvironmentId, item.threadId)}
@@ -1822,7 +1820,7 @@ export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEn
       createdAt={props.workEntry.createdAt}
       timestampFormat={ctx.timestampFormat}
       onOpenThread={ctx.onOpenThread}
-      fallback={<WorkEntryLogRow {...props} />}
+      fallback={presentation}
     />
   );
 });

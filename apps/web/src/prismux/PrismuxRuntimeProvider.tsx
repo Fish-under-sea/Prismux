@@ -57,6 +57,7 @@ import {
   subscribeRenderedAppearance,
   syncBrowserChromeTheme,
 } from "../hooks/useTheme";
+import { useMediaQuery } from "../hooks/useMediaQuery";
 import type { AppRouter } from "../router";
 import {
   prismuxDaemonClient,
@@ -1039,12 +1040,13 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
     null,
   );
   const portsRequestSeqRef = useRef<number>(0);
-  const [reducedTransparency, setReducedTransparency] = useState<boolean>(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-      return false;
-    }
-    return window.matchMedia("(prefers-reduced-transparency: reduce)").matches;
-  });
+  const reducedTransparency = useMediaQuery("(prefers-reduced-transparency: reduce)");
+  const [gpuAvailable, setGpuAvailable] = useState(true);
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 只有桌面主进程能异步推送 GPU 状态，卸载时必须退订 IPC。
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    return window.desktopBridge?.onGpuCompositingChange?.(setGpuAvailable);
+  }, []);
 
   const appearanceRef = useRef<AppearanceConfig>(appearance);
 
@@ -1377,16 +1379,6 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
     };
   }, []);
 
-  // Track prefers-reduced-transparency media query for live accessibility fallback.
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const mq = window.matchMedia("(prefers-reduced-transparency: reduce)");
-    const update = () => setReducedTransparency(mq.matches);
-    update();
-    mq.addEventListener("change", update);
-    return () => mq.removeEventListener("change", update);
-  }, []);
-
   // Ensure Prismux's `.dark` class matches Prismux appearance polarity before the very first paint
   // (eliminates cold-start white FOUC on Light-OS hosts before Daemon hydration completes).
   useLayoutEffect(() => {
@@ -1398,6 +1390,7 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
     const wallpaperActive = Boolean(wallpaperSelectedId);
     applyPrismuxAppearanceToDocument(appearance, {
       wallpaperActive,
+      gpuAvailable,
       reducedTransparency,
       syncDarkClass: false,
     });
@@ -1417,7 +1410,7 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
       document.documentElement.style.removeProperty("background-color");
       document.body?.style.removeProperty("background-color");
     }
-  }, [appearance, reducedTransparency, wallpaperSelectedId]);
+  }, [appearance, gpuAvailable, reducedTransparency, wallpaperSelectedId]);
 
   // Re-apply Prismux accent & appearance tokens whenever host theme/polarity changes externally
   // (prevents useTheme/applyThemePalette from leaving stale inline --context-chip-* or overriding
@@ -1429,11 +1422,12 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
       const wallpaperActive = Boolean(wallpaperStore.getSnapshot().settings.selectedId);
       applyPrismuxAppearanceToDocument(appearanceRef.current, {
         wallpaperActive,
+        gpuAvailable,
         reducedTransparency,
         syncDarkClass: false,
       });
     });
-  }, [reducedTransparency, wallpaperStore]);
+  }, [gpuAvailable, reducedTransparency, wallpaperStore]);
 
   // Guard against subsequent Prismux theme mutations re-stamping inline background-color on html/body
   // while a wallpaper is active in Light/Dark/Glass mode.

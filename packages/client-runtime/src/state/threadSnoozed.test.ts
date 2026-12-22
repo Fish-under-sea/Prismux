@@ -402,6 +402,8 @@ describe("threadWokeAt", () => {
 });
 
 describe("resolveSnoozePresets", () => {
+  // 星期显示遵循系统区域设置，用已知日期独立核对跨日与跨周的星期。
+  const weekday = new Intl.DateTimeFormat(undefined, { weekday: "short" });
   const formatTime = (date: Date) =>
     `${date.getHours()}:${String(date.getMinutes()).padStart(2, "0")}`;
   const menu = (now: Date, presets?: ReadonlyArray<SnoozePresetSetting>) =>
@@ -418,7 +420,12 @@ describe("resolveSnoozePresets", () => {
         { kind: "after", minutes: 360 },
         { kind: "after", minutes: 180 },
       ]),
-    ).toEqual(["In 3 hours 23:00", "In 6 hours Thu 2:00", "Tomorrow 21:00", "Next week Mon 18:00"]);
+    ).toEqual([
+      "In 3 hours 23:00",
+      `In 6 hours ${weekday.format(localDate(2026, 4, 9, 2))} 2:00`,
+      "Tomorrow 21:00",
+      `Next week ${weekday.format(localDate(2026, 4, 13, 18))} 18:00`,
+    ]);
   });
 
   it("drops a today preset once its time passes and moves a weekday on that day to next week", () => {
@@ -449,7 +456,7 @@ describe("resolveSnoozePresets", () => {
     // Friday 10:00: today's 17:00 is a week away.
     expect(menu(localDate(2026, 9, 4, 10), theo)).toEqual([
       "Tomorrow 21:00",
-      "Next week Mon 18:00",
+      `Next week ${weekday.format(localDate(2026, 9, 7, 18))} 18:00`,
       "Next Friday 17:00",
     ]);
   });

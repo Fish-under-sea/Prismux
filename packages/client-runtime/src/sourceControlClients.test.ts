@@ -1,5 +1,5 @@
 import { ProjectId, SourceControlProviderKind } from "@prismux/core-contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { appSignInTargetForRemote, sourceControlClients } from "./sourceControlClients.ts";
 import { normalizeThreadPullRequestKey } from "./threadPullRequests.ts";
@@ -441,7 +441,34 @@ describe("sourceControlClients.findByPublicDomain", () => {
 });
 
 describe("appSignInTargetForRemote", () => {
-  it("names the repository a GitHub remote points at, in the remote's casing", () => {
+  it("本地版没有启用 GitHub App 登录，保留 CLI 和令牌入口", () => {
+    const credentials = sourceControlClients.find("github")?.credentials;
+    expect(credentials?.loginCommand).toBe("gh auth login");
+    expect(credentials?.tokenEnvVar).toBe("GH_TOKEN");
+    expect(appSignInTargetForRemote("https://github.com/octocat/Hello-World.git")).toBeNull();
+    expect(appSignInTargetForRemote("git@github.com:octocat/Hello-World.git")).toBeNull();
+  });
+
+  it("显式配置应用登录时保留 HTTPS 和 SSH 仓库名的原始大小写", () => {
+    const find = sourceControlClients.find;
+    const github = find("github");
+    if (!github?.credentials) throw new Error("缺少 GitHub 凭据定义");
+    const configured = {
+      ...github,
+      credentials: {
+        ...github.credentials,
+        appSignIn: {
+          appName: "测试应用",
+          hosts: ["github.com"],
+          installUrl: "https://example.test/install",
+          revokeUrl: "https://example.test/revoke",
+        },
+      },
+    };
+    using _find = vi
+      .spyOn(sourceControlClients, "find")
+      .mockImplementation((kind) => (kind === github.kind ? configured : find(kind)));
+    expect(appSignInTargetForRemote("https://ghe.acme.test/octocat/Hello-World.git")).toBeNull();
     for (const remote of [
       "https://github.com/octocat/Hello-World.git",
       "git@github.com:octocat/Hello-World.git",

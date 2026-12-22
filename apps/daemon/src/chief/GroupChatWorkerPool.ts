@@ -413,15 +413,16 @@ export class GroupChatWorkerPool {
     await new Promise<void>((resolve) => {
       this.semaphoreWaiters.push(resolve);
     });
-    this.activeWorkers += 1;
   }
 
   private releaseSlot(): void {
-    this.activeWorkers = Math.max(0, this.activeWorkers - 1);
     const next = this.semaphoreWaiters.shift();
     if (next) {
+      // 直接交接占用中的名额，防止当前群在等待者恢复前再次占用同一个名额。
       next();
+      return;
     }
+    this.activeWorkers = Math.max(0, this.activeWorkers - 1);
   }
 
   private takeRebatchPending(mailbox: GroupMailboxState): QueuedGroupItem[] | undefined {
@@ -462,7 +463,13 @@ export class GroupChatWorkerPool {
             mailbox.activeBatch = batch;
             mailbox.activeSenderId = latestSender;
 
-            const attemptResult = await this.executeGroupBatch(groupId, batch, controller);
+            const attemptResult = await this.executeGroupBatch(groupId, batch, controller).catch(
+              (): PluginChiefReplyResult => ({
+                ok: false,
+                reply: "",
+                error: "群聊处理失败，请稍后重试。",
+              }),
+            );
 
             mailbox.activeController = undefined;
             mailbox.activeBatch = undefined;

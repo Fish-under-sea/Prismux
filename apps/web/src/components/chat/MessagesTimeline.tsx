@@ -566,15 +566,22 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const row = index === undefined ? undefined : state?.elementAtIndex(index);
     if (!element || !(row instanceof HTMLElement)) return;
     const viewport = element.getBoundingClientRect();
-    const entry = pending.entryId
-      ? row.querySelector<HTMLElement>(`[data-work-entry-id="${CSS.escape(pending.entryId)}"]`)
-      : null;
     const contentIndex = pending.contentKey ? state?.indexByKey(pending.contentKey) : undefined;
     const content = contentIndex === undefined ? null : state?.elementAtIndex(contentIndex);
-    const bounds = (entry ?? row).getBoundingClientRect();
+    const target = content instanceof HTMLElement ? content : row;
+    const entry = pending.entryId
+      ? target.querySelector<HTMLElement>(`[data-work-entry-id="${CSS.escape(pending.entryId)}"]`)
+      : null;
+    const bounds = (pending.contentKey ? row : (entry ?? row)).getBoundingClientRect();
+    // 首次收到命令输出时，展开动画可能还处于零高度。测量内容的完整高度，避免在动画首帧就结束滚动。
+    const panel = entry?.querySelector<HTMLElement>(":scope > [data-disclosure-panel] > div");
+    const remaining = panel ? Math.max(0, panel.scrollHeight - panel.clientHeight) : 0;
+    const entryBottom = (entry?.getBoundingClientRect().bottom ?? bounds.bottom) + remaining;
     const delta = resolveDisclosureRevealScrollDelta({
       rowTop: bounds.top,
-      rowBottom: content?.getBoundingClientRect().bottom ?? bounds.bottom,
+      rowBottom: content
+        ? Math.max(content.getBoundingClientRect().bottom, entryBottom)
+        : entryBottom,
       viewportTop: viewport.top,
       viewportBottom: viewport.bottom,
       composerOverlayHeight: contentInsetEndAdjustment,
@@ -671,7 +678,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   };
 
   // Turn and attempt folds reveal later rows rather than growing their own row.
-  const onToggleTurnFold = (runId: RunId, currentlyExpanded?: boolean) => {
+  // 点击折叠时读取最近提交的时间线，流式追加不需要更新每一条历史消息的上下文。
+  const onToggleTurnFold = useStableCallback((runId: RunId, currentlyExpanded?: boolean) => {
     preserveDisclosurePosition(`turn-fold:${runId}`);
     const shouldCollapse = currentlyExpanded ?? expandedRunIds.has(runId);
     if (shouldCollapse) {
@@ -705,7 +713,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         return new Set(existing).add(runId);
       });
     }
-  };
+  });
   const onToggleWorkGroup = (groupId: string, anchorKey: string, currentlyExpanded?: boolean) => {
     const isCurrentlyExpanded = currentlyExpanded ?? expandedWorkGroupIds.has(groupId);
     preserveDisclosurePosition(
@@ -1467,7 +1475,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
           : pending.contentKey !== anchorKey)
       )
         return;
-      pending.ready = pending.contentKey === undefined;
+      pending.entryId = entryId;
+      pending.ready = true;
       scheduleDisclosureReveal();
     },
     onCancelWorktreeSetup: onCancelWorktreeSetup ?? null,

@@ -712,6 +712,7 @@ describe("device setup consent", () => {
   it.effect("installs agent support only after the separate agent permission", () =>
     Effect.gen(function* () {
       const { service, agentStarts, agentStops, settings } = yield* fixture();
+      yield* Ref.update(settings, (current) => ({ ...current, enableAgentDeviceAccess: false }));
       yield* service.configure({ enabled: true });
       expect(agentStarts).toEqual([]);
       expect(yield* service.agentReadinessIfSupported()).toBeNull();
@@ -1321,7 +1322,17 @@ it.effect.each(["shutdown", "close"] as const)(
       expect(capture).toBe(1);
       expect(launchers.size).toBe(2);
       if (operation === "shutdown") yield* service.shutdown(input);
-      else yield* service.close({ threadId, deviceId, shutdown: true });
+      else {
+        yield* service.close({ threadId, deviceId, shutdown: true });
+        // 共享设备只有最后一个持有者能通过关闭自己的会话将其关机。
+        expect(capture).toBe(1);
+        expect((yield* service.state).sessions.map((entry) => entry.threadId)).toEqual([
+          other.threadId,
+        ]);
+        expect(released).toEqual([[session, true]]);
+        expect(launchers.size).toBe(1);
+        yield* service.close({ threadId: other.threadId, deviceId, shutdown: true });
+      }
       expect(capture).toBeNull();
       expect((yield* service.state).sessions).toEqual([]);
       expect(launchers).toEqual(new Set());
@@ -1630,8 +1641,17 @@ it.effect.each([LOCAL_DEVICE_HOST_ID, "ssh-fixture"])(
         Effect.provideService(HttpClient.HttpClient, http),
       );
 
+      const avdDetails = (avdName: string) =>
+        hostId === LOCAL_DEVICE_HOST_ID
+          ? { avdName, isDefault: false, hasPlayStore: false, supportsRoot: true }
+          : {};
+      const discovered = hubDevices.map((device) => ({
+        ...device,
+        hostId,
+        ...(device.platform === "android" && !device.physical ? avdDetails(device.name) : {}),
+      }));
       const incomplete = yield* service.list;
-      expect(incomplete.devices).toEqual(hubDevices.map((device) => ({ ...device, hostId })));
+      expect(incomplete.devices).toEqual(discovered);
       expect(incomplete.hostStatuses[hostId]).toEqual({
         status: "ready",
         androidDiscoveryIncomplete: true,
@@ -1645,9 +1665,10 @@ it.effect.each([LOCAL_DEVICE_HOST_ID, "ssh-fixture"])(
       enumeration = { code: 0, stdout: "Running_AVD\r\nStopped_AVD\nStopped_AVD\n", stderr: "" };
       const recovered = yield* service.retryHost(hostId);
       expect(recovered.devices).toEqual([
-        ...hubDevices.map((device) => ({ ...device, hostId })),
+        ...discovered,
         {
           hostId,
+          ...avdDetails("Stopped_AVD"),
           id: "Stopped_AVD",
           name: "Stopped_AVD",
           platform: "android",
@@ -1658,12 +1679,17 @@ it.effect.each([LOCAL_DEVICE_HOST_ID, "ssh-fixture"])(
       ]);
       expect(recovered.hostStatuses[hostId]).toEqual({ status: "ready" });
       if (hostId === LOCAL_DEVICE_HOST_ID) expect(recovered.hostStatusDetail).toBeUndefined();
-    }).pipe(Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true }))),
+    }).pipe(
+      Effect.provide(
+        ServerSettings.layerTest({ enableDeviceSupport: true, enableAgentDeviceAccess: false }),
+      ),
+    ),
 );
 
 it.effect("retry keeps device and agent consent unchanged", () =>
   Effect.gen(function* () {
-    const { service, starts, agentStarts } = yield* fixture();
+    const { service, starts, agentStarts, settings } = yield* fixture();
+    yield* Ref.update(settings, (current) => ({ ...current, enableAgentDeviceAccess: false }));
     yield* service.retryHost(LOCAL_DEVICE_HOST_ID);
     expect(starts).toEqual([]);
     expect(agentStarts).toEqual([]);
@@ -2108,7 +2134,7 @@ describe("agent session release on close", () => {
       expect(closedSessions).toHaveLength(1);
     }),
   );
-  it.effect("releases peer claims before a close shuts down", () =>
+  it.effect("共享设备的关机请求仅释放自己的会话，最后一方关闭后才可关机", () =>
     Effect.gen(function* () {
       const { service, closedSessions } = yield* fixture();
       yield* service.configure({ enabled: true, agentAccessEnabled: true });
@@ -2117,8 +2143,9 @@ describe("agent session release on close", () => {
       const session = yield* openClaim(service, threadId);
       yield* openClaim(service, other, session.deviceId);
       yield* service.close({ threadId, shutdown: true });
-      expect((yield* service.state).sessions).toHaveLength(0);
-      yield* service.close({ threadId: other });
+      expect((yield* service.state).sessions.map((entry) => entry.threadId)).toEqual([other]);
+      expect(closedSessions).toHaveLength(1);
+      yield* service.close({ threadId: other, shutdown: true });
       expect((yield* service.state).sessions).toHaveLength(0);
       const names = yield* Effect.forEach([threadId, other], (thread) =>
         agentDeviceSession(thread, session.hostId, session.deviceId),

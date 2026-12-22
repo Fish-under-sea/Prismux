@@ -1,10 +1,13 @@
 import type { DeclarativeUiPanelSpec } from "@prismux/appearance";
+import { msg } from "gt-react";
+import { m } from "../../../i18n/messages";
 
 export type PluginStatusTabId = "all" | "installed" | "available" | "updates";
 export type PluginCategoryId = "all" | "communication" | "pet" | "ops" | "theme" | "tools";
 export type PluginAssignedCategory = Exclude<PluginCategoryId, "all">;
 export type PluginSourceKind = "official" | "npm" | "local";
 export type PluginPermissionCategory =
+  | "approvals"
   | "model"
   | "prompt"
   | "network"
@@ -422,6 +425,13 @@ const PERMISSION_META: Readonly<
     category: "other",
     elevated: false,
   },
+  "approvals:respond": {
+    get label() {
+      return m(msg("Read tool approval details and send back a one-time decision"));
+    },
+    category: "approvals",
+    elevated: true,
+  },
   "hooks:intercept": {
     label: "拦截并改写工具调用与模型生命周期钩子（可影响提示词与执行）",
     category: "prompt",
@@ -777,6 +787,16 @@ export function evaluatePluginTrustAudit(
     );
 
   const riskReasons: string[] = [];
+  const respondsToApprovals = allPermissions.some((item) => item.category === "approvals");
+  if (respondsToApprovals) {
+    riskReasons.push(
+      m(
+        msg(
+          "This plugin can read tool approval requests and respond on your behalf, one request at a time. Verify its source and checksum.",
+        ),
+      ),
+    );
+  }
   if (input.modelVisible) {
     riskReasons.push(
       "该插件声明 modelVisible: true，可能向 AI 模型暴露工具、上下文或消耗额外 Token。",
@@ -791,7 +811,7 @@ export function evaluatePluginTrustAudit(
     riskReasons.push("该插件申请 Shell / PTY 进程执行权限，可启动本地或远程终端会话。");
   }
   if (sensitivePermissions.some((p) => p.category === "filesystem")) {
-    riskReasons.push("该插件申请本地文件系统读写权限，请确认来源可信后再放行。");
+    riskReasons.push("该插件申请本地文件系统访问权限，请确认来源可信后再放行。");
   }
   if (sensitivePermissions.some((p) => p.category === "network")) {
     riskReasons.push("该插件申请网络通信或本地端口监听权限，请核验目标地址与完整性摘要。");
@@ -810,6 +830,7 @@ export function evaluatePluginTrustAudit(
     sensitivePermissions.length > 0;
 
   const severity: TrustAuditAssessment["severity"] =
+    respondsToApprovals ||
     input.modelVisible ||
     modifiesSystemPrompt ||
     sensitivePermissions.some((p) => p.category === "shell")

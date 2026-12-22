@@ -37,6 +37,7 @@ export type KnownPluginPermission =
   | "memory:social-qq"
   | "hooks:subscribe"
   | "hooks:intercept"
+  | "approvals:respond"
   | "pty:spawn"
   | "fs:read"
   | "fs:write"
@@ -59,6 +60,16 @@ export interface PluginSettingsEntrySpec {
   icon?: "plugin-icon" | "prismux-app" | "puzzle";
   routeSlug: string;
   statusRoute?: string;
+}
+
+// 侧栏会携带所有者凭据自动请求，状态地址只能落在当前插件的运行时命名空间。
+export function isPluginStatusRoute(id: string, route: unknown): route is string {
+  if (typeof route !== "string" || route.length > 160 || !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(id))
+    return false;
+  const prefix = "/v1/plugins/runtime/" + id + "/";
+  return (
+    route.startsWith(prefix) && /^[a-z0-9_-]+(?:\/[a-z0-9_-]+)*$/i.test(route.slice(prefix.length))
+  );
 }
 
 export type PluginPlatformOs = "win32" | "darwin" | "linux";

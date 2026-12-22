@@ -73,7 +73,6 @@ export interface NormalizedProcessResource {
   readonly parentPid: number | null;
   readonly name: string;
   readonly processName: string;
-  readonly commandLine: string | null;
   readonly role: string;
   readonly category: "desktop" | "core" | "terminal" | "agent";
   readonly cpuPercent: number | null;
@@ -187,10 +186,6 @@ function normalizeProcessEntry(raw: DaemonProcessResourceDto): NormalizedProcess
         : null,
     name,
     processName,
-    commandLine:
-      typeof raw.commandLine === "string" && raw.commandLine.trim().length > 0
-        ? raw.commandLine.trim()
-        : null,
     role: typeof raw.role === "string" && raw.role.trim().length > 0 ? raw.role.trim() : "child",
     category: normalizeProcessCategory(raw.category),
     cpuPercent: finiteNumberOrNull(raw.cpuPercent),

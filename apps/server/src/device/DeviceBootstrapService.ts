@@ -1,4 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalDateInEffect:off globalFetchInEffect:off globalTimers:off effectFnOpportunity:off
+// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalDateInEffect:off globalFetchInEffect:off effectFnOpportunity:off
+import { runDeviceTool } from "./DeviceToolProcess.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
@@ -206,90 +207,6 @@ function findJavaHome(
   return discoverJavaHomeCandidates(env, platform, persistedJavaHome)[0] ?? null;
 }
 
-function execAsync(
-  command: string,
-  args: ReadonlyArray<string>,
-  options: {
-    readonly env?: NodeJS.ProcessEnv;
-    readonly timeoutMs?: number;
-    readonly stdinText?: string;
-    readonly shell?: boolean;
-    readonly onOutputLine?: (line: string) => void;
-  } = {},
-): Promise<{ readonly code: number; readonly stdout: string; readonly stderr: string }> {
-  return new Promise((resolve) => {
-    const child = NodeChildProcess.spawn(command, [...args], {
-      env: options.env ?? process.env,
-      windowsHide: true,
-      shell: options.shell ?? false,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    let stdout = "";
-    let stderr = "";
-    let stdoutLineBuf = "";
-    let stderrLineBuf = "";
-    let settled = false;
-    const emitBufferedLines = (buf: string, incoming: string, flush = false): string => {
-      const combined = buf + incoming;
-      const parts = combined.split(/[\r\n]+/u);
-      const tail = flush ? "" : (parts.pop() ?? "");
-      if (options.onOutputLine) {
-        for (const part of parts) {
-          const trimmed = part.trim();
-          if (trimmed.length > 0) options.onOutputLine(trimmed);
-        }
-        if (flush) {
-          const trimmedTail = tail.trim();
-          if (trimmedTail.length > 0) options.onOutputLine(trimmedTail);
-        }
-      }
-      return tail;
-    };
-    const finish = (code: number) => {
-      if (settled) return;
-      settled = true;
-      if (timer) clearTimeout(timer);
-      if (options.onOutputLine) {
-        emitBufferedLines(stdoutLineBuf, "", true);
-        emitBufferedLines(stderrLineBuf, "", true);
-      }
-      resolve({ code, stdout, stderr });
-    };
-    const timer =
-      options.timeoutMs !== undefined
-        ? setTimeout(() => {
-            try {
-              child.kill("SIGKILL");
-            } catch {}
-            finish(124);
-          }, options.timeoutMs)
-        : null;
-    child.stdout?.on("data", (chunk: Buffer) => {
-      const text = chunk.toString("utf8");
-      if (stdout.length < 256_000) stdout += text;
-      if (options.onOutputLine) stdoutLineBuf = emitBufferedLines(stdoutLineBuf, text);
-    });
-    child.stderr?.on("data", (chunk: Buffer) => {
-      const text = chunk.toString("utf8");
-      if (stderr.length < 256_000) stderr += text;
-      if (options.onOutputLine) stderrLineBuf = emitBufferedLines(stderrLineBuf, text);
-    });
-    child.on("error", (err) => {
-      stderr += err.message;
-      finish(1);
-    });
-    child.on("close", (code) => {
-      finish(code ?? 1);
-    });
-    if (options.stdinText !== undefined) {
-      child.stdin?.write(options.stdinText);
-      child.stdin?.end();
-    } else {
-      child.stdin?.end();
-    }
-  });
-}
-
 export async function probeFfmpegLibx264(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = defaultRuntimePlatform(),
@@ -299,7 +216,7 @@ export async function probeFfmpegLibx264(
   const candidates = discoverFfmpegBinaryCandidates(freshEnv, platform, persistedFfmpegBin);
   let missingCodecBinary: string | null = null;
   for (const bin of candidates) {
-    const res = await execAsync(bin, ["-hide_banner", "-encoders"], {
+    const res = await runDeviceTool(bin, ["-hide_banner", "-encoders"], {
       env: freshEnv,
       timeoutMs: 8_000,
     });
@@ -649,7 +566,7 @@ export const inspectDeviceBootstrapEnvironment = Effect.fn(
     if (hostPlatform === "darwin") {
       setInspectStep("ios-simulator", "running", "正在检测 macOS iOS Simulator 运行环境…");
       await emitInspectSnapshot(true, 2.3, "正在校验 iOS Simulator 运行环境…");
-      const simRes = await execAsync("xcrun", ["simctl", "list", "devices", "available"], {
+      const simRes = await runDeviceTool("xcrun", ["simctl", "list", "devices", "available"], {
         timeoutMs: 8_000,
       });
       const iosReady = simRes.code === 0 && /iPhone|iPad/u.test(simRes.stdout);
@@ -668,7 +585,7 @@ export const inspectDeviceBootstrapEnvironment = Effect.fn(
     await emitInspectSnapshot(true, checkedBase + 0.3, "正在校验 Java 运行时（JDK 17+）…");
     const javaOk =
       javaHome !== null ||
-      (await execAsync("java", ["-version"], { env: freshEnv, timeoutMs: 5_000 })).code === 0;
+      (await runDeviceTool("java", ["-version"], { env: freshEnv, timeoutMs: 5_000 })).code === 0;
     setInspectStep(
       "java",
       javaOk ? "done" : "pending",
@@ -712,7 +629,7 @@ export const inspectDeviceBootstrapEnvironment = Effect.fn(
 
     let usbDevices: string[] = [];
     if (hasAdb) {
-      const adbRes = await execAsync(bins.adb, ["devices"], { env, timeoutMs: 5_000 });
+      const adbRes = await runDeviceTool(bins.adb, ["devices"], { env, timeoutMs: 5_000 });
       if (adbRes.code === 0) {
         usbDevices = adbRes.stdout
           .split(/\r?\n/u)
@@ -748,7 +665,7 @@ export const inspectDeviceBootstrapEnvironment = Effect.fn(
     await emitInspectSnapshot(true, checkedBase + 3.3, "正在校验 Android 虚拟设备（AVD）…");
     let avdNamesFromEmulator: string[] = [];
     if (hasEmulator) {
-      const listRes = await execAsync(bins.emulator, ["-list-avds"], { env, timeoutMs: 6_000 });
+      const listRes = await runDeviceTool(bins.emulator, ["-list-avds"], { env, timeoutMs: 6_000 });
       if (listRes.code === 0) {
         avdNamesFromEmulator = listRes.stdout
           .split(/\r?\n/u)
@@ -989,7 +906,7 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
         yield* publishStep("ffmpeg", "running", "正在通过 winget 安装 Gyan.FFmpeg…");
         awaitExecOrIgnore: {
           const winget = yield* Effect.promise(() =>
-            execAsync(
+            runDeviceTool(
               "winget",
               [
                 "install",
@@ -1011,7 +928,7 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
       } else if (hostPlatform === "darwin") {
         yield* publishStep("ffmpeg", "running", "正在通过 Homebrew 安装 ffmpeg…");
         yield* Effect.promise(() =>
-          execAsync("brew", ["install", "ffmpeg"], { timeoutMs: 180_000 }),
+          runDeviceTool("brew", ["install", "ffmpeg"], { timeoutMs: 180_000 }),
         );
         ffmpegCheck = yield* Effect.promise(() =>
           probeFfmpegLibx264(process.env, hostPlatform, resolvedFfmpegBin),
@@ -1040,14 +957,14 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
     const javaProbe = yield* Effect.promise(async () => {
       if (resolvedJavaHome) return { ok: true, javaHome: resolvedJavaHome };
       const freshEnv = buildEnvWithFreshWindowsPath(process.env, hostPlatform);
-      const res = await execAsync("java", ["-version"], { env: freshEnv, timeoutMs: 5_000 });
+      const res = await runDeviceTool("java", ["-version"], { env: freshEnv, timeoutMs: 5_000 });
       return { ok: res.code === 0, javaHome: null as string | null };
     });
     if (!javaProbe.ok) {
       if (hostPlatform === "win32") {
         yield* publishStep("java", "running", "正在通过 winget 安装 Eclipse Temurin 17 JDK…");
         yield* Effect.promise(() =>
-          execAsync(
+          runDeviceTool(
             "winget",
             [
               "install",
@@ -1066,7 +983,8 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
         if (resolvedJavaHome) return true;
         const freshEnv = buildEnvWithFreshWindowsPath(process.env, hostPlatform);
         return (
-          (await execAsync("java", ["-version"], { env: freshEnv, timeoutMs: 5_000 })).code === 0
+          (await runDeviceTool("java", ["-version"], { env: freshEnv, timeoutMs: 5_000 })).code ===
+          0
         );
       });
       if (!afterJava) {
@@ -1150,7 +1068,7 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
           await NodeFSP.mkdir(extractDir, { recursive: true });
           const unzip =
             hostPlatform === "win32"
-              ? await execAsync(
+              ? await runDeviceTool(
                   "powershell",
                   [
                     "-NoProfile",
@@ -1160,7 +1078,7 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
                   ],
                   { timeoutMs: 120_000 },
                 )
-              : await execAsync("unzip", ["-oq", zipPath, "-d", extractDir], {
+              : await runDeviceTool("unzip", ["-oq", zipPath, "-d", extractDir], {
                   timeoutMs: 120_000,
                 });
           if (unzip.code !== 0) {
@@ -1226,7 +1144,7 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
           );
         }
         publishLiveStepUpdate("android-sdk", "正在接受 Android SDK 许可协议…", 10);
-        await execAsync(bins.sdkmanager, [`--sdk_root=${sdkRoot}`, "--licenses"], {
+        await runDeviceTool(bins.sdkmanager, [`--sdk_root=${sdkRoot}`, "--licenses"], {
           env: runtimeEnv,
           stdinText: yesFeed,
           timeoutMs: 60_000,
@@ -1245,7 +1163,7 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
         let lastDetail = `正在通过 sdkmanager 下载并安装：${packages.join("、")}…`;
         let lastEmitAt = 0;
         publishLiveStepUpdate("android-sdk", lastDetail, lastPercent);
-        const installRes = await execAsync(
+        const installRes = await runDeviceTool(
           bins.sdkmanager,
           [`--sdk_root=${sdkRoot}`, ...packages],
           {
@@ -1341,7 +1259,7 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
         return { ok: true as const, detail: "已跳过自动创建 AVD" };
       }
       publishLiveStepUpdate("avd", `正在通过 avdmanager 创建 ${avdName}（${variantLabelZh}）…`, 60);
-      let createRes = await execAsync(
+      let createRes = await runDeviceTool(
         bins.avdmanager,
         ["create", "avd", "--force", "-n", avdName, "-k", systemImage, "-d", "pixel_7"],
         {
@@ -1352,7 +1270,7 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
         },
       );
       if (createRes.code !== 0) {
-        createRes = await execAsync(
+        createRes = await runDeviceTool(
           bins.avdmanager,
           ["create", "avd", "--force", "-n", avdName, "-k", systemImage],
           {
@@ -1397,10 +1315,12 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
     ).pipe(Effect.ignore);
     if (hostPlatform === "win32") {
       yield* Effect.promise(async () => {
-        await execAsync("setx", ["ANDROID_HOME", sdkRoot], { timeoutMs: 10_000 });
-        await execAsync("setx", ["ANDROID_SDK_ROOT", sdkRoot], { timeoutMs: 10_000 });
+        await runDeviceTool("setx", ["ANDROID_HOME", sdkRoot], { timeoutMs: 10_000 });
+        await runDeviceTool("setx", ["ANDROID_SDK_ROOT", sdkRoot], { timeoutMs: 10_000 });
         if (resolvedFfmpegBin && NodePath.isAbsolute(resolvedFfmpegBin)) {
-          await execAsync("setx", ["SERVE_EMU_FFMPEG", resolvedFfmpegBin], { timeoutMs: 10_000 });
+          await runDeviceTool("setx", ["SERVE_EMU_FFMPEG", resolvedFfmpegBin], {
+            timeoutMs: 10_000,
+          });
         }
       }).pipe(Effect.ignore);
     }
@@ -1409,16 +1329,20 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
   if (wantIos) {
     yield* publishStep("ios-simulator", "running", "正在检查 macOS iOS Simulator 设备…");
     const iosRes = yield* Effect.promise(async () => {
-      const list = await execAsync("xcrun", ["simctl", "list", "devices", "available", "--json"], {
-        timeoutMs: 10_000,
-      });
+      const list = await runDeviceTool(
+        "xcrun",
+        ["simctl", "list", "devices", "available", "--json"],
+        {
+          timeoutMs: 10_000,
+        },
+      );
       if (list.code !== 0) {
         return { ok: false as const, error: "未检测到 Xcode Command Line Tools（xcrun simctl）" };
       }
       if (/iPhone/u.test(list.stdout)) {
         return { ok: true as const, detail: "已存在可用的 iOS Simulator 设备" };
       }
-      const runtimes = await execAsync("xcrun", ["simctl", "list", "runtimes", "--json"], {
+      const runtimes = await runDeviceTool("xcrun", ["simctl", "list", "runtimes", "--json"], {
         timeoutMs: 10_000,
       });
       const runtimeMatch = /"(com\.apple\.CoreSimulator\.SimRuntime\.iOS-[^"]+)"/u.exec(
@@ -1431,7 +1355,7 @@ export const runDeviceBootstrap = Effect.fn("DeviceBootstrapService.runBootstrap
             "Xcode 已安装但未下载 iOS Simulator Runtime，请在 Xcode -> Settings -> Components 安装。",
         };
       }
-      const created = await execAsync(
+      const created = await runDeviceTool(
         "xcrun",
         [
           "simctl",
@@ -1613,7 +1537,7 @@ export const readLocalDeviceLogs = Effect.fn("DeviceBootstrapService.readLocalDe
       if (input.platform === "android") {
         const bins = androidBinaryPaths(sdkRoot, hostPlatform);
         const adbCmd = fileExists(bins.adb) ? bins.adb : "adb";
-        const res = await execAsync(
+        const res = await runDeviceTool(
           adbCmd,
           ["-s", input.deviceId, "logcat", "-d", "-v", "time", "-t", String(limit)],
           { timeoutMs: 8_000 },
@@ -1625,7 +1549,7 @@ export const readLocalDeviceLogs = Effect.fn("DeviceBootstrapService.readLocalDe
         };
       }
       if (hostPlatform === "darwin") {
-        const res = await execAsync(
+        const res = await runDeviceTool(
           "xcrun",
           ["simctl", "spawn", input.deviceId, "log", "show", "--last", "2m", "--style", "compact"],
           { timeoutMs: 10_000 },
@@ -1817,7 +1741,7 @@ export function spawnHiddenAndroidEmulator(input: {
         terminate: async () => {
           if (exited || !child.pid) return;
           if ((input.platform ?? "win32") === "win32") {
-            await execAsync("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+            await runDeviceTool("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
               timeoutMs: 5_000,
             });
           } else {

@@ -451,7 +451,7 @@ describe("ChiefCompletionBridge Bug 4 resilience (Desktop approval, continuation
     const workerThreadId = ThreadId.make("th-other-workspace");
     const workerRun1 = RunId.make("run-other-1");
     const workerRun2 = RunId.make("run-other-2");
-    const now = "2026-12-07T09:00:00.000Z";
+    const now = DateTime.makeUnsafe("2026-12-07T09:00:00.000Z");
 
     const posted: Array<{ path: string; body: Record<string, unknown> }> = [];
     const layer = makeBridgeLayer({
@@ -527,7 +527,7 @@ describe("ChiefCompletionBridge Bug 4 resilience (Desktop approval, continuation
     const chiefThreadId = ThreadId.make("th-chief-subagent-wakeup");
     const firstRunId = RunId.make("run-chief-1");
     const wakeupRunId = RunId.make("run-chief-wakeup-2");
-    const now = "2026-12-07T09:10:00.000Z";
+    const now = DateTime.makeUnsafe("2026-12-07T09:10:00.000Z");
 
     const posted: Array<{ path: string; body: Record<string, unknown> }> = [];
     const layer = makeBridgeLayer({
@@ -561,7 +561,7 @@ describe("ChiefCompletionBridge Bug 4 resilience (Desktop approval, continuation
             title: "异步重构子代理",
             status: "completed",
           },
-        } as unknown as OrchestrationV2DomainEvent);
+        } as OrchestrationV2DomainEvent);
 
         // Orchestrator starts automatic wakeup run on Chief thread -> auto-inherits qq_private replyTarget!
         yield* bridge.handle({
@@ -595,8 +595,8 @@ describe("ChiefCompletionBridge Bug 4 resilience (Desktop approval, continuation
     const chiefThreadId = ThreadId.make("th-chief-cleanup-main");
     const subA = ThreadId.make("th-chief-sub-a");
     const subB = ThreadId.make("th-chief-sub-b");
-    const now = "2026-12-08T11:00:00.000Z";
-    const layer = makeBridgeLayer({ posted: [] });
+    const now = DateTime.makeUnsafe("2026-12-08T11:00:00.000Z");
+    const layer = makeBridgeLayer({ posted: [], messagesByRun: new Map() });
 
     const remainingIds = await Effect.runPromise(
       Effect.gen(function* () {
@@ -628,7 +628,7 @@ describe("ChiefCompletionBridge Bug 4 resilience (Desktop approval, continuation
           threadId: subB,
           occurredAt: now,
           payload: { id: subB },
-        } as unknown as OrchestrationV2DomainEvent);
+        } as OrchestrationV2DomainEvent);
 
         return yield* bridge.listManagedThreadIds();
       }).pipe(Effect.provide(layer)),

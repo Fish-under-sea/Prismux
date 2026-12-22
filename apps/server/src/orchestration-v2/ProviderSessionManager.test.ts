@@ -1823,9 +1823,13 @@ it.effect("ProviderSessionManagerV2 still idles out a session releaseUnlessBusy 
         }),
       );
       assert.isTrue(yield* manager.isLive(providerSessionId));
+      assert.deepEqual(yield* manager.liveAttachments, [
+        { threadId, providerSessionId, providerInstanceId: modelSelection.instanceId },
+      ]);
       // The stopped run 1 never reports its end.
       yield* TestClock.adjust("2 seconds");
       assert.isFalse(yield* manager.isLive(providerSessionId));
+      assert.deepEqual(yield* manager.liveAttachments, []);
     }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1_000 })));
   }),
 );

@@ -1,8 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
-import * as NodeFSP from "node:fs/promises";
-import * as NodeOS from "node:os";
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodePath from "node:path";
 
 import {
@@ -21,6 +20,10 @@ import {
   LOCAL_DEVICE_HOST_ID,
 } from "@prismux/core-contracts";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import * as Option from "effect/Option";
 
 import {
@@ -60,6 +63,18 @@ interface BackgroundJob {
 
 const backgroundJobs = new Map<string, BackgroundJob>();
 
+function stopBackgroundJob(job: BackgroundJob): void {
+  if (job.running) {
+    try {
+      job.child.kill("SIGTERM");
+    } catch {
+      // 子进程可能在状态读取和终止信号之间已经退出。
+    }
+  }
+  job.running = false;
+  backgroundJobs.delete(job.id);
+}
+
 const androidShellWord = (value: string) =>
   /^[\w@%+=:,./-]+$/u.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 
@@ -79,9 +94,10 @@ const resolveLocalEmulatorGrpcEndpoint = Effect.fn(
   if (existing !== null) {
     return existing;
   }
-  const port = yield* Effect.tryPromise(() => pickFreeLoopbackPort()).pipe(
-    Effect.catchCause(() => Effect.succeed(null)),
-  );
+  const port = yield* Effect.tryPromise({
+    try: () => pickFreeLoopbackPort(),
+    catch: () => null,
+  }).pipe(Effect.orElseSucceed(() => null));
   if (port === null) {
     return null;
   }
@@ -225,18 +241,14 @@ export const executeDeviceShell = Effect.fn("DeviceFullControl.executeDeviceShel
     // Handle existing background job status/logs/stop.
     if (input.params.jobId) {
       const job = backgroundJobs.get(input.params.jobId);
-      if (!job) {
+      if (!job || job.hostId !== input.device.hostId || job.deviceId !== input.device.id) {
         return yield* new DeviceToolUnavailableError({
           reason: `Background shell job '${input.params.jobId}' was not found or already cleaned up.`,
         });
       }
       const jobAction = input.params.jobAction ?? "logs";
       if (jobAction === "stop") {
-        try {
-          job.child.kill("SIGTERM");
-        } catch {}
-        job.running = false;
-        backgroundJobs.delete(job.id);
+        stopBackgroundJob(job);
       }
       const maxBytes = input.params.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
       const outCapped = capString(job.stdout, maxBytes);
@@ -273,12 +285,7 @@ export const executeDeviceShell = Effect.fn("DeviceFullControl.executeDeviceShel
     if (input.params.background && input.device.hostId === LOCAL_DEVICE_HOST_ID) {
       if (backgroundJobs.size >= MAX_BG_JOBS) {
         const oldest = backgroundJobs.values().next().value;
-        if (oldest) {
-          try {
-            oldest.child.kill("SIGTERM");
-          } catch {}
-          backgroundJobs.delete(oldest.id);
-        }
+        if (oldest) stopBackgroundJob(oldest);
       }
       const id = `devjob_${NodeCrypto.randomBytes(6).toString("hex")}`;
       const spawnCmd = input.device.platform === "android" ? "adb" : "xcrun";
@@ -306,15 +313,15 @@ export const executeDeviceShell = Effect.fn("DeviceFullControl.executeDeviceShel
         running: true,
         exitCode: null,
       };
-      child.stdout?.on("data", (chunk: Buffer) => {
-        job.stdout = (job.stdout + chunk.toString("utf8")).slice(-MAX_BG_BUFFER_BYTES);
+      child.stdout?.setEncoding("utf8").on("data", (chunk: string) => {
+        job.stdout = (job.stdout + chunk).slice(-MAX_BG_BUFFER_BYTES);
       });
-      child.stderr?.on("data", (chunk: Buffer) => {
-        job.stderr = (job.stderr + chunk.toString("utf8")).slice(-MAX_BG_BUFFER_BYTES);
+      child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
+        job.stderr = (job.stderr + chunk).slice(-MAX_BG_BUFFER_BYTES);
       });
       child.on("close", (code) => {
         job.running = false;
-        job.exitCode = code ?? 0;
+        job.exitCode = code ?? job.exitCode ?? 1;
       });
       child.on("error", (err) => {
         job.running = false;
@@ -375,27 +382,36 @@ export const executeDeviceShell = Effect.fn("DeviceFullControl.executeDeviceShel
   },
 );
 
-async function resolveApkPath(apkPathOrUrl: string): Promise<{
-  readonly localPath: string;
-  readonly cleanup: () => Promise<void>;
-}> {
-  if (/^https?:\/\//iu.test(apkPathOrUrl)) {
-    const tmpDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "prismux-apk-"));
-    const targetPath = NodePath.join(tmpDir, "package.apk");
-    const response = await fetch(apkPathOrUrl, { signal: AbortSignal.timeout(120_000) });
-    if (!response.ok) {
-      await NodeFSP.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
-      throw new Error(`Failed to download package from URL (HTTP ${response.status}).`);
-    }
-    const buf = Buffer.from(await response.arrayBuffer());
-    await NodeFSP.writeFile(targetPath, buf);
-    return {
-      localPath: targetPath,
-      cleanup: () => NodeFSP.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined),
-    };
-  }
-  return { localPath: apkPathOrUrl, cleanup: async () => undefined };
-}
+// 让临时包和安装操作共用作用域，下载和安装被中断时也会释放文件。
+const resolveApkPath = Effect.fn("DeviceFullControl.resolveApkPath")(function* (
+  apkPathOrUrl: string,
+) {
+  if (!/^https?:\/\//iu.test(apkPathOrUrl)) return { localPath: apkPathOrUrl, downloaded: false };
+  return yield* Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const client = yield* HttpClient.HttpClient;
+    const response = yield* client
+      .pipe(HttpClient.withScope)
+      .get(apkPathOrUrl)
+      .pipe(Effect.flatMap(HttpClientResponse.filterStatusOk));
+    const tmpDir = yield* fs.makeTempDirectoryScoped({ prefix: "prismux-apk-" });
+    const localPath = NodePath.join(tmpDir, "package.apk");
+    yield* response.stream.pipe(Stream.run(fs.sink(localPath, { flag: "wx", mode: 0o600 })));
+    return { localPath, downloaded: true };
+  }).pipe(
+    Effect.timeout("2 minutes"),
+    Effect.provide(Layer.merge(NodeFileSystem.layer, FetchHttpClient.layer)),
+    // 下载链接可能带临时令牌，避免把请求头和查询参数带入设备日志。
+    Effect.mapError(
+      (error) =>
+        new DeviceOperationError({
+          operation: "install app",
+          reason: "request_failed",
+          cause: error._tag,
+        }),
+    ),
+  );
+});
 
 export const executeDeviceApp = Effect.fn("DeviceFullControl.executeDeviceApp")(function* (input: {
   readonly ready: DeviceHostReady;
@@ -419,12 +435,9 @@ export const executeDeviceApp = Effect.fn("DeviceFullControl.executeDeviceApp")(
           reason: "action='install' requires `apkPathOrUrl` (local path or http/https URL).",
         });
       }
-      const resolved = yield* Effect.tryPromise({
-        try: () => resolveApkPath(params.apkPathOrUrl!),
-        catch: (cause) =>
-          new DeviceOperationError({ operation: "install app", reason: "request_failed", cause }),
-      });
+      const source = params.apkPathOrUrl;
       return yield* Effect.gen(function* () {
+        const resolved = yield* resolveApkPath(source);
         const res = isAndroid
           ? yield* ready.run(
               "adb",
@@ -448,11 +461,13 @@ export const executeDeviceApp = Effect.fn("DeviceFullControl.executeDeviceApp")(
           ok: res.code === 0,
           summary:
             res.code === 0
-              ? `Installed package from ${params.apkPathOrUrl}`
+              ? resolved.downloaded
+                ? "已安装下载的应用包"
+                : "已从本地安装应用包"
               : `Failed to install package (exit ${res.code})`,
           ...(output ? { output } : {}),
         };
-      }).pipe(Effect.ensuring(Effect.promise(resolved.cleanup)));
+      }).pipe(Effect.scoped);
     }
     case "uninstall": {
       if (!params.appId) {

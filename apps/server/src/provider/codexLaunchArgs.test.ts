@@ -45,6 +45,27 @@ describe("codexAppServerArgs", () => {
 });
 
 describe("codexExecLaunchArgs", () => {
+  it("命名任务屏蔽终端和子代理开关，保留仓库检查任务的既有配置", () => {
+    const args = "--enable shell_tool --enable=multi_agent --config features.shell_tool=true";
+    for (const operation of ["generateThreadTitle", "generateBranchName"] as const) {
+      NodeAssert.deepStrictEqual(codexExecLaunchArgs(args, operation), [
+        "--config",
+        "features.shell_tool=true",
+        "--config",
+        "features.shell_tool=false",
+        "--config",
+        "features.multi_agent=false",
+      ]);
+    }
+    NodeAssert.deepStrictEqual(codexExecLaunchArgs(args, "generatePrContent"), [
+      "--enable",
+      "shell_tool",
+      "--enable=multi_agent",
+      "--config",
+      "features.shell_tool=true",
+    ]);
+  });
+
   it("keeps shared codex flags and omits app-server-only flags", () => {
     NodeAssert.deepStrictEqual(
       codexExecLaunchArgs('--strict-config --enable foo --listen off --config model="gpt 5"'),

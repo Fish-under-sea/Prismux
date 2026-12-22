@@ -24,18 +24,24 @@ export type ApplyOrchestrationV2ProjectionEventOptions = {
   readonly latestLocalTurnOrdinal?: number | null;
 };
 
-// Only this exact pair differs at one index. Both keys are weak so hints
-// neither retain streaming history nor apply to replacement snapshots.
+// 每个数组只保存一个轻量标记。后继不持有前一个数组，也不为每个增量创建嵌套 WeakMap。
 const arrayReplacements = new WeakMap<
   ReadonlyArray<unknown>,
-  WeakMap<ReadonlyArray<unknown>, number>
+  { readonly token: symbol; readonly from?: symbol; readonly index?: number }
 >();
+
+// 短消息数组直接比较引用比为每个流式增量维护弱索引便宜。长对话则复用替换位置。
+const MESSAGE_HINT_THRESHOLD = 128;
 
 export function getProjectionArrayReplacementIndex(
   previous: ReadonlyArray<unknown>,
   next: ReadonlyArray<unknown>,
 ): number | undefined {
-  return arrayReplacements.get(previous)?.get(next);
+  const replacement = arrayReplacements.get(next);
+  return replacement?.from !== undefined &&
+    replacement.from === arrayReplacements.get(previous)?.token
+    ? replacement.index
+    : undefined;
 }
 
 function replaceProjectionArrayItem<T>(
@@ -45,12 +51,12 @@ function replaceProjectionArrayItem<T>(
 ): ReadonlyArray<T> {
   const next = items.slice();
   next[index] = item;
-  let replacements = arrayReplacements.get(items);
-  if (replacements === undefined) {
-    replacements = new WeakMap();
-    arrayReplacements.set(items, replacements);
+  let previous = arrayReplacements.get(items);
+  if (previous === undefined) {
+    previous = { token: Symbol() };
+    arrayReplacements.set(items, previous);
   }
-  replacements.set(next, index);
+  arrayReplacements.set(next, { token: Symbol(), from: previous.token, index });
   return next;
 }
 
@@ -290,6 +296,31 @@ export function applyOrchestrationV2ProjectionEvent(
 ): OrchestrationV2ThreadProjection | null {
   if (projection === null || event.threadId !== projection.thread.id) return projection;
 
+  if (event.type === "message.updated") {
+    // 消息 ID 在线程内唯一，流式增量通常命中末尾。复用单项替换提示，避免下游重新比较整段历史。
+    const { messages } = projection;
+    const message = event.payload;
+    let index = messages.length - 1;
+    while (index >= 0 && messages[index]!.id !== message.id) index--;
+    if (messages[index] === message) {
+      return projection.updatedAt === event.occurredAt
+        ? projection
+        : { ...projection, updatedAt: event.occurredAt };
+    }
+    let nextMessages: typeof messages;
+    if (index < 0) nextMessages = [...messages, message];
+    else if (messages.length < MESSAGE_HINT_THRESHOLD) {
+      const copy = messages.slice();
+      copy[index] = message;
+      nextMessages = copy;
+    } else nextMessages = replaceProjectionArrayItem(messages, index, message);
+    return {
+      ...projection,
+      updatedAt: event.occurredAt,
+      messages: nextMessages,
+    };
+  }
+
   const partialTimeline = options?.partialTimeline === true;
   const latestLocalTurnOrdinal = options?.latestLocalTurnOrdinal;
   const base = { ...projection, updatedAt: event.occurredAt };
@@ -425,8 +456,6 @@ export function applyOrchestrationV2ProjectionEvent(
       };
     case "runtime-request.updated":
       return { ...base, runtimeRequests: upsertEntity(base.runtimeRequests, event.payload) };
-    case "message.updated":
-      return { ...base, messages: upsertEntity(base.messages, event.payload) };
     case "plan.updated":
       return { ...base, plans: upsertEntity(base.plans, event.payload) };
     case "turn-item.updated": {

@@ -562,6 +562,27 @@ const DismissedFallbackWindowSchema = Schema.NullOr(Schema.String);
 
 const ignoreComposerFocus = () => {};
 
+function useThreadErrorSetter({
+  routeThreadRef,
+  routeThreadKey,
+  draftId,
+  serverThread,
+  setLocalServerErrorsByThreadKey,
+  setLocalDraftErrorsByDraftId,
+}: Omit<Parameters<typeof makeThreadErrorSetter>[0], "serverThreadRef"> & {
+  serverThread: Parameters<typeof useActiveThreadRef>[0];
+}) {
+  const serverThreadRef = useActiveThreadRef(serverThread);
+  return makeThreadErrorSetter({
+    routeThreadRef,
+    routeThreadKey,
+    draftId,
+    serverThreadRef,
+    setLocalServerErrorsByThreadKey,
+    setLocalDraftErrorsByDraftId,
+  });
+}
+
 export default function ChatView(props: ChatViewProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -1584,16 +1605,12 @@ export default function ChatView(props: ChatViewProps) {
       ? serverProjection !== null
       : conversationProviderStatus.supportsConversationRollback !== false);
   const phase = derivePhase(activeRuntime);
-  const serverThreadId = serverThread?.id;
-  const serverThreadEnvironmentId = serverThread?.environmentId;
-  const setThreadError = makeThreadErrorSetter({
+  // 异步错误需要保留发起时的路由归属，不能把旧请求的结果写到新会话。
+  const setThreadError = useThreadErrorSetter({
     routeThreadRef,
     routeThreadKey,
     draftId,
-    serverThreadRef:
-      serverThreadId !== undefined && serverThreadEnvironmentId !== undefined
-        ? { threadId: serverThreadId, environmentId: serverThreadEnvironmentId }
-        : null,
+    serverThread,
     setLocalServerErrorsByThreadKey,
     setLocalDraftErrorsByDraftId,
   });
@@ -2024,22 +2041,27 @@ export default function ChatView(props: ChatViewProps) {
   const activeThreadErrorCode = threadErrorIsServerRuntimeError
     ? (serverRuntime?.lastErrorCode ?? null)
     : null;
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- forwards transient thread runtime errors to the unified bottom-right toast center
+  // 本地发送错误也需要展示，只有来自运行时的错误才记入会话的已关闭列表。
+  const threadErrorToastKey =
+    threadErrorBannerKey ?? getThreadErrorBannerKey(routeThreadKey, timelineThreadError, "local");
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 将会话错误同步到全局通知中心。
   useEffect(() => {
-    if (!timelineThreadError || !threadErrorBannerKey || !activeThreadId) {
+    if (!timelineThreadError || !threadErrorToastKey || !activeThreadId) {
       pushedThreadErrorKeyRef.current = null;
       return;
     }
-    if (pushedThreadErrorKeyRef.current === threadErrorBannerKey) return;
-    pushedThreadErrorKeyRef.current = threadErrorBannerKey;
+    if (pushedThreadErrorKeyRef.current === threadErrorToastKey) return;
+    pushedThreadErrorKeyRef.current = threadErrorToastKey;
     pushThreadErrorToast({
-      bannerKey: threadErrorBannerKey,
+      bannerKey: threadErrorToastKey,
       error: timelineThreadError,
       errorClass: activeThreadErrorClass,
       errorCode: activeThreadErrorCode,
       threadRef: activeThreadRef,
       onDismiss: () => {
-        setThreadError(activeThreadId, null);
+        if (pushedThreadErrorKeyRef.current === threadErrorToastKey)
+          setThreadError(activeThreadId, null);
+        if (!threadErrorBannerKey) return;
         dismissThreadErrorBannerForSession(threadErrorBannerKey);
         setThreadErrorBannerDismissTick((tick) => tick + 1);
       },
@@ -2051,6 +2073,7 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadRef,
     setThreadError,
     threadErrorBannerKey,
+    threadErrorToastKey,
     timelineThreadError,
   ]);
 
@@ -2079,6 +2102,7 @@ export default function ChatView(props: ChatViewProps) {
     }
   }, [environmentId, gitStatusCwd, liveIsGitRepo]);
   const isGitRepo = liveIsGitRepo ?? recallCheckoutIsRepo(environmentId, gitStatusCwd) ?? true;
+  const arenaBranch = !embedded && !isBtwThread && isGitRepo ? gitStatusQuery.data?.refName : null;
   // A plain folder holding tracked repositories has turn diffs without being a Git repository.
   const diffAvailable =
     isGitRepo ||
@@ -3198,7 +3222,14 @@ export default function ChatView(props: ChatViewProps) {
   const armFreshSessionStable = useStableCallback(() => armFreshSession(routeThreadKey));
   const handleRestoreThreadBranch = () => {
     if (!canWriteSourceControl) return;
-    if (gitStatusQuery.data?.hasWorkingTreeChanges) {
+    // 分支提示显示后仍可能有新写入。只在最新快照明确干净时直接切换分支。
+    const current = gitStatusAtom && appAtomRegistry.get(gitStatusAtom);
+    if (
+      !current ||
+      current.waiting ||
+      !AsyncResult.isSuccess(current) ||
+      current.value.hasWorkingTreeChanges
+    ) {
       if (activeThreadKey !== null) openBranchRestoreConfirm(activeThreadKey);
       return;
     }
@@ -5113,20 +5144,8 @@ export default function ChatView(props: ChatViewProps) {
                             sideChatAvailable={sideChat.available}
                             sideChatOffered={sideChatsOffered}
                             sideChatDisabledReason={sideChatDisabledReason}
-                            splitArenaContext={
-                              !embedded &&
-                              !isBtwThread &&
-                              activeProject &&
-                              activeProjectCwd &&
-                              isGitRepo &&
-                              gitStatusQuery.data?.refName
-                                ? {
-                                    projectId: activeProject.id,
-                                    projectCwd: activeProjectCwd,
-                                    baseBranch: gitStatusQuery.data.refName,
-                                  }
-                                : null
-                            }
+                            splitArenaProjectCwd={arenaBranch ? activeProjectCwd : null}
+                            splitArenaBaseBranch={arenaBranch ?? null}
                             onFreshSession={
                               freshSessionCommandAvailable ? armFreshSessionStable : undefined
                             }

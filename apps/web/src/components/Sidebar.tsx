@@ -5121,7 +5121,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   delegatedChildren={delegatedChildren}
                                   delegatedTreeExpanded={delegatedTreeExpanded}
                                   delegatedTreeHasRunning={delegatedTreeHasRunning}
-                                  activeDelegatedChildKey={routeThreadKey}
+                                  activeDelegatedChildKey={
+                                    isChildRouteActive ? routeThreadKey : null
+                                  }
                                   localLastVisitedAtById={localLastVisitedAtById}
                                   onToggleDelegatedTree={handleToggleDelegatedTree}
                                   readOpensPullRequestsInRightPanel={

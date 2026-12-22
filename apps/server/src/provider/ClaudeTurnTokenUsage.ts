@@ -64,6 +64,51 @@ export interface ClaudeLedgerUsage {
   readonly outputTokens: number;
 }
 
+export interface ClaudeCumulativeTurnTotals extends ClaudeLedgerUsage {
+  readonly cachedInputTokens: number;
+  readonly cacheCreationTokens: number;
+  readonly reasoningOutputTokens: number;
+}
+
+/** 每个消息的字段是累计值。对同一消息只追加各字段的新高，迟到的旧帧不能让总数回退。 */
+export function createClaudeStepUsageTracker() {
+  const steps = new Map<string | number, ClaudeCumulativeTurnTotals>();
+  const zero: ClaudeCumulativeTurnTotals = {
+    inputTokens: 0,
+    outputTokens: 0,
+    cachedInputTokens: 0,
+    cacheCreationTokens: 0,
+    reasoningOutputTokens: 0,
+  };
+  let totals = zero;
+  return (
+    id: string | undefined,
+    usage: ClaudeCumulativeTurnTotals,
+  ): ClaudeCumulativeTurnTotals => {
+    const key = id ?? steps.size;
+    const previous = steps.get(key) ?? zero;
+    const next = {
+      inputTokens: Math.max(previous.inputTokens, usage.inputTokens),
+      cachedInputTokens: Math.max(previous.cachedInputTokens, usage.cachedInputTokens),
+      cacheCreationTokens: Math.max(previous.cacheCreationTokens, usage.cacheCreationTokens),
+      outputTokens: Math.max(previous.outputTokens, usage.outputTokens),
+      reasoningOutputTokens: Math.max(previous.reasoningOutputTokens, usage.reasoningOutputTokens),
+    };
+    steps.set(key, next);
+    totals = {
+      inputTokens: totals.inputTokens + next.inputTokens - previous.inputTokens,
+      cachedInputTokens:
+        totals.cachedInputTokens + next.cachedInputTokens - previous.cachedInputTokens,
+      cacheCreationTokens:
+        totals.cacheCreationTokens + next.cacheCreationTokens - previous.cacheCreationTokens,
+      outputTokens: totals.outputTokens + next.outputTokens - previous.outputTokens,
+      reasoningOutputTokens:
+        totals.reasoningOutputTokens + next.reasoningOutputTokens - previous.reasoningOutputTokens,
+    };
+    return totals;
+  };
+}
+
 /** Unknown when absent or empty: a process that did model work never reports an empty ledger. */
 export function claudeModelLedger(modelUsage: unknown): ClaudeModelLedger | undefined {
   if (typeof modelUsage !== "object" || modelUsage === null) return undefined;

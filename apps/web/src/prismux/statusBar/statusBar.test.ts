@@ -871,7 +871,7 @@ describe("statusBarUsage compliance and urgency sorting", () => {
         ?.isCustomEndpoint,
     ).toBe(true);
 
-    // 4. Static wiring guard: PrismuxStatusBar fetches `/v1/providers/probe` and passes snapshots to collectStatusBarUsageSummary.
+    // 检查状态栏把提供方交给用量区，后者使用守护进程探测结果生成摘要。
     const webSrc = path.resolve(
       path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")),
       "../..",
@@ -880,8 +880,15 @@ describe("statusBarUsage compliance and urgency sorting", () => {
       path.join(webSrc, "prismux/PrismuxStatusBar.tsx"),
       "utf8",
     );
-    expect(statusBarSource).toContain("/v1/providers/probe");
-    expect(statusBarSource).toContain("providerProbeSnapshots");
+    expect(statusBarSource).toContain("<UsageStatusSegment");
+    expect(statusBarSource).toContain("allProviders={allProviders}");
+    const usageSource = fs.readFileSync(
+      path.join(webSrc, "prismux/statusBar/UsageStatusSegment.tsx"),
+      "utf8",
+    );
+    expect(usageSource).toContain("/v1/providers/probe");
+    expect(usageSource).toContain("providerProbeSnapshots");
+    expect(usageSource).toContain("collectStatusBarUsageSummary(");
   });
 
   it("deduplicates auto-seeded and renamed local DSH ACP rows, keeps distinct ACP agents separate, and guards ACP Antigravity", () => {
@@ -1957,6 +1964,7 @@ describe("statusBarResources and PrismuxDaemonClient unified APIs", () => {
         {
           pid: 1,
           name: "beta",
+          commandLine: "node --token dont-expose-demo",
           role: "child",
           category: "terminal",
           cpuPercent: null,
@@ -1980,6 +1988,7 @@ describe("statusBarResources and PrismuxDaemonClient unified APIs", () => {
         },
       ],
     });
+    expect(JSON.stringify(normalizedRes.processes)).not.toContain("dont-expose-demo");
     expect(sortProcessResources(normalizedRes.processes, "memory").map((p) => p.name)).toEqual([
       "gamma",
       "alpha",
@@ -2129,7 +2138,7 @@ describe("statusBarKeepAwake 3-state machine, persistence & Popover UI", () => {
   it("persists and restores Keep Awake mode safely across restarts", () => {
     const storage = createMemoryStorage();
     expect(loadKeepAwakeMode(storage)).toBe(DEFAULT_KEEP_AWAKE_MODE);
-    expect(DEFAULT_KEEP_AWAKE_MODE).toBe("off");
+    expect(DEFAULT_KEEP_AWAKE_MODE).toBe("agent");
 
     saveKeepAwakeMode("agent", storage);
     expect(loadKeepAwakeMode(storage)).toBe("agent");
@@ -2137,9 +2146,11 @@ describe("statusBarKeepAwake 3-state machine, persistence & Popover UI", () => {
     saveKeepAwakeMode("on", storage);
     expect(loadKeepAwakeMode(storage)).toBe("on");
 
-    // Corrupt / unknown values fall back safely to off.
-    storage.setItem(KEEP_AWAKE_MODE_STORAGE_KEY, "{broken");
+    saveKeepAwakeMode("off", storage);
     expect(loadKeepAwakeMode(storage)).toBe("off");
+
+    storage.setItem(KEEP_AWAKE_MODE_STORAGE_KEY, "{broken");
+    expect(loadKeepAwakeMode(storage)).toBe(DEFAULT_KEEP_AWAKE_MODE);
 
     storage.setItem(KEEP_AWAKE_MODE_STORAGE_KEY, JSON.stringify({ mode: "agent" }));
     expect(loadKeepAwakeMode(storage)).toBe("agent");
@@ -2363,7 +2374,9 @@ describe("statusBarKeepAwake 3-state machine, persistence & Popover UI", () => {
       path.join(webSrc, "prismux/updates/PrismuxAutoUpdateHost.tsx"),
       "utf8",
     );
-    expect(updateHostSource).toContain("bottom-[calc(var(--pmx-status-bar-height,20px)+12px)]");
+    expect(updateHostSource).toContain("toastManager.add(");
+    const toastSource = fs.readFileSync(path.join(webSrc, "components/ui/toast.tsx"), "utf8");
+    expect(toastSource).toContain("bottom-[calc(var(--pmx-status-bar-height,20px)+12px)]");
     expect(updateHostSource).not.toContain("right-4 bottom-9");
 
     const drawerSource = fs.readFileSync(

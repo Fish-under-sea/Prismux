@@ -7,16 +7,8 @@ import {
   type ProviderInstanceId,
   type ServerProvider,
 } from "@prismux/core-contracts";
-import { makeWindow } from "@prismux/core-shared/usageFormat";
 import { useRouterState } from "@tanstack/react-router";
-import {
-  CheckIcon,
-  CoffeeIcon,
-  CpuIcon,
-  GaugeIcon,
-  NetworkIcon,
-  RefreshCwIcon,
-} from "lucide-react";
+import { CheckIcon, CoffeeIcon, CpuIcon, NetworkIcon, RefreshCwIcon } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -27,7 +19,7 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 
-import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
+import { Popover, PopoverTrigger } from "~/components/ui/popover";
 import {
   getClientSettings,
   subscribeClientSettings,
@@ -48,7 +40,6 @@ import { useProject, useQuietThreadProjection, useQuietThreadShells } from "~/st
 import { environmentPresentations } from "~/state/presentation";
 import { serverEnvironment } from "~/state/server";
 import { runningThreadKeepAliveAtom } from "~/state/threads";
-import { useUsage } from "~/state/usage";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { resolveThreadRouteRef } from "~/threadRoutes";
 import { AgentBrandLogo } from "./agentBrand";
@@ -100,14 +91,7 @@ import {
   formatCpuPercent,
   normalizeResourcesSummary,
 } from "./statusBar/statusBarResources";
-import {
-  collectStatusBarUsageSummary,
-  formatCompactUsageTokens,
-  isSameUsageWindow,
-  resolveServerProviderUsageKind,
-  STATUS_BAR_USAGE_AUTO_REFRESH_INTERVAL_MS,
-  type PrismuxProviderProbeSnapshot,
-} from "./statusBar/statusBarUsage";
+import { STATUS_BAR_USAGE_AUTO_REFRESH_INTERVAL_MS } from "./statusBar/statusBarUsage";
 import {
   DEFAULT_STATUS_BAR_VISIBILITY,
   loadStatusBarVisibility,
@@ -117,7 +101,8 @@ import {
   type StatusBarSegmentId,
   type StatusBarVisibility,
 } from "./statusBar/statusBarVisibility";
-import { UsageStatusPopover } from "./statusBar/UsageStatusPopover";
+import { StatusBarPopoverPopup } from "./statusBar/StatusBarPopoverPopup";
+import { UsageStatusSegment } from "./statusBar/UsageStatusSegment";
 import { useResetCountdownClock } from "./statusBar/useResetCountdownClock";
 import { usePrismuxTraySync } from "./usePrismuxTraySync";
 
@@ -149,9 +134,6 @@ const RESOURCES_OPEN_POLL_MS = 3_000;
 const RESOURCES_IDLE_POLL_MS = 15_000;
 const RESOURCES_EARLY_WARMUP_MS = 1_200;
 
-const STATUS_POPOVER_POPUP_CLASS =
-  "overflow-hidden rounded-xl border border-border bg-popover bg-clip-padding p-0 shadow-xl before:hidden";
-
 function quotaMiniBarColorClass(tone: QuotaTone): string {
   switch (tone) {
     case "critical":
@@ -161,11 +143,6 @@ function quotaMiniBarColorClass(tone: QuotaTone): string {
     default:
       return "bg-[#22c55e]";
   }
-}
-
-interface DaemonProvidersProbeResponse {
-  readonly ok?: boolean;
-  readonly providers?: readonly PrismuxProviderProbeSnapshot[];
 }
 
 export interface PrismuxStatusBarProps {
@@ -210,13 +187,6 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
   const [liveResources, setLiveResources] = useState<DaemonSystemResourcesResponse | null>(null);
   const [manualResourcesLoading, setManualResourcesLoading] = useState(false);
   const [liveResourcesError, setLiveResourcesError] = useState<string | null>(null);
-  const [usageRefreshing, setUsageRefreshing] = useState(false);
-  const [usageLastRefreshedAt, setUsageLastRefreshedAt] = useState<number | null>(null);
-  const usageRefreshInflightRef = useRef<Promise<void> | null>(null);
-  const [providerProbeSnapshots, setProviderProbeSnapshots] = useState<
-    readonly PrismuxProviderProbeSnapshot[]
-  >([]);
-  const providerProbeInflightRef = useRef<Promise<void> | null>(null);
   const [daemonQuota, setDaemonQuota] = useState<DaemonOfficialQuotaSummaryResponse | null>(
     initialDaemonQuota,
   );
@@ -305,23 +275,6 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
     };
   }, [presentations]);
 
-  // 7-day local usage summary (also exposes today's bucket) for custom-endpoint & all providers.
-  // Skip eager cold-start transcript scanning when usage pill is hidden; defer background scan
-  // by 2.5s on boot unless the user opens the usage popover immediately.
-  const [usageWindow, setUsageWindow] = useState(() => makeWindow(7, undefined, "day"));
-  const [usageBootReady, setUsageBootReady] = useState(false);
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- defers initial 7-day transcript scan until after cold-boot settle
-  useEffect(() => {
-    if (!visibility.usage || usageBootReady) return;
-    const timer = setTimeout(() => {
-      setUsageBootReady(true);
-    }, 2_500);
-    return () => clearTimeout(timer);
-  }, [usageBootReady, visibility.usage]);
-  const usageView = useUsage(usageWindow, null, undefined, {
-    enabled: visibility.usage && (usageBootReady || usageOpen),
-  });
-  const mergedUsage = usageView.shown?.merged ?? usageView.merged;
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
@@ -380,88 +333,9 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
     };
   }, [quotaOpen]);
 
-  const configuredProbeProviderIds = useMemo(() => {
-    const ids: string[] = [];
-    const seen = new Set<string>();
-    for (const provider of allProviders) {
-      if (!provider.enabled) continue;
-      const kind = resolveServerProviderUsageKind(
-        provider,
-        statusBarProviderDisplayOptions.entries,
-      );
-      const normalized = kind.trim().toLowerCase();
-      if (!normalized || seen.has(normalized)) continue;
-      seen.add(normalized);
-      ids.push(normalized);
-    }
-    ids.sort();
-    return ids;
-  }, [allProviders, statusBarProviderDisplayOptions.entries]);
-
   const daemonReady = Boolean(runtime?.daemonInfo.ready);
   const daemonClient = runtime?.daemon ?? null;
 
-  const fetchProviderProbeSnapshots = useCallback(
-    async (refresh = false) => {
-      if (!daemonReady) return;
-      if (typeof daemonClient?.requestJson !== "function") return;
-      if (providerProbeInflightRef.current && !refresh) {
-        await providerProbeInflightRef.current;
-        return;
-      }
-      const params = new URLSearchParams();
-      if (refresh) params.set("refresh", "1");
-      if (configuredProbeProviderIds.length > 0) {
-        params.set("providers", configuredProbeProviderIds.join(","));
-      }
-      const qs = params.toString();
-      const endpoint = qs ? `/v1/providers/probe?${qs}` : "/v1/providers/probe";
-      const run = daemonClient.requestJson<DaemonProvidersProbeResponse>(endpoint).then(
-        (response) => {
-          if (Array.isArray(response?.providers)) {
-            setProviderProbeSnapshots(response.providers);
-          }
-        },
-        () => {
-          // Keep previous snapshots / ServerProvider fallback if daemon probe is temporarily unavailable.
-        },
-      );
-      providerProbeInflightRef.current = run;
-      await run.finally(() => {
-        if (providerProbeInflightRef.current === run) {
-          providerProbeInflightRef.current = null;
-        }
-      });
-    },
-    [configuredProbeProviderIds, daemonClient, daemonReady],
-  );
-
-  // Lightweight single-shot `/v1/providers/probe` read on mount/daemon-ready (zero polling timer).
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- Fetches authoritative provider auth probe snapshot once when local daemon becomes ready.
-  useEffect(() => {
-    if (!runtime?.daemonInfo.ready) return;
-    void fetchProviderProbeSnapshots(false);
-  }, [fetchProviderProbeSnapshots, runtime?.daemonInfo.ready]);
-
-  const usageSummary = useMemo(
-    () =>
-      collectStatusBarUsageSummary(
-        allProviders,
-        quotaNow,
-        mergedUsage,
-        usageWindow.untilDay,
-        providerProbeSnapshots,
-        statusBarProviderDisplayOptions,
-      ),
-    [
-      allProviders,
-      mergedUsage,
-      providerProbeSnapshots,
-      quotaNow,
-      statusBarProviderDisplayOptions,
-      usageWindow.untilDay,
-    ],
-  );
   const quotaSummary = useMemo(
     () =>
       aggregateQuotaSummary(
@@ -473,17 +347,6 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
       ),
     [agyCredits, allProviders, daemonQuota, quotaNow, statusBarProviderDisplayOptions],
   );
-  const effectiveUsageLastRefreshedAt = useMemo(() => {
-    let latest: number | null = usageLastRefreshedAt;
-    for (const env of usageView.selectedEnvironments) {
-      if (env.summary === null) continue;
-      const parsed = Date.parse(env.summary.readAt);
-      if (Number.isFinite(parsed) && (latest === null || parsed > latest)) {
-        latest = parsed;
-      }
-    }
-    return latest;
-  }, [usageLastRefreshedAt, usageView.selectedEnvironments]);
   const effectiveQuotaLastRefreshedAt = useMemo(() => {
     let latest: number | null = quotaSummary.fetchedAt;
     for (const agent of quotaSummary.availableAgents) {
@@ -1139,62 +1002,6 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
     }
   }, [nonAgyProviderAuthSignature, refreshUpstreamProvidersQuota, runtime?.occluded]);
 
-  const runUsageRefresh = useStableCallback(async (mode: "manual" | "auto") => {
-    if (usageRefreshInflightRef.current) {
-      if (mode === "auto") return;
-      await usageRefreshInflightRef.current;
-      return;
-    }
-    const nextWindow = makeWindow(7, undefined, "day");
-    setUsageWindow((prev) => (isSameUsageWindow(prev, nextWindow) ? prev : nextWindow));
-    if (mode === "manual") {
-      setUsageRefreshing(true);
-    }
-    const run = usageView
-      .refresh(nextWindow, {
-        pricingRefreshMode: mode === "manual" ? "background" : "skip",
-      })
-      .then(() => {
-        setUsageLastRefreshedAt(Date.now());
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (usageRefreshInflightRef.current === run) {
-          usageRefreshInflightRef.current = null;
-        }
-        if (mode === "manual") {
-          setUsageRefreshing(false);
-        }
-      });
-    usageRefreshInflightRef.current = run;
-    if (mode === "manual") {
-      // Refresh provider auth metadata in background without stalling immediate token hot-reload.
-      void fetchProviderProbeSnapshots(false);
-    }
-    await run;
-  });
-
-  const handleRefreshUsage = async () => {
-    await runUsageRefresh("manual");
-  };
-
-  // Periodic local Today/7-day token telemetry auto-refresh every 30 minutes (never touches quota endpoints).
-  const runScheduledUsageRefresh = useStableCallback(() => {
-    if (typeof document !== "undefined" && document.visibilityState === "hidden") {
-      return;
-    }
-    void runUsageRefresh("auto");
-  });
-
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- Schedules the 30-minute local usage telemetry auto-refresh timer while the status bar usage segment is visible.
-  useEffect(() => {
-    if (!visibility.usage || runtime?.occluded) return;
-    const timer = setInterval(runScheduledUsageRefresh, STATUS_BAR_USAGE_AUTO_REFRESH_INTERVAL_MS);
-    return () => {
-      clearInterval(timer);
-    };
-  }, [runScheduledUsageRefresh, runtime?.occluded, visibility.usage]);
-
   // Native non-passive wheel listener (modeled after Orca StatusBarSurface.tsx):
   // Chromium treats React `onWheel` as passive, so `preventDefault()` requires `{ passive: false }`.
   useEffect(() => {
@@ -1233,7 +1040,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
     setContextMenu({ x, y });
   }, []);
 
-  const handleUsageOpenChange = (open: boolean) => {
+  const handleUsageOpenChange = useStableCallback((open: boolean) => {
     setUsageOpen(open);
     if (open) {
       setQuotaOpen(false);
@@ -1241,12 +1048,9 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
       setKeepAwakeOpen(false);
       setPortsOpen(false);
       setResourcesOpen(false);
-      const nextWindow = makeWindow(7, undefined, "day");
-      setUsageWindow((prev) => (isSameUsageWindow(prev, nextWindow) ? prev : nextWindow));
       setQuotaMinuteTick(Date.now());
-      void fetchProviderProbeSnapshots(false);
     }
-  };
+  });
 
   const handleQuotaOpenChange = (open: boolean) => {
     setQuotaOpen(open);
@@ -1312,7 +1116,6 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
 
   const activePortsState = telemetry?.portsState ?? runtime?.portsState;
   const portsCount = activePortsState?.ports.length ?? 0;
-  const { telemetry: usageTelemetry } = usageSummary;
 
   const effectiveResourcesLoading =
     manualResourcesLoading || Boolean(telemetry?.resourcesLoading ?? runtime?.resourcesLoading);
@@ -1343,63 +1146,15 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
         {/* Left Zone: Local Token Usage Overview + Standalone Official Quota Pill */}
         <div className="flex h-full min-w-0 flex-1 items-center gap-1 overflow-hidden">
           {visibility.usage ? (
-            <Popover open={usageOpen} onOpenChange={handleUsageOpenChange}>
-              <PopoverTrigger
-                render={
-                  <button
-                    type="button"
-                    data-testid="status-bar-usage-trigger"
-                    aria-label="打开用量总览详情"
-                    className="inline-flex h-4 shrink-0 cursor-pointer items-center gap-1 rounded-sm px-1.5 font-medium text-foreground tabular-nums transition-colors hover:bg-accent/70 active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
-                  />
-                }
-              >
-                {usageTelemetry.todayTokens > 0 ? (
-                  <>
-                    <GaugeIcon
-                      aria-hidden
-                      className="size-[11px] shrink-0 text-emerald-600 dark:text-emerald-400"
-                    />
-                    <span>今日 {formatCompactUsageTokens(usageTelemetry.todayTokens)}</span>
-                  </>
-                ) : usageTelemetry.weekTokens > 0 ? (
-                  <>
-                    <GaugeIcon aria-hidden className="size-[11px] shrink-0 text-foreground/80" />
-                    <span>7日 {formatCompactUsageTokens(usageTelemetry.weekTokens)}</span>
-                  </>
-                ) : usageSummary.enabledProviderCount > 0 ? (
-                  <>
-                    <GaugeIcon aria-hidden className="size-[11px] shrink-0 text-muted-foreground" />
-                    <span>用量 · {usageSummary.enabledProviderCount} 提供方</span>
-                  </>
-                ) : (
-                  <>
-                    <GaugeIcon aria-hidden className="size-[11px] shrink-0 text-muted-foreground" />
-                    <span className="text-muted-foreground">用量总览</span>
-                  </>
-                )}
-              </PopoverTrigger>
-              <PopoverPopup
-                {...STATUS_BAR_CONTEXT_MENU_EXEMPT_PROPS}
-                side="top"
-                align="start"
-                sideOffset={8}
-                padding="none"
-                data-pmx-glass-zone="overlays"
-                data-pmx-status-popover="1"
-                className={STATUS_POPOVER_POPUP_CLASS}
-              >
-                <UsageStatusPopover
-                  summary={usageSummary}
-                  now={quotaNow}
-                  lastRefreshedAt={effectiveUsageLastRefreshedAt}
-                  loading={usageRefreshing || usageView.isPending}
-                  onRefresh={handleRefreshUsage}
-                  onClose={() => setUsageOpen(false)}
-                  embeddedInPopover
-                />
-              </PopoverPopup>
-            </Popover>
+            <UsageStatusSegment
+              allProviders={allProviders}
+              statusBarProviderDisplayOptions={statusBarProviderDisplayOptions}
+              daemonClient={daemonReady ? daemonClient : null}
+              occluded={Boolean(runtime?.occluded)}
+              quotaNow={quotaNow}
+              usageOpen={usageOpen}
+              onOpenChange={handleUsageOpenChange}
+            />
           ) : null}
 
           {showQuotaCapsule && quotaDisplay ? (
@@ -1488,16 +1243,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
                     ))}
                   </span>
                 </PopoverTrigger>
-                <PopoverPopup
-                  {...STATUS_BAR_CONTEXT_MENU_EXEMPT_PROPS}
-                  side="top"
-                  align="start"
-                  sideOffset={8}
-                  padding="none"
-                  data-pmx-glass-zone="overlays"
-                  data-pmx-status-popover="1"
-                  className={STATUS_POPOVER_POPUP_CLASS}
-                >
+                <StatusBarPopoverPopup align="start">
                   <QuotaStatusPopover
                     key={quotaPopoverSession}
                     summary={quotaSummary}
@@ -1510,7 +1256,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
                     onRefresh={handleRefreshQuota}
                     embeddedInPopover
                   />
-                </PopoverPopup>
+                </StatusBarPopoverPopup>
               </Popover>
 
               <button
@@ -1587,16 +1333,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
                   )}
                 />
               </PopoverTrigger>
-              <PopoverPopup
-                {...STATUS_BAR_CONTEXT_MENU_EXEMPT_PROPS}
-                side="top"
-                align="end"
-                sideOffset={8}
-                padding="none"
-                data-pmx-glass-zone="overlays"
-                data-pmx-status-popover="1"
-                className={STATUS_POPOVER_POPUP_CLASS}
-              >
+              <StatusBarPopoverPopup align="end">
                 <KeepAwakeStatusPopover
                   state={keepAwakeState}
                   onSelectMode={handleSelectKeepAwakeMode}
@@ -1604,7 +1341,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
                   error={keepAwakeError}
                   embeddedInPopover
                 />
-              </PopoverPopup>
+              </StatusBarPopoverPopup>
             </Popover>
           ) : null}
 
@@ -1632,16 +1369,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
                 />
                 <span>Ports ({portsCount})</span>
               </PopoverTrigger>
-              <PopoverPopup
-                {...STATUS_BAR_CONTEXT_MENU_EXEMPT_PROPS}
-                side="top"
-                align="end"
-                sideOffset={8}
-                padding="none"
-                data-pmx-glass-zone="overlays"
-                data-pmx-status-popover="1"
-                className={STATUS_POPOVER_POPUP_CLASS}
-              >
+              <StatusBarPopoverPopup align="end">
                 <PortsStatusPopover
                   state={activePortsState ?? INITIAL_PORTS_SCAN_STATE}
                   activeWorkspaceRoot={activeWorkspaceRoot}
@@ -1658,7 +1386,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
                   onOpenUrl={handleOpenPortUrl}
                   embeddedInPopover
                 />
-              </PopoverPopup>
+              </StatusBarPopoverPopup>
             </Popover>
           ) : null}
 
@@ -1680,16 +1408,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
                   {formatBytesCompact(resourcesSummary.memoryBytes)}
                 </span>
               </PopoverTrigger>
-              <PopoverPopup
-                {...STATUS_BAR_CONTEXT_MENU_EXEMPT_PROPS}
-                side="top"
-                align="end"
-                sideOffset={8}
-                padding="none"
-                data-pmx-glass-zone="overlays"
-                data-pmx-status-popover="1"
-                className={STATUS_POPOVER_POPUP_CLASS}
-              >
+              <StatusBarPopoverPopup align="end">
                 <ResourcesStatusPopover
                   raw={effectiveResources}
                   loading={effectiveResourcesLoading}
@@ -1708,7 +1427,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
                   }}
                   embeddedInPopover
                 />
-              </PopoverPopup>
+              </StatusBarPopoverPopup>
             </Popover>
           ) : null}
         </div>

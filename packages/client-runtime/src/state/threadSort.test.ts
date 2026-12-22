@@ -1,5 +1,5 @@
 import { RunId } from "@prismux/core-contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   generateSpreadPinOrderKeys,
@@ -7,6 +7,7 @@ import {
   planPinnedReorder,
   resolveSettledThreadTimestamp,
   sortActiveThreadsByOrderKey,
+  sortPinnedThreadsByOrderKey,
   sortSettledThreads,
   sortThreads,
   type SettledThreadTimestampInput,
@@ -14,6 +15,25 @@ import {
 } from "./threadSort.ts";
 
 type TestThread = { readonly id: string } & ThreadSortInput;
+
+it("重复绘制共用 UTC 时间，置顶和活动分组方向相反且不修改输入", () => {
+  const iso = "2032-06-03T00:01:56.123Z";
+  const pinned = Object.freeze({ id: "b", createdAt: iso, pinOrderKey: "a", activeOrderKey: "b" });
+  const rows = Object.freeze([
+    pinned,
+    { id: "a", createdAt: iso },
+    { id: "c", createdAt: "invalid" },
+  ]);
+  const parse = vi.spyOn(Date, "parse");
+  try {
+    expect(sortPinnedThreadsByOrderKey(rows).map((t) => t.id)).toEqual(["b", "a", "c"]);
+    expect(sortActiveThreadsByOrderKey(rows).map((t) => t.id)).toEqual(["a", "c", "b"]);
+    expect(parse.mock.calls.filter(([input]) => input === iso).length).toBeLessThanOrEqual(1);
+    expect(rows[0]).toBe(pinned);
+  } finally {
+    parse.mockRestore();
+  }
+});
 
 function makeThread(overrides: Partial<TestThread> = {}): TestThread {
   return {

@@ -1,7 +1,7 @@
+import type { ThreadStructure } from "@prismux/client-runtime/state/shell";
 import type {
   ChatAttachment,
   DiscoveredLocalServer,
-  OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadShell,
   RunId,
   ScheduledTask,
@@ -592,7 +592,7 @@ function clampNonNegativeInt(value: number | null | undefined): number {
 export function extractOverviewModifiedFiles(input: {
   readonly diffStats?: OverviewDiffStats | null | undefined;
   readonly gitStatus?: VcsStatusResult | null | undefined;
-  readonly projection?: OrchestrationV2ThreadProjection | null | undefined;
+  readonly projection?: ThreadStructure | null | undefined;
 }): ReadonlyArray<OverviewModifiedFileItem> {
   const byPath = new Map<
     string,
@@ -722,7 +722,7 @@ export function resolveOverviewDiffStats(input: {
     | null
     | undefined;
   readonly modifiedFiles?: ReadonlyArray<OverviewModifiedFileItem> | undefined;
-  readonly projection?: OrchestrationV2ThreadProjection | null | undefined;
+  readonly projection?: ThreadStructure | null | undefined;
 }): { readonly insertions: number; readonly deletions: number; readonly fileCount: number } {
   let maxCheckpointAdditions = 0;
   let maxCheckpointDeletions = 0;
@@ -814,7 +814,7 @@ function isRunningSubagentStatus(status: string): boolean {
 }
 
 export function extractOverviewSubagents(input: {
-  readonly projection?: OrchestrationV2ThreadProjection | null | undefined;
+  readonly projection?: ThreadStructure | null | undefined;
   readonly relationshipShells?: ReadonlyArray<OrchestrationV2ThreadShell> | undefined;
   readonly currentThreadId: ThreadId;
   readonly activeOnly?: boolean;
@@ -977,7 +977,7 @@ export function extractOverviewBackgroundTasks(input: {
   readonly terminalSessions?: ReadonlyArray<KnownTerminalSession> | undefined;
   readonly scheduledTasks?: ReadonlyArray<ScheduledTask> | undefined;
   readonly discoveredServers?: ReadonlyArray<DiscoveredLocalServer> | undefined;
-  readonly projection?: OrchestrationV2ThreadProjection | null | undefined;
+  readonly projection?: ThreadStructure | null | undefined;
   readonly currentThreadId: ThreadId;
   readonly activeOnly?: boolean;
 }): ReadonlyArray<OverviewBackgroundTaskItem> {
@@ -1184,7 +1184,7 @@ function finalizeOverviewGoals(
 }
 
 export function extractOverviewGoals(input: {
-  readonly projection?: OrchestrationV2ThreadProjection | null | undefined;
+  readonly projection?: ThreadStructure | null | undefined;
   readonly activeOnly?: boolean;
 }): OverviewGoalsSummary {
   const activeOnly = input.activeOnly !== false;
@@ -1310,7 +1310,7 @@ function isMarkdownFilePath(path: string): boolean {
 }
 
 export function extractOverviewArtifacts(input: {
-  readonly projection?: OrchestrationV2ThreadProjection | null | undefined;
+  readonly projection?: ThreadStructure | null | undefined;
   readonly modifiedFiles?: ReadonlyArray<OverviewModifiedFileItem> | undefined;
   readonly activeOnly?: boolean;
 }): ReadonlyArray<OverviewArtifactItem> {
@@ -1421,7 +1421,7 @@ export function extractOverviewArtifacts(input: {
 }
 
 export function extractOverviewUploads(input: {
-  readonly projection?: OrchestrationV2ThreadProjection | null | undefined;
+  readonly projection?: ThreadStructure | null | undefined;
   readonly threadAttachments?: ReadonlyArray<ChatAttachment> | undefined;
 }): ReadonlyArray<OverviewUploadItem> {
   const uploads: OverviewUploadItem[] = [];
@@ -1525,7 +1525,7 @@ function asPlainObject(value: unknown): Record<string, unknown> | null {
  * in the current session. Complies with AGENTS.md Red Line #2 (never a Skill Center).
  */
 export function extractOverviewUsedSkills(input: {
-  readonly projection?: OrchestrationV2ThreadProjection | null | undefined;
+  readonly projection?: ThreadStructure | null | undefined;
 }): ReadonlyArray<OverviewUsedSkillItem> {
   const projection = input.projection;
   if (!projection) return [];
@@ -1673,7 +1673,7 @@ function extractInjectedMcpServersFromText(text: string): ReadonlyArray<string> 
  * and external MCP integrations (`toolSource.key = "mcp:*"`, `mcp__<server>__<tool>`, `call_mcp_tool`).
  */
 export function extractOverviewMcpUsage(input: {
-  readonly projection?: OrchestrationV2ThreadProjection | null | undefined;
+  readonly projection?: ThreadStructure | null | undefined;
 }): OverviewMcpSummary {
   const projection = input.projection;
   if (!projection) {
@@ -1955,7 +1955,7 @@ function normalizeExternalHttpUrl(
 }
 
 export function extractOverviewLinks(input: {
-  readonly projection?: OrchestrationV2ThreadProjection | null | undefined;
+  readonly projection?: ThreadStructure | null | undefined;
 }): ReadonlyArray<OverviewLinkItem> {
   const projection = input.projection;
   if (!projection) return [];
@@ -2019,7 +2019,7 @@ export function extractOverviewLinks(input: {
 export function buildSideQuestionContextSummary(input: {
   readonly threadTitle?: string | null | undefined;
   readonly cwd?: string | null | undefined;
-  readonly projection?: OrchestrationV2ThreadProjection | null | undefined;
+  readonly projection?: ThreadStructure | null | undefined;
   readonly modifiedFiles?: ReadonlyArray<OverviewModifiedFileItem> | undefined;
   readonly maxChars?: number | undefined;
 }): string {

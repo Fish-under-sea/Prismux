@@ -1,9 +1,9 @@
+import type { ThreadStructure } from "@prismux/client-runtime/state/shell";
 import type {
   ChatAttachment,
   EnvironmentId,
   ModelSelection,
   OrchestrationMessageContext,
-  OrchestrationV2ThreadProjection,
   ThreadId,
 } from "@prismux/core-contracts";
 import { scopeThreadRef } from "@prismux/client-runtime/environment";
@@ -89,7 +89,7 @@ export interface UseSideQuestionControllerInput {
   readonly isServerThread: boolean;
   readonly sideChatAvailable: boolean;
   readonly sideChatDisabledReason?: string | null | undefined;
-  readonly projection: OrchestrationV2ThreadProjection | null;
+  readonly projection: ThreadStructure | null;
   readonly modifiedFiles: ReadonlyArray<OverviewModifiedFileItem>;
   readonly onOpenSideChat?:
     | ((message?: {

@@ -27,7 +27,7 @@ const status = (changes: Partial<VcsStatusResult> = {}) =>
   } satisfies VcsStatusResult);
 
 describe("chatGitStatusAtom", () => {
-  it("notifies only when a field the chat view reads changes", () => {
+  it("只推送渲染需要的分支、仓库和 PR 变化，事件处理仍能读取最新工作区状态", () => {
     const registry = AtomRegistry.make();
     const source = Atom.make<AsyncResult.AsyncResult<VcsStatusResult, never>>(status());
     const selected = chatGitStatusAtom(source as never);
@@ -46,7 +46,10 @@ describe("chatGitStatusAtom", () => {
     expect(notified).toHaveLength(1);
 
     registry.set(source, status({ refName: "feature", hasWorkingTreeChanges: false }));
-    expect(notified).toHaveLength(2);
+    expect(notified).toHaveLength(1);
+    expect(AsyncResult.getOrElse(registry.get(source), () => null)?.hasWorkingTreeChanges).toBe(
+      false,
+    );
 
     const pr = () => ({
       number: 42,
@@ -58,10 +61,17 @@ describe("chatGitStatusAtom", () => {
     });
     const linked = { refName: "feature", hasWorkingTreeChanges: false };
     registry.set(source, status({ ...linked, pr: pr() }));
-    expect(notified).toHaveLength(3);
+    expect(notified).toHaveLength(2);
 
     // A new object with the same data, as each remote status refresh sends.
     registry.set(source, status({ ...linked, pr: pr() }));
+    expect(notified).toHaveLength(2);
+    registry.set(source, status({ ...linked, hasWorkingTreeChanges: true, pr: pr() }));
+    expect(notified).toHaveLength(2);
+    expect(AsyncResult.getOrElse(registry.get(source), () => null)?.hasWorkingTreeChanges).toBe(
+      true,
+    );
+    registry.set(source, status({ ...linked, isRepo: false, pr: pr() }));
     expect(notified).toHaveLength(3);
     unsubscribe();
   });

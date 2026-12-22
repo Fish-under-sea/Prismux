@@ -206,9 +206,21 @@ export function useChildThreadInputs(ref: ScopedThreadRef | null) {
   );
 }
 
-export function useThreadProjection(ref: ScopedThreadRef | null): EnvironmentThread | null {
+export function useThreadProjection(ref: ScopedThreadRef | null): EnvironmentThread | null;
+export function useThreadProjection(
+  ref: ScopedThreadRef | null,
+  view: "overview",
+): EnvironmentThreadStructure | null;
+export function useThreadProjection(
+  ref: ScopedThreadRef | null,
+  view?: "overview",
+): EnvironmentThreadStructure | null {
   return useAtomValue(
-    ref === null ? EMPTY_THREAD_PROJECTION_ATOM : environmentThreadDetails.threadAtom(ref),
+    ref === null
+      ? EMPTY_THREAD_PROJECTION_ATOM
+      : view === "overview"
+        ? environmentThreadDetails.threadWithMessagesAtom(ref)
+        : environmentThreadDetails.threadAtom(ref),
   );
 }
 

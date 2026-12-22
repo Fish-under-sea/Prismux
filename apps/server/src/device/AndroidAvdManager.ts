@@ -1,5 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
-import * as NodeChildProcess from "node:child_process";
+import { runDeviceTool } from "./DeviceToolProcess.ts";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -275,61 +275,6 @@ export async function repairAvdConfigBeforeBoot(
   return true;
 }
 
-function execAsync(
-  command: string,
-  args: ReadonlyArray<string>,
-  options: {
-    readonly env?: NodeJS.ProcessEnv;
-    readonly timeoutMs?: number;
-    readonly stdinText?: string;
-    readonly shell?: boolean;
-  } = {},
-): Promise<{ readonly code: number; readonly stdout: string; readonly stderr: string }> {
-  return new Promise((resolve) => {
-    const child = NodeChildProcess.spawn(command, [...args], {
-      env: options.env ?? process.env,
-      windowsHide: true,
-      shell: options.shell ?? false,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    let stdout = "";
-    let stderr = "";
-    let settled = false;
-    const finish = (code: number) => {
-      if (settled) return;
-      settled = true;
-      if (timer) clearTimeout(timer);
-      resolve({ code, stdout, stderr });
-    };
-    const timer =
-      options.timeoutMs !== undefined
-        ? setTimeout(() => {
-            try {
-              child.kill("SIGKILL");
-            } catch {}
-            finish(124);
-          }, options.timeoutMs)
-        : null;
-    child.stdout?.on("data", (chunk: Buffer) => {
-      if (stdout.length < 256_000) stdout += chunk.toString("utf8");
-    });
-    child.stderr?.on("data", (chunk: Buffer) => {
-      if (stderr.length < 256_000) stderr += chunk.toString("utf8");
-    });
-    child.on("error", (err) => {
-      stderr += err.message;
-      finish(1);
-    });
-    child.on("close", (code) => {
-      finish(code ?? 1);
-    });
-    if (options.stdinText !== undefined) {
-      child.stdin?.write(options.stdinText);
-    }
-    child.stdin?.end();
-  });
-}
-
 /** Normalizes a host proxy string into an Android emulator reachable `host:port` (loopback -> `10.0.2.2`). */
 export function normalizeProxyForAndroidEmulator(
   rawProxy: string | null | undefined,
@@ -377,8 +322,8 @@ export async function detectHostHttpProxy(
   if (isWin) {
     const regKey = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
     const [enableRes, serverRes] = await Promise.all([
-      execAsync("reg.exe", ["query", regKey, "/v", "ProxyEnable"], { timeoutMs: 2_500 }),
-      execAsync("reg.exe", ["query", regKey, "/v", "ProxyServer"], { timeoutMs: 2_500 }),
+      runDeviceTool("reg.exe", ["query", regKey, "/v", "ProxyEnable"], { timeoutMs: 2_500 }),
+      runDeviceTool("reg.exe", ["query", regKey, "/v", "ProxyServer"], { timeoutMs: 2_500 }),
     ]);
     const enabled =
       enableRes.code === 0 && /ProxyEnable\s+REG_DWORD\s+0x1/iu.test(enableRes.stdout);
@@ -608,13 +553,13 @@ export async function createLocalAvd(options: {
   if (!isAndroidSystemImageComplete(options.sdkRoot, systemImage)) {
     await cleanIncompleteSystemImageDir(options.sdkRoot, systemImage);
     const yesFeed = "y\n".repeat(40);
-    await execAsync(sdkmanager, [`--sdk_root=${options.sdkRoot}`, "--licenses"], {
+    await runDeviceTool(sdkmanager, [`--sdk_root=${options.sdkRoot}`, "--licenses"], {
       env: options.env,
       stdinText: yesFeed,
       timeoutMs: 60_000,
       shell: windows,
     });
-    const installRes = await execAsync(
+    const installRes = await runDeviceTool(
       sdkmanager,
       [`--sdk_root=${options.sdkRoot}`, `platforms;android-${apiLevel}`, systemImage],
       {
@@ -630,7 +575,7 @@ export async function createLocalAvd(options: {
       );
     }
   }
-  let createRes = await execAsync(
+  let createRes = await runDeviceTool(
     avdmanager,
     ["create", "avd", "--force", "-n", name, "-k", systemImage, "-d", "pixel_7"],
     {
@@ -641,7 +586,7 @@ export async function createLocalAvd(options: {
     },
   );
   if (createRes.code !== 0) {
-    createRes = await execAsync(
+    createRes = await runDeviceTool(
       avdmanager,
       ["create", "avd", "--force", "-n", name, "-k", systemImage],
       {
@@ -686,13 +631,13 @@ export async function upgradeAndroidSystemImages(options: {
     throw new Error(`sdkmanager was not found under ${options.sdkRoot}.`);
   }
   const yesFeed = "y\n".repeat(40);
-  await execAsync(sdkmanager, [`--sdk_root=${options.sdkRoot}`, "--update"], {
+  await runDeviceTool(sdkmanager, [`--sdk_root=${options.sdkRoot}`, "--update"], {
     env: options.env,
     stdinText: yesFeed,
     timeoutMs: 12 * 60_000,
     shell: windows,
   });
-  const installRes = await execAsync(
+  const installRes = await runDeviceTool(
     sdkmanager,
     [
       `--sdk_root=${options.sdkRoot}`,

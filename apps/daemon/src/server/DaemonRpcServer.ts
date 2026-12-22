@@ -11,6 +11,7 @@ type ServerResponse = NodeHttp.ServerResponse;
 type AddressInfo = NodeNet.AddressInfo;
 type Duplex = NodeStream.Duplex;
 import type { CordisPluginHost } from "@prismux/cordis-kernel";
+import { allowApprovalBridge } from "../plugins/ApprovalBridgePolicy.js";
 import { ForwardIdentityGuard, type SqliteMemoryStore } from "@prismux/memory-core";
 import {
   CHIEF_SESSION_SOURCES,
@@ -4076,6 +4077,17 @@ export class DaemonRpcServer {
         });
         return true;
       }
+      const isApprovalRoute =
+        targetPluginId === "atoll" &&
+        ((upperMethod === "POST" && ["/sessions", "/ask", "/cancel"].includes(subPath)) ||
+          (matchMethod === "GET" && subPath === "/status"));
+      const approvalRecord = isApprovalRoute
+        ? this.pluginHost.getRecord(targetPluginId)
+        : undefined;
+      if (isApprovalRoute && !allowApprovalBridge(approvalRecord)) {
+        writeJsonResponse(res, 403, { ok: false, code: "PLUGIN_APPROVAL_DENIED" });
+        return true;
+      }
       const parsedBody =
         upperMethod === "POST" || upperMethod === "PUT" || upperMethod === "DELETE"
           ? await readJsonBody(req)
@@ -4091,14 +4103,36 @@ export class DaemonRpcServer {
           pathname: string;
           pluginId: string;
           query: Record<string, string>;
+          signal?: AbortSignal;
         },
       ) => Promise<unknown> | unknown;
-      const output = await routeHandler(parsedBody, {
-        method: upperMethod,
-        pathname: canonicalPluginPath,
-        pluginId: targetPluginId,
-        query: queryRecord,
-      });
+      const controller = isApprovalRoute && subPath === "/ask" ? new AbortController() : undefined;
+      const disconnected = () => controller?.abort();
+      if (controller) res.once("close", disconnected);
+      let output: unknown;
+      try {
+        if (res.destroyed) return true;
+        output = await routeHandler(parsedBody, {
+          method: upperMethod,
+          pathname: canonicalPluginPath,
+          pluginId: targetPluginId,
+          query: queryRecord,
+          ...(controller ? { signal: controller.signal } : {}),
+        });
+      } finally {
+        if (controller) res.off("close", disconnected);
+      }
+      if (res.destroyed) return true;
+      // 等待期间若插件被停用、重载或替换，丢弃原实例的回复。
+      if (
+        isApprovalRoute &&
+        (this.pluginHost.getRecord(targetPluginId) !== approvalRecord ||
+          this.pluginHost.matchRoute(matchMethod, canonicalPluginPath) !== matched ||
+          !allowApprovalBridge(approvalRecord))
+      ) {
+        writeJsonResponse(res, 409, { ok: false, code: "PLUGIN_APPROVAL_REVOKED" });
+        return true;
+      }
       // Keep Daemon's QqGroupPolicyStore synced immediately whenever the user saves QQ authorizedGroups.
       if (
         targetPluginId === "qq" &&

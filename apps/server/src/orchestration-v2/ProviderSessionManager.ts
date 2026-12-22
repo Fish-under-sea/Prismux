@@ -261,6 +261,14 @@ export interface ProviderSessionManagerV2Shape {
     ProviderSessionManagerV2Error
   >;
   readonly isLive: (providerSessionId: ProviderSessionId) => Effect.Effect<boolean>;
+  /** 从当前进程读取已连接的会话。不加载历史或返回原生会话和凭据。 */
+  readonly liveAttachments: Effect.Effect<
+    ReadonlyArray<{
+      readonly threadId: ThreadId;
+      readonly providerInstanceId: ProviderInstanceId;
+      readonly providerSessionId: ProviderSessionId;
+    }>
+  >;
   readonly close: (
     providerSessionId: ProviderSessionId,
   ) => Effect.Effect<void, ProviderSessionManagerV2Error>;
@@ -3391,6 +3399,17 @@ export const layerWithOptions = (
               return exposedRuntime;
             }),
           ),
+        liveAttachments: Ref.get(sessions).pipe(
+          Effect.map((current) =>
+            Array.from(current.values()).flatMap(({ attachedThreadIds, runtime }) =>
+              Array.from(attachedThreadIds, (threadId) => ({
+                threadId,
+                providerInstanceId: runtime.instanceId,
+                providerSessionId: runtime.providerSessionId,
+              })),
+            ),
+          ),
+        ),
         isLive: (providerSessionId) =>
           Ref.get(sessions).pipe(
             Effect.map((current) => current.has(sessionKey(providerSessionId))),

@@ -302,10 +302,16 @@ describe("CoreServerSupervisor", () => {
     const cleaned = sanitizeChildEnv({
       ELECTRON_RUN_AS_NODE: "1",
       ELECTRON_NO_ATTACH_CONSOLE: "1",
+      CODEX_INTERNAL_ORIGINATOR_OVERRIDE: "Codex Desktop",
+      codex_internal_other_host_flag: "foreign",
+      CODEX_HOME: "provider-home",
+      claude_code_entrypoint: "foreign",
+      PRISMUX_THREAD_ID: "foreign-thread",
+      PRISMUX_PI_MCP_EXTENSION_PATH: "foreign-extension",
       OMITTED: undefined,
       KEEP_ME: "ok",
     });
-    assert.deepEqual(cleaned, { KEEP_ME: "ok" });
+    assert.deepEqual(cleaned, { CODEX_HOME: "provider-home", KEEP_ME: "ok" });
 
     const dir = createTempDir("prismux-sup-env-");
     const scriptPath = join(dir, "env-probe.mjs");
