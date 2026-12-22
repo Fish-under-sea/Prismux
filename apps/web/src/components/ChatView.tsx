@@ -2041,22 +2041,27 @@ export default function ChatView(props: ChatViewProps) {
   const activeThreadErrorCode = threadErrorIsServerRuntimeError
     ? (serverRuntime?.lastErrorCode ?? null)
     : null;
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- forwards transient thread runtime errors to the unified bottom-right toast center
+  // 本地发送错误也需要展示，只有来自运行时的错误才记入会话的已关闭列表。
+  const threadErrorToastKey =
+    threadErrorBannerKey ?? getThreadErrorBannerKey(routeThreadKey, timelineThreadError, "local");
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 将会话错误同步到全局通知中心。
   useEffect(() => {
-    if (!timelineThreadError || !threadErrorBannerKey || !activeThreadId) {
+    if (!timelineThreadError || !threadErrorToastKey || !activeThreadId) {
       pushedThreadErrorKeyRef.current = null;
       return;
     }
-    if (pushedThreadErrorKeyRef.current === threadErrorBannerKey) return;
-    pushedThreadErrorKeyRef.current = threadErrorBannerKey;
+    if (pushedThreadErrorKeyRef.current === threadErrorToastKey) return;
+    pushedThreadErrorKeyRef.current = threadErrorToastKey;
     pushThreadErrorToast({
-      bannerKey: threadErrorBannerKey,
+      bannerKey: threadErrorToastKey,
       error: timelineThreadError,
       errorClass: activeThreadErrorClass,
       errorCode: activeThreadErrorCode,
       threadRef: activeThreadRef,
       onDismiss: () => {
-        setThreadError(activeThreadId, null);
+        if (pushedThreadErrorKeyRef.current === threadErrorToastKey)
+          setThreadError(activeThreadId, null);
+        if (!threadErrorBannerKey) return;
         dismissThreadErrorBannerForSession(threadErrorBannerKey);
         setThreadErrorBannerDismissTick((tick) => tick + 1);
       },
@@ -2068,6 +2073,7 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadRef,
     setThreadError,
     threadErrorBannerKey,
+    threadErrorToastKey,
     timelineThreadError,
   ]);
 

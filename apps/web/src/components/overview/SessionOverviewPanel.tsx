@@ -74,6 +74,7 @@ import ProjectScriptsControl, {
 import { OpenInPicker } from "../chat/OpenInPicker";
 import { ThreadDetailsItemsMenuItems } from "../chat/ThreadDetailsItemsMenu";
 import { ThreadDetailsThreadPrRows } from "../chat/ThreadDetailsPrRows";
+import { ThreadDetailsIssueRows } from "../chat/ThreadDetailsIssueRows";
 import { ThreadRepositorySections } from "../chat/ThreadRepositorySections";
 import {
   ThreadDetailsContext,
@@ -1439,6 +1440,13 @@ function SessionOverviewPanelContent(
             }
           />
         </nav>
+
+        {/* 没有 Git 仓库的会话也可关联任务，入口无需打开版本控制菜单。 */}
+        {threadShell?.issues?.length ? (
+          <div data-thread-details-issue-list className="border-t border-border/50 px-1.5 py-1">
+            <ThreadDetailsIssueRows links={threadShell.issues} threadRef={activeThreadRef} />
+          </div>
+        ) : null}
 
         {/* Compact linked pull request strip when the thread is attached to PR(s) */}
         {hasLinkedPullRequests ? (
