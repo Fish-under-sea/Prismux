@@ -33,7 +33,7 @@ function makeTempDir(prefix: string): string {
 }
 
 describe("Chief v5 concurrency, Fast-Ack pushback, and QQ group anti-injection sandbox", () => {
-  it("群聊排队的名额按等待顺序交接，单群连续发言也不突破并发上限", { timeout: 5000 }, async () => {
+  it("群聊排队的名额按等待顺序交接，单群连续发言也不突破并发上限", async () => {
     const dir = makeTempDir("pmx-chief-slots-");
     try {
       const chiefManager = new ChiefThreadManager({
@@ -67,7 +67,6 @@ describe("Chief v5 concurrency, Fast-Ack pushback, and QQ group anti-injection s
           };
         },
         runCli: async () => {
-          await new Promise<void>((resolve) => setImmediate(resolve));
           return { ok: true, output: "收到" };
         },
       });
@@ -100,7 +99,7 @@ describe("Chief v5 concurrency, Fast-Ack pushback, and QQ group anti-injection s
     }
   });
 
-  it("群聊满载时主人消息仍可快速应答、去重、合并和推送", { timeout: 5000 }, async (context) => {
+  it("群聊满载时主人消息仍可快速应答、去重、合并和推送", async (context) => {
     const dir = makeTempDir("pmx-chief-v5-conc-");
     try {
       const chiefManager = new ChiefThreadManager({

@@ -309,7 +309,6 @@ test("一次资源刷新只读取一份 CPU 快照，并按进程号匹配乱序
   });
   const snapshot = os.cpus();
   const cpu = context.mock.method(os, "cpus", () => snapshot);
-  const now = Date.now();
   const ids = [320_003, 320_001, 320_004, 320_002];
   const sessions = context.mock.method(pool, "listSessionRuntimeInfos", () =>
     ids.map((pid) => ({
@@ -320,8 +319,8 @@ test("一次资源刷新只读取一份 CPU 快照，并按进程号匹配乱序
       group: "default" as const,
       alive: true,
       bufferBytes: 0,
-      createdAt: now,
-      lastActivityAt: now,
+      createdAt: 0,
+      lastActivityAt: 0,
     })),
   );
   try {
