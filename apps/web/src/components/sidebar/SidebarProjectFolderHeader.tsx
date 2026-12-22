@@ -8,12 +8,15 @@ import type { ContextMenuSource } from "@prismux/core-contracts";
 import {
   AlertCircleIcon,
   ChevronDownIcon,
+  FileTextIcon,
   FolderGit2Icon,
+  GitBranchIcon,
   GripVerticalIcon,
   LoaderCircleIcon,
   NetworkIcon,
   PinIcon,
   PinOffIcon,
+  RotateCcwIcon,
   SquarePenIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
@@ -38,7 +41,10 @@ import {
   resolvePrimaryPortUrl,
   stopActivationKeyPropagation,
 } from "./sidebarMicroIndicators";
-import type { SidebarDropPlacement } from "./sidebarWorkspaceGrouping";
+import {
+  isDefaultLikeWorkspaceBranch,
+  type SidebarDropPlacement,
+} from "./sidebarWorkspaceGrouping";
 
 const FOLDER_DOT_CLASS_NAME = {
   attention: "bg-warning",
@@ -74,8 +80,17 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   onUnpin?: ((group: SidebarProjectSnapshot) => void) | undefined;
   onCreateWorkspace?: (group: SidebarProjectSnapshot) => void;
   onNewThread?: (group: SidebarProjectSnapshot) => void;
-  /** 无主工作区时在项目标题栏额外展示快捷新建主目录对话按钮 */
+  /** 无主工作区或单主工作区扁平态时在项目标题栏展示快捷新建主目录对话按钮 */
   showQuickNewThreadAction?: boolean;
+  /** 单主工作区自适应扁平态下，在项目头内联展示的当前分支名 */
+  inlineBranch?: string | null | undefined;
+  /** 侧边栏紧凑密度开关 */
+  compactMode?: boolean | undefined;
+  /** 扁平态下直接打开主工作区文件与变更 */
+  onOpenWorkspaceFiles?: (() => void) | undefined;
+  /** 扁平态下当主工作区处于非默认分支时一键切回默认分支 */
+  onResetDefaultBranch?: (() => void) | undefined;
+  isResettingBranch?: boolean | undefined;
   onContextMenu: (
     group: SidebarProjectSnapshot,
     position: { x: number; y: number },
@@ -141,6 +156,17 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   const canReorder = props.canReorder === true;
   const isDragging = canReorder && props.isDragging === true;
   const dropIndicator = canReorder ? (props.dropIndicator ?? null) : null;
+  const inlineBranch = props.inlineBranch?.trim() || null;
+  const canResetDefaultBranch =
+    Boolean(inlineBranch) &&
+    props.onResetDefaultBranch !== undefined &&
+    !isDefaultLikeWorkspaceBranch(inlineBranch);
+  const hasHoverActions = Boolean(
+    props.onCreateWorkspace ||
+    props.onNewThread ||
+    props.onOpenWorkspaceFiles ||
+    canResetDefaultBranch,
+  );
   const dragHandlers = canReorder
     ? {
         draggable: true,
@@ -192,7 +218,8 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           );
         }}
         className={cn(
-          "flex h-7 w-full cursor-pointer items-center gap-2 rounded-(--control-radius) px-2 text-left outline-none transition-[background-color,border-color,box-shadow,transform,scale,opacity] duration-150 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          "flex w-full cursor-pointer items-center gap-2 rounded-(--control-radius) px-2 text-left outline-none transition-[background-color,border-color,box-shadow,transform,scale,opacity] duration-150 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          props.compactMode ? "h-6" : "h-7",
           canReorder && "cursor-grab active:cursor-grabbing",
           isDragging &&
             "scale-[0.98] bg-sidebar-row-active/55 opacity-50 ring-1 ring-primary/45 shadow-xs",
@@ -268,6 +295,16 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         <span className="min-w-0 flex-1 truncate text-sm font-semibold text-sidebar-foreground/95">
           {group.displayName}
         </span>
+        {inlineBranch ? (
+          <span
+            data-testid="sidebar-project-inline-branch"
+            aria-label={inlineBranch}
+            className="inline-flex max-w-24 shrink items-center gap-0.5 truncate rounded-sm px-1 py-0.5 font-mono text-3xs leading-none text-sidebar-muted-foreground/75 transition-opacity group-hover/project-folder:invisible group-has-[[data-sidebar-action-for]:focus]/project-folder:invisible pointer-coarse:invisible"
+          >
+            <GitBranchIcon aria-hidden className="size-2.5 shrink-0 opacity-75" />
+            <span className="truncate">{inlineBranch}</span>
+          </span>
+        ) : null}
         {activeClone && activeClone.phase !== "done" ? (
           <span
             data-testid={`sidebar-project-clone-badge-${group.projectKey}`}
@@ -354,9 +391,53 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           )}
         />
       </button>
-      {/* Sits over the count, which hides on hover or focus, and left of the chevron. */}
-      {props.onCreateWorkspace || props.onNewThread ? (
+      {/* Sits over the inline branch / count, which hide on hover or focus, and left of the chevron. */}
+      {hasHoverActions ? (
         <span className="absolute inset-y-0 right-6 flex items-center gap-0.5 opacity-0 focus-within:opacity-100 group-hover/project-folder:opacity-100 pointer-coarse:opacity-100">
+          {canResetDefaultBranch ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    data-sidebar-action-for={rowId}
+                    data-testid="sidebar-project-reset-branch"
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    disabled={props.isResettingBranch}
+                    aria-label={orcaCopy.resetToDefaultBranchAction}
+                    onClick={() => props.onResetDefaultBranch?.()}
+                  />
+                }
+              >
+                <RotateCcwIcon
+                  aria-hidden
+                  className={cn(
+                    props.isResettingBranch && "animate-spin motion-reduce:animate-none",
+                  )}
+                />
+              </TooltipTrigger>
+              <TooltipPopup>{orcaCopy.resetToDefaultBranchTooltip}</TooltipPopup>
+            </Tooltip>
+          ) : null}
+          {props.onOpenWorkspaceFiles ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    data-sidebar-action-for={rowId}
+                    data-testid="sidebar-project-workspace-files"
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-label={orcaCopy.openWorkspaceFilesTooltip}
+                    onClick={() => props.onOpenWorkspaceFiles?.()}
+                  />
+                }
+              >
+                <FileTextIcon aria-hidden />
+              </TooltipTrigger>
+              <TooltipPopup>{orcaCopy.openWorkspaceFilesTooltip}</TooltipPopup>
+            </Tooltip>
+          ) : null}
           {props.onNewThread && (!props.onCreateWorkspace || props.showQuickNewThreadAction) ? (
             <Tooltip>
               <TooltipTrigger

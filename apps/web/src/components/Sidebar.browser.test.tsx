@@ -601,6 +601,14 @@ describe("sidebar project folder context menu remove project", () => {
 
     const activeProject = project("alpha");
     const activeThread = threadShell(activeProject.id, 0);
+    const worktreeThread = makeThreadFixture({
+      environmentId: activeProject.environmentId,
+      id: ThreadId.make("thread-wt-1"),
+      projectId: activeProject.id,
+      title: "Worktree Thread",
+      worktreePath: "/projects/alpha-wt",
+      branch: "feat/wt",
+    });
     const threadRef = { environmentId: activeProject.environmentId, threadId: activeThread.id };
     const show = vi.fn().mockResolvedValue(null);
     vi.mocked(readLocalApi).mockReturnValue({
@@ -609,7 +617,7 @@ describe("sidebar project folder context menu remove project", () => {
     } as unknown as LocalApi);
     vi.mocked(useServerConfigs).mockReturnValue(new Map());
     vi.mocked(useProjects).mockReturnValue([activeProject]);
-    vi.mocked(useQuietThreadShells).mockReturnValue([activeThread]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([activeThread, worktreeThread]);
     vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
     vi.mocked(useHandleNewThread).mockReturnValue({
       activeDraftThread: null,

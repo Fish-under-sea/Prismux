@@ -19,6 +19,7 @@ import { msg } from "gt-react";
 
 import { m } from "../../i18n/messages";
 import { formatChiefWorkspaceCapsuleTitle } from "../../prismux/chiefMention";
+import { parseWslUncPath } from "../../wslPaths";
 import { getTriggerDisplayModelName, type ModelEsque } from "../chat/providerIconUtils";
 import { resolveSidebarRowStatus, resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { DEFAULT_PRIMARY_WORKSPACE_TITLES } from "./orcaProjects/orcaProjectsCopy";
@@ -59,11 +60,13 @@ export function canDropSidebarProject(
   dragged: {
     readonly projectKey: string;
     readonly environmentId: string;
+    readonly hostKey?: string | undefined;
     readonly pinned?: boolean | undefined;
   },
   target: {
     readonly projectKey: string;
     readonly environmentId: string;
+    readonly hostKey?: string | undefined;
     readonly pinned?: boolean | undefined;
   },
   hostGrouped: boolean,
@@ -71,7 +74,9 @@ export function canDropSidebarProject(
   if (!dragged.projectKey || !target.projectKey) return false;
   if (Boolean(dragged.pinned) !== Boolean(target.pinned)) return false;
   if (dragged.projectKey === target.projectKey) return false;
-  if (hostGrouped && dragged.environmentId !== target.environmentId) return false;
+  const draggedHost = dragged.hostKey ?? dragged.environmentId;
+  const targetHost = target.hostKey ?? target.environmentId;
+  if (hostGrouped && draggedHost !== targetHost) return false;
   return true;
 }
 
@@ -375,13 +380,8 @@ export function resolveWorkspaceStatus(
 }
 
 /**
- * Partitions a project's threads into first-class Workspace Cards:
- * - When persisted workspaces are provided, every non-archived workspace (including the
- *   project's unique `primary` workspace and empty newly-created worktree/logical workspaces)
- *   renders as a durable card.
- * - Primary checkout threads (`worktreePath === null` with no logical workspace assignment)
- *   ALWAYS coalesce into the single unique `primary` workspace card regardless of branch.
- * - Primary workspace sorts first, followed by remaining workspaces by latest activity.
+ * Partitions a project's threads into first-class workspaces: primary checkout threads
+ * always coalesce into the unique primary workspace, sorted first ahead of worktrees/logicals.
  */
 export function groupProjectThreadsByWorkspace<
   TThread extends EnvironmentThreadShell = EnvironmentThreadShell,
@@ -590,6 +590,40 @@ export function groupProjectThreadsByWorkspace<
   return entries.map(({ firstOrder: _ignored, ...group }) => group);
 }
 
+/**
+ * Option A Smart Adaptive Flattening: when a project only has its unique primary
+ * workspace (no extra Git worktrees or logical workspaces), flatten away the redundant
+ * outer workspace wrapper and attach threads directly beneath the project header.
+ */
+export function shouldFlattenProjectWorkspaces(
+  workspaces: readonly Pick<SidebarWorkspaceGroup, "isPrimary">[],
+): boolean {
+  return workspaces.length === 1 && workspaces[0]?.isPrimary === true;
+}
+
+export const VIRTUAL_WSL_HOST_KEY_PREFIX = "wsl-unc:" as const;
+const WSL_HOST_DISTRO_PATTERN = /\bWSL\s*\(([^)]+)\)/i;
+
+export function extractWslDistroFromHostLabel(label: string): string | null {
+  const match = WSL_HOST_DISTRO_PATTERN.exec(label);
+  const distro = match?.[1]?.trim();
+  return distro && distro.length > 0 ? distro : null;
+}
+
+export function isWslHostDescriptor(
+  host: Pick<SidebarHostDescriptor, "environmentId" | "label" | "hostname" | "isWsl">,
+): boolean {
+  if (host.isWsl === true) return true;
+  if (/^wsl:/i.test(String(host.environmentId))) return true;
+  if (/\bwsl\b/i.test(host.label)) return true;
+  if (host.hostname?.trim().toLowerCase() === "wsl") return true;
+  return false;
+}
+
+export function resolveVirtualWslHostKey(distro: string): string {
+  return `${VIRTUAL_WSL_HOST_KEY_PREFIX}${distro.trim().toLowerCase()}`;
+}
+
 export interface SidebarHostDescriptor {
   readonly environmentId: EnvironmentId;
   readonly label: string;
@@ -597,6 +631,7 @@ export interface SidebarHostDescriptor {
   readonly machine: EnvironmentMachineKind;
   readonly isPrimary: boolean;
   readonly isConnected: boolean;
+  readonly isWsl?: boolean | undefined;
 }
 
 export interface SidebarHostFolderEntry<
@@ -611,6 +646,8 @@ export interface SidebarHostFolderEntry<
 > {
   readonly folder: TFolder;
   readonly workspaces: readonly SidebarWorkspaceGroup[];
+  readonly flattened: boolean;
+  readonly primaryWorkspace: SidebarWorkspaceGroup | null;
 }
 
 export interface SidebarHostGroup<
@@ -623,12 +660,14 @@ export interface SidebarHostGroup<
     readonly threads: readonly EnvironmentThreadShell[];
   },
 > {
+  readonly hostKey: string;
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly hostname: string | null;
   readonly machine: EnvironmentMachineKind;
   readonly isPrimary: boolean;
   readonly isConnected: boolean;
+  readonly isWsl: boolean;
   readonly workspaceCount: number;
   readonly folders: readonly SidebarHostFolderEntry<TFolder>[];
 }
@@ -643,9 +682,52 @@ function normalizeDimmedHostname(
   return trimmed;
 }
 
+interface ResolvedHostTarget {
+  readonly hostKey: string;
+  readonly environmentId: EnvironmentId;
+  readonly syntheticWslDistro: string | null;
+}
+
+function resolveMemberHostTarget(
+  environmentId: EnvironmentId,
+  workspaceRoot: string | null | undefined,
+  hosts: readonly SidebarHostDescriptor[],
+): ResolvedHostTarget {
+  const wslUnc = workspaceRoot ? parseWslUncPath(workspaceRoot) : null;
+  if (wslUnc) {
+    const targetDistroLower = wslUnc.distro.toLowerCase();
+    const liveWslHost = hosts.find((host) => {
+      if (!isWslHostDescriptor(host)) return false;
+      const envIdStr = String(host.environmentId);
+      if (envIdStr.toLowerCase() === `wsl:${targetDistroLower}`) return true;
+      const labelDistro = extractWslDistroFromHostLabel(host.label);
+      return labelDistro?.toLowerCase() === targetDistroLower;
+    });
+    if (liveWslHost) {
+      return {
+        hostKey: String(liveWslHost.environmentId),
+        environmentId: liveWslHost.environmentId,
+        syntheticWslDistro: null,
+      };
+    }
+    return {
+      hostKey: resolveVirtualWslHostKey(wslUnc.distro),
+      environmentId,
+      syntheticWslDistro: wslUnc.distro,
+    };
+  }
+
+  return {
+    hostKey: String(environmentId),
+    environmentId,
+    syntheticWslDistro: null,
+  };
+}
+
 /**
- * Groups sidebar project folders by host (`environmentId`), computing each project's
- * Orca Workspace Cards and summing the host's total workspace count for the capsule pill.
+ * Groups sidebar project folders by execution host (`hostKey`), splitting cross-host
+ * repository groups (e.g. Windows + WSL checkouts of the same repo) and routing Windows
+ * WSL UNC paths (`\\wsl.localhost\<distro>\...`) into independent WSL host capsules.
  */
 export function groupProjectFoldersByHost<
   TFolder extends {
@@ -654,6 +736,21 @@ export function groupProjectFoldersByHost<
       readonly id?: ProjectId | undefined;
       readonly projectKey: string;
       readonly displayName: string;
+      readonly workspaceRoot?: string | null | undefined;
+      readonly memberProjects?:
+        | readonly {
+            readonly id: ProjectId;
+            readonly environmentId: EnvironmentId;
+            readonly workspaceRoot: string;
+          }[]
+        | undefined;
+      readonly memberProjectRefs?:
+        | readonly {
+            readonly environmentId: EnvironmentId;
+            readonly projectId: ProjectId;
+          }[]
+        | undefined;
+      readonly groupedProjectCount?: number | undefined;
     };
     readonly collapsed?: boolean | undefined;
     readonly threads: readonly EnvironmentThreadShell[];
@@ -687,87 +784,223 @@ export function groupProjectFoldersByHost<
     }
   }
 
-  const byEnv = new Map<
-    EnvironmentId,
+  const byHost = new Map<
+    string,
     {
+      environmentId: EnvironmentId;
+      syntheticWslDistro: string | null;
       folders: SidebarHostFolderEntry<TFolder>[];
       workspaceCount: number;
     }
   >();
 
-  for (const folder of input.folders) {
-    const envId = folder.group.environmentId;
-    const persistedWorkspaces = input.workspacesByProjectKey?.get(folder.group.projectKey);
-    const allWorkspaces = groupProjectThreadsByWorkspace(folder.threads, {
-      projectDisplayName: folder.group.displayName,
+  const appendFolderSlice = (
+    target: ResolvedHostTarget,
+    sliceFolder: TFolder,
+    persistedWorkspaces: readonly EnvironmentWorkspace[] | undefined,
+  ) => {
+    const envId = sliceFolder.group.environmentId;
+    const allWorkspaces = groupProjectThreadsByWorkspace(sliceFolder.threads, {
+      projectDisplayName: sliceFolder.group.displayName,
       activeThreadKey: input.activeThreadKey,
       activeWorkspaceKey: input.activeWorkspaceKey,
       localLastVisitedAtById: input.localLastVisitedAtById,
       persistedWorkspaces,
       environmentId: envId,
-      projectId: folder.group.id,
+      projectId: sliceFolder.group.id,
     });
     // When a project folder is collapsed, fold away ALL workspace cards completely
     // (even if the active route thread or active draft workspace belongs to this project)
     // so opening a session never prevents collapsing its project.
-    const visibleWorkspaces = folder.collapsed === true ? [] : allWorkspaces;
+    const visibleWorkspaces = sliceFolder.collapsed === true ? [] : allWorkspaces;
 
     // When a folder is collapsed, count workspaces across its hidden threads & persisted records so the host pill stays accurate.
     const countSourceThreads =
-      folder.hiddenThreads && folder.hiddenThreads.length > 0
-        ? [...folder.threads, ...folder.hiddenThreads]
-        : folder.threads;
-    const folderWorkspaceCount =
-      countSourceThreads.length === folder.threads.length
-        ? allWorkspaces.length
+      sliceFolder.hiddenThreads && sliceFolder.hiddenThreads.length > 0
+        ? [...sliceFolder.threads, ...sliceFolder.hiddenThreads]
+        : sliceFolder.threads;
+    const countSourceWorkspaces =
+      countSourceThreads.length === sliceFolder.threads.length
+        ? allWorkspaces
         : groupProjectThreadsByWorkspace(countSourceThreads, {
-            projectDisplayName: folder.group.displayName,
+            projectDisplayName: sliceFolder.group.displayName,
             activeThreadKey: input.activeThreadKey,
             activeWorkspaceKey: input.activeWorkspaceKey,
             localLastVisitedAtById: input.localLastVisitedAtById,
             persistedWorkspaces,
             environmentId: envId,
-            projectId: folder.group.id,
-          }).length;
+            projectId: sliceFolder.group.id,
+          });
+    const folderWorkspaceCount = countSourceWorkspaces.length;
+    const flattened = shouldFlattenProjectWorkspaces(countSourceWorkspaces);
+    const primaryWorkspace = flattened ? (countSourceWorkspaces[0] ?? null) : null;
 
-    const existing = byEnv.get(envId);
+    const existing = byHost.get(target.hostKey);
+    const folderEntry: SidebarHostFolderEntry<TFolder> = {
+      folder: sliceFolder,
+      workspaces: visibleWorkspaces,
+      flattened,
+      primaryWorkspace,
+    };
     if (existing) {
-      existing.folders.push({ folder, workspaces: visibleWorkspaces });
+      existing.folders.push(folderEntry);
       existing.workspaceCount += folderWorkspaceCount;
     } else {
-      byEnv.set(envId, {
-        folders: [{ folder, workspaces: visibleWorkspaces }],
+      byHost.set(target.hostKey, {
+        environmentId: target.environmentId,
+        syntheticWslDistro: target.syntheticWslDistro,
+        folders: [folderEntry],
         workspaceCount: folderWorkspaceCount,
       });
     }
+  };
+
+  for (const folder of input.folders) {
+    const persistedWorkspaces = input.workspacesByProjectKey?.get(folder.group.projectKey);
+    const members = folder.group.memberProjects;
+
+    if (members && members.length > 1) {
+      const membersByHost = new Map<
+        string,
+        {
+          target: ResolvedHostTarget;
+          members: Array<(typeof members)[number]>;
+        }
+      >();
+      for (const member of members) {
+        const memberTarget = resolveMemberHostTarget(
+          member.environmentId,
+          member.workspaceRoot,
+          input.hosts,
+        );
+        const existing = membersByHost.get(memberTarget.hostKey);
+        if (existing) {
+          existing.members.push(member);
+        } else {
+          membersByHost.set(memberTarget.hostKey, {
+            target: memberTarget,
+            members: [member],
+          });
+        }
+      }
+
+      if (membersByHost.size > 1) {
+        const representativeHostKey = resolveMemberHostTarget(
+          folder.group.environmentId,
+          folder.group.workspaceRoot,
+          input.hosts,
+        ).hostKey;
+        for (const [sliceHostKey, slice] of membersByHost) {
+          const representative =
+            slice.members.find(
+              (member) =>
+                member.environmentId === folder.group.environmentId &&
+                member.id === folder.group.id,
+            ) ?? slice.members[0]!;
+          const memberKeys = new Set(
+            slice.members.map((member) => `${member.environmentId}:${member.id}`),
+          );
+          const sliceThreads = folder.threads.filter((thread) =>
+            memberKeys.has(`${thread.environmentId}:${thread.projectId}`),
+          );
+          const sliceHiddenThreads = folder.hiddenThreads?.filter((thread) =>
+            memberKeys.has(`${thread.environmentId}:${thread.projectId}`),
+          );
+          const slicePersistedWorkspaces = persistedWorkspaces?.filter((workspace) =>
+            memberKeys.has(`${workspace.environmentId}:${workspace.projectId}`),
+          );
+          const sliceProjectKey =
+            sliceHostKey === representativeHostKey
+              ? folder.group.projectKey
+              : `${folder.group.projectKey}::${sliceHostKey}`;
+          const slicedFolder = {
+            ...folder,
+            group: {
+              ...folder.group,
+              id: representative.id,
+              environmentId: representative.environmentId,
+              workspaceRoot: representative.workspaceRoot,
+              projectKey: sliceProjectKey,
+              groupedProjectCount: slice.members.length,
+              memberProjects: slice.members,
+              memberProjectRefs: slice.members.map((member) => ({
+                environmentId: member.environmentId,
+                projectId: member.id,
+              })),
+            },
+            threads: sliceThreads,
+            ...(sliceHiddenThreads !== undefined ? { hiddenThreads: sliceHiddenThreads } : {}),
+          } as TFolder;
+          appendFolderSlice(slice.target, slicedFolder, slicePersistedWorkspaces);
+        }
+        continue;
+      }
+    }
+
+    const target = resolveMemberHostTarget(
+      folder.group.environmentId,
+      folder.group.workspaceRoot,
+      input.hosts,
+    );
+    appendFolderSlice(target, folder, persistedWorkspaces);
   }
 
-  const groups: SidebarHostGroup<TFolder>[] = [...byEnv.entries()].map(([environmentId, entry]) => {
-    const descriptor = hostById.get(environmentId);
-    const label = descriptor?.label ?? String(environmentId);
+  const groups: SidebarHostGroup<TFolder>[] = [...byHost.entries()].map(([hostKey, entry]) => {
+    const descriptor = hostById.get(entry.environmentId);
+    if (entry.syntheticWslDistro) {
+      const label = `WSL (${entry.syntheticWslDistro})`;
+      return {
+        hostKey,
+        environmentId: entry.environmentId,
+        label,
+        hostname: "WSL",
+        machine: "linux",
+        isPrimary: false,
+        isConnected: descriptor?.isConnected ?? true,
+        isWsl: true,
+        workspaceCount: entry.workspaceCount,
+        folders: entry.folders,
+      };
+    }
+    const label = descriptor?.label ?? String(entry.environmentId);
+    const isWsl = descriptor
+      ? isWslHostDescriptor(descriptor)
+      : /^wsl:/i.test(String(entry.environmentId));
     return {
-      environmentId,
+      hostKey,
+      environmentId: entry.environmentId,
       label,
       hostname: normalizeDimmedHostname(label, descriptor?.hostname),
-      machine: descriptor?.machine ?? "server",
+      machine: descriptor?.machine ?? (isWsl ? "linux" : "server"),
       isPrimary: descriptor?.isPrimary ?? false,
       isConnected: descriptor?.isConnected ?? true,
+      isWsl,
       workspaceCount: entry.workspaceCount,
       folders: entry.folders,
     };
   });
 
   groups.sort((left, right) => {
-    const leftPref = preferredHostIndex.get(String(left.environmentId));
-    const rightPref = preferredHostIndex.get(String(right.environmentId));
+    const leftPref =
+      preferredHostIndex.get(left.hostKey) ?? preferredHostIndex.get(String(left.environmentId));
+    const rightPref =
+      preferredHostIndex.get(right.hostKey) ?? preferredHostIndex.get(String(right.environmentId));
     if (leftPref !== undefined || rightPref !== undefined) {
       if (leftPref === undefined) return 1;
       if (rightPref === undefined) return -1;
       if (leftPref !== rightPref) return leftPref - rightPref;
     }
     if (left.isPrimary !== right.isPrimary) return left.isPrimary ? -1 : 1;
-    const leftIdx = hostOrder.get(left.environmentId) ?? Number.MAX_SAFE_INTEGER;
-    const rightIdx = hostOrder.get(right.environmentId) ?? Number.MAX_SAFE_INTEGER;
+    if (left.isWsl !== right.isWsl) return left.isWsl ? -1 : 1;
+    const leftSynthetic = left.hostKey.startsWith(VIRTUAL_WSL_HOST_KEY_PREFIX);
+    const rightSynthetic = right.hostKey.startsWith(VIRTUAL_WSL_HOST_KEY_PREFIX);
+    if (leftSynthetic !== rightSynthetic) return leftSynthetic ? 1 : -1;
+    const leftIdx = leftSynthetic
+      ? Number.MAX_SAFE_INTEGER
+      : (hostOrder.get(left.environmentId) ?? Number.MAX_SAFE_INTEGER);
+    const rightIdx = rightSynthetic
+      ? Number.MAX_SAFE_INTEGER
+      : (hostOrder.get(right.environmentId) ?? Number.MAX_SAFE_INTEGER);
     if (leftIdx !== rightIdx) return leftIdx - rightIdx;
     return left.label.localeCompare(right.label);
   });

@@ -3,7 +3,7 @@ import type {
   EnvironmentId,
   EnvironmentMachineKind,
 } from "@prismux/core-contracts";
-import { GripVerticalIcon } from "lucide-react";
+import { ChevronDownIcon, GripVerticalIcon } from "lucide-react";
 import { memo, type DragEvent as ReactDragEvent } from "react";
 
 import { cn } from "~/lib/utils";
@@ -13,48 +13,39 @@ import { useOrcaProjectsCopy } from "./orcaProjects/orcaProjectsCopy";
 import type { SidebarDropPlacement } from "./sidebarWorkspaceGrouping";
 
 export interface SidebarHostGroupCapsuleProps {
+  readonly hostKey?: string | undefined;
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly hostname?: string | null | undefined;
   readonly machine: EnvironmentMachineKind;
+  readonly isWsl?: boolean | undefined;
   readonly workspaceCount: number;
   readonly collapsed?: boolean;
   readonly onToggle?: (() => void) | undefined;
   readonly canReorder?: boolean;
   readonly isDragging?: boolean;
   readonly dropIndicator?: SidebarDropPlacement | null;
-  readonly onDragStartHost?: (
-    environmentId: EnvironmentId,
-    event: ReactDragEvent<HTMLElement>,
-  ) => void;
-  readonly onDragOverHost?: (
-    environmentId: EnvironmentId,
-    event: ReactDragEvent<HTMLElement>,
-  ) => void;
-  readonly onDragLeaveHost?: (
-    environmentId: EnvironmentId,
-    event: ReactDragEvent<HTMLElement>,
-  ) => void;
-  readonly onDropHost?: (environmentId: EnvironmentId, event: ReactDragEvent<HTMLElement>) => void;
+  readonly onDragStartHost?: (hostKey: string, event: ReactDragEvent<HTMLElement>) => void;
+  readonly onDragOverHost?: (hostKey: string, event: ReactDragEvent<HTMLElement>) => void;
+  readonly onDragLeaveHost?: (hostKey: string, event: ReactDragEvent<HTMLElement>) => void;
+  readonly onDropHost?: (hostKey: string, event: ReactDragEvent<HTMLElement>) => void;
   readonly onDragEndHost?: () => void;
   readonly onContextMenuHost?:
-    | ((
-        environmentId: EnvironmentId,
-        position: { x: number; y: number },
-        source: ContextMenuSource,
-      ) => void)
+    | ((hostKey: string, position: { x: number; y: number }, source: ContextMenuSource) => void)
     | undefined;
 }
 
 /**
  * Orca-aligned host / execution environment grouping capsule:
- * `[Host Icon] [Bold Host Name] [optional dimmed hostname] [workspace count pill]`.
+ * `[Host Icon] [Bold Host Name] [optional dimmed hostname] [chevron] [workspace count pill]`.
  */
 export const SidebarHostGroupCapsule = memo(function SidebarHostGroupCapsule({
+  hostKey,
   environmentId,
   label,
   hostname,
   machine,
+  isWsl = false,
   workspaceCount,
   collapsed = false,
   onToggle,
@@ -69,19 +60,23 @@ export const SidebarHostGroupCapsule = memo(function SidebarHostGroupCapsule({
   onContextMenuHost,
 }: SidebarHostGroupCapsuleProps) {
   const copy = useOrcaProjectsCopy();
+  const resolvedHostKey = hostKey ?? String(environmentId);
   const content = (
     <>
       {canReorder ? (
         <GripVerticalIcon
           aria-hidden
-          data-testid={`sidebar-host-drag-handle-${environmentId}`}
+          data-testid={`sidebar-host-drag-handle-${resolvedHostKey}`}
           className="-ml-1 size-3 shrink-0 text-sidebar-muted-foreground/45 opacity-0 transition-opacity duration-150 group-hover/host-capsule:opacity-100 group-focus-within/host-capsule:opacity-100"
         />
       ) : null}
       <EnvironmentMachineIcon
         aria-hidden
         kind={machine}
-        className="size-3.5 shrink-0 text-sidebar-muted-foreground/85"
+        className={cn(
+          "size-3.5 shrink-0",
+          isWsl ? "text-primary/85" : "text-sidebar-muted-foreground/85",
+        )}
       />
       <span
         data-testid="sidebar-host-label"
@@ -97,19 +92,30 @@ export const SidebarHostGroupCapsule = memo(function SidebarHostGroupCapsule({
           {hostname}
         </span>
       ) : null}
-      <span
-        data-testid="sidebar-host-count"
-        className="ml-auto inline-flex h-4.5 min-w-4.5 shrink-0 items-center justify-center rounded-full border border-sidebar-border/70 px-1 text-3xs leading-none font-medium text-sidebar-muted-foreground tabular-nums"
-      >
-        {workspaceCount}
+      <span className="ml-auto flex shrink-0 items-center gap-1">
+        {onToggle ? (
+          <ChevronDownIcon
+            aria-hidden
+            className={cn(
+              "size-3 shrink-0 text-sidebar-muted-foreground/70 transition-transform duration-150",
+              collapsed && "-rotate-90",
+            )}
+          />
+        ) : null}
+        <span
+          data-testid="sidebar-host-count"
+          className="inline-flex h-4.5 min-w-4.5 shrink-0 items-center justify-center rounded-full border border-sidebar-border/70 px-1 text-3xs leading-none font-medium text-sidebar-muted-foreground tabular-nums [[data-pmx-glass='1']_&]:border-white/14"
+        >
+          {workspaceCount}
+        </span>
       </span>
     </>
   );
 
   const capsuleClassName = cn(
-    "flex h-7 w-full items-center gap-2 rounded-lg border border-sidebar-border/60 bg-sidebar-control-surface/35 px-2.5 text-left text-xs transition-[background-color,border-color,box-shadow,scale,opacity] duration-150 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none outline-none",
+    "flex h-7 w-full items-center gap-2 rounded-lg border border-sidebar-border/55 bg-sidebar-control-surface/35 px-2.5 text-left text-xs transition-[background-color,border-color,box-shadow,scale,opacity] duration-150 ease-out motion-reduce:transition-none outline-none [[data-pmx-glass='1']_&]:border-white/12 [[data-pmx-glass='1']_&]:bg-white/4",
     onToggle &&
-      "cursor-pointer hover:border-sidebar-border/90 hover:bg-sidebar-control-surface/60 active:scale-[0.985] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+      "cursor-pointer hover:border-sidebar-border/85 hover:bg-sidebar-control-surface/60 active:scale-[0.985] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [[data-pmx-glass='1']_&]:hover:border-white/20 [[data-pmx-glass='1']_&]:hover:bg-white/8",
     canReorder && "cursor-grab active:cursor-grabbing",
     isDragging && "opacity-45 scale-[0.985]",
   );
@@ -118,11 +124,12 @@ export const SidebarHostGroupCapsule = memo(function SidebarHostGroupCapsule({
     ? {
         draggable: true,
         onDragStart: (event: ReactDragEvent<HTMLElement>) =>
-          onDragStartHost?.(environmentId, event),
-        onDragOver: (event: ReactDragEvent<HTMLElement>) => onDragOverHost?.(environmentId, event),
+          onDragStartHost?.(resolvedHostKey, event),
+        onDragOver: (event: ReactDragEvent<HTMLElement>) =>
+          onDragOverHost?.(resolvedHostKey, event),
         onDragLeave: (event: ReactDragEvent<HTMLElement>) =>
-          onDragLeaveHost?.(environmentId, event),
-        onDrop: (event: ReactDragEvent<HTMLElement>) => onDropHost?.(environmentId, event),
+          onDragLeaveHost?.(resolvedHostKey, event),
+        onDrop: (event: ReactDragEvent<HTMLElement>) => onDropHost?.(resolvedHostKey, event),
         onDragEnd: () => onDragEndHost?.(),
       }
     : {};
@@ -132,7 +139,7 @@ export const SidebarHostGroupCapsule = memo(function SidebarHostGroupCapsule({
         onContextMenu: (event: React.MouseEvent<HTMLElement>) => {
           event.preventDefault();
           onContextMenuHost(
-            environmentId,
+            resolvedHostKey,
             { x: event.clientX, y: event.clientY },
             contextMenuSourceOf(event),
           );
@@ -142,8 +149,9 @@ export const SidebarHostGroupCapsule = memo(function SidebarHostGroupCapsule({
 
   return (
     <li
-      data-testid={`sidebar-host-group-${environmentId}`}
-      data-sidebar-host-group={environmentId}
+      data-testid={`sidebar-host-group-${resolvedHostKey}`}
+      data-sidebar-host-group={resolvedHostKey}
+      data-sidebar-host-wsl={isWsl ? "true" : "false"}
       data-sidebar-reorderable={canReorder ? "true" : "false"}
       data-sidebar-drop-indicator={dropIndicator ?? undefined}
       className="group/host-capsule relative mt-2 list-none first:mt-0.5"

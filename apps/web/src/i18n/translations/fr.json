@@ -12285,5 +12285,7 @@
   "dfd120308bb6304f": "Drafting plan; Proceed will be ready shortly…",
   "efeb393b29deabb7": "Reset auto-archive settled threads to default",
   "fa3dd89dbf80cb44": "Days after settling before auto-archive",
-  "fc3b97be5e333e37": "Could not start plan execution."
+  "fc3b97be5e333e37": "Could not start plan execution.",
+  "146774bd3e4181b7": "Ajouter un signet",
+  "dcbc880dac615e65": "Supprimer le signet"
 }
