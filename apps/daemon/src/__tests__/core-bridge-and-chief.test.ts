@@ -302,6 +302,10 @@ describe("CoreServerSupervisor", () => {
     const cleaned = sanitizeChildEnv({
       ELECTRON_RUN_AS_NODE: "1",
       ELECTRON_NO_ATTACH_CONSOLE: "1",
+      CODEX_INTERNAL_ORIGINATOR_OVERRIDE: "Codex Desktop",
+      claude_code_entrypoint: "foreign",
+      PRISMUX_THREAD_ID: "foreign-thread",
+      PRISMUX_PI_MCP_EXTENSION_PATH: "foreign-extension",
       OMITTED: undefined,
       KEEP_ME: "ok",
     });

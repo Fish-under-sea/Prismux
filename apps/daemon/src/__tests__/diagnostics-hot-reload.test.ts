@@ -439,7 +439,7 @@ describe("Diagnostics hot-reload routes, cache invalidation & real-machine smoke
     }
   });
 
-  it("verifies real-machine codex.cmd & WinGet adb.exe detection without ENOENT", async (t) => {
+  it("在 Windows 上识别当前 Codex 可执行文件与 WinGet adb.exe", async (t) => {
     if (process.platform !== "win32") {
       t.skip("Windows real-machine probe test");
       return;
@@ -447,7 +447,8 @@ describe("Diagnostics hot-reload routes, cache invalidation & real-machine smoke
 
     const appData = process.env["APPDATA"] ?? "";
     const localAppData = process.env["LOCALAPPDATA"] ?? "";
-    const hasRealCodexCmd = existsSync(join(appData, "npm", "codex.cmd"));
+    const hasRealCodex =
+      existsSync(join(appData, "npm", "codex.cmd")) || Boolean(findExecutableOnPath(["codex"]));
     const hasRealAdb =
       defaultDetectAndroidSdk({
         env: {
@@ -456,8 +457,8 @@ describe("Diagnostics hot-reload routes, cache invalidation & real-machine smoke
         },
       }).adbPath !== null;
 
-    if (!hasRealCodexCmd && !hasRealAdb) {
-      t.skip("Neither codex.cmd nor adb.exe is installed on this runner");
+    if (!hasRealCodex && !hasRealAdb) {
+      t.skip("当前环境没有安装 Codex 或 adb.exe");
       return;
     }
 
@@ -478,14 +479,16 @@ describe("Diagnostics hot-reload routes, cache invalidation & real-machine smoke
 
       const report = await svc.runDiagnostics(true);
 
-      if (hasRealCodexCmd) {
+      if (hasRealCodex) {
         const codex = report.items.find((i) => i.id === "provider.codex");
         assert.ok(codex, "provider.codex item must exist");
         assert.equal(codex.status, "ok", `expected codex ok, got: ${JSON.stringify(codex)}`);
         assert.ok(codex.version && codex.version.length > 0, "codex version must be populated");
         assert.ok(
-          codex.detail?.toLowerCase().endsWith("codex.cmd"),
-          `expected codex.cmd path, got: ${codex.detail}`,
+          codex.detail &&
+            /[\\/]codex\.(?:cmd|exe)$/i.test(codex.detail) &&
+            existsSync(codex.detail),
+          `未找到诊断结果中的 Codex 可执行文件，返回路径为 ${codex.detail}`,
         );
         assert.ok(!codex.detail?.includes("ENOENT"));
       }
