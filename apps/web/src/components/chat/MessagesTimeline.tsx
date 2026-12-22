@@ -671,7 +671,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   };
 
   // Turn and attempt folds reveal later rows rather than growing their own row.
-  const onToggleTurnFold = (runId: RunId, currentlyExpanded?: boolean) => {
+  // 点击折叠时读取最近提交的时间线，流式追加不需要更新每一条历史消息的上下文。
+  const onToggleTurnFold = useStableCallback((runId: RunId, currentlyExpanded?: boolean) => {
     preserveDisclosurePosition(`turn-fold:${runId}`);
     const shouldCollapse = currentlyExpanded ?? expandedRunIds.has(runId);
     if (shouldCollapse) {
@@ -705,7 +706,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         return new Set(existing).add(runId);
       });
     }
-  };
+  });
   const onToggleWorkGroup = (groupId: string, anchorKey: string, currentlyExpanded?: boolean) => {
     const isCurrentlyExpanded = currentlyExpanded ?? expandedWorkGroupIds.has(groupId);
     preserveDisclosurePosition(

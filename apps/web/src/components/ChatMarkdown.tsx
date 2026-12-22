@@ -85,6 +85,7 @@ import React, {
   memo,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -1134,8 +1135,22 @@ function useChatMarkdownState(
     threadRef,
     updateThreadPullRequestLink,
   };
+  // oxlint-disable-next-line prismux/no-manual-memo -- 自动缓存无法隔离持续变化的消息上下文，30 段回放时会把已完成块从 59 次重绘放大到 465 次。
+  const islandOptions = useMemo(
+    () =>
+      markdownIslandOptions({
+        cwd,
+        headingLevelOffset,
+        imageBaseDir,
+        inlineCodeFileLinkMetaByText,
+        onTaskListChange,
+        skills,
+      }),
+    [cwd, headingLevelOffset, imageBaseDir, inlineCodeFileLinkMetaByText, onTaskListChange, skills],
+  );
   return {
     componentState,
+    islandOptions,
     handleCopy,
     markdownRef,
     localMediaPreview,
@@ -2102,15 +2117,19 @@ function hastTextHasChip(node: HastElement, skills: ReadonlyArray<ServerProvider
 
 const HEADING_LEVELS: Record<string, number> = { h1: 1, h2: 2, h3: 3, h4: 4, h5: 5, h6: 6 };
 
-const markdownIslandOptionsByState = new WeakMap<
-  ChatMarkdownComponentState,
-  MarkdownIslandOptions
->();
-
-/** Which elements need CHAT_MARKDOWN_COMPONENTS, and what the others' components add. */
-function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslandOptions {
-  const cached = markdownIslandOptionsByState.get(state);
-  if (cached) return cached;
+// 已完成的文本块只依赖决定静态内容和交互组件边界的字段。其余事件和界面状态
+// 仍由真正需要它们的交互组件从 ChatMarkdownRendererContext 读取。
+function markdownIslandOptions(
+  state: Pick<
+    ChatMarkdownComponentState,
+    | "cwd"
+    | "headingLevelOffset"
+    | "imageBaseDir"
+    | "inlineCodeFileLinkMetaByText"
+    | "onTaskListChange"
+    | "skills"
+  >,
+): MarkdownIslandOptions {
   const {
     cwd,
     headingLevelOffset,
@@ -2119,7 +2138,7 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
     onTaskListChange,
     skills,
   } = state;
-  const options: MarkdownIslandOptions = {
+  return {
     components: CHAT_MARKDOWN_COMPONENTS,
     variant: String(headingLevelOffset),
     isIsland: (node) => {
@@ -2183,17 +2202,17 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
       }
     },
   };
-  markdownIslandOptionsByState.set(state, options);
-  return options;
 }
 
 const MarkdownSource = memo(function MarkdownSource({
+  islandOptions,
   text,
   markdown,
   cache,
 }: {
   text: string;
   markdown: WordsHastOptions;
+  islandOptions: MarkdownIslandOptions;
   /** The text will not change again; streamed text would only fill the cache with prefixes. */
   cache: boolean;
 }) {
@@ -2203,12 +2222,9 @@ const MarkdownSource = memo(function MarkdownSource({
   useEffect(() => {
     if (cache) render.remember(text, entry);
   }, [render, text, entry, cache]);
-  const islandState = use(ChatMarkdownRendererContext);
   return (
     <ChatMarkdownTextContext value={text}>
-      {islandState
-        ? renderHastWithIslands(entry.tree, markdownIslandOptions(islandState))
-        : render.element(entry)}
+      {renderHastWithIslands(entry.tree, islandOptions)}
     </ChatMarkdownTextContext>
   );
 });
@@ -2256,8 +2272,14 @@ function ChatMarkdown({
     props.isStreaming === true && !inline && extensions === NO_EXTENSIONS && !props.onTaskListChange
       ? (splitMarkdownBlocks(text) ?? [text])
       : null;
-  const { componentState, handleCopy, markdownRef, localMediaPreview, closeLocalMediaPreview } =
-    useChatMarkdownState({ text, inline, ...props }, streamingBlocks);
+  const {
+    componentState,
+    islandOptions,
+    handleCopy,
+    markdownRef,
+    localMediaPreview,
+    closeLocalMediaPreview,
+  } = useChatMarkdownState({ text, inline, ...props }, streamingBlocks);
   const Root = inline ? "span" : "div";
   const bindMarkdownRef = (node: HTMLElement | null) => {
     markdownRef.current = node;
@@ -2290,6 +2312,7 @@ function ChatMarkdown({
               key={index}
               text={source}
               markdown={markdown}
+              islandOptions={islandOptions}
               // Every block before the last is finished, so its parse can be reused.
               cache={!props.isStreaming || index < blocks.length - 1}
             />

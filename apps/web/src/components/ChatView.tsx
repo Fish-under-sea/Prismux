@@ -562,6 +562,27 @@ const DismissedFallbackWindowSchema = Schema.NullOr(Schema.String);
 
 const ignoreComposerFocus = () => {};
 
+function useThreadErrorSetter({
+  routeThreadRef,
+  routeThreadKey,
+  draftId,
+  serverThread,
+  setLocalServerErrorsByThreadKey,
+  setLocalDraftErrorsByDraftId,
+}: Omit<Parameters<typeof makeThreadErrorSetter>[0], "serverThreadRef"> & {
+  serverThread: Parameters<typeof useActiveThreadRef>[0];
+}) {
+  const serverThreadRef = useActiveThreadRef(serverThread);
+  return makeThreadErrorSetter({
+    routeThreadRef,
+    routeThreadKey,
+    draftId,
+    serverThreadRef,
+    setLocalServerErrorsByThreadKey,
+    setLocalDraftErrorsByDraftId,
+  });
+}
+
 export default function ChatView(props: ChatViewProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -1584,16 +1605,12 @@ export default function ChatView(props: ChatViewProps) {
       ? serverProjection !== null
       : conversationProviderStatus.supportsConversationRollback !== false);
   const phase = derivePhase(activeRuntime);
-  const serverThreadId = serverThread?.id;
-  const serverThreadEnvironmentId = serverThread?.environmentId;
-  const setThreadError = makeThreadErrorSetter({
+  // 异步错误需要保留发起时的路由归属，不能把旧请求的结果写到新会话。
+  const setThreadError = useThreadErrorSetter({
     routeThreadRef,
     routeThreadKey,
     draftId,
-    serverThreadRef:
-      serverThreadId !== undefined && serverThreadEnvironmentId !== undefined
-        ? { threadId: serverThreadId, environmentId: serverThreadEnvironmentId }
-        : null,
+    serverThread,
     setLocalServerErrorsByThreadKey,
     setLocalDraftErrorsByDraftId,
   });
@@ -2079,6 +2096,7 @@ export default function ChatView(props: ChatViewProps) {
     }
   }, [environmentId, gitStatusCwd, liveIsGitRepo]);
   const isGitRepo = liveIsGitRepo ?? recallCheckoutIsRepo(environmentId, gitStatusCwd) ?? true;
+  const arenaBranch = !embedded && !isBtwThread && isGitRepo ? gitStatusQuery.data?.refName : null;
   // A plain folder holding tracked repositories has turn diffs without being a Git repository.
   const diffAvailable =
     isGitRepo ||
@@ -5113,20 +5131,8 @@ export default function ChatView(props: ChatViewProps) {
                             sideChatAvailable={sideChat.available}
                             sideChatOffered={sideChatsOffered}
                             sideChatDisabledReason={sideChatDisabledReason}
-                            splitArenaContext={
-                              !embedded &&
-                              !isBtwThread &&
-                              activeProject &&
-                              activeProjectCwd &&
-                              isGitRepo &&
-                              gitStatusQuery.data?.refName
-                                ? {
-                                    projectId: activeProject.id,
-                                    projectCwd: activeProjectCwd,
-                                    baseBranch: gitStatusQuery.data.refName,
-                                  }
-                                : null
-                            }
+                            splitArenaProjectCwd={arenaBranch ? activeProjectCwd : null}
+                            splitArenaBaseBranch={arenaBranch ?? null}
                             onFreshSession={
                               freshSessionCommandAvailable ? armFreshSessionStable : undefined
                             }

@@ -269,6 +269,7 @@ it("app-stream-assistant-turn", async () => {
   await expect.element(page.getByText("Continue", { exact: true })).toBeVisible();
   const counted = await measure(async () => {
     let text = "";
+    const paragraphs: Element[] = [];
     for (let delta = 0; delta < STREAM_DELTAS; delta++) {
       text += `word${delta}\n\n`;
       await act(() =>
@@ -284,7 +285,15 @@ it("app-stream-assistant-turn", async () => {
           ),
         }),
       );
+      const paragraph = [...document.querySelectorAll(".chat-markdown[data-streaming] p")].at(-1);
+      if (paragraph && paragraph.textContent === "word" + delta) paragraphs.push(paragraph);
     }
+    const visible = [...document.querySelectorAll(".chat-markdown[data-streaming] p")];
+    expect(visible.map((p) => p.textContent)).toEqual(
+      Array.from({ length: STREAM_DELTAS }, (_, i) => "word" + i),
+    );
+    expect(paragraphs).toHaveLength(STREAM_DELTAS);
+    expect(visible.every((node, index) => paragraphs[index] === node)).toBe(true);
     await expect
       .element(page.getByText(`word${STREAM_DELTAS - 1}`, { exact: false }))
       .toBeVisible();
@@ -294,8 +303,11 @@ it("app-stream-assistant-turn", async () => {
   expect(counted.components.ConversationTimeline).toBeLessThanOrEqual(3);
   expect(counted.components.UserTimelineRow).toBeUndefined();
   expect(counted.components.AssistantTimelineRow).toBe(STREAM_DELTAS);
-  // Each delta adds a paragraph; finished blocks keep their render.
-  expect(counted.components.MarkdownParagraph).toBe(STREAM_DELTAS);
+  // 无交互的文本段落由静态渲染器处理，仅包含技能等控件的段落需要 React 组件。
+  // 每次至多渲染新块和刚结束的前一块。30 段不应产生 1 + … + 30 次组件更新。
+  expect(counted.components.MarkdownSource).toBeGreaterThanOrEqual(STREAM_DELTAS);
+  expect(counted.components.MarkdownSource).toBeLessThanOrEqual(STREAM_DELTAS * 2 - 1);
+  expect(counted.components.MarkdownParagraph).toBeUndefined();
   await report("app-stream-assistant-turn", [counted], { commits: false });
 });
 
@@ -409,14 +421,21 @@ it("app-toggle-diff-panel", async () => {
 const openSettings =
   (router: AppRouter, to: "/settings/general" | "/settings/appearance") => async () => {
     await act(() => router.navigate({ to }));
-    // A section title from each page, since neither page has a heading that names it.
-    const name = to === "/settings/general" ? "Time format" : "Interface";
-    await expect.element(page.getByRole("heading", { name, exact: true })).toBeVisible();
-    // Appearance highlights its code font preview off-thread, then attaches it in a shadow root.
-    if (to === "/settings/appearance") {
+    if (to === "/settings/general") {
+      await expect
+        .element(page.getByRole("heading", { name: "Time format", exact: true }))
+        .toBeVisible();
+    } else {
+      // 预览现在位于字体选项卡。等真实的异步代码预览挂载，排除其他面板的影子根。
+      await userEvent.click(page.getByRole("tab", { name: "Fonts & typography" }));
+      await expect
+        .element(page.getByRole("heading", { name: "Typography", exact: true }))
+        .toBeVisible();
       await vi.waitFor(
         () =>
-          expect([...document.querySelectorAll("div")].some((node) => node.shadowRoot)).toBe(true),
+          expect(
+            [...document.querySelectorAll("#typography div")].some((node) => node.shadowRoot),
+          ).toBe(true),
         { interval: 100, timeout: 15_000 },
       );
     }
@@ -463,6 +482,8 @@ it("app-git-file-counts-with-side-chat", async () => {
     },
   });
   await act(() => emitVcsStatus({ _tag: "snapshot", local: local(0), remote: null }));
+  // 先等侧聊布局和初始快照提交完成，再单独统计连续文件变更。
+  await quiet();
   const counted = await measure(async () => {
     for (let update = 1; update <= GIT_STATUS_UPDATES; update++) {
       await act(() => emitVcsStatus({ _tag: "localUpdated", local: local(update) }));
@@ -501,6 +522,7 @@ it("app-git-status-updates-with-side-chat", async () => {
     },
   });
   await act(() => emitVcsStatus({ _tag: "snapshot", local: local(0), remote: null }));
+  await quiet();
   const counted = await measure(async () => {
     for (let update = 1; update <= GIT_STATUS_UPDATES; update++) {
       await act(() => emitVcsStatus({ _tag: "localUpdated", local: local(update) }));
