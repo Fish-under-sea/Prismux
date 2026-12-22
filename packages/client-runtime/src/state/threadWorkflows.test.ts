@@ -117,6 +117,34 @@ describe("thread workflows", () => {
     expect(threadSupportsProviderHandoff({ ...projection, providerThreads: [] })).toBe(false);
   });
 
+  it("多条排队请求共用一次消息检索，不把自动通知计入用户队列", () => {
+    let reads = 0;
+    const messages = Array.from({ length: 1000 }, (_, index) => ({
+      get id() {
+        reads++;
+        return "message-" + index;
+      },
+      text: String(index),
+      ...(index === 999 ? { notification: {} } : {}),
+    }));
+    const state = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: null },
+      providerSessions: [],
+      providerThreads: [],
+      providerTurns: [],
+      messages,
+      runs: Array.from({ length: 20 }, (_, i) => ({
+        id: String(i),
+        status: "queued",
+        userMessageId: "message-" + (980 + i),
+        ordinal: i + 1,
+      })),
+    } as never);
+    expect(state.queuedRuns.map((r) => r.text)).toEqual(
+      Array.from({ length: 19 }, (_, i) => String(980 + i)),
+    );
+    expect(reads).toBeLessThanOrEqual(messages.length);
+  });
   it("sorts queued messages and gates promotion from capabilities", () => {
     const state = deriveThreadQueueWorkflowState({
       thread: { id: "thread", activeProviderThreadId: "provider-thread" },

@@ -7,6 +7,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   MessageId,
+  EventId,
   ProjectId,
   ProviderInstanceId,
   NodeId,
@@ -18,7 +19,10 @@ import {
 } from "@prismux/core-contracts";
 import * as DateTime from "effect/DateTime";
 
-import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
+import {
+  applyOrchestrationV2ProjectionEvent,
+  getProjectionArrayReplacementIndex,
+} from "./orchestrationV2Projection.ts";
 
 const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
 const threadId = ThreadId.make("thread-reducer");
@@ -739,6 +743,56 @@ it("rechecks visibility when an existing item changes runs without changing ordi
     [second.id, 1],
   ]);
   expect(projection.visibleTurnItems[0]?.item).toBe(first);
+});
+
+it("连续消息增量只查找尾部并标明精确替换位置，重放同一增量不更换引用", () => {
+  let reads = 0;
+  const messages: OrchestrationV2ThreadProjection["messages"] = Array.from(
+    { length: 1000 },
+    (_, index) => {
+      const id = MessageId.make("stream-" + index);
+      return {
+        get id() {
+          reads++;
+          return id;
+        },
+        text: "before",
+        nodeId: null,
+        role: "assistant",
+        attachments: [],
+        createdBy: "agent",
+        creationSource: "provider",
+        createdAt: now,
+        updatedAt: now,
+        streaming: true,
+        threadId,
+        runId,
+      };
+    },
+  );
+  const previous = { ...emptyProjection, messages };
+  const event = {
+    id: EventId.make("stream-999-update"),
+    type: "message.updated",
+    threadId,
+    occurredAt: now,
+    payload: { ...messages[999]!, text: "after" },
+  } satisfies OrchestrationV2DomainEvent;
+  reads = 0;
+  const next = applyOrchestrationV2ProjectionEvent(previous, event)!;
+  expect(reads).toBeLessThan(4);
+  expect(next.messages[999]?.text).toBe("after");
+  expect(previous.messages[999]?.text).toBe("before");
+  expect(getProjectionArrayReplacementIndex(previous.messages, next.messages)).toBe(999);
+  expect(getProjectionArrayReplacementIndex([...previous.messages], next.messages)).toBeUndefined();
+  const branch = applyOrchestrationV2ProjectionEvent(previous, {
+    ...event,
+    payload: { ...event.payload, text: "branch" },
+  })!;
+  expect(getProjectionArrayReplacementIndex(previous.messages, branch.messages)).toBe(999);
+  expect(getProjectionArrayReplacementIndex(previous.messages, next.messages)).toBe(999);
+  expect(getProjectionArrayReplacementIndex(branch.messages, next.messages)).toBeUndefined();
+  expect(applyOrchestrationV2ProjectionEvent(next, event)).toBe(next);
 });
 
 it("restores deduped bodies from the records it already holds, also in a partial timeline", () => {
