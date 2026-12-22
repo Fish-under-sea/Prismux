@@ -4,6 +4,14 @@
   "realms": ["daemon"],
   "permissions": ["approvals:respond", "network:outbound", "fs:read"],
   "modelVisible": false,
+  "settingsEntry": {
+    "slot": "settings-sidebar-footer",
+    "title": "Atoll",
+    "subtitle": "审批上岛",
+    "icon": "puzzle",
+    "routeSlug": "atoll",
+    "statusRoute": "/v1/plugins/runtime/atoll/status"
+  },
   "behaviors": {
     "autostart": true,
     "requiresConfiguration": false

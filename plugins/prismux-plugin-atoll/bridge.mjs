@@ -233,9 +233,18 @@ export function createBridge(send = createClient(), now = nowMs) {
 
   function status() {
     let sessions = 0;
-    for (const lease of owners.values())
-      if (lease.confirmed && lease.until > now()) sessions += lease.sessions.size;
+    const counts = new Map();
+    const time = now();
+    for (const lease of owners.values()) {
+      if (!lease.confirmed || lease.until <= time) continue;
+      sessions += lease.sessions.size;
+      for (const key of lease.sessions.keys()) {
+        const name = AGENTS.get(key.slice(0, key.indexOf(".")));
+        counts.set(name, (counts.get(name) ?? 0) + 1);
+      }
+    }
     return {
+      agents: Array.from(counts, ([name, count]) => ({ name, count })),
       enabled: !closed,
       state: closed ? "closed" : lastResult === "connected" && !sessions ? "idle" : lastResult,
       sessions,

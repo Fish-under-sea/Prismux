@@ -75,7 +75,15 @@ NodeTest.test("只在验证通过的同一回环连接上传递凭据和会话�
   NodeAssert.deepEqual(received[1].data.claim, { owner, revision: 1, ...session });
   NodeAssert.equal(received[1].data.caller, "Prismux · Codex");
   NodeAssert.ok(!JSON.stringify(bridge.status()).includes(token));
+  NodeAssert.deepEqual(bridge.status(), {
+    enabled: true,
+    state: "connected",
+    sessions: 1,
+    pending: 0,
+    agents: [{ name: "Codex", count: 1 }],
+  });
   await bridge.close();
+  NodeAssert.deepEqual(bridge.status().agents, []);
   NodeAssert.deepEqual(received.at(-1).data.sessions, []);
   NodeAssert.equal(received.at(-1).data.revision, 2);
 });

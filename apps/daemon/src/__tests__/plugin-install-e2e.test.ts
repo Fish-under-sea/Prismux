@@ -236,6 +236,22 @@ test("真实 Atoll 插件必须经过确认，挂载后才能登记和回答，�
     const snapshot = { owner, revision: 1, sessions: [session] };
     const sync = await post("runtime/atoll/sessions", snapshot);
     assert.equal(((await sync.json()) as { ok: boolean }).ok, true);
+    const headers = { Authorization: "Bearer " + authToken };
+    const sidebar = await fetch(httpUrl + "/v1/plugins/installed", { headers });
+    const records = (await sidebar.json()) as {
+      plugins: { manifest: { id: string; settingsEntry?: { statusRoute: string } } }[];
+    };
+    const route = records.plugins.find((p) => p.manifest.id === "atoll")?.manifest.settingsEntry
+      ?.statusRoute;
+    assert.equal(route, "/v1/plugins/runtime/atoll/status");
+    const status = await fetch(httpUrl + route, { headers });
+    assert.deepEqual(await status.json(), {
+      enabled: true,
+      state: "connected",
+      sessions: 1,
+      pending: 0,
+      agents: [{ name: "Codex", count: 1 }],
+    });
     const id = randomUUID();
     const answer = await post("runtime/atoll/ask", {
       id,
