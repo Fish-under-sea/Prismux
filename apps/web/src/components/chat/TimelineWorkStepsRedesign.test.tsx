@@ -1519,7 +1519,9 @@ describe("1:1 DSH NEXT Thinking & Command/Tool hierarchy & disclosure guarantees
     );
     expect(html).toContain('data-changed-files-state="tree"');
     expect(html).toContain('data-changed-files-header=""');
-    expect(html).toContain("pmx-step-card");
+    // 变更文件栏有独立的玻璃背板，不能再叠加步骤卡片底色。
+    expect(html).toContain("pmx-changed-files-bar");
+    expect(html).not.toContain("pmx-step-card");
     expect(html).toContain("pmx-changed-files-card");
     expect(html).toContain("pmx-changed-files-header");
     expect(html).not.toContain("dark:bg-input/20");

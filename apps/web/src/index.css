@@ -3463,7 +3463,10 @@ html [data-pmx-glass="1"] .pmx-reasoning-control-btn:hover {
 }
 
 .pmx-command-output {
-  max-height: 224px;
+  --pmx-command-height: 224px;
+  /* 流式输出自己跟随末行，外层只保留卡片的上下内边距，避免两层独立滚动。 */
+  --pmx-stream-height: calc(var(--pmx-command-height) - var(--spacing) * 6);
+  max-height: var(--pmx-command-height);
 }
 
 .pmx-dsh-io-grid {
