@@ -8,7 +8,6 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../../../components/ui/to
 import { useOptionalPrismuxRuntime } from "../../PrismuxRuntimeProvider";
 import { useChiefAvatarSrc } from "../../ChiefSecretaryAvatar";
 import { PluginIconBadge } from "./PluginIconBadge";
-import { ATOLL_STATUS_ROUTE, atollSummary, useAtollStatus } from "./atollStatus";
 
 import {
   PRISMUX_PLUGINS_CHANGED_EVENT,
@@ -51,6 +50,10 @@ export function extractSidebarFooterEntries(rawResponse: unknown): SidebarFooter
     if (!item || item.enabled !== true || item.mounted !== true) continue;
     const manifest = item.manifest;
     const entry = manifest?.settingsEntry;
+    // Atoll 为纯后台审批桥接插件，无独立设置界面（即使本地残留旧版 manifest 也不渲染左下角入口）。
+    if (manifest?.id === "atoll") {
+      continue;
+    }
     if (
       !manifest?.id ||
       !entry ||
@@ -162,11 +165,6 @@ export function SettingsPluginSidebarFooter({
     entriesOverride === undefined ? daemon : undefined,
   );
   const entries = entriesOverride ?? extractSidebarFooterEntries({ plugins });
-  const { status: atoll } = useAtollStatus(
-    entries.some((entry) => entry.pluginId === "atoll" && entry.statusRoute === ATOLL_STATUS_ROUTE)
-      ? daemon
-      : undefined,
-  );
   const { status: qq } = useQQStatus(
     entries.some((entry) => entry.pluginId === "qq" && entry.statusRoute === QQ_STATUS_ROUTE)
       ? daemon
@@ -200,11 +198,9 @@ export function SettingsPluginSidebarFooter({
           const isActive =
             pathname === entry.routePath || pathname.startsWith(`${entry.routePath}/`);
           const summary =
-            entry.pluginId === "atoll" && atoll
-              ? atollSummary(atoll)
-              : entry.pluginId === "qq" && qq
-                ? summarizePluginStatus(qq, entry.subtitle)
-                : { tone: "idle", label: entry.subtitle };
+            entry.pluginId === "qq" && qq
+              ? summarizePluginStatus(qq, entry.subtitle)
+              : { tone: "idle", label: entry.subtitle };
           const statusDotClass =
             summary.tone === "online"
               ? "bg-success"

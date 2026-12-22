@@ -9,8 +9,6 @@ import { useOptionalPrismuxRuntime } from "../prismux/PrismuxRuntimeProvider";
 import { useInstalledPlugins } from "../prismux/settings/plugins/pluginStatusStore";
 import { msg, useMessages } from "gt-react";
 
-const AtollApprovalPanel = lazy(() => import("../prismux/settings/plugins/AtollApprovalPanel"));
-
 const QqBotPluginWorkspace = lazy(() =>
   import("../prismux/settings/plugins/qq/QqBotPluginWorkspace").then((mod) => ({
     default: mod.QqBotPluginWorkspace,
@@ -26,7 +24,7 @@ function SettingsPluginDynamicRoute() {
   const { status: plugins } = useInstalledPlugins(daemon);
   const match =
     plugins?.find((item) => item.manifest.id === pluginId) ??
-    (pluginId === "qq" || pluginId === "atoll"
+    (pluginId === "qq"
       ? undefined
       : plugins?.find((item) => item.manifest.settingsEntry?.routeSlug === pluginId));
   const gate = {
@@ -75,20 +73,6 @@ function SettingsPluginDynamicRoute() {
           </Button>
         </div>
       </SettingsPageContainer>
-    );
-  }
-
-  if (pluginId === "atoll") {
-    return (
-      <Suspense
-        fallback={
-          <SettingsPageContainer>
-            <Spinner className="size-4" />
-          </SettingsPageContainer>
-        }
-      >
-        <AtollApprovalPanel />
-      </Suspense>
     );
   }
 
