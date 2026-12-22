@@ -180,10 +180,7 @@ function ProcessRows({
               <div className="flex min-w-0 items-center gap-1.5">
                 <ProcessRoleIcon proc={proc} />
                 <span
-                  className={cn(
-                    "shrink-0 rounded-sm px-1 py-0.5 text-3xs font-medium",
-                    badge.tone,
-                  )}
+                  className={cn("shrink-0 rounded-sm px-1 py-0.5 text-3xs font-medium", badge.tone)}
                 >
                   {badge.label}
                 </span>
