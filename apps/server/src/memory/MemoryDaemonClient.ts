@@ -413,6 +413,7 @@ export function make(options: MemoryDaemonClientOptions): MemoryDaemonClientServ
       readonly token: string;
       readonly body?: unknown;
       readonly timeoutMs: number;
+      readonly signal?: AbortSignal;
     },
   ): Promise<{ readonly ok: boolean; readonly status: number; readonly data: unknown }> {
     if (baseUrl === null) {
@@ -432,7 +433,10 @@ export function make(options: MemoryDaemonClientOptions): MemoryDaemonClientServ
         method: init.method,
         headers,
         ...(bodyText !== undefined ? { body: bodyText } : {}),
-        signal: AbortSignal.timeout(init.timeoutMs),
+        redirect: "error",
+        signal: init.signal
+          ? AbortSignal.any([init.signal, AbortSignal.timeout(init.timeoutMs)])
+          : AbortSignal.timeout(init.timeoutMs),
       });
       const text = await response.text();
       let data: unknown = null;
@@ -755,7 +759,7 @@ export function make(options: MemoryDaemonClientOptions): MemoryDaemonClientServ
       body: unknown,
       opts?: { readonly timeoutMs?: number | undefined },
     ) {
-      return yield* Effect.promise(async () => {
+      return yield* Effect.promise(async (signal) => {
         if (!configured || !path.startsWith("/v1/")) {
           return { ok: false, status: 0, data: null };
         }
@@ -763,6 +767,7 @@ export function make(options: MemoryDaemonClientOptions): MemoryDaemonClientServ
           method: "POST",
           token: ownerToken,
           body,
+          signal,
           timeoutMs: Math.max(200, opts?.timeoutMs ?? writeTimeoutMs),
         });
       });

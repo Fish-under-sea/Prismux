@@ -1349,6 +1349,7 @@ export interface DesktopBridge {
   readonly osUsername?: string | null;
   getOsUsername?: () => string | null;
   restartAudioService?: () => Promise<boolean>;
+  onGpuCompositingChange?: (listener: (available: boolean) => void) => () => void;
   setNotificationBadge: (badge: { count: number; image: string | null }) => Promise<void>;
   onNotificationBadgeClear: (listener: () => void) => () => void;
   onTrackpadScrollBegin: (listener: () => void) => () => void;

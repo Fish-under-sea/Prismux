@@ -13,6 +13,134 @@ function makeTempDir(prefix: string): string {
 }
 
 describe("NonGitCheckpointOps", () => {
+  it.effect("工作区已不存在时不发布空快照", () =>
+    Effect.gen(function* () {
+      using store = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "pmx-missing-"));
+      const ops = makeNonGitCheckpointOps({ storageRoot: store.path });
+      const input = {
+        cwd: NodePath.join(store.path, "missing"),
+        checkpointRef: CheckpointRef.make("missing"),
+      };
+      expect(yield* Effect.flip(ops.captureCheckpoint(input))).toMatchObject({
+        _tag: "VcsCheckpointStorageError",
+        operation: "captureCheckpoint",
+      });
+      expect(yield* ops.hasCheckpointRef(input)).toBe(false);
+    }),
+  );
+
+  it.effect("同长文件即使保留修改时间，恢复时仍能找回原内容", () =>
+    Effect.gen(function* () {
+      using work = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "pmx-contents-"));
+      using store = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "pmx-store-"));
+      const ops = makeNonGitCheckpointOps({ storageRoot: store.path });
+      const input = { cwd: work.path, checkpointRef: CheckpointRef.make("old") };
+      const path = NodePath.join(work.path, "file.txt");
+      NodeFS.writeFileSync(path, "abc");
+      NodeFS.utimesSync(path, 1700000000, 1700000000);
+      yield* ops.captureCheckpoint(input);
+      NodeFS.writeFileSync(path, "def");
+      NodeFS.utimesSync(path, 1700000000, 1700000000);
+      expect(yield* ops.restoreCheckpoint(input)).toBe(true);
+      expect(NodeFS.readFileSync(path, "utf8")).toBe("abc");
+      const refs = NodeFS.globSync("*/manifests/*.json", { cwd: store.path });
+      const safety = refs
+        .map(
+          (file) =>
+            JSON.parse(NodeFS.readFileSync(NodePath.join(store.path, file), "utf8")) as {
+              ref: string;
+            },
+        )
+        .find((entry) => entry.ref.startsWith("pre-rewind:"));
+      expect(safety).toBeDefined();
+      expect(
+        yield* ops.restoreCheckpoint({ ...input, checkpointRef: CheckpointRef.make(safety!.ref) }),
+      ).toBe(true);
+      expect(NodeFS.readFileSync(path, "utf8")).toBe("def");
+    }),
+  );
+
+  it.effect("已落盘的清单若无法解析，明确报错并保留当前工作区", () =>
+    Effect.gen(function* () {
+      using work = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "pmx-json-"));
+      using store = NodeFS.mkdtempDisposableSync(NodePath.join(NodeOS.tmpdir(), "pmx-store-"));
+      const ops = makeNonGitCheckpointOps({ storageRoot: store.path });
+      const input = { cwd: work.path, checkpointRef: CheckpointRef.make("malformed") };
+      yield* ops.captureCheckpoint(input);
+      const [manifest] = NodeFS.globSync("*/manifests/*.json", { cwd: store.path });
+      NodeFS.writeFileSync(NodePath.join(store.path, manifest!), "{");
+      const path = NodePath.join(work.path, "live");
+      NodeFS.writeFileSync(path, "live");
+      expect(yield* Effect.flip(ops.restoreCheckpoint(input))).toMatchObject({
+        _tag: "VcsCheckpointStorageError",
+        operation: "restoreCheckpoint",
+      });
+      expect(NodeFS.readFileSync(path, "utf8")).toBe("live");
+    }),
+  );
+
+  it.effect("存储目录不可写时返回可识别的检查点错误", () =>
+    Effect.gen(function* () {
+      using workspace = NodeFS.mkdtempDisposableSync(
+        NodePath.join(NodeOS.tmpdir(), "pmx-nongit-failure-"),
+      );
+      const cwd = workspace.path;
+      const storageRoot = NodePath.join(cwd, "regular.txt");
+      NodeFS.writeFileSync(storageRoot, "原文件");
+      const ops = makeNonGitCheckpointOps({ storageRoot });
+      const error = yield* Effect.flip(
+        ops.captureCheckpoint({ cwd, checkpointRef: CheckpointRef.make("ref-1") }),
+      );
+      expect(error).toMatchObject({
+        _tag: "VcsCheckpointStorageError",
+        operation: "captureCheckpoint",
+        cwd,
+        stage: "publish",
+      });
+      expect(NodeFS.readFileSync(storageRoot, "utf8")).toBe("原文件");
+    }),
+  );
+
+  it.effect("任一检查点内容损坏时不覆盖或清理当前工作区的文件", () =>
+    Effect.gen(function* () {
+      using workspace = NodeFS.mkdtempDisposableSync(
+        NodePath.join(NodeOS.tmpdir(), "pmx-nongit-work-"),
+      );
+      using store = NodeFS.mkdtempDisposableSync(
+        NodePath.join(NodeOS.tmpdir(), "pmx-nongit-store-"),
+      );
+      const cwd = workspace.path;
+      const ops = makeNonGitCheckpointOps({ storageRoot: store.path });
+      const input = { cwd, checkpointRef: CheckpointRef.make("ref-2") };
+      const first = NodePath.join(cwd, "a.txt");
+      const second = NodePath.join(cwd, "b.txt");
+      const fresh = NodePath.join(cwd, "c.txt");
+      NodeFS.writeFileSync(first, "old-a");
+      NodeFS.writeFileSync(second, "old-b");
+      yield* ops.captureCheckpoint(input);
+      NodeFS.writeFileSync(first, "current-a");
+      NodeFS.writeFileSync(second, "current-b");
+      NodeFS.writeFileSync(fresh, "new");
+      const blobs = NodeFS.globSync("*/blobs/*/*", { cwd: store.path }).map((file) =>
+        NodePath.join(store.path, file),
+      );
+      expect(blobs).toHaveLength(2);
+      const damaged = blobs.find((file) => NodeFS.readFileSync(file, "utf8") === "old-b")!;
+      NodeFS.writeFileSync(damaged, "bad-b");
+      const error = yield* Effect.flip(ops.restoreCheckpoint(input));
+      expect(error).toMatchObject({
+        _tag: "VcsCheckpointStorageError",
+        operation: "restoreCheckpoint",
+        cwd,
+      });
+      expect([first, second, fresh].map((file) => NodeFS.readFileSync(file, "utf8"))).toEqual([
+        "current-a",
+        "current-b",
+        "new",
+      ]);
+    }),
+  );
+
   it.effect(
     "captures deduplicated snapshots, diffs, restores files atomically, and preserves ignored directories",
     () =>

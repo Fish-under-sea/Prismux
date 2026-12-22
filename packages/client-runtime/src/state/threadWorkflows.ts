@@ -71,8 +71,10 @@ export function resolveLatestMergeBackRun(projection: Projection): Run | null {
   return hasNewerActiveRun ? null : latestProviderFinishedRun;
 }
 
-function resolveThreadProviderSession(projection: Projection): ProviderSession | null {
-  const activeRun = resolveActiveThreadRun(projection);
+function resolveThreadProviderSession(
+  projection: Projection,
+  activeRun = resolveActiveThreadRun(projection),
+): ProviderSession | null {
   const providerThreadId = activeRun?.providerThreadId ?? projection.thread.activeProviderThreadId;
   const activeProviderThread =
     providerThreadId === null
@@ -153,19 +155,26 @@ export function threadSupportsProviderHandoff(projection: Projection | null | un
 export function getUserQueuedThreadRuns(
   projection: Pick<Projection, "runs" | "messages">,
 ): ReadonlyArray<Run> {
-  if (!projection.runs.some((run) => run.status === "queued")) return [];
+  return resolveQueue(projection)?.runs ?? [];
+}
 
-  const automaticCompletionMessageIds = new Set(
-    projection.messages
-      .filter(
-        (message) =>
-          message.delegatedCompletion !== undefined || message.notification !== undefined,
-      )
-      .map((message) => message.id),
-  );
-  return projection.runs.filter(
-    (run) => run.status === "queued" && !automaticCompletionMessageIds.has(run.userMessageId),
-  );
+// 只收集队列和当前轮次的消息。从尾部一次读取，找到所有目标后立即停止。
+function resolveQueue(projection: Pick<Projection, "runs" | "messages">, active?: Run | null) {
+  const queued = projection.runs.filter((run) => run.status === "queued");
+  if (queued.length === 0) return null;
+  const wanted = new Set(queued.map((run) => run.userMessageId));
+  if (active?.userMessageId) wanted.add(active.userMessageId);
+  const messages = new Map<Message["id"], Message>();
+  for (let i = projection.messages.length - 1; i >= 0 && wanted.size > 0; i--) {
+    const message = projection.messages[i]!;
+    const id = message.id;
+    if (wanted.delete(id)) messages.set(id, message);
+  }
+  const runs = queued.filter((run) => {
+    const message = messages.get(run.userMessageId);
+    return message?.delegatedCompletion === undefined && message?.notification === undefined;
+  });
+  return { runs, messages, isHeld: queued.some((run) => run.queueHeld === true) };
 }
 
 export function deriveThreadQueueWorkflowState(
@@ -173,12 +182,15 @@ export function deriveThreadQueueWorkflowState(
   resolve: MFunctionType = mFallback,
 ): ThreadQueueWorkflowState {
   const activeRun = resolveActiveThreadRun(projection);
-  const session = resolveThreadProviderSession(projection);
+  const session = resolveThreadProviderSession(projection, activeRun);
   const capabilities = session?.capabilities.turns;
   const canSteer = capabilities !== undefined && supportsSteering(capabilities);
-  const activeMessage = projection.messages.find(
-    (message) => message.id === activeRun?.userMessageId,
-  );
+  const queue = resolveQueue(projection, activeRun);
+  const activeMessage = !activeRun
+    ? undefined
+    : queue
+      ? queue.messages.get(activeRun.userMessageId)
+      : projection.messages.findLast((message) => message.id === activeRun.userMessageId);
   const promoteSkipsCompaction =
     activeMessage !== undefined && isCompactionCommandMessage(activeMessage);
   const hasSteerableProviderTurn =
@@ -187,28 +199,31 @@ export function deriveThreadQueueWorkflowState(
     projection.providerTurns.some(
       (turn) => turn.runAttemptId === activeRun.activeAttemptId && turn.status === "running",
     );
-  const queuedRuns = copySorted(
-    getUserQueuedThreadRuns(projection),
-    (left, right) =>
-      (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
-      left.ordinal - right.ordinal,
-  ).map((run) => {
-    const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
-    return {
-      run,
-      // A queued guest message shows the guest's words; the agent still gets the attributed text.
-      text: message?.context?.guest?.text ?? message?.text ?? resolve(msg("Queued message")),
-      attachments: message?.attachments ?? [],
-      messageId: run.userMessageId,
-      ...(message?.context ? { context: message.context } : {}),
-      ...(message ? { message } : {}),
-    };
-  });
+  const queuedRuns =
+    queue === null
+      ? []
+      : copySorted(
+          queue.runs,
+          (left, right) =>
+            (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
+            left.ordinal - right.ordinal,
+        ).map((run) => {
+          const message = queue.messages.get(run.userMessageId);
+          return {
+            run,
+            // A queued guest message shows the guest's words; the agent still gets the attributed text.
+            text: message?.context?.guest?.text ?? message?.text ?? resolve(msg("Queued message")),
+            attachments: message?.attachments ?? [],
+            messageId: run.userMessageId,
+            ...(message?.context ? { context: message.context } : {}),
+            ...(message ? { message } : {}),
+          };
+        });
 
   return {
     activeRun,
     queuedRuns,
-    isHeld: projection.runs.some((run) => run.status === "queued" && run.queueHeld === true),
+    isHeld: queue?.isHeld ?? false,
     canSendNow:
       activeRun === null &&
       projection.thread.archivedAt == null &&

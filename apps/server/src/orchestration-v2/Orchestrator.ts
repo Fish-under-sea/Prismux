@@ -143,6 +143,7 @@ import {
 import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptStore.ts";
 import {
   ContextHandoffServiceV2,
+  summarizeHandoffWorkspaceGitContext,
   readForkHistoryItems,
   readInheritedHandoffItems,
   visibleConversationItems,
@@ -3050,7 +3051,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     coveredRuns.map((run) => run.id),
                   )),
                 ],
-                workspaceGitContext: ContextHandoffService.summarizeHandoffWorkspaceGitContext({
+                workspaceGitContext: summarizeHandoffWorkspaceGitContext({
                   branch: projection.thread.branch,
                   worktreePath: projection.thread.worktreePath,
                   checkpoints: projection.checkpoints,
@@ -6912,10 +6913,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   .map((run) => run.id),
           ),
           runs: input.projection.runs,
-          workspaceGitContext: ContextHandoffService.summarizeHandoffWorkspaceGitContext({
+          workspaceGitContext: summarizeHandoffWorkspaceGitContext({
             branch: input.projection.thread.branch,
             worktreePath: input.projection.thread.worktreePath,
-            checkpoints: input.projection.checkpoints,
+            // 仅在实际交接时读取检查点，避免普通追加消息和排队操作加载整段历史。
+            checkpoints: (yield* loadProjectionForCommand(input.command, ["checkpoints"]))
+              .checkpoints,
             turnItems: input.projection.turnItems,
           }),
           createdAt: now,
@@ -9323,7 +9326,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 : "delta_since_target_last_seen",
               items: providerSwitchItems,
               runs: projection.runs,
-              workspaceGitContext: ContextHandoffService.summarizeHandoffWorkspaceGitContext({
+              workspaceGitContext: summarizeHandoffWorkspaceGitContext({
                 branch: projection.thread.branch,
                 worktreePath: projection.thread.worktreePath,
                 checkpoints: projection.checkpoints,

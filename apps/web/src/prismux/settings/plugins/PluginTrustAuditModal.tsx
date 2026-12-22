@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { msg, useMessages } from "gt-react";
 import { AlertTriangleIcon, LockIcon, ShieldAlertIcon, ShieldCheckIcon, XIcon } from "lucide-react";
 
 import { Badge } from "../../../components/ui/badge";
@@ -10,7 +11,7 @@ import {
   recordBackdropPointerDown,
   shouldDismissOnBackdropClick,
 } from "../../../components/ui/dialog-styles";
-import type { TrustAuditAssessment } from "./pluginCenterModel";
+import type { PluginPermissionCategory, TrustAuditAssessment } from "./pluginCenterModel";
 
 export interface PluginTrustAuditModalProps {
   readonly audit: TrustAuditAssessment | null;
@@ -20,7 +21,9 @@ export interface PluginTrustAuditModalProps {
   readonly onCancel: () => void;
 }
 
-const PERMISSION_CATEGORY_LABELS: Readonly<Record<string, string>> = {
+const PERMISSION_CATEGORY_LABELS: Readonly<
+  Record<Exclude<PluginPermissionCategory, "approvals">, string>
+> = {
   model: "模型可见",
   prompt: "提示词 / 钩子",
   network: "敏感网络",
@@ -43,6 +46,7 @@ export function PluginTrustAuditModal({
   onConfirm,
   onCancel,
 }: PluginTrustAuditModalProps) {
+  const resolve = useMessages();
   const [acknowledged, setAcknowledged] = useState(false);
   const titleId = useId();
   const descId = useId();
@@ -242,7 +246,9 @@ export function PluginTrustAuditModal({
                           {perm.permission}
                         </code>
                         <Badge variant={perm.elevated ? "warning" : "outline"} size="sm">
-                          {PERMISSION_CATEGORY_LABELS[perm.category] ?? "其他"}
+                          {perm.category === "approvals"
+                            ? resolve(msg("Approvals"))
+                            : PERMISSION_CATEGORY_LABELS[perm.category]}
                         </Badge>
                       </div>
                       <p className="text-[11px] text-muted-foreground">{perm.label}</p>

@@ -339,6 +339,36 @@ export function createEnvironmentThreadDetailAtoms<E>(
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-quiet-thread:${key}`));
   });
 
+  // 概览需实时解析消息中的链接和文档，但不读取时间线中逐段追加的正文。
+  // 复用结构订阅，仅在消息本身变化时补上最新内容，避免重复遍历历史条目。
+  const threadWithMessagesAtomFamily = Atom.family((key: string) => {
+    let previousStructure: EnvironmentThreadStructure | null = null;
+    let previous: EnvironmentThreadStructure | null = null;
+    return Atom.make((get) => {
+      const structure = get(quietThreadAtomFamily(key));
+      const live = get(threadAtomFamily(key));
+      if (structure === null || live === null) {
+        previousStructure = null;
+        previous = null;
+        return null;
+      }
+      const messages = live.projection.messages;
+      if (
+        previous &&
+        structure === previousStructure &&
+        sameProjectionArray(previous.projection.messages, messages, sameMessage)
+      ) {
+        return previous;
+      }
+      previousStructure = structure;
+      previous =
+        messages === structure.projection.messages
+          ? structure
+          : { ...structure, projection: { ...structure.projection, messages } };
+      return previous;
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-with-messages:${key}`));
+  });
+
   // Read from the structure so streamed text does not rescan runs and turn items.
   const usageLimitNoticeRowsAtomFamily = Atom.family((key: string) => {
     let previous: EnvironmentThreadStructure | null = null;
@@ -639,6 +669,7 @@ export function createEnvironmentThreadDetailAtoms<E>(
     stateAtom: (ref: ScopedThreadRef) => threadStateValueAtomFamily(threadKey(ref)),
     threadAtom: (ref: ScopedThreadRef) => threadAtomFamily(threadKey(ref)),
     quietThreadAtom: (ref: ScopedThreadRef) => quietThreadAtomFamily(threadKey(ref)),
+    threadWithMessagesAtom: (ref: ScopedThreadRef) => threadWithMessagesAtomFamily(threadKey(ref)),
     visibleTurnItemsAtom: (ref: ScopedThreadRef) => visibleTurnItemsAtomFamily(threadKey(ref)),
     quietVisibleTurnItemsAtom: (ref: ScopedThreadRef) =>
       quietVisibleTurnItemsAtomFamily(threadKey(ref)),

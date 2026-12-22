@@ -7,6 +7,7 @@ import {
   readDshSingleSessionUsageRecordsAsync,
   resolveDshHomeDir,
 } from "@prismux/provider-acp-registry/server/dshSessionUsage";
+import type * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

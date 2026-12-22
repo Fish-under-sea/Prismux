@@ -30,6 +30,19 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
     setActiveLocale(DEFAULT_LOCALE);
   });
 
+  it("提示审批插件只能回传单次决定并要求核验来源", () => {
+    expect(m(msg("Read tool approval details and send back a one-time decision"))).toBe(
+      "接收工具审批内容并回传单次审批决定",
+    );
+    expect(
+      m(
+        msg(
+          "This plugin can read tool approval requests and respond on your behalf, one request at a time. Verify its source and checksum.",
+        ),
+      ),
+    ).toBe("该插件可读取工具审批内容，并代表你回传单次审批决定。请核验来源和完整性摘要。");
+  });
+
   it("maps zh / zh-CN / zh-Hans to the zh catalog and keeps English as default", () => {
     expect(resolveLocale("system", ["zh-CN", "en-US"], SUPPORTED_LOCALES, DEFAULT_LOCALE)).toBe(
       "zh",

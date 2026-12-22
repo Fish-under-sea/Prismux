@@ -826,6 +826,17 @@ test("CordisStreamingInstaller Track 2: 503 npmmirror fallback, scriptless posti
       EngineIncompatibleError,
     );
 
+    const approvals = buildPermissionAuditCard({
+      id: "atoll",
+      version: "1.0.0",
+      realms: ["daemon"],
+      permissions: ["approvals:respond"],
+      modelVisible: false,
+    });
+    assert.equal(approvals.requiresExplicitConfirmation, true);
+    assert.equal(approvals.permissions[0]?.elevated, true);
+    assert.ok(approvals.warnings.some((warning) => warning.includes("单次审批")));
+
     // 5. modelVisible: true without confirmedAudit MUST be rejected
     const auditCard = buildPermissionAuditCard({
       id: "thirdparty-tools",

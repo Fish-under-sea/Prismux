@@ -53,6 +53,8 @@ import {
 } from "@prismux/provider-core/server/proposedPlanExtraction";
 import {
   addClaudeLedgerUsage,
+  createClaudeStepUsageTracker,
+  type ClaudeCumulativeTurnTotals,
   claudeLedgerDelta,
   claudeModelLedger,
   claudeReportedContextWindows,
@@ -148,6 +150,7 @@ import {
   type OrchestrationV2WorkflowRunHandles,
   type OrchestrationV2TurnItem,
   type OrchestrationV2WebSearchResult,
+  DEFAULT_PROVIDER_INTERACTION_MODE,
   type ProviderApprovalDecision,
   type ProviderApprovalFullAccessOverride,
   ProviderMcpSignInError,
@@ -356,14 +359,6 @@ function claudeThinkingOutputTokens(
     optionalClaudeUsageTokenCount(usage.reasoning_tokens) ??
     0;
   return Math.min(outputTokens, raw);
-}
-
-interface ClaudeCumulativeTurnTotals {
-  readonly inputTokens: number;
-  readonly cachedInputTokens: number;
-  readonly cacheCreationTokens: number;
-  readonly outputTokens: number;
-  readonly reasoningOutputTokens: number;
 }
 
 export function claudeProviderTurnTokenUsage(
@@ -2392,6 +2387,8 @@ export function makeClaudeQueryOptions(input: {
   readonly cwd: string | null;
   /** The thread's other folders: listed in the system prompt and granted as directories. */
   readonly workspace?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["workspace"];
+  readonly interactionMode?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["interactionMode"];
+  readonly managedArtifactRoots?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["managedArtifactRoots"];
   readonly attachmentsDir?: string;
   readonly settings?: ClaudeSettings;
   readonly promptSuggestions?: boolean;
@@ -2578,7 +2575,12 @@ export function makeClaudeQueryOptions(input: {
       append: [
         buildRuntimeInstructions({
           harness: "Claude Code",
-          runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
+          runtimePolicy: {
+            cwd: input.cwd,
+            workspace: input.workspace,
+            interactionMode: input.interactionMode ?? DEFAULT_PROVIDER_INTERACTION_MODE,
+            managedArtifactRoots: input.managedArtifactRoots,
+          },
           ...(input.prompt !== undefined ? { prompt: input.prompt } : {}),
           ...(input.isSubagent !== undefined ? { isSubagent: input.isSubagent } : {}),
           ...(input.isGitProject !== undefined ? { isGitProject: input.isGitProject } : {}),
@@ -2669,6 +2671,7 @@ export const CLAUDE_PRISMUX_MCP_TOOL_WILDCARD = "mcp__prismux__*";
 // Keep in sync with OrchestratorToolkit Tool.Readonly annotations; ClaudeAdapterV2.test.ts checks this.
 export const CLAUDE_READ_ONLY_PRISMUX_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__prismux__orchestrator_capabilities",
+  "mcp__prismux__ask_user_question",
   "mcp__prismux__prismux_background_wait",
   "mcp__prismux__prismux_thread_list",
   "mcp__prismux__prismux_thread_wait",
@@ -5310,7 +5313,7 @@ interface ActiveClaudeTurnContext {
     explicitTtftMs?: number;
     usage: ClaudeMessageUsage | null;
   } | null;
-  readonly cumulativeStepUsageByMessageId: Map<string, ClaudeCumulativeTurnTotals>;
+  readonly recordStepUsage: ReturnType<typeof createClaudeStepUsageTracker>;
   readonly stepTiming: TurnStepTimingTracker;
   compactionTokens: number | undefined;
   latestContextUsage: ThreadTokenUsageSnapshot | null | undefined;
@@ -6668,36 +6671,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const stepCacheCreation =
               optionalClaudeUsageTokenCount(usage.cache_creation_input_tokens) ?? 0;
             const stepReasoning = claudeThinkingOutputTokens(usage, stepOutput);
-            const msgKey =
-              context.streamUsage?.messageId ??
-              `anon:${context.cumulativeStepUsageByMessageId.size}`;
-            const prev = context.cumulativeStepUsageByMessageId.get(msgKey);
-            context.cumulativeStepUsageByMessageId.set(msgKey, {
-              inputTokens: Math.max(prev?.inputTokens ?? 0, stepInput),
-              cachedInputTokens: Math.max(prev?.cachedInputTokens ?? 0, stepCached),
-              cacheCreationTokens: Math.max(prev?.cacheCreationTokens ?? 0, stepCacheCreation),
-              outputTokens: Math.max(prev?.outputTokens ?? 0, stepOutput),
-              reasoningOutputTokens: Math.max(prev?.reasoningOutputTokens ?? 0, stepReasoning),
+            cumulativeTotals = context.recordStepUsage(context.streamUsage?.messageId, {
+              inputTokens: stepInput,
+              outputTokens: stepOutput,
+              cachedInputTokens: stepCached,
+              cacheCreationTokens: stepCacheCreation,
+              reasoningOutputTokens: stepReasoning,
             });
-            let sumInput = 0;
-            let sumCached = 0;
-            let sumCacheCreation = 0;
-            let sumOutput = 0;
-            let sumReasoning = 0;
-            for (const entry of context.cumulativeStepUsageByMessageId.values()) {
-              sumInput += entry.inputTokens;
-              sumCached += entry.cachedInputTokens;
-              sumCacheCreation += entry.cacheCreationTokens;
-              sumOutput += entry.outputTokens;
-              sumReasoning += entry.reasoningOutputTokens;
-            }
-            cumulativeTotals = {
-              inputTokens: sumInput,
-              cachedInputTokens: sumCached,
-              cacheCreationTokens: sumCacheCreation,
-              outputTokens: sumOutput,
-              reasoningOutputTokens: sumReasoning,
-            };
           }
           const tokenUsage =
             typeof usage === "number"
@@ -13722,6 +13702,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             resume: shouldResume,
             ...(resumeSessionAt === undefined ? {} : { resumeSessionAt }),
             cwd: turnInput.runtimePolicy.cwd,
+            interactionMode: turnInput.runtimePolicy.interactionMode,
+            managedArtifactRoots: turnInput.runtimePolicy.managedArtifactRoots,
             ...(turnInput.runtimePolicy.workspace === undefined
               ? {}
               : { workspace: turnInput.runtimePolicy.workspace }),
@@ -14258,7 +14240,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 blocks: new Map(),
               },
               streamUsage: null,
-              cumulativeStepUsageByMessageId: new Map(),
+              recordStepUsage: createClaudeStepUsageTracker(),
               stepTiming: createTurnStepTimingTracker(),
               compactionTokens: undefined,
               latestContextUsage: undefined,

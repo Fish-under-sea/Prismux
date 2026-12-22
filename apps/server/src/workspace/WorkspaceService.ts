@@ -1048,26 +1048,25 @@ export const make = Effect.gen(function* () {
       }
     });
 
-  const resolveProjectDefaultBranch = (cwd: string) =>
-    Effect.gen(function* () {
-      const remoteName = yield* git
-        .resolvePrimaryRemoteName(cwd)
-        .pipe(Effect.orElseSucceed(() => "origin"));
-      const remoteDefault = yield* git
-        .resolveDefaultBranchName(cwd, remoteName)
-        .pipe(Effect.orElseSucceed(() => null));
-      if (remoteDefault !== null && remoteDefault.trim().length > 0) {
-        return remoteDefault.trim();
-      }
-      // 无远端 origin/HEAD 时回退检测本地常见主分支
-      for (const fallback of ["main", "master"] as const) {
-        const exists = yield* git
-          .hasRefNamed({ cwd, refName: `refs/heads/${fallback}` })
-          .pipe(Effect.orElseSucceed(() => false));
-        if (exists) return fallback;
-      }
-      return null;
-    });
+  const resolveProjectDefaultBranch = Effect.fnUntraced(function* (cwd: string) {
+    const remoteName = yield* git
+      .resolvePrimaryRemoteName(cwd)
+      .pipe(Effect.orElseSucceed(() => "origin"));
+    const remoteDefault = yield* git
+      .resolveDefaultBranchName(cwd, remoteName)
+      .pipe(Effect.orElseSucceed(() => null));
+    if (remoteDefault !== null && remoteDefault.trim().length > 0) {
+      return remoteDefault.trim();
+    }
+    // 无远端 origin/HEAD 时回退检测本地常见主分支
+    for (const fallback of ["main", "master"] as const) {
+      const exists = yield* git
+        .hasRefNamed({ cwd, refName: `refs/heads/${fallback}` })
+        .pipe(Effect.orElseSucceed(() => false));
+      if (exists) return fallback;
+    }
+    return null;
+  });
 
   const resetPrimaryBranchToDefault: WorkspaceService["Service"]["resetPrimaryBranchToDefault"] =
     Effect.fn("WorkspaceService.resetPrimaryBranchToDefault")(function* (input) {

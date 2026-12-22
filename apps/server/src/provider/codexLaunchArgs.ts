@@ -1,4 +1,5 @@
 import { tokenizeCliArgs } from "@prismux/core-shared/cliArgs";
+import type { Operation } from "@prismux/provider-core/server/textGenerationOperations";
 
 const PRISMUX_CODEX_LAUNCH_ARGS_ENV = "PRISMUX_CODEX_LAUNCH_ARGS";
 
@@ -68,6 +69,8 @@ const filterLaunchArgs = (launchArgs: string | undefined, allowed: LaunchArgFilt
 
 const MCP_LIST_DISABLED_FEATURES = new Set(["apps", "connectors", "plugins"]);
 const EXEC_DISABLED_FEATURES = new Set([...MCP_LIST_DISABLED_FEATURES, "hooks", "codex_hooks"]);
+const NAMING_FEATURES = ["shell_tool", "multi_agent"] as const;
+const NAMING_DISABLED_FEATURES = new Set([...EXEC_DISABLED_FEATURES, ...NAMING_FEATURES]);
 
 // Codex can apply explicit --enable flags after trailing -c overrides.
 const omitFeatureEnables = (args: ReadonlyArray<string>, features: ReadonlySet<string>) =>
@@ -77,8 +80,17 @@ const omitFeatureEnables = (args: ReadonlyArray<string>, features: ReadonlySet<s
     return !(args[index - 1] === "--enable" && features.has(arg));
   });
 
-export const codexExecLaunchArgs = (launchArgs?: string) =>
-  omitFeatureEnables(filterLaunchArgs(launchArgs, EXEC_FILTER), EXEC_DISABLED_FEATURES);
+export const codexExecLaunchArgs = (launchArgs?: string, operation?: Operation) => {
+  const args = filterLaunchArgs(launchArgs, EXEC_FILTER);
+  if (operation !== "generateThreadTitle" && operation !== "generateBranchName") {
+    return omitFeatureEnables(args, EXEC_DISABLED_FEATURES);
+  }
+  // 命名仍可使用显式附件和链接上下文。既要过滤 --enable，也要覆盖配置文件中的开关。
+  return [
+    ...omitFeatureEnables(args, NAMING_DISABLED_FEATURES),
+    ...NAMING_FEATURES.flatMap((feature) => ["--config", `features.${feature}=false`]),
+  ];
+};
 
 export const codexMcpListLaunchArgs = (launchArgs?: string) =>
   omitFeatureEnables(filterLaunchArgs(launchArgs, MCP_LIST_FILTER), MCP_LIST_DISABLED_FEATURES);

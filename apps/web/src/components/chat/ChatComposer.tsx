@@ -477,12 +477,9 @@ export interface ChatComposerProps {
   sideChatAvailable?: boolean;
   sideChatOffered?: boolean;
   sideChatDisabledReason?: string | null;
-  /** Enables Split Arena multi-model comparison button in the composer toolbar. */
-  splitArenaContext?: {
-    readonly projectId: ProjectId;
-    readonly projectCwd: string;
-    readonly baseBranch: string;
-  } | null;
+  /** 仅传入分屏对比所需的路径和分支，避免 Git 状态刷新导致输入框重复渲染。 */
+  splitArenaProjectCwd?: string | null;
+  splitArenaBaseBranch?: string | null;
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   onFreshSession?: (() => void) | undefined;
   environmentUnavailable: {
@@ -1167,8 +1164,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const activeArenaMembership = findActiveArenaForThread(arenaSessionsById, activeArenaThreadRef);
   const { busyKey: arenaBusyKey, adoptCompetitor: adoptArenaCompetitor } = useSplitArenaActions();
   const isBtwComposer = props.btwMode === true || props.readOnlyBtwLock === true;
-  const splitArenaAvailable =
-    props.splitArenaContext !== null && props.splitArenaContext !== undefined && !isBtwComposer;
+  const splitArenaAvailable = Boolean(
+    activeProjectId && props.splitArenaProjectCwd && props.splitArenaBaseBranch && !isBtwComposer,
+  );
   const openSplitArenaDialog = (seedPrompt?: string) => {
     if (!splitArenaAvailable) return;
     setSplitArenaInitialPrompt(seedPrompt ?? promptRef.current);
@@ -4836,14 +4834,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           </ComposerSurface.Main>
         </div>
       </form>
-      {splitArenaAvailable && props.splitArenaContext ? (
+      {splitArenaAvailable &&
+      activeProjectId &&
+      props.splitArenaProjectCwd &&
+      props.splitArenaBaseBranch ? (
         <SplitArenaLaunchDialog
           open={splitArenaDialogOpen}
           onOpenChange={setSplitArenaDialogOpen}
           environmentId={environmentId}
-          projectId={props.splitArenaContext.projectId}
-          projectCwd={props.splitArenaContext.projectCwd}
-          baseBranch={props.splitArenaContext.baseBranch}
+          projectId={activeProjectId}
+          projectCwd={props.splitArenaProjectCwd}
+          baseBranch={props.splitArenaBaseBranch}
           runtimeMode={compatibleRuntimeMode}
           initialPrompt={splitArenaInitialPrompt}
           currentModelSelection={selectedModelSelection}

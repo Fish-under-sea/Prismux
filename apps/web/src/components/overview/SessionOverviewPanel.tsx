@@ -1,3 +1,4 @@
+import type { ThreadStructure } from "@prismux/client-runtime/state/shell";
 import {
   ThreadId,
   type AssetResource,
@@ -7,7 +8,6 @@ import {
   type EnvironmentId,
   type ModelSelection,
   type OrchestrationMessageContext,
-  type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type ProjectId,
   type ProjectScript,
@@ -74,6 +74,7 @@ import ProjectScriptsControl, {
 import { OpenInPicker } from "../chat/OpenInPicker";
 import { ThreadDetailsItemsMenuItems } from "../chat/ThreadDetailsItemsMenu";
 import { ThreadDetailsThreadPrRows } from "../chat/ThreadDetailsPrRows";
+import { ThreadDetailsIssueRows } from "../chat/ThreadDetailsIssueRows";
 import { ThreadRepositorySections } from "../chat/ThreadRepositorySections";
 import {
   ThreadDetailsContext,
@@ -521,7 +522,7 @@ export function useDaemonPtySessions(
 
 interface ResolvedServerThreadData {
   readonly threadShell: ReturnType<typeof useQuietThreadShell>;
-  readonly projection: OrchestrationV2ThreadProjection | null;
+  readonly projection: ThreadStructure | null;
   readonly relationshipShells: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly scheduledTasks: ReadonlyArray<ScheduledTask>;
   readonly taskFolder: TaskFolder | null;
@@ -534,7 +535,7 @@ function ServerSessionOverviewPanel(props: SessionOverviewPanelProps) {
     [props.environmentId, props.threadId],
   );
   const threadShell = useQuietThreadShell(activeThreadRef);
-  const projection = useThreadProjection(activeThreadRef)?.projection ?? null;
+  const projection = useThreadProjection(activeThreadRef, "overview")?.projection ?? null;
   const relationshipShells = useThreadRelationshipShells(activeThreadRef);
   const scheduledTasksQuery = useEnvironmentQuery(
     !props.draftId
@@ -1439,6 +1440,13 @@ function SessionOverviewPanelContent(
             }
           />
         </nav>
+
+        {/* 没有 Git 仓库的会话也可关联任务，入口无需打开版本控制菜单。 */}
+        {threadShell?.issues?.length ? (
+          <div data-thread-details-issue-list className="border-t border-border/50 px-1.5 py-1">
+            <ThreadDetailsIssueRows links={threadShell.issues} threadRef={activeThreadRef} />
+          </div>
+        ) : null}
 
         {/* Compact linked pull request strip when the thread is attached to PR(s) */}
         {hasLinkedPullRequests ? (

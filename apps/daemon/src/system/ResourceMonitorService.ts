@@ -12,7 +12,7 @@ import {
   type SystemResourcesResponse,
   type WorkspaceResourceEntry,
 } from "@prismux/protocol";
-import type { PersistentPtyPool } from "../pty/PersistentPtyPool.js";
+import type { PersistentPtyPool, PtySessionRuntimeInfo } from "../pty/PersistentPtyPool.js";
 import type { CoreRpcClient } from "../core/CoreRpcClient.js";
 import type { CoreServerSupervisor } from "../core/CoreServerSupervisor.js";
 
@@ -188,6 +188,7 @@ export interface ResourceMonitorServiceOptions {
 }
 
 interface CpuTotals {
+  cpuCores: number;
   idle: number;
   total: number;
 }
@@ -230,7 +231,7 @@ function readHostCpuTotals(): CpuTotals {
     idle += cpu.times.idle;
     total += cpu.times.user + cpu.times.nice + cpu.times.sys + cpu.times.idle + cpu.times.irq;
   }
-  return { idle, total };
+  return { cpuCores: Math.max(1, cpus.length), idle, total };
 }
 
 function roundOneDecimal(value: number): number {
@@ -470,7 +471,8 @@ export function parseWindowsProcessTreeWithPrivateWsTsv(
 
 async function defaultSampleProcessTree(
   timeoutMs: number,
-  familyRootPids: readonly number[] = [],
+  familyRootPids: readonly number[],
+  cpuCores: number,
 ): Promise<Map<number, OsProcessSnapshotEntry>> {
   if (process.platform === "win32") {
     // Fast Win32_Process dump + filtered Win32_PerfRawData_PerfProc_Process.WorkingSetPrivate
@@ -495,16 +497,16 @@ async function defaultSampleProcessTree(
       "$family = [System.Collections.Generic.HashSet[int]]::new()",
       "$queue = [System.Collections.Generic.Queue[int]]::new()",
       `foreach ($r in ${rootInit}) { if ($family.Add([int]$r)) { $queue.Enqueue([int]$r) } }`,
-      "while ($queue.Count -gt 0 -and $family.Count -lt 96) {",
+      `while ($queue.Count -gt 0 -and $family.Count -lt ${MAX_ATTRIBUTED_PROCESSES}) {`,
       "  $cur = $queue.Dequeue()",
       "  if ($byParent.ContainsKey($cur)) {",
-      "    foreach ($ch in $byParent[$cur]) { if ($family.Add($ch)) { $queue.Enqueue($ch) } }",
+      "    foreach ($ch in $byParent[$cur]) { if ($ch -ne $PID -and $family.Add($ch)) { $queue.Enqueue($ch) } }",
       "  }",
       "}",
       "$pwsMap = @{}",
       "if ($family.Count -gt 0) {",
       "  try {",
-      "    $filter = (@($family) | ForEach-Object { \"IDProcess=$_\" }) -join ' OR '",
+      "    $filter = (@($family) | Select-Object -First 96 | ForEach-Object { \"IDProcess=$_\" }) -join ' OR '",
       "    Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter $filter -Property IDProcess,WorkingSetPrivate | ForEach-Object {",
       "      if ($_.IDProcess -gt 0 -and $_.WorkingSetPrivate -ge 0) { $pwsMap[[int]$_.IDProcess] = [int64]$_.WorkingSetPrivate }",
       "    }",
@@ -512,6 +514,7 @@ async function defaultSampleProcessTree(
       "}",
       '"#TS`t$sampleTsMs"',
       "foreach ($p in $procs) {",
+      "  if (-not $family.Contains([int]$p.ProcessId)) { continue }",
       "  $c = if ($p.CommandLine) { ($p.CommandLine -replace '[\\r\\n\\t]+', ' ').Trim() } else { '' }",
       "  if ($c.Length -gt 320) { $c = $c.Substring(0, 320) }",
       "  $pidInt = [int]$p.ProcessId",
@@ -541,7 +544,7 @@ async function defaultSampleProcessTree(
       timeout: timeoutMs,
       maxBuffer: 8 * 1024 * 1024,
     });
-    return parseUnixProcessTreeOutput(stdout, os.cpus().length);
+    return parseUnixProcessTreeOutput(stdout, cpuCores);
   } catch {
     return new Map();
   }
@@ -550,6 +553,7 @@ async function defaultSampleProcessTree(
 async function defaultSampleProcesses(
   pids: number[],
   timeoutMs: number,
+  cpuCores: number,
 ): Promise<Map<number, ProcessUsageReading>> {
   const map = new Map<number, ProcessUsageReading>();
   const uniquePids = [...new Set(pids.filter((p) => Number.isInteger(p) && p > 0))];
@@ -625,7 +629,6 @@ async function defaultSampleProcesses(
     return map;
   }
 
-  const cpuCores = Math.max(1, os.cpus().length);
   try {
     const { stdout } = await execFileAsync(
       "ps",
@@ -1073,8 +1076,9 @@ export class ResourceMonitorService {
     }
     this.backgroundTimer = setInterval(() => {
       const now = Date.now();
-      this.sampleHostCpuPercent();
-      this.sampleDaemonCpuPercent(now);
+      const cpu = readHostCpuTotals();
+      this.sampleHostCpuPercent(cpu);
+      this.sampleDaemonCpuPercent(now, cpu.cpuCores);
     }, this.backgroundSampleIntervalMs);
     this.backgroundTimer.unref();
   }
@@ -1259,8 +1263,7 @@ export class ResourceMonitorService {
     return normalized;
   }
 
-  private sampleHostCpuPercent(): number | null {
-    const current = readHostCpuTotals();
+  private sampleHostCpuPercent(current: CpuTotals): number | null {
     const prev = this.lastHostCpu;
     if (!prev) {
       this.lastHostCpu = current;
@@ -1278,7 +1281,7 @@ export class ResourceMonitorService {
     return pct;
   }
 
-  private sampleDaemonCpuPercent(nowMs: number): number {
+  private sampleDaemonCpuPercent(nowMs: number, cpuCores: number): number {
     const elapsedMs = nowMs - this.lastDaemonSampleAt;
     if (elapsedMs < MIN_CPU_DELTA_MS && this.lastDaemonCpuPercent !== null) {
       return this.lastDaemonCpuPercent;
@@ -1290,7 +1293,6 @@ export class ResourceMonitorService {
         this.lastDaemonCpuUsage.user +
         (currentUsage.system - this.lastDaemonCpuUsage.system),
     );
-    const cpuCores = Math.max(1, os.cpus().length);
     const safeElapsedMs = Math.max(1, elapsedMs);
     const instantPercent = clampPercentPrecise(
       (deltaCpuMicros / (safeElapsedMs * 1000 * cpuCores)) * 100,
@@ -1314,7 +1316,7 @@ export class ResourceMonitorService {
     return instantPercent;
   }
 
-  private collectKnownRootPids(): number[] {
+  private collectKnownRootPids(ptyInfos: readonly PtySessionRuntimeInfo[]): number[] {
     const roots = new Set<number>([process.pid]);
     const mainPid = this.resolveEffectiveMainPid();
     if (mainPid !== null) roots.add(mainPid);
@@ -1331,7 +1333,7 @@ export class ResourceMonitorService {
         if (proc.pid > 0) roots.add(proc.pid);
       }
     }
-    for (const info of this.ptyPool.listSessionRuntimeInfos()) {
+    for (const info of ptyInfos) {
       if (info.alive && info.pid !== null && info.pid > 0) {
         roots.add(info.pid);
       }
@@ -1339,7 +1341,11 @@ export class ResourceMonitorService {
     return [...roots];
   }
 
-  private async getProcessTree(forceRefresh: boolean): Promise<ProcessTreeLookupResult> {
+  private async getProcessTree(
+    forceRefresh: boolean,
+    ptyInfos: readonly PtySessionRuntimeInfo[],
+    cpuCores: number,
+  ): Promise<ProcessTreeLookupResult> {
     const now = Date.now();
     if (
       !forceRefresh &&
@@ -1363,7 +1369,12 @@ export class ResourceMonitorService {
 
     const fetcher = this.sampleProcessTreeFn
       ? () => this.sampleProcessTreeFn!()
-      : () => defaultSampleProcessTree(this.sampleTimeoutMs, this.collectKnownRootPids());
+      : () =>
+          defaultSampleProcessTree(
+            this.sampleTimeoutMs,
+            this.collectKnownRootPids(ptyInfos),
+            cpuCores,
+          );
 
     const run = fetcher()
       .then((entries) => {
@@ -1437,13 +1448,14 @@ export class ResourceMonitorService {
   async getResources(options: GetResourcesOptions = {}): Promise<ExtendedSystemResourcesResponse> {
     const forceRefresh = options.forceRefresh === true;
     const now = Date.now();
-    const cpuCores = Math.max(1, os.cpus().length);
     const hostTotalMem = os.totalmem();
     const hostFreeMem = os.freemem();
     const hostUsedMem = Math.max(0, hostTotalMem - hostFreeMem);
-    const hostCpuPercent = this.sampleHostCpuPercent();
-    const daemonCpuPercent = this.sampleDaemonCpuPercent(now);
-    const daemonRssBytes = process.memoryUsage().rss;
+    const cpu = readHostCpuTotals();
+    const { cpuCores } = cpu;
+    const hostCpuPercent = this.sampleHostCpuPercent(cpu);
+    const daemonCpuPercent = this.sampleDaemonCpuPercent(now, cpuCores);
+    const daemonRssBytes = process.memoryUsage.rss();
 
     const processMemoryMetric: ProcessMemoryMetric =
       process.platform === "win32"
@@ -1507,7 +1519,7 @@ export class ResourceMonitorService {
         osSampledAtMs = now;
         osFromCache = true;
       } else {
-        const treeLookup = await this.getProcessTree(forceRefresh);
+        const treeLookup = await this.getProcessTree(forceRefresh, ptyInfos, cpuCores);
         osTree = treeLookup.entries;
         osSampledAtMs = treeLookup.sampledAtMs;
         osFromCache = treeLookup.fromCache;
@@ -1525,7 +1537,11 @@ export class ResourceMonitorService {
               fallbackPids.add(info.pid);
             }
           }
-          legacySampledMap = await defaultSampleProcesses([...fallbackPids], this.sampleTimeoutMs);
+          legacySampledMap = await defaultSampleProcesses(
+            [...fallbackPids],
+            this.sampleTimeoutMs,
+            cpuCores,
+          );
           osSampledAtMs = Date.now();
           osFromCache = false;
         }
@@ -1602,11 +1618,10 @@ export class ResourceMonitorService {
       }
     }
 
-    // Index PersistentPtyPool sessions by PID for enrichment.
-    const ptyByPid = new Map<number, (typeof ptyInfos)[number]>();
-    for (const info of ptyInfos) {
+    const ptyIndexByPid = new Map<number, number>();
+    for (const [index, info] of ptyInfos.entries()) {
       if (info.alive && info.pid !== null && info.pid > 0) {
-        ptyByPid.set(info.pid, info);
+        ptyIndexByPid.set(info.pid, index);
       }
     }
 
@@ -1615,24 +1630,26 @@ export class ResourceMonitorService {
     if (mainPid !== null) familyPids.add(mainPid);
     if (corePid !== null) familyPids.add(corePid);
     for (const pid of electronByPid.keys()) familyPids.add(pid);
-    for (const pid of ptyByPid.keys()) familyPids.add(pid);
+    for (const pid of ptyIndexByPid.keys()) familyPids.add(pid);
 
     const bfsQueue: Array<{ pid: number; depth: number }> = [...familyPids].map((pid) => ({
       pid,
       depth: 0,
     }));
-    const visited = new Set<number>(familyPids);
-    while (bfsQueue.length > 0 && visited.size < MAX_ATTRIBUTED_PROCESSES) {
-      const current = bfsQueue.shift()!;
+    for (
+      let cursor = 0;
+      cursor < bfsQueue.length && familyPids.size < MAX_ATTRIBUTED_PROCESSES;
+      cursor++
+    ) {
+      const current = bfsQueue[cursor]!;
       if (current.depth >= MAX_DESCENDANT_DEPTH) continue;
       const children = childrenByParent.get(current.pid);
       if (!children) continue;
       for (const child of children) {
-        if (visited.has(child.pid) || isTransientSelfProbe(child, process.pid)) continue;
-        visited.add(child.pid);
+        if (familyPids.has(child.pid) || isTransientSelfProbe(child, process.pid)) continue;
         familyPids.add(child.pid);
         bfsQueue.push({ pid: child.pid, depth: current.depth + 1 });
-        if (visited.size >= MAX_ATTRIBUTED_PROCESSES) break;
+        if (familyPids.size >= MAX_ATTRIBUTED_PROCESSES) break;
       }
     }
 
@@ -1780,14 +1797,14 @@ export class ResourceMonitorService {
       const osRow = osTree.get(pid);
       const legacyRow = legacySampledMap.get(pid);
       const electronMetric = electronByPid.get(pid);
-      const ptyInfo = ptyByPid.get(pid);
 
       // Skip ghost PIDs that have neither live OS reading, Electron metric, nor Daemon self identity.
       if (pid !== process.pid && !osRow && !legacyRow && !electronMetric) {
         continue;
       }
 
-      const ptyEntry = ptyInfo ? ptyEntries.find((e) => e.sessionId === ptyInfo.ptyId) : undefined;
+      const ptyIndex = ptyIndexByPid.get(pid);
+      const ptyEntry = ptyIndex !== undefined ? ptyEntries[ptyIndex] : undefined;
 
       const processName =
         osRow?.processName ??
@@ -1795,13 +1812,13 @@ export class ResourceMonitorService {
           ? basename(process.execPath)
           : electronMetric
             ? `Electron (${electronMetric.type})`
-            : (ptyInfo?.command ?? `pid-${pid}`));
+            : (ptyEntry?.command ?? `pid-${pid}`));
 
       const classified = classifyOsProcessEntry(
         {
           pid,
           processName,
-          commandLine: osRow?.commandLine ?? ptyInfo?.command ?? null,
+          commandLine: osRow?.commandLine ?? ptyEntry?.command ?? null,
         },
         {
           daemonPid: process.pid,
@@ -1843,15 +1860,15 @@ export class ResourceMonitorService {
         memoryBytes = osRow?.memoryBytes ?? legacyRow?.memoryBytes ?? null;
         privateMemoryBytes =
           osRow?.privateMemoryBytes ?? legacyRow?.privateMemoryBytes ?? undefined;
-        source = ptyInfo ? "pty-pool" : "os-tree";
+        source = ptyEntry ? "pty-pool" : "os-tree";
       }
 
+      // 命令行可能包含令牌与模型输入，只在采样进程内用于归类。
       processEntries.push({
         pid,
         parentPid: osRow?.parentPid ?? null,
         name: classified.name,
         processName,
-        ...(osRow?.commandLine ? { commandLine: osRow.commandLine } : {}),
         role: classified.role,
         category: classified.category,
         cpuPercent,
@@ -1992,8 +2009,12 @@ export class ResourceMonitorService {
     let hasManagedCpu = false;
     let totalPrivMem = 0;
     let hasPrivMem = false;
+    let activeAgentCount = 0;
+    let activeTerminalCount = 0;
 
     for (const proc of processEntries) {
+      if (proc.category === "agent") activeAgentCount++;
+      if (proc.category === "terminal") activeTerminalCount++;
       if (proc.memoryBytes !== null) {
         totalManagedMem += proc.memoryBytes;
       }
@@ -2014,8 +2035,6 @@ export class ResourceMonitorService {
     this.appMemoryHistory = appendBoundedHistory(this.appMemoryHistory, totalManagedMem);
 
     const orphanCount = ptyEntries.filter((p) => p.stale).length;
-    const activeAgentCount = processEntries.filter((p) => p.category === "agent").length;
-    const activeTerminalCount = processEntries.filter((p) => p.category === "terminal").length;
 
     const hostMetricsSource: ExtendedSystemResourcesResponse["hostMetricsSource"] =
       hostReport !== null && osTree.size > 0

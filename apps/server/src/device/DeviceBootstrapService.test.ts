@@ -4,6 +4,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { describe, expect, it } from "@effect/vitest";
+import { runDeviceTool } from "./DeviceToolProcess.ts";
 
 import {
   applyProcessAndroidEnvironment,
@@ -241,5 +242,54 @@ describe("DeviceBootstrapService helpers", () => {
     } finally {
       await NodeFSP.rm(tmpBase, { recursive: true, force: true });
     }
+  });
+});
+
+describe("设备工具进程", () => {
+  it("分开保留两个输出流、合并被截断的中文字符，并在退出时上报末行", async () => {
+    const lines: string[] = [];
+    const result = await runDeviceTool(
+      process.execPath,
+      [
+        "-e",
+        [
+          'process.stdin.on("data", chunk=>process.stdout.write(chunk));',
+          'const text = Buffer.from("蓝牙\\r\\n进度");',
+          "process.stderr.write(text.subarray(0,1));",
+          "setImmediate(()=>process.stderr.write(text.subarray(1)));",
+        ].join(""),
+      ],
+      { stdinText: "启动\n", onOutputLine: (line) => lines.push(line) },
+    );
+    expect(result).toEqual({ code: 0, stdout: "启动\n", stderr: "蓝牙\r\n进度" });
+    expect(lines.sort()).toEqual(["蓝牙", "进度", "启动"].sort());
+  });
+
+  it("超时以状态码 124 退出，进程启动失败有可读错误", async () => {
+    const timeout = await runDeviceTool(
+      process.execPath,
+      ["-e", "process.stdin.resume(); setInterval(()=>{}, 5000)"],
+      { timeoutMs: 150 },
+    );
+    expect(timeout.code).toBe(124);
+    const missing = await runDeviceTool(
+      NodePath.join(NodeOS.tmpdir(), "pmx-absent-executable"),
+      [],
+    );
+    expect(missing.code).toBe(1);
+    expect(missing.stderr).toContain("ENOENT");
+  });
+
+  it("保存输出时限制长行，达到上限后进度回调仍可收到下一行", async () => {
+    const lines: string[] = [];
+    const result = await runDeviceTool(
+      process.execPath,
+      ["-e", 'process.stdout.write("x".repeat(400000)+"\\n完成")'],
+      { onOutputLine: (line) => lines.push(line) },
+    );
+    expect(result.code).toBe(0);
+    expect(result.stdout).toHaveLength(256_000);
+    expect(lines.map((line) => line.length)).toEqual([256_000, 2]);
+    expect(lines.at(-1)).toBe("完成");
   });
 });

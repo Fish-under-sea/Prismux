@@ -5358,18 +5358,20 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         FROM orchestration_v2_projection_turn_items
         WHERE thread_id = ${threadId} AND ordinal > 400`;
       const liveStatements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
-      const liveWindow = yield* projectionStore
-        .getThreadSnapshotWindow(threadId, {
-          rowLimit: sqlPageLimit,
-          userTurnLimit: 10,
-          deferWork: true,
-        })
-        .pipe(
-          Effect.provideService(Statement.CurrentTransformer, (statement) => {
-            liveStatements.push(statement.compile());
-            return Effect.succeed(statement);
-          }),
-        );
+      const liveWindow = yield* committed(
+        projectionStore
+          .getThreadSnapshotWindow(threadId, {
+            rowLimit: sqlPageLimit,
+            userTurnLimit: 10,
+            deferWork: true,
+          })
+          .pipe(
+            Effect.provideService(Statement.CurrentTransformer, (statement) => {
+              liveStatements.push(statement.compile());
+              return Effect.succeed(statement);
+            }),
+          ),
+      );
       assert.deepEqual(
         liveWindow.projection.turnItems.map((item) => item.ordinal),
         Array.from({ length: sqlPageLimit }, (_, index) => 1001 - sqlPageLimit + index),
@@ -5411,6 +5413,34 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           plan.join("\n"),
         );
       }
+      // 相同序列的重复窗口直接复用统计。新事件即使不改变行数也必须重新汇总。
+      const contextReads: string[] = [];
+      const reread = projectionStore
+        .getThreadSnapshotWindow(threadId, {
+          rowLimit: sqlPageLimit,
+          userTurnLimit: 10,
+          deferWork: true,
+        })
+        .pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) => {
+            const [query] = statement.compile();
+            if (query.includes("AS to_provider_thread_id")) contextReads.push(query);
+            return Effect.succeed(statement);
+          }),
+        );
+      assert.equal(liveWindow.projection.contextBreakdownSummary?.fullHistoryTurnCount, 1);
+      const repeated = yield* reread;
+      assert.deepEqual(
+        repeated.projection.contextBreakdownSummary,
+        liveWindow.projection.contextBreakdownSummary,
+      );
+      assert.lengthOf(contextReads, 0);
+      const revised = yield* committed(reread);
+      assert.lengthOf(contextReads, 1);
+      assert.deepEqual(
+        revised.projection.contextBreakdownSummary,
+        liveWindow.projection.contextBreakdownSummary,
+      );
       const olderLivePage = yield* projectionStore.getThreadSnapshotWindow(threadId, {
         rowLimit: sqlPageLimit,
         userTurnLimit: 10,
@@ -12003,7 +12033,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       ]);
       assert.deepEqual((yield* store.getThreadShell(threadId))?.pendingBackgroundTasks, [
         {
-          taskId: "pull-request-watch:github.com/Fish-under-sea/Prismux#7",
+          taskId: "pull-request-watch:github.com/fish-under-sea/prismux#7",
           description: "Watching pull request #7",
           kind: "monitor",
           awaited: true,

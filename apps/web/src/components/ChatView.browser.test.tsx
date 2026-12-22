@@ -257,6 +257,8 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
   expect(router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${linked.id}`);
   await expect.element(page.getByRole("heading", { name: liveTitle })).toBeVisible();
   await act(() => useRightPanelStore.getState().close(scopeThreadRef(ENVIRONMENT_ID, linked.id)));
+  const overview = page.getByRole("button", { name: "概览", exact: true });
+  if (overview.element().getAttribute("aria-pressed") !== "true") await userEvent.click(overview);
   await expect
     .element(
       page.getByRole("region", { name: "Thread details" }).getByRole("link", {
@@ -565,7 +567,9 @@ it("opens the thread actions menu for an older settled thread the shell leaves o
   });
   await expect.element(page.getByText("older-settled: question 0")).toBeVisible();
 
-  await page.getByRole("button", { name: `Thread actions for ${thread.title}` }).click();
+  // 分屏工作区使用紧凑侧栏的会话菜单，独立标题栏仅在没有工作区时挂载。
+  const row = page.getByRole("button", { name: `Thread ${thread.id}, render` });
+  await userEvent.click(row, { button: "right" });
   // Without a bound the poll runs to the test deadline and reports a bare timeout.
   await expect
     .element(page.getByRole("menuitem", { name: "Rename thread" }), { timeout: 5_000 })
@@ -701,6 +705,8 @@ it("a rejected send leaves the timeline when a new draft was typed meanwhile", a
 
   await rejectPendingCommand("Attachment 'sample.png' cannot be sent.");
 
+  await expect.element(page.getByText("Message not sent")).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "查看原始报错" }));
   await expect.element(page.getByText("Attachment 'sample.png' cannot be sent.")).toBeVisible();
   await expect.element(page.getByText("Failed prompt")).not.toBeInTheDocument();
   expect(editor.element().textContent).toContain("Next draft");
@@ -990,14 +996,18 @@ it("/side sends the draft's attachments and context, and keeps them when it does
     await expect.element(image).not.toBeInTheDocument();
   };
   // The tab opens once the start finished; until then `/side` refuses another side chat.
-  const sideChatTabs = page.getByRole("button", { name: "Side chat", exact: true });
+  const sideChatTabs = () =>
+    document.querySelectorAll(
+      '[data-right-panel-tab-list] [data-right-panel-draggable-tab^="thread:"]',
+    );
   const sentMessage = async (fields: Record<string, unknown>, openTabs: number) => {
     await vi.waitFor(() =>
       expect(dispatchedCommands()).toContainEqual(
         expect.objectContaining({ type: "message.dispatch", ...fields }),
       ),
     );
-    await expect.element(sideChatTabs).toHaveLength(openTabs);
+    await vi.waitFor(() => expect(sideChatTabs()).toHaveLength(openTabs));
+    await expect.element(page.getByRole("button", { name: "Close side chat" })).toBeVisible();
   };
 
   await sendImageToSideChat();
@@ -1007,7 +1017,13 @@ it("/side sends the draft's attachments and context, and keeps them when it does
       attachments: [expect.objectContaining({ type: "image", id: "upload-1" })],
       context: {
         version: 1,
-        records: [expect.objectContaining({ kind: "image", attachmentId: "upload-1" })],
+        records: [
+          expect.objectContaining({ kind: "image", attachmentId: "upload-1" }),
+          expect.objectContaining({
+            kind: "btw-guardrail",
+            payload: expect.objectContaining({ mode: "inherited" }),
+          }),
+        ],
       },
     },
     1,
@@ -1021,7 +1037,13 @@ it("/side sends the draft's attachments and context, and keeps them when it does
   await sentMessage(
     {
       context: expect.objectContaining({
-        records: [expect.objectContaining({ kind: "response" })],
+        records: [
+          expect.objectContaining({ kind: "response" }),
+          expect.objectContaining({
+            kind: "btw-guardrail",
+            payload: expect.objectContaining({ mode: "inherited" }),
+          }),
+        ],
       }),
     },
     2,

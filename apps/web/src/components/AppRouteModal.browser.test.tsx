@@ -4,6 +4,8 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../test/render";
 import { useCommitOnBlur } from "../hooks/useCommitOnBlur";
 import { AppRouteModal } from "./AppRouteModal";
+import "@prismux/appearance/styles.css";
+import "~/index.css";
 
 vi.mock("./chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
 
@@ -12,6 +14,28 @@ function CommitOnBlurField({ onCommit }: { onCommit: (next: string) => void }) {
 }
 
 describe("AppRouteModal", () => {
+  it("玻璃设置页仅在面板上模糊一次，窗口遮罩只负责压暗背景", async () => {
+    const root = document.documentElement;
+    const previous = root.getAttribute("data-pmx-glass");
+    root.setAttribute("data-pmx-glass", "1");
+    try {
+      await using _screen = await render(
+        <AppRouteModal label="Settings">
+          <p>外观</p>
+        </AppRouteModal>,
+        { router: "/settings/appearance" },
+      );
+      await expect.element(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+      const scrim = document.querySelector('[data-slot="dialog-backdrop"]')!;
+      const panel = document.querySelector("[data-app-modal]")!;
+      await expect.poll(() => getComputedStyle(panel).backdropFilter).toContain("blur(");
+      expect(getComputedStyle(scrim).backdropFilter).toBe("none");
+      expect(getComputedStyle(scrim).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+    } finally {
+      if (previous === null) root.removeAttribute("data-pmx-glass");
+      else root.setAttribute("data-pmx-glass", previous);
+    }
+  });
   it("commits a focused field when Esc closes it", async () => {
     const onCommit = vi.fn();
     await using _screen = await render(

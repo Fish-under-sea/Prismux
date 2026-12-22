@@ -303,7 +303,7 @@ export function SettingsSegmentedTabs({
           role="tablist"
           aria-label={ariaLabel}
           data-slot="tabs-list"
-          className="relative inline-flex max-w-full flex-wrap items-center gap-1 rounded-full border border-border/65 bg-muted/45 p-1 backdrop-blur-xs"
+          className="relative inline-flex max-w-full flex-wrap items-center gap-1 rounded-full border border-border/65 bg-muted/45 p-1"
         >
           {capsuleGeometry.ready ? (
             <span

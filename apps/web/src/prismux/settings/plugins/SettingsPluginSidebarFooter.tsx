@@ -1,15 +1,24 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronRightIcon } from "lucide-react";
+import { isPluginStatusRoute } from "@prismux/protocol";
 
 import { cn } from "../../../lib/utils";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../../components/ui/tooltip";
 import { useOptionalPrismuxRuntime } from "../../PrismuxRuntimeProvider";
 import { useChiefAvatarSrc } from "../../ChiefSecretaryAvatar";
 import { PluginIconBadge } from "./PluginIconBadge";
+import { ATOLL_STATUS_ROUTE, atollSummary, useAtollStatus } from "./atollStatus";
 
-export const PRISMUX_PLUGINS_CHANGED_EVENT = "prismux:plugins-changed";
-
+import {
+  PRISMUX_PLUGINS_CHANGED_EVENT,
+  pluginStatusHook,
+  useInstalledPlugins,
+  type InstalledPluginApiItem,
+} from "./pluginStatusStore";
+import { msg, useMessages } from "gt-react";
+import { m } from "../../../i18n/messages";
+export { PRISMUX_PLUGINS_CHANGED_EVENT };
 export function dispatchPrismuxPluginsChanged(): void {
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent(PRISMUX_PLUGINS_CHANGED_EVENT));
@@ -25,25 +34,6 @@ export interface SidebarFooterPluginEntry {
   readonly iconUrl?: string;
   readonly routePath: string;
   readonly statusRoute?: string;
-}
-
-interface InstalledPluginApiItem {
-  readonly enabled?: boolean;
-  readonly mounted?: boolean;
-  readonly iconUrl?: string;
-  readonly manifest?: {
-    readonly id?: string;
-    readonly version?: string;
-    readonly icon?: string;
-    readonly settingsEntry?: {
-      readonly slot?: string;
-      readonly title?: string;
-      readonly subtitle?: string;
-      readonly icon?: "plugin-icon" | "prismux-app" | "puzzle";
-      readonly routeSlug?: string;
-      readonly statusRoute?: string;
-    };
-  };
 }
 
 interface PluginLiveSummary {
@@ -79,7 +69,7 @@ export function extractSidebarFooterEntries(rawResponse: unknown): SidebarFooter
       subtitle:
         typeof entry.subtitle === "string" && entry.subtitle.trim().length > 0
           ? entry.subtitle.trim()
-          : "插件控制台",
+          : m(msg("Plugin dashboard")),
       icon:
         entry.icon === "plugin-icon"
           ? "plugin-icon"
@@ -90,7 +80,7 @@ export function extractSidebarFooterEntries(rawResponse: unknown): SidebarFooter
         ? { iconUrl: item.iconUrl.trim() }
         : {}),
       routePath: `/settings/plugin/${entry.routeSlug.trim()}`,
-      ...(typeof entry.statusRoute === "string" && entry.statusRoute.startsWith("/")
+      ...(isPluginStatusRoute(manifest.id, entry.statusRoute)
         ? { statusRoute: entry.statusRoute }
         : {}),
     });
@@ -112,32 +102,47 @@ function summarizePluginStatus(raw: unknown, fallbackSubtitle: string): PluginLi
   };
   const modeLabel =
     rec.runtime?.activeMode === "win-isolated"
-      ? "独立隔离"
+      ? m(msg("Isolated"))
       : rec.runtime?.activeMode === "wsl-linux"
         ? "WSL2"
         : rec.runtime?.activeMode === "linux-native"
-          ? "Linux 托管"
+          ? m(msg("Managed Linux"))
           : rec.runtime?.activeMode === "external-onebot"
-            ? "外部 OneBot"
-            : "本机 QQ";
+            ? m(msg("External OneBot"))
+            : m(msg("Local QQ"));
   const phase = rec.runtime?.phase;
   if (phase === "ready" || rec.wsConnected === true) {
     return {
       tone: "online",
-      label: rec.runtime?.botUin ? `${modeLabel} · ${rec.runtime.botUin}` : `${modeLabel} · 在线`,
+      label: rec.runtime?.botUin
+        ? `${modeLabel} · ${rec.runtime.botUin}`
+        : `${modeLabel} · ${m(msg("Online"))}`,
     };
   }
   if (phase === "waiting_login" || phase === "starting" || phase === "installing") {
     return {
       tone: "waiting",
-      label: phase === "installing" ? "部署运行时中…" : `${modeLabel} · 待扫码`,
+      label:
+        phase === "installing"
+          ? m(msg("Installing runtime…"))
+          : `${modeLabel} · ${m(msg("Scan to sign in"))}`,
     };
   }
   if (phase === "error") {
-    return { tone: "error", label: `${modeLabel} · 异常` };
+    return { tone: "error", label: `${modeLabel} · ${m(msg("Error"))}` };
   }
-  return { tone: "idle", label: `${modeLabel} · 未启动` };
+  return { tone: "idle", label: `${modeLabel} · ${m(msg("Stopped"))}` };
 }
+
+const QQ_STATUS_ROUTE = "/v1/plugins/runtime/qq/status";
+const useQQStatus = pluginStatusHook(async (daemon, signal) => {
+  const status = await daemon.requestJson<{
+    wsConnected?: boolean;
+    runtime?: { phase?: string; activeMode?: string; botUin?: string | null };
+  }>(QQ_STATUS_ROUTE, { signal });
+  const { phase, activeMode, botUin } = status.runtime ?? {};
+  return { wsConnected: status.wsConnected, runtime: { phase, activeMode, botUin } };
+}, null);
 
 export function SettingsPluginSidebarFooter({
   pathname,
@@ -152,62 +157,23 @@ export function SettingsPluginSidebarFooter({
   const navigate = useNavigate();
   const runtime = useOptionalPrismuxRuntime();
   const daemon = runtime?.daemon;
-  const [entries, setEntries] = useState<readonly SidebarFooterPluginEntry[]>(
-    entriesOverride ?? [],
+  const resolve = useMessages();
+  const { status: plugins } = useInstalledPlugins(
+    entriesOverride === undefined ? daemon : undefined,
   );
-  const [summaries, setSummaries] = useState<Readonly<Record<string, PluginLiveSummary>>>({});
+  const entries = entriesOverride ?? extractSidebarFooterEntries({ plugins });
+  const { status: atoll } = useAtollStatus(
+    entries.some((entry) => entry.pluginId === "atoll" && entry.statusRoute === ATOLL_STATUS_ROUTE)
+      ? daemon
+      : undefined,
+  );
+  const { status: qq } = useQQStatus(
+    entries.some((entry) => entry.pluginId === "qq" && entry.statusRoute === QQ_STATUS_ROUTE)
+      ? daemon
+      : undefined,
+  );
   const chiefAvatar = useChiefAvatarSrc();
   const [failedAvatarSrc, setFailedAvatarSrc] = useState<string | null>(null);
-
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- subscribes to daemon installed-plugin registry & live plugin-change events
-  useEffect(() => {
-    if (entriesOverride !== undefined) {
-      setEntries(entriesOverride);
-      return;
-    }
-    if (!daemon) {
-      setEntries([]);
-      return;
-    }
-    let disposed = false;
-    const load = async () => {
-      try {
-        const res = await daemon.requestJson<unknown>("/v1/plugins/installed");
-        if (disposed) return;
-        const next = extractSidebarFooterEntries(res);
-        setEntries(next);
-        // Probe live status for each mounted footer plugin
-        for (const item of next) {
-          if (!item.statusRoute) continue;
-          try {
-            const status = await daemon.requestJson<unknown>(item.statusRoute);
-            if (disposed) return;
-            setSummaries((prev) => ({
-              ...prev,
-              [item.pluginId]: summarizePluginStatus(status, item.subtitle),
-            }));
-          } catch {
-            // Keep fallback subtitle if status probe is momentarily unavailable
-          }
-        }
-      } catch {
-        if (!disposed) setEntries([]);
-      }
-    };
-    void load();
-    const onChanged = () => {
-      void load();
-    };
-    window.addEventListener(PRISMUX_PLUGINS_CHANGED_EVENT, onChanged);
-    const timer = window.setInterval(() => {
-      void load();
-    }, 10_000);
-    return () => {
-      disposed = true;
-      window.removeEventListener(PRISMUX_PLUGINS_CHANGED_EVENT, onChanged);
-      window.clearInterval(timer);
-    };
-  }, [daemon, entriesOverride]);
 
   if (entries.length === 0) {
     return null;
@@ -233,15 +199,17 @@ export function SettingsPluginSidebarFooter({
         {entries.map((entry) => {
           const isActive =
             pathname === entry.routePath || pathname.startsWith(`${entry.routePath}/`);
-          const summary = summaries[entry.pluginId] ?? {
-            tone: "idle" as const,
-            label: entry.subtitle,
-          };
+          const summary =
+            entry.pluginId === "atoll" && atoll
+              ? atollSummary(atoll)
+              : entry.pluginId === "qq" && qq
+                ? summarizePluginStatus(qq, entry.subtitle)
+                : { tone: "idle", label: entry.subtitle };
           const statusDotClass =
             summary.tone === "online"
-              ? "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.75)]"
+              ? "bg-success"
               : summary.tone === "waiting"
-                ? "bg-amber-400 animate-pulse"
+                ? "bg-warning motion-safe:animate-pulse"
                 : summary.tone === "error"
                   ? "bg-destructive"
                   : "bg-muted-foreground/55";
@@ -273,13 +241,13 @@ export function SettingsPluginSidebarFooter({
                 "group/plugin-dock relative flex w-full cursor-pointer items-center gap-3 overflow-hidden text-left transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                 compactRail
                   ? "justify-center rounded-xl p-2 hover:bg-sidebar-row-hover"
-                  : "rounded-b-[inherit] px-4 py-3.5 hover:bg-sidebar-row-hover/85",
+                  : "rounded-b-xl px-4 py-3.5 hover:bg-sidebar-row-hover/85",
               )}
             >
               {isActive && !compactRail ? (
                 <span
                   aria-hidden="true"
-                  className="absolute inset-y-2.5 start-0 w-[3px] rounded-r-full"
+                  className="absolute inset-y-2.5 start-0 w-0.75 rounded-r-full"
                   style={{ backgroundColor: "var(--pmx-accent, var(--primary))" }}
                 />
               ) : null}
@@ -337,14 +305,14 @@ export function SettingsPluginSidebarFooter({
                 <>
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-1.5">
-                      <span className="truncate text-[13.5px] font-semibold tracking-wide text-sidebar-foreground">
+                      <span className="truncate text-sm font-semibold tracking-wide text-sidebar-foreground">
                         {entry.title}
                       </span>
-                      <span className="rounded-full bg-foreground/[0.08] px-1.5 py-0.5 font-mono text-[10px] leading-none text-sidebar-muted-foreground">
-                        插件
+                      <span className="rounded-full bg-foreground/8 px-1.5 py-0.5 font-mono text-xs leading-none text-sidebar-muted-foreground">
+                        {resolve(msg("Plugin"))}
                       </span>
                     </span>
-                    <span className="mt-0.5 block truncate text-[11.5px] leading-4 text-sidebar-muted-foreground">
+                    <span className="mt-0.5 block truncate text-xs leading-4 text-sidebar-muted-foreground">
                       {summary.label}
                     </span>
                   </span>

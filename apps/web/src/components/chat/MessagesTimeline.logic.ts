@@ -1536,6 +1536,11 @@ function deriveTurnFolds(input: {
       : group.entries.length;
     // Folded dividers lose their place in the turn, so only the latest stays visible.
     const visibleCompactionId = group.entries.findLast(timelineEntryIsCompaction)?.id;
+    const prompt = visibleCompactionId
+      ? input.timelineEntries[promptIndexByRunId.get(runId) ?? -1]
+      : undefined;
+    const keepCompaction =
+      !dshMode || (prompt?.kind === "message" && isCompactionCommandMessage(prompt.message));
     for (const [index, entry] of group.entries.entries()) {
       if (entry.id === group.terminalEntry?.id) {
         continue;
@@ -1550,7 +1555,7 @@ function deriveTurnFolds(input: {
         continue;
       }
       if (
-        (!dshMode && entry.id === visibleCompactionId) ||
+        (keepCompaction && entry.id === visibleCompactionId) ||
         timelineEntryIsPersistentResourceCard(entry) ||
         (!dshMode && input.liveSubagentEntryIds.has(entry.id)) ||
         input.retainedAssistantReplyEntryIds.has(entry.id)
@@ -2179,8 +2184,40 @@ export function deriveMessagesTimelineRows(
       input.pendingApprovalRequestIds?.has(item.requestId) === true
     );
   };
+  // A bare `/compact` turn is the compaction itself: one compaction row stands in for its prompt
+  // and working indicator, from the moment the turn starts. Likewise an answered "compact before
+  // continuing?" question folds into the compaction it asked for.
+  const compactionRuns = new Map<RunId, OrchestrationV2IdleCompaction | undefined>();
+  const compactedRunIds = new Set<RunId>();
+  const pendingResumeCompactionAgeByRunId = new Map<RunId, string>();
+  const resumeCompactionAgeByEntryId = new Map<string, string>();
+  for (const entry of timelineEntries) {
+    if (
+      entry.kind === "message" &&
+      entry.message.runId !== null &&
+      isCompactionCommandMessage(entry.message)
+    ) {
+      compactionRuns.set(entry.message.runId, idleCompactionOf(entry.message));
+    } else if (entry.kind === "work" && entry.entry.runId) {
+      if (timelineEntryIsCompaction(entry)) {
+        compactedRunIds.add(entry.entry.runId);
+        const age = pendingResumeCompactionAgeByRunId.get(entry.entry.runId);
+        if (age !== undefined) {
+          resumeCompactionAgeByEntryId.set(entry.id, age);
+          pendingResumeCompactionAgeByRunId.delete(entry.entry.runId);
+        }
+      }
+      const age = entry.entry.questionAnswer
+        ? claudeResumeCompactionAge(entry.entry.questionAnswer)
+        : null;
+      if (age !== null) pendingResumeCompactionAgeByRunId.set(entry.entry.runId, age);
+    }
+  }
   const isDshExcludedFromProcessGroup = (entry: WorkLogEntry) =>
     isReasoningWorkEntry(entry) ||
+    (entry.sourceActivityKind === "context-compaction" &&
+      entry.runId != null &&
+      compactionRuns.has(entry.runId)) ||
     isPendingApproval(entry) ||
     (entry.itemType === "user_input_request" &&
       entry.questionAnswer === undefined &&
@@ -2471,35 +2508,6 @@ export function deriveMessagesTimelineRows(
   const activeWorkEntryIds = new Set(
     activeWorkRow !== null || latestToolFailed ? activeToolEntries.map((entry) => entry.id) : [],
   );
-  // A bare `/compact` turn is the compaction itself: one compaction row stands in for its prompt
-  // and working indicator, from the moment the turn starts. Likewise an answered "compact before
-  // continuing?" question folds into the compaction it asked for.
-  const compactionRuns = new Map<RunId, OrchestrationV2IdleCompaction | undefined>();
-  const compactedRunIds = new Set<RunId>();
-  const pendingResumeCompactionAgeByRunId = new Map<RunId, string>();
-  const resumeCompactionAgeByEntryId = new Map<string, string>();
-  for (const entry of timelineEntries) {
-    if (
-      entry.kind === "message" &&
-      entry.message.runId !== null &&
-      isCompactionCommandMessage(entry.message)
-    ) {
-      compactionRuns.set(entry.message.runId, idleCompactionOf(entry.message));
-    } else if (entry.kind === "work" && entry.entry.runId) {
-      if (timelineEntryIsCompaction(entry)) {
-        compactedRunIds.add(entry.entry.runId);
-        const age = pendingResumeCompactionAgeByRunId.get(entry.entry.runId);
-        if (age !== undefined) {
-          resumeCompactionAgeByEntryId.set(entry.id, age);
-          pendingResumeCompactionAgeByRunId.delete(entry.entry.runId);
-        }
-      }
-      const age = entry.entry.questionAnswer
-        ? claudeResumeCompactionAge(entry.entry.questionAnswer)
-        : null;
-      if (age !== null) pendingResumeCompactionAgeByRunId.set(entry.entry.runId, age);
-    }
-  }
   const compactionTitle = (runId: RunId | null | undefined, entryId: string) => {
     if (runId == null) return undefined;
     const reason = compactionRuns.get(runId);
@@ -2804,10 +2812,7 @@ export function deriveMessagesTimelineRows(
           (nextEntry.entry.runId ?? null) !== (timelineEntry.entry.runId ?? null) ||
           nextEntry.attempt?.id !== timelineEntry.attempt?.id ||
           (dshPolicy !== null
-            ? isDshExcludedFromProcessGroup(nextEntry.entry) ||
-              (nextEntry.entry.sourceActivityKind === "context-compaction" &&
-                nextEntry.entry.runId != null &&
-                compactionRuns.has(nextEntry.entry.runId))
+            ? isDshExcludedFromProcessGroup(nextEntry.entry)
             : nextEntry.entry.sourceActivityKind === "context-compaction" ||
               (nextEntry.entry.itemType === "error" &&
                 nextEntry.entry.toolLifecycleStatus === "failed") ||

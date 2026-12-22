@@ -4,8 +4,10 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { VcsError, type CheckpointRef } from "@prismux/core-contracts";
+import { VcsCheckpointStorageError, type VcsError } from "@prismux/core-contracts";
+import * as HostProcess from "@prismux/core-shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as Clock from "effect/Clock";
 
 import {
   CHECKPOINT_DIFF_MAX_OUTPUT_BYTES,
@@ -18,6 +20,7 @@ import {
   type VcsRestoreCheckpointInput,
 } from "../vcs/VcsDriver.ts";
 
+const isWindows = HostProcess.Platform.defaultValue() === "win32";
 const DEFAULT_IGNORED_DIRS = new Set([
   ".git",
   "node_modules",
@@ -102,6 +105,7 @@ export interface NonGitSnapshotManifest {
 }
 
 interface StatCacheEntry {
+  readonly ctimeMs: number;
   readonly mtimeMs: number;
   readonly size: number;
   readonly sha256: string;
@@ -124,7 +128,7 @@ function defaultStorageRoot(): string {
 
 function normalizeWorkspaceRoot(cwd: string): string {
   const resolved = NodePath.resolve(cwd);
-  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  return isWindows ? resolved.toLowerCase() : resolved;
 }
 
 function workspaceStorageDir(storageRoot: string, cwd: string): string {
@@ -187,28 +191,57 @@ function isLikelyBinaryBuffer(buf: Buffer): boolean {
 }
 
 function toVcsError(operation: string, cwd: string, cause: unknown): VcsError {
-  const detail = cause instanceof Error ? cause.message : String(cause);
-  return new VcsError({
+  return new VcsCheckpointStorageError({
     operation,
-    detail: `Non-Git checkpoint ${operation} failed for "${cwd}": ${detail}`,
+    cwd,
     cause,
+    stage:
+      operation === "captureCheckpoint" || operation === "deleteCheckpointRefs"
+        ? "publish"
+        : "isolate",
   });
 }
 
-async function readJsonSafe<T>(filePath: string): Promise<T | undefined> {
+async function readJsonSafe<T>(
+  filePath: string,
+  requiredIfPresent = false,
+): Promise<T | undefined> {
   try {
     const raw = await NodeFSP.readFile(filePath, "utf8");
     return JSON.parse(raw) as T;
-  } catch {
+  } catch (cause) {
+    if (requiredIfPresent && (cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
     return undefined;
   }
 }
 
+async function stageFile(target: string, data: string | Buffer, mode = 0o600): Promise<string> {
+  const parent = NodePath.dirname(target);
+  await NodeFSP.mkdir(parent, { recursive: true });
+  const tempPath = NodePath.join(parent, `.pmx-${NodeCrypto.randomUUID()}.tmp`);
+  const file = await NodeFSP.open(tempPath, "wx", mode);
+  try {
+    try {
+      await file.writeFile(data);
+      if (!isWindows && mode !== 0o600) await file.chmod(mode);
+    } finally {
+      await file.close();
+    }
+    return tempPath;
+  } catch (cause) {
+    await NodeFSP.rm(tempPath, { force: true }).catch(() => undefined);
+    throw cause;
+  }
+}
+
 async function writeFileAtomic(filePath: string, content: string | Buffer): Promise<void> {
-  await NodeFSP.mkdir(NodePath.dirname(filePath), { recursive: true });
-  const tempPath = `${filePath}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`;
-  await NodeFSP.writeFile(tempPath, content);
-  await NodeFSP.rename(tempPath, filePath);
+  const tempPath = await stageFile(filePath, content);
+  try {
+    await NodeFSP.rename(tempPath, filePath);
+  } catch (cause) {
+    await NodeFSP.rm(tempPath, { force: true }).catch(() => undefined);
+    throw cause;
+  }
 }
 
 async function loadStatCache(wsDir: string): Promise<Map<string, StatCacheEntry>> {
@@ -219,6 +252,7 @@ async function loadStatCache(wsDir: string): Promise<Map<string, StatCacheEntry>
       if (
         v &&
         typeof v.mtimeMs === "number" &&
+        typeof v.ctimeMs === "number" &&
         typeof v.size === "number" &&
         typeof v.sha256 === "string" &&
         /^[0-9a-f]{64}$/.test(v.sha256)
@@ -231,10 +265,7 @@ async function loadStatCache(wsDir: string): Promise<Map<string, StatCacheEntry>
 }
 
 async function saveStatCache(wsDir: string, cache: Map<string, StatCacheEntry>): Promise<void> {
-  const obj: Record<string, StatCacheEntry> = {};
-  for (const [k, v] of cache) {
-    obj[k] = v;
-  }
+  const obj = Object.fromEntries(cache);
   try {
     await writeFileAtomic(statCachePath(wsDir), JSON.stringify(obj));
   } catch {
@@ -244,28 +275,21 @@ async function saveStatCache(wsDir: string, cache: Map<string, StatCacheEntry>):
 
 async function ensureBlobStored(wsDir: string, sha256: string, data: Buffer): Promise<void> {
   const dest = blobPathForHash(wsDir, sha256);
+  if (await blobExists(wsDir, sha256, data.length)) return;
   try {
-    const st = await NodeFSP.stat(dest);
-    if (st.isFile()) return;
-  } catch {
-    // Missing blob — write below.
-  }
-  await NodeFSP.mkdir(NodePath.dirname(dest), { recursive: true });
-  const tempPath = `${dest}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`;
-  await NodeFSP.writeFile(tempPath, data);
-  try {
-    await NodeFSP.rename(tempPath, dest);
-  } catch {
-    // Concurrent writer may have already placed the immutable content-addressed blob.
-    await NodeFSP.rm(tempPath, { force: true }).catch(() => undefined);
+    await writeFileAtomic(dest, data);
+  } catch (cause) {
+    // 两个并发写入可能指向相同的内容。只有完整的普通文件可视为命中。
+    if (!(await blobExists(wsDir, sha256, data.length))) throw cause;
   }
 }
 
-async function blobExists(wsDir: string, sha256: string): Promise<boolean> {
+async function blobExists(wsDir: string, sha256: string, size: number): Promise<boolean> {
   try {
-    const st = await NodeFSP.stat(blobPathForHash(wsDir, sha256));
-    return st.isFile();
-  } catch {
+    const st = await NodeFSP.lstat(blobPathForHash(wsDir, sha256));
+    return st.isFile() && st.size === size;
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code !== "ENOENT") throw cause;
     return false;
   }
 }
@@ -276,22 +300,19 @@ async function scanAndCaptureWorkspace(input: {
   readonly ref: string;
   readonly excludes: ReadonlyArray<string>;
   readonly nowMs: number;
+  readonly beforeRestore?: boolean;
 }): Promise<NonGitSnapshotManifest> {
   const { cwd, wsDir, ref, excludes, nowMs } = input;
-  const statCache = await loadStatCache(wsDir);
+  // 恢复前必须以实际内容为准。同长度写入后保留时间戳的文件仍需备份。
+  const statCache = input.beforeRestore ? undefined : await loadStatCache(wsDir);
   const nextStatCache = new Map<string, StatCacheEntry>();
-  const files: Record<string, NonGitSnapshotFileEntry> = {};
+  const files: Record<string, NonGitSnapshotFileEntry> = Object.create(null);
   let skippedCount = 0;
   let capturedCount = 0;
 
   const visit = async (absDir: string, relDir: string): Promise<void> => {
-    let entries: ReadonlyArray<NodeFS.Dirent>;
-    try {
-      entries = await NodeFSP.readdir(absDir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    entries = [...entries].sort((a, b) => a.name.localeCompare(b.name));
+    const entries = await NodeFSP.readdir(absDir, { withFileTypes: true });
+    entries.sort((a, b) => a.name.localeCompare(b.name));
 
     for (const entry of entries) {
       if (entry.isSymbolicLink()) {
@@ -332,23 +353,26 @@ async function scanAndCaptureWorkspace(input: {
         continue;
       }
 
-      const cached = statCache.get(relPath);
+      const cached = statCache?.get(relPath);
       let sha256: string | undefined;
       if (
         cached !== undefined &&
         cached.mtimeMs === stat.mtimeMs &&
+        cached.ctimeMs === stat.ctimeMs &&
         cached.size === stat.size &&
-        (await blobExists(wsDir, cached.sha256))
+        (await blobExists(wsDir, cached.sha256, cached.size))
       ) {
         sha256 = cached.sha256;
       } else {
         let data: Buffer;
         try {
           data = await NodeFSP.readFile(absPath);
-        } catch {
+        } catch (cause) {
+          if (input.beforeRestore) throw cause;
           skippedCount += 1;
           continue;
         }
+        if (data.length !== stat.size) throw new Error("文件在捕获检查点时发生变化");
         sha256 = NodeCrypto.createHash("sha256").update(data).digest("hex");
         await ensureBlobStored(wsDir, sha256, data);
       }
@@ -361,6 +385,7 @@ async function scanAndCaptureWorkspace(input: {
       };
       files[relPath] = entryMeta;
       nextStatCache.set(relPath, {
+        ctimeMs: stat.ctimeMs,
         mtimeMs: stat.mtimeMs,
         size: stat.size,
         sha256,
@@ -382,58 +407,111 @@ async function scanAndCaptureWorkspace(input: {
   return manifest;
 }
 
+function validateManifest(manifest: NonGitSnapshotManifest): void {
+  if (
+    manifest.version !== 1 ||
+    typeof manifest.ref !== "string" ||
+    !Number.isFinite(manifest.createdAt) ||
+    !manifest.files ||
+    typeof manifest.files !== "object" ||
+    Array.isArray(manifest.files)
+  ) {
+    throw new Error("检查点清单格式不正确");
+  }
+  for (const [path, file] of Object.entries(manifest.files)) {
+    const parts = path.split("/");
+    if (
+      parts.some((part) => !part || part === "." || part === ".." || part.includes("\0")) ||
+      parts.slice(0, -1).some((part) => DEFAULT_IGNORED_DIRS.has(part)) ||
+      (isWindows && /[\\:]/u.test(path)) ||
+      !file ||
+      typeof file.sha256 !== "string" ||
+      !/^[0-9a-f]{64}$/u.test(file.sha256) ||
+      !Number.isSafeInteger(file.size) ||
+      file.size < 0 ||
+      file.size > NON_GIT_MAX_FILE_BYTES ||
+      !Number.isInteger(file.mode)
+    )
+      throw new Error("检查点包含无效的路径或文件元数据");
+  }
+}
+
 async function readManifest(
   wsDir: string,
   ref: string,
 ): Promise<NonGitSnapshotManifest | undefined> {
-  const parsed = await readJsonSafe<NonGitSnapshotManifest>(manifestPathForRef(wsDir, ref));
-  if (parsed?.version !== 1 || typeof parsed.files !== "object" || parsed.files === null) {
-    return undefined;
-  }
+  const parsed = await readJsonSafe<NonGitSnapshotManifest>(manifestPathForRef(wsDir, ref), true);
+  if (parsed === undefined) return undefined;
+  validateManifest(parsed);
+  if (parsed.ref !== ref) throw new Error("检查点引用不匹配");
   return parsed;
 }
 
-async function collectCurrentManagedPaths(
+// 清单只记录普通文件。恢复前不跟随目录链接，也不覆盖当前快照没有保护的文件。
+async function checkRestorePath(
   cwd: string,
-  excludes: ReadonlyArray<string>,
-): Promise<
-  Map<string, { readonly absPath: string; readonly size: number; readonly mtimeMs: number }>
-> {
-  const found = new Map<
-    string,
-    { readonly absPath: string; readonly size: number; readonly mtimeMs: number }
-  >();
-
-  const visit = async (absDir: string, relDir: string): Promise<void> => {
-    let entries: ReadonlyArray<NodeFS.Dirent>;
-    try {
-      entries = await NodeFSP.readdir(absDir, { withFileTypes: true });
-    } catch {
-      return;
+  relativePath: string,
+  captured: boolean,
+): Promise<string> {
+  const absolute = NodePath.join(cwd, relativePath);
+  let current = cwd;
+  for (const segment of relativePath.split("/")) {
+    current = NodePath.join(current, segment);
+    const stat = await NodeFSP.lstat(current).catch((cause: NodeJS.ErrnoException) => {
+      if (cause.code !== "ENOENT") throw cause;
+      return null;
+    });
+    if (!stat) break;
+    if (
+      stat.isSymbolicLink() ||
+      (current === absolute ? !captured || !stat.isFile() : !stat.isDirectory())
+    ) {
+      throw new Error("检查点目标路径已变化，已停止恢复");
     }
-    for (const entry of entries) {
-      if (entry.isSymbolicLink()) continue;
-      const relPath = relDir.length === 0 ? entry.name : `${relDir}/${entry.name}`;
-      if (isExcludedPath(relPath, excludes)) continue;
-      const absPath = NodePath.join(absDir, entry.name);
-      if (entry.isDirectory()) {
-        if (DEFAULT_IGNORED_DIRS.has(entry.name)) continue;
-        await visit(absPath, relPath);
-        continue;
-      }
-      if (!entry.isFile()) continue;
-      try {
-        const st = await NodeFSP.lstat(absPath);
-        if (st.isSymbolicLink() || !st.isFile() || st.size > NON_GIT_MAX_FILE_BYTES) continue;
-        found.set(relPath, { absPath, size: st.size, mtimeMs: st.mtimeMs });
-      } catch {
-        // Ignore transient unreadable file.
-      }
-    }
-  };
+  }
+  return absolute;
+}
 
-  await visit(cwd, "");
-  return found;
+async function restoreFiles(input: {
+  cwd: string;
+  wsDir: string;
+  excludes: ReadonlyArray<string>;
+  before: NonGitSnapshotManifest;
+  target: NonGitSnapshotManifest;
+}): Promise<void> {
+  const { cwd, wsDir, excludes, before, target } = input;
+  const staged = new Map<string, string>();
+  try {
+    // 分次读取、校验并落盘，每次只保留一个文件的内容。全部校验完成前不更改工作区原文件。
+    for (const [path, file] of Object.entries(target.files)) {
+      if (isExcludedPath(path, excludes)) continue;
+      const current = before.files[path];
+      if (current?.sha256 === file.sha256 && (isWindows || current.mode === file.mode)) continue;
+      const dest = await checkRestorePath(cwd, path, current !== undefined);
+      const blob = blobPathForHash(wsDir, file.sha256);
+      const stat = await NodeFSP.lstat(blob);
+      if (!stat.isFile() || stat.size !== file.size) throw new Error("检查点文件不可用");
+      const content = await NodeFSP.readFile(blob);
+      if (NodeCrypto.createHash("sha256").update(content).digest("hex") !== file.sha256) {
+        throw new Error("检查点文件校验失败");
+      }
+      staged.set(dest, await stageFile(dest, content, file.mode & 0o777));
+    }
+    for (const [dest, temp] of staged) {
+      await NodeFSP.rename(temp, dest);
+      staged.delete(dest);
+    }
+    // 只清理本次安全快照中确实保存成功的文件，忽略未纳入管理的目录及过大的文件。
+    for (const path of Object.keys(before.files)) {
+      if (Object.hasOwn(target.files, path)) continue;
+      const dest = await checkRestorePath(cwd, path, true);
+      await NodeFSP.rm(dest, { force: true });
+      await pruneEmptyParents(cwd, NodePath.dirname(dest));
+    }
+  } finally {
+    for (const temp of staged.values())
+      await NodeFSP.rm(temp, { force: true }).catch(() => undefined);
+  }
 }
 
 async function pruneEmptyParents(rootCwd: string, startDir: string): Promise<void> {
@@ -480,9 +558,12 @@ async function runWorkspaceGarbageCollection(input: {
     const key = name.slice(0, -5);
     const filePath = NodePath.join(manifestsDir, name);
     const manifest = await readJsonSafe<NonGitSnapshotManifest>(filePath);
-    if (!manifest || manifest.version !== 1 || !manifest.files) {
-      await NodeFSP.rm(filePath, { force: true }).catch(() => undefined);
-      continue;
+    // 目录未完整读出时暂停回收，避免把仍被引用的文件当成孤立对象。
+    if (!manifest) return;
+    try {
+      validateManifest(manifest);
+    } catch {
+      return;
     }
     loaded.push({ fileName: name, key, filePath, manifest });
   }
@@ -743,31 +824,32 @@ export function makeNonGitCheckpointOps(
   const storageRoot = options.storageRoot ?? defaultStorageRoot();
   const quotaBytes = options.quotaBytes ?? NON_GIT_WORKSPACE_QUOTA_BYTES;
   const retentionMs = options.retentionMs ?? NON_GIT_RETENTION_MS;
-  const now = options.now ?? (() => Date.now());
+  const currentTime = options.now ? Effect.sync(options.now) : Clock.currentTimeMillis;
 
   const captureCheckpoint = (input: VcsCaptureCheckpointInput): Effect.Effect<void, VcsError> =>
-    Effect.tryPromise({
-      try: async () => {
-        const wsDir = workspaceStorageDir(storageRoot, input.cwd);
-        const excludes = normalizeExcludePaths(input.excludePaths);
-        const nowMs = now();
-        await scanAndCaptureWorkspace({
-          cwd: input.cwd,
-          wsDir,
-          ref: String(input.checkpointRef),
-          excludes,
-          nowMs,
-        });
-        await runWorkspaceGarbageCollection({
-          wsDir,
-          quotaBytes,
-          retentionMs,
-          nowMs,
-          protectedManifestKeys: new Set([manifestKeyForRef(String(input.checkpointRef))]),
-        });
-      },
-      catch: (cause) => toVcsError("captureCheckpoint", input.cwd, cause),
-    });
+    Effect.flatMap(currentTime, (nowMs) =>
+      Effect.tryPromise({
+        try: async () => {
+          const wsDir = workspaceStorageDir(storageRoot, input.cwd);
+          const excludes = normalizeExcludePaths(input.excludePaths);
+          await scanAndCaptureWorkspace({
+            cwd: input.cwd,
+            wsDir,
+            ref: String(input.checkpointRef),
+            excludes,
+            nowMs,
+          });
+          await runWorkspaceGarbageCollection({
+            wsDir,
+            quotaBytes,
+            retentionMs,
+            nowMs,
+            protectedManifestKeys: new Set([manifestKeyForRef(String(input.checkpointRef))]),
+          });
+        },
+        catch: (cause) => toVcsError("captureCheckpoint", input.cwd, cause),
+      }),
+    );
 
   const resolveCleanHead = (_cwd: string): Effect.Effect<string | null, VcsError> =>
     Effect.succeed(null);
@@ -793,87 +875,34 @@ export function makeNonGitCheckpointOps(
     });
 
   const restoreCheckpoint = (input: VcsRestoreCheckpointInput): Effect.Effect<boolean, VcsError> =>
-    Effect.tryPromise({
-      try: async () => {
-        const wsDir = workspaceStorageDir(storageRoot, input.cwd);
-        const targetRef = String(input.checkpointRef);
-        const targetManifest = await readManifest(wsDir, targetRef);
-        if (targetManifest === undefined) {
-          return false;
-        }
-        const excludes = normalizeExcludePaths(input.excludePaths);
-        const nowMs = now();
-
-        // Always take an automatic `pre-rewind` safety snapshot before modifying any workspace files.
-        const safetyRef = `pre-rewind:${nowMs}:${Math.random().toString(16).slice(2, 8)}`;
-        await scanAndCaptureWorkspace({
-          cwd: input.cwd,
-          wsDir,
-          ref: safetyRef,
-          excludes,
-          nowMs,
-        });
-
-        const currentFiles = await collectCurrentManagedPaths(input.cwd, excludes);
-        const statCache = await loadStatCache(wsDir);
-
-        // 1. Restore missing or modified files from target manifest.
-        for (const [relPath, entry] of Object.entries(targetManifest.files)) {
-          if (isExcludedPath(relPath, excludes)) continue;
-          const absTarget = NodePath.join(input.cwd, ...relPath.split("/"));
-          const current = currentFiles.get(relPath);
-          let matchesCurrent = false;
-          if (current !== undefined && current.size === entry.size) {
-            const cached = statCache.get(relPath);
-            if (
-              cached !== undefined &&
-              cached.mtimeMs === current.mtimeMs &&
-              cached.size === current.size &&
-              cached.sha256 === entry.sha256
-            ) {
-              matchesCurrent = true;
-            } else {
-              try {
-                const diskBytes = await NodeFSP.readFile(absTarget);
-                const diskHash = NodeCrypto.createHash("sha256").update(diskBytes).digest("hex");
-                if (diskHash === entry.sha256) {
-                  matchesCurrent = true;
-                }
-              } catch {
-                matchesCurrent = false;
-              }
-            }
+    Effect.flatMap(currentTime, (nowMs) =>
+      Effect.tryPromise({
+        try: async () => {
+          const wsDir = workspaceStorageDir(storageRoot, input.cwd);
+          const targetRef = String(input.checkpointRef);
+          const targetManifest = await readManifest(wsDir, targetRef);
+          if (targetManifest === undefined) {
+            return false;
           }
-          if (matchesCurrent) continue;
+          const excludes = normalizeExcludePaths(input.excludePaths);
 
-          const blobPath = blobPathForHash(wsDir, entry.sha256);
-          const content = await NodeFSP.readFile(blobPath);
-          await NodeFSP.mkdir(NodePath.dirname(absTarget), { recursive: true });
-          const tempPath = `${absTarget}.pmx-restore-${process.pid}-${Math.random().toString(16).slice(2)}.tmp`;
-          await NodeFSP.writeFile(tempPath, content);
-          try {
-            if (process.platform !== "win32" && Number.isFinite(entry.mode)) {
-              await NodeFSP.chmod(tempPath, entry.mode & 0o777).catch(() => undefined);
-            }
-            await NodeFSP.rename(tempPath, absTarget);
-          } catch (renameErr) {
-            await NodeFSP.rm(tempPath, { force: true }).catch(() => undefined);
-            throw renameErr;
-          }
-        }
+          // Always take an automatic `pre-rewind` safety snapshot before modifying any workspace files.
+          const safetyRef = `pre-rewind:${nowMs}:${NodeCrypto.randomUUID()}`;
+          const before = await scanAndCaptureWorkspace({
+            cwd: input.cwd,
+            wsDir,
+            ref: safetyRef,
+            beforeRestore: true,
+            excludes,
+            nowMs,
+          });
 
-        // 2. Remove managed files created after the target checkpoint (never touching ignored dirs/excludes).
-        for (const [relPath, current] of currentFiles) {
-          if (Object.prototype.hasOwnProperty.call(targetManifest.files, relPath)) continue;
-          if (isExcludedPath(relPath, excludes)) continue;
-          await NodeFSP.rm(current.absPath, { force: true });
-          await pruneEmptyParents(input.cwd, NodePath.dirname(current.absPath));
-        }
-
-        return true;
-      },
-      catch: (cause) => toVcsError("restoreCheckpoint", input.cwd, cause),
-    });
+          await restoreFiles({ cwd: input.cwd, wsDir, excludes, before, target: targetManifest });
+          return true;
+        },
+        catch: (cause) => toVcsError("restoreCheckpoint", input.cwd, cause),
+      }),
+    );
 
   const diffCheckpoints = (input: VcsDiffCheckpointsInput): Effect.Effect<string, VcsError> =>
     Effect.tryPromise({
@@ -983,23 +1012,25 @@ export function makeNonGitCheckpointOps(
   const deleteCheckpointRefs = (
     input: VcsDeleteCheckpointRefsInput,
   ): Effect.Effect<void, VcsError> =>
-    Effect.tryPromise({
-      try: async () => {
-        const wsDir = workspaceStorageDir(storageRoot, input.cwd);
-        for (const ref of input.checkpointRefs) {
-          await NodeFSP.rm(manifestPathForRef(wsDir, String(ref)), { force: true }).catch(
-            () => undefined,
-          );
-        }
-        await runWorkspaceGarbageCollection({
-          wsDir,
-          quotaBytes,
-          retentionMs,
-          nowMs: now(),
-        });
-      },
-      catch: (cause) => toVcsError("deleteCheckpointRefs", input.cwd, cause),
-    });
+    Effect.flatMap(currentTime, (nowMs) =>
+      Effect.tryPromise({
+        try: async () => {
+          const wsDir = workspaceStorageDir(storageRoot, input.cwd);
+          for (const ref of input.checkpointRefs) {
+            await NodeFSP.rm(manifestPathForRef(wsDir, String(ref)), { force: true }).catch(
+              () => undefined,
+            );
+          }
+          await runWorkspaceGarbageCollection({
+            wsDir,
+            quotaBytes,
+            retentionMs,
+            nowMs,
+          });
+        },
+        catch: (cause) => toVcsError("deleteCheckpointRefs", input.cwd, cause),
+      }),
+    );
 
   return {
     captureCheckpoint,

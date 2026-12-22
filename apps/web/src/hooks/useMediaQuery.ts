@@ -63,17 +63,14 @@ export type MediaQueryInput = {
 export function useMediaQuery(query: BreakpointQuery | MediaQueryInput | (string & {})): boolean {
   const mediaQuery = parseQuery(query);
 
+  const media =
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia(mediaQuery)
+      : null;
   const subscribe = (callback: () => void) => {
-    if (typeof window === "undefined") return () => {};
-    const mql = window.matchMedia(mediaQuery);
-    mql.addEventListener("change", callback);
-    return () => mql.removeEventListener("change", callback);
+    media?.addEventListener("change", callback);
+    return () => media?.removeEventListener("change", callback);
   };
 
-  const getSnapshot = () => {
-    if (typeof window === "undefined") return false;
-    return window.matchMedia(mediaQuery).matches;
-  };
-
-  return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  return useSyncExternalStore(subscribe, () => media?.matches ?? false, getServerSnapshot);
 }

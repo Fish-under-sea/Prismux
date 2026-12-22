@@ -14,6 +14,10 @@ import type { PortScannerService } from "../system/PortScannerService.js";
 const BLOCKED_CHILD_ENV_KEYS = new Set<string>([
   "ELECTRON_RUN_AS_NODE",
   "ELECTRON_NO_ATTACH_CONSOLE",
+  // 新启动的代理必须使用自己的身份，不能继承启动 Prismux 的宿主会话。
+  "CLAUDE_CODE_ENTRYPOINT",
+  "PRISMUX_THREAD_ID",
+  "PRISMUX_PI_MCP_EXTENSION_PATH",
 ]);
 
 export const DEFAULT_SUPERVISOR_LOG_CAPACITY = 200;
@@ -45,7 +49,9 @@ export function sanitizeChildEnv(
     if (value === undefined) {
       continue;
     }
-    if (BLOCKED_CHILD_ENV_KEYS.has(key) || BLOCKED_CHILD_ENV_KEYS.has(key.toUpperCase())) {
+    const name = key.toUpperCase();
+    // 过滤宿主进程全部内部标志，保留 CODEX_HOME 等由用户配置的公开选项。
+    if (BLOCKED_CHILD_ENV_KEYS.has(name) || name.startsWith("CODEX_INTERNAL_")) {
       continue;
     }
     cleaned[key] = value;

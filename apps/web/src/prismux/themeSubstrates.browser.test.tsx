@@ -12,12 +12,13 @@ import {
   type GlassThemeBase,
   type ThemeMode,
 } from "@prismux/appearance";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import "@prismux/appearance/styles.css";
 import "~/index.css";
 import { render } from "../../test/render";
+import { useMediaQuery } from "../hooks/useMediaQuery";
 import { PrismuxRuntimeProvider, usePrismuxRuntime } from "./PrismuxRuntimeProvider";
 
 function parseCssRgba(value: string): { r: number; g: number; b: number; a: number } {
@@ -511,6 +512,82 @@ describe("Theme Substrates — 1:1 AGY starNeko, rewritten poetic styles & all-m
       expect(shellTextures.size, `${polarity} distinct shell artwork`).toBe(
         PATTERNED_SUBSTRATES.length,
       );
+    }
+  });
+
+  it("同一透明度偏好只创建一份查询，切换偏好立即刷新并在卸载时退订", async () => {
+    const query = "(prefers-reduced-transparency: reduce)";
+    const media = window.matchMedia(query);
+    const match = window.matchMedia.bind(window);
+    let reduced = false;
+    Object.defineProperty(media, "matches", { get: () => reduced });
+    const listen = vi.spyOn(media, "addEventListener");
+    const unsubscribe = vi.spyOn(media, "removeEventListener");
+    const reads = vi.fn((value: string) => (value === query ? media : match(value)));
+    vi.stubGlobal("matchMedia", reads);
+    function Probe() {
+      return <div data-testid="transparency-probe">{String(useMediaQuery(query))}</div>;
+    }
+    try {
+      {
+        await using screen = await render(<Probe />);
+        await screen.rerender(<Probe />);
+        await expect.element(page.getByTestId("transparency-probe")).toHaveTextContent("false");
+        reduced = true;
+        media.dispatchEvent(new Event("change"));
+        await expect.element(page.getByTestId("transparency-probe")).toHaveTextContent("true");
+        expect(reads.mock.calls.filter(([value]) => value === query)).toHaveLength(1);
+        expect(listen).toHaveBeenCalledTimes(1);
+      }
+      expect(unsubscribe).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("硬件合成停用时立即降级，恢复后保留用户玻璃预设，卸载时解除监听", async () => {
+    const listeners = new Set<(available: boolean) => void>();
+    vi.stubGlobal("desktopBridge", {
+      ...window.desktopBridge,
+      onGpuCompositingChange: (listener: (available: boolean) => void) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+    });
+    try {
+      window.localStorage.clear();
+      {
+        await using _screen = await render(
+          <PrismuxRuntimeProvider>
+            <InteractiveSubstratesWorkbench />
+          </PrismuxRuntimeProvider>,
+        );
+        await page.getByTestId("btn-glass").click();
+        document
+          .querySelector<HTMLButtonElement>(
+            '[data-testid="glass-card-wrap"] [data-glass-preset="balanced"]',
+          )!
+          .click();
+        const root = document.documentElement;
+        const filter = () => root.style.getPropertyValue("--pmx-glass-zone-composer-backdrop");
+        await expect.poll(filter).toContain("blur(");
+        const before = filter();
+        expect(listeners.size).toBe(1);
+        for (const update of listeners) update(false);
+        await expect.poll(() => root.dataset.pmxGpu).toBe("0");
+        expect(root.dataset.pmxMode).toBe("glass");
+        expect(filter()).toBe("none");
+        for (const update of listeners) update(true);
+        await expect.poll(filter).toBe(before);
+        expect(root.dataset.pmxGpu).toBe("1");
+      }
+      expect(listeners.size).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+      clearPrismuxAppearanceFromDocument(document);
+      window.localStorage.clear();
     }
   });
 

@@ -72,6 +72,8 @@ export const DEFAULT_INNER_STAGE_RADIUS_PX = 14;
 const CLAMP_CONTRAST_TARGET = 4.6; // +0.1 rounding margin for 8-bit hex quantization
 
 export interface StyleDeclarationLike {
+  getPropertyValue?(name: string): string;
+  getPropertyPriority?(name: string): string;
   setProperty(name: string, value: string): void;
   removeProperty(name: string): string | void;
 }
@@ -84,6 +86,7 @@ export interface ClassListLike {
 export interface ElementLike {
   style: StyleDeclarationLike;
   classList: ClassListLike;
+  getAttribute?(name: string): string | null;
   setAttribute(name: string, value: string): void;
   removeAttribute(name: string): void;
 }
@@ -1165,17 +1168,19 @@ function buildZoneSheenCss(isDark: boolean, fresnelScalar: number, id: GlassZone
     const br = 0.1 * fresnelScalar;
     return `linear-gradient(135deg, rgba(255, 255, 255, ${tl.toFixed(4)}) 0%, rgba(255, 255, 255, ${mid.toFixed(4)}) 48%, rgba(255, 255, 255, ${br.toFixed(4)}) 100%)`;
   }
-  if (isDark) {
-    const top =
-      (id === "mainCanvas" ? 0.045 : id === "overviewPanel" ? 0.055 : 0.065) * fresnelScalar;
-    const mid = (id === "mainCanvas" ? 0.0 : id === "overviewPanel" ? 0.01 : 0.016) * fresnelScalar;
-    const bot =
-      (id === "mainCanvas" ? 0.02 : id === "overviewPanel" ? 0.024 : 0.032) * fresnelScalar;
-    return `linear-gradient(180deg, rgba(255, 255, 255, ${top.toFixed(4)}) 0%, rgba(255, 255, 255, ${mid.toFixed(4)}) 46%, rgba(255, 255, 255, ${bot.toFixed(4)}) 100%)`;
+  const white = (intensity: number) =>
+    `rgba(255, 255, 255, ${(intensity * fresnelScalar).toFixed(4)})`;
+  if (id === "mainCanvas") {
+    return `linear-gradient(180deg, ${white(isDark ? 0.045 : 0.16)} 0%, transparent 48%, ${white(isDark ? 0.02 : 0.04)} 100%)`;
   }
-  const top = (id === "mainCanvas" ? 0.16 : id === "overviewPanel" ? 0.22 : 0.24) * fresnelScalar;
-  const bot = (id === "mainCanvas" ? 0.04 : id === "overviewPanel" ? 0.06 : 0.08) * fresnelScalar;
-  return `linear-gradient(180deg, rgba(255, 255, 255, ${top.toFixed(4)}) 0%, rgba(255, 255, 255, 0) 48%, rgba(255, 255, 255, ${bot.toFixed(4)}) 100%)`;
+  // 入射边高光、通透的阅读区和背光边的主题反射共用一个静态渐变，不增加图层或动画。
+  const compact = id === "composer" || id === "overviewPanel";
+  const angle = compact ? 112 : 132;
+  const highlight = white(isDark ? (compact ? 0.095 : 0.078) : compact ? 0.34 : 0.28);
+  const shoulder = white(isDark ? 0.022 : 0.065);
+  const glow = (fresnelScalar * (isDark ? 22 : 15)).toFixed(2);
+  const reflection = `color-mix(in srgb, var(--pmx-glass-base-glow, rgba(255, 255, 255, 0.18)) ${glow}%, transparent)`;
+  return `linear-gradient(${angle}deg, ${highlight} 0%, ${shoulder} 19%, transparent 48%, ${reflection} 92%, ${white(isDark ? 0.055 : 0.17)} 100%)`;
 }
 
 function resolveZoneGlassValue(
@@ -1436,11 +1441,15 @@ function resolveZoneGlassValue(
         ? "rgba(0, 0, 0, 0)"
         : `rgba(${bgRgb.r}, ${bgRgb.g}, ${bgRgb.b}, ${alpha.toFixed(3)})`;
 
+  // 完全遮住背景时不分配滤镜图层。保留配置中的半径，降低填充后自动恢复。
+  const visibleBlurPx = alpha >= 0.999 ? 0 : blurPx;
   const backdropCss =
-    blurPx > 0 ? `blur(${blurPx}px) saturate(${(saturation / 100).toFixed(2)})` : "none";
+    visibleBlurPx > 0
+      ? `blur(${visibleBlurPx}px) saturate(${(saturation / 100).toFixed(2)})`
+      : "none";
 
   const sheenCss =
-    fullClearLegacy || clearMainCanvasDefault || (alpha >= 0.999 && blurPx === 0)
+    fullClearLegacy || clearMainCanvasDefault || alpha >= 0.999
       ? "none"
       : buildZoneSheenCss(isDark, fresnelScalar, id);
   const borderCss = buildZoneBorderCss(isDark, fresnelScalar);
@@ -1451,7 +1460,7 @@ function resolveZoneGlassValue(
     mode: zoneCfg.mode,
     effectiveMode,
     opacity,
-    blurPx,
+    blurPx: visibleBlurPx,
     saturation,
     tint,
     bgCss,
@@ -1650,11 +1659,28 @@ function cornerSquareTokens(corners: SidebarSquareCorners): string {
 }
 
 function syncAttr(el: ElementLike, name: string, value: string | null): void {
+  if (el.getAttribute?.(name) === (value || null)) return;
   if (value === null || value === "") {
     el.removeAttribute(name);
   } else {
     el.setAttribute(name, value);
   }
+}
+
+// 仅读内联值，不触发布局。主题编辑器可能从外部覆盖颜色，不能只比较上一次的配置。
+function changedStyles(style: StyleDeclarationLike): StyleDeclarationLike {
+  if (!style.getPropertyValue) return style;
+  return {
+    setProperty(name, value) {
+      if (style.getPropertyValue?.(name) !== value || style.getPropertyPriority?.(name)) {
+        style.setProperty(name, value);
+      }
+    },
+    removeProperty(name) {
+      if (style.getPropertyValue?.(name)) return style.removeProperty(name);
+      return "";
+    },
+  };
 }
 
 const LEGACY_SHELL_FRAME_CSS_NAMES = ["left-sidebar", "chrome-bars"] as const;
@@ -1959,11 +1985,11 @@ export function applyPrismuxAppearanceToDocument(
     el.classList.toggle("pmx-glass", runtime.glassActive);
   }
 
-  if (opts.syncDarkClass ?? opts.syncDarkClass) {
+  if (opts.syncDarkClass) {
     html.classList.toggle("dark", runtime.isDark);
   }
 
-  const s = html.style;
+  const s = changedStyles(html.style);
   s.setProperty("--pmx-accent", runtime.accent);
   s.setProperty("--pmx-accent-rgb", runtime.accentRgb);
   s.setProperty("--pmx-accent-ink", runtime.accentInk);

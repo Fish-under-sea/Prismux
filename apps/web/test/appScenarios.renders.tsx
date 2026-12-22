@@ -20,6 +20,7 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter, type AppRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { useUsage } from "~/state/usage";
 import { vcsEnvironment } from "~/state/vcs";
 import {
   ENVIRONMENT_ID,
@@ -38,6 +39,9 @@ import {
 } from "./fakeEnvironment";
 import { commitsSoFar, startCounting, stopCounting, type RenderReport } from "./renderCounter";
 import { act, fakeTimers, render } from "./render";
+
+// 只观察真实订阅。用量预热不属于输入、切换会话等交互，冷启动仍从挂载前开始计数。
+vi.mock("~/state/usage", { spy: true });
 
 // The socket is the only fake layer: client-runtime's driver hands every connection the
 // in-process session. A string path, since a typed import pulls client-runtime's sources
@@ -180,8 +184,25 @@ async function mountApp(path: string) {
   return { screen, router };
 }
 
+async function mountForInteraction(path: string) {
+  const usage = vi.mocked(useUsage);
+  usage.mockClear();
+  const app = await mountApp(path);
+  try {
+    await vi.waitFor(
+      () => expect(usage.mock.calls.some((args) => args[3]?.enabled === true)).toBe(true),
+      { timeout: 15_000 },
+    );
+    await quiet();
+    return app;
+  } catch (error) {
+    await app.screen.unmount();
+    throw error;
+  }
+}
+
 async function openThread(threadId: ThreadId) {
-  const app = await mountApp(threadPath(threadId));
+  const app = await mountForInteraction(threadPath(threadId));
   await expect.element(lastAnswer(threadId)).toBeVisible();
   await quiet();
   return app;
@@ -269,6 +290,7 @@ it("app-stream-assistant-turn", async () => {
   await expect.element(page.getByText("Continue", { exact: true })).toBeVisible();
   const counted = await measure(async () => {
     let text = "";
+    const paragraphs: Element[] = [];
     for (let delta = 0; delta < STREAM_DELTAS; delta++) {
       text += `word${delta}\n\n`;
       await act(() =>
@@ -284,7 +306,15 @@ it("app-stream-assistant-turn", async () => {
           ),
         }),
       );
+      const paragraph = [...document.querySelectorAll(".chat-markdown[data-streaming] p")].at(-1);
+      if (paragraph && paragraph.textContent === "word" + delta) paragraphs.push(paragraph);
     }
+    const visible = [...document.querySelectorAll(".chat-markdown[data-streaming] p")];
+    expect(visible.map((p) => p.textContent)).toEqual(
+      Array.from({ length: STREAM_DELTAS }, (_, i) => "word" + i),
+    );
+    expect(paragraphs).toHaveLength(STREAM_DELTAS);
+    expect(visible.every((node, index) => paragraphs[index] === node)).toBe(true);
     await expect
       .element(page.getByText(`word${STREAM_DELTAS - 1}`, { exact: false }))
       .toBeVisible();
@@ -294,8 +324,14 @@ it("app-stream-assistant-turn", async () => {
   expect(counted.components.ConversationTimeline).toBeLessThanOrEqual(3);
   expect(counted.components.UserTimelineRow).toBeUndefined();
   expect(counted.components.AssistantTimelineRow).toBe(STREAM_DELTAS);
-  // Each delta adds a paragraph; finished blocks keep their render.
-  expect(counted.components.MarkdownParagraph).toBe(STREAM_DELTAS);
+  // 无交互的文本段落由静态渲染器处理，仅包含技能等控件的段落需要 React 组件。
+  // 每次至多渲染新块和刚结束的前一块。30 段不应产生 1 + … + 30 次组件更新。
+  expect(counted.components.MarkdownSource).toBeGreaterThanOrEqual(STREAM_DELTAS);
+  expect(counted.components.MarkdownSource).toBeLessThanOrEqual(STREAM_DELTAS * 2 - 1);
+  expect(counted.components.MarkdownParagraph).toBeUndefined();
+  // 首条回复会新增一行，后续正文增量不应反复刷新概览和关闭的预览弹层。
+  expect(counted.components.SessionOverviewPanelContent).toBe(1);
+  expect(counted.components.ArtifactPreviewDialog).toBe(1);
   await report("app-stream-assistant-turn", [counted], { commits: false });
 });
 
@@ -381,7 +417,7 @@ it("app-open-thread-from-draft", async () => {
   const draftId = DraftId.make("draft-render");
   drafts.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId);
   using _draft = { [Symbol.dispose]: () => drafts.clearDraftThread(draftId) };
-  const { screen, router } = await mountApp(`/draft/${draftId}`);
+  const { screen, router } = await mountForInteraction(`/draft/${draftId}`);
   await using _app = screen;
   // The sidebar lists the project once the shell snapshot has arrived.
   await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
@@ -409,14 +445,21 @@ it("app-toggle-diff-panel", async () => {
 const openSettings =
   (router: AppRouter, to: "/settings/general" | "/settings/appearance") => async () => {
     await act(() => router.navigate({ to }));
-    // A section title from each page, since neither page has a heading that names it.
-    const name = to === "/settings/general" ? "Time format" : "Interface";
-    await expect.element(page.getByRole("heading", { name, exact: true })).toBeVisible();
-    // Appearance highlights its code font preview off-thread, then attaches it in a shadow root.
-    if (to === "/settings/appearance") {
+    if (to === "/settings/general") {
+      await expect
+        .element(page.getByRole("heading", { name: "Time format", exact: true }))
+        .toBeVisible();
+    } else {
+      // 预览现在位于字体选项卡。等真实的异步代码预览挂载，排除其他面板的影子根。
+      await userEvent.click(page.getByRole("tab", { name: "Fonts & typography" }));
+      await expect
+        .element(page.getByRole("heading", { name: "Typography", exact: true }))
+        .toBeVisible();
       await vi.waitFor(
         () =>
-          expect([...document.querySelectorAll("div")].some((node) => node.shadowRoot)).toBe(true),
+          expect(
+            [...document.querySelectorAll("#typography div")].some((node) => node.shadowRoot),
+          ).toBe(true),
         { interval: 100, timeout: 15_000 },
       );
     }
@@ -463,6 +506,8 @@ it("app-git-file-counts-with-side-chat", async () => {
     },
   });
   await act(() => emitVcsStatus({ _tag: "snapshot", local: local(0), remote: null }));
+  // 先等侧聊布局和初始快照提交完成，再单独统计连续文件变更。
+  await quiet();
   const counted = await measure(async () => {
     for (let update = 1; update <= GIT_STATUS_UPDATES; update++) {
       await act(() => emitVcsStatus({ _tag: "localUpdated", local: local(update) }));
@@ -482,7 +527,7 @@ it("app-git-file-counts-with-side-chat", async () => {
   await report("app-git-file-counts-with-side-chat", [counted]);
 });
 
-// ChatView re-renders when the tree goes dirty or clean; the composer and side chat timeline should not.
+// 工作区在干净和有改动之间切换时，主聊和侧聊都不需要重新渲染。
 it("app-git-status-updates-with-side-chat", async () => {
   using _clock = frozenClock();
   useRightPanelStore.getState().openThread(scopeThreadRef(ENVIRONMENT_ID, WARM), SIDE_CHAT.id);
@@ -501,13 +546,45 @@ it("app-git-status-updates-with-side-chat", async () => {
     },
   });
   await act(() => emitVcsStatus({ _tag: "snapshot", local: local(0), remote: null }));
+  await quiet();
+  const status = vcsEnvironment.status({
+    environmentId: ENVIRONMENT_ID,
+    input: { cwd: "/workspace/render" },
+  });
   const counted = await measure(async () => {
     for (let update = 1; update <= GIT_STATUS_UPDATES; update++) {
       await act(() => emitVcsStatus({ _tag: "localUpdated", local: local(update) }));
     }
+    await vi.waitFor(() => {
+      const latest = AsyncResult.getOrElse(appAtomRegistry.get(status), () => null);
+      expect(latest?.workingTree.insertions).toBe(GIT_STATUS_UPDATES);
+      expect(latest?.hasWorkingTreeChanges).toBe(false);
+    });
   });
-  expect(counted.components.ChatView).toBe(GIT_STATUS_UPDATES * 2);
+  expect(counted.components.ChatView).toBeUndefined();
   expect(counted.components.ChatComposer).toBeUndefined();
   expect(counted.components.ConversationTimeline).toBeUndefined();
+  // 先显示分支不一致提示，再让工作区产生改动，确认点击时读取的是新快照。
+  const change = (n: number) =>
+    act(() => emitVcsStatus({ _tag: "localUpdated", local: { ...local(n), refName: "feature" } }));
+  await change(0);
+  const editor = page.getByTestId("composer-editor").first();
+  await userEvent.type(editor, "check");
+  const restore = page.getByRole("button", { name: "Restore branch" }).first();
+  await expect.element(restore).toBeEnabled();
+  await change(1);
+  await vi.waitFor(() => {
+    const latest = AsyncResult.getOrElse(appAtomRegistry.get(status), () => null);
+    expect(latest?.hasWorkingTreeChanges).toBe(true);
+  });
+  await userEvent.click(restore);
+  const confirm = page.getByRole("alertdialog");
+  await expect.element(confirm).toBeVisible();
+  expect(confirm.element().textContent).toContain("Switch to main?");
+  expect(confirm.element().textContent).toContain("You have uncommitted changes.");
+  await userEvent.click(confirm.getByRole("button", { name: "Cancel", exact: true }));
+  await expect.element(confirm).not.toBeInTheDocument();
+  await expect.element(restore).toBeEnabled();
+  expect(AsyncResult.getOrElse(appAtomRegistry.get(status), () => null)?.refName).toBe("feature");
   await report("app-git-status-updates-with-side-chat", [counted]);
 });

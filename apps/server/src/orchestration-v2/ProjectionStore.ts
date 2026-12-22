@@ -53,6 +53,7 @@ import type {
   OrchestrationV2ShellThreadStatus,
   OrchestrationV2ThreadShell,
   OrchestrationV2ThreadProjection,
+  OrchestrationV2ContextBreakdownSummary,
   OrchestrationV2TurnItem,
   GuestShareId,
   ProviderThreadId,
@@ -429,7 +430,7 @@ const inheritsForkConversation = ({
 
 export type ProjectionRecordField = Exclude<
   keyof OrchestrationV2ThreadProjection,
-  "thread" | "updatedAt" | "visibleTurnItems"
+  "thread" | "updatedAt" | "visibleTurnItems" | "contextBreakdownSummary"
 >;
 export type ProjectionRecords<K extends ProjectionRecordField> = Pick<
   OrchestrationV2ThreadProjection,
@@ -2449,10 +2450,62 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       { readonly sequence: number; readonly index: TimelineIndex }
     >();
 
+    // 与时间线索引共用事件序号和容量上限，只保存聚合结果，不持有消息正文和完整投影。
+    const contextSummaries = new Map<
+      ThreadId,
+      {
+        readonly sequence: number;
+        readonly scope: ReadonlyArray<string | null>;
+        readonly summary: OrchestrationV2ContextBreakdownSummary;
+      }
+    >();
+
+    const makeSnapshot = Effect.fnUntraced(function* (projection: OrchestrationV2ThreadProjection) {
+      const threadId = projection.thread.id;
+      const sequence = yield* latestThreadEventSequence(threadId, [threadId]);
+      // 分页和完整快照的运行集合可能不同。只有回滚和重开上下文的运行影响统计边界。
+      const scope: Array<string | null> = [projection.thread.activeProviderThreadId];
+      for (const run of projection.runs) {
+        if (run.status === "rolled_back") scope.push("rolled_back", run.id);
+        else if (run.freshContext === true) scope.push("fresh", run.id);
+      }
+      const cached = contextSummaries.get(threadId);
+      const summary =
+        cached !== undefined &&
+        cached.sequence === sequence &&
+        cached.scope.length === scope.length &&
+        scope.every((value, index) => cached.scope[index] === value)
+          ? cached.summary
+          : yield* computeThreadContextBreakdownSummarySql(
+              sql,
+              projection,
+              CONVERSATION_INDEX_EXCLUDED_TYPES,
+            );
+      if (sequence > 0) {
+        contextSummaries.delete(threadId);
+        contextSummaries.set(threadId, { sequence, scope, summary });
+        const oldest = contextSummaries.keys().next();
+        if (contextSummaries.size > TIMELINE_INDEX_CACHE_LIMIT && oldest.done !== true)
+          contextSummaries.delete(oldest.value);
+      }
+      const hasSummaryData =
+        summary.categories.length > 0 ||
+        summary.compactionCount > 0 ||
+        summary.fullHistoryTurnCount > 0;
+      return {
+        schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
+        snapshotSequence: sequence,
+        projection: hasSummaryData
+          ? { ...projection, contextBreakdownSummary: summary }
+          : projection,
+      } as const;
+    });
+
     const apply: ProjectionStoreV2Shape["apply"] =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(
         function* (event) {
+          contextSummaries.delete(event.threadId);
           for (const [key, cached] of timelineIndexes) {
             if (cached.index.threadIds.includes(event.threadId)) timelineIndexes.delete(key);
           }
@@ -7077,26 +7130,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         .withTransaction(
           Effect.gen(function* () {
             const projection = yield* getThreadProjection(threadId);
-            const summary = yield* computeThreadContextBreakdownSummarySql(sql, projection);
-            const hasSummaryData =
-              summary.categories.length > 0 ||
-              summary.compactionCount > 0 ||
-              summary.fullHistoryTurnCount > 0;
-            const enrichedProjection = hasSummaryData
-              ? { ...projection, contextBreakdownSummary: summary }
-              : projection;
-            const rows = yield* sql<{ readonly snapshot_sequence: number | null }>`
-            SELECT MAX(sequence) AS snapshot_sequence
-            FROM orchestration_events
-            WHERE application_event_version = 2
-              AND aggregate_kind = 'thread'
-              AND stream_id = ${threadId}
-          `;
-            return {
-              schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
-              snapshotSequence: rows[0]?.snapshot_sequence ?? 0,
-              projection: enrichedProjection,
-            };
+            return yield* makeSnapshot(projection);
           }),
         )
         .pipe(
@@ -8295,29 +8329,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                         left.ordinal - right.ordinal || left.id.localeCompare(right.id),
                     ),
                   };
-            const summary = yield* computeThreadContextBreakdownSummarySql(
-              sql,
-              windowProjectionBase,
-            );
-            const hasSummaryData =
-              summary.categories.length > 0 ||
-              summary.compactionCount > 0 ||
-              summary.fullHistoryTurnCount > 0;
-            const windowProjection = hasSummaryData
-              ? { ...windowProjectionBase, contextBreakdownSummary: summary }
-              : windowProjectionBase;
-            const rows = yield* sql<{ readonly snapshot_sequence: number | null }>`
-              SELECT MAX(sequence) AS snapshot_sequence
-              FROM orchestration_events
-              WHERE application_event_version = 2
-                AND aggregate_kind = 'thread'
-                AND stream_id = ${threadId}
-            `;
-            return {
-              schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
-              snapshotSequence: rows[0]?.snapshot_sequence ?? 0,
-              projection: windowProjection,
-            };
+            return yield* makeSnapshot(windowProjectionBase);
           }),
         )
         .pipe(

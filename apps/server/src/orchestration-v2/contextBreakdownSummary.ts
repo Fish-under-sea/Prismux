@@ -15,8 +15,13 @@ import {
   isSyntheticHostToolItem,
 } from "@prismux/core-shared/contextTokens";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
+import type * as Statement from "effect/sql/Statement";
 
+const decodePayload = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 const MAX_BREAKDOWN_ITEMS = 40;
 const MAX_TOOL_OUTPUT_CHARS = 120_000;
 const MAX_CONTENT_CHARS = 160_000;
@@ -966,6 +971,7 @@ export const computeThreadContextBreakdownSummarySql = Effect.fn(
 )(function* (
   sql: SqlClient.SqlClient,
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs">,
+  conversationIndexExcludedTypes: Statement.Fragment,
 ) {
   const threadId = projection.thread.id;
   const activeProviderThreadId = projection.thread.activeProviderThreadId;
@@ -999,11 +1005,10 @@ export const computeThreadContextBreakdownSummarySql = Effect.fn(
       status,
       CASE WHEN type = 'handoff' THEN json_extract(payload_json, '$.toProviderThreadId') ELSE NULL END AS to_provider_thread_id
     FROM orchestration_v2_projection_turn_items
+    INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
     WHERE thread_id = ${threadId}
-      AND (
-        type IN ('user_message', 'compaction', 'handoff')
-        ${lastFreshContextRunId === null ? sql`` : sql`OR run_id = ${lastFreshContextRunId}`}
-      )
+      AND type NOT IN ${conversationIndexExcludedTypes}
+      AND type IN ('user_message', 'compaction', 'handoff')
     ORDER BY ordinal ASC, turn_item_id ASC
   `;
 
@@ -1037,13 +1042,27 @@ export const computeThreadContextBreakdownSummarySql = Effect.fn(
         lastHandoffToActiveOrdinal = Math.max(lastHandoffToActiveOrdinal, meta.ordinal);
       }
     }
-    if (
-      lastFreshContextRunId !== null &&
-      firstItemOrdinalOfLastFreshContextRun < 0 &&
-      meta.run_id === lastFreshContextRunId
-    ) {
-      firstItemOrdinalOfLastFreshContextRun = meta.ordinal;
-    }
+  }
+
+  // 单独按运行索引找首次出现的位置，避免与会话条件做 OR 而扫描所有工具输出。
+  if (lastFreshContextRunId !== null) {
+    const first = yield* sql<{ readonly ordinal: number }>`
+      SELECT ordinal
+      FROM orchestration_v2_projection_turn_items
+      INDEXED BY orchestration_v2_projection_turn_items_run_ordinal_idx
+      WHERE run_id = ${lastFreshContextRunId} AND thread_id = ${threadId}
+        ${
+          activeProviderThreadId === null
+            ? sql``
+            : sql`AND (
+          provider_thread_id = ${activeProviderThreadId} OR
+          (type <> 'handoff' AND provider_thread_id IS NULL) OR
+          (type = 'handoff' AND json_extract(payload_json, '$.toProviderThreadId') = ${activeProviderThreadId})
+        )`
+        }
+      ORDER BY ordinal ASC LIMIT 1
+    `;
+    firstItemOrdinalOfLastFreshContextRun = first[0]?.ordinal ?? -1;
   }
 
   const activeBoundaryOrdinal = Math.max(
@@ -1081,14 +1100,8 @@ export const computeThreadContextBreakdownSummarySql = Effect.fn(
   const parsedItems: Array<RawContextTurnItemRow> = [];
   const missingMessageIds = new Set<string>();
   for (const row of rows) {
-    let payload: Record<string, unknown>;
-    try {
-      const parsed = JSON.parse(row.payload_json) as unknown;
-      if (!parsed || typeof parsed !== "object") continue;
-      payload = parsed as Record<string, unknown>;
-    } catch {
-      continue;
-    }
+    const payload = Option.getOrNull(decodePayload(row.payload_json));
+    if (!Predicate.isObject(payload)) continue;
     if (
       (row.type === "user_message" || row.type === "assistant_message") &&
       (typeof payload.text !== "string" || payload.text.length === 0)
