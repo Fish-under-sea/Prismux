@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { SharedTooltipProvider, SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { cn } from "~/lib/utils";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { resolveAgentBrandId } from "../agentBrand";
@@ -156,6 +157,55 @@ function ProcessRoleIcon({ proc }: { readonly proc: NormalizedProcessResource })
     default:
       return <TerminalSquareIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />;
   }
+}
+
+function ProcessRows({
+  processes,
+  configuredProviderEntries,
+}: {
+  readonly processes: readonly NormalizedProcessResource[];
+  readonly configuredProviderEntries?: readonly ProviderInstanceEntry[] | undefined;
+}) {
+  return (
+    <SharedTooltipProvider>
+      <div className="flex flex-col gap-1 pl-2">
+        {processes.map((proc) => {
+          const badge = roleBadgeMeta(proc);
+          const displayName = resolveResourceProcessDisplayName(proc, configuredProviderEntries);
+          return (
+            <div
+              key={proc.pid}
+              className="flex items-center justify-between gap-2 rounded-md border border-border/60 bg-background/80 px-2 py-1.5"
+            >
+              <div className="flex min-w-0 items-center gap-1.5">
+                <ProcessRoleIcon proc={proc} />
+                <span
+                  className={cn(
+                    "shrink-0 rounded-sm px-1 py-0.5 text-3xs font-medium",
+                    badge.tone,
+                  )}
+                >
+                  {badge.label}
+                </span>
+                <SharedTooltipTrigger
+                  label={proc.processName}
+                  render={<span className="truncate text-2xs font-medium text-foreground" />}
+                >
+                  {displayName}
+                </SharedTooltipTrigger>
+                <span className="shrink-0 font-mono text-3xs text-muted-foreground">
+                  PID {proc.pid}
+                </span>
+              </div>
+              <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
+                {formatCpuPercent(proc.cpuPercent)} · {formatBytesCompact(proc.memoryBytes)}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </SharedTooltipProvider>
+  );
 }
 
 function aggregateProcesses(processes: readonly NormalizedProcessResource[]): {
@@ -698,43 +748,10 @@ export function ResourcesStatusPopover({
             </div>
 
             {!activeChildrenCollapsed ? (
-              <div className="flex flex-col gap-1 pl-2">
-                {sortedActiveChildren.map((proc) => {
-                  const badge = roleBadgeMeta(proc);
-                  const displayName = resolveResourceProcessDisplayName(
-                    proc,
-                    configuredProviderEntries,
-                  );
-                  return (
-                    <div
-                      key={proc.pid}
-                      title={`${proc.processName} (PID ${proc.pid})`}
-                      className="flex items-center justify-between gap-2 rounded-md border border-border/60 bg-background/80 px-2 py-1.5"
-                    >
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <ProcessRoleIcon proc={proc} />
-                        <span
-                          className={cn(
-                            "shrink-0 rounded-sm px-1 py-0.5 text-[10px] font-medium",
-                            badge.tone,
-                          )}
-                        >
-                          {badge.label}
-                        </span>
-                        <span className="truncate text-[11px] font-medium text-foreground">
-                          {displayName}
-                        </span>
-                        <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
-                          PID {proc.pid}
-                        </span>
-                      </div>
-                      <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
-                        {formatCpuPercent(proc.cpuPercent)} · {formatBytesCompact(proc.memoryBytes)}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
+              <ProcessRows
+                processes={sortedActiveChildren}
+                configuredProviderEntries={configuredProviderEntries}
+              />
             ) : null}
           </div>
         ) : null}
@@ -766,41 +783,7 @@ export function ResourcesStatusPopover({
               </span>
             </div>
 
-            {!coreProcessesCollapsed ? (
-              <div className="flex flex-col gap-1 pl-2">
-                {sortedCoreProcesses.map((proc) => {
-                  const badge = roleBadgeMeta(proc);
-                  return (
-                    <div
-                      key={proc.pid}
-                      title={`${proc.processName} (PID ${proc.pid})`}
-                      className="flex items-center justify-between gap-2 rounded-md border border-border/60 bg-background/80 px-2 py-1.5"
-                    >
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <ProcessRoleIcon proc={proc} />
-                        <span
-                          className={cn(
-                            "shrink-0 rounded-sm px-1 py-0.5 text-[10px] font-medium",
-                            badge.tone,
-                          )}
-                        >
-                          {badge.label}
-                        </span>
-                        <span className="truncate text-[11px] font-medium text-foreground">
-                          {proc.name}
-                        </span>
-                        <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
-                          PID {proc.pid}
-                        </span>
-                      </div>
-                      <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
-                        {formatCpuPercent(proc.cpuPercent)} · {formatBytesCompact(proc.memoryBytes)}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : null}
+            {!coreProcessesCollapsed ? <ProcessRows processes={sortedCoreProcesses} /> : null}
           </div>
         ) : null}
 
