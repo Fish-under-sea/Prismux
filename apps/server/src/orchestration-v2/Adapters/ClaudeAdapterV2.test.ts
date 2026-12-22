@@ -114,6 +114,7 @@ import * as ProviderEventLoggers from "@prismux/provider-core/server/ProviderEve
 import * as ProviderAdapter from "@prismux/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@prismux/provider-core/server/ProviderContinuationRequests";
 import { makeProviderFailure } from "@prismux/provider-core/server/failure";
+import { createClaudeStepUsageTracker } from "../../provider/ClaudeTurnTokenUsage.ts";
 import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
 import * as IdAllocator from "@prismux/provider-core/server/IdAllocator";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
@@ -377,6 +378,53 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.equal(options.permissionMode, expected);
     assert.isUndefined(options.extraArgs?.["permission-mode"]);
     assert.isUndefined(options.extraArgs?.["dangerously-skip-permissions"]);
+  });
+
+  it("按消息增量累计，重放旧帧与空帧均不重复计费", () => {
+    const record = createClaudeStepUsageTracker();
+    const first = {
+      inputTokens: 200,
+      outputTokens: 10,
+      cachedInputTokens: 80,
+      cacheCreationTokens: 30,
+      reasoningOutputTokens: 5,
+    };
+    const snapshot = record("msg-1", first);
+    assert.deepEqual(snapshot, first);
+    assert.deepEqual(record("msg-1", first), first);
+    const next = record("msg-2", first);
+    assert.deepEqual(next, {
+      inputTokens: 400,
+      outputTokens: 20,
+      cachedInputTokens: 160,
+      cacheCreationTokens: 60,
+      reasoningOutputTokens: 10,
+    });
+    assert.deepEqual(
+      record("msg-1", { ...first, inputTokens: 0, outputTokens: 20, reasoningOutputTokens: 8 }),
+      { ...next, outputTokens: 30, reasoningOutputTokens: 13 },
+    );
+    assert.deepEqual(record("msg-2", { ...first, inputTokens: 100, outputTokens: 0 }), {
+      ...next,
+      outputTokens: 30,
+      reasoningOutputTokens: 13,
+    });
+    assert.deepEqual(snapshot, first);
+  });
+  it("仅计划模式将当前工作区的计划目录交给 Claude", () => {
+    const instructions = (interactionMode: "default" | "plan") => {
+      const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+        modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+        nativeThreadId: "claude-plan",
+        resume: false,
+        cwd: "/workspace",
+        interactionMode,
+        managedArtifactRoots: ["/workspace/.prismux/artifacts/code"],
+      });
+      return (options.systemPrompt as { readonly append?: string }).append ?? "";
+    };
+    assert.include(instructions("plan"), "/workspace/.prismux/artifacts/code");
+    assert.notInclude(instructions("default"), "<plan_artifact_dir>");
   });
 
   it("passes the thread's other folders and every --add-dir and --plugin-dir launch directory to Claude", () => {
@@ -3200,7 +3248,7 @@ describe("ClaudeAdapterV2 native fork", () => {
         runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
-          cwd: "/workspace",
+          cwd: NodePath.resolve("/workspace"),
         }),
       });
       const sourceProviderThread = yield* runtime.ensureThread({
@@ -3212,7 +3260,7 @@ describe("ClaudeAdapterV2 native fork", () => {
         runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
-          cwd: "/workspace",
+          cwd: NodePath.resolve("/workspace"),
         }),
       });
       const now = yield* DateTime.now;
@@ -3313,7 +3361,7 @@ describe("ClaudeAdapterV2 native fork", () => {
         runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: "full-access",
           interactionMode: "default",
-          cwd: "/workspace",
+          cwd: NodePath.resolve("/workspace"),
         }),
       });
 
@@ -5724,7 +5772,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         yield* rootLocal("auto");
         assert.equal(yield* openedToolSearch("{}", repo), "true");
         assert.equal(
-          yield* openedToolSearch("{}", worktree),
+          yield* openedToolSearch('{"env":{"ENABLE_TOOL_SEARCH":"false"}}', worktree),
           platform === "win32" ? undefined : "true",
         );
         yield* rootLocal("false");
@@ -10526,10 +10574,11 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           cachedInputTokens: usage.cachedInputTokens,
         })),
         [
+          // usedTokens 表示当前步骤的上下文占用，输入与输出表示整轮累计用量。
           { usedTokens: 12_345, inputTokens: 12_345, outputTokens: 0, cachedInputTokens: 0 },
-          { usedTokens: 12_500, inputTokens: 12_500, outputTokens: 0, cachedInputTokens: 0 },
-          { usedTokens: 12_580, inputTokens: 12_500, outputTokens: 80, cachedInputTokens: 0 },
-          { usedTokens: 12_640, inputTokens: 12_600, outputTokens: 40, cachedInputTokens: 0 },
+          { usedTokens: 12_500, inputTokens: 24_845, outputTokens: 0, cachedInputTokens: 0 },
+          { usedTokens: 12_580, inputTokens: 24_845, outputTokens: 80, cachedInputTokens: 0 },
+          { usedTokens: 12_640, inputTokens: 37_445, outputTokens: 120, cachedInputTokens: 0 },
         ],
       );
     }).pipe(
@@ -12629,38 +12678,33 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
-  it.effect(
-    "publishes an empty task list when the first TaskUpdate after restart deletes the last task",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const harness = yield* makeTaskToolHarness;
-        const tasksDir = `${harness.configDir}/tasks/${WAKE_NATIVE_SESSION}`;
-        // Claude has removed the task file before emitting the SDK frame.
-        yield* fs.makeDirectory(tasksDir, { recursive: true });
-        yield* fs.writeFileString(`${tasksDir}/.highwatermark`, "1");
+  it.effect("重启后首次更新就删除最后一个任务时不创建空计划", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const harness = yield* makeTaskToolHarness;
+      const tasksDir = `${harness.configDir}/tasks/${WAKE_NATIVE_SESSION}`;
+      // Claude has removed the task file before emitting the SDK frame.
+      yield* fs.makeDirectory(tasksDir, { recursive: true });
+      yield* fs.writeFileString(`${tasksDir}/.highwatermark`, "1");
 
-        yield* harness.startTurn();
-        yield* harness.call(updateTask({ taskId: "1", status: "deleted" }));
-        assert.equal((yield* harness.finishTurn()).status, "completed");
-        assert.deepEqual(
-          harness.plans().map((plan) => plan.steps),
-          [[]],
-        );
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            NodeServices.layer,
-            NodeCrypto.layer,
-          ),
+      yield* harness.startTurn();
+      yield* harness.call(updateTask({ taskId: "1", status: "deleted" }));
+      assert.equal((yield* harness.finishTurn()).status, "completed");
+      assert.deepEqual(harness.plans(), []);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
         ),
       ),
+    ),
   );
 
-  it.effect("replaces task state with TaskList, including an empty list", () =>
+  it.effect("TaskList 替换任务状态，清空时将上一份计划标记为已取代", () =>
     Effect.gen(function* () {
       const harness = yield* makeTaskToolHarness;
       yield* harness.startTurn();
@@ -12693,7 +12737,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         { id: "task-3", text: "Working", status: "running" },
         { id: "task-4", text: "Done", status: "completed" },
       ]);
-      assert.deepEqual(plans[3]?.steps, []);
+      assert.deepEqual(plans[3], { ...plans[2], status: "superseded" });
     }).pipe(
       Effect.scoped,
       Effect.provide(
