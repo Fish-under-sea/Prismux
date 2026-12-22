@@ -42,7 +42,6 @@ catalog:
   "@tailwindcss/oxide": 4.3.3
   "@tailwindcss/vite": 4.3.3
   "@types/node": 24.12.4
-  "@types/plist": 3.0.5
   "@types/react": ~19.3.0
   "@types/react-dom": ~19.3.0
   "@types/ws": 8.18.2
@@ -51,7 +50,7 @@ catalog:
   lightningcss: 1.33.0
   objc-js: 1.5.0
   pele: ^1.8.0
-  plist: 3.1.1
+  plist: 5.2.2
   react: 19.3.0
   react-dom: 19.3.0
   tailwindcss: 4.3.3
@@ -140,11 +139,11 @@ overrides:
   "@anthropic-ai/sdk": 0.93.0
   # Security hardening: patch Dependabot CVEs across runtime & build dependencies.
   "cross-spawn@^7": 7.1.2
-  # tar 8 removed the stream-extraction form node-gyp uses (tar.extract piping),
-  # so forcing 8.1.3 globally breaks @electron/rebuild on a cold node-gyp cache.
-  # Scope the CVE-patched 7.5.x line to the ^7 consumers instead.
-  "node-gyp>tar": 7.5.24
-  "app-builder-lib>tar": 7.5.24
+  # 构建工具及其签名子依赖统一使用安全版本，保留 semver 5/6 的兼容分支。
+  "semver@^7": 7.8.6
+  plist: "catalog:"
+  "node-gyp>tar": 8.1.12
+  "app-builder-lib>tar": 8.1.12
   "minimatch@^9": 11.0.10
   "minimatch@^10": 11.0.10
   "minimatch@^11": 11.0.10
@@ -158,6 +157,10 @@ packageExtensions:
       vite-plus: "catalog:"
 
 patchedDependencies:
+  # 回移 node-gyp 13.2 的 tar 8 流式输入与完整摘要校验，兼容 Node 24.12。
+  node-gyp@12.4.0: patches/node-gyp@12.4.0.patch
+  # 两代 @electron/osx-sign 都通过默认导入同步读写属性列表。
+  plist@5.2.2: patches/plist@5.2.2.patch
   mdast-util-math@3.0.0: patches/mdast-util-math@3.0.0.patch
   micromark-extension-llm-math@3.1.0: patches/micromark-extension-llm-math@3.1.0.patch
   "@legendapp/list@3.7.3": patches/@legendapp__list@3.7.3.patch

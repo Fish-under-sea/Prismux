@@ -5,8 +5,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "node:crypto";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
-// plist is CommonJS; Node cannot load its named exports from an ES module.
-import Plist from "plist";
+import { parse as parsePlist } from "plist";
 
 import {
   createPackageWithOptions,
@@ -1459,7 +1458,7 @@ const readProfileEntitlements = (provisioningProfile: string) => {
   const end = provisioningProfile.indexOf("</plist>", start);
   if (start === -1 || end === -1) return undefined;
   try {
-    const profile: unknown = Plist.parse(provisioningProfile.slice(start, end + "</plist>".length));
+    const profile: unknown = parsePlist(provisioningProfile.slice(start, end + "</plist>".length));
     return isProvisioningProfilePlist(profile) ? profile.Entitlements : undefined;
   } catch {
     return undefined;
@@ -2830,12 +2829,12 @@ const withRepoBinOnPath = (
   repoRoot: string,
   baseEnv: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv => {
-  const binDir = `${repoRoot}${process.platform === "win32" ? "\\node_modules\\.bin" : "/node_modules/.bin"}`;
-  const sep = process.platform === "win32" ? ";" : ":";
+  const binDir = NodePath.join(repoRoot, "node_modules", ".bin");
+  const sep = NodePath.delimiter;
   const nextEnv: NodeJS.ProcessEnv = { ...baseEnv };
   const pathKey =
     Object.keys(nextEnv).find((key) => key.toLowerCase() === "path") ??
-    (process.platform === "win32" ? "Path" : "PATH");
+    (sep === ";" ? "Path" : "PATH");
   const currentPath = nextEnv[pathKey] ?? "";
   nextEnv[pathKey] = currentPath.length > 0 ? `${binDir}${sep}${currentPath}` : binDir;
   if (pathKey !== "PATH") {
@@ -3122,29 +3121,31 @@ export const findForbiddenPreinstalledOfficialPlugins = Effect.fn(
   const path = yield* Path.Path;
   const violations: string[] = [];
 
-  const scan = (currentDir: string, relativePrefix: string): Effect.Effect<void, never, never> =>
-    Effect.gen(function* () {
-      const entries = yield* fs.readDirectory(currentDir).pipe(Effect.orElseSucceed(() => []));
-      for (const entry of entries) {
-        const lower = entry.toLowerCase();
-        const relPath = relativePrefix ? `${relativePrefix}/${entry}` : entry;
-        if (
-          (PRISMUX_OFFICIAL_PLUGIN_DIRS as ReadonlyArray<string>).includes(lower) ||
-          lower === "plugins-official" ||
-          lower.startsWith("plugin-") ||
-          lower.startsWith("prismux-plugin-") ||
-          lower.endsWith(".wb-plugin")
-        ) {
-          violations.push(relPath);
-          continue;
-        }
-        const fullPath = path.join(currentDir, entry);
-        const stat = yield* fs.stat(fullPath).pipe(Effect.orElseSucceed(() => null));
-        if (stat?.type === "Directory") {
-          yield* scan(fullPath, relPath);
-        }
+  const scan = Effect.fn("desktopArtifact.scanPluginDirectory")(function* (
+    currentDir: string,
+    relativePrefix: string,
+  ): Effect.fn.Return<void> {
+    const entries = yield* fs.readDirectory(currentDir).pipe(Effect.orElseSucceed(() => []));
+    for (const entry of entries) {
+      const lower = entry.toLowerCase();
+      const relPath = relativePrefix ? `${relativePrefix}/${entry}` : entry;
+      if (
+        (PRISMUX_OFFICIAL_PLUGIN_DIRS as ReadonlyArray<string>).includes(lower) ||
+        lower === "plugins-official" ||
+        lower.startsWith("plugin-") ||
+        lower.startsWith("prismux-plugin-") ||
+        lower.endsWith(".wb-plugin")
+      ) {
+        violations.push(relPath);
+        continue;
       }
-    });
+      const fullPath = path.join(currentDir, entry);
+      const stat = yield* fs.stat(fullPath).pipe(Effect.orElseSucceed(() => null));
+      if (stat?.type === "Directory") {
+        yield* scan(fullPath, relPath);
+      }
+    }
+  });
 
   if (yield* fs.exists(rootDir).pipe(Effect.orElseSucceed(() => false))) {
     yield* scan(rootDir, "");

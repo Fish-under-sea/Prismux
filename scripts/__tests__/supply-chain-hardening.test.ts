@@ -2,10 +2,17 @@ import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
+import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTest from "node:test";
 import * as NodeURL from "node:url";
+import * as NodeUtil from "node:util";
+import * as NodeZlib from "node:zlib";
+
+import { satisfiesSemverRange } from "../../packages/shared/src/semver.ts";
+import { createDeterministicTar } from "../pack-plugin.ts";
 
 import {
   BINARY_SHA256_MANIFEST,
@@ -34,6 +41,110 @@ after(() => {
   for (const dir of tempDirs) {
     NodeFS.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+describe("桌面打包依赖安全回归", () => {
+  it("锁文件中所有直接和传递依赖均满足修复版本下限", () => {
+    const lock = NodeFS.readFileSync(NodePath.join(REPO_ROOT, "pnpm-lock.yaml"), "utf8");
+    const floors = { tar: ">=8.0.2", plist: ">=5.0.1", semver: "<7.0.0 || >=7.8.6" };
+    const unsafe: string[] = [];
+    const entries = [...lock.matchAll(/^  (tar|plist|semver)@([\d.]+):\r?$/gm)];
+    assert.ok(entries.length > 0);
+    for (const [, name, version] of entries) {
+      if (!satisfiesSemverRange(version!, floors[name as keyof typeof floors])) {
+        unsafe.push(`${name}@${version}`);
+      }
+    }
+    assert.deepEqual(unsafe, []);
+  });
+
+  const desktop = NodeModule.createRequire(NodePath.join(REPO_ROOT, "apps/desktop/package.json"));
+  const builder = NodeModule.createRequire(desktop.resolve("electron-builder"));
+  const appBuilder = NodeModule.createRequire(builder.resolve("app-builder-lib"));
+
+  it("桌面打包器仍能同步读写 macOS 属性列表", async () => {
+    const plist = appBuilder("plist");
+    const signer = await import("@electron/osx-sign");
+    assert.equal(typeof signer.sign, "function");
+    const data = { CFBundleName: "Prismux", Entitlements: { allowed: true } };
+    assert.deepEqual(plist.parse(plist.build(data)), data);
+  });
+
+  it("空缓存下通过 Electron 的 node-gyp 解压头文件并拒绝摘要错误", async () => {
+    const rebuild = NodeModule.createRequire(appBuilder.resolve("@electron/rebuild"));
+    const cli = rebuild.resolve("node-gyp/bin/node-gyp.js");
+    const version = "24.12.0";
+    const name = `node-v${version}-headers.tar.gz`;
+    const header = Buffer.from("#define PRISMUX_TEST 1\n");
+    const archive = NodeZlib.gzipSync(
+      createDeterministicTar([
+        { posixPath: "node/include/node/test.h", content: header },
+        { posixPath: "node/ignored.txt", content: Buffer.from("ignored") },
+      ]),
+    );
+    const files = new Map([
+      [name, archive],
+      ["win-x64/node.lib", Buffer.from("fixture")],
+    ]);
+    const checksums = Array.from(
+      files,
+      ([path, content]) =>
+        `${NodeCrypto.createHash("sha256").update(content).digest("hex")}  ${path}`,
+    ).join("\n");
+    let corrupt = false;
+    const server = NodeHttp.createServer((request, response) => {
+      const path = request.url?.slice(`/v${version}/`.length) ?? "";
+      if (path === "SHASUMS256.txt") {
+        response.end(corrupt ? checksums.replace(/^\w+/, "0".repeat(64)) : checksums);
+      } else if (files.has(path)) {
+        response.end(files.get(path));
+      } else {
+        response.writeHead(404).end();
+      }
+    });
+    await new Promise<void>((resolve, reject) =>
+      server.once("error", reject).listen(0, "127.0.0.1", resolve),
+    );
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const install = (dir: string) =>
+        NodeUtil.promisify(NodeChildProcess.execFile)(
+          process.execPath,
+          [
+            cli,
+            "install",
+            version,
+            "--arch=x64",
+            `--devdir=${dir}`,
+            `--dist-url=http://127.0.0.1:${address.port}`,
+            "--noproxy=127.0.0.1",
+          ],
+          {
+            timeout: 15_000,
+            env: {
+              SystemRoot: process.env.SystemRoot,
+              TEMP: dir,
+              TMP: dir,
+              TMPDIR: dir,
+              HOME: dir,
+              USERPROFILE: dir,
+            },
+          },
+        );
+      const root = makeTempDir("prismux-gyp-");
+      await install(root);
+      assert.deepEqual(
+        NodeFS.readFileSync(NodePath.join(root, version, "include/node/test.h")),
+        header,
+      );
+      assert.equal(NodeFS.existsSync(NodePath.join(root, version, "ignored.txt")), false);
+      corrupt = true;
+      await assert.rejects(install(makeTempDir("prismux-gyp-bad-")), /local checksum/);
+    } finally {
+      server.close();
+    }
+  });
 });
 
 describe("P2-3 GitHub Actions workflow supply-chain hardening", () => {
