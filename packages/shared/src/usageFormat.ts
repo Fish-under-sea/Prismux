@@ -217,7 +217,7 @@ export function enumerateHourStarts(sinceTime: string, untilTime: string): reado
 }
 
 function hourOptions(hour12: boolean): Intl.DateTimeFormatOptions {
-  return hour12 ? { hour: "numeric" } : { hour: "2-digit", hourCycle: "h23" };
+  return hour12 ? { hour: "numeric" } : { hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
 }
 
 function formatHour(formatter: Intl.DateTimeFormat, date: Date, hour12: boolean): string {
@@ -225,8 +225,51 @@ function formatHour(formatter: Intl.DateTimeFormat, date: Date, hour12: boolean)
   // Rolling buckets can start between whole hours, but their labels always name the hour.
   return formatter
     .formatToParts(date)
-    .map((part) => (part.type === "hour" ? `${part.value}:00` : part.value))
+    .map((part) => (part.type === "minute" ? "00" : part.value))
     .join("");
+}
+
+interface HourLabel {
+  readonly instant: Date;
+  hour?: string;
+  dated?: string;
+  day?: number;
+}
+
+// 图表和悬浮提示共用同一批时间。按显示语言、时区和时制隔离，不缓存依赖系统时区的输入。
+const windows = new Map<string, Map<string, HourLabel>>();
+function hourLabel(
+  value: string,
+  timeZone: string | undefined,
+  hour12: boolean,
+  locale: string | undefined,
+): HourLabel {
+  if (!timeZone || value.length > 40 || !value.endsWith("Z")) return { instant: new Date(value) };
+  const key = formatLocale(locale) + "\0" + timeZone + "\0" + Number(hour12);
+  let labels = windows.get(key);
+  if (!labels) {
+    if (windows.size >= 8) windows.delete(windows.keys().next().value!);
+    labels = new Map();
+    windows.set(key, labels);
+  }
+  const found = labels.get(value);
+  if (found) return found;
+  const entry = { instant: new Date(value) };
+  if (labels.size >= 128) labels.delete(labels.keys().next().value!);
+  labels.set(value, entry);
+  return entry;
+}
+
+function calendarDay(entry: HourLabel, timeZone: string | undefined) {
+  if (entry.day !== undefined) return entry.day;
+  const dayFormat = dateTimeFormatter("en-CA", {
+    ...(timeZone === undefined ? {} : { timeZone }),
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  entry.day = Date.parse(dayFormat.format(entry.instant) + "T00:00:00Z");
+  return entry.day;
 }
 
 /**
@@ -239,7 +282,9 @@ export function formatHourShort(
   hour12 = true,
   locale?: string,
 ): string {
-  const instant = new Date(hourStart);
+  const entry = hourLabel(hourStart, timeZone, hour12, locale);
+  if (entry.hour !== undefined) return entry.hour;
+  const { instant } = entry;
   if (Number.isNaN(instant.getTime())) return hourStart;
   const options = timeZone === undefined ? {} : { timeZone };
   const intlLocale = formatLocale(locale);
@@ -260,13 +305,15 @@ export function formatHourShort(
     (offset) => wallHourFormat.format(new Date(instant.getTime() + offset)) === wallHour,
   );
 
-  if (!isRepeatedHour) return formatHour(hourFormat, instant, hour12);
-  const zonedHourFormat = dateTimeFormatter(intlLocale, {
-    ...options,
-    ...hourOptions(hour12),
-    timeZoneName: "short",
-  });
-  return formatHour(zonedHourFormat, instant, hour12);
+  const formatter = isRepeatedHour
+    ? dateTimeFormatter(intlLocale, {
+        ...options,
+        ...hourOptions(hour12),
+        timeZoneName: "short",
+      })
+    : hourFormat;
+  entry.hour = formatHour(formatter, instant, hour12);
+  return entry.hour;
 }
 
 export function formatDateTimeShort(
@@ -275,7 +322,9 @@ export function formatDateTimeShort(
   hour12 = true,
   locale?: string,
 ): string {
-  const date = new Date(instant);
+  const entry = hourLabel(instant, timeZone, hour12, locale);
+  if (entry.dated !== undefined) return entry.dated;
+  const date = entry.instant;
   if (Number.isNaN(date.getTime())) return instant;
   const dateHourFormat = dateTimeFormatter(formatLocale(locale), {
     ...(timeZone === undefined ? {} : { timeZone }),
@@ -283,7 +332,8 @@ export function formatDateTimeShort(
     day: "numeric",
     ...hourOptions(hour12),
   });
-  return formatHour(dateHourFormat, date, hour12);
+  entry.dated = formatHour(dateHourFormat, date, hour12);
+  return entry.dated;
 }
 
 export function formatRelativeHourShort(
@@ -295,24 +345,17 @@ export function formatRelativeHourShort(
     daysAgo === 0 ? `${hour} today` : `${hour} yesterday`,
   locale?: string,
 ): string {
-  const instant = new Date(hourStart);
-  const reference = new Date(relativeTo);
-  if (Number.isNaN(instant.getTime()) || Number.isNaN(reference.getTime())) {
+  const instant = hourLabel(hourStart, timeZone, hour12, locale);
+  const reference = hourLabel(relativeTo, timeZone, hour12, locale);
+  if (Number.isNaN(instant.instant.getTime()) || Number.isNaN(reference.instant.getTime())) {
     return formatDateTimeShort(hourStart, timeZone, hour12, locale);
   }
 
-  const dayFormat = dateTimeFormatter("en-CA", {
-    ...(timeZone === undefined ? {} : { timeZone }),
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  });
-  const instantDay = Date.parse(`${dayFormat.format(instant)}T00:00:00Z`);
-  const referenceDay = Date.parse(`${dayFormat.format(reference)}T00:00:00Z`);
+  const instantDay = calendarDay(instant, timeZone);
+  const referenceDay = calendarDay(reference, timeZone);
   const calendarDaysAgo = Math.round((referenceDay - instantDay) / (24 * HOUR_MS));
-  const hour = formatHourShort(hourStart, timeZone, hour12, locale);
-
-  if (calendarDaysAgo === 0 || calendarDaysAgo === 1) return relativeDay(hour, calendarDaysAgo);
+  if (calendarDaysAgo === 0 || calendarDaysAgo === 1)
+    return relativeDay(formatHourShort(hourStart, timeZone, hour12, locale), calendarDaysAgo);
   return formatDateTimeShort(hourStart, timeZone, hour12, locale);
 }
 

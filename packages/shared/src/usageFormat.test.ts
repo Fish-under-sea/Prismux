@@ -5,6 +5,7 @@ import type { UsageSource } from "@prismux/core-contracts";
 import {
   DEFAULT_USD_TO_CNY_RATE,
   formatHourShort,
+  formatRelativeHourShort,
   formatTokens,
   formatUsageCurrency,
   formatUsd,
@@ -136,6 +137,30 @@ describe("usage source messages", () => {
 });
 
 describe("hourly usage formatting", () => {
+  it("图表和提示共享同一小时的格式化结果，日期回调仍按本次调用执行", () => {
+    const hour = "2031-10-12T17:30:00.000Z";
+    const zone = "Asia/Kathmandu";
+    const parts = vi.spyOn(Intl.DateTimeFormat.prototype, "formatToParts");
+    try {
+      const label = formatHourShort(hour, zone, false, "zh");
+      expect(formatRelativeHourShort(hour, hour, zone, false, (h, d) => h + "/" + d, "zh")).toBe(
+        label + "/0",
+      );
+      expect(
+        formatRelativeHourShort(
+          hour,
+          "2031-10-12T19:30:00.000Z",
+          zone,
+          false,
+          (h, d) => d + "/" + h,
+          "zh",
+        ),
+      ).toBe("1/" + label);
+      expect(parts.mock.calls.length).toBeLessThanOrEqual(1);
+    } finally {
+      parts.mockRestore();
+    }
+  });
   it("keeps requested zones separate when formatting repeated calls", () => {
     const instant = "2026-08-11T12:37:00.000Z";
     for (const zone of ["UTC", "America/New_York", "Asia/Kathmandu", "UTC"]) {
