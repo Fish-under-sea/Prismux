@@ -524,7 +524,7 @@ it("app-git-file-counts-with-side-chat", async () => {
   await report("app-git-file-counts-with-side-chat", [counted]);
 });
 
-// ChatView re-renders when the tree goes dirty or clean; the composer and side chat timeline should not.
+// 工作区在干净和有改动之间切换时，主聊和侧聊都不需要重新渲染。
 it("app-git-status-updates-with-side-chat", async () => {
   using _clock = frozenClock();
   useRightPanelStore.getState().openThread(scopeThreadRef(ENVIRONMENT_ID, WARM), SIDE_CHAT.id);
@@ -544,13 +544,44 @@ it("app-git-status-updates-with-side-chat", async () => {
   });
   await act(() => emitVcsStatus({ _tag: "snapshot", local: local(0), remote: null }));
   await quiet();
+  const status = vcsEnvironment.status({
+    environmentId: ENVIRONMENT_ID,
+    input: { cwd: "/workspace/render" },
+  });
   const counted = await measure(async () => {
     for (let update = 1; update <= GIT_STATUS_UPDATES; update++) {
       await act(() => emitVcsStatus({ _tag: "localUpdated", local: local(update) }));
     }
+    await vi.waitFor(() => {
+      const latest = AsyncResult.getOrElse(appAtomRegistry.get(status), () => null);
+      expect(latest?.workingTree.insertions).toBe(GIT_STATUS_UPDATES);
+      expect(latest?.hasWorkingTreeChanges).toBe(false);
+    });
   });
-  expect(counted.components.ChatView).toBe(GIT_STATUS_UPDATES * 2);
+  expect(counted.components.ChatView).toBeUndefined();
   expect(counted.components.ChatComposer).toBeUndefined();
   expect(counted.components.ConversationTimeline).toBeUndefined();
+  // 先显示分支不一致提示，再让工作区产生改动，确认点击时读取的是新快照。
+  const change = (n: number) =>
+    act(() => emitVcsStatus({ _tag: "localUpdated", local: { ...local(n), refName: "feature" } }));
+  await change(0);
+  const editor = page.getByTestId("composer-editor").first();
+  await userEvent.type(editor, "check");
+  const restore = page.getByRole("button", { name: "Restore branch" }).first();
+  await expect.element(restore).toBeEnabled();
+  await change(1);
+  await vi.waitFor(() => {
+    const latest = AsyncResult.getOrElse(appAtomRegistry.get(status), () => null);
+    expect(latest?.hasWorkingTreeChanges).toBe(true);
+  });
+  await userEvent.click(restore);
+  const confirm = page.getByRole("alertdialog");
+  await expect.element(confirm).toBeVisible();
+  expect(confirm.element().textContent).toContain("Switch to main?");
+  expect(confirm.element().textContent).toContain("You have uncommitted changes.");
+  await userEvent.click(confirm.getByRole("button", { name: "Cancel", exact: true }));
+  await expect.element(confirm).not.toBeInTheDocument();
+  await expect.element(restore).toBeEnabled();
+  expect(AsyncResult.getOrElse(appAtomRegistry.get(status), () => null)?.refName).toBe("feature");
   await report("app-git-status-updates-with-side-chat", [counted]);
 });

@@ -3222,7 +3222,14 @@ export default function ChatView(props: ChatViewProps) {
   const armFreshSessionStable = useStableCallback(() => armFreshSession(routeThreadKey));
   const handleRestoreThreadBranch = () => {
     if (!canWriteSourceControl) return;
-    if (gitStatusQuery.data?.hasWorkingTreeChanges) {
+    // 分支提示显示后仍可能有新写入。只在最新快照明确干净时直接切换分支。
+    const current = gitStatusAtom && appAtomRegistry.get(gitStatusAtom);
+    if (
+      !current ||
+      current.waiting ||
+      !AsyncResult.isSuccess(current) ||
+      current.value.hasWorkingTreeChanges
+    ) {
       if (activeThreadKey !== null) openBranchRestoreConfirm(activeThreadKey);
       return;
     }
