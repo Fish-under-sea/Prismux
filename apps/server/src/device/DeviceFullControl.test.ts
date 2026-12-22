@@ -65,56 +65,67 @@ function makeReady(
 }
 
 describe("DeviceFullControl", () => {
-  it("仅向安装进程传递完整的临时包，成功后清理并隐藏下载凭据", async () => {
-    await using server = NodeHttp.createServer((request, response) => {
-      if (request.url === "/missing") {
-        response.writeHead(404);
-        response.end();
-        return;
-      }
-      response.writeHead(200, { "Content-Type": "application/octet-stream" });
-      response.write(Buffer.alloc(70_000, 7));
-      response.end(Buffer.from([11, 19]));
-    });
-    await new Promise<void>((resolve, reject) =>
-      server.once("error", reject).listen(0, "127.0.0.1", resolve),
-    );
-    const address = server.address();
-    if (!address || typeof address === "string") throw new Error("本机测试服务未启动");
-    const origin = "http://127.0.0.1:" + address.port;
-    const calls: string[] = [];
-    const ready: DeviceHostReady = {
-      ...makeReady(() => {
-        throw new Error("意外的设备调用");
-      }),
-      run: (_command, args) =>
-        Effect.promise(async () => {
-          const file = args.at(-1)!;
-          calls.push(file);
-          const bytes = await NodeFSP.readFile(file);
-          expect(bytes.byteLength).toBe(70_002);
-          expect(Array.from(bytes.subarray(-2))).toEqual([11, 19]);
-          return { code: 0, stdout: "Ok", stderr: "" };
+  it.live("仅向安装进程传递完整的临时包，成功后清理并隐藏下载凭据", () =>
+    Effect.gen(function* () {
+      const server = yield* Effect.acquireDisposable(
+        Effect.sync(() =>
+          NodeHttp.createServer((request, response) => {
+            if (request.url === "/missing") {
+              response.writeHead(404);
+              response.end();
+              return;
+            }
+            response.writeHead(200, { "Content-Type": "application/octet-stream" });
+            response.write(Buffer.alloc(70_000, 7));
+            response.end(Buffer.from([11, 19]));
+          }),
+        ),
+      );
+      yield* Effect.promise(
+        () =>
+          new Promise<void>((resolve, reject) =>
+            server.once("error", reject).listen(0, "127.0.0.1", resolve),
+          ),
+      );
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("本机测试服务未启动");
+      const origin = "http://127.0.0.1:" + address.port;
+      const calls: string[] = [];
+      const ready: DeviceHostReady = {
+        ...makeReady(() => {
+          throw new Error("意外的设备调用");
         }),
-    };
-    const install = (suffix: string) =>
-      executeDeviceApp({
-        ready,
-        device: localAndroid,
-        params: { action: "install", apkPathOrUrl: origin + suffix },
-        allowRemotePrivileged: false,
+        run: (_command, args) =>
+          Effect.promise(async () => {
+            const file = args.at(-1)!;
+            calls.push(file);
+            const bytes = await NodeFSP.readFile(file);
+            expect(bytes.byteLength).toBe(70_002);
+            expect(Array.from(bytes.subarray(-2))).toEqual([11, 19]);
+            return { code: 0, stdout: "Ok", stderr: "" };
+          }),
+      };
+      const install = (suffix: string) =>
+        executeDeviceApp({
+          ready,
+          device: localAndroid,
+          params: { action: "install", apkPathOrUrl: origin + suffix },
+          allowRemotePrivileged: false,
+        });
+      const installed = yield* install("/app.apk?signature=private-demo");
+      expect(installed.ok).toBe(true);
+      expect(calls).toHaveLength(1);
+      yield* Effect.promise(async () => {
+        await expect(NodeFSP.stat(NodePath.dirname(calls[0]!))).rejects.toMatchObject({
+          code: "ENOENT",
+        });
       });
-    const installed = await Effect.runPromise(install("/app.apk?signature=private-demo"));
-    expect(installed.ok).toBe(true);
-    expect(calls).toHaveLength(1);
-    await expect(NodeFSP.stat(NodePath.dirname(calls[0]!))).rejects.toMatchObject({
-      code: "ENOENT",
-    });
-    expect(installed.summary).not.toContain("private-demo");
-    const failed = await Effect.runPromise(Effect.flip(install("/missing")));
-    expect(failed._tag).toBe("DeviceOperationError");
-    expect(calls).toHaveLength(1);
-  });
+      expect(installed.summary).not.toContain("private-demo");
+      const failed = yield* Effect.flip(install("/missing"));
+      expect(failed._tag).toBe("DeviceOperationError");
+      expect(calls).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
 
   it.effect("allows local root execution by default and blocks remote hosts without opt-in", () =>
     Effect.gen(function* () {

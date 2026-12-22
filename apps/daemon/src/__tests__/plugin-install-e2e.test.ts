@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import * as NodeCrypto from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -140,7 +140,7 @@ test("真实 Atoll 插件必须经过确认，挂载后才能登记和回答，�
   const root = findRepoRoot(dirname(fileURLToPath(import.meta.url)));
   const work = mkdtempSync(join(tmpdir(), "pmx-atoll-"));
   tempDirs.push(work);
-  const token = randomBytes(32).toString("hex");
+  const token = NodeCrypto.randomBytes(32).toString("hex");
   const credentials = join(work, "host", "agent-api");
   mkdirSync(credentials, { recursive: true });
   writeFileSync(join(credentials, "token"), token, { mode: 0o600 });
@@ -155,7 +155,7 @@ test("真实 Atoll 插件必须经过确认，挂载后才能登记和回答，�
           app: "atoll",
           nonce,
           capabilities: ["approval-claims-v1"],
-          proof: createHmac("sha256", token).update(nonce).digest("hex"),
+          proof: NodeCrypto.createHmac("sha256", token).update(nonce).digest("hex"),
         }),
       );
       return;
@@ -182,7 +182,7 @@ test("真实 Atoll 插件必须经过确认，挂载后才能登记和回答，�
   const saved = { ATOLL_HOME: process.env.ATOLL_HOME, ATOLL_PORT: process.env.ATOLL_PORT };
   process.env.ATOLL_HOME = work;
   process.env.ATOLL_PORT = new URL(mock.baseUrl).port;
-  const authToken = randomUUID();
+  const authToken = NodeCrypto.randomUUID();
   const daemon = new PrismuxDaemon({
     headless: true,
     dataDir: join(work, "daemon"),
@@ -231,7 +231,7 @@ test("真实 Atoll 插件必须经过确认，挂载后才能登记和回答，�
     const installed = await install(packed.bytes, true);
     assert.equal(installed.status, 200);
     assert.equal(((await installed.json()) as { mounted: boolean }).mounted, true);
-    const owner = randomUUID();
+    const owner = NodeCrypto.randomUUID();
     const session = { agent: "codex", sessionKey: "a".repeat(64) };
     const snapshot = { owner, revision: 1, sessions: [session] };
     const sync = await post("runtime/atoll/sessions", snapshot);
@@ -252,7 +252,7 @@ test("真实 Atoll 插件必须经过确认，挂载后才能登记和回答，�
       pending: 0,
       agents: [{ name: "Codex", count: 1 }],
     });
-    const id = randomUUID();
+    const id = NodeCrypto.randomUUID();
     const answer = await post("runtime/atoll/ask", {
       id,
       owner,
@@ -326,7 +326,7 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
     "package/plugin.manifest.json": qqManifestRaw,
     [`package/${qqPack.filename}`]: qqPack.bytes,
   });
-  const qqNpmSha512 = `sha512-${createHash("sha512").update(qqNpmWrapper).digest("base64")}`;
+  const qqNpmSha512 = `sha512-${NodeCrypto.createHash("sha512").update(qqNpmWrapper).digest("base64")}`;
 
   let tamperQqOnGithub = false;
   let serveQqOnGitee = true;

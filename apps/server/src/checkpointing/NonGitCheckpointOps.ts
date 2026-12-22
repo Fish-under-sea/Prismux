@@ -4,11 +4,8 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import {
-  VcsCheckpointStorageError,
-  type VcsError,
-  type CheckpointRef,
-} from "@prismux/core-contracts";
+import { VcsCheckpointStorageError, type VcsError } from "@prismux/core-contracts";
+import * as HostProcess from "@prismux/core-shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Clock from "effect/Clock";
 
@@ -23,6 +20,7 @@ import {
   type VcsRestoreCheckpointInput,
 } from "../vcs/VcsDriver.ts";
 
+const isWindows = HostProcess.Platform.defaultValue() === "win32";
 const DEFAULT_IGNORED_DIRS = new Set([
   ".git",
   "node_modules",
@@ -130,7 +128,7 @@ function defaultStorageRoot(): string {
 
 function normalizeWorkspaceRoot(cwd: string): string {
   const resolved = NodePath.resolve(cwd);
-  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  return isWindows ? resolved.toLowerCase() : resolved;
 }
 
 function workspaceStorageDir(storageRoot: string, cwd: string): string {
@@ -225,7 +223,7 @@ async function stageFile(target: string, data: string | Buffer, mode = 0o600): P
   try {
     try {
       await file.writeFile(data);
-      if (process.platform !== "win32" && mode !== 0o600) await file.chmod(mode);
+      if (!isWindows && mode !== 0o600) await file.chmod(mode);
     } finally {
       await file.close();
     }
@@ -425,7 +423,7 @@ function validateManifest(manifest: NonGitSnapshotManifest): void {
     if (
       parts.some((part) => !part || part === "." || part === ".." || part.includes("\0")) ||
       parts.slice(0, -1).some((part) => DEFAULT_IGNORED_DIRS.has(part)) ||
-      (process.platform === "win32" && /[\\:]/u.test(path)) ||
+      (isWindows && /[\\:]/u.test(path)) ||
       !file ||
       typeof file.sha256 !== "string" ||
       !/^[0-9a-f]{64}$/u.test(file.sha256) ||
@@ -488,11 +486,7 @@ async function restoreFiles(input: {
     for (const [path, file] of Object.entries(target.files)) {
       if (isExcludedPath(path, excludes)) continue;
       const current = before.files[path];
-      if (
-        current?.sha256 === file.sha256 &&
-        (process.platform === "win32" || current.mode === file.mode)
-      )
-        continue;
+      if (current?.sha256 === file.sha256 && (isWindows || current.mode === file.mode)) continue;
       const dest = await checkRestorePath(cwd, path, current !== undefined);
       const blob = blobPathForHash(wsDir, file.sha256);
       const stat = await NodeFSP.lstat(blob);
