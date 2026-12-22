@@ -114,9 +114,8 @@ export const UsageStatusSegment = memo(function UsageStatusSegment({
       }
     } catch {
       // 暂时不可用时保留上次的快照，首次失败则沿用提供方信息。
-    } finally {
-      if (probeRef.current === controller) probeRef.current = null;
     }
+    if (probeRef.current === controller) probeRef.current = null;
   });
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- 切换提供方或断开连接后，旧探测不可替换新结果。
