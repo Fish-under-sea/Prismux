@@ -2652,15 +2652,15 @@ code {
 .chat-markdown-file-link {
   --context-chip-accent: var(--pmx-accent-text);
   --context-chip-ink: var(--context-chip-message-ink, var(--pmx-accent-text));
-  display: inline-block;
-  overflow-x: clip;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: inline;
+  white-space: normal;
+  overflow-wrap: anywhere;
   color: var(--context-chip-ink);
   font-weight: 500;
 }
 
 .chat-markdown-file-link-glyph {
+  display: inline;
   margin-inline-end: 0.22em;
   width: 13px;
   height: 13px;
@@ -2669,6 +2669,7 @@ code {
 }
 
 .chat-markdown-file-link-glyph > svg {
+  display: inline-block;
   width: 13px;
   height: 13px;
 }
