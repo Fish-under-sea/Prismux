@@ -18,6 +18,7 @@ import { page } from "vite-plus/test/browser";
 import "@prismux/appearance/styles.css";
 import "~/index.css";
 import { render } from "../../test/render";
+import { useMediaQuery } from "../hooks/useMediaQuery";
 import { PrismuxRuntimeProvider, usePrismuxRuntime } from "./PrismuxRuntimeProvider";
 
 function parseCssRgba(value: string): { r: number; g: number; b: number; a: number } {
@@ -511,6 +512,36 @@ describe("Theme Substrates — 1:1 AGY starNeko, rewritten poetic styles & all-m
       expect(shellTextures.size, `${polarity} distinct shell artwork`).toBe(
         PATTERNED_SUBSTRATES.length,
       );
+    }
+  });
+
+  it("同一透明度偏好只创建一份查询，切换偏好立即刷新并在卸载时退订", async () => {
+    const query = "(prefers-reduced-transparency: reduce)";
+    const media = window.matchMedia(query);
+    const match = window.matchMedia.bind(window);
+    let reduced = false;
+    Object.defineProperty(media, "matches", { get: () => reduced });
+    const listen = vi.spyOn(media, "addEventListener");
+    const unsubscribe = vi.spyOn(media, "removeEventListener");
+    const reads = vi.fn((value: string) => (value === query ? media : match(value)));
+    vi.stubGlobal("matchMedia", reads);
+    function Probe() {
+      return <div data-testid="transparency-probe">{String(useMediaQuery(query))}</div>;
+    }
+    try {
+      {
+        await using screen = await render(<Probe />);
+        await screen.rerender(<Probe />);
+        await expect.element(page.getByTestId("transparency-probe")).toHaveTextContent("false");
+        reduced = true;
+        media.dispatchEvent(new Event("change"));
+        await expect.element(page.getByTestId("transparency-probe")).toHaveTextContent("true");
+        expect(reads.mock.calls.filter(([value]) => value === query)).toHaveLength(1);
+        expect(listen).toHaveBeenCalledTimes(1);
+      }
+      expect(unsubscribe).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 
