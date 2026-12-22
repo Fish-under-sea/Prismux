@@ -1,6 +1,6 @@
 [package]
 name = "prismux-resource-monitor"
-version = "1.0.5-beta.2"
+version = "1.0.5"
 edition = "2024"
 license = "MIT"
 publish = false
