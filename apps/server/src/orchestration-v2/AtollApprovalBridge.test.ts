@@ -109,8 +109,24 @@ describe("上岛边界", () => {
       "rm -rf /",
       "cat .env",
       '{"content":"private"}',
+      '{"command":"git status","cwd":{"content":"private"}}',
+      '{"command":"git status","timeout":{"content":"private"}}',
+      '{"command":"git status","path":"/w/other"}',
+      '{"command":"first","command":"second"}',
+      '{"command":"git status","cwd":"\\u002eenv"}',
+      "update /w/a.ts\n+12 more",
+      '{"grantRoot":"/w/scope"}',
+      '{"kind":"writeStdin","command":"test"}',
+      '{"command":"ls","networkApprovalContext":{"host":"example.test"}}',
+      '{"fileSystem":{"read":["/w/scope"]}}',
+      'Write: {"file_path":"demo.txt","content":"private"}',
     ])
       expect(approvalPurpose({ ...item, prompt }), prompt).toBeUndefined();
+    const prompt = JSON.stringify({ command: "printf check", cwd: "/w", timeout: 15 }, null, 2);
+    const purpose = approvalPurpose({ ...item, prompt });
+    expect(purpose).toContain("printf check");
+    expect(purpose).toContain("/w");
+    expect(purpose).toContain("15");
     expect(approvalPurpose({ ...item, requestKind: "mcp-elicitation" })).toBeUndefined();
     expect(
       approvalPurpose({ ...item, options: [{ decision: "acceptAlways", label: "永久允许" }] }),
@@ -135,6 +151,7 @@ const setup = Effect.fnUntraced(function* (
     wrongId?: boolean;
     connected?: boolean;
     wrongSession?: boolean;
+    wrongKind?: boolean;
   } = {},
 ) {
   const calls: Array<{ path: string; body: Record<string, unknown> }> = [];
@@ -143,7 +160,7 @@ const setup = Effect.fnUntraced(function* (
   const answer = yield* Deferred.make<void>();
   const session = { id: providerSessionId, providerInstanceId, driver, status: "waiting" };
   const runtime = {
-    request,
+    request: options.wrongKind ? { ...request, kind: "file-read" } : request,
     item,
     session,
     node: {
@@ -366,6 +383,7 @@ describe("Prismux 与 Atoll 的会话联动", () => {
       for (const options of [
         { offline: true },
         { wrongId: true },
+        { wrongKind: true },
         { decision: "local" },
         { decision: "acceptAlways" },
       ]) {
@@ -373,7 +391,8 @@ describe("Prismux 与 Atoll 的会话联动", () => {
         yield* b.send;
         yield* b.drain();
         expect(b.dispatched).toHaveLength(0);
-        if (options.offline) expect(b.calls.some((c) => c.path.endsWith("/ask"))).toBe(false);
+        if (options.offline || options.wrongKind)
+          expect(b.calls.some((c) => c.path.endsWith("/ask"))).toBe(false);
       }
     }).pipe(Effect.provide(NodeCrypto.layer)),
   );

@@ -56,14 +56,31 @@ export function sessionIdentity(
 
 type Approval = Extract<OrchestrationV2TurnItem, { type: "approval_request" }>;
 
-// Pi 的确认框会传入完整 JSON。只转发命令或路径，不外带文件内容、补丁和任意工具参数。
+// Pi 原生确认框通过 JSON.stringify 传入参数。只接受能逐项核对的单个命令或路径，拒绝重复键和嵌套载荷。
 function detailOf(prompt: string) {
-  if (!/^\s*[[{]/.test(prompt)) return prompt;
+  const text = prompt.trim();
+  if (!/^[[{]/.test(text)) return /^[^:\n]{1,120}:\s*[[{]/.test(text) ? undefined : prompt;
   try {
-    const input: unknown = JSON.parse(prompt);
+    const input: unknown = JSON.parse(text);
     if (
       !Predicate.isObject(input) ||
-      Object.keys(input).some((key) => !["command", "path", "timeout", "cwd"].includes(key))
+      Object.keys(input).some((key) => !["command", "path", "timeout", "cwd"].includes(key)) ||
+      Object.hasOwn(input, "command") === Object.hasOwn(input, "path") ||
+      (text !== JSON.stringify(input) && text !== JSON.stringify(input, null, 2))
+    )
+      return;
+    const { cwd, timeout } = input;
+    if (
+      cwd !== undefined &&
+      (typeof cwd !== "string" ||
+        !cwd.trim() ||
+        privateOrAmbiguous.test(cwd) ||
+        sanitizeSensitiveText(cwd) !== cwd)
+    )
+      return;
+    if (
+      timeout !== undefined &&
+      (typeof timeout !== "number" || !Number.isFinite(timeout) || timeout <= 0)
     )
       return;
     const detail = input.command ?? input.path;
@@ -74,7 +91,7 @@ function detailOf(prompt: string) {
 }
 
 const privateOrAmbiguous =
-  /[\u0000-\u0009\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]|\b(?:AskUserQuestion|ExitPlanMode|EnterPlanMode|password|passwd|authorization|cookie|bearer)\b|(?:secret|private[_-]?key|api[_-]?key|[_-]token)\b|(?:^|[\s\\/])(?:\.env\b|\.ssh\b|id_rsa\b)|(?:…|\.\.\.)\s*$|(?:BEGIN .*PRIVATE KEY|diff --git|@@ -\d)/im;
+  /[\u0000-\u0009\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]|\b(?:AskUserQuestion|ExitPlanMode|EnterPlanMode|password|passwd|authorization|cookie|bearer)\b|(?:secret|private[_-]?key|api[_-]?key|[_-]token)\b|(?:^|[\s\\/])(?:\.env\b|\.ssh\b|id_rsa\b)|(?:…|\.\.\.)\s*$|^\s*\+\d+\s+more\s*$|(?:BEGIN .*PRIVATE KEY|diff --git|@@ -\d)/im;
 
 export function approvalPurpose(item: Approval) {
   const { prompt, reason, title, appName, options, requestKind } = item;

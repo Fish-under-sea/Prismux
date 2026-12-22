@@ -302,6 +302,7 @@ export const makeAtollApprovalBridge = Effect.fnUntraced(function* ({
       node.providerThreadId !== p.id ||
       item?.type !== "approval_request" ||
       item.requestId !== requestId ||
+      item.requestKind !== request.kind ||
       item.nodeId !== node.id ||
       item.threadId !== threadId ||
       item.providerThreadId !== p.id ||
