@@ -2120,15 +2120,13 @@ const HEADING_LEVELS: Record<string, number> = { h1: 1, h2: 2, h3: 3, h4: 4, h5:
 // 已完成的文本块只依赖决定静态内容和交互组件边界的字段。其余事件和界面状态
 // 仍由真正需要它们的交互组件从 ChatMarkdownRendererContext 读取。
 function markdownIslandOptions(
-  state: Pick<
-    ChatMarkdownComponentState,
-    | "cwd"
-    | "headingLevelOffset"
-    | "imageBaseDir"
-    | "inlineCodeFileLinkMetaByText"
-    | "onTaskListChange"
-    | "skills"
-  >,
+  state: Pick<ChatMarkdownProps, "cwd" | "imageBaseDir" | "onTaskListChange"> & {
+    readonly headingLevelOffset: number;
+    readonly skills: ReadonlyArray<ServerProviderSkill>;
+    readonly inlineCodeFileLinkMetaByText: ReturnType<
+      typeof resolveFileLinkSources
+    >["inlineCodeFileLinkMetaByText"];
+  },
 ): MarkdownIslandOptions {
   const {
     cwd,
