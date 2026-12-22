@@ -286,6 +286,60 @@ test("ResourceMonitorService preserves sub-0.1% process sums without early round
   }
 });
 
+test("一次资源刷新只读取一份 CPU 快照，并按进程号匹配乱序的终端", async (context) => {
+  const pool = new PersistentPtyPool();
+  const monitor = new ResourceMonitorService({
+    ptyPool: pool,
+    sampleProcessTree: async () =>
+      new Map(
+        ids.map((pid) => [
+          pid,
+          {
+            pid,
+            parentPid: null,
+            processName: "pwsh",
+            commandLine: null,
+            cpuPercent: 0,
+            memoryBytes: 1000,
+            privateMemoryBytes: null,
+            cpuSeconds: null,
+          },
+        ]),
+      ),
+  });
+  const snapshot = os.cpus();
+  const cpu = context.mock.method(os, "cpus", () => snapshot);
+  const now = Date.now();
+  const ids = [320_003, 320_001, 320_004, 320_002];
+  const sessions = context.mock.method(pool, "listSessionRuntimeInfos", () =>
+    ids.map((pid) => ({
+      ptyId: "pty-" + pid,
+      pid,
+      command: "pwsh",
+      cwd: "/workspace/" + pid,
+      group: "default" as const,
+      alive: true,
+      bufferBytes: 0,
+      createdAt: now,
+      lastActivityAt: now,
+    })),
+  );
+  try {
+    const snap = await monitor.getResources({ forceRefresh: true });
+    for (const pid of ids) {
+      const row = snap.processes.find((entry) => entry.pid === pid);
+      assert.equal(row?.sessionId, "pty-" + pid);
+      assert.equal(row?.role, "pty");
+      assert.equal(row?.name, String(pid));
+    }
+    assert.equal(sessions.mock.callCount(), 1);
+    assert.equal(cpu.mock.callCount(), 1);
+  } finally {
+    monitor.stop();
+    await pool.dispose();
+  }
+});
+
 test("ResourceMonitorService live calibration captures ~1-core CPU usage from a real Node burner child process", async () => {
   const pool = new PersistentPtyPool();
   const logicalCores = Math.max(1, os.cpus().length);
