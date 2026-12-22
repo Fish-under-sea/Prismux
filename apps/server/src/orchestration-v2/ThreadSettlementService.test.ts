@@ -2619,7 +2619,7 @@ describe("isSnoozed", () => {
     ).toBe(false);
     expect(
       ThreadSettlementService.resolveSettledThreadAutoArchive({
-        thread: shell({ settledOverride: "open", settledAt: at(-5 * DAY_MS) }),
+        thread: shell({ settledOverride: "active", settledAt: at(-5 * DAY_MS) }),
         nowMs: NOW_MS,
         autoArchiveAfterDays: 2,
       }),
