@@ -168,11 +168,13 @@ describe("quietThreadAtom", () => {
     const stateAtom = Atom.make(
       AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(initial) }),
     );
-    const quietAtom = createEnvironmentThreadDetailAtoms(() => stateAtom).quietThreadAtom(ref);
+    const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
+    const quietAtom = details.quietThreadAtom(ref);
     const registry = AtomRegistry.make();
     registry.mount(quietAtom);
     return {
       read: () => registry.get(quietAtom),
+      overview: () => registry.get(details.threadWithMessagesAtom(ref)),
       [Symbol.dispose]: () => registry.dispose(),
       push: (projection: OrchestrationV2ThreadProjection | null) =>
         registry.set(
@@ -191,6 +193,26 @@ describe("quietThreadAtom", () => {
     thread.push(withItem({ ...assistant, text: "Hello", updatedAt: later }, later));
     thread.push(withItem({ ...assistant, text: "Hello there", updatedAt: later }, later));
     expect(thread.read()).toBe(first);
+  });
+
+  it("概览只跳过流式条目正文，保留最新消息和完成状态", () => {
+    const initial = withItem(assistant);
+    using thread = setup(initial);
+    const before = thread.overview();
+    expect(before?.projection.messages[0]?.text).toBe(assistantMessage.text);
+    thread.push(withItem({ ...assistant, text: "Hello", updatedAt: later }, later));
+    expect(thread.overview()).toBe(before);
+    const message = { ...assistantMessage, text: "[文档](docs.md)", updatedAt: later };
+    thread.push(withItem({ ...assistant, text: "Hello!", updatedAt: later }, later, message));
+    const current = thread.overview();
+    expect(current?.projection.messages[0]?.text).toBe(message.text);
+    expect(current?.projection.turnItems[0]).not.toHaveProperty("text");
+    thread.push(withItem({ ...assistant, status: "completed", streaming: false }, later, message));
+    expect(thread.overview()?.projection.turnItems[0]?.status).toBe("completed");
+    thread.push(null);
+    expect(thread.overview()).toBeNull();
+    thread.push(initial);
+    expect(thread.overview()?.projection.messages[0]?.text).toBe(assistantMessage.text);
   });
 
   it("passes a structure change on", () => {

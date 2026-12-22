@@ -329,6 +329,9 @@ it("app-stream-assistant-turn", async () => {
   expect(counted.components.MarkdownSource).toBeGreaterThanOrEqual(STREAM_DELTAS);
   expect(counted.components.MarkdownSource).toBeLessThanOrEqual(STREAM_DELTAS * 2 - 1);
   expect(counted.components.MarkdownParagraph).toBeUndefined();
+  // 首条回复会新增一行，后续正文增量不应反复刷新概览和关闭的预览弹层。
+  expect(counted.components.SessionOverviewPanelContent).toBe(1);
+  expect(counted.components.ArtifactPreviewDialog).toBe(1);
   await report("app-stream-assistant-turn", [counted], { commits: false });
 });
 

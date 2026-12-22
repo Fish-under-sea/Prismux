@@ -1,3 +1,4 @@
+import type { ThreadStructure } from "@prismux/client-runtime/state/shell";
 import {
   ThreadId,
   type AssetResource,
@@ -7,7 +8,6 @@ import {
   type EnvironmentId,
   type ModelSelection,
   type OrchestrationMessageContext,
-  type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type ProjectId,
   type ProjectScript,
@@ -522,7 +522,7 @@ export function useDaemonPtySessions(
 
 interface ResolvedServerThreadData {
   readonly threadShell: ReturnType<typeof useQuietThreadShell>;
-  readonly projection: OrchestrationV2ThreadProjection | null;
+  readonly projection: ThreadStructure | null;
   readonly relationshipShells: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly scheduledTasks: ReadonlyArray<ScheduledTask>;
   readonly taskFolder: TaskFolder | null;
@@ -535,7 +535,7 @@ function ServerSessionOverviewPanel(props: SessionOverviewPanelProps) {
     [props.environmentId, props.threadId],
   );
   const threadShell = useQuietThreadShell(activeThreadRef);
-  const projection = useThreadProjection(activeThreadRef)?.projection ?? null;
+  const projection = useThreadProjection(activeThreadRef, "overview")?.projection ?? null;
   const relationshipShells = useThreadRelationshipShells(activeThreadRef);
   const scheduledTasksQuery = useEnvironmentQuery(
     !props.draftId
