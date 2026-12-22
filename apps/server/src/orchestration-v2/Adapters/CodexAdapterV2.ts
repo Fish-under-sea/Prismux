@@ -198,13 +198,15 @@ type CodexFileChangeKinds = Readonly<
   Record<string, CodexSchema.V2ItemStartedNotification__PatchChangeKind>
 >;
 
+const encodeApprovalDetails = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Unknown, { space: 2 }),
+);
+
 function codexFileChangeApprovalPrompt(input: {
-  readonly reason?: string | null;
   readonly grantRoot?: string | null;
   readonly fileChanges?: CodexFileChangeKinds;
 }): string | undefined {
-  const reason = input.reason?.trim();
-  if (reason) return reason;
+  const grantRoot = input.grantRoot?.trim();
   const entries = Object.entries(input.fileChanges ?? {}).toSorted(([left], [right]) =>
     left.localeCompare(right),
   );
@@ -214,9 +216,11 @@ function codexFileChangeApprovalPrompt(input: {
       return movePath ? `${change.type} ${path} -> ${movePath}` : `${change.type} ${path}`;
     });
     const remaining = entries.length - described.length;
-    return remaining > 0 ? `${described.join("\n")}\n+${remaining} more` : described.join("\n");
+    const paths =
+      remaining > 0 ? `${described.join("\n")}\n+${remaining} more` : described.join("\n");
+    return grantRoot ? encodeApprovalDetails({ grantRoot, paths }) : paths;
   }
-  return input.grantRoot?.trim() || undefined;
+  return grantRoot ? encodeApprovalDetails({ grantRoot }) : undefined;
 }
 
 export function normalizeCodexThreadLoadModelSelection(selection: ModelSelection): ModelSelection {
@@ -6480,7 +6484,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               nativeItemId: payload.itemId,
               nativeRequestId,
               requestKind: "command",
-              ...(payload.command === undefined ? {} : { prompt: payload.command }),
+              // 写入现有终端或开放网络访问不能按普通命令做单次审批。
+              prompt:
+                payload.kind === "writeStdin" || payload.networkApprovalContext != null
+                  ? encodeApprovalDetails({
+                      kind: payload.kind,
+                      command: payload.command,
+                      networkApprovalContext: payload.networkApprovalContext,
+                      cwd: payload.cwd,
+                    })
+                  : (payload.command ?? null),
               ...(payload.reason === undefined ? {} : { reason: payload.reason }),
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
@@ -6554,6 +6567,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   ...payload,
                   fileChanges: context.fileChangeKindsByItem.get(payload.itemId) ?? {},
                 }) ?? null,
+              reason: payload.reason ?? null,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
             yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -6623,7 +6637,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               nativeItemId: payload.itemId,
               nativeRequestId: payload.itemId,
               requestKind,
-              ...(payload.reason === undefined ? {} : { prompt: payload.reason }),
+              prompt: encodeApprovalDetails({ permissions: payload.permissions }),
+              reason: payload.reason ?? null,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
             yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -6847,6 +6862,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               nativeRequestId: payload.callId,
               requestKind: "file-change",
               prompt: codexFileChangeApprovalPrompt(payload) ?? null,
+              reason: payload.reason ?? null,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
             yield* Ref.update(pendingRuntimeRequests, (current) => {

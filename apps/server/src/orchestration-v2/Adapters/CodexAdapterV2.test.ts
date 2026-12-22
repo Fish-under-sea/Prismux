@@ -4032,8 +4032,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               itemId: input.itemId,
               startedAtMs: 1782622441000,
               ...(input.kind === "commandExecution"
-                ? { command: `cat ${input.itemId}`, reason: "查看文件" }
-                : {}),
+                ? {
+                    command: `cat ${input.itemId}`,
+                    reason: "查看文件",
+                    ...(input.itemId === "third-command" ? { kind: "writeStdin" } : {}),
+                  }
+                : input.itemId === "second-patch"
+                  ? { grantRoot: "/w/scope", reason: "写入构建结果" }
+                  : {}),
             },
           },
         },
@@ -4169,6 +4175,26 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       yield* answer(3, "command", "accept");
       yield* answer(4, "file-change", "accept");
       yield* harness.awaitTerminal(3);
+      const details = harness.events.flatMap((event) =>
+        event.type === "turn_item.updated" && event.turnItem.type === "approval_request"
+          ? [event.turnItem]
+          : [],
+      );
+      assert.isTrue(
+        details.some(
+          (approval) =>
+            approval.prompt?.includes("writeStdin") &&
+            approval.prompt.includes("cat third-command"),
+        ),
+      );
+      assert.isTrue(
+        details.some(
+          (approval) =>
+            approval.prompt?.includes("grantRoot") &&
+            approval.prompt.includes("/w/scope") &&
+            approval.reason === "写入构建结果",
+        ),
+      );
       assert.lengthOf(requests(), 4);
     }).pipe(
       Effect.provide(
@@ -12957,7 +12983,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             turnId: input.turnId,
             itemId: input.itemId,
             startedAtMs: 2,
-            reason: null,
+            reason: input.itemId === "patch-b" ? "更新设置" : null,
             grantRoot: null,
           },
         },
@@ -13090,6 +13116,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         const second = yield* answerNext;
         yield* harness.firstTerminal;
 
+        assert.equal(approvalItem(harness.events, first)?.reason, "更新设置");
         assert.deepEqual(
           [first, second].map((request) => [
             request.nativeRequestRef?.nativeId,
@@ -13170,6 +13197,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 itemId,
                 cwd: "/w",
                 startedAtMs: 2,
+                reason: "访问项目文件",
                 permissions: { fileSystem: { entries } },
               },
             },
@@ -13194,6 +13222,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         const read = yield* answerNext;
         yield* harness.firstTerminal;
 
+        assert.include(approvalItem(harness.events, write)?.prompt ?? "", "/w/out/**");
+        assert.include(approvalItem(harness.events, read)?.prompt ?? "", "/w/docs/**");
+        assert.equal(approvalItem(harness.events, write)?.reason, "访问项目文件");
         assert.deepEqual(
           [write, read].map((request) => [
             request.kind,
