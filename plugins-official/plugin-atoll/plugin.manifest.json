@@ -1,6 +1,6 @@
 {
   "id": "atoll",
-  "version": "1.0.5",
+  "version": "1.0.6-beta.1",
   "icon": "assets/icon.png",
   "realms": ["daemon"],
   "permissions": ["approvals:respond", "network:outbound", "fs:read"],
