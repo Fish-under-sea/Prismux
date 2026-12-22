@@ -184,6 +184,7 @@ jobs:
           pnpm --filter @prismux/core-contracts test
           pnpm --filter @prismux/daemon test
           node --test --test-timeout=10000 plugins/atoll.test.mjs
+          pnpm --filter @prismux/server exec vp test run src/orchestration-v2/AtollApprovalBridge.test.ts src/memory/MemoryDaemonClient.test.ts src/orchestration-v2/Adapters/CodexAdapterV2.test.ts
           pnpm --filter @prismux/web exec vp test run --project unit src/reactCompilerCoverage.test.ts src/panelAnimations.test.tsx src/prismux/settings/plugins/pluginCenter.test.tsx
 
   changed-files-lint:
