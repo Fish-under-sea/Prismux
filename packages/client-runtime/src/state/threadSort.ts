@@ -19,10 +19,28 @@ export interface ThreadSortInput {
   }>;
 }
 
+// 不缓存无时区的本地日期。滚动两代避免满容量时整批丢失当前视图的时间戳。
+const timestampsPerGeneration = 4096;
+let timestamps = new Map<string, number>();
+let olderTimestamps = new Map<string, number>();
 export function toSortableTimestamp(iso: string | undefined): number | null {
   if (!iso) return null;
-  const ms = Date.parse(iso);
-  return Number.isFinite(ms) ? ms : null;
+  const explicitUTC = iso.length <= 32 && iso.endsWith("Z");
+  if (explicitUTC) {
+    const cached = timestamps.get(iso);
+    if (cached !== undefined) return cached;
+  }
+  const prior = explicitUTC ? olderTimestamps.get(iso) : undefined;
+  const ms = prior ?? Date.parse(iso);
+  if (!Number.isFinite(ms)) return null;
+  if (explicitUTC) {
+    if (timestamps.size >= timestampsPerGeneration) {
+      olderTimestamps = timestamps;
+      timestamps = new Map();
+    }
+    timestamps.set(iso, ms);
+  }
+  return ms;
 }
 
 export type SettledThreadTimestampInput = Pick<
@@ -64,7 +82,7 @@ export function sortSettledThreads<T extends SettledThreadTimestampInput & { rea
   return threads
     .map((thread) => {
       const timestamp = resolveSettledThreadTimestamp(thread);
-      return { thread, timestampMs: timestamp === null ? 0 : Date.parse(timestamp) };
+      return { thread, timestampMs: toSortableTimestamp(timestamp ?? undefined) ?? 0 };
     })
     .sort(
       (left, right) =>
@@ -75,15 +93,16 @@ export function sortSettledThreads<T extends SettledThreadTimestampInput & { rea
     .map(({ thread }) => thread);
 }
 
-function getFirstSortableTimestamp(...values: Array<string | null | undefined>): number | null {
-  for (const value of values) {
-    const timestamp = toSortableTimestamp(value ?? undefined);
-    if (timestamp !== null) {
-      return timestamp;
-    }
-  }
-
-  return null;
+function getFirstSortableTimestamp(
+  first: string | null | undefined,
+  second: string,
+  third?: string,
+): number | null {
+  return (
+    toSortableTimestamp(first ?? undefined) ??
+    toSortableTimestamp(second) ??
+    toSortableTimestamp(third)
+  );
 }
 
 function getLatestUserMessageTimestamp(thread: ThreadSortInput): number {
@@ -219,72 +238,62 @@ export function planPinnedReorder(input: {
   });
 }
 
-export function sortPinnedThreadsByOrderKey<
-  T extends {
-    readonly id: string;
-    readonly createdAt: string;
-    readonly pinOrderKey?: string | null | undefined;
-    /** Thread ids are only unique within an environment, and the pinned
-        block merges environments — the tiebreak needs both parts or two
-        clients could render equal-key threads in stream-arrival order. */
-    readonly environmentId?: string | undefined;
-  },
->(threads: readonly T[]): T[] {
-  if (threads.length < 2) return [...threads];
-  const keyed: T[] = [];
-  const keyless: T[] = [];
-  for (const thread of threads) {
-    (thread.pinOrderKey != null ? keyed : keyless).push(thread);
-  }
-  const identityTiebreak = (left: T, right: T) =>
-    left.id.localeCompare(right.id) ||
-    (left.environmentId ?? "").localeCompare(right.environmentId ?? "");
-  keyed.sort((left, right) => {
-    const leftKey = left.pinOrderKey!;
-    const rightKey = right.pinOrderKey!;
-    return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : identityTiebreak(left, right);
-  });
-  const timestamps = new Map(
-    keyless.map((thread) => [thread, toSortableTimestamp(thread.createdAt) ?? 0]),
-  );
-  keyless.sort(
-    (left, right) =>
-      timestamps.get(right)! - timestamps.get(left)! || identityTiebreak(left, right),
-  );
-  return [...keyed, ...keyless];
+interface OrderedThread {
+  readonly id: string;
+  readonly createdAt: string;
+  readonly environmentId?: string | undefined;
+  readonly activeOrderKey?: string | null | undefined;
+  readonly pinOrderKey?: string | null | undefined;
+  readonly unsettledAt?: string | null | undefined;
 }
 
-export function sortActiveThreadsByOrderKey<
-  T extends {
-    readonly id: string;
-    readonly createdAt: string;
-    readonly unsettledAt?: string | null | undefined;
-    readonly activeOrderKey?: string | null | undefined;
-    readonly environmentId?: string | undefined;
-  },
->(threads: readonly T[]): T[] {
+// 跨环境合并时线程 ID 可能相同，必须再比较环境 ID。
+function identityTiebreak(left: OrderedThread, right: OrderedThread) {
+  return (
+    left.id.localeCompare(right.id) ||
+    (left.environmentId ?? "").localeCompare(right.environmentId ?? "")
+  );
+}
+
+function sortOrderedThreads<T extends OrderedThread>(
+  threads: readonly T[],
+  key: "pinOrderKey" | "activeOrderKey",
+): T[] {
   if (threads.length < 2) return [...threads];
-  const timestamps = new Map<T, number>();
+  const active = key === "activeOrderKey";
+  const keyed: T[] = [];
+  const keyless: { thread: T; timestamp: number }[] = [];
   for (const thread of threads) {
-    if (thread.activeOrderKey == null) {
-      timestamps.set(thread, activeThreadAnchorTimestampMs(thread));
-    }
+    if (thread[key] != null) keyed.push(thread);
+    else
+      keyless.push({
+        thread,
+        timestamp: active
+          ? activeThreadAnchorTimestampMs(thread)
+          : (toSortableTimestamp(thread.createdAt) ?? 0),
+      });
   }
-  return [...threads].sort((left, right) => {
-    const leftKey = left.activeOrderKey;
-    const rightKey = right.activeOrderKey;
-    if (leftKey == null && rightKey != null) return -1;
-    if (leftKey != null && rightKey == null) return 1;
-    let order = 0;
-    if (leftKey != null && rightKey != null) {
-      order = leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
-    } else {
-      order = timestamps.get(right)! - timestamps.get(left)!;
-    }
-    return (
-      order ||
-      left.id.localeCompare(right.id) ||
-      (left.environmentId ?? "").localeCompare(right.environmentId ?? "")
-    );
+  keyed.sort((left, right) => {
+    const a = left[key]!,
+      b = right[key]!;
+    return a < b ? -1 : a > b ? 1 : identityTiebreak(left, right);
   });
+  if (!keyless.length) return keyed;
+  keyless.sort(
+    (left, right) =>
+      right.timestamp - left.timestamp || identityTiebreak(left.thread, right.thread),
+  );
+  // 新建与重新打开的会话排在手动顺序之前，未排序的置顶会话排在之后。
+  const result = active ? ([] as T[]) : keyed;
+  for (const entry of keyless) result.push(entry.thread);
+  if (active) for (const thread of keyed) result.push(thread);
+  return result;
+}
+
+export function sortPinnedThreadsByOrderKey<T extends OrderedThread>(threads: readonly T[]): T[] {
+  return sortOrderedThreads(threads, "pinOrderKey");
+}
+
+export function sortActiveThreadsByOrderKey<T extends OrderedThread>(threads: readonly T[]): T[] {
+  return sortOrderedThreads(threads, "activeOrderKey");
 }
