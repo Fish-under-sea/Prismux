@@ -1,9 +1,38 @@
 import * as HostProcess from "@prismux/core-shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as MemoryDaemonClient from "./MemoryDaemonClient.ts";
 import { buildWorkspaceMemoryNamespace, resolveMemoryCallerScope } from "./memoryScope.ts";
+
+it.effect("本地审批请求中断时关闭连接且拒绝重定向", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<AbortSignal>();
+    let redirect: RequestRedirect | undefined;
+    const client = MemoryDaemonClient.make({
+      baseUrl: "http://127.0.0.1:24680",
+      token: "local-test",
+      fetchImpl: (_input, init) => {
+        redirect = init?.redirect;
+        const signal = init?.signal;
+        if (!signal) return Promise.reject(new Error("缺少取消信号"));
+        Deferred.doneUnsafe(started, Effect.succeed(signal));
+        return new Promise((_resolve, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        });
+      },
+    });
+    const fiber = yield* client.postOwnerDaemonJson!("/v1/plugins/runtime/atoll/ask", {}).pipe(
+      Effect.forkScoped,
+    );
+    const signal = yield* Deferred.await(started);
+    yield* Fiber.interrupt(fiber);
+    expect(signal.aborted).toBe(true);
+    expect(redirect).toBe("error");
+  }),
+);
 
 describe("memoryScope", () => {
   it("resolves authoritative qq_group scope from thread tags, requestNamespace, or client label", () => {
