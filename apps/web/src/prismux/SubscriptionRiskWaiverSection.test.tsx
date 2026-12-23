@@ -461,7 +461,7 @@ describe("SubscriptionRiskWaiverSection", () => {
       "允许 Antigravity 高风险扩展（内置第三方模型如 Claude + 辅助纯文本生成）",
     );
     expect(html).toContain(
-      "允许将官方个人订阅态外部 Agent（Codex / Claude 等）拉入蜂群与跨代理指挥",
+      "允许将受限个人订阅态 Agent（纯订阅 Claude 蜂群 / Google 订阅无人值守定时等）纳入后台自动化",
     );
     expect(html).toContain('data-pmx-waiver-signed="false"');
     expect(html).toContain('data-pmx-waiver-switches-locked="true"');
@@ -556,9 +556,9 @@ describe("SubscriptionRiskWaiverSection", () => {
       });
       await flushMicrotasks();
 
-      // 1. Live probe badges distinguish CCS/Magpie API injection vs Official OAuth subscription
+      // 1. Live probe badges distinguish CCS/Magpie API injection vs ChatGPT Codex single-user exemption & AGY official CLI
       expect(container.textContent).toContain("API / 自定义端点注入（已放行）");
-      expect(container.textContent).toContain("官方个人订阅 OAuth（默认锁定）");
+      expect(container.textContent).toContain("ChatGPT 订阅 OAuth（单人免签已放行）");
       expect(container.textContent).toContain("https://ccs.local/v1");
       expect(container.findByAttr("data-pmx-probe-auth-mode", "api_or_custom")).not.toBeNull();
       expect(container.findByAttr("data-pmx-probe-auth-mode", "subscription_oauth")).not.toBeNull();

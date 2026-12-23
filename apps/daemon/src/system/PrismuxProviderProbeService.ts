@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
@@ -45,6 +45,9 @@ export const AUTH_LABEL_API_KEY = "API Key（已放行）" as const;
 export const AUTH_LABEL_CLOUD_IAM = "云厂商 API / IAM（已放行）" as const;
 export const AUTH_LABEL_LOCAL_RUNTIME = "本地运行时（已放行）" as const;
 export const AUTH_LABEL_AGY_OFFICIAL_CLI = "官方 agy CLI（Gemini 单人免签已放行）" as const;
+export const AUTH_LABEL_CODEX_CHATGPT_OAUTH = "ChatGPT 订阅 OAuth（单人免签已放行）" as const;
+export const AUTH_LABEL_GOOGLE_AI_ULTRA_OAUTH = "Google AI Ultra（单人协作已放行）" as const;
+export const AUTH_LABEL_GOOGLE_PERSONAL_OAUTH = "Google 个人订阅 OAuth（单人协作已放行）" as const;
 export const AUTH_LABEL_SUBSCRIPTION_OAUTH = "官方个人订阅 OAuth（默认锁定）" as const;
 export const AUTH_LABEL_UNAUTHENTICATED = "未登录 / 未配置鉴权" as const;
 export const AUTH_LABEL_NOT_INSTALLED = "未安装 CLI" as const;
@@ -184,6 +187,8 @@ export interface ProviderAuthClassificationResult {
 
 export interface PrismuxProviderProbeServiceOptions {
   coreRpcClient?: CoreRpcClient;
+  /** Optional Prismux dataDir (e.g. `~/.prismux`) to read non-secret `<dataDir>/caches/*.json` server provider snapshots when Core RPC is on `effect_rpc`. */
+  dataDir?: string;
   /** Optional uniform TTL override (used by tests); defaults to 10m positive / 5m negative. */
   cacheTtlMs?: number;
   positiveCacheTtlMs?: number;
@@ -716,6 +721,165 @@ function normalizeToken(value: string | null | undefined): string {
   return (value ?? "").toLowerCase().replace(/[\s_-]+/g, "");
 }
 
+export type SubscriptionOAuthVendorKind =
+  | "codex_chatgpt"
+  | "google_personal"
+  | "anthropic_claude"
+  | "unknown_oauth";
+
+const GOOGLE_PERSONAL_SUB_PROVIDERS = new Set([
+  "google-ai-ultra",
+  "google-gemini-cli",
+  "antigravity",
+  "google-antigravity",
+  "google-oauth",
+]);
+
+const CODEX_CHATGPT_SUB_PROVIDERS = new Set([
+  "openai-codex",
+  "chatgpt",
+  "codex-oauth",
+  "openai-oauth",
+]);
+
+const ANTHROPIC_CLAUDE_SUB_PROVIDERS = new Set([
+  "anthropic-oauth",
+  "claude-oauth",
+  "claude-pro",
+  "claude-max",
+]);
+
+function extractSubProviderFromSlug(raw: string | null | undefined): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim().toLowerCase();
+  const slash = trimmed.indexOf("/");
+  return slash > 0 ? trimmed.slice(0, slash) : null;
+}
+
+/**
+ * Classifies which upstream vendor backs a `subscription_oauth` provider/model
+ * so Daemon guards and Web UI apply identical 2026 official ToS rules.
+ */
+export function classifySubscriptionOAuthVendor(input: {
+  readonly providerId: string;
+  readonly targetModelId?: string | null | undefined;
+  readonly authLabel?: string | null | undefined;
+  readonly subscriptionType?: string | null | undefined;
+  readonly catalogModels?: readonly string[] | undefined;
+}): SubscriptionOAuthVendorKind {
+  const canonical = canonicalizeProbeProviderId(input.providerId);
+  if (canonical === "codex") {
+    return "codex_chatgpt";
+  }
+  if (canonical === "claudeAgent") {
+    return "anthropic_claude";
+  }
+  if (canonical === "gemini") {
+    return "google_personal";
+  }
+
+  const targetSub = extractSubProviderFromSlug(input.targetModelId);
+  if (targetSub !== null) {
+    if (
+      ANTHROPIC_CLAUDE_SUB_PROVIDERS.has(targetSub) ||
+      targetSub === "anthropic" ||
+      targetSub === "claude"
+    ) {
+      return "anthropic_claude";
+    }
+    if (CODEX_CHATGPT_SUB_PROVIDERS.has(targetSub) || targetSub === "openai") {
+      return "codex_chatgpt";
+    }
+    if (
+      GOOGLE_PERSONAL_SUB_PROVIDERS.has(targetSub) ||
+      targetSub === "google" ||
+      targetSub === "gemini"
+    ) {
+      return "google_personal";
+    }
+  }
+
+  const catalogSubs = (input.catalogModels ?? [])
+    .map(extractSubProviderFromSlug)
+    .filter((sub): sub is string => sub !== null);
+  const subTypeNorm = normalizeToken(input.subscriptionType);
+  const labelLower = (input.authLabel ?? "").toLowerCase();
+
+  if (
+    catalogSubs.some((sub) => ANTHROPIC_CLAUDE_SUB_PROVIDERS.has(sub)) ||
+    subTypeNorm.includes("claude") ||
+    subTypeNorm.includes("anthropic")
+  ) {
+    return "anthropic_claude";
+  }
+  if (
+    catalogSubs.some((sub) => GOOGLE_PERSONAL_SUB_PROVIDERS.has(sub)) ||
+    subTypeNorm.startsWith("google") ||
+    subTypeNorm.includes("antigravity") ||
+    labelLower.includes("google ai ultra") ||
+    labelLower.includes("google 个人订阅")
+  ) {
+    return "google_personal";
+  }
+  if (
+    catalogSubs.some((sub) => CODEX_CHATGPT_SUB_PROVIDERS.has(sub)) ||
+    subTypeNorm.includes("chatgpt") ||
+    subTypeNorm.includes("codex") ||
+    labelLower.includes("chatgpt")
+  ) {
+    return "codex_chatgpt";
+  }
+  if (catalogSubs.some((sub) => sub === "anthropic" || sub === "claude")) {
+    return "anthropic_claude";
+  }
+  if (catalogSubs.some((sub) => sub === "google" || sub === "gemini")) {
+    return "google_personal";
+  }
+  if (catalogSubs.some((sub) => sub === "openai")) {
+    return "codex_chatgpt";
+  }
+
+  return "unknown_oauth";
+}
+
+function resolveMultiUpstreamOAuthLabel(input: {
+  readonly catalogSubs: readonly string[];
+  readonly hasUnbackedAnthropic: boolean;
+  readonly hasUnbackedGoogle: boolean;
+  readonly hasUnbackedOpenAi: boolean;
+  readonly subscriptionType?: string | null | undefined;
+}): string {
+  const subTypeNorm = normalizeToken(input.subscriptionType);
+  if (
+    input.catalogSubs.some((sub) => ANTHROPIC_CLAUDE_SUB_PROVIDERS.has(sub)) ||
+    input.hasUnbackedAnthropic ||
+    subTypeNorm.includes("claude") ||
+    subTypeNorm.includes("anthropic")
+  ) {
+    return AUTH_LABEL_SUBSCRIPTION_OAUTH;
+  }
+  if (input.catalogSubs.includes("google-ai-ultra") || subTypeNorm === "googleaiultra") {
+    return AUTH_LABEL_GOOGLE_AI_ULTRA_OAUTH;
+  }
+  if (
+    input.catalogSubs.some((sub) => GOOGLE_PERSONAL_SUB_PROVIDERS.has(sub)) ||
+    input.hasUnbackedGoogle ||
+    subTypeNorm.startsWith("google") ||
+    subTypeNorm.includes("antigravity")
+  ) {
+    return AUTH_LABEL_GOOGLE_PERSONAL_OAUTH;
+  }
+  if (
+    input.catalogSubs.some((sub) => CODEX_CHATGPT_SUB_PROVIDERS.has(sub)) ||
+    input.hasUnbackedOpenAi ||
+    subTypeNorm.includes("chatgpt") ||
+    subTypeNorm.includes("codex")
+  ) {
+    return AUTH_LABEL_CODEX_CHATGPT_OAUTH;
+  }
+  return AUTH_LABEL_SUBSCRIPTION_OAUTH;
+}
+
 function isClaudeApiOrCloudServerAuth(serverAuth: ServerProviderAuthMetadata | null | undefined): {
   kind: "cloud_iam" | "custom_endpoint" | "api_key" | null;
   endpoint: string | null;
@@ -1052,7 +1216,7 @@ export function classifyProviderAuth(
         authMode: "subscription_oauth",
         authSource: "official_oauth",
         endpoint: null,
-        authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
+        authLabel: AUTH_LABEL_CODEX_CHATGPT_OAUTH,
         explicitlyUnauthenticated: false,
       };
     }
@@ -1256,7 +1420,7 @@ export function classifyProviderAuth(
         authMode: "subscription_oauth",
         authSource: "official_oauth",
         endpoint: null,
-        authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
+        authLabel: AUTH_LABEL_GOOGLE_PERSONAL_OAUTH,
         explicitlyUnauthenticated: false,
       };
     }
@@ -1375,6 +1539,11 @@ export function classifyProviderAuth(
       .filter((sub): sub is string => sub !== null);
     const hasStrongOAuthModel = catalogSubs.some(isStrongPersonalOAuthSub);
     const hasUnbackedBigThreeModel = catalogSubs.some(isUnbackedBigThreeSub);
+    const hasUnbackedAnthropic =
+      !hasAnthropicApiBacking && catalogSubs.some((sub) => sub === "anthropic" || sub === "claude");
+    const hasUnbackedGoogle =
+      !hasGoogleApiBacking && catalogSubs.some((sub) => sub === "google" || sub === "gemini");
+    const hasUnbackedOpenAi = !hasOpenAiApiBacking && catalogSubs.includes("openai");
     const explicitPersonalOAuth =
       typeNorm === "oauth" ||
       typeNorm === "googleoauth" ||
@@ -1382,13 +1551,20 @@ export function classifyProviderAuth(
       typeNorm === "subscription" ||
       typeNorm === "subscriptionoauth" ||
       (providerId === "pi" && typeNorm === "pi");
+    const resolvedOAuthLabel = resolveMultiUpstreamOAuthLabel({
+      catalogSubs,
+      hasUnbackedAnthropic,
+      hasUnbackedGoogle,
+      hasUnbackedOpenAi,
+      subscriptionType: serverAuth?.subscriptionType,
+    });
 
     if (hasStrongOAuthModel || hasUnbackedBigThreeModel) {
       return {
         authMode: "subscription_oauth",
         authSource: "official_oauth",
         endpoint: null,
-        authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
+        authLabel: resolvedOAuthLabel,
         explicitlyUnauthenticated: false,
       };
     }
@@ -1415,7 +1591,7 @@ export function classifyProviderAuth(
           authMode: "subscription_oauth",
           authSource: "official_oauth",
           endpoint: null,
-          authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
+          authLabel: resolvedOAuthLabel,
           explicitlyUnauthenticated: false,
         };
       }
@@ -1479,7 +1655,7 @@ export function classifyProviderAuth(
         authMode: "subscription_oauth",
         authSource: "official_oauth",
         endpoint: null,
-        authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
+        authLabel: resolvedOAuthLabel,
         explicitlyUnauthenticated: false,
       };
     }
@@ -1609,6 +1785,7 @@ function extractServerAuthFromSummary(
  */
 export class PrismuxProviderProbeService {
   private readonly coreRpcClient: CoreRpcClient | undefined;
+  private readonly dataDir: string | undefined;
   private readonly positiveCacheTtlMs: number;
   private readonly negativeCacheTtlMs: number;
   private readonly cliTimeoutMs: number;
@@ -1648,9 +1825,14 @@ export class PrismuxProviderProbeService {
   private inflightServerAuthFetch: Promise<Map<string, ServerProviderAuthMetadata>> | null = null;
   private serverAuthFetchedAt = 0;
   private serverAuthBackoffUntil = 0;
+  private diskCacheHydratedAt = 0;
 
   constructor(options: PrismuxProviderProbeServiceOptions = {}) {
     this.coreRpcClient = options.coreRpcClient;
+    this.dataDir =
+      typeof options.dataDir === "string" && options.dataDir.trim().length > 0
+        ? options.dataDir.trim()
+        : undefined;
     if (options.cacheTtlMs !== undefined) {
       const uniform = Math.max(0, options.cacheTtlMs);
       this.positiveCacheTtlMs = Math.max(0, options.positiveCacheTtlMs ?? uniform);
@@ -1744,6 +1926,7 @@ export class PrismuxProviderProbeService {
     this.cache.clear();
     this.serverAuthFetchedAt = 0;
     this.serverAuthBackoffUntil = 0;
+    this.diskCacheHydratedAt = 0;
     if (!this.customCliProbe) {
       clearCliDiscoveryCaches();
     }
@@ -1770,7 +1953,25 @@ export class PrismuxProviderProbeService {
     if (!canonical) {
       return [];
     }
+    if (!this.serverAuthResolver && !this.lastProviderModelsByProvider.has(canonical)) {
+      this.hydrateFromServerCacheDir(false);
+    }
     return this.lastProviderModelsByProvider.get(canonical) ?? [];
+  }
+
+  /**
+   * Non-destructive read of cached non-secret server auth metadata (`type`, `label`,
+   * `subscriptionType`, `models`, etc.) from RPC or `<dataDir>/caches/*.json`.
+   */
+  getCachedServerAuth(providerId: string): ServerProviderAuthMetadata | null {
+    const canonical = canonicalizeProbeProviderId(providerId);
+    if (!canonical) {
+      return null;
+    }
+    if (!this.serverAuthResolver && !this.lastServerAuthByProvider.has(canonical)) {
+      this.hydrateFromServerCacheDir(false);
+    }
+    return this.lastServerAuthByProvider.get(canonical) ?? null;
   }
 
   getCachedSnapshot(providerId: string): PrismuxProviderProbeSnapshot | null {
@@ -1834,7 +2035,9 @@ export class PrismuxProviderProbeService {
             homeDir: this.homeDir,
           })
         : null;
-    const serverAuth = this.lastServerAuthByProvider.get(canonical) ?? null;
+    const serverAuth =
+      this.lastServerAuthByProvider.get(canonical) ??
+      (!this.serverAuthResolver ? this.getCachedServerAuth(canonical) : null);
     const classification = classifyProviderAuth({
       providerId: canonical,
       installed,
@@ -1908,7 +2111,8 @@ export class PrismuxProviderProbeService {
     const serverAuth =
       overrides?.serverAuth !== undefined
         ? overrides.serverAuth
-        : (this.lastServerAuthByProvider.get(canonical) ?? null);
+        : (this.lastServerAuthByProvider.get(canonical) ??
+          (!this.serverAuthResolver ? this.getCachedServerAuth(canonical) : null));
     const classification = classifyProviderAuth({
       providerId: canonical,
       installed,
@@ -2009,7 +2213,7 @@ export class PrismuxProviderProbeService {
         ? new Map<string, ServerProviderAuthMetadata>(
             options.serverAuth ? [[canonical, options.serverAuth]] : [],
           )
-        : await this.fetchServerAuthMap(effectiveTimeoutMs);
+        : await this.fetchServerAuthMap(effectiveTimeoutMs, options.refresh === true);
 
     return this.probeSingleWithServerAuth(
       canonical,
@@ -2112,7 +2316,7 @@ export class PrismuxProviderProbeService {
       return precheckedBinaryById.get(spec.providerId) !== null;
     });
     const serverAuthMap = needServerAuth
-      ? await this.fetchServerAuthMap(timeoutMs)
+      ? await this.fetchServerAuthMap(timeoutMs, refresh)
       : this.lastServerAuthByProvider;
 
     const results = new Array<PrismuxProviderProbeSnapshot>(targetSpecs.length);
@@ -2193,8 +2397,150 @@ export class PrismuxProviderProbeService {
     return null;
   }
 
+  /**
+   * Reads Prismux's own non-secret server provider status cache files under `<dataDir>/caches/*.json`.
+   * Security floor: ONLY reads Prismux's own non-secret `ServerProvider` snapshots and extracts
+   * strictly whitelisted metadata (`status`, `type`, `label`, `endpoint`, `subscriptionType`,
+   * `requiresOpenaiAuth`, `models`); NEVER reads any OAuth credential files, emails, or tokens.
+   */
+  private readServerCacheDirSnapshots(): {
+    authMap: Map<string, ServerProviderAuthMetadata>;
+    modelsMap: Map<string, readonly CachedProviderModelEntry[]>;
+  } {
+    const authMap = new Map<string, ServerProviderAuthMetadata>();
+    const modelsMap = new Map<string, readonly CachedProviderModelEntry[]>();
+    if (!this.dataDir) {
+      return { authMap, modelsMap };
+    }
+    const cacheDir = join(this.dataDir, "caches");
+    if (!existsSync(cacheDir)) {
+      return { authMap, modelsMap };
+    }
+
+    type RankedCandidate = {
+      readonly score: number;
+      readonly checkedAtMs: number;
+      readonly meta: ServerProviderAuthMetadata;
+      readonly models: readonly CachedProviderModelEntry[];
+      readonly enabled: boolean;
+    };
+    const bestByCanonical = new Map<string, RankedCandidate>();
+
+    let entries: string[];
+    try {
+      entries = readdirSync(cacheDir, { withFileTypes: true })
+        .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
+        .map((entry) => entry.name);
+    } catch {
+      return { authMap, modelsMap };
+    }
+
+    for (const fileName of entries) {
+      if (fileName === "codex-local-probe.json") {
+        continue;
+      }
+      try {
+        const parsed = JSON.parse(readFileSync(join(cacheDir, fileName), "utf8")) as unknown;
+        if (!isPlainRecord(parsed) || !isPlainRecord(parsed["auth"])) {
+          continue;
+        }
+        const rawInstanceId =
+          typeof parsed["instanceId"] === "string" ? parsed["instanceId"].trim() : "";
+        const rawDriver = typeof parsed["driver"] === "string" ? parsed["driver"].trim() : "";
+        const rawAcpId =
+          typeof parsed["acpRegistryAgentId"] === "string"
+            ? parsed["acpRegistryAgentId"].trim()
+            : "";
+        const canonicalCandidate =
+          (rawAcpId ? canonicalizeProbeProviderId(rawAcpId) : "") ||
+          (rawInstanceId ? canonicalizeProbeProviderId(rawInstanceId) : "") ||
+          (rawDriver && rawDriver !== "acpRegistry" ? canonicalizeProbeProviderId(rawDriver) : "");
+        const canonical =
+          canonicalCandidate &&
+          PRISMUX_PROBE_PROVIDER_SPECS.some((spec) => spec.providerId === canonicalCandidate)
+            ? canonicalCandidate
+            : rawDriver && rawDriver !== "acpRegistry"
+              ? canonicalizeProbeProviderId(rawDriver)
+              : "";
+        if (
+          !canonical ||
+          !PRISMUX_PROBE_PROVIDER_SPECS.some((spec) => spec.providerId === canonical)
+        ) {
+          continue;
+        }
+
+        const meta = extractServerAuthFromSummary(parsed as CoreProviderSummary);
+        if (!meta) {
+          continue;
+        }
+        const enabled = parsed["enabled"] !== false && parsed["status"] !== "disabled";
+        const isPrimaryInstance =
+          rawInstanceId.toLowerCase() === canonical.toLowerCase() ||
+          fileName.toLowerCase() === `${canonical.toLowerCase()}.json`;
+        const checkedAtRaw = typeof parsed["checkedAt"] === "string" ? parsed["checkedAt"] : "";
+        const checkedAtMs = checkedAtRaw ? Date.parse(checkedAtRaw) || 0 : 0;
+        const score = (enabled ? 100 : 0) + (isPrimaryInstance ? 50 : 0);
+        const models = extractProviderModelEntriesFromSummary(parsed as CoreProviderSummary);
+
+        const existing = bestByCanonical.get(canonical);
+        if (
+          !existing ||
+          score > existing.score ||
+          (score === existing.score && checkedAtMs > existing.checkedAtMs)
+        ) {
+          bestByCanonical.set(canonical, { score, checkedAtMs, meta, models, enabled });
+        }
+      } catch {
+        // Ignore unreadable or malformed cache files cleanly.
+      }
+    }
+
+    for (const [canonical, candidate] of bestByCanonical.entries()) {
+      authMap.set(canonical, candidate.meta);
+      if (candidate.enabled && candidate.models.length > 0) {
+        modelsMap.set(canonical, candidate.models);
+      }
+    }
+    return { authMap, modelsMap };
+  }
+
+  private hydrateFromServerCacheDir(forceRefresh: boolean): {
+    authMap: Map<string, ServerProviderAuthMetadata>;
+    modelsMap: Map<string, readonly CachedProviderModelEntry[]>;
+  } {
+    const nowMs = this.now();
+    if (
+      !forceRefresh &&
+      this.diskCacheHydratedAt > 0 &&
+      nowMs - this.diskCacheHydratedAt < SERVER_AUTH_SUCCESS_TTL_MS
+    ) {
+      return {
+        authMap: this.lastServerAuthByProvider,
+        modelsMap: this.lastProviderModelsByProvider,
+      };
+    }
+    const { authMap, modelsMap } = this.readServerCacheDirSnapshots();
+    if (authMap.size > 0 || forceRefresh) {
+      for (const [providerId, meta] of authMap.entries()) {
+        if (forceRefresh || !this.lastServerAuthByProvider.has(providerId)) {
+          this.lastServerAuthByProvider.set(providerId, meta);
+        }
+      }
+    }
+    if (modelsMap.size > 0 || forceRefresh) {
+      for (const [providerId, models] of modelsMap.entries()) {
+        if (forceRefresh || !this.lastProviderModelsByProvider.has(providerId)) {
+          this.lastProviderModelsByProvider.set(providerId, models);
+        }
+      }
+    }
+    this.diskCacheHydratedAt = nowMs;
+    return { authMap, modelsMap };
+  }
+
   private async fetchServerAuthMap(
     timeoutMs: number = this.cliTimeoutMs,
+    forceRefresh = false,
   ): Promise<Map<string, ServerProviderAuthMetadata>> {
     if (this.serverAuthResolver) {
       const map = new Map<string, ServerProviderAuthMetadata>();
@@ -2221,22 +2567,49 @@ export class PrismuxProviderProbeService {
       }
     }
 
+    const diskSnapshots = this.readServerCacheDirSnapshots();
+    const applyDiskSnapshotsToCache = (): Map<string, ServerProviderAuthMetadata> => {
+      if (diskSnapshots.authMap.size > 0) {
+        const merged = new Map<string, ServerProviderAuthMetadata>(
+          forceRefresh ? [] : this.lastServerAuthByProvider,
+        );
+        for (const [canonical, meta] of diskSnapshots.authMap.entries()) {
+          merged.set(canonical, meta);
+        }
+        this.lastServerAuthByProvider = merged;
+      }
+      if (diskSnapshots.modelsMap.size > 0) {
+        const mergedModels = new Map<string, readonly CachedProviderModelEntry[]>(
+          forceRefresh ? [] : this.lastProviderModelsByProvider,
+        );
+        for (const [canonical, models] of diskSnapshots.modelsMap.entries()) {
+          mergedModels.set(canonical, models);
+        }
+        this.lastProviderModelsByProvider = mergedModels;
+      }
+      this.diskCacheHydratedAt = this.now();
+      return this.lastServerAuthByProvider;
+    };
+
     const coreRpc = this.coreRpcClient;
     if (!coreRpc?.isConnected()) {
-      return new Map<string, ServerProviderAuthMetadata>();
+      return diskSnapshots.authMap.size > 0
+        ? applyDiskSnapshotsToCache()
+        : new Map<string, ServerProviderAuthMetadata>();
     }
     if (
       typeof coreRpc.isLegacyMethodAvailable === "function" &&
       !coreRpc.isLegacyMethodAvailable("provider.list")
     ) {
-      return this.lastServerAuthByProvider;
+      return applyDiskSnapshotsToCache();
     }
 
     const nowMs = this.now();
     if (nowMs < this.serverAuthBackoffUntil) {
-      return this.lastServerAuthByProvider;
+      return applyDiskSnapshotsToCache();
     }
     if (
+      !forceRefresh &&
       this.serverAuthFetchedAt > 0 &&
       nowMs - this.serverAuthFetchedAt < SERVER_AUTH_SUCCESS_TTL_MS
     ) {
@@ -2252,7 +2625,7 @@ export class PrismuxProviderProbeService {
     );
 
     const run = (async (): Promise<Map<string, ServerProviderAuthMetadata>> => {
-      const map = new Map<string, ServerProviderAuthMetadata>();
+      const map = new Map<string, ServerProviderAuthMetadata>(diskSnapshots.authMap);
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         const listPromise = coreRpc.listProviders(rpcTimeoutMs);
@@ -2266,9 +2639,11 @@ export class PrismuxProviderProbeService {
         ]);
         if (list === null) {
           this.serverAuthBackoffUntil = this.now() + SERVER_AUTH_FAILURE_BACKOFF_MS;
-          return this.lastServerAuthByProvider;
+          return applyDiskSnapshotsToCache();
         }
-        const modelsMap = new Map<string, readonly CachedProviderModelEntry[]>();
+        const modelsMap = new Map<string, readonly CachedProviderModelEntry[]>(
+          diskSnapshots.modelsMap,
+        );
         const driverFallbacks: Array<{
           readonly keys: readonly string[];
           readonly models: readonly CachedProviderModelEntry[];
@@ -2327,7 +2702,7 @@ export class PrismuxProviderProbeService {
         return map;
       } catch {
         this.serverAuthBackoffUntil = this.now() + SERVER_AUTH_FAILURE_BACKOFF_MS;
-        return this.lastServerAuthByProvider;
+        return applyDiskSnapshotsToCache();
       } finally {
         if (timer !== undefined) {
           clearTimeout(timer);

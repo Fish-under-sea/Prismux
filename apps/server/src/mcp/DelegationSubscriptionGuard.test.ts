@@ -15,7 +15,6 @@ import {
   evaluateDelegationSubscriptionGuard,
   isAntigravityThirdPartyModelSlug,
   isMultiUserOrWebhookDelegationCaller,
-  isUnattendedDelegationCaller,
   parseSubscriptionWaiverJson,
   providerSearchMetadata,
   readSubscriptionWaiverState,
@@ -568,28 +567,59 @@ describe("DelegationSubscriptionGuard", () => {
       }
     });
 
-    it("gates external subscription_oauth (personal OAuth Codex/Claude) behind unified waiver", () => {
+    it("applies 2026 official ToS per-vendor rules: allows single-user Codex & interactive Pi Google AI Ultra without waiver while gating pure Claude OAuth and unattended Google OAuth behind Switch B", () => {
       const codexOauth = makeProvider({
         instanceId: "codex",
         driver: "codex",
         auth: { status: "authenticated", type: "chatgpt", subscriptionType: "pro" },
       });
+      const claudeOauth = makeProvider({
+        instanceId: "claudeAgent",
+        driver: "claudeAgent",
+        auth: { status: "authenticated", type: "oauth", subscriptionType: "pro" },
+      });
 
-      const blocked = evaluateDelegationSubscriptionGuard({
+      // 1. OpenAI Codex (ChatGPT subscription OAuth): single-user interactive AND local unattended allowed without waiver
+      const codexInteractive = evaluateDelegationSubscriptionGuard({
         provider: codexOauth,
         caller: INTERACTIVE_CALLER,
         config: { env: {}, homeDir: "/home/u", platform: "linux", readTextFile: readNone },
       });
-      assert.isFalse(blocked.allowed);
-      if (!blocked.allowed) {
-        assert.equal(blocked.code, SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE);
-        assert.equal(blocked.reasonCode, "EXTERNAL_SUBSCRIPTION_SWARM_LOCKED");
-        assert.equal(blocked.settingsRoute, SUBSCRIPTION_WAIVER_SETTINGS_ROUTE);
-        assert.equal(blocked.dispatchPolicy, "waiver_required");
+      assert.isTrue(codexInteractive.allowed);
+      assert.equal(codexInteractive.dispatchPolicy, "direct");
+
+      const codexUnattended = evaluateDelegationSubscriptionGuard({
+        provider: codexOauth,
+        caller: { scheduledTaskId: "task-nightly" },
+        config: { env: {}, homeDir: "/home/u", platform: "linux", readTextFile: readNone },
+      });
+      assert.isTrue(codexUnattended.allowed);
+      assert.equal(codexUnattended.dispatchPolicy, "direct");
+
+      // Multi-user / webhook Codex remains blocked
+      const codexGroupBlocked = evaluateDelegationSubscriptionGuard({
+        provider: codexOauth,
+        caller: { callerScope: "qq_group:12345" },
+        config: { env: {}, homeDir: "/home/u", platform: "linux", readTextFile: readNone },
+      });
+      assert.isFalse(codexGroupBlocked.allowed);
+
+      // 2. Pure Anthropic Claude Code consumer OAuth remains gated behind Switch B
+      const claudeBlocked = evaluateDelegationSubscriptionGuard({
+        provider: claudeOauth,
+        caller: INTERACTIVE_CALLER,
+        config: { env: {}, homeDir: "/home/u", platform: "linux", readTextFile: readNone },
+      });
+      assert.isFalse(claudeBlocked.allowed);
+      if (!claudeBlocked.allowed) {
+        assert.equal(claudeBlocked.code, SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE);
+        assert.equal(claudeBlocked.reasonCode, "EXTERNAL_SUBSCRIPTION_SWARM_LOCKED");
+        assert.equal(claudeBlocked.settingsRoute, SUBSCRIPTION_WAIVER_SETTINGS_ROUTE);
+        assert.equal(claudeBlocked.dispatchPolicy, "waiver_required");
       }
 
       const stillBlockedWhenOnlyAgyEnabled = evaluateDelegationSubscriptionGuard({
-        provider: codexOauth,
+        provider: claudeOauth,
         caller: INTERACTIVE_CALLER,
         config: {
           env: {},
@@ -602,7 +632,7 @@ describe("DelegationSubscriptionGuard", () => {
       assert.isFalse(stillBlockedWhenOnlyAgyEnabled.allowed);
 
       const allowed = evaluateDelegationSubscriptionGuard({
-        provider: codexOauth,
+        provider: claudeOauth,
         caller: INTERACTIVE_CALLER,
         config: {
           env: {},
@@ -666,8 +696,8 @@ describe("DelegationSubscriptionGuard", () => {
         }
       }
 
-      // Single-owner coding delegation unlocks only when Switch B is enabled
-      const allowedWithWaiver = evaluateDelegationSubscriptionGuard({
+      // Single-owner interactive coding delegation is allowed without waiver under 2026 terms
+      const interactiveUnsigned = evaluateDelegationSubscriptionGuard({
         provider: piUltra,
         targetModel: "google-ai-ultra/gemini-3.1-pro-preview",
         caller: INTERACTIVE_CALLER,
@@ -676,10 +706,41 @@ describe("DelegationSubscriptionGuard", () => {
           homeDir: "/home/u",
           platform: "linux",
           readTextFile: readNone,
+        },
+      });
+      assert.isTrue(interactiveUnsigned.allowed);
+      assert.equal(interactiveUnsigned.dispatchPolicy, "direct");
+
+      // Unattended scheduled/overnight automation on Google AI Ultra still requires Switch B
+      const unattendedLocked = evaluateDelegationSubscriptionGuard({
+        provider: piUltra,
+        targetModel: "google-ai-ultra/gemini-3.1-pro-preview",
+        caller: { scheduledTaskId: "nightly-1" },
+        config: {
+          env: {},
+          homeDir: "/home/u",
+          platform: "linux",
+          readTextFile: readNone,
+        },
+      });
+      assert.isFalse(unattendedLocked.allowed);
+      if (!unattendedLocked.allowed) {
+        assert.equal(unattendedLocked.dispatchPolicy, "waiver_required");
+      }
+
+      const unattendedWithWaiver = evaluateDelegationSubscriptionGuard({
+        provider: piUltra,
+        targetModel: "google-ai-ultra/gemini-3.1-pro-preview",
+        caller: { scheduledTaskId: "nightly-1" },
+        config: {
+          env: {},
+          homeDir: "/home/u",
+          platform: "linux",
+          readTextFile: readNone,
           waiverOverride: SIGNED_EXTERNAL_WAIVER,
         },
       });
-      assert.isTrue(allowedWithWaiver.allowed);
+      assert.isTrue(unattendedWithWaiver.allowed);
 
       // Explicit API-key configured Pi passes directly with zero waiver
       const piApi = makeProvider({

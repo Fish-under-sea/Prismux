@@ -544,6 +544,9 @@ describe("PiProvider", () => {
       );
       assert.equal(snapshot.status, "ready");
       assert.equal(snapshot.auth.status, "authenticated");
+      assert.equal(snapshot.auth.type, "pi");
+      assert.equal(snapshot.auth.label, "Google AI Ultra / Google Gemini CLI / Google Antigravity");
+      assert.equal(snapshot.auth.subscriptionType, "google-ai-ultra");
       assert.equal(snapshot.supportsTextGeneration, false);
       assert.deepEqual(
         snapshot.models.map((model) => [model.slug, model.supportsTextGeneration]),

@@ -18,9 +18,12 @@ import {
 import {
   AUTH_LABEL_AGY_OFFICIAL_CLI,
   AUTH_LABEL_API_CUSTOM,
+  AUTH_LABEL_CODEX_CHATGPT_OAUTH,
+  AUTH_LABEL_GOOGLE_PERSONAL_OAUTH,
   AUTH_LABEL_LOCAL_RUNTIME,
   AUTH_LABEL_SUBSCRIPTION_OAUTH,
   canonicalizeProbeProviderId,
+  classifySubscriptionOAuthVendor,
   type PrismuxProviderProbeService,
 } from "../system/PrismuxProviderProbeService.js";
 import { SubscriptionWaiverStore } from "./AntigravityPolicyStore.js";
@@ -132,6 +135,24 @@ const REMOTE_SECRETARY_CALLER_KINDS: ReadonlySet<DispatchCallerKind> = new Set([
   "secretary_gmail",
 ]);
 
+const GOOGLE_PERSONAL_INTERACTIVE_CALLERS: ReadonlySet<DispatchCallerKind> = new Set([
+  "human_desktop",
+  "agent_subtask",
+  "swarm",
+  "internal_script",
+  "antigravity_commander",
+]);
+
+const CODEX_EXEMPT_SINGLE_USER_CALLERS: ReadonlySet<DispatchCallerKind> = new Set([
+  "human_desktop",
+  "agent_subtask",
+  "swarm",
+  "internal_script",
+  "antigravity_commander",
+  "cron",
+  "overnight_factory",
+]);
+
 const EXTERNAL_SWARM_OR_CROSS_AGENT_CALLERS: ReadonlySet<DispatchCallerKind> = new Set([
   "agent_subtask",
   "swarm",
@@ -154,30 +175,9 @@ function isWaiverStore(value: unknown): value is SubscriptionWaiverStore {
 }
 
 /**
- * Central unified guard aligned with the 2026-12-01 Google Antigravity Section 6 Terms of Service
- * and external personal subscription OAuth protection:
- *
- * 1. `api_or_custom` / `local` (CCS / Magpie / API Key / DSH / OpenCode / `requiresOpenaiAuth === false`):
- *    100% ALLOWED with ZERO waiver required!
- * 2. Personal `antigravity` (`subscription_oauth`, unmodified local `agy acp` / `agy -p`):
- *    - Multi-user / external webhook / unverified caller (`qq_group:*`, `isWebhook`, `ownerVerified === false`):
- *      PERMANENT HTTP 403 `ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED` (`reasonCode: "AGY_MULTI_USER_FORBIDDEN"`).
- *    - Third-party bundled models inside Antigravity (e.g. Claude / GPT, outside Gemini first-party scope):
- *      HTTP 403 `ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED` (`reasonCode: "AGY_THIRD_PARTY_MODEL_LOCKED"`)
- *      unless `waiver.signed && waiver.allowAntigravityAsControlledAgent`.
- *    - Stop-hook auto-callback loop without `humanConfirmed === true`:
- *      HTTP 403 `ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED` (`reasonCode: "AGY_HUMAN_CONFIRMATION_REQUIRED"`) to prevent runaway recursion.
- *    - Single-user official `agy` Gemini paths (`human_desktop`, `agent_subtask`, `swarm`,
- *      `antigravity_commander`, `internal_script`, `overnight_factory`, `cron`):
- *      100% ALLOWED without signing any waiver!
- *    - Owner-only remote secretary (`secretary_qq`, `secretary_gmail`):
- *      ALLOWED directly (`mode: "send"`) by default without waiver in Chief v5+.
- * 3. External & Pilot `subscription_oauth` agents (`codex` / `claudeAgent` / `pi` / `gemini` OAuth):
- *    - Multi-user QQ group, public webhook, or unverified external caller -> PERMANENT HTTP 403
- *      (`AGY_MULTI_USER_FORBIDDEN` for Google channels `pi`/`gemini`, or `EXTERNAL_SUBSCRIPTION_SWARM_LOCKED`).
- *    - `human_desktop` -> 100% ALLOWED.
- *    - Swarm / cross-agent / automated callers -> HTTP 403 `ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED`
- *      (`reasonCode: "EXTERNAL_SUBSCRIPTION_SWARM_LOCKED"`) unless `waiver.signed && waiver.allowExternalSubscriptionAgentsInSwarm`.
+ * Central unified subscription guard aligned with 2026 vendor Terms of Service:
+ * API/custom/local, single-user AGY Gemini, single-user Codex, interactive Google AI Ultra,
+ * and owner remote secretary pass without waiver; restricted OAuth automation requires Switch A/B.
  */
 export class SubscriptionOrchestrationGuard {
   private readonly store: SubscriptionWaiverStore;
@@ -236,7 +236,11 @@ export class SubscriptionOrchestrationGuard {
       (authMode === "subscription_oauth"
         ? targetIsAntigravity
           ? AUTH_LABEL_AGY_OFFICIAL_CLI
-          : AUTH_LABEL_SUBSCRIPTION_OAUTH
+          : canonicalProvider === "codex"
+            ? AUTH_LABEL_CODEX_CHATGPT_OAUTH
+            : canonicalProvider === "gemini"
+              ? AUTH_LABEL_GOOGLE_PERSONAL_OAUTH
+              : AUTH_LABEL_SUBSCRIPTION_OAUTH
         : authMode === "local"
           ? AUTH_LABEL_LOCAL_RUNTIME
           : AUTH_LABEL_API_CUSTOM);
@@ -416,7 +420,23 @@ export class SubscriptionOrchestrationGuard {
       };
     }
 
-    // 4. External / Pilot `subscription_oauth` agent (Google AI Ultra / Gemini OAuth / ChatGPT Codex / Claude personal OAuth via direct CLI, Pi, or OpenCode)
+    // 4. External / Pilot `subscription_oauth` agent (OpenAI Codex / Google AI Ultra / Gemini OAuth / Claude personal OAuth via direct CLI, Pi, or OpenCode)
+    const cachedServerAuth =
+      typeof this.probeService?.getCachedServerAuth === "function"
+        ? this.probeService.getCachedServerAuth(canonicalProvider)
+        : null;
+    const cachedCatalogModels =
+      typeof this.probeService?.getCachedProviderModels === "function"
+        ? this.probeService.getCachedProviderModels(canonicalProvider)
+        : undefined;
+    const oauthVendor = classifySubscriptionOAuthVendor({
+      providerId: canonicalProvider,
+      targetModelId: input.targetModelId,
+      authLabel,
+      subscriptionType: cachedServerAuth?.subscriptionType,
+      catalogModels: cachedCatalogModels,
+    });
+
     const isGroupCaller =
       typeof input.callerScope === "string" && parseQqGroupScope(input.callerScope) !== null;
     const isSingleOwnerQqGroup =
@@ -450,8 +470,12 @@ export class SubscriptionOrchestrationGuard {
         targetModelLower.startsWith("google/") ||
         targetModelLower.startsWith("gemini/");
       const isGoogleSubscriptionChannel =
+        oauthVendor === "google_personal" ||
         canonicalProvider === "gemini" ||
-        (canonicalProvider === "pi" && (targetModelLower.length === 0 || isGoogleTargetModel)) ||
+        (canonicalProvider === "pi" &&
+          oauthVendor !== "codex_chatgpt" &&
+          oauthVendor !== "anthropic_claude" &&
+          (targetModelLower.length === 0 || isGoogleTargetModel)) ||
         (canonicalProvider === "opencode" && isGoogleTargetModel);
       // Option A: Non-Google external personal OAuth subscriptions may serve allowlisted group
       // members ONLY after the user explicitly signs the unified risk waiver + Switch B.
@@ -515,10 +539,105 @@ export class SubscriptionOrchestrationGuard {
       };
     }
 
+    // 4a. Owner-verified direct remote secretary (owner QQ DM / whitelisted personal Gmail):
+    // allowed without waiver across all single-user personal subscriptions (owner operating own unmodified CLI).
+    if (REMOTE_SECRETARY_CALLER_KINDS.has(input.callerKind)) {
+      return {
+        allowed: true,
+        decision: "allow",
+        mode: "send",
+        status: "dispatched",
+        requiresHumanConfirmation: false,
+        httpStatus: 200,
+        providerId: canonicalProvider,
+        authMode: "subscription_oauth",
+        authLabel,
+        reason: `Owner-only remote secretary (${input.callerKind}) targeting unmodified local "${canonicalProvider}" is allowed without waiver.`,
+        targetIsAntigravity: false,
+      };
+    }
+
+    // 4b. OpenAI Codex (`codex` ChatGPT Plus/Pro/Team OAuth & Pi/OpenCode `openai-codex`/`chatgpt`):
+    // 2026 OpenAI official stance permits unmodified `codex` CLI / app-server / exec for single-user
+    // cross-agent collaboration, local cron, and overnight runs without requiring a risk waiver.
+    // Unconfirmed Stop-hook recursion still stays protected unless confirmed or Switch B is enabled.
+    if (oauthVendor === "codex_chatgpt") {
+      if (
+        (input.isStopHookCallback === true || input.callerKind === "post_stop_loop") &&
+        input.humanConfirmed !== true &&
+        !(waiver.signed && waiver.allowExternalSubscriptionAgentsInSwarm)
+      ) {
+        return {
+          allowed: false,
+          decision: "deny",
+          mode: "draft_only",
+          status: "denied",
+          requiresHumanConfirmation: true,
+          httpStatus: 403,
+          code: SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE,
+          reasonCode: "EXTERNAL_SUBSCRIPTION_SWARM_LOCKED",
+          providerId: canonicalProvider,
+          authMode: "subscription_oauth",
+          authLabel,
+          settingsRoute: SUBSCRIPTION_WAIVER_SETTINGS_ROUTE,
+          reason:
+            "为防止 Stop 钩子异常自激死循环触发限流，未经确认的 post_stop_loop 自动回调个人订阅态 Codex 默认拦截。",
+          targetIsAntigravity: false,
+        };
+      }
+      if (
+        CODEX_EXEMPT_SINGLE_USER_CALLERS.has(input.callerKind) ||
+        (input.callerKind === "post_stop_loop" && input.humanConfirmed === true)
+      ) {
+        return {
+          allowed: true,
+          decision: "allow",
+          mode: "send",
+          status: "dispatched",
+          requiresHumanConfirmation: false,
+          httpStatus: 200,
+          providerId: canonicalProvider,
+          authMode: "subscription_oauth",
+          authLabel,
+          reason: `Single-user OpenAI Codex ChatGPT subscription invocation from "${input.callerKind}" is allowed without waiver.`,
+          targetIsAntigravity: false,
+        };
+      }
+    }
+
+    // 4c. Google AI Ultra / Gemini CLI personal OAuth (`pi` `google-ai-ultra/*`, `gemini`, `opencode` Google OAuth):
+    // Single-user interactive delegation / collaboration is allowed without waiver;
+    // unattended background loops (`overnight_factory`, `cron`, `post_stop_loop`) remain gated by Switch B.
+    if (
+      oauthVendor === "google_personal" &&
+      GOOGLE_PERSONAL_INTERACTIVE_CALLERS.has(input.callerKind)
+    ) {
+      return {
+        allowed: true,
+        decision: "allow",
+        mode: "send",
+        status: "dispatched",
+        requiresHumanConfirmation: false,
+        httpStatus: 200,
+        providerId: canonicalProvider,
+        authMode: "subscription_oauth",
+        authLabel,
+        reason: `Single-user interactive collaboration (${input.callerKind}) targeting Google personal subscription "${canonicalProvider}" is allowed without waiver.`,
+        targetIsAntigravity: false,
+      };
+    }
+
+    // 4d. Remaining restricted personal OAuth automation:
+    // - Pure Anthropic Claude Code Pro/Max OAuth (or Pi/OpenCode mounting Claude OAuth) in cross-agent swarm / cron / overnight
+    // - Google AI Ultra / Gemini personal OAuth in unattended background cron / overnight / stop-hook loops
     if (
       EXTERNAL_SWARM_OR_CROSS_AGENT_CALLERS.has(input.callerKind) &&
       !(waiver.signed && waiver.allowExternalSubscriptionAgentsInSwarm)
     ) {
+      const vendorSpecificReason =
+        oauthVendor === "google_personal"
+          ? `当前 ${resolveCanonicalProviderDisplayName(canonicalProvider)} 运行在 Google 个人订阅 OAuth（${authLabel}），单人交互协作与私聊已免签放行，但无人值守定时/夜间后台自动化默认锁定；若需无人值守运行请配置 GEMINI_API_KEY / API 端点，或前往设置签署统一风险免责并开启对应开关。`
+          : `当前 ${resolveCanonicalProviderDisplayName(canonicalProvider)} 运行在官方个人订阅模式（${authLabel}），受厂商个人订阅条款限制，默认禁止跨代理自动化 / 蜂群或无人值守调用；若你使用 API Key、Cloud IAM 或 CCS / Magpie 自定义端点注入则不受限制，或前往设置签署统一风险免责声明并开启对应开关。`;
       return {
         allowed: false,
         decision: "deny",
@@ -532,7 +651,7 @@ export class SubscriptionOrchestrationGuard {
         authMode: "subscription_oauth",
         authLabel,
         settingsRoute: SUBSCRIPTION_WAIVER_SETTINGS_ROUTE,
-        reason: `当前 ${resolveCanonicalProviderDisplayName(canonicalProvider)} 运行在官方个人订阅模式（${authLabel}），为避免违反厂商服务条款导致封号，默认禁止参与蜂群或跨代理自动化调用；若你使用 API Key 或 CCS / Magpie 注入 API 模式则不受限制，或前往设置签署风险免责声明并开启对应开关。`,
+        reason: vendorSpecificReason,
         targetIsAntigravity: false,
       };
     }

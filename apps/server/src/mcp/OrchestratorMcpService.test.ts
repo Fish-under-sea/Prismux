@@ -6435,7 +6435,7 @@ describe("OrchestratorMcpService cross-agent alias dispatch and subscription gua
           );
           assert.equal(
             caps.providers.find((p) => p.providerInstanceId === codexId)?.dispatchPolicy,
-            "waiver_required",
+            "direct",
           );
 
           const claudeErr = yield* service

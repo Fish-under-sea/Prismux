@@ -352,6 +352,7 @@ export class PrismuxDaemon {
 
     this.providerProbeService = new PrismuxProviderProbeService({
       coreRpcClient: this.coreRpcClient,
+      dataDir: options.dataDir,
     });
 
     this.subscriptionWaiverStore = new SubscriptionWaiverStore({

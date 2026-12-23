@@ -236,11 +236,8 @@ const ANTIGRAVITY_FIRST_PARTY_MODEL_RE =
   /^(?:gemini|gemma|orchestrator|antigravity)(?:$|[.\-_:\s/])/iu;
 
 /**
- * Classifies whether a model slug under Google Antigravity (`agy`) is a bundled
- * third-party model (e.g. `claude-opus-5-5-*`, `claude-sonnet-5-5-*`, `gpt-*`)
- * rather than a Google first-party Gemini / default model.
- * Under 2026-12-01 Section 6, Gemini models are exempt in any third-party ACP client,
- * whereas bundled third-party models require an explicit signed waiver + Switch A in Prismux.
+ * Returns true if an Antigravity (`agy`) model slug is a bundled third-party model
+ * (e.g. Claude / GPT) rather than a Google first-party Gemini/default model.
  */
 export function isAntigravityThirdPartyModelSlug(modelId: string | null | undefined): boolean {
   if (typeof modelId !== "string") return false;
@@ -1517,14 +1514,123 @@ export function isMultiUserOrWebhookDelegationCaller(caller: DelegationCallerCon
   return false;
 }
 
+type DelegationOAuthVendorKind =
+  | "codex_chatgpt"
+  | "google_personal"
+  | "anthropic_claude"
+  | "unknown_oauth";
+
+const DELEGATION_GOOGLE_SUB_PROVIDERS = new Set([
+  "google-ai-ultra",
+  "google-gemini-cli",
+  "antigravity",
+  "google-antigravity",
+  "google-oauth",
+]);
+
+const DELEGATION_CODEX_SUB_PROVIDERS = new Set([
+  "openai-codex",
+  "chatgpt",
+  "codex-oauth",
+  "openai-oauth",
+]);
+
+const DELEGATION_ANTHROPIC_SUB_PROVIDERS = new Set([
+  "anthropic-oauth",
+  "claude-oauth",
+  "claude-pro",
+  "claude-max",
+]);
+
+function extractDelegationModelSubProvider(raw: string | null | undefined): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim().toLowerCase();
+  const slash = trimmed.indexOf("/");
+  return slash > 0 ? trimmed.slice(0, slash) : null;
+}
+
+function classifyDelegationOAuthVendor(input: {
+  readonly canonicalProviderId: string;
+  readonly targetModel?: string | null | undefined;
+  readonly provider: DelegationGuardTargetProvider;
+}): DelegationOAuthVendorKind {
+  if (input.canonicalProviderId === "codex") {
+    return "codex_chatgpt";
+  }
+  if (input.canonicalProviderId === "claudeAgent") {
+    return "anthropic_claude";
+  }
+  if (input.canonicalProviderId === "gemini") {
+    return "google_personal";
+  }
+
+  const targetSub = extractDelegationModelSubProvider(input.targetModel);
+  if (targetSub !== null) {
+    if (
+      DELEGATION_ANTHROPIC_SUB_PROVIDERS.has(targetSub) ||
+      targetSub === "anthropic" ||
+      targetSub === "claude"
+    ) {
+      return "anthropic_claude";
+    }
+    if (DELEGATION_CODEX_SUB_PROVIDERS.has(targetSub) || targetSub === "openai") {
+      return "codex_chatgpt";
+    }
+    if (
+      DELEGATION_GOOGLE_SUB_PROVIDERS.has(targetSub) ||
+      targetSub === "google" ||
+      targetSub === "gemini"
+    ) {
+      return "google_personal";
+    }
+  }
+
+  const catalogSubs = (input.provider.models ?? [])
+    .map((m) => extractDelegationModelSubProvider(m.slug))
+    .filter((sub): sub is string => sub !== null);
+  const subTypeNorm = normalizeCompactToken(input.provider.auth?.subscriptionType);
+  const labelLower = (input.provider.auth?.label ?? "").trim().toLowerCase();
+
+  if (
+    catalogSubs.some((sub) => DELEGATION_ANTHROPIC_SUB_PROVIDERS.has(sub)) ||
+    subTypeNorm.includes("claude") ||
+    subTypeNorm.includes("anthropic")
+  ) {
+    return "anthropic_claude";
+  }
+  if (
+    catalogSubs.some((sub) => DELEGATION_GOOGLE_SUB_PROVIDERS.has(sub)) ||
+    subTypeNorm.startsWith("google") ||
+    subTypeNorm.includes("antigravity") ||
+    labelLower.includes("google ai ultra")
+  ) {
+    return "google_personal";
+  }
+  if (
+    catalogSubs.some((sub) => DELEGATION_CODEX_SUB_PROVIDERS.has(sub)) ||
+    subTypeNorm.includes("chatgpt") ||
+    subTypeNorm.includes("codex") ||
+    labelLower.includes("chatgpt")
+  ) {
+    return "codex_chatgpt";
+  }
+  if (catalogSubs.some((sub) => sub === "anthropic" || sub === "claude")) {
+    return "anthropic_claude";
+  }
+  if (catalogSubs.some((sub) => sub === "google" || sub === "gemini")) {
+    return "google_personal";
+  }
+  if (catalogSubs.some((sub) => sub === "openai")) {
+    return "codex_chatgpt";
+  }
+
+  return "unknown_oauth";
+}
+
 /**
- * Evaluates the 2026-12-01 AGY & personal `subscription_oauth` delegation policy:
- * - API/custom/local pass directly.
- * - Personal AGY: permanently blocks multi-user/webhook callers (`AGY_MULTI_USER_FORBIDDEN`),
- *   locks bundled third-party models (`AGY_THIRD_PARTY_MODEL_LOCKED`) unless waiver + Switch A
- *   are signed, and exempts single-user official `agy` Gemini delegation without waiver.
- * - External personal OAuth (Claude Code / OpenAI Codex / Gemini CLI OAuth) still requires
- *   signed waiver + Switch B (`EXTERNAL_SUBSCRIPTION_SWARM_LOCKED`).
+ * Evaluates the 2026 official-ToS personal `subscription_oauth` delegation matrix:
+ * API/custom/local, AGY Gemini, single-user Codex, and interactive Google AI Ultra pass without waiver;
+ * pure Claude OAuth and unattended Google OAuth require Switch B; multi-user/webhooks stay blocked.
  */
 export function evaluateDelegationSubscriptionGuard(input: {
   readonly provider: DelegationGuardTargetProvider;
@@ -1607,7 +1713,13 @@ export function evaluateDelegationSubscriptionGuard(input: {
     };
   }
 
-  // External / pilot personal subscription OAuth agent (Google AI Ultra / Gemini OAuth / ChatGPT Codex / Claude personal OAuth via direct CLI, Pi, or OpenCode)
+  const oauthVendor = classifyDelegationOAuthVendor({
+    canonicalProviderId: classification.canonicalProviderId,
+    targetModel: input.targetModel,
+    provider: input.provider,
+  });
+
+  // External / pilot personal subscription OAuth agent (OpenAI Codex / Google AI Ultra / Gemini OAuth / Claude personal OAuth via direct CLI, Pi, or OpenCode)
   if (isMultiUserOrWebhookDelegationCaller(input.caller)) {
     const targetModelLower = input.targetModel?.trim().toLowerCase() ?? "";
     const isGoogleModelTarget =
@@ -1630,8 +1742,11 @@ export function evaluateDelegationSubscriptionGuard(input: {
         );
       }) === true;
     const isGooglePersonalChannel =
+      oauthVendor === "google_personal" ||
       classification.canonicalProviderId === "gemini" ||
       (classification.canonicalProviderId === "pi" &&
+        oauthVendor !== "codex_chatgpt" &&
+        oauthVendor !== "anthropic_claude" &&
         (targetModelLower.length === 0 || isGoogleModelTarget)) ||
       (classification.canonicalProviderId === "opencode" &&
         (isGoogleModelTarget || (targetModelLower.length === 0 && catalogHasGooglePersonal)));
@@ -1654,7 +1769,34 @@ export function evaluateDelegationSubscriptionGuard(input: {
     };
   }
 
+  // OpenAI Codex ChatGPT subscription OAuth (direct `codex` CLI or Pi/OpenCode `openai-codex`/`chatgpt`):
+  // single-user interactive AND local unattended delegation allowed directly without waiver under 2026 terms.
+  if (oauthVendor === "codex_chatgpt") {
+    return {
+      allowed: true,
+      dispatchPolicy: "direct",
+      authMode: "subscription_oauth",
+      providerId: classification.canonicalProviderId,
+      targetIsAntigravity: false,
+    };
+  }
+
+  // Google AI Ultra / Gemini CLI personal OAuth:
+  // single-user interactive collaboration/delegation allowed directly without waiver;
+  // unattended background runs (cron / scheduled tasks / overnight) still require signed waiver + Switch B.
+  if (oauthVendor === "google_personal" && !isUnattendedDelegationCaller(input.caller)) {
+    return {
+      allowed: true,
+      dispatchPolicy: "direct",
+      authMode: "subscription_oauth",
+      providerId: classification.canonicalProviderId,
+      targetIsAntigravity: false,
+    };
+  }
+
   if (!(waiver.signed && waiver.allowExternalSubscriptionAgentsInSwarm)) {
+    const isUnattendedGoogle =
+      oauthVendor === "google_personal" && isUnattendedDelegationCaller(input.caller);
     return {
       allowed: false,
       dispatchPolicy: "waiver_required",
@@ -1664,8 +1806,12 @@ export function evaluateDelegationSubscriptionGuard(input: {
       providerId: classification.canonicalProviderId,
       authMode: "subscription_oauth",
       targetIsAntigravity: false,
-      constraint: `Requires signed subscription waiver for personal OAuth delegation (${SUBSCRIPTION_WAIVER_SETTINGS_ROUTE}).`,
-      message: `ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED (EXTERNAL_SUBSCRIPTION_SWARM_LOCKED): Provider "${classification.canonicalProviderId}" runs on a personal subscription OAuth account, which is locked for cross-agent delegation by default. Use API key / custom endpoint / CCS / Magpie mode for direct dispatch, or sign the Subscription Risk Waiver in Settings → Providers (${SUBSCRIPTION_WAIVER_SETTINGS_ROUTE}).`,
+      constraint: isUnattendedGoogle
+        ? `Unattended background delegation on Google personal subscription requires signed waiver + Switch B (${SUBSCRIPTION_WAIVER_SETTINGS_ROUTE}).`
+        : `Requires signed subscription waiver for personal OAuth delegation (${SUBSCRIPTION_WAIVER_SETTINGS_ROUTE}).`,
+      message: isUnattendedGoogle
+        ? `ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED (EXTERNAL_SUBSCRIPTION_SWARM_LOCKED): Provider "${classification.canonicalProviderId}" runs on a personal Google AI Ultra / Google OAuth subscription. Single-user interactive collaboration is allowed without waiver, while unattended scheduled/overnight delegation remains locked by default. Use GEMINI_API_KEY / API-key mode or sign the Subscription Risk Waiver in Settings → Providers (${SUBSCRIPTION_WAIVER_SETTINGS_ROUTE}).`
+        : `ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED (EXTERNAL_SUBSCRIPTION_SWARM_LOCKED): Provider "${classification.canonicalProviderId}" runs on a personal subscription OAuth account, which is locked for cross-agent delegation by default under vendor terms. Use API key / custom endpoint / CCS / Magpie mode for direct dispatch, or sign the Subscription Risk Waiver in Settings → Providers (${SUBSCRIPTION_WAIVER_SETTINGS_ROUTE}).`,
     };
   }
 

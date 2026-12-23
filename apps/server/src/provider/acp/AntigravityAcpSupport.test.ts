@@ -190,6 +190,48 @@ describe("Antigravity Auto", () => {
       }
     },
   );
+
+  it("auto-allows compound read-only inspection commands in Plan Mode and escalates non-whitelisted calls to ask instead of silent deny", () => {
+    const planPolicy = {
+      runtimeMode: "full-access" as const,
+      interactionMode: "plan" as const,
+      cwd: "/workspace",
+      approvalPolicy: "never",
+    };
+    const makeExec = (CommandLine: string): EffectAcpSchema.RequestPermissionRequest => ({
+      sessionId: "session-plan",
+      toolCall: {
+        toolCallId: "call-plan-exec",
+        title: "Run command",
+        kind: "execute",
+        rawInput: { CommandLine },
+      },
+      options: [
+        { optionId: "allow", name: "Allow", kind: "allow_once" },
+        { optionId: "stop-this-command", name: "Deny", kind: "reject_once" },
+      ],
+    });
+
+    expect(
+      antigravityPermissionDisposition(
+        planPolicy,
+        makeExec('git status -s; echo "=== LOG ==="; git log -n 5 --oneline'),
+      ),
+    ).toBe("allow");
+    // Unclassified / potentially mutating command in Plan Mode asks the user instead of silently
+    // answering `reject_once`, which causes `agy acp` to abort parallel tools and terminate the turn.
+    expect(antigravityPermissionDisposition(planPolicy, makeExec("node -e 'console.log(1)'"))).toBe(
+      "ask",
+    );
+    expect(antigravityPermissionDisposition(planPolicy, makeExec("rm -rf dist"))).toBe("ask");
+    // Explicit hard sandbox still returns deny.
+    expect(
+      antigravityPermissionDisposition(
+        { ...planPolicy, sandboxPolicy: { type: "readOnly" } },
+        makeExec("rm -rf dist"),
+      ),
+    ).toBe("deny");
+  });
 });
 
 describe("applyAntigravityAcpModelSelection", () => {

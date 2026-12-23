@@ -182,7 +182,47 @@ const PLAN_READONLY_FIRST_COMMANDS = new Set([
   "where.exe",
   "get-command",
   "gcm",
+  "test-path",
+  "get-item",
+  "gi",
+  "get-itemproperty",
+  "gp",
+  "resolve-path",
+  "split-path",
+  "get-filehash",
+  "du",
+  "df",
+  "realpath",
+  "readlink",
+  "basename",
+  "dirname",
+  "env",
+  "printenv",
+  "echo",
+  "write-output",
+  "write-host",
+  "printf",
   "git",
+  "gh",
+  "node",
+  "pnpm",
+  "npm",
+  "cargo",
+  "rustc",
+  "go",
+  "python",
+  "python3",
+]);
+
+const PLAN_READONLY_VERSION_ONLY_COMMANDS = new Set([
+  "node",
+  "pnpm",
+  "npm",
+  "cargo",
+  "rustc",
+  "go",
+  "python",
+  "python3",
 ]);
 
 const PLAN_READONLY_GIT_SUBCOMMANDS = new Set([
@@ -200,7 +240,22 @@ const PLAN_READONLY_GIT_SUBCOMMANDS = new Set([
   "cat-file",
   "worktree",
   "remote",
+  "blame",
+  "shortlog",
+  "rev-list",
+  "config",
 ]);
+
+const PLAN_READONLY_GH_RESOURCE_SUBCOMMANDS = new Set([
+  "pr",
+  "issue",
+  "release",
+  "run",
+  "repo",
+  "workflow",
+]);
+
+const PLAN_READONLY_GH_ACTIONS = new Set(["list", "view", "status", "diff", "checks"]);
 
 const PLAN_READONLY_PIPE_FILTERS = new Set([
   "select-object",
@@ -219,6 +274,8 @@ const PLAN_READONLY_PIPE_FILTERS = new Set([
   "select-string",
   "sls",
   "out-string",
+  "group-object",
+  "group",
   "grep",
   "rg",
   "findstr",
@@ -227,51 +284,280 @@ const PLAN_READONLY_PIPE_FILTERS = new Set([
   "wc",
   "uniq",
   "cut",
+  "tr",
+  "jq",
 ]);
 
-const SHELL_MUTATION_OR_CHAIN_PATTERN =
-  /(?:&&|\|\||;|`|\$\(|>>?|\d+>|&>|\b(?:rm|del|erase|rd|rmdir|mv|move|cp|copy|ren|rename|mkdir|md|ni|new-item|set-content|add-content|out-file|remove-item|move-item|copy-item|clear-content|chmod|chown|touch|tee|sed\s+-i)\b)/iu;
+const SHELL_UNSAFE_OPERATORS_OR_MUTATIONS =
+  /(?:`|\$\(|\b(?:rm|del|erase|rd|rmdir|mv|move|cp|copy|ren|rename|mkdir|md|ni|new-item|set-content|add-content|out-file|remove-item|move-item|copy-item|clear-content|chmod|chown|touch|tee|tee-object|iex|invoke-expression|invoke-restmethod|invoke-webrequest|start-process|saps)\b|\bsed\s+-i\b)/iu;
 
-function extractOperationCommandLine(operation: AcpPolicyOperation): string | null {
-  const raw = unknownRecord(operation.rawInput);
-  if (raw) {
-    for (const key of ["CommandLine", "commandLine", "command", "cmd", "script"]) {
-      const value = raw[key];
-      if (typeof value === "string" && value.trim().length > 0) {
-        return value.trim();
-      }
-    }
-  }
-  const title = operation.title?.trim();
-  if (title && title.length > 0) {
-    const quoted = /^Run(?:ning)?\s+(?:command\s+)?"([^"]+)"\??$/iu.exec(title);
-    if (quoted?.[1]) return quoted[1].trim();
-  }
-  return null;
-}
+// Matches file-writing redirections while ignoring harmless stream merges (`2>&1`, `1>&2`) and null sinks (`2>$null`, `2>/dev/null`, `2>NUL`).
+const SHELL_FILE_REDIRECTION_PATTERN = /(?:>>?|\d+>|&>|\*>)/u;
+const HARMLESS_STREAM_REDIRECTION_PATTERN =
+  /(?:^|\s)(?:2>&1|1>&2|2>\s*(?:\$null|\/dev\/null|nul))(?=$|\s|[;|&])/giu;
 
 /**
- * Strictly validates that an execute command in Plan Mode is purely read-only inspection
- * (e.g. `Get-ChildItem -Force | Select-Object Name, Mode, Length`, `git status`, `rg ...`)
- * with zero redirection, chaining, subshells, or mutating flags.
+ * Splits a shell command by top-level delimiters (respecting single/double quotes and `{ ... }` blocks).
+ * Returns `null` if quotes or braces are unbalanced.
  */
-export function isReadOnlyPlanInspectionCommand(commandLine: string): boolean {
-  const trimmed = commandLine.trim();
-  if (trimmed.length === 0 || trimmed.length > 2_000) return false;
-  if (/[\r\n]/.test(trimmed)) return false;
-  if (SHELL_MUTATION_OR_CHAIN_PATTERN.test(trimmed)) return false;
+function splitShellTopLevel(
+  input: string,
+  mode: "statements" | "pipeline",
+): ReadonlyArray<string> | null {
+  const parts: string[] = [];
+  let current = "";
+  let inSingle = false;
+  let inDouble = false;
+  let braceDepth = 0;
 
-  const stages = trimmed.split("|").map((stage) => stage.trim());
-  if (stages.length === 0 || stages.some((stage) => stage.length === 0)) return false;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i]!;
+    const next = input[i + 1];
+
+    if (inSingle) {
+      current += ch;
+      if (ch === "'") inSingle = false;
+      continue;
+    }
+    if (inDouble) {
+      if (ch === "\\" && next !== undefined) {
+        current += ch + next;
+        i += 1;
+        continue;
+      }
+      current += ch;
+      if (ch === '"') inDouble = false;
+      continue;
+    }
+
+    if (ch === "'") {
+      inSingle = true;
+      current += ch;
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      current += ch;
+      continue;
+    }
+    if (ch === "{") {
+      braceDepth += 1;
+      current += ch;
+      continue;
+    }
+    if (ch === "}") {
+      if (braceDepth === 0) return null;
+      braceDepth -= 1;
+      current += ch;
+      continue;
+    }
+
+    if (braceDepth === 0) {
+      if (mode === "statements") {
+        if (ch === ";" || ch === "\n" || ch === "\r") {
+          parts.push(current);
+          current = "";
+          continue;
+        }
+        if ((ch === "&" && next === "&") || (ch === "|" && next === "|")) {
+          parts.push(current);
+          current = "";
+          i += 1;
+          continue;
+        }
+      } else if (ch === "|" && next !== "|") {
+        parts.push(current);
+        current = "";
+        continue;
+      }
+    }
+
+    current += ch;
+  }
+
+  if (inSingle || inDouble || braceDepth !== 0) return null;
+  parts.push(current);
+  return parts;
+}
+
+/** Strips single- and double-quoted string literals so operator checks never misfire on echo/regex text. */
+function stripQuotedLiterals(input: string): string {
+  let out = "";
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i]!;
+    const next = input[i + 1];
+    if (inSingle) {
+      if (ch === "'") inSingle = false;
+      continue;
+    }
+    if (inDouble) {
+      if (ch === "\\" && next !== undefined) {
+        i += 1;
+        continue;
+      }
+      if (ch === '"') inDouble = false;
+      continue;
+    }
+    if (ch === "'") {
+      inSingle = true;
+      out += " ";
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      out += " ";
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+function tokenizeShellStage(stage: string): string[] {
+  const tokens: string[] = [];
+  let current = "";
+  let inSingle = false;
+  let inDouble = false;
+  let braceDepth = 0;
+
+  for (let i = 0; i < stage.length; i += 1) {
+    const ch = stage[i]!;
+    const next = stage[i + 1];
+    if (inSingle) {
+      current += ch;
+      if (ch === "'") inSingle = false;
+      continue;
+    }
+    if (inDouble) {
+      if (ch === "\\" && next !== undefined) {
+        current += ch + next;
+        i += 1;
+        continue;
+      }
+      current += ch;
+      if (ch === '"') inDouble = false;
+      continue;
+    }
+    if (ch === "'") {
+      inSingle = true;
+      current += ch;
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      current += ch;
+      continue;
+    }
+    if (ch === "{") {
+      braceDepth += 1;
+      current += ch;
+      continue;
+    }
+    if (ch === "}") {
+      braceDepth = Math.max(0, braceDepth - 1);
+      current += ch;
+      continue;
+    }
+    if (braceDepth === 0 && /\s/u.test(ch)) {
+      if (current.length > 0) {
+        tokens.push(current);
+        current = "";
+      }
+      continue;
+    }
+    current += ch;
+  }
+  if (current.length > 0) {
+    tokens.push(current);
+  }
+  return tokens;
+}
+
+function isReadOnlyGhInvocation(tokens: ReadonlyArray<string>): boolean {
+  const sub = tokens[1]?.toLowerCase();
+  if (!sub) return false;
+  if (sub === "api") {
+    for (let idx = 2; idx < tokens.length; idx += 1) {
+      const tok = tokens[idx]!;
+      if (
+        tok === "-f" ||
+        tok === "-F" ||
+        tok === "--field" ||
+        tok === "--raw-field" ||
+        tok === "--input" ||
+        tok.startsWith("--field=") ||
+        tok.startsWith("--raw-field=") ||
+        tok.startsWith("--input=")
+      ) {
+        return false;
+      }
+      if (tok === "-X" || tok === "--method") {
+        const method = tokens[idx + 1]?.replace(/^["']|["']$/g, "").toUpperCase();
+        if (method !== "GET" && method !== "HEAD") return false;
+        idx += 1;
+        continue;
+      }
+      if (tok.startsWith("--method=")) {
+        const method = tok
+          .slice("--method=".length)
+          .replace(/^["']|["']$/g, "")
+          .toUpperCase();
+        if (method !== "GET" && method !== "HEAD") return false;
+      }
+    }
+    return true;
+  }
+  if (sub === "search") {
+    const target = tokens[2]?.toLowerCase();
+    return (
+      target === "code" ||
+      target === "commits" ||
+      target === "issues" ||
+      target === "prs" ||
+      target === "repos"
+    );
+  }
+  if (PLAN_READONLY_GH_RESOURCE_SUBCOMMANDS.has(sub)) {
+    const action = tokens[2]?.toLowerCase();
+    return action !== undefined && PLAN_READONLY_GH_ACTIONS.has(action);
+  }
+  return false;
+}
+
+function isReadOnlyPlanSingleStatement(statement: string): boolean {
+  const withoutHarmlessRedir = statement.replace(HARMLESS_STREAM_REDIRECTION_PATTERN, " ").trim();
+  if (withoutHarmlessRedir.length === 0) return true;
+
+  const unquoted = stripQuotedLiterals(withoutHarmlessRedir);
+  if (SHELL_UNSAFE_OPERATORS_OR_MUTATIONS.test(unquoted)) return false;
+  if (SHELL_FILE_REDIRECTION_PATTERN.test(unquoted)) return false;
+
+  const stages = splitShellTopLevel(withoutHarmlessRedir, "pipeline");
+  if (stages === null || stages.length === 0 || stages.some((stage) => stage.trim().length === 0)) {
+    return false;
+  }
 
   for (let i = 0; i < stages.length; i += 1) {
-    const tokens = stages[i]!.match(/(?:"[^"]*"|'[^']*'|\S+)/g) ?? [];
+    const tokens = tokenizeShellStage(stages[i]!.trim());
     if (tokens.length === 0) return false;
     const rawHead = tokens[0]!.replace(/^["']|["']$/g, "");
     const head = rawHead.toLowerCase();
 
     if (i === 0) {
       if (!PLAN_READONLY_FIRST_COMMANDS.has(head)) return false;
+      if (PLAN_READONLY_VERSION_ONLY_COMMANDS.has(head)) {
+        const arg = tokens[1]?.toLowerCase();
+        if (tokens.length !== 2 || (arg !== "-v" && arg !== "--version" && arg !== "version")) {
+          return false;
+        }
+        continue;
+      }
+      if (head === "gh") {
+        if (!isReadOnlyGhInvocation(tokens)) return false;
+        continue;
+      }
       if (head === "git") {
         // Skip safe read-only global flags like `-C <dir>` or `--no-pager`
         let subIdx = 1;
@@ -294,6 +580,14 @@ export function isReadOnlyPlanInspectionCommand(commandLine: string): boolean {
           sub === "remote" &&
           tokens[subIdx + 1] &&
           !/^(?:-v|--verbose|show)$/i.test(tokens[subIdx + 1]!)
+        ) {
+          return false;
+        }
+        if (
+          sub === "config" &&
+          !tokens
+            .slice(subIdx + 1)
+            .some((arg) => /^(?:--get|--get-all|--list|-l|--show-origin)$/i.test(arg))
         ) {
           return false;
         }
@@ -329,6 +623,39 @@ export function isReadOnlyPlanInspectionCommand(commandLine: string): boolean {
     }
   }
   return true;
+}
+
+function extractOperationCommandLine(operation: AcpPolicyOperation): string | null {
+  const raw = unknownRecord(operation.rawInput);
+  if (raw) {
+    for (const key of ["CommandLine", "commandLine", "command", "cmd", "script"]) {
+      const value = raw[key];
+      if (typeof value === "string" && value.trim().length > 0) {
+        return value.trim();
+      }
+    }
+  }
+  const title = operation.title?.trim();
+  if (title && title.length > 0) {
+    const quoted = /^Run(?:ning)?\s+(?:command\s+)?"([^"]+)"\??$/iu.exec(title);
+    if (quoted?.[1]) return quoted[1].trim();
+  }
+  return null;
+}
+
+/**
+ * Strictly validates that an execute command (including compound `;` / `&&` / multiline
+ * read-only inspections and harmless `2>&1` merges) in Plan Mode is purely read-only
+ * with zero file redirection, subshells, or mutating commands/flags.
+ */
+export function isReadOnlyPlanInspectionCommand(commandLine: string): boolean {
+  const trimmed = commandLine.trim();
+  if (trimmed.length === 0 || trimmed.length > 4_000) return false;
+  const statements = splitShellTopLevel(trimmed, "statements");
+  if (statements === null) return false;
+  const nonEmpty = statements.map((part) => part.trim()).filter((part) => part.length > 0);
+  if (nonEmpty.length === 0) return false;
+  return nonEmpty.every(isReadOnlyPlanSingleStatement);
 }
 
 const PLAN_ARTIFACT_BRAIN_FILE_RE =

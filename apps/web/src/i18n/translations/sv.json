@@ -12292,11 +12292,7 @@
   "72338b6eca5584ff": "在 GitHub 审查源码",
   "6f12b76458e2ac1a": "Uppdatera leverantörsstatus",
   "c45458479459e3f9": "Chatt",
-  "2573e5f4c086ef0a": "Minimize to taskbar on close",
   "6d2f37cf004943c0": "Reset close window behavior to default",
-  "28b6b43fe5038b03": "Minimize to taskbar when closing window",
-  "3eda1a7c2dd3c52d": "When clicking the close button or closing the window, keep the app minimized in the taskbar to prevent accidental exits. Quit from the tray menu or inside the app to exit completely.",
-  "bc9502997853dbeb": "confirmation desktop app close window minimize taskbar tray accidental exit windows",
   "5cd196e8a85ce8da": "Descending",
   "5263925a7592ecb5": "Ascending",
   "9c7977caf081c71d": "ACP Agent",
@@ -12333,5 +12329,9 @@
   "d1b59788fccb5675": "I dag {tokens}",
   "f80ceae0d0e3b403": "7 d {tokens}",
   "146774bd3e4181b7": "Lägg till bokmärke",
-  "dcbc880dac615e65": "Ta bort bokmärke"
+  "dcbc880dac615e65": "Ta bort bokmärke",
+  "b43254f5ad58fd67": "Behåll i systemfältet vid stängning",
+  "989428fd10870c4a": "Behåll i systemfältet när fönstret stängs",
+  "33e19bee13c82e9d": "Döljer appen från aktivitetsfältet när fönstret stängs och låter den fortsätta köras i systemfältet. Stäng av för att avsluta appen när fönstret stängs.",
+  "52ef0dd2d3bd0bc5": "confirmation desktop app close window hide minimize taskbar system tray background exit quit windows"
 }

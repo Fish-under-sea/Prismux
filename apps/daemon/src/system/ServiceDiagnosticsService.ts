@@ -858,6 +858,7 @@ export class ServiceDiagnosticsService {
     } else {
       this.providerProbeService = new PrismuxProviderProbeService({
         coreRpcClient: options.coreRpcClient ?? options.t3RpcClient,
+        dataDir: options.dataDir,
         cliTimeoutMs: this.cliCheckTimeoutMs,
         ...(options.cliProbe ? { cliProbe: options.cliProbe } : {}),
         refreshEnv: this.refreshEnvFn,
