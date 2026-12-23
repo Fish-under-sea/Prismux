@@ -263,12 +263,17 @@ const PLAN_READONLY_PIPE_FILTERS = new Set([
   "where-object",
   "where",
   "?",
+  "foreach-object",
+  "foreach",
+  "%",
   "sort-object",
   "sort",
   "format-table",
   "ft",
   "format-list",
   "fl",
+  "format-custom",
+  "fc",
   "measure-object",
   "measure",
   "select-string",
@@ -276,6 +281,11 @@ const PLAN_READONLY_PIPE_FILTERS = new Set([
   "out-string",
   "group-object",
   "group",
+  "convertfrom-json",
+  "convertto-json",
+  "convertfrom-csv",
+  "convertfrom-stringdata",
+  "join-string",
   "grep",
   "rg",
   "findstr",
@@ -289,7 +299,13 @@ const PLAN_READONLY_PIPE_FILTERS = new Set([
 ]);
 
 const SHELL_UNSAFE_OPERATORS_OR_MUTATIONS =
-  /(?:`|\$\(|\b(?:rm|del|erase|rd|rmdir|mv|move|cp|copy|ren|rename|mkdir|md|ni|new-item|set-content|add-content|out-file|remove-item|move-item|copy-item|clear-content|chmod|chown|touch|tee|tee-object|iex|invoke-expression|invoke-restmethod|invoke-webrequest|start-process|saps)\b|\bsed\s+-i\b)/iu;
+  /(?:`|\$\(|(?:^|[;|&({\r\n])\s*(?:rm|del|erase|rd|rmdir|mv|move|cp|copy|ren|rename|mkdir|md|ni|new-item|set-content|add-content|out-file|remove-item|move-item|copy-item|clear-content|rename-item|set-item|set-itemproperty|chmod|chown|touch|tee|tee-object|iex|invoke-expression|invoke-restmethod|invoke-webrequest|start-process|saps)\b|(?:^|[;|&({\r\n])\s*sed\s+[^;|&]*-i\b|::\s*(?:WriteAllText|WriteAllBytes|WriteAllLines|AppendAllText|Delete|Move|Copy|Create|CreateDirectory)\b)/iu;
+
+const SHELL_PLAN_BLOCKING_UNQUOTED_MUTATION_PATTERN =
+  /(?:(?:^|[;|&({\r\n])\s*(?:rm|del|erase|rd|rmdir|mv|move|cp|copy|ren|rename|mkdir|md|ni|new-item|set-content|add-content|out-file|remove-item|move-item|copy-item|clear-content|rename-item|set-item|set-itemproperty|chmod|chown|touch|tee|tee-object|iex|invoke-expression|start-process|saps|kill|stop-process|taskkill)\b|(?:^|[;|&({\r\n])\s*sed\s+[^;|&]*-i\b|::\s*(?:WriteAllText|WriteAllBytes|WriteAllLines|AppendAllText|Delete|Move|Copy|Create|CreateDirectory)\b|(?:^|[;|&({\r\n])\s*git\s+(?:-\S+\s+)*(?:add|commit|push|pull|checkout|switch|reset|merge|rebase|cherry-pick|revert|clean|apply|stash|am|rm|mv|init|clone)\b|(?:^|[;|&({\r\n])\s*git\s+(?:-\S+\s+)*branch\s+[^;|&]*-(?:d|D|m|M|c|C|f|--delete|--move|--copy|--force)\b|(?:^|[;|&({\r\n])\s*git\s+(?:-\S+\s+)*tag\s+[^;|&]*-(?:a|d|f|s|m|--delete|--force|--annotate|--sign)\b|(?:^|[;|&({\r\n])\s*gh\s+(?:pr|issue|release)\s+(?:create|edit|close|reopen|merge|delete|comment|review|upload)\b|(?:^|[;|&({\r\n])\s*gh\s+api\b[^;|&]*(?:\s-(?:f|F)\b|\s--(?:field|raw-field|input)\b|\s(?:-X|--method)(?:\s+|=)["']?(?:POST|PUT|PATCH|DELETE)\b)|(?:^|[;|&({\r\n])\s*(?:npm|pnpm|yarn|bun|pip|pip3|uv|cargo|go)\s+(?:install|i|add|remove|rm|uninstall|publish|unpublish|update|upgrade|ci|link|unlink|init)\b|(?:^|[;|&({\r\n])\s*(?:curl|wget)\b[^;|&]*(?:\s(?:-X|--request)(?:\s+|=)["']?(?:POST|PUT|PATCH|DELETE)\b|\s-(?:d|F|o|O)\b|\s--(?:data|data-raw|data-binary|form|output)\b))/iu;
+
+const SHELL_PLAN_BLOCKING_INLINE_SCRIPT_MUTATION_PATTERN =
+  /(?:\b(?:writeFileSync|appendFileSync|unlinkSync|rmSync|rmdirSync|mkdirSync|renameSync|copyFileSync|writeFile|appendFile|unlink)\s*\(|::\s*(?:WriteAllText|WriteAllBytes|WriteAllLines|AppendAllText|Delete|Move|Copy|Create|CreateDirectory)\b|\bopen\s*\([^)]*,\s*["'][wax+]|\bshutil\.(?:rmtree|move|copy)\s*\(|\bos\.(?:remove|unlink|rmdir|rename|makedirs|mkdir)\s*\()/iu;
 
 // Matches file-writing redirections while ignoring harmless stream merges (`2>&1`, `1>&2`) and null sinks (`2>$null`, `2>/dev/null`, `2>NUL`).
 const SHELL_FILE_REDIRECTION_PATTERN = /(?:>>?|\d+>|&>|\*>)/u;
@@ -297,8 +313,8 @@ const HARMLESS_STREAM_REDIRECTION_PATTERN =
   /(?:^|\s)(?:2>&1|1>&2|2>\s*(?:\$null|\/dev\/null|nul))(?=$|\s|[;|&])/giu;
 
 /**
- * Splits a shell command by top-level delimiters (respecting single/double quotes and `{ ... }` blocks).
- * Returns `null` if quotes or braces are unbalanced.
+ * Splits a shell command by top-level delimiters (respecting quotes, `{ ... }`, and `( ... )`).
+ * Returns `null` if quotes, braces, or parentheses are unbalanced.
  */
 function splitShellTopLevel(
   input: string,
@@ -309,6 +325,7 @@ function splitShellTopLevel(
   let inSingle = false;
   let inDouble = false;
   let braceDepth = 0;
+  let parenDepth = 0;
 
   for (let i = 0; i < input.length; i += 1) {
     const ch = input[i]!;
@@ -320,7 +337,7 @@ function splitShellTopLevel(
       continue;
     }
     if (inDouble) {
-      if (ch === "\\" && next !== undefined) {
+      if ((ch === "\\" || ch === "`") && next !== undefined) {
         current += ch + next;
         i += 1;
         continue;
@@ -351,8 +368,19 @@ function splitShellTopLevel(
       current += ch;
       continue;
     }
+    if (ch === "(") {
+      parenDepth += 1;
+      current += ch;
+      continue;
+    }
+    if (ch === ")") {
+      if (parenDepth === 0) return null;
+      parenDepth -= 1;
+      current += ch;
+      continue;
+    }
 
-    if (braceDepth === 0) {
+    if (braceDepth === 0 && parenDepth === 0) {
       if (mode === "statements") {
         if (ch === ";" || ch === "\n" || ch === "\r") {
           parts.push(current);
@@ -375,7 +403,7 @@ function splitShellTopLevel(
     current += ch;
   }
 
-  if (inSingle || inDouble || braceDepth !== 0) return null;
+  if (inSingle || inDouble || braceDepth !== 0 || parenDepth !== 0) return null;
   parts.push(current);
   return parts;
 }
@@ -393,7 +421,7 @@ function stripQuotedLiterals(input: string): string {
       continue;
     }
     if (inDouble) {
-      if (ch === "\\" && next !== undefined) {
+      if ((ch === "\\" || ch === "`") && next !== undefined) {
         i += 1;
         continue;
       }
@@ -421,6 +449,7 @@ function tokenizeShellStage(stage: string): string[] {
   let inSingle = false;
   let inDouble = false;
   let braceDepth = 0;
+  let parenDepth = 0;
 
   for (let i = 0; i < stage.length; i += 1) {
     const ch = stage[i]!;
@@ -431,7 +460,7 @@ function tokenizeShellStage(stage: string): string[] {
       continue;
     }
     if (inDouble) {
-      if (ch === "\\" && next !== undefined) {
+      if ((ch === "\\" || ch === "`") && next !== undefined) {
         current += ch + next;
         i += 1;
         continue;
@@ -460,7 +489,17 @@ function tokenizeShellStage(stage: string): string[] {
       current += ch;
       continue;
     }
-    if (braceDepth === 0 && /\s/u.test(ch)) {
+    if (ch === "(") {
+      parenDepth += 1;
+      current += ch;
+      continue;
+    }
+    if (ch === ")") {
+      parenDepth = Math.max(0, parenDepth - 1);
+      current += ch;
+      continue;
+    }
+    if (braceDepth === 0 && parenDepth === 0 && /\s/u.test(ch)) {
       if (current.length > 0) {
         tokens.push(current);
         current = "";
@@ -526,13 +565,97 @@ function isReadOnlyGhInvocation(tokens: ReadonlyArray<string>): boolean {
   return false;
 }
 
-function isReadOnlyPlanSingleStatement(statement: string): boolean {
+const POWERSHELL_LOCAL_ASSIGNMENT_RE = /^\$[A-Za-z_][A-Za-z0-9_]*\s*=\s*(.+)$/su;
+const POWERSHELL_READONLY_VALUE_EXPR_RE =
+  /^(?:\$[A-Za-z_][A-Za-z0-9_]*|\(\s*\$[A-Za-z_][A-Za-z0-9_]*(?:[^;|&()]*|\([^()]*\))*\s*\))(?:\s*(?:\.[A-Za-z_][A-Za-z0-9_]*|\[[^\]]+\]|-(?:split|join|replace|match|notmatch|cmatch|imatch|eq|ne|gt|lt|ge|le|contains|in|like|notlike)\b(?:\s+(?:"(?:[^"`\\]|\\.|`.)*"|'[^']*'|\$[A-Za-z0-9_.]+|\d+))?|\+\s*(?:"(?:[^"`\\]|\\.|`.)*"|'[^']*'|\$[A-Za-z0-9_.]+|\d+)))*$/iu;
+
+function extractBalancedPrefix(
+  input: string,
+  open: "(" | "{",
+  close: ")" | "}",
+): { readonly inner: string; readonly rest: string } | null {
+  if (!input.startsWith(open)) return null;
+  let depth = 0;
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i]!;
+    const next = input[i + 1];
+    if (inSingle) {
+      if (ch === "'") inSingle = false;
+      continue;
+    }
+    if (inDouble) {
+      if ((ch === "\\" || ch === "`") && next !== undefined) {
+        i += 1;
+        continue;
+      }
+      if (ch === '"') inDouble = false;
+      continue;
+    }
+    if (ch === "'") {
+      inSingle = true;
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      continue;
+    }
+    if (ch === open) depth += 1;
+    else if (ch === close) {
+      depth -= 1;
+      if (depth === 0) {
+        return { inner: input.slice(1, i), rest: input.slice(i + 1) };
+      }
+    }
+  }
+  return null;
+}
+
+function isReadOnlyPlanSingleStatement(statement: string, depth = 0): boolean {
+  if (depth > 4) return false;
   const withoutHarmlessRedir = statement.replace(HARMLESS_STREAM_REDIRECTION_PATTERN, " ").trim();
-  if (withoutHarmlessRedir.length === 0) return true;
+  if (withoutHarmlessRedir.length === 0 || withoutHarmlessRedir.startsWith("#")) return true;
 
   const unquoted = stripQuotedLiterals(withoutHarmlessRedir);
   if (SHELL_UNSAFE_OPERATORS_OR_MUTATIONS.test(unquoted)) return false;
   if (SHELL_FILE_REDIRECTION_PATTERN.test(unquoted)) return false;
+
+  // Read-only PowerShell `if (<cond>) { <body> }` guard (e.g. `if ($idx) { $p[...] -join "`n" }`)
+  if (/^if\s*\(/iu.test(withoutHarmlessRedir)) {
+    const afterIf = withoutHarmlessRedir.slice(withoutHarmlessRedir.indexOf("("));
+    const cond = extractBalancedPrefix(afterIf, "(", ")");
+    if (!cond) return false;
+    const afterCond = cond.rest.trim();
+    const body = extractBalancedPrefix(afterCond, "{", "}");
+    if (!body || body.rest.trim().length > 0) return false;
+    const condExpr = cond.inner.trim();
+    const condOk =
+      /^(?:!|-not\s+)?\$[A-Za-z_][A-Za-z0-9_.]*(?:\s+-(?:eq|ne|gt|lt|ge|le|match|like)\s+(?:\$[A-Za-z0-9_.]+|\d+|"(?:[^"`\\]|\\.|`.)*"|'[^']*'))?$/iu.test(
+        condExpr,
+      ) || isReadOnlyPlanSingleStatement(condExpr, depth + 1);
+    if (!condOk) return false;
+    const bodyStatements = splitShellTopLevel(body.inner.trim(), "statements");
+    if (bodyStatements === null) return false;
+    const nonEmptyBody = bodyStatements.map((s) => s.trim()).filter((s) => s.length > 0);
+    return (
+      nonEmptyBody.length > 0 &&
+      nonEmptyBody.every((part) => isReadOnlyPlanSingleStatement(part, depth + 1))
+    );
+  }
+
+  // Local PowerShell variable assignment: `$var = <read-only pipeline or parenthesized query>`
+  const assignmentMatch = POWERSHELL_LOCAL_ASSIGNMENT_RE.exec(withoutHarmlessRedir);
+  if (assignmentMatch?.[1]) {
+    const rhs = assignmentMatch[1].trim();
+    if (rhs.startsWith("(")) {
+      const paren = extractBalancedPrefix(rhs, "(", ")");
+      if (paren && /^(?:\.[A-Za-z_][A-Za-z0-9_]*|\[[^\]]+\])*$/u.test(paren.rest.trim())) {
+        return isReadOnlyPlanSingleStatement(paren.inner.trim(), depth + 1);
+      }
+    }
+    return isReadOnlyPlanSingleStatement(rhs, depth + 1);
+  }
 
   const stages = splitShellTopLevel(withoutHarmlessRedir, "pipeline");
   if (stages === null || stages.length === 0 || stages.some((stage) => stage.trim().length === 0)) {
@@ -540,12 +663,16 @@ function isReadOnlyPlanSingleStatement(statement: string): boolean {
   }
 
   for (let i = 0; i < stages.length; i += 1) {
-    const tokens = tokenizeShellStage(stages[i]!.trim());
+    const stageText = stages[i]!.trim();
+    const tokens = tokenizeShellStage(stageText);
     if (tokens.length === 0) return false;
     const rawHead = tokens[0]!.replace(/^["']|["']$/g, "");
     const head = rawHead.toLowerCase();
 
     if (i === 0) {
+      if (POWERSHELL_READONLY_VALUE_EXPR_RE.test(stageText)) {
+        continue;
+      }
       if (!PLAN_READONLY_FIRST_COMMANDS.has(head)) return false;
       if (PLAN_READONLY_VERSION_ONLY_COMMANDS.has(head)) {
         const arg = tokens[1]?.toLowerCase();
@@ -625,10 +752,22 @@ function isReadOnlyPlanSingleStatement(statement: string): boolean {
   return true;
 }
 
+/** Returns true when a shell command contains explicit write/delete/git-mutate/install intent blocked in Plan Mode. */
+export function hasPlanBlockingShellMutation(commandLine: string): boolean {
+  const withoutHarmlessRedir = commandLine.replace(HARMLESS_STREAM_REDIRECTION_PATTERN, " ").trim();
+  if (withoutHarmlessRedir.length === 0) return false;
+  const unquoted = stripQuotedLiterals(withoutHarmlessRedir);
+  return (
+    SHELL_FILE_REDIRECTION_PATTERN.test(unquoted) ||
+    SHELL_PLAN_BLOCKING_UNQUOTED_MUTATION_PATTERN.test(unquoted) ||
+    SHELL_PLAN_BLOCKING_INLINE_SCRIPT_MUTATION_PATTERN.test(withoutHarmlessRedir)
+  );
+}
+
 function extractOperationCommandLine(operation: AcpPolicyOperation): string | null {
   const raw = unknownRecord(operation.rawInput);
   if (raw) {
-    for (const key of ["CommandLine", "commandLine", "command", "cmd", "script"]) {
+    for (const key of ["CommandLine", "commandLine", "command_line", "command", "cmd", "script"]) {
       const value = raw[key];
       if (typeof value === "string" && value.trim().length > 0) {
         return value.trim();
@@ -645,17 +784,17 @@ function extractOperationCommandLine(operation: AcpPolicyOperation): string | nu
 
 /**
  * Strictly validates that an execute command (including compound `;` / `&&` / multiline
- * read-only inspections and harmless `2>&1` merges) in Plan Mode is purely read-only
- * with zero file redirection, subshells, or mutating commands/flags.
+ * read-only inspections and PowerShell variable/slice/ForEach-Object pipelines) in Plan Mode
+ * is purely read-only with zero file redirection or mutating commands/flags.
  */
 export function isReadOnlyPlanInspectionCommand(commandLine: string): boolean {
   const trimmed = commandLine.trim();
-  if (trimmed.length === 0 || trimmed.length > 4_000) return false;
+  if (trimmed.length === 0 || trimmed.length > 8_000) return false;
   const statements = splitShellTopLevel(trimmed, "statements");
   if (statements === null) return false;
   const nonEmpty = statements.map((part) => part.trim()).filter((part) => part.length > 0);
   if (nonEmpty.length === 0) return false;
-  return nonEmpty.every(isReadOnlyPlanSingleStatement);
+  return nonEmpty.every((part) => isReadOnlyPlanSingleStatement(part, 0));
 }
 
 const PLAN_ARTIFACT_BRAIN_FILE_RE =
@@ -740,6 +879,18 @@ function acpOperationDisposition(
       const commandLine = extractOperationCommandLine(operation);
       if (commandLine !== null && isReadOnlyPlanInspectionCommand(commandLine)) {
         return acpReadDisposition(runtimePolicy);
+      }
+      // Under explicit full-access without a hard sandbox, allow non-mutating shell inspection in Plan Mode.
+      const sandboxType = unknownRecord(runtimePolicy.sandboxPolicy)?.type;
+      if (
+        runtimePolicy.runtimeMode === "full-access" &&
+        !acpPolicyRequiresApproval(runtimePolicy) &&
+        sandboxType !== "readOnly" &&
+        sandboxType !== "workspaceWrite" &&
+        commandLine !== null &&
+        !hasPlanBlockingShellMutation(commandLine)
+      ) {
+        return "allow";
       }
     }
     if (isAllowedPlanArtifactWrite(runtimePolicy, operation)) {

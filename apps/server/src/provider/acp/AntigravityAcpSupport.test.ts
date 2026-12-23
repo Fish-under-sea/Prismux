@@ -218,12 +218,33 @@ describe("Antigravity Auto", () => {
         makeExec('git status -s; echo "=== LOG ==="; git log -n 5 --oneline'),
       ),
     ).toBe("allow");
-    // Unclassified / potentially mutating command in Plan Mode asks the user instead of silently
-    // answering `reject_once`, which causes `agy acp` to abort parallel tools and terminate the turn.
+    // PowerShell read-only inspection & non-mutating scripts under full-access + Plan Mode auto-allow.
+    expect(
+      antigravityPermissionDisposition(
+        planPolicy,
+        makeExec(
+          '$c = gh api "repos/concord-net/concord/contents/docs/compatibility.md" --jq \'.content\' | ForEach-Object { [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($_)) }; ($c -split "`n")[1472..1645] -join "`n"',
+        ),
+      ),
+    ).toBe("allow");
     expect(antigravityPermissionDisposition(planPolicy, makeExec("node -e 'console.log(1)'"))).toBe(
-      "ask",
+      "allow",
     );
+    // In approval-required + Plan Mode, unclassified eval scripts ask instead of silent reject_once.
+    expect(
+      antigravityPermissionDisposition(
+        { ...planPolicy, runtimeMode: "approval-required", approvalPolicy: undefined },
+        makeExec("node -e 'console.log(1)'"),
+      ),
+    ).toBe("ask");
+    // Mutating / destructive commands in Plan Mode still ask (never silently auto-allow or silent-deny kill).
     expect(antigravityPermissionDisposition(planPolicy, makeExec("rm -rf dist"))).toBe("ask");
+    expect(
+      antigravityPermissionDisposition(
+        planPolicy,
+        makeExec(`node -e "require('node:fs').writeFileSync('a.txt', 'hi')"`),
+      ),
+    ).toBe("ask");
     // Explicit hard sandbox still returns deny.
     expect(
       antigravityPermissionDisposition(
