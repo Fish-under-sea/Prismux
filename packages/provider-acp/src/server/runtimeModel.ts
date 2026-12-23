@@ -818,7 +818,7 @@ function extractCommandFromTitle(title: string | undefined): string | undefined 
   if (!title) {
     return undefined;
   }
-  const match = /`([^`]+)`/.exec(title);
+  const match = /(?:^|\s)`([^`]+)`(?=$|\s|[?.!,;:])/.exec(title);
   return match?.[1]?.trim() || undefined;
 }
 
@@ -828,9 +828,11 @@ function extractToolCallCommand(
   kind: string | undefined,
 ): string | undefined {
   if (isRecord(rawInput)) {
-    const directCommand = normalizeCommandValue(rawInput.command);
-    if (directCommand) {
-      return directCommand;
+    for (const key of ["command", "CommandLine", "commandLine", "command_line", "cmd", "script"]) {
+      const directCommand = normalizeCommandValue(rawInput[key]);
+      if (directCommand) {
+        return directCommand;
+      }
     }
     const executable = typeof rawInput.executable === "string" ? rawInput.executable.trim() : "";
     const args = normalizeCommandValue(rawInput.args);
@@ -1575,13 +1577,21 @@ export function embeddedTerminalIdsFromSessionUpdate(
   return terminalIds.length === 0 ? undefined : { toolCallId: update.toolCallId, terminalIds };
 }
 
-/** ACP lets a permission request name its tool call by ID only; omitted (not null) fields come from the tracked call. */
+/** ACP lets a permission request name its tool call by ID only; omitted or empty rawInput inherits from tracked. */
 export function withTrackedPermissionToolCall(
   params: EffectAcpSchema.RequestPermissionRequest,
   tracked: AcpToolCallState | undefined,
 ): EffectAcpSchema.RequestPermissionRequest {
   if (tracked === undefined) return params;
   const { title, kind, rawInput } = params.toolCall;
+  const emptyRawInput =
+    rawInput === undefined || (isRecord(rawInput) && Object.keys(rawInput).length === 0);
+  const trackedRawInput =
+    tracked.data.rawInput !== undefined
+      ? tracked.data.rawInput
+      : typeof tracked.command === "string" && tracked.command.trim().length > 0
+        ? { command: tracked.command }
+        : undefined;
   return {
     ...params,
     toolCall: {
@@ -1591,9 +1601,7 @@ export function withTrackedPermissionToolCall(
         : {}),
       // Unrecognised kinds map to command approvals, so only a tracked execute kind may grant execution.
       ...(kind === undefined && tracked.kind === "execute" ? { kind: "execute" as const } : {}),
-      ...(rawInput === undefined && tracked.data.rawInput !== undefined
-        ? { rawInput: tracked.data.rawInput }
-        : {}),
+      ...(emptyRawInput && trackedRawInput !== undefined ? { rawInput: trackedRawInput } : {}),
     },
   };
 }

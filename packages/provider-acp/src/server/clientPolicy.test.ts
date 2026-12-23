@@ -495,6 +495,44 @@ describe("client terminal disposition", () => {
       ),
       "allow",
     );
+    assert.equal(
+      acpPermissionDisposition(
+        planPolicy,
+        execReq(
+          `Write-Host "=== concord ==="; $c = gh api "repos/concord-net/concord/contents/docs/compatibility.md" --jq '.content' | ForEach-Object { [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($_)) }; ($c -split "\`n")[1472..1645] -join "\`n"`,
+        ),
+      ),
+      "allow",
+    );
+    assert.equal(
+      acpPermissionDisposition(
+        planPolicy,
+        execReq(
+          `Write-Host "=== patch ==="; $p = Get-Content plugins/magpie/patches/foo.patch; $idx = ($p | Select-String -Pattern 'func Ensure' | Select-Object -First 1).LineNumber; if ($idx) { $p[($idx-1)..($idx+90)] -join "\`n" }`,
+        ),
+      ),
+      "allow",
+    );
+    // In full-access + Plan Mode (no hard sandbox), non-mutating inspection scripts auto-allow,
+    // while explicit writes/mutations stay denied; in approval-required + Plan Mode, unknown scripts stay denied.
+    assert.equal(
+      acpPermissionDisposition(planPolicy, execReq("node -e 'console.log(1)'")),
+      "allow",
+    );
+    assert.equal(
+      acpPermissionDisposition(
+        { ...planPolicy, runtimeMode: "approval-required", approvalPolicy: undefined },
+        execReq("node -e 'console.log(1)'"),
+      ),
+      "deny",
+    );
+    assert.equal(
+      acpPermissionDisposition(
+        planPolicy,
+        execReq(`node -e "require('node:fs').writeFileSync('a.txt', 'hi')"`),
+      ),
+      "deny",
+    );
     assert.equal(acpPermissionDisposition(planPolicy, execReq("rm -rf dist")), "deny");
     assert.equal(
       acpPermissionDisposition(planPolicy, execReq("Get-ChildItem > listing.txt")),
@@ -515,6 +553,13 @@ describe("client terminal disposition", () => {
       acpPermissionDisposition(
         planPolicy,
         execReq("Get-ChildItem | Where-Object { Remove-Item $_ }"),
+      ),
+      "deny",
+    );
+    assert.equal(
+      acpPermissionDisposition(
+        planPolicy,
+        execReq("Get-ChildItem | ForEach-Object { Remove-Item $_ }"),
       ),
       "deny",
     );

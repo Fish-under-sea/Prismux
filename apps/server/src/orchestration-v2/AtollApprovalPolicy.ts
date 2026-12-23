@@ -93,10 +93,14 @@ function detailOf(prompt: string) {
 const privateOrAmbiguous =
   /[\u0000-\u0009\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]|\b(?:AskUserQuestion|ExitPlanMode|EnterPlanMode|password|passwd|authorization|cookie|bearer)\b|(?:secret|private[_-]?key|api[_-]?key|[_-]token)\b|(?:^|[\s\\/])(?:\.env\b|\.ssh\b|id_rsa\b)|(?:…|\.\.\.)\s*$|^\s*\+\d+\s+more\s*$|(?:BEGIN .*PRIVATE KEY|diff --git|@@ -\d)/im;
 
+// Never bridge opaque placeholder command labels to Atoll without the actual command body.
+const opaqueCommandPlaceholder = /^(?:ran|run|running)\s+command\??$|^tool$|^terminal$/i;
+
 export function approvalPurpose(item: Approval) {
   const { prompt, reason, title, appName, options, requestKind } = item;
   if (
     !prompt?.trim() ||
+    (requestKind === "command" && opaqueCommandPlaceholder.test(prompt.trim())) ||
     requestKind === "mcp-elicitation" ||
     item.fullAccessOverride ||
     (options &&

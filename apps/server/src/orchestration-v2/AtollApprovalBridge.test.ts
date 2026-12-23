@@ -120,6 +120,8 @@ describe("上岛边界", () => {
       '{"command":"ls","networkApprovalContext":{"host":"example.test"}}',
       '{"fileSystem":{"read":["/w/scope"]}}',
       'Write: {"file_path":"demo.txt","content":"private"}',
+      "Ran command",
+      "Run command",
     ])
       expect(approvalPurpose({ ...item, prompt }), prompt).toBeUndefined();
     const prompt = JSON.stringify({ command: "printf check", cwd: "/w", timeout: 15 }, null, 2);

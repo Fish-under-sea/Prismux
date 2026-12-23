@@ -580,6 +580,47 @@ describe("AcpRuntimeModel", () => {
     expect(parsePermissionRequest(request).kind).toBe("unknown");
   });
 
+  it("extracts CommandLine from rawInput and inherits rawInput when permission request sends an empty object", () => {
+    const powershellCmd =
+      '$c = gh api "repos/concord-net/concord/contents/docs/compatibility.md"; ($c -split "`n")[1472..1645] -join "`n"';
+    const direct = parsePermissionRequest({
+      sessionId: "session-agy",
+      options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+      toolCall: {
+        toolCallId: "call-1",
+        title: "Ran command",
+        kind: "execute",
+        rawInput: { CommandLine: powershellCmd },
+      },
+    });
+    expect(direct.detail).toBe(powershellCmd);
+    expect(direct.toolCall?.command).toBe(powershellCmd);
+
+    const inherited = withTrackedPermissionToolCall(
+      {
+        sessionId: "session-agy",
+        options: [{ optionId: "allow-once", name: "Allow once", kind: "allow_once" }],
+        toolCall: {
+          toolCallId: "call-2",
+          title: "Ran command",
+          kind: "execute",
+          rawInput: {},
+        },
+      },
+      {
+        toolCallId: "call-2",
+        kind: "execute",
+        command: powershellCmd,
+        data: {
+          toolCallId: "call-2",
+          title: "Ran command",
+          rawInput: { CommandLine: powershellCmd },
+        },
+      },
+    );
+    expect(parsePermissionRequest(inherited).detail).toBe(powershellCmd);
+  });
+
   it("bounds an oversized cumulative tool_call_update content buffer to a tail window", () => {
     const hugeText = Array.from({ length: 2_000 }, (_, i) => `line ${i}: ${"x".repeat(50)}`).join(
       "\n",
