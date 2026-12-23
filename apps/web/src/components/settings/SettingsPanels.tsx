@@ -342,7 +342,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.confirmQuit !== DEFAULT_UNIFIED_SETTINGS.confirmQuit ? [gt("Quit shortcut")] : []),
     ...(shouldShowMinimizeOnCloseSetting(isElectron) &&
     settings.minimizeOnClose !== DEFAULT_UNIFIED_SETTINGS.minimizeOnClose
-      ? [gt("Minimize to taskbar on close")]
+      ? [gt("Keep in system tray on close")]
       : []),
     ...getChangedBrowserSettingLabels(settings, messages),
   ];
@@ -732,9 +732,8 @@ export function GeneralSettingsPanel() {
             {...setting("minimize-on-close")}
             description={
               <T>
-                When clicking the close button or closing the window, keep the app minimized in the
-                taskbar to prevent accidental exits. Quit from the tray menu or inside the app to
-                exit completely.
+                When closing the window, hide it from the taskbar and keep the app running in the
+                system tray. Turn off to exit the app when the window is closed.
               </T>
             }
             resetAction={
@@ -753,7 +752,7 @@ export function GeneralSettingsPanel() {
               <Switch
                 checked={settings.minimizeOnClose}
                 onCheckedChange={(checked) => updateSettings({ minimizeOnClose: Boolean(checked) })}
-                aria-label={gt("Minimize to taskbar when closing window")}
+                aria-label={gt("Keep in system tray when closing window")}
               />
             }
           />

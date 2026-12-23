@@ -101,7 +101,7 @@ describe("GeneralSettingsPanel Windows minimizeOnClose toggle", () => {
 
     const html = renderToStaticMarkup(<GeneralSettingsPanel />);
     expect(html).toContain('id="minimize-on-close"');
-    expect(html).toContain("关闭窗口时最小化到任务栏");
+    expect(html).toContain("关闭窗口时保留在系统托盘");
     expect(html).not.toContain("将关闭窗口行为恢复为默认");
   });
 

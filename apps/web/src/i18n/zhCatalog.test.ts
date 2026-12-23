@@ -703,15 +703,15 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
     expect(m(msg("Drop Prismux or VS Code .json files"))).toBe(
       "拖入 Prismux 或 VS Code .json 文件",
     );
-    expect(m(msg("Minimize to taskbar on close"))).toBe("关闭窗口时最小化到任务栏");
+    expect(m(msg("Keep in system tray on close"))).toBe("关闭窗口时保留在系统托盘");
     const minimizeOnCloseDescEntry = Object.entries(enCatalog).find(
       ([, value]) =>
         value ===
-        "When clicking the close button or closing the window, keep the app minimized in the taskbar to prevent accidental exits. Quit from the tray menu or inside the app to exit completely.",
+        "When closing the window, hide it from the taskbar and keep the app running in the system tray. Turn off to exit the app when the window is closed.",
     );
     expect(minimizeOnCloseDescEntry).toBeDefined();
     expect(zhCatalog[minimizeOnCloseDescEntry![0] as keyof typeof zhCatalog]).toBe(
-      "点击右上角关闭按钮或关闭窗口时，保持应用在任务栏最小化运行以防误触；如需彻底退出请从托盘菜单或应用内退出。",
+      "关闭窗口后，从任务栏隐藏并保持应用常驻系统托盘在后台运行；关闭此开关后，点击关闭按钮将直接退出软件。",
     );
     expect(m(msg("Included Models"))).toBe("内置与自动模型");
   });

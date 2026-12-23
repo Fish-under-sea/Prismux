@@ -267,7 +267,7 @@ describe("searchSettings", () => {
       windowsOnly: true,
     });
     expect(searchSettings("hold to quit")).toEqual([]);
-    expect(searchSettings("minimize to taskbar")).toEqual([]);
+    expect(searchSettings("keep in system tray")).toEqual([]);
     expect(searchSettings("wsl")).toEqual([]);
     expect(searchSettings("update track")).toEqual([]);
   });

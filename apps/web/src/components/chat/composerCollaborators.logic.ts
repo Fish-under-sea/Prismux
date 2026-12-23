@@ -19,7 +19,9 @@ export const COLLABORATOR_WAIVER_ROUTE = "/settings/providers#subscription-risk-
 export type CollaboratorProviderProbeLike = Pick<
   DaemonProviderProbeItemDto,
   "providerId" | "authMode"
->;
+> & {
+  readonly authLabel?: string | null | undefined;
+};
 
 export interface CollaboratorWaiverPolicy {
   readonly signed: boolean;
@@ -491,6 +493,49 @@ export function findProviderProbeForEntry(
   return null;
 }
 
+const COLLABORATOR_GOOGLE_AI_ULTRA_SUBS = new Set(["google-ai-ultra"]);
+const COLLABORATOR_GOOGLE_PERSONAL_SUBS = new Set([
+  "google-ai-ultra",
+  "google-gemini-cli",
+  "antigravity",
+  "google-antigravity",
+  "google-oauth",
+]);
+const COLLABORATOR_CODEX_SUBS = new Set(["openai-codex", "chatgpt", "codex-oauth", "openai-oauth"]);
+const COLLABORATOR_ANTHROPIC_SUBS = new Set([
+  "anthropic-oauth",
+  "claude-oauth",
+  "claude-pro",
+  "claude-max",
+]);
+
+function extractCollaboratorModelSubProviders(
+  entry: Pick<ProviderInstanceEntry, "models" | "snapshot">,
+): string[] {
+  const subs = new Set<string>();
+  const collect = (
+    models: ReadonlyArray<{ readonly slug: string; readonly subProvider?: string | undefined }>,
+  ) => {
+    for (const model of models) {
+      const explicitSub = model.subProvider?.trim().toLowerCase();
+      if (explicitSub && explicitSub !== "default") {
+        subs.add(explicitSub);
+        continue;
+      }
+      const slug = model.slug.trim().toLowerCase();
+      const slash = slug.indexOf("/");
+      if (slash > 0) {
+        subs.add(slug.slice(0, slash));
+      }
+    }
+  };
+  collect(entry.models);
+  if (entry.snapshot?.models) {
+    collect(entry.snapshot.models);
+  }
+  return [...subs];
+}
+
 function isExplicitSnapshotSubscriptionOAuth(snapshot: ServerProvider): boolean {
   const auth = snapshot.auth;
   if (!auth) return false;
@@ -512,14 +557,98 @@ function isExplicitSnapshotSubscriptionOAuth(snapshot: ServerProvider): boolean 
   if (subscriptionType.length > 0) {
     return true;
   }
-  return (
+  if (
     authType === "oauth" ||
     authType === "chatgpt" ||
     authType === "claudeai" ||
     authType === "claude_ai" ||
     authType === "subscription" ||
     authType === "subscription_oauth"
-  );
+  ) {
+    return true;
+  }
+  // Multi-upstream harnesses (Pi / OpenCode): recognize personal OAuth sub-providers from non-secret model catalog.
+  if (auth.status === "authenticated" && Array.isArray(snapshot.models)) {
+    for (const model of snapshot.models) {
+      const sub =
+        model.subProvider?.trim().toLowerCase() ||
+        (() => {
+          const slug = model.slug.trim().toLowerCase();
+          const slash = slug.indexOf("/");
+          return slash > 0 ? slug.slice(0, slash) : "";
+        })();
+      if (
+        COLLABORATOR_GOOGLE_PERSONAL_SUBS.has(sub) ||
+        COLLABORATOR_CODEX_SUBS.has(sub) ||
+        COLLABORATOR_ANTHROPIC_SUBS.has(sub)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+type CollaboratorSubscriptionVendor =
+  | "codex_chatgpt"
+  | "google_ai_ultra"
+  | "google_personal"
+  | "anthropic_claude"
+  | "unknown_oauth";
+
+function resolveCollaboratorSubscriptionVendor(
+  entry: ProviderInstanceEntry,
+  probe: CollaboratorProviderProbeLike | null,
+): CollaboratorSubscriptionVendor {
+  const aliases = canonicalProbeAliasesForEntry(entry);
+  if (entry.driverKind === "codex" || aliases.includes("codex")) {
+    return "codex_chatgpt";
+  }
+  if (entry.driverKind === "claudeAgent" || aliases.includes("claudeagent")) {
+    return "anthropic_claude";
+  }
+  if (aliases.includes("gemini")) {
+    return "google_personal";
+  }
+
+  const subs = extractCollaboratorModelSubProviders(entry);
+  const subType = entry.snapshot.auth?.subscriptionType?.trim().toLowerCase() ?? "";
+  const authLabel = entry.snapshot.auth?.label?.trim().toLowerCase() ?? "";
+  const probeLabel = probe?.authLabel?.trim().toLowerCase() ?? "";
+
+  if (
+    subs.some((sub) => COLLABORATOR_ANTHROPIC_SUBS.has(sub)) ||
+    subType.includes("claude") ||
+    subType.includes("anthropic")
+  ) {
+    return "anthropic_claude";
+  }
+  if (
+    subs.some((sub) => COLLABORATOR_GOOGLE_AI_ULTRA_SUBS.has(sub)) ||
+    subType === "google-ai-ultra" ||
+    authLabel.includes("google ai ultra") ||
+    probeLabel.includes("google ai ultra")
+  ) {
+    return "google_ai_ultra";
+  }
+  if (
+    subs.some((sub) => COLLABORATOR_GOOGLE_PERSONAL_SUBS.has(sub)) ||
+    subType.startsWith("google") ||
+    subType.includes("antigravity") ||
+    probeLabel.includes("google 个人订阅")
+  ) {
+    return "google_personal";
+  }
+  if (
+    subs.some((sub) => COLLABORATOR_CODEX_SUBS.has(sub)) ||
+    subType.includes("chatgpt") ||
+    subType.includes("codex") ||
+    authLabel.includes("chatgpt") ||
+    probeLabel.includes("chatgpt")
+  ) {
+    return "codex_chatgpt";
+  }
+  return "unknown_oauth";
 }
 
 export function resolveCollaboratorAuthMode(
@@ -586,15 +715,45 @@ export function evaluateCollaboratorGovernance(input: {
   }
 
   if (authMode === "subscription_oauth") {
+    const probe = findProviderProbeForEntry(input.entry, input.probes);
+    const vendor = resolveCollaboratorSubscriptionVendor(input.entry, probe);
+
+    // 2026 OpenAI Codex official ToS permits single-user cross-agent collaboration via unmodified Codex CLI.
+    if (vendor === "codex_chatgpt") {
+      return {
+        authMode,
+        authBadgeLabel: "ChatGPT 订阅",
+        locked: false,
+        lockReason: null,
+        lockTooltip: null,
+        waiverRoute: COLLABORATOR_WAIVER_ROUTE,
+      };
+    }
+
+    // Google AI Ultra / Gemini CLI personal OAuth: single-user interactive collaboration is unlocked without waiver.
+    if (vendor === "google_ai_ultra" || vendor === "google_personal") {
+      return {
+        authMode,
+        authBadgeLabel: vendor === "google_ai_ultra" ? "Google AI Ultra" : "Google 订阅 · 单人",
+        locked: false,
+        lockReason: null,
+        lockTooltip: null,
+        waiverRoute: COLLABORATOR_WAIVER_ROUTE,
+      };
+    }
+
+    // Anthropic Claude Code pure consumer OAuth (or Pi/OpenCode mounting Claude OAuth): locked by default unless Switch B is active.
     const allowed = isExternalSubscriptionCollaborationAllowed(input.waiver);
     return {
       authMode,
-      authBadgeLabel: "订阅 OAuth",
+      authBadgeLabel: vendor === "anthropic_claude" ? "Claude 订阅 OAuth" : "订阅 OAuth",
       locked: !allowed,
       lockReason: allowed ? null : "external_subscription_waiver_required",
       lockTooltip: allowed
         ? null
-        : "外部个人订阅 OAuth 默认锁定：需先在提供商合规设置签署统一免责并允许订阅协作",
+        : vendor === "anthropic_claude"
+          ? "Anthropic 个人订阅 OAuth 默认锁定：受官方条款限制，跨代理协作请改用 API / CCS / Magpie，或签署统一免责并允许订阅协作"
+          : "外部个人订阅 OAuth 默认锁定：需先在提供商合规设置签署统一免责并允许订阅协作",
       waiverRoute: COLLABORATOR_WAIVER_ROUTE,
     };
   }

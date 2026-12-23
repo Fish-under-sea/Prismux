@@ -15,6 +15,8 @@ import {
   AUTH_LABEL_API_CUSTOM,
   AUTH_LABEL_API_KEY,
   AUTH_LABEL_CCS_MAGPIE,
+  AUTH_LABEL_CODEX_CHATGPT_OAUTH,
+  AUTH_LABEL_GOOGLE_AI_ULTRA_OAUTH,
   AUTH_LABEL_LOCAL_RUNTIME,
   AUTH_LABEL_SUBSCRIPTION_OAUTH,
   OfficialQuotaService,
@@ -272,7 +274,7 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       });
       assert.equal(chatgptRes.authMode, "subscription_oauth");
       assert.equal(chatgptRes.authSource, "official_oauth");
-      assert.equal(chatgptRes.authLabel, AUTH_LABEL_SUBSCRIPTION_OAUTH);
+      assert.equal(chatgptRes.authLabel, AUTH_LABEL_CODEX_CHATGPT_OAUTH);
     }
 
     // 6. auth.status === "unknown" alone -> NEVER subscription_oauth!
@@ -490,50 +492,73 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       assert.equal(codexCustom.allowed, true, `codex custom caller=${caller}`);
     }
 
-    // 2. Official ChatGPT Codex & official Claude OAuth (`subscription_oauth`) -> BLOCKED before waiver!
-    for (const provider of ["codex", "claudeAgent"] as const) {
-      for (const caller of [
-        "swarm",
-        "agent_subtask",
-        "internal_script",
-        "secretary_qq",
-        "secretary_gmail",
-        "cron",
-        "overnight_factory",
-      ] as const) {
-        const denied = guard.evaluateDispatch({
-          callerKind: caller,
-          targetProvider: provider,
-          probeSnapshot: {
-            providerId: provider,
-            authMode: "subscription_oauth",
-            authSource: "official_oauth",
-            authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
-            endpoint: null,
-          },
-        });
-        assert.equal(denied.allowed, false, `${provider} blocked for ${caller}`);
-        assert.equal(denied.httpStatus, 403);
-        assert.equal(denied.code, SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE);
-        assert.equal(denied.reasonCode, "EXTERNAL_SUBSCRIPTION_SWARM_LOCKED");
-        assert.equal(denied.providerId, provider);
-        assert.equal(denied.authMode, "subscription_oauth");
-        assert.equal(denied.settingsRoute, SUBSCRIPTION_WAIVER_SETTINGS_ROUTE);
-      }
-
-      // Direct human desktop session is still ALLOWED!
-      const humanOk = guard.evaluateDispatch({
-        callerKind: "human_desktop",
-        targetProvider: provider,
+    // 2. 2026 official ToS per-vendor matrix for `subscription_oauth`:
+    //    - OpenAI Codex (`codex` ChatGPT OAuth): single-user full-chain allowed without waiver (swarm/subtask/script/cron/overnight/owner secretary); multi-user QQ group & webhook stay blocked.
+    //    - Pure Anthropic Claude Code consumer OAuth: direct desktop & owner remote secretary allowed; cross-agent swarm/subtask/script/cron/overnight blocked until Switch B is enabled.
+    for (const caller of [
+      "human_desktop",
+      "swarm",
+      "agent_subtask",
+      "internal_script",
+      "secretary_qq",
+      "secretary_gmail",
+      "cron",
+      "overnight_factory",
+    ] as const) {
+      const codexAllowed = guard.evaluateDispatch({
+        callerKind: caller,
+        targetProvider: "codex",
         probeSnapshot: {
-          providerId: provider,
+          providerId: "codex",
+          authMode: "subscription_oauth",
+          authSource: "official_oauth",
+          authLabel: AUTH_LABEL_CODEX_CHATGPT_OAUTH,
+          endpoint: null,
+        },
+      });
+      assert.equal(codexAllowed.allowed, true, `codex single-user allowed for ${caller}`);
+    }
+
+    for (const caller of ["human_desktop", "secretary_qq", "secretary_gmail"] as const) {
+      const claudeOwnerOk = guard.evaluateDispatch({
+        callerKind: caller,
+        targetProvider: "claudeAgent",
+        probeSnapshot: {
+          providerId: "claudeAgent",
           authMode: "subscription_oauth",
           authSource: "official_oauth",
           authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
           endpoint: null,
         },
       });
-      assert.equal(humanOk.allowed, true, `${provider} human_desktop allowed`);
+      assert.equal(claudeOwnerOk.allowed, true, `claudeAgent owner-direct allowed for ${caller}`);
+    }
+
+    for (const caller of [
+      "swarm",
+      "agent_subtask",
+      "internal_script",
+      "cron",
+      "overnight_factory",
+    ] as const) {
+      const denied = guard.evaluateDispatch({
+        callerKind: caller,
+        targetProvider: "claudeAgent",
+        probeSnapshot: {
+          providerId: "claudeAgent",
+          authMode: "subscription_oauth",
+          authSource: "official_oauth",
+          authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
+          endpoint: null,
+        },
+      });
+      assert.equal(denied.allowed, false, `claudeAgent blocked for ${caller}`);
+      assert.equal(denied.httpStatus, 403);
+      assert.equal(denied.code, SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE);
+      assert.equal(denied.reasonCode, "EXTERNAL_SUBSCRIPTION_SWARM_LOCKED");
+      assert.equal(denied.providerId, "claudeAgent");
+      assert.equal(denied.authMode, "subscription_oauth");
+      assert.equal(denied.settingsRoute, SUBSCRIPTION_WAIVER_SETTINGS_ROUTE);
     }
 
     // 3. Before waiver: personal AGY + Gemini is exempt (2026-12-01 Section 6),
@@ -572,9 +597,9 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
     assert.equal(
       guard.evaluateDispatch({
         callerKind: "swarm",
-        targetProvider: "codex",
+        targetProvider: "claudeAgent",
         probeSnapshot: {
-          providerId: "codex",
+          providerId: "claudeAgent",
           authMode: "subscription_oauth",
           authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
         },
@@ -582,14 +607,14 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       false,
     );
 
-    // 4. Enable Switch B -> external subscription OAuth allowed in swarm/cross-agent!
+    // 4. Enable Switch B -> external subscription OAuth (pure Claude OAuth) allowed in swarm/cross-agent!
     store.updateWaiver({ allowExternalSubscriptionAgentsInSwarm: true });
     assert.equal(
       guard.evaluateDispatch({
         callerKind: "swarm",
-        targetProvider: "codex",
+        targetProvider: "claudeAgent",
         probeSnapshot: {
-          providerId: "codex",
+          providerId: "claudeAgent",
           authMode: "subscription_oauth",
           authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
         },
@@ -627,7 +652,7 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
     assert.equal(webhookAgy.allowed, false);
     assert.equal(webhookAgy.reasonCode, "AGY_MULTI_USER_FORBIDDEN");
 
-    // 5. Revoke waiver -> BOTH AGY third-party models and external OAuth IMMEDIATELY hard-locked again!
+    // 5. Revoke waiver -> BOTH AGY third-party models and pure Claude OAuth IMMEDIATELY hard-locked again!
     store.revokeWaiver();
     assert.equal(
       guard.evaluateDispatch({
@@ -640,9 +665,9 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
     assert.equal(
       guard.evaluateDispatch({
         callerKind: "swarm",
-        targetProvider: "codex",
+        targetProvider: "claudeAgent",
         probeSnapshot: {
-          providerId: "codex",
+          providerId: "claudeAgent",
           authMode: "subscription_oauth",
           authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
         },
@@ -791,17 +816,17 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
     const unsignedPutJson = (await unsignedPut.json()) as { code: string };
     assert.equal(unsignedPutJson.code, "WAIVER_SIGNATURE_REQUIRED");
 
-    // 5. POST /v1/dispatch/thread for subscription_oauth Codex in swarm -> HTTP 403 ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED
+    // 5. POST /v1/dispatch/thread for pure subscription_oauth Claude in swarm -> HTTP 403 ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED
     const blockedRes = await fetch(`${ready.httpUrl}/v1/dispatch/thread`, {
       method: "POST",
       headers,
       body: JSON.stringify({
-        prompt: "Run swarm subtask on Codex",
+        prompt: "Run swarm subtask on Claude OAuth",
         workspacePath: dataDir,
         callerKind: "swarm",
-        provider: "codex",
+        provider: "claudeAgent",
         probeSnapshot: {
-          providerId: "codex",
+          providerId: "claudeAgent",
           authMode: "subscription_oauth",
           authSource: "official_oauth",
           authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
@@ -814,13 +839,13 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
     assert.equal(blockedJson.ok, false);
     assert.equal(blockedJson.code, SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE);
     assert.equal(blockedJson.reasonCode, "EXTERNAL_SUBSCRIPTION_SWARM_LOCKED");
-    assert.equal(blockedJson.providerId, "codex");
+    assert.equal(blockedJson.providerId, "claudeAgent");
     assert.equal(blockedJson.authMode, "subscription_oauth");
     assert.equal(blockedJson.authLabel, AUTH_LABEL_SUBSCRIPTION_OAUTH);
     assert.equal(blockedJson.settingsRoute, SUBSCRIPTION_WAIVER_SETTINGS_ROUTE);
     assert.ok(blockedJson.message.length > 0);
 
-    // 6. Sign waiver + enable Switch B -> swarm Codex NOW ALLOWED (HTTP 200)!
+    // 6. Sign waiver + enable Switch B -> swarm Claude OAuth NOW ALLOWED (HTTP 200)!
     const signPut = await fetch(`${ready.httpUrl}/v1/security/subscription-waiver`, {
       method: "PUT",
       headers,
@@ -839,12 +864,12 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       method: "POST",
       headers,
       body: JSON.stringify({
-        prompt: "Run swarm subtask on Codex after waiver",
+        prompt: "Run swarm subtask on Claude OAuth after waiver",
         workspacePath: dataDir,
         callerKind: "swarm",
-        provider: "codex",
+        provider: "claudeAgent",
         probeSnapshot: {
-          providerId: "codex",
+          providerId: "claudeAgent",
           authMode: "subscription_oauth",
           authSource: "official_oauth",
           authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
@@ -872,9 +897,9 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
         prompt: "Run swarm subtask after revocation",
         workspacePath: dataDir,
         callerKind: "swarm",
-        provider: "codex",
+        provider: "claudeAgent",
         probeSnapshot: {
-          providerId: "codex",
+          providerId: "claudeAgent",
           authMode: "subscription_oauth",
           authSource: "official_oauth",
           authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
@@ -1432,5 +1457,75 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
     assert.equal(openCodeGoogleGroupDenied.allowed, false);
     assert.equal(openCodeGoogleGroupDenied.httpStatus, 403);
     assert.equal(openCodeGoogleGroupDenied.reasonCode, "AGY_MULTI_USER_FORBIDDEN");
+  });
+
+  test("PrismuxProviderProbeService hydrates non-secret <dataDir>/caches/*.json snapshots on effect_rpc for Codex ChatGPT and Pi Google AI Ultra", async () => {
+    const emptyHome = makeTempDir("pmx-probe-cache-home-");
+    const dataDir = makeTempDir("pmx-probe-cache-data-");
+    const cachesDir = join(dataDir, "caches");
+    mkdirSync(cachesDir, { recursive: true });
+
+    writeFileSync(
+      join(cachesDir, "codex.json"),
+      JSON.stringify({
+        driver: "codex",
+        instanceId: "codex",
+        enabled: true,
+        checkedAt: "2026-12-23T03:00:00.000Z",
+        auth: {
+          status: "authenticated",
+          type: "chatgpt",
+          label: "ChatGPT Pro 200 Subscription",
+          subscriptionType: "pro",
+          requiresOpenaiAuth: true,
+        },
+        models: [{ slug: "gpt-5.4", isDefault: true }],
+      }),
+      "utf8",
+    );
+    writeFileSync(
+      join(cachesDir, "pi.json"),
+      JSON.stringify({
+        driver: "pi",
+        instanceId: "pi",
+        enabled: true,
+        checkedAt: "2026-12-23T03:00:00.000Z",
+        auth: {
+          status: "authenticated",
+          type: "pi",
+          label: "Google AI Ultra",
+          subscriptionType: "google-ai-ultra",
+        },
+        models: [
+          { slug: "default" },
+          { slug: "google-ai-ultra/gemini-3.1-pro-preview", subProvider: "google-ai-ultra" },
+        ],
+      }),
+      "utf8",
+    );
+
+    const probeService = new PrismuxProviderProbeService({
+      homeDir: emptyHome,
+      dataDir,
+      env: {},
+      refreshEnv: () => undefined,
+      coreRpcClient: {
+        isConnected: () => true,
+        isLegacyMethodAvailable: () => false,
+        listProviders: async () => [],
+      } as never,
+      cliProbe: async (command) =>
+        command === "codex" || command === "pi"
+          ? { found: true, path: `/usr/bin/${command}`, version: "1.0.0", latencyMs: 3 }
+          : { found: false, path: null, version: null, latencyMs: 1 },
+    });
+
+    const codexSnap = await probeService.probeProvider("codex", { refresh: true });
+    assert.equal(codexSnap.authMode, "subscription_oauth");
+    assert.equal(codexSnap.authLabel, AUTH_LABEL_CODEX_CHATGPT_OAUTH);
+
+    const piSnap = await probeService.probeProvider("pi", { refresh: true });
+    assert.equal(piSnap.authMode, "subscription_oauth");
+    assert.equal(piSnap.authLabel, AUTH_LABEL_GOOGLE_AI_ULTRA_OAUTH);
   });
 });

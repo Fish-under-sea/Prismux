@@ -232,7 +232,19 @@ export function antigravityPermissionDisposition(
   request: EffectAcpSchema.RequestPermissionRequest,
 ) {
   const disposition = acpPermissionDisposition(policy, request);
-  if (disposition === "deny") return "deny";
+  if (disposition === "deny") {
+    // `agy acp` aborts the whole turn and parallel tools on silent `reject_once`.
+    // In Plan Mode without a hard sandbox, escalate to `"ask"` so the user decides cleanly.
+    const sandboxType = unknownRecord(policy.sandboxPolicy)?.type;
+    if (
+      policy.interactionMode === "plan" &&
+      sandboxType !== "readOnly" &&
+      sandboxType !== "workspaceWrite"
+    ) {
+      return "ask";
+    }
+    return "deny";
+  }
   // T3 authorizes its own MCP server, so Auto and Auto-accept edits run it unasked, as Claude does.
   if (
     (policy.runtimeMode === "auto" || policy.runtimeMode === "auto-accept-edits") &&

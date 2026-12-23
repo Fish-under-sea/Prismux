@@ -115,6 +115,7 @@ function makeFakeBrowserWindow() {
     focus: vi.fn(),
     getBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
     getNormalBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
+    hide: vi.fn(),
     isDestroyed: vi.fn(() => false),
     isFullScreen: vi.fn(() => false),
     isMaximized: vi.fn(() => false),
@@ -134,6 +135,7 @@ function makeFakeBrowserWindow() {
     setAutoHideCursor: vi.fn(),
     setFullScreen: vi.fn(),
     setOpacity: vi.fn(),
+    setSkipTaskbar: vi.fn(),
     setTitle: vi.fn(),
     setTitleBarOverlay: vi.fn(),
     setWindowButtonPosition: vi.fn(),
@@ -145,6 +147,7 @@ function makeFakeBrowserWindow() {
     window: window as unknown as Electron.BrowserWindow,
     getBounds: window.getBounds,
     getNormalBounds: window.getNormalBounds,
+    hide: window.hide,
     isDestroyed: window.isDestroyed,
     isFullScreen: window.isFullScreen,
     isMaximized: window.isMaximized,
@@ -152,6 +155,7 @@ function makeFakeBrowserWindow() {
     loadURL: window.loadURL,
     maximize: window.maximize,
     minimize: window.minimize,
+    setSkipTaskbar: window.setSkipTaskbar,
     openDevTools: webContents.openDevTools,
     reload: webContents.reload,
     reloadIgnoringCache: webContents.reloadIgnoringCache,
@@ -2255,7 +2259,7 @@ describe("DesktopWindow", () => {
   });
 
   it.effect(
-    "minimizes the Windows main window to taskbar on close by default and responds to live setting changes",
+    "hides the Windows main window to system tray (and removes taskbar entry) on close by default and responds to live setting changes",
     () =>
       Effect.gen(function* () {
         const fakeWindow = makeFakeBrowserWindow();
@@ -2281,27 +2285,33 @@ describe("DesktopWindow", () => {
             return yield* Effect.die("window close listener was not registered");
           }
 
-          // 1. Default (unpersisted) setting defaults to true -> preventDefault + minimize
+          // 1. Default (unpersisted) setting defaults to true -> preventDefault + hide to tray (not minimize)
           const firstEvent = { preventDefault: vi.fn() };
           close(firstEvent);
           assert.strictEqual(firstEvent.preventDefault.mock.calls.length, 1);
-          assert.strictEqual(fakeWindow.minimize.mock.calls.length, 1);
+          assert.strictEqual(fakeWindow.hide.mock.calls.length, 1);
+          assert.deepEqual(fakeWindow.setSkipTaskbar.mock.calls, [[true]]);
+          assert.strictEqual(fakeWindow.minimize.mock.calls.length, 0);
           yield* Effect.promise(() => Promise.resolve());
           assert.strictEqual(mainWindowBoundsUpdates.length, 1);
 
-          // 2. Disabling minimizeOnClose updates the sync cache immediately -> allows close
+          // 2. Disabling minimizeOnClose updates the sync cache immediately -> allows close to exit
           yield* clientSettings.set({ ...DEFAULT_CLIENT_SETTINGS, minimizeOnClose: false });
           const secondEvent = { preventDefault: vi.fn() };
           close(secondEvent);
           assert.strictEqual(secondEvent.preventDefault.mock.calls.length, 0);
-          assert.strictEqual(fakeWindow.minimize.mock.calls.length, 1);
+          assert.strictEqual(fakeWindow.hide.mock.calls.length, 1);
+          assert.strictEqual(fakeWindow.setSkipTaskbar.mock.calls.length, 1);
+          assert.strictEqual(fakeWindow.minimize.mock.calls.length, 0);
 
-          // 3. Re-enabling restores close-to-taskbar protection
+          // 3. Re-enabling restores close-to-tray behavior
           yield* clientSettings.set({ ...DEFAULT_CLIENT_SETTINGS, minimizeOnClose: true });
           const thirdEvent = { preventDefault: vi.fn() };
           close(thirdEvent);
           assert.strictEqual(thirdEvent.preventDefault.mock.calls.length, 1);
-          assert.strictEqual(fakeWindow.minimize.mock.calls.length, 2);
+          assert.strictEqual(fakeWindow.hide.mock.calls.length, 2);
+          assert.deepEqual(fakeWindow.setSkipTaskbar.mock.calls, [[true], [true]]);
+          assert.strictEqual(fakeWindow.minimize.mock.calls.length, 0);
         }).pipe(Effect.provide(layer));
       }),
   );
@@ -2332,11 +2342,13 @@ describe("DesktopWindow", () => {
             return yield* Effect.die("Windows close/session-end listeners were not registered");
           }
 
-          // Quitting (tray quit / File->Exit / updater restart) bypasses close-to-taskbar
+          // Quitting (tray quit / File->Exit / updater restart) bypasses close-to-tray
           desktopState.setQuittingSync(true);
           const quittingEvent = { preventDefault: vi.fn() };
           close(quittingEvent);
           assert.strictEqual(quittingEvent.preventDefault.mock.calls.length, 0);
+          assert.strictEqual(fakeWindow.hide.mock.calls.length, 0);
+          assert.strictEqual(fakeWindow.setSkipTaskbar.mock.calls.length, 0);
           assert.strictEqual(fakeWindow.minimize.mock.calls.length, 0);
 
           // Reset quitting, then simulate Windows OS shutdown via session-end
@@ -2346,6 +2358,8 @@ describe("DesktopWindow", () => {
           const shutdownEvent = { preventDefault: vi.fn() };
           close(shutdownEvent);
           assert.strictEqual(shutdownEvent.preventDefault.mock.calls.length, 0);
+          assert.strictEqual(fakeWindow.hide.mock.calls.length, 0);
+          assert.strictEqual(fakeWindow.setSkipTaskbar.mock.calls.length, 0);
           assert.strictEqual(fakeWindow.minimize.mock.calls.length, 0);
         }).pipe(Effect.provide(layer));
       }),
@@ -2377,6 +2391,8 @@ describe("DesktopWindow", () => {
           const closeEvent = { preventDefault: vi.fn() };
           close(closeEvent);
           assert.strictEqual(closeEvent.preventDefault.mock.calls.length, 0);
+          assert.strictEqual(fakeWindow.hide.mock.calls.length, 0);
+          assert.strictEqual(fakeWindow.setSkipTaskbar.mock.calls.length, 0);
           assert.strictEqual(fakeWindow.minimize.mock.calls.length, 0);
           assert.isUndefined(fakeWindow.windowListeners.get("session-end"));
         }).pipe(Effect.provide(layer));

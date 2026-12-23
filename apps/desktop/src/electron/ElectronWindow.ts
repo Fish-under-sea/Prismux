@@ -315,6 +315,10 @@ export const make = Effect.gen(function* () {
           const shellHostedForeground =
             captureReveal && (await isWindowsShellHostedForeground().catch(() => false));
 
+          if (platform !== "darwin" && typeof window.setSkipTaskbar === "function") {
+            window.setSkipTaskbar(false);
+          }
+
           if (window.isMinimized()) {
             window.restore();
           }

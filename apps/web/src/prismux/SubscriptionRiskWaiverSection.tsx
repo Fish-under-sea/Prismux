@@ -29,10 +29,7 @@ import {
 import { primaryServerProvidersAtom, primaryServerSettingsAtom } from "../state/server";
 import { AgentBrandLogo, formatAgentBrandName } from "./agentBrand";
 import { prismuxDaemonClient, type PrismuxDaemonClient } from "./daemonClient";
-import {
-  formatConfiguredProviderList,
-  resolveConfiguredProviderDisplayName,
-} from "./providerDisplayName";
+import { resolveConfiguredProviderDisplayName } from "./providerDisplayName";
 import { isAntigravityThirdPartyModelSlug } from "./antigravityModelCompliance";
 export { isAntigravityThirdPartyModelSlug };
 
@@ -48,6 +45,9 @@ export const LEGACY_ANTIGRAVITY_LOCK_ANCHOR_ID = "antigravity-controlled-lock" a
 export const SUBSCRIPTION_WAIVER_CHANGE_EVENT = "prismux:subscription-waiver-change" as const;
 export const UNIFORM_API_CUSTOM_AUTH_LABEL = "API / 自定义端点注入（已放行）" as const;
 export const AGY_OFFICIAL_CLI_EXEMPT_LABEL = "官方 agy CLI（Gemini 单人免签已放行）" as const;
+export const CODEX_CHATGPT_EXEMPT_LABEL = "ChatGPT 订阅 OAuth（单人免签已放行）" as const;
+export const GOOGLE_AI_ULTRA_EXEMPT_LABEL = "Google AI Ultra（单人协作已放行）" as const;
+export const GOOGLE_PERSONAL_EXEMPT_LABEL = "Google 个人订阅 OAuth（单人协作已放行）" as const;
 export const AGY_WAIVER_REQUIRED_BADGE_TEXT = "需签署免责" as const;
 export const AGY_WEBHOOK_FORBIDDEN_BADGE_TEXT = "Webhook 禁止个人 AGY · 查看合规" as const;
 
@@ -430,6 +430,200 @@ function normalizeProbeResponse(raw: unknown): ReadonlyArray<ProviderProbeSnapsh
   return results;
 }
 
+function canonicalProbeKeyForServerProvider(provider: ServerProvider): string {
+  const driver = provider.driver.trim().toLowerCase();
+  const instance = provider.instanceId.trim().toLowerCase();
+  const harness = provider.canonicalHarnessId?.trim().toLowerCase() ?? "";
+  if (
+    isAntigravityProviderLike(driver) ||
+    isAntigravityProviderLike(instance) ||
+    isAntigravityProviderLike(harness)
+  ) {
+    return "antigravity";
+  }
+  if (driver === "claudeagent" || instance === "claudeagent" || harness === "claude-code") {
+    return "claudeAgent";
+  }
+  if (driver === "codex" || instance === "codex" || harness === "codex") return "codex";
+  if (driver === "pi" || instance === "pi" || harness === "pi" || harness === "pi-coding-agent") {
+    return "pi";
+  }
+  if (driver === "opencode" || instance === "opencode" || harness === "opencode") return "opencode";
+  if (driver === "dsh" || instance === "dsh" || harness === "dsh") return "dsh";
+  if (
+    harness === "gemini" ||
+    harness === "gemini-cli" ||
+    instance === "gemini" ||
+    instance === "gemini-cli"
+  ) {
+    return "gemini";
+  }
+  return provider.driver;
+}
+
+function hydrateProbeSnapshotWithServerProvider(
+  entry: ProviderProbeSnapshot,
+  serverProviders: ReadonlyArray<ServerProvider>,
+): ProviderProbeSnapshot {
+  if (
+    !entry.installed ||
+    entry.authMode !== "unauthenticated" ||
+    entry.authSource !== "none" ||
+    serverProviders.length === 0
+  ) {
+    return entry;
+  }
+
+  const probeKey = entry.providerId.trim().toLowerCase();
+  const matched =
+    serverProviders.find(
+      (provider) =>
+        provider.enabled &&
+        provider.instanceId.trim().toLowerCase() === probeKey &&
+        provider.auth.status === "authenticated",
+    ) ??
+    serverProviders.find(
+      (provider) =>
+        provider.enabled &&
+        canonicalProbeKeyForServerProvider(provider).toLowerCase() === probeKey &&
+        provider.auth.status === "authenticated",
+    );
+  if (!matched) {
+    return entry;
+  }
+
+  const authType = matched.auth.type?.trim().toLowerCase() ?? "";
+  const subType = matched.auth.subscriptionType?.trim().toLowerCase() ?? "";
+  const authEndpoint = matched.auth.endpoint?.trim() || null;
+
+  if (authType.includes("api") || authType.includes("custom") || authEndpoint !== null) {
+    return {
+      ...entry,
+      status: "ready",
+      authMode: "api_or_custom",
+      authSource: authEndpoint ? "custom_endpoint" : "cli_config",
+      endpoint: authEndpoint,
+      authLabel: UNIFORM_API_CUSTOM_AUTH_LABEL,
+    };
+  }
+
+  if (
+    probeKey === "codex" &&
+    (authType === "chatgpt" || authType === "oauth" || subType.length > 0)
+  ) {
+    return {
+      ...entry,
+      status: "ready",
+      authMode: "subscription_oauth",
+      authSource: "official_oauth",
+      authLabel: CODEX_CHATGPT_EXEMPT_LABEL,
+    };
+  }
+
+  if (probeKey === "pi" || probeKey === "opencode" || probeKey === "gemini") {
+    const subs = matched.models
+      .map((model) => {
+        const explicitSub = model.subProvider?.trim().toLowerCase();
+        if (explicitSub && explicitSub !== "default") return explicitSub;
+        const slash = model.slug.indexOf("/");
+        return slash > 0 ? model.slug.slice(0, slash).trim().toLowerCase() : "";
+      })
+      .filter((s) => s.length > 0);
+    if (
+      subs.some(
+        (s) =>
+          s === "anthropic-oauth" ||
+          s === "claude-oauth" ||
+          s === "claude-pro" ||
+          s === "claude-max",
+      ) ||
+      subType.includes("claude") ||
+      subType.includes("anthropic")
+    ) {
+      return {
+        ...entry,
+        status: "ready",
+        authMode: "subscription_oauth",
+        authSource: "official_oauth",
+        authLabel: "官方个人订阅 OAuth（默认锁定）",
+      };
+    }
+    if (subs.includes("google-ai-ultra") || subType === "google-ai-ultra") {
+      return {
+        ...entry,
+        status: "ready",
+        authMode: "subscription_oauth",
+        authSource: "official_oauth",
+        authLabel: GOOGLE_AI_ULTRA_EXEMPT_LABEL,
+      };
+    }
+    if (
+      probeKey === "gemini" ||
+      subs.some(
+        (s) =>
+          s === "google-gemini-cli" ||
+          s === "antigravity" ||
+          s === "google-antigravity" ||
+          s === "google-oauth",
+      ) ||
+      subType.startsWith("google")
+    ) {
+      return {
+        ...entry,
+        status: "ready",
+        authMode: "subscription_oauth",
+        authSource: "official_oauth",
+        authLabel: GOOGLE_PERSONAL_EXEMPT_LABEL,
+      };
+    }
+    if (
+      subs.some(
+        (s) =>
+          s === "openai-codex" || s === "chatgpt" || s === "codex-oauth" || s === "openai-oauth",
+      ) ||
+      subType.includes("chatgpt") ||
+      subType.includes("codex")
+    ) {
+      return {
+        ...entry,
+        status: "ready",
+        authMode: "subscription_oauth",
+        authSource: "official_oauth",
+        authLabel: CODEX_CHATGPT_EXEMPT_LABEL,
+      };
+    }
+  }
+
+  if (
+    probeKey === "claudeagent" &&
+    (subType.length > 0 ||
+      authType === "oauth" ||
+      authType === "subscription" ||
+      authType === "claudeai")
+  ) {
+    return {
+      ...entry,
+      status: "ready",
+      authMode: "subscription_oauth",
+      authSource: "official_oauth",
+      authLabel: "官方个人订阅 OAuth（默认锁定）",
+    };
+  }
+
+  return entry;
+}
+
+function isProbeSubscriptionAllowedByDefault(entry: ProviderProbeSnapshot): boolean {
+  if (entry.authMode !== "subscription_oauth") {
+    return false;
+  }
+  const key = entry.providerId.trim().toLowerCase();
+  if (isAntigravityProviderLike(key) || key === "codex") {
+    return true;
+  }
+  return entry.authLabel.includes("已放行");
+}
+
 function matchesWaiverConfirmText(raw: string): boolean {
   const trimmed = raw.trim();
   if (trimmed === SUBSCRIPTION_WAIVER_CONFIRM_TEXT) return true;
@@ -664,10 +858,6 @@ export function SubscriptionRiskWaiverSection({
     isSigned &&
     (waiver.allowAntigravityAsControlledAgent || waiver.allowExternalSubscriptionAgentsInSwarm);
   const switchesDisabled = !isSigned || readOnly || saving || loading;
-  const externalSwarmProviderList = formatConfiguredProviderList(["codex", "claudeAgent"], {
-    providerInstances: configuredEntries,
-    settings: effectiveSettings,
-  });
   const codexDisplayName = resolveConfiguredProviderDisplayName({
     provider: "codex",
     driverKind: "codex",
@@ -680,9 +870,11 @@ export function SubscriptionRiskWaiverSection({
     providerInstances: configuredEntries,
     settings: effectiveSettings,
   });
-  const externalSwarmSwitchLabel = `允许将官方个人订阅态外部 Agent（${externalSwarmProviderList} 等）拉入蜂群与跨代理指挥`;
+  const externalSwarmSwitchLabel = `允许将受限个人订阅态 Agent（纯订阅 ${claudeDisplayName} 蜂群 / Google 订阅无人值守定时等）纳入后台自动化`;
   const visibleProbes = orderItemsByConfiguredProviderOrder(
-    probes.filter((entry) => entry.installed || entry.status !== "not_installed"),
+    probes
+      .filter((entry) => entry.installed || entry.status !== "not_installed")
+      .map((entry) => hydrateProbeSnapshotWithServerProvider(entry, effectiveProviders)),
     (entry) => entry.providerId,
     configuredEntries,
     effectiveSettings?.providerOrder,
@@ -746,8 +938,8 @@ export function SubscriptionRiskWaiverSection({
 
           <p className="max-w-3xl text-xs leading-relaxed text-muted-foreground">
             {isSigned
-              ? "已签署个人订阅跨代理风险免责声明。你可以按需独立开启下方高风险开关；若要立即恢复锁定，可随时一键撤销免责。QQ 群聊在「白名单仅主人」单人模式下可免签直连个人订阅；多人共享时，个人版 AGY 与 Google OAuth 仍严格禁止共享，非 Google 外部个人订阅需开启下方外部蜂群开关方可解锁；外部 Webhook 永久硬锁禁止（Prismux 绝不读取 auth.json / opencode.db 或抓取第三方个人额度）。"
-              : "依据 2026-12 Google Antigravity 第 6 条及多上游个人订阅合规红线：个人官方 agy 运行时下的 Gemini 模型单人全链路及 QQ 群「白名单仅主人」单人模式已免签放行；但 AGY 内置第三方模型（如 Claude）、无工具纯文本生成（TextGeneration / --no-tools）以及经由直接 CLI、Pi 或 OpenCode 登录的 Google / Anthropic Claude / OpenAI Codex 个人订阅 OAuth 账号默认禁止跨代理自动化与多人共享（群聊开启多人白名单将自动拦截），付费 API Key、OpenCode Go/自有计费或 CCS / Magpie 自定义端点始终直接放行（Prismux 零读取 auth.json / opencode.db 且不抓取第三方个人额度）。"}
+              ? "已签署个人订阅跨代理风险免责声明。你可以按需独立开启下方高风险开关；若要立即恢复锁定，可随时一键撤销免责。单人模式下，官方 agy Gemini、ChatGPT 订阅 Codex 全链路、Google AI Ultra / Gemini 交互协作及各订阅号本人私聊 / 单人 QQ 群均默认免签直通；面向其他群友的多人共享与外部 Webhook 仍受合规保护（Prismux 绝不读取 auth.json / opencode.db 或抓取第三方个人额度）。"
+              : "依据 2026 各厂商最新官方服务条款（未签免责默认最大限度放宽单人合法权限）：API Key / Cloud IAM / CCS / Magpie / 本地引擎始终直接放行；个人官方 agy（Gemini 一方模型）与 ChatGPT 订阅 Codex 单人全链路免签直通；Google AI Ultra（Pi / Gemini CLI OAuth）单人交互协作与本人远程私聊免签直通；纯订阅态 Claude Code 本人桌面与私聊免签直通。默认仅锁定厂商明确限制项：AGY 内置第三方模型及无工具纯文本生成、纯订阅态 Claude Code 跨代理蜂群/无人值守自动化、Google 个人订阅无人值守定时任务，以及多人 QQ 群共享与外部 Webhook（Prismux 零读取 auth.json / opencode.db 且不抓取第三方个人额度）。"}
           </p>
 
           {isSigned ? (
@@ -811,15 +1003,22 @@ export function SubscriptionRiskWaiverSection({
           <div className="mt-2.5 flex flex-wrap gap-2" data-pmx-probe-badge-list="true">
             {visibleProbes.map((entry) => {
               const isAgyEntry = isAntigravityProviderLike(entry.providerId);
+              const isCodexEntry = entry.providerId.trim().toLowerCase() === "codex";
+              const isExemptSubscription = isProbeSubscriptionAllowedByDefault(entry);
               const isAllowedMode =
                 entry.authMode === "api_or_custom" ||
                 entry.authMode === "local" ||
-                (isAgyEntry && entry.authMode === "subscription_oauth");
-              const isSubscriptionMode = !isAgyEntry && entry.authMode === "subscription_oauth";
+                isExemptSubscription;
+              const isSubscriptionMode =
+                entry.authMode === "subscription_oauth" && !isExemptSubscription;
               const displayAuthLabel =
                 isAgyEntry && entry.authMode === "subscription_oauth"
                   ? AGY_OFFICIAL_CLI_EXEMPT_LABEL
-                  : entry.authLabel;
+                  : isCodexEntry &&
+                      entry.authMode === "subscription_oauth" &&
+                      !entry.authLabel.includes("已放行")
+                    ? CODEX_CHATGPT_EXEMPT_LABEL
+                    : entry.authLabel;
               return (
                 <div
                   key={entry.providerId}
@@ -884,20 +1083,20 @@ export function SubscriptionRiskWaiverSection({
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-medium text-foreground">
-                Antigravity (agy) 单人官方通路（原生直连 · 无需签署免责）
+                单人官方合规直通（默认免签 · 无需签署免责）
               </span>
               <Badge variant="success" size="sm">
-                2026-12-01 第 6 条已放行
+                2026 官方条款已放行
               </Badge>
             </div>
             <p className="text-2xs leading-relaxed text-muted-foreground">
-              通过本机未修改的官方 <code className="font-mono">agy acp</code> /{" "}
-              <code className="font-mono">agy -p</code> 使用 Google 第一方{" "}
-              <strong className="font-medium text-foreground">Gemini 模型</strong>
-              时，桌面主秘书工作区、原生子代理/蜂群协作、本人唯一 QQ 私聊与「白名单仅主人」QQ
-              群聊、精确个人邮箱白名单、四层熔断夜间工场与本机定时任务（间隔 ≥ 15
-              分钟）均默认免签直连执行。面向其他群友的 QQ 群聊与外部 Webhook 永久硬锁禁止个人版
-              AGY。
+              API / Cloud IAM / CCS / Magpie / 本地引擎始终直通；未修改官方{" "}
+              <code className="font-mono">agy acp</code>（第一方 Gemini 模型）与 ChatGPT 订阅{" "}
+              <code className="font-mono">codex</code> 单人桌面、邀请协作、远程私聊、单人 QQ
+              群、夜间工场与本机定时均免签直通；Google AI Ultra（Pi / Gemini CLI
+              OAuth）单人交互协作与本人私聊免签直通；纯订阅 {claudeDisplayName}{" "}
+              本人桌面与私聊免签直通。面向其他群友的多人 QQ 群与外部 Webhook 仍永久禁止个人 AGY /
+              Google 订阅接入。
             </p>
           </div>
         </div>
@@ -983,12 +1182,12 @@ export function SubscriptionRiskWaiverSection({
               ) : null}
             </div>
             <p className="text-2xs leading-relaxed text-muted-foreground">
-              仅影响官方个人订阅 OAuth 登录态的外部 / 试点 Agent（如 ChatGPT 登录态{" "}
-              {codexDisplayName}
-              、个人订阅态 {claudeDisplayName}、以及未配置 API Key 的 Google AI Ultra / OpenCode /
-              Pi / Gemini CLI OAuth）。在「白名单仅主人」单人模式下可免签直通；面向其他群友的 QQ
-              群聊、公网 Webhook 与无工具纯文本调用仍受硬锁保护；若已配置 API Key 或通过 CCS /
-              Magpie 注入自定义端点，系统默认直接放行，无需开启此开关。
+              覆盖仍受厂商条款限制的高风险自动化场景：纯个人订阅 OAuth 态的 {claudeDisplayName}
+              （及经由 Pi / OpenCode 挂载 Claude OAuth）参与跨代理蜂群与定时/夜间自动化、Google AI
+              Ultra / Gemini CLI OAuth 无人值守后台定时任务，以及非 Google 个人订阅（如{" "}
+              {codexDisplayName} / {claudeDisplayName}）面向多位群友的 QQ 群聊白名单。ChatGPT 订阅{" "}
+              {codexDisplayName} 与 Google AI Ultra 单人交互协作已默认免签放行；若已配置 API Key 或
+              CCS / Magpie 端点则全程不受限制。
             </p>
           </div>
           <div className="shrink-0 pt-0.5">
@@ -1093,8 +1292,8 @@ export function SubscriptionRiskWaiverSection({
                     <strong className="font-medium text-foreground">
                       OpenAI {codexDisplayName} (ChatGPT)
                     </strong>
-                    ：官方 ChatGPT 个人订阅 OAuth 态拉入蜂群或脚本化调度可能违反 OpenAI
-                    个人订阅条款并导致限流或封号。
+                    ：单人本地调用与协作已按 2026
+                    官方条款免签放行；若用于多位群友共享或无人值守极端并发，仍可能触发限流或风控。
                   </li>
                   <li>
                     <strong className="font-medium text-foreground">本地工具责任边界</strong>

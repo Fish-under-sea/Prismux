@@ -92,6 +92,106 @@ interface PiDiscovery extends PiDiscoveredCommands {
   readonly textGenerationUnavailable: boolean;
 }
 
+const PI_SUB_PROVIDER_DISPLAY_LABELS: Readonly<Record<string, string>> = {
+  "google-ai-ultra": "Google AI Ultra",
+  "google-gemini-cli": "Google Gemini CLI",
+  antigravity: "Google Antigravity",
+  "google-antigravity": "Google Antigravity",
+  "google-oauth": "Google OAuth",
+  "openai-codex": "ChatGPT Codex",
+  chatgpt: "ChatGPT",
+  "codex-oauth": "ChatGPT Codex",
+  "openai-oauth": "OpenAI OAuth",
+  "anthropic-oauth": "Claude OAuth",
+  "claude-oauth": "Claude OAuth",
+  "claude-pro": "Claude Pro",
+  "claude-max": "Claude Max",
+  anthropic: "Anthropic",
+  openai: "OpenAI",
+  google: "Google",
+  gemini: "Google Gemini",
+  deepseek: "DeepSeek",
+  openrouter: "OpenRouter",
+  xai: "xAI",
+  ollama: "Ollama",
+  lmstudio: "LM Studio",
+};
+
+const PI_SUBSCRIPTION_SUB_PROVIDER_PRIORITY: ReadonlyArray<string> = [
+  "google-ai-ultra",
+  "google-gemini-cli",
+  "antigravity",
+  "google-antigravity",
+  "google-oauth",
+  "openai-codex",
+  "chatgpt",
+  "codex-oauth",
+  "openai-oauth",
+  "anthropic-oauth",
+  "claude-oauth",
+  "claude-pro",
+  "claude-max",
+];
+
+function formatPiSubProviderLabel(subProvider: string): string {
+  const normalized = subProvider.trim().toLowerCase();
+  return PI_SUB_PROVIDER_DISPLAY_LABELS[normalized] ?? subProvider.trim();
+}
+
+/**
+ * Derives human-readable non-secret auth metadata (`label`, `subscriptionType`) for Pi
+ * strictly from discovered model `subProvider` names (zero credential file reads).
+ */
+export function derivePiAuthFromDiscoveredModels(
+  discoveredModels: ReadonlyArray<ServerProviderModel>,
+  authenticated: boolean,
+): ServerProvider["auth"] {
+  if (!authenticated) {
+    return { status: "unauthenticated", type: "pi" };
+  }
+
+  const seenNormalized = new Set<string>();
+  const rawSubProviders: Array<{ readonly normalized: string; readonly display: string }> = [];
+  for (const model of discoveredModels) {
+    const raw =
+      model.subProvider?.trim() ||
+      (() => {
+        const slash = model.slug.indexOf("/");
+        return slash > 0 ? model.slug.slice(0, slash).trim() : "";
+      })();
+    if (!raw || raw.toLowerCase() === "default") continue;
+    const normalized = raw.toLowerCase();
+    if (seenNormalized.has(normalized)) continue;
+    seenNormalized.add(normalized);
+    rawSubProviders.push({ normalized, display: formatPiSubProviderLabel(raw) });
+  }
+
+  const uniqueDisplays: string[] = [];
+  for (const entry of rawSubProviders) {
+    if (!uniqueDisplays.includes(entry.display)) {
+      uniqueDisplays.push(entry.display);
+    }
+  }
+
+  const label =
+    uniqueDisplays.length === 0
+      ? undefined
+      : uniqueDisplays.length <= 3
+        ? uniqueDisplays.join(" / ")
+        : `${uniqueDisplays.slice(0, 3).join(" / ")} +${uniqueDisplays.length - 3}`;
+
+  const subscriptionType = PI_SUBSCRIPTION_SUB_PROVIDER_PRIORITY.find((candidate) =>
+    seenNormalized.has(candidate),
+  );
+
+  return {
+    status: "authenticated",
+    type: "pi",
+    ...(label !== undefined ? { label } : {}),
+    ...(subscriptionType !== undefined ? { subscriptionType } : {}),
+  };
+}
+
 function piModelsFromSettings(
   customModels: ReadonlyArray<CustomModelSetting> | undefined,
   discovered: ReadonlyArray<ServerProviderModel> = [],
@@ -694,7 +794,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
         version,
         // Other Pi models still work when only the default is unavailable, so keep the picker usable.
         status: discovery.authenticated ? "ready" : "warning",
-        auth: { status: discovery.authenticated ? "authenticated" : "unauthenticated", type: "pi" },
+        auth: derivePiAuthFromDiscoveredModels(discovery.models, discovery.authenticated),
         ...(message === undefined ? {} : { message }),
       },
     }),

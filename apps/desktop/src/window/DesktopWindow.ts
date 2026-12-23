@@ -138,8 +138,8 @@ export interface MainWindowClosePolicyInput {
 }
 
 /**
- * Pure policy for Windows close-to-taskbar anti-misclick protection.
- * Only intercepts closing the main window on Windows when `minimizeOnClose` is
+ * Pure policy for Windows close-to-tray persistence.
+ * Intercepts closing the main window on Windows when `minimizeOnClose` is
  * enabled and the app is not actively quitting or terminating with the OS session.
  */
 export function shouldMinimizeMainWindowOnClose(input: MainWindowClosePolicyInput): boolean {
@@ -1140,8 +1140,11 @@ export const make = Effect.gen(function* () {
         if (typeof event?.preventDefault === "function") {
           event.preventDefault();
         }
-        if (!window.isDestroyed() && !window.isMinimized()) {
-          window.minimize();
+        if (!window.isDestroyed()) {
+          window.hide();
+          if (typeof window.setSkipTaskbar === "function") {
+            window.setSkipTaskbar(true);
+          }
         }
       }
     });

@@ -1972,7 +1972,6 @@
   "256e33361be4121b": "This environment accepts one-time pairing tokens. Pairing links can open this page directly, or you can paste the token here.",
   "256e7ce429cf414f": "Could not start voice recording.",
   "257377b05ffb764c": "Theme files need an appearance of \"light\" or \"dark\".",
-  "2573e5f4c086ef0a": "Minimize to taskbar on close",
   "2574eee97a9f01eb": "Environment {environmentId} is blocked.",
   "257a6e34b7bc9ae1": "Launching dual worktrees...",
   "257dc29de5b1f1f7": "Context, no code",
@@ -2212,7 +2211,6 @@
   "28a4cd11ce51865e": "Custom API endpoint",
   "28aab326f3508d3f": "Reading connected execution environments.",
   "28ae8b1fd9db40de": "Deletes the selected machine's checkout entries and their threads. Other machines and files on disk are not touched.",
-  "28b6b43fe5038b03": "Minimize to taskbar when closing window",
   "28bb7ce40dfd349a": "Terminal output can't be added to a question answer.",
   "28bc45d0106753e7": "Configure now",
   "28cb9f31f17a303f": "This scheduled task no longer exists.",
@@ -3484,7 +3482,6 @@
   "3eca4140f377b50b": "Actions not saved",
   "3eca94f85088bdf9": "Prismux",
   "3ed3f1eec4033c02": "Translation API rate limit reached; showing original.",
-  "3eda1a7c2dd3c52d": "When clicking the close button or closing the window, keep the app minimized in the taskbar to prevent accidental exits. Quit from the tray menu or inside the app to exit completely.",
   "3efff3b6b29c2875": "{total, plural, one {{failed} of {total} provider updates failed} other {{failed} of {total} provider updates failed}}",
   "3f01a81eaf73280c": "Remove checkout {path}",
   "3f0b962160edbe6d": "Could not synchronize the thread.",
@@ -10264,7 +10261,6 @@
   "bc8c06fc6e15744d": "Edit citation comment",
   "bc8c52fd255ea8d0": "Commit on new branch",
   "bc90899d284f2b0a": "Local checkout",
-  "bc9502997853dbeb": "confirmation desktop app close window minimize taskbar tray accidental exit windows",
   "bca1cd3b358dcf2c": "Discard this comment",
   "bca5f4eb8dc0ccdb": "Approve workflows to run",
   "bcb520297a9ae143": "beta fast worktree checkout clone apfs copy-on-write cache macos speed",
@@ -13928,5 +13924,9 @@
   "d1b59788fccb5675": "Today {tokens}",
   "f80ceae0d0e3b403": "7d {tokens}",
   "146774bd3e4181b7": "Bookmark turn",
-  "dcbc880dac615e65": "Remove bookmark"
+  "dcbc880dac615e65": "Remove bookmark",
+  "b43254f5ad58fd67": "Keep in system tray on close",
+  "989428fd10870c4a": "Keep in system tray when closing window",
+  "33e19bee13c82e9d": "When closing the window, hide it from the taskbar and keep the app running in the system tray. Turn off to exit the app when the window is closed.",
+  "52ef0dd2d3bd0bc5": "confirmation desktop app close window hide minimize taskbar system tray background exit quit windows"
 }

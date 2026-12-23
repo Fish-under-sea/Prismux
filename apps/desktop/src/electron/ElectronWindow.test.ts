@@ -82,6 +82,7 @@ function makeWindowsRevealWindow() {
     isFocused: vi.fn(() => false),
     isMinimized: vi.fn(() => false),
     isVisible: vi.fn(() => true),
+    setSkipTaskbar: vi.fn(),
     show: vi.fn(),
     moveTop: vi.fn(),
     focus: vi.fn(),
@@ -238,6 +239,24 @@ describe("ElectronWindow", () => {
 
       window.emit("closed");
       assert.deepEqual(windowsForegroundEvictMock.mock.calls, [[41]]);
+    }).pipe(Effect.provide(layerTestFor("win32"))),
+  );
+
+  it.effect("restores taskbar visibility before showing a tray-hidden Windows window", () =>
+    Effect.gen(function* () {
+      const window = makeWindowsRevealWindow();
+      window.isVisible.mockReturnValue(false);
+      const electronWindow = yield* ElectronWindow.ElectronWindow;
+
+      yield* electronWindow.reveal(window as unknown as Electron.BrowserWindow);
+
+      assert.deepEqual(window.setSkipTaskbar.mock.calls, [[false]]);
+      assert.strictEqual(window.show.mock.calls.length, 1);
+      assert.strictEqual(window.focus.mock.calls.length, 1);
+      assert.isBelow(
+        window.setSkipTaskbar.mock.invocationCallOrder[0] ?? Number.POSITIVE_INFINITY,
+        window.show.mock.invocationCallOrder[0] ?? Number.NEGATIVE_INFINITY,
+      );
     }).pipe(Effect.provide(layerTestFor("win32"))),
   );
 });

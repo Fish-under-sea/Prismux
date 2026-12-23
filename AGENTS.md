@@ -42,7 +42,7 @@
      - **免签直通**：本人官方 `agy` + Google 第一方 Gemini（主秘书、跨代理/蜂群、本人唯一 5–13 位纯数字 QQ 白名单私聊、精确个人发件人邮箱严禁 `*@domain`、四层熔断夜间工场、间隔 ≥ 15 分钟本机定时任务）。
      - **Switch A 默认锁定（403）**：AGY 内置第三方模型（如 Claude）与辅助纯文本 JSON 生成，须在 `/settings/providers#subscription-risk-waiver` 签免责并开启 Switch A。
      - **单人白名单与多人硬锁（`AGY_MULTI_USER_FORBIDDEN` / `OWNER_ONLY_SUBSCRIPTION_LOCKED`）**：QQ 群聊在「指定回复人员白名单仅主人」单人模式下个人订阅号（含 AGY 第一方 Gemini / Pi / OpenCode / Gemini / Codex / Claude）免签直连，未签/受限时前后端硬锁禁止切换全群或添加他人 QQ；多人 QQ 群聊与外部 Webhook 永久禁调个人 AGY，须路由至非 AGY 的 `qqGroupFallbackProvider` / 本地引擎。
-   - **统一鉴权探针与 Switch B**：`PrismuxProviderProbeService` 无侵入分类 `api_or_custom` / `local` / `subscription_oauth` / `unknown`（零读凭据正文，严禁将 CCS / Magpie / 自定义端点 / API Key / Cloud IAM / `unknown` 误判为 OAuth）；外部个人订阅 OAuth 跨代理/蜂群默认 403（须开 Switch B），`api_or_custom` 与 `local` 100% 免签直通。
+   - **统一鉴权探针与 2026 分层放宽口径**：`PrismuxProviderProbeService` 结合非敏感 `<dataDir>/caches/*.json` 与配置路由无侵入分类 `api_or_custom` / `local` / `subscription_oauth` / `unknown`（零读凭据正文，严禁将 CCS / Magpie / 自定义端点 / API Key / Cloud IAM / `unknown` 误判为 OAuth）；`api_or_custom` 与 `local` 100% 免签直通；未签协议时按 2026 各厂商最新官方条款最大限度放宽单人权限——OpenAI Codex（ChatGPT 订阅 OAuth）单人桌面/协作/远程/定时/夜间免签直通，Google AI Ultra / Gemini CLI 个人订阅单人桌面/交互协作/本人私聊免签直通（无人值守定时/夜间需开 Switch B，多人 QQ 群与 Webhook 永久硬锁 `AGY_MULTI_USER_FORBIDDEN`），纯订阅态 Anthropic Claude Code 本人桌面与私聊免签直通（跨代理蜂群与自动化需开 Switch B）。
    - **免责弹窗红线**：双层磨砂模糊 + 5 秒强制倒计时 + 单行完整原文确认输入；严禁一键复制按钮或「可复制/粘贴」文案，仅保留自然选中（`select-text`）。
 5. **官方独立插件严禁预装**
    - 活跃官方插件以 `plugins-official/catalog/official.json` 为单一真相源（当前为 **`qq`**、**`composer-mascots`** 与 **`atoll`**），核心主程序与桌面安装包**严禁捆绑预装**；`pet`、`ssh`、`fishdock-hook` 已永久停用，严禁重新打包上架。

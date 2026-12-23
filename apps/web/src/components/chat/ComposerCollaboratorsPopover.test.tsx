@@ -557,14 +557,14 @@ describe("composerCollaborators.logic — unified waiver & subscription risk gov
     expect(unlocked.lockReason).toBeNull();
   });
 
-  it("locks external subscription_oauth unless waiver is signed AND external swarm is allowed", () => {
+  it("allows ChatGPT Codex and Pi Google AI Ultra single-user collaboration without waiver while locking pure Claude OAuth behind Switch B", () => {
     const locked = evaluateCollaboratorGovernance({
       entry: claudeOAuthEntry,
       probes: DEFAULT_PROBES,
       waiver: LOCKED_WAIVER,
     });
     expect(locked.locked).toBe(true);
-    expect(locked.authBadgeLabel).toBe("订阅 OAuth");
+    expect(locked.authBadgeLabel).toBe("Claude 订阅 OAuth");
     expect(locked.lockReason).toBe("external_subscription_waiver_required");
     expect(locked.waiverRoute).toBe(COLLABORATOR_WAIVER_ROUTE);
 
@@ -581,6 +581,44 @@ describe("composerCollaborators.logic — unified waiver & subscription risk gov
       waiver: SIGNED_FULL_WAIVER,
     });
     expect(unlocked.locked).toBe(false);
+
+    // ChatGPT Codex subscription is unlocked without waiver under 2026 OpenAI official ToS
+    const codexOAuthEntry = makeProviderEntry({
+      instanceId: "codex-oauth",
+      driverKind: "codex",
+      displayName: "Codex",
+      auth: { status: "authenticated", type: "chatgpt", subscriptionType: "pro" },
+      models: [{ slug: "gpt-5.4", name: "GPT-5.4" }],
+    });
+    const codexGov = evaluateCollaboratorGovernance({
+      entry: codexOAuthEntry,
+      probes: [{ providerId: "codex", authMode: "subscription_oauth" }],
+      waiver: LOCKED_WAIVER,
+    });
+    expect(codexGov.locked).toBe(false);
+    expect(codexGov.authBadgeLabel).toBe("ChatGPT 订阅");
+
+    // Pi with Google AI Ultra models is recognized as Google AI Ultra and unlocked for single-user collaboration
+    const piUltraEntry = makeProviderEntry({
+      instanceId: "pi",
+      driverKind: "pi",
+      displayName: "Pi",
+      auth: {
+        status: "authenticated",
+        type: "pi",
+        label: "Google AI Ultra",
+        subscriptionType: "google-ai-ultra",
+      },
+      models: [{ slug: "google-ai-ultra/gemini-3.1-pro-preview", name: "Gemini 3.1 Pro" }],
+    });
+    const piGov = evaluateCollaboratorGovernance({
+      entry: piUltraEntry,
+      probes: [{ providerId: "pi", authMode: "unauthenticated" }],
+      waiver: LOCKED_WAIVER,
+    });
+    expect(piGov.locked).toBe(false);
+    expect(piGov.authMode).toBe("subscription_oauth");
+    expect(piGov.authBadgeLabel).toBe("Google AI Ultra");
   });
 
   it("keeps single-user AGY + Gemini while fail-closing AGY third-party models and external OAuth when waiver is unsigned", () => {

@@ -1017,10 +1017,12 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "minimize-on-close",
-    title: msg("Minimize to taskbar on close"),
+    title: msg("Keep in system tray on close"),
     to: "/settings/general",
     searchTerms: [
-      msg("confirmation desktop app close window minimize taskbar tray accidental exit windows"),
+      msg(
+        "confirmation desktop app close window hide minimize taskbar system tray background exit quit windows",
+      ),
     ],
     desktopOnly: true,
     windowsOnly: true,

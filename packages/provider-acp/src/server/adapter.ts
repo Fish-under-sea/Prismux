@@ -8570,10 +8570,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     params.toolCall.kind == null && knownKind !== undefined
                       ? { ...params, toolCall: { ...params.toolCall, kind: knownKind } }
                       : params;
-                  const disposition = dispositionFor(
-                    context?.input.runtimePolicy ?? latestRuntimePolicy,
-                    effectiveParams,
-                  );
+                  const effectiveRuntimePolicy =
+                    context?.input.runtimePolicy ?? latestRuntimePolicy;
+                  const disposition = dispositionFor(effectiveRuntimePolicy, effectiveParams);
                   const parsedEffective = parsePermissionRequest(effectiveParams);
                   const effectiveRequestKind = providerRequestKind(parsedEffective.kind, {
                     title: effectiveParams.toolCall.title,
@@ -8583,6 +8582,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   if (
                     disposition === "allow" ||
                     (disposition === "ask" &&
+                      effectiveRuntimePolicy.interactionMode !== "plan" &&
                       hasSessionApprovedRequestKind(params.sessionId, effectiveRequestKind))
                   ) {
                     const optionId = selectAutoApprovedPermissionOption(answerableParams);

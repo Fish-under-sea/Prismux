@@ -462,6 +462,39 @@ describe("client terminal disposition", () => {
     );
     assert.equal(acpPermissionDisposition(planPolicy, execReq("git status --short")), "allow");
     assert.equal(acpPermissionDisposition(planPolicy, execReq("git diff HEAD~1")), "allow");
+    // Compound multi-statement `;` / `&&` / multiline read-only inspections with `echo`, `2>&1`, and read-only `gh api`
+    assert.equal(
+      acpPermissionDisposition(
+        planPolicy,
+        execReq(
+          'git status -s; echo "=== LOG ==="; git log -n 10 --oneline; echo "=== PLUGINS ==="; Get-ChildItem -Recurse -Depth 3 plugins/magpie, plugins/clash | Select-Object -ExpandProperty FullName',
+        ),
+      ),
+      "allow",
+    );
+    assert.equal(
+      acpPermissionDisposition(
+        planPolicy,
+        execReq(
+          `Get-ChildItem plugins/magpie/patches | Select-Object Name, Length; echo "=== PATCH HITS ==="; Select-String -Path plugins/magpie/patches/foo.patch -Pattern '^diff --git ' | Where-Object { $_.Line -match 'memory|artifact' } | Select-Object -ExpandProperty Line`,
+        ),
+      ),
+      "allow",
+    );
+    assert.equal(
+      acpPermissionDisposition(
+        planPolicy,
+        execReq(
+          [
+            "Get-ChildItem plugins/magpie/patches | Select-Object Name, Length | Format-Table -AutoSize",
+            'echo "=== LATEST MAGPIE TAG ==="',
+            "gh api 'repos/yetone/magpie/tags?per_page=10' --jq '.[].name' 2>&1",
+            "gh pr view 42 2>&1",
+          ].join("\n"),
+        ),
+      ),
+      "allow",
+    );
     assert.equal(acpPermissionDisposition(planPolicy, execReq("rm -rf dist")), "deny");
     assert.equal(
       acpPermissionDisposition(planPolicy, execReq("Get-ChildItem > listing.txt")),
@@ -469,6 +502,20 @@ describe("client terminal disposition", () => {
     );
     assert.equal(
       acpPermissionDisposition(planPolicy, execReq("git status && git commit -m x")),
+      "deny",
+    );
+    assert.equal(
+      acpPermissionDisposition(
+        planPolicy,
+        execReq("gh api -X POST repos/owner/repo/issues -f title=hi"),
+      ),
+      "deny",
+    );
+    assert.equal(
+      acpPermissionDisposition(
+        planPolicy,
+        execReq("Get-ChildItem | Where-Object { Remove-Item $_ }"),
+      ),
       "deny",
     );
 
