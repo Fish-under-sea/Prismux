@@ -37,6 +37,61 @@ export function resolveWorktreesDirectory(
   return isFilesystemRoot(resolved, path) ? null : resolved;
 }
 
+/** Resolves the default parent folder for newly created projects, falling back to `<baseDir>/projects`. */
+export function resolveNewProjectsDirectory(
+  setting: string,
+  baseDir: string,
+  path: Path.Path,
+  home: string,
+): string {
+  const defaultDir = path.resolve(baseDir, "projects");
+  const trimmed = setting.trim();
+  if (trimmed === "") return defaultDir;
+  return resolveWorktreesDirectory(trimmed, defaultDir, path, home) ?? defaultDir;
+}
+
+/** Resolves the Free Chat / Scratch sandbox root folder, falling back to `<baseDir>/scratch`. */
+export function resolveScratchDirectory(
+  setting: string,
+  baseDir: string,
+  path: Path.Path,
+  home: string,
+): string {
+  const defaultDir = path.resolve(baseDir, "scratch");
+  const trimmed = setting.trim();
+  if (trimmed === "") return defaultDir;
+  return resolveWorktreesDirectory(trimmed, defaultDir, path, home) ?? defaultDir;
+}
+
+/** Resolves the active scratch root together with any previously configured scratch roots (deduplicated). */
+export function resolveAllScratchDirectories(
+  settings: {
+    readonly scratchDirectory: string;
+    readonly previousScratchDirectories: ReadonlyArray<string>;
+  },
+  baseDir: string,
+  path: Path.Path,
+  home: string,
+): ReadonlyArray<string> {
+  const defaultDir = path.resolve(baseDir, "scratch");
+  const candidates = [
+    resolveScratchDirectory(settings.scratchDirectory, baseDir, path, home),
+    ...settings.previousScratchDirectories
+      .map((entry) => resolveWorktreesDirectory(entry.trim(), defaultDir, path, home))
+      .filter((entry): entry is string => entry !== null),
+    defaultDir,
+  ];
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const candidate of candidates) {
+    const key = path.resolve(candidate);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(key);
+  }
+  return unique;
+}
+
 /** Callers re-check after resolving symlinks: a link can point at a root. */
 export function isFilesystemRoot(directory: string, path: Path.Path): boolean {
   return path.dirname(directory) === directory;

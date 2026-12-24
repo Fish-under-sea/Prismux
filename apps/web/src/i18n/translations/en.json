@@ -13928,5 +13928,18 @@
   "b43254f5ad58fd67": "Keep in system tray on close",
   "989428fd10870c4a": "Keep in system tray when closing window",
   "33e19bee13c82e9d": "When closing the window, hide it from the taskbar and keep the app running in the system tray. Turn off to exit the app when the window is closed.",
-  "52ef0dd2d3bd0bc5": "confirmation desktop app close window hide minimize taskbar system tray background exit quit windows"
+  "52ef0dd2d3bd0bc5": "confirmation desktop app close window hide minimize taskbar system tray background exit quit windows",
+  "2f7749cb15ab559d": "Initialize Git repository",
+  "2d405ada23424541": "Run git init and create an initial commit",
+  "8a9c9dd2e4e71338": "Plain local folder without Git (you can initialize Git later)",
+  "3f515bf6244f8b11": "Default parent folder for newly created projects. Leave empty to use ~/.prismux/projects (or point to another drive, e.g. D:\\Projects).",
+  "827a33a38855d53f": "Reset default new projects directory",
+  "e69af6ff65db0653": "Default new projects directory",
+  "c80cc78d81cf2754": "Isolated non-Git sandbox folder for Free Chat sessions. Leave empty to use ~/.prismux/scratch (must be outside any Git repository).",
+  "81be84ddac3e8005": "Reset free chat sandbox directory",
+  "dc2e60705f4133ee": "Free chat sandbox directory",
+  "8eab6906f7207dcc": "Default new projects folder",
+  "9c48c10e3d4b1c20": "create new project root folder path storage drive",
+  "decff2604ac1be97": "Free chat sandbox folder",
+  "b884e4e9686cb960": "scratch playground free chat non git temporary folder storage"
 }

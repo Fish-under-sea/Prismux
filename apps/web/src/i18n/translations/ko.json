@@ -12276,5 +12276,18 @@
   "b43254f5ad58fd67": "창을 닫을 때 시스템 트레이에 유지",
   "989428fd10870c4a": "창을 닫을 때 시스템 트레이에 유지",
   "33e19bee13c82e9d": "창을 닫으면 작업 표시줄에서 숨기고 시스템 트레이에서 백그라운드로 계속 실행합니다. 끄면 창을 닫을 때 앱이 종료됩니다.",
-  "52ef0dd2d3bd0bc5": "confirmation desktop app close window hide minimize taskbar system tray background exit quit windows"
+  "52ef0dd2d3bd0bc5": "confirmation desktop app close window hide minimize taskbar system tray background exit quit windows",
+  "2f7749cb15ab559d": "Git 저장소 초기화",
+  "2d405ada23424541": "git init 실행 및 초기 커밋 생성",
+  "8a9c9dd2e4e71338": "Git 없는 일반 로컬 폴더(나중에 Git 초기화 가능)",
+  "3f515bf6244f8b11": "새 프로젝트의 기본 상위 폴더입니다. 비워 두면 ~/.prismux/projects 를 사용합니다(예: D:\\Projects).",
+  "827a33a38855d53f": "기본 새 프로젝트 디렉터리 재설정",
+  "e69af6ff65db0653": "기본 새 프로젝트 디렉터리",
+  "c80cc78d81cf2754": "자유 대화 세션용 격리된 비-Git 샌드박스 폴더입니다. 비워 두면 ~/.prismux/scratch 를 사용합니다(Git 저장소 외부여야 함).",
+  "81be84ddac3e8005": "자유 대화 샌드박스 디렉터리 재설정",
+  "dc2e60705f4133ee": "자유 대화 샌드박스 디렉터리",
+  "8eab6906f7207dcc": "기본 새 프로젝트 폴더",
+  "9c48c10e3d4b1c20": "새 프로젝트 폴더 경로 저장 드라이브",
+  "decff2604ac1be97": "자유 대화 샌드박스 폴더",
+  "b884e4e9686cb960": "scratch playground 자유 대화 비 git 임시 폴더 저장"
 }

@@ -28,7 +28,9 @@ import { useGT } from "gt-react";
 import {
   CheckIcon,
   ChevronRightIcon,
+  FolderGit2Icon,
   FolderOpenIcon,
+  FolderUpIcon,
   GitCompareArrowsIcon,
   MessageSquarePlusIcon,
   MoreVerticalIcon,
@@ -42,6 +44,7 @@ import { useAssetUrls } from "~/assets/assetUrls";
 import type { ComposerThreadTarget, DraftId } from "~/composerDraftStore";
 import { useDiffPanelStore } from "~/diffPanelStore";
 import { useClientSettings } from "~/hooks/useSettings";
+import { canTurnThreadIntoProject, useThreadActions } from "~/hooks/useThreadActions";
 import { usePrismuxProjectFileScripts } from "~/hooks/usePrismuxProjectFileScripts";
 import { openSideThread } from "~/lib/sideChatPane";
 import { cn } from "~/lib/utils";
@@ -63,6 +66,9 @@ import {
 } from "~/state/entities";
 import { filesystemEnvironment } from "~/state/filesystem";
 import { useEnvironmentQuery } from "~/state/query";
+import { useEnvironmentScope } from "~/state/session";
+import { useVcsInitAction } from "~/state/sourceControlActions";
+import { AuthSourceControlWriteScope } from "@prismux/core-contracts";
 import { revisionedQuery } from "~/state/revisionedQuery";
 import { serverEnvironment } from "~/state/server";
 import { useKnownTerminalSessions } from "~/state/terminalSessions";
@@ -712,11 +718,33 @@ function SessionOverviewPanelContent(
   );
   const tracksFolders = (project?.trackedFolders?.length ?? 0) > 0;
   const folderIsRepo = props.isGitRepo && taskFolder?.projectIsWorktree !== false;
-  const offersGit =
-    effectiveGitCwd !== null &&
+  const isScratchThread =
     serverConfig !== undefined &&
     project !== null &&
-    !isScratchProject(project, serverConfig.scratchWorkspaceRoot);
+    isScratchProject(project, serverConfig.scratchWorkspaceRoot);
+  const offersGit =
+    effectiveGitCwd !== null && serverConfig !== undefined && project !== null && !isScratchThread;
+  const { turnThreadIntoProject } = useThreadActions();
+  const canPromoteScratchThread =
+    !isEmptySessionOverview &&
+    props.isServerThread &&
+    isScratchThread &&
+    canTurnThreadIntoProject(activeThreadRef);
+  const canWriteSourceControl = useEnvironmentScope(
+    props.environmentId,
+    AuthSourceControlWriteScope,
+  );
+  const overviewVcsInit = useVcsInitAction({
+    environmentId:
+      offersGit && !folderIsRepo && effectiveGitCwd !== null ? props.environmentId : null,
+    cwd: offersGit && !folderIsRepo && effectiveGitCwd !== null ? effectiveGitCwd : null,
+  });
+  const showQuickInitGit =
+    !isEmptySessionOverview &&
+    offersGit &&
+    !folderIsRepo &&
+    effectiveGitCwd !== null &&
+    canWriteSourceControl;
 
   // Extract all 8 real-data groups
   const modifiedFiles = useMemo(
@@ -1459,6 +1487,52 @@ function SessionOverviewPanelContent(
                 : undefined
             }
           />
+
+          {canPromoteScratchThread ? (
+            <button
+              type="button"
+              data-overview-action="promote-scratch-project"
+              onClick={() => {
+                notifyBeforePanelAction();
+                void turnThreadIntoProject(activeThreadRef);
+              }}
+              title="将该自由对话的独立沙箱目录原地转正为正式项目（保留全部历史与任务）"
+              className="group flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left text-[13px] font-medium text-primary transition-colors hover:bg-primary/10"
+            >
+              <FolderUpIcon className="size-4 shrink-0 text-primary" aria-hidden />
+              <span className="min-w-0 flex-1 truncate">转为正式项目</span>
+              <ChevronRightIcon
+                className="size-3.5 shrink-0 text-primary/70 transition-transform group-hover:translate-x-0.5"
+                aria-hidden
+              />
+            </button>
+          ) : null}
+
+          {showQuickInitGit ? (
+            <button
+              type="button"
+              data-overview-action="initialize-git"
+              disabled={overviewVcsInit.isPending}
+              onClick={() => {
+                notifyBeforePanelAction();
+                void overviewVcsInit.run();
+              }}
+              title="在当前普通本地文件夹中初始化 Git 仓库，启用分支、Worktree 与 Git Diff"
+              className={cn(
+                "group flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 text-left text-[13px] font-medium text-foreground/85 transition-colors hover:bg-black/[0.045] dark:hover:bg-white/[0.08]",
+                overviewVcsInit.isPending && "cursor-wait opacity-60",
+              )}
+            >
+              <FolderGit2Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+              <span className="min-w-0 flex-1 truncate">
+                {overviewVcsInit.isPending ? "正在初始化 Git..." : "初始化 Git 仓库"}
+              </span>
+              <ChevronRightIcon
+                className="size-3.5 shrink-0 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5"
+                aria-hidden
+              />
+            </button>
+          ) : null}
         </nav>
 
         {/* 没有 Git 仓库的会话也可关联任务，入口无需打开版本控制菜单。 */}

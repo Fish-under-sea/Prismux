@@ -110,13 +110,9 @@ describe("serverSettings helpers", () => {
         storageCleanup: { worktreeAfterDays: null },
       }).storageCleanup,
     ).toEqual({
+      ...DEFAULT_SERVER_SETTINGS.storageCleanup,
       worktreeAfterDays: null,
-      worktreeSettledAfterDays: DEFAULT_SERVER_SETTINGS.storageCleanup.worktreeSettledAfterDays,
       worktreeOnMerge: true,
-      worktreeOnDelete: true,
-      worktreeUnchanged: true,
-      worktreeKeepWhen: "uncommitted-changes",
-      browserArtifactsAfterDays: DEFAULT_SERVER_SETTINGS.storageCleanup.browserArtifactsAfterDays,
       logsAfterDays: 30,
     });
   });
@@ -873,6 +869,19 @@ describe("worktreesDirectory", () => {
     expect(reset.previousWorktreesDirectories).toEqual(["/a", "/b"]);
     const back = applyServerSettingsPatch(reset, { worktreesDirectory: "/a" });
     expect(back.previousWorktreesDirectories).toEqual(["/b"]);
+  });
+
+  it("remembers previous custom scratch directories for promotion and cleanup", () => {
+    const first = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      scratchDirectory: "/scratch-a",
+    });
+    expect(first.previousScratchDirectories).toEqual([]);
+    const second = applyServerSettingsPatch(first, { scratchDirectory: "/scratch-b" });
+    expect(second.previousScratchDirectories).toEqual(["/scratch-a"]);
+    const reset = applyServerSettingsPatch(second, { scratchDirectory: "" });
+    expect(reset.previousScratchDirectories).toEqual(["/scratch-a", "/scratch-b"]);
+    const back = applyServerSettingsPatch(reset, { scratchDirectory: "/scratch-a" });
+    expect(back.previousScratchDirectories).toEqual(["/scratch-b"]);
   });
 });
 

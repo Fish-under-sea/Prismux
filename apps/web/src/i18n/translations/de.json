@@ -12325,5 +12325,18 @@
   "b43254f5ad58fd67": "Beim Schließen im Infobereich behalten",
   "989428fd10870c4a": "Beim Schließen des Fensters im Infobereich behalten",
   "33e19bee13c82e9d": "Blendet das Fenster beim Schließen aus der Taskleiste aus und lässt die App im Infobereich weiterlaufen. Deaktivieren, um die App beim Schließen zu beenden.",
-  "52ef0dd2d3bd0bc5": "confirmation desktop app close window hide minimize taskbar system tray background exit quit windows"
+  "52ef0dd2d3bd0bc5": "confirmation desktop app close window hide minimize taskbar system tray background exit quit windows",
+  "2f7749cb15ab559d": "Git-Repository initialisieren",
+  "2d405ada23424541": "git init ausführen und ersten Commit erstellen",
+  "8a9c9dd2e4e71338": "Einfacher lokaler Ordner ohne Git (kann später initialisiert werden)",
+  "3f515bf6244f8b11": "Standard-Überordner für neu erstellte Projekte. Leer lassen für ~/.prismux/projects (oder anderen Pfad angeben, z. B. D:\\Projects).",
+  "827a33a38855d53f": "Standardordner für neue Projekte zurücksetzen",
+  "e69af6ff65db0653": "Standardordner für neue Projekte",
+  "c80cc78d81cf2754": "Isolierter Nicht-Git-Sandbox-Ordner für freie Chats. Leer lassen für ~/.prismux/scratch (muss außerhalb jedes Git-Repositorys liegen).",
+  "81be84ddac3e8005": "Sandbox-Ordner für freie Chats zurücksetzen",
+  "dc2e60705f4133ee": "Sandbox-Ordner für freie Chats",
+  "8eab6906f7207dcc": "Standardordner für neue Projekte",
+  "9c48c10e3d4b1c20": "neues projekt standard ordner pfad speicher laufwerk",
+  "decff2604ac1be97": "Sandbox-Ordner für freie Chats",
+  "b884e4e9686cb960": "scratch playground freier chat ohne git temporärer ordner speicher"
 }

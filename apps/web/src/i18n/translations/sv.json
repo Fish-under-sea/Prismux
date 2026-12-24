@@ -12333,5 +12333,18 @@
   "b43254f5ad58fd67": "Behåll i systemfältet vid stängning",
   "989428fd10870c4a": "Behåll i systemfältet när fönstret stängs",
   "33e19bee13c82e9d": "Döljer appen från aktivitetsfältet när fönstret stängs och låter den fortsätta köras i systemfältet. Stäng av för att avsluta appen när fönstret stängs.",
-  "52ef0dd2d3bd0bc5": "confirmation desktop app close window hide minimize taskbar system tray background exit quit windows"
+  "52ef0dd2d3bd0bc5": "confirmation desktop app close window hide minimize taskbar system tray background exit quit windows",
+  "2f7749cb15ab559d": "Initiera Git-arkiv",
+  "2d405ada23424541": "Kör git init och skapa en första commit",
+  "8a9c9dd2e4e71338": "Vanlig lokal mapp utan Git (kan initieras senare)",
+  "3f515bf6244f8b11": "Standardmapp för nyskapade projekt. Lämna tomt för ~/.prismux/projects (eller ange en annan enhet, t.ex. D:\\Projects).",
+  "827a33a38855d53f": "Återställ standardmapp för nya projekt",
+  "e69af6ff65db0653": "Standardmapp för nya projekt",
+  "c80cc78d81cf2754": "Isolerad sandlådemapp utan Git för fria chattar. Lämna tomt för ~/.prismux/scratch (måste ligga utanför alla Git-arkiv).",
+  "81be84ddac3e8005": "Återställ sandlådemapp för fri chatt",
+  "dc2e60705f4133ee": "Sandlådemapp för fri chatt",
+  "8eab6906f7207dcc": "Standardmapp för nya projekt",
+  "9c48c10e3d4b1c20": "skapa nytt projekt mapp sökväg lagring enhet",
+  "decff2604ac1be97": "Sandlådemapp för fri chatt",
+  "b884e4e9686cb960": "scratch playground fri chatt utan git temporär mapp lagring"
 }

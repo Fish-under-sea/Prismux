@@ -10,8 +10,10 @@ import {
   FolderIcon,
   FolderOpenIcon,
   FolderPlusIcon,
+  GitBranchIcon,
   GlobeIcon,
   LoaderCircleIcon,
+  MessageSquareDashedIcon,
   PlusIcon,
 } from "lucide-react";
 import { memo, useEffect, useState } from "react";
@@ -30,6 +32,7 @@ import {
 } from "../../ui/dialog";
 import { Input } from "../../ui/input";
 import { Label } from "../../ui/label";
+import { Switch } from "../../ui/switch";
 import {
   Menu,
   MenuGroup,
@@ -73,6 +76,7 @@ export interface OrcaAddProjectMenuProps {
   readonly onBrowseFolder: (environmentId: EnvironmentId | null) => void;
   readonly onOpenCloneDialog: (environmentId: EnvironmentId | null) => void;
   readonly onOpenCreateProjectDialog: (environmentId: EnvironmentId | null) => void;
+  readonly onStartPlayground?: ((environmentId: EnvironmentId | null) => void) | undefined;
   /** Trigger visual density: sidebar header button or compact modal label button. */
   readonly triggerVariant?: "sidebar" | "compact";
   readonly align?: "start" | "center" | "end";
@@ -93,6 +97,7 @@ export const OrcaAddProjectMenu = memo(function OrcaAddProjectMenu({
   onBrowseFolder,
   onOpenCloneDialog,
   onOpenCreateProjectDialog,
+  onStartPlayground,
   triggerVariant = "sidebar",
   align = "end",
   side = "bottom",
@@ -240,6 +245,22 @@ export const OrcaAddProjectMenu = memo(function OrcaAddProjectMenu({
           <PlusIcon aria-hidden className="size-3.5 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">{copy.createNewProject}</span>
         </MenuItem>
+
+        {onStartPlayground ? (
+          <>
+            <MenuSeparator />
+            <MenuItem
+              data-testid="orca-add-project-playground"
+              onClick={() => {
+                setOpen(false);
+                onStartPlayground(activeEnvId);
+              }}
+            >
+              <MessageSquareDashedIcon aria-hidden className="size-3.5 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate">{copy.startFreeChatMenuLabel}</span>
+            </MenuItem>
+          </>
+        ) : null}
       </MenuPopup>
     </Menu>
   );
@@ -482,6 +503,7 @@ export interface OrcaCreateProjectDialogProps {
     readonly environmentId: EnvironmentId;
     readonly name: string;
     readonly parentDir: string | null;
+    readonly initGit: boolean;
   }) => Promise<boolean>;
 }
 
@@ -496,6 +518,7 @@ export function OrcaCreateProjectDialog({
   const copy = useOrcaProjectsCopy();
   const [name, setName] = useState("");
   const [parentDir, setParentDir] = useState("");
+  const [initGit, setInitGit] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -509,6 +532,7 @@ export function OrcaCreateProjectDialog({
     const remembered = readRememberedProjectParentDir("create", environment?.environmentId);
     setName("");
     setParentDir(remembered ?? defaultRoot);
+    setInitGit(true);
     setError(null);
     setSubmitting(false);
   }, [defaultRoot, environment?.environmentId, open]);
@@ -546,6 +570,7 @@ export function OrcaCreateProjectDialog({
       environmentId: environment.environmentId,
       name: result.name,
       parentDir: parentDir.trim() || null,
+      initGit,
     });
     setSubmitting(false);
     if (ok) {
@@ -653,6 +678,29 @@ export function OrcaCreateProjectDialog({
                   {pathPreview}
                 </p>
               ) : null}
+            </div>
+
+            <div className="flex items-start justify-between gap-3 rounded-lg border border-border/65 bg-muted/25 px-3 py-2.5">
+              <div className="min-w-0 space-y-0.5">
+                <Label
+                  htmlFor="orca-create-project-init-git"
+                  className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-foreground"
+                >
+                  <GitBranchIcon aria-hidden className="size-3.5 text-muted-foreground" />
+                  <span>{copy.createProjectInitGitLabel}</span>
+                </Label>
+                <p className="text-[11px] leading-relaxed text-muted-foreground">
+                  {copy.createProjectInitGitHint}
+                </p>
+              </div>
+              <Switch
+                id="orca-create-project-init-git"
+                data-testid="orca-create-project-init-git-switch"
+                checked={initGit}
+                disabled={submitting}
+                onCheckedChange={(checked) => setInitGit(Boolean(checked))}
+                aria-label={copy.createProjectInitGitLabel}
+              />
             </div>
 
             {error ? (

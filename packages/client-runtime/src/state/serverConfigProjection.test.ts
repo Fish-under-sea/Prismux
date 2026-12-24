@@ -78,6 +78,40 @@ describe("applyServerConfigProjection settingsUpdated", () => {
     } as ServerConfigStreamEvent);
     expect(Option.getOrThrow(next).config).toBe(Option.getOrThrow(current).config);
   });
+
+  it("applies live newProjectsRoot and scratchWorkspaceRoot updates on settingsUpdated", () => {
+    const settings = decodeSettings(encodeSettings(DEFAULT_SERVER_SETTINGS));
+    const current = Option.some({
+      config: {
+        settings,
+        newProjectsRoot: "/old/projects",
+        scratchWorkspaceRoot: "/old/scratch",
+      } as unknown as ServerConfig,
+      latestEvent: {} as ServerConfigStreamEvent,
+      source: "live" as const,
+    });
+    const updated = applyServerConfigProjection(current, {
+      type: "settingsUpdated",
+      payload: {
+        settings,
+        newProjectsRoot: "D:\\Harbor\\01_Core",
+        scratchWorkspaceRoot: "D:\\Harbor\\07_Playground\\scratch",
+      },
+    } as ServerConfigStreamEvent);
+    expect(Option.getOrThrow(updated).config.newProjectsRoot).toBe("D:\\Harbor\\01_Core");
+    expect(Option.getOrThrow(updated).config.scratchWorkspaceRoot).toBe(
+      "D:\\Harbor\\07_Playground\\scratch",
+    );
+
+    const cleared = applyServerConfigProjection(updated, {
+      type: "settingsUpdated",
+      payload: {
+        settings,
+        scratchWorkspaceRoot: null,
+      },
+    } as ServerConfigStreamEvent);
+    expect(Option.getOrThrow(cleared).config.scratchWorkspaceRoot).toBeUndefined();
+  });
 });
 
 describe("applyServerConfigProjection provider catalogs", () => {

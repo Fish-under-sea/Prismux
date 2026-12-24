@@ -229,6 +229,7 @@ import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
 import { readWorkflowScript } from "./orchestration-v2/workflowScriptQuery.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
+import { resolveNewProjectsDirectory } from "./worktreesDirectory.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
@@ -417,8 +418,23 @@ export const withLateConfigDiscovery = <E, R>(
             return [{ ...current, ...event.payload }, [event]];
           case "providerStatuses":
             return [{ ...current, providers: event.payload.providers }, [event]];
-          case "settingsUpdated":
-            return [{ ...current, settings: event.payload.settings }, [event]];
+          case "settingsUpdated": {
+            const next: ServerConfig = {
+              ...current,
+              settings: event.payload.settings,
+              ...(event.payload.newProjectsRoot !== undefined
+                ? { newProjectsRoot: event.payload.newProjectsRoot }
+                : {}),
+            };
+            if (event.payload.scratchWorkspaceRoot !== undefined) {
+              if (event.payload.scratchWorkspaceRoot === null) {
+                delete (next as { scratchWorkspaceRoot?: string }).scratchWorkspaceRoot;
+              } else {
+                next.scratchWorkspaceRoot = event.payload.scratchWorkspaceRoot;
+              }
+            }
+            return [next, [event]];
+          }
           // Themes and usage-limit sources survive snapshots because snapshots never include them.
           default:
             return [current, [event]];
@@ -1886,6 +1902,16 @@ export const layerWsRpc = (
         const environment = yield* serverEnvironment.getDescriptor;
         const auth = yield* serverAuth.getDescriptor();
         const scratchWorkspaceRoot = yield* managedFolders.scratchRoot;
+        const hostHomeDirectory = yield* HostProcess.HomeDirectory;
+        const resolvedNewProjectsRoot =
+          settings.newProjectsDirectory.trim() !== ""
+            ? resolveNewProjectsDirectory(
+                settings.newProjectsDirectory,
+                config.baseDir,
+                path,
+                hostHomeDirectory,
+              )
+            : managedFolders.namedProjectsRoot;
         const lastEventLoopStall = yield* eventLoopMonitor.latestNoticeableStall;
         const discovery = yield* resolveOpenDiscoveryForConfig({
           editors: externalLauncher.resolveAvailableEditors(),
@@ -1969,7 +1995,7 @@ export const layerWsRpc = (
             onNone: () => ({}),
             onSome: (root) => ({ scratchWorkspaceRoot: root }),
           }),
-          newProjectsRoot: managedFolders.namedProjectsRoot,
+          newProjectsRoot: resolvedNewProjectsRoot,
           ...(lastEventLoopStall === undefined ? {} : { lastEventLoopStall }),
           serverTime: DateTime.formatIso(yield* DateTime.now),
         };
@@ -3640,14 +3666,36 @@ export const layerWsRpc = (
                     )
                   : Stream.empty;
               const settingsUpdates = settingsChanges.pipe(
-                Stream.map((settings) =>
-                  ServerSettings.redactServerSettingsForClient(settings, settingsClient),
+                Stream.mapEffect((settings) =>
+                  Effect.gen(function* () {
+                    const redacted = ServerSettings.redactServerSettingsForClient(
+                      settings,
+                      settingsClient,
+                    );
+                    const homeDir = yield* HostProcess.HomeDirectory;
+                    const nextNewProjectsRoot =
+                      settings.newProjectsDirectory.trim() !== ""
+                        ? resolveNewProjectsDirectory(
+                            settings.newProjectsDirectory,
+                            config.baseDir,
+                            path,
+                            homeDir,
+                          )
+                        : managedFolders.namedProjectsRoot;
+                    const nextScratchRoot = yield* managedFolders.scratchRoot.pipe(
+                      Effect.catchCause(() => Effect.succeedNone),
+                    );
+                    return {
+                      version: 1 as const,
+                      type: "settingsUpdated" as const,
+                      payload: {
+                        settings: redacted,
+                        newProjectsRoot: nextNewProjectsRoot,
+                        scratchWorkspaceRoot: Option.getOrNull(nextScratchRoot),
+                      },
+                    };
+                  }),
                 ),
-                Stream.map((settings) => ({
-                  version: 1 as const,
-                  type: "settingsUpdated" as const,
-                  payload: { settings },
-                })),
               );
 
               const liveUpdates = Stream.merge(

@@ -64,10 +64,12 @@ import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { projectEnvironment } from "~/state/projects";
 import { useEnvironmentQuery } from "~/state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
+import { useVcsInitAction } from "~/state/sourceControlActions";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { chatGitStatusAtom, NO_CHAT_GIT_STATUS_ATOM, vcsEnvironment } from "~/state/vcs";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { useOrcaProjectsCopy } from "../sidebar/orcaProjects/orcaProjectsCopy";
 import { requestOpenCreateWorkspace } from "../sidebar/prismuxSidebarQuickNav.logic";
 import { isChiefWorkspaceProject } from "../sidebar/sidebarWorkspaceGrouping";
 import {
@@ -119,6 +121,9 @@ export interface ComposerWorkspaceLocationBarViewProps {
   readonly branchOptions?: readonly ComposerBranchOption[] | undefined;
   readonly isLoadingBranches?: boolean | undefined;
   readonly canSwitchBranch?: boolean | undefined;
+  readonly showNonGitBadge?: boolean | undefined;
+  readonly isInitializingGit?: boolean | undefined;
+  readonly onInitializeGit?: (() => void) | undefined;
   readonly projects: readonly ComposerLocationProjectInput[];
   readonly scratchAvailable: boolean;
   readonly canPickLocalFolder: boolean;
@@ -165,6 +170,9 @@ export function ComposerWorkspaceLocationBarView(props: ComposerWorkspaceLocatio
     branchOptions = [],
     isLoadingBranches = false,
     canSwitchBranch = false,
+    showNonGitBadge = false,
+    isInitializingGit = false,
+    onInitializeGit,
     projects,
     scratchAvailable,
     canPickLocalFolder,
@@ -184,6 +192,7 @@ export function ComposerWorkspaceLocationBarView(props: ComposerWorkspaceLocatio
     onCopyWorkspacePath,
   } = props;
 
+  const orcaCopy = useOrcaProjectsCopy();
   const isTopTray = variant === "top-tray";
   const buttonClassName = isTopTray ? TOP_TRAY_PILL_BUTTON_CLASS : FOOTER_META_BUTTON_CLASS;
 
@@ -323,7 +332,9 @@ export function ComposerWorkspaceLocationBarView(props: ComposerWorkspaceLocatio
           align="start"
           className="max-w-80 break-all"
         >
-          {project.isHomeOrScratch ? `${project.fullPath} (${gt("No project")})` : project.fullPath}
+          {project.isHomeOrScratch
+            ? `${orcaCopy.playgroundTitle} · ${orcaCopy.playgroundSandboxTooltip}`
+            : project.fullPath}
         </TooltipPopup>
       </Tooltip>
       <MenuPopup
@@ -378,8 +389,10 @@ export function ComposerWorkspaceLocationBarView(props: ComposerWorkspaceLocatio
                   aria-hidden="true"
                 />
                 <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                  <span className="truncate">{gt("No project")}</span>
-                  <span className="text-2xs font-mono text-muted-foreground">~</span>
+                  <span className="truncate">{orcaCopy.playgroundTitle}</span>
+                  <span className="rounded border border-border/65 bg-muted/40 px-1 py-0.5 text-[10px] leading-none text-muted-foreground">
+                    {orcaCopy.playgroundNonGitBadge}
+                  </span>
                 </span>
                 {project.isHomeOrScratch ? (
                   <CheckIcon className="size-3.5 shrink-0 text-foreground" aria-hidden="true" />
@@ -678,6 +691,41 @@ export function ComposerWorkspaceLocationBarView(props: ComposerWorkspaceLocatio
       {projectMenuNode}
       {workspaceMenuNode}
       {isTopTray ? branchMenuNode : null}
+      {isTopTray && !branch?.visible && showNonGitBadge ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                data-composer-non-git-badge="true"
+                disabled={!onInitializeGit || isInitializingGit}
+                onClick={onInitializeGit}
+                aria-label={
+                  onInitializeGit ? orcaCopy.initializeGitAction : orcaCopy.nonGitFolderBadge
+                }
+                className={cn(
+                  "inline-flex h-6 shrink-0 items-center gap-1 rounded-lg border border-border/55 bg-foreground/[0.03] px-2 text-[11px] font-medium text-muted-foreground transition-colors outline-none dark:bg-white/[0.04]",
+                  onInitializeGit
+                    ? "cursor-pointer hover:border-primary/45 hover:bg-primary/10 hover:text-primary"
+                    : "cursor-default opacity-80",
+                  isInitializingGit && "opacity-60",
+                )}
+              />
+            }
+          >
+            <FolderIcon aria-hidden="true" className="size-3 shrink-0 opacity-75" />
+            <span>{orcaCopy.nonGitFolderBadge}</span>
+          </TooltipTrigger>
+          <TooltipPopup
+            data-pmx-glass-zone="overlays"
+            side="top"
+            align="start"
+            className="max-w-72"
+          >
+            {onInitializeGit ? orcaCopy.initializeGitTooltip : orcaCopy.nonGitFolderTooltip}
+          </TooltipPopup>
+        </Tooltip>
+      ) : null}
     </div>
   );
 }
@@ -689,6 +737,7 @@ export const ComposerWorkspaceLocationBar = memo(function ComposerWorkspaceLocat
 }) {
   const variant = props.variant ?? "top-tray";
   const gt = useGT();
+  const orcaCopy = useOrcaProjectsCopy();
   const m = useMessages();
   const navigate = useNavigate();
   const routeTarget = useThreadRouteTarget();
@@ -796,6 +845,22 @@ export const ComposerWorkspaceLocationBar = memo(function ComposerWorkspaceLocat
     activeEnvironmentId,
     AuthSourceControlWriteScope,
   );
+  const nonGitInitAction = useVcsInitAction({
+    environmentId:
+      activeEnvironmentId !== null && branchCwd !== null && !activeProjectIsScratch
+        ? activeEnvironmentId
+        : null,
+    cwd:
+      activeEnvironmentId !== null && branchCwd !== null && !activeProjectIsScratch
+        ? branchCwd
+        : null,
+  });
+  const showNonGitBadge =
+    !activeProjectIsScratch &&
+    !activeProjectIsChief &&
+    activeProject !== null &&
+    gitStatus !== null &&
+    !gitStatus.isRepo;
   const branchListQuery = useEnvironmentQuery(
     branchMenuOpen && activeEnvironmentId !== null && branchCwd !== null && !activeProjectIsScratch
       ? vcsEnvironment.listRefs({
@@ -825,6 +890,7 @@ export const ComposerWorkspaceLocationBar = memo(function ComposerWorkspaceLocat
     activeProject,
     scratchWorkspaceRoot: activeScratchRoot,
     isScratch: activeProjectIsScratch,
+    scratchLabel: orcaCopy.playgroundTitle,
   });
 
   const workspaceDisplay = resolveComposerWorkspaceDisplay({
@@ -1140,6 +1206,18 @@ export const ComposerWorkspaceLocationBar = memo(function ComposerWorkspaceLocat
       branchOptions={branchOptions}
       isLoadingBranches={branchMenuOpen && branchListQuery.isPending && !branchListQuery.data}
       canSwitchBranch={canWriteSourceControl}
+      showNonGitBadge={showNonGitBadge}
+      isInitializingGit={nonGitInitAction.isPending}
+      onInitializeGit={
+        showNonGitBadge &&
+        canWriteSourceControl &&
+        activeEnvironmentId !== null &&
+        branchCwd !== null
+          ? () => {
+              void nonGitInitAction.run();
+            }
+          : undefined
+      }
       projects={nonArchivedProjects}
       scratchAvailable={targetScratchEnvId !== null}
       canPickLocalFolder={canPickLocalFolder}

@@ -77,14 +77,17 @@ export function useNewProject() {
     readonly environmentId: EnvironmentId;
     readonly name: string;
     readonly parentDirectory?: string | null | undefined;
+    readonly initGit?: boolean | undefined;
     readonly publishTo: NewProjectPublishTarget | null;
   }): Promise<boolean> => {
     const trimmedParentDir = input.parentDirectory?.trim();
+    const initGit = input.initGit ?? true;
     const result = await createNew({
       environmentId: input.environmentId,
       input: {
         name: input.name,
         ...(trimmedParentDir ? { parentDirectory: trimmedParentDir } : {}),
+        ...(initGit ? {} : { initGit: false }),
       },
     });
     if (result._tag === "Failure") {
@@ -121,7 +124,7 @@ export function useNewProject() {
             },
       ),
     );
-    if (input.publishTo) {
+    if (initGit && input.publishTo) {
       void publishNewRepository({
         environmentId: input.environmentId,
         workspaceRoot,

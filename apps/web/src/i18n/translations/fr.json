@@ -12325,5 +12325,18 @@
   "b43254f5ad58fd67": "Garder dans la zone de notification à la fermeture",
   "989428fd10870c4a": "Garder dans la zone de notification à la fermeture de la fenêtre",
   "33e19bee13c82e9d": "À la fermeture de la fenêtre, masque l’application de la barre des tâches et la maintient active dans la zone de notification. Désactivez cette option pour quitter à la fermeture.",
-  "52ef0dd2d3bd0bc5": "confirmation desktop app close window hide minimize taskbar system tray background exit quit windows"
+  "52ef0dd2d3bd0bc5": "confirmation desktop app close window hide minimize taskbar system tray background exit quit windows",
+  "2f7749cb15ab559d": "Initialiser un dépôt Git",
+  "2d405ada23424541": "Exécuter git init et créer un commit initial",
+  "8a9c9dd2e4e71338": "Dossier local simple sans Git (initialisable plus tard)",
+  "3f515bf6244f8b11": "Dossier parent par défaut pour les nouveaux projets. Laissez vide pour utiliser ~/.prismux/projects (ou indiquez un autre disque, ex. D:\\Projects).",
+  "827a33a38855d53f": "Réinitialiser le dossier par défaut des nouveaux projets",
+  "e69af6ff65db0653": "Dossier par défaut des nouveaux projets",
+  "c80cc78d81cf2754": "Dossier bac à sable isolé sans Git pour les discussions libres. Laissez vide pour ~/.prismux/scratch (hors de tout dépôt Git).",
+  "81be84ddac3e8005": "Réinitialiser le dossier bac à sable de discussion libre",
+  "dc2e60705f4133ee": "Dossier bac à sable de discussion libre",
+  "8eab6906f7207dcc": "Dossier par défaut pour nouveaux projets",
+  "9c48c10e3d4b1c20": "creer nouveau projet dossier racine chemin stockage disque",
+  "decff2604ac1be97": "Dossier bac à sable de discussion libre",
+  "b884e4e9686cb960": "scratch playground discussion libre sans git dossier temporaire stockage"
 }

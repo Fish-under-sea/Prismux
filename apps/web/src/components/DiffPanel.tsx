@@ -19,6 +19,7 @@ import {
   ChevronDownIcon,
   Columns2Icon,
   FlaskConicalOffIcon,
+  FolderGit2Icon,
   FolderTreeIcon,
   PilcrowIcon,
   Rows3Icon,
@@ -110,7 +111,11 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { serverEnvironment } from "../state/server";
 import { reviewEnvironment } from "../state/review";
 import { filesystemEnvironment } from "../state/filesystem";
+import { useEnvironmentScope } from "../state/session";
+import { useVcsInitAction } from "../state/sourceControlActions";
 import { vcsEnvironment } from "../state/vcs";
+import { AuthSourceControlWriteScope } from "@prismux/core-contracts";
+import { useOrcaProjectsCopy } from "./sidebar/orcaProjects/orcaProjectsCopy";
 import { buildBaseRefChoices, filterBaseRefChoices } from "../lib/baseRefChoices";
 import { createGitDiffFileContentsLoader } from "../lib/diffFileContents";
 
@@ -338,6 +343,15 @@ export default function DiffPanel({
     (threadFolderIsRepo ? null : (gitRepositories[0] ?? null));
   const gitCwd = gitRepository?.cwd ?? activeCwd;
   const isGitRepo = threadFolderIsRepo || gitRepository !== null;
+  const orcaCopy = useOrcaProjectsCopy();
+  const canInitGitFromDiffPanel = useEnvironmentScope(
+    activeThread?.environmentId ?? null,
+    AuthSourceControlWriteScope,
+  );
+  const diffPanelVcsInit = useVcsInitAction({
+    environmentId: activeThread && activeCwd && !isGitRepo ? activeThread.environmentId : null,
+    cwd: activeThread && activeCwd && !isGitRepo ? activeCwd : null,
+  });
   const turnDiffSummaries = useThreadCheckpointSummaries(routeThreadRef);
   const orderedTurnDiffSummaries = turnDiffSummaries.toSorted((left, right) => {
     if (left.checkpointTurnCount !== right.checkpointTurnCount) {
@@ -1593,8 +1607,25 @@ export default function DiffPanel({
           <T>Select a thread to inspect turn diffs.</T>
         </div>
       ) : !isGitRepo && !hasRepositoryChanges && !toolCallSelection ? (
-        <div className="flex flex-1 items-center justify-center px-5 text-center text-xs text-muted-foreground/70">
-          <T>Turn diffs are unavailable because this project is not a git repository.</T>
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 px-5 text-center text-xs text-muted-foreground/80">
+          <p>
+            <T>Turn diffs are unavailable because this project is not a git repository.</T>
+          </p>
+          {activeThread && activeCwd && canInitGitFromDiffPanel ? (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={diffPanelVcsInit.isPending}
+              onClick={() => {
+                void diffPanelVcsInit.run();
+              }}
+              className="gap-1.5"
+            >
+              <FolderGit2Icon className="size-3.5" aria-hidden />
+              <span>{orcaCopy.initializeGitAction}</span>
+            </Button>
+          ) : null}
         </div>
       ) : selectedRunId !== null && orderedTurnDiffSummaries.length === 0 ? (
         <div className="flex flex-1 items-center justify-center px-5 text-center text-xs text-muted-foreground/70">

@@ -572,6 +572,8 @@ export type ProjectEnsureScratchResult = typeof ProjectEnsureScratchResult.Type;
 export const ProjectCreateNewInput = Schema.Struct({
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
   parentDirectory: Schema.optional(TrimmedNonEmptyString),
+  /** Defaults to true for backward compatibility; false creates a plain non-Git folder project. */
+  initGit: Schema.optional(Schema.Boolean),
 });
 export type ProjectCreateNewInput = typeof ProjectCreateNewInput.Type;
 

@@ -153,11 +153,37 @@ export function applyServerConfigProjection(
     case "settingsUpdated":
       return Option.map(current, (projection) => {
         const settings = reuseUnchanged(projection.config.settings, event.payload.settings);
+        const nextNewProjectsRoot =
+          event.payload.newProjectsRoot !== undefined
+            ? event.payload.newProjectsRoot
+            : projection.config.newProjectsRoot;
+        const hasScratchUpdate = event.payload.scratchWorkspaceRoot !== undefined;
+        const nextScratchWorkspaceRoot = hasScratchUpdate
+          ? (event.payload.scratchWorkspaceRoot ?? undefined)
+          : projection.config.scratchWorkspaceRoot;
+        const unchanged =
+          settings === projection.config.settings &&
+          nextNewProjectsRoot === projection.config.newProjectsRoot &&
+          nextScratchWorkspaceRoot === projection.config.scratchWorkspaceRoot;
+        if (unchanged) {
+          return {
+            config: projection.config,
+            latestEvent: event,
+            source: "live",
+          };
+        }
+        const nextConfig = {
+          ...projection.config,
+          settings,
+          ...(nextNewProjectsRoot !== undefined ? { newProjectsRoot: nextNewProjectsRoot } : {}),
+        };
+        if (nextScratchWorkspaceRoot !== undefined) {
+          nextConfig.scratchWorkspaceRoot = nextScratchWorkspaceRoot;
+        } else if (hasScratchUpdate) {
+          delete nextConfig.scratchWorkspaceRoot;
+        }
         return {
-          config:
-            settings === projection.config.settings
-              ? projection.config
-              : { ...projection.config, settings },
+          config: nextConfig,
           latestEvent: event,
           source: "live",
         };

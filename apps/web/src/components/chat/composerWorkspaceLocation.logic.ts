@@ -254,6 +254,7 @@ export function resolveComposerProjectDisplay(input: {
   readonly activeProject: ComposerLocationProjectInput | null;
   readonly scratchWorkspaceRoot: string | null;
   readonly isScratch: boolean;
+  readonly scratchLabel?: string | undefined;
 }): ResolvedComposerProjectDisplay {
   const { activeProject, scratchWorkspaceRoot } = input;
   const projectMatchesScratch =
@@ -265,11 +266,12 @@ export function resolveComposerProjectDisplay(input: {
   const isHomeOrScratch = activeProject === null || input.isScratch || projectMatchesScratch;
   if (isHomeOrScratch) {
     const rawPath = activeProject?.workspaceRoot ?? scratchWorkspaceRoot ?? "~";
+    const resolvedScratchLabel = input.scratchLabel?.trim() || "~";
     return {
       project: null,
       projectId: activeProject?.id ?? null,
       environmentId: activeProject?.environmentId ?? null,
-      displayLabel: "~",
+      displayLabel: resolvedScratchLabel,
       fullPath: rawPath,
       abbreviatedPath: abbreviateWorkspacePath(rawPath, scratchWorkspaceRoot),
       isHomeOrScratch: true,
@@ -280,7 +282,7 @@ export function resolveComposerProjectDisplay(input: {
   const abbreviated = abbreviateWorkspacePath(projectRoot, scratchWorkspaceRoot);
   const label =
     abbreviated === "~"
-      ? "~"
+      ? input.scratchLabel?.trim() || "~"
       : activeProject.title.trim() || extractPathBasename(projectRoot) || "~";
 
   return {

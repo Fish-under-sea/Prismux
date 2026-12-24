@@ -12325,5 +12325,18 @@
   "b43254f5ad58fd67": "Manter na bandeja do sistema ao fechar",
   "989428fd10870c4a": "Manter na bandeja do sistema ao fechar a janela",
   "33e19bee13c82e9d": "Ao fechar a janela, oculta o app da barra de tarefas e o mantém em execução na bandeja do sistema. Desative para encerrar o app ao fechar a janela.",
-  "52ef0dd2d3bd0bc5": "confirmation desktop app close window hide minimize taskbar system tray background exit quit windows"
+  "52ef0dd2d3bd0bc5": "confirmation desktop app close window hide minimize taskbar system tray background exit quit windows",
+  "2f7749cb15ab559d": "Inicializar repositório Git",
+  "2d405ada23424541": "Executar git init e criar um commit inicial",
+  "8a9c9dd2e4e71338": "Pasta local simples sem Git (você pode inicializar o Git depois)",
+  "3f515bf6244f8b11": "Pasta pai padrão para novos projetos. Deixe vazio para usar ~/.prismux/projects (ou aponte para outra unidade, ex.: D:\\Projects).",
+  "827a33a38855d53f": "Redefinir diretório padrão de novos projetos",
+  "e69af6ff65db0653": "Diretório padrão de novos projetos",
+  "c80cc78d81cf2754": "Pasta sandbox isolada sem Git para chats livres. Deixe vazio para usar ~/.prismux/scratch (deve ficar fora de repositórios Git).",
+  "81be84ddac3e8005": "Redefinir diretório sandbox de chat livre",
+  "dc2e60705f4133ee": "Diretório sandbox de chat livre",
+  "8eab6906f7207dcc": "Pasta padrão de novos projetos",
+  "9c48c10e3d4b1c20": "criar novo projeto pasta raiz caminho armazenamento disco",
+  "decff2604ac1be97": "Pasta sandbox de chat livre",
+  "b884e4e9686cb960": "scratch playground chat livre sem git pasta temporaria armazenamento"
 }

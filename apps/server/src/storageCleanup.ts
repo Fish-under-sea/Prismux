@@ -51,7 +51,6 @@ import {
 import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
-import { scratchFolderRoot } from "./project/ManagedProjectFolders.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
@@ -66,6 +65,7 @@ import {
   isFilesystemRoot,
   managedProjectWorktreesDirectories,
   managedWorktreesDirectories,
+  resolveAllScratchDirectories,
 } from "./worktreesDirectory.ts";
 import {
   managedProjectArtifactsDirectories,
@@ -588,7 +588,7 @@ const make = Effect.gen(function* () {
     roots: ReadonlyArray<string>,
     projects: ReadonlyArray<{ readonly workspaceRoot: string }>,
     entries: StorageCleanupReportEntry[],
-    scratchRoot: string | null,
+    scratchRoots: ReadonlyArray<string>,
     trigger: StorageCleanupReport["trigger"],
   ) {
     const rows = yield* sql<{ worktreePath: string }>`
@@ -733,8 +733,9 @@ const make = Effect.gen(function* () {
         }).pipe(Effect.orElseSucceed(() => undefined));
       }
     }
-    if (scratchRoot !== null)
+    for (const scratchRoot of scratchRoots) {
       for (const folder of yield* directories(scratchRoot, null)) yield* report(folder, true);
+    }
 
     // Discovery runs git probes, so the measurement budget starts after it.
     const measurementDeadline = (yield* Clock.currentTimeMillis) + 30_000;
@@ -1204,9 +1205,23 @@ const make = Effect.gen(function* () {
       );
       if (root !== null && !isFilesystemRoot(root, path)) roots.push(root);
     }
-    const scratchRoot = yield* fs
-      .realPath(scratchFolderRoot(config.baseDir, path))
-      .pipe(Effect.orElseSucceed(() => null));
+    const homeDirectory = yield* HostProcess.HomeDirectory;
+    const scratchRoots: string[] = [];
+    const seenScratchKeys = new Set<string>();
+    for (const candidate of resolveAllScratchDirectories(
+      serverSettings,
+      config.baseDir,
+      path,
+      homeDirectory,
+    )) {
+      const real = yield* fs.realPath(candidate).pipe(Effect.orElseSucceed(() => null));
+      if (real === null || isFilesystemRoot(real, path)) continue;
+      const key = pathKey(real);
+      if (seenScratchKeys.has(key)) continue;
+      seenScratchKeys.add(key);
+      scratchRoots.push(real);
+    }
+    const scratchRootKeys = new Set(scratchRoots.map(pathKey));
     // Nothing can bring a scratch folder's files back, so these hold whatever the retention says.
     const scratchKeepReason = Effect.fn("StorageCleanup.scratchKeepReason")(function* (
       folder: string,
@@ -1367,11 +1382,9 @@ const make = Effect.gen(function* () {
       const worktreeKey = yield* canonical(worktreePath);
       const worktreePaths = [worktreePath, worktreeKey];
       const group = groups.get(worktreeKey) ?? [];
-      // No project threads have no branch; their folders sit directly in the scratch root.
+      // No project threads have no branch; their folders sit directly in a scratch root.
       const scratch =
-        thread.branch === null &&
-        scratchRoot !== null &&
-        pathKey(path.dirname(worktreeKey)) === pathKey(scratchRoot);
+        thread.branch === null && scratchRootKeys.has(pathKey(path.dirname(worktreeKey)));
       const activityAt = Math.max(...group.map(storageCleanupActivityAt));
       const deleted = "workspaceRoot" in thread;
       const settlementChain = deleted
@@ -1903,7 +1916,7 @@ const make = Effect.gen(function* () {
       roots,
       yield* projectStore.list({ includeDeleted: true }),
       entries,
-      scratchRoot,
+      scratchRoots,
       trigger,
     );
     return { waiting, kept };

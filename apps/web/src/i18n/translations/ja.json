@@ -12281,5 +12281,18 @@
   "b43254f5ad58fd67": "ウィンドウを閉じたときにシステムトレイに残す",
   "989428fd10870c4a": "ウィンドウを閉じたときにシステムトレイに残す",
   "33e19bee13c82e9d": "ウィンドウを閉じたとき、タスクバーから非表示にしてシステムトレイでバックグラウンド実行を続けます。オフにするとウィンドウを閉じたときにアプリを終了します。",
-  "52ef0dd2d3bd0bc5": "confirmation desktop app close window hide minimize taskbar system tray background exit quit windows"
+  "52ef0dd2d3bd0bc5": "confirmation desktop app close window hide minimize taskbar system tray background exit quit windows",
+  "2f7749cb15ab559d": "Git リポジトリを初期化",
+  "2d405ada23424541": "git init を実行して初回コミットを作成",
+  "8a9c9dd2e4e71338": "Git なしのローカルフォルダ（後から Git 初期化可能）",
+  "3f515bf6244f8b11": "新規作成プロジェクトのデフォルト親フォルダ。空欄で ~/.prismux/projects を使用（別ドライブ例: D:\\Projects も指定可能）。",
+  "827a33a38855d53f": "新規プロジェクトのデフォルトフォルダをリセット",
+  "e69af6ff65db0653": "新規プロジェクトのデフォルトフォルダ",
+  "c80cc78d81cf2754": "フリーチャット用の独立した非 Git サンドボックスフォルダ。空欄で ~/.prismux/scratch を使用（Git リポジトリ外である必要があります）。",
+  "81be84ddac3e8005": "フリーチャット用サンドボックスフォルダをリセット",
+  "dc2e60705f4133ee": "フリーチャット用サンドボックスフォルダ",
+  "8eab6906f7207dcc": "新規プロジェクトのデフォルトフォルダ",
+  "9c48c10e3d4b1c20": "新規 プロジェクト フォルダ パス 保存先 ドライブ",
+  "decff2604ac1be97": "フリーチャット用サンドボックスフォルダ",
+  "b884e4e9686cb960": "scratch playground フリーチャット 非git 一時フォルダ 保存先"
 }

@@ -12321,5 +12321,18 @@
   "b43254f5ad58fd67": "Mantener en la bandeja del sistema al cerrar",
   "989428fd10870c4a": "Mantener en la bandeja del sistema al cerrar la ventana",
   "33e19bee13c82e9d": "Al cerrar la ventana, se oculta de la barra de tareas y la aplicación sigue ejecutándose en la bandeja del sistema. Desactívalo para salir al cerrar la ventana.",
-  "52ef0dd2d3bd0bc5": "confirmation desktop app close window hide minimize taskbar system tray background exit quit windows"
+  "52ef0dd2d3bd0bc5": "confirmation desktop app close window hide minimize taskbar system tray background exit quit windows",
+  "2f7749cb15ab559d": "Inicializar repositorio Git",
+  "2d405ada23424541": "Ejecutar git init y crear un commit inicial",
+  "8a9c9dd2e4e71338": "Carpeta local sin Git (puedes inicializar Git más tarde)",
+  "3f515bf6244f8b11": "Carpeta principal predeterminada para proyectos nuevos. Déjalo vacío para usar ~/.prismux/projects (o indica otra unidad, p. ej., D:\\Projects).",
+  "827a33a38855d53f": "Restablecer carpeta predeterminada de proyectos nuevos",
+  "e69af6ff65db0653": "Carpeta predeterminada de proyectos nuevos",
+  "c80cc78d81cf2754": "Carpeta sandbox aislada sin Git para chats libres. Déjalo vacío para usar ~/.prismux/scratch (debe estar fuera de cualquier repositorio Git).",
+  "81be84ddac3e8005": "Restablecer carpeta sandbox de chat libre",
+  "dc2e60705f4133ee": "Carpeta sandbox de chat libre",
+  "8eab6906f7207dcc": "Carpeta predeterminada para proyectos nuevos",
+  "9c48c10e3d4b1c20": "crear nuevo proyecto carpeta raiz ruta almacenamiento disco",
+  "decff2604ac1be97": "Carpeta sandbox de chat libre",
+  "b884e4e9686cb960": "scratch playground chat libre sin git carpeta temporal almacenamiento"
 }
