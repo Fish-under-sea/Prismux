@@ -57,10 +57,25 @@ export interface OrcaProjectsCopy {
   readonly createProjectDialogDescription: (host: string) => string;
   readonly projectNameLabel: string;
   readonly projectNamePlaceholder: string;
+  readonly createProjectInitGitLabel: string;
+  readonly createProjectInitGitHint: string;
   readonly createProjectAction: string;
   readonly creatingProjectAction: string;
   readonly projectNameEmptyError: string;
   readonly projectNameInvalidError: string;
+  readonly startFreeChatMenuLabel: string;
+  readonly playgroundTitle: string;
+  readonly playgroundNonGitBadge: string;
+  readonly playgroundNewSessionTooltip: string;
+  readonly playgroundEmptyHint: string;
+  readonly playgroundEmptyStartAction: string;
+  readonly playgroundPromoteAction: string;
+  readonly playgroundPromoteTooltip: string;
+  readonly playgroundSandboxTooltip: string;
+  readonly nonGitFolderBadge: string;
+  readonly nonGitFolderTooltip: string;
+  readonly initializeGitAction: string;
+  readonly initializeGitTooltip: string;
   readonly browseFolderDialogTitle: string;
   readonly browseFolderDialogDescription: (host: string) => string;
   readonly folderPathLabel: string;
@@ -198,13 +213,30 @@ const ZH_COPY: OrcaProjectsCopy = {
   cloneUrlEmptyError: "请输入有效的 Git 仓库 URL。",
   cloneUrlInvalidError: "无法识别的 Git 地址格式，支持 HTTPS、SSH 或 owner/repo。",
   createProjectDialogTitle: "创建新项目",
-  createProjectDialogDescription: (host) => `在 ${host} 创建新项目目录并初始化工作区。`,
+  createProjectDialogDescription: (host) => `在 ${host} 创建新项目目录，可自由选择是否初始化 Git。`,
   projectNameLabel: "项目名称",
   projectNamePlaceholder: "my-project",
+  createProjectInitGitLabel: "初始化 Git 仓库",
+  createProjectInitGitHint:
+    "开启时执行 git init 并建立首提交；关闭则创建纯本地文件夹，后续随时可按需初始化 Git。",
   createProjectAction: "创建项目",
   creatingProjectAction: "创建中...",
   projectNameEmptyError: "请输入项目名称。",
   projectNameInvalidError: "项目名称不能包含路径分隔符或特殊非法字符。",
+  startFreeChatMenuLabel: "自由对话（非 Git 沙箱）",
+  playgroundTitle: "自由对话",
+  playgroundNonGitBadge: "非 Git",
+  playgroundNewSessionTooltip: "新建自由对话（独立非 Git 临时沙箱）",
+  playgroundEmptyHint: "无项目独立临时沙箱，随便聊聊或做小实验，满意后可一键转正为项目。",
+  playgroundEmptyStartAction: "开启自由对话",
+  playgroundPromoteAction: "转为项目",
+  playgroundPromoteTooltip: "将该自由对话的临时目录原地转正为正式项目",
+  playgroundSandboxTooltip:
+    "独立非 Git 临时沙箱，不影响用户主目录或任何正式项目，支持一键转正为项目",
+  nonGitFolderBadge: "非 Git",
+  nonGitFolderTooltip: "当前为普通本地文件夹（未初始化 Git 仓库），可随时一键初始化 Git",
+  initializeGitAction: "初始化 Git",
+  initializeGitTooltip: "在当前文件夹初始化 Git 仓库，启用分支、Worktree 与 Git Diff",
   browseFolderDialogTitle: "添加本地文件夹",
   browseFolderDialogDescription: (host) => `请输入 ${host} 上已存在项目的完整目录路径。`,
   folderPathLabel: "文件夹路径",
@@ -347,13 +379,33 @@ const EN_COPY: OrcaProjectsCopy = {
   cloneUrlInvalidError: "Invalid Git URL. Supports HTTPS, SSH, or owner/repo.",
   createProjectDialogTitle: "Create new project",
   createProjectDialogDescription: (host) =>
-    `Create and initialize a new project directory on ${host}.`,
+    `Create a new project folder on ${host}, with optional Git initialization.`,
   projectNameLabel: "Project name",
   projectNamePlaceholder: "my-project",
+  createProjectInitGitLabel: "Initialize Git repository",
+  createProjectInitGitHint:
+    "Runs git init with an initial commit. Turn off to create a plain local folder without Git.",
   createProjectAction: "Create project",
   creatingProjectAction: "Creating…",
   projectNameEmptyError: "Please enter a project name.",
   projectNameInvalidError: "Project name cannot include path separators or reserved characters.",
+  startFreeChatMenuLabel: "Free chat (non-Git sandbox)",
+  playgroundTitle: "Free Chat",
+  playgroundNonGitBadge: "No Git",
+  playgroundNewSessionTooltip: "Start a new free chat in an isolated non-Git sandbox",
+  playgroundEmptyHint:
+    "Isolated non-Git sandbox for quick chats or experiments — promote to a project anytime.",
+  playgroundEmptyStartAction: "Start free chat",
+  playgroundPromoteAction: "Make project",
+  playgroundPromoteTooltip: "Promote this sandbox folder into a full project in place",
+  playgroundSandboxTooltip:
+    "Isolated non-Git sandbox folder — never touches your home directory or other projects",
+  nonGitFolderBadge: "Non-Git",
+  nonGitFolderTooltip:
+    "Plain local folder without a Git repository — click to initialize Git anytime",
+  initializeGitAction: "Initialize Git",
+  initializeGitTooltip:
+    "Initialize a Git repository here to enable branches, worktrees, and Git diffs",
   browseFolderDialogTitle: "Add local folder",
   browseFolderDialogDescription: (host) => `Enter the full folder path on ${host}.`,
   folderPathLabel: "Folder path",

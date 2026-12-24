@@ -5445,7 +5445,7 @@ export default function ChatView(props: ChatViewProps) {
                     ? { onCheckoutPullRequestRequest: openPullRequestDialogStable }
                     : {})}
                   onComposerFocusRequest={scheduleComposerFocusStable}
-                  {...(isServerThread && isGitRepo
+                  {...(isServerThread
                     ? {
                         onOpenChanges: openChangesFromThreadPanelStable,
                         onOpenDiffReview: openChangesFromThreadPanelStable,

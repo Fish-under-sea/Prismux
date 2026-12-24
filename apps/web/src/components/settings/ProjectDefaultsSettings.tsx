@@ -873,9 +873,75 @@ export function NewProjectsSettingsSection() {
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const mixedAddProjectBaseDirectory = useScopedSettingsMixed(["addProjectBaseDirectory"]);
+  const mixedNewProjectsDirectory = useScopedSettingsMixed(["newProjectsDirectory"]);
+  const mixedScratchDirectory = useScopedSettingsMixed(["scratchDirectory"]);
 
   return (
     <SettingsSection id="new-projects" title={gt("New projects")}>
+      <SettingsRow
+        serverScoped
+        settingKeys={["newProjectsDirectory"]}
+        {...setting("new-projects-directory")}
+        description={gt(
+          "Default parent folder for newly created projects. Leave empty to use ~/.prismux/projects (or point to another drive, e.g. D:\\Projects).",
+        )}
+        resetAction={
+          settings.newProjectsDirectory !== DEFAULT_UNIFIED_SETTINGS.newProjectsDirectory ? (
+            <SettingResetButton
+              ariaLabel={gt("Reset default new projects directory")}
+              onClick={() =>
+                updateSettings({
+                  newProjectsDirectory: DEFAULT_UNIFIED_SETTINGS.newProjectsDirectory,
+                })
+              }
+            />
+          ) : null
+        }
+        control={
+          <DraftInput
+            size="sm"
+            className="w-full sm:w-60"
+            value={mixedNewProjectsDirectory ? "" : settings.newProjectsDirectory}
+            onCommit={(next) => updateSettings({ newProjectsDirectory: next })}
+            normalizeDraft={resolvePastedPath}
+            placeholder={mixedNewProjectsDirectory ? gt("Mixed") : "~/.prismux/projects"}
+            spellCheck={false}
+            aria-label={gt("Default new projects directory")}
+          />
+        }
+      />
+      <SettingsRow
+        serverScoped
+        settingKeys={["scratchDirectory"]}
+        {...setting("scratch-directory")}
+        description={gt(
+          "Isolated non-Git sandbox folder for Free Chat sessions. Leave empty to use ~/.prismux/scratch (must be outside any Git repository).",
+        )}
+        resetAction={
+          settings.scratchDirectory !== DEFAULT_UNIFIED_SETTINGS.scratchDirectory ? (
+            <SettingResetButton
+              ariaLabel={gt("Reset free chat sandbox directory")}
+              onClick={() =>
+                updateSettings({
+                  scratchDirectory: DEFAULT_UNIFIED_SETTINGS.scratchDirectory,
+                })
+              }
+            />
+          ) : null
+        }
+        control={
+          <DraftInput
+            size="sm"
+            className="w-full sm:w-60"
+            value={mixedScratchDirectory ? "" : settings.scratchDirectory}
+            onCommit={(next) => updateSettings({ scratchDirectory: next })}
+            normalizeDraft={resolvePastedPath}
+            placeholder={mixedScratchDirectory ? gt("Mixed") : "~/.prismux/scratch"}
+            spellCheck={false}
+            aria-label={gt("Free chat sandbox directory")}
+          />
+        }
+      />
       <SettingsRow
         serverScoped
         settingKeys={["addProjectBaseDirectory"]}

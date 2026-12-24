@@ -664,3 +664,60 @@ it.effect("removes the folder when the create is cancelled before the project ex
     );
   }),
 );
+
+it.effect("creates a plain non-Git folder project without calling git when initGit is false", () =>
+  withScratch(
+    ({ baseDir }) =>
+      Effect.gen(function* () {
+        const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+
+        const created = yield* folders.createNamedProject({
+          name: "Plain Notes",
+          initGit: false,
+        });
+        assert.equal(created.commitError, undefined);
+        assert.equal(created.workspaceRoot, path.resolve(baseDir, "projects", "plain-notes"));
+        assert.isFalse(yield* fileSystem.exists(path.join(created.workspaceRoot, ".git")));
+        assert.isTrue(yield* fileSystem.exists(path.join(created.workspaceRoot, "README.md")));
+        assert.isTrue(
+          yield* fileSystem.exists(path.join(created.workspaceRoot, "assets", "icon.svg")),
+        );
+      }),
+    {
+      git: Layer.mock(GitVcsDriver.GitVcsDriver)({
+        readConfigValue: () => Effect.die("git should not be called when initGit is false"),
+        execute: () => Effect.die("git should not be called when initGit is false"),
+      }),
+    },
+  ),
+);
+
+it.effect("respects custom newProjectsDirectory and scratchDirectory settings live", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-managed-folders-" });
+    const customProjectsDir = path.join(baseDir, "custom-projects");
+    const customScratchDir = path.join(baseDir, "custom-scratch");
+    yield* Effect.gen(function* () {
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+
+      yield* settings.updateSettings({
+        newProjectsDirectory: customProjectsDir,
+        scratchDirectory: customScratchDir,
+      });
+
+      const created = yield* folders.createNamedProject({
+        name: "Drive Demo",
+        initGit: false,
+      });
+      assert.equal(created.workspaceRoot, path.join(customProjectsDir, "drive-demo"));
+
+      const scratch = yield* folders.scratchRoot;
+      assert.equal(Option.getOrUndefined(scratch), customScratchDir);
+    }).pipe(Effect.provide(layer(baseDir)));
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);

@@ -4,6 +4,7 @@ import {
   ProjectId,
   type ThreadId,
 } from "@prismux/core-contracts";
+import * as HostProcess from "@prismux/core-shared/HostProcess";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -13,9 +14,12 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import * as ServerConfig from "../config.ts";
 import { threadHasUnfinishedWork } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import { resolveAllScratchDirectories } from "../worktreesDirectory.ts";
 import * as ManagedProjectFolders from "./ManagedProjectFolders.ts";
 import * as ProjectService from "./ProjectService.ts";
 
@@ -45,6 +49,9 @@ export class ScratchThreadPromotion extends Context.Service<
 >()("@prismux/server/project/ScratchThreadPromotion") {}
 
 const make = Effect.gen(function* () {
+  const config = yield* ServerConfig.ServerConfig;
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const homeDirectory = yield* HostProcess.HomeDirectory;
   const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const projects = yield* ProjectService.ProjectService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
@@ -72,17 +79,32 @@ const make = Effect.gen(function* () {
       .getById(thread.projectId)
       .pipe(Effect.mapError(fail("Could not read the thread's project.")));
     const folder = thread.worktreePath ?? Option.getOrUndefined(project)?.workspaceRoot;
-    const scratchRoot = Option.getOrUndefined(yield* managedFolders.scratchRoot);
+    const activeScratchRoot = Option.getOrUndefined(yield* managedFolders.scratchRoot);
+    const currentSettings = yield* serverSettings.getSettings.pipe(
+      Effect.orElseSucceed(() => null),
+    );
+    const configuredScratchRoots = currentSettings
+      ? resolveAllScratchDirectories(currentSettings, config.baseDir, path, homeDirectory)
+      : [];
+    const candidateScratchRoots = [
+      ...(activeScratchRoot !== undefined ? [activeScratchRoot] : []),
+      ...configuredScratchRoots,
+    ];
     const isScratch = yield* managedFolders.isScratchProject(thread.projectId);
     // A thread already rooted at its folder is a partial earlier promotion; finish it.
     const alreadyPromoted =
       Option.isSome(project) && project.value.workspaceRoot === folder && !isScratch;
-    if (
-      folder === undefined ||
-      scratchRoot === undefined ||
-      (yield* realPath(path.dirname(folder))) !== (yield* realPath(scratchRoot)) ||
-      !(isScratch || alreadyPromoted)
-    ) {
+    const folderParentRealPath = folder !== undefined ? yield* realPath(path.dirname(folder)) : "";
+    let insideScratchRoot = false;
+    if (folder !== undefined && candidateScratchRoots.length > 0) {
+      for (const candidateRoot of candidateScratchRoots) {
+        if (folderParentRealPath === (yield* realPath(candidateRoot))) {
+          insideScratchRoot = true;
+          break;
+        }
+      }
+    }
+    if (folder === undefined || !insideScratchRoot || !(isScratch || alreadyPromoted)) {
       return yield* new ScratchThreadPromotionError({
         reason: "Only a No project thread with its own folder can become a project.",
       });

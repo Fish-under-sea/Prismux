@@ -971,6 +971,20 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("new worktrees start remote origin latest fetched branch local")],
   },
   {
+    id: "new-projects-directory",
+    title: msg("Default new projects folder"),
+    to: "/settings/projects",
+    scope: "environment-defaults",
+    searchTerms: [msg("create new project root folder path storage drive")],
+  },
+  {
+    id: "scratch-directory",
+    title: msg("Free chat sandbox folder"),
+    to: "/settings/projects",
+    scope: "environment-defaults",
+    searchTerms: [msg("scratch playground free chat non git temporary folder storage")],
+  },
+  {
     id: "add-project-starts-in",
     title: msg("Add project starts in"),
     to: "/settings/projects",

@@ -24,6 +24,8 @@ export const PROJECTS_TAB_HASH_ANCHORS = {
   projects: [
     "projects",
     "new-projects",
+    "new-projects-directory",
+    "scratch-directory",
     "add-project-starts-in",
     "ghq-clone-layout",
     "project-overview",

@@ -45,7 +45,11 @@ import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecuto
 import { planThreadDeletion } from "../orchestration-v2/ThreadDeletion.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { deletedProjectOverridePatch } from "../provider/ProjectSettingsOverrideSweep.ts";
-import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
+import {
+  makeIsManagedWorktreePath,
+  resolveAllScratchDirectories,
+  resolveNewProjectsDirectory,
+} from "../worktreesDirectory.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import { makeIsWorktreeContainer } from "./worktreeContainer.ts";
@@ -810,12 +814,19 @@ export const make = Effect.gen(function* () {
         detail: "秘书专属工作区受系统保护，禁止删除其磁盘目录。",
       });
     }
-    const scratchRoot = path.resolve(serverConfig.baseDir, "scratch");
-    if (isSameOrAncestor(scratchRoot, resolved) || isSameOrAncestor(resolved, scratchRoot)) {
-      return yield* new ProjectInvalidError({
-        projectId,
-        detail: "临时工作区目录受系统保护，禁止删除其磁盘目录。",
-      });
+    const currentSettings = yield* serverSettings.getSettings.pipe(
+      Effect.orElseSucceed(() => null),
+    );
+    const scratchRoots = currentSettings
+      ? resolveAllScratchDirectories(currentSettings, serverConfig.baseDir, path, homeDirectory)
+      : [path.resolve(serverConfig.baseDir, "scratch")];
+    for (const scratchRoot of scratchRoots) {
+      if (isSameOrAncestor(scratchRoot, resolved) || isSameOrAncestor(resolved, scratchRoot)) {
+        return yield* new ProjectInvalidError({
+          projectId,
+          detail: "临时工作区目录受系统保护，禁止删除其磁盘目录。",
+        });
+      }
     }
     if (isSameOrAncestor(resolved, homeDirectory)) {
       return yield* new ProjectInvalidError({
@@ -824,14 +835,26 @@ export const make = Effect.gen(function* () {
       });
     }
     const baseDir = path.resolve(serverConfig.baseDir);
-    const namedProjectsRoot = path.resolve(baseDir, "projects");
+    const defaultNamedProjectsRoot = path.resolve(baseDir, "projects");
+    const configuredNamedProjectsRoot = currentSettings
+      ? resolveNewProjectsDirectory(
+          currentSettings.newProjectsDirectory,
+          serverConfig.baseDir,
+          path,
+          homeDirectory,
+        )
+      : defaultNamedProjectsRoot;
     if (isSameOrAncestor(resolved, baseDir)) {
       return yield* new ProjectInvalidError({
         projectId,
         detail: `Refusing to delete Prismux data directory or ancestor "${resolved}".`,
       });
     }
-    if (isSameOrAncestor(baseDir, resolved) && !isStrictChild(resolved, namedProjectsRoot)) {
+    if (
+      isSameOrAncestor(baseDir, resolved) &&
+      !isStrictChild(resolved, defaultNamedProjectsRoot) &&
+      !isStrictChild(resolved, configuredNamedProjectsRoot)
+    ) {
       return yield* new ProjectInvalidError({
         projectId,
         detail: `Refusing to delete protected Prismux internal directory "${resolved}".`,

@@ -564,6 +564,7 @@ function OpenCommandPaletteDialog(props: {
     readonly environmentId: EnvironmentId;
     readonly sourcesEnvironmentId: EnvironmentId | null;
   } | null>(null);
+  const [newProjectInitGit, setNewProjectInitGit] = useState(true);
   const [newProjectPublishes, setNewProjectPublishes] = useState(false);
   const [newProjectPublishKind, setNewProjectPublishKind] =
     useState<SourceControlProviderKind | null>(null);
@@ -1071,6 +1072,7 @@ function OpenCommandPaletteDialog(props: {
     setAddProjectEnvironmentId(environmentId);
     setAddProjectCloneFlow(null);
     setNewProjectFlow({ environmentId, sourcesEnvironmentId });
+    setNewProjectInitGit(true);
     setNewProjectPublishes(false);
     setNewProjectPublishKind(null);
     pushPaletteView({
@@ -2167,7 +2169,8 @@ function OpenCommandPaletteDialog(props: {
       createNewProject({
         environmentId: newProjectFlow.environmentId,
         name: newProjectName,
-        publishTo: newProjectPublishes ? newProjectPublishTarget : null,
+        initGit: newProjectInitGit,
+        publishTo: newProjectInitGit && newProjectPublishes ? newProjectPublishTarget : null,
       }),
     );
     newProjectSubmittingRef.current = false;
@@ -2534,7 +2537,7 @@ function OpenCommandPaletteDialog(props: {
           ],
         };
   const newProjectOptionGroups: CommandPaletteView["groups"] =
-    newProjectPublishTarget === null || newProjectPathPreview === null
+    newProjectFlow === null
       ? []
       : [
           {
@@ -2543,44 +2546,78 @@ function OpenCommandPaletteDialog(props: {
             items: [
               {
                 kind: "action",
-                value: newProjectPublishToggleValue,
-                searchTerms: [],
-                title:
-                  newProjectPublishTargets.length > 1
-                    ? gt("Create private repository")
-                    : gt("Create private repository on {host}", {
-                        host: newProjectPublishTarget.definition.label,
-                      }),
-                description:
-                  newProjectName.length > 0
-                    ? getNewProjectRepository(newProjectPublishTarget, newProjectPathPreview)
-                    : (newProjectPublishTarget.owner ??
-                      gt("Your {host} account", {
-                        host: newProjectPublishTarget.definition.label,
-                      })),
-                icon: sourceControlHostIcon(newProjectPublishTarget.definition, ITEM_ICON_CLASS),
+                value: "new-project:init-git",
+                searchTerms: ["git", "init", "folder", "repository"],
+                title: gt("Initialize Git repository"),
+                description: newProjectInitGit
+                  ? gt("Run git init and create an initial commit")
+                  : gt("Plain local folder without Git (you can initialize Git later)"),
+                icon: <FolderGit2Icon className={ITEM_ICON_CLASS} />,
                 titleTrailingContent: (
-                  <span className="ms-auto flex items-center gap-2">
-                    {newProjectPublishTargets.length > 1 ? (
-                      <NewProjectPublishHostPicker
-                        disabled={isCreatingNewProject}
-                        targets={newProjectPublishTargets}
-                        value={newProjectPublishTarget.definition.kind}
-                        onValueChange={setNewProjectPublishKind}
-                      />
-                    ) : null}
-                    <span className="pointer-events-none flex">
-                      <Checkbox checked={newProjectPublishes} tabIndex={-1} aria-hidden />
-                    </span>
+                  <span className="pointer-events-none ms-auto flex">
+                    <Checkbox checked={newProjectInitGit} tabIndex={-1} aria-hidden />
                   </span>
                 ),
                 ...(isCreatingNewProject ? { disabled: true } : {}),
                 keepOpen: true,
-                checked: newProjectPublishes,
+                checked: newProjectInitGit,
                 run: async () => {
-                  setNewProjectPublishes((publishes) => !publishes);
+                  setNewProjectInitGit((prev) => {
+                    const next = !prev;
+                    if (!next) setNewProjectPublishes(false);
+                    return next;
+                  });
                 },
               },
+              ...(newProjectInitGit &&
+              newProjectPublishTarget !== null &&
+              newProjectPathPreview !== null
+                ? [
+                    {
+                      kind: "action" as const,
+                      value: newProjectPublishToggleValue,
+                      searchTerms: [],
+                      title:
+                        newProjectPublishTargets.length > 1
+                          ? gt("Create private repository")
+                          : gt("Create private repository on {host}", {
+                              host: newProjectPublishTarget.definition.label,
+                            }),
+                      description:
+                        newProjectName.length > 0
+                          ? getNewProjectRepository(newProjectPublishTarget, newProjectPathPreview)
+                          : (newProjectPublishTarget.owner ??
+                            gt("Your {host} account", {
+                              host: newProjectPublishTarget.definition.label,
+                            })),
+                      icon: sourceControlHostIcon(
+                        newProjectPublishTarget.definition,
+                        ITEM_ICON_CLASS,
+                      ),
+                      titleTrailingContent: (
+                        <span className="ms-auto flex items-center gap-2">
+                          {newProjectPublishTargets.length > 1 ? (
+                            <NewProjectPublishHostPicker
+                              disabled={isCreatingNewProject}
+                              targets={newProjectPublishTargets}
+                              value={newProjectPublishTarget.definition.kind}
+                              onValueChange={setNewProjectPublishKind}
+                            />
+                          ) : null}
+                          <span className="pointer-events-none flex">
+                            <Checkbox checked={newProjectPublishes} tabIndex={-1} aria-hidden />
+                          </span>
+                        </span>
+                      ),
+                      ...(isCreatingNewProject ? { disabled: true } : {}),
+                      keepOpen: true,
+                      checked: newProjectPublishes,
+                      run: async () => {
+                        setNewProjectPublishes((publishes) => !publishes);
+                      },
+                    },
+                  ]
+                : []),
             ],
           },
         ];
