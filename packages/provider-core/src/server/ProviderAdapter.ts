@@ -644,6 +644,7 @@ export interface ProviderAdapterV2RuntimeRequestResponseInput {
   readonly decision?: ProviderApprovalDecision;
   readonly feedback?: string;
   readonly answers?: ProviderUserInputAnswers;
+  readonly approvedCommandPrefix?: string;
 }
 
 export interface ProviderAdapterV2ThreadSnapshot {

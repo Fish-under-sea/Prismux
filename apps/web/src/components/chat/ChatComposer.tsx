@@ -493,6 +493,8 @@ export interface ChatComposerProps {
   onRespondToApproval?: (
     requestId: RuntimeRequestId,
     decision: ProviderApprovalDecision,
+    feedback?: string,
+    options?: { readonly approvedCommandPrefix?: string },
   ) => Promise<unknown>;
   isChiefWorkspace?: boolean;
   pendingUserInputs: PendingUserInput[];

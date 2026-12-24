@@ -5,6 +5,7 @@ import {
   ClaudeAgentSdkQueryRunner,
 } from "./ClaudeQueryRunner.ts";
 export { CLAUDE_PROVIDER, CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL, ClaudeAgentSdkQueryRunner };
+import { SessionCommandPrefixAllowlist } from "@prismux/core-shared/commandPrefixAllowlist";
 import {
   compactDynamicToolOutput,
   mcpToolResultOutput,
@@ -5556,6 +5557,7 @@ function rememberClaudeSubagentLaunch(
 type ClaudeApprovalResponse = {
   readonly decision: ProviderApprovalDecision;
   readonly feedback?: string;
+  readonly approvedCommandPrefix?: string;
 };
 
 type PendingClaudeRuntimeRequest =
@@ -6239,6 +6241,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         );
         const mcpElicitationSessionGrants = yield* Ref.make(new Set<string>());
         const sessionApprovedRequestKinds = yield* Ref.make(new Set<ProviderRequestKind>());
+        const sessionCommandPrefixes = new SessionCommandPrefixAllowlist();
         // Background local_bash tasks can trigger wake turns on the query stream with no active provider turn.
         const lastTurnRouteByNativeThread = yield* Ref.make(
           new Map<
@@ -13125,6 +13128,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const standingGrantAllowed =
             callbackOptions.suppressAlwaysAllowRule !== true &&
             context.input.runtimePolicy.maxRuntimeMode === undefined;
+          // The user approves the command itself; Claude's title and description only summarize it.
+          const command = inputRecordValue(nativeToolInput, "command");
           if (
             standingGrantAllowed &&
             (yield* Ref.get(sessionApprovedRequestKinds)).has(requestKind)
@@ -13136,8 +13141,24 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               decisionClassification: "user_permanent",
             } satisfies PermissionResult;
           }
-          // The user approves the command itself; Claude's title and description only summarize it.
-          const command = inputRecordValue(nativeToolInput, "command");
+          const prefixSessionKey = context.providerThread.id;
+          if (
+            standingGrantAllowed &&
+            requestKind === "command" &&
+            typeof command === "string" &&
+            sessionCommandPrefixes.matches(
+              prefixSessionKey,
+              command,
+              context.input.runtimePolicy.runtimeMode,
+            )
+          ) {
+            return {
+              behavior: "allow",
+              updatedInput: toolInput,
+              toolUseID: callbackOptions.toolUseID,
+              decisionClassification: "user_temporary",
+            } satisfies PermissionResult;
+          }
           const prompt =
             (typeof command === "string" && command.trim() !== "" ? command : undefined) ??
             callbackOptions.title ??
@@ -13200,7 +13221,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ),
           );
           if (!(yield* Deferred.isDone(decision))) yield* cancelWithdrawnRequest(artifacts);
-          if (
+          const isScopedPrefixGrant =
+            standingGrantAllowed &&
+            requestKind === "command" &&
+            resolvedDecision.decision === "acceptForSession" &&
+            resolvedDecision.approvedCommandPrefix !== undefined;
+          if (isScopedPrefixGrant) {
+            sessionCommandPrefixes.allow(
+              prefixSessionKey,
+              resolvedDecision.approvedCommandPrefix,
+              context.input.runtimePolicy.runtimeMode,
+            );
+          } else if (
             standingGrantAllowed &&
             (resolvedDecision.decision === "acceptForSession" ||
               resolvedDecision.decision === "acceptAlways")
@@ -13215,6 +13247,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           return permissionResultFromDecision({
             toolName,
             ...resolvedDecision,
+            // Never push a broad `{ toolName: "Bash" }` updatedPermissions grant to Claude SDK
+            // when the user only approved a narrow command prefix.
+            ...(isScopedPrefixGrant ? { decision: "accept" as const } : {}),
             toolInput,
             toolUseID: callbackOptions.toolUseID,
             managedCeiling: context.input.runtimePolicy.maxRuntimeMode !== undefined,
@@ -15479,6 +15514,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               yield* Deferred.succeed(pending.decision, {
                 decision: requestInput.decision,
                 ...(requestInput.feedback === undefined ? {} : { feedback: requestInput.feedback }),
+                ...(requestInput.approvedCommandPrefix === undefined
+                  ? {}
+                  : { approvedCommandPrefix: requestInput.approvedCommandPrefix }),
               });
             },
             (effect, requestInput) =>

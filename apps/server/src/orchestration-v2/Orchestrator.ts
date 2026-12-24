@@ -13,6 +13,7 @@ import {
   runRanAfter,
   usageLimitBlockedRun,
 } from "@prismux/core-shared/orchestrationV2ThreadError";
+import { normalizeCommandPrefix } from "@prismux/core-shared/commandPrefixAllowlist";
 import { resolveProjectSettings } from "@prismux/core-shared/projectSettings";
 import { threadIssueKeysEqual } from "@prismux/core-contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@prismux/source-control-definitions/registry";
@@ -11750,6 +11751,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
 
+      const normalizedApprovedCommandPrefix =
+        runtimeRequest.kind === "command" && command.decision === "acceptForSession"
+          ? (normalizeCommandPrefix(command.approvedCommandPrefix) ?? undefined)
+          : undefined;
       const now = yield* DateTime.now;
       const resolvedRequest = {
         ...runtimeRequest,
@@ -11758,6 +11763,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.decision === undefined ? {} : { decision: command.decision }),
         ...(command.feedback === undefined ? {} : { feedback: command.feedback }),
         ...(answers === undefined ? {} : { answers }),
+        ...(normalizedApprovedCommandPrefix === undefined
+          ? {}
+          : { approvedCommandPrefix: normalizedApprovedCommandPrefix }),
       };
       const emitEvent = emit(events, command);
       const requestNode = context.node;
@@ -11971,6 +11979,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(command.decision === undefined ? {} : { decision: command.decision }),
             ...(command.feedback === undefined ? {} : { feedback: command.feedback }),
             ...(answers === undefined ? {} : { answers }),
+            ...(normalizedApprovedCommandPrefix === undefined
+              ? {}
+              : { approvedCommandPrefix: normalizedApprovedCommandPrefix }),
           },
         } satisfies PendingOrchestrationEffectV2,
       ]);

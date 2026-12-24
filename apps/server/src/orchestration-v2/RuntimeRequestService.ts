@@ -56,6 +56,7 @@ export interface RuntimeRequestServiceV2Shape {
     readonly decision?: ProviderApprovalDecision;
     readonly feedback?: string;
     readonly answers?: ProviderUserInputAnswers;
+    readonly approvedCommandPrefix?: string;
   }) => Effect.Effect<void, RuntimeRequestResponseExecutionError>;
 }
 
@@ -120,6 +121,9 @@ export const layer: Layer.Layer<
             ...(input.decision === undefined ? {} : { decision: input.decision }),
             ...(input.feedback === undefined ? {} : { feedback: input.feedback }),
             ...(input.answers === undefined ? {} : { answers: input.answers }),
+            ...(input.approvedCommandPrefix === undefined
+              ? {}
+              : { approvedCommandPrefix: input.approvedCommandPrefix }),
           });
         },
         (effect, input) =>

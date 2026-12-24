@@ -142,6 +142,8 @@ export function AnnotatableCodeView({
     annotation: DiffCommentLineAnnotation;
   } | null>(null);
   const [draftText, setDraftText] = useState("");
+  const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
+  const [editText, setEditText] = useState("");
 
   const filesByKey = new Map(files.map((file) => [file.fileKey, file]));
   if (
@@ -172,10 +174,10 @@ export function AnnotatableCodeView({
           if (!range) return annotations;
           return appendAnnotationEntry(annotations, range, {
             id: comment.id,
-            kind: "comment",
+            kind: editingCommentId === comment.id ? "draft" : "comment",
             range,
             rangeLabel: comment.rangeLabel,
-            text: comment.text,
+            text: editingCommentId === comment.id ? editText : comment.text,
           });
         }, []);
       const annotations = draft?.fileKey === fileKey ? [...persisted, draft.annotation] : persisted;
@@ -200,6 +202,11 @@ export function AnnotatableCodeView({
 
   const removeEntry = (entryId: string) => {
     setSelectedLines(null);
+    if (editingCommentId === entryId) {
+      setEditingCommentId(null);
+      setEditText("");
+      return;
+    }
     if (draft?.annotation.metadata.entries.some((entry) => entry.id === entryId)) {
       setDraft(null);
       setDraftText("");
@@ -208,7 +215,24 @@ export function AnnotatableCodeView({
     }
   };
 
+  const beginEditEntry = (entryId: string, currentText: string) => {
+    setSelectedLines(null);
+    setDraft(null);
+    setDraftText("");
+    setEditingCommentId(entryId);
+    setEditText(currentText);
+  };
+
   const submitEntry = (entryId: string, text: string) => {
+    if (editingCommentId === entryId) {
+      const existing = reviewComments.find((candidate) => candidate.id === entryId);
+      if (existing) {
+        addReviewComment(composerDraftTarget, { ...existing, text: text.trim() });
+      }
+      setEditingCommentId(null);
+      setEditText("");
+      return;
+    }
     const entry = draft?.annotation.metadata.entries.find((candidate) => candidate.id === entryId);
     const file = draft ? filesByKey.get(draft.fileKey) : undefined;
     if (!entry || !file) return;
@@ -277,8 +301,8 @@ export function AnnotatableCodeView({
       onSelectedLinesChange={setSelectedLines}
       options={{
         ...options,
-        enableGutterUtility: draft === null,
-        enableLineSelection: draft === null,
+        enableGutterUtility: draft === null && editingCommentId === null,
+        enableLineSelection: draft === null && editingCommentId === null,
         onGutterUtilityClick: beginComment,
         onItemCollapsedChange: (_item, nextItem) =>
           onFileCollapsedChange(nextItem.id, nextItem.collapsed === true),
@@ -297,26 +321,36 @@ export function AnnotatableCodeView({
           <div
             className={hasDraft ? "py-1" : "divide-y divide-border/30 border-y border-border/30"}
           >
-            {annotation.metadata.entries.map((entry) => (
-              <DiffCommentAnnotation
-                key={entry.id}
-                environmentId={environmentId}
-                projectId={projectId}
-                ownerKey={JSON.stringify([
-                  environmentId,
-                  composerDraftTarget,
-                  codeViewKey,
-                  entry.id,
-                ])}
-                kind={entry.kind}
-                rangeLabel={entry.rangeLabel}
-                text={entry.kind === "draft" ? draftText : entry.text}
-                onTextChange={setDraftText}
-                onCancel={() => removeEntry(entry.id)}
-                onComment={(text) => submitEntry(entry.id, text)}
-                onDelete={() => removeEntry(entry.id)}
-              />
-            ))}
+            {annotation.metadata.entries.map((entry) => {
+              const isEditingThis = editingCommentId === entry.id;
+              return (
+                <DiffCommentAnnotation
+                  key={entry.id}
+                  environmentId={environmentId}
+                  projectId={projectId}
+                  ownerKey={JSON.stringify([
+                    environmentId,
+                    composerDraftTarget,
+                    codeViewKey,
+                    entry.id,
+                  ])}
+                  kind={entry.kind}
+                  rangeLabel={entry.rangeLabel}
+                  text={
+                    entry.kind === "draft" ? (isEditingThis ? editText : draftText) : entry.text
+                  }
+                  onTextChange={isEditingThis ? setEditText : setDraftText}
+                  onCancel={() => removeEntry(entry.id)}
+                  onComment={(text) => submitEntry(entry.id, text)}
+                  onEdit={
+                    entry.kind === "comment"
+                      ? () => beginEditEntry(entry.id, entry.text)
+                      : undefined
+                  }
+                  onDelete={() => removeEntry(entry.id)}
+                />
+              );
+            })}
           </div>
         );
       }}

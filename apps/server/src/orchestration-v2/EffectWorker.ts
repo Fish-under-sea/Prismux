@@ -524,6 +524,9 @@ export const layerExecutor: Layer.Layer<
                 ...(effect.request.answers === undefined
                   ? {}
                   : { answers: effect.request.answers }),
+                ...(effect.request.approvedCommandPrefix === undefined
+                  ? {}
+                  : { approvedCommandPrefix: effect.request.approvedCommandPrefix }),
               })
               .pipe(
                 Effect.tapCause((cause) =>

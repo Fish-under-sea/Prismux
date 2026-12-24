@@ -9,6 +9,7 @@ import type {
   Todo as OpenCodeTodo,
   ToolPart,
 } from "@opencode-ai/sdk/v2";
+import { SessionCommandPrefixAllowlist } from "@prismux/core-shared/commandPrefixAllowlist";
 import * as HostProcess from "@prismux/core-shared/HostProcess";
 import { getModelSelectionStringOptionValue } from "@prismux/core-shared/model";
 import { causeErrorTag } from "@prismux/core-shared/observability";
@@ -1154,6 +1155,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event, Cause.Done>();
         let nativeStreamFailure: OrchestrationV2ProviderFailure | null = null;
         const threads = new Map<string, OpenCodeThreadState>();
+        const sessionCommandPrefixes = new SessionCommandPrefixAllowlist();
         const variantCache: OpenCodeRuntime.OpenCodeVariantCache = new Map();
         const commandReceipts = new Map<string, Deferred.Deferred<void>>();
         const commandControllers = new Map<string, Set<AbortController>>();
@@ -2114,6 +2116,26 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             request.type === "permission"
               ? openCodePermissionRequestKind(request.value.permission, permissionToolName)
               : undefined;
+          if (
+            request.type === "permission" &&
+            permissionRequestKind === "command" &&
+            request.value.patterns.length === 1 &&
+            sessionCommandPrefixes.matches(request.value.sessionID, request.value.patterns[0])
+          ) {
+            yield* sdkCall(
+              "permission.reply",
+              { requestID: nativeRequestId, reply: "once" },
+              (signal) =>
+                client.permission.reply(
+                  {
+                    requestID: nativeRequestId,
+                    reply: "once",
+                  },
+                  { signal },
+                ),
+            ).pipe(Effect.timeout("10 seconds"), Effect.ignore({ log: true }));
+            return;
+          }
           const requestKind: OrchestrationV2RuntimeRequest["kind"] =
             permissionRequestKind ?? "user_input";
           const pending: PendingOpenCodeRequest = {
@@ -4355,7 +4377,18 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                   `OpenCode approval request ${requestInput.requestId} requires a decision`,
                 );
               }
-              const reply = OpenCodeRuntime.toOpenCodePermissionReply(requestInput.decision);
+              const isScopedPrefixGrant =
+                requestInput.decision === "acceptForSession" &&
+                requestInput.approvedCommandPrefix !== undefined;
+              if (isScopedPrefixGrant) {
+                sessionCommandPrefixes.allow(
+                  pending.nativeSessionId,
+                  requestInput.approvedCommandPrefix,
+                );
+              }
+              const reply = isScopedPrefixGrant
+                ? ("once" as const)
+                : OpenCodeRuntime.toOpenCodePermissionReply(requestInput.decision);
               yield* sdkCall(
                 "permission.reply",
                 { requestID: pending.nativeRequestId, reply },

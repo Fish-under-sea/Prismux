@@ -9,6 +9,10 @@ import { ShieldCheckIcon, TriangleAlertIcon } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
+export interface RespondToApprovalOptions {
+  readonly approvedCommandPrefix?: string;
+}
+
 interface ComposerPendingApprovalActionsProps {
   presentation?: "composer" | "inline";
   requestId: RuntimeRequestId;
@@ -16,9 +20,12 @@ interface ComposerPendingApprovalActionsProps {
   canRespond: boolean;
   disabled?: boolean;
   options?: ReadonlyArray<ProviderApprovalOption> | undefined;
+  commandPrefix?: string | null | undefined;
   onRespondToApproval: (
     requestId: RuntimeRequestId,
     decision: ProviderApprovalDecision,
+    feedback?: string,
+    options?: RespondToApprovalOptions,
   ) => Promise<unknown>;
 }
 
@@ -104,6 +111,7 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
   canRespond,
   disabled = false,
   options = DEFAULT_APPROVAL_OPTIONS,
+  commandPrefix = null,
   onRespondToApproval,
 }: ComposerPendingApprovalActionsProps) {
   const locale = useLocale();
@@ -130,6 +138,12 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
       return true;
     })
     .sort((left, right) => DECISION_ORDER[left.decision] - DECISION_ORDER[right.decision]);
+
+  const showCommandPrefixAction =
+    presentation === "composer" &&
+    typeof commandPrefix === "string" &&
+    commandPrefix.trim().length > 0;
+  const trimmedPrefix = showCommandPrefixAction ? commandPrefix.trim() : null;
 
   return (
     <>
@@ -186,7 +200,7 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
               {content}
             </Button>
           );
-        return option.warning ? (
+        const rendered = option.warning ? (
           <Tooltip key={option.decision}>
             <TooltipTrigger render={button} />
             <TooltipPopup side="top">{option.warning}</TooltipPopup>
@@ -194,6 +208,47 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
         ) : (
           button
         );
+        if (isAccept && trimmedPrefix !== null) {
+          const prefixLabel = isZhLocale
+            ? `本会话允许「${trimmedPrefix} *」`
+            : `Allow "${trimmedPrefix} *" this session`;
+          const prefixTooltip = isZhLocale
+            ? `仅在本会话内自动放行以「${trimmedPrefix}」开头的单条安全命令；复合命令、重定向与高危操作仍会拦截，会话结束自动失效。`
+            : `Auto-allow single safe "${trimmedPrefix}" commands for this session only. Chained commands, redirections, and high-risk operations still prompt, and the grant clears when the session ends.`;
+          return (
+            <span key="accept-with-prefix" className="contents">
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={disabled || isResponding || !canRespond}
+                      data-approval-decision="acceptForSessionPrefix"
+                      data-approval-command-prefix={trimmedPrefix}
+                      onClick={() => {
+                        if (!disabled && !isResponding && canRespond) {
+                          void onRespondToApproval(requestId, "acceptForSession", undefined, {
+                            approvedCommandPrefix: trimmedPrefix,
+                          });
+                        }
+                      }}
+                      className="border-primary/40 bg-primary/10 text-foreground hover:border-primary/60 hover:bg-primary/18 active:scale-[0.98]"
+                    />
+                  }
+                >
+                  <ShieldCheckIcon className="size-3 shrink-0 text-primary" aria-hidden="true" />
+                  <span className="max-w-52 truncate font-mono text-[11px]">{prefixLabel}</span>
+                </TooltipTrigger>
+                <TooltipPopup side="top" className="max-w-72">
+                  {prefixTooltip}
+                </TooltipPopup>
+              </Tooltip>
+              {rendered}
+            </span>
+          );
+        }
+        return rendered;
       })}
     </>
   );

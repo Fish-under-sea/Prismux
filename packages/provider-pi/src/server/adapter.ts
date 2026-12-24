@@ -1,3 +1,4 @@
+import { SessionCommandPrefixAllowlist } from "@prismux/core-shared/commandPrefixAllowlist";
 import * as HostProcess from "@prismux/core-shared/HostProcess";
 import * as NodeUtil from "node:util";
 import { AgentScope } from "@prismux/core-shared/AgentScope";
@@ -857,6 +858,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       // FIFO per prefix: the extension asks each follow-up right after its own select is answered.
       const customAnswerFollowUps = new Map<string, string[]>();
       const sessionApprovals = new Set<string>();
+      const sessionCommandPrefixes = new SessionCommandPrefixAllowlist();
       // Async pi-subagents runs launched in this session, by async id, until they settle.
       const piAsyncRuns = new Map<
         string,
@@ -2299,8 +2301,13 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           return;
         }
         const approvalTitle = recordString(event, "title") ?? "";
-        const approvalKey = `${approvalTitle.length}:${approvalTitle}${recordString(event, "message") ?? ""}`;
-        if (method === "confirm" && sessionApprovals.has(approvalKey)) {
+        const approvalMessage = recordString(event, "message") ?? "";
+        const approvalKey = `${approvalTitle.length}:${approvalTitle}${approvalMessage}`;
+        if (
+          method === "confirm" &&
+          (sessionApprovals.has(approvalKey) ||
+            sessionCommandPrefixes.matches("pi", approvalMessage))
+        ) {
           yield* connection.send({
             type: "extension_ui_response",
             id: nativeRequestId,
@@ -4572,6 +4579,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             pendingPrompts.delete(String(requestInput.requestId));
             if (pending.expirationFiber !== null) yield* Fiber.interrupt(pending.expirationFiber);
             if (
+              pending.method === "confirm" &&
+              requestInput.decision === "acceptForSession" &&
+              requestInput.approvedCommandPrefix !== undefined
+            ) {
+              sessionCommandPrefixes.allow("pi", requestInput.approvedCommandPrefix);
+            } else if (
               pending.method === "confirm" &&
               (requestInput.decision === "acceptForSession" ||
                 requestInput.decision === "acceptAlways")
