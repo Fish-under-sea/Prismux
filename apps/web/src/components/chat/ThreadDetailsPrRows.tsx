@@ -118,10 +118,10 @@ function ThreadDetailsPrRows({
   if (rest.length === 0) return currentRow;
 
   return (
-    <>
+    <div className="space-y-0.5">
       {currentRow}
       {expanded ? (
-        <div data-thread-details-pr-list className="flex flex-col">
+        <div data-thread-details-pr-list className="flex flex-col space-y-0.5">
           {rest.map((link) => (
             <ThreadDetailsPrLinkRow
               key={threadPullRequestKeyOf(link)}
@@ -140,7 +140,7 @@ function ThreadDetailsPrRows({
         remaining={rest.length}
         onToggle={() => setExpanded(!expanded)}
       />
-    </>
+    </div>
   );
 }
 

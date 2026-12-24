@@ -13,7 +13,6 @@ import {
   GitBranchIcon,
   GlobeIcon,
   LoaderCircleIcon,
-  MessageSquareDashedIcon,
   PlusIcon,
 } from "lucide-react";
 import { memo, useEffect, useState } from "react";
@@ -76,7 +75,6 @@ export interface OrcaAddProjectMenuProps {
   readonly onBrowseFolder: (environmentId: EnvironmentId | null) => void;
   readonly onOpenCloneDialog: (environmentId: EnvironmentId | null) => void;
   readonly onOpenCreateProjectDialog: (environmentId: EnvironmentId | null) => void;
-  readonly onStartPlayground?: ((environmentId: EnvironmentId | null) => void) | undefined;
   /** Trigger visual density: sidebar header button or compact modal label button. */
   readonly triggerVariant?: "sidebar" | "compact";
   readonly align?: "start" | "center" | "end";
@@ -97,7 +95,6 @@ export const OrcaAddProjectMenu = memo(function OrcaAddProjectMenu({
   onBrowseFolder,
   onOpenCloneDialog,
   onOpenCreateProjectDialog,
-  onStartPlayground,
   triggerVariant = "sidebar",
   align = "end",
   side = "bottom",
@@ -245,22 +242,6 @@ export const OrcaAddProjectMenu = memo(function OrcaAddProjectMenu({
           <PlusIcon aria-hidden className="size-3.5 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">{copy.createNewProject}</span>
         </MenuItem>
-
-        {onStartPlayground ? (
-          <>
-            <MenuSeparator />
-            <MenuItem
-              data-testid="orca-add-project-playground"
-              onClick={() => {
-                setOpen(false);
-                onStartPlayground(activeEnvId);
-              }}
-            >
-              <MessageSquareDashedIcon aria-hidden className="size-3.5 text-muted-foreground" />
-              <span className="min-w-0 flex-1 truncate">{copy.startFreeChatMenuLabel}</span>
-            </MenuItem>
-          </>
-        ) : null}
       </MenuPopup>
     </Menu>
   );

@@ -33,7 +33,6 @@ export interface OrcaProjectsHeaderProps {
   readonly onBrowseFolder: (environmentId: EnvironmentId | null) => void;
   readonly onOpenCloneDialog: (environmentId: EnvironmentId | null) => void;
   readonly onOpenCreateProjectDialog: (environmentId: EnvironmentId | null) => void;
-  readonly onStartPlayground?: ((environmentId: EnvironmentId | null) => void) | undefined;
 }
 
 const BADGE_DOT_CLASS = {
@@ -85,7 +84,6 @@ export const OrcaProjectsHeader = memo(function OrcaProjectsHeader({
   onBrowseFolder,
   onOpenCloneDialog,
   onOpenCreateProjectDialog,
-  onStartPlayground,
 }: OrcaProjectsHeaderProps) {
   const copy = useOrcaProjectsCopy();
   const { isMobile, isIconRail, isTextHidden } = useSidebar();
@@ -163,7 +161,6 @@ export const OrcaProjectsHeader = memo(function OrcaProjectsHeader({
           onBrowseFolder={onBrowseFolder}
           onOpenCloneDialog={onOpenCloneDialog}
           onOpenCreateProjectDialog={onOpenCreateProjectDialog}
-          onStartPlayground={onStartPlayground}
           align="start"
           side="right"
           tooltipSide="right"
@@ -256,7 +253,6 @@ export const OrcaProjectsHeader = memo(function OrcaProjectsHeader({
           onBrowseFolder={onBrowseFolder}
           onOpenCloneDialog={onOpenCloneDialog}
           onOpenCreateProjectDialog={onOpenCreateProjectDialog}
-          onStartPlayground={onStartPlayground}
           align="end"
           side="bottom"
           tooltipSide="bottom"
