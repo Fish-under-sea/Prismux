@@ -3,6 +3,7 @@ import { CodexAppServerClientFactory } from "./CodexClientFactory.ts";
 export { CodexAppServerClientFactory };
 import { SessionCommandPrefixAllowlist } from "@prismux/core-shared/commandPrefixAllowlist";
 import { sanitizeSensitiveText } from "@prismux/core-shared/observability";
+import { shouldAutoApproveInFullAccess } from "@prismux/core-shared/permissionPolicy";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
 import { revertCodexThread } from "../../provider/CodexThreadRevert.ts";
@@ -6483,6 +6484,29 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 decision: "acceptForSession",
               } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
             }
+            if (
+              shouldAutoApproveInFullAccess({
+                runtimeMode: context.input.runtimePolicy.runtimeMode,
+                interactionMode: context.input.runtimePolicy.interactionMode,
+                approvalPolicy: context.input.runtimePolicy.approvalPolicy,
+                sandboxPolicy: context.input.runtimePolicy.sandboxPolicy,
+                cwd: context.input.runtimePolicy.cwd,
+                operation: {
+                  title: payload.command ?? null,
+                  kind: "command",
+                  rawInput: {
+                    kind: payload.kind,
+                    command: payload.command,
+                    networkApprovalContext: payload.networkApprovalContext,
+                    cwd: payload.cwd,
+                  },
+                },
+              })
+            ) {
+              return {
+                decision: "accept",
+              } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
+            }
             const isPlainCommand =
               payload.kind !== "writeStdin" && payload.networkApprovalContext == null;
             if (
@@ -6593,6 +6617,24 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 decision: "acceptForSession",
               } satisfies CodexSchema.FileChangeRequestApprovalResponse;
             }
+            if (
+              shouldAutoApproveInFullAccess({
+                runtimeMode: context.input.runtimePolicy.runtimeMode,
+                interactionMode: context.input.runtimePolicy.interactionMode,
+                approvalPolicy: context.input.runtimePolicy.approvalPolicy,
+                sandboxPolicy: context.input.runtimePolicy.sandboxPolicy,
+                cwd: context.input.runtimePolicy.cwd,
+                operation: {
+                  title: payload.grantRoot ?? payload.reason ?? null,
+                  kind: "file-change",
+                  rawInput: payload,
+                },
+              })
+            ) {
+              return {
+                decision: "accept",
+              } satisfies CodexSchema.FileChangeRequestApprovalResponse;
+            }
 
             const artifacts = yield* buildApprovalRequestArtifacts({
               context,
@@ -6667,6 +6709,25 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             if (allowance.has(requestKind)) {
               return permissionsResponseFromDecision({
                 decision: "acceptForSession",
+                permissions: payload.permissions,
+              });
+            }
+            if (
+              shouldAutoApproveInFullAccess({
+                runtimeMode: context.input.runtimePolicy.runtimeMode,
+                interactionMode: context.input.runtimePolicy.interactionMode,
+                approvalPolicy: context.input.runtimePolicy.approvalPolicy,
+                sandboxPolicy: context.input.runtimePolicy.sandboxPolicy,
+                cwd: context.input.runtimePolicy.cwd,
+                operation: {
+                  title: payload.reason ?? null,
+                  kind: requestKind,
+                  rawInput: payload.permissions,
+                },
+              })
+            ) {
+              return permissionsResponseFromDecision({
+                decision: "accept",
                 permissions: payload.permissions,
               });
             }
@@ -6825,6 +6886,24 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             }
             const legacyCommandText = payload.command.join(" ");
             if (
+              shouldAutoApproveInFullAccess({
+                runtimeMode: context.input.runtimePolicy.runtimeMode,
+                interactionMode: context.input.runtimePolicy.interactionMode,
+                approvalPolicy: context.input.runtimePolicy.approvalPolicy,
+                sandboxPolicy: context.input.runtimePolicy.sandboxPolicy,
+                cwd: context.input.runtimePolicy.cwd,
+                operation: {
+                  title: legacyCommandText,
+                  kind: "command",
+                  rawInput: payload,
+                },
+              })
+            ) {
+              return {
+                decision: "approved",
+              } satisfies CodexSchema.ExecCommandApprovalResponse;
+            }
+            if (
               sessionCommandPrefixes.matches(
                 payload.conversationId,
                 legacyCommandText,
@@ -6917,6 +6996,24 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             if (allowance.has("file-change")) {
               return {
                 decision: "approved_for_session",
+              } satisfies CodexSchema.ApplyPatchApprovalResponse;
+            }
+            if (
+              shouldAutoApproveInFullAccess({
+                runtimeMode: context.input.runtimePolicy.runtimeMode,
+                interactionMode: context.input.runtimePolicy.interactionMode,
+                approvalPolicy: context.input.runtimePolicy.approvalPolicy,
+                sandboxPolicy: context.input.runtimePolicy.sandboxPolicy,
+                cwd: context.input.runtimePolicy.cwd,
+                operation: {
+                  title: payload.reason ?? null,
+                  kind: "file-change",
+                  rawInput: payload,
+                },
+              })
+            ) {
+              return {
+                decision: "approved",
               } satisfies CodexSchema.ApplyPatchApprovalResponse;
             }
 

@@ -36,7 +36,11 @@ async function host(t, options = {}) {
         app: "atoll",
         nonce,
         proof: options.invalid ? "a".repeat(64) : proof,
-        capabilities: options.legacy ? ["proof"] : ["proof", "approval-claims-v1"],
+        capabilities: options.legacy
+          ? ["proof"]
+          : options.interactions
+            ? ["proof", "approval-claims-v1", "interactions-v1"]
+            : ["proof", "approval-claims-v1"],
       });
     }
     NodeAssert.ok(clients.has(req.socket), "身份校验和授权请求必须使用同一连接");
@@ -55,7 +59,14 @@ async function host(t, options = {}) {
       });
     }
     if (data.cancel) return reply(200, { ok: true });
-    if (options.answer) return options.answer(data, reply);
+    if (options.answer) return options.answer(data, reply, url.pathname);
+    if (url.pathname === "/v1/interactions") {
+      return reply(200, {
+        id: data.id,
+        action: "answer",
+        answers: [{ id: data.questions[0].id, selected: [data.questions[0].options[0].label] }],
+      });
+    }
     return reply(200, { id: data.id, decision: "allow" });
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -195,3 +206,65 @@ NodeTest.test("续期的确认只在匹配的回执到达后生效，失效后�
   NodeAssert.equal((await pending).decision, "local");
   await bridge.close();
 });
+
+NodeTest.test(
+  "支持能力协商：interactions-v1 开放结构化问答与 2000 字长正文，未开放时静默回退本地",
+  async (t) => {
+    const questionReq = {
+      id: NodeCrypto.randomUUID(),
+      owner,
+      revision: 1,
+      ...session,
+      questions: [
+        {
+          id: "q1",
+          header: "通道",
+          question: "选择发布通道",
+          multiSelect: false,
+          allowCustom: true,
+          options: [
+            { label: "Beta", description: "先行版" },
+            { label: "正式版", description: "全量" },
+          ],
+        },
+      ],
+    };
+
+    // v3.0.4 无 interactions-v1：问答不外发，回退本地
+    const legacyHost = await host(t);
+    const legacySync = await legacyHost.bridge.sync(snapshot);
+    NodeAssert.equal(legacySync.ok, true);
+    NodeAssert.deepEqual(legacySync.capabilities, ["proof", "approval-claims-v1"]);
+    NodeAssert.deepEqual(await legacyHost.bridge.question(questionReq), {
+      id: questionReq.id,
+      action: "local",
+    });
+    NodeAssert.equal(
+      (await legacyHost.bridge.ask({ ...ask, purpose: "pwsh\t-Command 'ok'" })).decision,
+      "accept",
+    );
+    await legacyHost.bridge.close();
+
+    // 具备 interactions-v1：问答走 /v1/interactions 并放宽 /ask 至 2000 字符
+    const v2Host = await host(t, { interactions: true });
+    const v2Sync = await v2Host.bridge.sync(snapshot);
+    NodeAssert.equal(v2Sync.ok, true);
+    NodeAssert.ok(v2Sync.capabilities.includes("interactions-v1"));
+    const qRes = await v2Host.bridge.question(questionReq);
+    NodeAssert.deepEqual(qRes, {
+      id: questionReq.id,
+      action: "answer",
+      answers: [{ id: "q1", selected: ["Beta"] }],
+    });
+    NodeAssert.equal(
+      v2Host.received.some((r) => r.path === "/v1/interactions"),
+      true,
+    );
+    NodeAssert.equal(
+      (await v2Host.bridge.ask({ ...ask, id: NodeCrypto.randomUUID(), purpose: "a".repeat(1200) }))
+        .decision,
+      "accept",
+    );
+    await v2Host.bridge.close();
+  },
+);

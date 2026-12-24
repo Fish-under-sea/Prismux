@@ -2251,7 +2251,8 @@ function selectAutoApprovedPermissionOption(
 ): string | undefined {
   return (
     selectPermissionOptionId(request, "accept") ??
-    selectPermissionOptionId(request, "acceptForSession")
+    selectPermissionOptionId(request, "acceptForSession") ??
+    selectPermissionOptionId(request, "acceptAlways")
   );
 }
 

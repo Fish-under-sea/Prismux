@@ -1,4 +1,3 @@
-import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { WorkLogList, WorkLogRow } from "./WorkLog";
 import {
   THINKING_PHRASE_ROTATION_INTERVAL_MS,
@@ -312,10 +311,10 @@ export const WorkGroupSection = memo(function WorkGroupSection({
   const gt = useGT();
   const nonEmptyEntries = groupedEntries.filter((entry) => {
     const item = entry.projectedItem?.item;
-    return (
-      (item?.type === "approval_request" && pendingApprovals.has(item.requestId)) ||
-      workEntryIsVisibleInGroup(entry, isExpandedToolGroup || isLive)
-    );
+    if (item?.type === "approval_request" && pendingApprovals.has(item.requestId)) {
+      return false;
+    }
+    return workEntryIsVisibleInGroup(entry, isExpandedToolGroup || isLive);
   });
 
   if (nonEmptyEntries.length === 0) return null;
@@ -1034,7 +1033,8 @@ export function LiveWorkEntryTimelineRow({
   const item = row.entry.projectedItem?.item;
   const pendingApproval =
     item?.type === "approval_request" ? ctx.pendingApprovals.get(item.requestId) : undefined;
-  if (pendingApproval) return <TimelinePendingApprovalRow approval={pendingApproval} />;
+  // Pending approvals are rendered exclusively in ComposerPendingApprovalCard above the composer.
+  if (pendingApproval) return null;
 
   const failed = workEntryDisplayIndicatesToolFailure(row.entry);
   const showThoughtPreview = !useDshHeader && row.thought && !row.expanded && liveProcessDetail;

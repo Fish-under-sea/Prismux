@@ -1308,10 +1308,19 @@ describe("OpenCodeAdapterV2", () => {
             create: async () => ({
               data: { id: nativeSessionId, time: { created: 1, updated: 1 } },
             }),
+            update: async () => ({ data: { id: nativeSessionId } }),
             promptAsync: async () => ({ data: true }),
           },
         });
-        yield* harness.startTurn();
+        yield* harness.startTurn(
+          "hello",
+          undefined,
+          ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            cwd: "/repo",
+          }),
+        );
         const received = yield* harness.runtime.events.pipe(
           Stream.takeUntil(
             (event) => event.type === "turn_item.updated" && event.turnItem.type === "compaction",

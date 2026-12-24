@@ -5867,7 +5867,31 @@ describe("PiAdapterV2", () => {
         modelSelection: modelSelection("default"),
         runtimePolicy,
       });
-      yield* startTurn(runtime, providerThread);
+      const approvalPolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        ...runtimePolicy,
+        runtimeMode: "approval-required",
+      });
+      const appThread = yield* makeAppThread("default", THREAD_ID);
+      const runId = RunId.make(`run:${THREAD_ID}:1`);
+      yield* runtime.startTurn({
+        appThread,
+        threadId: THREAD_ID,
+        runId,
+        runOrdinal: 1,
+        providerTurnOrdinal: 1,
+        attemptId: RunAttemptId.make(`run-attempt:${runId}:1`),
+        rootNodeId: NodeId.make(`node:${runId}:root`),
+        providerThread,
+        message: {
+          messageId: `message:${THREAD_ID}:1` as never,
+          text: "Hello pi",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+        },
+        modelSelection: modelSelection("default"),
+        runtimePolicy: approvalPolicy,
+      });
       yield* fake.takeRequest("prompt");
       for (const [id, title, requestKind] of [
         ["ui-edit", "Allow edit?", "file-change"],
@@ -5886,6 +5910,30 @@ describe("PiAdapterV2", () => {
           `${title} should be ${requestKind}`,
         );
       }
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("auto-confirms tool approval dialogs under full-access mode", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime } = yield* openRuntime(fake);
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({
+        type: "extension_ui_request",
+        id: "ui-full-access-bash",
+        method: "confirm",
+        title: "Allow bash?",
+        message: "pnpm test",
+      });
+      const response = yield* fake.takeRequest("extension_ui_response");
+      assert.equal(response["id"], "ui-full-access-bash");
+      assert.equal(response["confirmed"], true);
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 

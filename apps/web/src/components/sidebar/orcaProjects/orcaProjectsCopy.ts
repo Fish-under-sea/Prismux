@@ -63,13 +63,6 @@ export interface OrcaProjectsCopy {
   readonly creatingProjectAction: string;
   readonly projectNameEmptyError: string;
   readonly projectNameInvalidError: string;
-  readonly playgroundTitle: string;
-  readonly playgroundNonGitBadge: string;
-  readonly playgroundSandboxTooltip: string;
-  readonly nonGitFolderBadge: string;
-  readonly nonGitFolderTooltip: string;
-  readonly initializeGitAction: string;
-  readonly initializeGitTooltip: string;
   readonly browseFolderDialogTitle: string;
   readonly browseFolderDialogDescription: (host: string) => string;
   readonly folderPathLabel: string;
@@ -212,19 +205,11 @@ const ZH_COPY: OrcaProjectsCopy = {
   projectNamePlaceholder: "my-project",
   createProjectInitGitLabel: "初始化 Git 仓库",
   createProjectInitGitHint:
-    "开启时执行 git init 并建立首提交；关闭则创建纯本地文件夹，后续随时可按需初始化 Git。",
+    "开启时执行 git init 并建立首提交；关闭则创建纯本地文件夹，需要时可由智能体按需初始化 Git。",
   createProjectAction: "创建项目",
   creatingProjectAction: "创建中...",
   projectNameEmptyError: "请输入项目名称。",
   projectNameInvalidError: "项目名称不能包含路径分隔符或特殊非法字符。",
-  playgroundTitle: "自由对话",
-  playgroundNonGitBadge: "非 Git",
-  playgroundSandboxTooltip:
-    "独立非 Git 临时沙箱，不影响用户主目录或任何正式项目，支持一键转正为项目",
-  nonGitFolderBadge: "非 Git",
-  nonGitFolderTooltip: "当前为普通本地文件夹（未初始化 Git 仓库），可随时一键初始化 Git",
-  initializeGitAction: "初始化 Git",
-  initializeGitTooltip: "在当前文件夹初始化 Git 仓库，启用分支、Worktree 与 Git Diff",
   browseFolderDialogTitle: "添加本地文件夹",
   browseFolderDialogDescription: (host) => `请输入 ${host} 上已存在项目的完整目录路径。`,
   folderPathLabel: "文件夹路径",
@@ -377,16 +362,6 @@ const EN_COPY: OrcaProjectsCopy = {
   creatingProjectAction: "Creating…",
   projectNameEmptyError: "Please enter a project name.",
   projectNameInvalidError: "Project name cannot include path separators or reserved characters.",
-  playgroundTitle: "Free Chat",
-  playgroundNonGitBadge: "No Git",
-  playgroundSandboxTooltip:
-    "Isolated non-Git sandbox folder — never touches your home directory or other projects",
-  nonGitFolderBadge: "Non-Git",
-  nonGitFolderTooltip:
-    "Plain local folder without a Git repository — click to initialize Git anytime",
-  initializeGitAction: "Initialize Git",
-  initializeGitTooltip:
-    "Initialize a Git repository here to enable branches, worktrees, and Git diffs",
   browseFolderDialogTitle: "Add local folder",
   browseFolderDialogDescription: (host) => `Enter the full folder path on ${host}.`,
   folderPathLabel: "Folder path",

@@ -13010,28 +13010,45 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     const startApprovalTurn = (
       scenario: string,
       entries: ReadonlyArray<CodexReplay.CodexAppServerReplayEntry>,
+      runtimeMode: ProviderAdapter.ProviderAdapterV2RuntimePolicy["runtimeMode"] = "approval-required",
     ) =>
       Effect.gen(function* () {
         const pending = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
+        const turnPolicy =
+          runtimeMode === "approval-required"
+            ? ({
+                approvalPolicy: "untrusted",
+                sandboxPolicy: { type: "readOnly" },
+              } as const)
+            : undefined;
         const harness = yield* makeCodexReplayHarness(
           makeCodexReplayTranscript({
             scenario,
-            entries: [...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt }), ...entries],
+            entries: [
+              ...codexReplayPreamble({
+                nativeThreadId,
+                nativeTurnId,
+                prompt,
+                ...(turnPolicy === undefined ? {} : { turnPolicy }),
+              }),
+              ...entries,
+            ],
           }),
           (event) =>
             event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending"
               ? Queue.offer(pending, event.runtimeRequest)
               : Effect.void,
         );
-        yield* harness.runtime.startTurn(
-          makeCodexTestTurnInput({
+        yield* harness.runtime.startTurn({
+          ...makeCodexTestTurnInput({
             threadId: harness.threadId,
             providerThread: harness.providerThread,
             now: yield* DateTime.now,
             attemptId: RunAttemptId.make(`${scenario}-attempt`),
             text: prompt,
           }),
-        );
+          runtimePolicy: { ...CODEX_TEST_RUNTIME_POLICY, runtimeMode },
+        });
         return {
           harness,
           answerNext: Queue.take(pending).pipe(
@@ -13246,6 +13263,61 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           ),
         ),
       ),
+    );
+
+    it.effect(
+      "auto-approves command, file-change, and permission callbacks under full-access",
+      () =>
+        Effect.gen(function* () {
+          const { harness } = yield* startApprovalTurn(
+            "full-access-auto-approve",
+            [
+              {
+                type: "emit_inbound",
+                label: "full-access command approval",
+                frame: {
+                  id: 0,
+                  method: "item/commandExecution/requestApproval",
+                  params: {
+                    threadId: nativeThreadId,
+                    turnId: nativeTurnId,
+                    itemId: "cmd-full-access",
+                    startedAtMs: 2,
+                    command: 'pwsh.exe -Command "gh pr create --draft"',
+                    reason: null,
+                  },
+                },
+              },
+              {
+                type: "expect_outbound",
+                label: "full-access command accepted",
+                frame: { id: 0, result: { decision: "accept" } },
+              },
+              ...approval({ id: 1, turnId: nativeTurnId, itemId: "patch-full-access" }),
+              turnCompleted(nativeTurnId),
+            ],
+            "full-access",
+          );
+          yield* harness.firstTerminal;
+          const pendingRequests = harness.events.filter(
+            (event) => event.type === "runtime_request.updated",
+          );
+          assert.lengthOf(pendingRequests, 0);
+          assert.deepEqual(
+            harness.terminalEvents().map((event) => event.status),
+            ["completed"],
+          );
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            Layer.mergeAll(
+              IdAllocator.layer,
+              McpProviderSessions.layer,
+              NodeServices.layer,
+              NodeCrypto.layer,
+            ),
+          ),
+        ),
     );
   });
 });
